@@ -18,6 +18,7 @@ import { isSkillName, isSkillRef } from '../core/skills';
 import { McpManager } from '../mcp/manager';
 import { ToolFailure, waitForHost } from './tool-execution';
 import { createPiTools, permittedInPlan } from './tools';
+import { createWidgetVerifier, widgetModelCheck } from './widget-review';
 import { AdvisorRuntime } from './advisor-runtime';
 import { codemodeName, workspaceIncludesSessionData } from './codemode';
 import { jobNames } from './job-tools';
@@ -89,11 +90,13 @@ export class PiEngine {
     this.quotaResetAt = at;
   };
   private userEntryId?: string;
+  private spawnedThisTurn = new Set<string>();
   private taskContext?: { message: SessionMessageEntry['message']; facts: string };
   private buffered = '';
   private lastPreview = 0;
   private firstOutput?: { timestamp: number; elapsed: number };
   private readonly sessionCreated?: number;
+  private readonly delegatedReads?: readonly string[];
   private readonly system: () => string | undefined;
   private workMode: NonNullable<Init['workMode']>;
   private supportsImages = true;
@@ -108,6 +111,7 @@ export class PiEngine {
 
   private constructor(init: Init, send: Emit) {
     this.sessionCreated = init.sessionCreated;
+    this.delegatedReads = init.readFiles;
     this.transcriptCwd = init.transcriptCwd;
     this.workMode = init.workMode ?? 'normal';
     this.supportsImages = init.config.supportsImages !== false;
@@ -176,9 +180,18 @@ export class PiEngine {
     this.tools = createPiTools({
       workspace: init.workspace,
       readFiles: init.readFiles,
-      checkWidget: init.widgetCheck ? async (html, signal) => {
-        await this.waitForAnswer({ type: 'remote', id: randomUUID(), name: 'show_widget', args: {html} }, signal);
-      } : undefined,
+      verifyWidget: init.widgetCheck ? createWidgetVerifier({
+        predict:true,
+        owner:()=>this.userEntryId,
+        question:()=>{
+          const user=this.session.messages.findLast(m=>m.role==='user');
+          if(user?.role!=='user')return '';
+          return typeof user.content==='string'?user.content:user.content.flatMap(p=>p.type==='text'?[p.text]:[]).join('\n');
+        },
+        probe:(html,signal)=>this.waitForAnswer({type:'remote',id:randomUUID(),name:'show_widget',args:{html}}, signal),
+        complete:(input,signal)=>widgetModelCheck(this.session,input,signal),
+        redact:value=>this.redact(value),
+      }):undefined,
       standardBatch: init.sessionCreated !== undefined && mode?.id === 'standard' &&
         !init.readFiles && !this.disabledTools.has('read'),
       isolatedShell: init.isolatedShell,
@@ -295,7 +308,21 @@ export class PiEngine {
                 details: { windowCapture: true },
               };
             }
-            const text = typeof value === 'string' ? value : JSON.stringify(value ?? null);
+            // Supply a ready-to-use batch wait only for siblings launched in this turn.
+            // This is a suggestion for Pi, never an implicit wait or collection.
+            let suggested: {waitForAll:string[];collectReady:true}|undefined;
+            if(init.kind==='chat' && init.sessionCreated!==undefined && value && typeof value==='object'){
+              if(name==='spawn_agent' && 'id' in value && typeof value.id==='string') {
+                this.spawnedThisTurn.add(value.id);
+                if(this.spawnedThisTurn.size>1 && this.spawnedThisTurn.size<=64 &&
+                    this.tools.some(tool=>tool.name==='list_agents'))
+                  suggested={waitForAll:[...this.spawnedThisTurn],collectReady:true};
+              }else if(name==='list_agents' || name==='wait_agent' || name==='stop_agent' || name==='send_message'){
+                this.spawnedThisTurn.clear();
+              }
+            }
+            const text = typeof value === 'string' ? value : JSON.stringify(suggested ?
+              {...(value as object), nextListAgents:suggested} : value ?? null);
             if (
               name.startsWith('browser_') &&
               value &&
@@ -496,7 +523,7 @@ export class PiEngine {
         });
       }
       const effective = transform ? await transform(projected, signal) : projected;
-      return this.sessionCreated === undefined ? effective : compactReadEvidence(effective);
+      return this.sessionCreated === undefined ? effective : compactReadEvidence(effective, this.delegatedReads);
     };
     // Agent listeners are awaited in registration order. The SDK registers its persistence
     // listener before this one, so a failed append cannot acknowledge a queued user input.
@@ -544,6 +571,7 @@ export class PiEngine {
         }
       }
       if (message.role !== 'user') return;
+      this.spawnedThisTurn.clear();
       this.userEntryId = entry.id;
       this.taskContext = undefined;
       const index = this.inputIndex(message);
@@ -1046,6 +1074,7 @@ export class PiEngine {
       const report = input.type === 'send' && input.internal && input.childReport ? input : undefined;
       this.applyToolScope(input, report);
       if (report) {
+        this.spawnedThisTurn.clear();
         this.userEntryId = undefined;
         await this.session.sendCustomMessage(
           { customType: 'forest_child_report', content: report.text, display: false, details: report.id },

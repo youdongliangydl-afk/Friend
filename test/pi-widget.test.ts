@@ -47,7 +47,7 @@ test('widget rejects incomplete generations, embed and remote scripts and oversi
 test('a failed render cannot attach a card or claim success', async () => {
   const tool = createPiTools({
     ...options,
-    checkWidget: async () => {
+    verifyWidget: async () => {
       throw Error('视图初始化报错');
     },
   }).find((t) => t.name === 'show_widget')!;

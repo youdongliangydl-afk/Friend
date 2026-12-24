@@ -105,7 +105,8 @@ describe('compactReadEvidence', () => {
     assert.equal(output[0], first);
     assert.equal(parseText(output[1]).toolCallId, 'call-1');
     assert.equal(parseText(output[2]).toolCallId, 'call-1');
-    assert.equal((output[2] as unknown as { details: unknown }).details,
+    assert.equal(
+      (output[2] as unknown as { details: unknown }).details,
       (input[2] as unknown as { details: unknown }).details,
     );
     assert.ok(toolResultText(input[2]).includes(CONTENT_A));
@@ -267,4 +268,25 @@ describe('compactReadEvidence', () => {
     assert.equal(output[1], second);
     assert.equal(toolResultText(output[1]), JSON.stringify(paged));
   });
+});
+
+it('授权路径内仅标记已核实长度和版本的完整文本，原始回执不变', async () => {
+  const { createHash } = await import('node:crypto');
+  const content = '{"项目":"甲","数量":2}';
+  const r = receipt({
+    content,
+    size: Buffer.byteLength(content),
+    sha256: createHash('sha256').update(content).digest('hex'),
+  });
+  const original = [readMessage('entry', r)];
+  const parsed = (items: AgentMessage[]) =>
+    JSON.parse((items[0] as { content: { text: string }[] }).content[0].text);
+  assert.equal(parsed(compactReadEvidence(original, [r.path])).complete, true);
+  assert.deepEqual(parsed(original), r);
+  assert.equal(compactReadEvidence(original), original);
+  assert.equal(compactReadEvidence(original, ['other.txt']), original);
+  for (const altered of [{ size: 1 }, { sha256: SHA_B }, { offset: 1 }]) {
+    const sample = [readMessage('entry', { ...r, ...altered })];
+    assert.equal(compactReadEvidence(sample, [r.path]), sample);
+  }
 });

@@ -33,6 +33,7 @@ export type TaskReference =
   | { kind: 'matter'; id: string; title: string; count: number };
 export interface Message {
   widget?: import('./widget').WidgetSpec;
+  widgetReview?: import('./widget').WidgetReviewResult;
   replyTo?: MessageQuote;
   taskReference?: TaskReference;
   taskOrigin?: 'assistant' | 'scheduled' | 'retry' | 'folder' | 'calendar' | 'feishu' | 'wechat';

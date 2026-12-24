@@ -3,7 +3,7 @@ import { WorkspaceFiles } from '../tools/files';
 import { addReadBatch } from './tool-read-batch';
 import { addFileTools } from './tool-files';
 import { addContextTools, addGoalTool } from './tool-context';
-import { addGeneratedUITool, addWidgetTool, type CheckWidget } from './tool-ui';
+import { addGeneratedUITool, addWidgetTool } from './tool-ui';
 import { addWebTools } from './tool-web';
 import { addMcpTools } from './tool-mcp';
 import { toolFactory } from './tool-execution';
@@ -46,7 +46,7 @@ export function permittedInPlan(name: string) {
 
 export type PiToolListOptions = PiToolsOptions & {
   widget?: boolean;
-  checkWidget?: CheckWidget;
+  verifyWidget?: import('./widget-review').WidgetVerifier;
   goal?: boolean;
   academicSearch?: boolean;
 };
@@ -70,7 +70,7 @@ export function createPiTools(options: PiToolListOptions): ToolDefinition[] {
   addContextTools(add, options);
   if (options.generativeUI) addGeneratedUITool(add);
   if (options.generativeUI && options.widget && !options.readFiles && allowed('show_ui'))
-    addWidgetTool(add, options.checkWidget);
+    addWidgetTool(add, options.verifyWidget);
   if (options.goal && !options.planning) addGoalTool(add);
   addMcpTools(add, options);
   addWebTools(add, options);

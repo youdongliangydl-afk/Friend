@@ -37,3 +37,47 @@ export function readWidget(value: unknown): WidgetSpec | undefined {
   }
   return { title: title.trim(), ...(summary?.trim() ? { summary: summary.trim() } : {}), html };
 }
+
+export type WidgetSample = { control: string; text: string };
+export type WidgetReviewResult = {
+  status: 'checked' | 'limited';
+  samples: number;
+  attempts: number;
+  model: boolean;
+  findings: string[];
+};
+
+// Never trust a renderer, model or a historical tool entry to shape host data.
+export function widgetSamples(raw: unknown): WidgetSample[] {
+  if (!Array.isArray(raw) || raw.length > 4) return [];
+  const clean = (s: string, limit: number) =>
+    s
+      .slice(0, limit)
+      .replace(/[\u0000-\u0009\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
+      .trim();
+  return raw.flatMap((item) =>
+    item && typeof item.control === 'string' && typeof item.text === 'string'
+      ? [{ control: clean(item.control, 120), text: clean(item.text, 1300) }]
+      : [],
+  );
+}
+
+export function widgetReviewResult(raw: unknown): WidgetReviewResult | undefined {
+  if (!raw || typeof raw !== 'object') return;
+  const { status, samples, attempts, model, findings } = raw as WidgetReviewResult;
+  if (
+    (status !== 'checked' && status !== 'limited') ||
+    !Number.isInteger(samples) ||
+    samples < 0 ||
+    samples > 4 ||
+    !Number.isSafeInteger(attempts) ||
+    attempts < 1 ||
+    typeof model !== 'boolean' ||
+    (status === 'checked' && (!model || !samples)) ||
+    !Array.isArray(findings) ||
+    findings.length > 4 ||
+    !findings.every((t) => typeof t === 'string' && t.length <= 240)
+  )
+    return;
+  return { status, samples, attempts, model, findings };
+}

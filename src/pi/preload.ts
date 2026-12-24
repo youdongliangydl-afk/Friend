@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Bridge } from './shared';
-import { widgetURL, widgetLimit } from './widget';
+import { widgetURL, widgetLimit, widgetSamples } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
   chatWindows: (arg) => invoke('chatWindows', arg),
@@ -110,12 +110,12 @@ if (process.isMainFrame)
     frame.setAttribute('aria-hidden', 'true');
     frame.setAttribute('inert', '');
     frame.style.cssText =
-      'position:fixed;left:-2000px;top:0;width:680px;height:500px;visibility:hidden;pointer-events:none';
+      'position:fixed;left:-2000px;top:0;width:680px;height:500px;opacity:0;pointer-events:none';
     const { port1, port2 } = new MessageChannel();
     let done = false;
     let settle: number | undefined;
     const timeout = window.setTimeout(() => finish('timeout'), 4200);
-    function finish(status: string) {
+    function finish(status: string | ReturnType<typeof widgetSamples>) {
       if (done) return;
       done = true;
       clearTimeout(timeout);
@@ -130,8 +130,10 @@ if (process.isMainFrame)
         finish(
           data.kind === 'reference' || data.kind === 'syntax' || data.kind === 'inert' ? data.kind : 'runtime',
         );
-      if (data?.type === 'view' && data.height > 0 && settle === undefined)
-        settle = window.setTimeout(() => finish('ok'), 100);
+      if (data?.type === 'checked' && settle === undefined) {
+        const samples = widgetSamples(data.samples);
+        settle = window.setTimeout(() => finish(samples), 100);
+      }
     };
     frame.addEventListener(
       'load',

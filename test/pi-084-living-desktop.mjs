@@ -21,6 +21,22 @@ const broken = '检查卡片错误';
 let retried = false;
 const server = await fixture((body) => {
   const ask = lastUser(body);
+  if (body.messages[0]?.content?.startsWith('你是 Friend 交互视图的独立核验员')) {
+    assert.equal(toolNames(body).length, 0);
+    if (JSON.parse(ask).blind) return JSON.stringify({ values: [] });
+    const { samples } = JSON.parse(ask);
+    assert.ok(samples.length && samples[0].text);
+    const comparisons = samples.map(({ text }, sample) => {
+      const shown = text.match(/\d+\.\d{2}(?=\s*km\/h)/)?.[0] || text.match(/\d+\.\d+/)?.[0];
+      return { sample, shown, expected: Number(shown) };
+    });
+    return JSON.stringify({
+      verdict: 'pass',
+      comparisons,
+      observed: samples[0].text.slice(0, 8),
+      checks: ['已核对样本'],
+    });
+  }
   if (ask === '停止演示') {
     assert(!toolNames(body).includes('show_widget'));
     return '已切换到文字说明。';
@@ -103,6 +119,10 @@ try {
   await cards().first().waitFor();
   await frame().locator('#speed').waitFor();
   assert.equal(await read(), '11.34');
+  const verification = (await view(id)).messages.findLast((m) => m.widget)?.widgetReview;
+  assert.equal(verification.status, 'checked');
+  assert(verification.samples >= 2);
+  await cards().first().locator('[data-widget-review=checked]').waitFor();
   await cards()
     .first()
     .screenshot({ path: join(out, 'bicycle.png'), scale: 'css' });
@@ -150,7 +170,7 @@ try {
   await saved.locator('#gear1').click();
   assert.equal(await saved.locator('#speed').innerText(), '11.53');
   await exported.close();
-  writeFileSync(join(out,'bicycle.html'), readFileSync(file));
+  writeFileSync(join(out, 'bicycle.html'), readFileSync(file));
   check('离线 HTML 保留选择，独立运行且不改变原卡片');
   await byName('按当前参数追问').click();
   await eventually(async () => /61/.test(await input().inputValue()), '草稿缺失当前踏频', 2400);
@@ -164,7 +184,12 @@ try {
       .first()
       .click();
   await eventually(async () => (await read()) === '23.06', '未还原数值');
-  await cards().first().locator('[data-living-reset]').click();
+  const reset = cards().first().locator('[data-living-reset]');
+  await reset.evaluate((button) => button.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))),
+  );
+  await reset.click();
   await eventually(async () => (await read()) === '11.34', '未重置数值');
   check('重启回放与参数重置');
   await act({ type: 'settings', patch: { desktop: { theme: 'dark' } } });

@@ -130,6 +130,7 @@ export function bootCard() {
         report();
       }, 70);
     }
+    const started = event.data.check ? performance.now() : 0;
     // Model markup is parsed only here. Scripts are installed after all elements
     // are present. No source URLs, permissions or host callbacks are inherited.
     try {
@@ -185,35 +186,189 @@ export function bootCard() {
         field.dispatchEvent(new Event('input', { bubbles: true }));
         field.dispatchEvent(new Event('change', { bubbles: true }));
       });
-      // Test only a throwaway instance. Never touch controls on the user's card.
-      // Reject disconnected sliders in otherwise static SVG / text answers.
-      const probe =
-        event.data.check && document.querySelector<HTMLInputElement>('input[type=range]:not(:disabled)');
-      if (
-        probe &&
-        !document.querySelector('canvas,form,video,audio,button[type=submit]') &&
-        probe.step !== 'any'
-      ) {
-        const before = probe.value;
-        let changed = false;
-        const watcher = new MutationObserver(() => {
-          changed = true;
-        });
-        watcher.observe(document.body, {
-          attributes: true,
-          characterData: true,
-          childList: true,
-          subtree: true,
-        });
-        probe.stepUp();
-        if (probe.value === before) probe.stepDown();
-        probe.dispatchEvent(new Event('input', { bubbles: true }));
-        probe.dispatchEvent(new Event('change', { bubbles: true }));
-        setTimeout(() => {
-          watcher.disconnect();
-          if (!changed && before !== probe.value && !failed) send({ type: 'error', kind: 'inert' });
-          else report();
-        }, 320);
+      // Exercise only this throwaway checking instance. Ordinary cards and previews
+      // keep their normal reporting behavior and never run these probes.
+      if (event.data.check) {
+        const samples: { control: string; text: string }[] = [];
+        const radioGroups = new Set<string>();
+        const candidates = fields()
+          .filter((field) => {
+            if (
+              field.matches(':disabled') ||
+              field.closest('[hidden],[inert]') ||
+              !field.getClientRects().length
+            )
+              return false;
+            if (field instanceof HTMLInputElement && field.type === 'radio') {
+              if (field.checked) return false;
+              if (field.name && radioGroups.has(field.name)) return false;
+              if (field.name) radioGroups.add(field.name);
+            }
+            return true;
+          })
+          .sort((a, b) => Number(b.type === 'range') - Number(a.type === 'range'));
+        let index = 0;
+
+        function visibleText() {
+          return document.body.innerText
+            .trim()
+            .replace(/[\t ]+/g, ' ')
+            .replace(/\n{3,}/g, '\n\n')
+            .slice(0, 1300);
+        }
+        function controlLabel(field: Field) {
+          const suffix =
+            field instanceof HTMLInputElement && field.type === 'radio' ? ' [' + field.value + ']' : '';
+          return (
+            (
+              field.getAttribute('aria-label') ||
+              (field.type === 'radio' ? field.name : '') ||
+              field.labels?.[0]?.textContent ||
+              field.name ||
+              field.id ||
+              '参数 ' + (index + 1)
+            )
+              .trim()
+              .replace(/\s+/g, ' ')
+              .slice(0, 70) + suffix
+          );
+        }
+        function move(field: Field) {
+          try {
+            if (field instanceof HTMLSelectElement) {
+              const options = Array.from(field.options);
+              const next = options.findIndex(
+                (option, i) =>
+                  i !== field.selectedIndex && !option.disabled && !option.closest('optgroup:disabled'),
+              );
+              if (next < 0) return false;
+              field.selectedIndex = next;
+            } else if (field.type === 'radio' || field.type === 'checkbox') {
+              field.checked = !field.checked;
+            } else {
+              const before = field.value;
+              try {
+                const stride =
+                  field.type === 'range' && field.max && field.step !== 'any'
+                    ? Math.max(
+                        1,
+                        Math.round((Number(field.max) - Number(field.min || 0)) / Number(field.step || 1) / 4),
+                      )
+                    : 1;
+                field.stepUp(stride);
+              } catch {
+                // A step of "any" needs an explicit native value assignment.
+              }
+              if (field.value === before) {
+                try {
+                  field.stepDown();
+                } catch {
+                  // Try the other direction below for ranges without a step.
+                }
+              }
+              if (field.value === before) {
+                const value = Number(before);
+                field.value = String(value + 1);
+                if (field.value === before || !field.value) field.value = String(value - 1);
+              }
+            }
+          } catch {
+            return false;
+          }
+          return true;
+        }
+        function rangeReadout(field: Field) {
+          if (!(field instanceof HTMLInputElement) || field.type !== 'range' || !field.id) return '';
+          const outputs = Array.from(document.querySelectorAll<HTMLOutputElement>('output[for]')).filter(
+            (output) => output.htmlFor.contains(field.id) && output.getClientRects().length,
+          );
+          return outputs.length === 1 ? outputs[0].innerText.trim().slice(0, 600) : '';
+        }
+        function displayedNumber(text: string) {
+          const match = text.replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+          return match ? Number(match[0]) : NaN;
+        }
+        function wait(callback: () => void, delay: number) {
+          setTimeout(callback, Math.min(delay, Math.max(0, 1250 - (performance.now() - started))));
+        }
+        function finish() {
+          if (failed) return;
+          window.removeEventListener('error', fail);
+          window.removeEventListener('unhandledrejection', fail);
+          send({ type: 'checked', samples: samples.slice(0, 4) });
+        }
+        function probeNext() {
+          if (failed) return;
+          const field = candidates[index++];
+          if (!field || samples.length >= 4) {
+            wait(finish, 160);
+            return;
+          }
+          const beforeReadout = rangeReadout(field);
+          const before = checkable(field) ? String(field.checked) : field.value;
+          if (!move(field)) {
+            probeNext();
+            return;
+          }
+          const after = checkable(field) ? String(field.checked) : field.value;
+          if (before === after) {
+            probeNext();
+            return;
+          }
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+          field.dispatchEvent(new Event('change', { bubbles: true }));
+          wait(() => {
+            if (failed) return;
+            const afterText = visibleText();
+            const afterReadout = rangeReadout(field);
+            // Only a directly linked, integral range readout is conclusive. A static
+            // canvas/SVG, rounded display or manual calculation remains for the host
+            // to judge rather than being rejected because unrelated DOM was idle.
+            if (
+              field instanceof HTMLInputElement &&
+              field.type === 'range' &&
+              !document.querySelector('button,input[type=submit],form') &&
+              beforeReadout &&
+              beforeReadout === afterReadout &&
+              Number.isInteger(Number(before)) &&
+              Number.isInteger(Number(after)) &&
+              displayedNumber(beforeReadout) === Number(before) &&
+              displayedNumber(afterReadout) !== Number(after)
+            ) {
+              failed = true;
+              send({ type: 'error', kind: 'inert' });
+              return;
+            }
+            samples.push({
+              control: (controlLabel(field) + ': ' + before.slice(0, 50) + ' → ' + after.slice(0, 50)).slice(
+                0,
+                180,
+              ),
+              text: afterText,
+            });
+            probeNext();
+          }, 260);
+        }
+        wait(() => {
+          if (failed) return;
+          if (!document.body.getBoundingClientRect().height) return fail();
+          // Provide input settings, not calculated output, for the independent estimate.
+          const initial = fields()
+            .filter(
+              (f) =>
+                !f.matches(':disabled') &&
+                !f.closest('[hidden]') &&
+                (f.type !== 'radio' || (f as HTMLInputElement).checked),
+            )
+            .slice(0, 5)
+            .map((f) => {
+              const label = f.getAttribute('aria-label') || f.name || f.id || f.type;
+              const value = f.type === 'checkbox' ? String((f as HTMLInputElement).checked) : f.value;
+              return label.slice(0, 28) + '=' + value.slice(0, 18);
+            });
+          samples.push({ control: ('初始画面 ' + initial.join('，')).slice(0, 120), text: visibleText() });
+          probeNext();
+        }, 80);
         return;
       }
       window.addEventListener('input', update, true);

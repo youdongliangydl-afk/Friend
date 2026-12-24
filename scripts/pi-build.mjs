@@ -108,6 +108,15 @@ try {
 
 // Snapshot every potential source file before invoking esbuild. Later retain the full
 // Pi source and scripts, plus the actual imported source files outside src/pi.
+// npm can unpack node-pty's macOS spawn helper without its execute bits.
+// Verify the pinned package and real path before fixing the development copy.
+if (process.platform === 'darwin') {
+  const helper = await verifiedEntry(
+    'node-pty',
+    join(root, 'node_modules', 'node-pty', 'prebuilds', 'darwin-' + process.arch, 'spawn-helper'),
+  );
+  if (!((await stat(helper)).mode & 0o100)) await chmod(helper, 0o755);
+}
 const before = await sourceInputs(root, [], true);
 const shared = {
   absWorkingDir: root,

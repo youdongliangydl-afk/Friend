@@ -44,8 +44,7 @@ function parseReceipt(text: string): Receipt | undefined {
   if (Object.keys(parsed).length !== RECEIPT_KEYS.length) return undefined;
   if (!RECEIPT_KEYS.every((key) => Object.prototype.hasOwnProperty.call(parsed, key))) return undefined;
   const { path, sha256, size, offset, content } = parsed;
-  if (typeof path !== 'string' || !path || typeof sha256 !== 'string' || !SHA256.test(sha256))
-    return undefined;
+  if (typeof path !== 'string' || !path || typeof sha256 !== 'string' || !SHA256.test(sha256)) return undefined;
   if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined;
   if (offset !== 0) return undefined;
   if (typeof content !== 'string') return undefined;
@@ -100,7 +99,7 @@ function withText(message: AgentMessage, original: unknown, text: string): Agent
  * remembered, so any intervening user/system message, non-read result, failure, truncated
  * or paginated read, or different file version breaks reuse (A -> B -> A never reuses A).
  */
-export function compactReadEvidence(messages: AgentMessage[]): AgentMessage[] {
+export function compactReadEvidence(messages: AgentMessage[], scope?: readonly string[]): AgentMessage[] {
   let evidence: Evidence | undefined;
   const output: AgentMessage[] = [];
   let changed = false;
@@ -131,9 +130,7 @@ export function compactReadEvidence(messages: AgentMessage[]): AgentMessage[] {
     const text = singleText(raw.content);
     const callId = typeof raw.toolCallId === 'string' && raw.toolCallId ? raw.toolCallId : undefined;
     const receipt =
-      raw.isError === true || callId === undefined || text === undefined
-        ? undefined
-        : parseReceipt(text);
+      raw.isError === true || callId === undefined || text === undefined ? undefined : parseReceipt(text);
     if (!receipt || text === undefined || callId === undefined || !verified(raw.details, receipt)) {
       // Failed, incomplete, paginated, image or malformed reads break reuse and are not kept.
       evidence = undefined;
@@ -154,7 +151,17 @@ export function compactReadEvidence(messages: AgentMessage[]): AgentMessage[] {
 
     // First full receipt for this content becomes the only retained reference (bounded to one).
     evidence = { ...receipt, toolCallId: callId };
-    output.push(message);
+    // Help a scoped child distinguish a full small document from a partial page.
+    // Only annotate the model-facing copy. Never alter the saved file receipt or
+    // let the parent see file content outside the child's own answer.
+    if (
+      scope?.includes(receipt.path) &&
+      Buffer.byteLength(receipt.content) === receipt.size &&
+      createHash('sha256').update(receipt.content).digest('hex') === receipt.sha256
+    ) {
+      output.push(withText(message, raw.content, JSON.stringify({ ...receipt, complete: true })));
+      changed = true;
+    } else output.push(message);
   }
 
   return changed ? output : messages;
@@ -165,22 +172,31 @@ export function compactReadEvidence(messages: AgentMessage[]): AgentMessage[] {
  * Never forward the underlying file, later activity, or the child's reasoning.
  */
 export function readCoverage(messages: readonly Message[], replyId: string, paths: readonly string[]) {
-  const end = messages.findIndex(m => m.role === 'assistant' && m.entryId === replyId);
+  const end = messages.findIndex((m) => m.role === 'assistant' && m.entryId === replyId);
   if (end < 0) return;
   const last = new Map<string, boolean>();
   for (let i = end - 1; i >= 0; i--) {
     const step = messages[i];
     if (step.role === 'user') {
-      const complete = paths.filter(path => last.get(path));
-      return { complete, unconfirmed: paths.filter(path => !last.get(path)) };
+      const complete = paths.filter((path) => last.get(path));
+      return { complete, unconfirmed: paths.filter((path) => !last.get(path)) };
     }
     if (step.role !== 'tool' || step.tool !== 'read') continue;
     const path = step.file ?? step.targetPath;
     if (!path || !paths.includes(path) || last.has(path)) continue;
     const item = parseReceipt(step.text);
-    last.set(path, !!item && !step.priorWorkspace && !step.error && !step.running && !step.truncated &&
-      step.outcome === 'ok' && item.path === path && step.hash === item.sha256 &&
-      Buffer.byteLength(item.content) === item.size &&
-      createHash('sha256').update(item.content).digest('hex') === item.sha256);
+    last.set(
+      path,
+      !!item &&
+        !step.priorWorkspace &&
+        !step.error &&
+        !step.running &&
+        !step.truncated &&
+        step.outcome === 'ok' &&
+        item.path === path &&
+        step.hash === item.sha256 &&
+        Buffer.byteLength(item.content) === item.size &&
+        createHash('sha256').update(item.content).digest('hex') === item.sha256,
+    );
   }
 }

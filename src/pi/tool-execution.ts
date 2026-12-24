@@ -1,3 +1,4 @@
+import type { Usage } from '@earendil-works/pi-ai';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Check } from 'typebox/value';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
@@ -11,6 +12,7 @@ export const path = text(4096);
 export const jsonObject = Type.Record(Type.String(), Type.Unknown());
 
 type Outcome = {
+  usage?: Usage;
   message: string;
   details?: Omit<PiToolReceipt, 'tool' | 'callId' | 'status'>;
   images?: { data: string; mimeType: string }[];
@@ -21,6 +23,7 @@ export class ToolFailure extends Error {
     message: string,
     readonly status: PiToolReceipt['status'] = 'error',
     readonly details?: Record<string, unknown>,
+    readonly usage?: Usage,
   ) {
     super(message);
   }
@@ -80,6 +83,7 @@ export function toolFactory(
       async execute(callId, input, providedSignal) {
         const signal = providedSignal ?? new AbortController().signal;
         let receipt: PiToolReceipt;
+        let usage: Usage | undefined;
         let message: string;
         let images: { data: string; mimeType: string }[] = [];
         try {
@@ -89,8 +93,10 @@ export function toolFactory(
           const result = await execute(callId, input, signal);
           receipt = { ...result.details, tool: name, callId, status: 'ok' };
           message = result.message;
+          usage = result.usage;
           images = result.images ?? [];
         } catch (error) {
+          if (error instanceof ToolFailure) usage = error.usage;
           const details = error instanceof ToolFailure ? error.details : undefined;
           const status =
             error instanceof ToolFailure
@@ -107,18 +113,18 @@ export function toolFactory(
           await options.onReceipt?.(structuredClone(receipt));
         } catch (error) {
           // Returning a successful write without its required host-side receipt would be misleading.
-          const errorMessage = '宿主无法保存工具回执：' + (error instanceof Error ? error.message : String(error));
+          const errorMessage =
+            '宿主无法保存工具回执：' + (error instanceof Error ? error.message : String(error));
           receipt = { ...receipt, status: 'unknown', error: errorMessage };
           message = `${message}\n${errorMessage}`;
         }
         return {
           content: [
             { type: 'text' as const, text: message },
-            ...(receipt.status === 'ok'
-              ? images.map((image) => ({ type: 'image' as const, ...image }))
-              : []),
+            ...(receipt.status === 'ok' ? images.map((image) => ({ type: 'image' as const, ...image })) : []),
           ],
           details: receipt,
+          ...(usage && { usage }),
           isError: receipt.status !== 'ok',
         };
       },

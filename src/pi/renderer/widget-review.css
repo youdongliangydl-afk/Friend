@@ -1,0 +1,48 @@
+.pi-widget-review {
+  min-width: 0;
+  margin-top: 9px;
+  color: var(--pi-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.pi-widget-review summary {
+  width: fit-content;
+  max-width: 100%;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pi-widget-review summary:hover {
+  color: var(--pi-ink);
+}
+.pi-widget-review summary:focus-visible {
+  outline: 2px solid var(--pi-secondary);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+.pi-widget-review summary::marker {
+  color: var(--pi-secondary);
+}
+.pi-widget-review-repaired {
+  margin-left: 7px;
+  opacity: 0.85;
+}
+.pi-widget-review-details {
+  padding: 5px 0 0 18px;
+}
+.pi-widget-review-details p {
+  margin: 0;
+}
+.pi-widget-review-details ul {
+  margin: 4px 0 0;
+  padding-left: 15px;
+}
+.pi-widget-review-details li {
+  margin-top: 3px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .pi-widget-review-details {
+    padding-left: 15px;
+  }
+}

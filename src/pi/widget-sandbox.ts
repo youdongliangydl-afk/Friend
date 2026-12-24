@@ -1,5 +1,5 @@
 import { MessageChannelMain, protocol, session, type WebContents } from 'electron';
-import { widgetURL, widgetLimit, type WidgetSpec } from './widget';
+import { widgetURL, widgetLimit, widgetSamples, type WidgetSpec } from './widget';
 import { bootCard } from './widget-runtime';
 
 const scheme = 'friend-widget';
@@ -70,8 +70,7 @@ export function guardCardNavigation(contents: WebContents) {
 }
 
 // Verify the generated program in the same sandbox as the eventual card. No
-// tool or IPC channel is exposed to that frame. Only a host-defined outcome
-// (never script output) can reach the model.
+// desktop API is exposed. Only bounded samples from the fresh, synthetic run are returned.
 export async function testCard(contents: WebContents | undefined, html: string, signal: AbortSignal) {
   if (!contents || contents.isDestroyed()) return; // A background session can outlive its window.
   signal.throwIfAborted();
@@ -97,7 +96,7 @@ export async function testCard(contents: WebContents | undefined, html: string, 
         reject(err);
       }
     });
-    if (status === 'ok') return;
+    if (Array.isArray(status)) return widgetSamples(status);
     signal.throwIfAborted();
     const cause =
       status === 'inert'

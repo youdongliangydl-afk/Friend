@@ -1651,7 +1651,7 @@ function ToolTrace({
         .map((m) => m.tool === 'show_ui' ? (
           <GeneratedUI key={m.id} sessionId={view.session.id} message={m} onDraft={onDraft} />
         ) : m.widget ? (
-          <LivingCard key={m.id} spec={m.widget} sessionId={view.session.id} messageId={m.id} onDraft={onDraft} />
+          <LivingCard key={m.id} spec={m.widget} review={m.widgetReview} sessionId={view.session.id} messageId={m.id} onDraft={onDraft} />
         ) : <p key={m.id}>{m.text}</p>)}
       {live && <LivePlan messages={messages} />}
       {messages.some((m) => m.resultStatus === 'empty' && (m.searchAttempts?.length ?? 0) < 2) && (

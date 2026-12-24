@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useId, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
-import type { WidgetSpec } from '../widget';
+import { WidgetReview } from './WidgetReview';
+import type { WidgetSpec, WidgetReviewResult } from '../widget';
 import { WidgetFrame, savedControls } from './WidgetFrame';
 import './living-card.css';
 
@@ -12,11 +13,13 @@ interface FrameState {
 
 export function LivingCard({
   spec,
+  review,
   sessionId,
   messageId,
   onDraft,
 }: {
   spec: WidgetSpec;
+  review?: WidgetReviewResult;
   sessionId: string;
   messageId: string;
   onDraft?: (text: string) => void;
@@ -137,7 +140,7 @@ export function LivingCard({
             >
               <Icon name="file" size={14} /> {save || '保存'}
             </button>
-            <button type="button" data-living-reset onClick={reload}>
+            <button type="button" data-living-reset disabled={!frameState.ready && !hasError} onClick={reload}>
               <Icon name="history" size={14} /> 重置
             </button>
             <button
@@ -174,6 +177,7 @@ export function LivingCard({
             onEscape={() => setExpanded(false)}
           />
         </div>
+        {!hasError && review && <WidgetReview review={review} />}
         {hasError && (
           <div className="pi-living-card-error" role="alert">
             <p>交互内容暂时无法载入，请重新加载。</p>

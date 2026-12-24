@@ -9,7 +9,7 @@ import type {
 import { safeReadTargetPath, type CompactionInfo, type Message, type SearchAttempt } from './shared';
 import type { ToWorker } from './wire';
 import { sessionMetrics } from './session-metrics';
-import { readWidget } from './widget';
+import { readWidget, widgetReviewResult } from './widget';
 import { readQuote } from './message-quote';
 
 // Import only types here. The Electron host can display an inactive session without starting Pi.
@@ -221,7 +221,7 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     role: 'tool',
     tool: message.toolName,
     ...(message.toolName === 'show_widget' && !message.isError && extra.status === 'ok' &&
-      { widget: readWidget(extra.widget) }),
+      { widget: readWidget(extra.widget), widgetReview:widgetReviewResult(extra.widgetReview) }),
     callId: message.toolCallId,
     error: message.isError,
     outcome: extra.status,

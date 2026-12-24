@@ -132,7 +132,7 @@ function combine(left: Formula, right: Formula, operator: string): Formula {
 }
 
 /** Parse arithmetic against the card's slider IDs. Every executable operation is defined here. */
-function compileFormula(source: string, ids: readonly string[]): Formula {
+export function compileFormula(source: string, ids: readonly string[]): Formula {
   let offset = 0;
   function whitespace() {
     while (offset < source.length && /\s/.test(source[offset])) offset++;
