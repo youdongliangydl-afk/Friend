@@ -1,0 +1,132 @@
+.pi-copy-menu {
+  position: relative;
+  width: 100%;
+  -webkit-app-region: no-drag;
+}
+
+.pi-copy-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pi-ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+  -webkit-app-region: no-drag;
+  transition: background-color 0.12s ease;
+}
+
+.pi-copy-trigger:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--pi-fill);
+  outline: none;
+}
+
+.pi-copy-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--pi-secondary);
+}
+
+.pi-copy-trigger:is(:hover, :focus-visible, [aria-expanded='true']) .pi-copy-glyph {
+  color: var(--pi-ink);
+}
+
+.pi-copy-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pi-copy-chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--pi-muted);
+}
+
+.pi-copy-trigger[aria-expanded='true'] .pi-copy-chevron {
+  color: var(--pi-secondary);
+}
+
+.pi-copy-submenu {
+  position: fixed;
+  z-index: 80;
+  visibility: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  box-sizing: border-box;
+  min-width: min(210px, calc(100vw - 32px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  box-shadow:
+    var(--pi-shadow),
+    0 12px 32px light-dark(#00000014, #00000066);
+  -webkit-app-region: no-drag;
+}
+
+.pi-copy-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 27px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 17px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+  -webkit-app-region: no-drag;
+  transition: background-color 0.12s ease;
+}
+
+.pi-copy-item:is(:hover, :focus-visible) {
+  background: var(--pi-fill);
+  outline: none;
+}
+
+.pi-copy-item-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pi-copy-shortcut {
+  flex: none;
+  margin-left: auto;
+  color: var(--pi-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.pi-copy-item:is(:hover, :focus-visible) .pi-copy-shortcut {
+  color: var(--pi-secondary);
+}

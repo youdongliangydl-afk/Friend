@@ -1,0 +1,232 @@
+.doro-voice {
+  --doro-voice-green: light-dark(#14664f, #8bd7b9);
+  --doro-voice-green-soft: light-dark(#dff4eb, #193a30);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 0;
+  color: var(--pi-secondary);
+  font-family: inherit;
+}
+
+.doro-voice-mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 5px;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  color: var(--pi-secondary);
+}
+
+.doro-voice-continuous {
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.doro-voice-mic svg {
+  display: block;
+  flex: none;
+}
+
+.doro-voice-mic:hover:not(:disabled),
+.doro-voice-continuous:hover:not(:disabled) {
+  color: var(--doro-voice-green);
+  background: var(--doro-voice-green-soft);
+}
+
+.doro-voice-mic:focus-visible,
+.doro-voice-continuous:focus-visible,
+.doro-voice-panel button:focus-visible,
+.doro-voice-error button:focus-visible {
+  outline: 2px solid var(--doro-voice-green);
+  outline-offset: 2px;
+}
+
+.doro-voice-mic.is-recording,
+.doro-voice-mic.is-recording:disabled,
+.doro-voice-continuous.is-active {
+  color: var(--doro-voice-green);
+  background: var(--doro-voice-green-soft);
+  border-color: color-mix(in srgb, var(--doro-voice-green) 24%, var(--pi-line));
+  opacity: 1;
+}
+
+.doro-voice-panel {
+  position: absolute;
+  z-index: 30;
+  right: -4px;
+  bottom: calc(100% + 9px);
+  width: 312px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 11px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  box-shadow: 0 8px 26px color-mix(in srgb, var(--pi-ink) 9%, transparent);
+  animation: doro-voice-enter 150ms ease-out;
+}
+
+.doro-voice-heading {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+}
+
+.doro-voice-indicator {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--doro-voice-green);
+  box-shadow: 0 0 0 3px var(--doro-voice-green-soft);
+  animation: doro-voice-pulse 1.7s ease-in-out infinite;
+}
+
+.doro-voice-indicator.is-stopping {
+  animation: none;
+}
+
+.doro-voice-status {
+  flex: none;
+  color: var(--pi-ink);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+
+.doro-voice-time {
+  flex: none;
+  margin-left: 2px;
+  color: var(--doro-voice-green);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.doro-voice-time.is-ending-soon {
+  font-weight: 600;
+}
+
+.doro-voice-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.doro-voice-actions button {
+  min-height: 27px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.doro-voice-cancel,
+.doro-voice-skip {
+  color: var(--pi-secondary);
+}
+
+.doro-voice-stop {
+  gap: 4px;
+  color: var(--doro-voice-green);
+  background: var(--doro-voice-green-soft);
+}
+
+.doro-voice-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--doro-voice-green) 13%, var(--pi-paper));
+}
+
+.doro-voice-hint {
+  margin: 7px 0 0;
+  color: var(--pi-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.doro-voice-error {
+  position: absolute;
+  z-index: 31;
+  right: -4px;
+  bottom: calc(100% + 9px);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: min(310px, calc(100vw - 24px));
+  padding: 10px 8px 10px 11px;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  color: var(--pi-danger);
+  background: var(--pi-paper);
+  box-shadow: var(--pi-shadow);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.doro-voice-error > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.doro-voice-error button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  justify-content: center;
+  margin: -3px -3px -3px 0;
+  padding: 4px;
+  color: var(--pi-muted);
+}
+
+@keyframes doro-voice-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+
+@keyframes doro-voice-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@container (max-width: 340px) {
+  .doro-voice-panel {
+    right: -2px;
+    width: 280px;
+    padding: 9px;
+  }
+
+  .doro-voice-heading {
+    gap: 4px;
+  }
+
+  .doro-voice-actions button {
+    padding-inline: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doro-voice-panel,
+  .doro-voice-indicator {
+    animation: none;
+  }
+}

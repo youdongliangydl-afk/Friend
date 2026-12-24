@@ -1,0 +1,51 @@
+.pwb-jobs {
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.pwb-job {
+  padding: 9px 10px;
+  margin: 6px 0;
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.pwb-job-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+  color: var(--pi-secondary);
+}
+.pwb-job-controls > span {
+  margin-right: auto;
+}
+.pwb-job-controls > span[data-status='running'] {
+  color: light-dark(#32775b, #8ed4b8);
+}
+.pwb-job-controls .pwb-job-stop,
+.pwb-job-controls > span:is([data-status='failed'], [data-status='timeout']) {
+  color: light-dark(#a43b28, #f4a194);
+}
+.pwb-job-controls button:hover {
+  background: var(--pi-fill);
+  border-radius: 5px;
+}
+.pwb-job code {
+  white-space: pre-wrap;
+}
+.pwb-job small {
+  display: block;
+  margin-top: 6px;
+  color: var(--pi-muted);
+}
+.pwb-job pre {
+  overflow: auto;
+  max-height: 230px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--pi-fill);
+  white-space: pre-wrap;
+  user-select: text;
+}

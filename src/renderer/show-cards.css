@@ -1,0 +1,130 @@
+/* 展示型卡片：工作区图片与 ECharts 交互图表。只使用语义 token，随浅色/深色自适应。 */
+.show-card {
+  box-sizing: border-box;
+  max-width: 720px;
+  margin: 10px 0;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+}
+.show-card + .show-card { margin-top: 8px; }
+
+/* 图片卡片 */
+.show-image-card { display: flex; flex-direction: column; gap: 8px; }
+.show-image-trigger {
+  display: block;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: zoom-in;
+}
+.show-image {
+  display: block;
+  max-width: 100%;
+  max-height: 420px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 8px;
+}
+.show-image-skeleton {
+  height: 160px;
+  border-radius: 8px;
+  background: linear-gradient(100deg, var(--surface-sunken) 32%, var(--surface-hover) 50%, var(--surface-sunken) 68%);
+  background-size: 220% 100%;
+}
+.show-image-caption {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--muted);
+  font-size: calc(12px * var(--fs-ui, 1));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.show-card-status {
+  margin: 0;
+  padding: 2px;
+  color: var(--muted);
+  font-size: calc(12px * var(--fs-ui, 1));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.show-image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--scrim);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  cursor: zoom-out;
+}
+.show-image-lightbox img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: var(--shadow-3);
+  cursor: default;
+}
+
+/* 图表卡片 */
+.show-chart-card { display: flex; flex-direction: column; gap: 6px; }
+.show-chart-header { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.show-chart-title {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  font-size: calc(13px * var(--fs-ui, 1));
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.show-chart-copy {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: calc(11px * var(--fs-ui, 1));
+  cursor: pointer;
+}
+.show-chart-copy:hover { background: var(--surface-hover); color: var(--ink); }
+.show-chart-host { width: 100%; height: 320px; min-width: 0; }
+.show-chart-host[hidden] { display: none; }
+.show-chart-fallback { display: flex; flex-direction: column; gap: 6px; }
+.show-chart-option {
+  margin: 0;
+  max-height: 320px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font: calc(11px * var(--fs-code, 1))/1.5 var(--mono);
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@keyframes show-card-sweep {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .show-image-skeleton { animation: show-card-sweep 1.4s ease-in-out infinite; }
+}
+@media print {
+  .show-chart-copy { display: none; }
+  .show-image-lightbox { display: none; }
+}

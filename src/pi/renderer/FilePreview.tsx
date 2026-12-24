@@ -1,0 +1,175 @@
+import { fileViewport, scrollToRange } from './reveal-search';
+import { Icon } from '../../renderer/Icons';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import type { FileSpot } from './ProjectMatches';
+import { Markdown } from '../../renderer/ui';
+import type { DesktopPreferences } from '../preferences';
+import './file-preview.css';
+
+export const BrowserLinkContext = createContext<
+  ((sessionId: string, url: string) => Promise<void>) | undefined
+>(undefined);
+
+// The caller supplies exactly one frozen version. Copy never reopens a newer disk file.
+export function FilePreview({
+  sessionId,
+  path,
+  text,
+  prefs,
+  className,
+  memory,
+  location,
+  reveal,
+  treeButton,
+  onMemoryChange,
+  spot,
+  version,
+  staleMatch,
+}: {
+  spot?: FileSpot;
+  version?: string;
+  staleMatch?: boolean;
+  location?: ReactNode;
+  reveal?: () => void;
+  treeButton?: ReactNode;
+  sessionId: string;
+  path: string;
+  text: string;
+  prefs: DesktopPreferences;
+  className?: string;
+  memory?: { source?: boolean };
+  onMemoryChange?: () => void;
+}) {
+  const followLink = useContext(BrowserLinkContext);
+  const [source, setMode] = useState(spot ? true : (memory?.source ?? !prefs.markdownPreview));
+  const raw = useRef<HTMLPreElement>(null);
+  const fileKey = JSON.stringify([sessionId, path, version]);
+  useLayoutEffect(() => {
+    if (spot) setMode(true);
+  }, [spot]);
+  useLayoutEffect(() => {
+    const pre = raw.current;
+    if (!pre || !spot) return;
+    let offset = spot.column - 1;
+    const breaks = /\r\n?|\n/g;
+    for (let n = 1; n < spot.line; n++) {
+      if (!breaks.exec(text)) return;
+      offset = breaks.lastIndex + spot.column - 1;
+    }
+    // Workbench lines may be individual spans or a single large text node.
+    const nodes = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    let node = nodes.nextNode() as Text | null;
+    while (node && offset >= node.length) {
+      offset -= node.length;
+      node = nodes.nextNode() as Text | null;
+    }
+    if (!node || offset + spot.length > node.length) return;
+    const match = document.createRange();
+    match.setStart(node, offset);
+    match.setEnd(node, offset + spot.length);
+    if (match.toString() !== spot.text.slice(spot.start, spot.start + spot.length)) return;
+    CSS.highlights.set('pi-project-current', new Highlight(match));
+    const frame = requestAnimationFrame(() => scrollToRange(fileViewport(pre), match));
+    return () => {
+      cancelAnimationFrame(frame);
+      CSS.highlights.delete('pi-project-current');
+    };
+  }, [spot, source, text]);
+  function setSource(value: boolean) {
+    if (memory) memory.source = value;
+    setMode(value);
+    onMemoryChange?.();
+  }
+  const [notice, tell] = useState('');
+  const rich = /\.(?:md|markdown|mdown)$/i.test(path) && text.length <= 180000;
+  useEffect(() => {
+    if (notice) {
+      const timer = setTimeout(() => tell(''), 2300);
+      return () => clearTimeout(timer);
+    }
+  }, [notice]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      tell('已复制');
+    } catch {
+      tell('复制失败，请手动选择');
+    }
+  }
+  return (
+    <>
+      <div className="file-reading-tools">
+        {location}
+        <span role="status">{notice}</span>
+        {rich && (
+          <div role="group" aria-label="阅读方式">
+            <button title="预览" aria-label="预览" aria-pressed={!source} onClick={() => setSource(false)}>
+              <Icon name="eye" size={17} />
+            </button>
+            <button title="源码" aria-label="源码" aria-pressed={source} onClick={() => setSource(true)}>
+              <Icon name="source" size={17} />
+            </button>
+          </div>
+        )}
+        <button aria-label="复制全文" onClick={() => void copy()} title="复制当前版本的原文">
+          <Icon name="copy" size={17} />
+        </button>
+        {reveal && (
+          <button
+            className="pwb-reveal"
+            title="在 Finder 中显示当前磁盘文件"
+            aria-label="在 Finder 中显示当前磁盘文件"
+            onClick={reveal}
+          >
+            <Icon name="folder" size={16} /> Finder
+          </button>
+        )}
+        {treeButton}
+      </div>
+      {staleMatch && (
+        <span className="pi-search-stale" role="status">
+          文件已更新，显示当前内容。请刷新搜索结果后重新定位。
+        </span>
+      )}
+      {rich && !source ? (
+        <div data-read-file={fileKey} className={'file-reading ' + (className ?? '')}>
+          {text ? (
+            <Markdown
+              text={text}
+              onOpenUrl={(url) =>
+                void (followLink ? followLink(sessionId, url) : window.friendPi.open(sessionId, url)).catch(
+                  () => tell('无法打开这个链接'),
+                )
+              }
+            />
+          ) : (
+            '文件为空'
+          )}
+        </div>
+      ) : (
+        <pre
+          data-read-file={fileKey}
+          ref={raw}
+          className={'file-source ' + (className ?? '')}
+          data-wrap={prefs.wrapFiles}
+        >
+          {text && text.length < 180000 && text.split('\n', 2001).length <= 2000
+            ? text.match(/[^\n]*\n|[^\n]+$/g)?.map((line, i) => (
+                <span className="pi-code-line" key={i} data-n={i + 1}>
+                  {line}
+                </span>
+              ))
+            : text || '文件为空'}
+        </pre>
+      )}
+    </>
+  );
+}

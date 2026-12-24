@@ -1,0 +1,288 @@
+.pi-checkpoint-summary {
+  margin: 6px 0;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 8px;
+  font-size: 12px;
+  overflow: hidden;
+}
+
+.pi-checkpoint-summary > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 5px 10px;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.pi-checkpoint-summary > summary::-webkit-details-marker {
+  display: none;
+}
+
+.pi-checkpoint-summary > summary::before {
+  content: '›';
+  color: var(--text-tertiary, #888);
+  transition: transform 120ms ease;
+}
+
+.pi-checkpoint-summary[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.pi-checkpoint-summary > summary > strong {
+  margin-right: 2px;
+  font-weight: 600;
+}
+
+.pi-checkpoint-success {
+  color: var(--success, #26734d);
+}
+
+.pi-checkpoint-failed,
+.pi-checkpoint-error {
+  color: var(--danger, #b42318);
+}
+
+.pi-checkpoint-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.pi-checkpoint-copy button,
+.pi-checkpoint-filter button,
+.pi-checkpoint-more {
+  border: 0;
+  border-radius: 5px;
+  padding: 3px 7px;
+  color: var(--text-secondary, #666);
+  background: var(--background-secondary, #f3f3f3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pi-checkpoint-copy button:hover:not(:disabled),
+.pi-checkpoint-filter button:hover:not(:disabled),
+.pi-checkpoint-more:hover {
+  color: var(--text-primary, #222);
+  background: var(--background-hover, #e9e9e9);
+}
+
+.pi-checkpoint-copy button:disabled,
+.pi-checkpoint-filter button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.pi-checkpoint-summary button:focus-visible,
+.pi-checkpoint-summary summary:focus-visible {
+  outline: 2px solid var(--focus, #4c78c2);
+  outline-offset: 2px;
+}
+
+.pi-checkpoint-copy-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.pi-checkpoint-body {
+  padding: 0 10px 9px 29px;
+  border-top: 1px solid var(--border, #ddd);
+}
+
+.pi-checkpoint-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.pi-checkpoint-filter .pi-checkpoint-retry {
+  color: var(--text-primary, #222);
+}
+
+.pi-checkpoint-items {
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pi-checkpoint-items li {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(140px, 1.2fr);
+  gap: 3px 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-subtle, #eee);
+}
+
+.pi-checkpoint-items li:last-child {
+  border-bottom: 0;
+}
+
+.pi-checkpoint-path,
+.pi-checkpoint-result {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pi-checkpoint-path {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+
+.pi-checkpoint-result {
+  color: var(--text-secondary, #666);
+}
+
+.pi-checkpoint-error {
+  grid-column: 1 / -1;
+  margin: 1px 0 0;
+  max-height: 7.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pi-checkpoint-fields {
+  min-width: 0;
+}
+
+.pi-checkpoint-fields[open] {
+  grid-column: 1 / -1;
+}
+
+.pi-checkpoint-fields > summary {
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.pi-checkpoint-fields > summary::marker {
+  color: var(--text-tertiary, #888);
+}
+
+.pi-checkpoint-field-values {
+  max-height: 360px;
+  margin: 7px 0 2px;
+  padding: 3px 7px;
+  overflow: auto;
+  border: 1px solid var(--border-subtle, #eee);
+  border-radius: 5px;
+  background: var(--background-secondary, #fafafa);
+}
+
+.pi-checkpoint-field-values > div {
+  display: grid;
+  grid-template-columns: minmax(70px, 0.7fr) minmax(0, 1.3fr);
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border-subtle, #eee);
+}
+
+.pi-checkpoint-field-values > div:last-child {
+  border-bottom: 0;
+}
+
+.pi-checkpoint-field-values dt,
+.pi-checkpoint-field-values dd {
+  min-width: 0;
+  margin: 0;
+}
+
+.pi-checkpoint-field-name,
+.pi-checkpoint-field-value {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pi-checkpoint-field-name {
+  color: var(--text-secondary, #666);
+}
+
+.pi-checkpoint-field-value {
+  color: var(--text-primary, #222);
+}
+
+.pi-checkpoint-field-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.pi-checkpoint-field-flag {
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: var(--text-secondary, #666);
+  background: var(--background-hover, #e9e9e9);
+  font-size: 11px;
+  white-space: normal;
+}
+
+.pi-checkpoint-field-flag.is-missing,
+.pi-checkpoint-field-flag.is-truncated {
+  color: var(--warning, #8a5a00);
+}
+
+.pi-checkpoint-more {
+  display: block;
+  margin: 8px auto 0;
+}
+
+.pi-checkpoint-elapsed {
+  display: block;
+  margin-top: 5px;
+  color: var(--text-tertiary, #888);
+}
+
+@media (max-width: 600px) {
+  .pi-checkpoint-summary > summary {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  .pi-checkpoint-copy {
+    margin-left: 0;
+  }
+
+  .pi-checkpoint-body {
+    padding-left: 12px;
+  }
+
+  .pi-checkpoint-items li {
+    grid-template-columns: 1fr;
+  }
+
+  .pi-checkpoint-error {
+    grid-column: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-checkpoint-summary > summary::before {
+    transition: none;
+  }
+}
+
+.pi-checkpoint-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 6px 0;
+  color: var(--pi-secondary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.pi-checkpoint-totals b {
+  font-weight: 550;
+  color: var(--pi-ink);
+}

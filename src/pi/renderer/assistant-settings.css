@@ -1,0 +1,273 @@
+.pia-assistant-settings {
+  max-width: 880px;
+  margin: 0 auto;
+  padding-bottom: 24px;
+  color: var(--pi-ink);
+}
+.pia-settings-brand {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  color: var(--pia-green);
+  padding: 16px 0 8px;
+}
+.pia-settings-brand .pi-brand-mark {
+  width: 46px;
+  height: 46px;
+  color: var(--pia-green);
+}
+.pia-settings-brand h2 {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--pi-ink);
+  margin: 0;
+}
+.pia-setting-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 26px 8px 12px;
+}
+.pia-setting-heading h3 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0;
+}
+.pia-setting-heading button {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  gap: 4px;
+}
+.pia-setting-group {
+  border-radius: 15px;
+  padding: 0 17px;
+  background: var(--pi-surface);
+}
+.pia-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 53px;
+  padding: 10px 0;
+  font-size: 14px;
+}
+.pia-setting-row + .pia-setting-row {
+  border-top: 1px solid var(--pi-line);
+}
+.pia-setting-row > span {
+  min-width: 0;
+  font-weight: 500;
+  line-height: 1.55;
+}
+.pia-setting-row small,
+.pia-assistant-settings p {
+  font-weight: 400;
+  display: block;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--pi-secondary);
+  margin-top: 3px;
+}
+.pia-assistant-settings p {
+  margin: 10px 8px;
+}
+.pia-assistant-settings .pia-unlock-role {
+  margin: 0 5px 7px;
+  overflow-wrap: anywhere;
+  max-width: 95%;
+  white-space: normal;
+}
+.pia-assistant-settings [role='alert'] {
+  color: light-dark(#a42e30, #ffb8ae);
+}
+.pia-setting-row select {
+  min-width: 0;
+  flex: 0 0 min(48%, 242px);
+  max-width: 100%;
+  border: 1px solid transparent;
+  background-color: color-mix(in srgb, var(--pi-ink) 5%, var(--pi-surface));
+  color: var(--pi-ink);
+  text-overflow: ellipsis;
+  cursor: pointer;
+  padding: 7px 9px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+.pia-setting-row .pia-switch {
+  width: 33px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pi-ink) 18%, var(--pi-paper));
+  padding: 2px;
+}
+.pia-setting-row .pia-switch::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 2px #0002;
+  transition: transform 0.15s;
+}
+.pia-setting-row .pia-switch[aria-checked='true'] {
+  background: var(--pia-wash);
+}
+.pia-setting-row .pia-switch[aria-checked='true']::before {
+  transform: translateX(13px);
+}
+.pia-setting-row :disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+@container (max-width:440px) {
+  .pia-setting-row:has(select),
+  .pia-setting-row:has(.pmp-role) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+  .pia-setting-row select,
+  .pia-setting-row .pmp-role {
+    flex: auto;
+    width: 100%;
+  }
+  .pia-settings-brand {
+    padding: 6px 0 0;
+  }
+  .pia-setting-heading {
+    margin-top: 18px;
+  }
+}
+.pia-settings-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  margin: 14px 0 8px;
+  padding: 4px;
+}
+.pia-settings-tabs button {
+  flex: none;
+  padding: 8px 16px;
+  color: var(--pi-secondary);
+  border-radius: 7px;
+}
+.pia-settings-tabs button[aria-pressed='true'] {
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  font-weight: 550;
+}
+.pia-setting-row button.pia-binding-info {
+  display: inline-grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  line-height: 1;
+  vertical-align: 1px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--pi-muted);
+  font-weight: 600;
+}
+.pia-setting-row button.pia-binding-info:hover,
+.pia-setting-row button.pia-binding-info[aria-expanded='true'] {
+  color: var(--pi-ink);
+}
+
+.pia-plugin-filter button[aria-pressed='true'] {
+  background: var(--pi-surface);
+  box-shadow: 0 1px 4px #0001;
+  color: var(--pi-ink);
+  font-weight: 550;
+}
+.pia-plugin-toolbar {
+  margin: 14px 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pia-plugin-toolbar input {
+  min-width: 120px;
+  flex: 1;
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  padding: 7px 11px;
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.pia-plugin-add,
+.pia-plugin-filter {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.pia-plugin-filter {
+  background: var(--pi-fill);
+  border-radius: 9px;
+  padding: 3px;
+  gap: 2px;
+}
+.pia-plugin-filter button {
+  color: var(--pi-secondary);
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.pia-plugin-item + .pia-plugin-item {
+  border-top: 1px solid var(--pi-line);
+}
+.pia-plugin-info {
+  min-width: 0;
+  text-align: left;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-grow: 1;
+}
+.pia-plugin-info > span:last-child {
+  min-width: 0;
+}
+.pia-plugin-info strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-weight: 550;
+}
+.pia-plugin-icon {
+  display: grid;
+  place-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--pi-fill);
+  color: var(--pi-secondary);
+  font-size: 21px;
+  flex: 0 0 auto;
+}
+.pia-plugin-details {
+  padding: 0 0 14px 44px;
+  overflow-wrap: anywhere;
+}
+.pia-plugin-details p {
+  margin: 0 0 8px;
+}
+.pia-plugin-details button {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  margin-right: 10px;
+}
+.pia-plugin-details :disabled {
+  opacity: 0.6;
+}
+.pia-plugin-empty {
+  padding: 28px 0;
+  text-align: center;
+}

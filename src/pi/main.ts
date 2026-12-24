@@ -1,0 +1,1346 @@
+import { registerCardScheme, installCardSandbox, guardCardNavigation, testCard, standaloneCard } from './widget-sandbox';
+import { profileDirectory, priorProduct } from './profile-location';
+import { recentChats } from './secretary-sources';
+import { DoroVoiceService, nativeWindow } from './doro-native';
+import { install } from 'undici';
+import {
+  app,
+  BrowserWindow,
+  powerMonitor,
+  dialog,
+  ipcMain,
+  nativeImage,
+  shell,
+  session,
+  type IpcMainInvokeEvent,
+} from 'electron';
+import { join, isAbsolute, relative } from 'node:path';
+import { mkdirSync, realpathSync, lstatSync, statSync, readdirSync, rmdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { PiHost, textError } from './host';
+import { active } from './catalog';
+import { createPiSettings } from './settings';
+import { searchMessages } from './search';
+import { searchProject } from './project-search';
+import { createWallpaperService } from './wallpaper';
+import { resolveAgentProfile } from './agent-profiles';
+import { createAppPresence } from './app-presence';
+import { createPiBrowser } from './browser';
+import { createBrowserSettings, validateBrowserClearOptions } from './browser-settings';
+import { buildSessionMarkdown, sessionExportFilename } from './session-export';
+import { scanStorage, canArchiveStorageSession } from './storage';
+import { CaptureCache } from './capture-cache';
+import { DraftAttachmentStore } from './draft-attachments';
+import { registerCaptures } from './capture-desktop';
+import { SuggestionService } from './suggestion-service';
+import { PiTerminals } from './terminal';
+import { Coordinator } from './coordinator';
+import { DesktopActions } from './desktop-actions';
+import { createInteractivePiBrowser } from './interactive-browser';
+import { installVoiceAssets, voiceAssetsReady } from './voice-assets';
+import { rasterMime } from '../desktop/media';
+import { WorkspaceFiles } from '../tools/files';
+import { readWorkspaceDocument } from './document-preview';
+import { assertPublicUrl, parseWebUrl } from '../web/fetch';
+import type { Action, Snapshot } from './shared';
+import type { McpServerStatus } from '../mcp/types';
+import {
+  deliveryDocumentBytesAllowed,
+  isDeliveryDocumentPath,
+  deliveryReceiptComplete,
+} from './delivery-document';
+
+// Isolated Computer Use runs must not bring the test client to the user's desktop.
+const hiddenTest =
+  process.env.FRIEND_ISOLATED_TEST === '1' &&
+  !!process.env.FRIEND_PI_DATA_DIR &&
+  process.argv.includes('--friend-hidden-test');
+if (hiddenTest && process.platform === 'darwin') app.setActivationPolicy('prohibited');
+const startupMarks =
+  process.env.FRIEND_ISOLATED_TEST === '1' &&
+  process.env.FRIEND_PI_TIMING === '1' &&
+  process.env.FRIEND_PI_DATA_DIR
+    ? new Set<string>()
+    : undefined;
+function markStartup(stage: string) {
+  if (!startupMarks || startupMarks.has(stage)) return;
+  startupMarks.add(stage);
+  console.log('FRIEND_STARTUP ' + JSON.stringify({ stage, at: Date.now() }));
+}
+install();
+registerCardScheme();
+markStartup('main');
+process.umask(0o077);
+const support = app.getPath('appData');
+const requested = profileDirectory(support, process.env.FRIEND_PI_DATA_DIR || process.env.FOREST_PI_DATA_DIR);
+// On upgrade, initialize Electron's macOS secure storage under the profile's original name.
+// Set the public app name before menus, windows and the tray are created. No key is exported.
+if (process.platform === 'darwin' && requested === join(support, priorProduct)) {
+  app.setName(priorProduct);
+  app.once('will-finish-launching', () => app.setName('Friend'));
+}
+app.once('ready', () => app.setName('Friend'));
+if (!isAbsolute(requested)) throw Error('FRIEND_PI_DATA_DIR 必须是绝对目录');
+mkdirSync(requested, { recursive: true, mode: 0o700 });
+const root = realpathSync.native(requested);
+app.setPath('userData', root);
+app.setPath('sessionData', join(root, 'chromium'));
+const entry = join(__dirname, 'index.html');
+const trusted = pathToFileURL(entry).href;
+const browsing = createBrowserSettings(root);
+const interactive = createInteractivePiBrowser(browsing);
+const browser = createPiBrowser(browsing);
+let captures: CaptureCache;
+let draftAttachments: DraftAttachmentStore;
+let suggestions: SuggestionService;
+const terminals = new PiTerminals(
+  (id) => {
+    const s = host.catalog.get(id);
+    if (s.kind === 'assistant' || s.archived || realpathSync.native(s.workspace) !== s.workspace)
+      throw Error('请在有效的普通会话中打开终端');
+    return s.workspace;
+  },
+  (id, kind, data) => {
+    if (!closing && win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send('pi:terminalEvent', id, kind, data);
+  },
+);
+const doroVoice = new DoroVoiceService();
+let win: BrowserWindow | undefined, host: PiHost, settings: ReturnType<typeof createPiSettings>;
+let closing = false,
+  done = false,
+  desktop: DesktopActions,
+  coordinator: Coordinator;
+let rendererRegistered = false;
+let setupFailed = false;
+let quitWait: { finished: Promise<void>; finish: () => void } | undefined;
+let startupQuitNotice = false;
+const workspace = process.env.FRIEND_WORKSPACE ?? process.env.FOREST_WORKSPACE;
+const files = new Set<string>();
+const projects = new Set<string>();
+// Sessions with an in-flight project switch. Terminal start, rewind and a second
+// switch are rejected until the host commit or rollback has finished.
+const switching = new Set<string>();
+if (workspace && isAbsolute(workspace)) projects.add(realpathSync.native(workspace));
+
+let presence: ReturnType<typeof createAppPresence> | undefined;
+let presenceTimer: NodeJS.Timeout | undefined;
+function refreshPresence() {
+  presenceTimer = undefined;
+  if (!presence || closing) return;
+  const { menuBar = false, keepAwake = false, assistantEnabled = true } = settings.desktop();
+  let running = 0,
+    waiting = 0;
+  if (menuBar || keepAwake) {
+    for (const s of host.catalog.sessions.values()) {
+      if (s.archived) continue;
+      if (s.status === 'waiting') waiting++;
+      else if (active(s)) running++;
+    }
+  }
+  const scheduled = keepAwake && !running && coordinator.schedule.hasUpcoming();
+  presence.update({ menuBar, keepAwake, running, waiting, scheduled, assistantEnabled });
+}
+function openFromMenu(target: 'assistant' | 'settings') {
+  if (closing) return;
+  if (target === 'assistant' && !coordinator.assistantEnabled) return;
+  show();
+  const contents = win?.webContents;
+  if (!contents || contents.isDestroyed()) return;
+  const navigate = () => {
+    if (!closing && !contents.isDestroyed()) contents.send('pi:navigate', target);
+  };
+  if (contents.isLoadingMainFrame()) contents.once('did-finish-load', navigate);
+  else navigate();
+}
+function changed(id?: string) {
+  if (id && !closing && suggestions && host.catalog.sessions.has(id) && active(host.catalog.get(id)))
+    suggestions.clear(id);
+  if (!closing && presence && !presenceTimer) presenceTimer = setTimeout(refreshPresence, 180);
+  if (!closing && win && !win.isDestroyed() && !win.webContents.isDestroyed())
+    win.webContents.send('pi:changed', id);
+}
+
+function finishQuitWait() {
+  const previous = quitWait;
+  quitWait = undefined;
+  previous?.finish();
+}
+
+async function waitForQuitDecision() {
+  while (quitWait) await quitWait.finished;
+}
+
+function cancelQuit() {
+  if (!quitWait || closing) return;
+  settings.resumeCredentialAccess();
+  finishQuitWait();
+  changed();
+}
+
+function waitToQuit(credentialIdle: Promise<void>) {
+  if (!quitWait) {
+    let finish!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const waiting = { finished, finish };
+    quitWait = waiting;
+    // Native completion is followed by JS credential validation and atomic profile writes.
+    // Start the original shutdown on the next event-loop turn, after those settle.
+    void credentialIdle.then(() =>
+      setImmediate(() => {
+        if (quitWait === waiting && !closing) app.quit();
+      }),
+    );
+  }
+  if (rendererRegistered) {
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) show();
+    changed();
+  } else if (setupFailed && !startupQuitNotice) {
+    // Startup failed before a usable renderer existed. Explain the remaining OS request.
+    startupQuitNotice = true;
+    void dialog
+      .showMessageBox({
+        type: 'info',
+        title: '等待系统密钥存储',
+        message: '请在系统授权窗口允许或拒绝访问，应用将在系统请求完成后退出。',
+        buttons: ['知道了'],
+      })
+      .catch(() => {});
+  }
+}
+
+function show() {
+  // A late Dock or second-instance activation must never revive a closed Pi host.
+  if (closing) return;
+  if (!win || win.isDestroyed()) {
+    markStartup('window');
+    win = new BrowserWindow({
+      title: 'Friend',
+      width: 1312,
+      height: 880,
+      minWidth: 640,
+      minHeight: 520,
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+      trafficLightPosition: { x: 18, y: 17 },
+      backgroundColor: '#fafafa',
+      show: false,
+      webPreferences: {
+        preload: join(__dirname, 'preload.cjs'),
+        sandbox: true,
+        nodeIntegration: false,
+        contextIsolation: true,
+        webSecurity: true,
+        webviewTag: false,
+        backgroundThrottling: false,
+      },
+    });
+    markStartup('created');
+    if (startupMarks) {
+      win.once('show', () => markStartup('show'));
+      win.webContents.once('dom-ready', () => markStartup('dom'));
+      win.webContents.once('did-finish-load', () => markStartup('loaded'));
+    }
+    guardCardNavigation(win.webContents);
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (e) => e.preventDefault());
+    win.webContents.on('render-process-gone', () => {
+      void terminals.closeAll().catch(() => console.error('终端关闭失败'));
+    });
+    win.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument)
+        void terminals.closeAll().catch(() => console.error('终端关闭失败'));
+    });
+    win.on('hide', () => doroVoice.cancel());
+    win.on('close', (e) => {
+      doroVoice.cancel();
+      if (!closing) {
+        e.preventDefault();
+        win?.hide();
+      }
+    });
+    win.on('closed', () => {
+      win = undefined;
+    });
+    win.once('ready-to-show', () => {
+      if (!closing && !hiddenTest) win?.show();
+    });
+    void win.loadFile(entry);
+  } else {
+    if (hiddenTest) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  }
+}
+function verify(event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>) {
+  if (
+    closing ||
+    !win ||
+    win.isDestroyed() ||
+    event.sender !== win.webContents ||
+    event.senderFrame !== win.webContents.mainFrame ||
+    event.senderFrame.url !== trusted
+  )
+    throw Error('无效的桌面请求');
+}
+function checkFile(path: string) {
+  if (typeof path !== 'string' || !path || path.length > 4096 || path.includes('\0'))
+    throw Error('文件路径无效');
+}
+function projectAllowed(dir: string) {
+  const path = realpathSync.native(dir);
+  const toData = relative(path, root);
+  if (
+    !toData ||
+    !toData.startsWith('..') ||
+    (path.startsWith(root + '/') && !path.startsWith(join(root, 'workspaces') + '/'))
+  )
+    throw Error('请勿将应用数据目录或其父目录用作项目');
+  return path;
+}
+function handoffTarget(dir: unknown, current?: string) {
+  if (typeof dir !== 'string' || !dir || dir.length > 4096 || dir.includes('\0') || !isAbsolute(dir))
+    throw Error('请重新选择要交接的项目。');
+  const path = projectAllowed(dir);
+  if (path !== dir || realpathSync.native(dir) !== dir || !statSync(path).isDirectory())
+    throw Error('请重新选择要交接的项目。');
+  // projectAllowed admits the data directory's workspaces for built-in temporary
+  // sessions; crossing to another project must never land anywhere inside it.
+  if (path !== current && (path === root || path.startsWith(root + '/')))
+    throw Error('请重新选择要交接的项目。');
+  const known = new Set([
+    ...projects,
+    ...host.catalog
+      .list()
+      .filter((s) => s.kind !== 'assistant' && !s.temporary && !s.archived)
+      .map((s) => s.workspace),
+  ]);
+  if (!known.has(path)) throw Error('请重新选择要交接的项目。');
+  return path;
+}
+type DirectoryIdentity = { dev: number; ino: number };
+/** Canonical, non-symlink directory identity for a path crossing async boundaries. */
+function directoryIdentity(path: string): DirectoryIdentity {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (!entry || entry.isSymbolicLink() || !entry.isDirectory() || realpathSync.native(path) !== path)
+    throw Error('项目目录不可用，请重新选择。');
+  const info = statSync(path);
+  if (!info.isDirectory()) throw Error('项目目录不可用，请重新选择。');
+  return { dev: info.dev, ino: info.ino };
+}
+function sameDirectory(path: string, identity: DirectoryIdentity) {
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    if (!entry || entry.isSymbolicLink() || !entry.isDirectory()) return false;
+    if (realpathSync.native(path) !== path) return false;
+    const info = statSync(path);
+    return info.isDirectory() && info.dev === identity.dev && info.ino === identity.ino;
+  } catch {
+    return false;
+  }
+}
+async function act(
+  a: Action,
+): Promise<{ id?: string; message?: string; models?: string[]; text?: string; mcp?: McpServerStatus[] }> {
+  if (!a || typeof a !== 'object') throw Error('无效的操作');
+  if ('id' in a && typeof a.id === 'string' && a.type !== 'agentProfile' && host.catalog.sessions.has(a.id))
+    coordinator.assertSessionEnabled(host.catalog.get(a.id));
+  if (
+    [
+      'adopt',
+      'assistant',
+      'assistantPlugin',
+      'assignmentModel',
+      'createMatter',
+      'updateMatter',
+      'revealMatterFile',
+      'assignmentProject',
+      'reset',
+    ].includes(a.type)
+  )
+    coordinator.assertAssistantEnabled();
+  switch (a.type) {
+    case 'quota':
+    case 'quotaConfirm':
+      coordinator.quota.handle(a);
+      return {};
+    case 'cancelQuit':
+      cancelQuit();
+      return {};
+    case 'new': {
+      const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId);
+      if (agent) settings.model(agent.profileId);
+      let path = a.workspace;
+      if (a.choose) {
+        const result = await dialog.showOpenDialog(win!, {
+          properties: ['openDirectory', 'createDirectory'],
+          title: '选择项目文件夹',
+        });
+        if (result.canceled || !result.filePaths[0]) return {};
+        path = projectAllowed(result.filePaths[0]);
+        projects.add(path);
+      } else if (path && !projects.has(path) && !host.catalog.list().some((s) => s.workspace === path))
+        throw Error('请在系统窗口中选择工作区');
+      else if (!path && workspace && isAbsolute(workspace)) path = workspace;
+      return {
+        id: host.create({
+          workspace: path ? projectAllowed(path) : undefined,
+          title: typeof a.title === 'string' ? a.title : undefined,
+          agent,
+          profileId: agent?.profileId,
+        }).id,
+      };
+    }
+    case 'thinking':
+      await host.setThinking(a.id, a.profileId, a.choice);
+      return {};
+    case 'advisor':
+      await host.setAdvisor(a.id, a.profileId);
+      return {};
+    case 'react':
+      host.react(a.id, a.messageId, a.emoji);
+      return {};
+    case 'adopt': {
+      const { id, goal } = a;
+      return { id: await coordinator.adopt(id, goal) };
+    }
+    case 'assistantPlugin':
+      await coordinator.setAssistantPlugin(a);
+      return {};
+    case 'edit':
+      return { id: await host.edit(a.id, a.messageId, a.text) };
+    case 'retry':
+      return { id: await host.retry(a.id, a.messageId) };
+    case 'retryWithoutImages':
+      return { id: await host.retryWithoutImages(a.id, a.messageId) };
+    case 'retryWithoutReadImage':
+      return { id: await host.retryWithoutReadImage(a.id, a.messageId) };
+    case 'deleteArchivedSession': {
+      const id = a.id;
+      const state = coordinator.snapshot();
+      if (
+        state.tasks.some(
+          (task) =>
+            task.sessionId === id ||
+            task.runs.some((run) => run.sessionId === id) ||
+            task.files.some((file) => file.sessionId === id),
+        )
+      )
+        throw Error('此会话仍被助理任务引用，不能永久删除。');
+      if (state.chatSchedules?.some((schedule) => schedule.sessionId === id))
+        throw Error('此会话还有定时任务，请先删除日程后再永久删除。');
+      await host.deleteArchivedSession(id);
+      host.curation?.forget(id);
+      captures.forget(id);
+      return {};
+    }
+    case 'reloadInstructions':
+      await host.reloadInstructions(a.id);
+      return {};
+    case 'assistant':
+      return { id: coordinator.manager.ensure() };
+    case 'assignmentModel':
+      coordinator.manager.setAssignmentModel(a);
+      return {};
+    case 'createMatter':
+    case 'updateMatter': {
+      if (a.id !== coordinator.manager.id) throw Error('助理已变化，请重新打开事项。');
+      const owner = host.catalog.get(a.id);
+      const folders = a.type === 'createMatter' ? a.projects : (a.patch?.projects ?? []);
+      const references = a.type === 'createMatter' ? a.files : (a.patch?.files ?? []);
+      if (
+        !Array.isArray(folders) ||
+        !Array.isArray(references) ||
+        references.length > 20 ||
+        folders.length > 20 ||
+        (a.type === 'createMatter' && typeof a.dispatch !== 'boolean')
+      )
+        throw Error('事项参数无效');
+      const known = new Set([
+        ...projects,
+        owner.delegationRoot,
+        ...host.catalog
+          .list()
+          .filter((s) => s.kind !== 'assistant' && !s.temporary && !s.archived)
+          .map((s) => s.workspace),
+        ...coordinator.manager.listMatters().flatMap((m) => m.projects),
+      ]);
+      for (const dir of folders) {
+        checkFile(dir);
+        if (!known.has(dir) || !isAbsolute(dir) || projectAllowed(dir) !== dir)
+          throw Error('请重新选择要关联的项目。');
+      }
+      for (const path of references) {
+        checkFile(path);
+        if (!isAbsolute(path) || !files.has(path)) throw Error('请重新选择参考资料。');
+      }
+      if (a.type === 'updateMatter') {
+        await coordinator.manager.updateMatter(a);
+        return { id: a.matterId };
+      }
+      const id = await coordinator.manager.createMatter(a);
+      return { id };
+    }
+    case 'revealMatterFile': {
+      shell.showItemInFolder(coordinator.manager.matterFile(a.matterId, a.index));
+      return {};
+    }
+    case 'assignmentProject': {
+      const owner = host.catalog.get(a.id);
+      const valid = () =>
+        coordinator.assistantEnabled && owner.id === coordinator.manager.id && !active(owner);
+      if (!valid()) throw Error('请等待助理本轮操作结束。');
+      let path: string | undefined;
+      if (!a.clear) {
+        const result = await dialog.showOpenDialog(win!, {
+          properties: ['openDirectory', 'createDirectory'],
+          title: '为助理新建的任务选择项目',
+          buttonLabel: '使用此项目',
+        });
+        if (result.canceled || !result.filePaths[0]) return {};
+        path = projectAllowed(result.filePaths[0]);
+      }
+      if (!valid()) throw Error('助理状态已变化，请重新选择项目。');
+      owner.delegationRoot = path;
+      host.catalog.save(owner);
+      host.changed(owner.id);
+      return {};
+    }
+    case 'task':
+      await coordinator.control(a);
+      return {};
+    case 'chatSchedule':
+      return coordinator.chats.act(a);
+    case 'reset': {
+      const id = await coordinator.reset(a.assistantId);
+      host.curation?.forget(a.assistantId);
+      doroVoice.cancel();
+      captures.forget(a.assistantId);
+      suggestions.clear(a.assistantId);
+      changed();
+      return { id };
+    }
+    case 'send': {
+      const owner = a.id;
+      if (a.attachments?.some((p) => isAbsolute(p) && !files.has(p) && !captures.owns(owner, p)))
+        throw Error('请重新选择附件');
+      coordinator.manager.input(a);
+      suggestions.clear(owner);
+      return { id: a.id };
+    }
+    case 'agentMode':
+      await coordinator.agentMode(a);
+      return {};
+    case 'sessionGoal':
+      coordinator.goal(a);
+      return {};
+    case 'stop':
+      host.stop(a.id);
+      return {};
+    case 'handoff':
+      if (a.op !== 'cancel' && settings.get().desktop?.handoffEnabled === false)
+        throw Error('已关闭转至新会话继续，请在输入与快捷键设置中启用。');
+      if (a.op === 'create' && a.targetWorkspace !== undefined)
+        a = {
+          ...a,
+          targetWorkspace: handoffTarget(a.targetWorkspace, host.catalog.sessions.get(a.id)?.workspace),
+        };
+      return host.handoff(a);
+    case 'switchProject': {
+      const id = a.id;
+      if (typeof id !== 'string' || !id || typeof a.from !== 'string') throw Error('无效的项目切换请求');
+      if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
+      if (desktop.busy(id)) throw Error('会话正在回退，请稍后重试');
+      const session = host.catalog.sessions.get(id);
+      if (!session) throw Error('找不到会话');
+      const from = a.from;
+      // The renderer's view must describe the workspace that is actually recorded.
+      if (session.workspace !== from) throw Error('会话项目已变化，请刷新后重试');
+      if (a.workspace !== null && typeof a.workspace !== 'string') throw Error('请重新选择项目文件夹。');
+      const fromIdentity = directoryIdentity(from);
+      let target: string | undefined;
+      let temporary = false;
+      let targetIdentity: DirectoryIdentity | undefined;
+      let created: string | undefined;
+      let createdIdentity: DirectoryIdentity | undefined;
+      const validate = () => {
+        const current = host.catalog.get(id);
+        if (current.workspace !== from || !sameDirectory(from, fromIdentity))
+          throw Error('会话项目已变化，请刷新后重试');
+        if (
+          current.kind !== 'chat' ||
+          current.archived ||
+          current.taskId ||
+          current.takeover ||
+          current.managed ||
+          current.delegationRoot ||
+          current.quota ||
+          host.extension.managed?.(current) ||
+          host.extension.isDelegatedChild?.(current)
+        )
+          throw Error('请在独立普通会话中切换项目');
+        if (
+          active(current) ||
+          host.catalog.queue(id).length ||
+          host.pending(id).length ||
+          host.catalog.unresolved(id).length
+        )
+          throw Error('会话仍有未完成的操作，请稍后重试');
+        if (coordinator.schedule.describe('chat:' + id)) throw Error('此会话已绑定定时任务，无法切换项目');
+        if (host.extension.quotaEligible?.(current) === false)
+          throw Error('此会话仍有子任务在运行，无法切换项目');
+        if (target && targetIdentity && !sameDirectory(target, targetIdentity))
+          throw Error('目标项目目录已变化，请重新选择。');
+      };
+      if (host.pluginBusy(id)) throw Error('请在会话空闲时切换项目');
+      switching.add(id);
+      let keep = false;
+      try {
+        validate();
+        if (a.workspace !== null) {
+          // Same trusted canonical/known-project gate as handoff; never accept an
+          // alias, the current workspace, or anything inside the data directory.
+          target = handoffTarget(a.workspace, from);
+          if (target === from) throw Error('会话已在该项目中，无需切换');
+          if (target === root || target.startsWith(root + '/')) throw Error('请重新选择项目文件夹。');
+          temporary = false;
+        } else {
+          if (session.temporary || from.startsWith(join(root, 'workspaces') + '/'))
+            throw Error('会话已在临时目录中，无需移出项目');
+          mkdirSync(join(root, 'workspaces'), { recursive: true, mode: 0o700 });
+          created = join(root, 'workspaces', randomUUID());
+          mkdirSync(created, { mode: 0o700 });
+          const entry = lstatSync(created);
+          createdIdentity = { dev: entry.dev, ino: entry.ino };
+          if (!entry.isDirectory() || entry.isSymbolicLink() || (entry.mode & 0o777) !== 0o700)
+            throw Error('无法创建安全的临时项目目录');
+          target = created;
+          temporary = true;
+        }
+        if (!target) throw Error('请重新选择项目文件夹。');
+        const destination = target;
+        const identity = directoryIdentity(destination);
+        targetIdentity = identity;
+        validate();
+        // Eligibility is confirmed before any terminal/browser or suggestion state is dropped.
+        interactive.close(id);
+        await terminals.close(id);
+        desktop.previews.delete(id);
+        suggestions.clear(id);
+        validate();
+        await host.switchProject(id, { workspace: destination, temporary }, validate);
+        host.curation?.forget(id);
+        keep = true;
+        const after = host.catalog.sessions.get(id);
+        if (!after || after.workspace !== destination || !sameDirectory(destination, identity))
+          throw Error('项目切换未完成，请刷新后重试');
+        changed(id);
+        return {};
+      } finally {
+        switching.delete(id);
+        if (!keep && created && createdIdentity) {
+          try {
+            if (
+              host.catalog.sessions.get(id)?.workspace !== created &&
+              sameDirectory(created, createdIdentity) &&
+              readdirSync(created).length === 0
+            )
+              rmdirSync(created);
+          } catch {
+            /* Only remove this request's own empty directory. */
+          }
+        }
+      }
+    }
+    case 'compact':
+      host.compact(a.id);
+      return {};
+    case 'fork':
+      return { id: await host.fork(a.id, a.entryId, a.side) };
+    case 'answer':
+      coordinator.manager.answer(a);
+      return {};
+    case 'revokeToolAllowance':
+      host.revokeToolAllowance(a.id, a.tool);
+      return {};
+    case 'waitQuestion':
+      host.waitQuestion(a.id, a.requestId);
+      return {};
+    case 'dequeue':
+      host.dequeue(a.id, a.requestId);
+      return {};
+    case 'queueEdit':
+      await host.queueEdit(a.id, a.requestId, a.op, a.text);
+      return {};
+    case 'verified':
+      host.catalog.verified(a.id, a.requestId);
+      host.changed(a.id);
+      return {};
+    case 'toggleSessionFlag': {
+      // Key presses can arrive before the previous snapshot renders. Resolve the
+      // change against the saved session, then reuse the normal update path.
+      if (a.flag !== 'archived' && a.flag !== 'pinned') throw Error('会话操作无效');
+      const current = host.catalog.get(a.id);
+      return act({ type: 'update', id: a.id, patch: { [a.flag]: !current[a.flag] } });
+    }
+    case 'update':
+      await host.update(a.id, a.patch);
+      if (a.patch.archived || 'profileId' in a.patch) host.curation?.forget(a.id);
+      if (a.patch.archived) {
+        interactive.close(a.id);
+        coordinator.chats.pauseForArchive(a.id);
+        await terminals.close(a.id);
+      }
+      return {};
+    case 'resume': {
+      const s = host.catalog.get(a.id);
+      if (active(s)) throw Error('任务仍在运行');
+      coordinator.manager.input({
+        type: 'send',
+        id: s.id,
+        text: '请核对已有进度，从尚未完成的步骤继续。结果不明的写入或外发先核实，不要重复提交。',
+      });
+      return {};
+    }
+    case 'rewind': {
+      if (switching.has(a.id)) throw Error('会话正在切换项目，请稍后重试');
+      const result = await desktop.rewind(a);
+      interactive.close(a.id);
+      coordinator.chats.pauseForArchive(a.id);
+      await terminals.close(a.id);
+      return result;
+    }
+    case 'agentProfile': {
+      const result = await settings.act(a);
+      changed();
+      return result;
+    }
+    case 'resource':
+    case 'web':
+    case 'model':
+    case 'settings': {
+      if (a.type === 'resource' && a.op === 'installSkill') {
+        const result = await dialog.showOpenDialog(win!, {
+          properties: ['openFile'],
+          title: '选择要安装的 SKILL.md',
+          filters: [{ name: 'Skill', extensions: ['md'] }],
+        });
+        if (result.canceled || !result.filePaths.length) return {};
+        a = { ...a, value: result.filePaths[0] };
+      }
+      if (
+        a.type === 'settings' &&
+        a.patch.desktop?.assistantEnabled === false &&
+        coordinator.assistantEnabled
+      )
+        coordinator.assertAssistantCanDisable();
+      const result = await settings.act(a);
+      if (a.type === 'resource' && a.op === 'testMcp') return result;
+      if (a.type === 'resource') coordinator.pruneAssistantPlugins();
+      if (a.type === 'settings' && a.patch.desktop) {
+        const patch = a.patch.desktop;
+        if (patch.autoResumeQuota === false) coordinator.quota.disable();
+        if ('assistantEnabled' in patch) {
+          coordinator.assistantPreferenceChanged();
+          if (coordinator.manager.id) suggestions.clear(coordinator.manager.id);
+        }
+        if (Object.hasOwn(patch, 'questionMode')) host.questionPreferencesChanged();
+        if ('nextSentence' in patch || 'nextStepCard' in patch) suggestions.clear();
+      }
+      if (a.type === 'model' && ['listModels', 'testDraft'].includes(a.op)) return result;
+      if (a.type === 'model') suggestions.clear();
+      await waitForQuitDecision();
+      if (closing) return result;
+      const desktop = a.type === 'settings' ? (a.patch.desktop ?? {}) : {};
+      const affectsWorker =
+        a.type !== 'settings' ||
+        a.patch.personalization !== undefined ||
+        'compressionProfileId' in desktop ||
+        'teamEnabled' in desktop ||
+        'childDepth' in desktop ||
+        'generativeUI' in desktop;
+      if (
+        affectsWorker ||
+        Object.keys(desktop).some((key) => key.startsWith('advisor') && key !== 'advisorProfileId')
+      ) {
+        await host.invalidate({
+          advisorOnly: !affectsWorker,
+          disableAdvisor: desktop.advisorEnabled === false,
+        });
+      }
+      if (!closing && !quitWait) coordinator.manager.kick();
+      return result;
+    }
+    default:
+      throw Error('当前版本不支持此操作');
+  }
+}
+function register() {
+  const on = (name: string, fn: (...args: any[]) => unknown) => {
+    ipcMain.handle('pi:' + name, (e, ...args) => {
+      verify(e);
+      return fn(...args);
+    });
+  };
+  on('chatWindows', async (a:{ownerId:string;channel:'feishuWindow'|'wechat'})=>{
+    const valid=()=>!closing && win && !win.isDestroyed() && a?.ownerId && a.ownerId===coordinator.manager.id
+      && coordinator.assistantEnabled && coordinator.manager.mac.canReadChat(a.ownerId);
+    if (!valid() || (a.channel!=='feishuWindow' && a.channel!=='wechat'))
+      throw Error('请先在本机 Mac 中允许读取，确认电脑操作未暂停。');
+    const data=await nativeWindow('chatWindows',{channel:a.channel},AbortSignal.timeout(8000))
+      .catch(()=>{throw Error('请检查辅助功能授权，并确保应用已打开且可见。')});
+    if(!valid()||!Array.isArray(data.titles))throw Error('无法核对窗口。');
+    return data.titles.filter((s:unknown):s is string=>typeof s==='string' && !!s.trim() && s.length<=128 && !/[\x00-\x1f]/.test(s)).slice(0,24);
+  });
+  on('inboxChats', async (a: { ownerId: string }) => {
+    const valid = () => !closing && win && !win.isDestroyed() && a?.ownerId &&
+      coordinator.assistantEnabled && a.ownerId === coordinator.manager.id &&
+      !coordinator.manager.mac.paused(a.ownerId);
+    if (!valid()) throw Error('请先恢复本机操作并打开当前助理。');
+    const result = await recentChats(AbortSignal.timeout(25000));
+    if (!valid()) throw Error('助理已切换或本机操作已暂停。');
+    return result;
+  });
+  on('secretary', (a: import('./secretary-types').InboxRequest) => {
+    if (closing || !win || win.isDestroyed() || !a?.ownerId || a.ownerId !== coordinator.manager.id ||
+        !coordinator.assistantEnabled) throw Error('请重新打开当前助理。');
+    return coordinator.manager.secretary.change(a, async (title,detail,button)=>{
+      const parent=win;
+      if (!parent || !parent.isVisible() || parent.isMinimized() || !parent.isFocused()) return false;
+      const result=await dialog.showMessageBox(parent,{
+        type:'question', message:title,detail,buttons:['取消',button],cancelId:0,defaultId:0,noLink:true,
+      });
+      return result.response===1 && parent===win && !parent.isDestroyed() && !closing && parent.isVisible() &&
+        a.ownerId === coordinator.manager.id && coordinator.assistantEnabled;
+    });
+  });
+  on('doroVoice', (a: import('./doro-mac-types').VoiceAction) =>
+    doroVoice.change(
+      a,
+      () =>
+        !closing &&
+        !!win &&
+        !win.isDestroyed() &&
+        win.isVisible() &&
+        !win.isMinimized() &&
+        coordinator.manager.id === a.ownerId &&
+        coordinator.assistantEnabled,
+    ),
+  );
+  on('doroMac', async (a: import('./doro-mac-types').MacSettingAction) => {
+    if (closing) throw Error('应用正在退出。');
+    if (a.action === 'connectFolder') {
+      if (!win || win.isDestroyed() || a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
+        throw Error('请在当前助理中操作。');
+      const result = await dialog.showOpenDialog(win, {
+        title: '选择需要留意变化的文件夹',
+        properties: ['openDirectory'],
+      });
+      if (!result.canceled && result.filePaths.length === 1) {
+        if (closing || a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
+          throw Error('助理已切换。');
+        const mac = coordinator.manager.mac;
+        mac.cancel();
+        await mac.folder.connect(a.ownerId, result.filePaths[0]);
+      }
+      a = { ownerId: a.ownerId, action: 'read' };
+    }
+    if (a.action === 'installVoice') {
+      if (!win || win.isDestroyed() || a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
+        throw Error('请在当前助理中操作。');
+      const selected = await dialog.showOpenDialog(win, {
+        title: '选择包含 SenseVoice 模型、词表和 VAD 的目录',
+        properties: ['openDirectory'],
+      });
+      if (!selected.canceled && selected.filePaths.length === 1) {
+        if (closing || a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
+          throw Error('助理已切换。');
+        await installVoiceAssets(selected.filePaths[0]);
+      }
+      a = { ownerId: a.ownerId, action: 'read' };
+    }
+    if (a.action === 'reveal') {
+      if (a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
+        throw Error('请在当前助理中操作。');
+      if (!app.isPackaged) throw Error('请使用已安装的客户端管理授权。');
+      shell.showItemInFolder(join(__dirname, 'Friend Computer Use.app'));
+      return coordinator.manager.mac.settings({ ownerId: a.ownerId, action: 'read' });
+    }
+    if (a.action === 'halt' || (a.action === 'save' && a.patch?.control === 'off')) {
+      coordinator.manager.secretary.cancel();
+      if(a.action === 'halt')doroVoice.cancel();
+    }
+    const result = await coordinator.manager.mac.settings(a);
+    return { ...result, voiceReady: await voiceAssetsReady() };
+  });
+  on('doroBrief', (arg: import('./doro-brief').BriefAction) => {
+    if (closing) throw Error('应用正在退出');
+    coordinator.manager.briefs.change(arg);
+  });
+  on('doroCalendar', (arg: import('./doro-calendar').CalendarAction) => {
+    if (closing) throw Error('应用正在退出');
+    return coordinator.manager.calendarSettings(arg, async () => {
+      if (!win || win.isDestroyed()) throw Error('请在当前窗口选择日历');
+      const result = await dialog.showOpenDialog(win, {
+        title: '选择只读日历',
+        filters: [{ name: 'iCalendar', extensions: ['ics'] }],
+        properties: ['openFile'],
+      });
+      return result.canceled ? undefined : result.filePaths[0];
+    });
+  });
+  on('spaceRecords', async (arg: unknown) => {
+    if (closing) throw Error('应用正在退出');
+    const result = await host.capabilities.spaceRecords(arg);
+    if (arg && typeof arg === 'object' && 'action' in arg && (arg.action === 'pin' || arg.action === 'unpin'))
+      host.notify();
+    return result;
+  });
+  on('inspectCapability', (id: string) => host.capabilities.inspect(id));
+  on('runCapability', (arg: unknown) => host.capabilities.run(arg));
+  on('manageCapability', (arg: unknown) => {
+    if (closing) throw Error('应用正在退出');
+    const value = host.capabilities.manage(arg);
+    host.notify();
+    return value;
+  });
+  on('textMemory', (action: import('./text-memory-types').NoteAction) => {
+    if (closing) throw Error('应用正在退出');
+    if (!host.curation) throw Error('本地记忆暂不可用');
+    return host.curation.act(action);
+  });
+  on('snapshot', (): Snapshot => {
+    const state = coordinator.snapshot();
+    return {
+      ...state,
+      terminalTasks: host.terminalTasks(),
+      ...(quitWait && { quitWaiting: true as const }),
+    };
+  });
+  on('suggestions', (id: string, reply: string) => {
+    if (!win?.isVisible() || win.isMinimized()) return;
+    coordinator.assertSessionEnabled(host.catalog.get(id));
+    return suggestions.get(id, reply);
+  });
+  on('dismissSuggestions', (id: string, reply: string) => suggestions.clear(id, reply));
+  on('prepareSession', (id: string) => {
+    if (closing || !win || win.isDestroyed() || !win.isVisible() || !win.isFocused() || win.isMinimized())
+      return;
+    if (typeof id === 'string') host.prepareSession(id);
+  });
+  on('act', act);
+  on('loginItem', (enabled?: boolean) => {
+    if (process.platform !== 'darwin' || !app.isPackaged) return 'unsupported';
+    if (enabled !== undefined) {
+      if (typeof enabled !== 'boolean') throw Error('登录项设置无效');
+      app.setLoginItemSettings({ openAtLogin: enabled });
+    }
+    const result = app.getLoginItemSettings();
+    if (result.status === 'requires-approval') return 'approval';
+    if (enabled !== undefined && enabled !== result.openAtLogin)
+      throw Error('系统没有更新登录项，请在系统设置中检查。');
+    return result.openAtLogin ? 'on' : 'off';
+  });
+  on('systemSettings', async (section: string) => {
+    if (process.platform !== 'darwin') throw Error('当前系统不支持此操作');
+    if (section === 'login')
+      return shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension');
+    throw Error('无效的设置项');
+  });
+  host.jobs.onChange = (id) => {
+    if (!closing && win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send('pi:jobsChanged', id);
+  };
+  const jobSession = (id: string) => {
+    coordinator.assertSessionEnabled(host.catalog.get(id));
+    if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
+    return id;
+  };
+  on('listJobs', (id: string) => host.jobs.list(jobSession(id)));
+  on('readJob', (id: string, jobId: string) => host.jobs.read(jobSession(id), jobId));
+  on('stopJob', (id: string, jobId: string) => host.jobs.stop(jobSession(id), jobId));
+  on('terminal', (id: string, op: string, input: string, cols: number, rows: number) => {
+    host.catalog.get(id);
+    if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
+    switch (op) {
+      case 'start':
+        return terminals.start(id, cols, rows);
+      case 'write':
+        return terminals.write(id, input);
+      case 'resize':
+        return terminals.resize(id, cols, rows);
+      case 'close':
+        return terminals.close(id);
+      default:
+        throw Error('终端操作无效');
+    }
+  });
+  on('rewind', (id: string, msg: string) => desktop.preview(id, msg));
+  on('retryCheckpoint', (id:string,entryId:string,paths:string[])=>host.retryCheckpoint(id,entryId,paths));
+  on('view', (id: string) => host.view(id));
+  on('trajectory', (id: string) => host.trajectory(id));
+  on('searchMessages', (query: string, ids: string[]) => searchMessages(query, ids, (id) => host.view(id)));
+  const wallpapers = createWallpaperService(root, nativeImage, async () => {
+    const result = await dialog.showOpenDialog(win!, {
+      title: '选择壁纸',
+      buttonLabel: '选择图片',
+      properties: ['openFile'],
+      filters: [{ name: 'PNG 或 JPEG 图片', extensions: ['png', 'jpg', 'jpeg'] }],
+    });
+    return result.canceled ? undefined : result.filePaths[0];
+  });
+  on('wallpaper', (...args: Parameters<typeof wallpapers.handle>) => wallpapers.handle(...args));
+  let scanProject: { token: string; controller: AbortController } | undefined;
+  on('searchProject', async (id: string, query: string, token: string) => {
+    const session = host.catalog.get(id);
+    coordinator.assertSessionEnabled(session);
+    const directory = session.workspace;
+    if (session.kind === 'assistant' || session.archived || projectAllowed(directory) !== directory)
+      throw Error('请在有效的普通会话中搜索项目文件。');
+    if (typeof token !== 'string' || !token || token.length > 80) throw Error('无效的查找请求。');
+    scanProject?.controller.abort();
+    const controller = new AbortController();
+    scanProject = { token, controller };
+    try {
+      const result = await searchProject(directory, query, controller.signal);
+      controller.signal.throwIfAborted();
+      if (host.catalog.get(id).workspace !== directory || realpathSync.native(directory) !== directory)
+        throw Error('当前项目已变化，请重新查找。');
+      return result;
+    } finally {
+      if (scanProject?.controller === controller) scanProject = undefined;
+    }
+  });
+  on('cancelProjectSearch', (token: string) => {
+    if (scanProject && scanProject.token === token) scanProject.controller.abort();
+  });
+  on('matterPreview', (id: string, index: number) => {
+    coordinator.assertAssistantEnabled();
+    return coordinator.manager.matterPreview(id, index);
+  });
+  on('pickMatterProjects', async () => {
+    coordinator.assertAssistantEnabled();
+    const result = await dialog.showOpenDialog(win!, {
+      properties: ['openDirectory', 'createDirectory', 'multiSelections'],
+      title: '关联本地项目',
+      buttonLabel: '添加文件夹',
+    });
+    if (result.canceled) return [];
+    const chosen = result.filePaths.map(projectAllowed);
+    for (const path of chosen) projects.add(path);
+    return chosen;
+  });
+  on('pickHandoffProject', async () => {
+    const result = await dialog.showOpenDialog(win!, {
+      properties: ['openDirectory'],
+      title: '选择交接项目',
+      buttonLabel: '使用此项目',
+    });
+    if (result.canceled || !result.filePaths[0]) return undefined;
+    const chosen = result.filePaths[0];
+    const path = projectAllowed(chosen);
+    if (path !== chosen || !statSync(path).isDirectory()) throw Error('请选择有效的项目文件夹');
+    if (path === root || path.startsWith(root + '/')) throw Error('请选择有效的项目文件夹');
+    projects.add(path);
+    return path;
+  });
+  on('pick', async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      properties: ['openFile', 'openDirectory', 'multiSelections'],
+      title: '添加文件或目录',
+    });
+    if (r.canceled) return [];
+    for (const path of r.filePaths) files.add(path);
+    draftAttachments.remember(r.filePaths);
+    return r.filePaths;
+  });
+  ipcMain.on('pi:drop', (e, path: string) => {
+    try {
+      verify(e);
+      checkFile(path);
+      if (isAbsolute(path)) {
+        files.add(path);
+        draftAttachments.remember([path]);
+      }
+    } catch {
+      /* Untrusted sender */
+    }
+  });
+  const project = (id: string) => {
+    const s = host.catalog.get(id);
+    return new WorkspaceFiles((s.kind === 'assistant' && s.delegationRoot) || s.workspace);
+  };
+  registerCaptures(on, captures, draftAttachments, () => win!, host, files, project);
+  let scan: ReturnType<typeof scanStorage> | undefined;
+  on(
+    'storage',
+    () =>
+      (scan ??= scanStorage(root).finally(() => {
+        scan = undefined;
+      })),
+  );
+  on('openStorageFolder', async () => {
+    const error = await shell.openPath(root);
+    if (error) throw Error('无法打开存储文件夹。');
+  });
+  on('storageArchive', async (id: string) => {
+    const state = coordinator.snapshot();
+    const current = state.sessions.find((s) => s.id === id);
+    if (
+      !current ||
+      !canArchiveStorageSession(current) ||
+      state.chatSchedules?.some((s) => s.sessionId === id) ||
+      state.sessions.some((s) => s.parentId === id) ||
+      host.pluginBusy(id) ||
+      host.catalog.queue(id).length ||
+      host.pending(id).length ||
+      host.catalog.unresolved(id).length
+    )
+      throw Error('此会话有关联任务、未完成操作或状态已变化，无法在这里归档。');
+    await act({ type: 'update', id, patch: { archived: true } });
+  });
+  on('revealDelivery', (id: string, version: string) => {
+    const receipt = host
+      .view(id)
+      .messages.find((m) => m.id === version && m.role === 'tool' && !m.error && !m.running);
+    if (!receipt?.file) throw Error('未找到对应的文件记录。');
+    if (receipt.priorWorkspace) throw Error('该文件来自切换前的项目，无法在当前项目中定位。');
+    const path = project(id).target(receipt.file);
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile())
+      throw Error('文件已移动或移除，可以查看会话中的快照。');
+    shell.showItemInFolder(path);
+  });
+  on('openDelivery', async (id: string, version: string) => {
+    if (typeof id !== 'string' || !id || typeof version !== 'string' || !version)
+      throw Error('无效的文件记录。');
+    const receipt = host
+      .view(id)
+      .messages.find((m) => m.id === version && m.role === 'tool' && !m.error && !m.running);
+    const file = receipt?.file;
+    if (!receipt || !file) throw Error('未找到对应的文件记录。');
+    if (receipt.priorWorkspace) throw Error('该文件来自切换前的项目，无法使用默认应用打开。');
+    if (!deliveryReceiptComplete(receipt)) throw Error('此版本没有可打开的完整文件，仍可查看会话中的快照。');
+    if (!isDeliveryDocumentPath(file)) throw Error('此类型文件不支持使用默认应用打开，请在会话中预览。');
+    const ws = project(id);
+    let path: string;
+    let snapshot: { bytes: Buffer; hash: string };
+    try {
+      path = ws.target(file);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat?.isFile() || stat.isSymbolicLink()) throw Error('文件已移动或移除，仍可查看会话中的快照。');
+      if (stat.nlink !== 1 || (stat.mode & 0o111) !== 0)
+        throw Error('此文件不支持使用默认应用打开，请在会话中预览。');
+      snapshot = ws.readPreviewSnapshot(file);
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('文件已移动或移除')) throw err;
+      throw Error('文件已变化或无法安全读取，仍可查看会话中的快照。');
+    }
+    if (snapshot.hash !== receipt.hash) throw Error('文件已变化，无法打开此版本，仍可查看会话中的快照。');
+    if (!deliveryDocumentBytesAllowed(file, snapshot.bytes))
+      throw Error('此文件内容不安全或类型不受支持，请在会话中预览。');
+    const error = await shell.openPath(path);
+    if (error) throw Error('无法使用默认应用打开此文件，请检查系统是否有可用应用。');
+  });
+  on('list', async (id: string, dir = '.') => {
+    const res = JSON.parse(await project(id).list(dir.replace(/\/$/, '') || '.'));
+    return res.entries.map(
+      (v: { path: string; kind: string }) => v.path + (v.kind === 'directory' ? '/' : ''),
+    );
+  });
+  on('image', (id: string, path: string, expectedHash?: string) => {
+    checkFile(path);
+    const { bytes, hash } = project(id).readPreviewSnapshot(path);
+    if (expectedHash && hash !== expectedHash) throw Error('图片已更新，请重新生成预览');
+    return 'data:' + rasterMime(path, bytes) + ';base64,' + bytes.toString('base64');
+  });
+  on('read', (id: string, path: string) => {
+    checkFile(path);
+    const { content, hash } = project(id).readText(path);
+    return { path, text: content, hash };
+  });
+  on('documentPreview', (id: string, path: string) => {
+    checkFile(path);
+    if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
+    return readWorkspaceDocument(project(id), path);
+  });
+  on('open', async (id: string, path: string) => {
+    checkFile(path);
+    const ws = project(id);
+    if (path === '.') {
+      const current = host.catalog.get(id);
+      if (current.kind === 'assistant' || realpathSync.native(current.workspace) !== current.workspace)
+        throw Error('当前会话的工作目录已变化。');
+      shell.showItemInFolder(current.workspace);
+    } else if (/^https?:\/\//i.test(path)) {
+      const u = parseWebUrl(path);
+      await assertPublicUrl(u);
+      await shell.openExternal(u.href);
+    } else shell.showItemInFolder(ws.target(path));
+  });
+  on('browserSettings', () => browsing.get());
+  on('browserDataClear', async (input: unknown) => {
+    const options = validateBrowserClearOptions(input);
+    await interactive.clearData(options);
+    return browsing.get();
+  });
+  on('exportWidget', async (id:string, messageId:string, values:unknown) => {
+    const item=host.view(id).messages.find(m=>m.id===messageId && m.role==='tool' && m.tool==='show_widget' && !m.error);
+    if(!item?.widget)throw Error('原交互卡片已不可用');
+    const content = standaloneCard(item.widget,values);
+    const result = await dialog.showSaveDialog(win!, {
+      title: '保存交互网页',
+      defaultPath: join(app.getPath('documents'), sessionExportFilename(item.widget.title).slice(0,-3)+'.html'),
+      filters: [{ name:'HTML',extensions:['html'] }],
+    });
+    if(result.canceled || !result.filePath)return {canceled:true};
+    if(!/\.html?$/i.test(result.filePath))throw Error('请保存为 HTML 文件');
+    writeFileSync(result.filePath,content,'utf8');
+    return {canceled:false};
+  });
+  on('exportSession', async (id: string) => {
+    const session = host.catalog.get(id);
+    const view = host.view(id);
+    const markdown = buildSessionMarkdown(session.title, view.messages);
+    const result = await dialog.showSaveDialog(win!, {
+      title: '导出会话',
+      defaultPath: join(app.getPath('documents'), sessionExportFilename(session.title)),
+      filters: [{ name: 'Markdown', extensions: ['md'] }],
+    });
+    if (result.canceled || !result.filePath) return { canceled: true };
+    writeFileSync(result.filePath, markdown, 'utf8');
+    return { path: result.filePath };
+  });
+  on('browserSettingsUpdate', async (patch) => {
+    const before = browsing.agentEnabled();
+    const state = browsing.update(patch);
+    if (before !== browsing.agentEnabled()) {
+      await host.invalidate();
+      changed();
+    }
+    return state;
+  });
+  on('browserFollow', async (id: string, url: string) => {
+    host.catalog.get(id);
+    if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
+    const mode = browsing.get().preferences.linkMode;
+    const target = parseWebUrl(url);
+    if (mode === 'system') {
+      await assertPublicUrl(target);
+      await shell.openExternal(target.href);
+    } else if (mode === 'internal') await interactive.open(id, target.href);
+    return mode;
+  });
+  on('browserFetch', (id: string, url: string) => {
+    host.catalog.get(id);
+    return browser.open(id, url);
+  });
+  on('browserOpen', (id: string, url: string) => {
+    host.catalog.get(id);
+    if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
+    return interactive.open(id, url);
+  });
+}
+async function setup() {
+  markStartup('ready');
+  installCardSandbox();
+  session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  settings = createPiSettings(root, changed);
+  host = new PiHost(root, join(__dirname, 'worker.mjs'), settings, changed, true);
+  host.checkWidget = (html,signal) => testCard(win?.webContents,html,signal);
+  captures = new CaptureCache(root, host.catalog.db);
+  draftAttachments = new DraftAttachmentStore(join(root, 'draft-attachments.json'));
+  suggestions = new SuggestionService(host);
+  desktop = new DesktopActions(
+    host,
+    interactive,
+    () => browsing.agentEnabled(),
+    (id) => switching.has(id),
+  );
+  coordinator = new Coordinator(host, desktop, Date.now, (s, event) => {
+    if (closing) return;
+    if (event === 'settled') {
+      suggestions.settled(s);
+      host.curation?.settled(s);
+    }
+  });
+  // Recover any interrupted reset before exposing data. Allow browsing and drafting while
+  // the OS is unlocking the model, and do not run startup jobs with incomplete credentials.
+  await coordinator.start(async () => {
+    host.enableMemory();
+    register();
+    rendererRegistered = true;
+    show();
+    if (!hiddenTest)
+      presence = createAppPresence({
+        show,
+        assistant: () => openFromMenu('assistant'),
+        settings: () => openFromMenu('settings'),
+        quit: () => app.quit(),
+      });
+    refreshPresence();
+    app.on('activate', show);
+    app.on('second-instance', show);
+    await settings.ready;
+    await waitForQuitDecision();
+    changed();
+  });
+  if (closing) return;
+  powerMonitor.on('suspend', coordinator.suspend);
+  powerMonitor.on('suspend', () => {
+    doroVoice.cancel();
+    coordinator.manager.mac.cancel();
+  });
+  powerMonitor.on('resume', coordinator.resume);
+  powerMonitor.on('resume', () => host.curation?.resume());
+}
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('before-quit', (event) => {
+    if (done || (!host && !settings)) return;
+    event.preventDefault();
+    if (closing) return;
+    const credentialIdle = settings?.pauseCredentialAccess();
+    if (credentialIdle) {
+      waitToQuit(credentialIdle);
+      return;
+    }
+    closing = true;
+    suggestions?.clear();
+    doroVoice.cancel();
+    host.curation?.close();
+    clearTimeout(presenceTimer);
+    presence?.dispose();
+    coordinator?.close();
+    finishQuitWait();
+    interactive.dispose();
+    browser.close();
+    void Promise.allSettled([host?.close(), terminals.dispose()])
+      .then(async (results) => {
+        await settings?.close();
+        if (results.some((r) => r.status === 'rejected')) console.error('Friend 退出时部分资源未释放');
+      })
+      .catch(() => console.error('Friend 设置存储关闭失败'))
+      .finally(() => {
+        // An idle host may drain before the prevented before-quit event has unwound.
+        setImmediate(() => {
+          done = true;
+          app.quit();
+        });
+      });
+  });
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+  app
+    .whenReady()
+    .then(setup)
+    .catch((e) => {
+      setupFailed = true;
+      console.error(textError(e));
+      app.quit();
+    });
+}

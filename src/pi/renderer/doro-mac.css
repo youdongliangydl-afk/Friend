@@ -1,0 +1,672 @@
+.doro-mac-settings {
+  --doro-mac-green: #14664f;
+  --doro-mac-wash: #dff4eb;
+  container: doro-mac / inline-size;
+  width: 100%;
+  min-width: 0;
+  max-width: 900px;
+  color: var(--pi-ink);
+  padding-bottom: 24px;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+}
+.doro-mac-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0 10px;
+}
+.doro-mac-eyebrow {
+  display: block;
+  color: var(--doro-mac-green);
+  font-size: 11px;
+  line-height: 1.6;
+  font-weight: 550;
+}
+.doro-mac-heading h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.doro-mac-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pi-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.doro-mac-state i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--doro-mac-green);
+}
+.doro-mac-state.is-paused {
+  color: var(--pi-warning);
+}
+.doro-mac-state.is-paused i {
+  background: var(--pi-warning);
+}
+.doro-mac-intro {
+  margin: 0 0 16px;
+  max-width: 680px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.doro-mac-list {
+  min-width: 0;
+}
+.doro-mac-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+  padding: 21px 0;
+  border-top: 1px solid var(--pi-line);
+}
+.doro-mac-description {
+  min-width: 0;
+}
+.doro-mac-description h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.doro-mac-description p,
+.doro-mac-access p,
+.doro-mac-footer p {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.7;
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+}
+.doro-mac-description p {
+  max-width: 590px;
+}
+.doro-mac-description p > span {
+  display: block;
+  margin-top: 3px;
+  color: var(--pi-muted);
+}
+.doro-mac-description p > span.doro-mac-folder-error,
+.doro-mac-description p > span.doro-mac-chat-unavailable {
+  color: var(--pi-danger);
+}
+.doro-mac-chat-frequency {
+  flex: none;
+  padding: 4px 9px;
+  border: 1px solid var(--pi-line);
+  border-radius: 999px;
+  color: var(--pi-secondary);
+  background: var(--pi-surface);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.doro-mac-description p > span time {
+  margin-left: 2px;
+  color: var(--pi-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.doro-mac-folder-action {
+  flex: none;
+  white-space: nowrap;
+}
+.doro-mac-last-arrival time {
+  margin-left: 5px;
+  white-space: nowrap;
+}
+.doro-mac-watch {
+  min-width: 0;
+  margin: -9px 0 18px;
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  background: var(--pi-surface);
+  font-size: 12px;
+  line-height: 1.65;
+}
+.doro-mac-watch.is-linked {
+  border-color: color-mix(in srgb, var(--doro-mac-green) 24%, var(--pi-line));
+  background: color-mix(in srgb, var(--doro-mac-wash) 52%, var(--pi-paper));
+}
+.doro-mac-watch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: 7px;
+}
+.doro-mac-watch-title {
+  color: var(--pi-ink);
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.doro-mac-watch-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--pi-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.doro-mac-watch-badge::before {
+  content: '';
+  display: block;
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+.doro-mac-watch-badge.is-on {
+  color: var(--doro-mac-green);
+  font-weight: 550;
+}
+.doro-mac-watch-badge.is-on::before {
+  opacity: 1;
+}
+.doro-mac-watch-note,
+.doro-mac-watch-empty {
+  margin: 0;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.doro-mac-watch-empty {
+  color: var(--pi-muted);
+}
+.doro-mac-watch-note {
+  margin-bottom: 9px;
+}
+.doro-mac-watch-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--pi-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.doro-mac-watch-field > span {
+  font-weight: 550;
+}
+.doro-mac-watch-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 9px;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.doro-mac-watch-field select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--doro-mac-green) 35%, var(--pi-line));
+}
+.doro-mac-watch-field select:focus-visible {
+  outline: 2px solid var(--doro-mac-green);
+  outline-offset: 2px;
+  border-color: var(--doro-mac-green);
+}
+.doro-mac-watch-field select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.doro-mac-watch-preview {
+  min-width: 0;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  background: var(--pi-paper);
+}
+.doro-mac-watch-facts {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+.doro-mac-watch-facts > div {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+}
+.doro-mac-watch-facts dt {
+  color: var(--pi-muted);
+  font-size: 11px;
+  line-height: 1.65;
+}
+.doro-mac-watch-facts dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--pi-ink);
+  font-size: 12px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.doro-mac-watch-rules {
+  display: grid;
+  gap: 2px;
+  margin: 9px 0 0;
+  padding: 9px 0 0 16px;
+  border-top: 1px solid var(--pi-line);
+  color: var(--pi-secondary);
+  font-size: 11.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.doro-mac-watch-rules li::marker {
+  color: var(--doro-mac-green);
+}
+.doro-mac-watch-linked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.doro-mac-watch-linked > div {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.doro-mac-watch-linked-label {
+  color: var(--pi-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.doro-mac-watch-linked strong {
+  color: var(--pi-ink);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.doro-mac-watch-schedule {
+  color: var(--pi-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.doro-mac-watch-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  margin: 8px 0 0;
+  color: var(--pi-secondary);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.doro-mac-watch-status > span {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+.doro-mac-watch-status .is-queued {
+  color: var(--pi-warning);
+}
+.doro-mac-watch-status time {
+  color: var(--pi-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.doro-mac-watch-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.doro-mac-watch-hint {
+  flex: 1 1 150px;
+  min-width: 0;
+  margin: 8px 0 0;
+  color: var(--pi-warning);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.doro-mac-watch-actions .doro-mac-watch-hint {
+  margin: 0;
+}
+.doro-mac-watch-confirm,
+.doro-mac-watch-unlink {
+  flex: none;
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.doro-mac-watch .doro-mac-watch-confirm {
+  color: #fff;
+  background: var(--doro-mac-green);
+  border-color: var(--doro-mac-green);
+}
+.doro-mac-watch .doro-mac-watch-confirm:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--doro-mac-green) 90%, #000);
+}
+.doro-mac-watch-confirm:focus-visible,
+.doro-mac-watch-unlink:focus-visible {
+  outline-color: var(--doro-mac-green);
+}
+.doro-mac-watch .doro-mac-watch-unlink {
+  color: var(--pi-secondary);
+  background: var(--pi-paper);
+  border-color: var(--pi-line);
+}
+.doro-mac-watch .doro-mac-watch-unlink:hover:not(:disabled) {
+  color: var(--pi-danger);
+  background: var(--pi-paper);
+  border-color: color-mix(in srgb, var(--pi-danger) 35%, var(--pi-line));
+}
+.doro-mac-choices {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--pi-surface);
+}
+.doro-mac-choices button {
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 11px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+.doro-mac-choices button[aria-pressed='true'] {
+  color: var(--doro-mac-green);
+  border-color: color-mix(in srgb, var(--doro-mac-green) 12%, var(--pi-paper));
+  background: var(--pi-paper);
+  box-shadow: 0 1px 3px #0000000a;
+  font-weight: 550;
+}
+.doro-mac-choices button:disabled {
+  cursor: default;
+}
+.doro-mac-choices button:focus-visible,
+.doro-mac-switch:focus-visible {
+  outline-color: var(--doro-mac-green);
+}
+.doro-mac-switch {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pi-ink) 17%, var(--pi-paper));
+}
+.doro-mac-switch::before {
+  content: '';
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px #0000001a;
+  transition: transform 150ms ease;
+}
+.doro-mac-switch[aria-checked='true'] {
+  background: var(--doro-mac-green);
+}
+.doro-mac-switch[aria-checked='true']::before {
+  transform: translateX(16px);
+}
+.doro-mac-access {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin: 0 0 17px;
+  padding: 13px 15px;
+  border-radius: 9px;
+  color: var(--doro-mac-green);
+  background: var(--doro-mac-wash);
+}
+.doro-mac-access > .doro-mac-icon {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 1px;
+}
+.doro-mac-access > div {
+  flex: 1;
+  min-width: 0;
+}
+.doro-mac-access strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  margin-bottom: 3px;
+}
+.doro-mac-access p {
+  color: inherit;
+  opacity: 0.8;
+}
+.doro-mac-access .pi-button {
+  flex: none;
+  color: var(--doro-mac-green);
+  border-color: color-mix(in srgb, var(--doro-mac-green) 28%, transparent);
+  white-space: nowrap;
+}
+.doro-mac-access .pi-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--doro-mac-green) 7%, transparent);
+}
+.doro-mac-voice-action {
+  flex: none;
+  min-height: 34px;
+  padding: 6px 12px;
+  color: var(--doro-mac-green);
+  border-color: color-mix(in srgb, var(--doro-mac-green) 28%, var(--pi-line));
+  font-size: 12px;
+  white-space: nowrap;
+}
+.doro-mac-voice-action:hover:not(:disabled) {
+  background: var(--doro-mac-wash);
+}
+.doro-mac-voice-action:focus-visible {
+  outline-color: var(--doro-mac-green);
+}
+.doro-mac-footer {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding-top: 22px;
+  border-top: 1px solid var(--pi-line);
+}
+.doro-mac-halt {
+  gap: 8px;
+  min-height: 34px;
+  padding: 7px 12px;
+  color: var(--doro-mac-green);
+  border-color: color-mix(in srgb, var(--doro-mac-green) 28%, var(--pi-line));
+  font-size: 12px;
+}
+.doro-mac-halt.is-resume {
+  background: var(--doro-mac-green);
+  border-color: var(--doro-mac-green);
+  color: #fff;
+}
+.doro-mac-halt.is-resume:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--doro-mac-green) 90%, #000);
+}
+.doro-mac-icon {
+  display: inline-block;
+  flex: none;
+  vertical-align: middle;
+}
+.doro-mac-last-action {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--pi-muted);
+}
+.doro-mac-last-action > span {
+  overflow-wrap: anywhere;
+}
+.doro-mac-last-action time {
+  margin-left: 5px;
+  white-space: nowrap;
+}
+.doro-mac-loading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 24px 0;
+  border-top: 1px solid var(--pi-line);
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.doro-mac-loading .pi-button {
+  color: var(--doro-mac-green);
+}
+.doro-mac-error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--pi-danger);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.doro-mac-error > span {
+  flex: 1;
+}
+.doro-mac-error button {
+  flex: none;
+  padding: 3px 7px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .doro-mac-settings {
+    --doro-mac-green: #8bcbb5;
+    --doro-mac-wash: #263b33;
+  }
+  :root:not([data-theme='light']) .doro-mac-halt.is-resume,
+  :root:not([data-theme='light']) .doro-mac-watch .doro-mac-watch-confirm {
+    color: #123d2f;
+  }
+}
+:root[data-theme='dark'] .doro-mac-settings {
+  --doro-mac-green: #8bcbb5;
+  --doro-mac-wash: #263b33;
+}
+:root[data-theme='dark'] .doro-mac-halt.is-resume,
+:root[data-theme='dark'] .doro-mac-watch .doro-mac-watch-confirm {
+  color: #123d2f;
+}
+@container doro-mac (max-width: 580px) {
+  .doro-mac-row:has(.doro-mac-choices) {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .doro-mac-choices {
+    align-self: flex-start;
+  }
+}
+@container doro-mac (max-width: 350px) {
+  .doro-mac-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .doro-mac-row {
+    gap: 15px;
+    padding: 18px 0;
+  }
+  .doro-mac-choices {
+    width: 100%;
+    align-self: stretch;
+  }
+  .doro-mac-choices button {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 6px;
+  }
+  .doro-mac-access {
+    flex-wrap: wrap;
+    gap: 9px;
+    padding: 12px;
+  }
+  .doro-mac-access > div {
+    flex-basis: calc(100% - 32px);
+  }
+  .doro-mac-access .pi-button {
+    margin-left: 29px;
+  }
+  .doro-mac-loading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .doro-mac-error {
+    align-items: flex-start;
+  }
+  .doro-mac-watch {
+    margin: -7px 0 16px;
+    padding: 11px 12px;
+  }
+  .doro-mac-watch-facts > div {
+    grid-template-columns: 1fr;
+    gap: 1px;
+  }
+  .doro-mac-watch-linked {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .doro-mac-watch-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .doro-mac-watch-actions .doro-mac-watch-hint {
+    flex: none;
+  }
+  .doro-mac-watch .doro-mac-watch-confirm,
+  .doro-mac-watch .doro-mac-watch-unlink {
+    width: 100%;
+    white-space: normal;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doro-mac-settings *,
+  .doro-mac-settings *::before {
+    transition: none;
+  }
+}

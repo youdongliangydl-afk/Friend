@@ -1,0 +1,514 @@
+.capability-library {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  color: var(--pi-ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.capability-library .cap-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.capability-library .cap-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.capability-library .cap-count {
+  color: var(--pi-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.capability-library .cap-empty {
+  margin: 0;
+  padding: 18px 16px;
+  border-radius: 16px;
+  background: var(--pref-group-surface, var(--pi-surface));
+  color: var(--pi-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.capability-library .cap-list {
+  padding-inline: 16px;
+  border-radius: 16px;
+  background: var(--pref-group-surface, var(--pi-surface));
+}
+
+.capability-library .cap-row {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  padding: 12px 0;
+}
+
+.capability-library .cap-row + .cap-row {
+  border-top: 1px solid var(--pref-divider, var(--pi-line));
+}
+
+.capability-library .cap-row-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.capability-library .cap-row-main {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 2px 6px 2px 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.capability-library .cap-row-main:hover {
+  background: var(--pi-accent);
+}
+
+.capability-library .cap-row-main:focus-visible,
+.capability-library .cap-btn:focus-visible,
+.capability-library .cap-link:focus-visible,
+.capability-library .cap-tab:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+
+.capability-library .cap-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.capability-library .cap-row-name {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.capability-library .cap-tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--pi-accent);
+  color: var(--pi-secondary);
+  font-size: 11px;
+  font-weight: 520;
+  line-height: 1.5;
+}
+
+.capability-library .cap-row-desc {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.capability-library .cap-row-meta {
+  color: var(--pi-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.capability-library .cap-switch {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  width: 34px;
+  height: 20px;
+  margin-top: 3px;
+  cursor: pointer;
+}
+
+.capability-library .cap-switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.capability-library .cap-switch-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--pi-line);
+  transition: background-color 0.16s ease;
+}
+
+.capability-library .cap-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 0.16s ease;
+}
+
+.capability-library .cap-switch input:checked + .cap-switch-track {
+  background: var(--pi-brand);
+}
+
+.capability-library .cap-switch input:checked + .cap-switch-track::after {
+  transform: translateX(14px);
+}
+
+.capability-library .cap-switch input:focus-visible + .cap-switch-track {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+
+.capability-library .cap-switch input:disabled + .cap-switch-track {
+  opacity: 0.5;
+}
+
+.capability-library .cap-switch:has(input:disabled) {
+  cursor: default;
+}
+
+.capability-library .cap-panel {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--pref-divider, var(--pi-line));
+}
+
+.capability-library .cap-tabs {
+  display: inline-flex;
+  justify-self: start;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--pref-field-surface, var(--pi-paper));
+}
+
+.capability-library .cap-tab {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pi-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.capability-library .cap-tab:hover {
+  color: var(--pi-ink);
+}
+
+.capability-library .cap-tab[aria-pressed='true'] {
+  background: var(--pref-group-surface, var(--pi-surface));
+  color: var(--pi-ink);
+  font-weight: 560;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.capability-library .cap-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.capability-library .cap-desc {
+  margin: 0;
+  color: var(--pi-ink);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.capability-library .cap-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+}
+
+.capability-library .cap-facts div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.capability-library .cap-facts dt {
+  color: var(--pi-muted);
+  font-size: 11px;
+}
+
+.capability-library .cap-facts dd {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.capability-library .cap-btn {
+  padding: 5px 12px;
+  border: 1px solid var(--pref-divider, var(--pi-line));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--pi-ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.capability-library .cap-btn:hover:not(:disabled) {
+  background: var(--pi-accent);
+}
+
+.capability-library .cap-btn.is-primary {
+  border-color: transparent;
+  background: var(--pi-brand);
+  color: var(--pi-on-brand, #fff);
+}
+
+.capability-library .cap-btn.is-primary:hover:not(:disabled) {
+  background: var(--pi-brand);
+  filter: brightness(1.08);
+}
+
+.capability-library .cap-btn.is-danger {
+  border-color: transparent;
+  background: var(--pi-danger);
+  color: #fff;
+}
+
+.capability-library .cap-btn.is-danger:hover:not(:disabled) {
+  background: var(--pi-danger);
+  filter: brightness(1.08);
+}
+
+.capability-library .cap-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.capability-library .cap-link {
+  justify-self: start;
+  padding: 2px 6px;
+  margin-inline-start: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pi-brand);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.capability-library .cap-link:hover:not(:disabled) {
+  background: var(--pi-accent);
+}
+
+.capability-library .cap-link.is-danger {
+  color: var(--pi-danger);
+}
+
+.capability-library .cap-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.capability-library .cap-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.capability-library .cap-field-label {
+  color: var(--pi-muted);
+  font-size: 11px;
+}
+
+.capability-library .cap-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--pref-field-surface, var(--pi-paper));
+  color: var(--pi-ink);
+  font:
+    12px/1.6 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  resize: vertical;
+}
+
+.capability-library .cap-field textarea:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 1px;
+}
+
+.capability-library .cap-code,
+.capability-library .cap-output,
+.capability-library .cap-io {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--pref-field-surface, var(--pi-paper));
+  color: var(--pi-ink);
+  font:
+    12px/1.6 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.capability-library .cap-trial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.capability-library .cap-result {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.capability-library .cap-tests,
+.capability-library .cap-versions {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.capability-library .cap-tests li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.capability-library .cap-test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.capability-library .cap-test-index {
+  color: var(--pi-muted);
+  font-size: 11px;
+}
+
+.capability-library .cap-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.capability-library .cap-version-no {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.capability-library .cap-version-meta {
+  margin-right: auto;
+  color: var(--pi-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.capability-library .cap-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+
+.capability-library .cap-danger-zone {
+  display: flex;
+  min-width: 0;
+}
+
+.capability-library .cap-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+
+.capability-library .cap-error,
+.capability-library .cap-error-text {
+  margin: 0;
+  color: var(--pi-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.capability-library .cap-slot:empty {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  .capability-library .cap-list {
+    padding-inline: 12px;
+  }
+
+  .capability-library .cap-row {
+    padding-block: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .capability-library .cap-switch-track,
+  .capability-library .cap-switch-track::after {
+    transition: none;
+  }
+}

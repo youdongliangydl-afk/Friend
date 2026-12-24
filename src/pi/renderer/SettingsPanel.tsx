@@ -1,0 +1,1321 @@
+import { CapabilityLibrary } from './CapabilityLibrary';
+import { ModeSettings } from './ModePicker';
+import type { AgentMode } from '../mode-types';
+import { displayName, providerLabel, readAliases } from './profile-labels';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { Action, Session, Settings } from '../shared';
+import type { McpServerStatus } from '../../mcp/types';
+import { agentFields } from '../agent-profiles';
+import { AgentsSettings } from './AgentsSettings';
+import { BrowserSettings } from './BrowserSettings';
+import { ExperimentsSettings } from './ExperimentsSettings';
+import { AdvisorSettings } from './AdvisorSettings';
+import { CaptureSettings } from './CaptureSettings';
+import { StorageSettings } from './StorageSettings';
+import { ArchivedSessions } from './ArchivedSessions';
+import { desktopPrefs, sendShortcut, type DesktopPreferences } from '../preferences';
+import { Icon, type IconName } from '../../renderer/Icons';
+import './settings-panel.css';
+import { ModelSettings } from './ModelSettings';
+import { Appearance } from './Appearance';
+import { Personalization } from './Personalization';
+import { ShortcutSettings } from './ShortcutSettings';
+import { bindingLabel, effectiveBindings, shortcutActions } from '../shortcuts';
+
+type Props = {
+  capabilities?: import('../capability-types').CapabilitySummary[];
+  modes?: AgentMode[];
+  defaultAgentMode?: string;
+  settings: Settings;
+  sessions: Session[];
+  onOpenSession: (id: string) => void;
+  onStartAgent: (id: string) => void;
+  act: typeof window.friendPi.act;
+  onClose: () => void;
+  target?: SettingsTarget;
+};
+export const sections = [
+  ['偏好', '通用', 'settings'],
+  ['偏好', '实验室', 'settings'],
+  ['偏好', '顾问', 'plan'],
+  ['偏好', '外观', 'appearance'],
+  ['偏好', '个性化', 'single'],
+  ['偏好', '输入与快捷键', 'keyboard'],
+  ['偏好', '文件预览', 'file'],
+  ['能力', 'Agents', 'agent'],
+  ['能力', '技能', 'skills'],
+  ['能力', 'MCP', 'swarm'],
+  ['能力', '联网', 'globe'],
+  ['能力', '浏览器', 'workbench'],
+  ['管理', '模型', 'context'],
+  ['管理', '存储空间', 'folder'],
+  ['归档', '已归档任务', 'archive'],
+] as const satisfies readonly (readonly [string, string, IconName])[];
+type Section = (typeof sections)[number][1];
+export type SettingsTarget = 'Skill' | 'model' | 'keys' | 'mcp' | { section: Section; anchor?: string };
+
+type SearchResult = { section: Section; label: string; anchor?: string; terms?: string };
+type SettingsVisit = { section: Section; anchor?: string; scroll: number };
+// Window lifetime only; never retain user-entered queries or dynamic resource names.
+let recentSettings: SearchResult[] = [];
+const RECENT_LIMIT = 8;
+// Back/forward stack is capped so a long settings session cannot grow it without bound.
+const HISTORY_LIMIT = 60;
+
+export const searchableFields: SearchResult[] = [
+  {
+    section: '存储空间',
+    label: '存储详情',
+    terms: '占用 缓存 我的文件 对话记录 查看对话 归档 文件夹 磁盘 重新统计',
+  },
+  { section: '通用', label: '截图', terms: '截屏 粘贴图片 截图缓存 清理 复制到剪贴板' },
+  { section: '浏览器', label: '允许应用操作内置浏览器', terms: 'Agent 访问网页 权限' },
+  { section: '浏览器', label: '公共链接打开方式', terms: '默认浏览器 系统浏览器 网页 工作台' },
+  {
+    section: '浏览器',
+    label: '清除浏览数据',
+    anchor: '清除浏览数据',
+    terms: '临时浏览数据 缓存 Cookie cookie cookies 清除 清理',
+  },
+  { section: '已归档任务', label: '搜索已归档任务', terms: '恢复会话 恢复任务 已归档会话' },
+  { section: '通用', label: '模式', terms: '编程开发 日常工作 技术 细节' },
+  { section: '通用', label: '开机自启动', terms: '登录 自动打开' },
+  { section: '通用', label: '显示在菜单栏', terms: '托盘 后台 快速打开' },
+  { section: '通用', label: '保持唤醒', terms: '电源 休眠 睡眠 定时' },
+  { section: '通用', label: '启动时打开', terms: '上次会话 Doro助理 新建任务 首页' },
+  { section: '通用', label: '恢复工作台', terms: '启动 文件 标签页 目录' },
+  {
+    section: '实验室',
+    label: '压缩模型',
+    terms: 'Agent 执行设置 Beta Auto 上下文压缩 模型回退 compaction compression',
+  },
+  {
+    section: '实验室',
+    label: '提前自动压缩',
+    terms: 'Agent 执行设置 上下文压缩 compaction threshold 75% 提前 自动',
+  },
+  {
+    section: 'Agents',
+    label: '会话模式',
+    terms: '新任务默认 标准 聊天 极简 创造模式 PTC 程序化工具 调用 自定义',
+  },
+  { section: '实验室', label: '生成式 UI', terms: 'generative UI interactive chart 交互 图表 界面' },
+  { section: '实验室', label: '启用助理协作', terms: 'Doro助理 我的助理 Bunny 助理协作 后台整理 定时任务' },
+  { section: '实验室', label: '全局默认', terms: '提问设置 手动回答 自动回答' },
+  { section: '实验室', label: '下一步卡片', terms: '建议 推荐' },
+  { section: '实验室', label: '下一句建议', terms: '建议 推荐' },
+  { section: '顾问', label: '启用顾问', anchor: '顾问', terms: '顾问开关 Beta advisor 顾问与默认模型' },
+  { section: '顾问', label: '默认顾问模型', terms: '顾问与默认模型 无 配置 待解锁 缺失 新建普通对话' },
+  {
+    section: '顾问',
+    label: '顾问介入方式',
+    terms: '介入方式与超时 主模型按需调用 按步数定期审阅 按时间定期审阅',
+  },
+  { section: '顾问', label: '审阅间隔步数', terms: '按步数定期审阅 执行步数' },
+  { section: '顾问', label: '审阅间隔秒数', terms: '按时间定期审阅 时间间隔 秒' },
+  { section: '顾问', label: '单次咨询超时', terms: '介入方式与超时 等待时间 秒' },
+  { section: '通用', label: '额度重置后自动继续', terms: 'quota reset auto resume 自动恢复 配额 限额' },
+  { section: '通用', label: '默认展开执行过程', terms: '工具 调用' },
+  { section: '通用', label: '子 Agent 并发上限', terms: '任务' },
+  { section: '通用', label: '子 Agent 委派层数', terms: '子任务 递归 分工 深度 SubAgent' },
+  { section: '通用', label: '共享任务板', terms: '团队 依赖 认领 协作 Team' },
+  { section: '通用', label: '普通会话默认权限', terms: '审批 授权' },
+  { section: '通用', label: '按任务分组' },
+  { section: '通用', label: '新会话显示示例' },
+  { section: '通用', label: 'Friend', terms: '关于 版本' },
+  { section: '外观', label: '主题模式', terms: '明暗 浅色 深色 系统' },
+  { section: '外观', label: 'UI 字号' },
+  { section: '外观', label: 'UI 字体', terms: '正文字体 系统字体 Avenir Charter 衬线 跟随主题' },
+  {
+    section: '外观',
+    label: '代码字体',
+    terms: '等宽字体 终端 字体 Menlo Monaco Courier JetBrains Mono 跟随主题',
+  },
+  { section: '外观', label: '代码字号' },
+  { section: '外观', label: '对话宽度' },
+  { section: '外观', label: '强调色', terms: '配色' },
+  { section: '外观', label: '前景色', terms: '正文 颜色 配色' },
+  { section: '外观', label: '背景色', terms: '颜色 配色' },
+  { section: '外观', label: '壁纸', terms: '桌面 背景图片 构图 自定义 墙纸' },
+  { section: '外观', label: '页面对比度', terms: '明暗 对比度 描边' },
+  { section: '外观', label: '主题导入', terms: '导入主题' },
+  { section: '外观', label: '主题复制', terms: '复制主题 导出' },
+  { section: '外观', label: '恢复默认外观', terms: '重置主题 还原配色' },
+  { section: '个性化', label: '自定义指令', terms: '风格' },
+  { section: '个性化', label: '关于你', terms: '背景 偏好' },
+  { section: '个性化', label: '记忆', terms: '文字记忆 自动整理 偏好 查看 修改' },
+  { section: '输入与快捷键', label: '发送快捷键', terms: 'Enter 换行' },
+  { section: '输入与快捷键', label: '启用应用快捷键', terms: '启用 停用 关闭 键盘 快捷键' },
+  { section: '输入与快捷键', label: '重置所有快捷键', terms: '恢复 默认 清除' },
+  {
+    section: '输入与快捷键',
+    label: '清除所有快捷键',
+    terms: '清空 解绑 移除 全部 键盘 快捷键 撤销 未绑定',
+  },
+  { section: '输入与快捷键', label: '跟进消息行为', terms: '纠偏 排队 立即发送' },
+  { section: '输入与快捷键', label: '输入框使用纯文本模式', terms: 'Markdown 排版 预览 消息 链接' },
+  { section: '输入与快捷键', label: '转至新会话继续 (/handoff)', terms: 'handoff 转交 继续 新会话' },
+  { section: '输入与快捷键', label: '显示上下文占用', terms: 'tokens' },
+  { section: '输入与快捷键', label: '显示会话用量', terms: 'tokens' },
+  { section: '文件预览', label: '在新标签页打开文件', terms: '固定 复用' },
+  { section: '文件预览', label: '文件预览自动换行', terms: '源码' },
+  { section: '文件预览', label: 'Markdown 默认排版阅读', terms: '源码' },
+  { section: '技能', label: '安装 Skill' },
+  { section: 'MCP', label: '完整 MCP JSON 配置', terms: '工具 服务' },
+  { section: '联网', label: '搜索服务', terms: 'DuckDuckGo Tavily Brave' },
+  { section: '联网', label: 'API Key', anchor: '搜索服务', terms: '密钥' },
+  { section: '联网', label: '学术检索', terms: '论文 academic_search arXiv Crossref 学术 检索' },
+  {
+    section: '模型',
+    label: '模型供应商',
+    terms: '接口地址 推理 思考模式 密钥 解锁 API Key 测试连接 模型连通性 协议 上下文 tokens',
+  },
+];
+
+export function shortcutFields(prefs: DesktopPreferences) {
+  return shortcutActions
+    .filter((action) => prefs.assistantEnabled || action.id !== 'assistant')
+    .map(
+      (action): SearchResult => ({
+        section: '输入与快捷键',
+        label: action.label,
+        terms: [
+          action.hint,
+          action.group,
+          ...effectiveBindings(action.id, prefs.shortcuts).flatMap((binding) => [
+            bindingLabel(binding),
+            bindingLabel(binding).split('').join(' '),
+            binding,
+          ]),
+        ].join(' '),
+      }),
+    );
+}
+
+function Field({ name, hint, children }: { name: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="pref-row" data-pref-anchor={name}>
+      <span>
+        {name}
+        {hint && <small>{hint}</small>}
+      </span>
+      {children}
+    </label>
+  );
+}
+function Group({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+  return (
+    <section className="pref-block">
+      <div className="pref-block-head">
+        <h2>{title}</h2>
+        {action}
+      </div>
+      <div className="pref-block-rows">{children}</div>
+    </section>
+  );
+}
+const providers: { id: string; name: string }[] = [
+  { id: 'duckduckgo', name: 'DuckDuckGo（无需密钥）' },
+  { id: 'tavily', name: 'Tavily' },
+  { id: 'brave', name: 'Brave Search' },
+];
+
+export function SettingsPanel({
+  modes,
+  capabilities,
+  defaultAgentMode,
+  settings,
+  act,
+  onClose,
+  target,
+  sessions,
+  onOpenSession,
+  onStartAgent,
+}: Props) {
+  const [section, go] = useState<Section>(
+    typeof target === 'object'
+      ? target.section
+      : target === 'Skill'
+        ? '技能'
+        : target === 'mcp'
+          ? 'MCP'
+          : target === 'model'
+            ? '模型'
+            : target === 'keys'
+              ? '输入与快捷键'
+              : '通用',
+  );
+  const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(false);
+  const [recent, setRecent] = useState<SearchResult[]>(() => recentSettings);
+  const history = useRef<SettingsVisit[]>([
+    { section, anchor: typeof target === 'object' ? target.anchor : undefined, scroll: 0 },
+  ]);
+  const historyIndex = useRef(0);
+  // Render trigger only: the history buttons read the refs, so any state bump refreshes them.
+  const [, refreshHistory] = useState(0);
+  const main = useRef<HTMLDivElement>(null);
+  const [savingPatch, setSavingPatch] = useState<Partial<DesktopPreferences>>({});
+  const prefs = { ...desktopPrefs(settings), ...savingPatch };
+  const search = useRef<HTMLInputElement>(null);
+  // True while a pointer press started inside the nav, so the search blur keeps 最近访问 open.
+  const navPointer = useRef(false);
+  // True while the panel itself moves focus into the search box, so 最近访问 stays closed.
+  const quietFocus = useRef(false);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const [selected, setSelected] = useState(0);
+  const [destination, setDestination] = useState<{ anchor: string; serial: number } | undefined>(
+    typeof target === 'object' && target.anchor ? { anchor: target.anchor, serial: 1 } : undefined,
+  );
+  const normalizedQuery = query.trim().toLowerCase();
+  const [provider, setProvider] = useState(settings.webProvider);
+  const [webKey, setWebKey] = useState('');
+  const [mcpText, setMcpText] = useState('');
+  const [mcpStatus, setMcpStatus] = useState<McpServerStatus[]>();
+  const [removeSkill, setRemoveSkill] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const [login, setLogin] = useState<Awaited<ReturnType<typeof window.friendPi.loginItem>>>();
+  useEffect(() => {
+    if (section !== '通用') return;
+    let mounted = true;
+    const read = () => {
+      void window.friendPi
+        .loginItem()
+        .then((value) => {
+          if (mounted) setLogin(value);
+        })
+        .catch(() => {
+          if (mounted) setNotice({ text: '无法读取系统登录项。', error: true });
+        });
+    };
+    read();
+    window.addEventListener('focus', read);
+    return () => {
+      mounted = false;
+      window.removeEventListener('focus', read);
+    };
+  }, [section]);
+
+  async function toggleLogin(enabled: boolean) {
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      setLogin(await window.friendPi.loginItem(enabled));
+    } catch {
+      setNotice({ text: '系统未能更改登录项，请在 macOS 的「登录项与扩展」中检查。', error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+  function openSystem(section: 'login') {
+    void window.friendPi
+      .systemSettings(section)
+      .catch(() => setNotice({ text: '请在 macOS 系统设置中查看此项。', error: true }));
+  }
+
+  useEffect(() => {
+    setProvider(settings.webProvider);
+    setWebKey('');
+  }, [settings.webProvider]);
+
+  async function perform(action: Action, complete?: (result: Awaited<ReturnType<typeof act>>) => void) {
+    if (busy) return false;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const result = await act(action);
+      if (result.message && action.type !== 'settings') setNotice({ text: result.message });
+      complete?.(result);
+      return true;
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+          : '设置操作失败，请重试';
+      setNotice({ text: message, error: true });
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveWeb(event: FormEvent) {
+    event.preventDefault();
+    void perform({ type: 'web', provider, apiKey: webKey.trim() || undefined }, () => setWebKey(''));
+  }
+
+  const installedSkills = settings.resources?.skills ?? [];
+  const mcpServers = settings.resources?.servers ?? [];
+
+  const change = async (patch: Partial<DesktopPreferences>) => {
+    if (busy) return false;
+    setSavingPatch(patch);
+    try {
+      return await perform({ type: 'settings', patch: { desktop: patch } });
+    } finally {
+      setSavingPatch({});
+    }
+  };
+  const switcher = (
+    key:
+      | 'expandTools'
+      | 'autoResumeQuota'
+      | 'restoreWorkbench'
+      | 'keepAwake'
+      | 'menuBar'
+      | 'showContext'
+      | 'showUsage'
+      | 'wrapFiles'
+      | 'separateFiles'
+      | 'markdownPreview'
+      | 'teamEnabled'
+      | 'groupChildren'
+      | 'examples'
+      | 'plainTextInput'
+      | 'handoffEnabled'
+      | 'academicSearch',
+    name: string,
+    hint: string,
+  ) => (
+    <Field name={name} hint={hint}>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={name}
+        className="pref-switch"
+        checked={prefs[key]}
+        disabled={busy}
+        onChange={(e) => change({ [key]: e.target.checked })}
+      />
+    </Field>
+  );
+  function showVisit(visit: SettingsVisit, restore = false) {
+    if (visit.section !== section) {
+      setWebKey('');
+      setRemoveSkill(undefined);
+      setNotice(undefined);
+    }
+    go(visit.section);
+    setDestination((previous) =>
+      !restore && visit.anchor ? { anchor: visit.anchor, serial: (previous?.serial ?? 0) + 1 } : undefined,
+    );
+    if (restore || !visit.anchor) {
+      requestAnimationFrame(() => main.current?.scrollTo(0, restore ? visit.scroll : 0));
+    }
+  }
+
+  function navigate(name: Section, anchor?: string) {
+    // Navigating collapses 最近访问; focusing the search box again reopens it.
+    setSearchFocused(false);
+    const current = history.current[historyIndex.current];
+    if (current) current.scroll = main.current?.scrollTop ?? 0;
+    if (current?.section !== name || current?.anchor !== anchor) {
+      const stack = [
+        ...history.current.slice(0, historyIndex.current + 1),
+        { section: name, anchor, scroll: 0 },
+      ];
+      history.current = stack.slice(-HISTORY_LIMIT);
+      historyIndex.current = history.current.length - 1;
+      refreshHistory((value) => value + 1);
+    }
+    showVisit({ section: name, anchor, scroll: 0 });
+    // Dynamic anchors (models, skills, servers) never match, so they stay out of recents.
+    const safeItem = anchor
+      ? (searchableFields.find((item) => item.section === name && item.anchor === anchor) ??
+        searchableFields.find((item) => item.section === name && !item.anchor && item.label === anchor))
+      : undefined;
+    const safeSection: SearchResult | undefined = !anchor ? { section: name, label: name } : undefined;
+    const item = safeItem ?? safeSection;
+    if (item) {
+      const clean = { section: item.section, label: item.label, anchor: item.anchor };
+      recentSettings = [
+        clean,
+        ...recentSettings.filter(
+          (entry) =>
+            entry.section !== clean.section || entry.label !== clean.label || entry.anchor !== clean.anchor,
+        ),
+      ].slice(0, RECENT_LIMIT);
+      setRecent(recentSettings);
+    }
+  }
+
+  function moveHistory(direction: -1 | 1) {
+    const stack = history.current;
+    const current = stack[historyIndex.current];
+    const next = historyIndex.current + direction;
+    if (!current || next < 0 || next >= stack.length) return;
+    current.scroll = main.current?.scrollTop ?? 0;
+    historyIndex.current = next;
+    refreshHistory((value) => value + 1);
+    showVisit(stack[next], true);
+  }
+
+  // Focus the box without popping 最近访问 open; only a click or an explicit refocus opens it.
+  function focusSearchQuietly() {
+    const field = search.current;
+    if (!field || document.activeElement === field) return;
+    quietFocus.current = true;
+    field.focus();
+  }
+
+  function clearSearch() {
+    setQuery('');
+    setSelected(0);
+    setDestination(undefined);
+    setSearchFocused(true);
+    // Esc clears the query only: 最近访问 must stay closed so a second Esc leaves settings.
+    setRecentOpen(false);
+    focusSearchQuietly();
+  }
+
+  useEffect(() => {
+    focusSearchQuietly();
+  }, []);
+
+  useEffect(() => {
+    if (!destination) return;
+    let observer: MutationObserver | undefined;
+    let cancelled = false;
+    const locate = () => {
+      const anchors = Array.from(main.current?.querySelectorAll<HTMLElement>('[data-pref-anchor]') ?? []);
+      const findAnchor = (anchor: string) =>
+        anchors.find((element) => element.dataset.prefAnchor === anchor && element.getClientRects().length);
+      return (
+        findAnchor(destination.anchor) ??
+        (section === '顾问' && ['审阅间隔步数', '审阅间隔秒数'].includes(destination.anchor)
+          ? findAnchor('顾问介入方式')
+          : undefined)
+      );
+    };
+    const reveal = (item: HTMLElement) => {
+      item.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      item.classList.remove('pref-search-highlight');
+      void item.offsetWidth;
+      item.classList.add('pref-search-highlight');
+    };
+    const frame = requestAnimationFrame(() => {
+      const item = locate();
+      if (item) {
+        reveal(item);
+        return;
+      }
+      const root = main.current;
+      if (!root || cancelled) return;
+      // Browser settings anchors mount after async data loads; stop on the first match.
+      observer = new MutationObserver(() => {
+        if (cancelled) return;
+        const target = locate();
+        if (!target) return;
+        observer?.disconnect();
+        observer = undefined;
+        reveal(target);
+      });
+      observer.observe(root, { childList: true, subtree: true });
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+    };
+  }, [section, destination]);
+
+  useEffect(() => {
+    resultsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [selected]);
+
+  const keyboard = [
+    ['发送消息', sendShortcut(settings)],
+    ['换行', prefs.sendKey === 'enter' ? '⇧ Enter' : 'Enter'],
+    ['临时切换跟进方式', '⌘ ⇧ Enter  /  ⌥ ' + sendShortcut(settings)],
+  ];
+  const aliases = readAliases();
+  const itemResults: SearchResult[] = [
+    ...searchableFields.filter((item) => login !== 'unsupported' || item.label !== '开机自启动'),
+    ...shortcutFields(prefs),
+    ...agentFields(settings),
+    // The editable send preference already handles searches for 换行.
+    ...keyboard
+      .filter(([label]) => label !== '换行')
+      .map(([label, key]): SearchResult => ({ section: '输入与快捷键', label, terms: key })),
+    ...settings.profiles.map(
+      (profile): SearchResult => ({
+        section: '模型',
+        label: displayName(profile, aliases),
+        anchor: `model-${profile.id}`,
+        terms: [
+          profile.baseUrl,
+          profile.provider,
+          providerLabel(profile),
+          profile.model,
+          profile.active && '默认模型',
+          profile.status === 'failed' && '检测失败',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      }),
+    ),
+    ...installedSkills.map(
+      (name): SearchResult => ({ section: '技能', label: name, anchor: `skill-${name}` }),
+    ),
+    ...mcpServers.map((name): SearchResult => ({ section: 'MCP', label: name, anchor: `mcp-${name}` })),
+  ];
+  const matches = (value: string) => value.toLowerCase().includes(normalizedQuery);
+  const results: SearchResult[] = normalizedQuery
+    ? [
+        ...itemResults.filter((item) => matches(item.label + ' ' + (item.terms ?? ''))),
+        ...sections.filter(([, name]) => matches(name)).map(([, name]) => ({ section: name, label: name })),
+      ]
+    : [];
+  const showingRecent = !normalizedQuery && searchFocused && recentOpen && recent.length > 0;
+  const orderedResults = normalizedQuery
+    ? sections.flatMap(([, name]) => results.filter((result) => result.section === name))
+    : showingRecent
+      ? recent
+      : [];
+
+  function selectResult(result: SearchResult) {
+    navigate(result.section, result.anchor ?? (result.label === result.section ? undefined : result.label));
+    if (!normalizedQuery) setRecentOpen(false);
+  }
+
+  // Shared between 通用 and the dedicated pages so both render the same controls from one source.
+  const inputBoxFields = (
+    <>
+      <Field name="发送快捷键">
+        <select
+          aria-label="发送快捷键"
+          value={prefs.sendKey}
+          disabled={busy}
+          onChange={(e) => change({ sendKey: e.target.value as DesktopPreferences['sendKey'] })}
+        >
+          <option value="enter">Enter 发送</option>
+          <option value="modEnter">⌘ Enter 发送</option>
+        </select>
+      </Field>
+      <div className="pref-row" data-pref-anchor="跟进消息行为">
+        <span>
+          跟进消息行为<small>任务运行时生效。按 ⌘ ⇧ Enter 或按住 ⌥ 发送可单次反转。</small>
+        </span>
+        <div className="pi-followup-choices" role="radiogroup" aria-label="跟进消息行为">
+          {(['followUp', 'steer'] as const).map((defaultMode) => (
+            <label key={defaultMode}>
+              <input
+                name="pi-settings-queue"
+                type="radio"
+                checked={settings.defaultMode === defaultMode}
+                disabled={busy}
+                onChange={() => void perform({ type: 'settings', patch: { defaultMode } })}
+              />
+              {defaultMode === 'steer' ? '立即发送' : '排队'}
+            </label>
+          ))}
+        </div>
+      </div>
+      {switcher(
+        'plainTextInput',
+        '输入框使用纯文本模式',
+        '开启后，你的草稿和已发送消息保留 Markdown 原文，普通网页链接仍可点击。',
+      )}
+      {switcher(
+        'handoffEnabled',
+        '转至新会话继续 (/handoff)',
+        '允许通过 /handoff 将当前会话上下文转至一个新会话继续。',
+      )}
+      {switcher('showContext', '显示上下文占用', '显示 Pi 在本轮结束时估算的占用比例。暂时无法估算时隐藏。')}
+      {switcher('showUsage', '显示会话用量', '显示轮次、步数、生成速度、累计 Token 与缓存命中率。')}
+    </>
+  );
+  const filePreviewFields = (
+    <>
+      {switcher(
+        'separateFiles',
+        '在新标签页打开文件',
+        '关闭后复用未固定的文件标签。右键点击文件标签可固定。',
+      )}
+      {switcher('wrapFiles', '文件预览自动换行', '关闭后可横向滚动查看源码。')}
+      {switcher('markdownPreview', 'Markdown 默认排版阅读', '关闭后默认显示源码，仍可在预览中切换。')}
+    </>
+  );
+
+  return (
+    <div
+      className="pi-preferences"
+      onKeyDown={(e) => {
+        if (
+          e.altKey &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.shiftKey &&
+          (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          moveHistory(e.key === 'ArrowLeft' ? -1 : 1);
+        } else if (e.key === 'Escape' && showingRecent && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          setRecentOpen(false);
+        } else if (e.key === 'Escape' && query && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearSearch();
+        }
+      }}
+    >
+      <nav
+        className="pref-nav"
+        aria-label="设置导航"
+        onMouseDown={() => {
+          navPointer.current = true;
+        }}
+      >
+        <button className="pref-back" onClick={onClose}>
+          <Icon name="back" size={16} />
+          返回会话
+        </button>
+        <div className="pref-history" aria-label="设置页历史">
+          <button
+            type="button"
+            aria-label="设置后退"
+            title="设置后退（Alt + ←）"
+            disabled={historyIndex.current === 0}
+            onClick={() => moveHistory(-1)}
+          >
+            ←
+          </button>
+          <button
+            type="button"
+            aria-label="设置前进"
+            title="设置前进（Alt + →）"
+            disabled={historyIndex.current === history.current.length - 1}
+            onClick={() => moveHistory(1)}
+          >
+            →
+          </button>
+        </div>
+        <div className="pi-settings-search">
+          <Icon name="search" size={16} />
+          <input
+            ref={search}
+            type="search"
+            placeholder="搜索设置…"
+            value={query}
+            aria-label="搜索设置"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={!!normalizedQuery || showingRecent}
+            aria-controls={normalizedQuery || showingRecent ? 'pref-search-results' : undefined}
+            aria-activedescendant={orderedResults[selected] ? `pref-search-result-${selected}` : undefined}
+            onFocus={() => {
+              navPointer.current = false;
+              setSearchFocused(true);
+              // Auto-focus on open (and Esc clearing) stays quiet; an explicit refocus opens 最近访问.
+              if (quietFocus.current) {
+                quietFocus.current = false;
+                return;
+              }
+              setRecentOpen(true);
+            }}
+            onClick={() => {
+              // Clicking an already focused empty box is an explicit request for 最近访问.
+              setSearchFocused(true);
+              setRecentOpen(true);
+            }}
+            onBlur={(e) => {
+              const fromNav = navPointer.current;
+              navPointer.current = false;
+              const next = e.relatedTarget as Element | null;
+              // 点在导航区时先保留最近访问，否则列表收起会推走目标、吞掉这一次点击。
+              if (fromNav || next?.closest('.pref-nav')) return;
+              setSearchFocused(false);
+            }}
+            onChange={(e) => {
+              setRecentOpen(true);
+              setQuery(e.target.value);
+              setSelected(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229 || !orderedResults.length) return;
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const direction = e.key === 'ArrowDown' ? 1 : -1;
+                setSelected(
+                  (current) => (current + direction + orderedResults.length) % orderedResults.length,
+                );
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const result = orderedResults[selected] ?? orderedResults[0];
+                selectResult(result);
+              }
+            }}
+          />
+          {query && (
+            <button className="pref-search-clear" aria-label="清除搜索" onClick={clearSearch}>
+              ×
+            </button>
+          )}
+        </div>
+        {normalizedQuery || showingRecent ? (
+          <div
+            className="pref-items pref-results"
+            role="listbox"
+            aria-label={showingRecent ? '最近访问的设置' : '搜索结果'}
+            id="pref-search-results"
+            ref={resultsRef}
+          >
+            {showingRecent && <div className="pref-group">最近访问</div>}
+            {!orderedResults.length && (
+              <p className="pi-settings-hint" role="status">
+                未找到相关设置
+              </p>
+            )}
+            {orderedResults.map((result, i) => (
+              <div key={`${result.section}-${result.label}-${i}`}>
+                {!showingRecent && result.section !== orderedResults[i - 1]?.section && (
+                  <div className="pref-group">{result.section}</div>
+                )}
+                <button
+                  id={`pref-search-result-${i}`}
+                  role="option"
+                  aria-selected={i === selected}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setSelected(i);
+                    selectResult(result);
+                    search.current?.focus();
+                  }}
+                  tabIndex={-1}
+                  className="pref-result"
+                >
+                  {normalizedQuery && matches(result.label) ? (
+                    <span>
+                      {result.label.slice(0, result.label.toLowerCase().indexOf(normalizedQuery))}
+                      <mark>
+                        {result.label.slice(
+                          result.label.toLowerCase().indexOf(normalizedQuery),
+                          result.label.toLowerCase().indexOf(normalizedQuery) + normalizedQuery.length,
+                        )}
+                      </mark>
+                      {result.label.slice(
+                        result.label.toLowerCase().indexOf(normalizedQuery) + normalizedQuery.length,
+                      )}
+                    </span>
+                  ) : (
+                    <span>
+                      {result.label}
+                      {showingRecent && result.label !== result.section && <small> · {result.section}</small>}
+                    </span>
+                  )}
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {!normalizedQuery && (
+          <div className="pref-items">
+            {sections.map(([group, name, icon], i) => (
+              <div key={name}>
+                {group !== sections[i - 1]?.[0] && <div className="pref-group">{group}</div>}
+                <button aria-current={name === section ? 'page' : undefined} onClick={() => navigate(name)}>
+                  <Icon name={icon} size={16} />
+                  {name}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </nav>
+      <main className="pi-settings-panel" aria-label="设置">
+        <header className="pref-top">
+          <h1>{section}</h1>
+        </header>
+        <div className="pref-scroll" ref={main}>
+          <div className="pref-center">
+            {notice && (
+              <p
+                role={notice.error ? 'alert' : 'status'}
+                className={'pi-settings-notice' + (notice.error ? ' is-error' : '')}
+              >
+                {notice.text}
+              </p>
+            )}
+            {section === '实验室' && (
+              <ExperimentsSettings prefs={prefs} profiles={settings.profiles} busy={busy} change={change} />
+            )}
+            {section === '顾问' && (
+              <AdvisorSettings prefs={prefs} profiles={settings.profiles} busy={busy} change={change} />
+            )}
+            {section === '浏览器' && <BrowserSettings />}
+            {section === '存储空间' && (
+              <StorageSettings
+                sessions={sessions}
+                onOpenSession={onOpenSession}
+                archiveSession={window.friendPi.storageArchive}
+                openStorageFolder={window.friendPi.openStorageFolder}
+                getStorage={window.friendPi.storage}
+              >
+                <CaptureSettings />
+              </StorageSettings>
+            )}
+            {section === '已归档任务' && (
+              <ArchivedSessions sessions={sessions} open={onOpenSession} act={act} />
+            )}
+            {section === 'Agents' && modes && (
+              <div className="pref-block" data-pref-anchor="会话模式">
+                <ModeSettings
+                  modes={modes}
+                  defaultId={defaultAgentMode ?? 'ptc'}
+                  onDefault={async (mode) => {
+                    await act({ type: 'agentMode', op: 'default', mode });
+                  }}
+                  onRemove={async (mode) => {
+                    await act({ type: 'agentMode', op: 'remove', mode });
+                  }}
+                />
+              </div>
+            )}
+            {section === 'Agents' && (
+              <AgentsSettings
+                settings={settings}
+                act={act}
+                onStartAgent={onStartAgent}
+                searchAnchor={destination?.anchor}
+                searchSerial={destination?.serial}
+              />
+            )}
+            {section === '模型' && (
+              <ModelSettings
+                settings={settings}
+                act={act}
+                searchAnchor={destination?.anchor}
+                searchSerial={destination?.serial}
+              />
+            )}
+            {section === '通用' && (
+              <>
+                <div data-pref-anchor="模式" className="pref-block">
+                  <h2>模式</h2>
+                  <div className="pref-modes" role="group" aria-label="显示模式">
+                    {(
+                      [
+                        ['development', '编程开发', '显示工具名称、用量和文件变更', 'source'],
+                        ['daily', '日常工作', '收起技术细节，优先展示交付资料', 'chat'],
+                      ] as const
+                    ).map(([value, label, help, icon]) => (
+                      <button
+                        key={value}
+                        aria-label={label}
+                        aria-pressed={prefs.displayMode === value}
+                        disabled={busy}
+                        onClick={() => change({ displayMode: value })}
+                      >
+                        <span>
+                          <Icon name={icon} size={19} />
+                        </span>
+                        <strong>{label}</strong>
+                        <small>{help}</small>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <Group title="应用">
+                  {switcher('menuBar', '显示在菜单栏', '快速打开会话、助理和设置，查看运行和待处理任务数。')}
+                  {login !== 'unsupported' && (
+                    <Field
+                      name="开机自启动"
+                      hint={
+                        login === 'approval'
+                          ? '等待 macOS 确认，请检查登录项。'
+                          : '登录 Mac 时自动打开 Friend。'
+                      }
+                    >
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label="开机自启动"
+                        className="pref-switch"
+                        checked={login === 'on' || login === 'approval'}
+                        disabled={!login || busy}
+                        onChange={(e) => void toggleLogin(e.target.checked)}
+                      />
+                    </Field>
+                  )}
+                  {login === 'approval' && (
+                    <div className="pref-row">
+                      <span>登录项与扩展</span>
+                      <button className="pi-button" onClick={() => openSystem('login')}>
+                        打开系统设置
+                      </button>
+                    </div>
+                  )}
+                  {switcher(
+                    'keepAwake',
+                    '保持唤醒',
+                    '接通电源且有运行中的任务或启用的日程时，阻止自动睡眠。仍可熄屏，合盖或手动睡眠会暂停任务。',
+                  )}
+                  <Field name="启动时打开">
+                    <select
+                      aria-label="启动时打开"
+                      disabled={busy}
+                      value={prefs.startupView}
+                      onChange={(e) =>
+                        change({ startupView: e.target.value as DesktopPreferences['startupView'] })
+                      }
+                    >
+                      <option value="last">上次会话</option>
+                      <option value="assistant" disabled={!prefs.assistantEnabled}>
+                        Doro助理
+                      </option>
+                      <option value="new">新建任务</option>
+                    </select>
+                  </Field>
+                  {switcher(
+                    'restoreWorkbench',
+                    '恢复工作台',
+                    '重启后保留普通会话的标签、文件树和阅读方式。网页不会自动加载。',
+                  )}
+                </Group>
+                <Group title="Agent 对话">
+                  {switcher(
+                    'autoResumeQuota',
+                    '额度重置后自动继续',
+                    '模型返回恢复时间后，到时按顺序继续一次。取消或发送新消息会停止等待。重启时有多个会话等待，会先请你确认。',
+                  )}
+                  {switcher('expandTools', '默认展开执行过程', '显示工具调用和执行记录，可逐轮收起。')}
+                  <Field
+                    name="子 Agent 并发上限"
+                    hint="同一根会话的所有层级共享并发名额。降低上限会保留正在执行的任务。"
+                  >
+                    <select
+                      aria-label="子 Agent 并发上限"
+                      value={prefs.childLimit}
+                      disabled={busy}
+                      onChange={(e) =>
+                        change({ childLimit: Number(e.target.value) as DesktopPreferences['childLimit'] })
+                      }
+                    >
+                      {[0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 16].map((x) => (
+                        <option key={x} value={x}>
+                          {x || '不限制'}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field
+                    name="子 Agent 委派层数"
+                    hint="默认只允许根会话派发。选择 2 或 3 层后，子 Agent 可继续派发。"
+                  >
+                    <select
+                      aria-label="子 Agent 委派层数"
+                      value={prefs.childDepth}
+                      disabled={busy}
+                      onChange={(e) =>
+                        change({ childDepth: Number(e.target.value) as DesktopPreferences['childDepth'] })
+                      }
+                    >
+                      {[1, 2, 3].map((x) => (
+                        <option key={x} value={x}>
+                          {x} 层
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  {switcher(
+                    'teamEnabled',
+                    '共享任务板',
+                    '为各根会话独立开启任务板。仅同一委派树内可认领和更新任务，在工作台的进度中查看。',
+                  )}
+                  <Field name="普通会话默认权限" hint="仅作用于新建的普通会话。助理仍自动处理已启用的工具。">
+                    <select
+                      aria-label="普通会话默认权限"
+                      disabled={busy}
+                      value={settings.permission}
+                      onChange={(e) =>
+                        void perform({
+                          type: 'settings',
+                          patch: { permission: e.target.value as Settings['permission'] },
+                        })
+                      }
+                    >
+                      <option value="ask">逐项审批</option>
+                      <option value="auto">智能审批</option>
+                      <option value="allPermissions">完全授权</option>
+                    </select>
+                  </Field>
+                  {switcher('groupChildren', '按任务分组', '在侧栏把委派的会话收进所属事项或主会话。')}
+                  {switcher('examples', '新会话显示示例', '点击示例可填入草稿，编辑后再发送。')}
+                </Group>
+                <Group
+                  title="输入框"
+                  action={
+                    <button
+                      type="button"
+                      className="pref-block-action"
+                      onClick={() => navigate('输入与快捷键', '启用应用快捷键')}
+                    >
+                      管理快捷键
+                    </button>
+                  }
+                >
+                  {inputBoxFields}
+                </Group>
+                <Group title="文件预览">{filePreviewFields}</Group>
+                <CaptureSettings />
+                <Group title="关于">
+                  <div className="pref-row" data-pref-anchor="Friend">
+                    <span className="pi-about-brand">
+                      <img src="./friend.svg" alt="" width={26} height={26} draggable={false} /> Friend
+                    </span>
+                    <span className="pi-settings-hint">
+                      v{__FRIEND_VERSION__} · Pi {__PI_VERSION__}
+                    </span>
+                  </div>
+                </Group>
+              </>
+            )}
+            {section === '外观' && <Appearance prefs={prefs} change={change} disabled={busy} />}
+            <div hidden={section !== '个性化'}>
+              <Personalization settings={settings} act={act} />
+            </div>
+            {section === '输入与快捷键' && (
+              <>
+                <Group title="输入框">{inputBoxFields}</Group>
+                <Group title="输入操作说明">
+                  {keyboard.map(([label, key]) => (
+                    <div key={label} className="pref-row" data-pref-anchor={label}>
+                      <span>{label}</span>
+                      <kbd>{key}</kbd>
+                    </div>
+                  ))}
+                </Group>
+                <ShortcutSettings
+                  prefs={prefs}
+                  change={change}
+                  disabled={busy}
+                  searchSerial={destination?.serial}
+                />
+              </>
+            )}
+            {section === '文件预览' && <Group title="预览行为">{filePreviewFields}</Group>}
+            {section === '联网' && (
+              <section className="pi-settings-section" aria-label="联网">
+                <div className="pi-settings-section-heading">
+                  <div>
+                    <h2>联网</h2>
+                    <p>选择搜索服务，供会话与助理检索公开信息。</p>
+                  </div>
+                </div>
+                <form className="pi-settings-form is-plain" onSubmit={saveWeb}>
+                  <label data-pref-anchor="搜索服务">
+                    搜索服务
+                    <select
+                      value={provider}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setProvider(event.target.value);
+                        setWebKey('');
+                      }}
+                    >
+                      {providers.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {provider !== 'duckduckgo' && (
+                    <label>
+                      API Key
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={webKey}
+                        maxLength={512}
+                        disabled={busy}
+                        required={provider !== settings.webProvider || !settings.webConfigured}
+                        placeholder={
+                          provider === settings.webProvider && settings.webConfigured
+                            ? '已保存，留空以保留密钥'
+                            : '输入服务密钥'
+                        }
+                        onChange={(event) => setWebKey(event.target.value)}
+                      />
+                    </label>
+                  )}
+                  <div className="pi-settings-form-actions">
+                    <button type="submit" className="pi-button pi-primary" disabled={busy}>
+                      保存联网设置
+                    </button>
+                  </div>
+                </form>
+                <div className="pref-block-rows">
+                  {switcher(
+                    'academicSearch',
+                    '学术检索',
+                    '允许会话调用专用学术检索工具查询 arXiv、Crossref 等公开论文索引。关闭后普通网页搜索与网页读取仍可使用。',
+                  )}
+                </div>
+              </section>
+            )}
+            {section === '技能' && (
+              <section className="pi-settings-section" aria-label="Skill">
+                <CapabilityLibrary
+                  items={capabilities ?? []}
+                  inspect={window.friendPi.inspectCapability}
+                  manage={window.friendPi.manageCapability}
+                  run={window.friendPi.runCapability}
+                />
+                <div className="pi-settings-section-heading">
+                  <div>
+                    <h2>Skills</h2>
+                    <p>安装可供会话使用的 Markdown 技能说明。</p>
+                  </div>
+                  <button
+                    className="pi-button"
+                    data-pref-anchor="安装 Skill"
+                    disabled={busy}
+                    onClick={() => void perform({ type: 'resource', op: 'installSkill' })}
+                  >
+                    安装 Skill
+                  </button>
+                </div>
+                {installedSkills.length ? (
+                  <ul className="pi-settings-resources">
+                    {installedSkills.map((name) => (
+                      <li key={name} data-pref-anchor={`skill-${name}`}>
+                        <strong>{name}</strong>
+                        {removeSkill === name ? (
+                          <div className="pi-settings-resource-actions">
+                            <button disabled={busy} onClick={() => setRemoveSkill(undefined)}>
+                              取消
+                            </button>
+                            <button
+                              className="pi-settings-danger"
+                              disabled={busy}
+                              onClick={() =>
+                                void perform({ type: 'resource', op: 'removeSkill', value: name }, () =>
+                                  setRemoveSkill(undefined),
+                                )
+                              }
+                            >
+                              确认移除
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            className="pi-settings-danger"
+                            disabled={busy}
+                            onClick={() => setRemoveSkill(name)}
+                          >
+                            移除
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="pi-settings-hint">尚未安装 Skill。选择可信的 SKILL.md 文件即可安装。</p>
+                )}
+              </section>
+            )}
+            {section === 'MCP' && (
+              <section className="pi-settings-section" aria-label="MCP">
+                <div className="pi-settings-section-heading">
+                  <div>
+                    <h2>MCP 服务</h2>
+                    <p>全局服务，可为会话提供额外工具。</p>
+                  </div>
+                  {mcpServers.length > 0 && (
+                    <button
+                      className="pi-button"
+                      type="button"
+                      aria-label="测试 MCP 连接"
+                      disabled={busy}
+                      onClick={() => {
+                        setMcpStatus(undefined);
+                        void perform({ type: 'resource', op: 'testMcp' }, (result) =>
+                          setMcpStatus([...(result.mcp ?? [])]),
+                        );
+                      }}
+                    >
+                      测试连接
+                    </button>
+                  )}
+                </div>
+                {mcpServers.length ? (
+                  <ul className="pi-settings-resources">
+                    {mcpServers.map((name) => {
+                      const status = mcpStatus?.find((item) => item.name === name);
+                      return (
+                        <li key={name} data-pref-anchor={`mcp-${name}`}>
+                          <strong>{name}</strong>
+                          <span className="pi-settings-hint">
+                            {!status
+                              ? '已配置'
+                              : status.status === 'connected'
+                                ? `已连接 · ${status.toolCount} 个工具`
+                                : `连接失败${status.error ? '：' + status.error : ''}`}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="pi-settings-hint">尚未配置 MCP 服务。</p>
+                )}
+                <form
+                  className="pi-settings-form is-plain"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void perform({ type: 'resource', op: 'saveMcp', value: mcpText }, () => {
+                      setMcpText('');
+                      setMcpStatus(undefined);
+                    });
+                  }}
+                >
+                  <label data-pref-anchor="完整 MCP JSON 配置">
+                    完整 MCP JSON 配置
+                    <textarea
+                      required
+                      value={mcpText}
+                      maxLength={64 * 1024}
+                      rows={6}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy}
+                      placeholder={
+                        '{\n  "mcpServers": {\n    "service-name": { "command": "...", "args": [] }\n  }\n}'
+                      }
+                      onChange={(event) => setMcpText(event.target.value)}
+                    />
+                  </label>
+                  <p className="pi-settings-hint">
+                    保存会替换全部全局服务配置。已保存的私密参数不会回显。配置中的命令可能在会话中启动，仅保存你信任的服务。
+                  </p>
+                  <div className="pi-settings-form-actions">
+                    <button
+                      className="pi-button"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setMcpText('{"mcpServers":{}}')}
+                    >
+                      填写清空配置
+                    </button>
+                    <button className="pi-button pi-primary" type="submit" disabled={busy || !mcpText.trim()}>
+                      保存并授权
+                    </button>
+                  </div>
+                </form>
+              </section>
+            )}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
+declare const __FRIEND_VERSION__: string;
+declare const __PI_VERSION__: string;

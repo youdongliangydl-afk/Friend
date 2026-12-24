@@ -1,0 +1,87 @@
+.pi-composer-footer .pi-metrics-inline {
+  --pi-metrics-ink: #828791;
+  --pi-metrics-track: rgba(130, 135, 145, 0.28);
+  display: inline-flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 28px;
+  row-gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pi-metrics-ink);
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: keep-all;
+  pointer-events: none;
+  cursor: default;
+  user-select: none;
+}
+@media (prefers-color-scheme: dark) {
+  .pi-composer-footer .pi-metrics-inline {
+    --pi-metrics-ink: #8f95a0;
+    --pi-metrics-track: rgba(143, 149, 160, 0.32);
+  }
+}
+:where([data-theme='dark'], .dark, .pi-dark) .pi-composer-footer .pi-metrics-inline {
+  --pi-metrics-ink: #8f95a0;
+  --pi-metrics-track: rgba(143, 149, 160, 0.32);
+}
+.pi-ordinary-chat .pi-composer-footer .pi-metrics-inline {
+  margin-inline: auto;
+}
+.pi-composer-footer .pi-metrics-inline .pi-metrics-gauge,
+.pi-composer-footer .pi-metrics-inline .pi-metrics-total,
+.pi-composer-footer .pi-metrics-inline .pi-context-meter {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+.pi-composer-footer .pi-metrics-inline .pi-metrics-gauge > span,
+.pi-composer-footer .pi-metrics-inline .pi-metrics-total > span,
+.pi-composer-footer .pi-metrics-inline .pi-context-meter > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+.pi-composer-footer .pi-metrics-inline .pi-metrics-icon {
+  flex: none;
+  display: block;
+  width: 14px;
+  height: 14px;
+  color: var(--pi-metrics-ink);
+}
+.pi-composer-footer .pi-footer-shortcut {
+  flex-shrink: 100;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 670px) {
+  .pi-composer-footer .pi-footer-shortcut {
+    display: none;
+  }
+}
+.pi-side-chat .pi-composer-footer .pi-metrics-inline,
+.pi-side-chat .pi-composer-footer .pi-footer-shortcut {
+  display: none;
+}

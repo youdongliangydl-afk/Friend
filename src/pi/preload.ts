@@ -1,0 +1,145 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import type { Bridge } from './shared';
+import { widgetURL, widgetLimit } from './widget';
+const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
+const api: Bridge = {
+  chatWindows: (arg) => invoke('chatWindows', arg),
+  inboxChats: (arg) => invoke('inboxChats', arg),
+  secretary: (arg) => invoke('secretary', arg),
+  doroMac: (arg) => invoke('doroMac', arg),
+  doroVoice: (arg) => invoke('doroVoice', arg),
+  doroBrief: (arg) => invoke('doroBrief', arg),
+  doroCalendar: (arg) => invoke('doroCalendar', arg),
+  spaceRecords: (arg) => invoke('spaceRecords', arg),
+  inspectCapability: (id) => invoke('inspectCapability', id),
+  manageCapability: (arg) => invoke('manageCapability', arg),
+  runCapability: (arg) => invoke('runCapability', arg),
+  textMemory: (action) => invoke('textMemory', action),
+  wallpaper: (op, patch) => invoke('wallpaper', op, patch),
+  searchProject: (id, query, token) => invoke('searchProject', id, query, token),
+  cancelProjectSearch: (token) => invoke('cancelProjectSearch', token),
+  suggestions: (id, reply) => invoke('suggestions', id, reply),
+  dismissSuggestions: (id, reply) => invoke('dismissSuggestions', id, reply),
+  storage: () => invoke('storage'),
+  openStorageFolder: () => invoke('openStorageFolder'),
+  storageArchive: (id) => invoke('storageArchive', id),
+  revealDelivery: (id, version) => invoke('revealDelivery', id, version),
+  openDelivery: (id, version) => invoke('openDelivery', id, version),
+  browserSettings: () => invoke('browserSettings'),
+  browserSettingsUpdate: (patch) => invoke('browserSettingsUpdate', patch),
+  browserDataClear: (options) => invoke('browserDataClear', options),
+  exportWidget: (id, message, values) => invoke('exportWidget', id, message, values),
+  exportSession: (id) => invoke('exportSession', id),
+  browserFollow: (id, url) => invoke('browserFollow', id, url),
+  captureRegion: (id, region) => invoke('captureRegion', id, region),
+  pasteImage: (id, data, mime) => invoke('pasteImage', id, data, mime),
+  pasteText: (id, text) => invoke('pasteText', id, text),
+  attachmentImage: (id, path) => invoke('attachmentImage', id, path),
+  syncCaptures: (drafts) => invoke('syncCaptures', drafts),
+  verifyDraftAttachments: (drafts) => invoke('verifyDraftAttachments', drafts),
+  captureInfo: () => invoke('captureInfo'),
+  captureClean: () => invoke('captureClean'),
+  captureCopy: (enabled) => invoke('captureCopy', enabled),
+  openCaptures: () => invoke('openCaptures'),
+  listJobs: (id) => invoke('listJobs', id),
+  readJob: (id, jobId) => invoke('readJob', id, jobId),
+  stopJob: (id, jobId) => invoke('stopJob', id, jobId),
+  jobsChanged: (cb) => {
+    const listener = (_event: unknown, id: string) => cb(id);
+    ipcRenderer.on('pi:jobsChanged', listener);
+    return () => ipcRenderer.removeListener('pi:jobsChanged', listener);
+  },
+  terminal: (id, op, input, cols, rows) => invoke('terminal', id, op, input, cols, rows),
+  terminalEvent: (cb) => {
+    const listener = (_event: unknown, id: string, kind: 'data' | 'exit', data: string) => cb(id, kind, data);
+    ipcRenderer.on('pi:terminalEvent', listener);
+    return () => ipcRenderer.removeListener('pi:terminalEvent', listener);
+  },
+  snapshot: () => invoke('snapshot'),
+  view: (id) => invoke('view', id),
+  retryCheckpoint: (id, entryId, paths) => invoke('retryCheckpoint', id, entryId, paths),
+  trajectory: (id) => invoke('trajectory', id),
+  prepareSession: (id) => invoke('prepareSession', id),
+  searchMessages: (query, ids) => invoke('searchMessages', query, ids),
+  act: (action) => invoke('act', action),
+  openSession: (cb) => {
+    const listener = (_event: unknown, id: string) => cb(id);
+    ipcRenderer.on('pi:openSession', listener);
+    return () => ipcRenderer.removeListener('pi:openSession', listener);
+  },
+  navigate: (cb) => {
+    const listener = (_event: unknown, target: 'assistant' | 'settings') => cb(target);
+    ipcRenderer.on('pi:navigate', listener);
+    return () => ipcRenderer.removeListener('pi:navigate', listener);
+  },
+  changed: (cb) => {
+    const listener = (_event: unknown, id?: string) => cb(id);
+    ipcRenderer.on('pi:changed', listener);
+    return () => ipcRenderer.removeListener('pi:changed', listener);
+  },
+  pickFiles: () => invoke('pick'),
+  pickMatterProjects: () => invoke('pickMatterProjects'),
+  pickHandoffProject: () => invoke('pickHandoffProject'),
+  matterPreview: (id, index) => invoke('matterPreview', id, index),
+  loginItem: (enabled) => invoke('loginItem', enabled),
+  systemSettings: (section) => invoke('systemSettings', section),
+  filePath: (file) => {
+    const path = webUtils.getPathForFile(file);
+    if (path) ipcRenderer.send('pi:drop', path);
+    return path;
+  },
+  list: (id, dir) => invoke('list', id, dir),
+  image: (id, path, expectedHash) => invoke('image', id, path, expectedHash),
+  read: (id, path) => invoke('read', id, path),
+  documentPreview: (id, path) => invoke('documentPreview', id, path),
+  open: (id, path) => invoke('open', id, path),
+  browserFetch: (id, url) => invoke('browserFetch', id, url),
+  browserOpen: (id, url) => invoke('browserOpen', id, url),
+  rewind: (id, messageId) => invoke('rewind', id, messageId),
+};
+contextBridge.exposeInMainWorld('friendPi', api);
+
+// Test only in an opaque-origin iframe. Never evaluate generated code in the
+// application window or preload. A transferred port is good for one check.
+if (process.isMainFrame)
+  ipcRenderer.on('pi:test-widget', (event, html: unknown) => {
+    const result = event.ports[0];
+    if (!result || typeof html !== 'string' || html.length > widgetLimit) return;
+    const frame = document.createElement('iframe');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.setAttribute('inert', '');
+    frame.style.cssText =
+      'position:fixed;left:-2000px;top:0;width:680px;height:500px;visibility:hidden;pointer-events:none';
+    const { port1, port2 } = new MessageChannel();
+    let done = false;
+    let settle: number | undefined;
+    const timeout = window.setTimeout(() => finish('timeout'), 4200);
+    function finish(status: string) {
+      if (done) return;
+      done = true;
+      clearTimeout(timeout);
+      clearTimeout(settle);
+      frame.remove();
+      port1.close();
+      result.postMessage(status);
+      result.close();
+    }
+    port1.onmessage = ({ data }) => {
+      if (data?.type === 'error')
+        finish(
+          data.kind === 'reference' || data.kind === 'syntax' || data.kind === 'inert' ? data.kind : 'runtime',
+        );
+      if (data?.type === 'view' && data.height > 0 && settle === undefined)
+        settle = window.setTimeout(() => finish('ok'), 100);
+    };
+    frame.addEventListener(
+      'load',
+      () => {
+        frame.contentWindow?.postMessage({ html, saved: [], check: true }, '*', [port2]);
+      },
+      { once: true },
+    );
+    frame.src = widgetURL;
+    document.body.append(frame);
+  });

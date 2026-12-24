@@ -1,0 +1,196 @@
+.pi-quota-status,
+.pi-quota-inbox {
+  min-width: 0;
+  color: var(--pi-ink);
+  background: color-mix(in srgb, var(--pi-amber) 55%, var(--pi-paper));
+  border: 1px solid color-mix(in srgb, var(--pi-warning) 22%, var(--pi-line));
+  border-radius: 9px;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pi-quota-status {
+  margin: 10px 0;
+  padding: 10px 12px;
+}
+.pi-quota-line,
+.pi-quota-item,
+.pi-quota-retry,
+.pi-quota-inbox-intro {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+}
+.pi-quota-line {
+  align-items: flex-start;
+}
+.pi-quota-state-icon {
+  display: inline-flex;
+  color: var(--pi-warning);
+  flex: none;
+  align-self: flex-start;
+  padding-top: 2px;
+}
+.pi-quota-copy,
+.pi-quota-item-copy {
+  flex: 1 1 185px;
+  min-width: 0;
+}
+.pi-quota-heading {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pi-warning);
+}
+.pi-quota-timing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  color: var(--pi-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.pi-quota-countdown {
+  color: var(--pi-warning);
+}
+.pi-quota-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+.pi-quota-actions button,
+.pi-quota-inbox-intro button {
+  flex: 0 0 auto;
+  min-height: 27px;
+  padding: 3px 7px;
+  color: var(--pi-ink);
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+.pi-quota-actions button:not(.pi-quota-primary) {
+  color: var(--pi-secondary);
+}
+.pi-quota-actions .pi-quota-primary,
+.pi-quota-inbox-intro .pi-quota-primary {
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  border-color: color-mix(in srgb, var(--pi-warning) 30%, var(--pi-line));
+  font-weight: 550;
+}
+.pi-quota-actions button:hover:not(:disabled),
+.pi-quota-inbox-intro button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pi-warning) 12%, var(--pi-paper));
+}
+.pi-quota-help {
+  color: var(--pi-secondary);
+  margin: 5px 0 0 27px;
+}
+.pi-quota-retry {
+  border-top: 1px solid color-mix(in srgb, var(--pi-warning) 16%, var(--pi-line));
+  margin: 8px 0 0 27px;
+  padding-top: 8px;
+  color: var(--pi-secondary);
+}
+.pi-quota-retry > span {
+  flex: 1 1 140px;
+}
+.pi-quota-inbox {
+  flex: none;
+  margin: 8px 20px 0;
+  background: var(--pi-surface);
+  border-color: var(--pi-line);
+}
+.pi-quota-inbox.has-confirmations {
+  background: color-mix(in srgb, var(--pi-amber) 55%, var(--pi-paper));
+  border-color: color-mix(in srgb, var(--pi-warning) 22%, var(--pi-line));
+}
+.pi-quota-inbox-trigger {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  gap: 8px;
+  text-align: left;
+}
+.pi-quota-inbox-summary {
+  flex: 1;
+  min-width: 0;
+  font-weight: 550;
+}
+.pi-quota-disclosure {
+  color: var(--pi-secondary);
+  white-space: nowrap;
+  font-weight: 400;
+}
+.pi-quota-disclosure > span {
+  font-size: 14px;
+  margin-left: 2px;
+}
+.pi-quota-inbox-panel {
+  border-top: 1px solid var(--pi-line);
+  padding: 7px 10px 9px;
+}
+.pi-quota-inbox-intro > span {
+  flex: 1 1 135px;
+  color: var(--pi-secondary);
+}
+.pi-quota-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+  max-height: min(38vh, 260px);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.pi-quota-item {
+  padding: 8px 0;
+  border-top: 1px solid var(--pi-line);
+}
+.pi-quota-item-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 7px;
+  font-weight: 550;
+}
+.pi-quota-position {
+  font-size: 11px;
+  color: var(--pi-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pi-quota-item-title {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 90px;
+}
+.pi-quota-item-state {
+  color: var(--pi-warning);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.pi-quota-item-reason {
+  color: var(--pi-secondary);
+  display: block;
+}
+@media (max-width: 680px) {
+  .pi-quota-inbox {
+    margin-inline: 10px;
+  }
+  .pi-quota-status {
+    padding: 8px;
+  }
+  .pi-quota-help,
+  .pi-quota-retry {
+    margin-left: 0;
+  }
+  .pi-quota-actions {
+    margin-left: 0;
+  }
+}

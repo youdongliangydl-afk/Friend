@@ -1,0 +1,347 @@
+import { macTools } from './doro-mac-tools';
+import { jobNames, remoteJobTools } from './job-tools';
+import { QuotaQueue } from './quota';
+import { Manager } from './manager';
+import { ChatSchedules } from './chat-schedule';
+import { Collaboration } from './collaboration';
+import type { DesktopActions } from './desktop-actions';
+import type { PiHost } from './host';
+import { PiSchedule } from './schedule';
+import type { Action, Session, Snapshot } from './shared';
+import { AssistantPlugins, resourceSignature, scopedResources } from './plugin-scope';
+import type { PiResources } from './resources';
+
+// One clock and one IPC policy for direct chats, delegated work and the manager.
+export class Coordinator {
+  readonly manager: Manager;
+  readonly schedule: PiSchedule;
+  readonly quota: QuotaQueue;
+  readonly chats: ChatSchedules;
+  private readonly agents: Collaboration;
+  private readonly plugins: AssistantPlugins;
+  private timer?: NodeJS.Timeout;
+  private asleep = false;
+  private closing = false;
+  private previousAssistantEnabled: boolean;
+
+  constructor(
+    readonly host: PiHost,
+    desktop: DesktopActions,
+    now: () => number = Date.now,
+    onEvent?: (session: import('./shared').Session, event: 'settled' | 'request') => void,
+  ) {
+    this.schedule = new PiSchedule(
+      host.catalog.db,
+      now,
+      (id) => id.startsWith('chat:') || this.assistantEnabled,
+    );
+    this.quota = new QuotaQueue(host, (s) => this.assertSessionEnabled(s), now);
+    this.plugins = new AssistantPlugins(host.catalog.db);
+    this.agents = new Collaboration(host, (id) => !!this.schedule.describe('chat:' + id)?.activeRun);
+    this.manager = new Manager(host, this.schedule, this.agents, now);
+    host.catalog.db
+      .exec(`CREATE TRIGGER IF NOT EXISTS clear_task_capabilities AFTER DELETE ON assignments BEGIN
+      DELETE FROM pi_task_capabilities WHERE task=OLD.id;
+    END`);
+    this.manager.setCapabilityEvidence((grant) => host.capabilities.evidence(grant));
+    this.previousAssistantEnabled = this.assistantEnabled;
+    this.chats = new ChatSchedules(host, this.schedule);
+    host.extension = {
+      creationGrant: (s) => this.manager.creationGrant(s),
+      teamTasks: (s) => this.agents.teamTasks(s),
+      invalidateReports: (id) => this.agents.reports.changed(id),
+      stopChildren: (id) => this.agents.stopChildren(id),
+      tools: (s) => [
+        ...desktop.tools(s),
+        ...this.agents.tools(s),
+        ...this.manager.tools(s),
+        ...(this.allowDesktop(s) ? macTools.filter((tool) => tool.name.startsWith('mac_')) : []),
+        ...(s.kind === 'assistant' || this.agents.childIds().has(s.id) ? [] : remoteJobTools),
+      ],
+      system: (s) => this.manager.system(s),
+      call: (s, name, args, signal, revision, callId) => {
+        this.assertSessionEnabled(s);
+        if (s.kind === 'assistant') {
+          if (name.startsWith('browser_')) {
+            if (this.manager.id !== s.id || !this.host.currentRequestId(s.id))
+              throw Error('请在 Doro 助理主对话中操作浏览器。');
+            return desktop.call(s, name, args, signal, revision);
+          }
+          return this.manager.call(s, name, args, signal);
+        }
+        if (name.startsWith('mac_')) {
+          const owner = this.manager.id;
+          const request = host.currentRequestId(s.id);
+          if (!owner || !request || !this.allowDesktop(s)) throw Error('本会话未获本机操作权限。');
+          const valid = () =>
+            !signal.aborted &&
+            !this.closing &&
+            this.manager.id === owner &&
+            host.currentRequestId(s.id) === request &&
+            this.allowDesktop(host.catalog.get(s.id));
+          return this.manager.mac
+            .call(owner, s.id + '|' + request, name, args, signal, valid, true)
+            .then((result) => ({ macAction: name, result }));
+        }
+        if (jobNames.has(name)) return host.jobs.call(s.id, name, args, signal, revision, callId);
+        if (name.startsWith('browser_')) return desktop.call(s, name, args, signal, revision);
+        return this.agents.call(s, name, args, signal);
+      },
+      managed: (s) => this.manager.managed(s),
+      // A scheduled run already has its own durable recovery and retry controls.
+      quotaEligible: (s) =>
+        !this.agents.reports.running(s.id) &&
+        !this.schedule.describe(s.taskId ?? 'chat:' + s.id)?.activeRun &&
+        !this.agents.activeChildren(s.id).length,
+      isDelegatedChild: (s) => this.agents.childIds().has(s.id),
+      pluginResources: (s, resources) => this.pluginResources(s, resources),
+      unattended: (s) =>
+        this.manager.managed(s) || !!this.schedule.describe(s.taskId ?? 'chat:' + s.id)?.activeRun,
+      terminalBlocked: (s) => this.manager.terminalBlocked(s),
+      authorize: (s, r) => this.manager.authorize(s, r),
+      event: (s, type, detail) => {
+        if (type === 'settled') {
+          const request = host.currentRequestId(s.id);
+          if (request)
+            this.manager.mac.releaseRequest(s.kind === 'assistant' ? request : s.id + '|' + request);
+        }
+        const reporting = this.agents.reports.running(s.id);
+        this.agents.event(s, type, detail);
+        this.chats.event(s, type, detail);
+        this.manager.event(s, type, detail);
+        if (onEvent && !reporting && !s.quota && (type === 'request' || type === 'settled')) {
+          try {
+            const current = s.goal && type === 'settled' ? host.describe(host.catalog.get(s.id)) : s;
+            if (type === 'settled' && current.goal?.status === 'active') return;
+            if (this.assistantEnabled || !this.isAssistantScoped(current)) onEvent(current, type);
+          } catch {
+            /* Optional session hooks must not affect task execution. */
+          }
+        }
+      },
+    };
+  }
+  private allowDesktop(s: Session): boolean {
+    const owner = this.manager.id;
+    if (!owner || !this.assistantEnabled || s.kind === 'assistant' || !this.manager.mac.shared(owner))
+      return false;
+    let current = s;
+    for (let depth = 0; depth <= 3; depth++) {
+      if (
+        current.archived ||
+        current.takeover ||
+        current.workMode === 'plan' ||
+        current.workMode === 'goal' ||
+        (current.agentMode && !['standard', 'ptc'].includes(current.agentMode)) ||
+        this.schedule.describe(current.taskId ?? 'chat:' + current.id)?.activeRun ||
+        this.manager.terminalBlocked(current)
+      )
+        return false;
+      if (!this.agents.childIds().has(current.id)) {
+        return (
+          this.manager.managed(current) ||
+          (current.kind === 'chat' && current.permission === 'allPermissions')
+        );
+      }
+      if (!current.parentId || !this.host.catalog.sessions.has(current.parentId)) return false;
+      current = this.host.catalog.get(current.parentId);
+    }
+    return false;
+  }
+  async agentMode(action: Extract<Action, { type: 'agentMode' }>) {
+    if (this.closing) throw Error('应用正在退出');
+    if (action.op === 'switch' && action.id && this.agents.activeChildren(action.id).length)
+      throw Error('请等待子任务结束后再切换模式。');
+    return this.host.agentMode(action);
+  }
+  goal(action: Extract<Action, { type: 'sessionGoal' }>) {
+    if (this.closing) throw Error('应用正在退出');
+    this.agents.goals.control(action);
+  }
+  get assistantEnabled() {
+    return this.manager.assistantEnabled;
+  }
+  assertAssistantEnabled() {
+    this.manager.assertAssistantEnabled();
+  }
+  assertSessionEnabled(s: Session) {
+    this.manager.assertSessionEnabled(s);
+  }
+  assertAssistantCanDisable() {
+    if (this.assistantEnabled) this.manager.assertAssistantCanDisable();
+  }
+  assistantPreferenceChanged() {
+    const enabled = this.assistantEnabled;
+    if (enabled === this.previousAssistantEnabled) return;
+    if (enabled) this.schedule.skipElapsed((id) => !id.startsWith('chat:'));
+    this.manager.assistantPreferenceChanged();
+    this.previousAssistantEnabled = enabled;
+  }
+  private isAssistantScoped(s: Session) {
+    if (s.kind === 'assistant' || s.taskId) return true;
+    // parentId alone also identifies ordinary forks.
+    if (!s.parentId) return false;
+    const children = this.agents.childIds();
+    let node: Session | undefined = s;
+    for (let depth = 0; depth < 3 && node?.parentId && children.has(node.id); depth++) {
+      node = this.host.catalog.sessions.get(node.parentId);
+      if (node?.taskId) return true;
+    }
+    return false;
+  }
+  private pluginResources(s: Session, resources: PiResources): PiResources {
+    const owner = this.manager.id;
+    const scope =
+      s.kind === 'assistant' ? 'assistant' : this.manager.managed(s, true) ? 'managed' : 'ordinary';
+    const policy =
+      owner && (scope === 'managed' || s.id === owner) ? this.plugins.policy(owner, resources) : undefined;
+    return scopedResources(resources, scope, policy);
+  }
+  private async releasePluginWorkers(ids: string[]) {
+    if (ids.some((id) => this.host.pluginBusy(id))) {
+      throw Error('请等待助理、相关托管会话和子任务空闲，或停止当前运行后再更改插件范围。');
+    }
+    await Promise.all(ids.map((id) => this.host.release(id)));
+  }
+  async setAssistantPlugin(action: Extract<Action, { type: 'assistantPlugin' }>) {
+    this.assertAssistantEnabled();
+    const owner = this.manager.id;
+    if (!owner || action.id !== owner || this.closing) throw Error('助理已变化，请重新打开设置。');
+    const affected = this.host.catalog.list().filter((s) => this.manager.managed(s, true));
+    if (affected.some((s) => this.host.pluginBusy(s.id))) {
+      throw Error('助理或托管任务仍在运行，请等待或停止后再修改插件设置。');
+    }
+    const resources = this.host.config.resources?.() ?? {};
+    this.plugins.set(owner, action, resources);
+    // The stored policy changes synchronously before any new worker may open.
+    for (const s of affected) this.host.changed(s.id);
+    await Promise.all(affected.map((s) => this.host.release(s.id)));
+    this.manager.kick();
+  }
+  pruneAssistantPlugins() {
+    const owner = this.manager.id;
+    if (owner) this.plugins.prune(owner, this.host.config.resources?.() ?? {});
+  }
+  private changesTaskPlugins() {
+    const resources = this.host.config.resources?.() ?? {};
+    const owner = this.manager.id;
+    const managed = scopedResources(
+      resources,
+      'managed',
+      owner ? this.plugins.policy(owner, resources) : undefined,
+    );
+    return resourceSignature(resources) !== resourceSignature(managed);
+  }
+  async adopt(id: string, goal: string) {
+    this.assertAssistantEnabled();
+    // A previously selected advisor is scoped to the user's ordinary session.
+    // Never reuse this worker for an assistant delegation, even with identical plugins.
+    if (
+      this.changesTaskPlugins() ||
+      this.host.catalog.get(id).advisorProfileId ||
+      this.host.catalog.get(id).agentMode === 'ptc'
+    )
+      await this.releasePluginWorkers([id]);
+    return this.manager.adopt(id, goal);
+  }
+  async reset(owner: string) {
+    const id = await this.manager.reset(owner);
+    this.plugins.retain(id);
+    return id;
+  }
+  async control(action: Extract<Action, { type: 'task' }>) {
+    this.assertAssistantEnabled();
+    if ((action.op === 'return' || action.op === 'takeover') && this.changesTaskPlugins()) {
+      const task = this.manager.list().find((item) => item.id === action.taskId);
+      if (task && task.takeover !== (action.op === 'takeover')) {
+        const ids = [task.sessionId, ...this.agents.activeChildren(task.sessionId)];
+        await this.releasePluginWorkers(ids);
+        // A schedule or another desktop action may have changed the state while the old workers closed.
+        if (ids.some((id) => this.host.pluginBusy(id)) || this.agents.activeChildren(task.sessionId).length) {
+          throw Error('托管任务状态已变化，请等待当前运行结束后重试。');
+        }
+      }
+    }
+    if (action.op === 'cancel' && this.changesTaskPlugins()) {
+      const task = this.manager.list().find((item) => item.id === action.taskId);
+      if (task && !task.takeover && !this.host.pluginBusy(task.sessionId)) {
+        await this.host.release(task.sessionId);
+      }
+    }
+    this.manager.control(action);
+  }
+  snapshot(): Snapshot {
+    const children = this.agents.childIds();
+    const owner = this.manager.id;
+    const resources = this.host.config.resources?.() ?? {};
+    const policy = owner ? this.plugins.policy(owner, resources) : undefined;
+    const assistantSkills =
+      scopedResources(resources, 'assistant', policy).skills?.map((skill) => skill.name) ?? [];
+    const managedSkills =
+      scopedResources(resources, 'managed', policy).skills?.map((skill) => skill.name) ?? [];
+    return {
+      capabilities: this.host.capabilities.list(),
+      modes: this.host.catalog.modes.list(),
+      defaultAgentMode: this.host.catalog.modes.defaultId,
+      sessions: this.host.catalog.list().map((s) => {
+        const session = this.host.describe(s);
+        if (children.has(s.id)) session.isChild = true;
+        if (s.id === owner) session.assistantPluginPolicy = policy;
+        if (s.kind === 'assistant') session.availableSkills = s.id === owner ? assistantSkills : [];
+        else if (this.manager.managed(s, true)) session.availableSkills = managedSkills;
+        return session;
+      }),
+      settings: this.host.config.get(),
+      tasks: this.manager.list(),
+      matters: this.manager.listMatters(),
+      assistantId: this.manager.id,
+      doroBrief: owner && this.assistantEnabled ? this.manager.briefs.store.view(owner) : undefined,
+      chatSchedules: this.chats.list(),
+    };
+  }
+  tick(recovery?: 'startup' | 'resume') {
+    if (this.asleep || this.closing) return;
+    this.quota.tick(recovery === 'startup');
+    const events = this.schedule.tick({
+      recovery,
+      busy: (id) => (id.startsWith('chat:') ? this.chats.busy(id) : this.manager.busy(id)),
+    });
+    for (const m of events.missed) {
+      if (m.taskId.startsWith('chat:')) this.chats.miss(m);
+      else this.manager.miss(m);
+    }
+    for (const run of events.runs) {
+      if (run.taskId.startsWith('chat:')) this.chats.due(run);
+      else this.manager.due(run);
+    }
+    if (recovery) this.manager.kick();
+    if (this.manager.id && this.assistantEnabled) {
+      this.manager.briefs.start(this.manager.id);
+      this.manager.mac.tick(this.manager.id);
+      void this.manager.secretary.tick(this.manager.id).catch(() => {});
+    }
+  }
+  suspend = () => {
+    this.asleep = true;
+  };
+  resume = () => {
+    this.asleep = false;
+    this.tick('resume');
+  };
+  async start(beforeTimers?: () => Promise<void>) {
+    await this.manager.recoverReset();
+    if (this.closing) return;
+    this.plugins.retain(this.manager.id);
+    if (beforeTimers) await beforeTimers();
+    if (this.closing) return;
+    this.tick('startup');
+    this.timer = setInterval(() => this.tick(), 5000);
+    this.timer.unref();
+  }
+  close() {
+    this.closing = true;
+    clearInterval(this.timer);
+    this.manager.close();
+    this.agents.close();
+  }
+}

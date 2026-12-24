@@ -1,0 +1,48 @@
+.experiment-note {
+  color: var(--text-muted, inherit);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0 0 12px;
+}
+.experiment-question {
+  gap: 12px;
+}
+.experiment-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.experiment-options label {
+  position: relative;
+  cursor: pointer;
+}
+.experiment-options input {
+  position: absolute;
+  opacity: 0;
+}
+.experiment-options label span {
+  display: block;
+  padding: 5px 10px;
+  border: 1px solid var(--border, #888);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.experiment-options input:checked + span {
+  background: var(--accent, #596fe8);
+  color: white;
+  border-color: transparent;
+}
+.experiment-options input:focus-visible + span {
+  outline: 2px solid var(--accent, #596fe8);
+  outline-offset: 2px;
+}
+.experiment-options input:disabled + span {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (max-width: 700px) {
+  .experiment-options {
+    justify-content: flex-start;
+  }
+}

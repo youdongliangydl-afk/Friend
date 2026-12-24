@@ -1,0 +1,115 @@
+.pref-beta {
+  display: inline-block;
+  padding: 1px 7px;
+  margin-left: 7px;
+  border-radius: 5px;
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: 1px;
+}
+.pi-settings-panel .pref-profile-row select,
+.pi-settings-panel .pref-advisor-mode select {
+  min-width: 142px;
+  max-width: 48%;
+  text-overflow: ellipsis;
+}
+.pref-row .pref-profile-warning {
+  color: var(--pi-warning);
+}
+.pref-info {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: 1px;
+  border: 1px solid var(--pi-muted);
+  border-radius: 50%;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  margin-left: 6px;
+  color: var(--pi-secondary);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+}
+.pref-info[aria-expanded='true'] {
+  border-color: var(--pi-brand);
+  color: var(--pi-brand);
+  background: var(--pi-accent);
+}
+.pref-mode-help[hidden] {
+  display: none;
+}
+.pref-number-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.pref-number-stepper {
+  display: grid;
+  grid-template-columns: 30px 56px 30px;
+  align-items: stretch;
+  min-height: 34px;
+  border-radius: 8px;
+  background: var(--pref-field-surface);
+}
+.pi-settings-panel .pref-number-stepper input {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  color: var(--pi-ink);
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.pref-number-stepper input::-webkit-inner-spin-button,
+.pref-number-stepper input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.pref-number-stepper button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: 16px;
+  color: var(--pi-secondary);
+  border-radius: 8px;
+}
+.pref-number-stepper button:disabled {
+  opacity: 0.4;
+}
+.pref-number-stepper :is(input, button):focus-visible,
+.pref-info:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pref-number-unit {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  min-width: 12px;
+}
+@media (max-width: 700px) {
+  .pref-profile-row,
+  .pref-advisor-mode {
+    flex-wrap: wrap;
+  }
+  .pref-profile-row > span:first-child,
+  .pref-advisor-mode > span:first-child {
+    flex-basis: 100%;
+  }
+  .pi-settings-panel .pref-profile-row select,
+  .pi-settings-panel .pref-advisor-mode select {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+  }
+  .pref-number-row {
+    flex-wrap: wrap;
+  }
+}

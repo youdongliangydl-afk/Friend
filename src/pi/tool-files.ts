@@ -1,0 +1,629 @@
+import type { VerificationCheck } from './verification-receipt';
+import { Type } from 'typebox';
+import { reviewShell } from './shell-review';
+import { extname, isAbsolute, resolve } from 'node:path';
+import { extractOfficeText } from '../desktop/office-text';
+import {
+  FileWriteNotApplied,
+  MAX_MATERIAL_BYTES,
+  validDiscoveryPath,
+  type FileWriteCall,
+} from '../contracts';
+import { rasterMime } from '../desktop/media';
+import { WorkspaceFiles } from '../tools/files';
+import { ProjectTestRunner } from '../tools/project-test';
+import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS, shellRisk } from '../tools/shell';
+import { authorize, params, path, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
+import { safeReadTargetPath } from './shared';
+import type { PiToolsOptions } from './tool-types';
+
+function checkedPath(value: string): string {
+  if (!validDiscoveryPath(value) || isAbsolute(value) || /^~|^[a-zA-Z]:[\\/]/.test(value))
+    throw new ToolFailure('请使用工作区内的相对路径。');
+  return value;
+}
+
+const OFFICE_EXTENSIONS = new Set(['.docx', '.xlsx', '.pptx']);
+const TEXT_EXTENSIONS = new Set([
+  '.txt',
+  '.md',
+  '.markdown',
+  '.json',
+  '.csv',
+  '.xml',
+  '.html',
+  '.htm',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.log',
+  '.svg',
+  '.css',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.tsx',
+  '.jsx',
+  '.py',
+  '.sh',
+  '.sql',
+  '.ini',
+  '.conf',
+  '.env',
+  '.ndjson',
+  '.jsonl',
+  '.tsv',
+]);
+
+function decodeUtf8Text(bytes: Uint8Array): string {
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  if (text.includes('\u0000')) throw new Error('内容包含 NUL 字节，不是可读文本');
+  return text;
+}
+
+/** Validate RFC 4180-style CSV syntax and a stable column count. Blank lines are ignored. */
+function validateCsv(text: string): { rows: number; columns: number } {
+  const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const rowCounts: number[] = [];
+  let fields = 1;
+  let inQuotes = false;
+  let atFieldStart = true;
+  let afterQuote = false;
+  let rowStarted = false;
+  let endedWithNewline = false;
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (inQuotes) {
+      if (char === '"') {
+        if (source[index + 1] === '"') index++;
+        else {
+          inQuotes = false;
+          afterQuote = true;
+        }
+      }
+      continue;
+    }
+    if (afterQuote) {
+      if (char === ',') {
+        fields++;
+        atFieldStart = true;
+        afterQuote = false;
+        endedWithNewline = false;
+        continue;
+      }
+      if (char === '\r' || char === '\n') {
+        if (char === '\r' && source[index + 1] === '\n') index++;
+        rowCounts.push(fields);
+        fields = 1;
+        atFieldStart = true;
+        afterQuote = false;
+        rowStarted = false;
+        endedWithNewline = true;
+        continue;
+      }
+      throw new Error('CSV 引号字段后存在非法字符');
+    }
+    if (char === '"') {
+      if (!atFieldStart) throw new Error('CSV 未加引号的字段中出现引号');
+      inQuotes = true;
+      atFieldStart = false;
+      rowStarted = true;
+      endedWithNewline = false;
+      continue;
+    }
+    if (char === ',') {
+      fields++;
+      atFieldStart = true;
+      rowStarted = true;
+      endedWithNewline = false;
+      continue;
+    }
+    if (char === '\r' || char === '\n') {
+      if (char === '\r' && source[index + 1] === '\n') index++;
+      if (rowStarted) rowCounts.push(fields);
+      fields = 1;
+      atFieldStart = true;
+      rowStarted = false;
+      endedWithNewline = true;
+      continue;
+    }
+    atFieldStart = false;
+    rowStarted = true;
+    endedWithNewline = false;
+  }
+  if (inQuotes) throw new Error('CSV 引号未闭合');
+  if (rowStarted || (!endedWithNewline && source.length > 0)) rowCounts.push(fields);
+  if (!rowCounts.length) throw new Error('CSV 为空');
+  const columns = rowCounts[0];
+  const mismatch = rowCounts.findIndex((count) => count !== columns);
+  if (mismatch >= 0)
+    throw new Error(`CSV 第 ${mismatch + 1} 行列数 ${rowCounts[mismatch]} 与表头 ${columns} 列不一致`);
+  return { rows: rowCounts.length, columns };
+}
+
+function normalizeLineEndings(value: string): string {
+  return value.replace(/\r\n?/g, '\n');
+}
+
+export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: WorkspaceFiles): void {
+  add(
+    'read',
+    'Read one UTF-8 file, never a directory. The returned content is complete for the selected range unless nextOffset is present. Only for truncated reads use nextOffset and the returned sha256 as expectedHash. For grep hits use 1-based inclusive startLine/endLine.',
+    params(
+      {
+        path: options.readFiles ? Type.String({ enum: [...options.readFiles] }) : path,
+        offset: Type.Optional(Type.Integer({ minimum: 0 })),
+        startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+        endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+        expectedHash: Type.Optional(Type.String({ pattern: '^[a-f0-9]{64}$' })),
+        maxChars: Type.Optional(Type.Integer({ minimum: 1, maximum: 60_000 })),
+      },
+      strict,
+    ),
+    async (_id, input, signal) => {
+      signal.throwIfAborted();
+      const target = checkedPath(input.path);
+      if (options.readFiles && !options.readFiles.includes(target))
+        throw new ToolFailure('当前子任务只允许读取分配的文件。', 'rejected');
+      try {
+        const snapshot = files.readText(target);
+        if (input.expectedHash && snapshot.hash !== input.expectedHash)
+          throw new ToolFailure('文件已变化，请重新读取。', 'conflict');
+        const source = snapshot.content;
+        let from = 0,
+          limit = source.length;
+        const startLine = input.startLine ?? 1;
+        if (input.endLine !== undefined && input.endLine < startLine)
+          throw new ToolFailure('结束行不能早于起始行。');
+        // Match grep's line boundaries, including CR-only text and CRLF. Offsets remain absolute.
+        const newline = /\r\n|\r|\n/g;
+        for (let line = 1; line < startLine; line++) {
+          if (!newline.exec(source) || newline.lastIndex === source.length)
+            throw new ToolFailure('起始行超出文件范围。');
+          from = newline.lastIndex;
+        }
+        if (input.endLine !== undefined) {
+          for (let line = startLine; line <= input.endLine; line++) {
+            if (!newline.exec(source)) break;
+            if (line === input.endLine) limit = newline.lastIndex;
+          }
+        }
+        const offset = input.offset ?? from;
+        if (offset < from || offset > limit) throw new ToolFailure('读取位置超出文件或指定行范围。');
+        const maxChars = input.maxChars ?? 40_000;
+        const content = source.slice(offset, Math.min(limit, offset + maxChars));
+        const end = offset + content.length;
+        const result = {
+          path: snapshot.path,
+          sha256: snapshot.hash,
+          size: snapshot.size,
+          offset,
+          content,
+          ...(end < limit && { nextOffset: end, truncated: true }),
+        };
+        return {
+          message: JSON.stringify(result),
+          details: { file: snapshot.path, hash: snapshot.hash, ...result },
+        };
+      } catch (error) {
+        // Only a failure of this call keeps the validated relative input path, and never if it is unsafe.
+        if (!safeReadTargetPath(target)) throw error;
+        if (error instanceof ToolFailure) {
+          if (error.details && 'targetPath' in error.details) throw error;
+          throw new ToolFailure(error.message, error.status, { ...error.details, targetPath: target });
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        throw new ToolFailure(message, signal.aborted ? 'cancelled' : 'error', { targetPath: target });
+      }
+    },
+  );
+  add(
+    'list',
+    'List files and directories inside the workspace. Results can be truncated.',
+    params({ path: Type.Optional(path) }, strict),
+    async (_id, input, signal) => {
+      const message = await files.list(checkedPath(input.path ?? '.'), signal);
+      return { message, details: JSON.parse(message) };
+    },
+  );
+  add(
+    'grep',
+    'Find literal text in one relative file or a directory tree (path defaults to "."). Returns paths and 1-based line numbers for read.',
+    params({ query: text(256), path: Type.Optional(path) }, strict),
+    async (_id, input, signal) => {
+      const message = await files.search(input.query, checkedPath(input.path ?? '.'), signal);
+      return { message, details: JSON.parse(message) };
+    },
+  );
+
+  async function write(call: FileWriteCall, tool: string, signal: AbortSignal) {
+    checkedPath(call.path);
+    const proposal = await files.propose(call, signal);
+    const detail = {
+      file: proposal.path,
+      before: proposal.before,
+      after: proposal.after,
+      beforeHash: proposal.beforeHash,
+      afterHash: proposal.afterHash,
+    };
+    try {
+      await authorize(
+        options,
+        {
+          callId: call.id,
+          tool,
+          risk: 'write',
+          title: `写入 ${proposal.path}`,
+          target: resolve(files.root, proposal.path),
+          detail: proposal.diff,
+          before: proposal.before,
+          after: proposal.after,
+          proposal,
+        },
+        signal,
+      );
+    } catch (error) {
+      if (error instanceof ToolFailure)
+        throw new ToolFailure(error.message, error.status, { ...detail, applied: false });
+      throw error;
+    }
+    try {
+      const result = await files.execute(proposal, signal);
+      return {
+        message: JSON.stringify({ status: 'applied', path: proposal.path, sha256: result.hash }),
+        details: { ...detail, hash: result.hash, applied: true },
+      };
+    } catch (error) {
+      if (error instanceof FileWriteNotApplied)
+        throw new ToolFailure(error.message, error.code, { ...detail, applied: false });
+      // An I/O error after atomic publication does not establish that a write failed.
+      const observation = await files.observe(proposal);
+      throw new ToolFailure(error instanceof Error ? error.message : String(error), 'unknown', {
+        ...detail,
+        observation,
+      });
+    }
+  }
+  add(
+    'write',
+    'Create a new UTF-8 workspace file with user approval. Use edit for existing files.',
+    params({ path, content: text(2 * 1024 * 1024, 0) }, strict),
+    (id, input, signal) => write({ id, name: 'create_file', ...input }, 'write', signal),
+  );
+  add(
+    'edit',
+    'Replace an exact unique text span in an existing workspace file with user approval.',
+    params({ path, oldText: text(2 * 1024 * 1024), newText: text(2 * 1024 * 1024, 0) }, strict),
+    (id, input, signal) => write({ id, name: 'edit_file', ...input }, 'edit', signal),
+  );
+
+  add(
+    'run_shell',
+    'Request approval for a specific shell command in a workspace-relative working directory. Shell commands can execute arbitrary host code. Optional timeoutMs (1000 to 86400000) sets the time limit; the default is 30000.',
+    params(
+      {
+        command: text(2000),
+        cwd: Type.Optional(path),
+        timeoutMs: Type.Optional(Type.Integer({ minimum: 1000, maximum: SHELL_MAX_TIMEOUT_MS })),
+      },
+      strict,
+    ),
+    async (id, { command, cwd, timeoutMs }, signal) => {
+      const startedAt = Date.now();
+      const review = reviewShell(files.root, command, cwd, timeoutMs);
+      await authorize(
+        options,
+        {
+          callId: id,
+          tool: 'run_shell',
+          title: '执行终端命令',
+          detail: command,
+          target: review.directory,
+          risk: 'execute',
+        },
+        signal,
+      );
+      const result = await runShell({
+        isolated:options.isolatedShell,
+        root: files.root,
+        command,
+        cwd: review.verifiedCwd(),
+        signal,
+        ...(timeoutMs !== undefined && { timeoutMs }),
+      });
+      const recorded = {
+        ...result,
+        command,
+        cwd: cwd ?? '.',
+        timeoutMs: timeoutMs ?? SHELL_TIMEOUT_MS,
+        startedAt,
+        durationMs: Date.now() - startedAt,
+      };
+      const message = JSON.stringify(recorded);
+      if ('blocked' in result) throw new ToolFailure(result.error, 'rejected', { ...recorded });
+      if (signal.aborted) throw new ToolFailure(message, 'cancelled', { ...recorded });
+      if (result.exitCode !== 0)
+        throw new ToolFailure(message, result.exitCode === null ? 'unknown' : 'error', { ...recorded });
+      return { message, details: { ...recorded } };
+    },
+  );
+  const testRunner = new ProjectTestRunner(files);
+  add(
+    'run_tests',
+    'Run the current project package.json scripts.test after the user approves the exact script. No arguments.',
+    params({}, strict),
+    async (id, _input, signal) => {
+      const proposal = testRunner.propose({ id, name: 'run_tests' });
+      const blocked = shellRisk(proposal.script);
+      if (blocked) throw new ToolFailure(blocked.error, 'rejected', { ...blocked });
+      await authorize(
+        options,
+        {
+          callId: id,
+          tool: 'run_tests',
+          title: '运行项目测试',
+          target: proposal.workspace,
+          detail: proposal.script,
+          risk: 'execute',
+          proposal,
+        },
+        signal,
+      );
+      const result = await testRunner.execute(proposal, signal, options.isolatedShell);
+      const details = { ...result, testStatus: result.status, manifestHash: proposal.manifestHash };
+      const message = JSON.stringify(result);
+      if (result.status !== 'passed')
+        throw new ToolFailure(
+          message,
+          result.status === 'cancelled' ? 'cancelled' : result.status === 'unknown' ? 'unknown' : 'error',
+          details,
+        );
+      return { message, details };
+    },
+  );
+
+  add(
+    'read_image',
+    'Read a workspace raster image (PNG, JPEG, GIF or WebP) and return it as an image for visual inspection. Use this instead of read when you need to see a screenshot, design, or test snapshot. Returns path, size and sha256 as text plus one image block.',
+    params({ path }, strict),
+    async (_id, input, signal) => {
+      signal.throwIfAborted();
+      const target = checkedPath(input.path);
+      try {
+        const snapshot = files.readPreviewSnapshot(target, MAX_MATERIAL_BYTES);
+        const mimeType = rasterMime(target, snapshot.bytes);
+        if (!['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mimeType))
+          throw new ToolFailure('read_image 只支持 PNG、JPEG、GIF 或 WebP 图片。');
+        const result = {
+          path: target,
+          mimeType,
+          size: snapshot.bytes.length,
+          sha256: snapshot.hash,
+        };
+        return {
+          message: JSON.stringify(result),
+          details: { file: target, hash: snapshot.hash, ...result },
+          images: [{ data: snapshot.bytes.toString('base64'), mimeType }],
+        };
+      } catch (error) {
+        if (!safeReadTargetPath(target)) throw error;
+        if (error instanceof ToolFailure) {
+          if (error.details && 'targetPath' in error.details) throw error;
+          throw new ToolFailure(error.message, error.status, { ...error.details, targetPath: target });
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        throw new ToolFailure(message, signal.aborted ? 'cancelled' : 'error', { targetPath: target });
+      }
+    },
+  );
+  add(
+    'show_image',
+    'Show an existing workspace raster image in its preview card, with an optional caption.',
+    params(
+      {
+        path: text(260),
+        caption: Type.Optional(text(200, 0)),
+      },
+      strict,
+    ),
+    async (_id, input, signal) => {
+      signal.throwIfAborted();
+      const snapshot = files.readPreviewSnapshot(checkedPath(input.path));
+      const mimeType = rasterMime(input.path, snapshot.bytes);
+      const result = {
+        path: input.path,
+        file: input.path,
+        caption: input.caption,
+        mimeType,
+        hash: snapshot.hash,
+      };
+      return { message: JSON.stringify(result), details: result };
+    },
+  );
+  add(
+    'verify_deliverable',
+    'Verify an actual workspace deliverable file and report structured checks plus unverified items. Checks path, readability, optional expectedSize and expectedSha256, optional requiredText, and content validity: xlsx/docx/pptx use Office text extraction; JSON, CSV and UTF-8 text are validated. Failures and unverified checks never count as success. Use relative workspace paths.',
+    params(
+      {
+        path,
+        expectedSize: Type.Optional(Type.Integer({ minimum: 0 })),
+        expectedSha256: Type.Optional(Type.String({ pattern: '^[a-f0-9]{64}$' })),
+        requiredText: Type.Optional(
+          Type.Union([text(4096), Type.Array(text(4096), { minItems: 1, maxItems: 50 })]),
+        ),
+      },
+      strict,
+    ),
+    async (_id, input, signal) => {
+      signal.throwIfAborted();
+      const target = checkedPath(input.path);
+      const { expectedSize, expectedSha256: expectedSha } = input;
+      const requiredTexts =
+        typeof input.requiredText === 'string' ? [input.requiredText] : (input.requiredText ?? []);
+      const checks: VerificationCheck[] = [{ name: 'path', status: 'passed' }];
+      const failures: string[] = [];
+      const unverified: string[] = [];
+      const finish = (partial: {
+        readable: boolean;
+        size: number | null;
+        sha256: string | null;
+        format: string;
+      }) => {
+        const result = {
+          path: target,
+          ...partial,
+          verified: failures.length === 0 && unverified.length === 0,
+          summary:
+            failures.length || unverified.length
+              ? [target + ' 未通过核验', ...failures, ...unverified.map((n) => n + ' 未核实')]
+                  .join(' · ')
+                  .slice(0, 1200)
+              : target +
+                ' · ' +
+                partial.format +
+                ' · ' +
+                partial.size +
+                ' 字节 · ' +
+                checks.length +
+                ' 项检查通过',
+          checks,
+          failures,
+          unverified,
+        };
+        const message = JSON.stringify(result);
+        const details = { file: target, ...(partial.sha256 ? { hash: partial.sha256 } : {}), ...result };
+        if (!result.verified) throw new ToolFailure(message, 'error', details);
+        return { message, details };
+      };
+
+      let snapshot: ReturnType<WorkspaceFiles['readPreviewSnapshot']>;
+      try {
+        snapshot = files.readPreviewSnapshot(target, MAX_MATERIAL_BYTES);
+      } catch (error) {
+        if (!safeReadTargetPath(target)) throw error;
+        const message = error instanceof Error ? error.message : String(error);
+        checks.push({ name: 'readable', status: 'failed', error: message });
+        checks.push({ name: 'content', status: 'unverified' });
+        failures.push(`readable: ${message}`);
+        unverified.push('content');
+        if (expectedSize !== undefined) {
+          checks.push({ name: 'size', status: 'unverified', expected: expectedSize });
+          unverified.push('size');
+        }
+        if (expectedSha !== undefined) {
+          checks.push({ name: 'sha256', status: 'unverified', expected: expectedSha });
+          unverified.push('sha256');
+        }
+        if (requiredTexts.length) {
+          checks.push({ name: 'requiredText', status: 'unverified' });
+          unverified.push('requiredText');
+        }
+        return finish({ readable: false, size: null, sha256: null, format: 'unknown' });
+      }
+
+      const { bytes, hash } = snapshot;
+      const actualSize = bytes.length;
+      checks.push({ name: 'readable', status: 'passed' });
+      if (expectedSize !== undefined) {
+        const ok = actualSize === expectedSize;
+        checks.push({
+          name: 'size',
+          status: ok ? 'passed' : 'failed',
+          expected: expectedSize,
+          actual: actualSize,
+        });
+        if (!ok) failures.push(`size: expected ${expectedSize}, actual ${actualSize}`);
+      }
+      if (expectedSha !== undefined) {
+        const ok = hash === expectedSha;
+        checks.push({
+          name: 'sha256',
+          status: ok ? 'passed' : 'failed',
+          expected: expectedSha,
+          actual: hash,
+        });
+        if (!ok) failures.push(`sha256: expected ${expectedSha}, actual ${hash}`);
+      }
+
+      const extension = extname(target).toLowerCase();
+      let format = OFFICE_EXTENSIONS.has(extension)
+        ? extension.slice(1)
+        : extension === '.json'
+          ? 'json'
+          : extension === '.csv'
+            ? 'csv'
+            : TEXT_EXTENSIONS.has(extension)
+              ? 'text'
+              : 'unknown';
+      let contentText: string | undefined;
+      let contentCheck: VerificationCheck;
+      try {
+        if (OFFICE_EXTENSIONS.has(extension)) {
+          const extracted = extractOfficeText(extension, bytes);
+          contentText = extracted.text;
+          contentCheck = {
+            name: 'content',
+            status: 'passed',
+            kind: format,
+            detail: extracted.label,
+          };
+        } else if (extension === '.json') {
+          const decoded = decodeUtf8Text(bytes);
+          JSON.parse(decoded);
+          contentText = decoded;
+          contentCheck = { name: 'content', status: 'passed', kind: 'json' };
+        } else if (extension === '.csv') {
+          const decoded = decodeUtf8Text(bytes);
+          const stats = validateCsv(decoded);
+          contentText = decoded;
+          contentCheck = {
+            name: 'content',
+            status: 'passed',
+            kind: 'csv',
+            rows: stats.rows,
+            columns: stats.columns,
+          };
+        } else if (TEXT_EXTENSIONS.has(extension)) {
+          contentText = decodeUtf8Text(bytes);
+          contentCheck = { name: 'content', status: 'passed', kind: 'text' };
+        } else {
+          try {
+            contentText = decodeUtf8Text(bytes);
+            format = 'text';
+            contentCheck = { name: 'content', status: 'passed', kind: 'text' };
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            contentCheck = { name: 'content', status: 'unverified', kind: 'unknown', error: message };
+          }
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        contentCheck = { name: 'content', status: 'failed', kind: format, error: message };
+      }
+      checks.push(contentCheck);
+      if (contentCheck.status === 'failed') failures.push(`content: ${contentCheck.error ?? '校验失败'}`);
+      if (contentCheck.status === 'unverified') unverified.push('content');
+
+      if (requiredTexts.length) {
+        if (contentText === undefined) {
+          checks.push({ name: 'requiredText', status: 'unverified' });
+          unverified.push('requiredText');
+        } else {
+          const haystack = normalizeLineEndings(contentText);
+          const missing = requiredTexts.filter((needle) => !haystack.includes(normalizeLineEndings(needle)));
+          const ok = missing.length === 0;
+          checks.push({
+            name: 'requiredText',
+            status: ok ? 'passed' : 'failed',
+            ...(ok ? {} : { missing }),
+          });
+          if (!ok)
+            failures.push(`requiredText: 未找到 ${missing.map((item) => JSON.stringify(item)).join(', ')}`);
+        }
+      }
+
+      return finish({ readable: true, size: actualSize, sha256: hash, format });
+    },
+  );
+}

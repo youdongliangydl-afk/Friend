@@ -1,0 +1,134 @@
+.pi-browser-privacy {
+  padding-block: 12px;
+}
+.pi-browser-clear {
+  color: light-dark(#b53b31, #ff9086);
+}
+.pi-browser-settings-error {
+  color: light-dark(#b53b31, #ff9086);
+  margin: 10px 0 !important;
+  overflow-wrap: anywhere;
+}
+.pi-browser-loading {
+  padding: 14px;
+  color: var(--pi-secondary);
+}
+.pi-browser-loading button {
+  margin-left: 8px;
+}
+.pi-browser-notice {
+  margin: 10px 0 !important;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: light-dark(#e8f3ec, #1f3a2a);
+  color: light-dark(#1f6b3a, #a7e3bd);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pi-browser-dialog {
+  width: min(520px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--pref-divider);
+  border-radius: 14px;
+  background: var(--pref-group-surface, var(--pi-surface, Canvas));
+  color: var(--pi-ink, CanvasText);
+  box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.55));
+}
+.pi-browser-dialog::backdrop {
+  background: light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.6));
+}
+.pi-browser-dialog-body {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  font-size: 13px;
+}
+.pi-browser-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.pi-browser-dialog-scope {
+  margin: 0;
+  color: var(--pi-secondary);
+  line-height: 1.5;
+}
+.pi-browser-dialog-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.pi-settings-panel .pi-browser-dialog-option input[type='checkbox'] {
+  flex: 0 0 16px;
+  min-height: 16px;
+  min-width: 16px;
+  padding: 0;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--pi-brand);
+  cursor: pointer;
+}
+.pi-browser-dialog-option input:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.pi-browser-dialog-option span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.pi-browser-dialog-option strong {
+  font-weight: 500;
+}
+.pi-browser-dialog-option small {
+  color: var(--pi-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pi-browser-dialog-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: light-dark(#fdecea, #4a2623);
+  color: light-dark(#a12a22, #ffb3ab);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pi-browser-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+.pi-browser-dialog-actions button {
+  min-height: 32px;
+  white-space: nowrap;
+}
+.pi-browser-dialog-actions button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .pi-browser-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  .pi-browser-dialog-body {
+    gap: 12px;
+    padding: 16px;
+  }
+  .pi-browser-dialog-actions {
+    flex-direction: column;
+  }
+  .pi-browser-dialog-actions button {
+    width: 100%;
+  }
+}

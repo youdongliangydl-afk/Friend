@@ -1,0 +1,132 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PiHost } from '../src/pi/host';
+import { desktopPatch, desktopPrefs, exportAppearance } from '../src/pi/preferences';
+import { reactionChoices, quickReactions, matchesReaction } from '../src/pi/reactions';
+import type { Settings } from '../src/pi/shared';
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'friend-review-'));
+  const profile = {
+    id: 'choice',
+    baseUrl: 'http://127.0.0.1:1/v1',
+    model: 'local-test',
+    active: true,
+    locked: false,
+  };
+  const settings: Settings = {
+    profiles: [profile],
+    desktop: { advisorProfileId: profile.id },
+    permission: 'ask',
+    defaultMode: 'steer',
+    webProvider: 'duckduckgo',
+    webConfigured: true,
+  };
+  const host = new PiHost(
+    root,
+    '',
+    {
+      get: () => settings,
+      web: () => ({ provider: 'duckduckgo' }),
+      model: () => ({ ...profile, apiKey: 'local-dummy' }),
+    },
+    () => {},
+  );
+  t.after(async () => {
+    await host.close();
+    rmSync(root, { force: true, recursive: true });
+  });
+  return { host, settings, profile };
+}
+
+test('advisor and compression preferences are opt-in model bindings outside of exported appearance', () => {
+  const defaults = desktopPrefs();
+  assert.equal(defaults.advisorEnabled, true);
+  assert.equal(defaults.advisorMode, 'demand');
+  assert.equal(defaults.advisorTimeoutSeconds, 300);
+  assert.equal(defaults.advisorProfileId, '');
+  assert.equal(defaults.compressionProfileId, '');
+  assert.doesNotMatch(
+    exportAppearance({ ...defaults, advisorProfileId: 'choice', compressionProfileId: 'demo' }),
+    /choice|advisor|compression|demo/,
+  );
+  for (const patch of [
+    { advisorEnabled: 1 },
+    { advisorMode: 'reply' },
+    { advisorSteps: 0 },
+    { advisorSteps: 101 },
+    { advisorSeconds: 9 },
+    { advisorSeconds: 3601 },
+    { advisorTimeoutSeconds: 4 },
+    { advisorTimeoutSeconds: 3601 },
+    { advisorSteps: NaN },
+    { advisorSteps: 1.25 },
+    { advisorProfileId: '\u0000draft' },
+    { compressionProfileId: 15 },
+  ])
+    assert.throws(() => desktopPatch(patch));
+  for (const patch of [
+    { advisorSteps: 1, advisorSeconds: 10, advisorTimeoutSeconds: 5 },
+    { advisorProfileId: 'environment', compressionProfileId: '' },
+    { advisorEnabled: false },
+  ]) {
+    assert.deepEqual(desktopPatch(patch), patch);
+  }
+});
+
+test('the default advisor only applies to independent new chats; child, managed, archived and busy sessions reject switching', async (t) => {
+  const { host, settings, profile } = fixture(t);
+  const ordinary = host.create(),
+    child = host.create({ parentId: ordinary.id }),
+    task = host.create({ kind: 'task' }),
+    assistant = host.create({ kind: 'assistant' });
+  host.extension.isDelegatedChild = (s) => s.id === child.id;
+  assert.equal(ordinary.advisorProfileId, profile.id);
+  for (const s of [child, task, assistant]) {
+    assert.equal(s.advisorProfileId, undefined);
+    await assert.rejects(host.setAdvisor(s.id, profile.id));
+  }
+  assert.equal(host.view(child.id).session.isChild, true);
+  assert.equal(host.view(ordinary.id).session.isChild, undefined);
+  await host.setAdvisor(ordinary.id, '');
+  await assert.rejects(host.setAdvisor(ordinary.id, 'unknown'));
+  profile.locked = true;
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id));
+  profile.locked = false;
+  ordinary.archived = true;
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id));
+  ordinary.archived = false;
+  ordinary.status = 'waiting';
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id));
+  ordinary.status = 'idle';
+  await host.setAdvisor(ordinary.id, profile.id);
+  settings.desktop!.advisorEnabled = false;
+  assert.equal(host.create().advisorProfileId, undefined);
+  assert.equal(host.view(ordinary.id).session.advisorProfileId, profile.id);
+  await assert.rejects(host.setAdvisor(ordinary.id, ''));
+});
+
+test('desktop annotations are scoped by Pi session and entry and are erased with the owner', async (t) => {
+  const { host } = fixture(t);
+  const a = host.create({ kind: 'assistant' }),
+    b = host.create({ kind: 'chat' });
+  assert.equal(new Set(reactionChoices).size, reactionChoices.length);
+  assert.ok(quickReactions.every((emoji) => reactionChoices.includes(emoji)));
+  assert.ok(matchesReaction('🚀', '火箭'));
+  assert.throws(() => host.react(a.id, 'wrong', '✅'));
+  assert.throws(() => host.react(a.id, 'wrong', 'not-an-emoji'));
+  assert.throws(() => host.react(b.id, 'wrong', '❤️'));
+  host.catalog.annotate(a.id, 'shared-id', 'reaction', ['❤️']);
+  host.catalog.annotate(b.id, 'shared-id', 'review', [
+    { status: 'clear', mode: 'steps', text: '未发现问题', at: 500, model: 'review' },
+  ]);
+  assert.deepEqual(host.catalog.annotations(a.id).reactions['shared-id'], ['❤️']);
+  assert.equal(host.catalog.annotations(a.id).reviews['shared-id'], undefined);
+  assert.equal(host.catalog.annotations(b.id).reactions['shared-id'], undefined);
+  await host.forget(a.id);
+  assert.equal(host.catalog.annotations(a.id).reactions['shared-id'], undefined);
+  assert.equal(host.catalog.annotations(b.id).reviews['shared-id'][0].status, 'clear');
+});

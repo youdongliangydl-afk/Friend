@@ -1,0 +1,186 @@
+import { createHash } from 'node:crypto';
+import type { Message } from './shared';
+import type { AgentMessage } from '@earendil-works/pi-agent-core';
+
+type Receipt = {
+  path: string;
+  sha256: string;
+  size: number;
+  offset: 0;
+  content: string;
+};
+
+type Evidence = Receipt & { toolCallId: string };
+
+const SHA256 = /^[a-f0-9]{64}$/;
+const RECEIPT_KEYS = ['path', 'sha256', 'size', 'offset', 'content'];
+const COMPACT_NOTE = '与本轮前一次读取相同，请复用已有内容，无需重新读取。';
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** A read result is plain single-text content: one text part and nothing else (no images). */
+function singleText(content: unknown): string | undefined {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content) || content.length !== 1) return undefined;
+  const part = record(content[0]);
+  if (!part || part.type !== 'text' || typeof part.text !== 'string') return undefined;
+  return part.text;
+}
+
+/** Parse only a complete, unpaginated read receipt with no extra fields. */
+function parseReceipt(text: string): Receipt | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const parsed = record(value);
+  if (!parsed) return undefined;
+  if (Object.keys(parsed).length !== RECEIPT_KEYS.length) return undefined;
+  if (!RECEIPT_KEYS.every((key) => Object.prototype.hasOwnProperty.call(parsed, key))) return undefined;
+  const { path, sha256, size, offset, content } = parsed;
+  if (typeof path !== 'string' || !path || typeof sha256 !== 'string' || !SHA256.test(sha256))
+    return undefined;
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined;
+  if (offset !== 0) return undefined;
+  if (typeof content !== 'string') return undefined;
+  return { path, sha256, size, offset: 0, content };
+}
+
+/** Success must be verified by details.status=ok and must not contradict the receipt text. */
+function verified(details: unknown, receipt: Receipt): boolean {
+  const d = record(details);
+  if (!d || d.status !== 'ok') return false;
+  if (d.truncated === true || d.nextOffset !== undefined) return false;
+  if (d.path !== undefined && d.path !== receipt.path) return false;
+  if (d.file !== undefined && d.file !== receipt.path) return false;
+  if (d.sha256 !== undefined && d.sha256 !== receipt.sha256) return false;
+  if (d.hash !== undefined && d.hash !== receipt.sha256) return false;
+  if (d.size !== undefined && d.size !== receipt.size) return false;
+  if (d.offset !== undefined && d.offset !== 0) return false;
+  if (d.content !== undefined && d.content !== receipt.content) return false;
+  return true;
+}
+
+function sameContent(a: Evidence, b: Receipt): boolean {
+  return (
+    a.path === b.path &&
+    a.sha256 === b.sha256 &&
+    a.size === b.size &&
+    a.offset === b.offset &&
+    a.content === b.content
+  );
+}
+
+function compactReceipt(evidence: Evidence): string {
+  return JSON.stringify({
+    path: evidence.path,
+    toolCallId: evidence.toolCallId,
+    unchanged: true,
+    note: COMPACT_NOTE,
+  });
+}
+
+function withText(message: AgentMessage, original: unknown, text: string): AgentMessage {
+  const content = typeof original === 'string' ? text : [{ type: 'text', text }];
+  return {
+    ...(message as unknown as Record<string, unknown>),
+    content,
+  } as unknown as AgentMessage;
+}
+
+/**
+ * Remove repeated, verified-identical full `read` receipts from the Pi model context.
+ * Pure: never mutates the input array or its messages. Only the latest kept full read is
+ * remembered, so any intervening user/system message, non-read result, failure, truncated
+ * or paginated read, or different file version breaks reuse (A -> B -> A never reuses A).
+ */
+export function compactReadEvidence(messages: AgentMessage[]): AgentMessage[] {
+  let evidence: Evidence | undefined;
+  const output: AgentMessage[] = [];
+  let changed = false;
+
+  for (const message of messages) {
+    const raw = message as unknown as Record<string, unknown>;
+    const role = raw.role;
+
+    // Assistant steps (including tool calls) stay inside the same tool loop and keep reuse.
+    if (role === 'assistant') {
+      output.push(message);
+      continue;
+    }
+    // User turns, system/compaction summaries and any other message type break reuse.
+    if (role !== 'toolResult') {
+      evidence = undefined;
+      output.push(message);
+      continue;
+    }
+
+    // Any non-read result breaks reuse.
+    if (raw.toolName !== 'read') {
+      evidence = undefined;
+      output.push(message);
+      continue;
+    }
+
+    const text = singleText(raw.content);
+    const callId = typeof raw.toolCallId === 'string' && raw.toolCallId ? raw.toolCallId : undefined;
+    const receipt =
+      raw.isError === true || callId === undefined || text === undefined
+        ? undefined
+        : parseReceipt(text);
+    if (!receipt || text === undefined || callId === undefined || !verified(raw.details, receipt)) {
+      // Failed, incomplete, paginated, image or malformed reads break reuse and are not kept.
+      evidence = undefined;
+      output.push(message);
+      continue;
+    }
+
+    if (evidence && sameContent(evidence, receipt)) {
+      const compact = compactReceipt(evidence);
+      if (compact.length < text.length) {
+        changed = true;
+        output.push(withText(message, raw.content, compact));
+        continue;
+      }
+      output.push(message);
+      continue;
+    }
+
+    // First full receipt for this content becomes the only retained reference (bounded to one).
+    evidence = { ...receipt, toolCallId: callId };
+    output.push(message);
+  }
+
+  return changed ? output : messages;
+}
+
+/**
+ * Show only what was actually read in the delegated turn ending at this frozen reply.
+ * Never forward the underlying file, later activity, or the child's reasoning.
+ */
+export function readCoverage(messages: readonly Message[], replyId: string, paths: readonly string[]) {
+  const end = messages.findIndex(m => m.role === 'assistant' && m.entryId === replyId);
+  if (end < 0) return;
+  const last = new Map<string, boolean>();
+  for (let i = end - 1; i >= 0; i--) {
+    const step = messages[i];
+    if (step.role === 'user') {
+      const complete = paths.filter(path => last.get(path));
+      return { complete, unconfirmed: paths.filter(path => !last.get(path)) };
+    }
+    if (step.role !== 'tool' || step.tool !== 'read') continue;
+    const path = step.file ?? step.targetPath;
+    if (!path || !paths.includes(path) || last.has(path)) continue;
+    const item = parseReceipt(step.text);
+    last.set(path, !!item && !step.priorWorkspace && !step.error && !step.running && !step.truncated &&
+      step.outcome === 'ok' && item.path === path && step.hash === item.sha256 &&
+      Buffer.byteLength(item.content) === item.size &&
+      createHash('sha256').update(item.content).digest('hex') === item.sha256);
+  }
+}

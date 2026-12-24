@@ -1,0 +1,265 @@
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { Check } from 'typebox/value';
+import { runShell, type ShellResult } from '../tools/shell';
+import type { Init } from './engine-session';
+import type { PiHost } from './host';
+import { jobTools } from './job-tools';
+import type { OpenAIConfig } from './model-config';
+import { addModelSecrets, sessionSecrets } from './session-secrets';
+import type { ShellJob, ShellJobOutput } from './shared';
+import { reviewShell } from './shell-review';
+import { ToolFailure } from './tool-execution';
+
+const perSession = 3;
+const globalLimit = 8;
+const historyLimit = 16;
+const defaultTimeout = 30 * 60_000;
+type Output = Pick<ShellResult, 'output' | 'truncated'>;
+interface Job {
+  info: ShellJob;
+  abort: AbortController;
+  read: () => Output;
+  done: Promise<void>;
+}
+interface Scope {
+  workspace: string;
+  isolated?:boolean;
+  secrets: Set<string>;
+  jobs: Map<string, Job>;
+}
+
+function redact(value: string, secrets: Set<string>, partial = false) {
+  for (const key of secrets) {
+    if (!key) continue;
+    value = value.replaceAll(key, '[已隐藏]');
+    // A read can land in the middle of a credential or at the 64 KiB cap.
+    if (partial) {
+      for (let n = Math.min(key.length - 1, value.length); n > 0; n--) {
+        if (value.endsWith(key.slice(0, n))) {
+          value = value.slice(0, -n);
+          break;
+        }
+      }
+    }
+  }
+  return value
+    .replace(/(\bBearer\s+)[^\s"']+/gi, '$1[已隐藏]')
+    .replace(
+      /((?:api[_-]?key|token|secret|password|cookie|authorization)["']?\s*[:=]\s*)[^\r\n]+/gi,
+      '$1[已隐藏]',
+    )
+    .replace(/\b(?:sk-|gh[pousr]_)[a-zA-Z0-9_-]{8,}/g, '[已隐藏]');
+}
+
+/** Owned by the host, never by a model turn. IDs and output do not cross session bindings. */
+export class ShellJobs {
+  private readonly scopes = new Map<string, Scope>();
+  private running = 0;
+  onChange?: (id: string) => void;
+
+  constructor(private readonly host: PiHost) {}
+
+  bind(init: Init) {
+    if (init.kind === 'assistant') return;
+    this.scopes.set(init.id, { workspace: init.workspace, isolated:init.isolatedShell, secrets: sessionSecrets(init), jobs: new Map() });
+  }
+
+  addModel(id: string, config: OpenAIConfig) {
+    const scope = this.scopes.get(id);
+    if (scope) addModelSecrets(scope.secrets, config);
+  }
+
+  private scope(id: string) {
+    const scope = this.scopes.get(id);
+    const session = this.host.catalog.sessions.get(id);
+    if (
+      !scope ||
+      !session ||
+      session.archived ||
+      session.kind === 'assistant' ||
+      session.workspace !== scope.workspace
+    )
+      return;
+    return scope;
+  }
+
+  active(id: string) {
+    return Array.from(this.scopes.get(id)?.jobs.values() ?? []).some((job) => job.info.status === 'running');
+  }
+
+  list(id: string): ShellJob[] {
+    const scope = this.scope(id);
+    return scope ? Array.from(scope.jobs.values(), (job) => ({ ...job.info })).reverse() : [];
+  }
+
+  private find(id: string, jobId: string) {
+    const scope = this.scope(id);
+    const job = scope?.jobs.get(jobId);
+    if (!scope || !job) throw new ToolFailure('当前会话没有此后台命令，可能已释放。', 'rejected');
+    return { scope, job };
+  }
+
+  read(id: string, jobId: string, maxChars = 65_536): ShellJobOutput {
+    const { job, scope } = this.find(id, jobId);
+    const raw = job.read();
+    const output = redact(raw.output, scope.secrets, raw.truncated || job.info.status === 'running');
+    return {
+      ...job.info,
+      output: output.slice(0, maxChars),
+      truncated: raw.truncated || output.length > maxChars,
+    };
+  }
+
+  async stop(id: string, jobId: string) {
+    const { job } = this.find(id, jobId);
+    job.abort.abort();
+    await job.done;
+    return { ...job.info };
+  }
+
+  stopAll(id: string) {
+    for (const job of this.scopes.get(id)?.jobs.values() ?? []) job.abort.abort();
+  }
+
+  async release(id: string) {
+    const scope = this.scopes.get(id);
+    if (!scope) return;
+    this.stopAll(id);
+    this.scopes.delete(id);
+    if (scope.jobs.size) this.onChange?.(id);
+    await Promise.all(Array.from(scope.jobs.values(), (job) => job.done));
+  }
+
+  async call(
+    id: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+    revision: number,
+    callId?: string,
+  ) {
+    const scope = this.scope(id);
+    const tool = jobTools.find((item) => item.name === name);
+    if (!scope || !tool || !Check(tool.schema, args))
+      throw new ToolFailure('后台命令参数或会话无效。', 'rejected');
+    const check = () => {
+      signal.throwIfAborted();
+      const s = this.host.catalog.get(id);
+      if (
+        this.scope(id) !== scope ||
+        !['running', 'waiting'].includes(s.status) ||
+        s.workMode === 'plan' ||
+        s.disabledTools?.includes('run_shell') ||
+        s.disabledTools?.includes(name) ||
+        this.host.extension.terminalBlocked?.(s) ||
+        this.host.extension.isDelegatedChild?.(s)
+      ) {
+        throw new ToolFailure('此会话当前不可使用后台命令。', 'rejected');
+      }
+    };
+    check();
+    if (name === 'list_jobs') return this.list(id);
+    if (name === 'read_job')
+      return this.read(id, args.jobId as string, (args.maxChars as number | undefined) ?? 8000);
+    if (name === 'stop_job') return this.stop(id, args.jobId as string);
+
+    const {
+      command,
+      cwd = '.',
+      timeoutMs = defaultTimeout,
+    } = args as { command: string; cwd?: string; timeoutMs?: number };
+    const capacity = () => {
+      const active = Array.from(scope.jobs.values()).filter((job) => job.info.status === 'running');
+      if (active.length >= perSession || this.running >= globalLimit)
+        throw new ToolFailure(
+          `后台命令并发已满（每会话 ${perSession} 条，全局 ${globalLimit} 条）。`,
+          'rejected',
+        );
+    };
+    capacity();
+    if (realpathSync.native(scope.workspace) !== scope.workspace)
+      throw new ToolFailure('项目目录已变化。', 'rejected');
+    // A single-character placeholder used by a local endpoint is not a command blacklist.
+    const credentials = new Set([...scope.secrets].filter((key) => key.length >= 8));
+    for (const value of [command, cwd]) {
+      if (value.includes('[已隐藏]') || redact(value, credentials) !== value)
+        throw new ToolFailure('请勿在后台命令或路径中传入凭据。', 'rejected');
+    }
+    const review = reviewShell(scope.workspace, command, cwd, timeoutMs);
+    const allowed = await this.host.confirm(
+      id,
+      {
+        tool: name,
+        callId,
+        title: `启动后台命令（最多 ${Math.ceil(timeoutMs / 1000)} 秒）`,
+        target: review.directory,
+        detail: command,
+        risk: 'execute',
+      },
+      signal,
+      revision,
+    );
+    if (!allowed) throw new ToolFailure('用户拒绝此次操作。', 'rejected');
+    check();
+    capacity();
+    const directory = review.verifiedCwd();
+    const info: ShellJob = {
+      jobId: randomUUID(),
+      command,
+      cwd,
+      timeoutMs,
+      startedAt: Date.now(),
+      status: 'running',
+    };
+    const abort = new AbortController();
+    let read: Job['read'] | undefined;
+    const result = runShell({
+      root: scope.workspace,
+      isolated:scope.isolated,
+      command,
+      cwd: directory,
+      timeoutMs,
+      signal: abort.signal,
+      onJobStart: (snapshot) => {
+        read = snapshot;
+      },
+    });
+    if (!read) {
+      const failure = await result;
+      throw new ToolFailure('blocked' in failure ? failure.error : '命令进程未能启动。');
+    }
+    const job: Job = { info, abort, read, done: Promise.resolve() };
+    this.running++;
+    if (scope.jobs.size >= historyLimit) {
+      const oldest = Array.from(scope.jobs.values()).find((item) => item.info.status !== 'running');
+      if (oldest) scope.jobs.delete(oldest.info.jobId);
+    }
+    scope.jobs.set(info.jobId, job);
+    job.done = result
+      .then((end) => {
+        if ('blocked' in end) throw Error();
+        job.read = () => end;
+        info.exitCode = end.exitCode;
+        info.signal = end.signal;
+        info.status =
+          end.termination === 'abort'
+            ? 'stopped'
+            : end.termination === 'timeout'
+              ? 'timeout'
+              : end.exitCode === 0
+                ? 'completed'
+                : 'failed';
+      })
+      .catch(() => {
+        info.status = 'failed';
+      })
+      .finally(() => {
+        this.running--;
+        info.endedAt = Date.now();
+        if (this.scopes.get(id) === scope) this.onChange?.(id);
+      });
+    this.onChange?.(id);
+    return { ...info };
+  }
+}

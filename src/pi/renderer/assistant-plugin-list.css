@@ -1,0 +1,50 @@
+/* Plugin controls wrap independently in the narrow assistant workbench. */
+.pia-plugin-settings .pia-plugin-toolbar {
+  align-items: center;
+}
+.pia-plugin-settings .pia-plugin-toolbar input {
+  min-width: 130px;
+}
+.pia-plugin-settings .pia-plugin-add {
+  flex-wrap: wrap;
+}
+.pia-plugin-settings .pia-plugin-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.pia-plugin-settings .pia-plugin-status select {
+  color: var(--pi-ink);
+  background: var(--pi-surface);
+  border: 1px solid var(--pi-line);
+  border-radius: 7px;
+  padding: 4px 6px;
+  font: inherit;
+}
+.pia-plugin-settings .pia-plugin-info small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.pia-plugin-settings .pia-plugin-detail-button {
+  flex: 0 0 auto;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  padding: 6px;
+}
+.pia-plugin-settings button:focus-visible,
+.pia-plugin-settings input:focus-visible,
+.pia-plugin-settings select:focus-visible {
+  outline: 2px solid var(--pi-ink);
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .pia-plugin-settings .pia-plugin-toolbar input {
+    flex-basis: 140px;
+  }
+  .pia-plugin-settings .pia-plugin-add {
+    width: 100%;
+  }
+}

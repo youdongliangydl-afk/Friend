@@ -1,0 +1,651 @@
+/* Mode picker, mode settings and mode quick actions. All selectors are mp- prefixed. */
+.mp-picker,
+.mp-pop,
+.mp-settings,
+.mp-actions {
+  --mp-ink: var(--pi-ink, light-dark(#1d1d1f, #f2f2f3));
+  --mp-secondary: var(--pi-secondary, light-dark(#6e6e73, #a1a1a6));
+  --mp-muted: var(--pi-muted, light-dark(#8e8e93, #8e8e93));
+  --mp-line: var(--pi-line, light-dark(#e3e3e6, #3a3a3c));
+  --mp-card: var(--pi-paper, light-dark(#ffffff, #1f1f21));
+  --mp-surface: var(--pi-surface, light-dark(#f4f4f6, #2b2b2d));
+  --mp-brand: var(--pi-brand, light-dark(#147ee5, #4a9df0));
+  --mp-accent: var(--pi-accent, color-mix(in srgb, var(--mp-brand) 12%, transparent));
+  --mp-danger: var(--pi-danger, light-dark(#d0342c, #ff6b60));
+  --mp-hover: color-mix(in srgb, var(--mp-ink) 7%, transparent);
+  color: var(--mp-ink);
+}
+
+/* Zero-specificity reset so component classes below always win. */
+:where(.mp-picker, .mp-pop, .mp-settings, .mp-actions) button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  margin: 0;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+:where(.mp-picker, .mp-pop, .mp-settings, .mp-actions) button:disabled {
+  cursor: default;
+}
+
+:where(.mp-picker, .mp-pop, .mp-settings, .mp-actions) button:focus-visible {
+  outline: 2px solid var(--mp-brand);
+  outline-offset: 2px;
+}
+
+.mp-icon,
+.mp-caret,
+.mp-check {
+  flex: none;
+  display: block;
+}
+
+/* Trigger */
+.mp-picker {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.mp-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  max-width: 100%;
+  padding: 0 7px 0 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background 0.12s;
+}
+
+.mp-trigger:hover:not(:disabled),
+.mp-trigger[aria-expanded='true'] {
+  background: var(--mp-hover);
+}
+
+.mp-trigger:disabled {
+  opacity: 0.45;
+}
+
+.mp-trigger .mp-icon,
+.mp-caret {
+  color: var(--mp-muted);
+}
+
+.mp-trigger.is-limited .mp-icon {
+  color: var(--mp-secondary);
+}
+
+.mp-trigger-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mp-caret {
+  transition: transform 0.14s;
+}
+
+.mp-trigger[aria-expanded='true'] .mp-caret {
+  transform: rotate(180deg);
+}
+
+/* Popover list (portalled, fixed) */
+.mp-pop {
+  position: fixed;
+  z-index: 1000;
+  width: 280px;
+  max-width: calc(100vw - 16px);
+  max-height: min(60vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--mp-line);
+  border-radius: 12px;
+  background: var(--mp-card);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 12px 32px rgba(0, 0, 0, 0.14);
+  font-size: 13px;
+  -webkit-app-region: no-drag;
+  animation: mp-pop-in 0.12s ease-out;
+}
+
+@keyframes mp-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.mp-list {
+  display: grid;
+  gap: 1px;
+  outline: none;
+}
+
+.mp-group + .mp-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--mp-line);
+}
+
+.mp-group-label {
+  padding: 5px 8px 3px;
+  font-size: 11px;
+  color: var(--mp-muted);
+}
+
+.mp-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 14px;
+  align-items: start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.mp-option:hover:not(:disabled),
+.mp-option:focus-visible {
+  background: var(--mp-hover);
+}
+
+.mp-option:disabled {
+  opacity: 0.5;
+}
+
+.mp-option .mp-icon {
+  margin-top: 1px;
+  color: var(--mp-muted);
+}
+
+.mp-option-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mp-option-text strong {
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.mp-option-text small {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--mp-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.mp-option .mp-check {
+  margin-top: 2px;
+  opacity: 0;
+}
+
+.mp-option[aria-selected='true'] .mp-check {
+  opacity: 1;
+}
+
+.mp-pop-empty {
+  margin: 0;
+  padding: 12px 8px;
+  color: var(--mp-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 旧会话受限说明：克制的一行注解，不占主视觉。 */
+.mp-pop-note {
+  margin: 5px 2px 2px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--mp-surface);
+  color: var(--mp-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mp-pop-error {
+  margin: 6px 2px 2px;
+  padding: 7px 9px;
+  border: 1px solid var(--mp-danger);
+  border-radius: 8px;
+  background: var(--mp-card);
+  color: var(--mp-danger);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* Settings */
+.mp-settings {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  container-type: inline-size;
+}
+
+.mp-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.mp-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--mp-secondary);
+}
+
+.mp-head p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mp-muted);
+}
+
+/* 充裕宽度：三列等宽；较窄时退化为单列紧凑行（见容器查询）。 */
+.mp-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mp-card,
+.mp-custom {
+  display: grid;
+  gap: 8px;
+  padding: 13px 14px 8px;
+  border: 1px solid var(--mp-line);
+  border-radius: 12px;
+  background: var(--mp-card);
+}
+
+.mp-card {
+  min-height: 156px;
+}
+
+.mp-card.is-default,
+.mp-custom.is-default {
+  background: var(--mp-surface);
+}
+
+.mp-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mp-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mp-card-title .mp-icon,
+.mp-custom-head .mp-icon {
+  color: var(--mp-muted);
+}
+
+.mp-card-title strong {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.1px;
+}
+
+.mp-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--mp-ink);
+  color: var(--mp-card);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.mp-id,
+.mp-ver {
+  flex: none;
+  color: var(--mp-muted);
+  font:
+    11px/1.5 ui-monospace,
+    SFMono-Regular,
+    monospace;
+}
+
+.mp-card-desc {
+  margin: 0;
+  color: var(--mp-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.mp-usage {
+  display: grid;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: var(--mp-surface);
+  color: var(--mp-secondary);
+  font-size: 12px;
+}
+
+.mp-card.is-default .mp-usage {
+  background: var(--mp-card);
+}
+
+.mp-usage p {
+  margin: 0;
+  color: var(--mp-muted);
+  font-size: 11px;
+}
+
+.mp-usage ul {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mp-usage li {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mp-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 7px;
+  border-top: 1px solid var(--mp-line);
+}
+
+.mp-card-foot > :first-child {
+  margin-inline-start: -8px;
+}
+
+.mp-card-foot > :last-child {
+  margin-inline-end: -8px;
+}
+
+.mp-link {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--mp-brand);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.mp-link:hover:not(:disabled) {
+  background: var(--mp-accent);
+}
+
+.mp-link:disabled {
+  color: var(--mp-muted);
+}
+
+.mp-link.is-danger {
+  color: var(--mp-danger);
+}
+
+.mp-customs {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mp-custom-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.mp-custom-head strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mp-prompt {
+  max-height: 92px;
+  margin: 0;
+  padding: 8px 9px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--mp-surface);
+  color: var(--mp-secondary);
+  font:
+    12px/1.55 ui-monospace,
+    SFMono-Regular,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mp-custom.is-default .mp-prompt {
+  background: var(--mp-card);
+}
+
+.mp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mp-chips li {
+  padding: 2px 8px;
+  border: 1px solid var(--mp-line);
+  border-radius: 999px;
+  color: var(--mp-secondary);
+  font-size: 12px;
+}
+
+.mp-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--mp-surface);
+  font-size: 12px;
+}
+
+.mp-custom.is-default .mp-confirm {
+  background: var(--mp-card);
+}
+
+.mp-confirm span {
+  flex: 1 1 180px;
+  color: var(--mp-secondary);
+  line-height: 1.5;
+}
+
+.mp-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--mp-line);
+  border-radius: 7px;
+  background: var(--mp-card);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.mp-btn:hover:not(:disabled) {
+  background: var(--mp-hover);
+}
+
+.mp-btn.is-danger {
+  border-color: color-mix(in srgb, var(--mp-danger) 45%, transparent);
+  color: var(--mp-danger);
+}
+
+.mp-btn:disabled {
+  opacity: 0.5;
+}
+
+.mp-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--mp-accent);
+  color: var(--mp-brand);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mp-notice.is-error {
+  border: 1px solid var(--mp-danger);
+  background: var(--mp-card);
+  color: var(--mp-danger);
+}
+
+/* 较窄容器：单列紧凑行，去掉等高留白。 */
+@container (max-width: 820px) {
+  .mp-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .mp-card {
+    min-height: 0;
+    gap: 6px;
+    padding: 11px 12px 6px;
+  }
+}
+
+/* 容器查询不可用时的兜底：窄窗口同样退化为单列。 */
+@media (max-width: 900px) {
+  .mp-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .mp-card {
+    min-height: 0;
+  }
+}
+
+/* Quick actions above the composer */
+.pi-chat-area > .mp-actions {
+  align-self: center;
+  width: 100%;
+  max-width: 1550px;
+  padding: 5px clamp(18px, 3.2%, 42px);
+}
+.pi-start-chat > .mp-actions {
+  justify-content: center;
+  margin-top: 8px;
+}
+.mp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mp-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--mp-line);
+  border-radius: 999px;
+  background: var(--mp-card);
+  color: var(--mp-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  transition:
+    color 0.12s,
+    border-color 0.12s;
+}
+
+.mp-action:hover {
+  border-color: var(--mp-muted);
+  color: var(--mp-ink);
+}
+
+.mp-action .mp-icon {
+  color: var(--mp-muted);
+}
+
+.mp-action.is-example {
+  border-style: dashed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-pop,
+  .mp-trigger,
+  .mp-caret,
+  .mp-action {
+    animation: none;
+    transition: none;
+  }
+}
+.mp-widget-panel {
+  width: min(560px, calc(100vw - 48px));
+  max-height: 80vh;
+  overflow: auto;
+  padding: 0;
+  color: var(--mp-ink);
+  background: var(--mp-card);
+  border: 1px solid var(--mp-line);
+  border-radius: 18px;
+  box-shadow: 0 16px 68px #0003;
+  white-space: normal;
+}
+.mp-widget-panel > div {
+  padding: 16px 20px 20px;
+}
+.mp-widget-panel::backdrop {
+  background: rgba(12, 19, 31, 0.22);
+}
+.mp-widget-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--mp-secondary);
+  font-size: 12px;
+  margin-bottom: 10px;
+}
+.mp-widget-open {
+  font-weight: 550;
+}

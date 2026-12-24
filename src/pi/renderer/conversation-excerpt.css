@@ -1,0 +1,299 @@
+.pi-excerpt-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 40px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--pi-line);
+  border-radius: 16px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  box-shadow: var(--pi-shadow);
+  overflow: hidden;
+}
+.pi-excerpt-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.pi-excerpt-dialog::backdrop {
+  background: rgb(15 18 24 / 0.38);
+}
+.pi-excerpt-dialog:focus {
+  outline: none;
+}
+
+.pi-excerpt-shell {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+.pi-excerpt-heading {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--pi-line);
+}
+.pi-excerpt-heading h2 {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.pi-excerpt-heading p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pi-muted);
+  overflow-wrap: anywhere;
+}
+
+.pi-excerpt-close {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pi-muted);
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.pi-excerpt-close:hover {
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+}
+
+.pi-excerpt-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 20px;
+  overflow-y: auto;
+}
+.pi-excerpt-state {
+  margin: 0;
+  padding: 20px 4px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--pi-muted);
+  overflow-wrap: anywhere;
+}
+.pi-excerpt-error {
+  color: var(--pi-danger);
+}
+
+.pi-excerpt-choices {
+  flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 32dvh;
+  overflow-y: auto;
+  padding: 2px;
+  margin: -2px;
+}
+.pi-excerpt-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+.pi-excerpt-choice:hover:not(:disabled) {
+  border-color: var(--pi-brand);
+}
+.pi-excerpt-choice-active {
+  border-color: var(--pi-brand);
+  box-shadow: inset 0 0 0 1px var(--pi-brand);
+}
+.pi-excerpt-choice:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.pi-excerpt-choice-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.pi-excerpt-choice-index {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pi-muted);
+  white-space: nowrap;
+}
+.pi-excerpt-choice-active .pi-excerpt-choice-index {
+  color: var(--pi-brand);
+}
+.pi-excerpt-choice-time {
+  font-size: 11px;
+  color: var(--pi-muted);
+  white-space: nowrap;
+}
+.pi-excerpt-choice-text {
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.pi-excerpt-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--pi-line);
+  border-radius: 11px;
+  background: var(--pi-surface);
+  overflow: hidden;
+}
+.pi-excerpt-preview-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--pi-line);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--pi-muted);
+}
+.pi-excerpt-preview-text {
+  min-height: 96px;
+  max-height: 34dvh;
+  overflow-y: auto;
+  padding: 11px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--pi-ink);
+  user-select: text;
+}
+
+.pi-excerpt-inline-error {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--pi-surface);
+  color: var(--pi-danger);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pi-excerpt-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pi-muted);
+}
+
+.pi-excerpt-footer {
+  flex: 0 0 auto;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--pi-line);
+}
+.pi-excerpt-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pi-excerpt-button {
+  padding: 7px 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.pi-excerpt-button:hover:not(:disabled) {
+  background: var(--pi-surface);
+}
+.pi-excerpt-button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.pi-excerpt-primary {
+  background: var(--pi-brand);
+  border-color: var(--pi-brand);
+  color: var(--pi-on-brand, #fff);
+  font-weight: 600;
+}
+.pi-excerpt-primary:hover:not(:disabled) {
+  background: var(--pi-brand);
+  filter: brightness(1.06);
+}
+
+.pi-excerpt-close:focus-visible,
+.pi-excerpt-choice:focus-visible,
+.pi-excerpt-button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .pi-excerpt-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 14px;
+  }
+  .pi-excerpt-heading,
+  .pi-excerpt-body,
+  .pi-excerpt-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .pi-excerpt-heading {
+    padding-top: 14px;
+    padding-bottom: 11px;
+  }
+  .pi-excerpt-choice {
+    padding: 8px 10px;
+  }
+  .pi-excerpt-choices {
+    max-height: 28dvh;
+  }
+  .pi-excerpt-preview-text {
+    max-height: 30dvh;
+  }
+  .pi-excerpt-actions > .pi-excerpt-button {
+    flex: 1 1 auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pi-excerpt-choice {
+    transition: none;
+  }
+}

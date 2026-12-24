@@ -1,0 +1,28 @@
+.pi-message-user.is-editing .pi-message-body {
+  width: min(100%, 560px);
+  max-width: 90%;
+}
+.pi-message-editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 5em;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+.pi-message-editor-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.pi-message-editor-error {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--pi-danger);
+}

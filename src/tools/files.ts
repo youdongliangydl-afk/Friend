@@ -1,0 +1,703 @@
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  accessSync, closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, ftruncateSync,
+  linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
+  type BigIntStats,
+} from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createTwoFilesPatch } from 'diff';
+import { FileWriteNotApplied, validDiscoveryPath, validSearchQuery,
+  type FileObservation, type FileProposal, type FileWriteCall, type ToolExecutor,
+} from '../contracts.js';
+import { directoryEntries } from './workspace-directory';
+
+export { FileWriteNotApplied } from '../contracts.js';
+
+const MAX_BYTES = 2 * 1024 * 1024;
+const MAX_DISCOVERY_RESULT_BYTES = 4 * 1024;
+const MAX_SEARCH_FILE_BYTES = 512 * 1024;
+const MAX_SEARCH_BYTES = 16 * 1024 * 1024;
+const DARWIN = process.platform === 'darwin';
+const STAGING_PREFIX = '.friend-save-';
+const STAGING_FILE = 'content';
+// UF_NODUMP and UF_HIDDEN do not prevent an ordinary content replacement.
+const EDITABLE_MAC_FLAGS = 0x00008001;
+type EditCall = Extract<FileWriteCall, { name: 'edit_file' }>;
+type CreateProposal = Extract<FileProposal, { beforeHash: null }>;
+
+interface FileHooks {
+  canonicalRoot?: boolean;
+  beforeRename?: (proposal: FileProposal) => void | Promise<void>;
+  afterRename?: (proposal: FileProposal) => void | Promise<void>;
+}
+
+interface TargetPath {
+  path: string;
+  absolute: string;
+  workspaceIdentity: string;
+  parentIdentity: string;
+  stat?: BigIntStats;
+}
+
+interface Target extends TargetPath {
+  stat: BigIntStats;
+}
+
+interface Snapshot extends Target {
+  bytes: Buffer;
+  hash: string;
+}
+
+interface MacMetadata {
+  flags: number;
+  acl: Buffer;
+  attributes: Buffer;
+}
+
+function appleTool(binary: '/bin/chmod' | '/bin/ls' | '/usr/bin/ditto' | '/usr/bin/stat' | '/usr/bin/xattr', args: string[]): Buffer {
+  try {
+    return execFileSync(binary, args, {
+      env: { LANG: 'C', LC_ALL: 'C' }, stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000, maxBuffer: 8 * MAX_BYTES,
+    });
+  } catch {
+    throw new Error('无法安全验证或保留 macOS 文件元数据');
+  }
+}
+
+function macMetadata(path: string): MacMetadata {
+  const rawFlags = appleTool('/usr/bin/stat', ['-f', '%f', path]).toString('ascii').trim();
+  if (!/^\d+$/.test(rawFlags)) throw new Error('无法验证 macOS 文件标志');
+  const listing = appleTool('/bin/ls', ['-lbdne', path]);
+  const aclStart = listing.indexOf(10);
+  if (aclStart < 0) throw new Error('无法验证 macOS 文件 ACL');
+  const attributes = appleTool('/usr/bin/xattr', ['-lsx', path]);
+  return { flags: Number(rawFlags), acl: listing.subarray(aclStart + 1), attributes };
+}
+
+function sameMetadata(a: MacMetadata, b: MacMetadata): boolean {
+  return a.flags === b.flags && a.acl.equals(b.acl) && a.attributes.equals(b.attributes);
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function identity(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}`;
+}
+
+function createStagingName(proposal: CreateProposal): string {
+  if (typeof proposal.stagingId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(proposal.stagingId)) {
+    throw new Error('新建提案的暂存位置无效');
+  }
+  return STAGING_PREFIX + proposal.stagingId;
+}
+
+function unchanged(first: BigIntStats, next: BigIntStats): boolean {
+  return identity(first) === identity(next) && first.ctimeNs === next.ctimeNs &&
+    first.mtimeNs === next.mtimeNs && first.size === next.size;
+}
+
+function decode(bytes: Buffer): string {
+  try {
+    if (!bytes.includes(0)) return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch { /* Rejected below with the same error as other binary content. */ }
+  throw new Error('只支持 UTF-8 文本文件');
+}
+
+function encode(value: string): Buffer {
+  if (typeof value !== 'string' || Buffer.byteLength(value) > MAX_BYTES) throw new Error('文本超过 2 MiB 或格式无效');
+  const bytes = Buffer.from(value, 'utf8');
+  if (decode(bytes) !== value) throw new Error('文本含无效 Unicode 字符');
+  return bytes;
+}
+
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function discoveryDirectory(path: string): string {
+  if (!validDiscoveryPath(path) || isAbsolute(path)) throw new Error('请选择工作区内的目录');
+  return path.split(sep === '/' ? '/' : /[\\/]/).filter(part => part && part !== '.').join(sep);
+}
+
+function checkCancellation(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new FileWriteNotApplied('文件写入前已取消', 'cancelled');
+}
+
+/** Serialize filesystem publication across the desktop process and its worker processes. */
+export function withFileCommitLock<T>(target: string, commit: () => T): T {
+  let database: DatabaseSync | undefined;
+  try {
+    const uid = process.getuid?.();
+    if (uid === undefined) throw new Error('无法核验文件提交锁');
+    // All processes use the same per-user system directory even if TMPDIR differs.
+    const directory = join(realpathSync.native('/tmp'), `friend-pi-commit-${uid}`);
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(directory);
+    if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077)) throw new Error('文件提交锁目录无效');
+    // The canonical path stays stable across rename. Fixed shards bound the number
+    // of temporary lock files while allowing most unrelated targets to commit together.
+    const shard = sha256(Buffer.from(target)).slice(0, 3);
+    const filename = join(directory, `commit-${shard}.sqlite`);
+    const existing = lstatSync(filename, { throwIfNoEntry: false });
+    if (existing && (!existing.isFile() || existing.nlink !== 1 || existing.uid !== uid)) throw new Error('文件提交锁无效');
+    database = new DatabaseSync(filename);
+    database.exec('PRAGMA busy_timeout = 1000; BEGIN IMMEDIATE;');
+  } catch (error) {
+    try { database?.close(); } catch { /* No filesystem commit was attempted. */ }
+    throw new FileWriteNotApplied('文件正在由其他会话提交或提交锁不可用，请重新核对后重试。' + reason(error), 'conflict');
+  }
+  try {
+    return commit();
+  } finally {
+    // SQLite releases the write transaction on close or process exit. The lock file
+    // stays in place so all concurrent connections continue to coordinate on one inode.
+    database.close();
+  }
+}
+
+function replaceOnce(before: string, call: EditCall): string {
+  const { oldText, newText } = call;
+  encode(oldText);
+  encode(newText);
+  if (!oldText || oldText === newText) throw new Error('请提供非空的原文和实际替换内容');
+  const index = before.indexOf(oldText);
+  if (index < 0 || before.indexOf(oldText, index + 1) >= 0) throw new Error('待替换原文必须恰好出现一次');
+  return before.slice(0, index) + newText + before.slice(index + oldText.length);
+}
+
+function makeDiff(path: string, before: string, after: string, creating = false): string {
+  const label = /[\r\n\t]/.test(path) ? JSON.stringify(path) : path;
+  const patch = createTwoFilesPatch(creating ? '/dev/null' : label, label, before, after, undefined, undefined, { context: 3, timeout: 150 });
+  if (!patch || Buffer.byteLength(patch) > MAX_BYTES * 3) throw new Error('无法生成完整审批差异，请缩小改动范围');
+  return patch;
+}
+
+export class WorkspaceFiles implements ToolExecutor {
+  readonly root: string;
+
+  constructor(root: string, private readonly hooks: FileHooks = {}) {
+    const absolute = resolve(root);
+    if (hooks.canonicalRoot) {
+      this.root = absolute;
+    } else {
+      try { this.root = realpathSync.native(absolute); }
+      catch { this.root = absolute; }
+    }
+  }
+
+  target(path: string): string {
+    return this.#inspect(path).absolute;
+  }
+
+  readText(path: string, limit = MAX_BYTES): { path: string; content: string; hash: string; size: number } {
+    const current = this.#readBytes(this.#inspect(path), limit);
+    return { path: current.path, content: decode(current.bytes), hash: current.hash, size: current.bytes.length };
+  }
+
+  readPreviewBytes(path: string, limit = 16 * 1024 * 1024): Buffer {
+    return this.#readBytes(this.#inspect(path), limit).bytes;
+  }
+
+  readPreviewSnapshot(path: string, limit = 16 * 1024 * 1024): { bytes: Buffer; hash: string } {
+    const { bytes, hash } = this.#readBytes(this.#inspect(path), limit);
+    return { bytes, hash };
+  }
+
+  async list(path = '.', signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    const scope = discoveryDirectory(path);
+    const scan = await directoryEntries(this.root, scope, { maxEntries: 1000, signal });
+    const entries: Array<{ path: string; kind: 'directory' | 'file' }> = [];
+    let limit = scan.truncated ? 'entry_limit' : undefined;
+    let resultBytes = 0;
+    for (const { path, kind } of scan.entries) {
+      const entry = { path, kind };
+      resultBytes += Buffer.byteLength(JSON.stringify(entry)) + 1;
+      if (entries.length === 100 || resultBytes > MAX_DISCOVERY_RESULT_BYTES) {
+        limit ??= 'result_limit';
+        break;
+      }
+      entries.push(entry);
+    }
+    return JSON.stringify({ path: scope || '.', entries, truncated: limit !== undefined, limit });
+  }
+
+  async search(query: string, path = '.', signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    if (!validSearchQuery(query)) throw new Error('搜索词必须是非空单行文本');
+    const scope = discoveryDirectory(path);
+    const directories = [scope];
+    const matches: Array<{ path: string; line: number; text: string }> = [];
+    const skipped = { oversized: 0, binary: 0, unreadable: 0 };
+    let remainingEntries = 3000;
+    let remainingBytes = MAX_SEARCH_BYTES;
+    let resultBytes = 0;
+    let limit: string | undefined;
+    scan: for (const [index, directory] of directories.entries()) {
+      signal?.throwIfAborted();
+      if (!remainingEntries) { limit = 'entry_limit'; break; }
+      const result = await directoryEntries(this.root, directory, { maxEntries: remainingEntries, signal, allowSingleFile: index === 0 }).catch(error => {
+        if (index === 0 || signal?.aborted) throw error;
+        skipped.unreadable++;
+      });
+      if (!result) continue;
+      remainingEntries -= result.scanned;
+      if (result.truncated) limit = 'entry_limit';
+
+      for (const entry of result.entries) {
+        signal?.throwIfAborted();
+        if (entry.kind === 'directory') { directories.push(entry.path); continue; }
+        let snapshot: Snapshot;
+        try {
+          const target = this.#inspect(entry.path);
+          const size = Number(target.stat.size);
+          if (size > MAX_SEARCH_FILE_BYTES) { skipped.oversized++; continue; }
+          if (size > remainingBytes) { limit ??= 'byte_limit'; break scan; }
+          remainingBytes -= size;
+          snapshot = this.#readBytes(target, MAX_SEARCH_FILE_BYTES);
+        } catch {
+          skipped.unreadable++;
+          continue;
+        }
+
+        let content: string;
+        try { content = decode(snapshot.bytes); }
+        catch { skipped.binary++; continue; }
+        for (const [index, line] of content.split(/\r\n|\r|\n/).entries()) {
+          const found = line.indexOf(query);
+          if (found < 0) continue;
+          const start = Math.max(0, found - 60);
+          const end = Math.min(line.length, found + query.length + 60);
+          const text = `${start > 0 ? '…' : ''}${line.slice(start, end)}${end < line.length ? '…' : ''}`;
+          const match = { path: snapshot.path, line: index + 1, text };
+          resultBytes += Buffer.byteLength(JSON.stringify(match)) + 1;
+          if (matches.length === 40 || resultBytes > MAX_DISCOVERY_RESULT_BYTES) {
+            limit ??= 'result_limit';
+            break scan;
+          }
+          matches.push(match);
+        }
+      }
+    }
+    return JSON.stringify({ path: scope || '.', matches, skipped, truncated: limit !== undefined, limit });
+  }
+
+  async read(path: string, signal?: AbortSignal): Promise<string> {
+    signal?.throwIfAborted();
+    return this.readText(path).content;
+  }
+
+  async propose(call: FileWriteCall, signal?: AbortSignal): Promise<FileProposal> {
+    signal?.throwIfAborted();
+    if (call.name === 'create_file') {
+      const after = call.content;
+      const bytes = encode(after);
+      const target = this.#locate(call.path, true);
+      this.#requireUnused(target);
+      return Object.freeze({
+        workspace: this.root,
+        workspaceIdentity: target.workspaceIdentity,
+        parentIdentity: target.parentIdentity,
+        stagingId: randomUUID(),
+        path: target.path,
+        beforeHash: null,
+        afterHash: sha256(bytes),
+        before: '',
+        after,
+        diff: makeDiff(target.path, '', after, true),
+        call: Object.freeze({ ...call }),
+      });
+    }
+    if (call.name !== 'edit_file') throw new Error('不支持此文件操作');
+    const current = this.#snapshot(call.path);
+    this.#editableMetadata(current);
+    const before = decode(current.bytes);
+    const after = replaceOnce(before, call);
+    const afterBytes = encode(after);
+    return Object.freeze({
+      workspace: this.root,
+      workspaceIdentity: current.workspaceIdentity,
+      path: current.path,
+      beforeHash: current.hash,
+      afterHash: sha256(afterBytes),
+      before,
+      after,
+      diff: makeDiff(current.path, before, after),
+      call: Object.freeze({ ...call }),
+    });
+  }
+
+  async execute(proposal: FileProposal, signal: AbortSignal): Promise<{ hash: string }> {
+    checkCancellation(signal);
+    const approved = structuredClone(proposal);
+    Object.freeze(approved.call);
+    Object.freeze(approved);
+    if (approved.beforeHash === null) return this.#executeCreate(approved, signal);
+    let current: Snapshot;
+    let after: Buffer;
+    try {
+      current = this.#approvedTarget(approved);
+      if (current.hash !== approved.beforeHash) throw new FileWriteNotApplied('文件基线已变化，需要重新审批', 'conflict');
+      const before = decode(current.bytes);
+      const revised = replaceOnce(before, approved.call);
+      after = encode(revised);
+      if (before !== approved.before || approved.call.name !== 'edit_file' ||
+          this.target(approved.call.path) !== current.absolute || revised !== approved.after ||
+          sha256(after) !== approved.afterHash || makeDiff(current.path, before, revised) !== approved.diff) {
+        throw new FileWriteNotApplied('已审批的文件提案发生变化，需要重新审批', 'conflict');
+      }
+    } catch (error) {
+      if (error instanceof FileWriteNotApplied) throw error;
+      throw new FileWriteNotApplied(reason(error), 'rejected');
+    }
+
+    await this.hooks.beforeRename?.(approved);
+    this.#replace(current, after, signal);
+    try {
+      await this.hooks.afterRename?.(approved);
+      const written = this.#approvedTarget(approved);
+      if (written.hash !== approved.afterHash) throw new Error('回读摘要与目标版本不同');
+      return { hash: written.hash };
+    } catch (error) {
+      throw new Error(`已替换文件，无法确认执行回执。${reason(error)}`, { cause: error });
+    }
+  }
+
+  async #executeCreate(approved: CreateProposal, signal: AbortSignal): Promise<{ hash: string }> {
+    let current: TargetPath;
+    let bytes: Buffer;
+    try {
+      current = this.#approvedCreateTarget(approved);
+      this.#requireUnused(current);
+      bytes = encode(approved.call.content);
+      if (approved.call.name !== 'create_file' || approved.before !== '' ||
+          this.#locate(approved.call.path, true).absolute !== current.absolute || approved.call.content !== approved.after ||
+          sha256(bytes) !== approved.afterHash || makeDiff(current.path, '', approved.after, true) !== approved.diff) {
+        throw new FileWriteNotApplied('已审批的新建提案发生变化，需要重新审批', 'conflict');
+      }
+    } catch (error) {
+      if (error instanceof FileWriteNotApplied) throw error;
+      throw new FileWriteNotApplied(reason(error), 'rejected');
+    }
+
+    await this.hooks.beforeRename?.(approved);
+    const writtenIdentity = this.#publishCreate(approved, current, bytes, signal);
+    try {
+      await this.hooks.afterRename?.(approved);
+      const written = this.#approvedTarget(approved);
+      if (identity(written.stat) !== writtenIdentity || written.hash !== approved.afterHash) throw new Error('回读文件与目标版本不同');
+      return { hash: written.hash };
+    } catch (error) {
+      throw new Error(`已新建文件，无法确认执行回执。${reason(error)}`, { cause: error });
+    }
+  }
+
+  #publishCreate(approved: CreateProposal, target: TargetPath, bytes: Buffer, signal: AbortSignal): string {
+    let publishing = false;
+    try {
+      checkCancellation(signal);
+      return this.#withPinnedCreateParent(target, () => {
+        this.#requireUnused(this.#approvedCreateTarget(approved));
+        const staging = createStagingName(approved);
+        const temp = join(staging, STAGING_FILE);
+        mkdirSync(staging, { mode: 0o700 });
+        const directory = lstatSync(staging, { bigint: true });
+        if (!directory.isDirectory()) throw new FileWriteNotApplied('暂存目录已变化', 'conflict');
+        let staged: BigIntStats | undefined;
+        try {
+          const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+          try {
+            staged = fstatSync(fd, { bigint: true });
+            writeFileSync(fd, bytes);
+            fsyncSync(fd);
+            staged = fstatSync(fd, { bigint: true });
+          } finally {
+            closeSync(fd);
+          }
+          const sealed = staged;
+          withFileCommitLock(target.absolute, () => {
+            this.#requireUnused(this.#approvedCreateTarget(approved));
+            if (!unchanged(sealed, lstatSync(temp, { bigint: true }))) throw new FileWriteNotApplied('暂存文件已变化', 'conflict');
+            checkCancellation(signal);
+            publishing = true;
+            linkSync(temp, basename(target.absolute));
+          });
+          return identity(staged);
+        } finally {
+          this.#removeCreateStaging(staging, directory, staged);
+        }
+      });
+    } catch (error) {
+      if (publishing) {
+        if (typeof error === 'object' && error && 'code' in error && error.code === 'EEXIST') {
+          throw new FileWriteNotApplied('目标路径已存在，无法新建文件', 'conflict');
+        }
+        throw error;
+      }
+      if (error instanceof FileWriteNotApplied) throw error;
+      throw new FileWriteNotApplied(reason(error), 'rejected');
+    }
+  }
+
+  #withPinnedCreateParent<T extends string | void>(target: TargetPath, action: () => T): T {
+    const parent = dirname(target.absolute);
+    const previousDirectory = process.cwd();
+    // A replaced ancestor cannot redirect relative I/O in this synchronous section of the execution worker.
+    process.chdir(parent);
+    try {
+      if (realpathSync.native('.') !== parent || identity(lstatSync('.', { bigint: true })) !== target.parentIdentity) {
+        throw new FileWriteNotApplied('目标目录已变化，需要重新审批', 'conflict');
+      }
+      return action();
+    } finally {
+      process.chdir(previousDirectory);
+    }
+  }
+
+  #removeCreateStaging(staging: string, directory: BigIntStats, staged?: BigIntStats): void {
+    try {
+      const onDisk = lstatSync(staging, { bigint: true, throwIfNoEntry: false });
+      if (!onDisk?.isDirectory() || identity(onDisk) !== identity(directory)) return;
+      const temp = join(staging, STAGING_FILE);
+      const shadow = lstatSync(temp, { bigint: true, throwIfNoEntry: false });
+      if (staged && shadow?.isFile() && identity(shadow) === identity(staged)) unlinkSync(temp);
+      rmdirSync(staging);
+    } catch { /* Preserve the write outcome for verification. */ }
+  }
+
+  cleanupCreateStaging(proposal: FileProposal): void {
+    if (proposal.beforeHash !== null) return;
+    try {
+      const target = this.#approvedCreateTarget(proposal);
+      const before = target.stat;
+      if (!before?.isFile() || before.nlink !== 2n || process.getuid === undefined) return;
+      const owner = BigInt(process.getuid());
+      this.#withPinnedCreateParent(target, () => {
+        const staging = createStagingName(proposal);
+        const directory = lstatSync(staging, { bigint: true, throwIfNoEntry: false });
+        if (!directory?.isDirectory() || directory.uid !== owner || (directory.mode & 0o077n)) return;
+        const destination = lstatSync(basename(target.absolute), { bigint: true, throwIfNoEntry: false });
+        const shadow = lstatSync(join(staging, STAGING_FILE), { bigint: true, throwIfNoEntry: false });
+        if (!destination?.isFile() || destination.nlink !== 2n || !unchanged(before, destination) ||
+            !shadow?.isFile() || shadow.uid !== owner || !unchanged(destination, shadow)) return;
+        this.#removeCreateStaging(staging, directory, shadow);
+      });
+    } catch { /* A shadow that cannot be verified stays untouched. */ }
+  }
+
+  async observe(proposal: FileProposal): Promise<FileObservation> {
+    return this.#observe(proposal, false);
+  }
+
+  async checkWrite(proposal: FileProposal): Promise<FileObservation> {
+    return this.#observe(proposal, true);
+  }
+
+  #observe(proposal: FileProposal, forWrite: boolean): FileObservation {
+    try {
+      if (proposal.beforeHash === null) {
+        const target = this.#approvedCreateTarget(proposal);
+        if (!target.stat) {
+          if (forWrite) this.#requireUnused(target);
+          return { kind: 'missing' };
+        }
+      }
+      const current = this.#approvedTarget(proposal);
+      const { hash } = current;
+      const kind = hash === proposal.afterHash ? 'after' : hash === proposal.beforeHash ? 'before' : 'other';
+      if (forWrite && kind === 'before') this.#editableMetadata(current);
+      return { kind, hash };
+    } catch (error) {
+      return { kind: 'unavailable', reason: reason(error) };
+    }
+  }
+
+  save(path: string, expectedHash: string, content: string, signal?: AbortSignal) {
+    if (!/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error('文件版本无效，请重新读取');
+    const bytes = encode(content);
+    const current = this.#snapshot(path);
+    const currentContent = decode(current.bytes);
+    if (current.hash !== expectedHash) return { conflict: true as const, currentHash: current.hash, currentContent };
+    const hash = sha256(bytes);
+    checkCancellation(signal);
+    if (hash !== current.hash) this.#replace(current, bytes, signal);
+    return { saved: true as const, path: current.path, hash, size: bytes.length };
+  }
+
+  #approvedTarget(proposal: FileProposal): Snapshot {
+    if (proposal.workspace !== this.root) throw new Error('提案工作区已变化');
+    const target = this.#inspect(proposal.path);
+    if (target.workspaceIdentity !== proposal.workspaceIdentity || target.path !== proposal.path) {
+      throw new Error('提案的工作区身份或规范路径已变化');
+    }
+    if (proposal.beforeHash === null && target.parentIdentity !== proposal.parentIdentity) throw new Error('提案的目标目录已变化');
+    return this.#readBytes(target);
+  }
+
+  #approvedCreateTarget(proposal: CreateProposal): TargetPath {
+    if (proposal.workspace !== this.root) throw new Error('提案工作区已变化');
+    const target = this.#locate(proposal.path, true);
+    if (target.workspaceIdentity !== proposal.workspaceIdentity || target.path !== proposal.path || target.parentIdentity !== proposal.parentIdentity) {
+      throw new Error('提案的工作区身份或规范路径已变化');
+    }
+    return target;
+  }
+
+  #requireUnused(target: TargetPath): void {
+    if (target.stat) throw new FileWriteNotApplied('目标路径已存在，无法新建文件', 'conflict');
+    accessSync(dirname(target.absolute), constants.W_OK | constants.X_OK);
+  }
+
+  #inspect(path: string): Target {
+    const target = this.#locate(path);
+    if (!target.stat?.isFile() || target.stat.nlink !== 1n) throw new Error('只支持没有其他硬链接的已有普通文件');
+    return { ...target, stat: target.stat };
+  }
+
+  #locate(path: string, allowMissingLeaf = false): TargetPath {
+    if (typeof path !== 'string' || isAbsolute(path) || path.includes('\0')) throw new Error('请使用工作区内的相对路径');
+    const parts = path.split(sep === '/' ? '/' : /[\\/]/).filter(part => part && part !== '.');
+    if (!parts.length || parts.some(part => part === '..' || part.toLowerCase() === '.git')) {
+      throw new Error('路径超出受控工作区文件范围');
+    }
+    let stat: BigIntStats | undefined = lstatSync(this.root, { bigint: true });
+    if (!stat.isDirectory() || realpathSync.native(this.root) !== this.root) throw new Error('工作区目录已变化');
+    const workspaceIdentity = identity(stat);
+    let parentIdentity = workspaceIdentity;
+    let pathOnDisk = this.root;
+    for (const [index, part] of parts.entries()) {
+      if (!stat?.isDirectory()) throw new Error('文件的父路径必须是目录');
+      parentIdentity = identity(stat);
+      pathOnDisk = join(pathOnDisk, part);
+      stat = lstatSync(pathOnDisk, { bigint: true, throwIfNoEntry: !allowMissingLeaf || index !== parts.length - 1 });
+      if (stat?.isSymbolicLink()) throw new Error('工作区文件工具拒绝符号链接');
+    }
+
+    const absolute = stat ? realpathSync.native(pathOnDisk) : join(realpathSync.native(dirname(pathOnDisk)), basename(pathOnDisk));
+    const canonicalPath = relative(this.root, absolute);
+    if (!canonicalPath || isAbsolute(canonicalPath) || canonicalPath.split(sep).some(part => part === '..' || part.toLowerCase() === '.git')) {
+      throw new Error('规范路径超出受控工作区文件范围');
+    }
+    if (stat && absolute !== pathOnDisk && !unchanged(stat, lstatSync(absolute, { bigint: true }))) throw new Error('文件路径读取时发生变化');
+    if (!stat && identity(lstatSync(dirname(absolute), { bigint: true })) !== parentIdentity) throw new Error('文件的父目录已变化');
+    return { path: canonicalPath, absolute, workspaceIdentity, parentIdentity, stat };
+  }
+
+  #snapshot(path: string): Snapshot {
+    return this.#readBytes(this.#inspect(path));
+  }
+
+  #readBytes(target: Target, limit = MAX_BYTES): Snapshot {
+    const fd = openSync(target.absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const before = fstatSync(fd, { bigint: true });
+      if (!before.isFile() || !unchanged(target.stat, before)) throw new Error('文件读取时发生变化');
+      if (before.size > limit) throw new Error(`文件超过 ${limit / 1024 / 1024} MiB`);
+      const buffer = Buffer.alloc(Number(before.size) + 1);
+      let length = 0;
+      while (length < buffer.length) {
+        const count = readSync(fd, buffer, length, buffer.length - length, null);
+        if (!count) break;
+        length += count;
+      }
+      const after = this.#inspect(target.path);
+      if (length !== Number(before.size) || !unchanged(before, fstatSync(fd, { bigint: true })) ||
+          target.workspaceIdentity !== after.workspaceIdentity || target.absolute !== after.absolute || !unchanged(before, after.stat)) {
+        throw new Error('文件读取时发生变化');
+      }
+      const bytes = buffer.subarray(0, length);
+      return { ...target, bytes, hash: sha256(bytes) };
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  #writable(target: Target): void {
+    if (target.stat.mode & 0o7000n) throw new Error('文件包含特殊权限位，无法用工作区工具修改');
+    accessSync(target.absolute, constants.W_OK);
+    accessSync(dirname(target.absolute), constants.W_OK | constants.X_OK);
+  }
+
+  #editableMetadata(target: Target): MacMetadata | undefined {
+    const metadata = DARWIN ? macMetadata(target.absolute) : undefined;
+    if (metadata && (metadata.flags & ~EDITABLE_MAC_FLAGS) !== 0) {
+      throw new Error('文件有无法安全保留的 macOS 特殊标志，请使用系统编辑器');
+    }
+    this.#writable(target);
+    return metadata;
+  }
+
+  #sameTarget(current: Snapshot, recent: Target): void {
+    if (current.workspaceIdentity !== recent.workspaceIdentity || current.absolute !== recent.absolute || !unchanged(current.stat, recent.stat)) {
+      throw new FileWriteNotApplied('文件路径、权限或版本已变化，需要重新审批', 'conflict');
+    }
+  }
+
+  #replace(current: Snapshot, content: Buffer, signal?: AbortSignal): void {
+    let staging: string | undefined;
+    try {
+      let temp: string;
+      try {
+        checkCancellation(signal);
+        this.#sameTarget(current, this.#inspect(current.path));
+        const metadata = this.#editableMetadata(current);
+        // ditto replaces existing destinations, so keep the temporary file inside a private directory on the same volume.
+        staging = mkdtempSync(join(dirname(current.absolute), STAGING_PREFIX));
+        temp = join(staging, STAGING_FILE);
+        this.#stageContent(current, temp, content, metadata);
+
+      } catch (error) {
+        if (error instanceof FileWriteNotApplied) throw error;
+        throw new FileWriteNotApplied(reason(error), 'rejected');
+      }
+
+      withFileCommitLock(current.absolute, () => {
+        try {
+          const recent = this.#snapshot(current.path);
+          this.#sameTarget(current, recent);
+          if (recent.hash !== current.hash) throw new FileWriteNotApplied('文件基线已变化，需要重新审批', 'conflict');
+          this.#writable(recent);
+          checkCancellation(signal);
+        } catch (error) {
+          if (error instanceof FileWriteNotApplied) throw error;
+          throw new FileWriteNotApplied(reason(error), 'rejected');
+        }
+        renameSync(temp, current.absolute);
+      });
+    } finally {
+      if (staging) {
+        try { rmSync(staging, { recursive: true, force: true }); } catch { /* Preserve the original write result. */ }
+      }
+    }
+  }
+
+  #stageContent(current: Snapshot, temp: string, content: Buffer, metadata?: MacMetadata): void {
+    if (metadata) {
+      appleTool('/bin/chmod', ['-N', dirname(temp)]);
+      appleTool('/usr/bin/ditto', ['--noclone', '--rsrc', '--acl', '--extattr', '--qtn', current.absolute, temp]);
+    }
+    const flags = metadata ? constants.O_WRONLY : constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
+    const fd = openSync(temp, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    try {
+      const stat = fstatSync(fd, { bigint: true });
+      if (!stat.isFile() || stat.nlink !== 1n) throw new Error('暂存文件不是普通文件');
+      ftruncateSync(fd, 0);
+      writeFileSync(fd, content);
+      if (stat.uid !== current.stat.uid || stat.gid !== current.stat.gid) fchownSync(fd, Number(current.stat.uid), Number(current.stat.gid));
+      if (stat.mode !== current.stat.mode) fchmodSync(fd, Number(current.stat.mode & 0o777n));
+      fsyncSync(fd);
+      const staged = fstatSync(fd, { bigint: true });
+      if (staged.uid !== current.stat.uid || staged.gid !== current.stat.gid || staged.mode !== current.stat.mode ||
+          (metadata && !sameMetadata(metadata, macMetadata(temp)))) {
+        throw new Error('暂存文件无法保留原权限或 macOS 文件元数据');
+      }
+    } finally {
+      closeSync(fd);
+    }
+  }
+}

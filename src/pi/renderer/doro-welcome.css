@@ -1,0 +1,248 @@
+.doro-welcome {
+  --doro-friend: #14664f;
+  --doro-mint: #dff4eb;
+  --doro-leaf: #58a381;
+  --doro-cheek: #91c7ae;
+  --doro-button: #fff;
+  --doro-border: #dce8e2;
+  width: 100%;
+  min-width: 0;
+  margin: auto;
+  padding: 24px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(26px, 5vh, 44px);
+  color: var(--pi-ink);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+}
+
+.doro-mark {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+.doro-mark__body {
+  fill: var(--doro-mint, #dff4eb);
+}
+
+.doro-mark__leaf--left {
+  fill: var(--doro-leaf, #58a381);
+}
+
+.doro-mark__leaf--right {
+  fill: var(--doro-friend, #14664f);
+}
+
+.doro-mark__eye {
+  fill: var(--doro-friend, #14664f);
+}
+
+.doro-mark__vein,
+.doro-mark__mouth {
+  fill: none;
+  stroke: var(--doro-friend, #14664f);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.doro-mark__vein {
+  stroke-width: 1.5;
+  opacity: 0.65;
+}
+
+.doro-mark__mouth {
+  stroke-width: 1.8;
+}
+
+.doro-mark__shine {
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  opacity: 0.65;
+}
+
+.doro-mark__cheeks {
+  fill: none;
+  stroke: var(--doro-cheek, #91c7ae);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.doro-welcome__identity {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.doro-welcome__title {
+  margin: 18px 0 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+}
+
+.doro-welcome__intro {
+  margin: 9px 0 0;
+  color: var(--pi-secondary);
+  font-size: 14px;
+  line-height: 1.75;
+  text-wrap: balance;
+}
+
+.doro-welcome__workspace {
+  max-width: 100%;
+  margin: 14px 0 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--pi-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.doro-welcome__workspace-icon {
+  flex: none;
+}
+
+.doro-welcome__workspace > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: anywhere;
+}
+
+.doro-welcome__examples {
+  width: min(100%, 350px);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.doro-welcome__example {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border: 1px solid var(--doro-border);
+  border-radius: 12px;
+  background: var(--doro-button);
+  color: var(--pi-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+}
+
+.doro-welcome__example > span {
+  min-width: 0;
+}
+
+.doro-welcome__example-icon {
+  flex: none;
+  color: var(--pi-muted);
+  transition:
+    color 160ms ease,
+    transform 160ms ease;
+}
+
+.doro-welcome__example:hover:not(:disabled) {
+  border-color: #a9ccbc;
+  background: var(--doro-mint);
+  color: var(--doro-friend);
+}
+
+.doro-welcome__example:hover:not(:disabled) .doro-welcome__example-icon {
+  color: var(--doro-friend);
+  transform: translateX(2px);
+}
+
+.doro-welcome__example:focus-visible {
+  outline: 2px solid var(--doro-friend);
+  outline-offset: 3px;
+}
+
+.doro-welcome__example:active:not(:disabled) {
+  background: #d1ecdf;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .doro-welcome {
+    --doro-mint: #294f43;
+    --doro-leaf: #78b496;
+    --doro-friend: #14664f;
+    --doro-cheek: #64947f;
+    --doro-button: var(--pi-paper);
+    --doro-border: #3b4741;
+  }
+}
+
+:root[data-theme='dark'] .doro-welcome {
+  --doro-mint: #294f43;
+  --doro-leaf: #78b496;
+  --doro-friend: #14664f;
+  --doro-cheek: #64947f;
+  --doro-button: var(--pi-paper);
+  --doro-border: #3b4741;
+}
+
+@media (max-width: 480px) {
+  .doro-welcome {
+    padding: 22px 16px;
+    gap: 26px;
+  }
+
+  .doro-welcome__title {
+    margin-top: 14px;
+    font-size: 22px;
+  }
+
+  .doro-welcome__intro {
+    max-width: 280px;
+  }
+}
+
+@media (max-height: 500px) {
+  .doro-welcome {
+    padding-top: 18px;
+    padding-bottom: 18px;
+    gap: 22px;
+  }
+
+  .doro-welcome__title {
+    margin-top: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doro-welcome__example,
+  .doro-welcome__example-icon {
+    transition: none;
+  }
+
+  .doro-welcome__example:hover:not(:disabled) .doro-welcome__example-icon {
+    transform: none;
+  }
+}

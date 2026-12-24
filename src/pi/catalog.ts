@@ -1,0 +1,344 @@
+import { databaseFile } from './profile-location';
+import { applyMode, migrateMode, ModeStore } from './mode-store';
+import { pauseGoal } from './goal-state';
+import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, realpathSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import type { Session, QueueItem, Pending, Settings, Message, AdvisorReview } from './shared';
+
+export interface QuotaProcessingBinding {
+  wakeId: string;
+  runId: string;
+  authority: number;
+}
+export interface StoredSession extends Session {
+  /** Only set at spawn. Follow-ups and worker restarts keep the same restriction. */
+  readFiles?: string[];
+  /** Only opaque digests, kept out of renderer snapshots and model context. */
+  goalLedger?: { facts: string[]; approvals: string[] };
+  imageUsage?: { count: number; bytes: number };
+  contextPercent?: number;
+  disabledTools?: string[];
+  quotaScope?: {
+    entryId: string;
+    context?: string;
+    noTerminal?: boolean;
+    userRequestId?: string;
+    userText?: string;
+    processing?: [string, string | QuotaProcessingBinding | null][];
+  };
+  file?: string;
+  piSessionId?: string;
+  transcriptCwd?: string;
+  priorEntryIds?: string[];
+}
+export function publicSession({
+  goalLedger,
+  file,
+  piSessionId,
+  transcriptCwd,
+  priorEntryIds,
+  disabledTools,
+  quotaScope,
+  imageUsage,
+  contextPercent,
+  ...summary
+}: StoredSession): Session {
+  return summary;
+}
+export function active(s: Session) {
+  return ['starting', 'running', 'waiting'].includes(s.status);
+}
+
+// Pi's JSONL is the conversation. SQLite stores only desktop/cross-session facts and
+// outstanding input. A committed command id survives a broken connection to the worker.
+export class PiCatalog {
+  readonly db: DatabaseSync;
+  readonly modes: ModeStore;
+  readonly sessions = new Map<string, StoredSession>();
+  constructor(readonly root: string) {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(databaseFile(root));
+    this.db.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA synchronous=FULL;
+      PRAGMA secure_delete=ON;
+      PRAGMA busy_timeout=4000;
+      CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY, sid TEXT NOT NULL, created INTEGER NOT NULL,
+        state TEXT NOT NULL, payload TEXT) STRICT;
+      CREATE INDEX IF NOT EXISTS commands_session ON commands(sid,created);
+      CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, sid TEXT NOT NULL, at INTEGER NOT NULL,
+        actor TEXT NOT NULL, tool TEXT, approved INTEGER NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS external_calls(
+        id TEXT PRIMARY KEY, sid TEXT NOT NULL UNIQUE, call_id TEXT NOT NULL, target TEXT NOT NULL, issued INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS assistant_events(
+        request_id TEXT PRIMARY KEY, sid TEXT NOT NULL, entry_id TEXT
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS pi_team_tasks(
+        root TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(root,id)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS pi_team_tasks_owner ON pi_team_tasks(json_extract(data,'$.owner'))
+        WHERE json_extract(data,'$.status')='in_progress';
+      CREATE TABLE IF NOT EXISTS message_annotations(
+        sid TEXT NOT NULL, entry_id TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
+        PRIMARY KEY(sid,entry_id,kind)
+      ) STRICT;
+      UPDATE commands SET state='uncertain' WHERE state='queued';
+    `);
+    this.modes = new ModeStore(this.db);
+    for (const row of this.db.prepare('SELECT data FROM sessions').all()) {
+      const s = JSON.parse(String(row.data)) as StoredSession;
+      s.temporary ??= s.workspace.startsWith(join(root, 'workspaces') + '/');
+      if (migrateMode(s)) this.save(s);
+      const legacy = s as StoredSession & { programmaticTools?: boolean };
+      if ('programmaticTools' in legacy || (s.kind === 'chat' && !s.parentId && !s.taskId && !s.agentMode)) {
+        if (!s.agentMode && s.kind === 'chat' && !s.taskId && !s.parentId)
+          applyMode(s, this.modes.get(legacy.programmaticTools === true ? 'ptc' : 'standard'), root);
+        delete legacy.programmaticTools;
+        this.save(s);
+      }
+      if (s.goal?.status === 'active') {
+        pauseGoal(s, '上次运行已中断，请先核对实际结果再继续。');
+        this.save(s);
+      }
+      if (active(s)) {
+        s.status = 'interrupted';
+        s.error = '上次执行已中断。请先核对实际结果，再决定是否继续。';
+        this.save(s);
+      }
+      this.sessions.set(s.id, s);
+    }
+  }
+  atomic<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  dir(id: string) {
+    if (!/^[0-9a-f-]{36}$/.test(id)) throw Error('会话标识无效');
+    return join(this.root, 'pi-sessions', id);
+  }
+  get(id: string) {
+    const s = this.sessions.get(id);
+    if (!s) throw Error('找不到会话');
+    return s;
+  }
+  list(): Session[] {
+    return Array.from(this.sessions.values(), publicSession).sort(
+      (a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated,
+    );
+  }
+  create(
+    settings: Settings,
+    options: {
+      title?: string;
+      kind?: Session['kind'];
+      workspace?: string;
+      taskId?: string;
+      parentId?: string;
+      profileId?: string;
+      agent?: Session['agent'];
+    } = {},
+  ) {
+    const id = randomUUID();
+    const folder = options.workspace || join(this.root, 'workspaces', id);
+    if (!options.workspace) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const workspace = realpathSync.native(resolve(folder));
+    if (!statSync(workspace).isDirectory()) throw Error('请选择项目目录');
+    const profile = settings.profiles.find((p) =>
+      options.profileId ? p.id === options.profileId : p.active,
+    );
+    const s: StoredSession = {
+      id,
+      kind: options.kind ?? 'chat',
+      ...(!options.parentId &&
+        !options.taskId &&
+        (!options.kind || options.kind === 'chat') &&
+        settings.desktop?.advisorEnabled !== false &&
+        settings.desktop?.advisorProfileId && { advisorProfileId: settings.desktop.advisorProfileId }),
+      title: options.title?.trim().slice(0, 120) || '新会话',
+      workspace,
+      temporary: !options.workspace || workspace.startsWith(join(this.root, 'workspaces') + '/'),
+      created: Date.now(),
+      updated: Date.now(),
+      model: profile?.model ?? '',
+      profileId: options.profileId ?? profile?.id,
+      ...(options.agent && { agent: { ...options.agent }, thinkingChoice: options.agent.choice }),
+      permission: settings.permission,
+      pinned: false,
+      archived: false,
+      status: 'idle',
+      taskId: options.taskId,
+      parentId: options.parentId,
+    };
+    if (!s.parentId && !s.taskId && s.kind === 'chat')
+      applyMode(s, this.modes.get(this.modes.defaultId), this.root);
+    this.save(s);
+    return s;
+  }
+  save(s: StoredSession) {
+    this.db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)').run(s.id, JSON.stringify(s));
+    this.sessions.set(s.id, s);
+  }
+  queue(id: string): QueueItem[] {
+    return this.db
+      .prepare(
+        'SELECT payload,state FROM commands WHERE sid=? AND payload IS NOT NULL ORDER BY created,rowid',
+      )
+      .all(id)
+      .map((row) => ({ ...JSON.parse(String(row.payload)), status: row.state }));
+  }
+  queueItem(id: string, sid: string): QueueItem | undefined {
+    const row = this.db
+      .prepare('SELECT payload,state FROM commands WHERE id=? AND sid=? AND payload IS NOT NULL')
+      .get(id, sid);
+    return row ? { ...JSON.parse(String(row.payload)), status: row.state } : undefined;
+  }
+  internal(id: string, sid: string) {
+    return !!this.db.prepare('SELECT 1 FROM assistant_events WHERE request_id=? AND sid=?').get(id, sid);
+  }
+  // Only mutate a row that is still queued; a concurrent consumption wins.
+  editQueued(id: string, sid: string, patch: Partial<Pick<QueueItem, 'text' | 'mode'>>) {
+    const row = this.db
+      .prepare("SELECT payload FROM commands WHERE id=? AND sid=? AND state='queued' AND payload IS NOT NULL")
+      .get(id, sid);
+    if (!row) return false;
+    const next = { ...(JSON.parse(String(row.payload)) as QueueItem), ...patch };
+    return (
+      this.db
+        .prepare(
+          "UPDATE commands SET payload=? WHERE id=? AND sid=? AND state='queued' AND payload IS NOT NULL",
+        )
+        .run(JSON.stringify(next), id, sid).changes === 1
+    );
+  }
+  removeQueued(id: string, sid: string) {
+    return (
+      this.db
+        .prepare(
+          "UPDATE commands SET state='discarded',payload=NULL WHERE id=? AND sid=? AND state='queued' AND payload IS NOT NULL",
+        )
+        .run(id, sid).changes === 1
+    );
+  }
+  has(id: string, sid: string) {
+    const row = this.db.prepare('SELECT sid FROM commands WHERE id=?').get(id);
+    if (row && row.sid !== sid) throw Error('消息编号已被其他会话使用');
+    return !!row;
+  }
+  admit(s: StoredSession, item: QueueItem, internal = false, ephemeral = false) {
+    this.atomic(() => {
+      this.db
+        .prepare("INSERT INTO commands VALUES (?,?,?,'queued',?)")
+        .run(item.id, s.id, Date.now(), ephemeral ? null : JSON.stringify(item));
+      if (internal) this.db.prepare('INSERT INTO assistant_events VALUES(?,?,NULL)').run(item.id, s.id);
+      this.save(s);
+    });
+  }
+  eventIds(sid: string) {
+    return new Set(
+      this.db
+        .prepare('SELECT entry_id FROM assistant_events WHERE sid=? AND entry_id IS NOT NULL')
+        .all(sid)
+        .map((row) => String(row.entry_id)),
+    );
+  }
+  // Tied to the original Pi entry, never appended as messages or copied into a fork.
+  annotations(sid: string) {
+    const reactions: Record<string, string[]> = Object.create(null);
+    const reviews: Record<string, AdvisorReview[]> = Object.create(null);
+    for (const row of this.db
+      .prepare('SELECT entry_id,kind,data FROM message_annotations WHERE sid=?')
+      .all(sid)) {
+      const dest = row.kind === 'reaction' ? reactions : reviews;
+      dest[String(row.entry_id)] = JSON.parse(String(row.data));
+    }
+    return { reactions, reviews };
+  }
+  annotate(sid: string, entryId: string, kind: 'reaction' | 'review', values: string[] | AdvisorReview[]) {
+    if (values.length) {
+      this.db
+        .prepare('INSERT OR REPLACE INTO message_annotations VALUES(?,?,?,?)')
+        .run(sid, entryId, kind, JSON.stringify(values));
+    } else {
+      this.db
+        .prepare('DELETE FROM message_annotations WHERE sid=? AND entry_id=? AND kind=?')
+        .run(sid, entryId, kind);
+    }
+  }
+  mark(id: string, sid: string, state: 'consumed' | 'uncertain' | 'discarded', entryId?: string) {
+    if (entryId && state === 'consumed')
+      this.db
+        .prepare('UPDATE assistant_events SET entry_id=? WHERE request_id=? AND sid=? AND entry_id IS NULL')
+        .run(entryId, id, sid);
+    const r = this.db
+      .prepare(
+        "UPDATE commands SET state=?,payload=CASE WHEN ?='uncertain' THEN payload ELSE NULL END WHERE id=? AND sid=? AND (payload IS NOT NULL OR state='queued')",
+      )
+      .run(state, state, id, sid);
+    return r.changes === 1;
+  }
+  interrupted(sid: string) {
+    this.db.prepare("UPDATE commands SET state='uncertain' WHERE sid=? AND state='queued'").run(sid);
+  }
+  record(sid: string, req: Pending, actor: string, value: boolean | string) {
+    this.atomic(() => {
+      if (value === true && req.tool === 'mcp_call' && req.risk === 'external') {
+        if (!req.callId || !req.target || this.unresolved(sid).length) throw Error('请先核实上次外部操作。');
+        // Persist before returning the approval to the worker. A disconnect cannot be interpreted as rejection.
+        this.db
+          .prepare('INSERT INTO external_calls VALUES(?,?,?,?,?)')
+          .run(req.id, sid, req.callId, req.target, Date.now());
+      }
+      this.db
+        .prepare('INSERT INTO decisions VALUES(?,?,?,?,?,?)')
+        .run(req.id, sid, Date.now(), actor, req.tool ?? null, Number(value !== false));
+    });
+  }
+  unresolved(sid: string) {
+    return this.db
+      .prepare('SELECT id,target,issued AS at FROM external_calls WHERE sid=?')
+      .all(sid)
+      .map((row) => ({ id: String(row.id), target: String(row.target), at: Number(row.at) }));
+  }
+  receipt(sid: string, message: Message) {
+    if (
+      message.role !== 'tool' ||
+      message.running ||
+      message.tool !== 'mcp_call' ||
+      !message.callId ||
+      !['ok', 'conflict', 'rejected', 'error'].includes(message.outcome ?? '')
+    )
+      return;
+    this.db.prepare('DELETE FROM external_calls WHERE sid=? AND call_id=?').run(sid, message.callId);
+  }
+  verified(sid: string, id: string) {
+    if (active(this.get(sid))) throw Error('请先等待操作结束或停止会话');
+    if (!this.db.prepare('DELETE FROM external_calls WHERE sid=? AND id=?').run(sid, id).changes)
+      throw Error('核实记录已变化');
+  }
+  forget(id: string) {
+    this.db.prepare('DELETE FROM pi_team_tasks WHERE root=?').run(id);
+    this.db.prepare('DELETE FROM message_annotations WHERE sid=?').run(id);
+    this.db.prepare('DELETE FROM assistant_events WHERE sid=?').run(id);
+    this.db.prepare('DELETE FROM external_calls WHERE sid=?').run(id);
+    this.db.prepare('DELETE FROM commands WHERE sid=?').run(id);
+    this.db.prepare('DELETE FROM decisions WHERE sid=?').run(id);
+    if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ptc_checkpoints'").get())
+      this.db.prepare('DELETE FROM ptc_checkpoints WHERE sid=?').run(id);
+    this.db.prepare('DELETE FROM sessions WHERE id=?').run(id);
+    this.sessions.delete(id);
+  }
+  close() {
+    this.db.close();
+  }
+}

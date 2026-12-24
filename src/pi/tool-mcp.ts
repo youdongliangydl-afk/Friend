@@ -1,0 +1,142 @@
+import { Type, type TSchema } from 'typebox';
+import { Check } from 'typebox/value';
+import { isMcpName, MAX_MCP_ARGUMENT_BYTES, type McpToolDescriptor } from '../mcp/types';
+import { authorize, jsonObject, params, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
+import type { PiToolsOptions } from './tool-types';
+
+/** Preserve explicit source links supplied by structured MCP results. */
+function mcpSources(text: string): { title: string; url: string }[] {
+  let content: unknown;
+  try {
+    content = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const sources = new Map<string, { title: string; url: string }>();
+  const visit = (value: unknown, depth: number) => {
+    if (depth > 4 || sources.size >= 20 || !value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    const record = value as Record<string, unknown>;
+    if (typeof record.title === 'string' && typeof record.url === 'string' && /^https?:\/\//i.test(record.url)) {
+      try {
+        const url = new URL(record.url);
+        if (!url.username && !url.password) sources.set(url.href, { title: record.title, url: url.href });
+      } catch {
+        /* Ignore invalid link fields. */
+      }
+    }
+    for (const name of ['sources', 'results', 'items', 'data']) visit(record[name], depth + 1);
+  };
+  visit(content, 0);
+  return [...sources.values()];
+}
+
+export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
+  if (!options.mcp) return;
+  const discovered = new Set<string>();
+  const key = (item: McpToolDescriptor) => `${item.server}/${item.tool}`;
+  const allowed = (item: McpToolDescriptor) => !options.readOnly || item.readOnly;
+  const catalog = async () => (await options.mcp!.tools()).filter(allowed);
+  add(
+    'tool_search',
+    'Discover available configured MCP tools by keyword or server before using general web tools. This searches installed tools only.',
+    params(
+      {
+        query: text(200),
+        server: Type.Optional(text(32)),
+      },
+      strict,
+    ),
+    async (_id, { query, server }, signal) => {
+      if (!query.trim() || (server !== undefined && !isMcpName(server)))
+        throw new ToolFailure('无效的工具搜索参数。');
+      const tools = await catalog();
+      signal.throwIfAborted();
+      const terms = query.toLowerCase().trim().split(/\s+/);
+      const selected = tools
+        .filter((tool) => !server || tool.server === server)
+        .map((tool) => {
+          const haystack = `${tool.name} ${tool.server} ${tool.description}`.toLowerCase();
+          const score = terms.reduce(
+            (total, term) =>
+              total + (tool.tool.toLowerCase().includes(term) ? 2 : haystack.includes(term) ? 1 : 0),
+            0,
+          );
+          return { tool, score };
+        })
+        .filter((item) => item.score > 0 || query.trim() === '*')
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 8)
+        .map((item) => item.tool);
+      for (const tool of selected) discovered.add(key(tool));
+      const result = { tools: selected, total: tools.length };
+      return { message: JSON.stringify(result), details: result };
+    },
+  );
+  add(
+    'mcp_call',
+    'Invoke a configured MCP tool selected from discovery, using its exact server, tool name, and input schema. Non-read-only operations require the user to approve the exact arguments.',
+    params(
+      {
+        server: text(32),
+        tool: text(128),
+        arguments: jsonObject,
+      },
+      strict,
+    ),
+    async (id, input, signal) => {
+      if (!isMcpName(input.server) || Buffer.byteLength(JSON.stringify(input.arguments)) > MAX_MCP_ARGUMENT_BYTES)
+        throw new ToolFailure('MCP 调用参数无效。');
+      const found = (await catalog()).find((tool) => tool.server === input.server && tool.tool === input.tool);
+      const descriptor = found && structuredClone(found);
+      signal.throwIfAborted();
+      if (!descriptor || (descriptor.exposure === 'deferred' && !discovered.has(key(descriptor))))
+        throw new ToolFailure('该 MCP 工具不可用或未通过 tool_search 激活。', 'rejected');
+      if (!Check(descriptor.inputSchema as TSchema, input.arguments))
+        throw new ToolFailure('参数不符合 MCP 工具 schema。');
+      if (!descriptor.readOnly) {
+        await authorize(
+          options,
+          {
+            callId: id,
+            tool: 'mcp_call',
+            title: `调用 MCP ${descriptor.tool}`,
+            detail: JSON.stringify(input.arguments, null, 2),
+            target: key(descriptor),
+            risk: 'external',
+          },
+          signal,
+        );
+        const current = (await catalog()).find((tool) => key(tool) === key(descriptor));
+        if (!current || JSON.stringify(current) !== JSON.stringify(descriptor))
+          throw new ToolFailure('已审批的 MCP 工具定义发生变化。', 'conflict');
+      }
+      signal.throwIfAborted();
+      let response;
+      try {
+        response = await options.mcp!.call(input.server, input.tool, input.arguments, signal);
+      } catch (error) {
+        if (descriptor.readOnly) throw error;
+        throw new ToolFailure(
+          'MCP 调用已派发，但无法验证外部执行状态：' + (error instanceof Error ? error.message : String(error)),
+          'unknown',
+          { server: input.server, mcpTool: input.tool },
+        );
+      }
+      const sources = response.isError ? [] : mcpSources(response.text);
+      const result = {
+        server: input.server,
+        mcpTool: input.tool,
+        text: response.text,
+        images: response.images,
+        truncated: response.truncated,
+        sources,
+      };
+      if (response.isError) throw new ToolFailure(JSON.stringify(result), 'error', result);
+      return { message: JSON.stringify(result), details: result };
+    },
+  );
+}

@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { StoredSession } from '../src/pi/catalog';
+import type { PiHost } from '../src/pi/host';
+import { QuotaQueue } from '../src/pi/quota';
+
+function setup() {
+  const sessions = new Map<string, StoredSession>();
+  const starts: string[] = [];
+  const saves: string[] = [];
+  const make = (id: string, queuedAt: number, resetAt: number) => {
+    const s = { id, status: 'interrupted', quota: { queuedAt, resetAt, state: 'waiting' } } as StoredSession;
+    sessions.set(id, s);
+    return s;
+  };
+  let now = 1000;
+  const host = {
+    quotaEnabled: true,
+    catalog: {
+      sessions,
+      get: (id: string) => sessions.get(id)!,
+      save: (s: StoredSession) => saves.push(s.id),
+    },
+    changed() {},
+    cancelQuota(id: string) {
+      sessions.get(id)!.quota = undefined;
+    },
+    resumeQuota(id: string) {
+      const s = sessions.get(id)!;
+      if (id === 'locked') throw Error('请先解锁模型');
+      starts.push(id);
+      s.quota = undefined;
+      s.status = 'starting';
+    },
+  };
+  const q = new QuotaQueue(
+    host as unknown as PiHost,
+    () => {},
+    () => now,
+  );
+  return { q, host, make, starts, saves, advance: () => (now += 1000) };
+}
+test('eligible conversations run in arrival order, waiting for the prior Pi run to settle', () => {
+  const { q, make, starts, advance } = setup();
+  make('future', 1, 1900);
+  const second = make('second', 3, 300);
+  const first = make('first', 2, 800);
+  q.tick();
+  q.tick();
+  assert.deepEqual(starts, ['first']);
+  first.status = 'waiting';
+  q.tick();
+  assert.throws(() => q.handle({ type: 'quota', id: second.id, op: 'resume' }));
+  first.status = 'idle';
+  q.tick();
+  assert.deepEqual(starts, ['first', 'second']);
+  second.status = 'idle';
+  q.tick();
+  assert.deepEqual(starts, ['first', 'second']);
+  advance();
+  q.tick();
+  assert.deepEqual(starts, ['first', 'second', 'future']);
+});
+test('multiple interrupted sessions require explicit confirmation and stale batches do not partially commit', () => {
+  const { q, make, starts, saves } = setup();
+  const a = make('a', 1, 100),
+    b = make('b', 2, 100);
+  q.tick(true);
+  q.tick();
+  assert.deepEqual(starts, []);
+  assert.deepEqual(saves, ['a', 'b']);
+  q.handle({ type: 'quota', op: 'cancel', id: b.id });
+  assert.throws(() => q.handle({ type: 'quotaConfirm', ids: ['a', 'b'] }));
+  assert.equal(a.quota?.state, 'confirm');
+  q.tick(true);
+  assert.deepEqual(starts, []);
+  q.handle({ type: 'quotaConfirm', ids: ['a'] });
+  q.tick();
+  q.tick();
+  assert.deepEqual(starts, ['a']);
+});
+test('blocked entries never spin and disabling removes every remaining continuation', () => {
+  const { q, host, make, starts } = setup();
+  const locked = make('locked', 1, 500);
+  make('second', 2, 800);
+  q.tick();
+  assert.equal(locked.quota?.state, 'blocked');
+  assert.match(locked.quota!.reason!, /解锁/);
+  q.tick();
+  q.tick();
+  assert.deepEqual(starts, ['second']);
+  const pending = make('future', 3, 9000);
+  host.quotaEnabled = false;
+  q.disable();
+  assert.equal(pending.quota, undefined);
+  assert.equal(locked.quota, undefined);
+});

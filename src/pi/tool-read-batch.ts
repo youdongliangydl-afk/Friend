@@ -1,0 +1,146 @@
+import { isAbsolute } from 'node:path';
+import { Type } from 'typebox';
+import { validDiscoveryPath } from '../contracts';
+import type { WorkspaceFiles } from '../tools/files';
+import { safeReadTargetPath } from './shared';
+import { params, path, strict, ToolFailure, type ToolFactory } from './tool-execution';
+
+const MAX_PATHS = 24;
+const MAX_FILE_CHARS = 32_000;
+const MAX_TOTAL_CHARS = 64_000;
+const MAX_JSON_CHARS = 100_000;
+const INVALID_PATH_LABEL = '[invalid path]';
+const INVALID_PATH_ERROR = '路径无效或超出工作区范围。';
+const FILE_LIMIT_ERROR = '文件超过单文件 32000 字符上限，请单独使用 read 读取。';
+const TOTAL_LIMIT_ERROR = '累计原文超过 64000 字符上限，请单独使用 read 读取此文件。';
+const JSON_LIMIT_ERROR = '批量返回 JSON 超过 100000 字符上限，请单独使用 read 读取此文件。';
+const RESERVE_ERROR = TOTAL_LIMIT_ERROR.length >= JSON_LIMIT_ERROR.length ? TOTAL_LIMIT_ERROR : JSON_LIMIT_ERROR;
+const GENERIC_ERROR = '文件无法读取。';
+
+type BatchSuccess = { path: string; content: string; sha256: string; size: number; ok: true };
+type BatchFailure = { path: string; ok: false; error: string };
+type BatchItem = BatchSuccess | BatchFailure;
+type Snapshot = ReturnType<WorkspaceFiles['readText']>;
+type Prepared =
+  | { ok: true; failPath: string; snapshot: Snapshot }
+  | { ok: false; item: BatchFailure };
+
+function allowedPath(value: string): boolean {
+  return validDiscoveryPath(value) && !isAbsolute(value) && !/^~|^[a-zA-Z]:[\\/]/.test(value);
+}
+
+function disclosedPath(value: string, fallback?: string): string {
+  if (safeReadTargetPath(value)) return value;
+  if (fallback && safeReadTargetPath(fallback)) return fallback;
+  return INVALID_PATH_LABEL;
+}
+
+function safeReadError(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (message.includes('符号链接')) return '不支持读取符号链接。';
+  if (message.includes('UTF-8')) return '文件不是可读的 UTF-8 文本。';
+  if (message.includes('超过')) return '文件超过读取大小上限，请单独使用 read 读取。';
+  if (message.includes('普通文件') || message.includes('硬链接')) return '目标不是可读取的普通文件。';
+  if (message.includes('发生变化')) return '文件在读取时发生变化。';
+  if (message.includes('路径') || message.includes('工作区')) return INVALID_PATH_ERROR;
+  return GENERIC_ERROR;
+}
+
+function cancelled(): ToolFailure {
+  return new ToolFailure('读取已取消。', 'cancelled');
+}
+
+function resultOf(items: BatchItem[]) {
+  const succeeded = items.reduce((count, item) => count + (item.ok ? 1 : 0), 0);
+  return { items, succeeded, failed: items.length - succeeded };
+}
+
+export function addReadBatch(add: ToolFactory, files: WorkspaceFiles): void {
+  add(
+    'read_batch',
+    'Read 1 to 24 known relative UTF-8 text files from the workspace in one call. Use this when multiple paths are already known instead of calling read for each; if some items fail, retry only the failed paths with read. Read-only: cannot execute code or write files. Content is never truncated; items over batch limits report that you must use read separately.',
+    params({ paths: Type.Array(path, { minItems: 1, maxItems: MAX_PATHS }) }, strict),
+    async (_id, input, signal) => {
+      if (signal.aborted) throw cancelled();
+      if (!Array.isArray(input.paths) || input.paths.length < 1 || input.paths.length > MAX_PATHS)
+        throw new ToolFailure(`paths 必须包含 1 到 ${MAX_PATHS} 个路径。`);
+      const prepared: Prepared[] = [];
+      for (const raw of [...new Set(input.paths)]) {
+        if (signal.aborted) throw cancelled();
+        if (!allowedPath(raw) || !safeReadTargetPath(raw)) {
+          prepared.push({
+            ok: false,
+            item: { path: INVALID_PATH_LABEL, ok: false, error: INVALID_PATH_ERROR },
+          });
+          continue;
+        }
+        try {
+          const snapshot = files.readText(raw);
+          if (signal.aborted) throw cancelled();
+          if (snapshot.content.length > MAX_FILE_CHARS) {
+            prepared.push({
+              ok: false,
+              item: { path: disclosedPath(raw, snapshot.path), ok: false, error: FILE_LIMIT_ERROR },
+            });
+          } else {
+            prepared.push({ ok: true, failPath: disclosedPath(raw, snapshot.path), snapshot });
+          }
+        } catch (error) {
+          if (signal.aborted) throw cancelled();
+          prepared.push({
+            ok: false,
+            item: { path: disclosedPath(raw), ok: false, error: safeReadError(error) },
+          });
+        }
+      }
+      if (signal.aborted) throw cancelled();
+
+      const items: BatchItem[] = prepared.map((entry) =>
+        entry.ok ? { path: entry.failPath, ok: false, error: RESERVE_ERROR } : entry.item,
+      );
+      let totalChars = 0;
+      for (const [index, entry] of prepared.entries()) {
+        if (!entry.ok) continue;
+        const { path: filePath, content, hash, size } = entry.snapshot;
+        if (totalChars + content.length > MAX_TOTAL_CHARS) {
+          items[index] = { path: entry.failPath, ok: false, error: TOTAL_LIMIT_ERROR };
+          continue;
+        }
+        items[index] = { path: filePath, content, sha256: hash, size, ok: true };
+        if (JSON.stringify(resultOf(items)).length > MAX_JSON_CHARS) {
+          items[index] = { path: entry.failPath, ok: false, error: JSON_LIMIT_ERROR };
+          continue;
+        }
+        totalChars += content.length;
+      }
+
+      let message = JSON.stringify(resultOf(items));
+      for (let index = items.length - 1; message.length > MAX_JSON_CHARS && index >= 0; index--) {
+        const item = items[index];
+        if (!item.ok) continue;
+        items[index] = { path: item.path, ok: false, error: JSON_LIMIT_ERROR };
+        message = JSON.stringify(resultOf(items));
+      }
+      if (message.length > MAX_JSON_CHARS) {
+        const order = items
+          .map((_, index) => index)
+          .sort((left, right) => items[right].path.length - items[left].path.length);
+        for (const index of order) {
+          if (message.length <= MAX_JSON_CHARS) break;
+          const item = items[index];
+          if (item.ok || item.path.length <= 14) continue;
+          items[index] = {
+            path: '[path omitted]',
+            ok: false,
+            error: '路径过长已省略，请单独使用 read。',
+          };
+          message = JSON.stringify(resultOf(items));
+        }
+      }
+      if (signal.aborted) throw cancelled();
+      const result = resultOf(items);
+      if (result.succeeded === 0) throw new ToolFailure(message, 'error', { ...result });
+      return { message, details: { ...result } };
+    },
+  );
+}

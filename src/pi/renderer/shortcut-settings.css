@@ -1,0 +1,294 @@
+.pi-shortcut-settings {
+  container-type: inline-size;
+  margin-top: 28px;
+}
+.pi-shortcut-row {
+  align-items: flex-start;
+}
+.pi-shortcut-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 61%;
+}
+.pi-shortcut-bindings,
+.pi-shortcut-reset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.pi-shortcut-clear-row {
+  align-items: flex-start;
+}
+.pi-shortcut-clear-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 61%;
+}
+.pi-shortcut-clear-summary {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: right;
+}
+.pi-shortcut-clear-panel .pi-shortcut-notice {
+  text-align: right;
+}
+.pi-shortcut-chip {
+  display: flex;
+  border-radius: 7px;
+  background: var(--pref-field-surface);
+  overflow: hidden;
+}
+.pi-shortcut-controls button {
+  border: 0;
+  color: var(--pi-secondary);
+  background: transparent;
+  min-height: 30px;
+  padding: 3px 9px;
+  cursor: pointer;
+  border-radius: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.pi-shortcut-controls button:hover:not(:disabled) {
+  color: var(--pi-ink);
+  background: var(--pi-fill);
+}
+.pi-shortcut-controls button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pi-shortcut-controls .pi-shortcut-key {
+  color: var(--pi-ink);
+  font-weight: 500;
+  border-radius: 7px 0 0 7px;
+  min-width: 38px;
+}
+.pi-shortcut-controls .pi-shortcut-delete {
+  border-radius: 0 7px 7px 0;
+  padding: 3px 8px;
+  border-left: 1px solid var(--pref-divider);
+  font-size: 16px;
+  line-height: 1;
+}
+.pi-shortcut-controls .pi-shortcut-add {
+  border: 1px dashed var(--pi-muted);
+  min-width: 30px;
+}
+.pi-shortcut-controls .pi-shortcut-recording {
+  background: color-mix(in srgb, var(--pi-brand) 16%, var(--pref-field-surface));
+  color: var(--pi-ink);
+  outline: 1px solid var(--pi-brand);
+  outline-offset: -1px;
+}
+.pi-shortcut-bindings[data-enabled='false'] .pi-shortcut-key:not(.pi-shortcut-recording) {
+  color: var(--pi-secondary);
+}
+.pi-shortcut-empty,
+.pi-shortcut-instruction,
+.pi-shortcut-notice {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--pi-secondary);
+}
+.pi-shortcut-instruction,
+.pi-shortcut-notice {
+  text-align: right;
+}
+.pi-shortcut-notice,
+.pi-shortcut-confirm {
+  color: light-dark(#ab2c20, #ffb6ab);
+}
+.pi-shortcut-instruction button {
+  min-height: 20px;
+  padding: 0 4px;
+  font-size: 12px;
+  text-decoration: underline;
+}
+.pi-shortcut-controls button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pi-shortcut-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--pref-divider);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pref-field-surface) 55%, transparent);
+}
+.pi-shortcut-search {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--pref-divider);
+  border-radius: 9px;
+  background: var(--pref-field-surface);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.pi-shortcut-search:focus-within {
+  border-color: var(--pi-brand);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pi-brand) 18%, transparent);
+}
+.pi-shortcut-search-icon {
+  flex: none;
+  color: var(--pi-muted);
+}
+.pi-shortcut-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--pi-ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.pi-shortcut-search-input::placeholder {
+  color: var(--pi-muted);
+}
+.pi-shortcut-search-input::-webkit-search-cancel-button,
+.pi-shortcut-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+.pi-shortcut-search-input:disabled {
+  opacity: 0.6;
+}
+.pi-shortcut-search-clear {
+  flex: none;
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pi-secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pi-shortcut-search-clear:hover:not(:disabled) {
+  color: var(--pi-ink);
+  background: var(--pi-fill);
+}
+.pi-shortcut-search-clear:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pi-shortcut-search-clear:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pi-shortcut-custom-toggle {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--pref-divider);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--pi-secondary);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.pi-shortcut-custom-toggle:hover:not(:disabled) {
+  color: var(--pi-ink);
+  background: var(--pi-fill);
+}
+.pi-shortcut-custom-toggle[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--pi-brand) 55%, var(--pref-divider));
+  background: color-mix(in srgb, var(--pi-brand) 14%, transparent);
+  color: var(--pi-ink);
+}
+.pi-shortcut-custom-toggle:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.pi-shortcut-custom-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.pi-shortcut-count {
+  margin-left: auto;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pi-shortcut-no-results {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 16px;
+  border: 1px dashed var(--pref-divider);
+  border-radius: 12px;
+  color: var(--pi-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+@container (max-width: 475px) {
+  .pi-shortcut-row {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .pi-shortcut-controls {
+    max-width: 100%;
+    align-items: flex-start;
+  }
+  .pi-shortcut-bindings {
+    justify-content: flex-start;
+  }
+  .pi-shortcut-instruction,
+  .pi-shortcut-notice {
+    text-align: left;
+  }
+  .pi-shortcut-filters {
+    padding: 8px;
+  }
+  .pi-shortcut-search {
+    flex-basis: 100%;
+  }
+  .pi-shortcut-no-results {
+    padding: 22px 12px;
+  }
+  .pi-shortcut-clear-row {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .pi-shortcut-clear-panel {
+    max-width: 100%;
+    align-items: flex-start;
+  }
+  .pi-shortcut-clear-panel .pi-shortcut-reset-actions {
+    justify-content: flex-start;
+  }
+  .pi-shortcut-clear-summary,
+  .pi-shortcut-clear-panel .pi-shortcut-notice {
+    text-align: left;
+  }
+}

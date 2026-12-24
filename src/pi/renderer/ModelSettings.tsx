@@ -1,0 +1,1442 @@
+import { useEffect, useLayoutEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { Icon } from '../../renderer/Icons';
+import { defaultContextWindow, defaultMaxOutputTokens } from '../shared';
+import type { Action, ModelApi, Profile, Settings, ThinkingMode } from '../shared';
+import { protocolReasoningEfforts, validReasoningEffort } from '../session-thinking';
+import {
+  aliasKey,
+  canHideModel,
+  displayName,
+  groupModelProfiles,
+  genericProvider,
+  providerTemplates,
+  providerLabel,
+  providerOf,
+  modelGroupKey,
+  modelMenuVisible,
+  profileLabelsEvent,
+  readAliases,
+  readHiddenModels,
+  readModelOrder,
+  saveAlias,
+  saveModelMenuVisibility,
+  saveModelOrder,
+} from './profile-labels';
+import './model-settings.css';
+
+type ActResult = { id?: string; message?: string; models?: string[] };
+type Act = (action: Action) => Promise<ActResult>;
+type Editor = { profile?: Profile; sibling?: Profile };
+type Form = {
+  provider: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  api: ModelApi;
+  contextWindow: string;
+  maxOutputTokens: string;
+  supportsImages: boolean;
+  thinkingMode: ThinkingMode;
+  reasoningEffort: string;
+  reasoningEffortLevels?: string[];
+  customEffort: string;
+  outputTokenField: '' | 'max_tokens' | 'max_completion_tokens';
+  timeoutMs: string;
+  headersText: string;
+};
+
+const apiLabels: Record<ModelApi, string> = {
+  'openai-completions': 'OpenAI Chat Completions',
+  'openai-responses': 'OpenAI Responses',
+  'anthropic-messages': 'Anthropic Messages',
+  'google-generative-ai': 'Google Generative AI',
+};
+const thinkingLabels: Record<ThinkingMode, string> = {
+  default: '服务商默认',
+  'thinking-enabled': '开启思考（对象字段）',
+  'thinking-disabled': '关闭思考（对象字段）',
+  'enable-thinking': '开启思考（布尔字段）',
+  'disable-thinking': '关闭思考（布尔字段）',
+  'reasoning-effort': '调整推理强度',
+};
+const thinkingModes = Object.keys(thinkingLabels) as ThinkingMode[];
+const apiOf = (profile: Profile) => profile.api ?? 'openai-completions';
+const normalizeAddress = (address: string) => {
+  try {
+    return new URL(address.trim()).href.replace(/\/+$/, '');
+  } catch {
+    return address.trim().replace(/\/+$/, '');
+  }
+};
+const thinkingModeOf = (profile: Profile): ThinkingMode =>
+  profile.thinkingMode ??
+  (profile.disableThinking ? 'thinking-disabled' : profile.reasoningEffort ? 'reasoning-effort' : 'default');
+const isRecentFailure = (profile: Profile) => profile.status === 'failed';
+const formatTokenLimit = (value: number) => value.toLocaleString('en-US');
+function compactThinkingLabel(profile: Profile) {
+  const mode = thinkingModeOf(profile);
+  if (mode === 'reasoning-effort') return `推理档位 ${profile.reasoningEffort || '未设置'}`;
+  if (mode === 'thinking-enabled' || mode === 'enable-thinking') return '开启思考';
+  if (mode === 'thinking-disabled' || mode === 'disable-thinking') return '关闭思考';
+  return thinkingLabels[mode];
+}
+function safeProbeReason(value?: string) {
+  if (!value) return '';
+  let text = value
+    .replace(/\b(?:sk|pk|rk|ghp|gho|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b/gi, '[已脱敏]')
+    .replace(/(Bearer\s+)[^\s,;]+/gi, '$1[已脱敏]')
+    .replace(/(\/\/)[^/\s:@]+:[^/\s@]+@/g, '$1[已脱敏]@')
+    .replace(
+      /((?:api[_-]?key|access[_-]?token|token|secret|authorization|password|key)["']?\s*[:=]\s*["']?)[^\s"',;&]+/gi,
+      '$1[已脱敏]',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text.length > 160) text = `${text.slice(0, 157)}…`;
+  return text;
+}
+function asForm(profile?: Profile, sibling?: Profile): Form {
+  const connection = profile ?? sibling;
+  return {
+    provider: connection ? providerOf(connection) : '',
+    baseUrl: connection?.baseUrl ?? '',
+    api: connection ? apiOf(connection) : 'openai-completions',
+    model: profile?.model ?? '',
+    apiKey: '',
+    contextWindow: profile?.contextWindow?.toString() ?? '',
+    maxOutputTokens: profile?.maxOutputTokens?.toString() ?? '',
+    supportsImages: profile?.supportsImages ?? true,
+    thinkingMode:
+      profile?.thinkingMode ??
+      (profile?.disableThinking
+        ? 'thinking-disabled'
+        : profile?.reasoningEffort
+          ? 'reasoning-effort'
+          : 'default'),
+    reasoningEffort: profile?.reasoningEffort ?? '',
+    reasoningEffortLevels: profile?.reasoningEffortLevels,
+    customEffort: '',
+    outputTokenField: profile?.outputTokenField ?? '',
+    timeoutMs: profile?.timeoutMs?.toString() ?? '',
+    headersText: Object.entries(profile?.headers ?? {})
+      .map(([name, value]) => `${name}: ${value}`)
+      .join('\n'),
+  };
+}
+
+function thinkingHint(api: ModelApi, mode: ThinkingMode) {
+  if (api !== 'openai-completions' && mode !== 'default' && mode !== 'reasoning-effort')
+    return '所选接口协议不支持此思考参数，只使用服务商默认或推理档位。';
+  switch (mode) {
+    case 'default':
+      return '使用模型默认设置。';
+    case 'thinking-enabled':
+      return '发送 thinking.type = enabled。';
+    case 'thinking-disabled':
+      return '发送 thinking.type = disabled。';
+    case 'enable-thinking':
+      return '发送 enable_thinking = true。';
+    case 'disable-thinking':
+      return '发送 enable_thinking = false。';
+    case 'reasoning-effort':
+      return `按模型支持的档位配置 ${api === 'openai-responses' ? 'reasoning.effort' : api === 'anthropic-messages' ? 'output_config.effort' : api === 'google-generative-ai' ? 'thinking level' : 'reasoning_effort'}。`;
+  }
+}
+
+function optionalNumber(value: string) {
+  return value === '' ? undefined : Number(value);
+}
+
+function parseHeaderText(text: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const colon = line.indexOf(':');
+    if (colon <= 0) throw new Error('自定义请求头需每行一条，格式为 Name: value');
+    const name = line.slice(0, colon).trim();
+    if (!name) throw new Error('自定义请求头需每行一条，格式为 Name: value');
+    headers[name] = line.slice(colon + 1).trim();
+  }
+  return headers;
+}
+
+export function ModelSettings({
+  settings,
+  act,
+  searchAnchor,
+  searchSerial,
+}: {
+  settings: Settings;
+  act: Act;
+  searchAnchor?: string;
+  searchSerial?: number;
+}) {
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [form, setForm] = useState<Form>(() => asForm());
+  const [template, setTemplate] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [proxyInput, setProxyInput] = useState(settings.desktop?.modelProxy ?? '');
+  const [reuse, setReuse] = useState(false);
+  const [discovered, setDiscovered] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [query, setQuery] = useState('');
+  const [searchCollapsed, setSearchCollapsed] = useState<string[]>([]);
+  const [aliases, setAliases] = useState(readAliases);
+  const [hidden, setHidden] = useState(readHiddenModels);
+  const [order, setOrder] = useState(readModelOrder);
+  const [dragging, setDragging] = useState<{ key: string; id: string }>();
+  const [dragTarget, setDragTarget] = useState<string>();
+  const [aliasEdit, setAliasEdit] = useState<{ key: string; text: string }>();
+  const [presentationError, setPresentationError] = useState('');
+  const [confirmRemove, setConfirmRemove] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  useEffect(() => setProxyInput(settings.desktop?.modelProxy ?? ''), [settings.desktop?.modelProxy]);
+  const aliveRef = useRef(true);
+  const [rowTestingId, setRowTestingId] = useState<string>();
+  const [detailOpen, setDetailOpen] = useState<string>();
+  const [importing, setImporting] = useState(false);
+  const [restore, setRestore] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
+  const formRef = useRef<HTMLFormElement>(null);
+  const formId = useId();
+  const active = settings.profiles.find((profile) => profile.active);
+  const needle = query.trim().toLowerCase();
+  const matching = new Set(
+    settings.profiles
+      .filter((profile) =>
+        [
+          profile.model,
+          displayName(profile, aliases),
+          profile.active ? '默认模型' : '',
+          isRecentFailure(profile) ? '检测失败' : '',
+          providerLabel(profile),
+          providerOf(profile),
+          profile.baseUrl,
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(needle),
+      )
+      .map((profile) => profile.id),
+  );
+  const environment = settings.profiles.find((profile) => profile.id === 'environment');
+  const canImport =
+    environment &&
+    !settings.profiles.some(
+      (profile) =>
+        profile.id !== 'environment' &&
+        profile.baseUrl === environment.baseUrl &&
+        profile.model === environment.model &&
+        apiOf(profile) === apiOf(environment) &&
+        providerOf(profile) === providerOf(environment),
+    );
+
+  useLayoutEffect(() => {
+    const profile = settings.profiles.find((item) => `model-${item.id}` === searchAnchor);
+    if (profile) setCollapsed((previous) => previous.filter((value) => value !== modelGroupKey(profile)));
+  }, [searchAnchor, searchSerial, settings.profiles]);
+  useLayoutEffect(() => {
+    if (searchAnchor?.startsWith('model-')) {
+      setQuery('');
+      setSearchCollapsed([]);
+    }
+  }, [searchAnchor, searchSerial]);
+  useEffect(() => {
+    const update = () => {
+      setAliases(readAliases());
+      setHidden(readHiddenModels());
+      setOrder(readModelOrder());
+    };
+    window.addEventListener(profileLabelsEvent, update);
+    window.addEventListener('storage', update);
+    return () => {
+      window.removeEventListener(profileLabelsEvent, update);
+      window.removeEventListener('storage', update);
+    };
+  }, []);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  async function perform(action: Action, complete?: (result: ActResult) => void) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      const result = await act(action);
+      if (result.message) setNotice({ text: result.message });
+      complete?.(result);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+          : '模型设置操作失败，请重试';
+      setNotice({ text: message, error: true });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  function setField<K extends keyof Form>(key: K, value: Form[K]) {
+    const identityChanged = key === 'provider' || key === 'baseUrl';
+    setForm((previous) => ({
+      ...previous,
+      [key]: value,
+      ...(identityChanged && { apiKey: '' }),
+    }));
+    if (identityChanged) {
+      setTemplate('');
+      setReuse(false);
+    }
+    if (['provider', 'baseUrl', 'api', 'apiKey'].includes(key)) setDiscovered([]);
+  }
+
+  function selectTemplate(id: string) {
+    const preset = providerTemplates.find((item) => item.provider === id);
+    setTemplate(id);
+    const empty = asForm();
+    setForm(
+      preset ? { ...empty, provider: preset.provider, baseUrl: preset.baseUrl, api: preset.api } : empty,
+    );
+    setReuse(false);
+    setDiscovered([]);
+    setNotice(undefined);
+  }
+
+  function openModel(profile?: Profile, sibling?: Profile) {
+    setConfirmRemove(undefined);
+    setImporting(false);
+    setNotice(undefined);
+    setEditor({ profile, sibling });
+    setForm(asForm(profile, sibling));
+    setTemplate('');
+    setAdvanced(false);
+    setReuse(!!sibling && sibling.id !== 'environment');
+    setDiscovered([]);
+    if (sibling) setCollapsed((previous) => previous.filter((value) => value !== modelGroupKey(sibling)));
+    // The form lives below the provider list, including at narrow window widths.
+    requestAnimationFrame(() => formRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  }
+
+  function closeModel() {
+    setEditor(null);
+    setForm(asForm());
+    setTemplate('');
+    setDiscovered([]);
+    setReuse(false);
+  }
+
+  const provider = form.provider.trim() || genericProvider;
+  const matchesConnection = (profile?: Profile) =>
+    !!profile &&
+    provider === providerOf(profile) &&
+    normalizeAddress(form.baseUrl) === normalizeAddress(profile.baseUrl) &&
+    form.api === apiOf(profile);
+  const keepKey = matchesConnection(editor?.profile);
+  const canReuse =
+    !!editor?.sibling && editor.sibling.id !== 'environment' && matchesConnection(editor.sibling);
+  const reuseKey = canReuse && reuse;
+  const modeOptions =
+    form.api === 'openai-completions' ? thinkingModes : (['default', 'reasoning-effort'] as const);
+  const effortLevels = form.reasoningEffortLevels;
+  const effortOptions = [
+    ...new Set([
+      ...protocolReasoningEfforts(form.api),
+      ...(effortLevels ?? []),
+      ...(validReasoningEffort(form.api, form.reasoningEffort) ? [form.reasoningEffort] : []),
+    ]),
+  ];
+  const customEffort = form.customEffort.trim();
+  const noticeElement = notice && (
+    <p
+      className={`pi-settings-notice pi-model-notice${notice.error ? ' is-error' : ''}`}
+      role={notice.error ? 'alert' : 'status'}
+    >
+      {notice.text}
+    </p>
+  );
+
+  function draft(op: 'testAndSave' | 'testDraft' | 'listModels'): Action {
+    return {
+      type: 'model',
+      op,
+      profileId: editor?.profile?.id,
+      provider,
+      baseUrl: form.baseUrl.trim(),
+      model: form.model.trim(),
+      apiKey: reuseKey ? undefined : form.apiKey.trim() || undefined,
+      reuseProfileId: reuseKey ? editor?.sibling?.id : undefined,
+      api: form.api,
+      contextWindow: optionalNumber(form.contextWindow),
+      maxOutputTokens: optionalNumber(form.maxOutputTokens),
+      supportsImages: form.supportsImages,
+      thinkingMode: form.thinkingMode,
+      reasoningEffort: form.thinkingMode === 'reasoning-effort' ? form.reasoningEffort.trim() : undefined,
+      reasoningEffortLevels:
+        form.thinkingMode === 'reasoning-effort' ? form.reasoningEffortLevels : undefined,
+      outputTokenField: form.api === 'openai-completions' ? form.outputTokenField || undefined : undefined,
+      timeoutMs: optionalNumber(form.timeoutMs),
+      headers: parseHeaderText(form.headersText),
+    };
+  }
+
+  function draftOrNotice(op: 'testAndSave' | 'testDraft' | 'listModels'): Action | undefined {
+    try {
+      return draft(op);
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : String(error), error: true });
+      return undefined;
+    }
+  }
+
+  function saveModel(event: FormEvent) {
+    event.preventDefault();
+    const action = draftOrNotice('testAndSave');
+    if (action) void perform(action, closeModel);
+  }
+
+  function testModel() {
+    if (!formRef.current?.reportValidity()) return;
+    const action = draftOrNotice('testDraft');
+    if (action) void perform(action);
+  }
+
+  function listModels() {
+    const action = draftOrNotice('listModels');
+    if (!action) return;
+    void perform(action, (result) => {
+      const models = result.models ?? [];
+      setDiscovered(models);
+      if (!models.length) setNotice({ text: '服务未返回可选型号，可以手动填写型号 ID。' });
+      else if (!result.message) setNotice({ text: `已获取 ${models.length} 个型号` });
+    });
+  }
+
+  function modelAction(op: 'test' | 'select' | 'unlock' | 'remove', profile: Profile) {
+    void perform({ type: 'model', op, profileId: profile.id }, () => {
+      if (op === 'remove') {
+        setConfirmRemove(undefined);
+        if (editor?.profile?.id === profile.id || editor?.sibling?.id === profile.id) closeModel();
+      }
+    });
+  }
+
+  async function testRow(profile: Profile) {
+    if (busyRef.current) return;
+    setRowTestingId(profile.id);
+    try {
+      await perform({ type: 'model', op: 'test', profileId: profile.id });
+    } finally {
+      if (aliveRef.current) setRowTestingId(undefined);
+    }
+  }
+
+  function toggleGroup(key: string) {
+    (needle ? setSearchCollapsed : setCollapsed)((previous) =>
+      previous.includes(key) ? previous.filter((value) => value !== key) : [...previous, key],
+    );
+  }
+
+  function searchModels(value: string) {
+    setQuery(value);
+    setSearchCollapsed([]);
+    endDrag();
+  }
+
+  function endDrag() {
+    setDragging(undefined);
+    setDragTarget(undefined);
+  }
+
+  function moveModel(sourceId: string, targetId: string) {
+    setPresentationError('');
+    try {
+      saveModelOrder(settings.profiles, sourceId, targetId);
+    } catch {
+      setPresentationError('无法保存模型排序，请重试。');
+    }
+    endDrag();
+  }
+
+  function changeVisibility(profile: Profile, visible: boolean) {
+    setPresentationError('');
+    try {
+      saveModelMenuVisibility(profile, visible);
+    } catch {
+      setPresentationError('无法保存模型菜单显示设置，请重试。');
+    }
+  }
+
+  return (
+    <section className="pi-settings-section pi-model-settings" aria-label="模型" aria-busy={busy}>
+      <div className="pi-settings-section-heading pi-model-heading" data-pref-anchor="模型供应商">
+        <div>
+          <h2>模型供应商</h2>
+          <p>
+            默认模型：{active ? displayName(active, aliases) : '尚未配置'}
+            {active?.unlocking ? ' · 解锁中' : active?.locked ? ' · 待解锁' : ''}
+          </p>
+        </div>
+        <button className="pi-button" onClick={() => openModel()} disabled={busy || editor !== null}>
+          <Icon name="plus" size={15} /> 添加供应商
+        </button>
+      </div>
+
+      {!editor && (
+        <div className="pi-model-proxy">
+          <label htmlFor="pi-model-proxy-input">模型请求代理</label>
+          <div>
+            <input
+              id="pi-model-proxy-input"
+              aria-label="模型请求代理"
+              placeholder="http://127.0.0.1:7890"
+              value={proxyInput}
+              disabled={busy}
+              onChange={(event) => setProxyInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void perform(
+                    { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
+                    () =>
+                      setNotice({
+                        text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。',
+                      }),
+                  );
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void perform(
+                  { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
+                  () =>
+                    setNotice({ text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。' }),
+                )
+              }
+            >
+              保存代理
+            </button>
+          </div>
+          <small>
+            留空直连。只作用于模型请求、连接测试和获取型号列表；localhost、127.0.0.1、::1
+            始终直连。之后的新连接生效。
+          </small>
+        </div>
+      )}
+
+      {!editor && noticeElement}
+
+      {settings.profiles.length > 0 && (
+        <div className="pi-model-library-search">
+          <label className="pi-model-search-field">
+            <Icon name="search" size={15} />
+            <input
+              role="searchbox"
+              aria-label="搜索模型或供应商"
+              placeholder="搜索模型或供应商"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(event) => searchModels(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.key !== 'Escape' || !query) return;
+                event.preventDefault();
+                event.stopPropagation();
+                searchModels('');
+              }}
+            />
+            {query && (
+              <button type="button" aria-label="清空模型搜索" onClick={() => searchModels('')}>
+                ×
+              </button>
+            )}
+          </label>
+          <p>开关控制模型菜单显示。默认、环境及当前绑定型号始终可用。</p>
+        </div>
+      )}
+      {presentationError && (
+        <p role="alert" className="pi-settings-notice is-error">
+          {presentationError}
+        </p>
+      )}
+
+      {!settings.profiles.length && editor === null && (
+        <div className="pi-settings-empty pi-model-empty">
+          <strong>连接你的第一个模型</strong>
+          <p>填写服务商的 API 地址、模型 ID 和 API Key，测试成功后保存。</p>
+          <button className="pi-button pi-primary" onClick={() => openModel()} disabled={busy}>
+            配置模型
+          </button>
+        </div>
+      )}
+
+      {needle && !matching.size && <div className="pi-settings-empty pi-model-empty">没有匹配的模型</div>}
+      {groupModelProfiles(settings.profiles, order).map(([key, profiles]) => {
+        const shown = profiles.filter((profile) => matching.has(profile.id));
+        if (!shown.length) return null;
+        const first = profiles[0];
+        const sibling = profiles.find((profile) => profile.id !== 'environment') ?? first;
+        const expanded = !(needle ? searchCollapsed : collapsed).includes(key);
+        const sortable = !query && profiles.length > 1;
+        const dragIndex =
+          sortable && dragging?.key === key
+            ? profiles.findIndex((profile) => profile.id === dragging.id)
+            : -1;
+        return (
+          <div className="pi-settings-model-list pi-model-provider" key={key}>
+            <div className="pi-model-provider-heading">
+              <button
+                className="pi-model-provider-toggle"
+                aria-expanded={expanded}
+                onClick={() => toggleGroup(key)}
+              >
+                <span className={`pi-model-chevron${expanded ? ' is-expanded' : ''}`} aria-hidden="true" />
+                <span className="pi-model-provider-identity">
+                  <strong>
+                    {providerLabel(first)}{' '}
+                    <small>{needle ? `${shown.length}/${profiles.length}` : profiles.length} 个模型</small>
+                  </strong>
+                  <span title={`${first.baseUrl} · ${apiLabels[apiOf(first)]}`}>
+                    {first.baseUrl} · {apiLabels[apiOf(first)]}
+                  </span>
+                </span>
+              </button>
+              <div className="pi-model-group-actions">
+                <button
+                  className="pi-button pi-model-add-peer"
+                  onClick={() => openModel(undefined, sibling)}
+                  disabled={busy || editor !== null}
+                >
+                  <Icon name="plus" size={14} /> 添加模型
+                </button>
+              </div>
+            </div>
+            {expanded &&
+              shown.map((profile, index) => {
+                const legacyReason = profile.status === 'failed' ? safeProbeReason(profile.testError) : '';
+                const rowTesting = rowTestingId === profile.id;
+                const detailId = `${formId}-detail-${profile.id}`;
+                const detailOpenHere = detailOpen === profile.id;
+                const thinkingMode = thinkingModeOf(profile);
+                const testStatus = profile.status ?? 'untested';
+                return (
+                  <div
+                    className="pi-settings-profile pi-model-profile"
+                    key={profile.id}
+                    data-pref-anchor={`model-${profile.id}`}
+                    data-drag-over={
+                      dragIndex >= 0 && dragIndex !== index && dragTarget === profile.id
+                        ? dragIndex > index
+                          ? 'before'
+                          : 'after'
+                        : undefined
+                    }
+                    onDragOver={(event) => {
+                      if (!sortable || dragIndex < 0) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                      setDragTarget(profile.id);
+                    }}
+                    onDragLeave={(event) => {
+                      if (
+                        event.relatedTarget instanceof Node &&
+                        event.currentTarget.contains(event.relatedTarget)
+                      )
+                        return;
+                      setDragTarget((target) => (target === profile.id ? undefined : target));
+                    }}
+                    onDrop={(event) => {
+                      if (!sortable || dragIndex < 0 || !dragging) return;
+                      event.preventDefault();
+                      moveModel(dragging.id, profile.id);
+                    }}
+                  >
+                    <div className="pi-settings-profile-info">
+                      <div className="pi-model-profile-name">
+                        {sortable && (
+                          <button
+                            type="button"
+                            className="pi-model-drag-handle"
+                            draggable
+                            aria-label={`调整${displayName(profile, aliases)}的顺序（第 ${index + 1} 项，共 ${profiles.length} 项）`}
+                            aria-keyshortcuts="ArrowUp ArrowDown"
+                            title="拖动或使用 ↑ ↓ 调整组内顺序"
+                            onDragStart={(event) => {
+                              event.dataTransfer.effectAllowed = 'move';
+                              event.dataTransfer.setData('text/plain', profile.id);
+                              setDragging({ key, id: profile.id });
+                            }}
+                            onDragEnd={endDrag}
+                            onKeyDown={(event) => {
+                              if (
+                                event.nativeEvent.isComposing ||
+                                !['ArrowUp', 'ArrowDown'].includes(event.key)
+                              )
+                                return;
+                              event.preventDefault();
+                              event.stopPropagation();
+                              const target = profiles[index + (event.key === 'ArrowUp' ? -1 : 1)];
+                              if (target) {
+                                const handle = event.currentTarget;
+                                moveModel(profile.id, target.id);
+                                requestAnimationFrame(() => handle.focus({ preventScroll: true }));
+                              }
+                            }}
+                          >
+                            <span aria-hidden="true" />
+                          </button>
+                        )}
+                        <strong>{displayName(profile, aliases)}</strong>
+                        <button
+                          type="button"
+                          className="pi-model-alias-button"
+                          aria-label="设置显示别名"
+                          title="设置显示别名"
+                          disabled={busy}
+                          onClick={() => {
+                            setPresentationError('');
+                            setAliasEdit({ key: aliasKey(profile), text: aliases[aliasKey(profile)] || '' });
+                          }}
+                        >
+                          <Icon name="compose" size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pi-model-detail-toggle"
+                          aria-label={`模型详情 ${profile.model}`}
+                          aria-expanded={detailOpenHere}
+                          aria-controls={detailId}
+                          title="查看模型详情"
+                          onClick={() =>
+                            setDetailOpen((previous) => (previous === profile.id ? undefined : profile.id))
+                          }
+                        >
+                          <span
+                            className={`pi-model-chevron${detailOpenHere ? ' is-expanded' : ''}`}
+                            aria-hidden="true"
+                          />
+                          <span aria-hidden="true">详情</span>
+                        </button>
+                      </div>
+                      {displayName(profile, aliases) !== profile.model && (
+                        <span className="pi-model-original-id" title={profile.model}>
+                          {profile.model}
+                        </span>
+                      )}
+                      <div
+                        className="pi-settings-hint"
+                        title="本地配置会传给原生 Pi；文本连接测试不验证服务商实际上限、思考、图片输入或工具调用。"
+                      >
+                        配置声明：上下文 {formatTokenLimit(profile.contextWindow ?? defaultContextWindow)}{' '}
+                        Token · 思考 {compactThinkingLabel(profile)} · 图片
+                        {profile.supportsImages === false ? '不允许发送' : '允许发送'}；实际未验证 ·
+                        工具调用：实际未验证
+                      </div>
+                      <div className="pi-settings-profile-status">
+                        {profile.active && <span className="pi-settings-tag">默认</span>}
+                        {profile.locked && (
+                          <span className="pi-settings-tag is-locked">
+                            {profile.unlocking ? '等待系统解锁' : '待解锁'}
+                          </span>
+                        )}
+                        {testStatus === 'passed' && (
+                          <span className="pi-model-test-status is-history">历史连接测试成功</span>
+                        )}
+                        {testStatus === 'failed' && (
+                          <span className="pi-model-test-status is-failed" title={legacyReason || undefined}>
+                            测试失败
+                          </span>
+                        )}
+                        {testStatus === 'untested' && <span>未测试</span>}
+                        {profile.id === 'environment' && <span>环境变量</span>}
+                        {rowTesting && <span className="pi-model-probe-running">正在测试…</span>}
+                      </div>
+                    </div>
+                    {testStatus === 'failed' && (
+                      <p className="pi-settings-notice is-error" role="alert">
+                        {legacyReason || '连接测试失败。'}{' '}
+                        请按提示检查相关配置、账户或网络／代理，修正后点击「测试连接」重试。
+                      </p>
+                    )}
+                    <div className="pi-settings-profile-actions">
+                      {profile.locked && !profile.unlocking && (
+                        <button onClick={() => modelAction('unlock', profile)} disabled={busy}>
+                          解锁
+                        </button>
+                      )}
+                      <button
+                        aria-label="测试连接"
+                        onClick={() => void testRow(profile)}
+                        disabled={busy || profile.unlocking}
+                      >
+                        {rowTestingId === profile.id ? '测试中…' : '测试连接'}
+                      </button>
+                      {!profile.active && (
+                        <button onClick={() => modelAction('select', profile)} disabled={busy}>
+                          设为默认
+                        </button>
+                      )}
+                      {profile.id === 'environment' && canImport && !importing && (
+                        <button
+                          disabled={busy || editor !== null}
+                          onClick={() => {
+                            setImporting(true);
+                            setNotice(undefined);
+                          }}
+                        >
+                          保存到本机
+                        </button>
+                      )}
+                      {profile.id !== 'environment' && (
+                        <>
+                          <button onClick={() => openModel(profile)} disabled={busy || editor !== null}>
+                            编辑
+                          </button>
+                          <button
+                            className="pi-settings-danger"
+                            disabled={busy}
+                            onClick={() => setConfirmRemove(profile.id)}
+                          >
+                            移除
+                          </button>
+                        </>
+                      )}
+                      <label
+                        className="pi-model-menu-visibility"
+                        title={
+                          canHideModel(profile)
+                            ? '在模型菜单中显示'
+                            : '在模型菜单中显示（默认与环境模型始终显示）'
+                        }
+                      >
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          className="pref-switch"
+                          aria-label="在模型菜单中显示"
+                          checked={modelMenuVisible(profile, hidden)}
+                          disabled={!canHideModel(profile) || busy}
+                          onChange={(event) => changeVisibility(profile, event.target.checked)}
+                        />
+                      </label>
+                    </div>
+                    {aliasEdit?.key === aliasKey(profile) && (
+                      <form
+                        className="pi-model-alias-editor"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          setPresentationError('');
+                          try {
+                            saveAlias(profile, aliasEdit.text);
+                            setAliasEdit(undefined);
+                          } catch {
+                            setPresentationError('无法保存显示别名，请重试。');
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.nativeEvent.isComposing || event.key !== 'Escape') return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setAliasEdit(undefined);
+                        }}
+                      >
+                        <label>
+                          模型显示别名
+                          <input
+                            autoFocus
+                            maxLength={60}
+                            placeholder="留空使用原型号"
+                            value={aliasEdit.text}
+                            onChange={(event) => setAliasEdit({ ...aliasEdit, text: event.target.value })}
+                          />
+                        </label>
+                        <button type="button" className="pi-button" onClick={() => setAliasEdit(undefined)}>
+                          取消
+                        </button>
+                        <button type="submit" className="pi-button pi-primary">
+                          保存
+                        </button>
+                      </form>
+                    )}
+                    {detailOpenHere && (
+                      <dl className="pi-model-detail" id={detailId}>
+                        <div>
+                          <dt>模型 ID</dt>
+                          <dd>{profile.model}</dd>
+                        </div>
+                        <div>
+                          <dt>接口协议</dt>
+                          <dd>{apiLabels[apiOf(profile)]}</dd>
+                        </div>
+                        <div>
+                          <dt>思考模式</dt>
+                          <dd>
+                            {thinkingLabels[thinkingMode]}
+                            <span className="pi-model-detail-note">
+                              {thinkingHint(apiOf(profile), thinkingMode)} 配置声明；实际支持未验证。
+                            </span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>连接测试</dt>
+                          <dd>
+                            {testStatus === 'passed'
+                              ? '历史连接测试成功'
+                              : testStatus === 'failed'
+                                ? '最近连接测试失败'
+                                : '尚未测试'}
+                            {profile.testedAt && (
+                              <span className="pi-model-detail-note">
+                                测试时间：
+                                <time dateTime={profile.testedAt}>
+                                  {new Date(profile.testedAt).toLocaleString()}
+                                </time>
+                              </span>
+                            )}
+                            <span className="pi-model-detail-note">
+                              仅验证文本流式连接与文本返回；上下文、思考、图片输入和工具调用的实际支持未验证。
+                            </span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>推理档位</dt>
+                          <dd>
+                            {thinkingMode === 'reasoning-effort'
+                              ? profile.reasoningEffort || '未设置'
+                              : '未使用'}
+                            {profile.reasoningEffortLevels !== undefined &&
+                              profile.reasoningEffortLevels.length > 0 && (
+                                <span className="pi-model-detail-note">
+                                  可选档位：{profile.reasoningEffortLevels.join('、')}
+                                </span>
+                              )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>上下文上限</dt>
+                          <dd>
+                            {profile.contextWindow !== undefined
+                              ? `${formatTokenLimit(profile.contextWindow)} Token`
+                              : `默认 ${formatTokenLimit(defaultContextWindow)} Token`}
+                            <span className="pi-model-detail-note">本地有效配置；服务商实际上限未验证</span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>输出上限</dt>
+                          <dd>
+                            {profile.maxOutputTokens !== undefined
+                              ? `${formatTokenLimit(profile.maxOutputTokens)} Token`
+                              : `默认 ${formatTokenLimit(defaultMaxOutputTokens)} Token`}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>图片输入</dt>
+                          <dd>
+                            {profile.supportsImages === false ? '仅文本' : '允许发送图片'}
+                            <span className="pi-model-detail-note">仅为本地配置，不验证服务商是否支持</span>
+                          </dd>
+                        </div>
+                      </dl>
+                    )}
+                    {profile.active && profile.id !== 'environment' && (
+                      <label className="pi-remember-model">
+                        <input
+                          type="checkbox"
+                          checked={!!profile.unlockOnStart}
+                          disabled={busy || (profile.locked && !profile.unlockOnStart)}
+                          onChange={(event) =>
+                            void perform({
+                              type: 'model',
+                              op: 'unlockOnStart',
+                              profileId: profile.id,
+                              unlockOnStart: event.target.checked,
+                            })
+                          }
+                        />
+                        启动时解锁此默认模型
+                      </label>
+                    )}
+                    {profile.id === 'environment' && canImport && importing && (
+                      <div className="pi-model-import">
+                        <p>测试当前环境模型，成功后将密钥加密保存在本机，并将它设为默认模型。</p>
+                        <label className="pi-remember-model">
+                          <input
+                            type="checkbox"
+                            checked={restore}
+                            disabled={busy}
+                            onChange={(event) => setRestore(event.target.checked)}
+                          />
+                          启动时解锁此默认模型
+                        </label>
+                        <div className="pi-settings-form-actions">
+                          <button className="pi-button" disabled={busy} onClick={() => setImporting(false)}>
+                            取消
+                          </button>
+                          <button
+                            className="pi-button pi-primary"
+                            disabled={busy}
+                            onClick={() =>
+                              void perform(
+                                {
+                                  type: 'model',
+                                  op: 'importEnvironment',
+                                  unlockOnStart: restore,
+                                },
+                                () => setImporting(false),
+                              )
+                            }
+                          >
+                            {busy ? '正在测试连接…' : '测试并设为默认'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {confirmRemove === profile.id && (
+                      <div className="pi-settings-remove-confirm">
+                        <span>移除后，引用此型号的会话需要重新选择模型。</span>
+                        <button
+                          className="pi-button"
+                          disabled={busy}
+                          onClick={() => setConfirmRemove(undefined)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          className="pi-button pi-settings-danger"
+                          disabled={busy}
+                          onClick={() => modelAction('remove', profile)}
+                        >
+                          确认移除
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        );
+      })}
+
+      {editor !== null && (
+        <form
+          className="pi-settings-form pi-model-form"
+          ref={formRef}
+          onSubmit={saveModel}
+          onInvalidCapture={(event) => {
+            if (event.target instanceof HTMLElement && event.target.closest('.pi-model-advanced-fields'))
+              setAdvanced(true);
+          }}
+        >
+          <h3>{editor.profile ? '编辑模型' : editor.sibling ? '添加模型' : '添加供应商及首个模型'}</h3>
+          {noticeElement}
+          {!editor.profile && !editor.sibling && (
+            <label>
+              选择供应商
+              <select
+                value={template}
+                disabled={busy}
+                onChange={(event) => selectTemplate(event.target.value)}
+              >
+                <option value="">自定义</option>
+                {providerTemplates.map((item) => (
+                  <option key={item.provider} value={item.provider}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            供应商标识
+            <input
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={64}
+              pattern="[a-z0-9][a-z0-9._\-]{0,63}"
+              value={form.provider}
+              disabled={busy}
+              title="可使用小写字母、数字、点、下划线和连字符"
+              placeholder="例如 minimax，留空使用 openai-compatible"
+              onChange={(event) => setField('provider', event.target.value)}
+            />
+          </label>
+          <label>
+            API 协议
+            <select
+              value={form.api}
+              disabled={busy}
+              onChange={(event) => {
+                const api = event.target.value as ModelApi;
+                setForm((previous) => ({
+                  ...previous,
+                  api,
+                  apiKey: '',
+                  thinkingMode: 'default',
+                  reasoningEffort: '',
+                  reasoningEffortLevels: undefined,
+                  customEffort: '',
+                  outputTokenField: '',
+                }));
+                setTemplate('');
+                setReuse(false);
+                setDiscovered([]);
+              }}
+            >
+              {(Object.keys(apiLabels) as ModelApi[]).map((api) => (
+                <option key={api} value={api}>
+                  {apiLabels[api]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            服务地址
+            <input
+              required
+              type="url"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={2048}
+              disabled={busy}
+              value={form.baseUrl}
+              placeholder="https://api.example.com/v1"
+              onChange={(event) => setField('baseUrl', event.target.value)}
+            />
+          </label>
+          {canReuse && (
+            <label className="pi-model-toggle">
+              <input
+                type="checkbox"
+                checked={reuse}
+                disabled={busy}
+                onChange={(event) => {
+                  setReuse(event.target.checked);
+                  setDiscovered([]);
+                }}
+              />
+              使用此地址已保存的 API Key
+            </label>
+          )}
+          {!reuseKey && (
+            <label>
+              API Key
+              <input
+                type="password"
+                required={!keepKey}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={8192}
+                value={form.apiKey}
+                disabled={busy}
+                placeholder={keepKey ? '留空以保留原密钥' : '粘贴服务商提供的密钥'}
+                onChange={(event) => setField('apiKey', event.target.value)}
+              />
+            </label>
+          )}
+          <div className="pi-model-id-field">
+            <label htmlFor={`${formId}-model`}>型号 ID</label>
+            <div>
+              <input
+                id={`${formId}-model`}
+                required
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={256}
+                value={form.model}
+                disabled={busy}
+                placeholder="填写服务商提供的模型名或接入点 ID"
+                onChange={(event) => setField('model', event.target.value)}
+              />
+              <button
+                type="button"
+                className="pi-button"
+                disabled={busy || !form.baseUrl.trim() || (!form.apiKey.trim() && !keepKey && !reuseKey)}
+                onClick={listModels}
+              >
+                获取模型
+              </button>
+            </div>
+          </div>
+          {discovered.length > 0 && (
+            <label>
+              选择已发现模型
+              <select
+                value={discovered.includes(form.model) ? form.model : ''}
+                disabled={busy}
+                onChange={(event) => {
+                  if (event.target.value) setField('model', event.target.value);
+                }}
+              >
+                <option value="">选择型号</option>
+                {Array.from(new Set(discovered)).map((model) => (
+                  <option key={model} value={model}>
+                    {model}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="pi-model-advanced">
+            <button
+              type="button"
+              className="pi-model-advanced-toggle"
+              aria-expanded={advanced}
+              aria-controls={`${formId}-advanced`}
+              onClick={() => setAdvanced(!advanced)}
+            >
+              <span className={`pi-model-chevron${advanced ? ' is-expanded' : ''}`} aria-hidden="true" />{' '}
+              高级设置
+            </button>
+            <div className="pi-model-advanced-fields" id={`${formId}-advanced`} hidden={!advanced}>
+              <div className="pi-model-field-pair">
+                <label>
+                  上下文长度（Token）
+                  <input
+                    type="number"
+                    min={2}
+                    step={1}
+                    placeholder="32768"
+                    value={form.contextWindow}
+                    disabled={busy}
+                    onChange={(event) => setField('contextWindow', event.target.value)}
+                  />
+                </label>
+                <label>
+                  最大输出（Token）
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    placeholder="4096"
+                    value={form.maxOutputTokens}
+                    disabled={busy}
+                    onChange={(event) => setField('maxOutputTokens', event.target.value)}
+                  />
+                </label>
+              </div>
+              <label className="pi-model-toggle" title="仅控制是否允许发送图片，不验证服务商是否支持">
+                <input
+                  type="checkbox"
+                  checked={form.supportsImages}
+                  disabled={busy}
+                  onChange={(event) => setField('supportsImages', event.target.checked)}
+                />{' '}
+                允许发送图片输入
+              </label>
+              <label>
+                思考模式
+                <select
+                  value={form.thinkingMode}
+                  disabled={busy}
+                  onChange={(event) => setField('thinkingMode', event.target.value as ThinkingMode)}
+                >
+                  {modeOptions.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {thinkingLabels[mode]}
+                    </option>
+                  ))}
+                </select>
+                <small className="pi-model-field-hint">
+                  {thinkingHint(form.api, form.thinkingMode)} 根据供应商的模型说明调整。
+                </small>
+              </label>
+              {form.thinkingMode === 'reasoning-effort' && (
+                <>
+                  <label>
+                    推理档位
+                    {form.api === 'anthropic-messages' ||
+                    form.api === 'google-generative-ai' ||
+                    effortLevels !== undefined ? (
+                      <select
+                        aria-label="推理档位"
+                        required
+                        disabled={busy}
+                        value={form.reasoningEffort}
+                        onChange={(event) => setField('reasoningEffort', event.target.value)}
+                      >
+                        <option value="">选择档位</option>
+                        {(effortLevels ?? effortOptions).map((effort) => (
+                          <option value={effort} key={effort}>
+                            {effort}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <>
+                        <input
+                          aria-label="推理档位"
+                          required
+                          list={`${formId}-efforts`}
+                          autoComplete="off"
+                          spellCheck={false}
+                          maxLength={32}
+                          pattern="[a-zA-Z][a-zA-Z0-9_.\-]{0,31}"
+                          disabled={busy}
+                          value={form.reasoningEffort}
+                          placeholder="选择或填写服务商支持的档位"
+                          onChange={(event) => setField('reasoningEffort', event.target.value)}
+                        />
+                        <datalist id={`${formId}-efforts`}>
+                          {effortOptions.map((effort) => (
+                            <option value={effort} key={effort} />
+                          ))}
+                        </datalist>
+                      </>
+                    )}
+                  </label>
+                  <div className="pi-model-effort-scope">
+                    <label className="pi-model-toggle">
+                      <input
+                        type="checkbox"
+                        checked={effortLevels !== undefined}
+                        disabled={busy}
+                        onChange={(event) =>
+                          setField('reasoningEffortLevels', event.target.checked ? effortOptions : undefined)
+                        }
+                      />
+                      限定可用推理档位
+                    </label>
+                    <small className="pi-model-field-hint">
+                      按供应商说明选择用户可切换的档位。连接测试仅验证默认档位。
+                    </small>
+                    {effortLevels !== undefined && (
+                      <>
+                        <div className="pi-model-effort-options" role="group" aria-label="可用推理档位">
+                          {effortOptions.map((effort) => {
+                            const selected = effortLevels.includes(effort);
+                            return (
+                              <label className="pi-model-toggle" key={effort}>
+                                <input
+                                  type="checkbox"
+                                  checked={selected}
+                                  disabled={
+                                    busy ||
+                                    (selected &&
+                                      (effort === form.reasoningEffort || effortLevels.length === 1))
+                                  }
+                                  onChange={(event) => {
+                                    setField(
+                                      'reasoningEffortLevels',
+                                      event.target.checked
+                                        ? effortOptions.filter(
+                                            (value) => value === effort || effortLevels.includes(value),
+                                          )
+                                        : effortLevels.filter((value) => value !== effort),
+                                    );
+                                  }}
+                                />
+                                {effort}
+                              </label>
+                            );
+                          })}
+                        </div>
+                        {form.api !== 'anthropic-messages' && form.api !== 'google-generative-ai' && (
+                          <div className="pi-model-custom-effort">
+                            <input
+                              aria-label="自定义档位"
+                              placeholder="自定义档位"
+                              autoComplete="off"
+                              spellCheck={false}
+                              maxLength={32}
+                              value={form.customEffort}
+                              disabled={busy}
+                              onChange={(event) => setField('customEffort', event.target.value)}
+                            />
+                            <button
+                              type="button"
+                              className="pi-button"
+                              disabled={
+                                busy ||
+                                !validReasoningEffort(form.api, customEffort) ||
+                                effortLevels.includes(customEffort)
+                              }
+                              onClick={() =>
+                                setForm((previous) => ({
+                                  ...previous,
+                                  reasoningEffortLevels: [...effortLevels, customEffort],
+                                  customEffort: '',
+                                }))
+                              }
+                            >
+                              添加档位
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+              {form.api === 'openai-completions' && (
+                <label>
+                  最大输出参数
+                  <select
+                    disabled={busy}
+                    value={form.outputTokenField}
+                    onChange={(event) =>
+                      setField('outputTokenField', event.target.value as Form['outputTokenField'])
+                    }
+                  >
+                    <option value="">自动</option>
+                    <option value="max_tokens">max_tokens</option>
+                    <option value="max_completion_tokens">max_completion_tokens</option>
+                  </select>
+                </label>
+              )}
+              <label>
+                请求超时（毫秒）
+                <input
+                  type="number"
+                  min={1}
+                  max={2147483647}
+                  step={1}
+                  value={form.timeoutMs}
+                  placeholder="90000"
+                  disabled={busy}
+                  onChange={(event) => setField('timeoutMs', event.target.value)}
+                />
+              </label>
+              <label>
+                自定义请求头（每行一条 Name: value）
+                <textarea
+                  aria-label="自定义请求头"
+                  rows={3}
+                  value={form.headersText}
+                  disabled={busy}
+                  placeholder="X-Organization: team-a"
+                  spellCheck={false}
+                  onChange={(event) => setField('headersText', event.target.value)}
+                />
+                <small className="pi-model-field-hint">
+                  连接测试、获取型号列表和对话请求都会附带这些请求头。会保存在本机模型设置文件中。
+                </small>
+              </label>
+            </div>
+          </div>
+          <p className="pi-settings-hint">连接测试成功后保存配置，API Key 由系统密钥存储加密保护。</p>
+          <div className="pi-settings-form-actions">
+            <button className="pi-button" type="button" onClick={closeModel} disabled={busy}>
+              取消
+            </button>
+            <button className="pi-button" type="button" onClick={testModel} disabled={busy}>
+              测试连接
+            </button>
+            <button className="pi-button pi-primary" type="submit" disabled={busy}>
+              {busy ? '正在处理…' : '保存模型'}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

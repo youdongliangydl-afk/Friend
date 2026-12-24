@@ -1,0 +1,209 @@
+.pwb-activity {
+  min-width: 0;
+}
+.pwb-activity .pwb-card {
+  min-width: 0;
+}
+.pwb-activity-tools {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  margin: 0 3px 11px;
+}
+.pwb-activity-search {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.pwb-activity-search input {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  padding: 7px 9px;
+  border: 1px solid var(--pi-line, #e1e8e4);
+  border-radius: 7px;
+  background: var(--pi-surface, #f6f8f7);
+  color: var(--pi-ink, #24332d);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.pwb-activity-search input::placeholder {
+  color: var(--pi-muted, #8b9188);
+}
+.pwb-activity-search input:focus-visible {
+  outline: 2px solid light-dark(#8bbfa5, #3f7a63);
+  outline-offset: -1px;
+}
+.pwb-activity-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.pwb-activity-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--pi-line, #e5eae6);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pi-secondary, #57665e);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.pwb-activity-filters button:hover {
+  background: var(--pi-surface, #f4f6f1);
+}
+.pwb-activity-filters button[aria-pressed='true'] {
+  color: var(--pi-ink, #242820);
+  background: var(--pi-accent, #e2efe8);
+  border-color: light-dark(#c9dfd2, #325547);
+}
+.pwb-activity-count {
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--pi-surface, #f1f4ef);
+  color: var(--pi-muted, #8b9188);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.pwb-activity-filters button[aria-pressed='true'] .pwb-activity-count {
+  background: light-dark(#ffffff, #243a31);
+}
+.pwb-activity-filters .pwb-activity-clear {
+  margin-left: auto;
+  border-color: transparent;
+  color: light-dark(#719278, #8fc7a9);
+}
+.pwb-activity-empty {
+  overflow-wrap: anywhere;
+}
+.pwb-activity-empty button {
+  margin-top: 8px;
+  padding: 4px 8px;
+  color: light-dark(#719278, #8fc7a9);
+}
+@container (max-width: 385px) {
+  .pwb-activity-tools {
+    margin-inline: 0;
+  }
+  .pwb-activity-filters button {
+    padding: 4px 6px;
+    font-size: 11px;
+  }
+  .pwb-activity-filters .pwb-activity-clear {
+    margin-left: 0;
+  }
+}
+
+.pwb-failed-path {
+  margin: 5px 0;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.pwb-terminals {
+  margin: 0 3px 14px;
+  padding: 9px 10px;
+  border: 1px solid var(--pi-line, #e1e8e4);
+  border-radius: 9px;
+  background: var(--pi-surface, #f6f8f7);
+}
+.pwb-terminals-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+  font-size: 12px;
+}
+.pwb-terminals-heading > span {
+  color: var(--pi-muted, #8b9188);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.pwb-terminal-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pwb-terminal-item {
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--pi-line, #e1e8e4);
+}
+.pwb-terminal-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.pwb-terminal-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.pwb-terminal-main code {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+.pwb-terminal-main > span {
+  flex: 0 0 auto;
+  color: var(--pi-secondary, #57665e);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pwb-terminal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 9px;
+  margin-top: 5px;
+  color: var(--pi-muted, #8b9188);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.pwb-terminal-action {
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: light-dark(#4e8065, #8fc7a9);
+  font: inherit;
+  cursor: pointer;
+}
+.pwb-terminal-action:hover {
+  text-decoration: underline;
+}
+.pwb-terminal-wait {
+  display: block;
+  margin-top: 5px;
+  color: var(--pi-muted, #8b9188);
+  font-size: 11px;
+}
+.pwb-terminal-output {
+  max-height: 140px;
+  margin: 6px 0 0;
+  padding: 6px 7px;
+  overflow: auto;
+  border-radius: 6px;
+  background: light-dark(#eef2ef, #25342c);
+  color: var(--pi-ink, #24332d);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

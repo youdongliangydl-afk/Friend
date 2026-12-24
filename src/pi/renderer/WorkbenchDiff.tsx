@@ -1,0 +1,705 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Icon } from '../../renderer/Icons';
+import type { Message } from '../shared';
+import { toolStatus } from './progress';
+import {
+  changeTree,
+  isAppliedFileChange,
+  changeTurns,
+  compareSnapshot,
+  diffRows,
+  diffHunkStarts,
+  type ChangeTreeNode,
+  type DiffLine,
+  type DiffResult,
+  type DiffRow,
+} from './workbench-diff-model';
+import './workbench-diff.css';
+
+export type DiffScope = 'all' | 'latest';
+export type DiffLayout = 'unified' | 'split';
+
+type CachedDiff = { before?: string; after?: string; beforeHash?: string | null; result: DiffResult };
+
+function matchesSnapshot(cached: CachedDiff | undefined, message: Message): cached is CachedDiff {
+  return (
+    !!cached &&
+    cached.before === message.before &&
+    cached.after === message.after &&
+    cached.beforeHash === message.beforeHash
+  );
+}
+
+// Keep totals independent of fold state, reuse existing computations, and yield between
+// file comparisons so a long history doesn't block the UI for every previous snapshot.
+export function useSnapshotDiffs(messages: Message[]) {
+  const [cache, setCache] = useState(new Map<string, CachedDiff>());
+  useEffect(() => {
+    const next = new Map<string, CachedDiff>();
+    let index = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    function step() {
+      const start = performance.now();
+      for (; index < messages.length; index++) {
+        const message = messages[index];
+        const cached = cache.get(message.id);
+        next.set(
+          message.id,
+          matchesSnapshot(cached, message)
+            ? cached
+            : {
+                before: message.before,
+                after: message.after,
+                beforeHash: message.beforeHash,
+                result: compareSnapshot(message),
+              },
+        );
+        if (performance.now() - start > 12) {
+          index++;
+          break;
+        }
+      }
+      setCache(new Map(next));
+      if (index < messages.length) timer = setTimeout(step, 0);
+    }
+    timer = setTimeout(step, 0);
+    return () => clearTimeout(timer);
+  }, [messages]);
+  return useCallback(
+    (message: Message) => {
+      const cached = cache.get(message.id);
+      return matchesSnapshot(cached, message) ? cached.result : undefined;
+    },
+    [cache],
+  );
+}
+
+function Counts({ plus, minus }: { plus: number; minus: number }) {
+  return (
+    <span className="pwd-counts">
+      <span className="pwd-plus">+{plus}</span>
+      <span className="pwd-minus">−{minus}</span>
+    </span>
+  );
+}
+
+export function SnapshotTotal({
+  records,
+  lookup,
+}: {
+  records: Message[];
+  lookup: (message: Message) => DiffResult | undefined;
+}) {
+  let plus = 0;
+  let minus = 0;
+  let unknown = 0;
+  let pending = false;
+  for (const record of records) {
+    const diff = lookup(record);
+    if (!diff) pending = true;
+    else if ('reason' in diff) unknown++;
+    else {
+      plus += diff.plus;
+      minus += diff.minus;
+    }
+  }
+  if (pending) return <small role="status">正在计算行数…</small>;
+  if (unknown)
+    return (
+      <small title={`已计算快照合计，另有 ${unknown} 项无法计算`}>
+        {records.length > unknown && <Counts plus={plus} minus={minus} />} {unknown} 项行数未知
+      </small>
+    );
+  return <Counts plus={plus} minus={minus} />;
+}
+
+function Side({ line, side, changed }: { line?: DiffLine; side: 'old' | 'new'; changed: boolean }) {
+  return (
+    <div
+      className={`pwd-side pwd-${side}${changed && line ? (side === 'old' ? ' pwd-removed' : ' pwd-added') : ''}`}
+    >
+      <span className="pwd-gutter">{line?.number}</span>
+      <span className="pwd-mark" aria-hidden="true">
+        {changed && line ? (side === 'old' ? '−' : '+') : ''}
+      </span>
+      <code>{line && <LineContent line={line} />}</code>
+    </div>
+  );
+}
+
+function LineContent({ line }: { line: DiffLine }) {
+  return (
+    <>
+      {line.spans
+        ? line.spans.map((span, i) => (
+            <span key={i} className={span.changed ? 'pwd-inline-change' : undefined}>
+              {span.text}
+            </span>
+          ))
+        : line.text}
+      {!line.newline && (
+        <span className="pwd-eol" title="文件末尾无换行">
+          {' '}
+          ↵缺失
+        </span>
+      )}
+    </>
+  );
+}
+
+// Both the rendered preview and navigation use the same bounded row representation.
+const previewCache = new WeakMap<DiffResult, DiffRow[]>();
+function previewRows(diff?: DiffResult): DiffRow[] {
+  if (!diff || 'reason' in diff) return [];
+  const cached = previewCache.get(diff);
+  if (cached) return cached;
+  const rows = diffRows(diff);
+  previewCache.set(diff, rows);
+  return rows;
+}
+
+const DiffPreview = memo(function DiffPreview({
+  diff,
+  layout,
+  activeHunk,
+}: {
+  diff: DiffResult;
+  layout: DiffLayout;
+  activeHunk?: number;
+}) {
+  const rows = previewRows(diff);
+  if ('reason' in diff) return <div className="pwd-unavailable">{diff.reason}，可展开原始快照。</div>;
+  if (!diff.plus && !diff.minus) return <div className="pwd-unavailable">快照内容没有行差异</div>;
+  const singleRow = (
+    before: DiffLine | undefined,
+    after: DiffLine | undefined,
+    kind: 'context' | 'added' | 'removed',
+    key: string,
+    hunk?: number,
+  ) => (
+    <div
+      className={`pwd-unified-row pwd-${kind}`}
+      key={key}
+      data-diff-hunk={hunk}
+      data-current={hunk !== undefined && hunk === activeHunk ? 'true' : undefined}
+    >
+      <span className="pwd-gutter">{before?.number}</span>
+      <span className="pwd-gutter">{after?.number}</span>
+      <span className="pwd-mark" aria-hidden="true">
+        {kind === 'added' ? '+' : kind === 'removed' ? '−' : ''}
+      </span>
+      <code>
+        <LineContent line={(after ?? before)!} />
+      </code>
+    </div>
+  );
+  const result = [];
+  const hunkStarts = new Set(diffHunkStarts(rows));
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const hunk = hunkStarts.has(i) ? i : undefined;
+    if (row.kind === 'gap' || row.kind === 'limit') {
+      result.push(
+        <div className="pwd-gap" key={i}>
+          {row.kind === 'limit' ? '差异预览已截断，可展开完整快照' : `⋯ ${row.count} 行未变更`}
+        </div>,
+      );
+    } else if (layout === 'split') {
+      result.push(
+        <div
+          className="pwd-split-row"
+          key={i}
+          data-diff-hunk={hunk}
+          data-current={hunk !== undefined && hunk === activeHunk ? 'true' : undefined}
+        >
+          <Side line={row.before} side="old" changed={row.kind === 'change'} />
+          <Side line={row.after} side="new" changed={row.kind === 'change'} />
+        </div>,
+      );
+    } else if (row.kind === 'context') {
+      result.push(singleRow(row.before, row.after, 'context', `${i}`));
+    } else {
+      const removed = [],
+        added = [];
+      const start = i;
+      for (; i < rows.length && rows[i].kind === 'change'; i++) {
+        const item = rows[i];
+        if (item.kind !== 'change') break;
+        if (item.before)
+          removed.push(
+            singleRow(item.before, undefined, 'removed', `${i}-old`, !removed.length ? start : undefined),
+          );
+        if (item.after)
+          added.push(
+            singleRow(
+              undefined,
+              item.after,
+              'added',
+              `${i}-new`,
+              !removed.length && !added.length ? start : undefined,
+            ),
+          );
+      }
+      result.push(...removed, ...added);
+      i--;
+    }
+  }
+  return (
+    <div
+      className="pwd-preview pi-line-diff"
+      data-layout={layout}
+      aria-label={layout === 'split' ? '双栏差异' : '单栏差异'}
+    >
+      {layout === 'split' && (
+        <div className="pwd-split-head">
+          <span>变更前</span>
+          <span>变更后</span>
+        </div>
+      )}
+      {result}
+    </div>
+  );
+});
+
+function Snapshot({ label, text }: { label: string; text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>{label}</summary>
+      {expanded && <pre className="pwb-output">{text || '空文件'}</pre>}
+    </details>
+  );
+}
+
+const ChangeCard = memo(function ChangeCard({
+  message,
+  diff,
+  layout,
+  collapsed,
+  current,
+  activeHunk,
+  onToggle,
+  onSelect,
+}: {
+  message: Message;
+  diff?: DiffResult;
+  layout: DiffLayout;
+  collapsed: boolean;
+  current: boolean;
+  activeHunk?: number;
+  onToggle: () => void;
+  onSelect?: () => void;
+}) {
+  return (
+    <article
+      className="pwb-card pwd-card"
+      data-change-id={message.id}
+      data-current={current ? 'true' : undefined}
+    >
+      <div className="pwd-card-top">
+        <button
+          className="pwd-card-toggle"
+          aria-label={(collapsed ? '展开' : '收起') + '变更 ' + message.file}
+          aria-expanded={!collapsed}
+          onClick={onToggle}
+        >
+          <span aria-hidden="true">{collapsed ? '›' : '⌄'}</span>
+          <Icon name="file" size={15} />
+          <strong title={message.file}>{message.file}</strong>
+        </button>
+        {diff ? (
+          'reason' in diff ? (
+            <small title={diff.reason}>行数未知</small>
+          ) : (
+            <Counts plus={diff.plus} minus={diff.minus} />
+          )
+        ) : (
+          <small>计算中…</small>
+        )}
+      </div>
+      <div className="pwd-card-meta">
+        {onSelect ? (
+          <button className="pwb-link" onClick={onSelect}>
+            查看此版本 ›
+          </button>
+        ) : (
+          <span className="pwb-proposal-status">
+            {isAppliedFileChange(message)
+              ? '已应用 · 快照缺失'
+              : message.applied === false
+                ? toolStatus(message) + ' · 未应用'
+                : message.error || message.outcome
+                  ? toolStatus(message) + ' · 未确认应用'
+                  : '结果待确认'}
+          </span>
+        )}
+        <time title={new Date(message.at).toLocaleString()}>
+          {new Date(message.at).toLocaleString('zh-CN', {
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          })}
+        </time>
+      </div>
+      {!collapsed && (
+        <div className="pwd-card-body">
+          {diff ? (
+            <DiffPreview diff={diff} layout={layout} activeHunk={activeHunk} />
+          ) : (
+            <div className="pwd-unavailable">正在计算差异…</div>
+          )}
+          {message.before !== undefined && <Snapshot label="查看变更前" text={message.before} />}
+          {message.after !== undefined && <Snapshot label="查看变更后" text={message.after} />}
+        </div>
+      )}
+    </article>
+  );
+});
+
+function TreeNodes({
+  nodes,
+  selected,
+  current,
+  onSelect,
+}: {
+  nodes: ChangeTreeNode[];
+  selected?: string;
+  current?: string;
+  onSelect: (path: string) => void;
+}) {
+  return (
+    <ul>
+      {nodes.map((node) => (
+        <li key={node.path}>
+          {node.file ? (
+            <button
+              title={node.path}
+              aria-pressed={node.path === selected}
+              aria-current={node.path === current ? 'location' : undefined}
+              onClick={() => onSelect(node.path)}
+            >
+              <Icon name="file" size={14} />
+              <span>{node.name}</span>
+            </button>
+          ) : (
+            <details open>
+              <summary title={node.path}>
+                <Icon name="folder" size={14} />
+                <span>{node.name}</span>
+              </summary>
+              <TreeNodes nodes={node.children} selected={selected} current={current} onSelect={onSelect} />
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type Props = {
+  messages: Message[];
+  scope: DiffScope;
+  turnId?: string;
+  onSessionChanges: () => void;
+  layout: DiffLayout;
+  treeOpen: boolean;
+  onScope: (scope: DiffScope) => void;
+  onLayout: (layout: DiffLayout) => void;
+  onTree: () => void;
+  folded: string[];
+  onFold: (ids: string[]) => void;
+  onSelect: (path: string, id: string) => void;
+};
+
+export function WorkbenchDiff({
+  messages,
+  scope,
+  turnId,
+  onSessionChanges,
+  layout,
+  treeOpen,
+  onScope,
+  onLayout,
+  onTree,
+  folded,
+  onFold,
+  onSelect,
+}: Props) {
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<string>();
+  const [active, setActive] = useState<{ id: string; hunk?: number }>();
+  const root = useRef<HTMLElement>(null);
+  const scrollRequested = useRef(false);
+  const turns = useMemo(() => changeTurns(messages), [messages]);
+  const latestTurnId = scope === 'latest' ? turns[0]?.id : undefined;
+  useEffect(() => {
+    setSelected(undefined);
+    setQuery('');
+    setActive(undefined);
+  }, [turnId, latestTurnId]);
+  const scoped = useMemo(
+    () =>
+      turnId ? turns.filter((turn) => turn.id === turnId) : scope === 'latest' ? turns.slice(0, 1) : turns,
+    [turns, scope, turnId],
+  );
+  const records = useMemo(() => scoped.flatMap((turn) => [...turn.changes, ...turn.proposals]), [scoped]);
+  const lookup = useSnapshotDiffs(records);
+  const filter = (message: Message) =>
+    !treeOpen ||
+    ((!selected || selected === message.file) &&
+      message.file!.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = records.filter(filter);
+  const visibleApplied = visible.filter(isAppliedFileChange);
+  const proposals = scoped.flatMap((turn) => turn.proposals.filter(filter).slice().reverse());
+  const navigation = [
+    ...scoped.flatMap((turn) => turn.changes.filter(filter).slice().reverse()),
+    ...proposals,
+  ].flatMap((message) => {
+    const starts = diffHunkStarts(previewRows(lookup(message)));
+    return (starts.length ? starts : [undefined]).map((hunk) => ({
+      id: message.id,
+      path: message.file,
+      hunk,
+    }));
+  });
+  const activeIndex = navigation.findIndex((item) => item.id === active?.id && item.hunk === active?.hunk);
+  const current = navigation[activeIndex];
+  const foldedIds = new Set(folded);
+  const allFolded = visible.length > 0 && visible.every((message) => foldedIds.has(message.id));
+  const tree = useMemo(
+    () =>
+      changeTree(
+        records
+          .map((message) => message.file!)
+          .filter((path) => path.toLowerCase().includes(query.trim().toLowerCase())),
+      ),
+    [records, query],
+  );
+  const changeScope = (next: DiffScope) => {
+    setSelected(undefined);
+    setQuery('');
+    setActive(undefined);
+    onScope(next);
+  };
+  const toggleAll = () => {
+    for (const message of visible) allFolded ? foldedIds.delete(message.id) : foldedIds.add(message.id);
+    onFold([...foldedIds]);
+  };
+  const navigateChange = (offset: -1 | 1) => {
+    const index = activeIndex < 0 ? (offset === 1 ? 0 : navigation.length - 1) : activeIndex + offset;
+    const target = navigation[index];
+    if (!target) return;
+    if (foldedIds.has(target.id)) onFold(folded.filter((id) => id !== target.id));
+    scrollRequested.current = true;
+    setActive(target);
+  };
+  useLayoutEffect(() => {
+    if (!scrollRequested.current || !current) return;
+    const card = Array.from(root.current?.querySelectorAll<HTMLElement>('.pwd-card') ?? []).find(
+      (element) => element.dataset.changeId === current.id,
+    );
+    if (!card) return;
+    const target =
+      current.hunk === undefined
+        ? card
+        : card.querySelector<HTMLElement>(`[data-diff-hunk="${current.hunk}"]`);
+    if (!target) return;
+    scrollRequested.current = false;
+    const treeNode = root.current?.querySelector<HTMLElement>('.pwd-tree button[aria-current="location"]');
+    for (let ancestor = treeNode?.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (ancestor instanceof HTMLDetailsElement) ancestor.open = true;
+      if (ancestor.classList.contains('pwd-tree')) break;
+    }
+    target.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [current, folded]);
+  const render = (items: Message[], applied: boolean) =>
+    items
+      .slice()
+      .reverse()
+      .map((message) => (
+        <ChangeCard
+          key={message.id}
+          message={message}
+          diff={lookup(message)}
+          layout={layout}
+          collapsed={foldedIds.has(message.id)}
+          current={current?.id === message.id}
+          activeHunk={current?.id === message.id ? current.hunk : undefined}
+          onToggle={() =>
+            onFold(
+              foldedIds.has(message.id) ? folded.filter((id) => id !== message.id) : [...folded, message.id],
+            )
+          }
+          onSelect={
+            applied && message.after !== undefined ? () => onSelect(message.file!, message.id) : undefined
+          }
+        />
+      ));
+  return (
+    <section
+      className="pwd-root"
+      aria-label="文件变更"
+      ref={root}
+      onKeyDown={(event) => {
+        if (!event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+        if (event.target instanceof HTMLInputElement) return;
+        event.preventDefault();
+        navigateChange(event.key === 'ArrowUp' ? -1 : 1);
+      }}
+    >
+      <div className="pwd-toolbar">
+        <div className="pwd-heading">
+          <strong>文件变更</strong>
+          <span className="pwd-visible-total" title="当前匹配的已应用变更，各工具写入快照的累积行数">
+            {visibleApplied.length} 项 <SnapshotTotal records={visibleApplied} lookup={lookup} />
+          </span>
+          <div className="pwd-segment" role="group" aria-label="变更范围">
+            {turnId ? (
+              <>
+                <button aria-pressed="true" disabled>
+                  指定轮次
+                </button>
+                <button onClick={onSessionChanges}>会话变更</button>
+              </>
+            ) : (
+              <>
+                <button aria-pressed={scope === 'latest'} onClick={() => changeScope('latest')}>
+                  上轮对话
+                </button>
+                <button aria-pressed={scope === 'all'} onClick={() => changeScope('all')}>
+                  全部
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <div className="pwd-actions">
+          <div className="pwd-segment pwd-navigation" role="group" aria-label="定位变更">
+            <button
+              aria-label="上一处变更"
+              title="上一处变更 (Alt+↑)"
+              disabled={!navigation.length || activeIndex === 0}
+              onClick={() => navigateChange(-1)}
+            >
+              ↑
+            </button>
+            <span aria-live="polite">
+              {activeIndex + 1}/{navigation.length}
+            </span>
+            <button
+              aria-label="下一处变更"
+              title="下一处变更 (Alt+↓)"
+              disabled={!navigation.length || activeIndex === navigation.length - 1}
+              onClick={() => navigateChange(1)}
+            >
+              ↓
+            </button>
+          </div>
+          <button onClick={toggleAll} disabled={!visible.length}>
+            {allFolded ? '展开全部' : '收起全部'}
+          </button>
+          <div className="pwd-segment" role="group" aria-label="差异布局">
+            <button aria-pressed={layout === 'unified'} onClick={() => onLayout('unified')}>
+              单栏
+            </button>
+            <button aria-pressed={layout === 'split'} onClick={() => onLayout('split')}>
+              双栏
+            </button>
+          </div>
+          <button
+            aria-label={treeOpen ? '隐藏文件树' : '显示文件树'}
+            title={treeOpen ? '隐藏文件树' : '显示文件树'}
+            aria-pressed={treeOpen}
+            onClick={() => {
+              if (treeOpen) {
+                setQuery('');
+                setSelected(undefined);
+              }
+              onTree();
+            }}
+          >
+            <Icon name="sidebar" size={16} />
+            <span>文件树</span>
+          </button>
+        </div>
+      </div>
+      <div className="pwd-content">
+        {treeOpen && (
+          <aside className="pwd-tree" aria-label="变更文件树">
+            <label>
+              <span>搜索文件</span>
+              <input
+                type="search"
+                aria-label="搜索变更文件"
+                placeholder="搜索路径"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setSelected(undefined);
+                  setActive(undefined);
+                }}
+              />
+            </label>
+            {selected && (
+              <button className="pwd-clear" onClick={() => setSelected(undefined)}>
+                显示所有匹配文件
+              </button>
+            )}
+            {tree.length > 0 ? (
+              <TreeNodes
+                nodes={tree}
+                selected={selected}
+                current={current?.path}
+                onSelect={(path) => {
+                  setSelected(selected === path ? undefined : path);
+                  setActive(undefined);
+                }}
+              />
+            ) : (
+              <small>没有匹配文件</small>
+            )}
+          </aside>
+        )}
+        <div className="pwd-list" data-read-file="diff:visible" data-review-diff="">
+          {scoped.map((turn, index) => {
+            const items = turn.changes.filter(filter);
+            if (!items.length && index > 0) return null;
+            const label =
+              !turnId && index === 0 ? '上轮对话' : turn.number ? `第 ${turn.number} 轮对话` : '历史快照';
+            return (
+              <section key={turn.id} className="pwd-turn" aria-label={label + '变更'}>
+                <header className="pwd-turn-heading">
+                  <strong>{label}</strong>
+                  <span className="pwd-turn-total" title="各工具写入快照的累积行数">
+                    <SnapshotTotal records={items} lookup={lookup} />
+                  </span>
+                </header>
+                {items.length ? (
+                  render(items, true)
+                ) : (
+                  <p className="pwd-empty">
+                    {selected || query ? '无匹配的已应用变更' : '本轮暂无已应用文件变更'}
+                  </p>
+                )}
+              </section>
+            );
+          })}
+          {!scoped.length && (
+            <p className="pwd-empty">{turnId ? '该轮对话已不存在或尚未载入' : '本次会话暂无文件变更'}</p>
+          )}
+          {proposals.length > 0 && (
+            <section>
+              <header className="pwd-turn-heading">
+                <strong>未应用或待确认的提案</strong>
+                <span>{proposals.length} 项</span>
+              </header>
+              {render(proposals.slice().reverse(), false)}
+            </section>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

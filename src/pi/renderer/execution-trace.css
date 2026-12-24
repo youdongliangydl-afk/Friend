@@ -1,0 +1,339 @@
+/* Lightweight, progressively disclosed tool trace. Keep receipts and file cards independently accessible. */
+.pi-tool-trace.pi-execution-trace {
+  border-bottom: 0;
+  padding-bottom: 0;
+  margin: 8px 0 16px;
+}
+.pi-execution-trace .pi-tool-trace-collapse > summary {
+  width: fit-content;
+  max-width: 100%;
+  gap: 6px;
+  padding: 5px 0;
+  font-size: 12px;
+}
+.pi-execution-trace .pi-tool-trace-collapse > summary::after,
+.pi-execution-trace .pi-trace-steps > summary::after {
+  flex: none;
+  content: '›';
+  font-size: 16px;
+  line-height: 1;
+  color: var(--pi-muted);
+}
+.pi-execution-trace .pi-trace-steps[open] > summary::after {
+  transform: rotate(90deg);
+}
+.pi-execution-trace .pi-tool-trace-body {
+  padding: 2px 0 2px 12px;
+  margin-left: 2px;
+}
+.pi-execution-trace .pi-trace-steps > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--pi-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  padding: 5px 0;
+  font-size: 12px;
+  list-style: none;
+}
+.pi-execution-trace .pi-trace-steps > summary[hidden] {
+  display: none;
+}
+.pi-execution-trace .pi-trace-heading {
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.pi-execution-trace summary::-webkit-details-marker {
+  display: none;
+}
+.pi-execution-trace .pi-trace-chronology {
+  min-width: 0;
+}
+.pi-execution-trace .pi-trace-chronology > .pi-tool-card[hidden] {
+  display: none;
+}
+.pi-execution-trace .pi-trace-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  padding: 0 0 4px;
+  color: var(--pi-muted);
+  font-size: 11px;
+}
+.pi-execution-trace .pi-trace-filter-row button {
+  flex: none;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--pi-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--pi-secondary);
+  font: inherit;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.pi-execution-trace .pi-trace-filter-row button:hover {
+  color: var(--pi-ink);
+  border-color: var(--pi-muted);
+}
+.pi-execution-trace .pi-trace-filter-row button[aria-pressed='true'] {
+  color: var(--pi-danger);
+  border-color: color-mix(in srgb, var(--pi-danger) 45%, var(--pi-line));
+  background: color-mix(in srgb, var(--pi-danger) 8%, transparent);
+}
+.pi-execution-trace .pi-trace-filter-row button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.pi-execution-trace .pi-tool-card > details > summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 0;
+}
+.pi-execution-trace .pi-tool-card {
+  margin: 0;
+}
+.pi-execution-trace .pi-tool-status {
+  color: var(--pi-muted);
+}
+.pi-execution-trace .pi-tool-card > details:not([open]) > summary::after {
+  transform: none;
+}
+.pi-execution-trace .pi-tool-target {
+  flex: 1 1 7em;
+}
+.pi-execution-trace .pi-trace-failed-target {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-execution-trace .pi-trace-failed-target > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: var(--pi-muted);
+  text-underline-offset: 2px;
+}
+.pi-execution-trace .pi-trace-failed-target:hover {
+  color: var(--pi-ink);
+}
+.pi-execution-trace .pi-trace-file {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+.pi-execution-trace .pi-trace-file > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: var(--pi-muted);
+  text-underline-offset: 2px;
+}
+.pi-execution-trace .pi-trace-file-delta {
+  flex: none;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--pi-muted);
+  text-underline-offset: 2px;
+}
+.pi-execution-trace .pi-trace-file:hover {
+  color: var(--pi-ink);
+}
+.pi-execution-trace .pi-tool-label {
+  flex: 0 1 auto;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pi-execution-trace .pi-tool-card.is-waiting .pi-tool-state {
+  color: var(--pi-brand);
+  font-weight: 600;
+}
+.pi-execution-trace .pi-delegated-card {
+  border: 0;
+  background: transparent;
+  margin: 3px 0 8px;
+}
+.pi-execution-trace .pi-delegated-main {
+  gap: 6px;
+  padding: 4px 0;
+}
+.pi-execution-trace .pi-delegated-main > .ui-icon {
+  color: var(--pi-muted);
+}
+.pi-execution-trace .pi-delegated-main > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 6px;
+}
+.pi-execution-trace .pi-delegated-main .pi-child-line {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+.pi-execution-trace .pi-delegated-main .pi-child-status {
+  max-width: 36%;
+  white-space: normal;
+}
+.pi-execution-trace .pi-delegated-card details {
+  padding: 0 0 0 22px;
+}
+.pi-execution-trace summary:focus-visible,
+.pi-execution-trace .pi-trace-file:focus-visible,
+.pi-execution-trace .pi-trace-failed-target:focus-visible,
+.pi-execution-trace .pi-trace-file-delta:focus-visible,
+.pi-execution-trace .pi-delegated-main:focus-visible,
+.pi-execution-trace .pi-copy-icon:focus-visible,
+.pi-turns button:focus-visible,
+.pi-jump-latest:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.pi-turns button[aria-current='location']::after {
+  width: 12px;
+  background: var(--pi-brand);
+  opacity: 1;
+}
+
+/* Reserve a narrow gutter for the reading rail, including at explicit full chat width. */
+.pi-scroll-shell:has(> .pi-turns) > .pi-chat-scroll {
+  padding-left: 16px;
+}
+.pi-side-chat .pi-scroll-shell:has(> .pi-turns) > .pi-chat-scroll {
+  padding-left: 0;
+}
+.pi-execution-trace .pi-tool-card .pi-raw-receipt:not([open]) > summary::after {
+  transform: none;
+}
+
+/* Small copy controls stay inline with muted labels and disclose feedback in place. */
+.pi-execution-trace .pi-trace-field-head,
+.pi-execution-trace .pi-trace-copy-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pi-execution-trace .pi-trace-field-head {
+  justify-content: space-between;
+  padding-right: 4px;
+}
+.pi-execution-trace .pi-trace-field-head > small,
+.pi-execution-trace .pi-trace-copy-row > small {
+  color: var(--pi-muted);
+  font-size: 11px;
+}
+.pi-execution-trace .pi-trace-field.is-error .pi-trace-field-head > small {
+  color: var(--pi-danger);
+}
+.pi-execution-trace .pi-trace-field.is-error .pi-tool-output {
+  border-color: color-mix(in srgb, var(--pi-danger) 35%, var(--pi-line));
+}
+.pi-execution-trace .pi-trace-truncated {
+  display: block;
+  margin: -4px 8px 8px;
+  color: var(--pi-muted);
+  font-size: 11px;
+}
+.pi-execution-trace .pi-trace-copy-row {
+  margin: 4px 8px 8px;
+  padding-right: 4px;
+}
+.pi-execution-trace .pi-trace-copy-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pi-secondary);
+  font-size: 11px;
+}
+.pi-execution-trace .pi-raw-receipt > summary {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  cursor: pointer;
+}
+.pi-execution-trace .pi-raw-receipt > summary > .pi-copy-control {
+  margin-left: auto;
+}
+.pi-copy-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+.pi-copy-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--pi-muted);
+  line-height: 1;
+  cursor: pointer;
+}
+.pi-copy-icon:hover {
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+}
+.pi-copy-icon.is-copied {
+  color: var(--pi-brand);
+}
+.pi-copy-icon.is-failed {
+  color: var(--pi-danger);
+}
+.pi-copy-status {
+  color: var(--pi-muted);
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.pi-copy-status:empty {
+  display: none;
+}
+.pi-copy-icon.is-copied + .pi-copy-status {
+  color: var(--pi-brand);
+}
+.pi-copy-icon.is-failed + .pi-copy-status {
+  color: var(--pi-danger);
+}

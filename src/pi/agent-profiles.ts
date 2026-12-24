@@ -1,0 +1,184 @@
+import type { Profile, Settings } from './shared';
+import { thinkingChoices } from './session-thinking';
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  prompt: string;
+  pinned: boolean;
+  builtin?: boolean;
+  profileId?: string;
+  choice?: string;
+}
+
+const defaults: ReadonlyArray<AgentProfile> = [
+  {
+    id: 'explore',
+    name: 'Explore',
+    prompt:
+      '负责探索和调查。先确认问题与范围，再有目的地搜索、阅读和比对已有信息。把事实、推断与待确认事项分开，提供可追溯的依据和简明结论。',
+    pinned: false,
+    builtin: true,
+  },
+  {
+    id: 'worker',
+    name: 'Worker',
+    prompt:
+      '负责执行和交付。理解目标与验收条件，按已有工作区的约定执行任务，并验证实际结果。遇到阻碍时说明影响和已完成的工作，交付清晰可复用的成果。',
+    pinned: false,
+    builtin: true,
+  },
+  {
+    id: 'verifier',
+    name: 'Verifier',
+    prompt:
+      '负责独立核验。按照明确的验收条件检查证据，必要时复现实验或检查结果。指出可复现的问题和缺失的证据，并区分已通过、未通过与无法验证的项目。',
+    pinned: false,
+    builtin: true,
+  },
+];
+
+export function defaultAgentProfiles() {
+  return defaults.map((agent) => ({ ...agent }));
+}
+
+export function getAgentProfiles(settings: Pick<Settings, 'agents'>): AgentProfile[] {
+  return settings.agents ?? defaultAgentProfiles();
+}
+
+const nameKey = (name: string) => name.normalize('NFKC').toLowerCase();
+const idPattern = /^[a-zA-Z0-9_-]{1,80}$/;
+const validOptional = (value: unknown) =>
+  typeof value === 'string' && value.length > 0 && value.length <= 160 && !/[\s\0]/.test(value);
+
+function normalize(input: unknown): AgentProfile {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('无效的 Agent 配置');
+  const row = input as Partial<AgentProfile>;
+  if (typeof row.id !== 'string' || !idPattern.test(row.id)) throw Error('Agent ID 无效');
+  if (
+    typeof row.name !== 'string' ||
+    !row.name.trim() ||
+    row.name.trim().length > 80 ||
+    /[\x00-\x1f\x7f]/.test(row.name)
+  )
+    throw Error('Agent 名称需为 1–80 个字符');
+  if (
+    typeof row.prompt !== 'string' ||
+    !row.prompt.trim() ||
+    row.prompt.length > 20000 ||
+    row.prompt.includes('\0')
+  )
+    throw Error('系统提示词需为 1–20000 个字符');
+  if (typeof row.pinned !== 'boolean') throw Error('Agent 置顶状态无效');
+  if (row.profileId !== undefined && !validOptional(row.profileId)) throw Error('Agent 模型无效');
+  if (row.choice !== undefined && (!validOptional(row.choice) || !row.profileId))
+    throw Error('Agent 思考模式无效');
+  const builtin = defaults.some((agent) => agent.id === row.id);
+  if (row.builtin !== undefined && row.builtin !== builtin) throw Error('无法更改 Agent 内置属性');
+  if (
+    Object.keys(row).some(
+      (key) => !['id', 'name', 'prompt', 'pinned', 'builtin', 'profileId', 'choice'].includes(key),
+    )
+  )
+    throw Error('包含不支持的 Agent 配置项');
+  return {
+    id: row.id,
+    name: row.name.trim(),
+    prompt: row.prompt.trim(),
+    pinned: row.pinned,
+    ...(builtin && { builtin: true }),
+    ...(row.profileId && { profileId: row.profileId }),
+    ...(row.choice && { choice: row.choice }),
+  };
+}
+
+function verifyNames(agents: AgentProfile[]) {
+  const seen = new Set<string>();
+  for (const agent of agents) {
+    const key = nameKey(agent.name);
+    if (seen.has(key) || defaults.some((item) => item.id !== agent.id && nameKey(item.name) === key))
+      throw Error('Agent 名称已存在');
+    seen.add(key);
+  }
+}
+
+/** Persisted bindings may be stale after a model is removed or locked. Validate shape independently. */
+export function validateAgentProfiles(input: unknown): AgentProfile[] {
+  if (!Array.isArray(input) || input.length > 100) throw Error('Agent 列表无效');
+  const agents = input.map(normalize);
+  const ids = new Set(agents.map((agent) => agent.id));
+  if (ids.size !== agents.length || defaults.some((agent) => !ids.has(agent.id)))
+    throw Error('Agent 列表无效');
+  verifyNames(agents);
+  return agents;
+}
+
+export function agentModelAvailable(profile?: Profile): profile is Profile {
+  return Boolean(
+    profile &&
+      !profile.locked &&
+      (profile.active || profile.id === 'environment' || profile.status === 'passed'),
+  );
+}
+
+function checkModel(settings: Pick<Settings, 'profiles'>, agent: AgentProfile, forSession: boolean) {
+  if (!agent.profileId && !forSession) return;
+  const profile = settings.profiles.find((profile) =>
+    agent.profileId ? profile.id === agent.profileId : profile.active,
+  );
+  if (!agentModelAvailable(profile)) throw Error('Agent 的模型不可用，请配置、测试或解锁模型');
+  if (agent.choice && !thinkingChoices(profile).includes(agent.choice))
+    throw Error('Agent 的思考模式不可用，请重新选择');
+}
+
+/** Resolve a saved template at conversation creation, using only the configured model profiles. */
+export function resolveAgentProfile(settings: Settings, id: string): AgentProfile {
+  const agent = getAgentProfiles(settings).find((item) => item.id === id);
+  if (!agent) throw Error('找不到 Agent');
+  checkModel(settings, agent, true);
+  return { ...agent };
+}
+
+export function saveAgentProfile(settings: Settings, input: unknown): AgentProfile[] {
+  const agent = normalize(input);
+  const agents = getAgentProfiles(settings);
+  const previous = agents.find((item) => item.id === agent.id);
+  // Allow pinning an existing template even after its model has been removed or locked.
+  const onlyPinChanged =
+    previous &&
+    previous.name === agent.name &&
+    previous.prompt === agent.prompt &&
+    previous.profileId === agent.profileId &&
+    previous.choice === agent.choice;
+  if (!onlyPinChanged) checkModel(settings, agent, false);
+  return validateAgentProfiles(
+    agents.some((item) => item.id === agent.id)
+      ? agents.map((item) => (item.id === agent.id ? agent : item))
+      : [...agents, agent],
+  );
+}
+
+export function removeAgentProfile(settings: Settings, id: string): AgentProfile[] {
+  const agents = getAgentProfiles(settings);
+  const target = agents.find((agent) => agent.id === id);
+  if (!target) throw Error('找不到 Agent');
+  if (target.builtin) throw Error('内置 Agent 可以恢复默认设置');
+  return agents.filter((agent) => agent.id !== id);
+}
+
+export function resetAgentProfile(settings: Settings, id: string): AgentProfile[] {
+  const original = defaults.find((agent) => agent.id === id);
+  if (!original) throw Error('只有内置 Agent 可以恢复默认设置');
+  return validateAgentProfiles(
+    getAgentProfiles(settings).map((agent) => (agent.id === id ? { ...original } : agent)),
+  );
+}
+
+export function agentFields(settings: Pick<Settings, 'agents'>) {
+  return getAgentProfiles(settings).map((agent) => ({
+    section: 'Agents' as const,
+    label: agent.name,
+    anchor: `agent-${agent.id}`,
+    terms: 'Agent 模板 智能体 ' + agent.name,
+  }));
+}

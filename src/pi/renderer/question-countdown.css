@@ -1,0 +1,27 @@
+.pi-question-policy {
+  width: 100%;
+  margin: 3px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  border-radius: 6px;
+  color: var(--pi-muted);
+  display: grid;
+  gap: 5px;
+}
+
+.pi-question-policy strong {
+  color: var(--pi-ink);
+}
+
+.pi-question-policy-countdown {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pi-question-countdown {
+  font-variant-numeric: tabular-nums;
+}

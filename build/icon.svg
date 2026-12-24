@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Friend">
+  <title>Friend</title>
+  <desc>向右上方微倾的扎啤杯，白色泡沫和两滴飞溅的酒液。</desc>
+  <rect x="64" y="64" width="896" height="896" rx="210" fill="#fff"/>
+  <g fill="#000" transform="translate(989 -18) scale(-1 1) rotate(-13 497 530)">
+    <!-- The negative space inside the handle stays open at small sizes. -->
+    <path d="M612 351H745Q857 351 857 463V611Q857 726 743 726H612V659H737Q790 659 790 606V469Q790 416 739 416H612Z"/>
+    <!-- The thick base and ribs of the glass use negative space. -->
+    <path d="M182 262H672L668 788Q668 855 601 855H253Q186 855 186 788Z"/>
+    <path d="M262 402V758M593 389V758" fill="none" stroke="#fff" stroke-width="40" stroke-linecap="round"/>
+    <path d="M427 495V758" stroke="#fff" stroke-width="38" stroke-linecap="round"/>
+    <circle cx="483" cy="370" r="20" fill="#fff"/>
+    <circle cx="505" cy="433" r="13" fill="#fff"/>
+    <!-- A wave breaking across the rim. -->
+    <path d="M204 335C139 326 141 252 211 252 Q231 252 247 257C258 201 326 183 379 213C427 152 529 164 557 218C645 186 719 264 650 302Q615 321 546 307C475 293 427 297 407 347L396 384C384 428 335 424 332 385L330 350Q327 312 278 330Z" stroke="#000" stroke-width="39" stroke-linejoin="round" fill="#fff"/>
+    <path d="M214 212 C184 209 163 204 160 186 C155 164 177 155 193 166Q211 178 221 199Q227 214 214 212Z"/>
+    <path d="M251 167C236 150 230 126 242 112C255 99 273 107 276 125Q278 144 266 166Q259 177 251 167Z"/>
+  </g>
+</svg>

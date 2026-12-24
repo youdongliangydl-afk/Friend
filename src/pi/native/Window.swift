@@ -1,0 +1,1088 @@
+import AppKit
+import Carbon.HIToolbox
+import CryptoKit
+import ApplicationServices
+
+// MARK: - 契约与限制
+
+private let maxDepth = 24
+private let maxNodes = 6000
+private let maxElements = 200
+private let maxValueChars = 4096
+private let maxLabelChars = 200
+private let maxInputBytes = 1_048_576
+private let maxTraversalSeconds: TimeInterval = 3.0
+private let maxCandidateWindows = 16
+
+private let attrRole = "AXRole"
+private let attrSubrole = "AXSubrole"
+private let attrRoleDescription = "AXRoleDescription"
+private let attrTitle = "AXTitle"
+private let attrDescription = "AXDescription"
+private let attrHelp = "AXHelp"
+private let attrValue = "AXValue"
+private let attrEnabled = "AXEnabled"
+private let attrHidden = "AXHidden"
+private let attrPosition = "AXPosition"
+private let attrSize = "AXSize"
+private let attrChildren = "AXChildren"
+private let attrIdentifier = "AXIdentifier"
+private let attrPlaceholder = "AXPlaceholderValue"
+private let attrSelectedText = "AXSelectedText"
+private let attrSelectedTextRange = "AXSelectedTextRange"
+private let attrFocusedWindow = "AXFocusedWindow"
+private let attrWindows = "AXWindows"
+private let attrModal = "AXModal"
+
+private let pressableRoles: Set<String> = [
+    "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+    "AXLink", "AXRow", "AXMenuItem", "AXMenuBarItem", "AXDisclosureTriangle",
+    "AXCell", "AXTab", "AXScrollBar"
+]
+
+private let editableRoles: Set<String> = [
+    "AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"
+]
+
+private let excludedRoles: Set<String> = [
+    "AXGroup", "AXSplitGroup", "AXLayoutArea", "AXLayoutItem",
+    "AXScrollArea", "AXUnknown", "AXToolbar", "AXImage", "AXWindow", "AXTabGroup"
+]
+
+private struct Failure: Error {
+    let message: String
+}
+
+private func fail(_ message: String) -> Failure {
+    Failure(message: message)
+}
+
+// MARK: - 稳定哈希
+
+private struct StableHash {
+    private var h: UInt64 = 0xcbf29ce484222325
+
+    mutating func add(_ s: String) {
+        for b in s.utf8 {
+            h ^= UInt64(b)
+            h = h &* 0x100000001b3
+        }
+        h ^= 0xff
+        h = h &* 0x100000001b3
+    }
+
+    mutating func add(_ v: Int) {
+        add(String(v))
+    }
+
+    func hex() -> String {
+        let s = String(h, radix: 16)
+        return String(repeating: "0", count: max(0, 16 - s.count)) + s
+    }
+}
+
+private func fixed2(_ v: CGFloat) -> Int {
+    Int((v * 100).rounded())
+}
+
+private func logicalPoints(_ v: CGFloat) -> Double {
+    (Double(v) * 100).rounded() / 100
+}
+
+private func clip(_ s: String, _ limit: Int) -> String {
+    if s.count <= limit { return s }
+    return String(s.prefix(limit)) + "…"
+}
+
+private func firstNonEmpty(_ values: [String]) -> String {
+    for v in values {
+        let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { return t }
+    }
+    return ""
+}
+
+// MARK: - AX 读取工具
+
+private func axCopy(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
+    var raw: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &raw) == .success else { return nil }
+    return raw
+}
+
+private func axElement(_ raw: CFTypeRef) -> AXUIElement {
+    unsafeBitCast(raw, to: AXUIElement.self)
+}
+
+private func axString(_ el: AXUIElement, _ attr: String) -> String? {
+    guard let raw = axCopy(el, attr) else { return nil }
+    if let s = raw as? String { return s }
+    if let n = raw as? NSNumber { return n.stringValue }
+    return nil
+}
+
+private func axBool(_ el: AXUIElement, _ attr: String) -> Bool? {
+    guard let raw = axCopy(el, attr) else { return nil }
+    if let n = raw as? NSNumber { return n.boolValue }
+    return nil
+}
+
+private func axChildren(_ el: AXUIElement) -> [AXUIElement] {
+    guard let raw = axCopy(el, attrChildren) else { return [] }
+    return (raw as? [AXUIElement]) ?? []
+}
+
+private func axPoint(_ el: AXUIElement, _ attr: String) -> CGPoint? {
+    guard let raw = axCopy(el, attr), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+    let v = unsafeBitCast(raw, to: AXValue.self)
+    var p = CGPoint.zero
+    return AXValueGetValue(v, .cgPoint, &p) ? p : nil
+}
+
+private func axSize(_ el: AXUIElement, _ attr: String) -> CGSize? {
+    guard let raw = axCopy(el, attr), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+    let v = unsafeBitCast(raw, to: AXValue.self)
+    var s = CGSize.zero
+    return AXValueGetValue(v, .cgSize, &s) ? s : nil
+}
+
+private func axRange(_ el: AXUIElement, _ attr: String) -> CFRange? {
+    guard let raw = axCopy(el, attr), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
+    let v = unsafeBitCast(raw, to: AXValue.self)
+    var r = CFRange(location: 0, length: 0)
+    return AXValueGetValue(v, .cfRange, &r) ? r : nil
+}
+
+private func axSettable(_ el: AXUIElement, _ attr: String) -> Bool {
+    var settable = DarwinBoolean(false)
+    let err = AXUIElementIsAttributeSettable(el, attr as CFString, &settable)
+    return err == .success && settable.boolValue
+}
+
+private func axActions(_ el: AXUIElement) -> [String] {
+    var names: CFArray?
+    let err = AXUIElementCopyActionNames(el, &names)
+    guard err == .success, let names = names else { return [] }
+    return (names as? [String]) ?? []
+}
+
+// MARK: - 目标应用与窗口
+
+private struct TargetApp {
+    let pid: pid_t
+    let bundleId: String
+    let name: String
+}
+
+private struct WindowInfo {
+    let element: AXUIElement
+    let title: String
+    let fingerprint: String
+}
+
+private func isBlockedApp(bundleId: String, name: String, url: URL?) -> Bool {
+    let bid = bundleId.lowercased()
+    let nm = name.lowercased()
+    let path = url?.resolvingSymlinksInPath().path.lowercased() ?? ""
+
+    if let own = Bundle.main.bundleIdentifier?.lowercased(), !own.isEmpty, bid == own {
+        return true
+    }
+    let nameTokens: [String] = [
+        "password", "passcode", "passphrase", "keychain", "security agent", "securityagent",
+        "loginwindow", "login window", "screen saver", "screensaver", "lock screen",
+        "lockscreen", "system settings", "system preferences", "1password", "onepassword",
+        "bitwarden", "lastpass", "dashlane", "keepass", "enpass", "roboform",
+        "nordpass", "proton pass", "protonpass", "strongbox", "authenticator", "friend", "forest",
+        "密码", "口令", "钥匙串", "安全代理", "登录窗口", "锁屏", "系统设置",
+        "系统偏好", "偏好设置", "系统安全", "森林"
+    ]
+    if nameTokens.contains(where: { nm.contains($0) }) { return true }
+
+    let pathTokens: [String] = [
+        "/securityagent.app", "/loginwindow.app", "/screensaverengine.app",
+        "/system settings.app", "/system preferences.app", "/passwords.app",
+        "/keychain access.app", "/systemuiserver.app", "/friend.app", "/forest.app", "/forest pi.app",
+        "/openandsavepanel"
+    ]
+    if pathTokens.contains(where: { path.contains($0) }) { return true }
+    return false
+}
+
+private func targetApp(expectedPid: pid_t?) throws -> TargetApp {
+    let chosen: NSRunningApplication?
+    if let pid = expectedPid {
+        chosen = NSRunningApplication(processIdentifier: pid)
+    } else {
+        chosen = NSWorkspace.shared.frontmostApplication
+    }
+    guard let app = chosen else { throw fail("目标应用已退出，请重新选择。") }
+    let pid = app.processIdentifier
+    guard pid > 0, !app.isTerminated, app.isFinishedLaunching else {
+        throw fail("目标应用尚未就绪")
+    }
+    guard app.activationPolicy == .regular else {
+        throw fail("当前应用不是普通图形界面应用")
+    }
+    guard let bid = app.bundleIdentifier, !bid.isEmpty else {
+        throw fail("当前应用不受支持")
+    }
+    let name = app.localizedName ?? bid
+    guard allowsComputerApp(bid), !isBlockedApp(bundleId: bid, name: name, url: app.bundleURL) else {
+        throw fail("当前应用属于受保护或敏感界面")
+    }
+    return TargetApp(pid: pid, bundleId: bid, name: name)
+}
+
+private func isSheetLike(_ role: String, _ subrole: String) -> Bool {
+    if role == "AXSheet" || role == "AXDialog" { return true }
+    if subrole == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog" { return true }
+    return false
+}
+
+private func isSecureElement(_ el: AXUIElement, role: String, subrole: String) -> Bool {
+    let r = role.lowercased()
+    let s = subrole.lowercased()
+    if r == "axsecuretextfield" || s == "axsecuretextfield" { return true }
+    for key in ["secure", "password", "passcode", "passphrase", "keychain", "secret", "credential"] {
+        if r.contains(key) || s.contains(key) { return true }
+    }
+    let meta = [
+        axString(el, attrRoleDescription) ?? "",
+        axString(el, attrTitle) ?? "",
+        axString(el, attrDescription) ?? "",
+        axString(el, attrPlaceholder) ?? "",
+        axString(el, attrHelp) ?? "",
+        axString(el, attrIdentifier) ?? ""
+    ].joined(separator: " ").lowercased()
+    let keys = [
+        "password", "passcode", "passphrase", "secure", "keychain", "secret",
+        "token", "credential", "密码", "口令", "安全", "密钥", "钥匙串", "验证码", "解锁"
+    ]
+    for key in keys {
+        if meta.contains(key) { return true }
+    }
+    return false
+}
+
+private func windowFingerprint(_ win: AXUIElement, pid: pid_t, role: String, subrole: String, title: String, pos: CGPoint, size: CGSize) -> String {
+    var h = StableHash()
+    h.add("w2")
+    h.add(Int(windowNumber(pid: pid, frame: CGRect(origin: pos, size: size)) ?? 0))
+    h.add(Int(pid))
+    h.add(role)
+    h.add(subrole)
+    h.add(title)
+    h.add(fixed2(pos.x))
+    h.add(fixed2(pos.y))
+    h.add(fixed2(size.width))
+    h.add(fixed2(size.height))
+    return "win-" + h.hex()
+}
+
+private func ensureNoSheet(appEl: AXUIElement) throws {
+    if let rawWins = axCopy(appEl, attrWindows), let wins = rawWins as? [AXUIElement] {
+        for w in wins {
+            if axBool(w, attrHidden) == true { continue }
+            let wr = axString(w, attrRole) ?? ""
+            let ws = axString(w, attrSubrole) ?? ""
+            if isSheetLike(wr, ws) {
+                throw fail("已屏蔽对话框或表单窗口")
+            }
+        }
+    }
+}
+
+private func validateWindow(_ win: AXUIElement, appPid: pid_t) throws -> WindowInfo {
+    let role = axString(win, attrRole) ?? ""
+    let subrole = axString(win, attrSubrole) ?? ""
+    if isSheetLike(role, subrole) || role != "AXWindow" {
+        throw fail("已屏蔽对话框或表单窗口")
+    }
+    if subrole != "AXStandardWindow" && subrole != "AXDesktopWindow" && !subrole.isEmpty {
+        throw fail("已屏蔽对话框或表单窗口")
+    }
+    if axBool(win, "AXMinimized") == true { throw fail("目标窗口已最小化，已暂停操作。") }
+    if axBool(win, attrHidden) == true || axBool(win, attrModal) == true {
+        throw fail("已屏蔽对话框或表单窗口")
+    }
+    for child in axChildren(win) {
+        if axBool(child, attrHidden) == true { continue }
+        let cr = axString(child, attrRole) ?? ""
+        let csr = axString(child, attrSubrole) ?? ""
+        if isSheetLike(cr, csr) {
+            throw fail("已屏蔽对话框或表单窗口")
+        }
+    }
+    let title = axString(win, attrTitle) ?? ""
+    let titleLower = title.lowercased()
+    let blockedTitles = ["loginwindow", "登录窗口", "锁屏", "screen locked"]
+    if blockedTitles.contains(where: { titleLower.contains($0) }) {
+        throw fail("已屏蔽登录或锁屏界面")
+    }
+    let pos = axPoint(win, attrPosition) ?? .zero
+    let size = axSize(win, attrSize) ?? .zero
+    let fp = windowFingerprint(win, pid: appPid, role: role, subrole: subrole, title: title, pos: pos, size: size)
+    return WindowInfo(element: win, title: title, fingerprint: fp)
+}
+
+private func focusedWindow(appPid: pid_t, requireNoSheet: Bool = true) throws -> WindowInfo {
+    let appEl = AXUIElementCreateApplication(appPid)
+    _ = AXUIElementSetMessagingTimeout(appEl, 1.5)
+    guard let raw = axCopy(appEl, attrFocusedWindow) ?? axCopy(appEl, "AXMainWindow") else {
+        throw fail("未找到当前聚焦窗口")
+    }
+    let win = axElement(raw)
+    _ = AXUIElementSetMessagingTimeout(win, 1.5)
+    let info = try validateWindow(win, appPid: appPid)
+    if requireNoSheet { try ensureNoSheet(appEl: appEl) }
+    return info
+}
+
+// Resolve a specific background window by its fingerprint. Never activates the app.
+private func matchingWindow(appPid: pid_t, windowFp: String) throws -> WindowInfo {
+    let appEl = AXUIElementCreateApplication(appPid)
+    _ = AXUIElementSetMessagingTimeout(appEl, 1.5)
+    guard let rawWins = axCopy(appEl, attrWindows), let wins = rawWins as? [AXUIElement] else {
+        throw fail("窗口指纹不匹配")
+    }
+    try ensureNoSheet(appEl: appEl)
+    var found: WindowInfo?
+    for w in wins {
+        _ = AXUIElementSetMessagingTimeout(w, 1.5)
+        guard let info = try? validateWindow(w, appPid: appPid), info.fingerprint == windowFp else { continue }
+        if found != nil { throw fail("窗口标识不唯一") }
+        found = info
+    }
+    guard let win = found else { throw fail("窗口指纹不匹配") }
+    return win
+}
+
+private func verifiedWindow(_ window: AXUIElement, appPid: pid_t) throws -> WindowInfo {
+    let appEl = AXUIElementCreateApplication(appPid)
+    _ = AXUIElementSetMessagingTimeout(appEl, 1.5)
+    guard let rawWins = axCopy(appEl, attrWindows), let wins = rawWins as? [AXUIElement],
+          wins.contains(where: { CFEqual($0, window) }) else {
+        throw fail("窗口指纹不匹配")
+    }
+    return try validateWindow(window, appPid: appPid)
+}
+
+private func resolveWindow(appPid: pid_t, windowFp: String?) throws -> WindowInfo {
+    if let fp = windowFp, !fp.isEmpty {
+        return try matchingWindow(appPid: appPid, windowFp: fp)
+    }
+    return try focusedWindow(appPid: appPid)
+}
+
+private func safeCandidateWindows(appPid: pid_t, bundleId: String) -> [WindowInfo] {
+    let appEl = AXUIElementCreateApplication(appPid)
+    _ = AXUIElementSetMessagingTimeout(appEl, 1.5)
+    guard let rawWins = axCopy(appEl, attrWindows), let wins = rawWins as? [AXUIElement] else { return [] }
+    var result: [WindowInfo] = []
+    let deadline = ProcessInfo.processInfo.systemUptime + 2.0
+    for w in wins.prefix(32) {
+        if result.count >= maxCandidateWindows || ProcessInfo.processInfo.systemUptime > deadline { break }
+        _ = AXUIElementSetMessagingTimeout(w, 1.5)
+        guard let info = try? validateWindow(w, appPid: appPid) else { continue }
+        let collected = collectElements(win: w, bundleId: bundleId, pid: appPid, windowFp: info.fingerprint)
+        if collected.blocked || collected.timedOut { continue }
+        result.append(info)
+    }
+    return result
+}
+
+// MARK: - 控件策略
+
+private func isPressAllowed(role: String, candidates: [String], identifier: String, bundleId: String) -> Bool {
+    _ = bundleId
+    guard pressableRoles.contains(role) else { return false }
+    let meta = (candidates + [identifier]).joined(separator: " ").lowercased()
+    let denied = [
+        "password", "passcode", "passphrase", "keychain", "secure",
+        "unlock", "authorize", "密码", "口令", "钥匙串", "安全", "解锁", "授权"
+    ]
+    if denied.contains(where: { meta.contains($0) }) { return false }
+    return true
+}
+
+// MARK: - 控件收集
+
+private struct ElementRecord {
+    let id: String
+    let role: String
+    let label: String
+    let value: String?
+    let canPress: Bool
+    let canSet: Bool
+    let element: AXUIElement
+    let position: CGPoint
+    let size: CGSize
+    var relCenter: CGPoint?
+}
+
+private struct CollectResult {
+    let elements: [ElementRecord]
+    let blocked: Bool
+    let timedOut: Bool
+}
+
+private func makeRecord(_ el: AXUIElement, role: String, subrole: String, bundleId: String, pid: pid_t, windowFp: String) -> ElementRecord? {
+    makeRecordCore(el, role: role, subrole: subrole, bundleId: bundleId, pid: pid, windowFp: windowFp, prefiltered: false)
+}
+
+private func makeRecordCore(_ el: AXUIElement, role: String, subrole: String, bundleId: String, pid: pid_t, windowFp: String, prefiltered: Bool) -> ElementRecord? {
+    if !prefiltered {
+        if axBool(el, attrHidden) == true { return nil }
+        if isSecureElement(el, role: role, subrole: subrole) { return nil }
+    }
+    guard let pos = axPoint(el, attrPosition),
+          let size = axSize(el, attrSize),
+          size.width > 0, size.height > 0 else {
+        return nil
+    }
+    let title = axString(el, attrTitle) ?? ""
+    let desc = axString(el, attrDescription) ?? ""
+    let placeholder = axString(el, attrPlaceholder) ?? ""
+    let help = axString(el, attrHelp) ?? ""
+    let identifier = axString(el, attrIdentifier) ?? ""
+    let rawValue = axString(el, attrValue)
+    let valueText = rawValue ?? ""
+
+    var label = firstNonEmpty([title, desc, placeholder])
+    if label.isEmpty {
+        if role == "AXStaticText" {
+            label = firstNonEmpty([valueText])
+        } else if role == "AXTextArea" || role == "AXTextField" {
+            label = firstNonEmpty([help])
+        } else if pressableRoles.contains(role) {
+            label = firstNonEmpty([valueText, help])
+        } else {
+            label = firstNonEmpty([help, valueText])
+        }
+    }
+    if label.isEmpty {
+        label = firstNonEmpty([axString(el, attrRoleDescription) ?? ""])
+    }
+    label = clip(label, maxLabelChars)
+
+    let enabled = axBool(el, attrEnabled) ?? true
+    let candidates = [title, desc, valueText]
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+
+    let pressAllowed = isPressAllowed(role: role, candidates: candidates, identifier: identifier, bundleId: bundleId)
+    let canPress = pressAllowed && enabled && axActions(el).contains("AXPress")
+
+    var canSet = false
+    if editableRoles.contains(role), enabled, axSettable(el, attrValue) {
+        canSet = true
+        if role == "AXTextArea" {
+            canSet = canSet && axSettable(el, attrSelectedText) && axSettable(el, attrSelectedTextRange)
+        }
+    }
+
+    var shownValue: String?
+    if let rawValue = rawValue {
+        let textRole = role == "AXTextArea" || role == "AXTextField" || role == "AXComboBox"
+        if textRole {
+            shownValue = clip(rawValue, maxValueChars)
+        } else if !rawValue.isEmpty && rawValue != label {
+            shownValue = clip(rawValue, maxValueChars)
+        }
+    }
+
+    var h = StableHash()
+    h.add("e1")
+    h.add(Int(pid))
+    h.add(windowFp)
+    h.add(role)
+    h.add(subrole)
+    h.add(title)
+    h.add(desc)
+    h.add(placeholder)
+    h.add(help)
+    h.add(identifier)
+    h.add(rawValue == nil ? "0" : "1")
+    h.add(valueText)
+    h.add(fixed2(pos.x))
+    h.add(fixed2(pos.y))
+    h.add(fixed2(size.width))
+    h.add(fixed2(size.height))
+    let id = "el-" + h.hex()
+
+    return ElementRecord(
+        id: id, role: role, label: label, value: shownValue,
+        canPress: canPress, canSet: canSet, element: el,
+        position: pos, size: size, relCenter: nil
+    )
+}
+
+private func collectElements(win: AXUIElement, bundleId: String, pid: pid_t, windowFp: String) -> CollectResult {
+    var out: [ElementRecord] = []
+    var visited = 0
+    var blocked = false
+    var timedOut = false
+    let deadline = ProcessInfo.processInfo.systemUptime + maxTraversalSeconds
+    let winPos = axPoint(win, attrPosition) ?? .zero
+
+    func expired() -> Bool {
+        ProcessInfo.processInfo.systemUptime > deadline
+    }
+
+    func walk(_ el: AXUIElement, depth: Int) {
+        if blocked || timedOut { return }
+        if expired() {
+            timedOut = true
+            return
+        }
+        if depth > maxDepth || visited >= maxNodes { return }
+        visited += 1
+        if axBool(el, attrHidden) == true { return }
+        let role = axString(el, attrRole) ?? ""
+        let subrole = axString(el, attrSubrole) ?? ""
+        if isSheetLike(role, subrole) {
+            blocked = true
+            return
+        }
+        if isSecureElement(el, role: role, subrole: subrole) { blocked=true;return }
+        let children = axChildren(el)
+        if !excludedRoles.contains(role), out.count < maxElements {
+            if var rec = makeRecordCore(el, role: role, subrole: subrole, bundleId: bundleId, pid: pid, windowFp: windowFp, prefiltered: true) {
+                rec.relCenter = CGPoint(
+                    x: rec.position.x + rec.size.width / 2 - winPos.x,
+                    y: rec.position.y + rec.size.height / 2 - winPos.y
+                )
+                out.append(rec)
+            }
+        }
+        if depth < maxDepth {
+            for child in children {
+                walk(child, depth: depth + 1)
+                if blocked || timedOut || visited >= maxNodes { break }
+            }
+        }
+    }
+
+    for child in axChildren(win) {
+        walk(child, depth: 1)
+        if blocked || timedOut || visited >= maxNodes { break }
+    }
+    return CollectResult(elements: out, blocked: blocked, timedOut: timedOut)
+}
+
+private func resolveElement(collected: CollectResult, id: String) throws -> ElementRecord {
+    if collected.blocked {
+        throw fail("已屏蔽对话框或表单窗口")
+    }
+    if collected.timedOut {
+        throw fail("界面元素读取超时")
+    }
+    let matches = collected.elements.filter { $0.id == id }
+    if matches.isEmpty {
+        throw fail("控件已变化或不存在")
+    }
+    if matches.count > 1 {
+        throw fail("控件标识不唯一")
+    }
+    return matches[0]
+}
+
+private func reverifyElement(_ el: AXUIElement, expectedId: String, windowFp: String, bundleId: String, pid: pid_t) throws -> ElementRecord {
+    let role = axString(el, attrRole) ?? ""
+    let subrole = axString(el, attrSubrole) ?? ""
+    guard let fresh = makeRecord(el, role: role, subrole: subrole, bundleId: bundleId, pid: pid, windowFp: windowFp),
+          fresh.id == expectedId else {
+        throw fail("控件已变化或不存在")
+    }
+    return fresh
+}
+
+// MARK: - 输入解析
+
+private struct Request {
+    let action: String
+    let input:[String:Any]
+    let pid: pid_t?
+    let window: String?
+    let element: String?
+    let text: String?
+}
+
+private func optionalString(_ dict: [String: Any], _ key: String) throws -> String? {
+    guard let v = dict[key], !(v is NSNull) else { return nil }
+    guard let s = v as? String else { throw fail("参数格式无效") }
+    return s
+}
+
+private var bridge:FriendBridge?
+private func checkHost() throws {
+    if let bridge=bridge,!bridge.connected {throw fail("已停止本次操作")}
+}
+private func parseRequest() throws -> Request {
+    let data:Data
+    if let bridge=bridge {
+        guard let request=bridge.request() else {throw fail("未收到请求")}
+        data=request
+    } else {data=FileHandle.standardInput.readDataToEndOfFile()}
+    if data.isEmpty { throw fail("缺少输入") }
+    if data.count > maxInputBytes { throw fail("输入过大") }
+    let obj: Any
+    do {
+        obj = try JSONSerialization.jsonObject(with: data, options: [])
+    } catch {
+        throw fail("输入格式无效")
+    }
+    guard let dict = obj as? [String: Any] else {
+        throw fail("输入格式无效")
+    }
+    guard let action = dict["action"] as? String, !action.isEmpty else {
+        throw fail("缺少操作类型")
+    }
+    var pid: pid_t?
+    if let rawPid = dict["pid"], !(rawPid is NSNull) {
+        guard CFGetTypeID(rawPid as AnyObject) != CFBooleanGetTypeID(),
+              let num = rawPid as? NSNumber else {
+            throw fail("进程标识无效")
+        }
+        let d = num.doubleValue
+        let i = num.intValue
+        guard Double(i) == d, i > 0, i <= Int(Int32.max) else {
+            throw fail("进程标识无效")
+        }
+        pid = pid_t(i)
+    }
+    return Request(
+        action: action,
+        input:dict,
+        pid: pid,
+        window: try optionalString(dict, "window"),
+        element: try optionalString(dict, "element"),
+        text: try optionalString(dict, "text")
+    )
+}
+
+// MARK: - 操作实现
+
+// Match the complete AX title before reading any controls. A duplicate,
+// incomplete enumeration or unverified window must not fall back to the foreground.
+private func exactWindow(pid: pid_t, title: String) throws -> WindowInfo {
+    let application = AXUIElementCreateApplication(pid)
+    _ = AXUIElementSetMessagingTimeout(application, 1.5)
+    guard !title.isEmpty, title.count <= 300,
+          let candidates = axCopy(application,attrWindows) as? [AXUIElement],
+          candidates.count <= 64 else { throw fail("无法核对指定窗口") }
+    let matches = candidates.filter { axString($0,attrTitle) == title }
+    guard matches.count == 1, let candidate = matches.first else {throw fail("找不到唯一匹配的窗口")}
+    let verified = try validateWindow(candidate, appPid:pid)
+    guard verified.title == title else { throw fail("窗口标题已变化") }
+    return verified
+}
+
+private func handleInspect(_ req: Request) throws -> [String: Any] {
+    let front = try targetApp(expectedPid: req.pid)
+    let requestedBundle = req.input["bundleId"] as? String
+    if let bundle = requestedBundle, front.bundleId != bundle {
+        throw fail("应用已变化，请重新选择。")
+    }
+    let multiWindow = req.pid != nil && requestedBundle != nil
+    let win: WindowInfo
+    let exactTitle = req.input["exactTitle"] as? String
+    if req.input["exactTitle"] != nil {
+        guard multiWindow, let title = exactTitle, req.window == nil else {throw fail("缺少目标窗口")}
+        win = try exactWindow(pid: front.pid, title:title)
+    } else if let token = req.window, !token.isEmpty {
+        win = try matchingWindow(appPid: front.pid, windowFp: token)
+    } else {
+        win = try focusedWindow(appPid: front.pid, requireNoSheet: !multiWindow)
+    }
+    let collected = collectElements(win: win.element, bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint)
+    if collected.blocked { throw fail("已屏蔽对话框或表单窗口") }
+    if collected.timedOut { throw fail("界面元素读取超时") }
+    try ensureContext(expectedPid:front.pid,windowFp:win.fingerprint)
+    let winPos = axPoint(win.element, attrPosition) ?? .zero
+    let winSize = axSize(win.element, attrSize) ?? .zero
+    let elements: [[String: Any]] = collected.elements.map { rec in
+        var d: [String: Any] = [
+            "id": rec.id,
+            "role": rec.role,
+            "label": rec.label,
+            "canPress": rec.canPress,
+            "canSet": rec.canSet && rec.role=="AXTextArea"
+        ]
+        if let v = rec.value { d["value"] = v }
+        if let c = rec.relCenter {
+            d["x"] = logicalPoints(c.x)
+            d["y"] = logicalPoints(c.y)
+        }
+        return d
+    }
+    var result: [String: Any] = [
+        "app": front.name,
+        "edited": axBool(win.element,"AXEdited") ?? false,
+        "bundleId": front.bundleId,
+        "pid": Int(front.pid),
+        "window": win.fingerprint,
+        "targetId": SHA256.hash(data:Data((front.bundleId + "\u{0}" + (axString(win.element, "AXDocument") ?? win.fingerprint)).utf8)).map { String(format:"%02x",$0) }.joined(),
+        "title": win.title,
+        "bounds": [
+            "x": logicalPoints(winPos.x),
+            "y": logicalPoints(winPos.y),
+            "width": logicalPoints(winSize.width),
+            "height": logicalPoints(winSize.height)
+        ],
+        "elements": elements
+    ]
+    if let title = exactTitle {
+        let checked = try exactWindow(pid:front.pid, title:title)
+        guard checked.fingerprint == win.fingerprint, CFEqual(checked.element,win.element) else {
+            throw fail("目标窗口已变化")
+        }
+        result["exactTitle"] = true
+    } else if multiWindow {
+        let candidates = safeCandidateWindows(appPid: front.pid, bundleId: front.bundleId)
+        result["windows"] = candidates.map { ["window": $0.fingerprint, "title": $0.title] }
+    }
+    return result
+}
+
+private func ensureContext(expectedPid: pid_t, windowFp: String) throws {
+    try checkHost()
+    _ = try targetApp(expectedPid: expectedPid)
+    _ = try resolveWindow(appPid: expectedPid, windowFp: windowFp)
+}
+
+// Yield to the user. Never raise or re-activate a window to continue an action.
+private func requireBackground(_ pid: pid_t) throws {
+    guard let current = NSWorkspace.shared.frontmostApplication,
+          let target = NSRunningApplication(processIdentifier: pid),
+          current.processIdentifier != pid, !target.isActive, !target.isTerminated else {
+        throw fail("你正在使用目标应用，已暂停操作。请等待用户允许继续，不要重试或切换前台。")
+    }
+}
+
+// For controls, resolve the virtual pointer in the target app's own AX tree.
+// A submitted press is never followed by a second, speculative click.
+func pressAtPoint(_ item: AXUIElement, window: AXUIElement, pid: pid_t, validate: () throws -> Void) throws -> Bool {
+    let role = axString(item, attrRole) ?? ""
+    let subrole = axString(item, attrSubrole) ?? ""
+    guard !isSecureElement(item, role: role, subrole: subrole) else { throw fail("已屏蔽安全输入区域") }
+    guard pressableRoles.contains(role), axActions(item).contains("AXPress") else { return false }
+    let app = try targetApp(expectedPid: pid)
+    let current = try verifiedWindow(window, appPid: pid)
+    guard let rec = makeRecord(item, role: role, subrole: subrole, bundleId: app.bundleId,
+                               pid: pid, windowFp: current.fingerprint), rec.canPress
+    else { throw fail("该位置的控件不允许操作") }
+    try validate()
+    guard AXUIElementPerformAction(item, "AXPress" as CFString) == .success else {
+        throw fail("后台点按未确认，请核对结果，不要重复点击。")
+    }
+    return true
+}
+
+private func handlePress(_ req: Request) throws -> [String: Any] {
+    guard let windowFp = req.window, !windowFp.isEmpty else { throw fail("缺少窗口指纹") }
+    guard let elementId = req.element, !elementId.isEmpty else { throw fail("缺少控件标识") }
+    guard let pid = req.pid else { throw fail("缺少进程标识") }
+    let front = try targetApp(expectedPid: pid)
+    let win = try resolveWindow(appPid: front.pid, windowFp: windowFp)
+    let collected = collectElements(win: win.element, bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint)
+    let rec = try resolveElement(collected: collected, id: elementId)
+    guard rec.canPress else { throw fail("该控件不允许按下") }
+    try ensureContext(expectedPid: front.pid, windowFp: windowFp)
+    let fresh = try reverifyElement(rec.element, expectedId: elementId, windowFp: windowFp, bundleId: front.bundleId, pid: front.pid)
+    guard fresh.canPress else { throw fail("该控件不允许按下") }
+    try requireBackground(front.pid)
+    let err = AXUIElementPerformAction(fresh.element, "AXPress" as CFString)
+    guard err == .success else { throw fail("按下操作失败") }
+    return ["ok": true]
+}
+
+private func canonicalRegularPath(_ path: String) -> Bool {
+    guard let raw = realpath(path, nil) else { return false }
+    defer { free(raw) }
+    return String(cString: raw) == path
+}
+
+private func documentURL(_ window: AXUIElement) -> URL? {
+    guard let name = axString(window, "AXDocument"), let url = URL(string: name),
+          url.isFileURL, url.host?.isEmpty != false || url.host == "localhost",
+          ["txt", "md", "csv", "tsv"].contains(url.pathExtension.lowercased()),
+          canonicalRegularPath(url.path),
+          let values = try? url.resourceValues(forKeys: [.isRegularFileKey,.volumeIsLocalKey]),
+          values.isRegularFile == true, values.volumeIsLocal == true else { return nil }
+    return url
+}
+
+// Only on an explicit save of an already open TextEdit document. Keep the
+// original inode open, compare its entire content and append just the suffix.
+// Reject any discrepancy instead of rewriting the file from the AX snapshot.
+private final class PlainDocument {
+    private let file: FileHandle
+    private let initial: stat
+    let url: URL
+    init?(_ url: URL, before: String) {
+        guard !url.pathComponents.contains(where: { $0.hasPrefix(".") }),
+              before.utf8.count <= 4194304 else { return nil }
+        let fd = open(url.path, O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let held = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var attrs = stat()
+        guard fstat(fd, &attrs) == 0, (attrs.st_mode & S_IFMT) == S_IFREG,
+              attrs.st_nlink == 1, attrs.st_uid == getuid(),
+              attrs.st_size == before.utf8.count else { return nil }
+        file = held
+        initial = attrs
+        self.url = url
+        guard matches(before) else { return nil }
+    }
+
+    private func matches(_ text: String) -> Bool {
+        var path = stat()
+        guard lstat(url.path, &path) == 0, path.st_dev == initial.st_dev, path.st_ino == initial.st_ino,
+              path.st_nlink == 1, path.st_size == text.utf8.count else { return false }
+        do {
+            try file.seek(toOffset: 0)
+            let content = try file.read(upToCount: text.utf8.count+1) ?? Data()
+            return content == Data(text.utf8)
+        } catch { return false }
+    }
+
+    // Let NSDocument observe the single coordinated file change. Editing the AX
+    // buffer as well would leave it dirty and provoke a later autosave conflict.
+    func append(pid: pid_t, win: WindowInfo, el: AXUIElement, before: String, suffix: String) throws -> [String:Any] {
+        let after = before + suffix
+        let fd = file.fileDescriptor
+        var attempted = false
+        var saved = false
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt:url, options:[], error:&coordinationError) { location in
+            guard location.path == url.path, flock(fd, LOCK_EX | LOCK_NB) == 0 else { return }
+            defer { flock(fd, LOCK_UN) }
+            do {
+                try ensureContext(expectedPid: pid, windowFp: win.fingerprint)
+                guard documentURL(win.element) == url, axString(el, attrValue) == before,
+                      let range = axRange(el, attrSelectedTextRange), range.length == 0,
+                      matches(before) else { return }
+                try checkHost()
+                try requireBackground(pid)
+                let bytes = Data(suffix.utf8)
+                attempted = true
+                let count = bytes.withUnsafeBytes { Darwin.write(fd,$0.baseAddress,$0.count) }
+                saved = count == bytes.count && fsync(fd) == 0 && matches(after)
+            } catch { return }
+        }
+        guard attempted else {
+            return ["ok":false, "rejected":true,"reason":"保存前文稿、权限或窗口状态改变，未执行追加。请重新确认。"]
+        }
+        guard saved && coordinationError == nil else { return ["ok":true,"saveStatus":"uncertain","windowVerified":false] }
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        repeat {
+            try checkHost()
+            if documentURL(win.element) == url && axString(el,attrValue) == after { break }
+            usleep(50000)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        let reflected = documentURL(win.element) == url && axString(el,attrValue) == after
+        return ["ok":true,"saveStatus":matches(after) ? "saved" : "uncertain","windowVerified":reflected]
+    }
+
+}
+
+private func handleSetText(_ req: Request) throws -> [String: Any] {
+    guard let windowFp = req.window, !windowFp.isEmpty else { throw fail("缺少窗口指纹") }
+    guard let elementId = req.element, !elementId.isEmpty else { throw fail("缺少控件标识") }
+    guard let text = req.text else { throw fail("缺少文本") }
+    guard !text.isEmpty else { throw fail("文本不能为空") }
+
+    guard let pid = req.pid else { throw fail("缺少进程标识") }
+    let front = try targetApp(expectedPid: pid)
+    let win = try resolveWindow(appPid: front.pid, windowFp: windowFp)
+    let collected = collectElements(win: win.element, bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint)
+    let rec = try resolveElement(collected: collected, id: elementId)
+
+    if rec.role == "AXTextArea" {
+        guard rec.canSet else { throw fail("仅可编辑文本区域支持设置文本") }
+        let el = rec.element
+        guard let oldValue = axString(el, attrValue) else { throw fail("无法读取文本内容") }
+        let wantsSave = req.input["save"] as? Bool ?? false
+        var saveTarget: PlainDocument?
+        if wantsSave {
+            try requireBackground(pid)
+            guard front.bundleId == "com.apple.TextEdit",
+                  NSRunningApplication(processIdentifier: pid)?.bundleURL?.resolvingSymlinksInPath().path == "/System/Applications/TextEdit.app",
+                  let url = documentURL(win.element), axBool(win.element, "AXEdited") != true else {
+                return ["ok":false,"rejected":true,"reason":"仅可保存已打开、无未保存编辑的本地 TextEdit 纯文稿。请确认格式与文件路径。"]
+            }
+            guard let held = PlainDocument(url, before: oldValue) else {
+                return ["ok":false,"rejected":true,"reason":"无法核对磁盘原文，未执行追加。请检查文件访问权限、UTF-8 编码和未保存的更改。"]
+            }
+            try checkHost()
+            saveTarget = held
+        }
+        guard let selection = axRange(el, attrSelectedTextRange) else { throw fail("无法读取当前选区") }
+        if selection.length > 0 { throw fail("当前存在文本选区，已拒绝覆盖") }
+
+        if let target = saveTarget {
+            return try target.append(pid:pid,win:win,el:el,before:oldValue,suffix:text)
+        }
+        func restoreSelection() {
+            guard (try? requireBackground(front.pid)) != nil else { return }
+            var orig = selection
+            if let origValue = AXValueCreate(.cfRange, &orig) {
+                _ = AXUIElementSetAttributeValue(el, attrSelectedTextRange as CFString, origValue)
+            }
+        }
+
+        let oldLen = (oldValue as NSString).length
+        var endRange = CFRange(location: oldLen, length: 0)
+        guard let rangeValue = AXValueCreate(.cfRange, &endRange) else {
+            throw fail("无法设置文本选区")
+        }
+        try requireBackground(front.pid)
+        guard AXUIElementSetAttributeValue(el, attrSelectedTextRange as CFString, rangeValue) == .success else {
+            restoreSelection()
+            throw fail("无法定位追加位置")
+        }
+        guard let checkRange = axRange(el, attrSelectedTextRange),
+              checkRange.location == oldLen, checkRange.length == 0 else {
+            restoreSelection()
+            throw fail("无法确认追加位置")
+        }
+        do {
+            try ensureContext(expectedPid: front.pid, windowFp: windowFp)
+            let fresh = try reverifyElement(el, expectedId: elementId, windowFp: windowFp, bundleId: front.bundleId, pid: front.pid)
+            guard fresh.role == "AXTextArea", fresh.canSet else {
+                throw fail("仅可编辑文本区域支持设置文本")
+            }
+        } catch {
+            restoreSelection()
+            throw error
+        }
+        guard axString(el, attrValue) == oldValue, let pending = axRange(el, attrSelectedTextRange),
+              pending.location == oldLen, pending.length == 0 else { throw fail("文稿或选区已变化，已停止追加。") }
+        try checkHost()
+        try requireBackground(front.pid)
+        let setErr = AXUIElementSetAttributeValue(el, attrSelectedText as CFString, text as CFString)
+        if setErr != .success {
+            restoreSelection()
+            throw fail("文本写入失败")
+        }
+        guard let newValue = axString(el, attrValue), newValue == oldValue + text else {
+            restoreSelection()
+            throw fail("文本写入校验失败")
+        }
+        return ["ok":true,"saveStatus":"observed","windowVerified":true]
+    }
+
+    throw fail("仅支持可验证的文本区域。")
+}
+
+private func interact(_ req:Request) throws -> [String:Any] {
+    guard AXIsProcessTrusted(),let pid=req.pid, let token=req.window else {throw fail("缺少辅助功能权限或窗口标识")}
+    let front=try targetApp(expectedPid:pid)
+    let win=try resolveWindow(appPid:pid,windowFp:token)
+    guard let pos=axPoint(win.element,attrPosition),let size=axSize(win.element,attrSize) else {
+        throw fail("窗口已变化，请重新观察")
+    }
+    let frame=CGRect(origin:pos,size:size)
+    func validate() throws {
+        try ensureContext(expectedPid:pid,windowFp:token)
+        if req.action == "input" { try requireBackground(pid) }
+        if let raw=axCopy(AXUIElementCreateApplication(pid),"AXFocusedUIElement") {
+            let item=axElement(raw)
+            if isSecureElement(item,role:axString(item,attrRole) ?? "",subrole:axString(item,attrSubrole) ?? "") {
+                throw fail("已屏蔽安全输入区域")
+            }
+        }
+    }
+    func checkWindow() throws {
+        try validate()
+        let tree=collectElements(win:win.element,bundleId:front.bundleId,pid:pid,windowFp:token)
+        if tree.blocked || tree.timedOut {throw fail("不能操作或截取受保护的窗口")}
+    }
+    try checkWindow()
+    if req.action=="screenshot" {
+        if #available(macOS 14.0,*) {
+            let shot=try pictureOfWindow(pid:pid,frame:frame)
+            try checkWindow()
+            return shot
+        }
+        throw fail("窗口截图需要 macOS 14 或更新系统")
+    }
+    let route = try performComputerInput(req.input,pid:pid,window:win.element,frame:frame,validate:validate)
+    return ["ok":true, "route":route]
+}
+
+private func handle(_ req: Request) throws -> [String: Any] {
+    try checkHost()
+    switch req.action {
+    case "status":
+        return ["virtualPointer":virtualPointerAvailable(),"accessibility": AXIsProcessTrusted(),"screenCapture":CGPreflightScreenCaptureAccess()]
+    case "chatWindows":
+        guard let app=req.input["channel"] as? String, ["feishuWindow","wechat"].contains(app)
+        else { throw fail("不支持的消息来源") }
+        return try friendChatWindows(feishu: app == "feishuWindow")
+    case "wechatRead", "feishuRead":
+        guard let title = req.input["title"] as? String else { throw fail("缺少聊天窗口标题") }
+        return try friendChatRead(title: title, feishu: req.action == "feishuRead")
+    case "chatBadges":
+        guard AXIsProcessTrusted() else { throw fail("缺少辅助功能权限") }
+        return ["badges": friendChatBadges(req.input["sources"] as? [String] ?? [])]
+    case "apps":
+        return ["apps": try listComputerApps(query:req.input["query"] as? String ?? "")]
+    case "focus":
+        guard let bundle=req.input["bundleId"] as? String else {throw fail("请选择应用")}
+        return try selectComputerApp(bundleId:bundle, runningOnly:req.input["runningOnly"] as? Bool == true)
+    case "input","screenshot":
+        return try interact(req)
+    case "screenAccess":
+        return ["screenCapture": CGRequestScreenCaptureAccess(),"accessibility":AXIsProcessTrusted()]
+    case "access":
+        let options: CFDictionary = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+        return ["accessibility": AXIsProcessTrustedWithOptions(options),"screenCapture":CGPreflightScreenCaptureAccess()]
+    case "inspect":
+        guard AXIsProcessTrusted() else { throw fail("缺少辅助功能权限") }
+        return try handleInspect(req)
+    case "press":
+        guard AXIsProcessTrusted() else { throw fail("缺少辅助功能权限") }
+        return try handlePress(req)
+    case "setText":
+        guard AXIsProcessTrusted() else { throw fail("缺少辅助功能权限") }
+        return try handleSetText(req)
+    default:
+        throw fail("未知操作")
+    }
+}
+
+// MARK: - 输出与入口
+
+private func emit(_ object: [String: Any]) {
+    var data: Data
+    if let encoded = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) {
+        data = encoded
+    } else {
+        data = Data(#"{"error":"输出编码失败"}"#.utf8)
+    }
+    data.append(0x0a)
+    if let bridge=bridge {bridge.reply(data)}else{FileHandle.standardOutput.write(data)}
+}
+
+@main
+struct AXBridge {
+    static func main() {
+        if Bundle.main.bundleURL.pathExtension=="app" {
+            guard let connection=FriendBridge() else {return}
+            bridge=connection
+        }
+        let response: [String: Any]
+        do {
+            let req = try parseRequest()
+            response = try handle(req)
+        } catch let f as Failure {
+            response = ["error": f.message]
+        } catch {
+            response = ["error": error.localizedDescription]
+        }
+        emit(response)
+    }
+}

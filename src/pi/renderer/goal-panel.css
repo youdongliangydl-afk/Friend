@@ -1,0 +1,110 @@
+.pi-goal-panel {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  background: var(--pi-paper);
+  max-height: 22vh;
+  overflow: auto;
+}
+.pi-goal-panel .pi-goal-row {
+  display: flex;
+  gap: 4px 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pi-goal-panel strong {
+  color: var(--pi-brand);
+}
+.pi-goal-panel button {
+  color: var(--pi-ink);
+  padding: 3px 5px;
+  font-size: inherit;
+}
+.pi-goal-panel button:hover:not(:disabled) {
+  background: var(--pi-accent);
+}
+.pi-goal-panel .pi-goal-title {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.pi-goal-panel textarea {
+  width: 100%;
+  padding: 6px;
+  resize: vertical;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font: inherit;
+}
+.pi-goal-panel p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 3px 0 0;
+}
+
+.pi-goal-ledger {
+  margin: 6px 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--pi-line);
+  list-style: none;
+}
+.pi-goal-ledger li {
+  display: flex;
+  gap: 10px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.pi-goal-ledger li span {
+  flex: none;
+  min-width: 5em;
+  color: var(--pi-secondary);
+}
+.pi-goal-current {
+  display: flex;
+  gap: 2px 10px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+  color: var(--pi-ink);
+}
+.pi-goal-next {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pi-goal-panel .pi-goal-heading {
+  color: var(--pi-ink);
+  font-weight: 600;
+  margin-top: 6px;
+}
+.pi-goal-ledger .pi-goal-done {
+  opacity: 0.72;
+}
+.pi-goal-panel .pi-goal-child {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.pi-goal-ledger li code {
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-goal-ledger li small {
+  flex: none;
+  margin-left: auto;
+  font-size: inherit;
+  color: var(--pi-secondary);
+}

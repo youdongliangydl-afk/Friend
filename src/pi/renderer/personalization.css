@@ -1,0 +1,71 @@
+.personalization {
+  min-width: 0;
+}
+.personalization-intro {
+  color: var(--pi-secondary);
+  line-height: 1.6;
+  margin: 0 0 20px;
+}
+.personalization-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 20px;
+  font-weight: 600;
+}
+.personalization-field small {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.personalization-field textarea {
+  width: 100%;
+  min-height: 115px;
+  padding: 10px 12px;
+  resize: vertical;
+  line-height: 1.55;
+  font-weight: 400;
+}
+.personalization-field textarea:focus {
+  border-color: var(--pi-brand);
+}
+.personalization-field .personalization-count {
+  text-align: right;
+  color: var(--pi-muted);
+}
+.personalization-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.personalization-actions span {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.personalization-actions .personalization-error {
+  color: var(--pi-danger);
+}
+
+.pi-settings-panel .personalization-intro {
+  margin: 0 16px 20px;
+  font-size: 13px;
+}
+.personalization-field {
+  padding: 16px;
+  margin-bottom: 14px;
+  border-radius: 16px;
+  background: var(--pref-group-surface);
+  font-weight: 550;
+  gap: 8px;
+}
+.pi-settings-panel .personalization-field textarea {
+  min-height: 140px;
+  font-family: inherit;
+  font-size: 14px;
+  border-radius: 9px;
+}
+.personalization-actions {
+  justify-content: flex-end;
+}

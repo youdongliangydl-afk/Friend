@@ -1,0 +1,203 @@
+/* MiniMax-style grouped @ mention picker. */
+.pi-mention-picker {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 0;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(100%, 380px);
+  max-width: 100%;
+  max-height: min(280px, 42vh);
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  box-shadow: var(--pi-shadow);
+  overscroll-behavior: contain;
+}
+.pi-mention-picker__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 4px 0;
+}
+.pi-mention-picker__group + .pi-mention-picker__group {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid color-mix(in srgb, var(--pi-line) 70%, transparent);
+}
+.pi-mention-picker__group-title {
+  padding: 4px 8px 2px;
+  overflow: hidden;
+  color: var(--pi-muted);
+  font-size: 10.5px;
+  font-weight: 550;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-mention-picker__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-mention-picker__row:hover {
+  background: var(--pi-fill);
+}
+.pi-mention-picker__row[aria-selected='true'],
+.pi-mention-picker__row[aria-selected='true']:hover {
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+}
+.pi-mention-picker__row:focus-visible {
+  outline: 2px solid var(--pi-accent-hover);
+  outline-offset: -2px;
+}
+.pi-mention-picker__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--pi-muted);
+}
+.pi-mention-picker__row[aria-selected='true'] .pi-mention-picker__icon {
+  color: inherit;
+}
+.pi-mention-picker__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-mention-picker__detail {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  color: var(--pi-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-mention-picker__row[aria-selected='true'] .pi-mention-picker__detail {
+  color: inherit;
+  opacity: 0.72;
+}
+.pi-mention-picker__chevron {
+  flex: none;
+  color: var(--pi-muted);
+  font-size: 11px;
+  line-height: 1;
+  opacity: 0.8;
+}
+.pi-mention-picker__row[aria-selected='true'] .pi-mention-picker__chevron {
+  color: inherit;
+}
+.pi-mention-picker__empty {
+  padding: 14px 10px;
+  color: var(--pi-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+.pi-mention-picker__foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  padding: 5px 8px 3px;
+  border-top: 1px solid var(--pi-line);
+  color: var(--pi-muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.pi-mention-picker__foot kbd {
+  margin-right: 3px;
+  padding: 1px 4px;
+  border: 1px solid var(--pi-line);
+  border-radius: 4px;
+  background: var(--pi-fill);
+  color: var(--pi-secondary);
+  font: inherit;
+  font-size: 10px;
+}
+.pi-mention-picker__loading {
+  margin-right: auto;
+  color: var(--pi-brand);
+}
+@container (max-width: 380px) {
+  .pi-mention-picker {
+    width: 100%;
+  }
+  .pi-mention-picker__detail {
+    max-width: 34%;
+  }
+}
+@media (max-height: 480px) {
+  .pi-mention-picker {
+    max-height: min(36vh, 200px);
+  }
+}
+@media (max-height: 340px) {
+  .pi-start-chat .pi-mention-picker {
+    max-height: min(30vh, 160px);
+  }
+  .pi-mention-picker__foot {
+    display: none;
+  }
+}
+
+/* Truncatable, clickable locate control inside task references. */
+.pi-task-reference .pi-reference-locate {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 4px;
+  border-radius: 5px;
+  color: inherit;
+  font-size: inherit;
+  line-height: 1.4;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pi-task-reference .pi-reference-locate:hover {
+  background: color-mix(in srgb, var(--pi-brand) 12%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.pi-task-reference .pi-reference-locate:focus-visible {
+  outline: 2px solid var(--pi-accent-hover);
+  outline-offset: 1px;
+}
+
+/* Compact assistant input: anchor picker to the whole composer for full width. */
+.pi-manager-chat .pi-composer.is-compact .pi-compose-input:has(.pi-mention-picker) {
+  position: static;
+}
+.pi-manager-chat .pi-composer.is-compact .pi-mention-picker {
+  left: 0;
+  width: min(100%, 420px);
+}

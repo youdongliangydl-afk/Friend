@@ -1,0 +1,214 @@
+import { useEffect, useRef, useState } from 'react';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import '@xterm/xterm/css/xterm.css';
+import './terminal.css';
+import type { DesktopPreferences } from '../preferences';
+
+type State = 'starting' | 'ready' | 'exited' | 'error';
+export interface TerminalPanelProps {
+  shortcut: string;
+  codeFont: DesktopPreferences['codeFont'];
+  codeSize: DesktopPreferences['codeSize'];
+  sessionId: string;
+  open: boolean;
+  hidden: boolean;
+  onHide: () => void;
+  onClose: () => void;
+}
+
+// A rapid close/reopen must await release of the previous PTY, even across remounts.
+const closingTerminals = new Map<string, Promise<void>>();
+
+// Keep these stacks identical to the CSS variables in appearance.css.
+const codeFontStacks: Record<DesktopPreferences['codeFont'], string> = {
+  system: 'SFMono-Regular, Menlo, Monaco, monospace',
+  native: 'ui-monospace, SFMono-Regular, Menlo, Monaco, monospace',
+  jetbrains: '"JetBrains Mono", Menlo, monospace',
+  menlo: 'Menlo, monospace',
+  mono: 'Monaco, monospace',
+  courier: '"Courier New", monospace',
+};
+const codeFontStack = (font: DesktopPreferences['codeFont']) => codeFontStacks[font] ?? codeFontStacks.system;
+
+export function TerminalPanel({
+  shortcut,
+  sessionId,
+  open,
+  hidden,
+  onHide,
+  onClose,
+  codeFont,
+  codeSize,
+}: TerminalPanelProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const instance = useRef<Terminal | undefined>(undefined);
+  const refit = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (open && !hidden) instance.current?.focus();
+  }, [open, hidden]);
+  const [state, setState] = useState<State>('starting');
+  const [detail, setDetail] = useState('');
+  const [generation, setGeneration] = useState(0);
+
+  useEffect(() => {
+    if (!open || !container.current) return;
+    const host = container.current;
+    const bridge = window.friendPi;
+    let disposed = false;
+    let ready = false;
+    let exited = false;
+    let unsubscribe: (() => void) | undefined;
+    setState('starting');
+    setDetail('');
+
+    const terminal = new Terminal({
+      cursorBlink: true,
+      cursorStyle: 'bar',
+      disableStdin: true,
+      fontFamily: codeFontStack(codeFont),
+      fontSize: 12,
+      scrollback: 3000,
+      theme: {
+        background: '#252525',
+        foreground: '#e8e8e8',
+        cursor: '#d0d0d0',
+        selectionBackground: '#525252',
+      },
+    });
+    instance.current = terminal;
+    const fit = new FitAddon();
+    terminal.loadAddon(fit);
+    terminal.open(host);
+
+    function fail(error: unknown) {
+      if (disposed || exited) return;
+      ready = false;
+      terminal.options.disableStdin = true;
+      setState('error');
+      setDetail(
+        String(error instanceof Error ? error.message : error).replace(
+          /^Error invoking remote method '[^']+': Error: /,
+          '',
+        ),
+      );
+    }
+    function resize() {
+      if (disposed || !host.clientWidth || !host.clientHeight) return;
+      const size = fit.proposeDimensions();
+      if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) return;
+      const cols = Math.max(2, Math.min(500, size.cols));
+      const rows = Math.max(2, Math.min(250, size.rows));
+      if (cols === terminal.cols && rows === terminal.rows) return;
+      terminal.resize(cols, rows);
+      if (ready) void bridge.terminal(sessionId, 'resize', undefined, cols, rows).catch(fail);
+    }
+    const observer = new ResizeObserver(resize);
+    refit.current = resize;
+    observer.observe(host);
+    resize();
+    const input = terminal.onData((data) => {
+      if (ready && !disposed) void bridge.terminal(sessionId, 'write', data).catch(fail);
+    });
+
+    const previous = closingTerminals.get(sessionId);
+    const startup = (async () => {
+      if (previous) await previous.catch(() => bridge.terminal(sessionId, 'close'));
+      if (disposed) return;
+      unsubscribe = bridge.terminalEvent((id, kind, data) => {
+        if (disposed || id !== sessionId) return;
+        if (kind === 'data') terminal.write(data);
+        else {
+          exited = true;
+          ready = false;
+          terminal.options.disableStdin = true;
+          setState('exited');
+          setDetail(/^\d+$/.test(data) ? `退出码 ${data}` : data);
+        }
+      });
+      const initialCols = terminal.cols,
+        initialRows = terminal.rows;
+      await bridge.terminal(sessionId, 'start', undefined, initialCols, initialRows);
+      if (!disposed && !exited) {
+        ready = true;
+        terminal.options.disableStdin = false;
+        setState('ready');
+        if (host.clientWidth > 0) terminal.focus();
+        if (terminal.cols !== initialCols || terminal.rows !== initialRows) {
+          await bridge.terminal(sessionId, 'resize', undefined, terminal.cols, terminal.rows);
+        }
+      }
+    })().catch(fail);
+
+    return () => {
+      disposed = true;
+      refit.current = undefined;
+      observer.disconnect();
+      input.dispose();
+      unsubscribe?.();
+      instance.current = undefined;
+      terminal.dispose();
+      const closing = startup.then(() => bridge.terminal(sessionId, 'close'));
+      closingTerminals.set(sessionId, closing);
+      void closing
+        .then(() => {
+          if (closingTerminals.get(sessionId) === closing) closingTerminals.delete(sessionId);
+        })
+        .catch(() => {});
+    };
+  }, [sessionId, open, generation]);
+
+  // Apply appearance changes to the existing PTY instead of restarting its shell.
+  useEffect(() => {
+    const terminal = instance.current;
+    if (!terminal || !open) return;
+    terminal.options.fontFamily = codeFontStack(codeFont);
+    terminal.options.fontSize = codeSize;
+    const frame = requestAnimationFrame(() => refit.current?.());
+    return () => cancelAnimationFrame(frame);
+  }, [sessionId, open, hidden, generation, codeFont, codeSize]);
+
+  if (!open) return null;
+  return (
+    <section className="pi-terminal" aria-label="会话终端" hidden={hidden}>
+      <header className="pi-terminal-header">
+        <strong>
+          <span aria-hidden="true">&gt;_</span> 终端
+        </strong>
+        <span className={'pi-terminal-status ' + state} role="status">
+          {state === 'starting'
+            ? '正在连接…'
+            : state === 'ready'
+              ? '已连接'
+              : state === 'exited'
+                ? detail || '已退出'
+                : '连接失败'}
+        </span>
+        <div className="pi-terminal-actions">
+          {(state === 'exited' || state === 'error') && (
+            <button onClick={() => setGeneration((value) => value + 1)}>重新启动</button>
+          )}
+          <button
+            type="button"
+            aria-label="隐藏终端"
+            title={'隐藏终端并保留进程' + shortcut}
+            onClick={onHide}
+          >
+            −
+          </button>
+          <button type="button" aria-label="关闭终端" title="关闭终端并结束进程" onClick={onClose}>
+            ×
+          </button>
+        </div>
+      </header>
+      {state === 'error' && (
+        <div className="pi-terminal-error" role="alert">
+          {detail}
+        </div>
+      )}
+      <div ref={container} className="pi-terminal-content" />
+    </section>
+  );
+}
+
+export default TerminalPanel;

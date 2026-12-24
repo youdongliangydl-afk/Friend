@@ -1,0 +1,300 @@
+/* Task rows stay compact while the popover remains outside the scroll area's clipping. */
+.pia-panel .pia-bunny-task {
+  position: relative;
+  overflow: visible;
+  padding: 7px 4px;
+  color: var(--pi-ink);
+}
+.pia-bunny-task-line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 27px;
+}
+.pia-bunny-task-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+  min-height: 24px;
+}
+.pia-bunny-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pia-bunny-state-done {
+  color: var(--pia-green);
+}
+.pia-bunny-state-working {
+  color: var(--pia-blue);
+}
+.pia-bunny-state-attention {
+  color: var(--pi-warning);
+}
+.pia-bunny-status {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border-radius: 50%;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.pia-panel .pia-bunny-state-link {
+  color: inherit;
+  text-align: start;
+  font-size: inherit;
+  padding: 2px 0;
+  font-weight: 550;
+}
+.pia-bunny-state-link:hover {
+  text-decoration: underline;
+}
+.pia-bunny-row-spacer {
+  flex: 1;
+}
+.pia-bunny-task .pia-bunny-task-note {
+  margin: 2px 0 2px 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pia-task-attention .pia-bunny-task-note {
+  color: var(--pi-warning);
+}
+.pia-matter .pia-bunny-task:first-child {
+  border-top: 0;
+}
+.pia-matter .pia-attention-group {
+  padding-top: 0;
+}
+.pia-matter .pia-active-group {
+  margin-bottom: 7px;
+}
+.pia-matter > summary > span.pia-matter-status-counts {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 12px;
+}
+.pia-matter > summary > span.pia-matter-status-counts > span {
+  white-space: nowrap;
+}
+.pia-panel .pia-matter-status-counts > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  padding: 2px 0;
+  color: var(--pia-blue);
+  white-space: nowrap;
+}
+.pia-panel .pia-matter-status-counts > .pia-matter-attention-count {
+  color: var(--pi-warning);
+  font-weight: 550;
+}
+.pia-matter-status-counts > button:hover {
+  text-decoration: underline;
+}
+.pia-matter-status-counts > .pia-matter-material-count {
+  margin-left: auto;
+  padding-inline: 5px;
+}
+.pia-matter-status-counts > .pia-matter-material-count:focus-visible {
+  outline: 1px solid var(--pia-blue);
+}
+.pia-matter > summary:has(.pia-matter-status-counts) > span.pia-matter-date {
+  margin-left: 0;
+}
+.pia-panel button.pia-bunny-task-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+  padding: 4px 1px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--pi-ink);
+}
+.pia-bunny-task-title:hover {
+  color: var(--pia-blue);
+}
+.pia-bunny-task-line > time {
+  flex: none;
+  color: var(--pi-muted);
+  white-space: nowrap;
+  font-size: 10px;
+}
+.pia-bunny-task .pia-bunny-next {
+  color: var(--pi-secondary);
+  font-size: 11px;
+  margin-inline-start: 5px;
+  overflow-wrap: anywhere;
+}
+.pia-bunny-task .pia-bunny-icon,
+.pia-bunny-report-file .pia-bunny-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 23px;
+  border: 0;
+  min-width: 22px;
+  width: 23px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--pi-secondary);
+  background: transparent;
+  font-size: 19px;
+  line-height: 1;
+}
+.pia-bunny-task .pia-bunny-icon:hover:not(:disabled),
+.pia-bunny-report-file .pia-bunny-icon:hover:not(:disabled),
+.pia-bunny-icon[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--pi-secondary) 12%, transparent);
+  color: var(--pi-ink);
+}
+.pia-bunny-task .pia-bunny-icon:disabled {
+  opacity: 0.32;
+}
+.pia-bunny-task:not(:hover):not(:focus-within) .pia-bunny-action:not(:disabled),
+.pia-bunny-task:not(:hover):not(:focus-within) .pia-bunny-more:not([aria-expanded='true']) {
+  opacity: 0;
+}
+.pia-bunny-task:not(:hover):not(:focus-within) .pia-bunny-action:disabled {
+  opacity: 0;
+}
+.pia-bunny-task-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 3px 1px 1px 22px;
+}
+.pia-bunny-task-file {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  padding: 0 2px 0 5px;
+  border-radius: 6px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-surface);
+}
+.pia-panel .pia-bunny-file-link {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+  font-size: 11px;
+  text-align: start;
+  color: var(--pi-ink);
+  padding: 3px 1px;
+}
+.pia-bunny-file-link > .ui-icon {
+  flex: none;
+  color: var(--pia-green);
+}
+.pia-bunny-file-link > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pia-bunny-menu-anchor {
+  position: relative;
+  flex: 0 0 auto;
+}
+.pia-bunny-menu {
+  position: fixed;
+  inset: unset;
+  margin: 0;
+  padding: 4px;
+  width: 188px;
+  max-width: calc(100vw - 16px);
+  border-radius: 10px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  box-shadow: 0 8px 24px #0003;
+}
+.pia-bunny-menu:popover-open {
+  display: grid;
+}
+.pia-bunny-menu:not(:popover-open) {
+  display: none;
+}
+.pia-bunny-menu button[role='menuitem'] {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--pi-ink);
+  font-size: 12px;
+  text-align: start;
+}
+.pia-bunny-menu button[role='menuitem']:hover:not(:disabled),
+.pia-bunny-menu button[role='menuitem']:focus-visible {
+  background: var(--pi-surface);
+}
+.pia-bunny-menu button[role='menuitem']:disabled {
+  color: var(--pi-muted);
+  opacity: 0.65;
+}
+.pia-bunny-feedback {
+  position: absolute;
+  z-index: 10;
+  right: 0;
+  top: 100%;
+  width: max-content;
+  max-width: min(215px, 64vw);
+  overflow-wrap: anywhere;
+  padding: 5px 8px;
+  border: 1px solid var(--pi-line);
+  border-radius: 6px;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  box-shadow: 0 3px 12px #0002;
+  font-size: 11px;
+}
+.pia-bunny-feedback[role='alert'] {
+  color: var(--pi-warning);
+}
+.pia-report-item .pia-bunny-report-file {
+  display: flex;
+  position: relative;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding-right: 5px;
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 13px;
+}
+.pia-report-item .pia-bunny-report-file .pia-report-file {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+.pia-report-item .pia-bunny-report-file .pia-report-file::after {
+  padding: 5px;
+}
+.pia-report-item .pia-bunny-report-file .pia-bunny-more {
+  width: 26px;
+  height: 28px;
+}

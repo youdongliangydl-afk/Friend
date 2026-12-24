@@ -1,0 +1,200 @@
+.pi-turns.pi-turn-rail {
+  width: 20px;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+.pi-turns.pi-turn-rail > button {
+  flex: none;
+  width: 100%;
+  min-height: 20px;
+  padding: 0 3px;
+}
+.pi-turns.pi-turn-rail > button:focus-visible {
+  outline-offset: -1px;
+}
+.pi-turns.pi-turn-rail > button[data-marked='true']::after {
+  width: 12px;
+  height: 4px;
+  background: var(--pi-warning);
+  opacity: 1;
+}
+.pi-turns.pi-turn-rail > button[data-marked='true'][aria-current='location']::after {
+  width: 14px;
+  box-shadow:
+    0 0 0 1px var(--pi-paper),
+    0 0 0 2px var(--pi-warning);
+}
+.pi-turn-preview {
+  position: absolute;
+  z-index: 4;
+  left: 29px;
+  top: 6px;
+  width: min(320px, calc(100% - 35px));
+  max-height: calc(100% - 12px);
+  visibility: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  box-shadow:
+    var(--pi-shadow),
+    0 2px 8px #0000000b;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  -webkit-app-region: no-drag;
+}
+.pi-side-chat .pi-turn-preview {
+  display: none;
+}
+.pi-turn-preview-top,
+.pi-turn-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pi-turn-preview-top {
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+.pi-turn-preview-meta {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--pi-secondary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.pi-turn-preview-meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pi-secondary);
+}
+.pi-turn-preview-meta time {
+  white-space: nowrap;
+}
+.pi-turn-preview .pi-turn-preview-mark {
+  flex: none;
+  min-width: 54px;
+  padding: 3px 6px;
+  border: 1px solid var(--pi-line);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--pi-secondary);
+  white-space: nowrap;
+  justify-content: center;
+  gap: 4px;
+}
+.pi-turn-preview-mark > span {
+  font-size: 15px;
+  line-height: 1;
+}
+.pi-turn-preview .pi-turn-preview-mark[aria-pressed='true'],
+.pi-turn-preview .pi-turn-preview-mark.is-static {
+  color: var(--pi-warning);
+  background: var(--pi-amber);
+  border-color: color-mix(in srgb, var(--pi-warning) 35%, var(--pi-line));
+}
+.pi-turn-preview-mark.is-static {
+  display: inline-flex;
+  align-items: center;
+}
+.pi-turn-preview-mark:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 1px;
+}
+.pi-turn-preview-question,
+.pi-turn-preview-answer {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+}
+.pi-turn-preview-question {
+  -webkit-line-clamp: 3;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+.pi-turn-preview-section {
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid var(--pi-line);
+}
+.pi-turn-preview-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--pi-secondary);
+  font-size: 11px;
+  font-weight: 550;
+}
+.pi-turn-preview-label > span {
+  margin-left: auto;
+  color: var(--pi-warning);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+.pi-turn-preview-answer {
+  -webkit-line-clamp: 4;
+  margin-top: 5px;
+  color: var(--pi-secondary);
+}
+.pi-turn-preview-answer.is-empty {
+  color: var(--pi-muted);
+}
+.pi-turn-preview-files ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 5px;
+  list-style: none;
+  margin: 7px 0 0;
+  padding: 0;
+}
+.pi-turn-preview-files li {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--pi-surface);
+  color: var(--pi-secondary);
+  font-size: 11px;
+}
+.pi-turn-preview-files .pi-turn-preview-more {
+  color: var(--pi-muted);
+  background: transparent;
+}
+@container (max-width: 360px) {
+  .pi-turn-preview {
+    padding: 9px 10px;
+  }
+  .pi-turn-preview-answer {
+    -webkit-line-clamp: 3;
+  }
+}
+
+/* Keep the summary visible in a short window, including macOS display zoom. */
+@media (max-height: 485px) {
+  .pi-turn-preview {
+    padding-block: 6px;
+  }
+  .pi-turn-preview-top {
+    margin-bottom: 5px;
+  }
+  .pi-turn-preview-section {
+    margin-top: 6px;
+    padding-top: 4px;
+  }
+  .pi-turn-preview .pi-turn-preview-answer {
+    -webkit-line-clamp: 2;
+  }
+}

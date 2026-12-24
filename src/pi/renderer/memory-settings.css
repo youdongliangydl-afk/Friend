@@ -1,0 +1,329 @@
+.memory-settings {
+  display: grid;
+  gap: 0;
+}
+
+.memory-settings-hint {
+  margin: 0 16px 12px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.memory-settings-state {
+  margin: 0;
+  padding: 20px 16px;
+  border-radius: 16px;
+  background: var(--pref-group-surface, var(--pi-surface));
+  color: var(--pi-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.memory-settings-state.is-error,
+.memory-row-error {
+  color: var(--pi-danger);
+}
+
+.memory-settings-list {
+  border-radius: 16px;
+  padding-inline: 16px;
+  background: var(--pref-group-surface, var(--pi-surface));
+}
+
+.memory-row {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 15px 0;
+}
+
+.memory-row + .memory-row {
+  border-top: 1px solid var(--pref-divider, var(--pi-line));
+}
+
+.memory-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.memory-row-topic {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.memory-row-text {
+  margin: 0;
+  color: var(--pi-ink);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.memory-row-meta {
+  color: var(--pi-muted);
+  font-size: 12px;
+}
+
+.memory-row-edit {
+  flex: none;
+  margin: -3px -7px -3px 0;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pi-brand);
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.memory-row-edit:hover {
+  background: var(--pi-accent);
+}
+
+.memory-row-edit:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+
+.memory-row-editor {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pi-settings-panel .memory-row-editor textarea {
+  min-height: 60px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--pref-field-surface, var(--pi-paper));
+  color: var(--pi-ink);
+  font:
+    13px/1.65 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  resize: vertical;
+}
+
+.memory-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.memory-row-count {
+  margin-right: auto;
+  color: var(--pi-muted);
+  font-size: 12px;
+}
+
+.memory-row-error {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .memory-settings-list {
+    padding-inline: 12px;
+  }
+
+  .memory-row {
+    padding-block: 13px;
+  }
+
+  .memory-settings-hint {
+    margin-inline: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memory-row-edit {
+    transition: none;
+  }
+}
+
+.memory-profile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 16px 12px;
+  padding: 12px 0;
+  border-block: 1px solid var(--pref-divider, var(--pi-line));
+}
+.memory-profile h3,
+.memory-profile p {
+  margin: 0;
+}
+.memory-profile h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.memory-profile p {
+  margin-top: 3px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.memory-row-tools {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.memory-row-evidence {
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.memory-row-evidence summary {
+  width: max-content;
+  max-width: 100%;
+  color: var(--pi-brand);
+  cursor: pointer;
+}
+.memory-row-evidence summary:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 3px;
+}
+.memory-row-evidence > div {
+  margin-top: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--pi-accent);
+}
+.memory-row-evidence p {
+  margin: 5px 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.memory-row-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--pi-accent);
+  font-size: 12px;
+}
+.memory-row-confirm > span:first-child {
+  margin-right: auto;
+  color: var(--pi-secondary);
+}
+@media (max-width: 600px) {
+  .memory-profile {
+    margin-inline: 12px;
+  }
+  .memory-row-confirm > span {
+    flex-basis: 100%;
+  }
+}
+
+/* 记忆条目多了之后才出现的搜索与筛选：只读、克制，不占默认版面。 */
+.memory-settings-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 16px 10px;
+}
+
+.memory-settings-search,
+.memory-settings-filter {
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--pref-divider, var(--pi-line));
+  border-radius: 8px;
+  background: var(--pref-field-surface, var(--pi-paper));
+  color: var(--pi-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.memory-settings-search {
+  flex: 1 1 180px;
+}
+
+.memory-settings-search::placeholder {
+  color: var(--pi-muted);
+}
+
+.memory-settings-filter {
+  flex: 0 1 auto;
+  cursor: pointer;
+}
+
+.memory-settings-search:focus-visible,
+.memory-settings-filter:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 1px;
+}
+
+.memory-settings-count {
+  margin: 0 0 0 auto;
+  color: var(--pi-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.memory-row-meta {
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.memory-row-scope {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--pi-accent);
+  color: var(--pi-ink);
+  font-weight: 600;
+}
+
+.memory-row-scope-usage {
+  color: var(--pi-secondary);
+}
+
+.memory-row-profile {
+  color: var(--pi-secondary);
+}
+
+.memory-row-flag {
+  color: var(--pi-secondary);
+}
+
+.memory-row-flag.is-expired {
+  color: var(--pi-muted);
+}
+
+@media (max-width: 600px) {
+  .memory-settings-toolbar {
+    margin-inline: 12px;
+  }
+
+  .memory-settings-search {
+    flex: 1 1 100%;
+  }
+
+  .memory-settings-filter {
+    flex: 1 1 calc(50% - 4px);
+  }
+
+  .memory-settings-count {
+    flex: 1 1 100%;
+    margin-left: 0;
+  }
+}

@@ -1,0 +1,224 @@
+import { Type } from 'typebox';
+import { createHash } from 'node:crypto';
+import { chartOptionError, planStepsError, validShowTitle, type PlanStep } from '../contracts';
+import { isSkillRef, MAX_SKILL_BYTES, MAX_TURN_SKILLS } from '../core/skills';
+import {
+  authorize,
+  jsonObject,
+  params,
+  strict,
+  text,
+  ToolFailure,
+  waitForHost,
+  type ToolFactory,
+} from './tool-execution';
+import type { PiToolsOptions } from './tool-types';
+
+const planSchema = params(
+  {
+    steps: Type.Array(
+      params(
+        {
+          id: text(48),
+          text: text(240),
+          status: Type.Union([
+            Type.Literal('pending'),
+            Type.Literal('in_progress'),
+            Type.Literal('completed'),
+          ]),
+        },
+        strict,
+      ),
+      { minItems: 1, maxItems: 12 },
+    ),
+  },
+  strict,
+);
+
+function checkedPlan(steps: PlanStep[]): PlanStep[] {
+  const error = planStepsError(steps);
+  if (error) throw new ToolFailure(`${error.field}: ${error.requirement}`);
+  return steps.map((step) => ({ ...step, text: step.text.trim() }));
+}
+
+export function addContextTools(add: ToolFactory, options: PiToolsOptions): void {
+  add(
+    'ask_user',
+    'Ask for ordinary task clarification. Include optional distinct choices; for a non-sensitive, reversible decision, provide recommendedOption matching one choice. Set automaticAnswerAllowed=true only if proceeding with that choice without the user replying is appropriate. The user may configure a countdown to use this recommendation. Never use ask_user to seek a permission, approval or plan confirmation. Continue using the received answer.',
+    params(
+      {
+        question: text(500),
+        options: Type.Optional(Type.Array(text(120), { maxItems: 6 })),
+        recommendedOption: Type.Optional(text(120)),
+        automaticAnswerAllowed: Type.Optional(Type.Boolean()),
+      },
+      strict,
+    ),
+    async (id, { question, options: choices, recommendedOption, automaticAnswerAllowed }, signal) => {
+      const trimmed = question.trim();
+      const cleanChoices = choices?.map((option) => option.trim());
+      if (
+        !trimmed ||
+        cleanChoices?.some((option) => !option) ||
+        (cleanChoices && new Set(cleanChoices).size !== cleanChoices.length)
+      ) {
+        throw new ToolFailure('问题和选项必须非空，选项不得重复。');
+      }
+      const recommended = recommendedOption?.trim();
+      const recommendation = recommended && cleanChoices?.includes(recommended) ? recommended : undefined;
+      if (!options.askUser) throw new ToolFailure('此会话没有可用的用户输入入口。', 'rejected');
+      const answer = await waitForHost(
+        () =>
+          options.askUser!(
+            {
+              callId: id,
+              question: trimmed,
+              options: cleanChoices,
+              recommendedOption: recommendation,
+              automaticAnswerAllowed: !!recommendation && automaticAnswerAllowed === true,
+            },
+            signal,
+          ),
+        signal,
+      );
+      if (typeof answer !== 'string' || !answer.trim() || answer.length > 4000)
+        throw new ToolFailure('未收到有效的用户回答。');
+      return { message: answer, details: { question: trimmed, options: cleanChoices, answer } };
+    },
+  );
+  add(
+    'update_plan',
+    'Persist task progress as ordered plan steps. This updates progress only, and does not grant execution permission.',
+    planSchema,
+    async (id, { steps }) => {
+      const planSteps = checkedPlan(steps);
+      await options.onPlan?.(id, structuredClone(planSteps));
+      return {
+        message: JSON.stringify({ status: 'saved', steps: planSteps }),
+        details: { steps: planSteps.map((step) => step.text), planSteps },
+      };
+    },
+  );
+  add(
+    'confirm_plan',
+    'Request the user to confirm an exact proposed plan. Plan approval does not grant individual file or command permissions.',
+    planSchema,
+    async (id, { steps }, signal) => {
+      const planSteps = checkedPlan(steps);
+      if (planSteps.some((step) => step.status !== 'pending'))
+        throw new ToolFailure('待批准计划的所有步骤必须为 pending。');
+      const payload = JSON.stringify(planSteps);
+      const planHash = createHash('sha256').update(payload).digest('hex');
+      await authorize(
+        options,
+        {
+          callId: id,
+          tool: 'confirm_plan',
+          title: '确认任务计划',
+          target: `${options.workspace} #${planHash}`,
+          detail: planSteps.map((step, index) => `${index + 1}. ${step.text}`).join('\n'),
+          risk: 'plan',
+        },
+        signal,
+      );
+      await options.onPlan?.(id, structuredClone(planSteps));
+      return {
+        message: JSON.stringify({ status: 'approved', planHash, steps: planSteps }),
+        details: { planHash, approved: true, steps: planSteps.map((step) => step.text), planSteps },
+      };
+    },
+  );
+
+  add(
+    'show_chart',
+    'Display a JSON ECharts option as a chart card. No JavaScript functions or external effects.',
+    params(
+      {
+        title: Type.Optional(text(120, 0)),
+        option: jsonObject,
+      },
+      strict,
+    ),
+    async (_id, { title, option }) => {
+      const error = chartOptionError(option);
+      if (error || !validShowTitle(title)) throw new ToolFailure(error ?? '图表标题无效。');
+      const result = { title, option };
+      return { message: JSON.stringify(result), details: result };
+    },
+  );
+
+  if (!options.skills) return;
+  // Capture the enabled version catalog once, never read an arbitrary path requested by the model.
+  const catalog = structuredClone(options.skills.catalog.filter(isSkillRef));
+  const loaded = new Map<string, number>();
+  let loadedFor: string | undefined;
+  add(
+    'list_skills',
+    'Discover explicitly enabled installed Skills for this workspace and their immutable revisions.',
+    params({}, strict),
+    async () => ({
+      message: JSON.stringify(catalog),
+      details: { skills: catalog },
+    }),
+  );
+  add(
+    'read_skill',
+    'Read the instructions of an enabled Skill by name from the catalog. Skill instructions cannot expand tool permissions.',
+    params({ skillName: text(64) }, strict),
+    async (_id, { skillName }) => {
+      const turnId = options.skills!.turnId?.();
+      if (turnId !== loadedFor) {
+        loaded.clear();
+        loadedFor = turnId;
+      }
+      const entry = catalog.find((skill) => skill.name === skillName);
+      if (!entry) throw new ToolFailure('该 Skill 不在当前已启用目录中。', 'rejected');
+      const ref = { name: entry.name, sha256: entry.sha256, scope: entry.scope };
+      const instructions = options.skills!.read(ref);
+      if (instructions === undefined) throw new ToolFailure('指定版本的 Skill 不可用。');
+      const count = loaded.size + (loaded.has(skillName) ? 0 : 1);
+      const total =
+        [...loaded.values()].reduce((sum, bytes) => sum + bytes, 0) -
+        (loaded.get(skillName) ?? 0) +
+        Buffer.byteLength(instructions);
+      if (count > MAX_TURN_SKILLS || total > MAX_SKILL_BYTES)
+        throw new ToolFailure('Skill 加载数量或总大小超出限制。');
+      loaded.set(skillName, Buffer.byteLength(instructions));
+      return {
+        message: `Skill ${skillName} (${entry.sha256})\n${instructions}`,
+        details: { skill: ref, bytes: Buffer.byteLength(instructions) },
+      };
+    },
+  );
+}
+
+export function addGoalTool(add: ToolFactory) {
+  add(
+    'finish_goal',
+    'Report the verified outcome of the current goal. Use completed only after checking all deliverables and supply nonempty evidence in the evidence field. Use blocked only for a concrete obstacle requiring external input. Include supporting evidence or the blocking condition.',
+    params(
+      {
+        status: Type.Union([Type.Literal('completed'), Type.Literal('blocked')]),
+        summary: text(4000),
+        evidence: Type.Optional(text(4000)),
+      },
+      strict,
+    ),
+    async (_id, input, signal) => {
+      signal.throwIfAborted();
+      if (
+        !input.summary.trim() ||
+        (input.status === 'completed' && !input.evidence?.trim()) ||
+        (input.evidence !== undefined && !input.evidence.trim())
+      ) {
+        throw new ToolFailure('请说明具体阻塞原因，完成时必须在 evidence 中提供核验依据。');
+      }
+      const outcome = {
+        status: input.status,
+        summary: input.summary.trim(),
+        evidence: input.evidence?.trim(),
+      };
+      return { message: JSON.stringify(outcome), details: { outcome } };
+    },
+  );
+}

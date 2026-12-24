@@ -1,0 +1,827 @@
+import { aliasKey, readAliases } from './profile-labels';
+import { agentFields } from '../agent-profiles';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { Icon, type IconName } from '../../renderer/Icons';
+import { desktopPrefs } from '../preferences';
+import { shortcutLabel, type ShortcutId } from '../shortcuts';
+import type { SearchHit, Session, Snapshot } from '../shared';
+import { loadOrganization, projectName as sidebarProjectName } from './sidebar-organization';
+import { sections, searchableFields, shortcutFields, type SettingsTarget } from './SettingsPanel';
+import './global-search.css';
+
+const tabs = [
+  ['all', '全部'],
+  ['project', '项目'],
+  ['chat', '对话'],
+  ['plugin', '插件 · 技能'],
+] as const;
+export type SearchTab = (typeof tabs)[number][0];
+export type PaletteAction =
+  | { type: 'session'; id: string; term?: string; messageId?: string }
+  | { type: 'command'; id: ShortcutId | 'schedule' }
+  | { type: 'setting'; target: SettingsTarget }
+  | { type: 'matter'; id: string };
+type Item = {
+  id: string;
+  group: string;
+  title: string;
+  detail?: string;
+  meta?: string;
+  path?: string;
+  icon: IconName;
+  action: PaletteAction;
+};
+const formatter = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+const dateOf = (at: number) => (Number.isFinite(new Date(at).valueOf()) ? formatter.format(at) : '');
+const projectOf = (s: Session) =>
+  s.kind === 'assistant' ? 'assistant' : s.temporary ? 'temporary' : s.workspace;
+const folderOf = (key: string) =>
+  key
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .pop() || key;
+const isSpecialProject = (key: string) => key === 'temporary' || key === 'assistant';
+function Match({ text, term }: { text: string; term: string }) {
+  if (!term) return text;
+  const pattern = new RegExp('(' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu');
+  return (
+    <>{text.split(pattern).map((piece, index) => (index % 2 ? <mark key={index}>{piece}</mark> : piece))}</>
+  );
+}
+interface Props {
+  snapshot: Snapshot;
+  start: SearchTab;
+  current?: Session;
+  canBack: boolean;
+  canForward: boolean;
+  onPick: (action: PaletteAction) => void;
+  onClose: () => void;
+}
+export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBack, canForward }: Props) {
+  const [tab, setTab] = useState<SearchTab>(start);
+  const [filters, setFilters] = useState(false),
+    [archived, setArchived] = useState(false),
+    [picked, setPicked] = useState<string[]>([]),
+    [projectOpen, setProjectOpen] = useState(false),
+    [projectTerm, setProjectTerm] = useState('');
+  const [query, setQuery] = useState('');
+  const term = query.trim(),
+    needle = term.toLowerCase();
+  const [cursor, setCursor] = useState('');
+  const [retry, setRetry] = useState(0);
+  const [scan, setScan] = useState<{
+    key: string;
+    hits: SearchHit[];
+    skipped: number;
+    busy: boolean;
+    failed?: boolean;
+  }>();
+  const dialog = useRef<HTMLDialogElement>(null),
+    input = useRef<HTMLInputElement>(null),
+    list = useRef<HTMLDivElement>(null),
+    projectButton = useRef<HTMLButtonElement>(null),
+    projectPop = useRef<HTMLDivElement>(null),
+    projectSearch = useRef<HTMLInputElement>(null),
+    popEscRef = useRef(false);
+  const prefs = desktopPrefs(snapshot.settings);
+  const aliases = useMemo(() => readAliases(), []);
+  const organization = useMemo(() => loadOrganization().state, []);
+  const labelOf = (key: string) =>
+    key === 'temporary'
+      ? '临时会话'
+      : key === 'assistant'
+        ? 'Doro助理'
+        : sidebarProjectName(organization, key);
+  const [limit, setLimit] = useState(40);
+  const sessions = useMemo(
+    () =>
+      snapshot.sessions
+        .filter((s) => (archived || !s.archived) && (!picked.length || picked.includes(projectOf(s))))
+        .sort((a, b) => b.updated - a.updated),
+    [snapshot.sessions, archived, picked],
+  );
+  const projectMap = new Map<string, number>();
+  for (const s of snapshot.sessions)
+    if (archived || !s.archived) {
+      const p = projectOf(s);
+      projectMap.set(p, (projectMap.get(p) ?? 0) + 1);
+    }
+  const projects = [...projectMap.keys()];
+  const pathParts = (key: string) =>
+    key
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .filter(Boolean);
+  const projectSuffix = (key: string) => {
+    if (isSpecialProject(key)) return '';
+    const others = projects.filter((q) => q !== key && !isSpecialProject(q) && labelOf(q) === labelOf(key));
+    if (!others.length) return '';
+    const own = pathParts(key);
+    const tails = others.map((q) => pathParts(q));
+    for (let n = 1; n <= own.length; n++) {
+      const tail = own.slice(-n);
+      if (
+        !tails.some(
+          (parts) => parts.length >= n && tail.every((seg, i) => parts[parts.length - n + i] === seg),
+        )
+      )
+        return tail.join('/');
+    }
+    return key;
+  };
+  const projectMetaName = (key: string) => {
+    const suffix = projectSuffix(key);
+    return suffix ? labelOf(key) + ' · ' + suffix : labelOf(key);
+  };
+  const projectNeedle = projectTerm.trim().toLowerCase();
+  const filteredProjects = projects.filter(
+    (p) =>
+      !projectNeedle || [labelOf(p), folderOf(p), p].some((v) => v.toLowerCase().includes(projectNeedle)),
+  );
+  const source = tab === 'all' || tab === 'chat';
+  const hasProjectFilter = picked.length > 0;
+  // The main process reads a short batch of ids. Each completed batch is available immediately,
+  // and a newer keystroke cancels all further batches for the previous search.
+  const ids = source && term ? JSON.stringify(sessions.map((s) => s.id)) : '';
+  const key = JSON.stringify([term, ids, retry]);
+  useEffect(() => {
+    if (!ids) return;
+    let stopped = false;
+    const timer = setTimeout(async () => {
+      const queue: string[] = JSON.parse(ids);
+      let hits: SearchHit[] = [],
+        skipped = 0;
+      try {
+        do {
+          if (stopped) return;
+          const batch = await window.friendPi.searchMessages(term, queue.splice(0, 8));
+          if (stopped) return;
+          hits = hits.concat(batch.hits);
+          skipped += batch.skipped;
+          setScan({ key, hits, skipped, busy: !!queue.length });
+        } while (queue.length);
+      } catch {
+        if (!stopped) setScan({ key, hits, skipped, busy: false, failed: true });
+      }
+    }, 135);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [key]);
+  useLayoutEffect(() => {
+    const d = dialog.current!;
+    d.showModal();
+    input.current?.focus();
+    return () => d.close();
+  }, []);
+  useEffect(() => {
+    setCursor('');
+    setLimit(40);
+    if (list.current) list.current.scrollTop = 0;
+  }, [term, picked, tab, archived]);
+  useEffect(() => {
+    setPicked((prev) => {
+      const next = prev.filter((p) =>
+        snapshot.sessions.some((s) => (archived || !s.archived) && projectOf(s) === p),
+      );
+      return next.length === prev.length ? prev : next;
+    });
+  }, [snapshot.sessions, archived]);
+  useLayoutEffect(() => {
+    if (projectOpen) projectSearch.current?.focus();
+  }, [projectOpen]);
+  useEffect(() => {
+    if (!projectOpen) return;
+    const down = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (projectPop.current?.contains(target) || projectButton.current?.contains(target)) return;
+      setProjectOpen(false);
+    };
+    document.addEventListener('mousedown', down);
+    return () => document.removeEventListener('mousedown', down);
+  }, [projectOpen]);
+  const state = scan?.key === key ? scan : undefined;
+  const hits = new Map((state?.hits ?? []).map((h) => [h.id, h]));
+  const matches = (...parts: (string | undefined)[]) =>
+    !needle || parts.some((p) => p?.toLowerCase().includes(needle));
+  const actions: Item[] = [],
+    conversations: Item[] = [],
+    projectsFound: Item[] = [],
+    plugins: Item[] = [],
+    settings: Item[] = [],
+    matters: Item[] = [];
+  function command(group: string, id: ShortcutId | 'schedule', name: string, icon: IconName, more = '') {
+    if (!matches(name, more)) return;
+    actions.push({
+      group,
+      id: 'cmd:' + id,
+      title: name,
+      icon,
+      action: { type: 'command', id },
+      meta: id === 'schedule' ? undefined : shortcutLabel(id, prefs),
+    });
+  }
+  if (tab === 'all' && !hasProjectFilter) {
+    command('推荐', 'newTask', '新建任务', 'plus', '新建会话');
+    command('推荐', 'project', '打开项目文件夹', 'folder', '打开目录');
+    command('推荐', 'settings', '打开设置', 'settings', '偏好');
+    if (prefs.assistantEnabled) command('推荐', 'assistant', 'Doro助理', 'smart', 'Doro 事项');
+    command('导航', 'schedule', '定时任务', 'schedule', '计划 日程');
+    if (canBack) command('导航', 'back', '后退', 'back');
+    if (canForward) command('导航', 'forward', '前进', 'forward');
+    if (sessions.some((s) => !s.archived && s.id !== current?.id && s.kind !== 'assistant')) {
+      command('导航', 'previousTask', '上一个任务', 'back');
+      command('导航', 'nextTask', '下一个任务', 'forward');
+    }
+    if (current) command('导航', 'find', '当前会话中查找', 'search', '搜索 消息');
+    if (current && current.kind !== 'assistant') {
+      if (current.kind === 'chat' && !current.isChild && !current.archived)
+        command('面板', 'sideChat', '新建侧边对话', 'chat', '分支');
+      command('面板', 'openFile', '打开文件面板', 'file');
+      if (!current.archived) command('面板', 'terminal', '显示或隐藏终端', 'keyboard', '命令行');
+      command('面板', 'browser', '打开浏览器', 'globe', '网页');
+    }
+    command('面板', 'leftPanel', '显示或隐藏左侧栏', 'sidebar');
+    command('面板', 'rightPanel', '显示或隐藏右侧栏', 'workbench', '工作台');
+    command('设置', 'shortcuts', '打开快捷键设置', 'keyboard', '键盘');
+    if (needle) {
+      for (const [, section, icon] of sections) {
+        if (matches(section))
+          settings.push({
+            id: 'settings:' + section,
+            group: '设置',
+            title: section,
+            icon,
+            action: { type: 'setting', target: { section } },
+          });
+      }
+      for (const field of [
+        ...searchableFields,
+        ...shortcutFields(prefs),
+        ...agentFields(snapshot.settings),
+      ]) {
+        if (!matches(field.label, field.terms)) continue;
+        settings.push({
+          id: 'field:' + field.section + field.label,
+          group: '设置',
+          title: field.label,
+          meta: field.section,
+          icon: 'settings',
+          action: {
+            type: 'setting',
+            target: { section: field.section, anchor: field.anchor ?? field.label },
+          },
+        });
+      }
+      for (const p of snapshot.settings.profiles) {
+        const alias = aliases[aliasKey(p)];
+        if (matches(p.model, p.provider, alias))
+          settings.push({
+            id: 'model:' + p.id,
+            group: '设置',
+            title: alias || p.model,
+            detail: alias ? p.model : p.provider,
+            meta: '模型',
+            icon: 'context',
+            action: { type: 'setting', target: { section: '模型', anchor: 'model-' + p.id } },
+          });
+      }
+    }
+  }
+  if (tab === 'plugin' || (tab === 'all' && term && !hasProjectFilter)) {
+    for (const name of snapshot.settings.resources?.skills ?? []) {
+      const desc = snapshot.settings.pluginCatalog?.skills.find((v) => v.name === name)?.description;
+      if (matches(name, desc, '技能 Skill'))
+        plugins.push({
+          id: 'skill:' + name,
+          group: '插件 · 技能',
+          title: name,
+          icon: 'skills',
+          detail: desc,
+          meta: '技能',
+          action: { type: 'setting', target: { section: '技能', anchor: 'skill-' + name } },
+        });
+    }
+    for (const name of snapshot.settings.resources?.servers ?? []) {
+      if (matches(name, 'MCP 服务'))
+        plugins.push({
+          id: 'mcp:' + name,
+          group: '插件 · 技能',
+          title: name,
+          icon: 'swarm',
+          meta: 'MCP',
+          action: { type: 'setting', target: { section: 'MCP', anchor: 'mcp-' + name } },
+        });
+    }
+    if (tab === 'plugin' && !term) {
+      plugins.push(
+        {
+          id: 'manage-skills',
+          group: '管理',
+          title: '管理技能',
+          icon: 'skills',
+          action: { type: 'setting', target: 'Skill' },
+        },
+        {
+          id: 'manage-mcp',
+          group: '管理',
+          title: '管理 MCP 服务',
+          icon: 'swarm',
+          action: { type: 'setting', target: 'mcp' },
+        },
+      );
+    }
+  }
+  if (tab === 'project' || (tab === 'all' && term))
+    for (const p of projects) {
+      if (
+        isSpecialProject(p) ||
+        (hasProjectFilter && !picked.includes(p)) ||
+        !matches(labelOf(p), folderOf(p), p)
+      )
+        continue;
+      const latest = sessions.find((s) => s.workspace === p);
+      if (latest)
+        projectsFound.push({
+          id: 'project:' + p,
+          group: '项目',
+          icon: 'folder',
+          title: labelOf(p),
+          detail: projectSuffix(p) || p,
+          path: p,
+          meta: projectMap.get(p) + ' 个对话',
+          action: { type: 'session', id: latest.id },
+        });
+    }
+  if (source) {
+    const taskBySession = new Map(snapshot.tasks.map((t) => [t.sessionId, t]));
+    const related = new Map((snapshot.matters ?? []).map((r) => [r.id, r]));
+    for (const s of sessions) {
+      const h = hits.get(s.id),
+        t = taskBySession.get(s.id);
+      const key = projectOf(s);
+      const name = labelOf(key);
+      if (
+        !h &&
+        !matches(
+          s.title,
+          name,
+          s.temporary ? undefined : s.workspace,
+          s.temporary ? undefined : folderOf(key),
+          t?.topic,
+          t?.title,
+          t && related.get(t.matterId)?.title,
+          s.kind === 'assistant' ? 'Doro助理' : undefined,
+        )
+      )
+        continue;
+      conversations.push({
+        group: term ? '对话' : '最近对话',
+        id: 'chat:' + s.id,
+        title: s.title,
+        icon: s.archived ? 'archive' : s.kind === 'assistant' ? 'smart' : s.isChild ? 'swarm' : 'chat',
+        detail: h?.excerpt,
+        meta:
+          (s.archived ? '已归档 · ' : '') +
+          (s.kind === 'assistant' ? '' : projectMetaName(key) + ' · ') +
+          dateOf(h?.at || s.updated),
+        action: { type: 'session', id: s.id, term: h ? term : undefined, messageId: h?.messageId },
+        path: isSpecialProject(key) ? undefined : key,
+      });
+    }
+    if (needle)
+      conversations.sort(
+        (a, b) =>
+          Number(!matches(a.title)) - Number(!matches(b.title)) || Number(!a.detail) - Number(!b.detail),
+      );
+    if (tab === 'all' && term) {
+      const associated = new Set(sessions.map((s) => taskBySession.get(s.id)?.matterId));
+      for (const m of snapshot.matters ?? []) {
+        if (
+          hasProjectFilter &&
+          !picked.includes('assistant') &&
+          !m.projects.some((project) => picked.includes(project)) &&
+          !associated.has(m.id)
+        )
+          continue;
+        if (matches(m.title, m.goal, ...m.references.map((r) => r.name)))
+          matters.push({
+            id: 'matter:' + m.id,
+            title: m.title,
+            group: '助理事项',
+            detail: m.goal,
+            icon: 'smart',
+            meta: 'Doro助理',
+            action: { type: 'matter', id: m.id },
+          });
+      }
+    }
+  }
+  const all = term
+    ? [...conversations, ...matters, ...projectsFound, ...actions, ...settings, ...plugins]
+    : [...actions, ...projectsFound, ...plugins, ...conversations];
+  const visible = all.slice(0, limit);
+  const index = Math.max(
+    0,
+    visible.findIndex((x) => x.id === cursor),
+  );
+  const selected = visible[index];
+  const pending = !!ids && (!state || state.busy);
+  const move = (next: number) => {
+    if (!visible.length) return;
+    if (next < 0 && limit < all.length) setLimit(all.length);
+    else if (next === visible.length && limit < all.length) setLimit(limit + 40);
+    setCursor(all[(next + all.length) % all.length]?.id ?? '');
+  };
+  useLayoutEffect(() => {
+    if (cursor) list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [cursor, index]);
+  const changeTab = (t: SearchTab) => {
+    setTab(t);
+    setProjectOpen(false);
+    if (t === 'plugin') {
+      setPicked([]);
+      setProjectTerm('');
+      setFilters(false);
+    }
+    input.current?.focus();
+  };
+  const setArchivedFilter = (value: boolean) => {
+    setArchived(value);
+    if (!value)
+      setPicked((prev) =>
+        prev.filter((p) => snapshot.sessions.some((s) => !s.archived && projectOf(s) === p)),
+      );
+  };
+  const toggleProject = (p: string, on: boolean) => {
+    setPicked((prev) => (on ? (prev.includes(p) ? prev : [...prev, p]) : prev.filter((x) => x !== p)));
+  };
+  const pickAllProjects = () => {
+    setPicked((prev) => {
+      const next = [...prev];
+      for (const p of filteredProjects) if (!next.includes(p)) next.push(p);
+      return next;
+    });
+  };
+  const clearProjects = () => setPicked([]);
+  const closeProjectPop = (refocus: boolean) => {
+    setProjectOpen(false);
+    if (refocus) projectButton.current?.focus();
+  };
+  const toggleProjectPop = () => {
+    if (projectOpen) {
+      setProjectOpen(false);
+      return;
+    }
+    popEscRef.current = false;
+    setProjectTerm('');
+    setProjectOpen(true);
+  };
+  const toggleFilters = () => {
+    const next = !filters;
+    setFilters(next);
+    if (!next) setProjectOpen(false);
+  };
+  const resetFilters = () => {
+    setPicked([]);
+    setArchived(false);
+    setProjectTerm('');
+    setProjectOpen(false);
+  };
+  const projectKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const boxes = Array.from(
+        projectPop.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]') ?? [],
+      );
+      if (!boxes.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const active = document.activeElement;
+      const at = boxes.indexOf(active as HTMLInputElement);
+      if (at >= 0) boxes[(at + (e.key === 'ArrowDown' ? 1 : -1) + boxes.length) % boxes.length]?.focus();
+      else if (e.key === 'ArrowDown') boxes[0]?.focus();
+      else boxes[boxes.length - 1]?.focus();
+      return;
+    }
+    if (e.key === 'Enter') {
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && active.type === 'checkbox') {
+        e.preventDefault();
+        e.stopPropagation();
+        active.click();
+      }
+    }
+  };
+  const filterCount = Number(archived) + picked.length;
+  return (
+    <dialog
+      ref={dialog}
+      aria-label="全局搜索"
+      className="pi-global-search"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (projectOpen || popEscRef.current) {
+          popEscRef.current = false;
+          closeProjectPop(true);
+          return;
+        }
+        onClose();
+      }}
+      onMouseDown={(e) => {
+        if (e.target === dialog.current) {
+          const r = e.currentTarget.getBoundingClientRect();
+          if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+            onClose();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (projectOpen) {
+            popEscRef.current = true;
+            closeProjectPop(true);
+            return;
+          }
+          popEscRef.current = false;
+          onClose();
+          return;
+        }
+        if (e.target !== input.current) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          move(index + (e.key === 'ArrowDown' ? 1 : -1));
+        } else if (e.key === 'Enter' && selected) {
+          e.preventDefault();
+          onPick(selected.action);
+        }
+      }}
+    >
+      <div className="pg-query">
+        <Icon name="search" size={19} />
+        <input
+          ref={input}
+          aria-label="搜索会话"
+          aria-controls="pg-list"
+          aria-activedescendant={selected ? 'pg-' + index : undefined}
+          placeholder="搜索对话、插件、技能或执行命令"
+          autoComplete="off"
+          maxLength={200}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {query && (
+          <button
+            aria-label="清空搜索词"
+            onClick={() => {
+              setQuery('');
+              input.current?.focus();
+            }}
+          >
+            ×
+          </button>
+        )}
+        <button aria-label="关闭全局搜索" title="关闭 · Esc" onClick={onClose}>
+          <kbd>Esc</kbd>
+        </button>
+      </div>
+      <div className="pg-categories">
+        <div role="tablist" aria-label="搜索分类">
+          {tabs.map(([id, label]) => (
+            <button role="tab" aria-selected={id === tab} key={id} onClick={() => changeTab(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {tab !== 'plugin' && (
+          <button
+            className="pg-filter"
+            aria-expanded={filters}
+            onClick={toggleFilters}
+            title="筛选项目与归档"
+            aria-label="筛选"
+          >
+            <Icon name="settings" size={16} />
+            <span>筛选{filterCount > 0 ? ' · ' + filterCount : ''}</span>
+          </button>
+        )}
+      </div>
+      {filters && (
+        <div className="pg-fields">
+          <div className="pg-fields-row">
+            <div className="pg-project-control">
+              <span>项目</span>
+              <button
+                ref={projectButton}
+                type="button"
+                className="pg-project-toggle"
+                aria-label="筛选项目"
+                aria-haspopup="true"
+                aria-expanded={projectOpen}
+                aria-controls="pg-project-pop"
+                title="选择要筛选的项目"
+                onClick={toggleProjectPop}
+              >
+                筛选项目
+                {picked.length > 0 && (
+                  <span className="pg-project-badge" aria-hidden="true">
+                    {picked.length}
+                  </span>
+                )}
+              </button>
+            </div>
+            <label>
+              <input
+                type="checkbox"
+                checked={archived}
+                onChange={(e) => setArchivedFilter(e.target.checked)}
+              />
+              包含归档
+            </label>
+            {!!filterCount && (
+              <button type="button" aria-label="重置搜索筛选" onClick={resetFilters}>
+                重置
+              </button>
+            )}
+          </div>
+          {projectOpen && (
+            <div
+              id="pg-project-pop"
+              ref={projectPop}
+              className="pg-project-pop"
+              role="group"
+              aria-label="项目筛选面板"
+              onKeyDown={projectKeyDown}
+            >
+              <div className="pg-project-search">
+                <Icon name="search" size={14} />
+                <input
+                  ref={projectSearch}
+                  type="text"
+                  aria-label="搜索项目"
+                  placeholder="搜索项目名称或路径"
+                  autoComplete="off"
+                  maxLength={200}
+                  value={projectTerm}
+                  onChange={(e) => setProjectTerm(e.target.value)}
+                />
+                {projectTerm && (
+                  <button
+                    type="button"
+                    aria-label="清空项目搜索"
+                    onClick={() => {
+                      setProjectTerm('');
+                      projectSearch.current?.focus();
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+              <div className="pg-project-actions">
+                <button type="button" onClick={pickAllProjects}>
+                  全选
+                </button>
+                <button type="button" onClick={clearProjects}>
+                  清除
+                </button>
+                <span className="pg-project-summary">
+                  {picked.length ? '已选 ' + picked.length + ' 项' : '未选择'}
+                </span>
+              </div>
+              <div className="pg-project-list" role="group" aria-label="项目列表">
+                {filteredProjects.map((p) => (
+                  <label className="pg-project-option" key={p} title={isSpecialProject(p) ? undefined : p}>
+                    <input
+                      type="checkbox"
+                      checked={picked.includes(p)}
+                      onChange={(e) => toggleProject(p, e.target.checked)}
+                    />
+                    <span className="pg-project-name">{labelOf(p)}</span>
+                    {!isSpecialProject(p) && (
+                      <small className="pg-project-path">
+                        <span>{p}</span>
+                      </small>
+                    )}
+                  </label>
+                ))}
+                {!filteredProjects.length && <p className="pg-empty">未找到项目</p>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {tab !== 'plugin' && (picked.length > 0 || archived) && (
+        <div className="pg-active-filters" role="group" aria-label="当前筛选条件">
+          {archived && (
+            <span className="pg-chip" title="包含归档">
+              <span className="pg-chip-name">包含归档</span>
+              <button
+                type="button"
+                aria-label="移除归档筛选"
+                onClick={() => {
+                  setArchivedFilter(false);
+                  input.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            </span>
+          )}
+          {picked.map((p) => {
+            const suffix = projectSuffix(p);
+            return (
+              <span className="pg-chip" key={p} title={isSpecialProject(p) ? undefined : p}>
+                <span className="pg-chip-name">{labelOf(p)}</span>
+                {suffix && <small>{suffix}</small>}
+                <button
+                  type="button"
+                  aria-label={
+                    suffix
+                      ? '移除项目筛选 ' + labelOf(p) + '（' + suffix + '）'
+                      : '移除项目筛选 ' + labelOf(p)
+                  }
+                  onClick={() => {
+                    toggleProject(p, false);
+                    input.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+      <div className="pg-list" id="pg-list" ref={list} role="listbox" aria-label="搜索结果">
+        {visible.map((item, i) => (
+          <div key={item.id}>
+            {item.group !== visible[i - 1]?.group && <div className="pg-group">{item.group}</div>}
+            <button
+              id={'pg-' + i}
+              role="option"
+              tabIndex={-1}
+              aria-selected={i === index}
+              className="pg-item"
+              title={item.path}
+              onMouseMove={() => setCursor(item.id)}
+              onClick={() => onPick(item.action)}
+            >
+              <Icon name={item.icon} size={17} />
+              <span className="pg-content">
+                <span>
+                  <Match text={item.title} term={term} />
+                </span>
+                {item.detail && (
+                  <small>
+                    <Match text={item.detail} term={term} />
+                  </small>
+                )}
+              </span>
+              {item.meta && <span className="pg-meta">{item.meta}</span>}
+            </button>
+          </div>
+        ))}
+        {!visible.length && !pending && !state?.failed && (
+          <p className="pg-empty">{term ? '未找到匹配的结果' : '暂无匹配内容'}</p>
+        )}
+        {all.length > limit && (
+          <button className="pg-more" onClick={() => setLimit(limit + 40)}>
+            显示更多 · 还有 {all.length - limit} 项
+          </button>
+        )}
+      </div>
+      <footer>
+        <span role="status">
+          {pending
+            ? '正在搜索会话正文…'
+            : state?.failed
+              ? '部分会话搜索失败'
+              : state?.skipped
+                ? state.skipped + ' 条会话暂时无法读取'
+                : term
+                  ? all.length + ' 个结果'
+                  : '本地搜索'}
+        </span>
+        {(state?.failed || !!state?.skipped) && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
+        <span className="pg-help">↑ ↓ 选择　↵ 打开</span>
+      </footer>
+    </dialog>
+  );
+}

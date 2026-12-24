@@ -1,0 +1,182 @@
+.pi-delegated-group {
+  margin: 0 0 10px;
+  overflow: clip;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  background: var(--pi-paper);
+}
+.pi-delegated-group > summary {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 12px;
+  min-height: 38px;
+  padding: 7px 30px 7px 10px;
+  color: var(--pi-secondary);
+  background: var(--pi-surface);
+  cursor: pointer;
+  list-style: none;
+}
+.pi-delegated-group > summary::-webkit-details-marker {
+  display: none;
+}
+.pi-delegated-group > summary::after {
+  content: '';
+  position: absolute;
+  top: 14px;
+  right: 13px;
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.pi-delegated-group[open] > summary {
+  border-bottom: 1px solid var(--pi-line);
+}
+.pi-delegated-group[open] > summary::after {
+  top: 17px;
+  transform: rotate(225deg);
+}
+.pi-delegated-group > summary:is(:hover, :focus-visible) {
+  color: var(--pi-ink);
+  background: var(--pi-fill);
+}
+.pi-delegated-group > summary:focus-visible,
+.pi-delegated-group-attention button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pi-delegated-group-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--pi-ink);
+}
+.pi-delegated-group-heading > .ui-icon {
+  flex: none;
+  color: var(--pi-brand);
+}
+.pi-delegated-group-heading > strong {
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.pi-delegated-group-stats {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.pi-delegated-group-stats > span {
+  white-space: nowrap;
+}
+.pi-delegated-group-stats > .is-attention {
+  color: var(--pi-warning);
+  font-weight: 550;
+}
+.pi-delegated-group-stats > .is-running {
+  color: var(--pi-brand);
+}
+.pi-delegated-group-stats > .is-ended {
+  color: var(--pi-muted);
+}
+.pi-delegated-group-attention {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--pi-line);
+  background: var(--pi-amber);
+}
+.pi-delegated-group-attention > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--pi-warning);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-delegated-group-attention > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--pi-warning) 30%, var(--pi-line));
+  border-radius: 7px;
+  color: var(--pi-warning);
+  background: var(--pi-paper);
+  font-size: 11px;
+  font-weight: 550;
+}
+.pi-delegated-group-attention > button:hover {
+  background: var(--pi-fill);
+}
+.pi-delegated-group-items {
+  padding: 8px 8px 0;
+}
+.pi-delegated-group-items > .pi-delegated-card:last-child {
+  margin-bottom: 8px;
+}
+@container (max-width: 480px) {
+  .pi-delegated-group-stats {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    padding-left: 21px;
+  }
+  .pi-delegated-group-attention {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .pi-delegated-group-attention > span {
+    width: 100%;
+  }
+}
+
+.pi-delegated-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 9px 3px;
+}
+.pi-delegated-filters button {
+  border: 0;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 12px;
+  background: transparent;
+  color: var(--pi-secondary);
+  cursor: pointer;
+}
+.pi-delegated-filters button:hover {
+  background: var(--pi-fill);
+}
+.pi-delegated-filters button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--pi-brand) 10%, transparent);
+  color: var(--pi-brand);
+}
+
+.pi-retry-checkpoint {
+  position: relative;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--pi-brand);
+  background: var(--pi-surface);
+  border-radius: 0 8px 8px 0;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-retry-checkpoint strong { color: var(--pi-ink); }
+.pi-retry-checkpoint > div[role=status] { padding-inline-end: 28px; }
+.pi-retry-checkpoint > button { position:absolute;top:7px;right:8px; }

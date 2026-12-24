@@ -1,0 +1,59 @@
+import type { FileProposal, McpKernelPort, PlanStep, ProjectTestProposal } from '../contracts';
+import type { SkillRef, TurnSkills } from '../core/skills';
+import type { WebPort, WebSettings } from '../web/types';
+
+export interface PiApprovalRequest {
+  callId: string;
+  tool: string;
+  title: string;
+  detail: string;
+  target: string;
+  risk: 'write' | 'execute' | 'external' | 'delete' | 'plan';
+  before?: string;
+  after?: string;
+  proposal?: FileProposal | ProjectTestProposal;
+}
+
+export interface PiAskRequest {
+  callId: string;
+  question: string;
+  options?: string[];
+  recommendedOption?: string;
+  automaticAnswerAllowed?: boolean;
+}
+
+export interface PiToolReceipt {
+  tool: string;
+  callId: string;
+  status: 'ok' | 'error' | 'rejected' | 'superseded' | 'cancelled' | 'conflict' | 'unknown';
+  error?: string;
+  sources?: { title: string; url: string }[];
+  file?: string;
+  before?: string;
+  after?: string;
+  steps?: string[];
+  [key: string]: unknown;
+}
+
+export interface PiToolsOptions {
+  isolatedShell?: boolean;
+  workspace: string;
+  allowedTools?: readonly string[];
+  standardBatch?: boolean;
+  /** Text-only delegation: a strict subset of ordinary read access, never a grant. */
+  readFiles?: readonly string[];
+  generativeUI?: boolean;
+  readOnly?: boolean;
+  planning?: boolean;
+  authorize?: (request: PiApprovalRequest, signal: AbortSignal) => Promise<boolean>;
+  askUser?: (request: PiAskRequest, signal: AbortSignal) => Promise<string>;
+  onPlan?: (callId: string, steps: PlanStep[]) => void | Promise<void>;
+  onReceipt?: (receipt: PiToolReceipt) => void | Promise<void>;
+  web?: WebSettings | WebPort;
+  skills?: {
+    catalog: TurnSkills['catalog'];
+    turnId?: () => string | undefined;
+    read: (ref: SkillRef) => string | undefined;
+  };
+  mcp?: McpKernelPort;
+}

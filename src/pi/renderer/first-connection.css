@@ -1,0 +1,149 @@
+.pi-connect {
+  height: 100%;
+  display: grid;
+  grid-template-rows: 48px minmax(0, 1fr);
+  --connect-ink: light-dark(#176045, #9ad7ba);
+}
+.pi-connect header {
+  -webkit-app-region: drag;
+  display: flex;
+  justify-content: end;
+  align-items: center;
+  padding-right: 18px;
+}
+.pi-connect header button {
+  -webkit-app-region: no-drag;
+  font-size: 13px;
+  color: var(--pi-secondary);
+}
+.pi-connect-scroll {
+  overflow: auto;
+  display: flex;
+  padding: 18px 35px clamp(22px, 7vh, 80px);
+}
+.pi-connect form {
+  width: min(412px, 100%);
+  margin: auto;
+}
+.pi-connect-brand {
+  color: var(--connect-ink);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font:
+    600 25px/1 Georgia,
+    serif;
+  letter-spacing: -0.7px;
+  margin-left: -4px;
+}
+.pi-connect h1 {
+  margin: 24px 0 6px;
+  font-size: 26px;
+  font-weight: 600;
+}
+.pi-connect p {
+  color: var(--pi-secondary);
+  margin: 0;
+}
+.pi-connect-fields,
+.pi-connect-identity {
+  display: grid;
+  gap: 15px;
+  margin: 26px 0 18px;
+}
+.pi-connect-fields label {
+  display: grid;
+  gap: 6px;
+  font-weight: 500;
+  font-size: 13px;
+}
+.pi-connect-fields input {
+  min-width: 0;
+  padding: 11px 13px;
+  font-size: 14px;
+  font-weight: 400;
+  border-color: color-mix(in srgb, var(--pi-ink) 14%, var(--pi-paper));
+  border-radius: 10px;
+}
+.pi-connect-fields input:focus {
+  border-color: var(--connect-ink);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--connect-ink) 10%, transparent);
+}
+label.pi-remember-model {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--pi-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+label.pi-remember-model input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--connect-ink, var(--pi-brand));
+}
+.pi-connect .pi-connect-go {
+  width: 100%;
+  justify-content: center;
+  color: var(--pi-paper);
+  background: var(--connect-ink);
+  border-radius: 11px;
+  font-size: 15px;
+  font-weight: 550;
+  padding: 11px;
+  margin: 20px 0 13px;
+}
+.pi-connect .pi-connect-go:enabled:hover {
+  background: color-mix(in srgb, var(--connect-ink) 84%, var(--pi-ink));
+}
+.pi-connect small {
+  display: flex;
+  align-items: start;
+  gap: 5px;
+  line-height: 1.5;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.pi-connect-identity {
+  padding: 16px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.pi-connect-identity span,
+.pi-connect-manage {
+  font-size: 13px;
+  color: var(--pi-secondary);
+}
+.pi-connect-manage {
+  display: flex;
+  margin-inline: auto;
+}
+.pi-connect-error {
+  margin-top: 12px;
+  color: var(--pi-danger);
+  font-size: 13px;
+}
+@media (max-height: 660px) {
+  .pi-connect-scroll {
+    padding-block: 6px 15px;
+  }
+  .pi-connect h1 {
+    margin: 10px 0 1px;
+    font-size: 21px;
+  }
+  .pi-connect-fields {
+    gap: 9px;
+    margin-block: 14px;
+  }
+  .pi-connect-fields input {
+    padding: 7px 10px;
+  }
+  .pi-connect .pi-connect-go {
+    margin: 13px 0 9px;
+  }
+}

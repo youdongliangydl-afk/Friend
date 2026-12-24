@@ -1,0 +1,67 @@
+.pi-chat-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  gap: 22px;
+  min-height: 34px;
+  padding: 0 22px;
+  border-bottom: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  z-index: 2;
+}
+.pi-chat-tabs button {
+  position: relative;
+  appearance: none;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--pi-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  border: 0;
+  cursor: pointer;
+  transition: color 0.13s;
+}
+.pi-chat-tabs button:hover {
+  color: var(--pi-text);
+}
+.pi-chat-tabs button[aria-selected='true'] {
+  color: light-dark(#426efa, #84a5ff);
+  font-weight: 600;
+}
+.pi-chat-tabs button[aria-selected='true']::after {
+  position: absolute;
+  content: '';
+  left: 2px;
+  right: 2px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 4px;
+  background: currentColor;
+}
+.pi-chat-tabs button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pi-start-chat > .pi-chat-tabs {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.pi-trace-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-width: 100%;
+  flex: 1;
+  overflow: hidden;
+}
+.pi-trace-host > [role='alert'] {
+  padding: 8px 16px;
+  color: var(--pi-danger);
+}
+.pi-showing-trace > .pi-scroll-shell {
+  display: none;
+}
+.pi-showing-trace .pi-compose-wrap {
+  padding-top: 8px;
+}

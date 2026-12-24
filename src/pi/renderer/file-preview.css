@@ -1,0 +1,112 @@
+.file-reading-tools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  min-width: 0;
+  flex-wrap: wrap;
+  flex: none;
+}
+.file-reading-tools > div {
+  background: var(--pi-fill);
+  padding: 2px;
+  border-radius: 8px;
+  display: inline-flex;
+}
+.file-reading-tools > span {
+  flex: 1;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.file-reading-tools button {
+  padding: 5px 7px;
+  border-radius: 6px;
+  justify-content: center;
+  color: var(--pi-secondary);
+  font:
+    500 12px/1.5 -apple-system,
+    sans-serif;
+}
+.file-reading-tools button[aria-pressed='true'] {
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  box-shadow: 0 1px 3px #0001;
+}
+div.file-reading[class] {
+  white-space: normal;
+  line-height: 1.8;
+  font:
+    14px/1.8 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    sans-serif;
+  background: var(--pi-paper);
+  min-width: 0;
+  color: var(--pi-ink);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 16px 14px;
+}
+.file-reading .markdown h1 {
+  font-size: 1.45em;
+  line-height: 1.48;
+}
+.file-reading .markdown h2 {
+  font-size: 1.22em;
+  line-height: 1.5;
+}
+.file-reading .markdown :is(h1, h2, h3, p, ol, ul):first-child {
+  margin-top: 0;
+}
+.file-reading :is(ul, ol) {
+  padding-inline-start: 1.45em;
+}
+.file-reading .markdown a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.file-reading .markdown blockquote {
+  margin-inline: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--pi-line);
+  color: var(--pi-secondary);
+}
+.file-reading .markdown table {
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+  border-collapse: collapse;
+}
+.file-reading .markdown :is(td, th) {
+  padding: 6px;
+  border: 1px solid var(--pi-line);
+}
+pre.file-source[data-wrap] {
+  overflow: auto;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+pre.file-source[data-wrap='false'] {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.pi-code-line {
+  display: block;
+  min-height: 1lh;
+  position: relative;
+  padding-left: 3.4em;
+}
+.pi-code-line::before {
+  content: attr(data-n);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 2.6em;
+  text-align: right;
+  user-select: none;
+  color: var(--pi-muted);
+  font-variant-numeric: tabular-nums;
+}

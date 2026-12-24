@@ -1,0 +1,102 @@
+.secretary-inbox-filter {
+  min-width: 0;
+  margin: 2px 0 4px;
+  color: var(--pi-secondary);
+}
+.secretary-inbox-filter-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.secretary-inbox-filter input,
+.secretary-inbox-filter select,
+.secretary-inbox-filter button {
+  font: inherit;
+  font-size: 11px;
+}
+.secretary-inbox-filter input,
+.secretary-inbox-filter select {
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--pi-line);
+  border-radius: 5px;
+  color: var(--pi-ink);
+  background: transparent;
+}
+.secretary-inbox-filter-search {
+  flex: 1 1 160px;
+  min-width: 100px;
+}
+.secretary-inbox-filter-search input {
+  display: block;
+  width: 100%;
+  padding: 3px 7px;
+}
+.secretary-inbox-filter input::placeholder {
+  color: var(--pi-muted);
+  opacity: 0.8;
+}
+.secretary-inbox-filter input:focus-visible,
+.secretary-inbox-filter select:focus-visible,
+.secretary-inbox-filter button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--secretary-accent) 65%, transparent);
+  outline-offset: 1px;
+}
+.secretary-inbox-filter-kinds {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.secretary-inbox-filter-kinds button,
+.secretary-inbox-filter-reset {
+  min-height: 26px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--pi-secondary);
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.secretary-inbox-filter-kinds button[aria-pressed='true'] {
+  color: var(--secretary-accent);
+  background: var(--secretary-accent-soft);
+}
+.secretary-inbox-filter-kinds button:hover,
+.secretary-inbox-filter-reset:hover {
+  background: var(--pi-surface);
+}
+.secretary-inbox-filter-source select {
+  max-width: 104px;
+  padding: 2px 4px;
+  color: var(--pi-secondary);
+  cursor: pointer;
+}
+.secretary-inbox-filter-reset {
+  color: var(--secretary-accent);
+}
+.secretary-inbox-filter-empty {
+  display: block;
+  padding: 6px 1px 2px;
+  color: var(--pi-muted);
+  font-size: 11px;
+  line-height: 17px;
+}
+.secretary-inbox-filter-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+@container (max-width: 420px) {
+  .secretary-inbox-filter-search {
+    flex-basis: 100%;
+  }
+}

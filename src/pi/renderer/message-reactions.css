@@ -1,0 +1,282 @@
+.pi-message-actions {
+  flex-wrap: wrap;
+}
+.pi-message-actions.pi-message-toolbar {
+  min-width: 0;
+  max-width: 100%;
+}
+.pi-message-actions.pi-message-toolbar .pi-message-icon-button,
+.pi-message-actions.pi-message-toolbar .pi-copy-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 25px;
+  min-width: 25px;
+  height: 25px;
+  min-height: 25px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pi-secondary);
+  line-height: 1;
+}
+.pi-message-actions.pi-message-toolbar .pi-message-icon-button:hover,
+.pi-message-actions.pi-message-toolbar .pi-copy-icon:hover {
+  background: var(--pi-fill);
+  color: var(--pi-ink);
+}
+.pi-message-actions.pi-message-toolbar .pi-copy-control {
+  margin-left: 0;
+  gap: 3px;
+  min-width: 0;
+}
+.pi-message-actions.pi-message-toolbar .pi-copy-icon.is-copied {
+  color: var(--pi-brand);
+}
+.pi-message-actions.pi-message-toolbar .pi-copy-icon.is-failed {
+  color: var(--pi-danger);
+}
+.pi-message-actions.pi-message-toolbar .pi-copy-status {
+  font-size: 11px;
+  color: var(--pi-secondary);
+  white-space: nowrap;
+}
+.pi-message-actions.pi-message-toolbar .pi-copy-status:empty {
+  display: none;
+}
+.pi-message-actions.pi-message-toolbar .pi-copy-control:has(.is-failed) .pi-copy-status {
+  color: var(--pi-danger);
+}
+.pi-message-actions.pi-message-toolbar .pi-feedback-button {
+  min-width: 25px;
+  height: 25px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+.pi-message.has-feedback .pi-message-actions,
+.pi-message:has(.pi-message-toolbar .pi-copy-status:not(:empty)) .pi-message-actions {
+  opacity: 1;
+}
+.pi-message-actions .pi-feedback-button {
+  min-width: 27px;
+  height: 27px;
+  padding: 3px 5px;
+  justify-content: center;
+  font-size: 13px;
+  border: 1px solid transparent;
+  color: var(--pi-secondary);
+}
+.pi-feedback-button:not([aria-pressed='true']) > span {
+  filter: grayscale(1);
+  opacity: 0.8;
+}
+.pi-message-actions .pi-feedback-button[aria-pressed='true'] {
+  background: var(--pi-surface);
+  border-color: color-mix(in srgb, var(--pi-brand) 32%, var(--pi-line));
+}
+.pi-manager-chat .pi-message.pi-reaction-message .pi-message-actions {
+  position: relative;
+  z-index: 1;
+  width: fit-content;
+  max-width: 100%;
+  margin: 3px 0 0;
+  padding: 2px 4px;
+  gap: 2px;
+  border-radius: 9px;
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  box-shadow: 0 4px 14px light-dark(#00000012, #00000040);
+  color: var(--pi-secondary);
+}
+.pi-manager-chat .pi-message.pi-reaction-message:hover .pi-message-actions,
+.pi-manager-chat .pi-message.pi-reaction-message:focus-within .pi-message-actions,
+.pi-manager-chat .pi-message.pi-reaction-message:has(.pi-reaction-picker:popover-open) .pi-message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.pi-manager-chat .pi-reaction-message .pi-message-actions button:not(.pi-emoji-choice):not(.pi-emoji-more) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 6px;
+  min-height: 26px;
+  gap: 5px;
+}
+.pi-reaction-message .pi-message-actions .pi-add-reaction {
+  width: 29px;
+  color: var(--pi-secondary);
+}
+.pi-reaction-message .pi-message-actions .pi-add-reaction[aria-expanded='true'] {
+  color: var(--pi-ink);
+  background: var(--pi-fill);
+}
+.pi-reaction-message .pi-pop-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pi-reaction-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+  max-width: 100%;
+}
+.pi-reaction-badges button {
+  min-height: 23px;
+  padding: 1px 7px;
+  gap: 4px;
+  border-radius: 12px;
+  border: 1px solid light-dark(#b8d1ee, #506a86);
+  background: light-dark(#eff6fe, #24394e);
+  color: light-dark(#35689f, #a5ccff);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.pi-reaction-badges button:hover:not(:disabled) {
+  background: light-dark(#e1edfc, #2e4964);
+  border-color: light-dark(#749dc9, #6a8db3);
+}
+.pi-reaction-badges small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.pi-reaction-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 10;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
+  border: 1px solid var(--pi-line);
+  border-radius: 14px;
+  padding: 5px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  box-shadow: 0 8px 30px light-dark(#00000021, #00000061);
+  font-size: 13px;
+  pointer-events: auto;
+  user-select: none;
+}
+.pi-reaction-picker.is-expanded {
+  width: 330px;
+  padding: 10px;
+}
+.pi-reaction-picker.is-expanded:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.pi-emoji-quick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.pi-reaction-picker .pi-emoji-choice,
+.pi-reaction-picker .pi-emoji-more {
+  flex: 0 1 34px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  max-width: 100%;
+  height: 34px;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 8px;
+  padding: 0;
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif;
+  font-size: 20px;
+  line-height: 1;
+  border: 1px solid transparent;
+}
+.pi-reaction-picker .pi-emoji-choice[aria-pressed='true'] {
+  background: var(--pi-accent);
+  border-color: color-mix(in srgb, var(--pi-brand) 22%, var(--pi-line));
+}
+.pi-reaction-picker .pi-emoji-more {
+  color: var(--pi-secondary);
+  border-radius: 50%;
+  height: 29px;
+  width: 29px;
+  flex-basis: 29px;
+  background: var(--pi-surface);
+  margin: 0 2px;
+}
+.pi-reaction-picker .pi-emoji-choice:focus-visible,
+.pi-reaction-picker .pi-emoji-more:focus-visible {
+  outline-offset: -2px;
+}
+.pi-emoji-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 35px;
+  min-height: 35px;
+  border-radius: 8px;
+  background: var(--pi-surface);
+  color: var(--pi-secondary);
+  border: 1px solid transparent;
+}
+.pi-emoji-search:focus-within {
+  border-color: color-mix(in srgb, var(--pi-brand) 50%, var(--pi-line));
+}
+.pi-emoji-search input {
+  width: 100%;
+  min-width: 0;
+  background: none;
+  color: var(--pi-ink);
+  border: none;
+  outline: none;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.pi-emoji-categories {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--pi-line);
+  color: var(--pi-secondary);
+}
+.pi-reaction-message .pi-emoji-categories button[aria-pressed='true'] {
+  background: var(--pi-accent);
+  color: var(--pi-ink);
+}
+.pi-emoji-scroll {
+  max-height: 248px;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+.pi-emoji-scroll h4 {
+  font-size: 11px;
+  font-weight: 550;
+  margin: 8px 0 4px 3px;
+  color: var(--pi-muted);
+}
+.pi-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(33px, 1fr));
+  gap: 2px;
+  justify-items: center;
+}
+.pi-emoji-empty {
+  padding: 18px 0;
+  margin: 0;
+  text-align: center;
+  color: var(--pi-muted);
+}
+.pi-reaction-error {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--pi-danger);
+}

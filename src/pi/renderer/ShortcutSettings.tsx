@@ -1,0 +1,667 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { DesktopPreferences } from '../preferences';
+import {
+  bindingConflict,
+  bindingLabel,
+  effectiveBindings,
+  eventBinding,
+  maxShortcutBindings,
+  reservedBinding,
+  shortcutActions,
+  type ShortcutBindings,
+  type ShortcutId,
+} from '../shortcuts';
+import './shortcut-settings.css';
+
+type Props = {
+  prefs: DesktopPreferences;
+  disabled?: boolean;
+  change: (patch: Partial<DesktopPreferences>) => Promise<boolean>;
+  searchSerial?: number;
+};
+type Recording = { id: ShortcutId; index: number };
+
+const normalizeShortcutQuery = (value: string) => value.toLowerCase().replace(/[\s+＋]/g, '');
+
+const clearedShortcutBindings = () =>
+  Object.fromEntries(shortcutActions.map((action) => [action.id, [] as string[]])) as ShortcutBindings;
+
+const cloneShortcutBindings = (overrides: ShortcutBindings): ShortcutBindings =>
+  Object.fromEntries(
+    Object.entries(overrides).map(([id, bindings]) => [id, bindings ? [...bindings] : []]),
+  ) as ShortcutBindings;
+
+const sameShortcutBindings = (a: ShortcutBindings, b: ShortcutBindings) =>
+  shortcutActions.every(
+    (action) => JSON.stringify(a[action.id] ?? null) === JSON.stringify(b[action.id] ?? null),
+  );
+
+const modifierOrder = ['⌘', '⌥', '⇧'];
+const modifierNames: Record<string, string> = {
+  '⌘': '⌘',
+  cmd: '⌘',
+  command: '⌘',
+  ctrl: '⌘',
+  control: '⌘',
+  mod: '⌘',
+  meta: '⌘',
+  '⌥': '⌥',
+  alt: '⌥',
+  option: '⌥',
+  opt: '⌥',
+  '⇧': '⇧',
+  shift: '⇧',
+};
+type ShortcutQuery = { mods: string[]; key: string };
+
+function parseShortcut(value: string): ShortcutQuery {
+  const mods = new Set<string>();
+  const rest = value.toLowerCase().replace(/[⌘⌥⇧]/g, (symbol) => {
+    mods.add(symbol);
+    return ' ';
+  });
+  let key = '';
+  for (const part of rest.split(/[\s+＋]+/).filter(Boolean)) {
+    const mod = modifierNames[part];
+    if (mod) mods.add(mod);
+    else key += /^key[a-z]$/.test(part) ? part.slice(3) : /^digit\d$/.test(part) ? part.slice(5) : part;
+  }
+  return { mods: modifierOrder.filter((mod) => mods.has(mod)), key };
+}
+
+function matchesBinding(binding: string, query: ShortcutQuery): boolean {
+  const actual = parseShortcut(binding);
+  const label = parseShortcut(bindingLabel(binding));
+  if (!query.mods.length) return !!query.key && (query.key === actual.key || query.key === label.key);
+  if (!query.key) return query.mods.every((mod) => actual.mods.includes(mod));
+  return (
+    query.mods.length === actual.mods.length &&
+    query.mods.every((mod, index) => mod === actual.mods[index]) &&
+    (query.key === actual.key || query.key === label.key)
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="pref-block">
+      <h2>{title}</h2>
+      <div className="pref-block-rows">{children}</div>
+    </section>
+  );
+}
+
+export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial }: Props) {
+  const [recording, setRecording] = useState<Recording>();
+  const [notice, setNotice] = useState<{ id: ShortcutId; text: string }>();
+  const [reset, setReset] = useState(false);
+  const [clear, setClear] = useState(false);
+  const [clearError, setClearError] = useState<string>();
+  const [undo, setUndo] = useState<{ overrides: ShortcutBindings; enabled: boolean }>();
+  const [undoError, setUndoError] = useState<string>();
+  const [unboundOnly, setUnboundOnly] = useState(false);
+  const [pending, setPending] = useState<Partial<DesktopPreferences>>();
+  const [query, setQuery] = useState('');
+  const [customOnly, setCustomOnly] = useState(false);
+  const disabled = busy || !!pending;
+  const locked = !!recording;
+  const overrides = prefs.shortcuts;
+  const serialRef = useRef(searchSerial);
+  const serialChanged = serialRef.current !== searchSerial;
+  const clearEntryRef = useRef<HTMLButtonElement>(null);
+  const restoreClearFocus = useRef(false);
+  const undoSeen = useRef(false);
+  const undoInFlight = useRef(false);
+  useLayoutEffect(() => {
+    if (serialChanged) {
+      serialRef.current = searchSerial;
+      setQuery('');
+      setCustomOnly(false);
+      setUnboundOnly(false);
+    }
+  }, [serialChanged, searchSerial]);
+  const queryValue = serialChanged ? '' : query;
+  const customValue = serialChanged ? false : customOnly;
+  const unboundValue = serialChanged ? false : unboundOnly;
+  const entries = useMemo(
+    () =>
+      shortcutActions.map((action) => {
+        const bindings = effectiveBindings(action.id, overrides);
+        const custom = Object.hasOwn(overrides, action.id);
+        const text = normalizeShortcutQuery(
+          `${action.label} ${action.group} ${action.hint}${bindings.length ? '' : ' 未设置 未绑定'}`,
+        );
+        return { action, bindings, custom, text };
+      }),
+    [overrides],
+  );
+  const parsedQuery = parseShortcut(queryValue);
+  const needle = normalizeShortcutQuery(queryValue);
+  const visible = entries.filter(
+    (entry) =>
+      (!customValue || entry.custom) &&
+      (!unboundValue || entry.bindings.length === 0) &&
+      (!needle ||
+        entry.text.includes(needle) ||
+        entry.bindings.some((binding) => matchesBinding(binding, parsedQuery))),
+  );
+  const clearedBindings = useMemo(() => clearedShortcutBindings(), []);
+  const clearActionCount = entries.filter((entry) => entry.bindings.length > 0).length;
+  const clearBindingCount = entries.reduce((total, entry) => total + entry.bindings.length, 0);
+  const undoMatches =
+    undo !== undefined &&
+    sameShortcutBindings(overrides, clearedBindings) &&
+    prefs.shortcutsEnabled === undo.enabled;
+  const showUndo = !!undo && undoMatches;
+  useEffect(() => {
+    if (!undo) {
+      undoSeen.current = false;
+      return;
+    }
+    if (undoMatches) {
+      undoSeen.current = true;
+      return;
+    }
+    if (disabled || undoInFlight.current) return;
+    if (sameShortcutBindings(overrides, undo.overrides) && prefs.shortcutsEnabled === undo.enabled) return;
+    if (undoSeen.current) {
+      undoSeen.current = false;
+      setUndo(undefined);
+      setUndoError(undefined);
+    }
+  }, [undo, undoMatches, disabled, overrides, prefs.shortcutsEnabled]);
+  useLayoutEffect(() => {
+    if (clear || !restoreClearFocus.current) return;
+    restoreClearFocus.current = false;
+    clearEntryRef.current?.focus();
+  }, [clear]);
+  const resetFilters = () => {
+    setQuery('');
+    setCustomOnly(false);
+    setUnboundOnly(false);
+  };
+  useEffect(() => {
+    if (
+      pending &&
+      Object.entries(pending).every(
+        ([key, value]) => JSON.stringify(prefs[key as keyof DesktopPreferences]) === JSON.stringify(value),
+      )
+    )
+      setPending(undefined);
+  }, [pending, prefs]);
+  function save(patch: Partial<DesktopPreferences>, onSaved?: () => void, onFailed?: () => void) {
+    setPending(patch);
+    void change(patch).then((ok) => {
+      if (ok) onSaved?.();
+      else {
+        setPending(undefined);
+        onFailed?.();
+      }
+    });
+  }
+  function invalidateUndo() {
+    undoSeen.current = false;
+    undoInFlight.current = false;
+    setUndo(undefined);
+    setUndoError(undefined);
+  }
+  const groups = Array.from(new Set(shortcutActions.map((action) => action.group)));
+  const update = (id: ShortcutId, bindings: string[]) => {
+    setNotice(undefined);
+    setClear(false);
+    setClearError(undefined);
+    invalidateUndo();
+    save({ shortcuts: { ...overrides, [id]: bindings } });
+  };
+  const cancel = () => {
+    setRecording(undefined);
+    setNotice(undefined);
+  };
+  function cancelClear(restoreFocus = false) {
+    setClear(false);
+    setClearError(undefined);
+    if (restoreFocus) restoreClearFocus.current = true;
+  }
+  function openClear() {
+    if (disabled || locked || !clearBindingCount) return;
+    cancel();
+    setReset(false);
+    setNotice(undefined);
+    setClearError(undefined);
+    setUndoError(undefined);
+    setClear(true);
+  }
+  function confirmClear() {
+    if (disabled || locked || !clearBindingCount) return;
+    const snapshot = { overrides: cloneShortcutBindings(overrides), enabled: prefs.shortcutsEnabled };
+    setClearError(undefined);
+    setUndoError(undefined);
+    undoSeen.current = false;
+    save(
+      { shortcuts: clearedBindings },
+      () => {
+        setClear(false);
+        setUndo(snapshot);
+      },
+      () => setClearError('清除失败，请重试。'),
+    );
+  }
+  function undoClear() {
+    if (!undo || !showUndo || disabled || locked) return;
+    const snapshot = undo;
+    setUndoError(undefined);
+    undoInFlight.current = true;
+    save(
+      { shortcuts: cloneShortcutBindings(snapshot.overrides) },
+      () => {
+        undoInFlight.current = false;
+        undoSeen.current = false;
+        setUndo(undefined);
+        setUndoError(undefined);
+      },
+      () => {
+        undoInFlight.current = false;
+        setUndoError('撤销失败，请重试。');
+      },
+    );
+  }
+
+  useLayoutEffect(() => {
+    if (!recording) return;
+    function capture(event: KeyboardEvent) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (disabled || event.isComposing || event.keyCode === 229 || event.repeat) return;
+      if (event.key === 'Escape' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+        cancel();
+        return;
+      }
+      if (['Meta', 'Control', 'Shift', 'Alt', 'AltGraph'].includes(event.key)) return;
+      const binding = eventBinding(event);
+      const fail = (text: string) => setNotice({ id: recording!.id, text });
+      if (!binding) return fail('请同时按下 ⌘（或 Ctrl）和一个有效按键。');
+      if (reservedBinding(binding))
+        return fail(`${bindingLabel(binding)} 是系统、文本编辑或输入保留快捷键，请使用其他组合。`);
+      const conflict = bindingConflict(binding, recording!.id, overrides);
+      if (conflict) return fail(`${bindingLabel(binding)} 已被「${conflict.label}」使用。`);
+      const current = [...effectiveBindings(recording!.id, overrides)];
+      if (current.some((item, index) => item === binding && index !== recording!.index))
+        return fail('该操作已设置相同快捷键。');
+      current[recording!.index] = binding;
+      update(recording!.id, current);
+      setRecording(undefined);
+    }
+    function blur() {
+      cancel();
+    }
+    window.addEventListener('keydown', capture, true);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', capture, true);
+      window.removeEventListener('blur', blur);
+    };
+  }, [recording, overrides, change, disabled]);
+
+  function start(id: ShortcutId, index: number) {
+    if (disabled) return;
+    setReset(false);
+    setClear(false);
+    setClearError(undefined);
+    setNotice(undefined);
+    setRecording({ id, index });
+  }
+
+  function restore(id: ShortcutId) {
+    cancel();
+    setClear(false);
+    setClearError(undefined);
+    const next = { ...overrides };
+    delete next[id];
+    for (const binding of effectiveBindings(id, next)) {
+      const conflict = bindingConflict(binding, id, next);
+      if (conflict) {
+        setNotice({
+          id,
+          text: `默认快捷键 ${bindingLabel(binding)} 已被「${conflict.label}」使用，请先调整该项。`,
+        });
+        return;
+      }
+    }
+    invalidateUndo();
+    save({ shortcuts: next });
+  }
+
+  return (
+    <div
+      className="pi-shortcut-settings"
+      onKeyDown={(event) => {
+        if (
+          event.key !== 'Escape' ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229
+        )
+          return;
+        if (clear) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!disabled && !locked) cancelClear(true);
+          return;
+        }
+        if (locked || (!queryValue && !customValue && !unboundValue)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (queryValue) setQuery('');
+        else if (customValue) setCustomOnly(false);
+        else setUnboundOnly(false);
+      }}
+    >
+      <Group title="快捷键">
+        <label className="pref-row" data-pref-anchor="启用应用快捷键">
+          <span>
+            启用应用快捷键<small>仅在 Friend 窗口内生效，可随时停用并保留自定义设置。</small>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="启用应用快捷键"
+            className="pref-switch"
+            disabled={disabled}
+            checked={prefs.shortcutsEnabled}
+            onChange={(e) => {
+              cancel();
+              setClear(false);
+              setClearError(undefined);
+              invalidateUndo();
+              save({ shortcutsEnabled: e.target.checked });
+            }}
+          />
+        </label>
+        <div className="pref-row" data-pref-anchor="重置所有快捷键">
+          <span>
+            重置所有快捷键<small>恢复全部默认组合，并重新启用应用快捷键。</small>
+          </span>
+          {reset ? (
+            <div className="pi-shortcut-reset-actions">
+              <button type="button" className="pi-button" onClick={() => setReset(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="pi-button pi-shortcut-confirm"
+                disabled={disabled}
+                onClick={() => {
+                  setReset(false);
+                  cancel();
+                  setClear(false);
+                  setClearError(undefined);
+                  invalidateUndo();
+                  save({ shortcuts: {}, shortcutsEnabled: true });
+                }}
+              >
+                确认重置
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="pi-button"
+              disabled={disabled}
+              onClick={() => {
+                cancel();
+                setClear(false);
+                setClearError(undefined);
+                setUndoError(undefined);
+                setReset(true);
+              }}
+            >
+              重置
+            </button>
+          )}
+        </div>
+        <div className="pref-row pi-shortcut-clear-row" data-pref-anchor="清除所有快捷键">
+          <span>
+            清除所有快捷键
+            <small>清空全部可编辑动作的键位，保留启用状态、Enter、Esc 与系统按键；不会自动恢复默认。</small>
+          </span>
+          <div className="pi-shortcut-clear-panel">
+            {clear ? (
+              <>
+                <span className="pi-shortcut-clear-summary">
+                  将清除 {clearActionCount} 个可编辑动作的 {clearBindingCount} 个键位（包括搜索隐藏的项目）。
+                </span>
+                {clearError && (
+                  <div className="pi-shortcut-notice" role="alert">
+                    {clearError}
+                  </div>
+                )}
+                <div className="pi-shortcut-reset-actions">
+                  <button
+                    type="button"
+                    className="pi-button"
+                    aria-label="取消清除"
+                    autoFocus
+                    disabled={disabled}
+                    onClick={() => cancelClear(true)}
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    className="pi-button pi-shortcut-confirm"
+                    aria-label="确认清除"
+                    disabled={disabled || !clearBindingCount}
+                    onClick={confirmClear}
+                  >
+                    确认清除
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                {undoError && (
+                  <div className="pi-shortcut-notice" role="alert">
+                    {undoError}
+                  </div>
+                )}
+                <div className="pi-shortcut-reset-actions">
+                  {showUndo && (
+                    <button
+                      type="button"
+                      className="pi-button"
+                      aria-label="撤销清除"
+                      disabled={disabled || locked}
+                      onClick={undoClear}
+                    >
+                      撤销清除
+                    </button>
+                  )}
+                  <button
+                    ref={clearEntryRef}
+                    type="button"
+                    className="pi-button"
+                    aria-label="清除所有快捷键"
+                    disabled={disabled || locked || !clearBindingCount}
+                    onClick={openClear}
+                  >
+                    清除所有快捷键
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </Group>
+      <div className="pi-shortcut-filters" role="search" aria-label="搜索快捷键">
+        <div className="pi-shortcut-search">
+          <svg
+            className="pi-shortcut-search-icon"
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M7 2.5a4.5 4.5 0 1 0 2.8 8.02l2.84 2.84a.75.75 0 1 0 1.06-1.06l-2.84-2.84A4.5 4.5 0 0 0 7 2.5Zm0 1.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z"
+              fill="currentColor"
+            />
+          </svg>
+          <input
+            type="search"
+            className="pi-shortcut-search-input"
+            aria-label="搜索快捷键"
+            placeholder="搜索快捷键"
+            autoComplete="off"
+            spellCheck={false}
+            value={queryValue}
+            disabled={locked}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {queryValue && (
+            <button
+              type="button"
+              className="pi-shortcut-search-clear"
+              disabled={locked}
+              onClick={() => setQuery('')}
+            >
+              清空搜索
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          className="pi-shortcut-custom-toggle"
+          aria-pressed={customValue}
+          disabled={locked}
+          onClick={() => setCustomOnly((value) => !value)}
+        >
+          仅看自定义
+        </button>
+        <button
+          type="button"
+          className="pi-shortcut-custom-toggle"
+          aria-label="仅显示未绑定"
+          aria-pressed={unboundValue}
+          disabled={locked}
+          onClick={() => setUnboundOnly((value) => !value)}
+        >
+          仅看未绑定
+        </button>
+        <span className="pi-shortcut-count" role="status" aria-live="polite">
+          {visible.length} 项
+        </span>
+      </div>
+      {visible.length ? (
+        groups.map((group) => {
+          const actions = visible.filter((entry) => entry.action.group === group);
+          if (!actions.length) return null;
+          return (
+            <Group title={group} key={group}>
+              {actions.map(({ action, bindings, custom }) => {
+                const active = recording?.id === action.id;
+                return (
+                  <div key={action.id} className="pref-row pi-shortcut-row" data-pref-anchor={action.label}>
+                    <span>
+                      {action.label}
+                      <small>{action.hint}</small>
+                    </span>
+                    <div className="pi-shortcut-controls">
+                      <div className="pi-shortcut-bindings" data-enabled={prefs.shortcutsEnabled}>
+                        {bindings.map((binding, index) => {
+                          const editing = active && recording.index === index;
+                          return (
+                            <div key={index} className="pi-shortcut-chip">
+                              <button
+                                type="button"
+                                className={`pi-shortcut-key${editing ? ' pi-shortcut-recording' : ''}`}
+                                title={editing ? '按下组合键，Esc 取消' : '点击修改此快捷键'}
+                                aria-label={`录制${action.label}第 ${index + 1} 个快捷键`}
+                                aria-pressed={editing}
+                                disabled={disabled}
+                                onClick={() => (editing ? cancel() : start(action.id, index))}
+                              >
+                                {editing ? '请按键…' : bindingLabel(binding)}
+                              </button>
+                              <button
+                                type="button"
+                                className="pi-shortcut-delete"
+                                title="清除这个快捷键"
+                                aria-label={`清除${action.label}第 ${index + 1} 个快捷键`}
+                                disabled={disabled}
+                                onClick={() => {
+                                  cancel();
+                                  update(
+                                    action.id,
+                                    bindings.filter((_, i) => index !== i),
+                                  );
+                                }}
+                              >
+                                ×
+                              </button>
+                            </div>
+                          );
+                        })}
+                        {!bindings.length && !active && <span className="pi-shortcut-empty">未设置</span>}
+                        {bindings.length < maxShortcutBindings && (
+                          <button
+                            type="button"
+                            className={`pi-shortcut-add${active && recording.index === bindings.length ? ' pi-shortcut-recording' : ''}`}
+                            title="添加快捷键"
+                            aria-label={`添加${action.label}快捷键`}
+                            disabled={disabled}
+                            onClick={() =>
+                              active && recording.index === bindings.length
+                                ? cancel()
+                                : start(action.id, bindings.length)
+                            }
+                          >
+                            {active && recording.index === bindings.length ? '请按键…' : '+'}
+                          </button>
+                        )}
+                        {custom && (
+                          <button
+                            type="button"
+                            className="pi-shortcut-restore"
+                            disabled={disabled}
+                            aria-label={`恢复${action.label}默认快捷键`}
+                            title="恢复此项默认快捷键"
+                            onClick={() => restore(action.id)}
+                          >
+                            恢复
+                          </button>
+                        )}
+                      </div>
+                      {active && (
+                        <div className="pi-shortcut-instruction">
+                          按 ⌘ / Ctrl + 组合键，Esc 取消{' '}
+                          <button type="button" onClick={cancel}>
+                            取消
+                          </button>
+                        </div>
+                      )}
+                      {notice?.id === action.id && (
+                        <div className="pi-shortcut-notice" role="alert">
+                          {notice.text}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </Group>
+          );
+        })
+      ) : (
+        <div className="pi-shortcut-no-results" role="status">
+          <span>没有符合条件的快捷键</span>
+          <button type="button" className="pi-button" disabled={locked} onClick={resetFilters}>
+            重置筛选
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

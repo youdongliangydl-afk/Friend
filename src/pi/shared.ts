@@ -1,0 +1,762 @@
+import type { TraceRow } from './trajectory-types';
+import type { AgentMode } from './mode-types';
+export type { AgentMode } from './mode-types';
+import type { ProjectSearchResult } from './project-search';
+import type { WallpaperOptions, WallpaperState } from './wallpaper';
+import type { ChatScheduleAction, ChatScheduleView } from './chat-schedule';
+import { validDiscoveryPath, type PlanStep } from '../contracts';
+import type { AgentProfile } from './agent-profiles';
+import type { BrowserClearOptions, BrowserPreferences, BrowserSettingsState } from './browser-settings';
+import type { StorageReport } from './storage';
+import type { CaptureInfo, CaptureRegion } from './capture-cache';
+import type { ReplySuggestions } from './suggestions';
+import type { McpServerStatus } from '../mcp/types';
+// Only public, serializable values cross the desktop bridge.
+export type Mode = 'steer' | 'followUp';
+export type Permission = 'ask' | 'auto' | 'allPermissions';
+export type Risk = 'write' | 'execute' | 'external' | 'delete' | 'plan';
+export interface Source {
+  title: string;
+  url: string;
+}
+export type SearchAttemptSource = 'crossref' | 'arxiv' | 'arxiv_web';
+export type SearchAttemptState = 'matched' | 'empty' | 'error';
+export type SearchAttemptReason = 'verification' | 'rate_limited' | 'unavailable' | 'access' | 'invalid';
+/** Sanitized summary of one academic_search source attempt; never contains raw errors or keys. */
+export interface SearchAttempt {
+  source: SearchAttemptSource;
+  state: SearchAttemptState;
+  reason?: SearchAttemptReason;
+}
+export type TaskReference =
+  | { kind: 'task'; id: string; title: string; file?: { sessionId: string; path: string; version: string } }
+  | { kind: 'matter'; id: string; title: string; count: number };
+export interface Message {
+  widget?: import('./widget').WidgetSpec;
+  replyTo?: MessageQuote;
+  taskReference?: TaskReference;
+  taskOrigin?: 'assistant' | 'scheduled' | 'retry' | 'folder' | 'calendar' | 'feishu' | 'wechat';
+  id: string;
+  role: 'user' | 'assistant' | 'tool';
+  text: string;
+  at: number;
+  tool?: string;
+  callId?: string;
+  error?: boolean;
+  emptyFailure?: boolean;
+  running?: boolean;
+  /** Assistant message persisted with Pi stopReason === 'stop'. */
+  finalAnswer?: true;
+  /** Assistant stopped because the output token limit was reached. */
+  lengthTruncated?: true;
+  outcome?: string;
+  resultStatus?: 'empty' | 'matched';
+  httpStatus?: number;
+  truncated?: boolean;
+  failureKind?: string;
+  backgroundStart?: number;
+  sources?: Source[];
+  /** Whitelisted academic_search attempts (at most two); only present on academic_search receipts. */
+  searchAttempts?: SearchAttempt[];
+  file?: string;
+  /** Validated workspace-relative path of a failed read call only; never a delivery file. */
+  targetPath?: string;
+  before?: string;
+  after?: string;
+  steps?: string[];
+  planSteps?: PlanStep[];
+  materials?: { name: string; text?: string; image?: string }[];
+  tokens?: number;
+  entryId?: string;
+  /** Recorded before this session switched projects; never valid in the current workspace. */
+  priorWorkspace?: boolean;
+  /** Terminal command metadata from run_shell started and completed messages. */
+  command?: string;
+  cwd?: string;
+  timeoutMs?: number;
+  startedAt?: number;
+  durationMs?: number;
+  termination?: string;
+  exitCode?: number | null;
+  applied?: boolean;
+  beforeHash?: string | null;
+  afterHash?: string;
+  hash?: string;
+}
+/** A failed read may expose its target only when it is a plain, in-workspace relative path. */
+export function safeReadTargetPath(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    !validDiscoveryPath(value) ||
+    value !== value.trim() ||
+    /^(?:\/|\\|~|[a-zA-Z]:)/.test(value) ||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+  )
+    return false;
+  const parts = value.split(/[\\/]/);
+  return (
+    parts.every(
+      (part) => part === part.trim() && !part.endsWith('.') && part !== '..' && part.toLowerCase() !== '.git',
+    ) && parts.some((part) => part !== '' && part !== '.')
+  );
+}
+
+export interface Pending {
+  recommendedOption?: string;
+  automaticAnswerAllowed?: boolean;
+  questionDeadline?: number;
+  questionPolicy?: 'auto';
+  id: string;
+  kind: 'approval' | 'question';
+  revision?: number;
+  title: string;
+  detail: string;
+  tool?: string;
+  callId?: string;
+  target?: string;
+  risk?: Risk;
+  options?: string[];
+  before?: string;
+  after?: string;
+}
+export const GOAL_STALL_ROUNDS = 3;
+export interface SessionGoal {
+  version: string;
+  objective: string;
+  status: 'active' | 'paused' | 'completed' | 'blocked';
+  attempts: number;
+  unchanged?: number;
+  progress?: { entryId: string; tool: string };
+  checkpoint?: {
+    plan?: { entryId: string; steps: PlanStep[] };
+    correction?: string;
+    subtasks?: { id: string; status: string; entryId?: string }[];
+    subtaskTotal?: number;
+    subtaskDone?: number;
+    issues?: { kind: string; text: string }[];
+    recent?: { entryId: string; tool: string; file?: string; child?: string;
+      batch?: { first:string; total:number; succeeded:number; cached:number } }[];
+  };
+  updated: number;
+  reason?: string;
+  summary?: string;
+  evidence?: string;
+  entryId?: string;
+  callId?: string;
+}
+export type GoalAction = {
+  type: 'sessionGoal';
+  id: string;
+  version: string;
+  op: 'pause' | 'resume' | 'edit' | 'clear';
+  objective?: string;
+};
+export interface Session {
+  goal?: SessionGoal;
+  quota?: { resetAt: number; queuedAt: number; state: 'waiting' | 'confirm' | 'blocked'; reason?: string };
+  advisorProfileId?: string;
+  agent?: AgentProfile;
+  thinkingChoice?: string;
+  isChild?: boolean;
+  managed?: boolean;
+  id: string;
+  kind: 'chat' | 'assistant' | 'task';
+  title: string;
+  workspace: string;
+  created: number;
+  updated: number;
+  model: string;
+  profileId?: string;
+  permission: Permission;
+  pinned: boolean;
+  archived: boolean;
+  status: 'idle' | 'starting' | 'running' | 'waiting' | 'interrupted' | 'failed';
+  branch?: string;
+  temporary?: boolean;
+  agentMode?: string;
+  agentModeDefinition?: AgentMode;
+  workMode?: 'normal' | 'plan' | 'goal';
+  delegationRoot?: string;
+  /** Only on the manager. Existing tasks keep their own Pi session binding. */
+  assignmentModel?: { profileId: string; model: string; choice?: string };
+  /** Resolve the global default profile only when creating a new assignment. */
+  assignmentFollowsDefault?: true;
+  availableSkills?: string[];
+  assistantPluginPolicy?: { skills: Record<string, boolean>; servers: Record<string, boolean> };
+  error?: string;
+  taskId?: string;
+  takeover?: boolean;
+  parentId?: string;
+  draft?: string;
+  lastReplyId?: string;
+}
+export interface MessageQuote {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  clipped?: boolean;
+}
+export interface QueueItem {
+  replyTo?: MessageQuote;
+  id: string;
+  text: string;
+  mode: Mode;
+  status: 'queued' | 'uncertain';
+  attachments: string[];
+}
+export interface AdvisorReview {
+  status: 'running' | 'clear' | 'advice' | 'skipped';
+  text: string;
+  model: string;
+  mode: 'demand' | 'steps' | 'timer';
+  at: number;
+}
+export interface ProjectInstructionsStatus {
+  path?: string;
+  name?: string;
+  bytes?: number;
+  warning?: string;
+}
+
+export interface CompactionInfo {
+  at: number;
+  reason?: 'manual' | 'threshold' | 'overflow';
+  summary: string;
+}
+export interface View {
+  teamTasks?: import('./team-board').TeamTask[];
+  compaction?: CompactionInfo;
+  projectInstructions?: ProjectInstructionsStatus;
+  reloadingInstructions?: boolean;
+  reactions?: Record<string, string[]>;
+  reviews?: Record<string, AdvisorReview[]>;
+  /** Last Pi image projection, also available while the worker is inactive. */
+  imageUsage?: { count: number; bytes: number };
+  context?: {
+    tokens: number | null;
+    contextWindow: number;
+    percent: number | null;
+    images?: { count: number; bytes: number };
+    compaction?: CompactionInfo;
+  };
+  metrics?: SessionMetrics;
+  session: Session;
+  messages: Message[];
+  delta: string;
+  widgetPreview?: Pick<import('./widget').WidgetSpec,'title'|'html'>;
+  pending: Pending[];
+  queue: QueueItem[];
+  /** First user input of this run, until Pi produces output. Never part of the transcript. */
+  submission?: { id: string; at: number; recorded: boolean };
+  tools: string[];
+  /** Tools trusted for write/edit approvals only for the rest of this ordinary chat session. */
+  toolAllowlist?: string[];
+  unresolved?: { id: string; target: string; at: number }[];
+}
+export interface ModelUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  total: number;
+}
+export interface SessionMetrics {
+  contextPercent?: number;
+  /** Tokens in persisted Pi usage records, including tools and compaction. */
+  total?: number;
+  /** User-visible turns on the selected branch, excluding internal Friend triggers. */
+  rounds?: number;
+  /** Completed assistant inference steps on the selected branch, including toolUse. */
+  steps?: number;
+  /** Cumulative cache read share of input+cacheRead+cacheWrite, 0-100. */
+  cacheHitPercent?: number;
+  /** Denominator and numerator, including Pi usage entries outside the visible branch. */
+  inputTotal?: number;
+  cacheReadTotal?: number;
+  /** Aggregate output tokens per second over valid completed decode timing. */
+  tokensPerSecond?: number;
+  latest?: {
+    usage?: ModelUsage;
+    firstOutputMs?: number;
+    durationMs?: number;
+  };
+}
+export type ModelApi =
+  | 'openai-completions'
+  | 'openai-responses'
+  | 'anthropic-messages'
+  | 'google-generative-ai';
+export type ThinkingMode =
+  | 'default'
+  | 'thinking-enabled'
+  | 'thinking-disabled'
+  | 'enable-thinking'
+  | 'disable-thinking'
+  | 'reasoning-effort';
+/** Token limits Friend passes to Pi when a profile leaves them unset. */
+export const defaultContextWindow = 32_768;
+export const defaultMaxOutputTokens = 4_096;
+export interface ModelOptions {
+  api?: ModelApi;
+  thinkingMode?: ThinkingMode;
+  reasoningEffort?: string;
+  reasoningEffortLevels?: string[];
+  disableThinking?: boolean;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  outputTokenField?: 'max_tokens' | 'max_completion_tokens';
+  supportsImages?: boolean;
+  /** Extra request headers attached to this model's provider requests. */
+  headers?: Record<string, string>;
+}
+export interface Profile extends ModelOptions {
+  id: string;
+  model: string;
+  baseUrl: string;
+  locked: boolean;
+  unlocking?: boolean;
+  active: boolean;
+  unlockOnStart?: boolean;
+  provider?: string;
+  status?: 'untested' | 'passed' | 'failed';
+  testedAt?: string;
+  testError?: string;
+}
+export interface Settings {
+  agents?: AgentProfile[];
+  pluginCatalog?: { skills: { name: string; description: string }[]; servers: string[] };
+  personalization?: { instructions: string; about: string };
+  desktop?: Partial<import('./preferences').DesktopPreferences>;
+  profiles: Profile[];
+  defaultMode: Mode;
+  permission: Permission;
+  resources?: { skills: string[]; servers: string[] };
+  webProvider: string;
+  webConfigured: boolean;
+}
+export interface ToolActivity {
+  tool: string;
+  category: string;
+  count: number;
+  failed: number;
+}
+export interface Task {
+  executionDate?:string;
+  createdTools?: { id: string; name: string; version: number; testCount: number }[];
+  creatingTool?: boolean;
+  id: string;
+  terminalRestriction?: 'task' | 'run';
+  matterId: string;
+  reviewInterrupted?: boolean;
+  needsVerification?: boolean;
+  delegationId: string;
+  topic: string;
+  title: string;
+  goal: string;
+  sessionId: string;
+  workspace: string;
+  status:
+    | 'running'
+    | 'waiting'
+    | 'review'
+    | 'done'
+    | 'failed'
+    | 'paused'
+    | 'stopped'
+    | 'missed'
+    | 'scheduled'
+    | 'cancelled';
+  summary: string;
+  created: number;
+  updated: number;
+  next?: number;
+  schedule?: string;
+  paused?: boolean;
+  takeover: boolean;
+  pending: Pending[];
+  files: {
+    path: string;
+    sessionId: string;
+    at: number;
+    version?: string;
+    runId?: string;
+    snapshotAvailable?: boolean;
+    characters?: number;
+    lines?: number;
+  }[];
+  runs: {
+    executionDate?: string;
+    id: string;
+    activity?: ToolActivity[];
+    at: number;
+    status: string;
+    summary: string;
+    sessionId: string;
+    delegationId?: string;
+    kind?: 'scheduled' | 'manual' | 'folder' | 'calendar' | 'feishu' | 'wechat';
+    revisionOf?: string;
+    missedCount?: number;
+  }[];
+}
+export interface MatterRecord {
+  pinned?: boolean;
+  status?: 'todo' | 'doing' | 'done';
+  id: string;
+  title: string;
+  goal: string;
+  projects: string[];
+  references: { name: string; bytes: number; at?: number }[];
+  created: number;
+  updated: number;
+}
+export type TerminalTaskState = 'running' | 'approval';
+export interface TerminalTaskSummary {
+  sessionId: string;
+  sessionTitle: string;
+  messageId: string;
+  command: string;
+  cwd?: string;
+  startedAt: number;
+  timeoutMs?: number;
+  state: TerminalTaskState;
+}
+
+export interface Snapshot {
+  doroBrief?: import('./doro-brief').BriefView;
+  capabilities?: import('./capability-types').CapabilitySummary[];
+  modes?: AgentMode[];
+  defaultAgentMode?: string;
+  terminalTasks?: TerminalTaskSummary[];
+  quitWaiting?: true;
+  matters?: MatterRecord[];
+  chatSchedules?: ChatScheduleView[];
+  sessions: Session[];
+  tasks: Task[];
+  settings: Settings;
+  assistantId?: string;
+}
+export type Action =
+  | { type: 'agentMode'; op: 'switch'; mode: string; id: string }
+  | { type: 'agentMode'; op: 'default' | 'remove'; mode: string }
+  | { type: 'quota'; id: string; op: 'cancel' | 'resume' }
+  | { type: 'quotaConfirm'; ids: string[] }
+  | { type: 'waitQuestion'; id: string; requestId: string }
+  | ChatScheduleAction
+  | { type: 'cancelQuit' }
+  | { type: 'new'; workspace?: string; choose?: boolean; title?: string; agentId?: string }
+  | { type: 'agentProfile'; op: 'save'; agent: AgentProfile }
+  | { type: 'agentProfile'; op: 'remove' | 'reset'; id: string }
+  | { type: 'handoff'; id: string; op: 'prepare'; focus?: string }
+  | { type: 'handoff'; id: string; op: 'cancel' }
+  | { type: 'handoff'; id: string; op: 'create'; text: string; revision: string; targetWorkspace?: string }
+  | { type: 'switchProject'; id: string; workspace: string | null; from: string }
+  | { type: 'assistant' }
+  | { type: 'assistantPlugin'; id: string; kind: 'skill' | 'mcp'; name: string; enabled: boolean | null }
+  | { type: 'edit'; id: string; messageId: string; text: string }
+  | {
+      type: 'createMatter';
+      id: string;
+      title: string;
+      goal: string;
+      projects: string[];
+      files: string[];
+      requestId: string;
+      dispatch: boolean;
+    }
+  | { type: 'revealMatterFile'; matterId: string; index: number }
+  | {
+      type: 'updateMatter';
+      id: string;
+      matterId: string;
+      patch: {
+        title?: string;
+        goal?: string;
+        projects?: string[];
+        files?: string[];
+        pinned?: boolean;
+        status?: 'todo' | 'doing' | 'done' | null;
+      };
+    }
+  | { type: 'thinking'; id: string; profileId: string; choice: string }
+  | { type: 'advisor'; id: string; profileId: string }
+  | { type: 'react'; id: string; messageId: string; emoji: string }
+  | GoalAction
+  | { type: 'adopt'; id: string; goal: string }
+  | { type: 'assignmentProject'; id: string; clear?: boolean }
+  | {
+      type: 'assignmentModel';
+      id: string;
+      binding: Session['assignmentModel'] | { followDefault: true } | null;
+    }
+  | {
+      type: 'send';
+      id: string;
+      text: string;
+      replyTo?: MessageQuote;
+      mode?: Mode;
+      attachments?: string[];
+      taskId?: string;
+      fileRef?: NonNullable<Extract<TaskReference, { kind: 'task' }>['file']>;
+      matterId?: string;
+      requestId?: string;
+    }
+  | { type: 'stop' | 'compact' | 'resume'; id: string }
+  | { type: 'fork'; id: string; entryId?: string; side?: boolean }
+  | { type: 'answer'; id: string; requestId: string; value: string | boolean; alwaysAllowTool?: boolean }
+  | { type: 'revokeToolAllowance'; id: string; tool: string }
+  | { type: 'toggleSessionFlag'; id: string; flag: 'archived' | 'pinned' }
+  | {
+      type: 'update';
+      id: string;
+      patch: Partial<
+        Pick<
+          Session,
+          'title' | 'pinned' | 'archived' | 'draft' | 'permission' | 'workspace' | 'profileId' | 'workMode'
+        >
+      >;
+    }
+  | { type: 'dequeue'; id: string; requestId: string }
+  | {
+      type: 'queueEdit';
+      id: string;
+      requestId: string;
+      op: 'edit' | 'remove' | 'steer';
+      text?: string;
+    }
+  | { type: 'verified'; id: string; requestId: string }
+  | {
+      type: 'settings';
+      patch: Partial<Pick<Settings, 'permission' | 'defaultMode' | 'desktop' | 'personalization'>> & {};
+    }
+  | {
+      type: 'task';
+      taskId: string;
+      op: 'stop' | 'pause' | 'resume' | 'retry' | 'reviewAgain' | 'cancel' | 'takeover' | 'return';
+    }
+  | { type: 'reset'; assistantId: string }
+  | (ModelOptions & {
+      type: 'model';
+      op:
+        | 'save'
+        | 'testAndSave'
+        | 'testDraft'
+        | 'listModels'
+        | 'select'
+        | 'unlock'
+        | 'test'
+        | 'remove'
+        | 'connect'
+        | 'importEnvironment'
+        | 'unlockOnStart';
+      unlockOnStart?: boolean;
+      profileId?: string;
+      model?: string;
+      baseUrl?: string;
+      apiKey?: string;
+      provider?: string;
+      reuseProfileId?: string;
+    })
+  | {
+      type: 'resource';
+      op: 'installSkill' | 'removeSkill' | 'saveMcp' | 'testMcp';
+      value?: string;
+    }
+  | { type: 'rewind'; id: string; messageId: string }
+  | { type: 'retry'; id: string; messageId: string }
+  | { type: 'retryWithoutImages'; id: string; messageId: string }
+  | { type: 'retryWithoutReadImage'; id: string; messageId: string }
+  | { type: 'deleteArchivedSession'; id: string }
+  | { type: 'reloadInstructions'; id: string }
+  | { type: 'web'; provider: string; apiKey?: string };
+export interface FileResult {
+  path: string;
+  text: string;
+  hash?: string;
+}
+export type DocumentPreviewKind = 'pdf' | 'docx' | 'xlsx' | 'pptx';
+export type DocumentBlock = { kind: 'paragraph'; text: string } | { kind: 'table'; rows: string[][] };
+export interface DocumentSection {
+  id: string;
+  title: string;
+  blocks: DocumentBlock[];
+}
+export interface DocumentPreviewResult {
+  path: string;
+  name: string;
+  kind: DocumentPreviewKind;
+  label: string;
+  summary: string;
+  notice: string;
+  sections: DocumentSection[];
+  truncated: boolean;
+}
+/** Plain-text preview formats only; binary Office/PDF content never goes through FilePreview. */
+export function documentPreviewKind(path: string): DocumentPreviewKind | undefined {
+  if (typeof path !== 'string') return undefined;
+  const match = /\.([A-Za-z0-9]+)$/.exec(path);
+  if (!match) return undefined;
+  switch (match[1].toLowerCase()) {
+    case 'pdf':
+      return 'pdf';
+    case 'docx':
+      return 'docx';
+    case 'xlsx':
+      return 'xlsx';
+    case 'pptx':
+      return 'pptx';
+    default:
+      return undefined;
+  }
+}
+export type SearchHit = {
+  id: string;
+  messageId: string;
+  excerpt: string;
+  at: number;
+  role: 'user' | 'assistant';
+};
+export interface SearchPage {
+  hits: SearchHit[];
+  skipped: number;
+}
+export interface ShellJob {
+  jobId: string;
+  command: string;
+  cwd: string;
+  status: 'running' | 'completed' | 'failed' | 'stopped' | 'timeout';
+  startedAt: number;
+  timeoutMs: number;
+  endedAt?: number;
+  exitCode?: number | null;
+  signal?: string | null;
+}
+
+export interface ShellJobOutput extends ShellJob {
+  output: string;
+  truncated: boolean;
+}
+
+export interface Bridge {
+  chatWindows(arg: {ownerId:string; channel:'wechat'|'feishuWindow'}):Promise<string[]>;
+  inboxChats(arg: { ownerId: string }): Promise<import('./secretary-types').InboxChats>;
+  secretary(arg: import('./secretary-types').InboxRequest):Promise<import('./secretary-types').InboxView>;
+  doroMac(arg: import('./doro-mac-types').MacSettingAction): Promise<import('./doro-mac-types').MacState>;
+  doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string }>;
+  doroBrief(arg: import('./doro-brief').BriefAction): Promise<void>;
+  doroCalendar(
+    arg: import('./doro-calendar').CalendarAction,
+  ): Promise<import('./doro-calendar').CalendarState>;
+  spaceRecords(
+    arg: import('./capability-types').SpaceRecordsArg,
+  ): Promise<import('./capability-types').SpaceRecordsResponse>;
+  inspectCapability(id: string): Promise<import('./capability-types').CapabilityDetail>;
+  manageCapability(arg: import('./capability-types').CapabilityManagement): Promise<unknown>;
+  runCapability(
+    arg: import('./capability-types').CapabilityRun,
+  ): Promise<{ id: string; version: number; output: unknown }>;
+  textMemory(
+    action: import('./text-memory-types').NoteAction,
+  ): Promise<import('./text-memory-types').NoteResult>;
+  listJobs(id: string): Promise<ShellJob[]>;
+  readJob(id: string, jobId: string): Promise<ShellJobOutput>;
+  stopJob(id: string, jobId: string): Promise<ShellJob>;
+  jobsChanged(cb: (id: string) => void): () => void;
+  wallpaper(op?: 'get' | 'pick' | 'save' | 'remove', patch?: WallpaperOptions): Promise<WallpaperState>;
+  searchProject(id: string, query: string, token: string): Promise<ProjectSearchResult>;
+  cancelProjectSearch(token: string): Promise<void>;
+  suggestions(id: string, reply: string): Promise<ReplySuggestions | undefined>;
+  dismissSuggestions(id: string, reply: string): Promise<void>;
+  storage(): Promise<StorageReport>;
+  storageArchive(id: string): Promise<void>;
+  openStorageFolder(): Promise<void>;
+  revealDelivery(id: string, version: string): Promise<void>;
+  openDelivery(id: string, version: string): Promise<void>;
+  browserSettings(): Promise<BrowserSettingsState>;
+  browserSettingsUpdate(patch: Partial<BrowserPreferences>): Promise<BrowserSettingsState>;
+  browserDataClear(options: BrowserClearOptions): Promise<BrowserSettingsState>;
+  exportWidget(sessionId:string,messageId:string,values:[string,string][]): Promise<{canceled:boolean}>;
+  exportSession(id: string): Promise<{ canceled?: boolean; path?: string }>;
+  browserFollow(id: string, url: string): Promise<'preview' | 'internal' | 'system'>;
+  captureRegion(id: string, region: CaptureRegion | 'system'): Promise<string | undefined>;
+  pasteImage(id: string, data: Uint8Array, mime: string): Promise<string>;
+  pasteText(id: string, text: string): Promise<string>;
+  attachmentImage(id: string, path: string): Promise<string>;
+  syncCaptures(drafts: Record<string, string[]>): Promise<Record<string, string[]>>;
+  verifyDraftAttachments(drafts: Record<string, string[]>): Promise<Record<string, string[]>>;
+  captureInfo(): Promise<CaptureInfo>;
+  captureClean(): Promise<CaptureInfo>;
+  captureCopy(enabled: boolean): Promise<CaptureInfo>;
+  openCaptures(): Promise<void>;
+  searchMessages(query: string, ids: string[]): Promise<SearchPage>;
+  terminal(
+    id: string,
+    op: 'start' | 'write' | 'resize' | 'close',
+    input?: string,
+    cols?: number,
+    rows?: number,
+  ): Promise<void>;
+  terminalEvent(cb: (id: string, kind: 'data' | 'exit', data: string) => void): () => void;
+  snapshot(): Promise<Snapshot>;
+  retryCheckpoint(id:string, entryId:string, paths:string[]):Promise<string>;
+  view(id: string): Promise<View>;
+  trajectory(id: string): Promise<TraceRow[]>;
+  /** Warm code for an existing session. Only the session id crosses the bridge. */
+  prepareSession(id: string): Promise<void>;
+  act(action: Action): Promise<{
+    id?: string;
+    message?: string;
+    models?: string[];
+    text?: string;
+    mcp?: McpServerStatus[];
+  }>;
+  openSession(cb: (id: string) => void): () => void;
+  navigate(cb: (target: 'assistant' | 'settings') => void): () => void;
+  changed(cb: (id?: string) => void): () => void;
+  image(id: string, path: string, expectedHash?: string): Promise<string>;
+  browserOpen(id: string, url: string): Promise<void>;
+  rewind(
+    id: string,
+    messageId: string,
+  ): Promise<{ path: string; action: 'restore' | 'delete' | 'skip'; reason?: string }[]>;
+  browserFetch(
+    id: string,
+    url: string,
+  ): Promise<{ url: string; finalUrl: string; title: string; text: string; truncated: boolean }>;
+  pickFiles(): Promise<string[]>;
+  pickMatterProjects(): Promise<string[]>;
+  pickHandoffProject(): Promise<string | undefined>;
+  matterPreview(matterId: string, index: number): Promise<{ name: string; text?: string; image?: string }>;
+  loginItem(enabled?: boolean): Promise<'on' | 'off' | 'approval' | 'unsupported'>;
+  systemSettings(section: 'login'): Promise<void>;
+  filePath(file: File): string;
+  list(id: string, dir?: string): Promise<string[]>;
+  read(id: string, path: string): Promise<FileResult>;
+  documentPreview(id: string, path: string): Promise<DocumentPreviewResult>;
+  open(id: string, path: string): Promise<void>;
+}
+declare global {
+  interface Window {
+    friendPi: Bridge;
+  }
+}
+
+/** Entry-point guard for storage-page archival. Main additionally checks queued,
+ * unresolved and scheduled work against the current catalog before updating. */
+export function canArchiveStorageSession(s: Session): boolean {
+  return (
+    s.kind === 'chat' &&
+    s.status === 'idle' &&
+    !s.archived &&
+    !s.pinned &&
+    !s.isChild &&
+    !s.managed &&
+    !s.agent &&
+    !s.parentId &&
+    !s.taskId &&
+    !s.delegationRoot &&
+    !s.takeover &&
+    (!s.workMode || s.workMode === 'normal') &&
+    !s.draft?.trim()
+  );
+}

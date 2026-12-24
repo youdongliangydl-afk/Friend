@@ -1,0 +1,2181 @@
+import { GoalPanel } from './GoalPanel';
+import { DoroVoice } from './DoroVoice';
+import { ModelPicker } from './ModelPicker';
+import { canPreview, UserText } from './UserText';
+import { MessageQuoteCard } from './MessageQuoteCard';
+import { NextStep, NextSentence, useSuggestions } from './Suggestions';
+import { CaptureButton, DraftChip, isPicture } from './Capture';
+import type { CaptureRegion } from '../capture-cache';
+import type { MessageQuote, QueueItem, ProjectInstructionsStatus } from '../shared';
+import { desktopPrefs, sendShortcut } from '../preferences';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent, DragEvent } from 'react';
+import { Icon } from '../../renderer/Icons';
+import type { Mode, Permission, Session, Settings, View } from '../shared';
+import { mentionOptions, type MentionOption } from './mention-options';
+import { MentionPicker } from './MentionPicker';
+import { conversationChoices } from './conversation-excerpt';
+import { ConversationExcerpt } from './ConversationExcerpt';
+import type { MatterGroup } from './assistant-desk';
+import { type Act, isBusy, isManagedSession, nameOf, PendingRequests, SessionStatus } from './Conversation';
+import { MetricsInline } from './SessionMetrics';
+import { conversationImageMediaUsage, IMAGE_MEDIA_BUDGET_BYTES, imageMediaMiB } from '../image-budget';
+import { longPasteDecision } from '../long-paste';
+import {
+  ComposerCommands,
+  matchCommands,
+  slashCommandQuery,
+  type ComposerCommand,
+  type DesktopCommand,
+} from './ComposerCommands';
+import './session-metrics.css';
+import './queue-edit.css';
+
+type QueueOp = 'edit' | 'remove' | 'steer';
+type QueueEntry = {
+  item: QueueItem;
+  pendingOp: QueueOp | undefined;
+  manageable: boolean;
+  editing: { sessionId: string; id: string; text: string; original: string } | undefined;
+};
+const queueKey = (sessionId: string, itemId: string) => sessionId + ':' + itemId;
+const delegateInstruction = '请在适合的情况下委派独立子任务，等待其返回并核对实际结果。';
+function projectInstructionsState(status?: ProjectInstructionsStatus) {
+  if (status?.warning) return status.warning;
+  if (status?.name) return `${status.name} · ${status.bytes} 字节`;
+  return '未找到';
+}
+const modeName = (mode: Mode) => (mode === 'steer' ? '即时纠偏' : '下一轮');
+const workModeNames = { normal: '普通', plan: '规划', goal: '目标' } as const;
+const workModeDescriptions = {
+  normal: '按会话权限执行任务。',
+  plan: '只读分析，确认方案后进入执行。',
+  goal: '按目标执行，检查交付结果并继续。',
+} as const;
+const permissionNames: Record<Permission, string> = {
+  ask: '逐项审批',
+  auto: '智能审批',
+  allPermissions: '完全授权',
+};
+type Props = {
+  allowSuggestions?: boolean;
+  side?: boolean;
+  view: View;
+  settings: Settings;
+  skillNames?: string[];
+  act: Act;
+  draft: string;
+  setDraft: (text: string) => void;
+  attachments: string[];
+  setAttachments: (paths: string[] | ((current: string[]) => string[])) => void;
+  onSettings: () => void;
+  onAdopt?: () => void;
+  onCommand?: (name: DesktopCommand) => void;
+  recentProjects?: string[];
+  conversations?: Session[];
+  onSelectSession?: (id:string)=>void;
+  onNewProject?: (workspace?: string) => void;
+  tracking?: { label: string; attention: boolean; open: () => void };
+  taskReference?: {
+    id: string;
+    title: string;
+    matter?: boolean;
+    file?: boolean;
+    meta?: string;
+    invalid?: boolean;
+  };
+  onClearTaskReference?: () => void;
+  onLocateTaskReference?: () => void;
+  groups?: MatterGroup[];
+  onTaskMention?: (key: string) => void;
+  messageQuote?: MessageQuote;
+  onQuoteChange: (value?: MessageQuote) => void;
+  restoredAttachments?: string[];
+  markRestoredAttachments?: (paths: string[]) => void;
+  onResolveRestored?: (paths: string[]) => void;
+  focusVersion: number;
+  onSend: (text: string, mode: Mode, attachments: string[]) => Promise<void>;
+};
+export function Composer({
+  allowSuggestions = false,
+  side = false,
+  view,
+  settings,
+  skillNames,
+  act,
+  draft,
+  setDraft,
+  attachments,
+  setAttachments,
+  onSettings,
+  onAdopt,
+  onCommand,
+  recentProjects,
+  conversations,
+  onSelectSession,
+  onNewProject,
+  tracking,
+  taskReference,
+  onClearTaskReference,
+  onLocateTaskReference,
+  groups,
+  onTaskMention,
+  messageQuote,
+  onQuoteChange,
+  restoredAttachments = [],
+  markRestoredAttachments,
+  onResolveRestored,
+  focusVersion,
+  onSend,
+}: Props) {
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const composeRoot = useRef<HTMLDivElement>(null);
+  const composing = useRef(false);
+  const caretRef = useRef(0);
+  const session = view.session;
+  const voiceDrafts = useRef(new Set<string>());
+  useEffect(() => {
+    if (!draft.trim()) voiceDrafts.current.delete(session.id);
+    else if (session.kind === 'assistant' && draft.includes('【语音转写】'))
+      voiceDrafts.current.add(session.id);
+  }, [draft, session.id, session.kind]);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const sessionIdRef = useRef(view.session.id);
+  sessionIdRef.current = view.session.id;
+  const [submitting, setSubmitting] = useState(false);
+  const [excerpt, setExcerpt] = useState<{
+    sessionId: string;
+    sourceId: string;
+    draft: string;
+    start: number;
+    end: number;
+  }>();
+  const [processing, setProcessing] = useState(0);
+  const [framing, setFraming] = useState(false);
+  const [error, setError] = useState('');
+  const [dragging, setDragging] = useState(false);
+  const [picker, setPicker] = useState<'files' | 'model' | 'permission' | 'mode' | 'project'>();
+  const [mention, setMention] = useState<{ start: number; search: string; filesOnly?: boolean }>();
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [listing, setListing] = useState<{ dir?: string; paths: string[]; loading: boolean }>();
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [queueEditing, setQueueEditing] = useState<{
+    sessionId: string;
+    id: string;
+    text: string;
+    original: string;
+  }>();
+  const [queueBusy, setQueueBusy] = useState<Record<string, QueueOp>>({});
+  const [queueExpanded, setQueueExpanded] = useState(true);
+  const queuePendingRef = useRef<Record<string, { op: QueueOp; token: number }>>({});
+  const queueTokenRef = useRef(0);
+  const queueComposing = useRef(false);
+  const queueEditButtons = useRef(new Map<string, HTMLButtonElement>());
+  const busy = isBusy(view) || view.reloadingInstructions === true;
+  const instructionsDisabled =
+    busy || view.pending.length > 0 || view.queue.length > 0 || !!view.unresolved?.length;
+  const instructionsState = projectInstructionsState(view.projectInstructions);
+  const mediaUsage = useMemo(() => {
+    const projected = view.imageUsage;
+    if (projected)
+      return {
+        count: projected.count,
+        bytes: projected.bytes,
+        overBudget: projected.bytes > IMAGE_MEDIA_BUDGET_BYTES,
+      };
+    return conversationImageMediaUsage(view.messages);
+  }, [view.messages, view.imageUsage]);
+  // Only the accepted, in-flight primary message moves up into the conversation.
+  const queued = view.submission
+    ? view.queue.filter((item) => item.status !== 'queued' || item.id !== view.submission?.id)
+    : view.queue;
+  const ordinaryCommands = session.kind === 'chat' && !session.taskId && !isManagedSession(session);
+  const queueManageable =
+    session.kind === 'chat' &&
+    !session.isChild &&
+    !session.parentId &&
+    !session.taskId &&
+    !session.takeover &&
+    !session.managed &&
+    !session.delegationRoot &&
+    !isManagedSession(session);
+  const canManageQueueItem = (item: QueueItem) =>
+    queueManageable &&
+    item.status === 'queued' &&
+    item.id !== view.submission?.id &&
+    item.text.trim().length > 0 &&
+    item.attachments.length === 0 &&
+    !item.replyTo;
+  const queueCollapsible = busy && ordinaryCommands && queued.length > 1;
+  const queueExpandedVisible = !queueCollapsible || queueExpanded || !!queueEditing;
+  const queueEntries = [...queued]
+    .sort((a, b) => Number(b.mode === 'steer') - Number(a.mode === 'steer'))
+    .map((item): QueueEntry => {
+      const key = queueKey(session.id, item.id);
+      const manageable = canManageQueueItem(item);
+      const editing =
+        manageable &&
+        queueEditing &&
+        queueEditing.sessionId === session.id &&
+        queueEditing.id === item.id
+          ? queueEditing
+          : undefined;
+      return { item, pendingOp: queueBusy[key], manageable, editing };
+    });
+  const queueCollapsedEntries =
+    queueCollapsible && !queueExpandedVisible
+      ? queueEntries.filter((entry) => !entry.manageable)
+      : queueEntries;
+  const queuePreview = queueCollapsible && !queueExpandedVisible && queueEntries[0]?.manageable
+    ? queueEntries[0]
+    : undefined;
+  const queueListId = 'pi-queue-list-' + (side ? 'side-' : '') + session.id;
+  const queueSummary = (['steer', 'followUp'] as const).map((mode) => {
+    const items = queued.filter((item) => item.mode === mode);
+    return {
+      mode,
+      count: items.length,
+      delivered: items.filter((item) => item.status !== 'queued').length,
+    };
+  });
+  const [skillQuery, setSkillQuery] = useState('');
+  const keyLabel = sendShortcut(settings);
+  const prefs = desktopPrefs(settings);
+  const suggestion = useSuggestions({
+    id: session.id,
+    reply: session.lastReplyId,
+    prefs,
+    allowed:
+      allowSuggestions &&
+      !busy &&
+      !draft &&
+      !submitting &&
+      !processing &&
+      !dragging &&
+      !picker &&
+      !taskReference &&
+      !messageQuote &&
+      !attachments.length &&
+      !restoredAttachments.length &&
+      !view.pending.length &&
+      !view.queue.length &&
+      !view.delta &&
+      session.status === 'idle',
+  });
+  function fillSuggestion(text: string) {
+    const input = textarea.current;
+    if (!input || draft || input.value || composing.current || busy || submitting || processing) return;
+    suggestion.dismiss();
+    setDraft(text);
+    requestAnimationFrame(() => {
+      if (input.isConnected) {
+        input.focus();
+        input.setSelectionRange(text.length, text.length);
+      }
+    });
+  }
+  const [preview, setPreview] = useState(false);
+  const showPreview = !prefs.plainTextInput && canPreview(draft);
+  useEffect(() => {
+    if (!showPreview) setPreview(false);
+  }, [showPreview]);
+  const activeModel = settings.profiles.find((p) => p.active);
+  const skills = skillNames ?? (session.kind === 'assistant' ? [] : (settings.resources?.skills ?? []));
+  const workMode = session.workMode || 'normal';
+  const canDelegate =
+    session.kind !== 'assistant' &&
+    workMode !== 'plan' &&
+    (view.tools.includes('spawn_agent') || (!view.tools.length && !session.parentId));
+  const mentionOpen = mention !== undefined;
+  const mentionId = 'pi-mention-' + (side ? 'side-' : '') + session.id;
+  const mentionDir = mention
+    ? mention.search.includes('/')
+      ? mention.search.slice(0, mention.search.lastIndexOf('/') + 1)
+      : undefined
+    : undefined;
+  const mentionPaths = mention && listing && listing.dir === mentionDir ? listing.paths : [];
+  const mentionLoading = !!mention && (!listing || listing.dir !== mentionDir || listing.loading);
+  const mentionOptionsList = useMemo(() => {
+    if (!mention) return [];
+    const list = mentionOptions({
+      query: mention.search,
+      paths: mentionPaths,
+      settings,
+      skills,
+      delegate: session.kind !== 'assistant' && !session.isChild && canDelegate,
+      profileId: session.profileId || activeModel?.id,
+      groups: session.kind === 'assistant' ? groups : undefined,
+      filesOnly: mention.filesOnly,
+    });
+    if (!conversations || mention.filesOnly || mention.search.includes('/')) return list;
+    const extra: MentionOption[] = conversationChoices(session, conversations, mention.search).map(
+      (source): MentionOption => ({
+        key: 'conversation:' + source.id,
+        kind: 'conversation',
+        label: source.title,
+        value: source.id,
+        group: '对话',
+        detail: new Date(source.updated).toLocaleString('zh-CN', {
+          month: 'numeric',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }),
+      }),
+    );
+    if (!extra.length) return list;
+    // Keep the local-file action last, after the referenceable conversations.
+    const local = list.findIndex((option) => option.kind === 'local');
+    return local < 0 ? [...list, ...extra] : [...list.slice(0, local), ...extra, ...list.slice(local)];
+  }, [mention, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, conversations]);
+  const mentionActive = mentionOptionsList.length ? mentionIndex % mentionOptionsList.length : 0;
+  // Assistant references are listed before files and stay stable while files load.
+  const assistantMentionReady =
+    session.kind === 'assistant' &&
+    mentionOptionsList.some(
+      (option) => option.kind === 'matter' || option.kind === 'task' || option.kind === 'delivery',
+    );
+  const mentionReady = !mentionLoading || assistantMentionReady;
+  const currentProfile = session.profileId
+    ? settings.profiles.find((p) => p.id === session.profileId)
+    : activeModel;
+  const prepareEligible =
+    !side &&
+    !submitting &&
+    !busy &&
+    session.status === 'idle' &&
+    !session.archived &&
+    !session.quota &&
+    currentProfile !== undefined &&
+    !currentProfile.locked &&
+    !currentProfile.unlocking &&
+    !view.pending.length &&
+    !view.queue.length &&
+    !view.unresolved?.length &&
+    (session.kind === 'assistant'
+      ? settings.desktop?.assistantEnabled !== false
+      : session.kind === 'chat' &&
+        !session.isChild &&
+        !session.parentId &&
+        !session.taskId &&
+        !session.takeover &&
+        !session.managed &&
+        !session.delegationRoot);
+  useEffect(() => {
+    if (!prepareEligible) return;
+    const input = textarea.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let last = 0;
+    function cancel() {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    function run() {
+      last = Date.now();
+      void window.friendPi.prepareSession(session.id).catch(() => {});
+    }
+    function prepare() {
+      if (timer || document.hidden || !document.hasFocus() || Date.now() - last < 30_000) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (document.hidden || !document.hasFocus()) return;
+        run();
+      }, 220);
+    }
+    function onInput(event: Event) {
+      if ((event as InputEvent).isComposing || composing.current) return prepare();
+      if (document.hidden || !document.hasFocus() || Date.now() - last < 30_000) return prepare();
+      // First non-composing input bypasses the pending 220ms debounce and prepares now.
+      cancel();
+      run();
+    }
+    prepare();
+    input?.addEventListener('input', onInput);
+    input?.addEventListener('focus', prepare);
+    window.addEventListener('focus', prepare);
+    window.addEventListener('blur', cancel);
+    return () => {
+      cancel();
+      input?.removeEventListener('input', onInput);
+      input?.removeEventListener('focus', prepare);
+      window.removeEventListener('focus', prepare);
+      window.removeEventListener('blur', cancel);
+    };
+  }, [prepareEligible, session.id, currentProfile?.id]);
+  const needsVision = currentProfile?.supportsImages === false && attachments.some(isPicture);
+  const canChooseAdvisor =
+    session.kind === 'chat' && !session.isChild && !session.managed && prefs.advisorEnabled;
+  const delegateSelected = draft.includes(delegateInstruction);
+  const hasHistory = view.messages.some((message) => message.role === 'user' || message.role === 'assistant');
+  function reloadInstructions() {
+    return act({ type: 'reloadInstructions', id: session.id }).catch((error) =>
+      setError(error instanceof Error ? error.message : String(error)),
+    );
+  }
+  const commands: ComposerCommand[] = [];
+  if (ordinaryCommands) {
+    commands.push(
+      {
+        key: 'file',
+        group: '添加文件',
+        label: '添加本地文件',
+        icon: 'file',
+        execute: () => void pickFiles(),
+      },
+      {
+        key: 'project',
+        group: '添加文件',
+        label: '引用项目文件',
+        icon: 'search',
+        aliases: ['@'],
+        execute: (text) => {
+          const next = text + (text && !/\s$/.test(text) ? ' @' : '@');
+          changeDraft(next, next.length, true);
+          requestAnimationFrame(() => {
+            textarea.current?.focus();
+            textarea.current?.setSelectionRange(next.length, next.length);
+          });
+        },
+      },
+    );
+    if (onCommand) {
+      const desktopActions = [
+        { key: 'side', label: '侧边对话', icon: 'sidebar' },
+        { key: 'new', label: '新建会话', icon: 'compose' },
+        { key: 'mcp', label: 'MCP 管理', icon: 'settings' },
+        { key: 'agents', label: 'Agents 设置', icon: 'agent' },
+      ] as const;
+      commands.push(
+        ...desktopActions.map(({ key, label, icon }) => ({
+          key,
+          label,
+          icon,
+          group: '命令' as const,
+          disabled: key === 'side' && !hasHistory,
+          execute: () => onCommand(key),
+        })),
+      );
+    }
+    if (view.messages.length) {
+      commands.push({
+        key: 'compact',
+        group: '命令',
+        label: '压缩上下文',
+        icon: 'context',
+        disabled: busy,
+        execute: () =>
+          void act({ type: 'compact', id: session.id }).catch((error) => setError(String(error))),
+      });
+    }
+    commands.push({
+      key: 'reload-instructions',
+      group: '命令',
+      label: '重新读取项目说明',
+      icon: 'file',
+      aliases: ['instructions'],
+      description: '当前：' + instructionsState,
+      disabled: instructionsDisabled,
+      execute: () => void reloadInstructions(),
+    });
+    commands.push({
+      key: 'export',
+      group: '命令',
+      label: '导出会话为 Markdown',
+      icon: 'file',
+      aliases: ['export'],
+      execute: () => {
+        void window.friendPi.exportSession(session.id).catch((error) => setError(String(error)));
+      },
+    });
+    if (onCommand && hasHistory) {
+      if (settings.desktop?.handoffEnabled !== false) {
+        commands.push({
+          key: 'handoff',
+          group: '命令',
+          label: '转至新会话继续',
+          icon: 'forward',
+          disabled: busy,
+          aliases: ['交接'],
+          execute: () => onCommand('handoff'),
+        });
+      }
+      commands.push({
+        key: 'fork',
+        group: '命令',
+        label: '复制为新会话',
+        icon: 'copy',
+        disabled: busy,
+        execute: () => onCommand('fork'),
+      });
+    }
+    for (const mode of ['goal', 'plan', 'normal'] as const) {
+      commands.push({
+        key: mode,
+        group: '命令',
+        label: workModeNames[mode] + '模式',
+        icon: mode === 'goal' ? 'goal' : mode === 'plan' ? 'plan' : 'chat',
+        aliases: mode === 'plan' ? ['计划'] : undefined,
+        description: workModeDescriptions[mode],
+        checked: workMode === mode,
+        disabled: busy,
+        execute: () =>
+          void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch((error) =>
+            setError(String(error)),
+          ),
+      });
+    }
+    if (onAdopt) {
+      commands.push({
+        key: 'adopt',
+        group: '命令',
+        label: '交给助理跟进',
+        icon: 'smart',
+        disabled: busy,
+        execute: onAdopt,
+      });
+    }
+    if (canDelegate) {
+      commands.push({
+        key: 'delegate',
+        group: '命令',
+        label: '委派子任务',
+        icon: 'swarm',
+        checked: delegateSelected,
+        execute: (text) =>
+          setDraft(
+            text.includes(delegateInstruction)
+              ? text.replace(delegateInstruction, '').trimStart()
+              : [text, delegateInstruction].filter(Boolean).join('\n'),
+          ),
+      });
+    }
+    commands.push(
+      ...skills.map((name) => ({
+        key: name,
+        group: '技能' as const,
+        label: name,
+        icon: 'skills' as const,
+        execute: (text: string) =>
+          setDraft([text, '请使用「' + name + '」技能。'].filter(Boolean).join('\n')),
+      })),
+    );
+  }
+  const slashQuery = slashCommandQuery(draft);
+  const slashVisible = ordinaryCommands && slashOpen && slashQuery !== undefined && !picker;
+  const matchingCommands = slashVisible ? matchCommands(commands, slashQuery) : [];
+  const enabledCommands = matchingCommands.filter((command) => !command.disabled);
+  const selectedCommand = enabledCommands.length
+    ? enabledCommands[slashIndex % enabledCommands.length]
+    : undefined;
+  function selectCommand(command: ComposerCommand, fromSlash: boolean) {
+    if (command.disabled) return;
+    setPreview(false);
+    setSlashOpen(false);
+    setPicker(undefined);
+    setMention(undefined);
+    setSkillQuery('');
+    if (fromSlash) setDraft('');
+    textarea.current?.focus();
+    command.execute(fromSlash ? '' : draft);
+  }
+  function toggleDelegate() {
+    setPicker(undefined);
+    setDraft(
+      delegateSelected
+        ? draft.replace(delegateInstruction, '').trimStart()
+        : [draft, delegateInstruction].filter(Boolean).join('\n'),
+    );
+    textarea.current?.focus();
+  }
+  useEffect(() => {
+    composing.current = false;
+    setPicker(undefined);
+    setMention(undefined);
+    setListing(undefined);
+    setExcerpt(undefined);
+    setError('');
+    setSubmitting(false);
+    setSlashOpen(false);
+    setQueueEditing(undefined);
+    setQueueExpanded(true);
+    setQueueBusy({});
+    queuePendingRef.current = {};
+    queueComposing.current = false;
+  }, [session.id]);
+  useEffect(() => {
+    setQueueEditing((current) => {
+      if (!current) return current;
+      if (current.sessionId !== session.id || !queueManageable) return undefined;
+      const item = view.queue.find((queuedItem) => queuedItem.id === current.id);
+      if (!item || !canManageQueueItem(item) || item.text !== current.original) return undefined;
+      return current;
+    });
+    // canManageQueueItem is derived from these inputs; avoid rerunning on every keystroke.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.id, queueManageable, view.queue, view.submission]);
+  useEffect(() => {
+    // A composition interrupted by losing focus may never deliver compositionend.
+    function clearStaleComposition() {
+      composing.current = false;
+    }
+    window.addEventListener('blur', clearStaleComposition);
+    return () => window.removeEventListener('blur', clearStaleComposition);
+  }, []);
+  useEffect(() => {
+    if (!slashOpen) return;
+    function close(event: MouseEvent) {
+      if (!(event.target instanceof Element) || !event.target.closest('.pi-slash-menu,textarea')) {
+        setSlashOpen(false);
+      }
+    }
+    window.addEventListener('click', close);
+    return () => window.removeEventListener('click', close);
+  }, [slashOpen]);
+  useEffect(() => {
+    if (!picker || picker === 'model') return;
+    function close(event: MouseEvent) {
+      // A submenu may already have replaced its trigger by the time this bubbles to window.
+      const path = event.composedPath();
+      if (
+        !composeRoot.current ||
+        !path.includes(composeRoot.current) ||
+        !path.some((node) => node instanceof Element && node.matches('.pi-picker-anchor,.pi-active-mode'))
+      ) {
+        setPicker(undefined);
+      }
+    }
+    function escape(event: globalThis.KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      setPicker(undefined);
+    }
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', escape);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', escape);
+    };
+  }, [picker]);
+  useEffect(() => {
+    if (focusVersion) textarea.current?.focus();
+    setPicker(undefined);
+    setSlashOpen(false);
+  }, [focusVersion]);
+  useEffect(() => {
+    const el = textarea.current;
+    if (el) {
+      el.style.height = '0px';
+      el.style.height =
+        Math.min(176, Math.max(session.kind === 'assistant' ? 32 : 64, el.scrollHeight)) + 'px';
+    }
+  }, [draft]);
+  useEffect(() => {
+    if (!mentionOpen) return;
+    let valid = true;
+    const dir = mentionDir;
+    setListing({ dir, paths: [], loading: true });
+    void window.friendPi
+      .list(session.id, dir)
+      .then((paths) => {
+        if (valid) setListing({ dir, paths, loading: false });
+      })
+      .catch((e) => {
+        if (valid) {
+          setError(String(e));
+          setListing({ dir, paths: [], loading: false });
+        }
+      });
+    return () => {
+      valid = false;
+    };
+  }, [session.id, mentionOpen, mentionDir]);
+  useEffect(() => {
+    if (!mentionOpen) return;
+    function close(event: MouseEvent) {
+      const path = event.composedPath();
+      if (
+        (textarea.current && path.includes(textarea.current)) ||
+        path.some((node) => node instanceof Element && node.id === mentionId)
+      )
+        return;
+      setMention(undefined);
+    }
+    window.addEventListener('mousedown', close);
+    return () => window.removeEventListener('mousedown', close);
+  }, [mentionOpen, mentionId]);
+  function attach(paths: string[]) {
+    if (!paths.length) return;
+    setAttachments((current) => {
+      const next = [...new Set([...current, ...paths])];
+      if (new Set([...restoredAttachments, ...next]).size > 20) {
+        queueMicrotask(() => setError('最多添加 20 份附件。'));
+        return current;
+      }
+      return next;
+    });
+  }
+  async function collect(load: () => Promise<string[]>) {
+    setProcessing((n) => n + 1);
+    setError('');
+    try {
+      attach(await load());
+    } catch (error) {
+      setError(
+        String(error)
+          .replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, '')
+          .trim(),
+      );
+    } finally {
+      setProcessing((n) => n - 1);
+      textarea.current?.focus();
+    }
+  }
+  function capture(region: CaptureRegion | 'system') {
+    setPicker(undefined);
+    setSlashOpen(false);
+    setPreview(false);
+    setFraming(true);
+    void collect(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const path = await window.friendPi.captureRegion(session.id, region);
+      return path ? [path] : [];
+    }).finally(() => setFraming(false));
+  }
+  function paste(files: File[]) {
+    void collect(async () => {
+      if (new Set([...attachments, ...restoredAttachments]).size + files.length > 20)
+        throw Error('最多添加 20 份附件。');
+      const paths: string[] = [];
+      for (const file of files) {
+        const selected = window.friendPi.filePath(file);
+        if (selected) {
+          paths.push(selected);
+          continue;
+        }
+        if (!file.type.startsWith('image/')) throw Error('请通过添加附件选择这个文件。');
+        if (file.size > 10 * 1024 * 1024) throw Error('每张图片最多 10 MiB。');
+        paths.push(
+          await window.friendPi.pasteImage(session.id, new Uint8Array(await file.arrayBuffer()), file.type),
+        );
+      }
+      return paths;
+    });
+  }
+  async function pickFiles() {
+    try {
+      attach(await window.friendPi.pickFiles());
+      textarea.current?.focus();
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  function dropped(e: DragEvent) {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files.length) paste(Array.from(e.dataTransfer.files));
+  }
+  function changeDraft(text: string, position: number, filesOnly?: boolean) {
+    setDraft(text);
+    setPicker(undefined);
+    caretRef.current = position;
+    const prefix = text.slice(0, position);
+    setSlashOpen(ordinaryCommands && slashCommandQuery(text) !== undefined);
+    setSlashIndex(0);
+    // Keep email addresses out; an @ opened right after Chinese text is a mention.
+    const found = /(?:^|[\s\u3400-\u9fff])@([^\s@]*)$/.exec(prefix);
+    if (found && !mention) setListing(undefined);
+    const keepFilesOnly = found ? Boolean(filesOnly ?? mention?.filesOnly) : false;
+    setMention(
+      found
+        ? { start: position - found[1].length - 1, search: found[1], filesOnly: keepFilesOnly }
+        : undefined,
+    );
+    setMentionIndex(0);
+  }
+  function selectMention(option: MentionOption) {
+    if (!mention) return;
+    const start = mention.start;
+    const end = start + mention.search.length + 1;
+    const before = draft.slice(0, start);
+    const after = draft.slice(end);
+    const focusAt = (position: number) => {
+      caretRef.current = position;
+      requestAnimationFrame(() => {
+        const input = textarea.current;
+        if (!input) return;
+        input.focus();
+        input.setSelectionRange(position, position);
+      });
+    };
+    setPicker(undefined);
+    setSlashOpen(false);
+    if (option.kind === 'conversation') {
+      setMention(undefined);
+      setMentionIndex(0);
+      setExcerpt({ sessionId: session.id, sourceId: option.value, draft, start, end });
+      return;
+    }
+    if (option.kind === 'file' && option.value.endsWith('/')) {
+      const position = start + option.value.length + 1;
+      changeDraft(before + '@' + option.value + after, position, mention.filesOnly);
+      focusAt(position);
+      return;
+    }
+    if (option.kind === 'file' || option.kind === 'local') {
+      setDraft(before + after);
+      setMention(undefined);
+      setMentionIndex(0);
+      if (option.kind === 'local') void pickFiles();
+      else attach([option.value]);
+      focusAt(start);
+      return;
+    }
+    if (option.kind === 'matter' || option.kind === 'task' || option.kind === 'delivery') {
+      setDraft(before + after);
+      setMention(undefined);
+      setMentionIndex(0);
+      onTaskMention?.(option.value);
+      focusAt(start);
+      return;
+    }
+    const inserted =
+      option.kind === 'agent'
+        ? `请委派给「${option.label}」（agentId=${option.value}）。`
+        : `请使用「${option.value}」技能。`;
+    setDraft(before + inserted + after);
+    setMention(undefined);
+    setMentionIndex(0);
+    focusAt(start + inserted.length);
+  }
+  function cancelExcerpt() {
+    setExcerpt(undefined);
+    requestAnimationFrame(() => textarea.current?.focus());
+  }
+  function insertExcerpt(text: string) {
+    const pending = excerpt;
+    if (!pending) return;
+    const input = textarea.current;
+    // The draft, session or textarea may have changed while the excerpt was being confirmed.
+    if (
+      !input ||
+      !input.isConnected ||
+      sessionIdRef.current !== pending.sessionId ||
+      input.value !== pending.draft ||
+      draftRef.current !== pending.draft
+    ) {
+      setExcerpt(undefined);
+      setError('引用期间草稿或会话已改变，未插入对话摘录。请重新引用。');
+      return;
+    }
+    const head = pending.draft.slice(0, pending.start);
+    const tail = pending.draft.slice(pending.end);
+    const lead = !head
+      ? ''
+      : head.endsWith('\n\n')
+        ? head
+        : head.endsWith('\n')
+          ? head + '\n'
+          : head + '\n\n';
+    const trail = !tail
+      ? ''
+      : tail.startsWith('\n\n')
+        ? tail
+        : tail.startsWith('\n')
+          ? '\n' + tail
+          : '\n\n' + tail;
+    const next = lead + text + trail;
+    const position = lead.length + text.length;
+    setExcerpt(undefined);
+    setMention(undefined);
+    setMentionIndex(0);
+    setPicker(undefined);
+    setSlashOpen(false);
+    setDraft(next);
+    caretRef.current = position;
+    const target = input;
+    requestAnimationFrame(() => {
+      if (!target.isConnected) return;
+      target.focus();
+      target.setSelectionRange(position, position);
+    });
+  }
+  async function send(alternate = false) {
+    if (slashVisible && matchingCommands.length && !alternate) {
+      if (selectedCommand) selectCommand(selectedCommand, true);
+      return;
+    }
+    if (submitting || processing || needsVision || (!draft.trim() && !attachments.length)) return;
+    if (currentProfile?.unlocking) return;
+    if (restoredAttachments.length) {
+      setError('请重新选择重启前的附件，或移除附件记录。');
+      return;
+    }
+    if (!settings.profiles.some((p) => p.id === (session.profileId || activeModel?.id) && !p.locked)) {
+      onSettings();
+      return;
+    }
+    setError('');
+    setSubmitting(true);
+    setPicker(undefined);
+    setMention(undefined);
+    setSlashOpen(false);
+    const mode = alternate ? (settings.defaultMode === 'steer' ? 'followUp' : 'steer') : settings.defaultMode;
+    try {
+      const message = draft.trim();
+      const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
+      await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSubmitting(false);
+      textarea.current?.focus();
+    }
+  }
+  function keydown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (!event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.currentTarget.value) {
+      if (suggestion.sentence && ['Tab', 'ArrowRight', 'Enter'].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) fillSuggestion(suggestion.sentence);
+        return;
+      }
+      if (event.key === 'Escape' && (suggestion.card || suggestion.sentence)) {
+        event.preventDefault();
+        event.stopPropagation();
+        suggestion.dismiss();
+        return;
+      }
+    }
+    if (event.repeat && event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      return;
+    }
+    if (slashVisible) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlashOpen(false);
+        setDraft('');
+        return;
+      }
+      if (enabledCommands.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault();
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        setSlashIndex((index) => (index + direction + enabledCommands.length) % enabledCommands.length);
+        return;
+      }
+      if (matchingCommands.length && event.key === 'Enter' && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        if (selectedCommand) selectCommand(selectedCommand, true);
+        return;
+      }
+    }
+    if (mention) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setMention(undefined);
+        return;
+      }
+      const confirm = event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.altKey);
+      if (!mentionReady) {
+        // The directory listing is still in flight: never send or select a stale row.
+        if (
+          confirm ||
+          (event.key === 'Enter' && !event.shiftKey) ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowUp'
+        ) {
+          event.preventDefault();
+          return;
+        }
+      } else if (mentionOptionsList.length) {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault();
+          const direction = event.key === 'ArrowDown' ? 1 : -1;
+          setMentionIndex(
+            (index) =>
+              ((index % mentionOptionsList.length) + direction + mentionOptionsList.length) %
+              mentionOptionsList.length,
+          );
+          return;
+        }
+        if (confirm) {
+          event.preventDefault();
+          event.stopPropagation();
+          const selected = mentionOptionsList[mentionActive] || mentionOptionsList[0];
+          if (selected) selectMention(selected);
+          return;
+        }
+      } else if (event.key === 'Enter' && !event.shiftKey) {
+        // Empty result: keep the draft instead of sending it.
+        event.preventDefault();
+        return;
+      }
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (event.key === 'Escape') {
+      setMention(undefined);
+      setPicker(undefined);
+      return;
+    }
+    if (busy && event.key === 'Enter' && event.shiftKey && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      void send(true);
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      if (settings.desktop?.sendKey === 'modEnter' && !event.metaKey && !event.ctrlKey) return;
+      event.preventDefault();
+      void send(event.altKey);
+    }
+  }
+  const update = async (permission: Permission) => {
+    setPicker(undefined);
+    try {
+      await act({ type: 'update', id: session.id, patch: { permission } });
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const selectMode = async (defaultMode: Mode) => {
+    setPicker(undefined);
+    try {
+      await act({ type: 'settings', patch: { defaultMode } });
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  function startQueueEdit(item: QueueItem) {
+    if (!canManageQueueItem(item) || queueEditing) return;
+    if (queuePendingRef.current[queueKey(session.id, item.id)]) return;
+    setQueueExpanded(true);
+    queueComposing.current = false;
+    setError('');
+    setQueueEditing({ sessionId: session.id, id: item.id, text: item.text, original: item.text });
+  }
+  function cancelQueueEdit() {
+    if (!queueEditing) return;
+    const key = queueKey(queueEditing.sessionId, queueEditing.id);
+    if (queuePendingRef.current[key]) return;
+    queueComposing.current = false;
+    setQueueEditing(undefined);
+    requestAnimationFrame(() => {
+      const button = queueEditButtons.current.get(key);
+      if (button?.isConnected && !button.disabled) button.focus();
+    });
+  }
+  function queueAction(item: QueueItem, op: QueueOp, text?: string) {
+    if (!canManageQueueItem(item)) return;
+    const key = queueKey(session.id, item.id);
+    if (queuePendingRef.current[key]) return;
+    const requestSession = session.id;
+    const editText = (text ?? item.text).trim();
+    if (op === 'edit' && (!editText || editText === item.text.trim())) return;
+    const token = ++queueTokenRef.current;
+    queuePendingRef.current[key] = { op, token };
+    setError('');
+    setQueueBusy((current) => ({ ...current, [key]: op }));
+    const request =
+      op === 'edit'
+        ? act({ type: 'queueEdit', id: requestSession, requestId: item.id, op: 'edit', text: editText })
+        : act({ type: 'queueEdit', id: requestSession, requestId: item.id, op });
+    void request
+      .then(() => {
+        if (sessionIdRef.current !== requestSession || queuePendingRef.current[key]?.token !== token) return;
+        if (op === 'edit') {
+          setQueueEditing((current) =>
+            current && current.sessionId === requestSession && current.id === item.id ? undefined : current,
+          );
+          queueComposing.current = false;
+        }
+      })
+      .catch((error) => {
+        if (sessionIdRef.current === requestSession && queuePendingRef.current[key]?.token === token) {
+          setError(error instanceof Error ? error.message : String(error));
+        }
+      })
+      .finally(() => {
+        if (queuePendingRef.current[key]?.token !== token) return;
+        delete queuePendingRef.current[key];
+        setQueueBusy((current) => {
+          if (!(key in current)) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      });
+  }
+  function saveQueueEdit(item: QueueItem) {
+    if (!queueEditing || queueEditing.sessionId !== session.id || queueEditing.id !== item.id) return;
+    if (queueComposing.current) return;
+    queueAction(item, 'edit', queueEditing.text);
+  }
+  function queueEditKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (!queueEditing) return;
+    if (queueComposing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
+      if (event.key === 'Escape') event.stopPropagation();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelQueueEdit();
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || queuePendingRef.current[queueKey(session.id, queueEditing.id)]) return;
+      const item = queued.find((queuedItem) => queuedItem.id === queueEditing.id);
+      if (item) saveQueueEdit(item);
+    }
+  }
+  return (
+    <div className="pi-compose-wrap" ref={composeRoot}>
+      {excerpt && (
+        <ConversationExcerpt
+          sourceId={excerpt.sourceId}
+          targetId={session.id}
+          onCancel={cancelExcerpt}
+          onInsert={insertExcerpt}
+        />
+      )}
+      <PendingRequests view={view} act={act} />
+      {ordinaryCommands && !session.isChild && !session.takeover && workMode === 'goal' && (
+        <GoalPanel
+          key={session.id + session.goal?.version}
+          sessions={conversations}
+          onSelectSession={onSelectSession}
+          session={session}
+          act={act}
+          busy={busy}
+          onError={setError}
+        />
+      )}
+      {currentProfile?.locked && (
+        <div className="pi-key-status" role="status">
+          <Icon name="shield" size={15} />
+          {currentProfile.unlocking ? (
+            <span>正在解锁模型，可先查看会话或编辑草稿。</span>
+          ) : (
+            <span>当前模型尚未解锁。</span>
+          )}
+          <button type="button" onClick={onSettings}>
+            {currentProfile.unlocking ? '模型设置' : '前往解锁'}
+          </button>
+        </div>
+      )}
+      {!busy &&
+        view.unresolved?.map((call) => (
+          <div key={call.id} className="pi-pending-card" role="alert">
+            <strong>外部操作待核实 · {call.target}</strong>
+            <p>
+              {new Date(call.at).toLocaleString()}{' '}
+              的请求缺少回执。请到目标服务确认是否生效。核实后只解除暂停，不会重新提交。
+            </p>
+            <button
+              className="pi-button"
+              onClick={() =>
+                void act({ type: 'verified', id: session.id, requestId: call.id }).catch((e) =>
+                  setError(String(e)),
+                )
+              }
+            >
+              我已核实结果
+            </button>
+          </div>
+        ))}
+      {queued.length > 0 && (
+        <div className="pi-queue">
+          <div className="pi-queue-heading">
+            <Icon name="rounds" size={15} />
+            {queueCollapsible ? (
+              <div className="pi-queue-summary" aria-label="待处理消息分类摘要">
+                {queueSummary.filter(item => item.count > 0).map(({ mode, count, delivered }) => (
+                  <span key={mode}>
+                    <b>{modeName(mode)} {count} 条</b>
+                    {delivered > 0 && <small>{delivered} 条需核对 · 不可编辑</small>}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <>待处理消息 <span>{queued.length}</span></>
+            )}
+            {queueCollapsible && (
+              <button
+                type="button"
+                className="pi-queue-toggle"
+                aria-expanded={queueExpandedVisible}
+                aria-controls={queueListId}
+                aria-label={
+                  (queueExpandedVisible ? '收起' : '展开') +
+                  '待处理消息 · ' +
+                  queueSummary.map(({ mode, count }) => modeName(mode) + ' ' + count + ' 条').join('，')
+                }
+                title={
+                  queueEditing
+                    ? '编辑消息时保持队列展开'
+                    : queueExpandedVisible
+                      ? '收起待处理消息'
+                      : '展开待处理消息'
+                }
+                disabled={!!queueEditing}
+                onClick={() => setQueueExpanded((current) => !current)}
+              >
+                <span aria-hidden="true">{queueExpandedVisible ? '收起' : '展开'}</span>
+              </button>
+            )}
+          </div>
+          {queuePreview && (
+            <button
+              type="button"
+              className="pi-queue-preview"
+              title={queuePreview.item.text.slice(0, 500)}
+              aria-label={
+                '编辑下一条' + modeName(queuePreview.item.mode) + '消息 ' + queuePreview.item.text.slice(0, 100)
+              }
+              disabled={!!queuePreview.pendingOp}
+              onClick={() => startQueueEdit(queuePreview.item)}
+            >
+              <span className="pi-queue-preview-label">
+                下一条 · {modeName(queuePreview.item.mode)}
+              </span>
+              <span className="pi-queue-preview-text">{queuePreview.item.text.slice(0, 500)}</span>
+              <span className="pi-queue-preview-action" aria-hidden="true">编辑</span>
+            </button>
+          )}
+          <div className="pi-queue-items" id={queueListId}>
+            {queueCollapsedEntries.map(({ item, pendingOp, manageable, editing }) => {
+              return (
+                <div
+                  className={
+                    'pi-queued-item' +
+                    (editing ? ' is-editing' : '') +
+                    (item.status === 'uncertain' ? ' is-delivered' : '')
+                  }
+                  key={item.id}
+                >
+                  <span className="pi-queue-mode">
+                    {item.status === 'uncertain' ? '需核对' : modeName(item.mode)}
+                  </span>
+                  {editing ? (
+                    <>
+                      <textarea
+                        className="pi-queue-edit-input"
+                        aria-label="编辑待处理消息"
+                        value={editing.text}
+                        disabled={!!pendingOp}
+                        autoFocus
+                        rows={1}
+                        onChange={(event) => {
+                          const text = event.target.value;
+                          setQueueEditing((current) =>
+                            current && current.sessionId === session.id && current.id === item.id
+                              ? { ...current, text }
+                              : current,
+                          );
+                        }}
+                        onKeyDown={queueEditKeyDown}
+                        onCompositionStart={() => {
+                          queueComposing.current = true;
+                        }}
+                        onCompositionEnd={() => {
+                          queueComposing.current = false;
+                        }}
+                        onBlur={() => {
+                          queueComposing.current = false;
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="pi-queue-action pi-queue-save"
+                        title="保存修改并提交主机确认（Enter）"
+                        disabled={
+                          !!pendingOp ||
+                          !editing.text.trim() ||
+                          editing.text.trim() === editing.original.trim()
+                        }
+                        onClick={() => saveQueueEdit(item)}
+                      >
+                        {pendingOp === 'edit' ? '保存中' : '保存'}
+                      </button>
+                      <button
+                        type="button"
+                        className="pi-queue-action pi-queue-cancel"
+                        title="放弃修改（Esc）"
+                        disabled={!!pendingOp}
+                        onClick={cancelQueueEdit}
+                      >
+                        取消
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        className={queueCollapsible && !manageable ? 'pi-queue-locked' : undefined}
+                        title={item.text}
+                      >
+                        {item.text || item.attachments.map(nameOf).join('、')}
+                        {queueCollapsible && !manageable && (
+                          <small
+                            className="pi-queue-notice"
+                            title={item.status === 'uncertain' ? '投递结果需核对，不能编辑' : '不可编辑'}
+                          >
+                            {item.status === 'uncertain' ? '投递结果需核对 · 不可编辑' : '不可编辑'}
+                          </small>
+                        )}
+                      </span>
+                      {manageable && (
+                        <>
+                          <button
+                            ref={(button) => {
+                              const key = queueKey(session.id, item.id);
+                              if (button) queueEditButtons.current.set(key, button);
+                              else queueEditButtons.current.delete(key);
+                            }}
+                            type="button"
+                            className="pi-queue-action pi-queue-edit"
+                            title="编辑这条待处理消息"
+                            disabled={!!pendingOp || (!!queueEditing && !editing)}
+                            onClick={() => startQueueEdit(item)}
+                          >
+                            编辑
+                          </button>
+                          {item.mode === 'followUp' && (
+                            <button
+                              type="button"
+                              className="pi-queue-action pi-queue-steer"
+                              title="插入当前轮次并优先处理"
+                              disabled={!!pendingOp}
+                              onClick={() => queueAction(item, 'steer')}
+                            >
+                              {pendingOp === 'steer' ? '插入中' : '本轮优先'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="pi-queue-action pi-queue-remove"
+                            title="移除这条待处理消息"
+                            disabled={!!pendingOp}
+                            onClick={() => queueAction(item, 'remove')}
+                          >
+                            {pendingOp === 'remove' ? '移除中' : '移除'}
+                          </button>
+                        </>
+                      )}
+                    </>
+                  )}
+                  {item.status === 'uncertain' && (
+                    <button
+                      title="取回消息到草稿"
+                      onClick={() => {
+                        if (taskReference || messageQuote) {
+                          setError('当前草稿已有引用，请先手动移除引用，再取回这条消息。');
+                          return;
+                        }
+                        void act({ type: 'dequeue', id: session.id, requestId: item.id })
+                          .then(() => {
+                            setDraft([draft, item.text].filter(Boolean).join('\n\n'));
+                            if (item.replyTo) onQuoteChange(item.replyTo);
+                            if (session.kind === 'assistant')
+                              setError('已取回消息。若原消息引用了事项或任务，请重新引用再发送。');
+                            if (markRestoredAttachments) markRestoredAttachments(item.attachments);
+                            else attach(item.attachments);
+                          })
+                          .catch((e) => setError(String(e)));
+                      }}
+                    >
+                      取回
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {error && (
+        <div className="pi-compose-error" role="alert">
+          {error}
+          <button onClick={() => setError('')} aria-label="关闭错误">
+            ×
+          </button>
+        </div>
+      )}
+      {suggestion.card && (
+        <NextStep
+          input={textarea}
+          card={suggestion.card}
+          choose={fillSuggestion}
+          dismiss={suggestion.dismiss}
+        />
+      )}
+      <section
+        className={
+          'pi-composer' +
+          (dragging ? ' is-dragging' : '') +
+          (session.kind === 'assistant' &&
+          !suggestion.sentence &&
+          !busy &&
+          !taskReference &&
+          !messageQuote &&
+          !attachments.length &&
+          !restoredAttachments.length &&
+          !draft.includes('\n') &&
+          draft.length < 32
+            ? ' is-compact'
+            : '')
+        }
+        aria-label="消息输入框"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            setDragging(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
+        }}
+        onDrop={dropped}
+      >
+        {restoredAttachments.length > 0 && (
+          <div className="pi-restored-attachments">
+            <Icon name="file" size={14} />
+            <div>
+              <strong>上次草稿包含 {restoredAttachments.length} 个附件</strong>
+              <small title={restoredAttachments.join('\n')}>
+                {restoredAttachments.map(nameOf).join('、')} · 请重新选择原文件
+              </small>
+            </div>
+            <button
+              onClick={() =>
+                void window.friendPi
+                  .pickFiles()
+                  .then((paths) => {
+                    if (paths.length) onResolveRestored?.(paths);
+                  })
+                  .catch((e) => setError(String(e)))
+              }
+            >
+              重新选择
+            </button>
+            <button aria-label="移除附件记录" onClick={() => onResolveRestored?.([])}>
+              移除
+            </button>
+          </div>
+        )}
+        {messageQuote && (
+          <MessageQuoteCard
+            key={messageQuote.id}
+            quote={messageQuote}
+            onRemove={() => {
+              onQuoteChange();
+              textarea.current?.focus();
+            }}
+          />
+        )}
+        {taskReference &&
+          (() => {
+            const kind = taskReference.file ? 'file' : taskReference.matter ? 'matter' : 'task';
+            const prefix = kind === 'file' ? '引用文件' : kind === 'matter' ? '引用整个事项' : '引用任务';
+            const locateLabel =
+              kind === 'file' ? '定位引用文件 ' : kind === 'matter' ? '定位引用事项 ' : '定位引用任务 ';
+            const removeLabel =
+              kind === 'file' ? '移除文件引用' : kind === 'matter' ? '移除事项引用' : '移除任务引用';
+            const icon = kind === 'file' ? 'file' : kind === 'matter' ? 'goal' : 'rounds';
+            return (
+              <div
+                className="pi-task-reference"
+                data-kind={kind}
+                data-invalid={taskReference.invalid || undefined}
+              >
+                <button
+                  type="button"
+                  className="pi-reference-locate"
+                  title={taskReference.title}
+                  aria-label={locateLabel + taskReference.title}
+                  aria-description={taskReference.meta}
+                  disabled={taskReference.invalid}
+                  onClick={onLocateTaskReference}
+                >
+                  <Icon name={icon} size={14} />
+                  <span className="pi-reference-title" title={taskReference.title}>
+                    {prefix} · {taskReference.title}
+                  </span>
+                </button>
+                {taskReference.meta && (
+                  <small className="pi-reference-meta" title={taskReference.meta}>
+                    {taskReference.meta}
+                  </small>
+                )}
+                <button
+                  type="button"
+                  className="pi-reference-remove"
+                  aria-label={removeLabel}
+                  title={removeLabel}
+                  onClick={() => {
+                    onClearTaskReference?.();
+                    textarea.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })()}
+        {attachments.length > 0 && (
+          <div className="pi-attachments">
+            {attachments.map((path) => (
+              <DraftChip
+                key={path}
+                id={session.id}
+                path={path}
+                onRemove={() => setAttachments((current) => current.filter((p) => p !== path))}
+              />
+            ))}
+          </div>
+        )}
+        {mediaUsage.overBudget && (
+          <div
+            className="pi-image-budget is-over"
+            role="alert"
+            data-image-budget="over"
+            data-image-budget-source={view.imageUsage ? 'context' : 'estimate'}
+          >
+            <span className="pi-image-budget-label">图片媒体预算</span>
+            <span>
+              {view.imageUsage ? '当前上下文图片' : '会话图片（含历史，估算）'} {mediaUsage.count} 张 · 约{' '}
+              {imageMediaMiB(mediaUsage.bytes)} / {imageMediaMiB(IMAGE_MEDIA_BUDGET_BYTES)} MiB
+              {view.imageUsage ? '（含工具图片）' : ''}
+            </span>
+            <span>
+              {view.imageUsage
+                ? '当前上下文图片已超限，过大请求可能被拒绝；「去掉图片重试」只处理最后一条用户消息中的图片。'
+                : '会话图片估算可能超限，过大请求可能被拒绝。超限估算包含历史图片；「去掉图片重试」只处理最后一条用户消息中的图片。'}
+            </span>
+          </div>
+        )}
+        {view.toolAllowlist?.length ? (
+          <div className="pi-tool-allowlist" role="group" aria-label="本会话始终允许的工具">
+            <span className="pi-tool-allowlist-label">本会话始终允许</span>
+            {view.toolAllowlist.map((tool) => (
+              <button
+                type="button"
+                key={tool}
+                className="pi-tool-allowance"
+                title={'点击撤销本会话始终允许 ' + tool}
+                aria-label={'撤销本会话始终允许 ' + tool}
+                onClick={() => void act({ type: 'revokeToolAllowance', id: session.id, tool })}
+              >
+                {tool} <span aria-hidden="true">×</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {view.projectInstructions?.warning && (
+          <div
+            className="pi-project-instructions is-warning"
+            data-project-instructions="warning"
+            role="status"
+            aria-live="polite"
+          >
+            <span className="pi-project-instructions-label">项目说明</span>
+            <span>{view.projectInstructions.warning}</span>
+          </div>
+        )}
+        {!!processing && !framing && (
+          <div role="status" className="pi-picture-note">
+            正在添加附件…
+          </div>
+        )}
+        {needsVision && (
+          <div className="pi-picture-note" role="alert">
+            当前模型仅支持文本，请切换到支持图片的模型或移除图片。
+            <button type="button" onClick={() => setPicker('model')}>
+              切换模型
+            </button>
+          </div>
+        )}
+        {showPreview && (
+          <div className="pi-draft-tools">
+            <button
+              type="button"
+              aria-pressed={preview}
+              onClick={() => {
+                setPreview(!preview);
+                setPicker(undefined);
+                setMention(undefined);
+                setSlashOpen(false);
+                if (preview) requestAnimationFrame(() => textarea.current?.focus());
+              }}
+            >
+              {preview ? '继续编辑' : '预览排版'}
+            </button>
+          </div>
+        )}
+        {preview && showPreview && (
+          <div className="pi-draft-preview" aria-label="消息预览">
+            <UserText text={draft} />
+          </div>
+        )}
+        <div className="pi-compose-input" hidden={preview && showPreview}>
+          <textarea
+            ref={textarea}
+            className={suggestion.sentence ? 'has-suggestion' : undefined}
+            onPaste={(event) => {
+              const files = Array.from(event.clipboardData.files);
+              if (files.length) {
+                event.preventDefault();
+                paste(files);
+                return;
+              }
+              const text = event.clipboardData.getData('text/plain');
+              const decision = longPasteDecision(text);
+              if (decision === 'inline') return;
+              event.preventDefault();
+              if (decision === 'too-large') {
+                setError('粘贴文本超过 96 KiB，未加入对话。可保存为文件后用 @ 引用，或缩小后重试。');
+                return;
+              }
+              if (new Set([...attachments, ...restoredAttachments]).size >= 20) {
+                setError('最多添加 20 份附件。');
+                return;
+              }
+              void collect(async () => [await window.friendPi.pasteText(session.id, text)]);
+            }}
+            rows={session.kind === 'assistant' ? 1 : 2}
+            aria-label={side ? '侧栏输入消息 · ' + session.title : '输入消息'}
+            aria-controls={mention ? mentionId : undefined}
+            aria-activedescendant={
+              mention && mentionReady && mentionOptionsList.length
+                ? mentionId + '-' + mentionActive
+                : undefined
+            }
+            value={draft}
+            placeholder={
+              suggestion.sentence
+                ? ''
+                : dragging
+                  ? '将文件放在此处'
+                  : messageQuote || taskReference
+                    ? '回复…'
+                    : side && (session.kind === 'task' || session.taskId)
+                      ? '补充给这个任务…'
+                      : busy
+                        ? settings.defaultMode === 'followUp'
+                          ? '补充下一轮要求，当前任务完成后发送…'
+                          : '补充要求，调整当前任务…'
+                        : session.kind === 'assistant'
+                          ? '问任何问题，或交代一件事…'
+                          : side
+                            ? '在侧栏会话中发消息…'
+                            : ordinaryCommands
+                              ? '发送消息，输入 / 使用命令，@ 引用文件…'
+                              : '发送消息，或输入 @ 引用文件…'
+            }
+            onChange={(e) => changeDraft(e.target.value, e.target.selectionStart)}
+            onKeyDown={keydown}
+            onSelect={(e) => {
+              if (mention && e.currentTarget.selectionStart !== caretRef.current) setMention(undefined);
+            }}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={() => {
+              composing.current = false;
+            }}
+            onBlur={() => {
+              composing.current = false;
+            }}
+          />
+          {suggestion.sentence && (
+            <NextSentence text={suggestion.sentence} choose={fillSuggestion} dismiss={suggestion.dismiss} />
+          )}
+          {slashVisible && (
+            <ComposerCommands
+              slash
+              commands={matchingCommands}
+              selected={selectedCommand}
+              onSelect={(command) => selectCommand(command, true)}
+            />
+          )}
+          {mention && (
+            <MentionPicker
+              id={mentionId}
+              options={mentionOptionsList}
+              index={mentionActive}
+              select={selectMention}
+              loading={mentionLoading}
+              filesOnly={!!mention.filesOnly}
+            />
+          )}
+        </div>
+        <div className="pi-composer-bar">
+          <div className="pi-composer-left">
+            <div className="pi-picker-anchor">
+              <button
+                className="pi-icon-button"
+                title="添加附件与工作模式"
+                aria-label="添加附件与工作模式"
+                onClick={() => {
+                  setPreview(false);
+                  setPicker((p) => (p === 'files' ? undefined : 'files'));
+                }}
+              >
+                <Icon name="plus" size={18} />
+              </button>
+              {picker === 'files' && ordinaryCommands && (
+                <ComposerCommands
+                  commands={commands}
+                  onSelect={(command) => selectCommand(command, false)}
+                  skillQuery={skillQuery}
+                  onSkillQuery={setSkillQuery}
+                />
+              )}
+              {picker === 'files' && !ordinaryCommands && (
+                <div className="pi-popover pi-compose-popover pi-workmode-popover">
+                  <div className="pi-picker-title">材料</div>
+                  <button
+                    onClick={() => {
+                      setPicker(undefined);
+                      void pickFiles();
+                    }}
+                  >
+                    <Icon name="file" size={16} />
+                    添加本地文件
+                  </button>
+                  <button
+                    onClick={() => {
+                      setPicker(undefined);
+                      const next = draft + (draft && !/\s$/.test(draft) ? ' @' : '@');
+                      changeDraft(next, next.length, true);
+                      requestAnimationFrame(() => {
+                        textarea.current?.focus();
+                        textarea.current?.setSelectionRange(next.length, next.length);
+                      });
+                    }}
+                  >
+                    <Icon name="search" size={16} />
+                    引用项目文件
+                  </button>
+                  {session.kind === 'assistant' && (
+                    <>
+                      <button
+                        onClick={() => {
+                          setPicker(undefined);
+                          const next = draft + (draft && !/\s$/.test(draft) ? ' @' : '@');
+                          changeDraft(next, next.length, false);
+                          requestAnimationFrame(() => {
+                            textarea.current?.focus();
+                            textarea.current?.setSelectionRange(next.length, next.length);
+                          });
+                        }}
+                      >
+                        <Icon name="goal" size={16} />
+                        引用事项或任务
+                      </button>
+                      <div className="pi-picker-title pi-picker-divider">项目说明</div>
+                      <button
+                        disabled={instructionsDisabled}
+                        title={view.projectInstructions?.path || view.projectInstructions?.warning}
+                        onClick={() => {
+                          setPicker(undefined);
+                          void reloadInstructions();
+                        }}
+                      >
+                        <Icon name="file" size={16} />
+                        <span>
+                          <strong>重新读取项目说明</strong>
+                          <small>当前：{instructionsState}</small>
+                        </span>
+                      </button>
+                    </>
+                  )}
+                  {!!skills.length && (
+                    <>
+                      <div className="pi-picker-title pi-picker-divider">技能</div>
+                      <input
+                        className="pi-skill-filter"
+                        value={skillQuery}
+                        type="search"
+                        placeholder="搜索已安装的技能"
+                        aria-label="搜索已安装的技能"
+                        onChange={(e) => setSkillQuery(e.target.value)}
+                      />
+                      <div className="pi-skill-results">
+                        {skills
+                          .filter((x) => x.toLowerCase().includes(skillQuery.trim().toLowerCase()))
+                          .map((name) => (
+                            <button
+                              key={name}
+                              onClick={() => {
+                                setPicker(undefined);
+                                setDraft([draft, '请使用「' + name + '」技能。'].filter(Boolean).join('\n'));
+                                setSkillQuery('');
+                                textarea.current?.focus();
+                              }}
+                            >
+                              <Icon name="skills" size={15} />
+                              {name}
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  )}
+                  {session.kind === 'chat' && (
+                    <>
+                      <div className="pi-picker-title pi-picker-divider">工作模式</div>
+                      {(['normal', 'plan', 'goal'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          disabled={busy}
+                          onClick={() => {
+                            setPicker(undefined);
+                            void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch(
+                              (e) => setError(String(e)),
+                            );
+                          }}
+                        >
+                          <span>
+                            <strong>{workModeNames[mode]}模式</strong>
+                            <small>{workModeDescriptions[mode]}</small>
+                          </span>
+                          {workMode === mode && <Icon name="check" size={15} />}
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {session.kind !== 'assistant' && view.messages.length > 0 && (
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        setPicker(undefined);
+                        void act({ type: 'compact', id: session.id }).catch((e) => setError(String(e)));
+                      }}
+                    >
+                      <Icon name="context" size={16} />
+                      压缩上下文
+                    </button>
+                  )}
+                  {onAdopt && (
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        setPicker(undefined);
+                        onAdopt();
+                      }}
+                    >
+                      <Icon name="smart" size={16} />
+                      交给助理跟进
+                    </button>
+                  )}
+                  {canDelegate && (
+                    <button onClick={toggleDelegate} aria-pressed={delegateSelected}>
+                      <Icon name="swarm" size={17} />
+                      委派子任务
+                      {delegateSelected && <Icon name="check" size={15} />}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            <CaptureButton key={session.id} onCapture={capture} disabled={!!processing || submitting} />
+            {session.kind === 'assistant' && (
+              <div className="pi-picker-anchor">
+                <button
+                  className="pi-compact-button pi-assignment-project"
+                  aria-label="委派项目"
+                  disabled={busy}
+                  title={session.delegationRoot || '为每个新任务分别建立临时工作区'}
+                  onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}
+                >
+                  <Icon name="folder" size={16} />
+                  <span>{session.delegationRoot ? nameOf(session.delegationRoot) : '临时项目'}</span>
+                  <span className="pi-chevron">⌄</span>
+                </button>
+                {picker === 'project' && (
+                  <div className="pi-popover pi-compose-popover">
+                    <div className="pi-picker-title">用于新委派的会话，已有任务不变</div>
+                    <button
+                      onClick={() => {
+                        setPicker(undefined);
+                        void act({ type: 'assignmentProject', id: session.id }).catch((e) =>
+                          setError(String(e)),
+                        );
+                      }}
+                    >
+                      选择项目文件夹
+                    </button>
+                    <button
+                      onClick={() => {
+                        setPicker(undefined);
+                        void act({ type: 'assignmentProject', id: session.id, clear: true }).catch((e) =>
+                          setError(String(e)),
+                        );
+                      }}
+                    >
+                      每项任务使用独立临时项目{!session.delegationRoot && <Icon name="check" size={14} />}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {onNewProject && (
+              <div className="pi-picker-anchor pi-ordinary-project">
+                <button
+                  className="pi-compact-button pi-project-button"
+                  aria-label="当前项目"
+                  title={session.workspace}
+                  onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}
+                >
+                  <Icon name="folder" size={16} />
+                  <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
+                  <span className="pi-chevron">⌄</span>
+                </button>
+                {picker === 'project' && (
+                  <div className="pi-popover pi-compose-popover pi-project-picker">
+                    <div className="pi-picker-title">当前项目</div>
+                    <div className="pi-project-picker-current" title={session.workspace}>
+                      <Icon name="folder" size={15} />
+                      <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
+                      <Icon name="check" size={14} />
+                    </div>
+                    {!!recentProjects?.some((workspace) => workspace !== session.workspace) && (
+                      <>
+                        <div className="pi-picker-title pi-picker-divider">在最近项目新建会话</div>
+                        {recentProjects
+                          .filter((workspace) => workspace !== session.workspace)
+                          .map((workspace) => (
+                            <button
+                              key={workspace}
+                              title={workspace}
+                              onClick={() => {
+                                setPicker(undefined);
+                                onNewProject(workspace);
+                              }}
+                            >
+                              <Icon name="folder" size={15} />
+                              <span>{nameOf(workspace)}</span>
+                            </button>
+                          ))}
+                      </>
+                    )}
+                    <button
+                      onClick={() => {
+                        setPicker(undefined);
+                        onNewProject();
+                      }}
+                    >
+                      <Icon name="plus" size={15} />
+                      选择项目并新建会话
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {session.kind === 'chat' && workMode !== 'normal' && (
+              <button
+                className="pi-compact-button pi-workmode-button pi-active-mode"
+                onClick={() => setPicker((p) => (p === 'files' ? undefined : 'files'))}
+                aria-label="工作模式"
+                title={'工作模式 · ' + workModeNames[workMode]}
+              >
+                <Icon name={workMode === 'plan' ? 'plan' : 'goal'} size={15} />
+                <span>{workModeNames[workMode]}</span>
+              </button>
+            )}
+            {delegateSelected && canDelegate && (
+              <button
+                className="pi-compact-button pi-delegate-button"
+                aria-label="取消委派子任务"
+                aria-pressed={true}
+                onClick={toggleDelegate}
+              >
+                <Icon name="swarm" size={17} />
+                <span>子任务 ×</span>
+              </button>
+            )}
+          </div>
+          <div className="pi-composer-right">
+            {!isManagedSession(session) && (
+              <div className="pi-picker-anchor">
+                <button
+                  className="pi-compact-button pi-permission-button"
+                  onClick={() => setPicker((p) => (p === 'permission' ? undefined : 'permission'))}
+                  title={permissionNames[session.permission]}
+                >
+                  <Icon name="shield" size={15} />
+                  <span>{permissionNames[session.permission]}</span>
+                  <span className="pi-chevron">⌄</span>
+                </button>
+                {picker === 'permission' && (
+                  <div className="pi-popover pi-compose-popover right">
+                    <div className="pi-picker-title">会话权限</div>
+                    {(Object.keys(permissionNames) as Permission[]).map((p) => (
+                      <button key={p} onClick={() => void update(p)}>
+                        <span>{permissionNames[p]}</span>
+                        {session.permission === p && <Icon name="check" size={14} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <ModelPicker
+              key={session.id}
+              label="会话模型"
+              profiles={settings.profiles}
+              active={picker === 'model'}
+              onOpen={(v) => setPicker(v ? 'model' : undefined)}
+              disabled={busy || !!session.quota}
+              binding={{ profileId: session.profileId, model: session.model, choice: session.thinkingChoice }}
+              choose={(profile) => act({ type: 'update', id: session.id, patch: { profileId: profile.id } })}
+              adjust={(choice, p) => act({ type: 'thinking', id: session.id, profileId: p.id, choice })}
+              advisor={
+                canChooseAdvisor
+                  ? {
+                      id: session.advisorProfileId || '',
+                      choose: (id) => act({ type: 'advisor', id: session.id, profileId: id }),
+                    }
+                  : undefined
+              }
+              manage={onSettings}
+            />
+            {busy && (
+              <div className="pi-picker-anchor">
+                <button
+                  className="pi-compact-button"
+                  title="运行中发送方式"
+                  onClick={() => setPicker((p) => (p === 'mode' ? undefined : 'mode'))}
+                >
+                  <span>{modeName(settings.defaultMode)}</span>
+                  <span className="pi-chevron">⌄</span>
+                </button>
+                {picker === 'mode' && (
+                  <div className="pi-popover pi-compose-popover right">
+                    <div className="pi-picker-title">运行中发送方式</div>
+                    {(['steer', 'followUp'] as const).map((m) => (
+                      <button key={m} onClick={() => void selectMode(m)}>
+                        {modeName(m)}
+                        {settings.defaultMode === m && <Icon name="check" size={14} />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {busy && (
+              <button
+                className="pi-stop-button"
+                title="终止当前执行"
+                aria-label="终止当前执行"
+                onClick={() => void act({ type: 'stop', id: session.id }).catch((e) => setError(String(e)))}
+              >
+                <span />
+              </button>
+            )}
+            {session.kind === 'assistant' && !session.archived && (
+              <DoroVoice
+                key={'voice-' + session.id}
+                ownerId={session.id}
+                disabled={!!processing || submitting || !!queueEditing}
+                continuousBlocked={!!(draft.trim() || attachments.length || messageQuote || taskReference || view.pending.length || view.unresolved?.length)}
+                onUtterance={async (text) => {
+                  if (draft.trim() || textarea.current?.value.trim() || attachments.length || messageQuote || taskReference ||
+                      view.pending.length || view.unresolved?.length || submitting || processing)
+                    throw Error('请先处理当前草稿或待确认操作。');
+                  await onSend('【语音转写】' + text, settings.defaultMode, []);
+                }}
+                onText={(text) => {
+                  const current = textarea.current?.value ?? draft;
+                  const body = [current, '【语音转写】' + text].filter(Boolean).join('\n');
+                  if (body.length > 180000) {
+                    setError('草稿过长，请先缩短已有内容。');
+                    return;
+                  }
+                  suggestion.dismiss();
+                  setDraft(body);
+                  requestAnimationFrame(() => textarea.current?.focus());
+                }}
+              />
+            )}
+            <button
+              className="pi-send-button"
+              title={busy ? modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
+              aria-label={busy ? modeName(settings.defaultMode) : '发送'}
+              disabled={
+                submitting ||
+                !!processing ||
+                needsVision ||
+                currentProfile?.unlocking ||
+                !!restoredAttachments.length ||
+                (!draft.trim() && !attachments.length)
+              }
+              onClick={() => void send()}
+            >
+              <svg
+                width="18"
+                height="18"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth="2.3"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M12 19V5m-7 7 7-7 7 7" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+      <div className="pi-composer-footer">
+        {currentProfile?.locked ? (
+          <span>{currentProfile.unlocking ? '等待系统解锁' : '模型未解锁'}</span>
+        ) : tracking ? (
+          <span className="pi-tracking" role="status">
+            <button
+              type="button"
+              data-attention={tracking.attention}
+              title={tracking.label + ' · 查看任务动态'}
+              aria-label="查看任务动态"
+              aria-description={tracking.label}
+              onClick={tracking.open}
+            >
+              <span>{tracking.label}</span>
+              <Icon name="forward" size={12} />
+            </button>
+            {!busy && <small>可以继续说</small>}
+          </span>
+        ) : (
+          <SessionStatus view={view} />
+        )}
+        <MetricsInline view={view} showUsage={prefs.showUsage} showContext={prefs.showContext} />
+        <span className="pi-footer-shortcut">
+          {busy
+            ? keyLabel +
+              ' · ' +
+              modeName(settings.defaultMode) +
+              '　⌥ ' +
+              keyLabel +
+              ' · ' +
+              modeName(settings.defaultMode === 'steer' ? 'followUp' : 'steer')
+            : keyLabel +
+              ' 发送 · ' +
+              (settings.desktop?.sendKey === 'modEnter' ? 'Enter' : 'Shift Enter') +
+              ' 换行'}
+        </span>
+      </div>
+    </div>
+  );
+}

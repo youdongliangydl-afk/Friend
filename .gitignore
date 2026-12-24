@@ -1,0 +1,22 @@
+node_modules/
+dist-pi/
+out-pi/
+output/
+*.log
+.DS_Store
+.env
+.env.*
+
+# Local profiles, instrumentation and macOS signing data
+*.sqlite
+*.sqlite-*
+*.key
+*.p12
+*.pfx
+*.pem
+*.keychain-db
+*.app/
+*.bundle/
+coverage/
+playwright-report/
+test-results/

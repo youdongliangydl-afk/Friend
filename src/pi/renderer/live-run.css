@@ -1,0 +1,120 @@
+.pi-live-plan {
+  margin: 5px 0 9px;
+  max-width: min(100%, 620px);
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-live-plan summary {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+}
+.pi-live-plan summary::-webkit-details-marker {
+  display: none;
+}
+.pi-live-plan summary > span:first-child {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.pi-live-plan summary > span:last-child {
+  color: var(--pi-muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.pi-live-plan[open] summary > span:last-child {
+  transform: rotate(90deg);
+}
+.pi-live-plan progress {
+  width: clamp(44px, 14%, 94px);
+  height: 4px;
+  border: none;
+  appearance: none;
+  flex: none;
+}
+.pi-live-plan progress::-webkit-progress-bar {
+  border-radius: 8px;
+  background: var(--pi-fill);
+}
+.pi-live-plan progress::-webkit-progress-value {
+  border-radius: 8px;
+  background: var(--pi-brand);
+}
+.pi-live-step {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.pi-live-plan ol {
+  margin: 9px 0 0;
+  padding: 7px 10px;
+  background: var(--pi-surface);
+  list-style: none;
+  border-radius: 9px;
+  max-height: 24vh;
+  overflow: auto;
+}
+.pi-live-plan li {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  overflow-wrap: anywhere;
+  padding: 3px 0;
+}
+.pi-live-plan li > span {
+  flex: 0 0 14px;
+  text-align: center;
+}
+.pi-live-plan li[data-status='completed'] {
+  color: var(--pi-muted);
+}
+.pi-live-plan li[data-status='in_progress'] {
+  font-weight: 550;
+  color: var(--pi-ink);
+}
+.pi-elapsed {
+  font-size: 11px;
+  color: var(--pi-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pi-trace-heading .pi-elapsed {
+  padding-inline-start: 4px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pi-live-plan summary > span:last-child,
+  .pi-execution-trace summary::after {
+    transition: transform 0.16s ease;
+  }
+  .pi-live-plan progress::-webkit-progress-value {
+    transition: width 0.2s ease;
+  }
+  .pi-live-plan[open] > ol,
+  .pi-tool-trace-collapse[open] > .pi-tool-trace-body,
+  .pi-trace-steps[open] > .pi-trace-chronology {
+    animation: pi-disclose 0.14s ease-out;
+  }
+  .pi-status-dot.is-running {
+    animation: pi-breathe 1.7s ease-in-out infinite;
+  }
+  @keyframes pi-disclose {
+    from {
+      opacity: 0.35;
+      transform: translateY(-2px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes pi-breathe {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.48;
+    }
+  }
+}

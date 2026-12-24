@@ -1,0 +1,406 @@
+.pi-chat-schedule-backdrop {
+  z-index: 110;
+}
+.pi-chat-schedule {
+  background: var(--pi-paper);
+  width: min(558px, calc(100vw - 36px));
+  max-height: calc(100vh - 48px);
+  border: 1px solid var(--pi-line);
+  border-radius: 17px;
+  box-shadow: var(--pi-shadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--pi-ink);
+}
+.pi-chat-schedule-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 19px 22px 17px;
+  border-bottom: 1px solid var(--pi-line);
+}
+.pi-chat-schedule-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+.pi-chat-schedule-heading h2 {
+  font-size: 18px;
+  margin: 0 0 3px;
+  letter-spacing: -0.2px;
+}
+.pi-chat-schedule-heading p {
+  font-size: 12px;
+  margin: 0;
+  color: var(--pi-muted);
+}
+.pi-chat-schedule-heading > button {
+  font-size: 21px;
+  align-self: flex-start;
+}
+.pi-chat-schedule-symbol {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+  flex-shrink: 0;
+}
+.pi-chat-schedule-body {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 18px 22px 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+}
+.pi-chat-schedule-body > * {
+  min-width: 0;
+}
+.pi-chat-schedule-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  background: var(--pi-surface);
+  border-radius: 10px;
+}
+.pi-chat-schedule-target > svg {
+  color: var(--pi-brand);
+  flex: none;
+}
+.pi-chat-schedule-target > div {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.pi-chat-schedule-target strong,
+.pi-chat-schedule-target small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-chat-schedule-target small {
+  color: var(--pi-muted);
+  font-size: 11px;
+  margin-top: 2px;
+}
+.pi-chat-schedule-pill {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 20px;
+  background: var(--pi-fill);
+  color: var(--pi-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pi-chat-schedule-pill.is-enabled {
+  color: var(--pi-brand);
+  background: var(--pi-accent);
+}
+.pi-chat-schedule-next {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  padding: 12px;
+}
+.pi-chat-schedule-next > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pi-chat-schedule-next small,
+.pi-chat-schedule-next strong {
+  display: block;
+}
+.pi-chat-schedule-next small {
+  color: var(--pi-muted);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.pi-chat-schedule-next strong {
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.pi-chat-schedule-next-actions {
+  display: flex;
+  flex: none;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.pi-chat-schedule-missed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--pi-amber);
+  color: var(--pi-warning);
+  border-radius: 10px;
+  padding: 12px;
+}
+.pi-chat-schedule-missed > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pi-chat-schedule-missed > button {
+  flex: none;
+}
+.pi-chat-schedule-missed small {
+  display: block;
+  margin-top: 2px;
+}
+.pi-chat-schedule-form fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+}
+.pi-chat-schedule-label {
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pi-chat-schedule-form textarea {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+.pi-chat-schedule textarea:focus {
+  border-color: var(--pi-brand);
+}
+.pi-chat-schedule-kind {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--pi-fill);
+  border-radius: 9px;
+  gap: 3px;
+  padding: 4px;
+}
+.pi-chat-schedule-kind button {
+  justify-content: center;
+  min-height: 32px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  padding: 5px 3px;
+}
+.pi-chat-schedule-kind button[aria-pressed='true'] {
+  background: var(--pi-paper);
+  color: var(--pi-brand);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #00000012;
+}
+.pi-chat-schedule-week {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.pi-chat-schedule-week button {
+  width: 37px;
+  height: 33px;
+  justify-content: center;
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+}
+.pi-chat-schedule-week button[aria-pressed='true'] {
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+  border-color: var(--pi-brand);
+  font-weight: 600;
+}
+.pi-chat-schedule-time {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 9px;
+  margin-top: 4px;
+  font-weight: 500;
+}
+.pi-chat-schedule-time input {
+  padding: 7px 9px;
+  min-width: 120px;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.pi-chat-schedule-time span input {
+  width: 100px;
+  min-width: 40px;
+}
+.pi-chat-schedule-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--pi-muted);
+  margin: 13px 0;
+  line-height: 1.65;
+}
+.pi-chat-schedule-hint svg {
+  flex: none;
+  margin-top: 2px;
+}
+.pi-chat-schedule-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.pi-chat-schedule-saved {
+  padding: 12px;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+}
+.pi-chat-schedule-saved small {
+  color: var(--pi-muted);
+  font-size: 11px;
+}
+.pi-chat-schedule-saved p {
+  margin: 5px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--pi-secondary);
+  max-height: 120px;
+  overflow-y: auto;
+}
+.pi-chat-schedule-history {
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.pi-chat-schedule-history-title {
+  display: flex;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+}
+.pi-chat-schedule-history-title strong {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+}
+.pi-chat-schedule-history-title small {
+  color: var(--pi-muted);
+}
+.pi-chat-schedule-history ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+}
+.pi-chat-schedule-history li {
+  display: flex;
+  gap: 9px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--pi-line);
+  align-items: flex-start;
+}
+.pi-chat-schedule-history li > div {
+  min-width: 0;
+  flex: 1;
+}
+.pi-chat-schedule-history li small {
+  display: block;
+  color: var(--pi-muted);
+  overflow-wrap: anywhere;
+}
+.pi-chat-schedule-history time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pi-chat-schedule-history > p {
+  color: var(--pi-muted);
+  margin: 0;
+  padding: 12px;
+  font-size: 12px;
+}
+.pi-chat-schedule-run {
+  flex: none;
+  background: var(--pi-fill);
+  color: var(--pi-secondary);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pi-chat-schedule-run.running,
+.pi-chat-schedule-run.success,
+.pi-chat-schedule-run.completed,
+.pi-chat-schedule-run.done {
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+}
+.pi-chat-schedule-run.missed,
+.pi-chat-schedule-run.waiting,
+.pi-chat-schedule-run.interrupted,
+.pi-chat-schedule-run.uncertain,
+.pi-chat-schedule-run.needs_approval {
+  background: var(--pi-amber);
+  color: var(--pi-warning);
+}
+.pi-chat-schedule-run.failed {
+  color: var(--pi-danger);
+}
+.pi-chat-schedule-error,
+.pi-chat-schedule-info {
+  margin: 0;
+  padding: 9px 12px;
+  font-size: 12px;
+  border-radius: 8px;
+  background: var(--pi-surface);
+  overflow-wrap: anywhere;
+}
+.pi-chat-schedule-error {
+  color: var(--pi-danger);
+}
+.pi-chat-schedule-info {
+  color: var(--pi-brand);
+}
+.pi-chat-schedule-footer {
+  padding: 12px 22px;
+  border-top: 1px solid var(--pi-line);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pi-chat-schedule-footer > button:last-child {
+  margin-left: auto;
+}
+.pi-chat-schedule-delete {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+@media (max-width: 480px) {
+  .pi-chat-schedule-heading,
+  .pi-chat-schedule-body,
+  .pi-chat-schedule-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .pi-chat-schedule-next,
+  .pi-chat-schedule-missed {
+    flex-wrap: wrap;
+  }
+  .pi-chat-schedule-next-actions {
+    flex-basis: 100%;
+  }
+  .pi-chat-schedule-delete {
+    flex-wrap: wrap;
+  }
+}

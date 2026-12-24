@@ -1,0 +1,73 @@
+{
+  "name": "friend",
+  "productName": "Friend",
+  "version": "0.84.1",
+  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/youdongliangydl-afk/Friend.git"
+  },
+  "type": "module",
+  "description": "Friend desktop agent and delegated assistant powered by Pi",
+  "main": "dist-pi/main.cjs",
+  "scripts": {
+    "build": "node scripts/pi-build.mjs",
+    "check": "tsc --noEmit",
+    "pretest": "npm run build",
+    "test": "node --import tsx --test test/*.test.ts",
+    "start": "npm run build && electron .",
+    "package": "npm run build && node scripts/pi-package.mjs",
+    "test:desktop": "node test/pi-batch.mjs",
+    "smoke:ui": "node test/pi-desktop.mjs",
+    "smoke:assistant": "node test/pi-assistant-desktop.mjs",
+    "smoke:browser": "node test/pi-browser.mjs",
+    "verify:live": "node --import tsx scripts/pi-verify-live.ts",
+    "smoke:background": "node test/pi-background.mjs",
+    "verify:desktop": "node scripts/pi-live-desktop.mjs",
+    "test:bundle": "FRIEND_PI_TEST_BUNDLE=1 node --import tsx --test test/pi-engine.test.ts test/pi-web-wire.test.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/legacy-modes": "6.5.5",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
+    "@lezer/highlight": "1.2.5",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "diff": "8.0.4",
+    "echarts": "^5.6.0",
+    "fflate": "^0.8.2",
+    "ical.js": "2.2.1",
+    "marked": "^16.4.2",
+    "mermaid": "^11.17.2",
+    "node-pty": "1.1.0",
+    "pdfjs-dist": "6.5.438",
+    "quickjs-wasi": "3.6.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "sherpa-onnx-node": "1.13.8",
+    "typebox": "1.3.27",
+    "undici": "8.10.2",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "@types/node": "24.12.0",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "electron": "43.5.0",
+    "esbuild": "0.28.1",
+    "playwright-core": "1.58.2",
+    "tsx": "4.22.1",
+    "typescript": "5.9.3"
+  }
+}

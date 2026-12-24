@@ -1,0 +1,151 @@
+.markdown-code-block {
+  min-width: 0;
+  margin: 10px 0 16px;
+  overflow: hidden;
+  border: 1px solid var(--glass-edge);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1), inset 0 1px 0 var(--glass-rim);
+}
+
+.markdown-code-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 4px 10px 4px 12px;
+  border-bottom: 1px solid var(--shell-line);
+  background: linear-gradient(135deg, var(--glass-3-tint), var(--surface-sunken));
+  color: var(--muted);
+  font: calc(11px * var(--fs-code, 1))/1.4 var(--mono);
+  user-select: none;
+}
+
+.markdown-code-caption::before {
+  content: attr(data-code-language);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-code-caption .markdown-code-copy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 5px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: calc(11px * var(--fs-code, 1));
+}
+
+.markdown-code-copy::after { content: attr(data-copy-label); }
+
+.markdown-code-caption .markdown-code-copy:hover:not(:disabled) {
+  border-color: var(--shell-line);
+  background: var(--surface);
+  color: var(--accent-ink);
+}
+
+.markdown .markdown-code-block > pre {
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--surface) 82%, var(--surface-sunken));
+  color: var(--ink);
+  font-variant-ligatures: none;
+}
+
+.markdown-code-block :is(.tok-keyword, .tok-modifier, .tok-operatorKeyword, .tok-meta) { color: var(--info-ink); }
+.markdown-code-block :is(.tok-string, .tok-string2, .tok-attributeValue) { color: var(--ok-ink); }
+.markdown-code-block :is(.tok-number, .tok-bool, .tok-null, .tok-atom) { color: var(--warn-ink); }
+.markdown-code-block :is(.tok-propertyName, .tok-attributeName, .tok-labelName) { color: var(--caramel); }
+.markdown-code-block :is(.tok-typeName, .tok-className, .tok-namespace, .tok-tagName) { color: var(--accent-ink); }
+.markdown-code-block .tok-comment { color: var(--muted); font-style: italic; }
+.markdown-code-block .tok-invalid { color: var(--err-ink); }
+.markdown-code-block .tok-heading { color: var(--info-ink); }
+.markdown-code-block .tok-strong { font-weight: 650; }
+.markdown-code-block .tok-emphasis { font-style: italic; }
+
+
+/* Mermaid diagrams reuse the code card shell: same radius and border, a 12px
+   canvas, and their own horizontal scroll because diagrams are wider than text. */
+.markdown-mermaid {
+  min-height: 40px;
+  padding: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.markdown-mermaid-canvas {
+  min-width: 0;
+}
+
+.markdown-mermaid-canvas > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.markdown-mermaid-skeleton {
+  height: 40px;
+  border-radius: 8px;
+  background: linear-gradient(100deg, var(--surface-sunken) 32%, var(--surface-hover) 50%, var(--surface-sunken) 68%);
+  background-size: 220% 100%;
+}
+
+.markdown-mermaid[data-state="error"] {
+  padding: 0;
+}
+
+.markdown-mermaid pre {
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--surface) 82%, var(--surface-sunken));
+  color: var(--ink);
+  font-variant-ligatures: none;
+  overflow-x: auto;
+}
+
+.markdown-mermaid-error {
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--err-ink);
+  font: calc(11px * var(--fs-code, 1))/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+
+@keyframes markdown-mermaid-sweep {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+
+@keyframes markdown-mermaid-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .markdown-mermaid-skeleton { animation: markdown-mermaid-sweep 1.4s ease-in-out infinite; }
+  .markdown-mermaid[data-state="ready"] .markdown-mermaid-canvas { animation: markdown-mermaid-in 180ms ease-out both; }
+}
+
+.markdown-code-clipboard {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}

@@ -1,0 +1,203 @@
+.pi-handoff-backdrop {
+  z-index: 110;
+}
+.pi-handoff-dialog {
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  border: 1px solid var(--pi-line);
+  border-radius: 16px;
+  box-shadow: var(--pi-shadow);
+}
+.pi-handoff-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px 22px 16px;
+  border-bottom: 1px solid var(--pi-line);
+}
+.pi-handoff-heading h2 {
+  margin: 0 0 5px;
+  font-size: 18px;
+  font-weight: 650;
+}
+.pi-handoff-heading p,
+.pi-handoff-scope,
+.pi-handoff-footer p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--pi-muted);
+}
+.pi-handoff-heading button {
+  font-size: 20px;
+}
+.pi-handoff-body {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 22px;
+  overflow-y: auto;
+}
+.pi-handoff-source {
+  border-radius: 10px;
+  padding: 11px 13px;
+  background: var(--pi-surface);
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pi-handoff-source strong,
+.pi-handoff-source span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pi-handoff-source small,
+.pi-handoff-source span {
+  font-size: 11px;
+  color: var(--pi-muted);
+}
+.pi-handoff-target {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+.pi-handoff-target-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pi-handoff-target-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.pi-handoff-target-row select:focus {
+  border-color: var(--pi-brand);
+  outline: 1px solid var(--pi-brand);
+}
+.pi-handoff-target-row select:disabled {
+  opacity: 0.6;
+}
+.pi-handoff-target-row .pi-button {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.pi-handoff-target-note {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border-left: 2px solid var(--pi-brand);
+  background: var(--pi-surface);
+  color: var(--pi-muted);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pi-handoff-target [role='status'] {
+  font-size: 11.5px;
+  color: var(--pi-muted);
+}
+.pi-handoff-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 650;
+}
+.pi-handoff-label > span {
+  font-weight: 400;
+  color: var(--pi-muted);
+}
+.pi-handoff-label textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  margin-top: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.65;
+  min-height: 74px;
+}
+.pi-handoff-label textarea:focus {
+  border-color: var(--pi-brand);
+  outline: 1px solid var(--pi-brand);
+}
+.pi-handoff-preview textarea {
+  min-height: 170px;
+  max-height: 42vh;
+}
+.pi-handoff-generate {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pi-handoff-generate span {
+  font-size: 12px;
+  color: var(--pi-muted);
+}
+.pi-handoff-error {
+  background: var(--pi-surface);
+  color: var(--pi-danger);
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pi-handoff-footer {
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--pi-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pi-handoff-footer > div {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+@media (max-width: 480px) {
+  .pi-handoff-heading,
+  .pi-handoff-body,
+  .pi-handoff-footer {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .pi-handoff-target-row {
+    flex-wrap: wrap;
+  }
+  .pi-handoff-target-row select {
+    flex: 1 1 100%;
+  }
+  .pi-handoff-target-row .pi-button {
+    flex: 1 1 auto;
+  }
+}

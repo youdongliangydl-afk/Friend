@@ -1,0 +1,42 @@
+.pi-advisor-notes {
+  margin: 0 0 14px;
+  color: var(--pi-muted);
+  font-size: 13px;
+}
+.pi-advisor-notes summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+.pi-advisor-notes summary span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 46%;
+}
+.pi-advisor-notes summary::after {
+  content: '›';
+  font-size: 17px;
+}
+.pi-advisor-notes[open] summary::after {
+  transform: rotate(90deg);
+}
+.pi-advisor-notes > div {
+  border-left: 2px solid currentColor;
+  padding-left: 14px;
+  max-height: min(40vh, 400px);
+  overflow: auto;
+  margin-top: 6px;
+}
+.pi-advisor-notes > div > div + div {
+  margin-top: 10px;
+}
+.pi-advisor-notes p {
+  color: var(--pi-ink);
+  line-height: 1.65;
+  margin: 4px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -1,0 +1,143 @@
+import type { InstalledSkill } from '../core/skills';
+import type { McpServerConfig } from '../mcp/types';
+import type { OpenAIConfig } from './model-config';
+import type { WebSettings } from '../web/types';
+import type { AgentMode, AdvisorReview, Message, Pending, View } from './shared';
+
+export interface AdvisorConfig {
+  config: OpenAIConfig;
+  mode: AdvisorReview['mode'];
+  interval: number;
+  timeoutSeconds: number;
+}
+
+export interface RemoteTool {
+  name: string;
+  description: string;
+  schema: Record<string, unknown>;
+}
+
+export type ToWorker =
+  | {
+      type: 'init';
+      id: string;
+      workspace: string;
+      dataDir: string;
+      file?: string;
+      piSessionId?: string;
+      transcriptCwd?: string;
+      workMode?: 'normal' | 'plan' | 'goal';
+      disabledTools?: string[];
+      config: OpenAIConfig;
+      advisor?: AdvisorConfig;
+      agentMode?: AgentMode;
+      disableSandbox?: boolean;
+      allowTaskBatch?: boolean;
+      /** Stable clock anchor for replaying ordinary conversations. */
+      sessionCreated?: number;
+      readFiles?: string[];
+      isolatedShell?:boolean;
+      generativeUI?: boolean;
+      widgetCheck?: boolean;
+      /** Optional dedicated academic retrieval tool. Defaults to enabled for existing sessions. */
+      academicSearch?: boolean;
+      compression?: OpenAIConfig;
+      /** Start auto-compaction around 75% of the context window instead of the default threshold. */
+      earlyAutoCompaction?: boolean;
+      web: WebSettings;
+      kind: 'chat' | 'assistant' | 'task';
+      system?: string;
+      remote?: RemoteTool[];
+      mcpServers?: McpServerConfig[];
+      skills?: (InstalledSkill & { instructions: string })[];
+    }
+  | {
+      type: 'send';
+      id: string;
+      context?: string;
+      recall?: string;
+      text: string;
+      mode: 'steer' | 'followUp';
+      /** Host-generated background input (e.g. task events); it does not start a new user turn. */
+      internal?: true;
+      childReport?: true;
+      taskReference?: Message['taskReference'];
+      replyTo?: Message['replyTo'];
+      taskOrigin?: Message['taskOrigin'];
+      noTerminal?: boolean;
+      materialIndex?: {
+        length: number;
+        files: { name: string; start: number; size: number; image?: number }[];
+      };
+      revision?: number;
+      images?: { data: string; mimeType: string }[];
+    }
+  | {
+      type: 'queueEdit';
+      editId: string;
+      requestId: string;
+      op: 'edit' | 'remove' | 'steer';
+      text?: string;
+      recall?: string;
+      revision?: number;
+    }
+  | { type: 'model'; id: string; config: OpenAIConfig; earlyAutoCompaction?: boolean }
+  | { type: 'quotaResume'; entryId: string; context?: string; noTerminal?: boolean; revision: number }
+  | { type: 'advisorOff' }
+  | { type: 'suggestTitle'; text: string }
+  | { type: 'fork'; id: string; targetDir: string; entryId?: string; beforeUser?: boolean }
+  | { type: 'reloadInstructions'; id: string }
+  | { type: 'abort' | 'compact' | 'close' }
+  | {
+      type: 'answer';
+      id: string;
+      value: unknown;
+      error?: string;
+      outcome?: 'superseded' | 'rejected';
+      confirmedBy?: 'user' | 'manager';
+    };
+
+export type FromWorker =
+  | ({ type: 'advisor'; userEntryId?: string } & Pick<AdvisorReview, 'status' | 'text'>)
+  | { type: 'context'; usage?: View['context']; metrics?: View['metrics'] }
+  | { type: 'ready'; file: string; piSessionId: string; messages: Message[]; tools: string[] }
+  | { type: 'mode'; mode: 'normal'; tools: string[] }
+  | { type: 'tools'; tools: string[] }
+  | { type: 'message'; message: Message }
+  | { type: 'delta'; text: string }
+  | { type: 'widgetPreview'; widget: NonNullable<View['widgetPreview']> }
+  | { type: 'modelActivity'; at?: number }
+  | { type: 'suggestedTitle'; title: string }
+  | {
+      type: 'settled';
+      aborted: boolean;
+      error?: string;
+      quotaResetAt?: number;
+      entryId?: string;
+      context?: string;
+      noTerminal?: boolean;
+      autoCompacted?: boolean;
+    }
+  | { type: 'started' }
+  | {
+      type: 'ack';
+      id: string;
+      entryId?: string;
+      status: 'queued' | 'sent' | 'consumed' | 'rejected';
+      error?: string;
+    }
+  | { type: 'queueEdited'; id: string; ok: boolean; error?: string }
+  | { type: 'request'; request: Pending }
+  | {
+      type: 'remote';
+      id: string;
+      callId?: string;
+      name: string;
+      args: Record<string, unknown>;
+      revision?: number;
+    }
+  | { type: 'cancel'; id: string }
+  | { type: 'fatal'; error: string }
+  | { type: 'forked'; id: string; file: string; piSessionId: string }
+  | { type: 'compacted'; summary?: string; error?: string }
+  | { type: 'retry'; attempt: number; maxAttempts: number; delayMs: number };

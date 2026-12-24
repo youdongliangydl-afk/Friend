@@ -1,0 +1,75 @@
+.pi-quote-preview,
+.pi-quote-sent {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--pi-secondary);
+  margin-bottom: 7px;
+}
+.pi-quote-preview {
+  background: var(--pi-surface);
+  border-radius: 10px;
+  padding: 4px 6px 4px 10px;
+}
+.pi-quote-sent {
+  max-width: 78%;
+  margin-right: 5px;
+}
+.pi-quote-line,
+.pi-quote-jump {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.pi-quote-line {
+  border-left: 2px solid var(--pi-muted);
+  padding-left: 8px;
+}
+.pi-quote-jump {
+  overflow: hidden;
+  text-align: left;
+  flex: auto;
+  color: inherit;
+  font: inherit;
+  min-height: 23px;
+}
+.pi-quote-jump:hover {
+  color: var(--pi-ink);
+}
+.pi-quote-line .ui-icon,
+.pi-quote-author,
+.pi-quote-line small,
+.pi-quote-remove {
+  flex: none;
+}
+.pi-quote-author {
+  font-weight: 550;
+}
+.pi-quote-excerpt {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.pi-quote-remove {
+  color: var(--pi-secondary);
+  width: 24px;
+  height: 24px;
+  font-size: 18px;
+  border-radius: 50%;
+}
+.pi-quote-remove:hover {
+  color: var(--pi-ink);
+  background: var(--pi-fill);
+}
+.pi-quote-missing {
+  padding: 6px;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 125px;
+  overflow-wrap: anywhere;
+}
+.pi-quote-missing summary {
+  cursor: pointer;
+}

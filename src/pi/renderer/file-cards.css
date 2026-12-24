@@ -1,0 +1,122 @@
+.pi-delivery-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+}
+.pi-delivery-wrap .pi-file-card {
+  flex: 1;
+  min-width: 0;
+}
+.pi-message-column .pi-delivery-wrap .pi-file-card {
+  padding-right: 54px;
+}
+.pi-file-mark b,
+.pi-sent-type {
+  font-size: 10px;
+  font-weight: 650;
+}
+.pi-file-more {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--pi-secondary);
+  background: transparent;
+  cursor: pointer;
+  font-size: 20px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-content: center;
+  border-radius: 7px;
+}
+.pi-file-more:hover,
+.pi-file-more[aria-expanded='true'] {
+  background: var(--pi-fill);
+  color: var(--pi-ink);
+}
+.pi-file-menu,
+.pi-file-detail {
+  position: fixed;
+  padding: 5px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  border-radius: 12px;
+  box-shadow: var(--pi-shadow);
+}
+.pi-file-menu {
+  inset: auto;
+  margin: 0;
+  width: 196px;
+}
+.pi-file-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  padding: 5px 10px;
+  font-size: 13px;
+  text-align: left;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.pi-file-menu button:hover,
+.pi-file-menu button:focus-visible {
+  background: var(--pi-surface);
+}
+.pi-file-feedback {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 4px);
+  z-index: 2;
+  box-shadow: var(--pi-shadow);
+  background: var(--pi-ink);
+  color: var(--pi-paper);
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+.pi-file-detail {
+  width: min(84vw, 430px);
+  max-height: 78vh;
+  overflow-wrap: anywhere;
+  padding: 20px;
+  font-size: 13px;
+}
+.pi-file-detail::backdrop {
+  background: #10121536;
+}
+.pi-file-detail header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+}
+.pi-file-detail header button {
+  font-size: 18px;
+  color: var(--pi-secondary);
+}
+.pi-file-detail p {
+  font-size: 12px;
+  color: var(--pi-muted);
+  margin: 15px 0 3px;
+}
+.pi-sent-chip .pi-sent-thumb {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 5px;
+}
+.pi-material-dialog img {
+  cursor: zoom-in;
+  transition: transform 0.15s;
+  transform-origin: top left;
+}
+.pi-material-dialog img.is-zoomed {
+  transform: scale(2);
+  cursor: zoom-out;
+}
