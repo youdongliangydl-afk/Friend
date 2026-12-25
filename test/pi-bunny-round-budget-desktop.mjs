@@ -194,7 +194,7 @@ try {
   await page.evaluate(() =>
     window.friendPi.act({ type: 'settings', patch: { desktop: { generativeUI: true } } }),
   );
-  await button('Doro助理').click();
+  await button('个人助理').click();
   owner = await eventually(async () => (await state()).assistantId, '助理未创建');
   await page.locator('.pi-manager-chat').waitFor();
   assert.equal(await loopUi().count(), 0);

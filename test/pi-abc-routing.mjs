@@ -59,7 +59,7 @@ try {
   );
   const act = (a) => page.evaluate((a) => window.friendPi.act(a), a);
   const snapshot = () => page.evaluate(() => window.friendPi.snapshot());
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).click();
+  await page.getByRole('button', { name: '个人助理', exact: true }).click();
   const ownerId = await eventually(async () => (await snapshot()).assistantId, 'owner');
   const set = (action, patch) => page.evaluate((a) => window.friendPi.doroMac(a), { action, ownerId, patch });
   assert.equal((await set('read')).sharedDesktop, false);

@@ -82,7 +82,7 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '开机自启动', terms: '登录 自动打开' },
   { section: '通用', label: '显示在菜单栏', terms: '托盘 后台 快速打开' },
   { section: '通用', label: '保持唤醒', terms: '电源 休眠 睡眠 定时' },
-  { section: '通用', label: '启动时打开', terms: '上次会话 Doro助理 新建任务 首页' },
+  { section: '通用', label: '启动时打开', terms: '上次会话 个人助理 新建任务 首页' },
   { section: '通用', label: '恢复工作台', terms: '启动 文件 标签页 目录' },
   {
     section: '实验室',
@@ -100,7 +100,7 @@ export const searchableFields: SearchResult[] = [
     terms: '新任务默认 标准 聊天 极简 创造模式 PTC 程序化工具 调用 自定义',
   },
   { section: '实验室', label: '生成式 UI', terms: 'generative UI interactive chart 交互 图表 界面' },
-  { section: '实验室', label: '启用助理协作', terms: 'Doro助理 我的助理 Bunny 助理协作 后台整理 定时任务' },
+  { section: '实验室', label: '启用助理协作', terms: '个人助理 我的助理 Bunny 助理协作 后台整理 定时任务' },
   { section: '实验室', label: '全局默认', terms: '提问设置 手动回答 自动回答' },
   { section: '实验室', label: '下一步卡片', terms: '建议 推荐' },
   { section: '实验室', label: '下一句建议', terms: '建议 推荐' },
@@ -966,7 +966,7 @@ export function SettingsPanel({
                     >
                       <option value="last">上次会话</option>
                       <option value="assistant" disabled={!prefs.assistantEnabled}>
-                        Doro助理
+                        个人助理
                       </option>
                       <option value="new">新建任务</option>
                     </select>

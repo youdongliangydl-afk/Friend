@@ -96,7 +96,7 @@ try {
       patch: { desktop: { nextStepCard: false, nextSentence: false } },
     }),
   );
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).click();
+  await page.getByRole('button', { name: '个人助理', exact: true }).click();
   await page.locator('.pi-manager-chat').waitFor();
   const owner = (await snapshot()).assistantId;
   const input = page.getByRole('textbox', { name: '输入消息', exact: true });

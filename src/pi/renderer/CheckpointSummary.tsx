@@ -149,6 +149,12 @@ export function CheckpointSummary({
         )}
       </summary>
       <div className="pi-checkpoint-body">
+        {result.relatedCount && (
+          <small className="pi-checkpoint-hint">
+            原词包含引号，命中 0 次。另一个检索词「{result.relatedCount.literal}」在相同文件版本的缓存中合计
+            {result.relatedCount.hits.reduce((sum, hits) => sum + hits, 0)} 次，未计入本批。
+          </small>
+        )}
         {!!columns.length && (
           <div className="pi-checkpoint-totals">
             <strong>合计</strong>

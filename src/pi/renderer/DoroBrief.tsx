@@ -263,7 +263,7 @@ export function DoroBriefResult({
       <section className="doro-brief-result doro-brief-result-running" aria-label="每日简报" aria-busy="true">
         <p role="status" aria-live="polite">
           <span aria-hidden="true" />
-          Doro 正在生成每日简报
+         个人助理正在生成每日简报
         </p>
       </section>
     );

@@ -45,7 +45,7 @@ try {
   const start = await client.launch();
   page = start.page;
   await page.getByRole('textbox', { name: '输入消息', exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).click();
+  await page.getByRole('button', { name: '个人助理', exact: true }).click();
   await page.locator('.doro-welcome').waitFor();
   // Fixture serves just two public-origin pages. Electron still uses the real session and request policy.
   await start.app.evaluate(({ app }, needle) => {

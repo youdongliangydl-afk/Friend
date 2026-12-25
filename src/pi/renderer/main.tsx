@@ -1,5 +1,5 @@
+import { FriendMark } from './FriendMark';
 import { restoreBrandPreferences } from './brand-storage';
-import { DoroMark } from './DoroWelcome';
 import { CapabilityDock } from './CapabilityDock';
 import { ModePicker, ModeActions } from './ModePicker';
 import { TraceView, ChatTabs } from './TraceView';
@@ -27,7 +27,7 @@ import { applyAppearance } from './Appearance';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Action, MatterRecord, Message, Mode, Session, Snapshot, Task, View } from '../shared';
-import { type Act, Conversation, isBusy, nameOf, FriendMark } from './Conversation';
+import { type Act, Conversation, isBusy, nameOf } from './Conversation';
 import type { TreeState } from './ProjectTree';
 import { NewMatter } from './NewMatter';
 import { HandoffDialog } from './HandoffDialog';
@@ -2583,7 +2583,7 @@ function App() {
               title={selected?.temporary ? '临时工作区' : selected?.workspace}
             >
               {assistantPage ? (
-                <DoroMark size={22} />
+                <FriendMark size={22} />
               ) : (
                 !selected?.temporary && <Icon name="folder" size={19} />
               )}
@@ -2599,7 +2599,7 @@ function App() {
                     : undefined
                 }
               >
-                {selected?.kind === 'assistant' ? 'Doro助理' : selected?.title || 'Friend'}
+                {selected?.kind === 'assistant' ? '个人助理' : selected?.title || 'Friend'}
               </span>
               {selected?.kind === 'chat' &&
                 !selected.taskId &&

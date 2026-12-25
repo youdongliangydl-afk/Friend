@@ -173,7 +173,7 @@ try {
       },
     });
   });
-  await button('Doro助理').click();
+  await button('个人助理').click();
   const owner = await eventually(async () => (await state()).assistantId, '助理未创建');
   await send('BUNNY_DISPATCH_A 请立即派发一个独立任务。');
   const first = await waitTask('A', (task) => task.status === 'done' && task.files.length > 0);

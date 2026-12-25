@@ -136,7 +136,7 @@ try {
   client = await isolatedApp(server, executable);
   ({ page } = await client.launch());
   page.on('pageerror', (error) => proof.errors.push(error.message));
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   const owner = await eventually(async () => (await state()).assistantId, '助理未创建');
   const input = page.getByRole('textbox', { name: '输入消息', exact: true });

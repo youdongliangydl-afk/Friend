@@ -26,7 +26,7 @@ try {
     ['assistant', '线上', '线下', '周末读书会的举办方式'],
   ]) {
     if (kind === 'assistant') {
-      await b('Doro助理').click();
+      await b('个人助理').click();
       await page.locator('.pi-manager-chat').waitFor();
     }
     const id = await page.evaluate(

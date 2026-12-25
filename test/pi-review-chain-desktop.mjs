@@ -106,7 +106,7 @@ try {
   const snapshot = () => page.evaluate(() => window.friendPi.snapshot());
   const shot = (name) =>
     page.screenshot({ path: join(out, name + '.png'), scale: 'css', animations: 'disabled' });
-  await b('Doro助理').click();
+  await b('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   await send('安排每天 23:58 核对读书会周报，写入 weekly.md。');
   await page.getByText('已安排每日核对。', { exact: true }).waitFor();

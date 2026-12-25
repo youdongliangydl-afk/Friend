@@ -64,7 +64,7 @@ export class Coordinator {
         if (s.kind === 'assistant') {
           if (name.startsWith('browser_')) {
             if (this.manager.id !== s.id || !this.host.currentRequestId(s.id))
-              throw Error('请在 Doro 助理主对话中操作浏览器。');
+              throw Error('请在个人助理主对话中操作浏览器。');
             return desktop.call(s, name, args, signal, revision);
           }
           return this.manager.call(s, name, args, signal);

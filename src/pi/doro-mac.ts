@@ -190,7 +190,7 @@ export class DoroMac {
         'watchChat',
       ].includes(a.action)
     )
-      throw Error('请重新打开 Doro助理设置。');
+      throw Error('请重新打开个人助理设置。');
     const owner = a.ownerId;
     const state = this.get(owner);
     const revision = this.revision;
@@ -356,7 +356,7 @@ export class DoroMac {
     delegated = false,
   ) {
     if (!request || !this.allowed(owner) || !valid())
-      throw Error(delegated ? '当前会话没有有效的本机操作授权。' : '电脑操作只接受当前 Doro 主对话。');
+      throw Error(delegated ? '当前会话没有有效的本机操作授权。' : '电脑操作只接受当前个人助理主对话。');
     if (delegated && (!this.shared(owner) || !name.startsWith('mac_')))
       throw Error('本会话未获本机操作权限。');
     if (this.busy) throw Error('请等待上一项电脑操作完成。');

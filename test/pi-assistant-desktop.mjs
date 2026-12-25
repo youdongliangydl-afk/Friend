@@ -56,7 +56,7 @@ const definitions = {
   },
 };
 const fileName = 'summary.md';
-const ordinaryAnswer = '普通会话已保存，独立于Doro助理。';
+const ordinaryAnswer = '普通会话已保存，独立于个人助理。';
 const report = (key) => `# ${definitions[key].title}\n\n验证标记 ${definitions[key].token}\n`;
 const draftReport = (key) => report(key).replace(definitions[key].token, 'PENDING_' + key);
 const workerAnswer = (key) => `${definitions[key].title}独立交付完成，证据 ${definitions[key].token}。`;
@@ -434,9 +434,9 @@ async function newChat() {
   return session;
 }
 async function openAssistant() {
-  await button('Doro助理').click();
+  await button('个人助理').click();
   assistantId = await eventually(async () => (await snapshot()).assistantId, '未打开主助理会话');
-  await page.locator('[aria-label="Doro助理"][aria-current="true"]').waitFor({ state: 'attached' });
+  await page.locator('[aria-label="个人助理"][aria-current="true"]').waitFor({ state: 'attached' });
   await button('展开侧栏').waitFor();
   await input().waitFor();
   await assistantPanel().waitFor();
@@ -932,7 +932,7 @@ try {
   });
   await step('06 初始化助理确认后保留普通会话，原任务隔离清理', async () => {
     if (await button('展开侧栏').isVisible()) await button('展开侧栏').click();
-    await button('Doro助理').click({ button: 'right' });
+    await button('个人助理').click({ button: 'right' });
     await button('初始化助理').click();
     const dialog = page.getByRole('dialog', { name: '初始化助理', exact: true });
     await dialog.waitFor();
@@ -940,7 +940,7 @@ try {
     await dialog.getByRole('button', { name: '取消', exact: true }).click();
     assert.equal((await snapshot()).tasks.length, 2, '取消初始化后原任务保持');
     if (await button('展开侧栏').isVisible()) await button('展开侧栏').click();
-    await button('Doro助理').click({ button: 'right' });
+    await button('个人助理').click({ button: 'right' });
     await button('初始化助理').click();
     await dialog.getByRole('button', { name: '确认初始化', exact: true }).click();
     const oldAssistantId = assistantId;

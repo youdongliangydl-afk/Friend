@@ -131,7 +131,7 @@ async function menu(title, label, right = false) {
 }
 try {
   await open();
-  await btn('Doro助理').click();
+  await btn('个人助理').click();
   await btn('新建事项').waitFor();
   const owner = (await state()).assistantId;
   await input().fill(draft);
@@ -313,7 +313,7 @@ try {
   await btn('返回我的事项').click();
   step('首页收放资料、全部直达资料页');
   if (await btn('展开侧栏').isVisible()) await btn('展开侧栏').click();
-  await btn('Doro助理').click({ button: 'right' });
+  await btn('个人助理').click({ button: 'right' });
   await btn('初始化助理').click();
   await btn('确认初始化', modal('初始化助理')).click();
   const reset = await eventually(async () => {

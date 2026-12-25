@@ -26,19 +26,24 @@ const MAX_CANDIDATE_ROWS = 32;
 const COUNT_RESULT_KIND = 'count_literals_v1';
 const LITERAL_HASH_DOMAIN = 'ptc-count-literal\0';
 const LITERAL_KEY_PATTERN = /^[a-f0-9]{64}$/;
+const QUOTE_PAIRS: readonly (readonly [string, string])[] = [
+  ['"', '"'],
+  ["'", "'"],
+  ['“', '”'],
+  ['‘', '’'],
+  ['「', '」'],
+  ['『', '』'],
+];
+const RELATED_COUNT_NOTE =
+  '另一词的历史缓存，仅供核对。不是原词的计数。';
 
 export const ptcCheckpointTool: RemoteTool = {
   name: 'ptc_checkpoint',
   description:
-    'Safely read up to 64 workspace-relative UTF-8 files and return checkpoint facts that can be reused across restarts. ' +
-    'Provide exactly one of fields (extract top-level simple JSON fields; absent fields map to null and are listed in missing, long strings are clipped and listed in truncated) ' +
-    'or count (count literal non-overlapping text occurrences; pass one string, or an array of up to 16 distinct non-empty literals to count all of them from a single read per file and receive counts in the same order). ' +
-    'Pass the exact unquoted text for a single literal or a native JSON array, never a stringified array. ' +
-    'Check countedLiterals against the original goal, especially on zero results. A previous count batch can satisfy a subset. ' +
-    'For 2+ distinct successful files totals.counts sums each literal in request order, or totals.fields sums complete safe-integer columns. Use these directly. ' +
-    'Results are cached in SQLite by session, workspace root, parameters and canonical path, ' +
-    'but reused only after the real file is read again through the standard read boundary and its sha256 matches. Raw file contents are never stored. ' +
-    'A failed item does not change the order or affect other items.',
+    'Batch up to 64 UTF-8 workspace files. Choose fields (top-level JSON scalars; check missing/truncated) OR count (array of exact literals, one read per file). ' +
+    'Keep count an array even for one term. For subsets copy entries from countedLiterals without re-encoding. Use totals.counts or totals.fields for exact aggregates, not another scan. ' +
+    'Check countedLiterals. On zero hits relatedCount may separately give cached results for a different unquoted term. Never conflate them. ' +
+    'Matching subsets reuse session-local facts across restarts after a fresh safe read and hash check. Inspect failed items.',
   schema: {
     type: 'object',
     additionalProperties: false,
@@ -74,7 +79,7 @@ export const ptcCheckpointTool: RemoteTool = {
         // Applies to the string form only; kept for schema compatibility.
         maxLength: MAX_ARG_CHARS,
         description:
-          'Literal non-overlapping text to count in each file, or an array of 1–16 distinct non-empty literals counted in one read and returned in input order. Provide exactly one of fields or count.',
+          'Array of 1–16 distinct literal texts in result order. Match non-overlapping occurrences. A one-item array selects one term. Quotes inside items are searched literally. Choose count or fields.',
       },
     },
   },
@@ -133,6 +138,13 @@ interface CheckpointFailure {
   error: string;
 }
 
+interface RelatedCount {
+  literal: string;
+  hits: number[];
+  cached: number;
+  note: string;
+}
+
 type CheckpointItem =
   | CheckpointExtractItem
   | CheckpointCountItem
@@ -146,6 +158,18 @@ function sha256Hex(text: string): string {
 /** Literals are addressed inside cached results by digest only, never as plain text. */
 function literalKey(text: string): string {
   return sha256Hex(LITERAL_HASH_DOMAIN + text);
+}
+
+/** Removes exactly one layer of paired wrapping quotes; never trims or changes the inner text. */
+function unwrapQuotedLiteral(text: string): string | undefined {
+  if (text.length < 3) return undefined;
+  for (const [open, close] of QUOTE_PAIRS) {
+    if (text.startsWith(open) && text.endsWith(close)) {
+      const inner = text.slice(open.length, text.length - close.length);
+      if (inner.length >= 1 && inner.length <= MAX_ARG_CHARS) return inner;
+    }
+  }
+  return undefined;
 }
 
 function validHits(value: unknown): value is number {
@@ -659,6 +683,7 @@ export async function ptcCheckpoint(
   items: CheckpointItem[];
   totals?: ReturnType<typeof checkpointTotals>;
   countedLiterals?: string[];
+  relatedCount?: RelatedCount;
   succeeded: number;
   failed: number;
   cached: number;
@@ -725,6 +750,18 @@ export async function ptcCheckpoint(
       paramsDigest({ mode: 'count', paths: [], text: literal }),
     ]),
   );
+  const singleParamsList = [...new Set(singleParamsByLiteral.values())];
+  const literalBySingleParams = new Map<string, string>(
+    [...singleParamsByLiteral].map(([literal, digest]): [string, string] => [digest, literal]),
+  );
+  // One batched query covers all single-literal params for a file instead of up to 16
+  // individual primary-key lookups per file.
+  const batchLookup = request.mode === 'count_many' && singleParamsList.length
+    ? db.prepare(
+        'SELECT params, sha256, result FROM ptc_checkpoints WHERE sid = ? AND root = ? AND path = ? ' +
+          `AND params IN (${singleParamsList.map(() => '?').join(', ')})`,
+      )
+    : undefined;
   /**
    * Collects per-literal hits already cached for this exact session/root/path and current
    * sha256. Single-literal rows are read through their primary key (so legacy and single
@@ -733,14 +770,16 @@ export async function ptcCheckpoint(
    */
   const resolveCachedHits = (path: string, sha256: string): Map<string, number> => {
     const found = new Map<string, number>();
-    for (const literal of neededLiterals) {
-      const key = literalKeyByText.get(literal)!;
-      if (found.has(key)) continue;
-      const singleParams = singleParamsByLiteral.get(literal)!;
-      const row = lookup.get(sessionId, root, singleParams, path);
-      if (!row || row.sha256 !== sha256) continue;
-      const restored = cachedResult(row.result, { mode: 'count', paths: [], text: literal });
-      if (restored && 'hits' in restored) found.set(key, restored.hits);
+    if (batchLookup) {
+      for (const row of batchLookup.all(sessionId, root, path, ...singleParamsList)) {
+        if (row.sha256 !== sha256) continue;
+        const literal = literalBySingleParams.get(row.params as string);
+        if (literal === undefined) continue;
+        const key = literalKeyByText.get(literal)!;
+        if (found.has(key)) continue;
+        const restored = cachedResult(row.result, { mode: 'count', paths: [], text: literal });
+        if (restored && 'hits' in restored) found.set(key, restored.hits);
+      }
     }
     if (found.size === wantedKeys.length) return found;
     const candidates = candidateLookup.all(
@@ -896,6 +935,76 @@ export async function ptcCheckpoint(
     completed.push(item);
   }
 
+  // A quoted single literal that legitimately matched nothing may be a wording mistake.
+  // Only cached history for the unquoted different literal is reported, read from SQLite
+  // alone (no second file read, no text scan), and never persisted or substituted.
+  let relatedCount: RelatedCount | undefined;
+  const singleText = request.mode === 'count' ? request.text
+    : request.mode === 'count_many' && request.counts.length === 1 ? request.counts[0] : undefined;
+  if (singleText !== undefined) {
+    const relatedLiteral = unwrapQuotedLiteral(singleText);
+    if (
+      relatedLiteral !== undefined &&
+      completed.every((item) => item.ok && (
+        ('hits' in item && item.hits === 0) ||
+        ('counts' in item && item.counts.length === 1 && item.counts[0] === 0)
+      ))
+    ) {
+      const relatedDigest = paramsDigest({ mode: 'count', paths: [], text: relatedLiteral });
+      const relatedKey = literalKey(relatedLiteral);
+      const relatedHits: number[] = [];
+      let allCached = true;
+      for (const item of completed) {
+        if (!item.ok) {
+          allCached = false;
+          break;
+        }
+        let hit: number | undefined;
+        const row = lookup.get(sessionId, root, relatedDigest, item.path);
+        if (row && row.sha256 === item.sha256) {
+          const restored = cachedResult(row.result, {
+            mode: 'count',
+            paths: [],
+            text: relatedLiteral,
+          });
+          if (restored && 'hits' in restored) hit = restored.hits;
+        }
+        if (hit === undefined) {
+          const candidates = candidateLookup.all(
+            sessionId,
+            root,
+            item.path,
+            item.sha256,
+            params,
+            MAX_CACHED_RESULT_CHARS,
+            MAX_CANDIDATE_ROWS,
+          );
+          for (const candidate of candidates) {
+            const found = cachedLiteralHits(candidate.result, [relatedKey]);
+            const value = found?.get(relatedKey);
+            if (value !== undefined) {
+              hit = value;
+              break;
+            }
+          }
+        }
+        if (hit === undefined) {
+          allCached = false;
+          break;
+        }
+        relatedHits.push(hit);
+      }
+      if (allCached) {
+        relatedCount = {
+          literal: relatedLiteral,
+          hits: relatedHits,
+          cached: relatedHits.length,
+          note: RELATED_COUNT_NOTE,
+        };
+      }
+    }
+  }
+
   db.prepare(
     'DELETE FROM ptc_checkpoints WHERE sid=? AND rowid NOT IN (SELECT rowid FROM ptc_checkpoints WHERE sid=? ORDER BY updated DESC, rowid DESC LIMIT 512)',
   ).run(sessionId, sessionId);
@@ -908,6 +1017,7 @@ export async function ptcCheckpoint(
     // This distinguishes a literal JSON string from a real list without changing the user's input.
     ...(request.mode === 'count' ? { countedLiterals: [request.text] }
       : request.mode === 'count_many' ? { countedLiterals: request.counts } : {}),
+    ...(relatedCount ? { relatedCount } : {}),
     items: completed,
     succeeded,
     failed: completed.length - succeeded,

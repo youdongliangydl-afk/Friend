@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Bridge } from './shared';
-import { widgetURL, widgetLimit, widgetSamples } from './widget';
+import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
   chatWindows: (arg) => invoke('chatWindows', arg),
@@ -110,12 +110,12 @@ if (process.isMainFrame)
     frame.setAttribute('aria-hidden', 'true');
     frame.setAttribute('inert', '');
     frame.style.cssText =
-      'position:fixed;left:-2000px;top:0;width:680px;height:500px;opacity:0;pointer-events:none';
+      'position:fixed;left:-2000px;top:0;border:0;width:680px;height:500px;opacity:0;pointer-events:none';
     const { port1, port2 } = new MessageChannel();
     let done = false;
     let settle: number | undefined;
-    const timeout = window.setTimeout(() => finish('timeout'), 4200);
-    function finish(status: string | ReturnType<typeof widgetSamples>) {
+    const timeout = window.setTimeout(() => finish('timeout'), 6300);
+    function finish(status: string | {error: string; detail: string} | ReturnType<typeof widgetProbe>) {
       if (done) return;
       done = true;
       clearTimeout(timeout);
@@ -127,11 +127,16 @@ if (process.isMainFrame)
     }
     port1.onmessage = ({ data }) => {
       if (data?.type === 'error')
-        finish(
-          data.kind === 'reference' || data.kind === 'syntax' || data.kind === 'inert' ? data.kind : 'runtime',
-        );
+        finish({
+          error: data.kind === 'reference' || data.kind === 'syntax' || data.kind === 'inert' ? data.kind : 'runtime',
+          detail: typeof data.detail === 'string' ? data.detail.slice(0, 120) : '',
+        });
+      if (data?.type === 'narrow' && !done && frame.style.width !== '360px') {
+        frame.style.width = '360px';
+        port1.postMessage({narrow:true});
+      }
       if (data?.type === 'checked' && settle === undefined) {
-        const samples = widgetSamples(data.samples);
+        const samples = widgetProbe(data);
         settle = window.setTimeout(() => finish(samples), 100);
       }
     };

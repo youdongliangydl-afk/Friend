@@ -32,7 +32,7 @@ const endpoint = live
       assert.ok(toolText(body).at(-1).includes(code));
       return '已确认产品沟通会，编号 ' + code + '。';
     });
-const client = await isolatedApp(endpoint, exe, { live });
+const client = await isolatedApp(endpoint, exe, { live, hidden: true });
 const path = join(realpathSync(client.workspace), '产品安排.ics');
 const write = (marker) => {
   const d = new Date();
@@ -65,7 +65,7 @@ const button = (name) => page.getByRole('button', { name, exact: true }).first()
 async function start() {
   ({ page, app } = await client.launch());
   await input().waitFor();
-  if (!(await page.locator('.pi-manager-chat').isVisible())) await button('Doro助理').click();
+  if (!(await page.locator('.pi-manager-chat').isVisible())) await button('个人助理').click();
   await button('助理设置').waitFor();
 }
 const shot = async (name) => {
@@ -84,6 +84,11 @@ try {
   await eventually(async () => /整理一份简报/.test(await input().inputValue()), '右栏简报入口');
   await input().fill('');
   assert.equal(endpoint?.requests.length ?? 0, 0);
+  const icons = page.locator('.doro-welcome__identity img.pi-brand-mark, .pi-title-project img.pi-brand-mark, button[aria-label="个人助理"] img.pi-brand-mark');
+  assert.ok((await icons.count()) >= 3);
+  assert(await icons.evaluateAll(nodes => nodes.every(img => img.complete && img.naturalWidth && img.src.endsWith('/friend.svg'))));
+  assert.equal((await page.locator('.doro-welcome h1').innerText()).trim(), '个人助理');
+  assert(!(await page.locator('body').innerText()).includes('Doro'));
   await shot('01-welcome');
   result.checks.push('Doro 两处简报入口只追加草稿，保留原文，不自动发送');
   write(code);
@@ -92,6 +97,9 @@ try {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, path);
   await button('助理设置').click();
+  await page.locator('.pia-settings-brand img.pi-brand-mark[src="./friend.svg"]').waitFor();
+  assert.equal((await page.locator('.pia-settings-brand h2').innerText()).trim(), '个人助理');
+  await shot('01-settings');
   await button('连接 .ics 文件').click();
   await page
     .locator('.doro-calendar-events')

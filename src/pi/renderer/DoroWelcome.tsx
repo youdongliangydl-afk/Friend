@@ -1,37 +1,5 @@
+import { FriendMark } from './FriendMark';
 import './doro-welcome.css';
-
-export function DoroMark({ size = 22 }: { size?: number }) {
-  return (
-    <svg
-      className="doro-mark"
-      width={size}
-      height={size}
-      viewBox="0 0 64 64"
-      fill="none"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        className="doro-mark__leaf doro-mark__leaf--left"
-        d="M31 23C27 13 21 7 13 9c-1 8 5 15 16 16l2-2Z"
-      />
-      <path
-        className="doro-mark__leaf doro-mark__leaf--right"
-        d="M32 24V10C42 4 53 8 53 19c-7 0-14 3-19 9l-2-4Z"
-      />
-      <path className="doro-mark__vein" d="m18 13 11 8M36 13l10-2" />
-      <path
-        className="doro-mark__body"
-        d="M31.8 19.4C17.5 19.4 10 29.2 10 41.2 10 52 18.6 58 31.8 58S54 52.3 54 41.4C54 29.2 46.1 19.4 31.8 19.4Z"
-      />
-      <path className="doro-mark__shine" d="M17.5 31.2c1.7-3.2 4.5-5.3 8-6.1" />
-      <path className="doro-mark__cheeks" d="M16.5 43.4h3M44.5 43.4h3" />
-      <ellipse className="doro-mark__eye" cx="23.3" cy="36.2" rx="2.45" ry="3.05" />
-      <ellipse className="doro-mark__eye" cx="40.7" cy="36.2" rx="2.45" ry="3.05" />
-      <path className="doro-mark__mouth" d="M29.5 44.2c1.5 1.8 3.5 1.8 5 0" />
-    </svg>
-  );
-}
 
 const examples = [
   {
@@ -61,8 +29,8 @@ export function DoroWelcome({
   return (
     <div className="doro-welcome">
       <div className="doro-welcome__identity">
-        <DoroMark size={64} />
-        <h1 className="doro-welcome__title">Doro助理</h1>
+        <FriendMark size={64} />
+        <h1 className="doro-welcome__title">个人助理</h1>
         <p className="doro-welcome__intro">今天有什么事想交给我？</p>
         {workspaceName && (
           <p className="doro-welcome__workspace">

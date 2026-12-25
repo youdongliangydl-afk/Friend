@@ -83,7 +83,7 @@ try {
   assert.equal(await cards.count(),2);
   await shot('collected');
   report.parallel = true;
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   const ownerId=(await snapshot()).assistantId;
   const mac = (action,patch) => page.evaluate(req=>window.friendPi.doroMac(req),{action,patch,ownerId});

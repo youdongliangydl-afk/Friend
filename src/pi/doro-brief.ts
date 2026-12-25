@@ -120,7 +120,7 @@ export class DoroBriefService {
     this.store.finish(job.owner, job.start, this.now());
   }
   change(a: BriefAction) {
-    if (!a || !a.ownerId || !this.allowed(a.ownerId)) throw Error('请重新打开 Doro助理。');
+    if (!a || !a.ownerId || !this.allowed(a.ownerId)) throw Error('请重新打开个人助理。');
     if (a.action === 'save') {
       this.store.save(a.ownerId, a.time, a.enabled);
       if (!a.enabled) this.cancel();

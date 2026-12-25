@@ -64,7 +64,7 @@ export const shortcutActions = [
     hint: '复制当前上下文，在工作台独立追问。',
     defaults: ['Mod+Alt+KeyS'],
   },
-  { id: 'assistant', group: '任务与导航', label: '打开Doro助理', hint: '切换至Doro助理。', defaults: [] },
+  { id: 'assistant', group: '任务与导航', label: '打开个人助理', hint: '切换至个人助理。', defaults: [] },
   {
     id: 'find',
     group: '任务与导航',

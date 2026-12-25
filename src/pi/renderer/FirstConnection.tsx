@@ -1,8 +1,8 @@
+import { FriendMark } from './FriendMark';
 import { useState, type FormEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { defaultContextWindow } from '../shared';
 import type { Profile, ThinkingMode } from '../shared';
-import { FriendMark } from './Conversation';
 import './first-connection.css';
 
 export const emptyModel = { model: '', baseUrl: '', apiKey: '' };
@@ -154,7 +154,7 @@ export function FirstConnection({
             <FriendMark size={30} /> Friend
           </div>
           <h1>{locked ? '欢迎回来' : '连接第一个模型'}</h1>
-          <p>{locked ? '解锁默认模型，继续上次的工作。' : '普通会话和 Doro助理将共用这个默认模型。'}</p>
+          <p>{locked ? '解锁默认模型，继续上次的工作。' : '普通会话和个人助理将共用这个默认模型。'}</p>
           {profile ? (
             <div className="pi-connect-identity">
               <strong>{profile.model}</strong>

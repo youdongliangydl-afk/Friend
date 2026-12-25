@@ -183,7 +183,7 @@ export class DoroVoiceService {
       else if (!active.child.stdin.writableEnded) active.child.stdin.write('stop\n');
       return {};
     }
-    if (arg.action !== 'start' || !current()) throw Error('请在 Doro 助理中发起语音输入。');
+    if (arg.action !== 'start' || !current()) throw Error('请在个人助理中发起语音输入。');
     if (active) throw Error('已有语音输入正在处理。');
     const abort = new AbortController(),
       child = helper('voice', [arg.continuous === true ? 'record-auto' : 'record']);

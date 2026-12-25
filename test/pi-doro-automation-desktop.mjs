@@ -123,14 +123,14 @@ const input = () => page.getByRole('textbox', { name: '输入消息', exact: tru
 const button = (name) => page.getByRole('button', { name, exact: true }).first();
 const view = async () => {
   const id = (await state()).assistantId;
-  assert.ok(id, 'Doro 助理尚未创建');
+  assert.ok(id, '个人助理尚未创建');
   return page.evaluate((session) => window.friendPi.view(session), id);
 };
 
 async function start() {
   ({ page, app } = await client.launch());
   await input().waitFor();
-  if (!(await page.locator('.pi-manager-chat').isVisible())) await button('Doro助理').click();
+  if (!(await page.locator('.pi-manager-chat').isVisible())) await button('个人助理').click();
   await button('助理设置').waitFor();
 }
 

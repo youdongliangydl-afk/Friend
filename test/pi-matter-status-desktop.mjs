@@ -137,7 +137,7 @@ try {
   ({ page, app } = await client.launch());
   page.on('pageerror', (error) => proof.errors.push(error.message));
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 840));
-  await button('Doro助理').click();
+  await button('个人助理').click();
   const owner = await eventually(async () => (await state()).assistantId, '助理未创建');
   const a = await dispatch('A', 'done', owner);
   assert.equal(await matter(a).locator('.pia-completed').getAttribute('open'), null);

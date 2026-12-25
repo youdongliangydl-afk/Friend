@@ -366,7 +366,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
     <section className="doro-mac-settings" aria-labelledby="doro-mac-heading" aria-busy={busy}>
       <header className="doro-mac-heading">
         <div>
-          <span className="doro-mac-eyebrow">Doro助理</span>
+          <span className="doro-mac-eyebrow">个人助理</span>
           <h3 id="doro-mac-heading">电脑操作 · Computer Use</h3>
         </div>
         {state && (
@@ -378,8 +378,8 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
       </header>
       <p className="doro-mac-intro">
         {state?.virtualPointer === false
-          ? '当前环境只支持后台窗口控件，不支持虚拟鼠标。你切回目标应用时，Doro 会暂停操作。'
-          : 'Friend Computer Use 使用虚拟鼠标操作后台窗口。你切回目标应用时，Doro 会暂停操作。'}
+          ? '当前环境只支持后台窗口控件，不支持虚拟鼠标。你切回目标应用时，个人助理会暂停操作。'
+          : 'Friend Computer Use 使用虚拟鼠标操作后台窗口。你切回目标应用时，个人助理会暂停操作。'}
       </p>
 
       {state && (accessNeeded || screenAccessNeeded) && (
@@ -504,7 +504,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
               title="消息感知"
               description={
                 <>
-                  仅查看程序坞数字角标。增加时，Doro 将应用名称和时间用于简报。不会读取聊天内容、联系人或发送消息。
+                  仅查看程序坞数字角标。增加时，个人助理将应用名称和时间用于简报。不会读取聊天内容、联系人或发送消息。
                   <span>需要辅助功能和本机读取权限，可随时关闭。</span>
                 </>
               }
@@ -852,7 +852,7 @@ function WatchLink({
         <span className="doro-mac-watch-badge">未开启</span>
       </div>
       {binding.choices.length === 0 ? (
-        <p className="doro-mac-watch-empty">暂无可用任务。请先让 Doro 安排一项周期任务。</p>
+        <p className="doro-mac-watch-empty">暂无可用任务。请先让个人助理安排一项周期任务。</p>
       ) : (
         <>
           <p className="doro-mac-watch-note">

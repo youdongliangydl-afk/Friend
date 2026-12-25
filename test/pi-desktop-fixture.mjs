@@ -53,7 +53,10 @@ function within(root, path) {
 }
 
 /** Accept explicit replies or { prefix, hold, content|tool }. Abort releases held HTTP handlers. */
-export async function fixture(reply, expectedModel = model, suggest = () => '{"sentence":null,"card":null}') {
+export async function fixture(reply, expectedModel = model, suggest = () => '{"sentence":null,"card":null}',
+  review = () => '{"status":"unknown"}', visualReview = () => '{"frames":[]}') {
+  const reviews = [];
+  const visualReviews = [];
   const requests = [];
   const titles = [];
   const suggestions = [];
@@ -83,14 +86,17 @@ export async function fixture(reply, expectedModel = model, suggest = () => '{"s
       record = { receivedAt: Date.now(), body, headers: request.headers };
       const naming = body.messages[0]?.content?.startsWith?.('为这段对话生成一个简洁标题');
       const suggesting = body.messages[0]?.content?.startsWith?.('为 Friend 用户生成对话后续建议。');
-      (naming ? titles : suggesting ? suggestions : requests).push(record);
+      const reviewing = body.messages[0]?.content?.startsWith?.('你是 Friend 的交付检查员。');
+      const visual = body.messages[0]?.content?.startsWith?.('你是 Friend 的卡片视觉检查员。');
+      (naming ? titles : suggesting ? suggestions : reviewing ? reviews : visual ? visualReviews : requests).push(record);
       assert.equal(body.model, expectedModel, '实际请求模型');
       assert.equal(body.stream, true, 'SSE 实际请求');
       const value = naming
         ? '概括' + String(lastUser(body)).slice(0, 12)
         : suggesting
           ? await suggest(body, suggestions.length - 1)
-          : await reply(body, requests.length - 1);
+          : reviewing ? await review(body, reviews.length - 1)
+          : visual ? await visualReview(body, visualReviews.length - 1) : await reply(body, requests.length - 1);
       const answer = typeof value === 'string' ? { content: value } : value;
       if (answer?.httpError) {
         record.finishedAt = Date.now();
@@ -159,6 +165,8 @@ export async function fixture(reply, expectedModel = model, suggest = () => '{"s
     origin: `http://127.0.0.1:${server.address().port}`,
     requests,
     titles,
+    reviews,
+    visualReviews,
     suggestions,
     errors,
     blocked,

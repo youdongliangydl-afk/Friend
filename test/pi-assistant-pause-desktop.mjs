@@ -84,7 +84,7 @@ try {
     await input().waitFor();
   };
   await launch();
-  await button('Doro助理').click();
+  await button('个人助理').click();
   const assistantId = await eventually(async () => (await state()).assistantId, '助理未创建');
   await page.locator('.pi-manager-chat').waitFor();
   await send('请派发暂停测试任务。');
@@ -127,12 +127,12 @@ try {
   assert.equal(await enabled().isChecked(), false);
   await shot('02-disabled');
   await page.keyboard.press('Escape');
-  await eventually(async () => (await button('Doro助理').count()) === 0, '侧栏仍显示助理');
+  await eventually(async () => (await button('个人助理').count()) === 0, '侧栏仍显示助理');
   await page.keyboard.press('Meta+k');
   const palette = page.getByRole('dialog', { name: '全局搜索' });
-  await palette.getByRole('textbox', { name: '搜索会话' }).fill('Doro助理');
+  await palette.getByRole('textbox', { name: '搜索会话' }).fill('个人助理');
   await eventually(
-    async () => (await palette.getByRole('option').filter({ hasText: 'Doro助理' }).count()) === 0,
+    async () => (await palette.getByRole('option').filter({ hasText: '个人助理' }).count()) === 0,
     '全局搜索仍可打开助理',
   );
   await shot('03-search-disabled');
@@ -140,7 +140,7 @@ try {
   await client.closeWindow();
   await launch();
   assert.equal((await state()).settings.desktop?.assistantEnabled, false, '重启后关闭状态未保存');
-  assert.equal(await button('Doro助理').count(), 0);
+  assert.equal(await button('个人助理').count(), 0);
   await send('普通会话关闭后测试');
   await page.getByText('普通会话仍可对话。', { exact: true }).waitFor();
   await shot('04-restarted-chat');
@@ -150,7 +150,7 @@ try {
   await enabled().click();
   await eventually(async () => (await state()).settings.desktop?.assistantEnabled === true, '重新开启未保存');
   await page.keyboard.press('Escape');
-  await button('Doro助理').click();
+  await button('个人助理').click();
   const after = await state();
   assert.equal(after.assistantId, assistantId);
   const restored = after.tasks.find((t) => t.id === done.id);

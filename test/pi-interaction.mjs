@@ -154,7 +154,7 @@ try {
   assert.equal(await page.locator('.file-source').textContent(), notes);
   assert.equal(await input.inputValue(), '普通会话草稿');
   await screenshot('03-return');
-  await btn('Doro助理').click();
+  await btn('个人助理').click();
   await btn('新建事项').waitFor();
   await input.fill(draft);
   const prior = server.requests.length;

@@ -1,3 +1,4 @@
+import { parseCheckpoint } from './ptc-receipt';
 import { createHash } from 'node:crypto';
 import type { Message } from './shared';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
@@ -199,4 +200,43 @@ export function readCoverage(messages: readonly Message[], replyId: string, path
         createHash('sha256').update(item.content).digest('hex') === item.sha256,
     );
   }
+}
+
+/**
+ * A fully reused batch repeats one 64-character hash per file. Keep those
+ * hashes on the first receipt and point later identical versions back to it.
+ * This one-way projection never edits an earlier prefix or persisted evidence.
+ */
+export function compactCheckpointEvidence(messages: AgentMessage[]): AgentMessage[] {
+  let first: { versions: string; call: string } | undefined;
+  let projected: AgentMessage[] | undefined;
+  for (const [index,message] of messages.entries()) {
+    if (message.role === 'assistant') continue;
+    if (message.role !== 'toolResult' || message.toolName !== 'ptc_checkpoint' ||
+        message.isError || record(message.details)?.status !== 'ok' || !message.toolCallId) {
+      first = undefined;
+      continue;
+    }
+    const text = singleText(message.content);
+    const parsed = text && parseCheckpoint({role:'tool',tool:message.toolName,id:message.toolCallId,at:0,text});
+    if (!parsed || parsed.failed || parsed.items.length < 2 || parsed.relatedCount ||
+        parsed.items.some(item=>!item.ok || ('truncated' in item && item.truncated?.length))) {
+      first = undefined;
+      continue;
+    }
+    const versions = JSON.stringify(parsed.items.map(item=>item.ok && [item.path,item.sha256]));
+    if (!first || first.versions !== versions || parsed.cached !== parsed.items.length) {
+      first = {versions,call:message.toolCallId};
+      continue;
+    }
+    if (first.call === message.toolCallId) continue;
+    const receipt = JSON.parse(text);
+    for (const item of receipt.items) delete item.sha256;
+    receipt.sameFileHashesAsToolCall = first.call;
+    const compact = JSON.stringify(receipt);
+    if (compact.length >= text.length) continue;
+    projected ??= messages.slice();
+    projected[index] = withText(message,message.content,compact);
+  }
+  return projected ?? messages;
 }

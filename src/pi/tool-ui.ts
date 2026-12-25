@@ -24,11 +24,11 @@ export function addGeneratedUITool(add: ToolFactory) {
 export type CheckWidget = (
   html: string,
   signal: AbortSignal,
-) => Promise<import('./widget').WidgetSample[] | void>;
+) => Promise<import('./widget').WidgetProbe | void>;
 export function addWidgetTool(add: ToolFactory, verify?: import('./widget-review').WidgetVerifier) {
   add(
     'show_widget',
-    'One interactive reply, no files. Keep HTML concise (aim for 3000 characters). Short subject title. Self-contained HTML with inline CSS, responsive SVG, native labelled controls with stable ids and a final complete JS IIFE. Use currentColor and transparent background. Bind input/change and call update() now. Compute every readout together, check units, rounding, signs and boundaries. Pause motion. No external resources, storage, secrets, navigation or desktop APIs. A failed check requires a corrected fragment. After success, explain briefly without repeating the card.',
+    'One interactive reply, no files. Keep the entire HTML under 3000 characters where possible. Use a single compact diagram and loops for repeated shapes. Use a responsive viewBox padded for the full motion at both parameter extremes. Put readouts and legends in normal HTML flow outside the SVG. Use visible high contrast shapes. Fit controls at 360px and 680px. Avoid overlapping SVG labels. Short subject title. Self-contained HTML with inline CSS, responsive SVG, native labelled controls with stable ids and a final complete JS IIFE. Use currentColor and transparent background. Bind input/change and call update() now. Compute every readout together, check units, rounding, signs and boundaries. Pause motion. No external resources, storage, secrets, navigation or desktop APIs. A failed check requires a corrected fragment. After success, explain briefly without repeating the card.',
     Type.Object(
       {
         title: Type.String({ minLength: 1, maxLength: 100 }),

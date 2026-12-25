@@ -241,7 +241,7 @@ try {
   await closePicker();
   proof.checks.push('普通会话保留已绑定隐藏模型并真实执行，切换后隐藏模型退出可选列表');
 
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await button('助理设置').click();
   await openPicker(button('助理模型'));
   await option(primaryId).waitFor();

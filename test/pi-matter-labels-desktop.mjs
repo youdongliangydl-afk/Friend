@@ -83,7 +83,7 @@ const open = async () => {
   ({ page } = await client.launch());
   page.on('pageerror', (e) => proof.errors.push(e.message));
   await input().waitFor();
-  if (!(await page.locator('.pi-manager-chat').isVisible())) await btn('Doro助理').click();
+  if (!(await page.locator('.pi-manager-chat').isVisible())) await btn('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
 };
 const shot = async (name) => {

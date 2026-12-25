@@ -464,7 +464,7 @@ export function MemorySettings() {
                               {' · '}
                               <span className="memory-row-profile">
                                 偏好画像 ·{' '}
-                                {note.profile.assistant ? '来源含 Doro 对话' : '来源不含 Doro 对话'}
+                                {note.profile.assistant ? '来源含个人助理对话' : '来源不含个人助理对话'}
                               </span>
                             </>
                           )}

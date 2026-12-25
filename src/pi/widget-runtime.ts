@@ -3,7 +3,8 @@
 // a single per-frame port. The only outbound messages are bounded view data.
 import type { captureWidget } from './widget-snapshot';
 
-export function bootCard(snapshot: typeof captureWidget) {
+import type { inspectWidgetLayout } from './widget-layout';
+export function bootCard(snapshot: typeof captureWidget, inspect: typeof inspectWidgetLayout) {
   window.addEventListener('message', function init(event) {
     if (event.source !== parent || !event.ports[0] || typeof event.data?.html !== 'string') return;
     window.removeEventListener('message', init);
@@ -26,14 +27,21 @@ export function bootCard(snapshot: typeof captureWidget) {
     }
     let timer = 0;
     let failed = false;
+    const checking = event.data.check === true;
     function fail(event?: Event) {
+      // An error in a disposable probe is reported via the port and rejects
+      // the generated card. Leave errors from any delivered card visible.
+      if (checking && event?.cancelable) event.preventDefault();
       const kind =
         event instanceof ErrorEvent && event.error instanceof ReferenceError
           ? 'reference'
           : event instanceof ErrorEvent && event.error instanceof SyntaxError
             ? 'syntax'
             : 'runtime';
-      if (!failed) send({ type: 'error', kind });
+      // Send a bounded diagnostic without reading a URL, stack or page content.
+      const detail = checking && event instanceof ErrorEvent
+        ? event.message.slice(0, 120).replace(/[\r\n]/g, ' ') : '';
+      if (!failed) send({ type: 'error', kind, detail });
       failed = true;
     }
     window.addEventListener('error', fail);
@@ -206,7 +214,11 @@ export function bootCard(snapshot: typeof captureWidget) {
       if (event.data.check) {
         const samples: { control: string; text: string }[] = [];
         const radioGroups = new Set<string>();
-        const candidates = fields()
+        // Offscreen documents may not have a layout immediately after script installation.
+        // Query candidates after the initial paint, when geometry is available.
+        const candidates: Field[] = [];
+        function candidatesAfterLayout() {
+          return fields()
           .filter((field) => {
             if (
               field.matches(':disabled') ||
@@ -222,6 +234,7 @@ export function bootCard(snapshot: typeof captureWidget) {
             return true;
           })
           .sort((a, b) => Number(b.type === 'range') - Number(a.type === 'range'));
+        }
         let index = 0;
 
         function visibleText() {
@@ -306,11 +319,33 @@ export function bootCard(snapshot: typeof captureWidget) {
         function wait(callback: () => void, delay: number) {
           setTimeout(callback, Math.min(delay, Math.max(0, 1250 - (performance.now() - started))));
         }
+        const views: unknown[] = [];
+        async function observe(withImage: boolean) {
+          try {
+            const layout = inspect();
+            const view: Record<string,unknown> = {...layout};
+            views.push(view);
+            if (withImage) {
+              const marker = String(1000 + crypto.getRandomValues(new Uint16Array(1))[0] % 9000);
+              view.image = await Promise.race([snapshot(false, marker), new Promise<void>(resolve=>setTimeout(resolve,850))]);
+            }
+          } catch { /* Report partial coverage if rendering or measurement was unavailable. */ }
+        }
         function finish() {
           if (failed) return;
-          window.removeEventListener('error', fail);
-          window.removeEventListener('unhandledrejection', fail);
-          send({ type: 'checked', samples: samples.slice(0, 4) });
+          // Reflow the same isolated card at the last tested input value.
+          port.onmessage = ({data}) => {
+            if (data?.narrow !== true) return;
+            port.onmessage = null;
+            setTimeout(async () => {
+              await observe(true);
+              if (failed) return;
+              window.removeEventListener('error', fail);
+              window.removeEventListener('unhandledrejection', fail);
+              send({ type: 'checked', samples: samples.slice(0, 4), views });
+            }, 120);
+          };
+          send({type:'narrow'});
         }
         function probeNext() {
           if (failed) return;
@@ -361,10 +396,11 @@ export function bootCard(snapshot: typeof captureWidget) {
               ),
               text: afterText,
             });
+            void observe(false);
             probeNext();
           }, 260);
         }
-        wait(() => {
+        wait(async () => {
           if (failed) return;
           if (!document.body.getBoundingClientRect().height) return fail();
           // Provide input settings, not calculated output, for the independent estimate.
@@ -392,6 +428,8 @@ export function bootCard(snapshot: typeof captureWidget) {
             if (initial.length >= 7) break;
           }
           samples.push({ control: ('初始画面 ' + initial.join('，')).slice(0, 120), text: visibleText() });
+          candidates.push(...candidatesAfterLayout());
+          await observe(true);
           probeNext();
         }, 80);
         return;

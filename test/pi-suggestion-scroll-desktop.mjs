@@ -114,7 +114,7 @@ try {
   const back = await inspect('03-back');
   assert.equal(back.clickable, 3);
   assert.ok(back.gap < 3 && back.cardBottom <= back.viewBottom && back.cardTop >= back.viewTop);
-  await b('Doro助理').click();
+  await b('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   if (await b('收起工作台抽屉').isVisible()) await b('关闭我的事项').click();
   await submit(2);

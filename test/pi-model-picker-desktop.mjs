@@ -400,7 +400,7 @@ try {
   await close();
   await submit('按原设置', flash, 'enable_thinking', true);
   proof.checks.push('布尔开关关闭、服务商默认不传字段、恢复开启');
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await button('助理设置').click();
   await button('助理模型').click();
   await pick('Friend-Planner');

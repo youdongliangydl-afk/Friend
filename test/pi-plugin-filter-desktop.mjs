@@ -46,7 +46,7 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: true });
   const skill = page.getByRole('switch', { name: '启用插件 fixture-filter', exact: true });
   const mcp = page.getByRole('switch', { name: '启用插件 fixture-filter-mcp', exact: true });
-  await button('Doro助理').click();
+  await button('个人助理').click();
   const owner = (await state()).assistantId;
   await button('助理设置').click();
   await button('插件').click();

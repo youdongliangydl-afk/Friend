@@ -1,4 +1,5 @@
 import { DoroWelcome } from './DoroWelcome';
+import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
 import { AdvisorNotes } from './AdvisorNotes';
 import { toolName, toolStatus, toolFailed, duration } from './progress';
@@ -68,9 +69,6 @@ const DeliverySession = createContext<{
 export type Act = (
   action: Action,
 ) => Promise<{ id?: string; message?: string; models?: string[]; text?: string }>;
-export function FriendMark({ size = 22 }: { size?: number }) {
-  return <img className="pi-brand-mark" src="./friend.svg" width={size} height={size} alt="" draggable={false} />;
-}
 export function formatTime(at: number) {
   if (!at) return '';
   const date = new Date(at);

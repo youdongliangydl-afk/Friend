@@ -186,8 +186,8 @@ async function launch() {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1470, 900));
 }
 const openManager = async () => {
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).click();
-  await page.locator('[aria-label="Doro助理"][aria-current=true]').waitFor({ state: 'attached' });
+  await page.getByRole('button', { name: '个人助理', exact: true }).click();
+  await page.locator('[aria-label="个人助理"][aria-current=true]').waitFor({ state: 'attached' });
   await page.locator('section[aria-label="我的事项"]').waitFor();
   return (await state()).assistantId;
 };

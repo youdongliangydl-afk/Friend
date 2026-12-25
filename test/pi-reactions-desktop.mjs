@@ -74,7 +74,7 @@ async function selectOrdinary(id) {
   await row.locator('button[aria-current="true"]').waitFor();
 }
 async function selectAssistant() {
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   return eventually(async () => (await snapshot()).assistantId, '助理未创建');
 }

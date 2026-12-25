@@ -40,7 +40,7 @@ try {
     result.checks.push('独立签名、应用名称和固定授权标识已核实');
   }
   const { page } = await client.launch();
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).click();
+  await page.getByRole('button', { name: '个人助理', exact: true }).click();
   await page.locator('.pi-manager-chat').waitFor();
   const ownerId = await eventually(
     async () => page.evaluate(async () => (await window.friendPi.snapshot()).assistantId),

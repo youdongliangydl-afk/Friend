@@ -125,7 +125,7 @@ try {
   assert.equal(await fill().count(), 0);
   assert.equal(await page.locator('.pi-compose-error').count(), 0);
   step('延迟回复不覆盖新草稿，过期和格式错误的结果不占用正常输入');
-  await b('Doro助理').click();
+  await b('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   await send('助手，请整理会议资料的分类。');
   await b('按项目查看').waitFor();

@@ -78,7 +78,7 @@ export function createAppPresence(actions: Actions, runtime: Runtime = electron)
         { label: `运行中 ${state.running} · 待处理 ${state.waiting}`, enabled: false },
         { type: 'separator' },
         { label: '打开 Friend', click: actions.show },
-        ...(state.assistantEnabled === false ? [] : [{ label: 'Doro助理', click: actions.assistant }]),
+        ...(state.assistantEnabled === false ? [] : [{ label: '个人助理', click: actions.assistant }]),
         { label: '设置', click: actions.settings },
         { type: 'separator' },
         { label: '退出', click: actions.quit },

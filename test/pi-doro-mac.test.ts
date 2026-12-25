@@ -137,9 +137,9 @@ function makeHarness(
 
 test('调用身份：拒绝非当前用户、空请求与失效请求', async () => {
   const h = makeHarness();
-  await assert.rejects(h.call('', 'mac_inspect', {}), /当前 Doro 主对话/);
-  await assert.rejects(h.call('req-1', 'mac_inspect', {}, { owner: 'bob' }), /当前 Doro 主对话/);
-  await assert.rejects(h.call('req-1', 'mac_inspect', {}, { valid: () => false }), /当前 Doro 主对话/);
+  await assert.rejects(h.call('', 'mac_inspect', {}), /当前个人助理主对话/);
+  await assert.rejects(h.call('req-1', 'mac_inspect', {}, { owner: 'bob' }), /当前个人助理主对话/);
+  await assert.rejects(h.call('req-1', 'mac_inspect', {}, { valid: () => false }), /当前个人助理主对话/);
   assert.deepEqual(h.calls.ax, []);
   await assert.rejects(h.settings('read', undefined, 'bob'), /重新打开/);
   await assert.rejects(h.mac.settings({ ownerId: 'alice', action: 'unknown' } as never), /重新打开/);

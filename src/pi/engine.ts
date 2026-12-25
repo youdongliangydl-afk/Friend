@@ -1,5 +1,5 @@
 import { assertWorkMode, builtinMode, fullToolMode, modeRemoteAllowed, modeToolChoices } from './mode-types';
-import { compactReadEvidence } from './read-evidence';
+import { compactCheckpointEvidence, compactReadEvidence } from './read-evidence';
 import { GoalProgress } from './goal-progress';
 import { randomUUID } from 'node:crypto';
 import type {
@@ -19,6 +19,7 @@ import { McpManager } from '../mcp/manager';
 import { ToolFailure, waitForHost } from './tool-execution';
 import { createPiTools, permittedInPlan } from './tools';
 import { createWidgetVerifier, widgetModelCheck } from './widget-review';
+import { DeliveryReview } from './completion-review';
 import { AdvisorRuntime } from './advisor-runtime';
 import { codemodeName, workspaceIncludesSessionData } from './codemode';
 import { jobNames } from './job-tools';
@@ -64,6 +65,7 @@ export class PiEngine {
   private session!: AgentSession;
   private readonly tools: ToolDefinition[];
   private readonly advisor?: AdvisorRuntime;
+  private readonly delivery?: DeliveryReview;
   private readonly compression?: Init['compression'];
   private readonly sandboxEnabled: boolean;
   private readonly ptcRecovery: boolean;
@@ -176,12 +178,21 @@ export class PiEngine {
         this.emit,
       );
     }
+    if (init.kind === 'chat' && init.sessionCreated !== undefined && !init.readFiles &&
+        (mode?.id === 'standard' || mode?.id === 'ptc')) {
+      this.delivery = new DeliveryReview(
+        () => this.session,
+        () => this.running && !this.aborting && !this.report && !this.inputs.length && this.workMode === 'normal',
+        (text) => this.redact(text),
+      );
+    }
     const academicSearch = init.academicSearch !== false;
     this.tools = createPiTools({
       workspace: init.workspace,
       readFiles: init.readFiles,
       verifyWidget: init.widgetCheck ? createWidgetVerifier({
         predict:true,
+        canSee: () => this.supportsImages && this.session.model?.input.includes('image') === true,
         owner:()=>this.userEntryId,
         question: () => widgetQuestion(this.session.sessionManager.getBranch(), this.userEntryId),
         probe:(html,signal)=>this.waitForAnswer({type:'remote',id:randomUUID(),name:'show_widget',args:{html}}, signal),
@@ -381,6 +392,7 @@ export class PiEngine {
       engine.system,
       [
         ...(engine.advisor?.extensions ?? []),
+        ...(engine.delivery ? [engine.delivery.extension] : []),
         ...(engine.loopGuard ? [assistantToolLoopExtension(engine.loopGuard)] : []),
       ],
       engine.compression,
@@ -519,7 +531,9 @@ export class PiEngine {
         });
       }
       const effective = transform ? await transform(projected, signal) : projected;
-      return this.sessionCreated === undefined ? effective : compactReadEvidence(effective, this.delegatedReads);
+      if (this.sessionCreated === undefined) return effective;
+      const reads = compactReadEvidence(effective, this.delegatedReads);
+      return this.ptcRecovery ? compactCheckpointEvidence(reads) : reads;
     };
     // Agent listeners are awaited in registration order. The SDK registers its persistence
     // listener before this one, so a failed append cannot acknowledge a queued user input.
@@ -569,6 +583,7 @@ export class PiEngine {
       if (message.role !== 'user') return;
       this.spawnedThisTurn.clear();
       this.userEntryId = entry.id;
+      this.delivery?.begin(entry.id);
       this.taskContext = undefined;
       const index = this.inputIndex(message);
       if (index >= 0) {
@@ -829,6 +844,7 @@ export class PiEngine {
         // Pi processes steering messages first, even if a follow-up with identical text arrived earlier.
         const next = input.mode === 'steer' ? this.inputs.findIndex((i) => i.mode === 'followUp') : -1;
         this.inputs.splice(next < 0 ? this.inputs.length : next, 0, input);
+        this.delivery?.cancel();
         if (input.mode === 'steer') this.advisor?.pauseForCorrection();
         try {
           const queued = this.session[input.mode](input.text, images);
@@ -1072,6 +1088,7 @@ export class PiEngine {
       if (report) {
         this.spawnedThisTurn.clear();
         this.userEntryId = undefined;
+        this.delivery?.begin();
         await this.session.sendCustomMessage(
           { customType: 'forest_child_report', content: report.text, display: false, details: report.id },
           { triggerTurn: true },
@@ -1090,6 +1107,7 @@ export class PiEngine {
         )
           throw Error('待继续的消息已不在当前上下文中，请核对进度。');
         this.userEntryId = last.id;
+        this.delivery?.begin(last.id);
         this.approvalRevision = input.revision;
         if (input.context) this.taskContext = { message: last.message, facts: input.context };
         this.advisor?.beginUser(last.id);
@@ -1135,7 +1153,7 @@ export class PiEngine {
       this.emit({
         type: 'settled',
         aborted,
-        error: this.goalProgress.reason ?? (aborted ? undefined : this.failure),
+        error: this.goalProgress.reason ?? (aborted ? undefined : this.failure ?? this.delivery?.failure),
         ...quota,
         autoCompacted: this.autoCompacted || undefined,
       });
@@ -1218,6 +1236,7 @@ export class PiEngine {
     }
     if (cmd.type === 'abort' || cmd.type === 'close') {
       if (this.running) this.aborting = true;
+      this.delivery?.cancel();
       this.advisor?.finish('主会话已取消，顾问审阅已取消');
       for (const cancel of this.pending.values()) cancel();
       await this.queueLock(async () => {
@@ -1270,6 +1289,7 @@ export class PiEngine {
           this.system,
           [
             ...(this.advisor?.extensions ?? []),
+            ...(this.delivery ? [this.delivery.extension] : []),
             ...(this.loopGuard ? [assistantToolLoopExtension(this.loopGuard)] : []),
           ],
           this.compression,

@@ -224,7 +224,7 @@ try {
   assert.ok(await page.locator('.pi-settings-panel').evaluate((x) => x.scrollWidth <= x.clientWidth + 1));
   await shot('09-narrow');
   await back();
-  await b('Doro助理').click();
+  await b('个人助理').click();
   const a = await eventually(async () => (await snap()).assistantId, '助理未启动');
   await assert.rejects(act({ type: 'advisor', id: a, profileId: profile.id }), /未启用顾问/);
   assert.ok(!(await view(a)).session.advisorProfileId);

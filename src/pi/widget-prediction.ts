@@ -105,3 +105,43 @@ export function predictionConflict(predictions: Prediction[], samples: WidgetSam
       return entries.map((e) => e.text).join('；') + '。请核对输入条件、单位和变化关系，修正公式或说明假设。';
   }
 }
+
+// Verify the conversion independently of the displayed speed or generated code.
+// State labels may disambiguate an option missing from the original question.
+const kmPerHour = /(?<![\d.,])([+-]?\d+(?:\.\d+)?)\s*(?:km\s*\/\s*h(?![a-z])|公里\/小时|千米\/小时)/gi;
+export function speedReadouts(samples: WidgetSample[]) {
+  const rows = samples.map(({ control, text }) => {
+    const matches = [...text.matchAll(kmPerHour)];
+    if (!matches.length || new Set(matches.map((m) => Number(m[1]))).size !== 1) return;
+    const literal = matches[0][1];
+    const actual = Number(literal);
+    if (!Number.isFinite(actual)) return;
+    return {
+      actual,
+      literal,
+      state: { control: control.replace(kmPerHour, '[速度]'), options: text.replace(kmPerHour, '[速度]') },
+    };
+  });
+  if (rows.some((r) => !r) || new Set(rows.map((r) => r?.actual)).size < 2) return;
+  const values = rows.filter((r) => r !== undefined);
+  return {
+    states: values.map((v) => v.state),
+    check(predictions: Prediction[]) {
+      const wrong = new Map<number, string>();
+      for (const [sample, { actual, literal }] of values.entries()) {
+        const rows = predictions.filter((p) => p.sample === sample && p.unit === 'm/s');
+        if (rows.length !== 1) continue;
+        const velocity = rows[0].expected;
+        const tolerance = 0.5 * 10 ** -(literal.split('.')[1]?.length ?? 0) + 1e-7;
+        if (Math.abs(velocity - actual) <= tolerance && Math.abs(3.6 * velocity - actual) > tolerance * 2)
+          wrong.set(actual, literal + ' m/s 应换算为 ' + Number((velocity * 3.6).toPrecision(7)) + ' km/h');
+      }
+      if (wrong.size >= 2)
+        return (
+          '多组速度数值与米/秒一致，但标注为公里/小时。' +
+          [...wrong.values()].join('，') +
+          '。请校对时间和距离单位。'
+        );
+    },
+  };
+}

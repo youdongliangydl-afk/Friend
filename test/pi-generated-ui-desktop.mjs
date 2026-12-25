@@ -120,7 +120,7 @@ async function selectOrdinary(id) {
 }
 async function selectAssistant() {
   if (await button('展开侧栏').isVisible()) await button('展开侧栏').click();
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   return eventually(async () => (await snapshot()).assistantId, '助理未创建');
 }
@@ -290,7 +290,7 @@ try {
   assert.equal(await userCount(assistant), calcUsers);
   await shot('09-calculator-draft', input());
   check(
-    'Doro助理通过真实 show_ui 工具生成测算卡，操作两个原生滑杆即重算两项公式，当前输入与结果填入原草稿且未发送',
+    '个人助理通过真实 show_ui 工具生成测算卡，操作两个原生滑杆即重算两项公式，当前输入与结果填入原草稿且未发送',
   );
 
   await selectOrdinary(ordinary);
@@ -346,7 +346,7 @@ try {
       [],
     );
   }
-  check('实验室开关默认启用，关闭后普通会话及Doro助理下一轮都不再提供展示工具，历史卡片仍可见');
+  check('实验室开关默认启用，关闭后普通会话及个人助理下一轮都不再提供展示工具，历史卡片仍可见');
 
   await client.closeWindow();
   await open();

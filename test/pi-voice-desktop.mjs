@@ -64,7 +64,7 @@ try {
   await shot('01-normal-no-mic');
   result.checks.push('普通模式无麦克风或语音输入按钮');
 
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   await input().waitFor();
   await button('开始语音输入').waitFor();
@@ -87,7 +87,7 @@ try {
   await page.locator('.doro-voice-time').filter({ hasText: '05:00' }).waitFor();
   await shot('02-voice-recording');
   assert.equal(await input().inputValue(), existing, '录音中不应改变草稿');
-  result.checks.push('Doro 助理提供开始、停止、取消语音输入按钮');
+  result.checks.push('个人助理提供开始、停止、取消语音输入按钮');
 
   await button('取消语音输入').click();
   await button('开始语音输入').waitFor();

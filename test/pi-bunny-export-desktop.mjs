@@ -132,7 +132,7 @@ try {
       patch: { desktop: { collapseOnAssistant: false, showAssistantTasks: true } },
     }),
   );
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   const assistantId = await eventually(async () => (await snapshot()).assistantId, '未进入助理主会话');
   const assistant = (await snapshot()).sessions.find((session) => session.id === assistantId);
@@ -395,7 +395,7 @@ try {
   proof.checks.push('普通 chat 仍可通过 /export 导出，且未误显主助理专用菜单按钮');
 
   // Select the assistant again before restarting against the same profile.
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await waitIdle(assistantId);
   await client.closeWindow();
 
@@ -404,7 +404,7 @@ try {
   electron = relaunched.app;
   page.on('pageerror', (error) => proof.errors.push(error.message));
   await input().waitFor();
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   assert.equal(await eventually(async () => (await snapshot()).assistantId, '重启后未进入助理主会话'), assistantId);
   await eventually(

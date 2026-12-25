@@ -164,7 +164,7 @@ try {
   const plan = profiles.find((p) => p.model === 'Friend-Planner'),
     work = profiles.find((p) => p.model === 'Friend-Worker');
   assert.ok(plan && work && plan.status === 'passed' && work.status === 'passed');
-  await b('Doro助理').click();
+  await b('个人助理').click();
   await input().fill('助理草稿，暂不发送。');
   await b('助理设置').click();
   await sel('模型模式').waitFor();
@@ -296,7 +296,7 @@ try {
   );
   await client.closeWindow();
   await launch();
-  if ((await b('助理设置').count()) === 0) await b('Doro助理').click();
+  if ((await b('助理设置').count()) === 0) await b('个人助理').click();
   await b('助理设置').click();
   const reloaded = await owner();
   assert.equal(reloaded.id, aid);

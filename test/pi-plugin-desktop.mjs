@@ -127,7 +127,7 @@ try {
   await act({ type: 'resource', op: 'installSkill' });
   const firstSecret = 'sensitive-fixture-value-a';
   await act({ type: 'resource', op: 'saveMcp', value: mcpConfig(firstSecret) });
-  await b('Doro助理').click();
+  await b('个人助理').click();
   const owner = (await state()).assistantId;
   const ordinary = (await act({ type: 'new' })).id;
   await send(ordinary, 'plugin-ordinary-seed');

@@ -210,7 +210,7 @@ export function DoroToday({
 
   if (day.rows.length === 0 && !showAgenda) {
     return (
-      <section className="doro-today doro-today-empty" aria-label="Doro 今日安排">
+      <section className="doro-today doro-today-empty" aria-label="个人助理今日安排">
         <h2>今天</h2>
         <time>{day.dateLabel}</time>
         <span className="doro-today-empty-status">暂无安排</span>
@@ -228,7 +228,7 @@ export function DoroToday({
   }
 
   return (
-    <section className="doro-today" aria-label="Doro 今日安排">
+    <section className="doro-today" aria-label="个人助理今日安排">
       <header className="doro-today-header">
         <h2>今天</h2>
         <time>{day.dateLabel}</time>

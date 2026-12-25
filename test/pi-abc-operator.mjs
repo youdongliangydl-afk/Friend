@@ -211,12 +211,12 @@ try {
   ({ app, page } = await client.launch());
   await assertHidden('启动后');
 
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).first().click();
+  await page.getByRole('button', { name: '个人助理', exact: true }).first().click();
   await page.locator('.pi-manager-chat').waitFor();
   await assertHidden('打开 Doro 后');
   ownerId = await eventually(
     async () => page.evaluate(async () => (await window.friendPi.snapshot()).assistantId),
-    '应存在 Doro 助理',
+    '应存在 个人助理',
   );
 
   const initial = await readMac();

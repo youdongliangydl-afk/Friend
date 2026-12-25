@@ -103,7 +103,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
     key === 'temporary'
       ? '临时会话'
       : key === 'assistant'
-        ? 'Doro助理'
+        ? '个人助理'
         : sidebarProjectName(organization, key);
   const [limit, setLimit] = useState(40);
   const sessions = useMemo(
@@ -239,7 +239,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
     command('推荐', 'newTask', '新建任务', 'plus', '新建会话');
     command('推荐', 'project', '打开项目文件夹', 'folder', '打开目录');
     command('推荐', 'settings', '打开设置', 'settings', '偏好');
-    if (prefs.assistantEnabled) command('推荐', 'assistant', 'Doro助理', 'smart', 'Doro 事项');
+    if (prefs.assistantEnabled) command('推荐', 'assistant', '个人助理', 'smart', '个人助理 事项');
     command('导航', 'schedule', '定时任务', 'schedule', '计划 日程');
     if (canBack) command('导航', 'back', '后退', 'back');
     if (canForward) command('导航', 'forward', '前进', 'forward');
@@ -385,7 +385,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
           t?.topic,
           t?.title,
           t && related.get(t.matterId)?.title,
-          s.kind === 'assistant' ? 'Doro助理' : undefined,
+          s.kind === 'assistant' ? '个人助理' : undefined,
         )
       )
         continue;
@@ -425,7 +425,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
             group: '助理事项',
             detail: m.goal,
             icon: 'smart',
-            meta: 'Doro助理',
+            meta: '个人助理',
             action: { type: 'matter', id: m.id },
           });
       }

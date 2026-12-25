@@ -396,7 +396,7 @@ export class Secretary {
     if (a.op === 'read') return this.view(owner);
     if (this.active) {
       if (this.pendingSend || (a.op !== 'pause' && a.op !== 'disconnect'))
-        throw Error('Doro 正在处理消息，请稍后再试。');
+        throw Error('个人助理正在处理消息，请稍后再试。');
       this.cancel();
     }
     const current = (this.active = new AbortController());

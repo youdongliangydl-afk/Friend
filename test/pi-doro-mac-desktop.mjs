@@ -38,10 +38,10 @@ const macButton = () => page.getByRole('button', { name: '本机 Mac', exact: tr
 async function start() {
   ({ page, app } = await client.launch());
   await input().waitFor();
-  if (!(await page.locator('.pi-manager-chat').isVisible())) await button('Doro助理').click();
+  if (!(await page.locator('.pi-manager-chat').isVisible())) await button('个人助理').click();
   await button('助理设置').waitFor();
   const snapshot = await state();
-  assert.ok(snapshot.assistantId, '应存在 Doro 助理');
+  assert.ok(snapshot.assistantId, '应存在 个人助理');
   if (id) assert.equal(snapshot.assistantId, id, '重启后助理身份保留');
   id = snapshot.assistantId;
 }

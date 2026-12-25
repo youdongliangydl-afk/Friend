@@ -103,7 +103,7 @@ try {
   client = await isolatedApp(server, executable);
   ({ page } = await client.launch());
   page.on('pageerror', (error) => proof.errors.push(error.message));
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   const owner = await eventually(async () => (await state()).assistantId, '助理未创建');
   const input = page.getByRole('textbox', { name: '输入消息', exact: true });
@@ -130,7 +130,7 @@ try {
   assert.equal(retryStarts, 0, '取消确认不会执行');
   await button('查看原会话', alert()).click();
   await page.locator(`[data-session-id="${failed.sessionId}"] button[aria-current="true"]`).waitFor();
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   proof.checks.push('失败任务在助理聊天显示原会话及重试入口，展开确认、返回均未启动重试');
   await button('任务动态', panel()).click();

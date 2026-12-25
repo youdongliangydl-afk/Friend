@@ -137,9 +137,9 @@ const wait = (predicate, message) =>
 const open = async (offset = 0) => {
   ({ app, page } = await client.launch());
   page.on('pageerror', (e) => proof.rendererErrors.push(e.message));
-  await button('Doro助理').or(button('展开侧栏')).first().waitFor();
+  await button('个人助理').or(button('展开侧栏')).first().waitFor();
   if (await button('展开侧栏').isVisible()) await button('展开侧栏').click();
-  await button('Doro助理').waitFor();
+  await button('个人助理').waitFor();
   await app.evaluate(
     ({ dialog, shell }, paths) => {
       const files = [paths.reference, paths.notes, paths.sheet];
@@ -167,7 +167,7 @@ const enterMaterials = async () => {
 };
 try {
   await open();
-  await button('Doro助理').click();
+  await button('个人助理').click();
   const owner = (await wait((s) => s.assistantId, '助理初始化失败')).assistantId;
   await button('新建事项').click();
   const editor = page.getByRole('dialog', { name: '新建事项', exact: true });
@@ -266,7 +266,7 @@ try {
   step('历史交付预览、Finder 原文件与指定消息位置');
   await client.closeWindow();
   await open(2);
-  await button('Doro助理').click();
+  await button('个人助理').click();
   materials = await enterMaterials();
   await button('视图', materials).click();
   await materials.getByLabel('按任务分组').check();
@@ -469,7 +469,7 @@ try {
   step('批量星标只改差异行，折叠隐藏后选择不恢复，恢复原星标');
   await client.closeWindow();
   await open();
-  await button('Doro助理').click();
+  await button('个人助理').click();
   materials = await enterMaterials();
   await button('仅显示星标资料', materials).click();
   assert.equal(await materials.locator('.pim-row').count(), 1);
@@ -791,7 +791,7 @@ try {
   assert.equal(server.requests.length, libRequestCount);
   step('资料库跨事项按时间不合并，筛选搜索分类星标历史预览定位引用，保留原稿及窄窗与键盘返回');
   if (await button('展开侧栏').isVisible()) await button('展开侧栏').click();
-  await button('Doro助理').click({ button: 'right' });
+  await button('个人助理').click({ button: 'right' });
   await button('初始化助理').click();
   await button('确认初始化', page.getByRole('dialog', { name: '初始化助理' })).click();
   await wait((s) => !!s.assistantId && s.assistantId !== owner && !s.tasks.length, '助理初始化未完成');

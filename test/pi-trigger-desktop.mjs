@@ -66,7 +66,7 @@ async function launch() {
   page.on('pageerror', e => evidence.errors.push(e.message));
   assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isFocused() && !w.isVisible())));
   await page.getByRole('textbox', { name: '输入消息', exact: true }).first().waitFor();
-  if (!(await page.locator('.pi-manager-chat').isVisible())) await b('Doro助理').click();
+  if (!(await page.locator('.pi-manager-chat').isVisible())) await b('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
 }
 async function settings() {

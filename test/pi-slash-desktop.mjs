@@ -471,7 +471,7 @@ try {
       'new session was not created',
     );
     await page.locator(`[data-session-id="${created.id}"] button[aria-current="true"]`).waitFor();
-    await button('Doro助理').click();
+    await button('个人助理').click();
     // The previous ordinary composer is still mounted during the async navigation.
     const bunny = page.locator('.pi-manager-chat').getByRole('textbox', { name: '输入消息', exact: true });
     await bunny.fill('/plan');

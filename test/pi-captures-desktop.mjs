@@ -152,7 +152,7 @@ try {
   await shot('07-restored');
   await b('关闭附件').click();
   step('原生 Pi 请求确实携带两张图片，清理后重启仍可放大发送时的快照');
-  await b('Doro助理').click();
+  await b('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   await pasteImage();
   await clip().first().waitFor();

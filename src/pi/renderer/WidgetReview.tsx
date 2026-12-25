@@ -23,6 +23,31 @@ export function WidgetReview({ review }: { review: WidgetReviewResult }) {
             ))}
           </ul>
         )}
+        {review.visual && (
+          <div className="pi-widget-review-visual">
+            <p className="pi-widget-review-visual-status">
+              {review.visual.status === 'checked'
+                ? '视觉模型核验通过'
+                : review.visual.status === 'limited'
+                  ? '画面仍有待确认项'
+                  : '仅本机布局检查，未验证视觉语义'}
+            </p>
+            <p className="pi-widget-review-visual-scope">
+              已检查
+              {review.visual.widths.length
+                ? review.visual.widths.map((width) => `${width} px`).join('、')
+                : '未记录'}
+              {review.visual.frames > 0 && ' · 已读回 ' + review.visual.frames + ' 张画面'}
+            </p>
+            {review.visual.findings.length > 0 && (
+              <ul>
+                {review.visual.findings.map((finding, index) => (
+                  <li key={index}>{finding}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </div>
     </details>
   );

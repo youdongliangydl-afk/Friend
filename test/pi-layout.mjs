@@ -96,7 +96,7 @@ try {
   result.compositionEvent = true;
   await check('chat', 1920, 1080);
   await check('chat', 1280, 800);
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await button('展开侧栏').waitFor();
   await panel.waitFor();
   await check('assistant', 1280, 800);

@@ -51,7 +51,7 @@ const until = async (test, seconds) => {
 };
 try {
   ({ page } = await client.launch());
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).click();
+  await page.getByRole('button', { name: '个人助理', exact: true }).click();
   await page.locator('section[aria-label="我的事项"]').waitFor();
   assert.equal((await state()).tasks.length, 0);
   await send(

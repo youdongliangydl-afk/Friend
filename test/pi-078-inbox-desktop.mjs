@@ -62,7 +62,7 @@ async function start() {
     ),
   );
   await page.getByRole('textbox', { name: '输入消息', exact: true }).first().waitFor();
-  if (!(await page.locator('.pi-manager-chat').isVisible())) await b('Doro助理').click();
+  if (!(await page.locator('.pi-manager-chat').isVisible())) await b('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   await page.locator('.secretary-title-button').first().click();
 }

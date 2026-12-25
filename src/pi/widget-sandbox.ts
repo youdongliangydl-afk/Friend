@@ -1,5 +1,6 @@
 import { MessageChannelMain, protocol, session, type WebContents } from 'electron';
-import { widgetURL, widgetLimit, widgetSamples, type WidgetSpec } from './widget';
+import { widgetURL, widgetLimit, widgetProbe, type WidgetSpec } from './widget';
+import { inspectWidgetLayout } from './widget-layout';
 import { captureWidget } from './widget-snapshot';
 import { bootCard } from './widget-runtime';
 
@@ -32,7 +33,7 @@ function cardShell() {
     '@media(prefers-reduced-motion:reduce){*{animation-play-state:paused!important}}' +
     '</style></head><body><script>(' +
     bootCard.toString() +
-    ')(' + captureWidget.toString() + ')</script></body></html>'
+    ')(' + captureWidget.toString() + ',' + inspectWidgetLayout.toString() + ')</script></body></html>'
   );
 }
 
@@ -80,7 +81,7 @@ export async function testCard(contents: WebContents | undefined, html: string, 
   try {
     const status = await new Promise<unknown>((resolve, reject) => {
       const abort = () => end('cancel');
-      const timer = setTimeout(() => end('timeout'), 5000);
+      const timer = setTimeout(() => end('timeout'), 7200);
       function end(result: unknown) {
         clearTimeout(timer);
         signal.removeEventListener('abort', abort);
@@ -97,20 +98,25 @@ export async function testCard(contents: WebContents | undefined, html: string, 
         reject(err);
       }
     });
-    if (Array.isArray(status)) return widgetSamples(status);
+    if (status && typeof status === 'object' && 'samples' in status) return widgetProbe(status);
     signal.throwIfAborted();
+    const report = status && typeof status === 'object' && 'error' in status ? status : undefined;
+    const kind = report?.error ?? status;
+    const detail = report && 'detail' in report && typeof report.detail === 'string'
+      ? report.detail.slice(0, 120).replace(/[\p{Cc}\p{Cf}]/gu, ' ') : '';
     const cause =
-      status === 'inert'
+      kind === 'inert'
         ? '滑块变化后没有观察到任何内容更新，请绑定 input 事件并同步更新数值或图形'
-        : status === 'syntax'
+        : kind === 'syntax'
           ? '脚本有语法错误或代码未写完'
-          : status === 'reference'
+          : kind === 'reference'
             ? '脚本引用了未定义变量'
-            : status === 'timeout'
+            : kind === 'timeout'
               ? '初始化超时'
               : '视图初始化报错或为空';
     throw Error(
-      cause + '。未交付。请简化到必要控件、简洁图形和完整脚本，修复后重新调用，仍失败则提供文字解释。',
+      cause + (detail ? '。沙箱报错 ' + JSON.stringify(detail) : '') +
+        '。请先修复具体报错，核对 DOM 元素 ID、变量名与数组下标，保持脚本完整。',
     );
   } finally {
     port1.close();

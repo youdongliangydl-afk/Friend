@@ -19,7 +19,7 @@ const proof = {
 const check = (text) => proof.checks.push(text);
 const observe = (stage, ids) => proof.observations.push({ stage, count: ids.length, ids });
 const ORDINARY = '预载普通会话6281',
-  ASSISTANT = 'Doro助理';
+  ASSISTANT = '个人助理';
 const EXECUTE = '助理执行验证6281。',
   ANSWER = '助理回复完成6281。';
 const executionGate = deferred();

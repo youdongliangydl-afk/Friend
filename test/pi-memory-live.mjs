@@ -100,8 +100,8 @@ try {
   assert.ok(after.includes(next) && !after.includes(mark));
   check('在设置中编辑后第三个会话只回答新值');
   await page.screenshot({ path: join(out, '04-updated.png'), scale: 'css' });
-  await page.getByRole('button',{name:'Doro助理',exact:true}).click();
-  const owner=await eventually(async()=>(await state()).assistantId,'找不到Doro助理');
+  await page.getByRole('button',{name:'个人助理',exact:true}).click();
+  const owner=await eventually(async()=>(await state()).assistantId,'找不到个人助理');
   const recalled=await send(owner,'请用 doro_recall 查找「周报标题前缀」这个偏好，告诉我现在用什么前缀。只回答原文，不要新增记忆。');
   assert.ok(recalled.includes(next) && !recalled.includes(mark));
   assert.ok((await view(owner)).messages.some(m=>m.tool==='doro_recall' && !m.error && m.text.includes(next)));

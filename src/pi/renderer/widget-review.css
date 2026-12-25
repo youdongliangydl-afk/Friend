@@ -41,6 +41,17 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.pi-widget-review-visual {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid currentColor;
+}
+.pi-widget-review-visual-status {
+  color: var(--pi-ink);
+}
+.pi-widget-review-details .pi-widget-review-visual-scope {
+  margin-top: 2px;
+}
 @media (max-width: 480px) {
   .pi-widget-review-details {
     padding-left: 15px;

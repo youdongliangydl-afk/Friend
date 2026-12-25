@@ -281,7 +281,7 @@ export class Manager implements HostExtension {
       arg.ownerId !== this.managerId ||
       !['choose', 'read', 'disconnect'].includes(arg.action)
     )
-      throw Error('请重新打开 Doro助理设置。');
+      throw Error('请重新打开个人助理设置。');
     const owner = arg.ownerId;
     const current = () =>
       !this.closed && !this.resetting && this.managerId === owner && this.assistantEnabled;
@@ -403,8 +403,8 @@ export class Manager implements HostExtension {
     this.briefs.inboxDue = owner=>this.secretary.due(owner);
     this.managerId = host.catalog.list().find((s) => s.kind === 'assistant')?.id;
     const existing = this.managerId && host.catalog.sessions.get(this.managerId);
-    if (existing && existing.title === '我的助理') {
-      existing.title = 'Doro助理';
+    if (existing && ['我的助理', 'Doro助理', 'Doro 助理'].includes(existing.title)) {
+      existing.title = '个人助理';
       host.catalog.save(existing);
     }
     for (const row of this.db.prepare('SELECT data FROM assignments').all()) {
@@ -525,7 +525,7 @@ export class Manager implements HostExtension {
   }
   private ensureOwner() {
     if (this.managerId) return this.managerId;
-    this.managerId = this.host.create({ kind: 'assistant', title: 'Doro助理' }).id;
+    this.managerId = this.host.create({ kind: 'assistant', title: '个人助理' }).id;
     return this.managerId;
   }
   private validateAssignmentModel(binding: NonNullable<Session['assignmentModel']>) {

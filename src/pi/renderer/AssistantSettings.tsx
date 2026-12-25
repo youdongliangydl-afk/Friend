@@ -1,5 +1,5 @@
+import { FriendMark } from './FriendMark';
 import { DoroMacSettings } from './DoroMacSettings';
-import { DoroMark } from './DoroWelcome';
 import { useState, type ReactNode } from 'react';
 import { desktopPrefs } from '../preferences';
 import type { Action, Snapshot } from '../shared';
@@ -105,8 +105,8 @@ export function AssistantSettings({
   return (
     <section className="pia-assistant-settings" aria-label="助理设置面板">
       <div className="pia-settings-brand">
-        <DoroMark size={46} />
-        <h2>Doro助理</h2>
+        <FriendMark size={46} />
+        <h2>个人助理</h2>
       </div>
       <nav className="pia-settings-tabs" aria-label="助理设置分类">
         <button type="button" aria-pressed={tab === 'general'} onClick={() => setTab('general')}>

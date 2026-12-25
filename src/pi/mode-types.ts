@@ -28,7 +28,7 @@ export const builtinModes: readonly AgentMode[] = [
     version: 1,
     description: '保留标准工具，支持在 Pi 沙箱中批量查询和处理数据。',
     prompt: [
-      '明确要求子任务分工时先委派，避免用沙箱预读。无需委派的独立操作直接调用对应工具。多份文件的顶层 JSON 字段提取、整数合计或字面计数，优先一次 ptc_checkpoint，先核对范围和 totals。已获得完整回执不再调用 codemode 重算。',
+      '明确要求子任务分工时先委派，避免用沙箱预读。无需委派的独立操作直接调用对应工具。多份文件的顶层 JSON 字段提取、整数合计或字面计数，优先一次 ptc_checkpoint，先核对范围和 totals。已获得完整回执不再调用 codemode 重算。count 统一传原生数组。复核某个词时，从上次 countedLiterals 原样复制到单元素数组中，不做字符串序列化。仅在用户明确要求时匹配引号。',
       '若已有子任务回执，直接引用结果，复杂计算仅传入已核实的数据，不重复读取。其余批量任务按需使用 codemode。',
       '把读取、解析、计算、校验放进一次 Pi 沙箱调用。读取 JSON 用 const data = await readJsonBatch(paths)，直接得到按顺序解析后的值数组，无需再次解析。tools.read、list、grep 的返回值都是 JSON 字符串，先解析再取字段。读文本使用 const file = JSON.parse(await tools.read({path})); const body = file.content; 若文件本身是 JSON，再用 JSON.parse(body)。',
       '覆盖完整数据集，检查是否存在 truncated 或遗漏的输入。仅返回所需的结果与必要校验信息。已核实的结果不重复查询。',

@@ -1,11 +1,11 @@
-import { DoroMark } from './DoroWelcome';
+import { FriendMark } from './FriendMark';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { desktopPrefs } from '../preferences';
 import { getAgentProfiles } from '../agent-profiles';
 import { shortcutLabel, type ShortcutId } from '../shortcuts';
 import type { Session, Snapshot, Task } from '../shared';
-import { type Act, FriendMark } from './Conversation';
+import { type Act } from './Conversation';
 import { groupTasksByMatter, matterLabel } from './assistant-desk';
 import { SidebarMenu } from './SidebarMenu';
 import { SessionCopyMenu } from './SessionCopyMenu';
@@ -800,13 +800,13 @@ export function WorkspaceSidebar({
           >
             <button
               className="pi-nav-button"
-              aria-label="Doro助理"
-              title={hint('Doro助理', 'assistant')}
+              aria-label="个人助理"
+              title={hint('个人助理', 'assistant')}
               aria-current={selectedId === assistant?.id && !!assistant}
               onClick={onAssistant}
             >
-              <DoroMark size={16} />
-              <span className="pi-label">Doro助理</span>
+              <FriendMark size={16} />
+              <span className="pi-label">个人助理</span>
               {tasksWaiting > 0 && <span className="pi-task-count">{tasksWaiting}</span>}
             </button>
             <button

@@ -33,7 +33,7 @@ try {
     );
     await p.screenshot({ path: join(dir, label + '.png'), scale: 'css', animations: 'disabled' });
   };
-  await b('Doro助理').click();
+  await b('个人助理').click();
   await b('新建事项').waitFor();
   for (const [width, height, mode] of [
     [640, 520, 'light'],

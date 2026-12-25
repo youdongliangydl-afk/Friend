@@ -103,7 +103,7 @@ try {
   }
   assert.equal(await button('打开系统通知设置').count(), 0);
   await page.keyboard.press('Escape');
-  await menu('Doro助理');
+  await menu('个人助理');
   await button('新建事项').waitFor();
   await menu('设置');
   await page.getByLabel('启动时打开', { exact: true }).waitFor();

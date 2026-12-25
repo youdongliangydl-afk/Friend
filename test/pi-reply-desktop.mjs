@@ -180,7 +180,7 @@ try {
   assert.equal(child.permission, 'ask');
   await shot('03-child-agent');
   proof.checks.push('独立 Pi 子任务获取模板，保持独立授权');
-  await b('Doro助理').click();
+  await b('个人助理').click();
   const owner = await eventually(async () => (await state()).assistantId, '助理未创建');
   await send(owner, '列出现有资料', '资料已分成两个环节。');
   await input().fill('再说明周五安排');

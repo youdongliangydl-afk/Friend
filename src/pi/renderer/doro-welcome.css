@@ -1,8 +1,6 @@
 .doro-welcome {
   --doro-friend: #14664f;
   --doro-mint: #dff4eb;
-  --doro-leaf: #58a381;
-  --doro-cheek: #91c7ae;
   --doro-button: #fff;
   --doro-border: #dce8e2;
   width: 100%;
@@ -16,60 +14,6 @@
   gap: clamp(26px, 5vh, 44px);
   color: var(--pi-ink);
   font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
-}
-
-.doro-mark {
-  display: block;
-  flex: none;
-  overflow: visible;
-}
-
-.doro-mark__body {
-  fill: var(--doro-mint, #dff4eb);
-}
-
-.doro-mark__leaf--left {
-  fill: var(--doro-leaf, #58a381);
-}
-
-.doro-mark__leaf--right {
-  fill: var(--doro-friend, #14664f);
-}
-
-.doro-mark__eye {
-  fill: var(--doro-friend, #14664f);
-}
-
-.doro-mark__vein,
-.doro-mark__mouth {
-  fill: none;
-  stroke: var(--doro-friend, #14664f);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.doro-mark__vein {
-  stroke-width: 1.5;
-  opacity: 0.65;
-}
-
-.doro-mark__mouth {
-  stroke-width: 1.8;
-}
-
-.doro-mark__shine {
-  fill: none;
-  stroke: #fff;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  opacity: 0.65;
-}
-
-.doro-mark__cheeks {
-  fill: none;
-  stroke: var(--doro-cheek, #91c7ae);
-  stroke-width: 2;
-  stroke-linecap: round;
 }
 
 .doro-welcome__identity {
@@ -191,9 +135,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .doro-welcome {
     --doro-mint: #294f43;
-    --doro-leaf: #78b496;
     --doro-friend: #14664f;
-    --doro-cheek: #64947f;
     --doro-button: var(--pi-paper);
     --doro-border: #3b4741;
   }
@@ -201,9 +143,7 @@
 
 :root[data-theme='dark'] .doro-welcome {
   --doro-mint: #294f43;
-  --doro-leaf: #78b496;
   --doro-friend: #14664f;
-  --doro-cheek: #64947f;
   --doro-button: var(--pi-paper);
   --doro-border: #3b4741;
 }

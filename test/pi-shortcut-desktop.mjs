@@ -297,7 +297,7 @@ try {
   });
   await step('防误触重置、主题与窄屏布局', async () => {
     await keys();
-    await button('添加打开Doro助理快捷键').click();
+    await button('添加打开个人助理快捷键').click();
     await page.locator('.pi-shortcut-recording').evaluate((element) =>
       element.dispatchEvent(
         new KeyboardEvent('keydown', {
@@ -324,7 +324,7 @@ try {
     );
     await eventually(async () => (await prefs()).theme === 'dark', '深色主题未保存');
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(720, 680));
-    await page.locator('[data-pref-anchor="打开Doro助理"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-pref-anchor="打开个人助理"]').scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(output, '02-shortcut-narrow-dark.png') });
     assert.equal(
       await page

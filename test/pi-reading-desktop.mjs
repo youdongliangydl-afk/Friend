@@ -155,7 +155,7 @@ try {
   await page.evaluate(() =>
     window.friendPi.act({ type: 'settings', patch: { desktop: { theme: 'light', fontSize: 14 } } }),
   );
-  await button('Doro助理').click();
+  await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   await send('安排一项活动报名核对。');
   const chat = page.locator('.pi-manager-chat');

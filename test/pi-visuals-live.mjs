@@ -102,7 +102,7 @@ try {
   await table.evaluate((e) => e.scrollIntoView({ block: 'center' }));
   await shot('01-workspace');
   run.checks.push('真实主模型在 Pi 原生沙箱读取三份文件，批号和全部数据吻合，切换柱状图');
-  await page.getByRole('button', { name: 'Doro助理', exact: true }).click();
+  await page.getByRole('button', { name: '个人助理', exact: true }).click();
   await page.locator('.pi-manager-chat').waitFor();
   const aid = (await snap()).assistantId;
   const calc = await submit(

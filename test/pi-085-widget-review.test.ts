@@ -273,3 +273,37 @@ test('an incorrect blind estimate alone cannot veto actual settings and matching
   assert.equal(reviewNumber('1/0', 0), undefined);
   assert.equal(reviewNumber('alert(1)', 1), undefined);
 });
+
+test('two measurements in m/s labelled as km/h require correction even when a reviewer would accept them', async () => {
+  const check = (a: string, b: string) =>
+    createWidgetVerifier({
+      ...base,
+      predict: true,
+      probe: async () => [
+        { control: '60 rpm', text: '18 T 速度 ' + a + ' km/h' },
+        { control: '90 rpm', text: '18 T 速度 ' + b + ' km/h' },
+      ],
+      complete: async ({ data }) => {
+        const v = JSON.parse(data);
+        if (v.blind) {
+          assert(v.samples[0].options.includes('18 T'));
+          assert(!data.includes(a + ' km/h'));
+          return reply({
+            values: [60, 90].map((rpm, sample) => ({
+              sample,
+              expected: rpm,
+              unit: 'm/s',
+              formula: '42/18*' + rpm + '*2.1/60',
+            })),
+          });
+        }
+        return reply({
+          ...obj,
+          observed: a,
+          comparisons: [a, b].map((shown, sample) => ({ sample, shown, expected: Number(shown) })),
+        });
+      },
+    })(card, signal);
+  await assert.rejects(check('4.90', '7.35'), /17\.64.*26\.46/);
+  assert.equal((await check('17.64', '26.46')).review.status, 'checked');
+});

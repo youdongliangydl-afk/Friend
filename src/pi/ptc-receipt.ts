@@ -8,7 +8,7 @@ const MAX_PATH_CHARS = 1000;
 const MAX_VALUE_CHARS = 500;
 const MAX_COUNT = 10_000_000;
 const UNSAFE_PATH_LABEL = '(不安全路径)';
-const RESULT_KEYS = ['items', 'totals', 'countedLiterals', 'succeeded', 'failed', 'cached', 'elapsedMs'];
+const RESULT_KEYS = ['items', 'totals', 'countedLiterals', 'relatedCount', 'succeeded', 'failed', 'cached', 'elapsedMs'];
 
 export type Scalar = string | number | boolean | null;
 export type CheckpointItem =
@@ -28,6 +28,7 @@ type CheckpointResult = {
   totals?: ReturnType<typeof checkpointTotals>;
   items: CheckpointItem[];
   countedLiterals?: string[];
+  relatedCount?: {literal:string; hits:number[]; cached:number};
   succeeded: number;
   failed: number;
   cached: number;
@@ -227,6 +228,19 @@ export function parseCheckpoint(message: Message): CheckpointResult | undefined 
   ) {
     return undefined;
   }
+  let relatedCount: CheckpointResult['relatedCount'];
+  if (result.relatedCount !== undefined) {
+    const hint = record(result.relatedCount);
+    const original = countedLiterals?.[0];
+    if (!hint || !original || !boundedText(hint.literal, 200) || !Array.isArray(hint.hits) ||
+        !onlyKeys(hint, ['literal','hits','cached','note']) ||
+        hint.hits.length !== items.length || hint.cached !== items.length ||
+        !hint.hits.every(validCount) || countedLiterals?.length !== 1 ||
+        !items.every(item => item.ok && (('hits' in item && item.hits === 0) ||
+          ('counts' in item && item.counts.length === 1 && item.counts[0] === 0))) ||
+        !['""', "''",'“”','‘’','「」','『』'].some(pair=>original===pair[0]+hint.literal+pair[1])) return;
+    relatedCount = { literal:hint.literal,hits:hint.hits,cached:items.length };
+  }
   // Totals are derived, never trust the value of an imported or damaged transcript.
   const totals = result.totals === undefined ? undefined : checkpointTotals(items);
   if (result.totals !== undefined && JSON.stringify(totals) !== JSON.stringify(result.totals)) return undefined;
@@ -234,6 +248,7 @@ export function parseCheckpoint(message: Message): CheckpointResult | undefined 
     items,
     ...(totals && { totals }),
     ...(countedLiterals ? { countedLiterals } : {}),
+    ...(relatedCount && {relatedCount}),
     succeeded,
     failed: items.length - succeeded,
     cached,
