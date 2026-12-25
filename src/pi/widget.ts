@@ -86,6 +86,7 @@ export type WidgetFrameCheck = {
   warnings: string[];
   drawing?: number[];
   shapeChanged?: boolean;
+  angle?: { corner: number; shown: number; drawn: number };
   vectors?: { id: string; stroke: string; dx: number; dy: number }[];
   references?: WidgetFrameCheck['vectors'];
   image?: { jpeg: string; marker: string; blank: boolean };
@@ -121,6 +122,10 @@ export function widgetProbe(raw: unknown): WidgetProbe {
       )
         view.drawing = row.drawing.slice();
       if (typeof row.shapeChanged === 'boolean') view.shapeChanged = row.shapeChanged;
+      const angle = row.angle;
+      if (angle && Number.isInteger(angle.corner) && angle.corner >= 0 && angle.corner < 144 &&
+          [angle.shown, angle.drawn].every(n => Number.isFinite(n) && n > 0 && n < 90))
+        view.angle = { corner: angle.corner, shown: angle.shown, drawn: angle.drawn };
       for (const key of ['vectors', 'references'] as const) {
         const lines = row[key];
         if (!Array.isArray(lines)) continue;

@@ -19,6 +19,7 @@ import {
   inspectVisualResponse,
   relationIssues,
   relationPrompt,
+  sampledAngleIssue,
   visualPrompt,
 } from './widget-visual';
 import { widgetProbe, type WidgetSample, type WidgetSpec, type WidgetReviewResult } from './widget';
@@ -349,6 +350,8 @@ export function createWidgetVerifier(deps: Dependencies): WidgetVerifier {
     const issues = widgetMathIssues(samples.map((s) => s.text));
     if (issues.length) reject(issues.join('；'));
     const question = deps.question();
+    const angleIssue = sampledAngleIssue(views, question, samples.map(s => s.text).join('\n'));
+    if (angleIssue) reject(angleIssue);
     const productIssue = printedProductIssue(samples, question);
     if (productIssue) reject(productIssue);
     const attempts = failures + 1;

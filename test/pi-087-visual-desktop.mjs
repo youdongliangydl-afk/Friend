@@ -68,6 +68,11 @@ const cases = [
     '<div><button class="on">档 1</button><button onclick="document.getElementById(\'second\').setAttribute(\'x\',20)">档 2</button></div><svg width="240" height="70"><text x="18" y="26">结果甲</text><text id="second" x="160" y="26">结果乙</text></svg>',
     /文字重叠/,
   ],
+  [
+    '倾角标签和三角形边线均联动但角度不符',
+    '<input id="s" type="range" min="30" max="80" value="30" oninput="document.getElementById(\'angle\').textContent=this.value+\'°\';document.getElementById(\'face\').setAttribute(\'points\',\'10,170 310,170 310,\'+(170-2*this.value))"><svg viewBox="0 0 320 180" width="320" height="180"><polygon id="face" points="10,170 310,170 310,110" fill="#ddd"/><text id="angle" x="62" y="168" font-size="10">30°</text></svg>',
+    /三角形同一顶点.*画面边线实测/,
+  ],
 ];
 const corrected =
   '<div style="padding:12px"><h3>核对完毕</h3><svg width="260" height="90"><rect width="230" height="80" fill="white"/><text x="18" y="35" stroke="white">收入</text><text x="18" y="35">收入</text><text x="150" y="35">支出</text><rect width="230" height="80" fill="blue" opacity="0.15"/></svg></div>';

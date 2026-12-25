@@ -366,6 +366,50 @@ export function bootCard(snapshot: typeof captureWidget, inspect: typeof inspect
           }
           return vectors;
         }
+        function labelledCorner(svg: SVGSVGElement) {
+          const texts = svg.querySelectorAll('text');
+          const polygons = svg.querySelectorAll('polygon');
+          if (texts.length > 80 || polygons.length > 48) return;
+          const marks = Array.from(texts).filter(el =>
+            /^\s*(?:[θΘαβγ∠]\s*[=:＝]?\s*)?\d{1,2}(?:\.\d+)?\s*°\s*$/.test(el.textContent ?? '') &&
+            el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+          if (marks.length !== 1) return;
+          const mark = marks[0].getBoundingClientRect();
+          if (!mark.width || !mark.height) return;
+          const x = mark.x + mark.width / 2, y = mark.y + mark.height / 2;
+          const shown = Number(marks[0].textContent!.match(/\d+(?:\.\d+)?/)![0]);
+          const measured = [];
+          for (const [i, polygon] of Array.from(polygons).entries()) {
+            if (polygon.points.length !== 3 || polygon.closest('defs,marker,clipPath,mask,symbol') ||
+                getComputedStyle(polygon).visibility !== 'visible') continue;
+            const bounds = polygon.getBoundingClientRect();
+            if (bounds.width < 44 || bounds.height < 24) continue;
+            const matrix = polygon.getScreenCTM();
+            if (!matrix) continue;
+            // Unequal axis scales (e.g. a plotted graph) distort screen angles.
+            const sx = Math.hypot(matrix.a, matrix.b), sy = Math.hypot(matrix.c, matrix.d);
+            if (!sx || !sy || Math.abs(sx/sy-1) > .01 ||
+                Math.abs(matrix.a*matrix.c + matrix.b*matrix.d) > .01*sx*sy) continue;
+            const points = Array.from(polygon.points, p => p.matrixTransform(matrix));
+            const [a,b,c] = points;
+            const det = (b.y-c.y)*(a.x-c.x) + (c.x-b.x)*(a.y-c.y);
+            if (Math.abs(det) < 800) continue;
+            // Barycentric weights identify an interior label close to just one vertex.
+            const wa = ((b.y-c.y)*(x-c.x) + (c.x-b.x)*(y-c.y)) / det;
+            const wb = ((c.y-a.y)*(x-c.x) + (a.x-c.x)*(y-c.y)) / det;
+            const weights = [wa, wb, 1-wa-wb];
+            if (Math.min(...weights) < -0.015 || Math.max(...weights) < 0.68) continue;
+            const vertex = weights.indexOf(Math.max(...weights));
+            const angles = points.map((p, j) => {
+              const q = points[(j+1)%3], r = points[(j+2)%3];
+              const qx = q.x-p.x, qy = q.y-p.y, rx = r.x-p.x, ry = r.y-p.y;
+              return Math.atan2(Math.abs(qx*ry-qy*rx), qx*rx+qy*ry) * 180 / Math.PI;
+            });
+            if (angles[vertex] >= 89 || !angles.some(angle => Math.abs(angle-90) < 1)) continue;
+            measured.push({ corner: 3*i+vertex, shown, drawn: Number(angles[vertex].toFixed(2)) });
+          }
+          return measured.length === 1 ? measured[0] : undefined;
+        }
         async function observe(withImage: boolean) {
           try {
             const layout = inspect();
@@ -376,6 +420,7 @@ export function bootCard(snapshot: typeof captureWidget, inspect: typeof inspect
             if(roots.length===1 && roots[0].hasAttribute('viewBox')){
               const svg=roots[0], box=svg.viewBox.baseVal, bounds=svg.getBBox();
               view.drawing=[box.x,box.y,box.width,box.height,bounds.x,bounds.y,bounds.width,bounds.height];
+              view.angle = labelledCorner(svg);
               if (withImage) {
                 try {
                   view.vectors = lineVectors(svg);

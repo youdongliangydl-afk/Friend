@@ -4,7 +4,7 @@ import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { patchWidgetScript } from '../src/pi/widget-script';
 import { fitWidget } from '../src/pi/widget-fit';
 import { createWidgetVerifier, readWidgetVerdict } from '../src/pi/widget-review';
-import { inspectVisualResponse, measuredVectors, relationIssues } from '../src/pi/widget-visual';
+import { inspectVisualResponse, measuredVectors, relationIssues, sampledAngleIssue } from '../src/pi/widget-visual';
 import { editRejectedWidget, readWidget, widgetProbe } from '../src/pi/widget';
 import { checkWidgetClaims, widgetClaims } from '../src/pi/widget-claims';
 import { reviewNumber } from '../src/pi/widget-prediction';
@@ -30,6 +30,20 @@ test('independent directional constraints follow the actual (possibly mirrored) 
   assert.equal(check(51, -30, -90, 52).length, 0);
   assert.equal(check(-51, -30, 90, 52).length, 0);
   assert.equal(check(-51, -2, 90, 0).length, 0);
+});
+
+test('a drawn corner must disagree with a changing degree label in two comparable states', () => {
+  const view = (shown: number, drawn: number, corner = 0, width = 680) => ({
+    width, issues: [], warnings: [], angle: { corner, shown, drawn },
+  });
+  const first = view(31,20.63), second = view(50,29.24);
+  const check = (next: typeof second, note = '') => sampledAngleIssue([first,next], '调节角度', note);
+  assert.match(check(second)!, /31° 和 50°.*20\.63° 和 29\.24°/);
+  assert.equal(check(view(50,50)), undefined);
+  assert.equal(check(view(50,29.24,1)), undefined);
+  assert.equal(check(view(50,29.24,0,360)), undefined);
+  assert.equal(check(first), undefined);
+  assert.equal(check(second, '示意图未按比例绘制'), undefined);
 });
 
 test('partial repairs replace exact disjoint spans on the current rejected card and validate the result', () => {

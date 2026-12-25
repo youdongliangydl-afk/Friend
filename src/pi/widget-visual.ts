@@ -13,6 +13,20 @@ export const visualPrompt = [
   '只返回 JSON {"frames":[{"marker":"四位数字","observation":"一条具体可见证据","directions":[{"subject":"图中箭头名称","expected":"应有方向","shown":"实测方向"}],"defects":[],"verdict":"pass|fix|uncertain"}]}。defects 仅列出确定错误，每个错误用一句短话描述位置与改法，最多三条，无明确错误时留空数组。按输入顺序每图一项。只要 observation 指出可见内容被截断、遮挡、文字缺失或方向错误，就必须用 fix 并指出具体位置和纠正方向，证据不足用 uncertain。',
 ].join('\n');
 
+export function sampledAngleIssue(views: WidgetFrameCheck[], question: string, visibleText: string) {
+  const first = views[0]?.angle;
+  if (!first || /(?:未|非|不|没有)按比例|(?:not (?:drawn )?to scale)/i.test(question + '\n' + visibleText)) return;
+  const error = first.shown - first.drawn;
+  if (Math.abs(error) < 5) return;
+  for (const view of views.slice(1)) {
+    const next = view.angle;
+    if (view.width !== views[0].width || !next || next.corner !== first.corner ||
+        Math.abs(first.shown - next.shown) < 1 || Math.abs(first.drawn - next.drawn) < 1) continue;
+    if ((next.shown - next.drawn) * Math.sign(error) < 5) continue;
+    return `三角形同一顶点在两组参数下标为 ${first.shown}° 和 ${next.shown}°，按画面边线实测约为 ${first.drawn}° 和 ${next.drawn}°。请用同一角度计算顶点、附着物和标注，或明确注明图未按比例绘制。`;
+  }
+}
+
 export function layoutReview(views: WidgetFrameCheck[]) {
   const widths = [...new Set(views.map((v) => v.width))];
   const severe = views.flatMap((v) => v.issues.map((issue) => v.width + ' px · ' + issue));
