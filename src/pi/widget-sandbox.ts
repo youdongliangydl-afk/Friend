@@ -1,5 +1,6 @@
 import { MessageChannelMain, protocol, session, type WebContents } from 'electron';
 import { widgetURL, widgetLimit, widgetSamples, type WidgetSpec } from './widget';
+import { captureWidget } from './widget-snapshot';
 import { bootCard } from './widget-runtime';
 
 const scheme = 'friend-widget';
@@ -31,7 +32,7 @@ function cardShell() {
     '@media(prefers-reduced-motion:reduce){*{animation-play-state:paused!important}}' +
     '</style></head><body><script>(' +
     bootCard.toString() +
-    ')()</script></body></html>'
+    ')(' + captureWidget.toString() + ')</script></body></html>'
   );
 }
 

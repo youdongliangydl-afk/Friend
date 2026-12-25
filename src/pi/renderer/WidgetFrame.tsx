@@ -1,8 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { widgetURL, type WidgetSpec } from '../widget';
 
 const prefix = 'friend.widget.v1:';
-type State = { ready: boolean; error?: string; selection?: string };
+type State = { ready: boolean; error?: string; selection?: string; hasSVG?: boolean };
+type Capture = (format: 'controls' | 'png' | 'svg') => Promise<{
+  image?: unknown;
+  values?: Saved;
+  selection?: string;
+}>;
+export type WidgetCapture = RefObject<Capture | null>;
 type Saved = [string, string][];
 
 function controls(data: unknown): Saved {
@@ -42,6 +48,7 @@ export function WidgetFrame({
   storageKey,
   reset,
   expanded,
+  capture,
   onState,
   onEscape,
 }: {
@@ -49,6 +56,7 @@ export function WidgetFrame({
   storageKey: string;
   reset: number;
   expanded: boolean;
+  capture: WidgetCapture;
   onState: (state: State) => void;
   onEscape: () => void;
 }) {
@@ -70,7 +78,24 @@ export function WidgetFrame({
     systemTheme.addEventListener('change', sync);
     const themeObserver = new MutationObserver(sync);
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    let pending:
+      | {
+          id: string;
+          resolve: (value: Awaited<ReturnType<Capture>>) => void;
+          reject: (error: Error) => void;
+          timer: number;
+        }
+      | undefined;
+    function finish(error?: Error, result?: Awaited<ReturnType<Capture>>) {
+      if (!pending) return;
+      window.clearTimeout(pending.timer);
+      const action = pending;
+      pending = undefined;
+      if (result) action.resolve(result);
+      else action.reject(error ?? Error('视图已关闭'));
+    }
     function fail() {
+      finish();
       port?.close();
       window.clearTimeout(timeout);
       onState({ ready: false, error: 'render' });
@@ -80,7 +105,21 @@ export function WidgetFrame({
       if (!frame.contentWindow || port) return;
       const channel = new MessageChannel();
       port = channel.port1;
+      capture.current = (format) =>
+        new Promise((resolve, reject) => {
+          if (!complete || pending) return reject(Error('请稍后重试'));
+          const id = crypto.randomUUID();
+          const timer = window.setTimeout(() => finish(Error('获取画面超时，请重试')), 8000);
+          pending = { id, resolve, reject, timer };
+          port?.postMessage({ request: id, format });
+        });
       port.onmessage = ({ data }) => {
+        if (data?.type === 'image') {
+          if (!pending || data.request !== pending.id) return;
+          if (!data.image)
+            return finish(Error(data.tooLarge ? '图片过大，请保存交互网页' : '未能获取画面，请重试'));
+          return finish(undefined, { image: data.image });
+        }
         if (data?.type === 'escape') return escape.current();
         if (data?.type === 'error') return fail();
         if (data?.type !== 'view' || !Number.isFinite(data.height)) return;
@@ -89,10 +128,11 @@ export function WidgetFrame({
         setLoaded(true);
         setHeight(Math.min(2400, Math.max(80, data.height + 2)));
         const selection = typeof data.selection === 'string' ? data.selection.slice(0, 1000) : '';
-        onState({ ready: true, selection });
+        onState({ ready: true, selection, hasSVG: data.hasSVG === true });
         // Store only the scalar values of choice / numeric fields. Never write
         // the executable document or a message supplied storage key.
         const fields = controls(data.values);
+        if (pending && data.request === pending.id) finish(undefined, { selection, values: fields });
         try {
           if (fields.length) localStorage.setItem(key, JSON.stringify(fields));
         } catch {
@@ -111,12 +151,14 @@ export function WidgetFrame({
     }, 8000);
     return () => {
       window.clearTimeout(timeout);
+      capture.current = null;
+      finish();
       themeObserver.disconnect();
       systemTheme.removeEventListener('change', sync);
       frame.removeEventListener('load', start);
       port?.close();
     };
-  }, [storageKey, spec.html, onState, reset]);
+  }, [storageKey, spec.html, onState, reset, capture]);
   return (
     <iframe
       key={storageKey + ':' + reset}

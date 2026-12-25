@@ -138,6 +138,37 @@ function validSearchAttempts(value: unknown): SearchAttempt[] | undefined {
   return attempts;
 }
 
+// Reconstruct the requested edit from the exact Pi branch. The user message
+// embeds quoted HTML for generation, never feed that code to blind prediction.
+export function widgetQuestion(branch: readonly SessionEntry[], owner?: string) {
+  let index = branch.findLastIndex((entry) => entry.type === 'message' &&
+    entry.message.role === 'user' && (!owner || entry.id === owner));
+  const turns: string[] = [];
+  for (; index >= 0 && turns.length < 8; index--) {
+    const entry = branch[index];
+    if (entry.type !== 'message' || entry.message.role !== 'user') continue;
+    if (!turns.length && !(entry.message as {forestReplyTo?: Message['replyTo']}).forestReplyTo?.widget) {
+      const content = entry.message.content;
+      return typeof content === 'string' ? content : content.flatMap(p => p.type === 'text' ? [p.text] : []).join('\n');
+    }
+    const user = displayMessage(entry);
+    if (!user) break;
+    const ref = user.replyTo;
+    if (!ref?.widget) {
+      turns.push(user.text);
+      break;
+    }
+    turns.push('修改要求 ' + user.text + '\n所选卡片 ' + ref.text + '\n当前控件 ' + ref.widget.selection);
+    while (--index >= 0) {
+      const origin = branch[index];
+      if (origin.id === ref.id && origin.type === 'message' &&
+          origin.message.role === 'toolResult' && origin.message.toolName === 'show_widget' &&
+          !origin.message.isError) break;
+    }
+  }
+  return turns.reverse().join('\n');
+}
+
 export function displayMessage({ id, message }: SessionMessageEntry): Message | undefined {
   if (message.role !== 'assistant' && message.role !== 'user' && message.role !== 'toolResult') return;
   const text =

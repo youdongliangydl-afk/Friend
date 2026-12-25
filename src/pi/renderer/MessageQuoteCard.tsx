@@ -5,12 +5,17 @@ import './message-quote.css';
 
 export function MessageQuoteCard({ quote, onRemove }: { quote: MessageQuote; onRemove?: () => void }) {
   const [missing, setMissing] = useState(false);
-  const summary = quote.text.replace(/\s+/gu, ' ').trim();
+  const label = quote.widget ? [quote.text, quote.widget.selection].filter(Boolean).join(' · ') : quote.text;
+  const summary = label.replace(/\s+/gu, ' ').trim();
   const title = (quote.role === 'user' ? '你' : 'Friend') + ' · ' + summary;
   function locate(trigger: HTMLElement) {
     const owner = trigger.closest('.pi-chat-area');
     const target = owner?.querySelector<HTMLElement>(
-      ':scope > .pi-scroll-shell > .pi-chat-scroll [data-message-id="' + CSS.escape(quote.id) + '"]',
+      ':scope > .pi-scroll-shell > .pi-chat-scroll [' +
+        (quote.widget ? 'data-widget-id' : 'data-message-id') +
+        '="' +
+        CSS.escape(quote.id) +
+        '"]',
     );
     setMissing(!target);
     if (!target) return;
@@ -37,7 +42,9 @@ export function MessageQuoteCard({ quote, onRemove }: { quote: MessageQuote; onR
           title={title.slice(0, 1000)}
         >
           <Icon name="reply" size={14} />
-          <span className="pi-quote-author">{quote.role === 'user' ? '你' : 'Friend'}</span>
+          <span className="pi-quote-author">
+            {quote.widget ? '编辑卡片' : quote.role === 'user' ? '你' : 'Friend'}
+          </span>
           <span className="pi-quote-excerpt">{summary}</span>
           {quote.clipped && <small>已截取</small>}
         </button>

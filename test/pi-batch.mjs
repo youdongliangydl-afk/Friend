@@ -57,6 +57,7 @@ const all = [
   'trace-actions-desktop',
   'generated-ui-desktop',
   '084-living-desktop',
+  '086-images-desktop',
   '085-widget-audit-desktop',
   '085-warm-prefix-desktop',
   'bunny-recovery-desktop',

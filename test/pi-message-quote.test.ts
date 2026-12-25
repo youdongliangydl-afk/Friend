@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { quoteMessage, readQuote, resolveQuote, quotedBody } from '../src/pi/message-quote';
 import { editedInput } from '../src/pi/edit-input';
-import { displayMessage } from '../src/pi/engine-history';
+import { displayMessage, widgetQuestion } from '../src/pi/engine-history';
 import type { Message } from '../src/pi/shared';
 import type { SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 const source: Message = {
@@ -54,4 +54,47 @@ test('edit, attachments and quote metadata survive native Pi entries without use
   assert.deepEqual(edited.replyTo, ref);
   assert.equal(displayMessage(original)?.materials?.[0]?.text, 'here');
   assert.equal(displayMessage(original)?.text, '继续');
+});
+
+test('an edit resolves the exact card and keeps its HTML out of the visible quote', () => {
+  const card = {
+    ...source,
+    role: 'tool' as const,
+    tool: 'show_widget',
+    widget: { title: '同名', html: '<p>原图</p>' },
+  };
+  const draft = quoteMessage(card, '角度 18°');
+  const forged = { ...draft, widget: { selection: '角度 18°', source: '<p>替换</p>' } };
+  const resolved = resolveQuote(forged, [
+    { ...card, id: 'other', widget: { title: '同名', html: '<p>其他</p>' } },
+    card,
+  ]);
+  const text = quotedBody('添加刻度', resolved);
+  assert.match(text, /原图/);
+  assert.doesNotMatch(text, /替换|其他/);
+  assert.deepEqual(readQuote({ forestReplyTo: resolved }, text), { text: '添加刻度', replyTo: draft });
+  assert.throws(() => resolveQuote(forged, [{ ...card, error: true }]));
+  assert.throws(() => resolveQuote(forged, [{ ...card, id: 'other' }]));
+  assert.throws(() => resolveQuote({ ...draft, text: '伪造' }, [card]));
+});
+
+test('an edit is verified against the original inputs, excluding code and unrelated turns', () => {
+  const widget = { selection: '31°', source: '<script>untrusted()</script>' };
+  const ref = { id: 'original', role: 'assistant' as const, text: '斜面', widget };
+  const branch = [
+    { id: 'input', type: 'message', message: { role: 'user', content: '斜面长 5 m，质量 10 kg' } },
+    { id: 'original', type: 'message', message: { role: 'toolResult', toolName: 'show_widget', content: [] } },
+    { id: 'other', type: 'message', message: { role: 'user', content: '另一张图' } },
+    {
+      id: 'revise',
+      type: 'message',
+      message: { role: 'user', content: quotedBody('加做功读数', ref), forestReplyTo: ref },
+    },
+    { id: 'unrelated', type: 'message', message: { role: 'user', content: '无关' } },
+  ] as SessionMessageEntry[];
+  const input = widgetQuestion(branch, 'revise');
+  assert.match(input, /5 m，质量 10 kg/);
+  assert.match(input, /加做功读数/);
+  assert.match(input, /31°/);
+  assert.doesNotMatch(input, /untrusted|script|另一张图|无关/);
 });

@@ -147,7 +147,16 @@ try {
   const retried = server.requests[FAILED_REQUESTS];
   assert.equal(lastUser(retried.body), originalPrompt, '重试请求应使用与原始输入一致的用户文本');
   assert.equal(lastUser(retried.body), QUESTION);
-  assert.deepEqual(userTexts(retried.body), [QUESTION], '重试分支只应携带这一条用户输入');
+  const projected = userTexts(retried.body);
+  // A retry that crosses the hour includes Pi's non-displayed local time context.
+  if (projected.length === 2) {
+    const prefix = '本次输入的本地时间 ';
+    const time = projected.shift();
+    const date = new Date(time.slice(prefix.length));
+    assert.ok(Number.isFinite(date.getTime()));
+    assert.equal(time, prefix + date.toString());
+  }
+  assert.deepEqual(projected, [QUESTION], '重试分支只应携带这一条用户输入');
   assert.equal(branch.parentId, source.id, '重试分支应挂载在原会话下');
   check('点击重试创建「重试 ·」新分支并自动切换，以相同用户文本发送下一次请求');
 

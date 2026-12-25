@@ -337,3 +337,60 @@
 .pi-copy-icon.is-failed + .pi-copy-status {
   color: var(--pi-danger);
 }
+
+/* Keep the running target in one line. Once opened the full timeline takes over. */
+.pi-execution-trace[data-ordinary='true'] .pi-tool-trace-collapse > summary {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.pi-execution-trace[data-ordinary='true'] .pi-trace-heading {
+  flex-shrink: 0;
+  max-width: calc(100% - 18px);
+  font-variant-numeric: tabular-nums;
+}
+.pi-trace-count {
+  color: var(--pi-secondary);
+}
+.pi-trace-count::before {
+  content: '· ';
+}
+.pi-trace-brief {
+  color: var(--pi-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 38em;
+}
+.pi-tool-trace-collapse[open] > summary .pi-trace-brief {
+  display: none;
+}
+.pi-execution-trace .pi-trace-filter-row:has(.pi-trace-navigation) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--pi-paper);
+  padding-block: 5px;
+  border-bottom: 1px solid var(--pi-line);
+}
+.pi-execution-trace .pi-tool-card[data-located] > details > summary {
+  background: var(--pi-surface);
+  box-shadow: -2px 0 var(--pi-brand);
+}
+
+.pi-execution-trace .pi-step-open-trace {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 0;
+  margin-left: 20px;
+  border: none;
+  background: none;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.pi-execution-trace .pi-step-open-trace:hover {
+  color: var(--pi-ink);
+  text-decoration: underline;
+}

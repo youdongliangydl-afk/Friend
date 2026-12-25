@@ -1,0 +1,157 @@
+.pi-living-toolbar {
+  position: relative;
+  flex-wrap: wrap;
+  gap: 3px;
+  isolation: isolate;
+}
+.pi-living-card .pi-living-toolbar .pi-living-tool,
+.pi-living-card .pi-living-export-menu button {
+  flex: 0 0 auto;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 7px;
+  color: var(--pi-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.pi-living-card .pi-living-toolbar .pi-living-tool:hover:not(:disabled),
+.pi-living-card .pi-living-toolbar .pi-living-export:has(+ :popover-open),
+.pi-living-card .pi-living-export-menu button:hover:not(:disabled),
+.pi-living-card .pi-living-export-menu button:focus-visible {
+  color: var(--pi-ink);
+  background: var(--pi-surface);
+  border-color: var(--pi-line);
+}
+.pi-living-card .pi-living-toolbar .pi-living-tool:focus-visible,
+.pi-living-card .pi-living-export-menu button:focus-visible {
+  outline: 2px solid var(--living-accent);
+  outline-offset: 2px;
+}
+.pi-living-card .pi-living-toolbar .pi-living-tool:disabled,
+.pi-living-card .pi-living-export-menu button:disabled {
+  opacity: 0.45;
+}
+.pi-living-card .pi-living-toolbar .pi-living-tool-icon {
+  padding-inline: 6px;
+}
+.pi-living-toolbar-divider {
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--pi-line);
+}
+.pi-living-card .pi-living-toolbar .pi-living-card-draft {
+  margin-left: 0;
+}
+.pi-living-card .pi-living-toolbar .pi-living-export {
+  gap: 4px;
+  margin-left: 1px;
+  border-color: var(--pi-line);
+}
+.pi-living-export-arrow {
+  width: 5px;
+  height: 5px;
+  margin: -3px 1px 0;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.pi-living-export:has(+ :popover-open) .pi-living-export-arrow {
+  margin-top: 3px;
+  transform: rotate(225deg);
+}
+.pi-living-card .pi-living-export-menu:popover-open {
+  position: fixed;
+  position-area: bottom span-left;
+  justify-self: end;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
+  inset: auto;
+  margin: 5px 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: max-content;
+  min-width: 178px;
+  max-width: calc(100vw - 16px);
+  padding: 5px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  box-shadow:
+    0 10px 32px rgb(15 20 28 / 14%),
+    0 2px 8px rgb(15 20 28 / 8%);
+  scrollbar-width: thin;
+}
+.pi-living-card .pi-living-export-menu button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  gap: 8px;
+  min-height: 32px;
+  text-align: left;
+}
+.pi-living-export-menu button > span {
+  flex: 1 1 auto;
+}
+.pi-living-export-menu kbd {
+  margin-left: auto;
+  color: var(--pi-secondary);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.pi-living-card-header:has(.pi-living-toolbar) {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pi-living-card-header .pi-living-card-heading {
+  flex-basis: 155px;
+}
+.pi-living-card-header .pi-living-toolbar {
+  max-width: 100%;
+}
+.pi-living-card-status {
+  position: absolute;
+  top: 52px;
+  right: 16px;
+  z-index: 1;
+  padding: 4px 10px;
+  max-width: calc(100% - 32px);
+  border: 1px solid var(--pi-line);
+  border-radius: 6px;
+  background: var(--pi-paper);
+  box-shadow: var(--pi-shadow);
+  pointer-events: none;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-living-card-status[role='alert'] {
+  color: var(--pi-danger);
+}
+@container (max-width: 655px) {
+  .pi-living-card-header .pi-living-card-heading {
+    flex-basis: auto;
+    width: 100%;
+  }
+  .pi-living-toolbar .pi-living-tool:is([data-living-reset], [data-living-expand]) .pi-living-tool-label {
+    display: none;
+  }
+}
+@container (max-width: 380px) {
+  .pi-living-toolbar .pi-living-tool:not([aria-label='继续编辑']) .pi-living-tool-label {
+    display: none;
+  }
+}

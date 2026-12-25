@@ -38,7 +38,7 @@ const server = await fixture((body) => {
   assert.equal(receipt, 'trace_second_read');
   return { prefix: longText('再次报告'), hold: secondGate.promise, content: '\n\n再次报告结束。' };
 });
-const client = await isolatedApp(server, executable);
+const client = await isolatedApp(server, executable, { hidden: true });
 let app, page;
 const chat = () => page.locator('.pi-ordinary-chat').first();
 const traces = () => chat().locator('.pi-execution-trace');
@@ -435,13 +435,51 @@ try {
   );
   assert.equal(await input().inputValue(), draft, '查找定位隐藏步骤后草稿丢失');
   assert.equal(fixtureCalls, callsBefore, '查找定位隐藏步骤触发了额外请求');
+  await onlyFailures.click();
+  await filterGroup.getByRole('button', { name: '查找步骤' }).click();
+  const lookup = filterGroup.getByRole('searchbox', { name: '查找步骤' });
+  await lookup.fill(value);
+  await filterGroup.getByText('0 项', { exact: true }).waitFor();
+  await lookup.fill('读取文件');
+  await lookup.press('Enter');
+  await rows.nth(1).locator(':scope > details[open]').waitFor();
+  assert.equal(await onlyFailures.getAttribute('aria-pressed'), 'false');
+  assert.equal(await rows.nth(1).getAttribute('data-located'), 'true');
+  await lookup.press('Enter');
+  await failed.locator(':scope > details[open]').waitFor();
+  assert.equal(await failed.getAttribute('data-located'), 'true');
+  await filterGroup.getByText('2/2', { exact: true }).waitFor();
+  await shot('32-find-step');
+  await lookup.press('Shift+Enter');
+  assert.equal(await rows.nth(1).getAttribute('data-located'), 'true');
+  await lookup.press('Escape');
+  await lookup.waitFor({ state: 'detached' });
+  assert.equal(await input().inputValue(), draft);
+  assert.equal(fixtureCalls, callsBefore);
+  proof.stepNavigation = true;
+  await receipt.getByRole('button', { name: '在轨迹中查看' }).click();
+  const focusedRow = page.locator('.pi-trace-host .pi-trace-row.is-focus.is-open');
+  await focusedRow.waitFor();
+  assert.match(await focusedRow.innerText(), /trace-receipt\.txt/);
+  await shot('33-direct-trace');
+  await page.getByRole('tab', { name: '对话', exact: true }).click();
+  assert.equal(await isOpen(receipt), true);
+  assert.equal(await input().inputValue(), draft);
+  assert.equal(fixtureCalls, callsBefore);
+  proof.openedExactTrace = true;
   await heading.click();
+  await eventually(
+    async () => !(await isOpen(details(trace))) && (await atBottom()),
+    '收起后没有回到当前轮底部',
+  );
   firstGate.resolve();
   await chat().getByText('首次报告结束。', { exact: true }).waitFor();
   await idle();
   assert.equal(await isOpen(details(trace)), false, '流结束重置折叠');
   assert.equal(await trace.locator('.pi-file-card:visible').count(), 1, '执行折叠后交付卡仍存在');
   await eventually(atBottom, '首轮未滚到最新');
+  assert.match(await heading.innerText(), /3 步/);
+  assert.match(await heading.innerText(), /已编辑 1 个文件/);
   await shot('04-long-answer');
 
   await button('设置').click();
@@ -480,8 +518,7 @@ try {
     async () =>
       scroll().evaluate((el) => {
         const answers = el.querySelectorAll('.pi-message-assistant');
-        const start =
-          answers[answers.length - 1].getBoundingClientRect().top - el.getBoundingClientRect().top;
+        const start = answers[answers.length - 1].getBoundingClientRect().top - el.getBoundingClientRect().top;
         return start >= 0 && start < 35;
       }),
     '单击未到回答开头',

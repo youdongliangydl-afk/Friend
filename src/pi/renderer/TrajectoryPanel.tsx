@@ -158,7 +158,7 @@ function Icon({ name }: { name: 'clock' | 'minus' | 'search' | 'clear' | 'chevro
   );
 }
 
-export function TrajectoryPanel({ rows, onChild }: { rows: TraceRow[]; onChild?: (id: string) => void }) {
+export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: TraceRow[]; initialMessage?: string; onChild?: (id: string) => void }) {
   const [showDuration, setShowDuration] = useState(true);
   const [showTurns, setShowTurns] = useState(true);
   const [showTools, setShowTools] = useState(true);
@@ -270,6 +270,17 @@ export function TrajectoryPanel({ rows, onChild }: { rows: TraceRow[]; onChild?:
   useEffect(() => {
     if (focusId && !filtered.some((row) => row.id === focusId)) setFocusId(undefined);
   }, [filtered, focusId]);
+
+  // Follow the persisted receipt once. Streaming updates must not steal focus back.
+  const sought = useRef(false);
+  useEffect(() => {
+    if (sought.current || !initialMessage || !rows.length || scopes.length) return;
+    const step = rows.find(row => !row.depth && row.messageId === initialMessage);
+    if (!step) return;
+    sought.current = true;
+    locate(step.id);
+    setExpanded((prev) => new Set(prev).add(step.id));
+  }, [initialMessage, rows, scopes.length, locate]);
 
   const locateFailure = useCallback(
     (direction: -1 | 1) => {

@@ -192,6 +192,8 @@ export interface Session {
   lastReplyId?: string;
 }
 export interface MessageQuote {
+  /** Source is attached by the host only, never accepted from the draft. */
+  widget?: { selection: string; source?: string };
   id: string;
   role: 'user' | 'assistant';
   text: string;
@@ -676,7 +678,7 @@ export interface Bridge {
   browserSettings(): Promise<BrowserSettingsState>;
   browserSettingsUpdate(patch: Partial<BrowserPreferences>): Promise<BrowserSettingsState>;
   browserDataClear(options: BrowserClearOptions): Promise<BrowserSettingsState>;
-  exportWidget(sessionId:string,messageId:string,values:[string,string][]): Promise<{canceled:boolean}>;
+  exportWidget(sessionId: string, messageId: string, values: unknown, format?: 'html' | 'copy' | 'png' | 'svg'): Promise<{canceled: boolean}>;
   exportSession(id: string): Promise<{ canceled?: boolean; path?: string }>;
   browserFollow(id: string, url: string): Promise<'preview' | 'internal' | 'system'>;
   captureRegion(id: string, region: CaptureRegion | 'system'): Promise<string | undefined>;

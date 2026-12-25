@@ -32,7 +32,7 @@ export function ChatTabs({ trace, onChange }: { trace: boolean; onChange: (trace
     </div>
   );
 }
-export function TraceView({ sessionId }: { sessionId: string }) {
+export function TraceView({ sessionId, initialMessage }: { sessionId: string; initialMessage?: string }) {
   const [child, selectChild] = useState('');
   const target = child || sessionId;
   const [result, setResult] = useState<{ id: string; rows: TraceRow[]; failed?: boolean }>();
@@ -77,7 +77,19 @@ export function TraceView({ sessionId }: { sessionId: string }) {
   return (
     <div className="pi-trace-host" role="tabpanel" aria-label="执行轨迹" aria-busy={!current}>
       {current?.failed && <span role="alert">无法读取该会话的轨迹。请检查原会话是否还存在。</span>}
-      <TrajectoryPanel key={sessionId} rows={current?.rows ?? []} onChild={selectChild} />
+      {initialMessage &&
+        !child &&
+        current &&
+        !current.failed &&
+        !current.rows.some((row) => row.messageId === initialMessage) && (
+          <span role="status">未找到这一步的轨迹，已显示当前会话记录。</span>
+        )}
+      <TrajectoryPanel
+        key={sessionId}
+        initialMessage={initialMessage}
+        rows={current?.rows ?? []}
+        onChild={selectChild}
+      />
     </div>
   );
 }

@@ -615,7 +615,7 @@ function App() {
   }, [snapshot?.settings.desktop]);
   const [selectedId, setSelectedId] = useState<string | undefined>(savedSelection);
   const [capSession, setCapSession] = useState<string>();
-  const [traceSession, setTraceSession] = useState<string>();
+  const [traceSession, setTraceSession] = useState<{id: string; messageId?: string}>();
   const [views, setViews] = useState<Record<string, View>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -1463,8 +1463,14 @@ function App() {
     setAttachments((a) => ({ ...a, [id]: (a[id] || []).filter((path) => !paths.includes(path)) }));
   }
   function quote(view: View, message: Message, text: string) {
-    if (!text.trim()) return;
-    setQuote(view.session.id, quoteMessage(message, text));
+    if (!text.trim() && !message.widget) return;
+    const ref = quoteMessage(message, text);
+    if (ref.widget) {
+      const id = view.session.id;
+      const draft = draftValues.current[id] ?? view.session.draft ?? '';
+      if (!draft.trim()) updateDraft(id, '请继续编辑这张交互卡片，');
+    }
+    setQuote(view.session.id, ref);
     setFinder(undefined);
     setFocusVersions((v) => ({ ...v, [view.session.id]: (v[view.session.id] || 0) + 1 }));
   }
@@ -2049,7 +2055,7 @@ function App() {
             ).label
           : undefined;
     const ordinary = !side && current.session.kind === 'chat' && !current.session.taskId;
-    const traceOpen = !side && traceSession === id;
+    const traceOpen = !side && traceSession?.id === id;
     const currentMode =
       current.session.agentModeDefinition ?? snapshot!.modes?.find((m) => m.id === current.session.agentMode);
     const canPickAction =
@@ -2093,10 +2099,11 @@ function App() {
           (traceOpen ? ' pi-showing-trace' : empty ? ' pi-start-chat' : '')
         }
       >
-        {!side && <ChatTabs trace={traceOpen} onChange={(v) => setTraceSession(v ? id : undefined)} />}
-        {traceOpen && <TraceView key={id} sessionId={id} />}
+        {!side && <ChatTabs trace={traceOpen} onChange={(v) => setTraceSession(v ? { id } : undefined)} />}
+        {traceOpen && <TraceView key={id} sessionId={id} initialMessage={traceSession?.messageId} />}
         <Conversation
           act={act}
+          onTrace={ordinary && !side ? (messageId) => setTraceSession({ id, messageId }) : undefined}
           onDraft={
             current.session.archived
               ? undefined

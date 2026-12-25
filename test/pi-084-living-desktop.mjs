@@ -146,6 +146,9 @@ try {
   await app.evaluate(({ dialog }, file) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
   }, file);
+  await byName('导出').click();
+  await byName('保存交互网页').waitFor();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await byName('保存交互网页').click();
   await page.getByText('已保存', { exact: true }).first().waitFor();
   const exported = await Promise.all([

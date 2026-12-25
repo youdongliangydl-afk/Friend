@@ -45,7 +45,7 @@ export function editedInput(entry: SessionMessageEntry, text: string): Input {
     part.type === 'image' ? [{ data: part.data, mimeType: part.mimeType }] : [],
   );
   const index = (message as typeof message & { forestMaterials?: Input['materialIndex'] }).forestMaterials;
-  const replyTo = readQuote(message, original.slice(0, index?.length)).replyTo;
+  const replyTo = readQuote(message, original.slice(0, index?.length), true).replyTo;
   if ((message as { forestReplyTo?: unknown }).forestReplyTo !== undefined && !replyTo) throw unsupported();
   if (replyTo && !text) throw Error('请填写新的回复。');
   text = quotedBody(text, replyTo);

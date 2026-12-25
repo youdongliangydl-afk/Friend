@@ -9,7 +9,7 @@ import type {
   ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
-import { displayMessage, latestCompaction } from './engine-history';
+import { displayMessage, latestCompaction, widgetQuestion } from './engine-history';
 import { sessionMetrics } from './session-metrics';
 import { connectSession, forkTranscript, openTranscript, type ForkSource, type Init } from './engine-session';
 import type { FromWorker, ToWorker } from './wire';
@@ -183,11 +183,7 @@ export class PiEngine {
       verifyWidget: init.widgetCheck ? createWidgetVerifier({
         predict:true,
         owner:()=>this.userEntryId,
-        question:()=>{
-          const user=this.session.messages.findLast(m=>m.role==='user');
-          if(user?.role!=='user')return '';
-          return typeof user.content==='string'?user.content:user.content.flatMap(p=>p.type==='text'?[p.text]:[]).join('\n');
-        },
+        question: () => widgetQuestion(this.session.sessionManager.getBranch(), this.userEntryId),
         probe:(html,signal)=>this.waitForAnswer({type:'remote',id:randomUUID(),name:'show_widget',args:{html}}, signal),
         complete:(input,signal)=>widgetModelCheck(this.session,input,signal),
         redact:value=>this.redact(value),

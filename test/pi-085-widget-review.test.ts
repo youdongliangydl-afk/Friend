@@ -194,14 +194,24 @@ test('blind prediction receives controls without the card or readouts, host eval
     complete: async ({ data }) => {
       const input = JSON.parse(data);
       calls++;
-      assert(input.blind);
+      if (!input.blind) {
+        assert.deepEqual(input.predictions, []);
+        return reply({
+          ...obj,
+          observed: '3.15',
+          comparisons: [
+            { sample: 0, shown: '3.15', expected: 11.34, unit: 'km/h' },
+            { sample: 1, shown: '4.36', expected: 15.687, unit: 'km/h' },
+          ],
+        });
+      }
       assert(!input.source && !input.samples.some((s: { text?: string }) => s.text));
       assert(!data.includes('3.15'));
       return reply(predictions);
     },
   });
   await assert.rejects(verify(card, signal), /11\.34.*15\.687/);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test('ambiguous or differently labeled units cannot trigger automatic numerical rejection', async () => {
@@ -221,4 +231,45 @@ test('ambiguous or differently labeled units cannot trigger automatic numerical 
     ]),
     undefined,
   );
+});
+
+test('an incorrect blind estimate alone cannot veto actual settings and matching evidence', async () => {
+  const measured = [
+    { control: '初始角度 = 31', text: '做功 252.4 J' },
+    { control: '角度 31 → 50', text: '做功 375.4 J' },
+  ];
+  const requests: unknown[] = [];
+  const verify = createWidgetVerifier({
+    ...base,
+    predict: true,
+    probe: async () => measured,
+    complete: async ({ data }) => {
+      const input = JSON.parse(data);
+      requests.push(input);
+      if (input.blind)
+        return reply({
+          values: [
+            { sample: 0, expected: 25.3, unit: 'J' },
+            { sample: 1, expected: 37.5, unit: 'J' },
+          ],
+        });
+      return reply({
+        ...obj,
+        observed: '252.4',
+        comparisons: [
+          { sample: 0, shown: '252.4', expected: 252.5, unit: 'J', formula: '10*9.8*5*sinDeg(31)' },
+          { sample: 1, shown: '375.4', expected: 375.4, unit: 'J', formula: '10*9.8*5*sinDeg(50)' },
+        ],
+      });
+    },
+  });
+  const { review } = await verify(card, signal);
+  assert.equal(review.status, 'limited');
+  assert.match(review.findings[0], /独立预测/);
+  assert.equal(requests.length, 2);
+  const { reviewNumber } = await import('../src/pi/widget-prediction');
+  assert.equal(reviewNumber('10*9.8*5*sinDeg(31)', 25.3)?.toFixed(1), '252.4');
+  assert.equal(reviewNumber('10*cosDeg(60)', 99)?.toFixed(1), '5.0');
+  assert.equal(reviewNumber('1/0', 0), undefined);
+  assert.equal(reviewNumber('alert(1)', 1), undefined);
 });

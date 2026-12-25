@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { activeTurn, traceActivity, traceOperations, traceOverview, traceTarget } from './trace-summary';
 import './execution-trace.css';
+import { TraceNavigation } from './TraceNavigation';
 import './delegated-group.css';
 import { CheckpointSummary } from './CheckpointSummary';
 import { VerificationSummary } from './VerificationSummary';
@@ -58,7 +59,12 @@ import { LivingCard } from './LivingCard';
 import { GeneratedUI } from './GeneratedUI';
 import { Citations, SearchFallback } from './Citations';
 import { REVEAL_FILTERED_STEP } from './reveal-search';
-const DeliverySession = createContext({ id: '', workspace: '', canRetryCheckpoint:false });
+const DeliverySession = createContext<{
+  id: string;
+  workspace: string;
+  canRetryCheckpoint: boolean;
+  onTrace?: (id: string) => void;
+}>({ id: '', workspace: '', canRetryCheckpoint: false });
 export type Act = (
   action: Action,
 ) => Promise<{ id?: string; message?: string; models?: string[]; text?: string }>;
@@ -591,6 +597,7 @@ function ToolMessage({
   pending,
   message,
   hidden,
+  located,
   onToggle,
   openFile,
   openUrl,
@@ -598,11 +605,12 @@ function ToolMessage({
   pending?: Pending[];
   message: Message;
   hidden?: boolean;
+  located?: boolean;
   onToggle?: () => void;
   openFile: (path: string, messageId?: string) => void;
   openUrl: (url: string) => void;
 }) {
-  const { workspace } = useContext(DeliverySession);
+  const { workspace, onTrace } = useContext(DeliverySession);
   const detail = useRef<HTMLDetailsElement>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   function toggleDetail() {
@@ -654,6 +662,7 @@ function ToolMessage({
       id={'msg-' + message.id}
       data-message-id={message.id}
       hidden={hidden}
+      data-located={located || undefined}
     >
       <details
         ref={detail}
@@ -732,6 +741,11 @@ function ToolMessage({
         </summary>
         {detailOpen && (
           <>
+            {onTrace && message.entryId && !message.running && (
+              <button type="button" className="pi-step-open-trace" onClick={() => onTrace(message.entryId!)}>
+                在轨迹中查看 <Icon name="forward" size={12} />
+              </button>
+            )}
             {publicTarget && (
               <div className="pi-trace-copy-row">
                 <small>{failedRead ? '输入 · 文件路径' : '操作目标'}</small>
@@ -1514,6 +1528,7 @@ function timeline(messages: Message[], awaitingRetry: boolean): TimelineGroup[] 
   return groups;
 }
 function ToolTrace({
+  onQuote,
   onDraft,
   initiallyOpen,
   live,
@@ -1527,6 +1542,7 @@ function ToolTrace({
   sessions,
 }: {
   onDraft?: (text: string) => void;
+  onQuote: (message: Message, selection: string) => void;
   initiallyOpen?: boolean;
   live?: boolean;
   messages: Message[];
@@ -1575,6 +1591,25 @@ function ToolTrace({
     for (const step of steps) step.open = next;
     syncAllOpen();
   };
+  const ordinary = view.session.kind === 'chat';
+  const pending = active && view.pending.find((item) => item.callId && item.callId === active.callId);
+  const running = messages.filter((message) => message.running).length;
+  const last = messages.at(-1);
+  const publicPath = active?.file || (pending?.risk !== 'execute' && pending?.target);
+  const target = publicPath ? nameOf(publicPath) : undefined;
+  const [located, setLocated] = useState<string>();
+  const jump = (id: string) => {
+    const card = chronology.current?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]');
+    const detail = card?.querySelector('details');
+    if (!card || !detail) return;
+    if (card.hidden) setFailuresOnly(false);
+    setLocated(id);
+    detail.open = true;
+    requestAnimationFrame(() => {
+      if (!card.isConnected) return;
+      card.querySelector('summary')?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
+  };
   // Native disclosure retains user selections on stream updates and applies changed defaults.
   const summary = active
     ? waiting || '正在' + toolName(active.tool)
@@ -1585,9 +1620,13 @@ function ToolTrace({
       : '共执行 ' + duration(Math.max(0, end - start));
   const operations = traceOperations(messages);
   const overview = traceOverview(messages, view.pending);
+  const summaryDetail = active
+    ? (waiting ? toolName(active.tool) : '') + (target ? (waiting ? ' · ' : '') + target : '')
+    : live && last ? '最近 · ' + toolName(last.tool) + ' ' + toolStatus(last)
+    : messages.length === 1 && !failures ? toolName(last?.tool) : overview;
   const children = onSelectSession ? delegatedReceipts(messages, view.session.id, sessions) : [];
   return (
-    <section className="pi-tool-trace pi-execution-trace">
+    <section className="pi-tool-trace pi-execution-trace" data-ordinary={ordinary}>
       <details className="pi-tool-trace-collapse" open={initiallyOpen}>
         <summary>
           <span className="pi-trace-heading">
@@ -1596,9 +1635,13 @@ function ToolTrace({
             )}
             {summary}
             {live && <Elapsed since={start} />}
+            {ordinary && <span className="pi-trace-count">{messages.length} 步{running > 1 && ' · ' + running + ' 项并行'}</span>}
             {stop && !active && <span> · {toolStatus(stop)}</span>}
             {failures > 0 && <span className="pi-tool-error-count"> · {failures} 项失败</span>}
           </span>
+          {ordinary && summaryDetail && <span className="pi-trace-brief" title={summaryDetail.slice(0, 500)}>
+            {summaryDetail.slice(0, 180)}
+          </span>}
         </summary>
         <div className="pi-tool-trace-body">
           <details className="pi-trace-steps" open>
@@ -1611,6 +1654,10 @@ function ToolTrace({
             </summary>
             {messages.length > 1 && (
               <div className="pi-trace-filter-row" role="group" aria-label="执行记录筛选">
+                {ordinary && <TraceNavigation messages={messages} pending={view.pending} onLocate={jump} onClose={() => setLocated(undefined)} />}
+                {ordinary && active && (
+                  <button type="button" onClick={() => jump(active.id)}>定位当前步骤</button>
+                )}
                 {failures > 0 && (
                   <button
                     type="button"
@@ -1637,6 +1684,7 @@ function ToolTrace({
                   key={`${message.callId || message.id}:${index}`}
                   message={message}
                   hidden={filtering && !toolFailed(message)}
+                  located={message.id === located}
                   onToggle={syncAllOpen}
                   openFile={openFile}
                   openUrl={openUrl}
@@ -1651,7 +1699,7 @@ function ToolTrace({
         .map((m) => m.tool === 'show_ui' ? (
           <GeneratedUI key={m.id} sessionId={view.session.id} message={m} onDraft={onDraft} />
         ) : m.widget ? (
-          <LivingCard key={m.id} spec={m.widget} review={m.widgetReview} sessionId={view.session.id} messageId={m.id} onDraft={onDraft} />
+          <LivingCard key={m.id} spec={m.widget} review={m.widgetReview} sessionId={view.session.id} messageId={m.id} onDraft={onDraft} onEdit={(selection) => onQuote(m, selection)} />
         ) : <p key={m.id}>{m.text}</p>)}
       {live && <LivePlan messages={messages} />}
       {messages.some((m) => m.resultStatus === 'empty' && (m.searchAttempts?.length ?? 0) < 2) && (
@@ -1724,6 +1772,7 @@ function managerActivity(messages: Message[]) {
 }
 export function Conversation({
   act,
+  onTrace,
   onDraft,
   plainTextInput,
   expandTools,
@@ -1748,6 +1797,7 @@ export function Conversation({
   onSelectSession,
 }: {
   act: Act;
+  onTrace?: (id: string) => void;
   onDraft?: (text: string) => void;
   expandTools?: boolean;
   view: View;
@@ -1981,6 +2031,13 @@ export function Conversation({
     if (!outer) return;
     let wasHidden = !outer.clientHeight;
 
+    // Native details can shrink the conversation and receive the next stream
+    // update before the resize observer runs. Resume following only at the end.
+    const onDisclosure = (e: Event) => {
+      if (e.target instanceof HTMLDetailsElement && !e.target.open && outer.clientHeight &&
+          outer.scrollHeight - outer.clientHeight - outer.scrollTop < 3) syncPosition(outer);
+    };
+    outer.addEventListener('toggle', onDisclosure, true);
     const slot = column.current?.querySelector<HTMLElement>('.pi-next-step-slot');
     let slotHeight = slot?.clientHeight ?? 0;
     const resize = new ResizeObserver(() => {
@@ -2011,7 +2068,10 @@ export function Conversation({
     resize.observe(outer);
     if (column.current) resize.observe(column.current);
     if (slot) resize.observe(slot);
-    return () => resize.disconnect();
+    return () => {
+      outer.removeEventListener('toggle', onDisclosure, true);
+      resize.disconnect();
+    };
   }, [view.session.id, !!view.messages.length, !!view.delta]);
   function jumpTo(outer: HTMLDivElement, node?: Element) {
     readingLatest.current = false;
@@ -2029,6 +2089,7 @@ export function Conversation({
   const empty = !view.messages.length && !view.delta && !isBusy(view) && !view.compaction;
   return (
     <DeliverySession.Provider value={{
+      onTrace,
       id:session.id,
       workspace:session.workspace,
       canRetryCheckpoint:session.kind==='chat' && !session.managed && !session.takeover &&
@@ -2085,6 +2146,7 @@ export function Conversation({
               {groups.map((group) =>
                 group.kind === 'tools' ? (
                   <ToolTrace
+                    onQuote={onQuote}
                     onDraft={onDraft}
                     initiallyOpen={expandTools}
                     live={group.current && traceUnderway}

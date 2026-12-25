@@ -1,7 +1,9 @@
 // This function is serialized into a static, opaque-origin sandbox document.
 // Do not close over any Electron, Node, or application state. The parent transfers
 // a single per-frame port. The only outbound messages are bounded view data.
-export function bootCard() {
+import type { captureWidget } from './widget-snapshot';
+
+export function bootCard(snapshot: typeof captureWidget) {
   window.addEventListener('message', function init(event) {
     if (event.source !== parent || !event.ports[0] || typeof event.data?.html !== 'string') return;
     window.removeEventListener('message', init);
@@ -86,7 +88,7 @@ export function bootCard() {
     function fieldKey(field: Field, index: number) {
       return field.type + ':' + (field.id || field.name || index) + (checkable(field) ? ':' + field.value : '');
     }
-    function report() {
+    function report(request?: string) {
       if (failed) return;
       const values: [string, string][] = [];
       const choices: string[] = [];
@@ -118,6 +120,10 @@ export function bootCard() {
       });
       send({
         type: 'view',
+        request,
+        hasSVG: [...document.querySelectorAll('svg')].some(
+          (svg) => !svg.ownerSVGElement && svg.checkVisibility() && svg.clientWidth && svg.clientHeight,
+        ),
         height: Math.ceil(document.body.getBoundingClientRect().height),
         selection: choices.join('，').slice(0, 1000),
         values,
@@ -167,7 +173,16 @@ export function bootCard() {
         }
       }
       theme(event.data.theme);
-      port.onmessage = (event) => theme(event.data?.theme);
+      port.onmessage = ({ data }) => {
+        if (typeof data?.request !== 'string') return theme(data?.theme);
+        // Reply only on the initiating port. Reading the current controls here
+        // avoids racing the debounced view update after a slider change.
+        const { request, format } = data;
+        if (format === 'controls') return report(request);
+        snapshot(format === 'svg')
+          .then((image) => send({ type: 'image', request, image }))
+          .catch((error) => send({ type: 'image', request, tooLarge: error?.message === 'size' }));
+      };
       for (const source of scripts) {
         const script = document.createElement('script');
         script.textContent = source.textContent;
@@ -363,9 +378,19 @@ export function bootCard() {
             .slice(0, 5)
             .map((f) => {
               const label = f.getAttribute('aria-label') || f.name || f.id || f.type;
-              const value = f.type === 'checkbox' ? String((f as HTMLInputElement).checked) : f.value;
-              return label.slice(0, 28) + '=' + value.slice(0, 18);
+              const value = f.type === 'checkbox' ? String((f as HTMLInputElement).checked) :
+                f instanceof HTMLSelectElement ? f.selectedOptions[0]?.textContent?.trim() || f.value : f.value;
+              return label.slice(0, 28) + '=' + value.slice(0, 28);
             });
+          // A segmented choice can be a pressed button rather than a form field.
+          for (const choice of document.querySelectorAll(
+            'button[aria-pressed="true"],[role="tab"][aria-selected="true"],[role="radio"][aria-checked="true"]',
+          )) {
+            if (!choice.getClientRects().length) continue;
+            const label = choice.getAttribute('aria-label') || choice.textContent?.trim();
+            if (label) initial.push('选中 ' + label.slice(0, 32));
+            if (initial.length >= 7) break;
+          }
           samples.push({ control: ('初始画面 ' + initial.join('，')).slice(0, 120), text: visibleText() });
           probeNext();
         }, 80);
@@ -373,6 +398,7 @@ export function bootCard() {
       }
       window.addEventListener('input', update, true);
       window.addEventListener('change', update, true);
+      window.addEventListener('click', update, true);
       new ResizeObserver(update).observe(document.body);
       report();
     } catch {

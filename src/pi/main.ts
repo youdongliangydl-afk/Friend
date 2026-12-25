@@ -1,4 +1,6 @@
 import { registerCardScheme, installCardSandbox, guardCardNavigation, testCard, standaloneCard } from './widget-sandbox';
+import { widgetVector } from './widget-vector';
+import { widgetPNG } from './widget-png';
 import { profileDirectory, priorProduct } from './profile-location';
 import { recentChats } from './secretary-sources';
 import { DoroVoiceService, nativeWindow } from './doro-native';
@@ -10,6 +12,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  clipboard,
   shell,
   session,
   type IpcMainInvokeEvent,
@@ -1186,19 +1189,34 @@ function register() {
     await interactive.clearData(options);
     return browsing.get();
   });
-  on('exportWidget', async (id:string, messageId:string, values:unknown) => {
-    const item=host.view(id).messages.find(m=>m.id===messageId && m.role==='tool' && m.tool==='show_widget' && !m.error);
-    if(!item?.widget)throw Error('原交互卡片已不可用');
-    const content = standaloneCard(item.widget,values);
+  on('exportWidget', async (id: string, messageId: string, data: unknown, format: unknown = 'html') => {
+    const item = host.view(id).messages.find(m =>
+      m.id === messageId && m.role === 'tool' && m.tool === 'show_widget' && !m.error && !m.running);
+    if (!item?.widget) throw Error('原交互卡片已不可用');
+    let content: string | Buffer;
+    if (format === 'png' || format === 'copy') {
+      const image = nativeImage.createFromBuffer(widgetPNG(data));
+      if (image.isEmpty()) throw Error('无效的图片');
+      if (format === 'copy') {
+        clipboard.writeImage(image);
+        return { canceled: false };
+      }
+      content = image.toPNG();
+    } else if (format === 'svg') content = widgetVector(data);
+    else if (format === 'html') content = standaloneCard(item.widget, data);
+    else throw Error('不支持的导出格式');
+    const type = format.toUpperCase();
     const result = await dialog.showSaveDialog(win!, {
-      title: '保存交互网页',
-      defaultPath: join(app.getPath('documents'), sessionExportFilename(item.widget.title).slice(0,-3)+'.html'),
-      filters: [{ name:'HTML',extensions:['html'] }],
+      title: format === 'html' ? '保存交互网页' : '导出 ' + type,
+      defaultPath: join(app.getPath('documents'), sessionExportFilename(item.widget.title).slice(0, -3) + '.' + format),
+      filters: [{ name: type, extensions: [format] }],
     });
-    if(result.canceled || !result.filePath)return {canceled:true};
-    if(!/\.html?$/i.test(result.filePath))throw Error('请保存为 HTML 文件');
-    writeFileSync(result.filePath,content,'utf8');
-    return {canceled:false};
+    if (result.canceled || !result.filePath) return { canceled: true };
+    const path = result.filePath.toLowerCase();
+    if (!path.endsWith('.' + format) && !(format === 'html' && path.endsWith('.htm')))
+      throw Error('请保存为 ' + type + ' 文件');
+    writeFileSync(result.filePath, content);
+    return { canceled: false };
   });
   on('exportSession', async (id: string) => {
     const session = host.catalog.get(id);

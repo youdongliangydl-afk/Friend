@@ -1,13 +1,13 @@
 import { useCallback, useLayoutEffect, useId, useRef, useState } from 'react';
-import { Icon } from '../../renderer/Icons';
+import { LivingToolbar } from './LivingToolbar';
 import { WidgetReview } from './WidgetReview';
 import type { WidgetSpec, WidgetReviewResult } from '../widget';
-import { WidgetFrame, savedControls } from './WidgetFrame';
+import { WidgetFrame, type WidgetCapture } from './WidgetFrame';
 import './living-card.css';
 
 interface FrameState {
   error?: string;
-  selection?: string;
+  hasSVG?: boolean;
   ready: boolean;
 }
 
@@ -17,31 +17,61 @@ export function LivingCard({
   sessionId,
   messageId,
   onDraft,
+  onEdit,
 }: {
   spec: WidgetSpec;
   review?: WidgetReviewResult;
   sessionId: string;
   messageId: string;
   onDraft?: (text: string) => void;
+  onEdit: (parameters: string) => void;
 }) {
   const storageKey = sessionId + ':' + messageId;
+  const capture = useRef<WidgetCapture['current']>(null);
   const [save, setSave] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
   useLayoutEffect(() => {
-    if (!save || save === '正在保存') return;
-    const timer = window.setTimeout(() => setSave(''), 1900);
+    if (!save) return;
+    const timer = window.setTimeout(() => setSave(''), error ? 5000 : 1900);
     return () => window.clearTimeout(timer);
-  }, [save]);
-  async function download() {
-    setSave('正在保存');
+  }, [save, error]);
+  async function act(kind: 'copy' | 'png' | 'svg' | 'html' | 'edit' | 'follow') {
+    if (!capture.current || busy) return;
+    setBusy(true);
+    setError(false);
+    setSave('');
     try {
+      const format = kind === 'copy' || kind === 'png' ? 'png' : kind === 'svg' ? 'svg' : 'controls';
+      const data = await capture.current(format);
+      if (kind === 'edit' || kind === 'follow') {
+        if (expanded) setExpanded(false);
+        const selection = data.selection?.trim() ?? '';
+        if (kind === 'edit') onEdit(selection);
+        else
+          onDraft?.(
+            '请基于「' + spec.title + '」的当前参数继续分析。' + (selection ? '\n当前选项：' + selection : ''),
+          );
+        return;
+      }
       const { canceled } = await window.friendPi.exportWidget(
         sessionId,
         messageId,
-        savedControls(storageKey, false),
+        kind === 'html' ? data.values : data.image,
+        kind,
       );
-      setSave(canceled ? '' : '已保存');
-    } catch {
-      setSave('保存失败');
+      if (!canceled) setSave(kind === 'copy' ? '已复制图片' : '已保存');
+    } catch (e) {
+      setError(true);
+      setSave(
+        e instanceof Error && !e.message.includes('Error:')
+          ? e.message
+          : kind === 'svg'
+            ? '无法导出此图形，请尝试 PNG'
+            : '操作失败，请重试',
+      );
+    } finally {
+      setBusy(false);
     }
   }
   const [expanded, setExpanded] = useState(false);
@@ -55,7 +85,7 @@ export function LivingCard({
   const dialogId = useId();
   const hasError = !!frameState.error;
 
-  const handleState = useCallback((state: { error?: string; selection?: string; ready: boolean }) => {
+  const handleState = useCallback((state: FrameState) => {
     setFrameState(state);
   }, []);
 
@@ -94,6 +124,7 @@ export function LivingCard({
   }
 
   function toggleExpanded() {
+    setSave('');
     if (!expanded) {
       const card = dialogRef.current?.parentElement;
       if (card) card.style.height = card.getBoundingClientRect().height + 'px';
@@ -102,15 +133,8 @@ export function LivingCard({
     setExpanded((value) => !value);
   }
 
-  function followUp() {
-    if (!onDraft || !frameState.ready || hasError) return;
-    if (expanded) setExpanded(false);
-    const selection = frameState.selection?.trim();
-    onDraft(`请基于「${spec.title}」的当前参数继续分析。${selection ? `\n当前选项：${selection}` : ''}`);
-  }
-
   return (
-    <section className="pi-living-card" data-expanded={expanded}>
+    <section className="pi-living-card" data-widget-id={messageId} data-expanded={expanded}>
       <dialog
         ref={dialogRef}
         id={dialogId}
@@ -130,45 +154,29 @@ export function LivingCard({
             <h3 id={titleId}>{spec.title}</h3>
             {spec.summary && <p id={summaryId}>{spec.summary}</p>}
           </div>
-          <div className="pi-living-card-controls">
-            <button
-              type="button"
-              aria-label="保存交互网页"
-              title="保存为独立 HTML，可在浏览器中打开"
-              onClick={download}
-              disabled={!frameState.ready || hasError || save === '正在保存'}
-            >
-              <Icon name="file" size={14} /> {save || '保存'}
-            </button>
-            <button type="button" data-living-reset disabled={!frameState.ready && !hasError} onClick={reload}>
-              <Icon name="history" size={14} /> 重置
-            </button>
-            <button
-              type="button"
-              data-living-expand
-              aria-label={expanded ? '缩回交互视图' : '放大交互视图'}
-              title={expanded ? '缩回交互视图' : '放大交互视图'}
-              aria-controls={dialogId}
-              aria-expanded={expanded}
-              onClick={toggleExpanded}
-            >
-              <Icon name="workbench" size={14} /> {expanded ? '缩回' : '放大'}
-            </button>
-            {onDraft && (
-              <button
-                type="button"
-                className="pi-living-card-draft"
-                data-living-draft
-                disabled={!frameState.ready || hasError}
-                onClick={followUp}
-              >
-                <Icon name="compose" size={14} /> 按当前参数追问
-              </button>
-            )}
-          </div>
+          <LivingToolbar
+            expanded={expanded}
+            dialogId={dialogId}
+            hasError={hasError}
+            ready={frameState.ready}
+            hasSVG={!!frameState.hasSVG}
+            canDraft={!!onDraft}
+            busy={busy}
+            onReset={reload}
+            onExpand={toggleExpanded}
+            onFollow={() => act('follow')}
+            onEdit={() => act('edit')}
+            onExport={act}
+          />
         </header>
+        {save && (
+          <span className="pi-living-card-status" role={error ? 'alert' : 'status'}>
+            {save}
+          </span>
+        )}
         <div className="pi-living-card-stage" aria-busy={!frameState.ready && !hasError} hidden={hasError}>
           <WidgetFrame
+            capture={capture}
             spec={spec}
             storageKey={storageKey}
             expanded={expanded}
