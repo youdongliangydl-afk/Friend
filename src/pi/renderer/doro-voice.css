@@ -24,30 +24,17 @@
   color: var(--pi-secondary);
 }
 
-.doro-voice-continuous {
-  min-height: 30px;
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--pi-secondary);
-  font-size: 12px;
-  line-height: 1.4;
-  white-space: nowrap;
-}
-
 .doro-voice-mic svg {
   display: block;
   flex: none;
 }
 
-.doro-voice-mic:hover:not(:disabled),
-.doro-voice-continuous:hover:not(:disabled) {
+.doro-voice-mic:hover:not(:disabled) {
   color: var(--doro-voice-green);
   background: var(--doro-voice-green-soft);
 }
 
 .doro-voice-mic:focus-visible,
-.doro-voice-continuous:focus-visible,
 .doro-voice-panel button:focus-visible,
 .doro-voice-error button:focus-visible {
   outline: 2px solid var(--doro-voice-green);
@@ -55,8 +42,7 @@
 }
 
 .doro-voice-mic.is-recording,
-.doro-voice-mic.is-recording:disabled,
-.doro-voice-continuous.is-active {
+.doro-voice-mic.is-recording:disabled {
   color: var(--doro-voice-green);
   background: var(--doro-voice-green-soft);
   border-color: color-mix(in srgb, var(--doro-voice-green) 24%, var(--pi-line));
@@ -138,8 +124,7 @@
   white-space: nowrap;
 }
 
-.doro-voice-cancel,
-.doro-voice-skip {
+.doro-voice-cancel {
   color: var(--pi-secondary);
 }
 

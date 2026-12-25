@@ -320,11 +320,76 @@ export function bootCard(snapshot: typeof captureWidget, inspect: typeof inspect
           setTimeout(callback, Math.min(delay, Math.max(0, 1250 - (performance.now() - started))));
         }
         const views: unknown[] = [];
+        // Compare rendered contours at one viewport width. Keep coordinates
+        // inside the probe. A label changing on a static drawing is not motion.
+        let previousShape: string | undefined;
+        function contours(svg: SVGSVGElement) {
+          const nodes = svg.querySelectorAll('path,line,polyline,polygon,circle,ellipse,rect');
+          if (!nodes.length || nodes.length > 80) return;
+          const points: number[] = [];
+          for (const node of nodes) {
+            if (!(node instanceof SVGGeometryElement) || node.closest('defs,marker,mask,clipPath,pattern,symbol')) continue;
+            const matrix = node.getScreenCTM();
+            const style = getComputedStyle(node);
+            if (!matrix || !node.getClientRects().length || style.visibility !== 'visible' || style.opacity === '0') continue;
+            const length = node.getTotalLength();
+            if (!length) continue;
+            for (let step = 0; step <= 4; step++) {
+              const p = node.getPointAtLength((length * step) / 4).matrixTransform(matrix);
+              points.push(Math.round(p.x * 2), Math.round(p.y * 2));
+            }
+          }
+          if (points.length) return points.join(',');
+        }
+        // Only an unambiguous auto-oriented end marker supplies a measured
+        // direction. Ignore jointed paths, double-headed and decorative lines.
+        function lineVectors(svg: SVGSVGElement, references = false) {
+          const vectors: { id: string; stroke: string; dx: number; dy: number }[] = [];
+          const lines = svg.querySelectorAll<SVGLineElement>(references ? 'line[id]:not([marker-end])' : 'line[marker-end]');
+          if (lines.length > 48) return vectors;
+          for (const line of lines) {
+            if (line.closest('defs,marker,mask,clipPath,pattern,symbol') || !line.getClientRects().length) continue;
+            const ref = /^url\(\s*["']?#([\w-]+)["']?\s*\)$/.exec(line.getAttribute('marker-end') ?? '');
+            const end = ref && document.getElementById(ref[1]);
+            const matrix = line.getScreenCTM();
+            if (!matrix) continue;
+            if (!references && (!(end instanceof SVGMarkerElement) || !['auto','auto-start-reverse'].includes(end.getAttribute('orient') ?? ''))) continue;
+            const style = getComputedStyle(line);
+            if (style.markerStart !== 'none' || (style.markerEnd === 'none') !== references ||
+                style.stroke === 'none' || style.strokeOpacity === '0' || style.visibility !== 'visible' || style.opacity === '0') continue;
+            const a = line.getPointAtLength(0).matrixTransform(matrix);
+            const b = line.getPointAtLength(line.getTotalLength()).matrixTransform(matrix);
+            const dx = Math.round(b.x-a.x), dy = Math.round(b.y-a.y);
+            if (Math.hypot(dx,dy) < 6) continue;
+            vectors.push({id: line.id.slice(0,40),stroke:style.stroke.slice(0,40),dx,dy});
+            if (vectors.length >= 8) break;
+          }
+          return vectors;
+        }
         async function observe(withImage: boolean) {
           try {
             const layout = inspect();
             const view: Record<string,unknown> = {...layout};
             views.push(view);
+            // Include geometry at each sampled setting, not just the first frame.
+            const roots = document.querySelectorAll('svg');
+            if(roots.length===1 && roots[0].hasAttribute('viewBox')){
+              const svg=roots[0], box=svg.viewBox.baseVal, bounds=svg.getBBox();
+              view.drawing=[box.x,box.y,box.width,box.height,bounds.x,bounds.y,bounds.width,bounds.height];
+              if (withImage) {
+                try {
+                  view.vectors = lineVectors(svg);
+                  if ((view.vectors as unknown[]).length) view.references = lineVectors(svg, true);
+                } catch { /* Vector evidence is optional. */ }
+              }
+              if (!withImage || views.length === 1) {
+                try {
+                  const shape = contours(svg);
+                  if (shape && previousShape) view.shapeChanged = shape !== previousShape;
+                  previousShape = shape;
+                } catch { previousShape = undefined; }
+              }
+            }
             if (withImage) {
               const marker = String(1000 + crypto.getRandomValues(new Uint16Array(1))[0] % 9000);
               view.image = await Promise.race([snapshot(false, marker), new Promise<void>(resolve=>setTimeout(resolve,850))]);
@@ -347,10 +412,45 @@ export function bootCard(snapshot: typeof captureWidget, inspect: typeof inspect
           };
           send({type:'narrow'});
         }
+        function probeChoice() {
+          // Sample one alternative from a choice group in the disposable copy.
+          // An unrelated action button (play, reset, export) is not a choice.
+          const selected = document.querySelectorAll<HTMLElement>(
+            'button[aria-pressed=true],[role=radio][aria-checked=true],[role=tab][aria-selected=true],button.on,button.active,button.selected',
+          );
+          for (const active of selected) {
+            const previous = (active.getAttribute('aria-label') || active.innerText).trim();
+            if (!previous || !active.getClientRects().length || active.closest('[hidden],[inert]')) continue;
+            const family = previous.replace(/\d+(?:\.\d+)?/g, '#');
+            const role = active.getAttribute('role');
+            const choices = Array.from(active.parentElement?.children ?? []).filter((el): el is HTMLElement => {
+              if (!(el instanceof HTMLElement) || el === active || el.matches(':disabled,[aria-disabled=true]') ||
+                  el.closest('[hidden],[inert]') || !el.getClientRects().length) return false;
+              if (role === 'radio' || role === 'tab') return el.getAttribute('role') === role;
+              if (active.tagName !== 'BUTTON' || el.tagName !== 'BUTTON') return false;
+              if (active.hasAttribute('aria-pressed') && el.getAttribute('aria-pressed') === 'false') return true;
+              const name = (el.getAttribute('aria-label') || el.innerText).trim();
+              return family.includes('#') && name.replace(/\d+(?:\.\d+)?/g, '#') === family;
+            });
+            const next = choices.at(-1);
+            const name = (next?.getAttribute('aria-label') || next?.innerText || '').trim();
+            if (!next || !name || name === previous) continue;
+            next.click();
+            wait(async () => {
+              if (failed) return;
+              samples.push({ control: `点击选项 ${previous.slice(0, 48)} → ${name.slice(0, 48)}`, text: visibleText() });
+              await observe(false);
+              finish();
+            }, 260);
+            return true;
+          }
+          return false;
+        }
         function probeNext() {
           if (failed) return;
           const field = candidates[index++];
           if (!field || samples.length >= 4) {
+            if (samples.length < 4 && probeChoice()) return;
             wait(finish, 160);
             return;
           }

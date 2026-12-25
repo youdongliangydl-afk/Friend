@@ -17,8 +17,8 @@ function fixture(t: test.TestContext) {
   for (const id of tasks) schedules.set(id,{kind:'daily', time:'22:00'});
   const runs: ScheduleRun[] = [];
   const summaries: unknown[][] = [];
-  const mac = new DoroMac(db, {connected:()=>false} as never,
-    {start:(...args:unknown[])=>summaries.push(args), cancelWatch() {}} as never,
+  const mac = new DoroMac(db,
+    {start:(...args:unknown[])=>summaries.push(args), cancel() {}} as never,
     id=>id==='doro', () => clock.now,
     async (action, args) => {
       if (action === 'status') return {accessibility:state.access};
@@ -55,7 +55,7 @@ test('飞书与微信独立授权。首次、断线、重启及休眠恢复只�
   state.badges={feishu:8,wechat:34,secret:'不应出现'};
   await tick();
   assert.equal(summaries.length,1);
-  assert.deepEqual(summaries[0]?.[4],[{source:'feishu',observedAt:clock.now},{source:'wechat',observedAt:clock.now}]);
+  assert.deepEqual(summaries[0]?.[2],[{source:'feishu',observedAt:clock.now},{source:'wechat',observedAt:clock.now}]);
   assert.doesNotMatch(JSON.stringify(summaries),/不应出现/);
   await tick();
   state.badges={feishu:'...',wechat:0};

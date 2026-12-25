@@ -2305,7 +2305,6 @@ interface OpenDeliveryTab {
 }
 interface DeskState {
   active: string;
-  settingsTab?: 'general' | 'plugins' | 'mac';
   materialVisit?: number;
   materialsOnly?: boolean;
   threads: string[];
@@ -3519,8 +3518,6 @@ export function AssistantPanel({
             snapshot={snapshot}
             act={act}
             manage={onManageModels}
-            tab={desk.settingsTab ?? 'general'}
-            setTab={(settingsTab) => setDesk((prev) => ({ ...prev, settingsTab }))}
           />
         </DeskBody>
       )}
@@ -3568,7 +3565,6 @@ export function AssistantPanel({
             <>
               {snapshot.assistantId && (
                 <DoroToday
-                  ownerId={snapshot.assistantId}
                   day={doroDay(snapshot.tasks)}
                   onOpen={openTask}
                   onDraft={onDraft}

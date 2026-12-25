@@ -186,7 +186,7 @@ export class DoroVoiceService {
     if (arg.action !== 'start' || !current()) throw Error('请在个人助理中发起语音输入。');
     if (active) throw Error('已有语音输入正在处理。');
     const abort = new AbortController(),
-      child = helper('voice', [arg.continuous === true ? 'record-auto' : 'record']);
+      child = helper('voice', ['record']);
     const job = { owner: arg.ownerId, token: arg.token, child, abort };
     this.live = job;
     try {

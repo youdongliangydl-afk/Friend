@@ -101,7 +101,16 @@ export async function captureWidget(vector: boolean, marker?: string) {
   // The serialized document preserves body margins. Include its offset or
   // bottom readouts may be cropped in the audit bitmap and the PNG export.
   const bounds = body.getBoundingClientRect();
-  const height = Math.ceil(Math.max(bounds.bottom, Math.max(0, bounds.top) + body.scrollHeight));
+  const height =
+    Math.ceil(
+      Math.max(
+        bounds.bottom,
+        Math.max(0, bounds.top) + body.scrollHeight,
+        document.documentElement.scrollHeight > document.documentElement.clientHeight
+          ? document.documentElement.scrollHeight
+          : 0,
+      ),
+    ) + (marker && bounds.height > 0 ? 8 : 0);
   if (!width || !height || width > 8192 || height > 8192 || width * height > 16_000_000) throw Error('size');
   const root = document.documentElement.cloneNode(true) as HTMLElement;
   const originals = document.querySelectorAll('input,select,textarea,canvas');
@@ -180,22 +189,26 @@ export async function captureWidget(vector: boolean, marker?: string) {
     // Its value is withheld from the model's text input.
     const preview = document.createElement('canvas');
     const k = Math.min(1, 820 / canvas.width, 1080 / canvas.height);
-    const w = preview.width = Math.max(100, Math.floor(canvas.width * k));
+    const w = (preview.width = Math.max(100, Math.floor(canvas.width * k)));
     const h = Math.max(1, Math.floor(canvas.height * k));
     preview.height = h + 38;
     const g = preview.getContext('2d')!;
-    g.drawImage(canvas,0,0,w,h);
-    const pixels = g.getImageData(0,0,w,h).data;
+    g.drawImage(canvas, 0, 0, w, h);
+    const pixels = g.getImageData(0, 0, w, h).data;
     // Equal-luminance colours may still form a perfectly visible diagram.
     let blank = true;
-    for (let i=4;i<pixels.length && blank;i+=4) {
-      blank = Math.abs(pixels[i]-pixels[0]) < 3 &&
-        Math.abs(pixels[i+1]-pixels[1]) < 3 && Math.abs(pixels[i+2]-pixels[2]) < 3;
+    for (let i = 4; i < pixels.length && blank; i += 4) {
+      blank =
+        Math.abs(pixels[i] - pixels[0]) < 3 &&
+        Math.abs(pixels[i + 1] - pixels[1]) < 3 &&
+        Math.abs(pixels[i + 2] - pixels[2]) < 3;
     }
-    g.fillStyle = 'white';g.fillRect(0,h,w,38);
-    g.fillStyle = 'black';g.font='bold 25px monospace';
-    g.fillText(marker,12,h+28);
-    return {jpeg:preview.toDataURL('image/jpeg',0.87).split(',')[1], marker, blank};
+    g.fillStyle = 'white';
+    g.fillRect(0, h, w, 38);
+    g.fillStyle = 'black';
+    g.font = 'bold 25px monospace';
+    g.fillText(marker, 12, h + 28);
+    return { jpeg: preview.toDataURL('image/jpeg', 0.87).split(',')[1], marker, blank };
   }
   const png = canvas.toDataURL('image/png');
   if (png.length > 24_000_000) throw Error('size');

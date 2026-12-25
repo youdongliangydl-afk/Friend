@@ -384,36 +384,6 @@ test('Doro trigger: pause, takeover, changed source and stale previews cannot si
   await assert.rejects(link(taskId), /恢复/);
 });
 
-test('Doro trigger: real .ics changes dispatch one task without copying calendar instructions, disconnect revokes', async t => {
-  const { f, owner, link, tick, state } = await triggerFixture(t);
-  const file = join(f.host.root, 'day.ics');
-  const today = new Date(f.now);
-  today.setHours(9, 0, 0, 0);
-  // Set the fixture clock before creating a four-hour recurrence. Otherwise a run
-  // before 05:00 crosses its due time and tests periodic dispatch instead of ICS.
-  f.advance(+today - f.now);
-  const { taskId } = await f.create({ schedule: slowRule });
-  const day = (delta: number) => new Date(f.now + delta).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
-  const writeEvent = (title: string) => writeFileSync(file, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:1',
-    'DTSTART:' + day(3600000), 'DTEND:' + day(7200000), 'SUMMARY:' + title, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n'));
-  writeEvent('baseline');
-  await f.manager.calendarSettings({ ownerId: owner, action: 'choose' }, async () => file);
-  await f.manager.mac.settings({ ownerId: owner, action: 'save', patch: { watchCalendar: true } });
-  // Join the connection's initial poll without guessing when its worker finishes.
-  await f.manager.mac.tick(owner);
-  await link(taskId, 'calendar');
-  await tick();
-  assert.equal(f.sends.length, 0);
-  writeEvent('untrusted-title');
-  await tick();
-  assert.equal(f.sends.length, 1);
-  assert.match(f.sends[0].text, /日历变化触发/);
-  assert.doesNotMatch(f.sends[0].text, /untrusted-title/);
-  assert.equal(f.task(taskId).runs[0].kind, 'calendar');
-  await f.manager.calendarSettings({ ownerId: owner, action: 'disconnect' }, async () => undefined);
-  assert.equal((await state()).triggers!.calendar, undefined);
-});
-
 test('Doro trigger: a failed status probe or simultaneous halt cannot enable an unattended run', async t => {
   const { f, owner, state, link, isolate } = await triggerFixture(t);
   const { taskId } = await f.create({ schedule: slowRule });
@@ -2872,27 +2842,15 @@ test('Bunny invalidates interrupted creation even if the old worker starts again
   await assert.rejects(f.review(taskId), /凭据|待核实/);
 });
 
-test('Doro reads the agenda and binds daily schedule changes to the current user and owner only', async (t) => {
+test('the assistant task summary has no calendar, timer or obsolete tools', async (t) => {
   const f = fixture(t);
-  const owner = f.manager.ensure();
-  f.host.currentInput = () => '每天 09:15 为我生成今日简报';
-  const rule = { enabled: true, time: '09:15', quote: '每天 09:15 为我生成今日简报' };
-  await assert.rejects(f.call('doro_brief_schedule', rule));
+  f.manager.ensure();
   f.userTurn('live');
-  await assert.rejects(f.call('doro_brief_schedule', { ...rule, quote: 'other' }));
-  await assert.rejects(f.call('doro_brief_schedule', { ...rule, time: '55:22' }));
-  await f.call('doro_brief_schedule', rule);
-  const day = (await f.call('doro_today')) as {
-    dailyBrief: { time: string; enabled: boolean };
-    tasks: unknown[];
-  };
-  assert.deepEqual(day.dailyBrief, { enabled: true, time: '09:15' });
+  const day = (await f.call('doro_today')) as Record<string,unknown>;
   assert.deepEqual(day.tasks, []);
-  await assert.rejects(f.call('doro_today', { days: 99 }));
-  await f.manager.reset(owner);
-  const next = f.coordinator.snapshot().doroBrief;
-  assert.equal(next?.enabled, false);
-  assert.throws(() => f.manager.briefs.change({ ownerId: owner, action: 'run' }));
+  assert(!('calendar' in day || 'dailyBrief' in day));
+  await assert.rejects(f.call('doro_today', {days: 1}));
+  await assert.rejects(f.call('doro_brief_schedule', {enabled: true, time: '09:15'}));
 });
 
 test('Doro pins the selected standard or PTC mode on immediate work, keeps restricted runs direct', async (t) => {

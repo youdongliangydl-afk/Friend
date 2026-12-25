@@ -488,7 +488,7 @@ export class PiSchedule {
   }
 
   // Extra runs share the single-flight claim but neither advance the clock nor pay off a missed slot.
-  triggered(taskId: string, source: 'folder' | 'calendar' | 'feishu' | 'wechat', observedAt: number): ScheduleRun | undefined {
+  triggered(taskId: string, source: 'folder' | 'feishu' | 'wechat', observedAt: number): ScheduleRun | undefined {
     return this.atomic(() => {
       const row = this.row(taskId);
       const now = this.now();
@@ -496,7 +496,7 @@ export class PiSchedule {
         !row || row.paused || row.next_run === null || row.next_run <= now ||
         taskId.startsWith('chat:') || !this.enabled(taskId) || this.current(taskId) ||
         !Number.isSafeInteger(observedAt) || observedAt > now ||
-        (source !== 'folder' && source !== 'calendar' && source !== 'feishu' && source !== 'wechat') || JSON.parse(row.spec).kind === 'once'
+        (source !== 'folder' && source !== 'feishu' && source !== 'wechat') || JSON.parse(row.spec).kind === 'once'
       ) return undefined;
       return this.claim(taskId, observedAt, now, source);
     });

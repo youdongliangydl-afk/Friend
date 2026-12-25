@@ -330,21 +330,53 @@
   padding: 3px 6px;
   line-height: 1.65;
 }
-@container (min-width:465px) {
-  .pi-manager-chat .pi-composer.is-compact {
-    display: flex;
-    align-items: center;
+/* Assistant text stays on its own row; only the lightweight toolbar may wrap. */
+.pi-manager-chat .pi-compose-wrap,
+.pi-manager-chat .pi-compose-input {
+  min-width: 0;
+}
+.pi-manager-chat .pi-compose-input {
+  width: 100%;
+}
+.pi-manager-chat .pi-composer-bar {
+  flex-wrap: wrap;
+  row-gap: 3px;
+  margin-top: 3px;
+}
+.pi-manager-chat .pi-composer-left {
+  flex: 0 1 auto;
+}
+.pi-manager-chat .pi-composer-right {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 3px;
+}
+@container (max-width:620px) {
+  .pi-manager-chat .pi-compact-button.pi-model-button {
+    max-width: 112px;
   }
-  .pi-manager-chat .pi-composer.is-compact .pi-composer-bar {
-    display: contents;
+}
+@container (max-width:480px) {
+  .pi-manager-chat .pi-compact-button.pi-model-button {
+    max-width: 84px;
   }
-  .pi-manager-chat .pi-composer.is-compact .pi-composer-left {
-    order: -1;
-    flex: none;
+}
+@container (max-width:670px) {
+  .pi-manager-chat .pi-composer-footer > .pi-footer-shortcut {
+    display: block;
   }
-  .pi-manager-chat .pi-composer.is-compact .pi-compose-input {
-    flex: 1;
-    min-width: 0;
+}
+@container (max-width:510px) {
+  .pi-manager-chat .pi-composer-footer {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .pi-manager-chat .pi-composer-footer > .pi-footer-shortcut {
+    flex: 1 0 100%;
+    overflow: visible;
+    text-align: right;
+    text-overflow: clip;
   }
 }
 @container (max-width:440px) {
@@ -472,8 +504,8 @@
 .pi-manager-chat .pi-composer-left .pi-assignment-project {
   padding-inline: 4px;
 }
-.pi-manager-chat .pi-composer.is-compact .pi-composer-left {
-  gap: 1px;
+.pi-manager-chat .pi-composer-left {
+  gap: 3px;
 }
 .pi-manager-chat .pi-composer textarea::placeholder {
   color: var(--pi-muted);

@@ -194,10 +194,3 @@
 }
 
 /* Compact assistant input: anchor picker to the whole composer for full width. */
-.pi-manager-chat .pi-composer.is-compact .pi-compose-input:has(.pi-mention-picker) {
-  position: static;
-}
-.pi-manager-chat .pi-composer.is-compact .pi-mention-picker {
-  left: 0;
-  width: min(100%, 420px);
-}

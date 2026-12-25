@@ -68,7 +68,7 @@ const endpoint = await fixture((body) => {
     return tool('spawn_agent', { title: '插件子任务', prompt: 'plugin-managed-child' }, 'spawn_child');
   return '测试回复。';
 });
-const client = await isolatedApp(endpoint, exe);
+const client = await isolatedApp(endpoint, exe, { hidden: true });
 let page;
 const state = () => page.evaluate(() => window.friendPi.snapshot());
 const act = (action) => page.evaluate((action) => window.friendPi.act(action), action);
@@ -136,13 +136,14 @@ try {
   await send(owner, 'plugin-assistant-default');
   capabilities(await requestFor('plugin-assistant-default'), false, false);
   await waitIdle(owner);
-  await b('助理设置').click();
+  await page.keyboard.press('Meta+Comma');
+  await b('助理工具').click();
   await b('插件').click();
   const search = page.getByRole('searchbox', { name: '搜索插件', exact: true });
   await search.fill('absent');
   await page.getByText('没有匹配的插件', { exact: true }).waitFor();
   await search.clear();
-  await b('技能').click();
+  await page.locator('.pia-plugin-settings').getByRole('button',{name:'技能',exact:true}).click();
   assert.equal(await sw('fixture-mcp').count(), 0);
   await sw('fixture-outline').click();
   const set = (kind, name, enabled) => act({ type: 'assistantPlugin', id: owner, kind, name, enabled });
@@ -152,7 +153,7 @@ try {
       (await policy()).skills['fixture-outline'] === true && (await sw('fixture-outline').isEnabled()),
     'skill toggle saved',
   );
-  await b('MCP').click();
+  await page.locator('.pia-plugin-settings').getByRole('button',{name:'MCP',exact:true}).click();
   assert.equal(await sw('fixture-outline').count(), 0);
   await sw('fixture-mcp').click();
   await eventually(
@@ -160,8 +161,8 @@ try {
     'MCP toggle saved',
   );
   await page.screenshot({ path: join(out, 'plugin-settings.png'), animations: 'disabled' });
-  proof.steps.push('right workbench tabs, source filter and search');
-  await b('关闭助理设置').click();
+  proof.steps.push('global assistant tools, source filter and search');
+  await b('返回会话').click();
   await send(owner, 'plugin-assistant-enable');
   const enabled = await requestFor('plugin-assistant-enable');
   capabilities(enabled, true, true);

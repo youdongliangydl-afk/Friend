@@ -32,25 +32,29 @@ try {
   const isolated = await app.evaluate(({ ipcMain }) => {
     if (process.env.FRIEND_ISOLATED_TEST !== '1') return false;
     ipcMain.removeHandler('pi:doroVoice');
+    const calls = [];
     let pending;
-    ipcMain.handle('pi:doroVoice', async (_event, request) => {
-      const action = typeof request === 'string' ? request : request?.action;
-      if (action === 'start')
-        return new Promise((resolve) => {
-          pending = resolve;
-        });
-      if (action === 'stop') {
-        const finish = pending;
-        pending = undefined;
-        finish?.({ text: '明天上午十点开会' });
-        return { ok: true };
+    let delayStop = false;
+    const finish = (text) => {
+      const recording = pending;
+      pending = undefined;
+      recording?.resolve({ text });
+    };
+    globalThis.voiceFixture = {
+      calls,
+      delayStop() { delayStop = true; },
+      release() { delayStop = false; finish('明天上午十点开会'); },
+    };
+    ipcMain.handle('pi:doroVoice', async (_event, { action, ownerId, token }) => {
+      calls.push({ action, ownerId, token });
+      if (action === 'start') {
+        if (pending) throw Error('重复录音');
+        return new Promise(resolve => { pending = { ownerId, token, resolve }; });
       }
-      if (action === 'cancel') {
-        const finish = pending;
-        pending = undefined;
-        finish?.({ text: '' });
-        return { ok: true };
-      }
+      if (!pending || pending.ownerId !== ownerId || pending.token !== token) throw Error('录音会话不匹配');
+      if (action === 'cancel') finish('取消后的迟到结果');
+      else if (action === 'stop' && !delayStop) finish('明天上午十点开会');
+      return {};
     });
     return true;
   });
@@ -61,6 +65,9 @@ try {
   assert.equal(await page.locator('.pi-manager-chat').isVisible(), false, '隔离新配置应处于普通模式');
   for (const name of ['开始语音输入', '停止语音输入', '取消语音输入'])
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, '普通模式出现 ' + name);
+  await input().focus();
+  await page.keyboard.press('Alt+Space');
+  assert.equal(await app.evaluate(() => globalThis.voiceFixture.calls.length), 0);
   await shot('01-normal-no-mic');
   result.checks.push('普通模式无麦克风或语音输入按钮');
 
@@ -68,7 +75,7 @@ try {
   await page.locator('.pi-manager-chat').waitFor();
   await input().waitFor();
   await button('开始语音输入').waitFor();
-
+  assert.equal(await page.getByRole('button', { name: '连续语音' }).count(), 0);
   await input().fill(existing);
   await button('开始语音输入').click();
   await button('停止语音输入').waitFor();
@@ -97,9 +104,26 @@ try {
   await shot('03-voice-cancelled');
   result.checks.push('取消语音输入不改变已有草稿');
 
-  await button('开始语音输入').click();
-  await button('停止语音输入').waitFor();
-  await button('停止语音输入').click();
+  // The test window stays hidden. All audio actions in this process go to the fixture above.
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: false, configurable: true }));
+  const actions = () => app.evaluate(() => globalThis.voiceFixture.calls.map(call => call.action));
+  const hold = async () => {
+    await input().focus();
+    await page.keyboard.down('Alt');
+    await page.keyboard.down('Space');
+    await button('停止语音输入').waitFor();
+  };
+  await app.evaluate(() => globalThis.voiceFixture.delayStop());
+  await hold();
+  await page.keyboard.down('Space');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Alt');
+  await eventually(async () => (await actions()).at(-1) === 'stop', '松键没有结束录音');
+  assert.deepEqual(await actions(), ['start', 'cancel', 'start', 'stop']);
+  assert.equal(await input().inputValue(), existing);
+  await page.keyboard.press('Enter');
+  assert.equal(endpoint.requests.length, 0, '转写未就绪时提前发送了已有草稿');
+  await app.evaluate(() => globalThis.voiceFixture.release());
   const filled = await eventually(async () => {
     const value = await input().inputValue();
     return value.includes(existing) && value.includes(transcribed) && value;
@@ -115,7 +139,7 @@ try {
 
   assert.ok(filled.includes('【语音转写】'));
   await input().fill(filled.replace('【语音转写】', ''));
-  await button('发送').click();
+  await input().press('Enter');
   const record = await endpoint.waitFor(
     (body) => JSON.stringify(body).includes(transcribed),
     '未收到含语音转写的模型请求',
@@ -127,49 +151,37 @@ try {
   await shot('05-sent');
   result.checks.push('真实发送后模型请求含【语音转写】、原转写与原有文字');
 
-  // Simulate voice IPC only. The recording helper never opens the real microphone in this test.
-  await eventually(async()=>await button('连续语音').isEnabled(), '语音入口不可用');
-  await app.evaluate(({ipcMain})=>{
-    if (process.env.FRIEND_ISOLATED_TEST!=='1')throw Error('isolated only');
-    ipcMain.removeHandler('pi:doroVoice');
-    const ids=new Set();let finish;
-    globalThis.voiceCount=()=>ids.size;
-    ipcMain.handle('pi:doroVoice',async(_e,r)=>{
-      if(r.action==='stop'){finish?.({text:'立即核对剩余数量'});return {};}
-      if(r.action==='cancel'){finish?.({text:'取消后不应发送'});return {};}
-      if(r.action==='start'){
-        if(!r.continuous||ids.has(r.token))throw Error('重复录音令牌');
-        ids.add(r.token);
-        if(ids.size<3){await new Promise(ok=>setTimeout(ok,450));return {text:ids.size===1?'先核对订单编号':'再列出跟进时间'};}
-        return new Promise(ok=>{finish=ok;});
-      }
-      return {};
-    });
-  });
-  // The hidden test window emulates foreground visibility for this mocked mic only.
-  await page.evaluate(()=>{
-    Object.defineProperty(document,'hidden',{value:false,configurable:true});
-    Object.defineProperty(document,'hasFocus',{value:()=>true,configurable:true});
-  });
-  await button('连续语音').click();
-  await button('退出连续语音').waitFor();
-  await shot('06-continuous');
-  for (const expected of ['先核对订单编号','再列出跟进时间']){
-    await endpoint.waitFor(body=>JSON.stringify(body).includes('【语音转写】'+expected),'没有收到自动断句 '+expected);
-  }
-  const count = () => app.evaluate(()=>globalThis.voiceCount());
-  await eventually(async()=>await count()===3,'等待第三段');
-  await button('跳过本句').click();
-  await eventually(async()=>await count()===4,'跳过后未继续录音');
-  await button('下一句').click();
-  await endpoint.waitFor(body=>JSON.stringify(body).includes('【语音转写】立即核对剩余数量'),'未立即提交');
-  await eventually(async()=>await count()===5,'提交后未继续');
-  result.checks.push('跳过本句忽略迟到内容，下一句立即提交并持续录音');
+  const before = (await actions()).length;
+  await input().fill('应保留的草稿');
+  await hold();
   await page.keyboard.press('Escape');
-  await button('连续语音').waitFor();
-  await settle(650);
-  assert.ok(!endpoint.requests.some(r=>JSON.stringify(r.body).includes('取消后不应发送')));
-  result.checks.push('模拟两段自动断句连续发送，模型接收来源标记，Esc 后忽略迟到结果');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Alt');
+  await hold();
+  await input().evaluate(el => el.blur());
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Alt');
+  await eventually(async () => (await actions()).length === before + 4, '失焦未取消录音');
+  assert.deepEqual((await actions()).slice(before), ['start', 'cancel', 'start', 'cancel']);
+  assert.equal(await input().inputValue(), '应保留的草稿');
+  result.checks.push('按住 ⌥ 空格只录一段，重复按键不重启，松开转写，Enter 显式发送');
+  result.checks.push('Esc 和失焦均取消，已取消的转写不会进入草稿');
+
+  await hold();
+  await page.keyboard.up('Alt');
+  await eventually(async () => (await input().inputValue()).includes(transcribed), '先松开 Option 未结束录音');
+  await page.keyboard.up('Space');
+  assert.deepEqual((await actions()).slice(before + 4), ['start', 'stop']);
+  await shot('06-hold-shortcut');
+  result.checks.push('先松开 Option 同样结束录音，转写保留至用户发送');
+  await page.evaluate(() => window.friendPi.act({ type: 'settings', patch: { desktop: { sendKey: 'modEnter' } } }));
+  await eventually(async () => (await button('发送').getAttribute('title'))?.includes('⌘ Enter'), '发送设置未生效');
+  await input().fill('核对另一种发送键：' + transcribed);
+  await input().press('Enter');
+  assert.match(await input().inputValue(), /\n$/);
+  await input().press('Meta+Enter');
+  await endpoint.waitFor(body => JSON.stringify(body).includes('核对另一种发送键'), '⌘ Enter 未发送草稿');
+  result.checks.push('切换现有发送偏好后，Enter 换行、⌘ Enter 发送');
   assert.deepEqual(endpoint.errors, []);
   result.passed = true;
   console.log('PASS voice', result.checks);

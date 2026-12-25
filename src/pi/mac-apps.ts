@@ -1,24 +1,11 @@
 import { spawn } from 'node:child_process';
 
-export type MacAppAction = 'mail_list' | 'mail_draft' | 'calendar_list';
+export type MacAppAction = 'mail_list' | 'mail_draft';
 
 export interface MacAppMailItem {
   subject: string;
   sender: string;
   date: string | null;
-}
-
-export interface MacAppCalendarEvent {
-  title: string;
-  start: string;
-  end: string;
-}
-
-export interface MacAppCalendarResult {
-  events: MacAppCalendarEvent[];
-  incomplete: true;
-  truncated: boolean;
-  warning: string;
 }
 
 export interface MacAppDraftResult {
@@ -58,11 +45,9 @@ export interface MacAppRunnerOptions {
 export const MAC_APP_TIMEOUT_MS = 15_000;
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const MAX_MAIL_LIMIT = 20;
-const MAX_CALENDAR_DAYS = 7;
-const MAX_CALENDAR_EVENTS = 100;
 
 // 静态 JXA 脚本：不接受任何用户代码；参数仅通过 stdin 的 JSON 传入。
-// mail_list 只读收件箱摘要；calendar_list 只读区间内事件；mail_draft 只打开可见撰写窗口，绝不调用 send/save。
+// mail_list 只读收件箱摘要；mail_draft 只打开可见撰写窗口，绝不调用 send/save。
 const JXA_SCRIPT = `(function () {
   ObjC.import('Foundation');
 
@@ -145,51 +130,6 @@ const JXA_SCRIPT = `(function () {
     return { ok: true, value: { opened: true, sent: false } };
   }
 
-  function calendarList(input) {
-    if (!Number.isInteger(input.days) || input.days < 1 || input.days > 7) {
-      return { ok: false, code: 'bad_input' };
-    }
-    var Calendar = Application('Calendar');
-    var now = new Date();
-    var start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    var end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + input.days);
-    var calendars = Calendar.calendars();
-    var events = [];
-    var truncated = false;
-    for (var c = 0; c < calendars.length && !truncated; c++) {
-      var calendar = calendars[c];
-      var list = null;
-      try {
-        list = calendar.events.whose({ _and: [
-          {startDate: { _greaterThan: new Date(start.getTime()-1000) }},
-          {startDate: { _lessThan: end }}
-        ] })();
-      } catch (e) {
-        return {ok:false,code:'calendar_failed'};
-      }
-      if (!list) return {ok:false,code:'calendar_failed'};
-      for (var j = 0; j < list.length; j++) {
-        var event = list[j];
-        var eventStart = null;
-        var eventEnd = null;
-        try { eventStart = event.startDate(); } catch (e) { continue; }
-        if (!eventStart) continue;
-        var startMs = eventStart.getTime();
-        if (!(startMs >= start.getTime() && startMs < end.getTime())) continue;
-        try { eventEnd = event.endDate(); } catch (e) { eventEnd = eventStart; }
-        var title = '';
-        try {
-          var rawTitle = event.summary();
-          title = rawTitle == null ? '' : String(rawTitle);
-        } catch (e) { title = ''; }
-        if (events.length >= 100) { truncated = true; break; }
-        events.push({ title: title, start: toIso(eventStart), end: toIso(eventEnd || eventStart) });
-      }
-    }
-    events.sort(function (a, b) { return String(a.start).localeCompare(String(b.start)); });
-    return { ok: true, value: { events: events, truncated: truncated } };
-  }
-
   var input = readInput();
   if (!input || typeof input !== 'object' || typeof input.action !== 'string') {
     return emit({ ok: false, code: 'bad_input' });
@@ -198,12 +138,10 @@ const JXA_SCRIPT = `(function () {
   try {
     if (input.action === 'mail_list') result = mailList(input);
     else if (input.action === 'mail_draft') result = mailDraft(input);
-    else if (input.action === 'calendar_list') result = calendarList(input);
     else result = { ok: false, code: 'bad_input' };
   } catch (e) {
     var code = input.action === 'mail_list' ? 'mail_failed'
-      : input.action === 'mail_draft' ? 'draft_failed'
-      : input.action === 'calendar_list' ? 'calendar_failed' : 'bad_input';
+      : input.action === 'mail_draft' ? 'draft_failed' : 'bad_input';
     result = { ok: false, code: code };
   }
   return emit(result);
@@ -211,7 +149,6 @@ const JXA_SCRIPT = `(function () {
 
 type MacAppPayload =
   | { action: 'mail_list'; limit: number }
-  | { action: 'calendar_list'; days: number }
   | { action: 'mail_draft'; to: string; subject: string; body: string };
 
 const EMAIL_PATTERN =
@@ -260,8 +197,7 @@ function validateBody(value: unknown): string {
 }
 
 function buildPayload(action: unknown, args: unknown): MacAppPayload {
-  if (action !== 'mail_list' && action !== 'mail_draft' && action !== 'calendar_list')
-    throw new Error('不支持的操作。');
+  if (action !== 'mail_list' && action !== 'mail_draft') throw new Error('不支持的操作。');
   if (!isPlainRecord(args)) throw new Error('参数无效。');
   if (action === 'mail_list') {
     assertOnlyKeys(args, ['limit']);
@@ -269,13 +205,6 @@ function buildPayload(action: unknown, args: unknown): MacAppPayload {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_MAIL_LIMIT)
       throw new Error('limit 必须是 1 到 20 的整数。');
     return { action, limit };
-  }
-  if (action === 'calendar_list') {
-    assertOnlyKeys(args, ['days']);
-    const days = args.days === undefined ? 1 : args.days;
-    if (typeof days !== 'number' || !Number.isInteger(days) || days < 1 || days > MAX_CALENDAR_DAYS)
-      throw new Error('days 必须是 1 到 7 的整数。');
-    return { action, days };
   }
   assertOnlyKeys(args, ['to', 'subject', 'body']);
   return {
@@ -289,9 +218,7 @@ function buildPayload(action: unknown, args: unknown): MacAppPayload {
 function scriptErrorMessage(action: MacAppAction, code: string): string {
   if (code === 'bad_input') return '参数无效。';
   if (action === 'mail_list') return '无法读取邮件，请确认已在系统设置中允许访问 Apple Mail 后重试。';
-  if (action === 'mail_draft')
-    return '无法打开邮件草稿窗口，请确认已在系统设置中允许访问 Apple Mail 后重试。';
-  return '无法读取日历，请确认已在系统设置中允许访问 Apple 日历后重试。';
+  return '无法打开邮件草稿窗口，请确认已在系统设置中允许访问 Apple Mail 后重试。';
 }
 
 function interpretMailList(value: unknown, limit: number): MacAppMailItem[] {
@@ -313,40 +240,6 @@ function interpretMailList(value: unknown, limit: number): MacAppMailItem[] {
   return items;
 }
 
-function interpretCalendarList(value: unknown): MacAppCalendarResult {
-  if (!isPlainRecord(value) || !Array.isArray(value.events) || typeof value.truncated !== 'boolean')
-    throw new Error('日历返回格式异常，请稍后重试。');
-  const events: MacAppCalendarEvent[] = [];
-  let truncated = value.truncated;
-  for (const raw of value.events) {
-    if (
-      !isPlainRecord(raw) ||
-      typeof raw.title !== 'string' ||
-      typeof raw.start !== 'string' ||
-      typeof raw.end !== 'string'
-    )
-      throw new Error('日历返回格式异常，请稍后重试。');
-    const start = Date.parse(raw.start);
-    const end = Date.parse(raw.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) throw new Error('日历返回格式异常，请稍后重试。');
-    if (events.length >= MAX_CALENDAR_EVENTS) {
-      truncated = true;
-      break;
-    }
-    events.push({
-      title: raw.title,
-      start: new Date(start).toISOString(),
-      end: new Date(end).toISOString(),
-    });
-  }
-  return {
-    events,
-    incomplete: true,
-    truncated,
-    warning: '日历结果可能不完整：仅查询 Apple 日历，最多列出 100 个事件。',
-  };
-}
-
 function interpretDraft(value: unknown): MacAppDraftResult {
   if (!isPlainRecord(value) || value.opened !== true || value.sent !== false)
     throw new Error('未能确认邮件草稿窗口已打开，请重试。');
@@ -360,7 +253,6 @@ function interpret(payload: MacAppPayload, parsed: unknown): unknown {
     throw new Error(scriptErrorMessage(payload.action, code));
   }
   if (payload.action === 'mail_list') return interpretMailList(parsed.value, payload.limit);
-  if (payload.action === 'calendar_list') return interpretCalendarList(parsed.value);
   return interpretDraft(parsed.value);
 }
 

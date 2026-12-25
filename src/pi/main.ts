@@ -879,22 +879,6 @@ function register() {
     const result = await coordinator.manager.mac.settings(a);
     return { ...result, voiceReady: await voiceAssetsReady() };
   });
-  on('doroBrief', (arg: import('./doro-brief').BriefAction) => {
-    if (closing) throw Error('应用正在退出');
-    coordinator.manager.briefs.change(arg);
-  });
-  on('doroCalendar', (arg: import('./doro-calendar').CalendarAction) => {
-    if (closing) throw Error('应用正在退出');
-    return coordinator.manager.calendarSettings(arg, async () => {
-      if (!win || win.isDestroyed()) throw Error('请在当前窗口选择日历');
-      const result = await dialog.showOpenDialog(win, {
-        title: '选择只读日历',
-        filters: [{ name: 'iCalendar', extensions: ['ics'] }],
-        properties: ['openFile'],
-      });
-      return result.canceled ? undefined : result.filePaths[0];
-    });
-  });
   on('spaceRecords', async (arg: unknown) => {
     if (closing) throw Error('应用正在退出');
     const result = await host.capabilities.spaceRecords(arg);

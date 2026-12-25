@@ -20,8 +20,8 @@ const result = {
 const endpoint = await fixture(() => {
   throw new Error('本机 Mac 设置验收不应请求模型或触发 Mac 工具');
 });
-const client = await isolatedApp(endpoint, exe);
-const OFF = { control: 'off', mail: 'off', calendar: false, watchCalendar: false, visual: false };
+const client = await isolatedApp(endpoint, exe, {hidden:true});
+const OFF = { control: 'off', mail: 'off', visual: false };
 let page;
 let app;
 let id;
@@ -48,32 +48,9 @@ async function start() {
 
 /** Only exercises the settings entry and its state; never asks for Mac permission or runs a Mac tool. */
 async function openMacSettings() {
-  if (
-    !(await macButton()
-      .isVisible()
-      .catch(() => false))
-  ) {
-    if (
-      !(await page
-        .locator('.pia-assistant-settings')
-        .isVisible()
-        .catch(() => false))
-    ) {
-      const toggle = button('助理设置');
-      if (await toggle.isVisible().catch(() => false)) await toggle.click();
-      await page.locator('.pia-assistant-settings').first().waitFor();
-    }
-    if (
-      !(await macButton()
-        .isVisible()
-        .catch(() => false)) &&
-      (await page
-        .getByRole('button', { name: '通用', exact: true })
-        .first()
-        .isVisible()
-        .catch(() => false))
-    )
-      await page.getByRole('button', { name: '通用', exact: true }).first().click();
+  if(!await macButton().isVisible()){
+    await page.keyboard.press('Meta+Comma');
+    await button('助理工具').click();
   }
   await macButton().waitFor();
   const before = await page.locator('body').innerText();
@@ -138,7 +115,7 @@ try {
   const initial = await read();
   assert.deepEqual(initial.policy, OFF, '默认策略应全部关闭');
   assert.equal(initial.paused, false, '默认不应暂停');
-  result.checks.push('本机 Mac 设置入口存在可打开，默认控制/邮件/日历/日历监听全部关闭且未暂停');
+  result.checks.push('本机 Mac 设置入口存在可打开，默认控制/邮件全部关闭且未暂停');
   await shot('01-mac-settings-default');
 
   const invalidPatches = [

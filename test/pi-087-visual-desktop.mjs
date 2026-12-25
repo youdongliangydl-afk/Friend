@@ -24,6 +24,8 @@ const sourceSha256 = JSON.parse(
   ),
 ).sourceSha256;
 const report = { passed: false, sourceSha256, checks: [], images: [], errors: [] };
+const fitHTML =
+  '<section>一张图</section><svg width="240" height="140" viewBox="0 0 240 140"><circle cx="225" cy="70" r="34" fill="blue"/></svg>';
 const cases = [
   [
     '窄屏裁切',
@@ -42,7 +44,7 @@ const cases = [
   ],
   [
     '圆形边缘被截断',
-    '<svg viewBox="0 0 360 190" width="340" height="180"><circle cx="250" cy="100" r="98" fill="none" stroke="black" /></svg>',
+    '<svg width="340" height="180"><circle cx="250" cy="100" r="98" fill="none" stroke="black" /></svg>',
     /circle.*被裁切/,
   ],
   [
@@ -61,6 +63,11 @@ const cases = [
     '<input id="v" type="range" oninput="document.getElementById(\'label\').setAttribute(\'x\',20)"><svg width="240" height="70"><text x="18" y="26">初始</text><text id="label" x="160" y="26">结果</text></svg>',
     /文字重叠/,
   ],
+  [
+    '切换一组档位按钮后重叠',
+    '<div><button class="on">档 1</button><button onclick="document.getElementById(\'second\').setAttribute(\'x\',20)">档 2</button></div><svg width="240" height="70"><text x="18" y="26">结果甲</text><text id="second" x="160" y="26">结果乙</text></svg>',
+    /文字重叠/,
+  ],
 ];
 const corrected =
   '<div style="padding:12px"><h3>核对完毕</h3><svg width="260" height="90"><rect width="230" height="80" fill="white"/><text x="18" y="35" stroke="white">收入</text><text x="18" y="35">收入</text><text x="150" y="35">支出</text><rect width="230" height="80" fill="blue" opacity="0.15"/></svg></div>';
@@ -68,6 +75,12 @@ let index = 0,
   issue;
 const server = await fixture(
   (body) => {
+    if (index === cases.length) {
+      if (body.messages[0].content.startsWith('你是 Friend 交互视图的独立核验员'))
+        return JSON.stringify({ observed: '一张图', comparisons: [], verdict: 'pass', checks: ['图形完整'] });
+      if (body.messages.at(-1).role === 'tool') return '绘图区已调整。';
+      return tool('show_widget', { title: '自动适配', html: fitHTML }, 'fit');
+    }
     const [label, html, expected] = cases[index];
     if (body.messages[0].content.startsWith('你是 Friend 交互视图的独立核验员')) {
       const arg = JSON.parse(lastUser(body));
@@ -155,6 +168,44 @@ try {
   assert.equal(await cards.count(), cases.length);
   await cards.last().locator('[data-widget-review] summary').click();
   await cards.last().screenshot({ path: join(out, 'recovered.png'), scale: 'css' });
+  const start = (await view()).messages.length;
+  await input.fill('显示完整圆形，确认可视范围');
+  await input.press('Enter');
+  const fitted = await eventually(
+    async () => {
+      const now = await view();
+      if (now.session.status !== 'idle' || now.messages.length <= start) return;
+      return now.messages.slice(start).find((m) => m.tool === 'show_widget');
+    },
+    '未得到自动修正的卡片',
+    30000,
+  );
+  assert(fitted.widget && !fitted.error, fitted.text);
+  assert.equal(fitted.widgetReview.attempts, 1);
+  assert.notEqual(fitted.widget.html, fitHTML);
+  assert.equal(fitted.widget.html.replace(/viewBox="[^"]*"/, 'viewBox="0 0 240 140"'), fitHTML);
+  await eventually(async () => (await cards.count()) === cases.length + 1, '等待适配后的渲染');
+  const card = cards.last();
+  const bounds = await card
+    .frameLocator('iframe')
+    .locator('circle')
+    .evaluate((el) => {
+      const outer = el.ownerSVGElement.getBoundingClientRect(),
+        inner = el.getBoundingClientRect();
+      return [
+        inner.left - outer.left,
+        outer.right - inner.right,
+        inner.top - outer.top,
+        outer.bottom - inner.bottom,
+      ];
+    });
+  assert(
+    bounds.every((n) => n > 0),
+    JSON.stringify(bounds),
+  );
+  report.fit = { bounds, attempts: fitted.widgetReview.attempts };
+  await card.screenshot({ path: join(out, 'auto-fit.png'), scale: 'css' });
+  console.log('PASS 只调整绘图区并复查，一次工具调用交付完整图形');
   assert.deepEqual(server.errors, []);
   report.passed = true;
 } finally {

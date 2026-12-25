@@ -8,7 +8,6 @@ import type {
   WatchBinding,
   WatchChange,
   WatchChoice,
-  WatchSource,
 } from '../doro-mac-types';
 import './doro-mac.css';
 
@@ -27,18 +26,19 @@ type MacAction =
   | 'watchChat'
   | 'linkTask';
 type Choice<K extends keyof MacPolicy> = { value: MacPolicy[K]; label: string };
+type WatchTarget = 'folder' | ChatSource;
+type WatchTargetChange = WatchChange & { source: WatchTarget };
 type SettingsRequest =
   | { action: Exclude<MacAction, 'linkTask' | 'watchChat'>; patch?: Partial<MacPolicy> }
   | { action: 'watchChat'; source: ChatSource; enabled: boolean }
-  | { action: 'linkTask'; link: WatchChange };
-type PendingRequest = { ownerId: string; action: MacAction; source?: WatchSource };
+  | { action: 'linkTask'; link: WatchTargetChange };
+type PendingRequest = { ownerId: string; action: MacAction; source?: WatchTarget };
 type RetryRequest = { ownerId: string; request: SettingsRequest; expectedTaskId?: string | null };
 const chatSources = ['feishu', 'wechat'] as const;
-const watchSources = ['folder', 'calendar', ...chatSources] as const;
+const watchSources = ['folder', ...chatSources] as const;
 const chatMeta: Record<ChatSource, string> = { feishu: '飞书', wechat: '微信' };
-const watchMeta: Record<WatchSource, { label: string; content: string; interval: string }> = {
-  folder: { label: '目录简报联动', content: '目录变化', interval: '每小时最多一次' },
-  calendar: { label: '日历变化联动', content: '日历变化', interval: '每小时最多一次' },
+const watchMeta: Record<WatchTarget, { label: string; content: string; interval: string }> = {
+  folder: { label: '目录动态摘要联动', content: '目录变化', interval: '每小时最多一次' },
   feishu: { label: '飞书消息联动', content: '飞书角标增长', interval: '每小时最多联动一次' },
   wechat: { label: '微信消息联动', content: '微信角标增长', interval: '每小时最多联动一次' },
 };
@@ -110,13 +110,9 @@ function moment(at: number | undefined) {
   };
 }
 
-function canEnableWatch(state: MacState, source: WatchSource) {
+function canEnableWatch(state: MacState, source: WatchTarget) {
   if (state.paused) return false;
-  return (
-    source === 'folder' ||
-    source === 'calendar' ||
-    (state.accessibility && state.policy.control !== 'off')
-  );
+  return source === 'folder' || (state.accessibility && state.policy.control !== 'off');
 }
 
 function canRetryLink(retry: RetryRequest, state: MacState | null) {
@@ -221,7 +217,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState<RetryRequest | null>(null);
-  const [selected, setSelected] = useState<Partial<Record<WatchSource, string>>>({});
+  const [selected, setSelected] = useState<Partial<Record<WatchTarget, string>>>({});
   const active = useRef<{ id: number; ownerId: string } | null>(null);
   const requestSeq = useRef(0);
   const mounted = useRef(true);
@@ -317,7 +313,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
     return submit({ action: 'linkTask', link }, expectedTaskId);
   }
 
-  function choose(source: WatchSource, taskId: string) {
+  function choose(source: WatchTarget, taskId: string) {
     setSelected((current) => ({ ...current, [source]: taskId }));
     setError('');
     setRetry(null);
@@ -342,7 +338,6 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
   const save = (patch: Partial<MacPolicy>) => void run('save', patch);
   const accessNeeded = state !== null && !state.accessibility && policy?.control !== 'off';
   const screenAccessNeeded = state !== null && !state.screenCapture && policy?.visual === true;
-  const calendarTrigger = state?.triggers?.calendar;
   const folderTrigger = state?.triggers?.folder;
   const retryReady =
     retry !== null &&
@@ -504,7 +499,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
               title="消息感知"
               description={
                 <>
-                  仅查看程序坞数字角标。增加时，个人助理将应用名称和时间用于简报。不会读取聊天内容、联系人或发送消息。
+                  仅查看程序坞数字角标。增加时，个人助理将应用名称和时间用于动态摘要。不会读取聊天内容、联系人或发送消息。
                   <span>需要辅助功能和本机读取权限，可随时关闭。</span>
                 </>
               }
@@ -529,7 +524,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
             ))}
             <Row
               title="Apple 邮件"
-              description="读取邮件标题和发件人，或新建待发送草稿；不读取正文，不参与定时简报。"
+              description="读取邮件标题和发件人，或新建待发送草稿；不读取正文，不参与定时动态摘要。"
             >
               <ChoiceGroup
                 label="Apple 邮件"
@@ -539,56 +534,11 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
                 onChange={(mail) => save({ mail })}
               />
             </Row>
-            <Row title="Apple 日历" description="读取今天起 7 天的日程；只读，不参与定时简报。">
-              <Switch
-                label="Apple 日历"
-                checked={policy.calendar}
-                disabled={busy}
-                onChange={() => save({ calendar: !policy.calendar })}
-              />
-            </Row>
             <Row
-              title="日历变化"
+              title="目录动态摘要"
               description={
                 <>
-                  所选 .ics 日历变化后刷新模型简报，最多每小时一次。
-                  <span>{state.watchConnected ? '已连接日历文件。' : '请先在通用设置里连接日历文件。'}</span>
-                </>
-              }
-            >
-              <Switch
-                label="日历变化"
-                checked={policy.watchCalendar}
-                disabled={busy}
-                onChange={() => save({ watchCalendar: !policy.watchCalendar })}
-              />
-            </Row>
-            {calendarTrigger && (
-              <WatchLink
-                source="calendar"
-                binding={calendarTrigger}
-                paused={state.paused}
-                canEnable={canEnableWatch(state, 'calendar')}
-                busy={busy}
-                pending={activePending}
-                selectedTaskId={selected.calendar}
-                onSelect={(taskId) => choose('calendar', taskId)}
-                onConfirm={(choice) =>
-                  void runLink(
-                    { source: 'calendar', taskId: choice.taskId, stamp: choice.stamp },
-                    null,
-                  )
-                }
-                onUnlink={(taskId) =>
-                  void runLink({ source: 'calendar', taskId: null }, taskId)
-                }
-              />
-            )}
-            <Row
-              title="目录简报"
-              description={
-                <>
-                  仅把变动文件数和类型提供给模型，生成简报，不读取内容。
+                  仅把变动文件数和类型提供给模型，生成动态摘要，不读取内容。
                   {state.folder !== undefined && <span>路径：{state.folder || '未选择目录'}</span>}
                   {(state.folder !== undefined || state.folderError !== undefined) && (
                     <span className={state.folderError ? 'doro-mac-folder-error' : undefined}>
@@ -782,7 +732,7 @@ function WatchLink({
   onConfirm,
   onUnlink,
 }: {
-  source: WatchSource;
+  source: WatchTarget;
   binding: WatchBinding;
   paused: boolean;
   canEnable: boolean;
@@ -856,7 +806,7 @@ function WatchLink({
       ) : (
         <>
           <p className="doro-mac-watch-note">
-            默认只更新简报。选择任务后可预览，确认后才会自动执行。
+            默认只更新动态摘要。选择任务后可预览，确认后才会自动执行。
           </p>
           <label className="doro-mac-watch-field">
             <span>{`选择${meta.label}任务`}</span>
@@ -924,7 +874,7 @@ function WatchLink({
   );
 }
 
-function WatchRules({ source, label }: { source: WatchSource; label: string }) {
+function WatchRules({ source, label }: { source: WatchTarget; label: string }) {
   const meta = watchMeta[source];
   const isChat = source === 'feishu' || source === 'wechat';
   return (

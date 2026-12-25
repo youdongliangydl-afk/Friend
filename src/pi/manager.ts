@@ -8,7 +8,6 @@ import {
 import { applyMode } from './mode-store';
 import { DoroMac } from './doro-mac';
 import { macTools, macToolNames } from './doro-mac-tools';
-import { DoroCalendar, type CalendarAction } from './doro-calendar';
 import { parseZoneIsoDate } from './secretary-time';
 import { Secretary, inboxPage } from './secretary';
 import { makeInboxHost } from './secretary-host';
@@ -267,50 +266,9 @@ export class Manager implements HostExtension {
   private readonly records = new Map<string, Assignment>();
   private readonly db;
   private readonly matters: MatterStore;
-  private readonly calendar: DoroCalendar;
   readonly briefs: DoroBriefService;
   readonly mac: DoroMac;
   readonly secretary: Secretary;
-  private pickingCalendar = false;
-  async calendarSettings(arg: CalendarAction, pick: () => Promise<string | undefined>) {
-    this.live();
-    this.assertAssistantEnabled();
-    if (
-      !arg ||
-      !arg.ownerId ||
-      arg.ownerId !== this.managerId ||
-      !['choose', 'read', 'disconnect'].includes(arg.action)
-    )
-      throw Error('请重新打开个人助理设置。');
-    const owner = arg.ownerId;
-    const current = () =>
-      !this.closed && !this.resetting && this.managerId === owner && this.assistantEnabled;
-    if (arg.action === 'choose') {
-      if (this.pickingCalendar) throw Error('请选择或取消之前的文件。');
-      this.pickingCalendar = true;
-      try {
-        const file = await pick();
-        if (!current()) throw Error('助理设置已更改，请重新打开。');
-        if (file) {
-          const value = await this.calendar.choose(owner, file, this.now(), current);
-          this.briefs.cancel();
-          this.mac.clearSource(owner);
-          this.mac.tick(owner);
-          return value;
-        }
-      } finally {
-        this.pickingCalendar = false;
-      }
-    } else if (arg.action === 'disconnect') {
-      if (this.pickingCalendar) throw Error('请先关闭文件选择器。');
-      this.briefs.cancel();
-      this.calendar.clear(owner);
-      this.mac.clearSource(owner);
-    }
-    const data = await this.calendar.read(owner, this.now());
-    if (!current()) throw Error('助理设置已更改，请重新打开。');
-    return data;
-  }
   private timer?: NodeJS.Timeout;
   private closed = false;
   private resetting = false;
@@ -365,17 +323,19 @@ export class Manager implements HostExtension {
     private readonly now: () => number = Date.now,
   ) {
     this.db = host.catalog.db;
-    this.calendar = new DoroCalendar(this.db);
+    // Retire only Friend-owned links, watch baselines and the old automatic summary.
+    // No file on the user's Mac is opened or changed during this migration.
+    this.db.exec(`DROP TABLE IF EXISTS pi_doro_calendar;
+      DROP TABLE IF EXISTS pi_doro_watch;
+      DROP TABLE IF EXISTS pi_doro_brief;`);
     this.briefs = new DoroBriefService(
       host,
-      this.calendar,
       () => this.list(),
       (owner) => !this.closed && !this.resetting && owner === this.managerId && this.assistantEnabled,
       this.now,
     );
     this.mac = new DoroMac(
       this.db,
-      this.calendar,
       this.briefs,
       (owner) =>
         !this.closed && !this.resetting && this.assistantEnabled && !!owner && this.managerId === owner,
@@ -400,7 +360,6 @@ export class Manager implements HostExtension {
     this.secretary = new Secretary(this.db, makeInboxHost(host, this.mac,
       owner=>!!owner && !this.closed && !this.resetting && this.assistantEnabled && owner===this.managerId),
       createSources(), this.now);
-    this.briefs.inboxDue = owner=>this.secretary.due(owner);
     this.managerId = host.catalog.list().find((s) => s.kind === 'assistant')?.id;
     const existing = this.managerId && host.catalog.sessions.get(this.managerId);
     if (existing && ['我的助理', 'Doro助理', 'Doro 助理'].includes(existing.title)) {
@@ -1108,7 +1067,7 @@ export class Manager implements HostExtension {
               operation: revisionOf
                 ? '核验修订'
                 : run
-                  ? { manual: '手动补跑', scheduled: '按计划触发', folder: '目录变化', calendar: '日历变化', feishu: '飞书角标增加', wechat: '微信角标增加' }[run.kind]
+                  ? { manual: '手动补跑', scheduled: '按计划触发', folder: '目录变化', calendar: '历史触发', feishu: '飞书角标增加', wechat: '微信角标增加' }[run.kind]
                   : '当前对话',
               startedRuns: t.runs.filter((item) => item.status !== 'missed' && !item.revisionOf).length,
             })
@@ -1791,68 +1750,25 @@ export class Manager implements HostExtension {
       const notes = this.host.textMemory.recall(text(args.query, 160), s.id, s.delegationRoot ?? s.workspace);
       return { found: !!notes, context: notes };
     }
-    if (name === 'doro_brief_schedule') {
-      const quote = text(args.quote, 512);
-      if (
-        typeof args.enabled !== 'boolean' ||
-        !this.host.currentRequestId(s.id) ||
-        !this.host.currentInput(s.id)?.includes(quote)
-      )
-        throw Error('只能根据当前用户的明确要求更改每日简报。');
-      const time = args.enabled ? text(args.time, 5) : this.briefs.store.view(s.id).time;
-      this.briefs.change({ action: 'save', ownerId: s.id, time, enabled: args.enabled });
-      return { enabled: args.enabled, time, timeZone: this.clock().timeZone };
-    }
     if (name === 'doro_today') {
-      const days = args.days ?? 1,
-        offset = args.offset ?? 0;
-      if (
-        typeof days !== 'number' ||
-        !Number.isInteger(days) ||
-        days < 1 ||
-        days > 7 ||
-        typeof offset !== 'number' ||
-        !Number.isSafeInteger(offset) ||
-        offset < 0
-      )
-        throw Error('无效的日程范围。');
+      const offset = args.offset ?? 0;
+      if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || 'days' in args)
+        throw Error('任务列表偏移量无效。');
       const now = this.now();
-      // Only a user turn may bring local calendar content into a tool result.
-      const calendar = this.host.currentRequestId(s.id)
-        ? await this.calendar.read(s.id, now)
-        : { connected: false, warning: '后台任务无权读取个人日历。', events: [] };
       signal.throwIfAborted();
       this.live();
       if (!this.assistantEnabled || this.managerId !== s.id) throw Error('助理已变化。');
       const day = doroDay(this.list(), now);
-      const to = new Date(now);
-      to.setHours(0, 0, 0, 0);
-      to.setDate(to.getDate() + days);
-      const events = calendar.events.filter((e) => e.start < +to);
       const end = offset + 20;
-      const { enabled, time } = this.briefs.store.view(s.id);
       return {
         ...this.clock(),
-        dailyBrief: { enabled, time },
         ...(this.host.currentRequestId(s.id) && { messageFollowUps:this.secretary.due(s.id) }),
         ...(this.host.currentRequestId(s.id) && {
           dockBadgeSignals: this.mac.chatSignals(s.id),
         }),
         counts: day.counts,
         tasks: day.rows.slice(offset, end).map(({ id, ...rest }) => ({ taskId: id, ...rest })),
-        calendar: {
-          connected: calendar.connected,
-          warning: calendar.warning,
-          days,
-          total: events.length,
-          events: events.slice(offset, end).map((e) => ({
-            title: e.title,
-            allDay: e.allDay,
-            start: local(e.start),
-            endExclusive: local(e.end),
-          })),
-        },
-        nextOffset: end < Math.max(day.rows.length, events.length) ? end : undefined,
+        nextOffset: end < day.rows.length ? end : undefined,
       };
     }
     if (name === 'task_list') {
@@ -2261,7 +2177,7 @@ export class Manager implements HostExtension {
     t.revisions = 0;
     t.delegationId = run.id;
     const trigger = run.kind !== 'manual' && run.kind !== 'scheduled' ? run.kind : undefined;
-    const cause = trigger && { folder: '目录变化', calendar: '日历变化', wechat: '微信角标增加', feishu: '飞书角标增加' }[trigger];
+    const cause = trigger && { folder: '目录变化', calendar: '历史触发', wechat: '微信角标增加', feishu: '飞书角标增加' }[trigger];
     const limit = trigger === 'feishu' || trigger === 'wechat'
       ? '只观测到程序坞数字角标增加，不知道对应的消息、发送人或条数。不得推测消息内容，不能藉此读取聊天或发消息。'
       : '触发信号不包含文件或日程内容，也不授予新的读取权限。';
@@ -2543,7 +2459,6 @@ export class Manager implements HostExtension {
       this.host.catalog.atomic(() => {
         this.mac.reset(id);
         this.secretary.reset(id);
-        this.calendar.clear(id);
         this.briefs.store.clear(id);
         this.matters.clear();
         this.db.exec('DELETE FROM assignments; DELETE FROM pi_reset;');

@@ -46,25 +46,15 @@ function makeHarness() {
     calls.ax.push({ action, args });
     return Promise.resolve(axImpl(action));
   };
-  const calendar = {
-    connected: () => false,
-    read: async () => ({ source: 'ics', events: [] }),
-  };
-  const briefs = { running: false, start() {}, cancelWatch() {} };
+  const briefs = { running: false, start() {}, cancel() {} };
   const mac = new DoroMac(
     db,
-    calendar as never,
     briefs as never,
     (owner) => owner === 'alice',
     () => clock.t,
     ax as never,
     (async () => ({})) as never,
   );
-  // DoroMac 内部创建 CalendarWatch；本文件不涉及日历监听，注入空替代。
-  (mac as unknown as { watch: unknown }).watch = {
-    clear() {},
-    observe: () => false,
-  };
   const settings = (action: 'read' | 'save' | 'halt', patch?: Record<string, unknown>) =>
     mac.settings({ ownerId: 'alice', action, ...(patch === undefined ? {} : { patch }) } as never);
   const call = (request: string, name: string, args: Args = {}, shared = false) =>
@@ -255,7 +245,7 @@ test('mac_inspect 在同一请求按 bundleId 切换已运行应用，不能启�
   t.after(()=>db.close());
   const calls:string[]=[];
   const ids = ['com.microsoft.Excel','com.google.Chrome','com.electron.lark','com.tencent.xinWeChat'];
-  const mac = new DoroMac(db,{connected:()=>false} as never,{cancelWatch(){}} as never,owner=>owner==='me',Date.now,
+  const mac = new DoroMac(db,{cancel(){}} as never,owner=>owner==='me',Date.now,
     async (action,args)=>{
       if (action==='status') return {accessibility:true};
       if(action==='screenshot') throw Error('窗口指纹不匹配');

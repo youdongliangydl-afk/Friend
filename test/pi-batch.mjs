@@ -12,7 +12,6 @@ const all = [
   'doro-mac-desktop',
   'computer-use-desktop',
   'voice-desktop',
-  'doro-automation-desktop',
   'doro-browser',
   'capability-panel-desktop',
   'bunny-create-desktop',

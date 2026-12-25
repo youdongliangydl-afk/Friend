@@ -150,7 +150,6 @@ const [desktop, worker, provider, renderer, html, pdfText] = await Promise.all([
       worker: 'src/pi/worker.ts',
       'capability-worker': 'src/pi/capability-worker.ts',
       'voice-worker': 'src/pi/voice-worker.ts',
-      'doro-calendar-worker': 'src/pi/doro-calendar-worker.ts',
     },
     outExtension: { '.js': '.mjs' },
   }),

@@ -70,9 +70,8 @@ async function launch() {
   await page.locator('.pi-manager-chat').waitFor();
 }
 async function settings() {
-  await b('助理设置').click();
-  await page.locator('.pia-assistant-settings').first().waitFor();
-  if (!(await b('本机 Mac').isVisible())) await b('通用').click();
+  await page.keyboard.press('Meta+Comma');
+  await b('助理工具').click();
   await b('本机 Mac').click();
   await page.locator('.doro-mac-settings').waitFor();
 }
@@ -99,7 +98,7 @@ try {
   await enable.scrollIntoViewIfNeeded();
   await shot('preview');
   await enable.click();
-  await b('解除目录简报联动').waitFor();
+  await b('解除目录动态摘要联动').waitFor();
   assert.equal((await read()).triggers.folder.linked.taskId, first.id);
   await shot('linked');
   await client.closeWindow();
@@ -125,7 +124,7 @@ try {
   await page.getByText(/目录变化后已核对报表/).first().waitFor();
   await shot('delivered');
   await settings();
-  await b('解除目录简报联动').click();
+  await b('解除目录动态摘要联动').click();
   await page.locator('.doro-mac-settings select').first().waitFor();
   assert.equal((await read()).triggers.folder.linked, undefined);
   const act = a => page.evaluate(a => window.friendPi.act(a), a);

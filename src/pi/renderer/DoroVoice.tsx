@@ -1,30 +1,20 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from 'react';
 import './doro-voice.css';
 
 type Props = {
   ownerId: string;
   disabled: boolean;
   onText: (text: string) => void;
-  continuousBlocked?: boolean;
-  onUtterance?: (text: string) => Promise<void>;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  onBusyChange: (busy: boolean) => void;
 };
 
 type Session = {
   token: string;
   ownerId: string;
+  source: 'button' | 'shortcut';
   startedAt: number;
   stopping: boolean;
-};
-
-type ContinuousSession = {
-  token: string;
-  recordingToken: string;
-  requestedRecordingToken?: string;
-  ownerId: string;
-  epoch: number;
-  phase: 'listening' | 'sending';
-  stopping: boolean;
-  skipping: boolean;
 };
 
 const MAX_RECORDING_MS = 300_000;
@@ -40,23 +30,19 @@ function messageOf(error: unknown) {
   return message.replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, '').trim();
 }
 
-export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBlocked }: Props) {
+export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }: Props) {
   const [session, setSession] = useState<Session>();
-  const [continuousSession, setContinuousSession] = useState<ContinuousSession>();
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
   const active = useRef<Session | undefined>(undefined);
-  const continuousActive = useRef<ContinuousSession | undefined>(undefined);
-  const continuousEpoch = useRef(0);
+  const heldSpace = useRef(false);
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const clock = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const mic = useRef<HTMLButtonElement>(null);
-  const continuousButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  const continuousPanelId = useId();
-  const latest = useRef({ ownerId, disabled, onText, onUtterance });
-  latest.current = { ownerId, disabled, onText, onUtterance };
+  const latest = useRef({ ownerId, onText, onBusyChange });
+  latest.current = { ownerId, onText, onBusyChange };
 
   function clearTimers() {
     clearTimeout(timeout.current);
@@ -71,6 +57,7 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
     clearTimers();
     setSession(undefined);
     setElapsed(0);
+    latest.current.onBusyChange(false);
   }
 
   function notify(action: 'stop' | 'cancel', current: Session) {
@@ -79,20 +66,26 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
       .then(() => {})
       .catch((reason: unknown) => {
         if (action !== 'stop' || active.current?.token !== current.token) return;
+        if (current.source === 'shortcut') {
+          close(current);
+          notify('cancel', current);
+          setError('未能正常结束录音，已请求取消。' + messageOf(reason));
+          return;
+        }
         current.stopping = false;
         setSession({ ...current });
         setError('未能停止录音，请重试。' + (messageOf(reason) ? ' ' + messageOf(reason) : ''));
       });
   }
 
-  function cancel() {
+  function cancel(restoreFocus = true) {
     const current = active.current;
     if (!current) return;
     // Invalidate before notifying so even an immediate callback cannot deliver stale text.
     close(current);
     setError('');
     notify('cancel', current);
-    mic.current?.focus();
+    if (restoreFocus) (current.source === 'shortcut' ? inputRef.current : mic.current)?.focus();
   }
 
   function stop() {
@@ -106,173 +99,17 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
     notify('stop', current);
   }
 
-  function isContinuousCurrent(current: ContinuousSession) {
-    return (
-      continuousActive.current?.token === current.token &&
-      continuousActive.current.epoch === current.epoch &&
-      continuousEpoch.current === current.epoch
-    );
-  }
-
-  function isContinuousSafe(current: ContinuousSession) {
-    return (
-      isContinuousCurrent(current) &&
-      latest.current.ownerId === current.ownerId &&
-      !latest.current.disabled &&
-      !!latest.current.onUtterance &&
-      !document.hidden &&
-      document.hasFocus()
-    );
-  }
-
-  function cancelContinuous(restoreFocus = true) {
-    const current = continuousActive.current;
-    if (!current) return;
-    // Invalidate both token and epoch before cancellation can resolve the native promise.
-    continuousEpoch.current += 1;
-    continuousActive.current = undefined;
-    setContinuousSession(undefined);
-    setError('');
-    void window.friendPi
-      .doroVoice({ ownerId: current.ownerId, action: 'cancel', token: current.recordingToken })
-      .then(() => {})
-      .catch(() => {});
-    if (restoreFocus) continuousButton.current?.focus();
-  }
-
-  function finishContinuous(current: ContinuousSession, message: string) {
-    if (!isContinuousCurrent(current)) return;
-    continuousEpoch.current += 1;
-    continuousActive.current = undefined;
-    setContinuousSession(undefined);
-    setError(message);
-  }
-
-  function advanceContinuous(skip: boolean) {
-    const current = continuousActive.current;
-    if (!current || !isContinuousSafe(current)) return;
-    if (current.phase === 'sending') return;
-    if (current.skipping || current.stopping) return;
-    if (skip) current.skipping = true;
-    else current.stopping = true;
-    current.requestedRecordingToken = current.recordingToken;
-    const recordingToken = current.recordingToken;
-    setContinuousSession({ ...current });
-    setError('');
-    void window.friendPi
-      .doroVoice({ ownerId: current.ownerId, action: skip ? 'cancel' : 'stop', token: recordingToken })
-      .then(() => {})
-      .catch((reason: unknown) => {
-        if (!isContinuousCurrent(current) || current.recordingToken !== recordingToken) return;
-        if (current.phase !== 'listening') return;
-        if (skip) current.skipping = false;
-        else current.stopping = false;
-        current.requestedRecordingToken = undefined;
-        setContinuousSession({ ...current });
-        setError(
-          (skip ? '未能跳过本句，请重试。' : '未能结束本句，请重试。') +
-            (messageOf(reason) ? ' ' + messageOf(reason) : ''),
-        );
-      });
-  }
-
-  async function runContinuous(current: ContinuousSession) {
-    while (isContinuousCurrent(current)) {
-      if (!isContinuousSafe(current)) {
-        cancelContinuous(false);
-        return;
-      }
-      current.phase = 'listening';
-      current.stopping = false;
-      current.skipping = false;
-      current.requestedRecordingToken = undefined;
-      current.recordingToken = crypto.randomUUID();
-      const recordingToken = current.recordingToken;
-      setContinuousSession({ ...current });
-      try {
-        const result = await window.friendPi.doroVoice({
-          ownerId: current.ownerId,
-          action: 'start',
-          token: recordingToken,
-          continuous: true,
-        });
-        if (!isContinuousCurrent(current) || current.recordingToken !== recordingToken) return;
-        if (!isContinuousSafe(current)) {
-          cancelContinuous(false);
-          return;
-        }
-        // Skip wins when two actions resolve in either order, without a late delivery or restart.
-        const requested = current.requestedRecordingToken === recordingToken;
-        if (requested && current.skipping) continue;
-        if (requested && current.stopping) current.stopping = false;
-        const text =
-          typeof result === 'string' ? result : typeof result?.text === 'string' ? result.text : '';
-        if (!text.trim()) {
-          if (requested) continue;
-          finishContinuous(current, '未听清语音，连续语音已停止。');
-          return;
-        }
-        const deliver = latest.current.onUtterance;
-        if (!deliver) {
-          cancelContinuous(false);
-          return;
-        }
-        current.phase = 'sending';
-        setContinuousSession({ ...current });
-        await deliver(text);
-        if (!isContinuousCurrent(current)) return;
-        if (!isContinuousSafe(current)) {
-          cancelContinuous(false);
-          return;
-        }
-      } catch (reason: unknown) {
-        if (!isContinuousCurrent(current) || latest.current.ownerId !== current.ownerId) return;
-        if (current.recordingToken !== recordingToken) return;
-        if (current.requestedRecordingToken === recordingToken && current.skipping) continue;
-        finishContinuous(current, '连续语音已停止。' + (messageOf(reason) ? ' ' + messageOf(reason) : ''));
-        return;
-      }
-    }
-  }
-
-  function startContinuous() {
-    if (
-      !onUtterance ||
-      disabled ||
-      continuousBlocked ||
-      document.hidden ||
-      !document.hasFocus() ||
-      active.current ||
-      continuousActive.current
-    )
-      return;
-    const epoch = continuousEpoch.current + 1;
-    continuousEpoch.current = epoch;
-    const token = crypto.randomUUID();
-    const current: ContinuousSession = {
-      token,
-      recordingToken: token,
-      ownerId,
-      epoch,
-      phase: 'listening',
-      stopping: false,
-      skipping: false,
-    };
-    continuousActive.current = current;
-    setContinuousSession(current);
-    setError('');
-    void runContinuous(current);
-  }
-
-  function start() {
-    if (disabled || active.current || continuousActive.current) return;
+  function start(source: Session['source']) {
+    if (disabled || active.current) return;
     const current: Session = {
       token: crypto.randomUUID(),
       ownerId,
+      source,
       startedAt: Date.now(),
       stopping: false,
     };
     active.current = current;
+    onBusyChange(true);
     setSession(current);
     setElapsed(0);
     setError('');
@@ -284,7 +121,7 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
         close(current);
         // Clear the token before giving control to the consumer, preventing duplicate delivery.
         if (text.trim()) latest.current.onText(text);
-        mic.current?.focus();
+        if (current.source === 'button') mic.current?.focus();
       },
       (reason: unknown) => {
         if (active.current?.token !== current.token || latest.current.ownerId !== current.ownerId) return;
@@ -303,76 +140,64 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
     }, 250);
   }
 
-  useEffect(() => {
-    if (!session) return;
-    const token = session.token;
-    function escape(event: globalThis.KeyboardEvent) {
-      if (event.key !== 'Escape' || active.current?.token !== token) return;
+  const shortcutDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key === 'Escape' && active.current) {
       event.preventDefault();
       event.stopPropagation();
       cancel();
+      return;
     }
-    window.addEventListener('keydown', escape, true);
-    return () => window.removeEventListener('keydown', escape, true);
-  }, [session?.token]);
-
-  useEffect(() => {
-    if (!continuousSession) return;
-    const token = continuousSession.token;
-    function escape(event: globalThis.KeyboardEvent) {
-      if (event.key !== 'Escape' || continuousActive.current?.token !== token) return;
+    if (event.target !== inputRef.current || event.code !== 'Space' || event.isComposing ||
+        event.keyCode === 229 || event.defaultPrevented || disabled || document.hidden) return;
+    if (event.repeat && heldSpace.current) {
       event.preventDefault();
-      event.stopPropagation();
-      cancelContinuous();
+      return;
     }
-    function blur() {
-      if (continuousActive.current?.token === token) cancelContinuous(false);
+    if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.getModifierState('AltGraph')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && !heldSpace.current) {
+      heldSpace.current = true;
+      start('shortcut');
     }
-    function visibility() {
-      if (document.hidden && continuousActive.current?.token === token) cancelContinuous(false);
-    }
-    window.addEventListener('keydown', escape, true);
-    window.addEventListener('blur', blur);
+  });
+  const shortcutUp = useEffectEvent((event: KeyboardEvent) => {
+    if (!heldSpace.current || (event.code !== 'Space' && event.key !== 'Alt')) return;
+    if (event.code === 'Space') heldSpace.current = false;
+    event.preventDefault();
+    if (active.current?.source === 'shortcut') stop();
+  });
+  const cancelHold = useEffectEvent(() => {
+    heldSpace.current = false;
+    if (active.current?.source === 'shortcut' && !active.current.stopping) cancel(false);
+  });
+  useEffect(() => {
+    const input = inputRef.current;
+    const visibility = () => { if (document.hidden) cancelHold(); };
+    window.addEventListener('keydown', shortcutDown, true);
+    window.addEventListener('keyup', shortcutUp, true);
+    window.addEventListener('blur', cancelHold);
+    input?.addEventListener('blur', cancelHold);
     document.addEventListener('visibilitychange', visibility);
     return () => {
-      window.removeEventListener('keydown', escape, true);
-      window.removeEventListener('blur', blur);
+      window.removeEventListener('keydown', shortcutDown, true);
+      window.removeEventListener('keyup', shortcutUp, true);
+      window.removeEventListener('blur', cancelHold);
+      input?.removeEventListener('blur', cancelHold);
       document.removeEventListener('visibilitychange', visibility);
     };
-  }, [continuousSession?.token]);
+  }, [inputRef]);
 
   useEffect(() => {
-    if ((disabled || active.current?.ownerId !== ownerId) && active.current) cancel();
+    if ((disabled || active.current?.ownerId !== ownerId) && active.current) cancel(false);
   }, [ownerId, disabled]);
-
-  useEffect(() => {
-    if (
-      continuousActive.current &&
-      (disabled || continuousActive.current.ownerId !== ownerId || !onUtterance)
-    ) {
-      cancelContinuous(false);
-    }
-  }, [ownerId, disabled, !!onUtterance]);
-
-  useEffect(
-    () => () => {
-      const current = continuousActive.current;
-      if (!current) return;
-      continuousEpoch.current += 1;
-      continuousActive.current = undefined;
-      void window.friendPi
-        .doroVoice({ ownerId: current.ownerId, action: 'cancel', token: current.recordingToken })
-        .then(() => {})
-        .catch(() => {});
-    },
-    [],
-  );
 
   useEffect(
     () => () => {
       const current = active.current;
       if (!current) return;
       active.current = undefined;
+      latest.current.onBusyChange(false);
       clearTimers();
       void window.friendPi
         .doroVoice({ ownerId: current.ownerId, action: 'cancel', token: current.token })
@@ -411,7 +236,7 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
                 className="doro-voice-cancel"
                 aria-label="取消语音输入"
                 title="取消语音输入（Esc）"
-                onClick={cancel}
+                onClick={() => cancel()}
               >
                 取消
               </button>
@@ -435,72 +260,9 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
               ? '录音已结束，正在使用 SenseVoice 本机识别，请稍候。'
               : endingSoon
                 ? `还剩 ${remainingSeconds} 秒，到点自动结束并开始识别。`
-                : 'SenseVoice 本机识别，最长 5 分钟，到点自动结束。'}
-          </p>
-        </section>
-      )}
-      {continuousSession && (
-        <section
-          className="doro-voice-panel doro-voice-continuous-panel"
-          id={continuousPanelId}
-          aria-label="连续语音"
-        >
-          <div className="doro-voice-heading">
-            <span
-              className={
-                'doro-voice-indicator' + (continuousSession.phase === 'sending' ? ' is-stopping' : '')
-              }
-              aria-hidden="true"
-            />
-            <span className="doro-voice-status" role="status" aria-live="polite">
-              {continuousSession.phase === 'sending'
-                ? '正在发送给当前助理'
-                : continuousSession.skipping
-                  ? '正在跳过本句'
-                  : continuousSession.stopping
-                    ? '正在结束本句'
-                    : '连续录音中'}
-            </span>
-            <div className="doro-voice-actions">
-              {continuousSession.phase === 'listening' && (
-                <>
-                  <button
-                    type="button"
-                    className="doro-voice-skip"
-                    title="放弃当前一句，继续听下一句"
-                    disabled={continuousSession.skipping || continuousSession.stopping}
-                    onClick={() => advanceContinuous(true)}
-                  >
-                    跳过本句
-                  </button>
-                  <button
-                    type="button"
-                    className="doro-voice-skip"
-                    title="立即结束当前一句并发送，然后继续听下一句"
-                    disabled={continuousSession.stopping || continuousSession.skipping}
-                    onClick={() => advanceContinuous(false)}
-                  >
-                    下一句
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                className="doro-voice-stop"
-                aria-label="停止连续语音"
-                title="停止连续语音（Esc）"
-                onClick={() => cancelContinuous()}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="2.5" y="2.5" width="7" height="7" rx="1.2" fill="currentColor" />
-                </svg>
-                停止
-              </button>
-            </div>
-          </div>
-          <p className="doro-voice-hint">
-            每段转写自动发送给当前助理，不填入输入框。「下一句」立即结束并发送，「跳过本句」放弃当前一句。Esc
-            或「停止」退出，不会自动重启。
+                : session.source === 'shortcut'
+                  ? '松开 ⌥ 空格结束录音，转写将追加到草稿。'
+                  : 'SenseVoice 本机识别，最长 5 分钟，到点自动结束。'}
           </p>
         </section>
       )}
@@ -514,39 +276,17 @@ export function DoroVoice({ ownerId, disabled, onText, onUtterance, continuousBl
           </button>
         </div>
       )}
-      {onUtterance && (
-        <button
-          ref={continuousButton}
-          type="button"
-          className={'doro-voice-continuous' + (continuousSession ? ' is-active' : '')}
-          aria-label={continuousSession ? '退出连续语音' : '连续语音'}
-          title={
-            continuousBlocked && !continuousSession
-              ? '请先处理草稿或待确认操作'
-              : disabled
-                ? '当前无法使用连续语音'
-                : continuousSession
-                  ? '退出连续语音（Esc）'
-                  : '连续语音 · 停顿后自动发送给当前助理'
-          }
-          aria-controls={continuousSession ? continuousPanelId : undefined}
-          aria-pressed={!!continuousSession}
-          disabled={!continuousSession && (disabled || !!session || continuousBlocked)}
-          onClick={() => (continuousSession ? cancelContinuous() : startContinuous())}
-        >
-          {continuousSession ? '退出连续语音' : '连续语音'}
-        </button>
-      )}
       <button
         ref={mic}
         type="button"
         className={'doro-voice-mic' + (session ? ' is-recording' : '')}
         aria-label="开始语音输入"
-        title={disabled ? '当前无法使用语音输入' : '语音输入 · SenseVoice 本机识别'}
+        aria-keyshortcuts="Alt+Space"
+        title={disabled ? '当前无法使用语音输入' : '语音输入 · 在输入框按住 ⌥ 空格录音，松开转写'}
         aria-controls={session ? panelId : undefined}
-        disabled={disabled || !!session || !!continuousSession}
+        disabled={disabled || !!session}
         onClick={() => {
-          start();
+          start('button');
           requestAnimationFrame(() => (cancelButton.current || mic.current)?.focus());
         }}
       >

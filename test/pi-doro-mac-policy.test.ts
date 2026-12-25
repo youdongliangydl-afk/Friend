@@ -1,17 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkMacAction, defaultMacPolicy, patchMacPolicy } from '../src/pi/doro-mac-policy';
+import {
+  checkMacAction,
+  defaultMacPolicy,
+  patchMacPolicy,
+  restoreMacPolicy,
+  type MacPolicy,
+} from '../src/pi/doro-mac-policy';
 
 const target = { pid: 301, window: 'Window1', element: 'Button1' };
 const draft = { to: 'user@example.org', subject: '主题', body: '只生成草稿' };
 const options = defaultMacPolicy();
-const all = patchMacPolicy(options, { control: 'interact', calendar: true, mail: 'draft' });
+const all = patchMacPolicy(options, { control: 'interact', mail: 'draft' });
 test('Mac access requires explicit per-feature grants, rejects unsupported action names, and honors emergency stop', () => {
   assert.deepEqual(options, {
     control: 'off',
-    calendar: false,
     mail: 'off',
-    watchCalendar: false,
     visual: false,
   });
   const actions: Record<string, Record<string, unknown>> = {
@@ -20,7 +24,6 @@ test('Mac access requires explicit per-feature grants, rejects unsupported actio
     mac_insert: { ...target, text: '自然语言\n第二行' },
     mail_list: { limit: 10 },
     mail_draft: draft,
-    calendar_list: { days: 4 },
   };
   for (const [name, args] of Object.entries(actions)) {
     assert.throws(() => checkMacAction(options, false, name, args));
@@ -47,6 +50,8 @@ test('invalid or inherited settings, fields and header or address injection are 
     { mail: 'send' },
     { calendar: 1 },
     { watchCalendar: 'yes' },
+    { calendar: true },
+    { watchCalendar: true },
     Object.create({ mail: 'draft' }),
     { [Symbol()]: true },
     {
@@ -71,10 +76,35 @@ test('invalid or inherited settings, fields and header or address injection are 
     assert.throws(() => checkMacAction(all, false, 'mail_draft', { ...draft, ...invalid }));
   for (const limit of [0, -1, 21, 2.5, '3', NaN, Infinity])
     assert.throws(() => checkMacAction(all, false, 'mail_list', { limit }));
-  for (const days of [0, 8, 1.1, NaN])
-    assert.throws(() => checkMacAction(all, false, 'calendar_list', { days }));
   for (const invalid of [{ pid: 0 }, { window: '  ' }, { element: null }, { pid: 1.1 }])
     assert.throws(() => checkMacAction(all, false, 'mac_press', { ...target, ...invalid }));
   for (const text of ['', '\x00', 'a'.repeat(4001)])
     assert.throws(() => checkMacAction(all, false, 'mac_insert', { ...target, text }));
+});
+test('removed calendar policy keys are stripped on restore while other choices are kept', () => {
+  const legacy: MacPolicy & { calendar: boolean; watchCalendar: boolean } = {
+    control: 'read',
+    mail: 'draft',
+    calendar: true,
+    watchCalendar: true,
+    visual: true,
+  };
+  const restored = restoreMacPolicy(legacy);
+  assert.deepEqual(restored, { control: 'read', mail: 'draft', visual: true });
+  assert.ok(!('calendar' in restored) && !('watchCalendar' in restored));
+  assert.deepEqual(patchMacPolicy(legacy, { mail: 'read' }), {
+    control: 'read',
+    mail: 'read',
+    visual: true,
+  });
+  for (const patch of [
+    { calendar: true },
+    { calendar: false },
+    { watchCalendar: true },
+    { control: 'interact', calendar: true },
+  ])
+    assert.throws(() => patchMacPolicy(restored, patch));
+  assert.throws(() => checkMacAction(legacy, false, 'calendar_list', { days: 1 }));
+  assert.deepEqual(checkMacAction(legacy, false, 'mail_list', { limit: 2 }), { limit: 2 });
+  assert.throws(() => patchMacPolicy(options, { ...options, calendar: true }));
 });

@@ -55,6 +55,38 @@ function resultOf(items: BatchItem[]) {
   return { items, succeeded, failed: items.length - succeeded };
 }
 
+// Keep extrema attached to their source files, including ties. Report integer
+// totals only while all operands and every intermediate sum are exact.
+function numericColumns(items: BatchItem[]) {
+  if (items.length < 2) return;
+  const rows: Record<string, unknown>[] = [];
+  for (const item of items) {
+    if (!item.ok) return;
+    let row: unknown;
+    try {
+      row = JSON.parse(item.content);
+    } catch {
+      return;
+    }
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return;
+    rows.push(row as Record<string, unknown>);
+  }
+  return Object.keys(rows[0]).filter((key) => key.length <= 80 && rows.every((row) =>
+    Object.hasOwn(row, key) && typeof row[key] === 'number' && Number.isFinite(row[key]),
+  )).slice(0, 12).map((field) => {
+    const values = rows.map((r) => r[field] as number);
+    const min = Math.min(...values), max = Math.max(...values);
+    const filesAt = (value: number) => items.filter((_, i) => values[i] === value).map((item) => item.path);
+    let sum = 0;
+    let exact = true;
+    for (const value of values) {
+      sum += value;
+      exact &&= Number.isSafeInteger(value) && Number.isSafeInteger(sum);
+    }
+    return { field, min, minFiles: filesAt(min), max, maxFiles: filesAt(max), ...(exact && { sum }) };
+  });
+}
+
 export function addReadBatch(add: ToolFactory, files: WorkspaceFiles): void {
   add(
     'read_batch',
@@ -140,6 +172,12 @@ export function addReadBatch(add: ToolFactory, files: WorkspaceFiles): void {
       if (signal.aborted) throw cancelled();
       const result = resultOf(items);
       if (result.succeeded === 0) throw new ToolFailure(message, 'error', { ...result });
+      const columns = numericColumns(items);
+      if (columns?.length) {
+        const details = { ...result, numericColumns: columns };
+        const annotated = JSON.stringify(details);
+        if (annotated.length <= MAX_JSON_CHARS) return { message: annotated, details };
+      }
       return { message, details: { ...result } };
     },
   );

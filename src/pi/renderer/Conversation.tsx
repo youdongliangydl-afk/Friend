@@ -1217,7 +1217,7 @@ function ChatMessage({
             }
             size={13}
           />
-          {{ assistant: '由助理发送', scheduled: '定时触发', retry: '任务补跑', folder: '目录变化', calendar: '日历变化', feishu: '飞书角标增加', wechat: '微信角标增加' }[message.taskOrigin]}
+          {{ assistant: '由助理发送', scheduled: '定时触发', retry: '任务补跑', folder: '目录变化', calendar: '历史触发', feishu: '飞书角标增加', wechat: '微信角标增加' }[message.taskOrigin]}
         </span>
       )}
       <div className="pi-message-body" ref={body}>

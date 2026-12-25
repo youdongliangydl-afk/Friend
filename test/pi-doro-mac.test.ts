@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { DoroMac } from '../src/pi/doro-mac';
+import { DoroTriggers, type TriggerHost } from '../src/pi/doro-triggers';
 
 type Args = Record<string, unknown>;
 type AxAction = 'focus' | 'status' | 'access' | 'inspect' | 'press' | 'setText';
@@ -26,28 +27,17 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 function makeHarness(
   options: {
     allowed?: (owner: string) => boolean;
-    connected?: boolean;
-    read?: (owner: string, now: number) => unknown;
     inspect?: () => Snapshot;
+    seed?: (db: DatabaseSync) => void;
   } = {},
 ) {
   const db = new DatabaseSync(':memory:');
+  options.seed?.(db);
   const clock = { t: 1_000_000 };
   const allowed = options.allowed ?? ((owner: string) => owner === 'alice');
-  const connected = new Set<string>();
-  if (options.connected) connected.add('alice');
   const calls = {
     ax: [] as { action: AxAction; args: Args }[],
     apps: [] as { action: string; args: Args }[],
-    read: [] as { owner: string; now: number }[],
-  };
-  const readImpl = options.read ?? (() => ({ source: 'ics-a', events: [] }));
-  const calendar = {
-    connected: (owner: string) => connected.has(owner),
-    read: async (owner: string, now: number) => {
-      calls.read.push({ owner, now });
-      return readImpl(owner, now);
-    },
   };
   const briefs = {
     running: false,
@@ -56,7 +46,7 @@ function makeHarness(
     start(owner: string, a: boolean, b: boolean) {
       briefs.starts.push([owner, a, b]);
     },
-    cancelWatch() {
+    cancel() {
       briefs.cancels++;
     },
   };
@@ -76,27 +66,12 @@ function makeHarness(
   };
   const mac = new DoroMac(
     db,
-    calendar as never,
     briefs as never,
     allowed,
     () => clock.t,
     ax as never,
     application as never,
   );
-  const watch = {
-    cleared: [] as string[],
-    observed: [] as { owner: string; data: unknown; at: number }[],
-    next: false,
-    clear(owner: string) {
-      watch.cleared.push(owner);
-    },
-    observe(owner: string, data: unknown, at: number) {
-      watch.observed.push({ owner, data, at });
-      return watch.next;
-    },
-  };
-  // DoroMac 内部创建 CalendarWatch；单元测试注入可控的双替代，不触碰真实日历。
-  (mac as unknown as { watch: typeof watch }).watch = watch;
 
   const settings = (
     action: 'read' | 'save' | 'halt' | 'access',
@@ -121,10 +96,9 @@ function makeHarness(
 
   return {
     mac,
+    db,
     clock,
-    connected,
     calls,
-    watch,
     briefs,
     settings,
     call,
@@ -193,15 +167,16 @@ test('授权范围：默认拒绝、策略开关与 app 白名单', async () => 
     { action: 'inspect', args: { pid: 42, bundleId: 'com.apple.TextEdit' } },
   ]);
 
-  await h.settings('save', { mail: 'read', calendar: true });
+  await assert.rejects(h.settings('save', { calendar: true }), /策略无效/);
+  await assert.rejects(h.settings('save', { watchCalendar: true }), /策略无效/);
+  await h.settings('save', { mail: 'read' });
   await h.call('m1', 'mail_list', { limit: 5 });
   assert.deepEqual(h.calls.apps.at(-1), { action: 'mail_list', args: { limit: 5 } });
   await assert.rejects(
     h.call('m2', 'mail_draft', { to: 'a@example.com', subject: 's', body: 'b' }),
     /操作不被允许/,
   );
-  await h.call('c1', 'calendar_list', { days: 3 });
-  assert.deepEqual(h.calls.apps.at(-1), { action: 'calendar_list', args: { days: 3 } });
+  await assert.rejects(h.call('c1', 'calendar_list', { days: 3 }), /操作不被允许/);
 
   await h.settings('save', { mail: 'draft' });
   await h.call('m3', 'mail_draft', { to: 'a@example.com', subject: 's', body: 'b' });
@@ -322,28 +297,9 @@ test('halt 清除已核对控件，恢复后旧凭据不可用', async () => {
   await assert.rejects(h.call('req-1', 'mac_press', { pid: 42, window: 'main', element: 'click' }), /未核对/);
 });
 
-test('halt 使在途日历读取失效，不启动摘要', async () => {
-  let release!: (value: unknown) => void;
-  const pendingRead = new Promise<unknown>((resolve) => {
-    release = resolve;
-  });
-  const h = makeHarness({ connected: true, read: () => pendingRead });
-  await h.settings('save', { watchCalendar: true });
-  assert.equal(h.calls.read.length, 1);
-
-  h.watch.next = true;
-  await h.settings('halt');
-  release({ source: 'new-calendar' });
-  await h.flush();
-
-  assert.deepEqual(h.watch.observed, []);
-  assert.deepEqual(h.briefs.starts, []);
-});
-
 test('reset 清除策略与控件凭据，并中止在途操作', async () => {
-  const h = makeHarness({ connected: true });
-  await h.settings('save', { control: 'interact', watchCalendar: true });
-  await h.flush();
+  const h = makeHarness();
+  await h.settings('save', { control: 'interact' });
 
   let pressSignal!: AbortSignal;
   h.setAx((action, _args, signal) => {
@@ -368,50 +324,127 @@ test('reset 清除策略与控件凭据，并中止在途操作', async () => {
   const rejected = assert.rejects(pending);
 
   const cancelsBefore = h.briefs.cancels;
-  const clearsBefore = h.watch.cleared.length;
   h.mac.reset('alice');
   await rejected;
   assert.equal(pressSignal.aborted, true);
   assert.equal(h.briefs.cancels, cancelsBefore + 1);
-  assert.equal(h.watch.cleared.length, clearsBefore + 1);
 
   const state = await h.settings('read');
   assert.equal(state.policy.control, 'off');
-  assert.equal(state.policy.watchCalendar, false);
+  assert.deepEqual(state.policy, { control: 'off', mail: 'off', visual: false });
   assert.equal(state.paused, false);
   assert.equal(state.lastAction, undefined);
+  assert.ok(!('watchConnected' in state));
 
   await h.settings('save', { control: 'interact' });
   await assert.rejects(h.call('req-1', 'mac_press', { pid: 42, window: 'main', element: 'click' }), /未核对/);
 });
 
-test('新日历源清空监听基线，必须显式重选监听', async () => {
-  const h = makeHarness();
-  await assert.rejects(h.settings('save', { watchCalendar: true }), /连接 \.ics/);
+test('旧策略中的日历授权被去掉，其他选择保留', async () => {
+  const h = makeHarness({
+    seed: (db) => {
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS doro_mac(owner TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT',
+      );
+      db.prepare('INSERT INTO doro_mac(owner,data) VALUES(?,?)').run(
+        'alice',
+        JSON.stringify({
+          sharedDesktop: false,
+          policy: {
+            control: 'read',
+            mail: 'draft',
+            calendar: true,
+            watchCalendar: true,
+            visual: true,
+          },
+          paused: false,
+        }),
+      );
+    },
+  });
+  const migrated = JSON.parse(
+    (h.db.prepare('SELECT data FROM doro_mac WHERE owner=?').get('alice') as { data: string }).data,
+  ).policy;
+  assert.deepEqual(migrated, { control: 'read', mail: 'draft', visual: true });
+  assert.ok(!('calendar' in migrated) && !('watchCalendar' in migrated));
 
-  h.connected.add('alice');
-  h.watch.next = true;
-  await h.settings('save', { watchCalendar: true });
-  await h.flush();
-  assert.equal(h.calls.read.length, 1);
-  assert.deepEqual(h.briefs.starts, [['alice', true, true]]);
+  const state = await h.settings('read');
+  assert.deepEqual(state.policy, { control: 'read', mail: 'draft', visual: true });
+  assert.ok(!('calendar' in state.policy) && !('watchCalendar' in state.policy));
 
-  const clearsBefore = h.watch.cleared.length;
-  h.mac.clearSource('alice');
-  assert.equal(h.watch.cleared.length, clearsBefore + 1);
-  const stopped = await h.settings('read');
-  assert.equal(stopped.policy.watchCalendar, false);
+  const row = h.db.prepare('SELECT data FROM doro_mac WHERE owner=?').get('alice') as
+    | { data: string }
+    | undefined;
+  assert.ok(row);
+  const storedPolicy = JSON.parse(row.data).policy;
+  assert.deepEqual(storedPolicy, { control: 'read', mail: 'draft', visual: true });
+  assert.ok(!('calendar' in storedPolicy) && !('watchCalendar' in storedPolicy));
 
-  h.clock.t += 60_000;
-  h.mac.tick('alice');
-  await h.flush();
-  assert.equal(h.calls.read.length, 1);
-  assert.equal(h.briefs.starts.length, 1);
+  await assert.rejects(h.call('r1', 'calendar_list', {}), /操作不被允许/);
+  await assert.rejects(h.settings('save', { calendar: true }), /策略无效/);
+  await assert.rejects(h.settings('save', { watchCalendar: true }), /策略无效/);
+  await h.call('m1', 'mail_list', { limit: 1 });
+  assert.deepEqual(h.calls.apps.at(-1), { action: 'mail_list', args: { limit: 1 } });
+});
 
-  const clearsBeforeReselect = h.watch.cleared.length;
-  await h.settings('save', { watchCalendar: true });
-  await h.flush();
-  assert.equal(h.watch.cleared.length, clearsBeforeReselect + 1);
-  assert.equal(h.calls.read.length, 2);
-  assert.equal(h.briefs.starts.length, 2);
+test('旧日历联动被清除，不可显示或执行，也拒绝新的日历绑定', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(`CREATE TABLE IF NOT EXISTS pi_doro_triggers(
+    owner TEXT NOT NULL, source TEXT NOT NULL, task TEXT NOT NULL, stamp TEXT NOT NULL,
+    pending INTEGER, last_run INTEGER, PRIMARY KEY(owner,source), UNIQUE(owner,task)
+  ) STRICT`);
+  const insertLegacy = () =>
+    db
+      .prepare('INSERT INTO pi_doro_triggers(owner,source,task,stamp,pending,last_run) VALUES(?,?,?,?,?,?)')
+      .run('alice', 'calendar', 'task-1', 'old-stamp', 500, 100);
+  insertLegacy();
+  let launched = 0;
+  const host: TriggerHost = {
+    schedules: {
+      triggered: () => {
+        throw new Error('不得执行旧日历联动');
+      },
+    } as never,
+    candidates: () => [
+      { taskId: 'task-1', title: '任务', goal: '目标', schedule: '每天 9:00', scope: {} },
+    ],
+    busy: () => false,
+    launch: () => {
+      launched++;
+    },
+  };
+  const triggers = new DoroTriggers(db, host);
+  const countLegacy = () =>
+    (db.prepare("SELECT COUNT(*) AS n FROM pi_doro_triggers WHERE source='calendar'").get() as {
+      n: number;
+    }).n;
+  assert.equal(countLegacy(), 0);
+
+  insertLegacy();
+  assert.deepEqual(
+    triggers.view('alice', 'folder', 'identity').choices.map((c) => c.taskId),
+    ['task-1'],
+  );
+  assert.deepEqual(triggers.view('alice', 'calendar' as never, 'identity'), { choices: [] });
+  assert.equal(countLegacy(), 0);
+
+  insertLegacy();
+  triggers.observe('alice', 'calendar' as never, 900);
+  triggers.drain('alice', 'calendar' as never, 'identity', 1_000);
+  assert.equal(launched, 0);
+  assert.equal(countLegacy(), 0);
+
+  assert.throws(
+    () => triggers.bind('alice', { source: 'calendar' as never, taskId: null }),
+    /变化来源/,
+  );
+  assert.throws(
+    () =>
+      triggers.bind('alice', {
+        source: 'calendar' as never,
+        taskId: 'task-1',
+        stamp: 'old-stamp',
+      }),
+    /变化来源/,
+  );
 });

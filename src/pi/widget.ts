@@ -11,14 +11,27 @@ export const widgetURL = 'friend-widget://local/card';
 
 export function readWidget(value: unknown): WidgetSpec | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return;
-  const { title, summary, html } = value as Partial<WidgetSpec>;
+  const { title, summary, html: source } = value as Partial<WidgetSpec>;
+  if (typeof source !== 'string' || source.length > widgetLimit) return;
+  // The sandbox already owns the document encoding and viewport. A generator
+  // may emit a complete HTML page. Accept only these inert leading declarations,
+  // never HTTP refresh, arbitrary attributes, or tags embedded in other content.
+  const start = source.match(
+    /^\s*(?:<!doctype\s+html\s*>\s*)?(?:<html(?:\s+lang=["'][\w-]+["'])?\s*>\s*)?(?:<head\s*>\s*)?/i,
+  )![0];
+  const html =
+    start +
+    source
+      .slice(start.length)
+      .replace(
+        /^(?:<meta\s+(?:charset\s*=\s*(?:"utf-8"|'utf-8'|utf-8)|name\s*=\s*(?:"viewport"|'viewport')\s+content\s*=\s*(?:"[\w ,=.\-]{1,200}"|'[\w ,=.\-]{1,200}'))\s*\/?>\s*){1,2}/i,
+        '',
+      );
   if (
     typeof title !== 'string' ||
     !title.trim() ||
     title.length > 100 ||
     (summary !== undefined && (typeof summary !== 'string' || summary.length > 500)) ||
-    typeof html !== 'string' ||
-    html.length > widgetLimit ||
     !html.trim() ||
     !/<[a-z][^>]*>/i.test(html) ||
     html.includes('\0') ||
@@ -39,6 +52,28 @@ export function readWidget(value: unknown): WidgetSpec | undefined {
 }
 
 export type WidgetSample = { control: string; text: string };
+
+// Offsets refer to the same rejected source. A retry can't silently patch
+// another occurrence, overlap a previous edit, or bypass card validation.
+export function editRejectedWidget(base: WidgetSpec, title: string, edits: { before: string; after: string }[]) {
+  if (!Array.isArray(edits) || !edits.length || edits.length > 6) return;
+  const parts: { start: number; end: number; after: string }[] = [];
+  for (const edit of edits) {
+    if (typeof edit?.before !== 'string' || !edit.before.trim() || typeof edit.after !== 'string' ||
+        edit.before === edit.after || edit.before.length > 1800 || edit.after.length > 1800) return;
+    const start = base.html.indexOf(edit.before);
+    if (start < 0 || base.html.lastIndexOf(edit.before) !== start) return;
+    parts.push({ start, end: start + edit.before.length, after: edit.after });
+  }
+  let html = base.html, edge = html.length;
+  for (const part of parts.sort((a, b) => b.start - a.start)) {
+    if (part.end > edge) return;
+    html = html.slice(0, part.start) + part.after + html.slice(part.end);
+    edge = part.start;
+  }
+  return readWidget({ ...base, title, html });
+}
+
 export type WidgetVisual = {
   widths: number[];
   frames: number;
@@ -49,14 +84,21 @@ export type WidgetFrameCheck = {
   width: number;
   issues: string[];
   warnings: string[];
+  drawing?: number[];
+  shapeChanged?: boolean;
+  vectors?: { id: string; stroke: string; dx: number; dy: number }[];
+  references?: WidgetFrameCheck['vectors'];
   image?: { jpeg: string; marker: string; blank: boolean };
 };
 export type WidgetProbe = { samples: WidgetSample[]; views: WidgetFrameCheck[] };
 
 function labels(value: unknown) {
   if (!Array.isArray(value)) return [];
-  return value.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 240)
-    .slice(0,4).map((x) => x.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()).filter(Boolean);
+  return value
+    .filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 240)
+    .slice(0, 4)
+    .map((x) => x.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ').trim())
+    .filter(Boolean);
 }
 
 // The temporary check frame is untrusted. Strip all but small, typed evidence
@@ -67,17 +109,52 @@ export function widgetProbe(raw: unknown): WidgetProbe {
   if (Array.isArray(input?.views)) {
     for (const row of input.views.slice(0, 5)) {
       if (!row || !Number.isInteger(row.width) || row.width < 240 || row.width > 900) continue;
-      const view: WidgetFrameCheck = {width:row.width, issues:labels(row.issues),warnings:labels(row.warnings)};
+      const view: WidgetFrameCheck = {
+        width: row.width,
+        issues: labels(row.issues),
+        warnings: labels(row.warnings),
+      };
+      if (
+        Array.isArray(row.drawing) &&
+        row.drawing.length === 8 &&
+        row.drawing.every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 200000)
+      )
+        view.drawing = row.drawing.slice();
+      if (typeof row.shapeChanged === 'boolean') view.shapeChanged = row.shapeChanged;
+      for (const key of ['vectors', 'references'] as const) {
+        const lines = row[key];
+        if (!Array.isArray(lines)) continue;
+        view[key] = lines.slice(0, 8).flatMap((item) => {
+          if (
+            !item ||
+            ![item.dx, item.dy].every((v) => Number.isInteger(v) && Math.abs(v) < 20000) ||
+            Math.hypot(item.dx, item.dy) < 6
+          )
+            return [];
+          const id = typeof item.id === 'string' && /^[\w.-]{1,40}$/.test(item.id) ? item.id : '';
+          const stroke =
+            typeof item.stroke === 'string' && /^rgba?\([\d,. ]{1,32}\)$/.test(item.stroke)
+              ? item.stroke
+              : '';
+          return [{ id, stroke, dx: item.dx, dy: item.dy }];
+        });
+      }
       const img = row.image;
-      if (views.filter(v=>v.image).length < 2 && img && typeof img.marker === 'string' &&
-          /^\d{4}$/.test(img.marker) && typeof img.jpeg === 'string' && img.jpeg.length <= 480_000 &&
-          /^\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(img.jpeg)) {
-        view.image = {marker:img.marker,jpeg:img.jpeg,blank:img.blank === true};
+      if (
+        views.filter((v) => v.image).length < 2 &&
+        img &&
+        typeof img.marker === 'string' &&
+        /^\d{4}$/.test(img.marker) &&
+        typeof img.jpeg === 'string' &&
+        img.jpeg.length <= 480_000 &&
+        /^\/9j\/[a-zA-Z0-9+/]+={0,2}$/.test(img.jpeg)
+      ) {
+        view.image = { marker: img.marker, jpeg: img.jpeg, blank: img.blank === true };
       }
       views.push(view);
     }
   }
-  return {samples:widgetSamples(Array.isArray(raw) ? raw : input?.samples), views};
+  return { samples: widgetSamples(Array.isArray(raw) ? raw : input?.samples), views };
 }
 
 export type WidgetReviewResult = {
@@ -122,11 +199,19 @@ export function widgetReviewResult(raw: unknown): WidgetReviewResult | undefined
   )
     return;
   const v = (raw as WidgetReviewResult).visual;
-  const visual = v && ['checked','limited','layout'].includes(v.status) &&
-    Array.isArray(v.widths) && v.widths.length > 0 && v.widths.length <= 5 &&
-    v.widths.every(w=> Number.isInteger(w) && w >= 240 && w <= 900) &&
-    Number.isInteger(v.frames) && v.frames >= 0 && v.frames <= 2 &&
-    (v.status !== 'checked' || v.frames >= 1) && (v.status !== 'layout' || v.frames === 0)
-    ? {status:v.status, widths:v.widths,frames:v.frames,findings:labels(v.findings)} : undefined;
-  return { status, samples, attempts, model, findings, ...(visual && {visual}) };
+  const visual =
+    v &&
+    ['checked', 'limited', 'layout'].includes(v.status) &&
+    Array.isArray(v.widths) &&
+    v.widths.length > 0 &&
+    v.widths.length <= 5 &&
+    v.widths.every((w) => Number.isInteger(w) && w >= 240 && w <= 900) &&
+    Number.isInteger(v.frames) &&
+    v.frames >= 0 &&
+    v.frames <= 2 &&
+    (v.status !== 'checked' || (v.frames === 2 && new Set(v.widths).size === 2)) &&
+    (v.status !== 'layout' || v.frames === 0)
+      ? { status: v.status, widths: v.widths, frames: v.frames, findings: labels(v.findings) }
+      : undefined;
+  return { status, samples, attempts, model, findings, ...(visual && { visual }) };
 }

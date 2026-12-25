@@ -1,73 +1,85 @@
 .pia-assistant-settings {
+  width: 100%;
   max-width: 880px;
+  min-width: 0;
   margin: 0 auto;
-  padding-bottom: 24px;
+  padding-bottom: 18px;
   color: var(--pi-ink);
 }
 .pia-settings-brand {
-  display: grid;
-  justify-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   gap: 8px;
-  color: var(--pia-green);
-  padding: 16px 0 8px;
+  color: var(--pi-ink);
+  padding: 8px 8px 12px;
 }
 .pia-settings-brand .pi-brand-mark {
-  width: 46px;
-  height: 46px;
-  color: var(--pia-green);
+  width: 22px;
+  height: 22px;
+  color: currentColor;
 }
 .pia-settings-brand h2 {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
-  color: var(--pi-ink);
+  color: inherit;
   margin: 0;
 }
 .pia-setting-heading {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  margin: 26px 8px 12px;
+  gap: 4px 12px;
+  margin: 14px 8px 8px;
 }
 .pia-setting-heading h3 {
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 600;
+  color: var(--pi-secondary);
   margin: 0;
 }
 .pia-setting-heading button {
+  min-height: 26px;
+  padding: 3px 6px;
   color: var(--pi-secondary);
   font-size: 12px;
   gap: 4px;
 }
 .pia-setting-group {
-  border-radius: 15px;
-  padding: 0 17px;
+  min-width: 0;
+  border-radius: 12px;
+  padding: 0 14px;
   background: var(--pi-surface);
 }
 .pia-setting-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 18px;
-  min-height: 53px;
-  padding: 10px 0;
-  font-size: 14px;
+  gap: 16px;
+  min-height: 46px;
+  padding: 7px 0;
+  font-size: 13px;
 }
 .pia-setting-row + .pia-setting-row {
   border-top: 1px solid var(--pi-line);
 }
 .pia-setting-row > span {
+  flex: 1 1 auto;
   min-width: 0;
   font-weight: 500;
-  line-height: 1.55;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .pia-setting-row small,
 .pia-assistant-settings p {
   font-weight: 400;
   display: block;
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.45;
   color: var(--pi-secondary);
   margin-top: 3px;
+  overflow-wrap: anywhere;
 }
 .pia-assistant-settings p {
   margin: 10px 8px;
@@ -83,16 +95,44 @@
 }
 .pia-setting-row select {
   min-width: 0;
-  flex: 0 0 min(48%, 242px);
+  flex: 0 1 min(48%, 242px);
   max-width: 100%;
   border: 1px solid transparent;
   background-color: color-mix(in srgb, var(--pi-ink) 5%, var(--pi-surface));
   color: var(--pi-ink);
   text-overflow: ellipsis;
   cursor: pointer;
-  padding: 7px 9px;
+  padding: 6px 9px;
   font-size: 13px;
-  border-radius: 9px;
+  border-radius: 8px;
+}
+.pia-setting-row > .pmp-role {
+  flex: 0 1 min(58%, 340px);
+  min-width: 0;
+  max-width: 65%;
+}
+.pia-setting-row .pmp-field {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.pia-setting-row .pmp-field > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pia-setting-row .pmp-field > small {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pia-setting-row .pmp-field > .pi-chevron {
+  flex: 0 0 auto;
 }
 .pia-setting-row .pia-switch {
   width: 33px;
@@ -129,39 +169,25 @@
   .pia-setting-row:has(.pmp-role) {
     flex-direction: column;
     align-items: stretch;
-    gap: 7px;
+    gap: 6px;
   }
   .pia-setting-row select,
-  .pia-setting-row .pmp-role {
-    flex: auto;
+  .pia-setting-row > .pmp-role {
+    flex: 0 0 auto;
     width: 100%;
+    max-width: 100%;
   }
   .pia-settings-brand {
-    padding: 6px 0 0;
+    padding: 6px 6px 10px;
   }
   .pia-setting-heading {
-    margin-top: 18px;
+    margin-inline: 6px;
+  }
+  .pia-setting-group {
+    padding-inline: 12px;
   }
 }
-.pia-settings-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  margin: 14px 0 8px;
-  padding: 4px;
-}
-.pia-settings-tabs button {
-  flex: none;
-  padding: 8px 16px;
-  color: var(--pi-secondary);
-  border-radius: 7px;
-}
-.pia-settings-tabs button[aria-pressed='true'] {
-  background: var(--pi-surface);
-  color: var(--pi-ink);
-  font-weight: 550;
-}
+
 .pia-setting-row button.pia-binding-info {
   display: inline-grid;
   place-items: center;
@@ -270,4 +296,28 @@
 .pia-plugin-empty {
   padding: 28px 0;
   text-align: center;
+}
+
+.pref-assistant-tools {
+  --pia-green: var(--pi-accent, #187560);
+}
+.pref-assistant-tools > nav {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  background: var(--pi-surface);
+  border-radius: 10px;
+  margin: 0 0 14px;
+}
+.pref-assistant-tools > nav button {
+  padding: 6px 16px;
+  border-radius: 8px;
+  color: var(--pi-secondary);
+  font-size: 13px;
+}
+.pref-assistant-tools > nav button[aria-pressed="true"] {
+  background: var(--pi-paper);
+  box-shadow: 0 1px 3px #0001;
+  color: var(--pi-ink);
+  font-weight: 600;
 }

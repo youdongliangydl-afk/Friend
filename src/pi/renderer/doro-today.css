@@ -287,93 +287,6 @@
 .doro-today-empty .doro-today-draft {
   flex: none;
 }
-.doro-today-agenda {
-  min-width: 0;
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--pi-line);
-}
-.doro-today-agenda > h3 {
-  margin-bottom: 2px;
-  color: var(--pi-secondary);
-  font-size: 11px;
-  line-height: 20px;
-  font-weight: 500;
-}
-.doro-today-agenda-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.doro-today-agenda-item {
-  display: grid;
-  grid-template-columns: minmax(62px, 104px) 13px minmax(0, 1fr);
-  align-items: start;
-  gap: 7px;
-  min-width: 0;
-  padding: 5px 8px 5px 0;
-}
-.doro-today-agenda-item > time {
-  min-width: 0;
-  padding-top: 1px;
-  overflow-wrap: anywhere;
-  color: var(--pi-muted);
-  font-size: 11px;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-}
-.doro-today-agenda-item > .doro-today-dot {
-  align-self: start;
-  justify-self: center;
-  margin-top: 8px;
-  color: var(--doro-today-planned);
-}
-.doro-today-agenda-item.is-active > .doro-today-dot {
-  color: var(--doro-today-active);
-}
-.doro-today-agenda-item.is-ended > .doro-today-dot {
-  color: var(--doro-today-done);
-}
-.doro-today-agenda-copy {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.doro-today-agenda-copy > strong {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--pi-ink);
-  font-size: 12px;
-  line-height: 20px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.doro-today-agenda-item.is-ended .doro-today-agenda-copy > strong {
-  color: var(--pi-secondary);
-}
-.doro-today-agenda-state {
-  flex: none;
-  color: var(--pi-muted);
-  font-size: 10px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-.doro-today-agenda-item.is-active .doro-today-agenda-state {
-  color: var(--doro-today-active);
-}
-.doro-today-agenda-more {
-  margin-left: 125px;
-}
-.doro-today-agenda-warning {
-  padding: 5px 0;
-  overflow-wrap: anywhere;
-  color: var(--pi-warning);
-  font-size: 11px;
-  line-height: 18px;
-}
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .doro-today {
     --doro-today-green: #8acbb3;
@@ -418,17 +331,7 @@
   .doro-today-row-main {
     gap: 5px;
   }
-  .doro-today-agenda-item {
-    grid-template-columns: minmax(62px, 88px) 11px minmax(0, 1fr);
-    gap: 5px;
-    padding-right: 2px;
-  }
-  .doro-today-agenda-copy {
-    gap: 5px;
-  }
-  .doro-today-agenda-more {
-    margin-left: 99px;
-  }
+
   .doro-today-row-state {
     max-width: 35%;
   }
@@ -470,17 +373,7 @@
     grid-template-columns: 39px 11px minmax(0, 1fr);
     column-gap: 5px;
   }
-  .doro-today-agenda-item {
-    grid-template-columns: minmax(62px, 88px) 11px minmax(0, 1fr);
-    gap: 5px;
-    padding-right: 2px;
-  }
-  .doro-today-agenda-copy {
-    gap: 5px;
-  }
-  .doro-today-agenda-more {
-    margin-left: 99px;
-  }
+
   .doro-today-timeline::before {
     left: 49.5px;
   }

@@ -5,11 +5,13 @@ export function WidgetReview({ review }: { review: WidgetReviewResult }) {
   return (
     <details className="pi-widget-review" data-widget-review={review.status}>
       <summary>
-        {review.status === 'checked'
-          ? `已核对 ${review.samples} 组状态`
-          : review.samples
-            ? '核验有限，已检查 ' + review.samples + ' 组状态'
-            : '核验有限，未取得运行读数'}
+        {review.status === 'checked' && review.visual?.status === 'layout'
+          ? '已核对 ' + review.samples + ' 组读数 · 画面仅检查布局'
+          : review.status === 'checked'
+            ? `已核对 ${review.samples} 组状态`
+            : review.samples
+              ? '核验有限，已检查 ' + review.samples + ' 组状态'
+              : '核验有限，未取得运行读数'}
         {review.attempts > 1 && review.status === 'checked' && (
           <span className="pi-widget-review-repaired">已修正</span>
         )}

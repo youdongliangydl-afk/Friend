@@ -16,7 +16,7 @@ const plist = join(appBundle, 'Contents/Info.plist');
 const output = join(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo, 'output/playwright'), 'abc-operator');
 mkdirSync(output, { recursive: true });
 
-const OFF = { control: 'off', mail: 'off', calendar: false, watchCalendar: false, visual: false };
+const OFF = { control: 'off', mail: 'off', visual: false };
 const SAFE_FOCUS_TARGET = 'dev.friend.a6-nonexistent-app';
 const result = {
   passed: false,
@@ -161,16 +161,9 @@ async function saveMac(patch) {
 }
 
 async function openMacSettings() {
-  const settings = page.locator('.pia-assistant-settings').first();
-  if (!(await settings.isVisible().catch(() => false))) {
-    await button('助理设置').click();
-    await settings.waitFor();
-  }
-  const macButton = button('本机 Mac');
-  if (!(await macButton.isVisible().catch(() => false))) {
-    const general = button('通用');
-    if (await general.isVisible().catch(() => false)) await general.click();
-  }
+  await page.keyboard.press('Meta+Comma');
+  await button('助理工具').click();
+  const macButton=button('本机 Mac');
   await macButton.waitFor();
   const before = await page.locator('body').innerText();
   const dialogs = await page.locator('[role="dialog"]').count();
@@ -222,7 +215,7 @@ try {
   const initial = await readMac();
   assert.deepEqual(initial.policy, OFF, 'Doro 本机 Mac 默认策略应全部关闭');
   assert.equal(initial.paused, false, 'Doro 默认不应暂停');
-  result.checks.push('Doro 默认控制/邮件/日历/日历监听/视觉全部关闭且未暂停');
+  result.checks.push('Doro 默认控制/邮件/视觉全部关闭且未暂停');
 
   const readOnly = await saveMac({ control: 'read' });
   assert.deepEqual(readOnly.policy, { ...OFF, control: 'read' }, '保存 control:read 应只改变控制开关');

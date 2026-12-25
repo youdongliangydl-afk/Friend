@@ -143,6 +143,7 @@ export function Composer({
   draftRef.current = draft;
   const sessionIdRef = useRef(view.session.id);
   sessionIdRef.current = view.session.id;
+  const [dictating, setDictating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [excerpt, setExcerpt] = useState<{
     sessionId: string;
@@ -908,7 +909,7 @@ export function Composer({
       if (selectedCommand) selectCommand(selectedCommand, true);
       return;
     }
-    if (submitting || processing || needsVision || (!draft.trim() && !attachments.length)) return;
+    if (dictating || submitting || processing || needsVision || (!draft.trim() && !attachments.length)) return;
     if (currentProfile?.unlocking) return;
     if (restoredAttachments.length) {
       setError('请重新选择重启前的附件，或移除附件记录。');
@@ -1420,21 +1421,7 @@ export function Composer({
         />
       )}
       <section
-        className={
-          'pi-composer' +
-          (dragging ? ' is-dragging' : '') +
-          (session.kind === 'assistant' &&
-          !suggestion.sentence &&
-          !busy &&
-          !taskReference &&
-          !messageQuote &&
-          !attachments.length &&
-          !restoredAttachments.length &&
-          !draft.includes('\n') &&
-          draft.length < 32
-            ? ' is-compact'
-            : '')
-        }
+        className={'pi-composer' + (dragging ? ' is-dragging' : '')}
         aria-label="消息输入框"
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) {
@@ -2088,13 +2075,8 @@ export function Composer({
                 key={'voice-' + session.id}
                 ownerId={session.id}
                 disabled={!!processing || submitting || !!queueEditing}
-                continuousBlocked={!!(draft.trim() || attachments.length || messageQuote || taskReference || view.pending.length || view.unresolved?.length)}
-                onUtterance={async (text) => {
-                  if (draft.trim() || textarea.current?.value.trim() || attachments.length || messageQuote || taskReference ||
-                      view.pending.length || view.unresolved?.length || submitting || processing)
-                    throw Error('请先处理当前草稿或待确认操作。');
-                  await onSend('【语音转写】' + text, settings.defaultMode, []);
-                }}
+                inputRef={textarea}
+                onBusyChange={setDictating}
                 onText={(text) => {
                   const current = textarea.current?.value ?? draft;
                   const body = [current, '【语音转写】' + text].filter(Boolean).join('\n');
@@ -2113,7 +2095,7 @@ export function Composer({
               title={busy ? modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
               aria-label={busy ? modeName(settings.defaultMode) : '发送'}
               disabled={
-                submitting ||
+                dictating || submitting ||
                 !!processing ||
                 needsVision ||
                 currentProfile?.unlocking ||
@@ -2162,6 +2144,7 @@ export function Composer({
         )}
         <MetricsInline view={view} showUsage={prefs.showUsage} showContext={prefs.showContext} />
         <span className="pi-footer-shortcut">
+          {session.kind === 'assistant' && !session.archived && '按住 ⌥ 空格录音 · '}
           {busy
             ? keyLabel +
               ' · ' +

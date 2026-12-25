@@ -130,6 +130,20 @@ test('read_batch returns ordered mixed JSON, deduping exact paths and sanitizing
   assert.doesNotMatch(text, /ENOENT|lstat|EACCES|EPERM/);
 });
 
+test('numeric extrema retain their files and ties, and partial batches do not invent totals', async (t) => {
+  const root = workspace(t);
+  const paths = ['a.json', 'b.json', 'c.json'];
+  for (const [i, amount] of [11, 21, 21].entries())
+    writeFileSync(join(root, paths[i]), JSON.stringify({ amount, ref: `id-${i}`, ratio: i + 0.5 }));
+  const read = async (names: string[]) => JSON.parse((await call({ workspace: root }, { paths: names })).text);
+  const { numericColumns } = await read(paths);
+  assert.deepEqual(numericColumns[0], {
+    field: 'amount', min: 11, minFiles: ['a.json'], max: 21, maxFiles: ['b.json', 'c.json'], sum: 53,
+  });
+  assert.equal(numericColumns[1].sum, undefined);
+  assert.equal((await read([...paths, 'absent.json'])).numericColumns, undefined);
+});
+
 test('read_batch reports an explicit failure when every path fails', async (t) => {
   const root = workspace(t);
   writeFileSync(join(root, 'binary.bin'), new Uint8Array([0xff, 0xfe]));

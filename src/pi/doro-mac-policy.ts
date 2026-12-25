@@ -1,12 +1,12 @@
 export type MacPolicy = {
   control: 'off' | 'read' | 'interact';
   mail: 'off' | 'read' | 'draft';
-  calendar: boolean;
-  watchCalendar: boolean;
   visual: boolean;
 };
 
-const POLICY_KEYS = ['control', 'mail', 'calendar', 'watchCalendar', 'visual'] as const;
+export const LEGACY_MAC_POLICY_KEYS = ['calendar', 'watchCalendar'] as const;
+const POLICY_KEYS = ['control', 'mail', 'visual'] as const;
+const STORED_POLICY_KEYS = [...POLICY_KEYS, ...LEGACY_MAC_POLICY_KEYS] as const;
 const CONTROL_VALUES: readonly string[] = ['off', 'read', 'interact'];
 const MAIL_VALUES: readonly string[] = ['off', 'read', 'draft'];
 
@@ -34,31 +34,33 @@ function assertPlainFields(
   return value;
 }
 
-function assertPolicy(value: unknown): MacPolicy {
-  const source = assertPlainFields(value, POLICY_KEYS, '策略无效');
+function readPolicyFields(source: Record<string, unknown>): MacPolicy {
   for (const key of POLICY_KEYS) {
     if (!hasOwn(source, key)) throw new Error('策略无效');
   }
-  const { control, mail, calendar, watchCalendar, visual } = source;
+  const { control, mail, visual } = source;
   if (typeof visual !== 'boolean') throw Error('策略无效');
   if (typeof control !== 'string' || !CONTROL_VALUES.includes(control)) throw new Error('策略无效');
   if (typeof mail !== 'string' || !MAIL_VALUES.includes(mail)) throw new Error('策略无效');
-  if (typeof calendar !== 'boolean' || typeof watchCalendar !== 'boolean') throw new Error('策略无效');
   return {
     control: control as MacPolicy['control'],
     mail: mail as MacPolicy['mail'],
-    calendar,
-    watchCalendar,
     visual,
   };
 }
 
+// 旧数据可能仍带有已移除的日历授权键。读取时丢弃旧键并保留其他选择；
+// 任何新的授权请求仍走严格校验，不接受这些键。
+export function restoreMacPolicy(value: unknown): MacPolicy {
+  return readPolicyFields(assertPlainFields(value, STORED_POLICY_KEYS, '策略无效'));
+}
+
 export function defaultMacPolicy(): MacPolicy {
-  return { control: 'off', mail: 'off', calendar: false, watchCalendar: false, visual: false };
+  return { control: 'off', mail: 'off', visual: false };
 }
 
 export function patchMacPolicy(previous: MacPolicy, patch: unknown): MacPolicy {
-  const base = assertPolicy(previous);
+  const base = restoreMacPolicy(previous);
   const source = assertPlainFields(patch, POLICY_KEYS, '策略无效');
   const next: MacPolicy = { ...base };
   for (const key of POLICY_KEYS) {
@@ -73,14 +75,9 @@ export function patchMacPolicy(previous: MacPolicy, patch: unknown): MacPolicy {
         if (typeof value !== 'string' || !MAIL_VALUES.includes(value)) throw new Error('策略无效');
         next.mail = value as MacPolicy['mail'];
         break;
-      case 'calendar':
-        if (typeof value !== 'boolean') throw new Error('策略无效');
-        next.calendar = value;
-        break;
       case 'visual':
-      case 'watchCalendar':
         if (typeof value !== 'boolean') throw new Error('策略无效');
-        next[key] = value;
+        next.visual = value;
         break;
     }
   }
@@ -126,15 +123,6 @@ function readLimit(obj: Record<string, unknown>, min: number, max: number): numb
   if (!hasOwn(obj, 'limit')) return undefined;
   const value = obj.limit;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new Error('参数无效');
-  }
-  return value;
-}
-
-function readDays(obj: Record<string, unknown>): number | undefined {
-  if (!hasOwn(obj, 'days')) return undefined;
-  const value = obj.days;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 7) {
     throw new Error('参数无效');
   }
   return value;
@@ -186,7 +174,7 @@ export function checkMacAction(
   args: unknown,
 ): Record<string, unknown> {
   if (paused) throw new Error('当前已暂停');
-  const current = assertPolicy(policy);
+  const current = restoreMacPolicy(policy);
   if (typeof name !== 'string') throw new Error('操作不被允许');
 
   switch (name) {
@@ -259,12 +247,6 @@ export function checkMacAction(
         subject: readSubject(input, 'subject'),
         body: readBody(input, 'body'),
       };
-    }
-    case 'calendar_list': {
-      if (current.calendar !== true) throw new Error('操作不被允许');
-      const input = argsObject(args, ['days']);
-      const days = readDays(input);
-      return days === undefined ? {} : { days };
     }
     default:
       throw new Error('操作不被允许');

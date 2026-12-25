@@ -6,145 +6,6 @@ private let targetSampleRate: Double = 16000
 private let maxRecordingSeconds: TimeInterval = 300
 private let maxSamplesPerChannel = Int(targetSampleRate) * 300
 
-/// Lightweight endpoint detector for 16 kHz 16-bit mono PCM. Pure state machine so it can be
-/// fed synthetic samples in tests. It keeps a slowly adapting noise floor, requires sustained
-/// speech (rejecting short spikes), then ends after a pause.
-struct SpeechEndpointDetector {
-    enum Event: Equatable {
-        case none
-        case speechEnded
-        case noSpeechTimeout
-    }
-
-    struct Configuration {
-        var sampleRate = 16000
-        var frameMilliseconds = 20
-        var requiredConsecutiveSpeechMilliseconds = 60
-        var minimumSpeechMilliseconds = 200
-        var silenceMilliseconds = 1400
-        var noSpeechMilliseconds = 15000
-        var noiseFloorCeilingDB = -45.0
-        var startMarginDB = 12.0
-        var endMarginDB = 8.0
-        var minimumThresholdDB = -55.0
-    }
-
-    private let config: Configuration
-    private let frameSampleCount: Int
-    private let requiredConsecutiveFrames: Int
-    private let minimumSpeechFrames: Int
-    private let silenceFrameLimit: Int
-    private let noSpeechFrameLimit: Int
-
-    private var frame: [Int16]
-    private var frameFill = 0
-    private var noiseFloorDB: Double?
-    private var consecutiveLoudFrames = 0
-    private var voicedFrames = 0
-    private var silenceFrames = 0
-    private var speechStarted = false
-    private var elapsedFrames = 0
-    private var completed = false
-
-    init(configuration: Configuration = Configuration()) {
-        self.config = configuration
-        let frameMs = max(1, configuration.frameMilliseconds)
-        frameSampleCount = max(1, configuration.sampleRate * frameMs / 1000)
-        requiredConsecutiveFrames = max(1, configuration.requiredConsecutiveSpeechMilliseconds / frameMs)
-        minimumSpeechFrames = max(1, configuration.minimumSpeechMilliseconds / frameMs)
-        silenceFrameLimit = max(1, configuration.silenceMilliseconds / frameMs)
-        noSpeechFrameLimit = max(1, configuration.noSpeechMilliseconds / frameMs)
-        frame = [Int16](repeating: 0, count: frameSampleCount)
-    }
-
-    mutating func process(_ samples: [Int16]) -> Event {
-        samples.withUnsafeBufferPointer { process($0) }
-    }
-
-    mutating func process(_ samples: UnsafeBufferPointer<Int16>) -> Event {
-        guard !completed else { return .none }
-        for sample in samples {
-            frame[frameFill] = sample
-            frameFill += 1
-            if frameFill == frameSampleCount {
-                frameFill = 0
-                let event = processFrame()
-                if event != .none { return event }
-                if completed { return .none }
-            }
-        }
-        return .none
-    }
-
-    private mutating func processFrame() -> Event {
-        let db = currentFrameDB()
-        if noiseFloorDB == nil {
-            noiseFloorDB = min(db, config.noiseFloorCeilingDB)
-        }
-        let floor = noiseFloorDB ?? db
-        let startThreshold = max(floor + config.startMarginDB, config.minimumThresholdDB)
-        let endThreshold = max(floor + config.endMarginDB, config.minimumThresholdDB)
-        elapsedFrames += 1
-
-        if speechStarted {
-            if db >= endThreshold {
-                voicedFrames += 1
-                silenceFrames = 0
-                if db >= startThreshold { consecutiveLoudFrames += 1 } else { consecutiveLoudFrames = 0 }
-            } else {
-                silenceFrames += 1
-                consecutiveLoudFrames = 0
-                adaptNoiseFloor(db)
-                if silenceFrames >= silenceFrameLimit {
-                    if voicedFrames >= minimumSpeechFrames {
-                        completed = true
-                        return .speechEnded
-                    }
-                    // Too-short burst: treat it as a false trigger and keep waiting for speech.
-                    speechStarted = false
-                    voicedFrames = 0
-                    silenceFrames = 0
-                }
-            }
-        } else if db >= startThreshold {
-            consecutiveLoudFrames += 1
-            if consecutiveLoudFrames >= requiredConsecutiveFrames {
-                speechStarted = true
-                voicedFrames = consecutiveLoudFrames
-                silenceFrames = 0
-            }
-        } else {
-            consecutiveLoudFrames = 0
-            adaptNoiseFloor(db)
-        }
-
-        if !speechStarted && elapsedFrames >= noSpeechFrameLimit {
-            completed = true
-            return .noSpeechTimeout
-        }
-        return .none
-    }
-
-    private func currentFrameDB() -> Double {
-        var sum = 0.0
-        for sample in frame {
-            let value = Double(sample) / 32768.0
-            sum += value * value
-        }
-        let rms = (sum / Double(max(1, frame.count))).squareRoot()
-        return rms > 0 ? 20.0 * log10(rms) : -100.0
-    }
-
-    private mutating func adaptNoiseFloor(_ db: Double) {
-        guard let floor = noiseFloorDB else {
-            noiseFloorDB = min(db, config.noiseFloorCeilingDB)
-            return
-        }
-        let rate = db < floor ? 0.2 : 0.03
-        noiseFloorDB = max(-90.0, min(-10.0, floor + (db - floor) * rate))
-    }
-}
-
 private func writeStderr(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
 }
@@ -239,10 +100,6 @@ private final class VoiceRunner {
     private let audioQueue = DispatchQueue(label: "friend.voice.audio", qos: .userInitiated)
     private var pcm = Data()
     private var finalized = false
-    private var autoMode = false
-    private var detector: SpeechEndpointDetector?
-    private var autoEnded = false
-
     func run() {
         signal(SIGPIPE, SIG_IGN)
         let args = CommandLine.arguments
@@ -251,8 +108,7 @@ private final class VoiceRunner {
             printStatus()
             exit(0)
         }
-        guard command == "record" || command == "record-auto" else { fail("未知命令") }
-        autoMode = command == "record-auto"
+        guard command == "record" else { fail("未知命令") }
         reader = LineReader(onLine: { [weak self] in self?.onLine($0) }, onEOF: { [weak self] in self?.onEOF() })
         requestPermission()
         dispatchMain()
@@ -304,7 +160,6 @@ private final class VoiceRunner {
         self.engine = engine
         self.converter = converter
         self.outputFormat = outFormat
-        if autoMode { detector = SpeechEndpointDetector() }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             self?.enqueue(buffer)
         }
@@ -358,7 +213,7 @@ private final class VoiceRunner {
     // MARK: - Audio queue
 
     private func process(_ buffer: AVAudioPCMBuffer) {
-        guard !finalized, !autoEnded, buffer.frameLength > 0,
+        guard !finalized, buffer.frameLength > 0,
               buffer.format.sampleRate > 0,
               let converter = converter, let outFormat = outputFormat else { return }
         let ratio = outFormat.sampleRate / buffer.format.sampleRate
@@ -382,25 +237,7 @@ private final class VoiceRunner {
             reportAudioError("音频重采样失败")
             return
         }
-        let event = autoMode ? detectSpeech(output) : .none
         appendOutput(output)
-        if event != .none {
-            autoEnded = true
-            let discardAudio = event == .noSpeechTimeout
-            DispatchQueue.main.async { [weak self] in
-                self?.finishWithAudio(discardAudio: discardAudio)
-            }
-        }
-    }
-
-    // Runs on audioQueue so detection stays serialized with resampling and finalization.
-    private func detectSpeech(_ buffer: AVAudioPCMBuffer) -> SpeechEndpointDetector.Event {
-        guard var detector = detector, buffer.frameLength > 0,
-              let samples = buffer.int16ChannelData?.pointee else { return .none }
-        let event = detector.process(UnsafeBufferPointer(start: UnsafePointer(samples),
-                                                         count: Int(buffer.frameLength)))
-        self.detector = detector
-        return event
     }
 
     private func appendOutput(_ buffer: AVAudioPCMBuffer) {
@@ -463,7 +300,7 @@ private final class VoiceRunner {
         }
     }
 
-    private func finishWithAudio(discardAudio: Bool = false) {
+    private func finishWithAudio() {
         guard state == .listening else { return }
         state = .finishing
         durationTimer?.cancel()
@@ -471,11 +308,7 @@ private final class VoiceRunner {
         stopAudio()
         let data: Data = audioQueue.sync {
             finalized = true
-            if discardAudio {
-                pcm.removeAll()
-            } else {
-                flushConverter()
-            }
+            flushConverter()
             return pcm
         }
         state = .done

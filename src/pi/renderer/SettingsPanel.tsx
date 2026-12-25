@@ -7,6 +7,9 @@ import type { Action, Session, Settings } from '../shared';
 import type { McpServerStatus } from '../../mcp/types';
 import { agentFields } from '../agent-profiles';
 import { AgentsSettings } from './AgentsSettings';
+import { AssistantPluginsPanel } from './AssistantPluginsPanel';
+import { DoroMacSettings } from './DoroMacSettings';
+import './assistant-settings.css';
 import { BrowserSettings } from './BrowserSettings';
 import { ExperimentsSettings } from './ExperimentsSettings';
 import { AdvisorSettings } from './AdvisorSettings';
@@ -47,6 +50,7 @@ export const sections = [
   ['能力', 'MCP', 'swarm'],
   ['能力', '联网', 'globe'],
   ['能力', '浏览器', 'workbench'],
+  ['能力', '助理工具', 'smart'],
   ['管理', '模型', 'context'],
   ['管理', '存储空间', 'folder'],
   ['归档', '已归档任务', 'archive'],
@@ -69,6 +73,7 @@ export const searchableFields: SearchResult[] = [
     terms: '占用 缓存 我的文件 对话记录 查看对话 归档 文件夹 磁盘 重新统计',
   },
   { section: '通用', label: '截图', terms: '截屏 粘贴图片 截图缓存 清理 复制到剪贴板' },
+  { section: '助理工具', label: '助理工具', terms: '个人助理 本机 Mac 电脑操作 助理插件 权限' },
   { section: '浏览器', label: '允许应用操作内置浏览器', terms: 'Agent 访问网页 权限' },
   { section: '浏览器', label: '公共链接打开方式', terms: '默认浏览器 系统浏览器 网页 工作台' },
   {
@@ -232,6 +237,8 @@ export function SettingsPanel({
   onOpenSession,
   onStartAgent,
 }: Props) {
+  const [localTools, setLocalTools] = useState(false);
+  const owner = sessions.find((session) => session.kind === 'assistant' && !session.archived);
   const [section, go] = useState<Section>(
     typeof target === 'object'
       ? target.section
@@ -848,6 +855,28 @@ export function SettingsPanel({
               <AdvisorSettings prefs={prefs} profiles={settings.profiles} busy={busy} change={change} />
             )}
             {section === '浏览器' && <BrowserSettings />}
+            {section === '助理工具' && (
+              prefs.assistantEnabled && owner ? (
+                <section className="pia-assistant-settings pref-assistant-tools" aria-label="个人助理工具">
+                  <nav aria-label="助理工具分类">
+                    <button type="button" aria-pressed={!localTools} onClick={() => setLocalTools(false)}>插件</button>
+                    <button type="button" aria-pressed={localTools} onClick={() => setLocalTools(true)}>本机 Mac</button>
+                  </nav>
+                  {localTools ? (
+                    <DoroMacSettings key={owner.id} ownerId={owner.id} />
+                  ) : (
+                    <AssistantPluginsPanel
+                      snapshot={{ settings, sessions }}
+                      owner={owner}
+                      act={act}
+                      manage={(target) => navigate(target === 'mcp' ? 'MCP' : '技能')}
+                    />
+                  )}
+                </section>
+              ) : (
+                <p className="pi-settings-notice">{prefs.assistantEnabled ? '首次打开个人助理后可管理工具。' : '请先在实验室启用助理协作。'}</p>
+              )
+            )}
             {section === '存储空间' && (
               <StorageSettings
                 sessions={sessions}

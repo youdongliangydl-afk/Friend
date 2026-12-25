@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync, unlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { BriefStore } from '../src/pi/doro-brief';
-import { DoroCalendar } from '../src/pi/doro-calendar';
 import { doroDay } from '../src/pi/doro-day';
 import { CapabilityStore } from '../src/pi/capability-store';
 import { validatePanel } from '../src/pi/capability-panel';
@@ -50,96 +45,6 @@ test('Doro summarizes only locally relevant tasks, holding interrupted and unver
     doroDay([task('rep', 'scheduled', { next: now + 1000, runs: completed.runs })], now).counts,
     { attention: 0, active: 0, planned: 0, done: 1 },
   );
-});
-test('Daily briefing is opt-in, claims once per local day across restarts and permits explicit retry after interruption', (t) => {
-  const db = new DatabaseSync(':memory:');
-  t.after(() => db.close());
-  const store = new BriefStore(db);
-  assert.equal(store.claim('A', now), false);
-  assert.throws(() => store.save('A', '24:00', true));
-  store.save('A', '09:30', true);
-  assert.equal(store.claim('A', now - 60000), false);
-  assert.equal(store.claim('A', now), true);
-  assert.equal(store.claim('A', now + 1, true), false);
-  const resumed = new BriefStore(db);
-  assert.equal(resumed.view('A').status, 'failed');
-  assert.equal(resumed.claim('A', now + 1000), false);
-  assert.equal(resumed.claim('A', now + 1000, true), true);
-  resumed.finish('A', now, now + 1100, 'old');
-  assert.equal(resumed.view('A').status, 'running');
-  resumed.finish('A', now + 1000, now + 1200, 'fresh');
-  assert.equal(resumed.view('A').text, 'fresh');
-  assert.equal(resumed.claim('A', now + 4000), false);
-  assert.equal(resumed.claim('A', tomorrow + 3600000), true);
-  resumed.clear('A');
-  resumed.finish('A', tomorrow + 3600000, tomorrow + 3601000, 'must not return');
-  assert.deepEqual(resumed.view('A'), { enabled: false, status: 'idle', tasks: [], time: '08:30' });
-});
-test('Calendar grants are owner-bound, honor exceptions and time zones, reject symlinks, and never use stale events', async (t) => {
-  const db = new DatabaseSync(':memory:');
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'doro-cal-')));
-  t.after(() => {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
-  const cal = new DoroCalendar(db);
-  const file = join(dir, 'input.ics');
-  const write = (content: string) => writeFileSync(file, content.replace(/\n/g, '\r\n'));
-  const input = [
-    'BEGIN:VCALENDAR',
-    'VERSION:2.0',
-    'BEGIN:VEVENT',
-    'UID:daily',
-    'SUMMARY:每日约定',
-    'DESCRIPTION:NOT_SHARED',
-    'DTSTART:20261223T120000',
-    'DTEND:20261223T130000',
-    'RRULE:FREQ=DAILY;COUNT=5',
-    'EXDATE:20261225T120000',
-    'END:VEVENT',
-    'BEGIN:VEVENT',
-    'UID:x',
-    'SUMMARY:取消',
-    'STATUS:CANCELLED',
-    'DTSTART:20261224T110000',
-    'END:VEVENT',
-    'BEGIN:VEVENT',
-    'UID:y',
-    'SUMMARY:全天',
-    'DTSTART;VALUE=DATE:20261224',
-    'DTEND;VALUE=DATE:20261225',
-    'END:VEVENT',
-    'BEGIN:VEVENT',
-    'UID:z',
-    'SUMMARY:东京',
-    'DTSTART;TZID=Asia/Tokyo:20261225T130000',
-    'DTEND;TZID=Asia/Tokyo:20261225T140000',
-    'END:VEVENT',
-    'END:VCALENDAR',
-    '',
-  ].join('\n');
-  write(input);
-  const value = await cal.choose('A', file, now, () => true);
-  assert.equal(value.events.filter((e) => e.title === '每日约定').length, 3);
-  assert.equal(value.events.find((e) => e.title === '东京')?.start, Date.UTC(2026, 11, 25, 4));
-  assert.equal(value.events.find((e) => e.title === '全天')?.start, +new Date(2026, 11, 24));
-  assert.equal(value.events.length, 5);
-  assert.ok(!JSON.stringify(value).includes('NOT_SHARED'));
-  assert.equal((await cal.read('B', now)).connected, false);
-  await assert.rejects(cal.choose('B', file, now, () => false));
-  assert.equal((await cal.read('B', now)).connected, false);
-  write('invalid');
-  const bad = await cal.read('A', now);
-  assert.ok(bad.warning);
-  assert.equal(bad.events.length, 0);
-  write(input);
-  const read = cal.read('A', now);
-  cal.clear('A');
-  assert.equal((await read).connected, false);
-  unlinkSync(file);
-  writeFileSync(join(dir, 'other.ics'), input);
-  symlinkSync('other.ics', file);
-  await assert.rejects(cal.choose('A', file, now, () => true));
 });
 test('Saved panel records are local, validated, versioned and removed on explicit deletion', async (t) => {
   const db = new DatabaseSync(':memory:');

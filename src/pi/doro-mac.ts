@@ -8,10 +8,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { crossRead } from './mac-cross-read';
 import { nativeWindow } from './doro-native';
 import { runMacApp, type MacAppAction } from './mac-apps';
-import { checkMacAction, defaultMacPolicy, patchMacPolicy } from './doro-mac-policy';
+import {
+  checkMacAction,
+  defaultMacPolicy,
+  patchMacPolicy,
+  restoreMacPolicy,
+  LEGACY_MAC_POLICY_KEYS,
+} from './doro-mac-policy';
 import type { MacState, MacSettingAction } from './doro-mac-types';
-import { CalendarWatch } from './doro-watch';
-import type { DoroCalendar } from './doro-calendar';
 import type { DoroBriefService } from './doro-brief';
 
 const appIds = {
@@ -19,10 +23,13 @@ const appIds = {
   Calculator: 'com.apple.calculator',
   Preview: 'com.apple.Preview',
 };
+function hasLegacyPolicyKeys(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  return LEGACY_MAC_POLICY_KEYS.some((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
 const labels: Record<string, string> = {
   mail_list: '查看邮件摘要',
   mail_draft: '打开邮件草稿',
-  calendar_list: '查看系统日历',
   mac_cross_read: '跨应用核对窗口',
   mac_inspect: '查看目标窗口',
   mac_apps: '查找本机应用',
@@ -56,13 +63,10 @@ export class DoroMac {
   readonly folder: DoroFolder;
   private lease?: { request: string; valid: () => boolean; at: number };
   private readonly writes: MacReceipts;
-  private watch: CalendarWatch;
   private chats: ChatSignals;
   readonly triggers?: DoroTriggers;
-  private pendingCalendar?: string;
   constructor(
     private db: DatabaseSync,
-    private calendar: DoroCalendar,
     private briefs: DoroBriefService,
     private allowed: (owner: string) => boolean,
     private now: () => number = Date.now,
@@ -72,23 +76,45 @@ export class DoroMac {
   ) {
     if (triggerHost) this.triggers = new DoroTriggers(db, triggerHost);
     this.db.exec('CREATE TABLE IF NOT EXISTS doro_mac(owner TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT');
-    this.watch = new CalendarWatch(db);
     this.chats = new ChatSignals(db);
     this.folder = new DoroFolder(db);
     this.writes = new MacReceipts(db);
+    this.migrateLegacyPolicies();
+  }
+  // Old stored policies may still contain removed calendar grants. Strip only those
+  // legacy keys, keep every other choice, and write the sanitized policy back.
+  private migrateLegacyPolicies() {
+    const rows = this.db.prepare('SELECT owner,data FROM doro_mac').all();
+    for (const row of rows) {
+      try {
+        const state = JSON.parse(String(row.data));
+        if (typeof state.paused !== 'boolean' || !hasLegacyPolicyKeys(state.policy)) continue;
+        this.put(String(row.owner), {
+          policy: restoreMacPolicy(state.policy),
+          sharedDesktop: state.sharedDesktop === true,
+          paused: state.paused,
+          lastAction: state.lastAction,
+        });
+      } catch {
+        /* invalid stored preferences fall back to no access on read */
+      }
+    }
   }
   private get(owner: string): Stored {
     const saved = this.db.prepare('SELECT data FROM doro_mac WHERE owner=?').get(owner);
     if (saved) {
       try {
         const state = JSON.parse(String(saved.data));
-        if (typeof state.paused === 'boolean')
-          return {
-            policy: patchMacPolicy(defaultMacPolicy(), state.policy),
+        if (typeof state.paused === 'boolean') {
+          const clean: Stored = {
+            policy: restoreMacPolicy(state.policy),
             sharedDesktop: state.sharedDesktop === true,
             paused: state.paused,
             lastAction: state.lastAction,
           };
+          if (hasLegacyPolicyKeys(state.policy)) this.put(owner, clean);
+          return clean;
+        }
       } catch {
         /* invalid stored preferences fall back to no access */
       }
@@ -118,31 +144,16 @@ export class DoroMac {
   cancel() {
     this.lease = undefined;
     this.pendingArrival = undefined;
-    this.pendingCalendar = undefined;
     this.revision++;
     this.busy?.abort();
     this.selection = undefined;
     this.windows.clear();
     this.target = undefined;
   }
-  clearSource(owner: string) {
-    this.triggers?.clear(owner, 'calendar');
-    this.pendingCalendar = undefined;
-    const state = this.get(owner);
-    if (state.policy.watchCalendar) {
-      this.put(owner, { ...state, policy: { ...state.policy, watchCalendar: false } });
-      this.cancelWatchBrief();
-    }
-    this.resetBaseline(owner);
-  }
-  private resetBaseline(owner: string) {
-    this.watch.clear(owner);
-    this.pollAt = 0;
-    this.revision++;
-  }
   reset(owner: string) {
     this.cancel();
-    this.clearSource(owner);
+    this.cancelBrief();
+    this.pollAt = 0;
     this.writes.clear(owner);
     this.clearChats(owner);
     this.triggers?.clear(owner, 'folder');
@@ -161,12 +172,11 @@ export class DoroMac {
   private sourceId(owner: string, source: WatchSource) {
     if (source === 'feishu' || source === 'wechat') return this.chats.grant(owner, source);
     if (source === 'folder') return this.folder.grant(owner);
-    if (source === 'calendar' && this.get(owner).policy.watchCalendar) return this.calendar.grant(owner);
   }
   private triggerViews(owner: string) {
     if (!this.triggers) return undefined;
     const result: NonNullable<MacState['triggers']> = {};
-    for (const source of ['folder', 'calendar', ...chatSources] as const) {
+    for (const source of ['folder', ...chatSources] as const) {
       const grant = this.sourceId(owner, source);
       if (grant) result[source] = this.triggers.view(owner, source, grant);
     }
@@ -217,35 +227,31 @@ export class DoroMac {
         this.revision++;
         this.chats.configure(owner,chat.source,false);
         this.triggers?.clear(owner,chat.source);
-        this.cancelWatchBrief();
+        this.cancelBrief();
       }
     } else if (a.action === 'disconnectFolder') {
       this.cancel();
       this.triggers?.clear(owner, 'folder');
       this.folder.disconnect(owner);
-      this.cancelWatchBrief();
+      this.cancelBrief();
     } else if (a.action === 'save' || a.action === 'halt') {
       const next = a.action === 'save' ? patchMacPolicy(state.policy, a.patch) : state.policy;
-      if (next.watchCalendar && !state.policy.watchCalendar && !this.calendar.connected(owner))
-        throw Error('请先在通用设置中连接 .ics 文件。');
-      const changed = state.policy.watchCalendar !== next.watchCalendar;
       this.cancel();
-      if (changed || a.action === 'halt') this.resetBaseline(owner);
-      if (changed) this.triggers?.clear(owner, 'calendar');
       if (a.action === 'halt') {
+        this.pollAt = 0;
+        this.revision++;
         this.triggers?.discardPending(owner);
         this.chats.pause(owner);
       }
       if (state.policy.control !== 'off' && next.control === 'off') {
         this.clearChats(owner);
-        this.cancelWatchBrief();
+        this.cancelBrief();
       }
       state.policy = next;
       if (next.control !== 'interact') state.sharedDesktop = false;
       state.paused = a.action === 'halt' || (state.paused && Object.keys(a.patch ?? {}).length > 0);
       this.put(owner, state);
-      if (state.paused || changed) this.cancelWatchBrief();
-      if (!state.paused && next.watchCalendar) this.tick(owner);
+      if (state.paused) this.cancelBrief();
     }
     const status = await this.ax(
       a.action === 'screenAccess' ? 'screenAccess' : a.action === 'access' ? 'access' : 'status',
@@ -279,11 +285,10 @@ export class DoroMac {
       virtualPointer: status.virtualPointer === true,
       accessibility: status.accessibility === true,
       screenCapture: 'screenCapture' in status && status.screenCapture === true,
-      watchConnected: this.calendar.connected(owner),
     };
   }
-  private cancelWatchBrief() {
-    this.briefs.cancelWatch();
+  private cancelBrief() {
+    this.briefs.cancel();
   }
   tick(owner: string) {
     const now = this.now();
@@ -293,21 +298,19 @@ export class DoroMac {
     const state = this.get(owner);
     if (state.paused) return;
     const revision = this.revision;
-    const calendar = state.policy.watchCalendar && this.calendar.connected(owner);
     const folder = this.folder.state(owner).folder;
     const sources = state.policy.control === 'off' ? [] : chatSources.filter(s => this.chats.grant(owner,s));
-    if (!calendar && !folder && !sources.length) return;
+    if (!folder && !sources.length) return;
     // The briefing and the task are independent consumers. A slow summary must never
     // block detection, and a rejected or invalidated read must never launch work.
     const valid = () => revision === this.revision && this.allowed(owner);
     this.polling = Promise.all([
       folder ? this.folder.poll(owner, now, () => this.triggers?.observe(owner, 'folder', now), valid) : undefined,
-      calendar ? this.calendar.read(owner, now).catch(() => undefined) : undefined,
       sources.length && !this.busy
         ? this.ax('chatBadges', {sources}, AbortSignal.timeout(5000)).catch(() => undefined)
         : undefined,
     ])
-      .then(([arrival, events, result]) => {
+      .then(([arrival, result]) => {
         if (!valid()) return;
         const badge = result?.badges as Record<string,unknown> | undefined;
         const fresh = sources.filter(s => this.chats.observe(owner,s,badge?.[s],now,
@@ -319,12 +322,9 @@ export class DoroMac {
             types: [...new Set([...prior.types, ...arrival.types])].sort(),
           } : arrival };
         }
-        if (events && this.watch.observe(owner, events, now, () => this.triggers?.observe(owner, 'calendar', now)))
-          this.pendingCalendar = owner;
         if (this.triggers) {
-          for (const source of ['folder', 'calendar', ...chatSources] as const) {
-            if (source === 'folder' ? !folder || this.folder.state(owner).error :
-                source === 'calendar' ? !events?.connected || events.warning : !fresh.includes(source)) continue;
+          for (const source of ['folder', ...chatSources] as const) {
+            if (source === 'folder' ? !folder || this.folder.state(owner).error : !fresh.includes(source)) continue;
             const grant = this.sourceId(owner, source);
             if (grant && valid()) this.triggers.drain(owner, source, grant, now);
           }
@@ -332,12 +332,9 @@ export class DoroMac {
         if (this.briefs.running || !valid()) return;
         const update = this.pendingArrival?.owner === owner ? this.pendingArrival.arrival : undefined;
         const signals = this.chats.claim(owner,fresh,now);
-        if (this.pendingCalendar === owner || update || signals.length) {
-          if (signals.length) this.briefs.start(owner,true,true,update,signals);
-          else if (update) this.briefs.start(owner, true, true, update);
-          else this.briefs.start(owner, true, true);
+        if (update || signals.length) {
+          this.briefs.start(owner,update,signals);
           this.pendingArrival = undefined;
-          this.pendingCalendar = undefined;
         }
       })
       .catch(() => {})

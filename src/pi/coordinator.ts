@@ -316,7 +316,6 @@ export class Coordinator {
     }
     if (recovery) this.manager.kick();
     if (this.manager.id && this.assistantEnabled) {
-      this.manager.briefs.start(this.manager.id);
       this.manager.mac.tick(this.manager.id);
       void this.manager.secretary.tick(this.manager.id).catch(() => {});
     }

@@ -508,7 +508,7 @@ export function taskRunLabel(task: Task, run: TaskRun) {
   const number = runs.slice(index).filter((row) => !row.revisionOf).length;
   if (task.schedule) {
     const kind = run.kind
-      ? { manual: '手动补跑', scheduled: '计划触发', folder: '目录变化', calendar: '日历变化', feishu: '飞书角标增加', wechat: '微信角标增加' }[run.kind]
+      ? { manual: '手动补跑', scheduled: '计划触发', folder: '目录变化', calendar: '历史触发', feishu: '飞书角标增加', wechat: '微信角标增加' }[run.kind]
       : '日程执行';
     return `${kind} · 第 ${number} 次执行`;
   }

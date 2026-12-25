@@ -13,18 +13,28 @@ export function reviewNumber(formula: unknown, expected: unknown): number | unde
   if (typeof expected !== 'number' || !Number.isFinite(expected) || Math.abs(expected) > 1e12) return;
   if (typeof formula !== 'string' || !formula.trim()) return expected;
   if (formula.length > 140) return;
-  const source = formula
+  const normalized = formula
     .replaceAll('×', '*')
     .replaceAll('÷', '/')
     .replaceAll('−', '-')
+    .replaceAll('＝', '=')
     .replace(/\b(sin|cos)Deg\(\s*([-+]?\d{1,6}(?:\.\d+)?)\s*\)/g, (_, fn, raw) => {
       const angle = (Number(raw) * Math.PI) / 180;
       return '(' + (fn === 'sin' ? Math.sin(angle) : Math.cos(angle)).toFixed(14) + ')';
     });
-  if (!/^[\d\s.()+*\/-]+$/.test(source)) return;
+  const sides = normalized.split('=');
+  const source = sides[0];
+  const stated = sides[1]?.trim();
+  if (sides.length > 2 || !/^[\d\s.()+*\/-]+$/.test(source)) return;
+  if (stated !== undefined && !/^[+-]?\d+(?:\.\d+)?$/.test(stated)) return;
   try {
     const value = compileFormula(source, [])([]);
-    if (Number.isFinite(value) && Math.abs(value) <= 1e12) return value;
+    if (!Number.isFinite(value) || Math.abs(value) > 1e12) return;
+    if (stated !== undefined) {
+      const resolution = 10 ** -(stated.split('.')[1]?.length ?? 0);
+      if (Math.abs(Number(stated) - value) > resolution / 2 + Number.EPSILON * Math.abs(value)) return;
+    }
+    return value;
   } catch {
     /* invalid or partial equations cannot ground a verdict */
   }

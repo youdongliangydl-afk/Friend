@@ -11,7 +11,7 @@ export function AssistantPluginsPanel({
   act,
   manage,
 }: {
-  snapshot: Snapshot;
+  snapshot: Pick<Snapshot, 'sessions' | 'settings'>;
   owner: Session;
   act: Act;
   manage: (target?: 'Skill' | 'mcp') => void;

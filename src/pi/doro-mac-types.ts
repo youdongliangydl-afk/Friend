@@ -1,7 +1,7 @@
 import type { MacPolicy } from './doro-mac-policy';
 export type { MacPolicy } from './doro-mac-policy';
 export type ChatSource = 'feishu' | 'wechat';
-export type WatchSource = 'folder' | 'calendar' | ChatSource;
+export type WatchSource = 'folder' | ChatSource;
 export type ChatSignal = {
   enabled: boolean;
   state: 'off' | 'waiting' | 'unavailable' | 'sampled';
@@ -36,7 +36,6 @@ export interface MacState {
   accessibility: boolean;
   screenCapture: boolean;
   paused: boolean;
-  watchConnected: boolean;
   lastAction?: { at: number; label: string };
 }
 export interface MacSettingAction {
@@ -60,7 +59,6 @@ export interface MacSettingAction {
   patch?: Partial<MacPolicy>;
 }
 export interface VoiceAction {
-  continuous?: boolean;
   ownerId: string;
   action: 'start' | 'stop' | 'cancel';
   token: string;

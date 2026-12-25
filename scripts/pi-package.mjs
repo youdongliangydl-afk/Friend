@@ -141,7 +141,7 @@ try {
     await verifySource(root, build);
     for (const [key, description] of Object.entries({
       NSMicrophoneUsageDescription: '在你主动选择语音输入时录音，停止或取消后关闭麦克风。',
-      NSAppleEventsUsageDescription: '根据你在 Doro 的设置读取邮件摘要、系统日历或打开未发送的邮件草稿。',
+      NSAppleEventsUsageDescription: '按你在个人助理中的授权读取邮件摘要或打开未发送的邮件草稿。',
     }))
       execFileSync('/usr/bin/plutil', [
         '-replace',

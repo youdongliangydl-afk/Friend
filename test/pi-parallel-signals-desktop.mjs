@@ -91,9 +91,8 @@ try {
   assert.equal(initial.chatSignals.feishu.enabled,false);
   assert.equal(initial.chatSignals.wechat.enabled,false);
   await mac('save',{control:'read'});
-  await button('助理设置').click();
-  await page.locator('.pia-assistant-settings').first().waitFor();
-  if (!(await button('本机 Mac').isVisible())) await button('通用').click();
+  await page.keyboard.press('Meta+Comma');
+  await button('助理工具').click();
   await button('本机 Mac').click();
   const toggle=name=>page.getByRole('switch',{name:name+'消息感知',exact:true});
   await toggle('飞书').waitFor();

@@ -102,7 +102,7 @@ test('导出契约函数', () => {
 });
 
 test('拒绝不支持的操作与非法参数对象', async () => {
-  for (const action of ['mail_send', 'calendar_write', 'unknown', '', null, 1]) {
+  for (const action of ['mail_send', 'calendar_list', 'calendar_write', 'unknown', '', null, 1]) {
     const error = await rejectedWithoutSpawn(action, {});
     assert.match(error.message, /不支持的操作/);
   }
@@ -135,31 +135,6 @@ test('mail_list 严格校验 limit（1..20 的整数）与未知字段', async (
   spawn.child.respond({ ok: true, value: [] });
   await promise;
   assert.deepEqual(JSON.parse(spawn.child.stdinData), { action: 'mail_list', limit: 10 });
-});
-
-test('calendar_list 严格校验 days（1..7 的整数）与未知字段', async () => {
-  for (const days of [0, -1, 8, 2.5, '2', null, true, NaN, Infinity]) {
-    const error = await rejectedWithoutSpawn('calendar_list', { days });
-    assert.match(error.message, /days/);
-  }
-  const unknown = await rejectedWithoutSpawn('calendar_list', { days: 2, title: 'x' });
-  assert.match(unknown.message, /不支持的参数/);
-
-  for (const days of [1, 7]) {
-    const { runner, spawns } = createHarness();
-    const promise = runner('calendar_list', { days }, freshSignal());
-    const spawn = spawns[0]!;
-    spawn.child.respond({ ok: true, value: { events: [], truncated: false } });
-    await promise;
-    assert.deepEqual(JSON.parse(spawn.child.stdinData), { action: 'calendar_list', days });
-  }
-
-  const { runner, spawns } = createHarness();
-  const promise = runner('calendar_list', {}, freshSignal());
-  const spawn = spawns[0]!;
-  spawn.child.respond({ ok: true, value: { events: [], truncated: false } });
-  await promise;
-  assert.deepEqual(JSON.parse(spawn.child.stdinData), { action: 'calendar_list', days: 1 });
 });
 
 test('mail_draft 严格校验收件人、主题、正文与未知字段', async () => {
@@ -237,61 +212,6 @@ test('mail_list 拒绝畸形回执', async () => {
   }
 });
 
-test('calendar_list 返回事件并明确标注不完整与截断', async () => {
-  const events = Array.from({ length: 120 }, (_, i) => ({
-    title: '事件' + i,
-    start: new Date(Date.UTC(2026, 11, 24, 1, i % 60)).toISOString(),
-    end: new Date(Date.UTC(2026, 11, 24, 2, i % 60)).toISOString(),
-  }));
-  const { runner, spawns } = createHarness();
-  const promise = runner('calendar_list', { days: 2 }, freshSignal());
-  spawns[0]!.child.respond({ ok: true, value: { events, truncated: false } });
-  const result = (await promise) as {
-    events: { title: string; start: string; end: string }[];
-    incomplete: boolean;
-    truncated: boolean;
-    warning: string;
-  };
-  assert.equal(result.events.length, 100);
-  assert.equal(result.events[0]!.title, '事件0');
-  assert.ok(!('notes' in result.events[0]!) && !('attendees' in result.events[0]!));
-  assert.equal(result.incomplete, true);
-  assert.equal(result.truncated, true);
-  assert.match(result.warning, /不完整/);
-});
-
-test('calendar_list 透传脚本截断标记', async () => {
-  const { runner, spawns } = createHarness();
-  const promise = runner('calendar_list', { days: 1 }, freshSignal());
-  spawns[0]!.child.respond({
-    ok: true,
-    value: {
-      events: [{ title: '站会', start: '2026-12-24T01:00:00.000Z', end: '2026-12-24T01:30:00.000Z' }],
-      truncated: true,
-    },
-  });
-  const result = (await promise) as { events: unknown[]; truncated: boolean; incomplete: boolean };
-  assert.equal(result.events.length, 1);
-  assert.equal(result.truncated, true);
-  assert.equal(result.incomplete, true);
-});
-
-test('calendar_list 拒绝畸形回执', async () => {
-  for (const value of [
-    { events: [], truncated: 'no' },
-    { events: [{ title: 'x', start: 'bad', end: 'bad' }], truncated: false },
-    {
-      events: [{ title: 1, start: '2026-12-24T01:00:00.000Z', end: '2026-12-24T02:00:00.000Z' }],
-      truncated: false,
-    },
-  ]) {
-    const { runner, spawns } = createHarness();
-    const promise = runner('calendar_list', {}, freshSignal());
-    spawns[0]!.child.respond({ ok: true, value });
-    await assert.rejects(promise, /返回格式异常/);
-  }
-});
-
 test('mail_draft 只返回 opened/sent，且敏感内容不进入命令行', async () => {
   const draft = { to: 'user@example.com', subject: '秘密主题', body: '秘密正文\n第二行' };
   const { runner, spawns } = createHarness();
@@ -329,7 +249,6 @@ test('mail_draft 未确认打开或声称已发送时必须报错，且不泄露
 test('脚本错误码映射为中文通用错误，不泄露个人数据', async () => {
   const cases: [MacAppAction, Record<string, unknown>, string, RegExp][] = [
     ['mail_list', {}, 'mail_failed', /Apple Mail/],
-    ['calendar_list', {}, 'calendar_failed', /Apple 日历/],
     ['mail_draft', { to: 'user@example.com', subject: 's', body: 'b' }, 'draft_failed', /草稿/],
   ];
   for (const [action, args, code, pattern] of cases) {

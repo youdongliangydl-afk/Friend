@@ -199,10 +199,82 @@ export function inspectWidgetLayout(): {
   }
 
   let remainingProbes = 3600;
+  let remainingGlyphProbes = 1800;
+  type Glyph = { left: number; right: number; top: number; bottom: number; area: number };
+
+  function finiteMatrix(matrix: DOMMatrix | null | undefined): matrix is DOMMatrix {
+    return !!matrix && [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f].every(Number.isFinite);
+  }
+  function transformedGlyphBox(rect: DOMRect, matrix: DOMMatrix): Glyph {
+    const points = [
+      new DOMPoint(rect.x, rect.y).matrixTransform(matrix),
+      new DOMPoint(rect.x + rect.width, rect.y).matrixTransform(matrix),
+      new DOMPoint(rect.x, rect.y + rect.height).matrixTransform(matrix),
+      new DOMPoint(rect.x + rect.width, rect.y + rect.height).matrixTransform(matrix),
+    ];
+    const left = Math.min(...points.map((p) => p.x));
+    const right = Math.max(...points.map((p) => p.x));
+    const top = Math.min(...points.map((p) => p.y));
+    const bottom = Math.max(...points.map((p) => p.y));
+    return { left, right, top, bottom, area: Math.max(0, right - left) * Math.max(0, bottom - top) };
+  }
+
+  // Text advance boxes can intersect without colliding glyphs. Resolve actual
+  // character extents only for suspicious pairs, within a document-wide budget.
+  function glyphs(element: SVGTextElement) {
+    const matrix = element.getScreenCTM();
+    const text = element.textContent || '';
+    if (!finiteMatrix(matrix) || !remainingGlyphProbes) return null;
+    const result: Glyph[] = [];
+    let area = 0;
+    const count = Math.min(element.getNumberOfChars(), 70);
+    if (count > remainingGlyphProbes) return null;
+    remainingGlyphProbes -= count;
+    for (let i = 0; i < count; i++) {
+      if (/\s/.test(text[i] || '')) continue;
+      try {
+        const glyph = transformedGlyphBox(element.getExtentOfChar(i), matrix);
+        if (!glyph.area || ![glyph.left, glyph.right, glyph.top, glyph.bottom].every(Number.isFinite)) continue;
+        result.push(glyph);
+        area += glyph.area;
+      } catch {
+        return null;
+      }
+    }
+    return result.length ? { glyphs: result, area } : null;
+  }
+
+  const glyphCache = new Map<SVGTextElement, ReturnType<typeof glyphs>>();
+  function glyphMetrics(element: SVGTextElement) {
+    if (!glyphCache.has(element)) glyphCache.set(element, glyphs(element));
+    return glyphCache.get(element) || null;
+  }
+
+  function stableText(element: SVGTextElement, animated: boolean) {
+    if (animated || element.closest('animate,animateMotion,animateTransform,set')) return false;
+    const matrix = element.getScreenCTM();
+    // Character cell rectangles rotated into screen space are only a warning.
+    if (!matrix || Math.abs(matrix.b) > 0.001 || Math.abs(matrix.c) > 0.001) return false;
+    for (let current: Element | null = element; current; current = current.parentElement) {
+      const style = getComputedStyle(current);
+      if (
+        style.clipPath !== 'none' ||
+        style.maskImage !== 'none' ||
+        Number(style.opacity) < 0.95 ||
+        style.animationName !== 'none'
+      )
+        return false;
+    }
+    return true;
+  }
+
   for (let s = 0; s < svgRoots.length; s++) {
     const svg = svgRoots[s];
     const svgRect = svg.getBoundingClientRect();
     if (!svgRect.width || !svgRect.height) continue;
+    const animated =
+      !!svg.querySelector('animate,animateMotion,animateTransform,set') ||
+      svg.getAnimations({ subtree: true }).length > 0;
     const labels: { element: SVGTextElement; rect: DOMRect }[] = [];
     const texts = svg.querySelectorAll('text');
     for (let t = 0; t < texts.length && t < 100; t++) {
@@ -227,7 +299,7 @@ export function inspectWidgetLayout(): {
     // Text bounds alone miss cut-off wheels and objects painted over labels.
     // Query the actual filled geometry (including rotated ancestors), not its
     // bounding box. Skip masks, transparent overlays and deliberate backgrounds.
-    const shapes = svg.querySelectorAll('circle,ellipse,rect,polygon');
+    const shapes = svg.querySelectorAll('circle,ellipse,rect,polygon,path,polyline,line');
     const clips = /^(hidden|clip|auto|scroll)$/.test(getComputedStyle(svg).overflow);
     for (let n = 0; n < Math.min(shapes.length, 140); n++) {
       const shape = shapes[n];
@@ -240,8 +312,7 @@ export function inspectWidgetLayout(): {
         continue;
       const r = shape.getBoundingClientRect();
       if (
-        r.width < 4 ||
-        r.height < 4 ||
+        Math.max(r.width, r.height) < 4 ||
         r.right <= svgRect.left ||
         r.bottom <= svgRect.top ||
         r.left >= svgRect.right ||
@@ -274,7 +345,7 @@ export function inspectWidgetLayout(): {
         );
         if (overflow > 3)
           report(
-            overflow > 5 ? issues : warnings,
+            overflow > 5 && !animated ? issues : warnings,
             'round:' + s + ':' + n,
             description(shape) +
               '在绘图区边缘被裁切约' +
@@ -282,7 +353,53 @@ export function inspectWidgetLayout(): {
               'px，请调整位置或扩大 viewBox。',
           );
       }
-      if (!solid || remainingProbes < 15) continue;
+      // Only measure paths near a clipping edge. A bounding box alone can
+      // overstate the visible loss on rotated or curved paths.
+      if (
+        clips &&
+        !animated &&
+        remainingProbes >= 25 &&
+        shape.matches('path,polygon,polyline,line') &&
+        style.strokeDasharray === 'none' &&
+        (solid || (style.stroke !== 'none' && Number(style.strokeOpacity) > 0.3)) &&
+        Math.max(
+          svgRect.left - r.left,
+          r.right - svgRect.right,
+          svgRect.top - r.top,
+          r.bottom - svgRect.bottom,
+        ) > 4 &&
+        r.width < svgRect.width * 1.5 &&
+        r.height < svgRect.height * 1.5
+      ) {
+        remainingProbes -= 25;
+        try {
+          const m = shape.getScreenCTM();
+          const length = shape.getTotalLength();
+          if (finiteMatrix(m) && Number.isFinite(length) && length > 4) {
+            const distance = Array.from({ length: 25 }, (_, i) => {
+              const p = shape.getPointAtLength((length * i) / 24).matrixTransform(m);
+              return Math.max(svgRect.left - p.x, p.x - svgRect.right, svgRect.top - p.y, p.y - svgRect.bottom);
+            });
+            const overflow = Math.max(...distance);
+            const lost = distance.filter((d) => d > 3).length;
+            const axis = Math.min(r.width, r.height) < 2.5;
+            if (lost >= 2 && lost < 24 && overflow > 4 && (!axis || shape.hasAttribute('marker-end'))) {
+              const severe = lost >= 3 && overflow > 7 && (solid || parseFloat(style.strokeWidth) >= 2);
+              report(
+                severe ? issues : warnings,
+                'path:' + s + ':' + n,
+                description(shape) +
+                  '实际轮廓在绘图区外约' +
+                  Math.ceil(overflow) +
+                  'px，请给完整路径和箭头留出边距。',
+              );
+            }
+          }
+        } catch {
+          /* Empty and degenerate paths provide no reliable evidence. */
+        }
+      }
+      if (!solid || remainingProbes < 15 || animated || shape.matches('line,polyline')) continue;
       for (const label of labels) {
         const box = label.rect;
         if (
@@ -311,25 +428,59 @@ export function inspectWidgetLayout(): {
           );
       }
     }
-    // Pairwise work is capped even for label-heavy generated charts.
+    // Pairwise and glyph work are both capped for label-heavy generated charts.
     for (let i = 0; i < labels.length; i++) {
       for (let j = 0; j < i; j++) {
         const a = labels[i];
         const b = labels[j];
-        // Outlined SVG labels often use a second text layer at the same coordinates.
+        // Outlined labels often repeat the same glyphs at almost the same position.
         if (
-          a.element.textContent === b.element.textContent &&
-          Math.abs(a.rect.x - b.rect.x) <= 1 &&
-          Math.abs(a.rect.y - b.rect.y) <= 1
+          a.element.textContent?.trim() === b.element.textContent?.trim() &&
+          Math.abs(a.rect.x - b.rect.x) <= 3 &&
+          Math.abs(a.rect.y - b.rect.y) <= 3
         )
           continue;
         const overlapX = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
         const overlapY = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
         if (overlapX <= 3 || overlapY <= 3) continue;
-        const ratio =
+        const boxRatio =
           (overlapX * overlapY) / Math.min(a.rect.width * a.rect.height, b.rect.width * b.rect.height);
+        if (boxRatio < 0.08) continue;
+        const ga = glyphMetrics(a.element);
+        const gb = glyphMetrics(b.element);
         const message = description(a.element) + '与' + description(b.element) + '文字重叠。';
-        report(ratio > 0.25 ? issues : warnings, 'svgtext:' + s + ':' + j + ':' + i, message);
+        if (!ga || !gb) {
+          // Missing glyph metrics alone are not conclusive enough to block.
+          if (boxRatio > 0.4) report(warnings, 'svgtext:' + s + ':' + j + ':' + i, message);
+          continue;
+        }
+        let area = 0;
+        let covered = 0;
+        const coveredB = new Set<number>();
+        for (const left of ga.glyphs) {
+          let best = 0;
+          for (let k = 0; k < gb.glyphs.length; k++) {
+            const right = gb.glyphs[k];
+            const x = Math.min(left.right, right.right) - Math.max(left.left, right.left);
+            const y = Math.min(left.bottom, right.bottom) - Math.max(left.top, right.top);
+            if (x <= 2 || y <= 3) continue;
+            best = Math.max(best, x * y);
+            coveredB.add(k);
+          }
+          if (best) {
+            area += best;
+            covered++;
+          }
+        }
+        const ratio = area / Math.min(ga.area, gb.area);
+        if (covered >= 2 && coveredB.size >= 2 && ratio > 0.12)
+          report(
+            ratio > 0.22 && stableText(a.element, animated) && stableText(b.element, animated)
+              ? issues
+              : warnings,
+            'svgtext:' + s + ':' + j + ':' + i,
+            message,
+          );
       }
     }
   }

@@ -646,10 +646,6 @@ export interface Bridge {
   secretary(arg: import('./secretary-types').InboxRequest):Promise<import('./secretary-types').InboxView>;
   doroMac(arg: import('./doro-mac-types').MacSettingAction): Promise<import('./doro-mac-types').MacState>;
   doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string }>;
-  doroBrief(arg: import('./doro-brief').BriefAction): Promise<void>;
-  doroCalendar(
-    arg: import('./doro-calendar').CalendarAction,
-  ): Promise<import('./doro-calendar').CalendarState>;
   spaceRecords(
     arg: import('./capability-types').SpaceRecordsArg,
   ): Promise<import('./capability-types').SpaceRecordsResponse>;
