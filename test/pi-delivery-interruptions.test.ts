@@ -4550,3 +4550,82 @@ for (const status of ['stopped', 'running', 'waiting'] as const)
       }
     }
   });
+
+function recordCoordinationCall(f: ReturnType<typeof fixture>, message: Input, tokens: number) {
+  assert.equal(message.personalTurn, 'coordination');
+  const receipt = {
+    requestId: message.id, revision: message.inputRevision!, operationId: message.inputOperation!,
+    streamId: randomUUID(), sequence: 1, source: 'agent' as const, transportRetry: false,
+    startedAt: Date.now(), elapsedMs: 25, httpStatus: 200, phase: 'finish' as const, tokens,
+  };
+  // A lost start and a duplicated finish must still count exactly once.
+  for (let i = 0; i < 2; i++) f.receive(f.owner.id,{ type: 'modelUsage', event: receipt });
+}
+
+test('B06 quiet attention with an unresolved user decision belongs to its original delegation', async t => {
+  const f = await writtenOrdinaryRun(t);
+  const { task } = f;
+  f.receive(task.sessionId, { type: 'request', request: {
+    kind: 'question', tool: 'ask_user', id: randomUUID(), callId: randomUUID(),
+    title: '核对记录采用哪种版式？', options: ['简版','详版'], detail: '',
+  } });
+  assert.equal(task.status, 'waiting');
+  Reflect.get(f.manager, 'dispatchEvents').call(f.manager);
+  const cmd = f.input(f.owner.id);
+  assert.match(cmd.text, /"eventKind":"attention"/);
+  for (const tokens of [110, 120, 130]) recordCoordinationCall(f, cmd, tokens);
+  const sum = f.host.reviewUsage.summarize(f.owner.id, task.delegationId);
+  assert.equal(sum.requests, 3);
+  assert.equal(sum.knownTokens, 360);
+  assert.equal(sum.missingUsage, 0);
+  assert.equal(f.host.reviewUsage.summarize(f.owner.id, cmd.id).requests, 0);
+});
+
+test('B06 a shared coordination turn is counted once for same-delegation peers', async t => {
+  const f = fixture(t);
+  const { docs, check } = await f.ordinaryPair();
+  f.finish(docs.sessionId);
+  f.finish(check.sessionId);
+  Reflect.get(f.manager, 'dispatchEvents').call(f.manager);
+  const message = f.input(f.owner.id);
+  assert.equal(docs.delegationId, check.delegationId);
+  for (const task of [docs,check]) assert.ok(message.text.includes(task.id));
+  recordCoordinationCall(f, message, 220);
+  assert.equal(f.host.reviewUsage.summarize(f.owner.id, docs.delegationId).requests, 1);
+  const bound = f.host.catalog.db.prepare(
+    'SELECT task_id,run_id,attempt_id FROM pi_review_usage_bindings WHERE sid=? AND request_id=?'
+  ).get(f.owner.id, message.id)!;
+  assert.equal(bound.task_id, null);
+  assert.equal(bound.run_id, null);
+  assert.equal(bound.attempt_id, null);
+});
+
+test('B06 independent quiet assignments do not borrow each other’s input or usage', async t => {
+  const f = await writtenOrdinaryRun(t);
+  const goal = '在项目中草拟公告。';
+  const id = f.send(f.owner.id, goal);
+  f.consume(f.owner.id, id);
+  await f.call('task_create', { title: '另拟公告', goal });
+  const task = [...f.records.values()].find(v => v.id !== f.task.id)!;
+  assert.notEqual(f.task.delegationId, task.delegationId);
+  f.consume(task.sessionId);
+  f.finish(f.owner.id);
+  f.finish(f.task.sessionId);
+  f.finish(task.sessionId);
+  Reflect.get(f.manager, 'dispatchEvents').call(f.manager);
+  const first = f.input(f.owner.id);
+  assert.ok(first.text.includes(f.task.id));
+  assert.ok(!first.text.includes(task.id));
+  recordCoordinationCall(f, first, 70);
+  assert.equal(f.host.reviewUsage.summarize(f.owner.id, f.task.delegationId).requests, 1);
+  assert.equal(f.host.reviewUsage.summarize(f.owner.id, task.delegationId).requests, 0);
+  f.consume(f.owner.id, first.id);
+  f.finish(f.owner.id);
+  Reflect.get(f.manager, 'dispatchEvents').call(f.manager);
+  const second = f.input(f.owner.id);
+  assert.ok(second.text.includes(task.id));
+  assert.ok(!second.text.includes(f.task.id));
+  recordCoordinationCall(f, second, 90);
+  assert.equal(f.host.reviewUsage.summarize(f.owner.id, f.task.delegationId).knownTokens, 70);
+  assert.equal(f.host.reviewUsage.summarize(f.owner.id, task.delegationId).knownTokens, 90);
+});

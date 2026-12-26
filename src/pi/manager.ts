@@ -5342,9 +5342,12 @@ export class Manager implements HostExtension {
     // One explicit recovery grants inspection of one run. Never batch it with
     // another review, or a normal wake which could request a correction.
     const isolated = manualReview || candidates[0].wake?.id===this.reviews.step(candidates[0])?.wake_id;
+    // A quiet turn has one original delegation. Keep its peers together,
+    // without attaching another user's input or charging one request twice.
     const due = isolated ? [candidates[0]] :
-      candidates.filter(t => !t.wake?.manualReview && quiet(t) === silentTurn && !!t.wake?.recoveryReview===recoveryReview &&
-        t.wake?.id!==this.reviews.step(t)?.wake_id);
+      candidates.filter(t => !t.wake?.manualReview && quiet(t) === silentTurn &&
+        (!silentTurn || t.delegationId === candidates[0].delegationId) &&
+        !!t.wake?.recoveryReview===recoveryReview && t.wake?.id!==this.reviews.step(t)?.wake_id);
     const dueIds = new Set(due.map((t) => t.id));
     const clock = this.clock();
     const groups = new Set(due.map((t) => t.delegationId));
@@ -5398,6 +5401,20 @@ export class Manager implements HostExtension {
         if (!unavailable(s)) this.publishPersonalReports(s);
       }
       return;
+    }
+    // The command now exists, including on a cold worker. Register before
+    // returning to the IPC loop. Attention and shared reviews need accounting
+    // even when there is no resumable step. Only a real claim has an attempt.
+    if (silentTurn) {
+      try {
+        if (!this.host.reviewUsage.bound(s.id, requestId)) {
+          const task = due.length === 1 ? due[0] : undefined;
+          this.host.reviewUsage.bind(s.id, requestId, this.reviewUsageBinding(s, requestId) ?? {
+            owner: s.id, delegationId: due[0].delegationId, role: 'review',
+            taskId: task?.id, runId: task?.current,
+          });
+        }
+      } catch { /* Usage bookkeeping must not reissue an admitted command. */ }
     }
     this.reviewRequestId = silentTurn ? requestId : undefined;
     this.recoveryReviewRequestId = recoveryReview ? requestId : undefined;

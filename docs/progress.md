@@ -2,7 +2,7 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**[持久执行阶段 B](durable-execution.md)**　[RC34 首测](acceptance/durable-b-rc34-initial.json)真模型在 20 份文件中核验 12 份后强杀，只新增 8 项，替换文件后零新请求。补测发现 Work 写入后点停止仍会请求模型。已修复，关联回归 713/713，待签名复验。
+**[持久执行阶段 B](durable-execution.md)**　[RC35 停止复验](acceptance/durable-b-rc35-retest.json)真模型两组停止后重开均无新请求，20 份文件中断续核只新增 8 项。用量对照发现一次决定漏计 3 次协调，修复后开发版账本、面板和服务均为 15 次，关联回归 716/716。待签名复验。
 
 **[持久执行阶段 A](durable-execution.md)**　已集成逐条输入凭证、原子取回、受控材料、父端收件和工具效果核实。RC32 [首测两端 31/35](acceptance/rc32-initial.json)，修复后 RC33 [开发与签名桌面各 35/35](acceptance/rc33-engineering.json)，2,057 项源码与集成通过。[七组观察](acceptance/durable-a.json)分开记录受控故障和真实模型。阶段 B 先解决跨重启工具过宽与同字节替换仍可结案。
 
