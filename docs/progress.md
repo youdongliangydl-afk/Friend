@@ -2,15 +2,18 @@
 
 [同步分支](https://github.com/youdongliangydl-afk/Friend/tree/progress/r1-r5) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/progress/r1-r5/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**2026-12-26 · 开发中的候选版，待统一验收。** 分支用于跨设备同步源码。安装版独立发布。
+**2026-12-26 · 受控桌面验收已完成，真实模型验收中。** 分支用于跨设备同步源码。安装版独立发布。
 
 ## 阶段记录
 
 | 阶段 | 当前进度 | 依据 |
 | --- | --- | --- |
 | 首次集成 | R1–R5 接入同一客户端，完成 19 组受控桌面检查 | [9cf7a5a](https://github.com/youdongliangydl-afk/Friend/commit/9cf7a5abbe6c661532a312feb6f20f91adb4aece) · [首次集成记录](evolution-acceptance.md) |
-| 集中开发 | 补齐下列能力，已编写相应回归场景 | [阶段规划与验收场景](product-evolution.md) |
-| 统一验收 | 将独立记录构建、受控桌面、真实模型、实际效果与操作边界 | [前期观察与复测方法](live-acceptance.md) |
+| 集中开发 | 已按同一提交独立构建，源码摘要与本机一致 | [7da302f](https://github.com/youdongliangydl-afk/Friend/commit/7da302fa491791c0a9c8fb014be836315993cab0) · [阶段规划](product-evolution.md) |
+| 受控验收 | 开发版与签名版分别通过 20/20 组，包括双写冲突、合并与另存。运行时 54/54，候选配置 3/3 | [桌面套件](../test/pi-evolution-desktop.mjs) |
+| 源码回归 | 首轮通过 1,639/1,641。两个旧用例要求注入模型提示或猜补项目名，已按明确契约更新。相关两套 23/23 通过。后续候选须全量复测。 | [执行回读](../test/pi-delivery-integration.test.ts) · [项目选择](../test/pi-project-target.test.ts) |
+| 真实模型 | 同名项目交接、构建失败后自动修复和复编译已核实。范本首轮因测试定位失败，修正定位后核实自定义栏目、重启与撤权。 | [方法与前期观察](live-acceptance.md) |
+| 尚在处理 | 个别任务未委派就向用户直接提问。两个格式被整体登记时，实际只交了一项但终报显示两项都完成。两项均保留失败记录。 | [验收判据](development.md#阶段开发与统一验收) |
 
 ## 当前范围
 

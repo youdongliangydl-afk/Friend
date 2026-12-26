@@ -130,7 +130,10 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
         return i<7 ? tool('draft'+(i+1),'read',{path:'draft.txt'}) :
           tool('checked','verify_deliverable',{path:'draft.txt'});
       }
-      if (key==='checked') stages.push(notice?'stale-notice':'resolved');
+      if (key==='checked') {
+        stages.push(notice ? 'stale-notice' : (result?.verified === true && result?.path === 'draft.txt' &&
+          result?.size === Buffer.byteLength('small draft') ? 'resolved' : 'unverified'));
+      }
     }
     if (personal) {
       if (!key && input.includes(initial)) return tool('pair', 'task_create', {
@@ -183,11 +186,14 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
   return { base, workspace, common, dev, check, row, stages, host, manager, owner };
 }
 
-test('a paired Pi worker receives bounded advice internally until verification, without editing history', {skip,timeout:60000},async t=>{
+test('a paired worker checks its draft without injected retry advice in either role or history', {skip,timeout:60000},async t=>{
   const {stages,host,dev,workspace}=await paired(t,'long-draft');
-  await until(()=>stages.find(x=>x==='resolved'||x==='stale-notice'),'delivery verification');
-  assert.ok(stages.includes('draft0 clear') && stages.includes('draft7 advice'),JSON.stringify(stages));
-  assert.ok(stages.includes('resolved') && !stages.includes('unexpected-personal'));
+  await until(()=>stages.find(x=>['resolved','stale-notice','unverified'].includes(x)),'delivery verification');
+  assert.deepEqual(stages.filter(stage=>stage.startsWith('draft')),Array.from({ length: 8 },(_,i)=>'draft'+i+' clear'));
+  assert.ok(stages.includes('resolved') && !stages.includes('unexpected-personal'), JSON.stringify(stages));
+  const receipts = host.view(dev.sessionId).messages.filter((m: {tool?:string})=>m.tool==='verify_deliverable');
+  assert.equal(receipts.length,1);
+  assert.equal(parse(receipts[0].text)?.verified,true);
   assert.equal(readFileSync(join(workspace,'draft.txt'),'utf8'),'small draft');
   assert.doesNotMatch(JSON.stringify(host.view(dev.sessionId).messages),/本轮已有多次尝试/);
 });

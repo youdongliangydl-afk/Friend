@@ -127,7 +127,7 @@ test('a Personal assignment selects only the uniquely authorized exact project a
   assert.deepEqual(readdirSync(f.fallback), []);
 });
 
-test('an authorized project in an object phrase needs no second choice, even with a quoted classifier', async (t) => {
+test('an authorized project in an object phrase needs no second choice or inferred project quote', async (t) => {
   const f = fixture(t);
   const input = f.input('请把报表助手项目里的 会议记录.txt 整理成 项目周报.md，做好给我结果。');
   assert.equal(f.cards.size, 0);
@@ -136,7 +136,10 @@ test('an authorized project in an object phrase needs no second choice, even wit
   await assert.rejects(f.create({ projectIndex: 1 }), /省略 projectIndex/u);
   await assert.rejects(f.create({ projectQuote: '报表助手项目里的 会议记录.txt' }), /省略 projectQuote/u);
   await assert.rejects(f.create({ projectQuote: '别的项目' }), /逐字/u);
-  const task = await f.create({ projectQuote: '报表助手项目' });
+  await assert.rejects(f.create({ projectQuote: '报表助手项目' }), /省略 projectQuote/u);
+  assert.equal(f.manager.list().length, 0);
+  assert.equal(f.cards.size, 0);
+  const task = await f.create();
   assert.equal(f.host.catalog.get(task.sessionId!).workspace, f.first);
   assert.equal(f.cards.size, 0);
   assert.equal(f.manager.list().length, 1);
