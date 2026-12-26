@@ -519,17 +519,20 @@ export class PiSchedule {
     });
   }
 
-  catchUp(taskId: string, busy = false): ScheduleRun | undefined {
+  latestMiss(taskId: string) {
+    const row = this.db.prepare(
+      `SELECT * FROM pi_schedule_misses WHERE task_id=? AND resolved_at IS NULL
+       ORDER BY last_scheduled_at DESC,rowid DESC LIMIT 1`,
+    ).get(taskId) as MissRow | undefined;
+    return row && missFrom(row);
+  }
+
+  catchUp(taskId: string, busy = false, expectedMiss?: string): ScheduleRun | undefined {
     return this.atomic(() => {
       if (!this.enabled(taskId) || !this.row(taskId) || busy || this.current(taskId)) return undefined;
-      const latest = this.db
-        .prepare(
-          `SELECT * FROM pi_schedule_misses WHERE task_id=? AND resolved_at IS NULL
-        ORDER BY last_scheduled_at DESC,rowid DESC LIMIT 1`,
-        )
-        .get(taskId) as MissRow | undefined;
-      if (!latest) return undefined;
-      const run = this.claim(taskId, latest.last_scheduled_at, this.now(), 'manual');
+      const latest = this.latestMiss(taskId);
+      if (!latest || (expectedMiss !== undefined && expectedMiss !== latest.id)) return undefined;
+      const run = this.claim(taskId, latest.lastScheduledAt, this.now(), 'manual');
       this.db.prepare('UPDATE pi_schedule_misses SET covered_by=? WHERE id=?').run(run.id, latest.id);
       return run;
     });

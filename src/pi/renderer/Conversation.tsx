@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 import { activeTurn, traceActivity, traceOperations, traceOverview, traceTarget } from './trace-summary';
+import { recoveredWaitSteps } from './wait-trace';
 import './execution-trace.css';
 import { TraceNavigation } from './TraceNavigation';
 import './delegated-group.css';
@@ -1631,6 +1632,7 @@ function timeline(messages: Message[], awaitingRetry: boolean): TimelineGroup[] 
   return groups;
 }
 function ToolTrace({
+  recovered,
   onQuote,
   onDraft,
   initiallyOpen,
@@ -1644,6 +1646,7 @@ function ToolTrace({
   onSelectSession,
   sessions,
 }: {
+  recovered?: ReadonlySet<Message>;
   onDraft?: (text: string) => void;
   onQuote: (message: Message, selection: string) => void;
   initiallyOpen?: boolean;
@@ -1657,7 +1660,12 @@ function ToolTrace({
   onSelectSession?: (id: string) => void;
   sessions: Session[];
 }) {
-  const { active, waiting, failures, stop } = traceActivity(messages, view.pending);
+  // The headline can reflect a later recovery. Keep raw receipts, counts and filters intact below it.
+  const activity = traceActivity(messages, view.pending);
+  const { active, waiting, failures } = activity;
+  const remaining = recovered ? messages.filter((message) => !recovered.has(message)) : messages;
+  const resumed = remaining.length !== messages.length;
+  const headline = resumed ? traceActivity(remaining, view.pending) : activity;
   const [failuresOnly, setFailuresOnly] = useState(false);
   const filtering = failuresOnly && failures > 0;
   const chronology = useRef<HTMLDivElement>(null);
@@ -1723,7 +1731,7 @@ function ToolTrace({
       : '共执行 ' + duration(Math.max(0, end - start));
   const operations = traceOperations(messages);
   const overview = traceOverview(messages, view.pending);
-  const summaryDetail = active
+  const summaryDetail = resumed ? traceOverview(remaining, view.pending) : active
     ? (waiting ? toolName(active.tool) : '') + (target ? (waiting ? ' · ' : '') + target : '')
     : live && last ? '最近 · ' + toolName(last.tool) + ' ' + toolStatus(last)
     : messages.length === 1 && !failures ? toolName(last?.tool) : overview;
@@ -1739,8 +1747,9 @@ function ToolTrace({
             {summary}
             {live && <Elapsed since={start} />}
             {ordinary && <span className="pi-trace-count">{messages.length} 步{running > 1 && ' · ' + running + ' 项并行'}</span>}
-            {stop && !active && <span> · {toolStatus(stop)}</span>}
-            {failures > 0 && <span className="pi-tool-error-count"> · {failures} 项失败</span>}
+            {resumed && <span> · 等待中断后已汇总</span>}
+            {headline.stop && !active && <span> · {toolStatus(headline.stop)}</span>}
+            {headline.failures > 0 && <span className="pi-tool-error-count"> · {headline.failures} 项失败</span>}
           </span>
           {ordinary && summaryDetail && <span className="pi-trace-brief" title={summaryDetail.slice(0, 500)}>
             {summaryDetail.slice(0, 180)}
@@ -2021,6 +2030,7 @@ export function Conversation({
       : undefined;
   const awaitingRetry = !!session.quota || isBusy(view);
   const groups = useMemo(() => timeline(view.messages, awaitingRetry), [view.messages, awaitingRetry]);
+  const recovered = useMemo(() => recoveredWaitSteps(view), [view]);
   const traceUnderway =
     view.session.status !== 'starting' &&
     isBusy(view) &&
@@ -2282,6 +2292,7 @@ export function Conversation({
               {groups.map((group) =>
                 group.kind === 'tools' ? (
                   <ToolTrace
+                    recovered={recovered}
                     onQuote={onQuote}
                     onDraft={onDraft}
                     initiallyOpen={expandTools}

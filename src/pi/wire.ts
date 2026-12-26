@@ -69,6 +69,11 @@ export type ToWorker =
       /** Host-generated background input (e.g. task events); it does not start a new user turn. */
       internal?: true;
       childReport?: true;
+      /** Host-only, one-shot delivery on an already verified waiting branch. */
+      durableWait?: string;
+      durableUserEntry?: string;
+      durableAnchor?: string;
+      durableSeal?: string;
       personalTurn?: import('./personal-delivery').PersonalTurnKind;
       /** Host-approved inspection of the existing task only. */
       recoveryReview?: true;

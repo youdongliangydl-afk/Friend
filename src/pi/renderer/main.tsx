@@ -39,6 +39,8 @@ import { HandoffDialog } from './HandoffDialog';
 import { ProjectDialog } from './ProjectDialog';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { Composer } from './Composer';
+import { WaitResults } from './WaitResults';
+import { isWaitOwner, waitSummaryScope } from './work-wait';
 import { DraftBuffer, draftScope, draftToken, pendingDraft, type DraftNotice } from './draft-buffer';
 import { BrowserLinkContext } from './FilePreview';
 import { clearAssistantDesk, AssistantPanel, ReportLinks } from './AssistantPanel';
@@ -665,6 +667,8 @@ function App() {
   const [capSession, setCapSession] = useState<string>();
   const [traceSession, setTraceSession] = useState<{id: string; messageId?: string}>();
   const [views, setViews] = useState<Record<string, View>>({});
+  // A cached conversation is enough to start reading chat history. Waits require a current lookup.
+  const [waitOwner, setWaitOwner] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   const settingsOpenedWide = useRef(false);
@@ -1015,6 +1019,7 @@ function App() {
     }
     setPalette(undefined);
     setTraceSession(undefined);
+    if (selectedRef.current !== id) setWaitOwner(undefined);
     selectedRef.current = id;
     setHandoff(undefined);
     setSelectedId(id);
@@ -1093,14 +1098,17 @@ function App() {
         draftBuffers.current.set(id,open());
       }
       setViews((old) => ({ ...old, [id]: data }));
+      if (inWork && modeRef.current === 'work' && selectedRef.current === id) setWaitOwner(id);
     } catch (e) {
       if (
         !resettingAssistant.current &&
         !invalidSessions.current.has(id) &&
         viewSequences.current[id] === seq &&
         selectedRef.current === id
-      )
+      ) {
+        setWaitOwner(undefined);
         setError(messageError(e));
+      }
     }
   }, []);
   const refresh = useCallback(async () => {
@@ -1367,7 +1375,8 @@ function App() {
         return result;
       } catch (e) {
         // These forms keep the input and present failures next to the control.
-        if (action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff')
+        if (action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff' ||
+            (action.type === 'send' && 'waitSummary' in action && action.waitSummary === true))
           throw Error(messageError(e));
         if (!resettingAssistant.current && (!('id' in action) || !invalidSessions.current.has(action.id)))
           setError(messageError(e));
@@ -1468,6 +1477,7 @@ function App() {
     const token = ++modeToken.current;
     boardReturn.current = undefined;
     modeRef.current = 'personal';
+    setWaitOwner(undefined);
     setMode('personal');
     personalPageRef.current = page;
     setPersonalPage(page);
@@ -1753,8 +1763,11 @@ function App() {
       cancelled = true;
     };
   }, [attachments, restoredAttachments]);
-  async function send(id: string, text: string, mode: Mode, paths: string[], workExecution?: WorkExecutionLink) {
+  async function send(id: string, text: string, mode: Mode, paths: string[], workExecution?: WorkExecutionLink, waitSummary?: true) {
     const replyTo = quotesLive.current[id];
+    if (waitSummary && (modeRef.current !== 'work' || selectedRef.current !== id || waitOwner !== id || !policy.current.workIds.has(id) ||
+        workExecution || replyTo || paths.length || !text.trim() || !views[id] || !waitSummaryScope(views[id])))
+      throw Error('会话或材料已变化，请重新核对本轮汇总选项。');
     const original = draftValues.current[id],
       cachedTask = taskRefsLive.current[id];
     // If the reference expired, the manager must reject it instead of sending an unscoped request.
@@ -1786,6 +1799,7 @@ function App() {
       matterId: isMatter ? reference?.slice('matter:'.length) : undefined,
       requestId: crypto.randomUUID(),
       ...(workExecution && { workExecution }),
+      ...(waitSummary && { waitSummary }),
     });
     if (invalidSessions.current.has(id)) return;
     if (taskRefsLive.current[id] === reference && reference) updateTaskRef(id);
@@ -2472,6 +2486,9 @@ function App() {
             ).label
           : undefined;
     const ordinary = !side && current.session.kind === 'chat' && !current.session.taskId;
+    const workRoot = ordinary && mode === 'work' && !workExecution && waitOwner === id && selected?.id === id &&
+      isWaitOwner(current.session) && isWaitOwner(selected) && current.session.workspace === selected.workspace &&
+      current.session.permission === selected.permission;
     const traceOpen = !side && traceSession?.id === id;
     const currentMode =
       current.session.agentModeDefinition ?? snapshot!.modes?.find((m) => m.id === current.session.agentMode);
@@ -2731,6 +2748,7 @@ function App() {
               await act({ type:'send', id, workExecution, mode:'steer', text, deliveryEdit, requestId:crypto.randomUUID() });
             }} />
         )}
+        {workRoot && !traceOpen && <WaitResults view={current} />}
         {embeddedTask?.status === 'cancelled' ? (
           <div className="pi-archived-notice">此任务已取消，可查看原记录。</div>
         ) : current.session.archived ? (
@@ -2746,6 +2764,7 @@ function App() {
           </div>
         ) : (
           <Composer
+            workRoot={workRoot && selected?.status === 'idle' && !selected.quota}
             onSelectSession={inspectSession}
             key={JSON.stringify([id, current.session.workspace])}
             allowSuggestions={
@@ -2843,7 +2862,7 @@ function App() {
                 setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), ...paths]) }));
             }}
             focusVersion={!side && finder?.id === id ? 0 : focusVersions[id] || 0}
-            onSend={(text, mode, paths) => send(id, text, mode, paths, workExecution)}
+            onSend={(text, mode, paths, waitSummary) => send(id, text, mode, paths, workExecution, waitSummary)}
           />
         )}
         {!traceOpen && empty && canPickAction && currentMode && (

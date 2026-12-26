@@ -224,7 +224,7 @@ export class ChildReceipts {
     );
   }
 
-  begin(owner: string, channel: Channel, callId?: string) {
+  begin(owner: string, channel: Channel, callId?: string, delivery: string = randomUUID()) {
     const s = this.host.catalog.get(owner);
     const destination = transcript(s);
     let anchor: string | undefined;
@@ -235,7 +235,7 @@ export class ChildReceipts {
         /* Missing evidence never authorizes a replay or a receipt. */
       }
     }
-    return { owner, channel, callId, delivery: randomUUID(), pi: s.piSessionId, destination, anchor };
+    return { owner, channel, callId, delivery, pi: s.piSessionId, destination, anchor };
   }
 
   reserve(target: ReturnType<ChildReceipts['begin']>, request: string, result: Reference) {

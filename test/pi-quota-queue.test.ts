@@ -20,6 +20,12 @@ function setup() {
       sessions,
       get: (id: string) => sessions.get(id)!,
       save: (s: StoredSession) => saves.push(s.id),
+      transitionQuotas(items: StoredSession[], state: 'confirm' | 'waiting') {
+        for (const s of items) {
+          s.quota = { ...s.quota!, state };
+          saves.push(s.id);
+        }
+      },
     },
     changed() {},
     cancelQuota(id: string) {

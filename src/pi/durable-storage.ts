@@ -1,3 +1,7 @@
+import { installRunProgress, runProgressTables, runProgressTriggers } from './run-progress-store';
+import { installSpawnLedger, spawnLedgerTables, spawnLedgerTriggers } from './spawn-ledger';
+import { installWaitLedger, waitLedgerTables, waitLedgerTriggers } from './wait-ledger';
+import { installWaitAuthority, authorityTables, authorityTriggers } from './wait-authority';
 import { installReviewBatch } from './review-batch';
 import { installReviewUsage } from './review-usage';
 import { installReviewCheckpoints } from './review-checkpoints';
@@ -84,6 +88,17 @@ const migrations: ExecutionMigration[] = [
       installReviewCheckpoints(db);
       installReviewBatch(db);
       installReviewUsage(db);
+    },
+  },
+  {
+    version: 3,
+    tables: [...spawnLedgerTables, ...waitLedgerTables, ...authorityTables, ...runProgressTables],
+    triggers: [...spawnLedgerTriggers, ...waitLedgerTriggers, ...authorityTriggers, ...runProgressTriggers],
+    install(db) {
+      installSpawnLedger(db);
+      installWaitLedger(db);
+      installWaitAuthority(db);
+      installRunProgress(db);
     },
   },
 ];

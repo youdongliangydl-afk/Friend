@@ -1,3 +1,4 @@
+import { parseRunProgress, progressCursor } from '../run-progress';
 import { parseReviewProgress } from '../review-progress';
 import type { DeliveryProgress } from '../delivery-journal';
 import type {
@@ -66,8 +67,13 @@ export function listRequest(ownerId: string): PersonalBoardRequest | undefined {
   return usableId(ownerId) ? { op: 'list', ownerId } : undefined;
 }
 
-export function detailRequest(ownerId: string, itemId: string): PersonalBoardRequest | undefined {
-  return usableId(ownerId) && usableId(itemId) ? { op: 'detail', ownerId, itemId } : undefined;
+export function detailRequest(ownerId: string, itemId: string, prior?: BoardDetail):
+  Extract<PersonalBoardRequest, { op: 'detail' }> | undefined {
+  if (!usableId(ownerId) || !usableId(itemId)) return;
+  const progressAfter = prior?.item.id === itemId ? prior.executions.flatMap(({sessionId,taskId,runProgress}) =>
+    runProgress ? [{ sessionId, taskId, runId:runProgress.runId, seq:runProgress.seq }] : [])
+    .filter(progressCursor).slice(0,64) : [];
+  return { op:'detail', ownerId, itemId, ...(progressAfter.length && {progressAfter}) };
 }
 
 export function threadRequest(ownerId: string, itemId: string, sessionId: string): PersonalBoardRequest | undefined {
@@ -195,7 +201,8 @@ function candidateReferences(value: unknown): PersonalExecution['candidates'] {
   return valid.length ? valid : undefined;
 }
 
-export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: number } | undefined {
+export function parseDetail(answer: unknown, prior?: BoardDetail):
+  { detail: BoardDetail; dropped: number; missingProgress?: true } | undefined {
   if (!answer || typeof answer !== 'object') return undefined;
   const record = answer as Record<string, unknown>;
   if (!isBoardItem(record.item)) return undefined;
@@ -203,6 +210,7 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
   if (!Array.isArray(record.executions)) return undefined;
   const seen = new Set<string>();
   const executions: PersonalExecution[] = [];
+  let missingProgress = false;
   let dropped = 0;
   for (const raw of record.executions) {
     // Two entries for one session would make "the right one" ambiguous; keep the first.
@@ -211,11 +219,16 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
       continue;
     }
     seen.add(raw.sessionId);
-    const { candidates: references, reviewProgress: progress, ...run } = raw;
+    const { candidates: references, reviewProgress: progress, runProgress: incoming, ...run } = raw;
     const reviewProgress = parseReviewProgress(progress);
     const workToken = usableId(run.workToken) ? run.workToken : undefined;
+    const previous = prior?.item.id === record.item.id ? prior.executions.find(item =>
+      item.sessionId === run.sessionId && item.taskId === run.taskId && item.workToken === workToken) : undefined;
+    const runProgress = parseRunProgress(incoming,previous?.runProgress);
+    if (incoming?.after !== undefined && !runProgress) missingProgress = true;
     const candidates = workToken && !/[/\\]/u.test(run.sessionId) ? candidateReferences(references) : undefined;
-    executions.push({ ...run, workToken, ...(candidates && { candidates }), ...(reviewProgress && { reviewProgress }) });
+    executions.push({ ...run, workToken, ...(candidates && { candidates }),
+      ...(runProgress && { runProgress }), ...(reviewProgress && { reviewProgress }) });
   }
   const reports = Array.isArray(record.reports)
     ? record.reports.filter((raw): raw is PersonalBoardReportLink =>
@@ -260,6 +273,7 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
       ...(reports.length && { reports }), ...(deliveries.length && { deliveries }), ...(activities.length && { activities }),
     },
     dropped,
+    ...(missingProgress && { missingProgress: true }),
   };
 }
 

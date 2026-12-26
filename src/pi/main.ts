@@ -1272,7 +1272,15 @@ function register() {
     host.saveDraft(draftSession(id,link),input));
   on('view', (id: string, workExecution?: unknown) => {
     if (workExecution !== undefined) personalBoard.assertWorkExecution(id, workExecution);
-    return host.view(userSession(id));
+    const view = host.view(userSession(id));
+    const waits = coordinator.agents.waits.status(id);
+    return waits?.length ? { ...view, waitStatus: waits } : view;
+  });
+  on('waitResult', (input: import('./wait-view').WaitResultInput) => {
+    if (!input || typeof input.id !== 'string' || switching.has(input.id))
+      throw Error('请先核对当前工作区。');
+    userSession(input.id);
+    return coordinator.agents.waits.peek(input);
   });
   on('trajectory', (id: string) => host.trajectory(userSession(id)));
   on('searchMessages', (query: string, ids: string[]) => searchMessages(query, ids, (id) => host.view(userSession(id))));

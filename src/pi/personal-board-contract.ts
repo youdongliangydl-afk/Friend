@@ -45,6 +45,7 @@ export interface PersonalBoardItem {
 }
 
 export interface PersonalExecution {
+  runProgress?: import('./run-progress').RunProgress;
   reviewProgress?: import('./review-progress').ReviewProgress;
   candidates?: Array<{ messageId: string; state: 'conflict' | 'retained'; count: number; at: number }>;
   dependencyState?: 'waiting' | 'pinned' | 'blocked';
@@ -152,7 +153,7 @@ export interface PersonalBoardScopeTargetsResult {
 
 export type PersonalBoardRequest =
   | { op: 'list'; ownerId: string }
-  | { op: 'detail'; ownerId: string; itemId: string }
+  | { op: 'detail'; ownerId: string; itemId: string; progressAfter?: import('./run-progress').RunProgressCursor[] }
   | { op: 'thread'; ownerId: string; itemId: string; sessionId: string }
   | { op: 'openWork'; ownerId: string; itemId: string; sessionId: string; token: string }
   | { op: 'scopeTargets'; ownerId: string }

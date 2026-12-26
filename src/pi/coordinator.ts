@@ -18,7 +18,7 @@ export class Coordinator {
   readonly schedule: PiSchedule;
   readonly quota: QuotaQueue;
   readonly chats: ChatSchedules;
-  private readonly agents: Collaboration;
+  readonly agents: Collaboration;
   private readonly plugins: AssistantPlugins;
   private timer?: NodeJS.Timeout;
   readonly recovery: RecoveryCoordinator;
@@ -38,9 +38,9 @@ export class Coordinator {
       now,
       (id) => id.startsWith('chat:') || this.assistantEnabled,
     );
-    this.quota = new QuotaQueue(host, (s) => this.assertSessionEnabled(s), now);
+    this.quota = new QuotaQueue(host, (s) => this.assertSessionEnabled(s), now, this.recovery);
     this.plugins = new AssistantPlugins(host.catalog.db);
-    this.agents = new Collaboration(host, (id) => !!this.schedule.describe('chat:' + id)?.activeRun);
+    this.agents = new Collaboration(host, (id) => !!this.schedule.describe('chat:' + id)?.activeRun, this.recovery);
     this.manager = new Manager(host, this.schedule, this.agents, now, this.recovery);
     host.catalog.db
       .exec(`CREATE TRIGGER IF NOT EXISTS clear_task_capabilities AFTER DELETE ON assignments BEGIN
@@ -48,9 +48,23 @@ export class Coordinator {
     END`);
     this.manager.setCapabilityEvidence((grant) => host.capabilities.evidence(grant));
     this.previousAssistantEnabled = this.assistantEnabled;
-    this.chats = new ChatSchedules(host, this.schedule);
+    this.chats = new ChatSchedules(host, this.schedule, this.recovery);
     host.extension = {
       recoveryReady: () => this.recovery.allowed,
+      quotaToken: (id) => this.quota.token(id),
+      armScheduled: (id, request) => this.recovery.arm(this.host.catalog.get(id), request),
+      clockDispatch: (id, request) => {
+        const s = this.host.catalog.get(id);
+        if (!this.recovery.dispatch(s, request)) return false;
+        this.assertSessionEnabled(s);
+        if (s.archived) throw Error('会话已归档，请核对本次执行。');
+        if (request) {
+          const schedule = this.schedule.describe(s.taskId ?? 'chat:' + id);
+          if (schedule?.activeRun?.id !== request || (schedule.paused && schedule.activeRun.kind !== 'manual'))
+            throw Error('日程已变化，请核对本次执行。');
+        }
+        return true;
+      },
       rearmReview: (id, request) => this.manager.rearmReview(id,request),
       reviewDispatch: (id,request) => this.manager.reviewDispatch(id,request),
       reviewUsageBinding: (s,id)=>this.manager.reviewUsageBinding(s,id),
@@ -61,8 +75,21 @@ export class Coordinator {
       personalFeedback: (s) => this.manager.personalFeedback(s),
       creationGrant: (s) => this.manager.creationGrant(s),
       teamTasks: (s) => this.agents.teamTasks(s),
-      invalidateReports: (id) => this.agents.reports.changed(id),
-      childReportConsumed: (id, request, entry) => this.agents.reports.receipts.reconcile(id, entry, request),
+      waitAdmission: (s, input) => this.agents.waits.admit(s, input),
+      waitDispatch: (id, request, context, proof) => this.agents.waits.dispatch(id, request, context, proof),
+      invalidateReports: (id) => {
+        this.agents.waits.cancel(id, 'invalid');
+        this.agents.reports.changed(id);
+      },
+      armChildReport: (s, request) => this.recovery.arm(s, request),
+      childReportDispatch: (s, request, context) => {
+        if (!this.recovery.dispatch(s, request) || !this.agents.reports.check(s, request, context))
+          throw Error('原汇报的会话、权限或子结果已变化。');
+      },
+      childReportConsumed: (id, request, entry) => {
+        this.agents.reports.receipts.reconcile(id, entry, request);
+        this.agents.waits.received(id);
+      },
       stopChildren: (id) => this.agents.stopChildren(id),
       tools: (s) => [
         ...(this.manager.coordinated(s) ? [] : desktop.tools(s)),
@@ -102,7 +129,7 @@ export class Coordinator {
         }
         if (jobNames.has(name)) return host.jobs.call(s.id, name, args, signal, revision, callId);
         if (name.startsWith('browser_')) return desktop.call(s, name, args, signal, revision, callId);
-        return this.agents.call(s, name, args, signal, revision, callId);
+        return this.agents.call(s, name, args, signal, revision ?? 0, callId);
       },
       managed: (s) => this.manager.managed(s),
       toolAuthority: (s) => this.manager.toolAuthority(s),
@@ -358,6 +385,7 @@ export class Coordinator {
       this.agents.reports.resumePending();
       this.manager.recoverReviews();
     }
+    this.agents.waits.advance(recovery);
     this.quota.tick(recovery === 'startup');
     const events = this.schedule.tick({
       recovery,
@@ -382,7 +410,10 @@ export class Coordinator {
     this.recovery.suspend();
   };
   resume = () => {
-    if (this.recovery.resume()) this.tick('resume');
+    if (this.recovery.resume()) {
+      this.tick('resume');
+      this.recovery.refreshDecisions((id) => this.host.changed(id));
+    }
   };
   start(beforeTimers?: () => Promise<void>) {
     return this.starting ??= this.initialize(beforeTimers);
@@ -393,11 +424,13 @@ export class Coordinator {
     await this.manager.recoverReset();
     if (this.closing) return;
     this.plugins.retain(this.manager.id);
+    this.quota.prepareStartup();
     if (beforeTimers) await beforeTimers();
     await this.host.config.ready;
     if (this.closing) return;
     this.recovery.prepared();
     this.tick('startup');
+    this.recovery.refreshDecisions((id) => this.host.changed(id));
     this.timer = setInterval(() => this.tick(), 5000);
     this.timer.unref();
   }

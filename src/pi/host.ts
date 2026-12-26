@@ -93,9 +93,15 @@ function branchName(workspace: string) {
   }
 }
 type Send = Extract<Action, { type: 'send' }>;
+type WaitProof = import('./wait-authority').WaitProof;
 export interface HostExtension {
+  waitAdmission?(s: StoredSession, input: import('./wait-authority').WaitAdmission): void;
+  waitDispatch?(id:string, request:string, context:string|undefined, proof:WaitProof):void;
   reviewUsageBinding?(s: Session, requestId: string): ReviewUsageBinding | undefined;
   recoveryReady?(): boolean;
+  quotaToken?(id: string): string | undefined;
+  armScheduled?(id: string, request: string): void;
+  clockDispatch?(id: string, request?: string): boolean;
   rearmReview?(owner: string, requestId: string): boolean;
   reviewDispatch?(owner: string, requestId: string): void;
   stopReview?(sid: string): void;
@@ -111,6 +117,8 @@ export interface HostExtension {
   teamTasks?(s: Session): View['teamTasks'];
   stopChildren?(ownerId: string): void;
   invalidateReports?(id: string): void;
+  armChildReport?(s: StoredSession, request: string): void;
+  childReportDispatch?(s: StoredSession, request: string, context?: string): void;
   childReportConsumed?(id: string, request: string, entry: string): void;
   tools?(s: Session): RemoteTool[];
   system?(s: Session): string;
@@ -185,6 +193,7 @@ interface Runner {
   resumingEntry?: string;
   userText?: string;
   userRequestId?: string;
+  waitGrantTurn?: string;
   coordinationRequest?: string;
   recoveryReview?: true;
   /** Inputs posted to this exact worker which have not yet been consumed or rejected. */
@@ -518,6 +527,9 @@ export class PiHost {
   currentInput(id: string) {
     return this.live.get(id)?.userText;
   }
+  waitWorker(id: string) {
+    return this.live.get(id)?.child.pid;
+  }
   currentRequestId(id: string) {
     return this.live.get(id)?.userRequestId;
   }
@@ -615,6 +627,7 @@ export class PiHost {
   }
   describe(s: StoredSession): Session {
     const visible = publicSession(s);
+    if (visible.quota) visible.quota = { ...visible.quota, token: this.extension.quotaToken?.(s.id) };
     return this.extension.managed?.(s)
       ? { ...visible, managed: true, permission: 'allPermissions' }
       : visible;
@@ -1114,8 +1127,31 @@ export class PiHost {
       return;
     }
     if (!r.child.connected) throw Error('会话连接已关闭');
+    const timed = cmd.type === 'quotaResume' ? this.extension.clockDispatch?.(s.id)
+      : cmd.type === 'send' && !cmd.internal && this.extension.clockDispatch?.(s.id, cmd.id);
+    if (timed) {
+      const profile = this.config.get().profiles.find(p => p.id === s.profileId);
+      if (r.stopping || r.invalidated || r.switching || !profile || profile.locked || profile.unlocking ||
+          profile.model !== s.model || (cmd.type === 'quotaResume' && !this.quotaEnabled))
+        throw Error('自动执行条件已变化，请核对设置和当前会话。');
+    }
     if (cmd.type === 'send' && !cmd.internal && (cmd.materialIndex || cmd.replyTo))
       this.draftMaterials.assertDispatch(s,cmd.id);
+    if (cmd.type === 'send' && cmd.childReport && !cmd.durableWait) {
+      if (!cmd.internal || r.stopping || r.invalidated || r.switching || this.extension.recoveryReady?.() === false)
+        throw Error('原汇报已暂停。');
+      this.extension.childReportDispatch?.(s, cmd.id, cmd.context);
+    }
+    if (cmd.type === 'send' && cmd.durableWait) {
+      if (!cmd.internal || !cmd.childReport || !cmd.durableUserEntry || !cmd.durableSeal || !cmd.durableAnchor ||
+          !this.extension.waitDispatch || this.extension.recoveryReady?.() !== true || r.stopping ||
+          r.switching || r.invalidated || r.pending.size || this.editing.has(s.id))
+        throw Error('原等待状态已变化，汇总已暂停。');
+      this.extension.waitDispatch(s.id, cmd.id, cmd.context, {
+        durableWait: cmd.durableWait, durableUserEntry: cmd.durableUserEntry,
+        durableSeal: cmd.durableSeal, durableAnchor: cmd.durableAnchor,
+      });
+    }
     if (cmd.type === 'send' && cmd.internal && cmd.recoveryReview)
       this.extension.reviewDispatch?.(s.id, cmd.id);
     if (cmd.type === 'send') {
@@ -1865,6 +1901,11 @@ export class PiHost {
       (!text && !attachments.length && !matterMaterials?.length)
     )
       throw Error('请输入消息或添加附件');
+    if (input.waitSummary !== undefined && (input.waitSummary !== true || internal || context || !text || s.status !== 'idle' ||
+        attachments.length || input.replyTo || input.workExecution || input.taskId || input.fileRef ||
+        input.deliveryEdit || input.matterId || taskOrigin || taskReference || matterMaterials ||
+        !this.extension.waitAdmission || this.extension.recoveryReady?.() !== true))
+      throw Error('只能为普通 Work 会话的一轮纯文字输入开启只读汇总。');
     const rearm = internal && recoveryReview && this.extension.rearmReview?.(s.id, id) === true;
     if (this.catalog.has(id, s.id) && !rearm) return id;
     const replyTo =
@@ -1949,6 +1990,7 @@ export class PiHost {
       undefined,
       prepared,
       rearm,
+      input.waitSummary,
     );
   }
 
@@ -1965,6 +2007,7 @@ export class PiHost {
       this.handoffJobs.has(id)
     )
       throw Error('会话状态已变化');
+    this.extension.armChildReport?.(s, requestId);
     const text = '[Friend · 子任务已结束]';
     this.admitInput(
       s,
@@ -1980,6 +2023,25 @@ export class PiHost {
       },
       true,
     );
+  }
+
+  // A single, pre-authorized summary is the only input allowed on this path.
+  // The old queued follow-ups remain uncertain. They are never passed to Pi.
+  reportWait(id: string, requestId: string, context: string, proof: WaitProof, claim: () => void) {
+    this.ensureOpen();
+    const s = this.catalog.get(id);
+    if (this.extension.recoveryReady?.() !== true || !this.extension.waitDispatch ||
+        this.live.has(id) || this.editing.has(id) || this.retiring.has(id) || this.handoffJobs.has(id) ||
+        s.kind !== 'chat' || s.status !== 'interrupted' || s.archived || s.taskId || s.parentId ||
+        s.managed || s.delegationRoot || s.takeover || s.isChild || s.goal || s.quota ||
+        (s.workMode && s.workMode !== 'normal') || this.extension.managed?.(s) ||
+        this.extension.isDelegatedChild?.(s) || this.catalog.unresolved(id).length ||
+        this.catalog.has(requestId, id) || !s.file || !s.piSessionId)
+      throw Error('当前会话不能接收原等待结果。');
+    const text = '[Friend · 子任务已结束]';
+    return this.admitInput(s, text, [], {
+      type: 'send', id: requestId, mode: 'followUp', text, context, childReport: true, ...proof,
+    }, true, undefined, undefined, undefined, false, undefined, claim);
   }
 
   // Share Pi's normal input queue and its transaction, but never replay the original request.
@@ -2029,6 +2091,8 @@ export class PiHost {
     continuation?: Session['goal'],
     materials?: PreparedMaterials,
     rearm = false,
+    waitSummary?: true,
+    claimWait?: () => void,
   ) {
     const { id, mode } = input;
     let nextGoal = continuation;
@@ -2074,6 +2138,11 @@ export class PiHost {
         input.childReport || input.personalTurn === 'coordination',
         materials,
         rearm ? () => this.extension.rearmReview?.(s.id, id) === true : undefined,
+        internal ? undefined : () => this.extension.waitAdmission?.(s, {
+          id, mode, fresh: freshUserTurn && !before.quota && !before.goal,
+          grant: waitSummary === true, previous: r.waitGrantTurn,
+        }),
+        claimWait,
       );
     } catch (err) {
       // The turn never reached the queue: roll the session back so it cannot stay "starting" forever.
@@ -2090,6 +2159,7 @@ export class PiHost {
       if (opened) void this.release(s.id);
       throw err;
     }
+    if (!internal && (freshUserTurn || mode === 'steer')) r.waitGrantTurn = waitSummary ? id : undefined;
     if (freshUserTurn) r.submission = { id, at: s.updated, recorded: false };
     try {
       const managed = this.extension.managed?.(s);
@@ -2109,6 +2179,7 @@ export class PiHost {
       if (noTerminal) this.jobs.stopAll(s.id);
       // Queue the new input before releasing any waiting tool. The worker preserves Pi's queue order.
       if (!internal && input.personalTurn === 'user') (r.pendingPersonalInputs ??= new Set()).add(id);
+      if (input.taskOrigin === 'scheduled') this.extension.armScheduled?.(s.id, id);
       this.post(s, r, {
         ...input,
         ...(internal && { internal: true as const }),
@@ -2398,10 +2469,14 @@ export class PiHost {
     this.event(s, 'settled');
   }
   resumeQuota(id: string) {
+    this.ensureOpen();
+    if (this.extension.recoveryReady?.() === false) throw Error('正在准备或暂停执行，请稍后重试。');
     const s = this.catalog.get(id);
     const scope = s.quotaScope;
     if (
       !s.quota ||
+      s.archived ||
+      s.quota.state === 'confirm' ||
       !scope ||
       !this.quotaEnabled ||
       active(s) ||

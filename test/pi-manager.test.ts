@@ -2956,13 +2956,11 @@ test('nested managed workers obey current terminal restrictions and relinquish a
   for (let depth = 1; depth <= 3; depth++) {
     const tool = f.host.extension.tools!(current).find((item) => item.name === 'spawn_agent');
     assert.ok(tool);
-    const result = (await f.host.extension.call!(
-      current,
-      tool.name,
-      { title: 'member', prompt: 'verify' },
-      signal,
-      0,
-    )) as { id: string };
+    // A brokered tool must have the original Pi call. This synthetic manager
+    // fixture has no Pi branch, so check rejection, then use its direct service.
+    const args = { title: 'member', prompt: 'verify' };
+    await assert.rejects(f.host.extension.call!(current, tool.name, args, signal, 0), /原派工|来源|权限/);
+    const result = (await f.coordinator.agents.call(current, tool.name, args, signal)) as { id: string };
     current = f.host.catalog.get(result.id);
     members.push(current);
     assert.equal(f.manager.authorize(current, command()), false);

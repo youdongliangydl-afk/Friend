@@ -88,9 +88,9 @@ export function QuotaStatus({ session, act }: { session: Session; act: Act }) {
   const quota = session.quota;
   const now = useQuotaClock(!!quota);
   const { busy, dispatch } = useQuotaActions(act);
-  const [retrying, setRetrying] = useState(false);
+  const [retryToken, setRetryToken] = useState<string>();
+  const retrying = !!retryToken && retryToken === quota?.token;
   const retryButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => setRetrying(false), [session.id, quota?.state, quota?.resetAt]);
   if (!quota) return null;
 
   const confirm = quota.state === 'confirm';
@@ -101,7 +101,7 @@ export function QuotaStatus({ session, act }: { session: Session; act: Act }) {
       ? quota.reason || '当前会话需要手动继续。'
       : quota.reason || '恢复时间到后按顺序自动继续。';
   function closeRetry() {
-    setRetrying(false);
+    setRetryToken(undefined);
     retryButton.current?.focus();
   }
   return (
@@ -128,24 +128,24 @@ export function QuotaStatus({ session, act }: { session: Session; act: Act }) {
           {confirm ? (
             <button
               className="pi-quota-primary"
-              disabled={busy}
-              onClick={() => void dispatch({ type: 'quotaConfirm', ids: [session.id] })}
+              disabled={busy || !quota.token}
+              onClick={() => void dispatch({ type: 'quotaConfirm', ids: [session.id], tokens: [quota.token!] })}
             >
               确认继续
             </button>
           ) : (
             <button
               ref={retryButton}
-              disabled={busy}
+              disabled={busy || !quota.token}
               aria-expanded={retrying}
-              onClick={() => setRetrying((value) => !value)}
+              onClick={() => setRetryToken(retrying ? undefined : quota.token)}
             >
               {blocked ? '立即继续' : '提前尝试'}
             </button>
           )}
           <button
-            disabled={busy}
-            onClick={() => void dispatch({ type: 'quota', id: session.id, op: 'cancel' })}
+            disabled={busy || !quota.token}
+            onClick={() => void dispatch({ type: 'quota', id: session.id, op: 'cancel', token: quota.token })}
           >
             取消自动继续
           </button>
@@ -160,10 +160,10 @@ export function QuotaStatus({ session, act }: { session: Session; act: Act }) {
           <div className="pi-quota-actions">
             <button
               className="pi-quota-primary"
-              disabled={busy}
+              disabled={busy || !quota.token}
               onClick={() => {
-                setRetrying(false);
-                void dispatch({ type: 'quota', id: session.id, op: 'resume' });
+                setRetryToken(undefined);
+                void dispatch({ type: 'quota', id: session.id, op: 'resume', token: retryToken });
               }}
             >
               确认立即继续
@@ -250,9 +250,13 @@ export function QuotaInbox({
             {confirmations.length > 0 && (
               <button
                 className="pi-quota-primary"
-                disabled={busy}
+                disabled={busy || confirmations.some((session) => !session.quota?.token)}
                 onClick={() =>
-                  void dispatch({ type: 'quotaConfirm', ids: confirmations.map((session) => session.id) })
+                  void dispatch({
+                    type: 'quotaConfirm',
+                    ids: confirmations.map((session) => session.id),
+                    tokens: confirmations.map((session) => session.quota!.token!),
+                  })
                 }
               >
                 全部确认（{confirmations.length}）
@@ -288,16 +292,16 @@ export function QuotaInbox({
                       <button
                         className="pi-quota-primary"
                         aria-label={`确认继续：${label}`}
-                        disabled={busy}
-                        onClick={() => void dispatch({ type: 'quotaConfirm', ids: [session.id] })}
+                        disabled={busy || !quota.token}
+                        onClick={() => void dispatch({ type: 'quotaConfirm', ids: [session.id], tokens: [quota.token!] })}
                       >
                         确认继续
                       </button>
                     )}
                     <button
                       aria-label={`取消自动继续：${label}`}
-                      disabled={busy}
-                      onClick={() => void dispatch({ type: 'quota', id: session.id, op: 'cancel' })}
+                      disabled={busy || !quota.token}
+                      onClick={() => void dispatch({ type: 'quota', id: session.id, op: 'cancel', token: quota.token })}
                     >
                       取消自动继续
                     </button>

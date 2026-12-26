@@ -110,7 +110,9 @@ function fixture(t: TestContext) {
       receive(s, { type: 'settled', aborted: false });
     }
     const call = (s: StoredSession, name: string, args: Record<string, unknown> = {}, callId?: string) =>
-      service.call(s, name, args, new AbortController().signal, 0, callId);
+      // This helper is a direct legacy invocation with no Pi call record.
+      // IPC paths below still send the real revision through host.receive.
+      service.call(s, name, args, new AbortController().signal, undefined, callId);
     async function spawn(s: StoredSession) {
       const { id } = await call(s, 'spawn_agent', { title: 'check', prompt: 'inspect' });
       const child = host.catalog.get(id!);
@@ -383,6 +385,21 @@ test('steering invalidates the previous plan, preserves receipts and does not co
   assert.equal(continuation.internal, true);
   assert.match(continuation.context!, /纠偏/);
   assert.doesNotMatch(continuation.context!, /old plan|untrusted evidence/);
+});
+
+test('a brokered spawn cannot fall back to the direct legacy path without its call and source', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const before = [...f.host.catalog.sessions.keys()];
+  for (const callId of [undefined, 'fake-parent-call']) {
+    await assert.rejects(
+      f.service.call(owner, 'spawn_agent', { title: 'check', prompt: 'inspect' },
+        new AbortController().signal, 0, callId),
+      /原派工|来源|权限/,
+    );
+  }
+  assert.deepEqual([...f.host.catalog.sessions.keys()], before);
+  assert.equal(f.host.catalog.db.prepare('SELECT count(*) AS n FROM pi_spawn_ledger').get()!.n, 0);
 });
 
 test('host steering cancels a stale wait immediately and rejects late dispatches from that revision', async (t) => {

@@ -1,3 +1,6 @@
+import { DurableWaits } from './durable-waits';
+import { SpawnLedger } from './spawn-ledger';
+import type { WaitRecord } from './wait-ledger';
 import { readCoverage } from './read-evidence';
 import { AgentCheckpoints } from './agent-checkpoints';
 import { ChildReports } from './child-reports';
@@ -156,6 +159,8 @@ function text(value: unknown, max: number) {
 export class Collaboration implements HostExtension {
   readonly goals: SessionGoals;
   readonly reports: ChildReports;
+  readonly waits: DurableWaits;
+  private readonly spawns: SpawnLedger;
   private readonly waiters = new Map<string, Set<Wake>>();
   private closed = false;
   private readonly tree: DelegationTree;
@@ -166,6 +171,7 @@ export class Collaboration implements HostExtension {
   constructor(
     private readonly host: PiHost,
     scheduled: (id: string) => boolean = () => false,
+    recovery?: import('./recovery-coordinator').RecoveryCoordinator,
   ) {
     this.reports = new ChildReports(host, scheduled);
     this.goals = new SessionGoals(host, (id) => this.unfinished(id).length > 0);
@@ -191,7 +197,12 @@ export class Collaboration implements HostExtension {
     this.checkpoints = new AgentCheckpoints(host.catalog);
     this.tree = new DelegationTree(host);
     this.board = new TeamBoard(host.catalog);
-    if (host.catalog.reconcileOnBoot) this.reports.receipts.recover();
+    this.spawns = new SpawnLedger(host);
+    this.waits = new DurableWaits(host, this.reports, this.checkpoints, this.spawns, scheduled, recovery);
+    if (host.catalog.reconcileOnBoot) {
+      this.spawns.recover(this.checkpoints, this.reports);
+      this.reports.receipts.recover();
+    }
   }
 
   childIds() {
@@ -303,28 +314,46 @@ export class Collaboration implements HostExtension {
           throw new Error('只读子任务需要 1 至 12 个允许读取的工作区相对文件路径。');
         readFiles = [...new Set<string>(paths)];
       }
-      this.tree.assertCapacity(scope.root.id);
       const title = text(args.title, 100);
       const prompt = text(args.prompt, MAX_DELEGATION_PROMPT);
-      const child = this.host.create({
-        kind: 'chat',
-        title: '子任务 · ' + title,
-        parentId: s.id,
-        workspace: parent.workspace,
-        profileId: profile.id,
-        agent,
-      });
-      // Store only the independent fallback. Managed authority is resolved at request time.
-      if (!agent?.profileId && args.profileId === undefined) child.thinkingChoice = parent.thinkingChoice;
-      if (readFiles) child.readFiles = readFiles;
-      child.permission = 'ask';
-      if (parent.disabledTools?.length) child.disabledTools = [...parent.disabledTools];
-      this.host.catalog.save(child);
-      this.host.catalog.db.prepare('INSERT INTO pi_delegations(child,owner) VALUES(?,?)').run(child.id, s.id);
+      const create = () => {
+        this.tree.assertCapacity(scope.root.id);
+        const child = this.host.create({
+          kind: 'chat',
+          title: '子任务 · ' + title,
+          parentId: s.id,
+          workspace: parent.workspace,
+          profileId: profile.id,
+          agent,
+        });
+        // Store only the independent fallback. Managed authority is resolved at request time.
+        if (!agent?.profileId && args.profileId === undefined) child.thinkingChoice = parent.thinkingChoice;
+        if (readFiles) child.readFiles = readFiles;
+        child.permission = 'ask';
+        if (parent.disabledTools?.length) child.disabledTools = [...parent.disabledTools];
+        this.host.catalog.save(child);
+        this.host.catalog.db.prepare('INSERT INTO pi_delegations(child,owner) VALUES(?,?)').run(child.id, s.id);
+        return child;
+      };
+      // Compatibility is limited to embedded callers with no executable
+      // worker. A live host always requires the brokered turn and Pi call.
+      const claim = !this.host.workerPath && callId === undefined && _revision === undefined && !this.host.currentRequestId?.(s.id)
+        ? undefined : this.spawns.claim(parent, args, callId, _revision, signal, create);
+      const child = claim?.child ?? create();
+      if (claim?.disposition === 'uncertain') throw Error('请先核对已有子任务，不能重复派发。');
       try {
-        const request = this.host.send({ type: 'send', id: child.id, text: prompt, mode: 'followUp' });
-        this.checkpoints.bind(parent.id, child.id, request);
-        this.reports.track(parent, child, request, !scope.depth);
+        if (claim?.disposition !== 'existing') {
+          const request = this.host.send({
+            type: 'send', id: child.id, text: prompt, mode: 'followUp', ...(claim && { requestId: claim.request }),
+          });
+          if (claim) {
+            if (request !== claim.request) throw Error('子任务的请求编号已变化。');
+            this.spawns.bind(claim, this.checkpoints, this.reports, !scope.depth);
+          } else {
+            this.checkpoints.bind(parent.id, child.id, request);
+            this.reports.track(parent, child, request, !scope.depth);
+          }
+        }
       } catch (error) {
         if (!active(child) && child.status !== 'interrupted') {
           child.status = 'failed';
@@ -384,7 +413,13 @@ export class Collaboration implements HostExtension {
       throw Error('子任务已收到新的委派，请核对原请求编号。');
     if (args.readOnly || args.entryId !== undefined)
       return { ...this.result(s.id, id, offset), requestId: request, readOnly: true };
-    if (timeout && result.active && !result.pending) {
+    const registered = this.waits.register(s.id, callId, 'single', true, new Map([[id,request]]), timeout);
+    if (registered) {
+      if (request && registered.state === 'waiting') this.checkpoints.wait(s.id, id, request, 'waiting');
+      const observed = await this.waitForRecord(registered, signal);
+      if (observed.state === 'timeout')
+        return { id, status: result.status, active: true, requestId: request, reason: 'timeout' };
+    } else if (timeout && result.active && !result.pending) {
       if (request) this.checkpoints.wait(s.id, id, request, 'waiting');
       await this.waitAny([id], timeout, signal);
     }
@@ -413,6 +448,19 @@ export class Collaboration implements HostExtension {
       return { id, status: answer.status, active: false,
         receiptState: cursor.reserved ? 'reserved' : 'received', inspect: { id, requestId: request, readOnly: true } };
     return { ...answer, readOnly: true };
+  }
+
+  // Each callback or timer is only a hint. Recheck the actual durable
+  // targets and the original absolute deadline before returning to Pi.
+  private async waitForRecord(w: WaitRecord, signal: AbortSignal) {
+    for (;;) {
+      if (this.closed) throw Error('委派服务已关闭');
+      w = this.waits.read(w, signal);
+      if (w.state === 'cancelled' || w.state === 'interrupted' || w.state === 'invalid')
+        throw Error('原等待已结束或子任务已变化，请核对现有结果。');
+      if (w.state !== 'waiting') return w;
+      await this.waitAny(w.targets.map(t => t.child), w.deadline - Date.now(), signal);
+    }
   }
 
   private sameRequest(owner: string, id: string, request: string) {
@@ -532,6 +580,8 @@ export class Collaboration implements HostExtension {
   private async listAgentsWait(owner: string, args: Record<string, unknown>, signal: AbortSignal, callId?: string) {
     const { ids, timeout } = this.waitTargets(owner, args, 'waitForAny');
     const requests = new Map(ids.map((id) => [id, this.checkpoints.current(owner, id)?.request]));
+    const registered = this.waits.register(owner, callId, 'any', args.collectReady === true, requests, timeout);
+    const observed = registered && await this.waitForRecord(registered, signal);
     // Re-read live status after every wake. Replacement requests do not reuse old receipts.
     const deadline = Date.now() + timeout;
     for (;;) {
@@ -543,11 +593,13 @@ export class Collaboration implements HostExtension {
       for (const id of ids) {
         const agent = byId.get(id);
         if (!agent) continue;
+        if (observed && !observed.ready.includes(id) &&
+            !(observed.state === 'pending' && (agent.pending > 0 || agent.status === 'waiting'))) continue;
         if (!agent.active || agent.pending > 0 || agent.status === 'waiting') readyIds.push(id);
       }
       const watching = ids.filter((id) => byId.has(id));
       const remaining = deadline - Date.now();
-      if (readyIds.length || !watching.length || remaining <= 0) {
+      if (observed || readyIds.length || !watching.length || remaining <= 0) {
         const nextWait = this.nextWait(args, 'waitForAny', readyIds.length ? [] : watching);
         if (!args.collectReady)
           return {
@@ -604,7 +656,9 @@ export class Collaboration implements HostExtension {
   private async listAgentsWaitAll(owner: string, args: Record<string, unknown>, signal: AbortSignal, callId?: string) {
     const { ids, timeout } = this.waitTargets(owner, args, 'waitForAll');
     const requests = new Map(ids.map((id) => [id, this.checkpoints.current(owner, id)?.request]));
-    const deadline = Date.now() + timeout;
+    const registered = this.waits.register(owner, callId, 'all', args.collectReady === true, requests, timeout);
+    const observed = registered && await this.waitForRecord(registered, signal);
+    const deadline = observed?.deadline ?? Date.now() + timeout;
     for (;;) {
       if (this.closed) throw new Error('委派服务已关闭');
       signal.throwIfAborted();
@@ -641,7 +695,10 @@ export class Collaboration implements HostExtension {
           remainingIds.push(id);
           continue;
         }
-        if (agent.pending > 0 || agent.status === 'waiting') {
+        if (observed && !observed.ready.includes(id) &&
+            !(observed.state === 'pending' && (agent.pending > 0 || agent.status === 'waiting'))) {
+          remainingIds.push(id);
+        } else if (agent.pending > 0 || agent.status === 'waiting') {
           attention = true;
           readyIds.push(id);
         } else if (agent.status === 'failed' || agent.status === 'interrupted') {
@@ -654,7 +711,7 @@ export class Collaboration implements HostExtension {
         }
       }
       const remaining = deadline - Date.now();
-      const reason = changed
+      const reason = observed?.state === 'timeout' ? 'timeout' : changed
         ? 'changed'
         : attention
           ? 'attention'
@@ -936,8 +993,9 @@ export class Collaboration implements HostExtension {
       .map((child) => child.id);
   }
 
-  stopChildren(ownerId: string) {
+  stopChildren(ownerId: string, ownSettlement = false) {
     this.reports.cancel(ownerId);
+    if (!ownSettlement) this.waits.cancel(ownerId);
     if (this.stopping.has(ownerId)) return;
     this.stopping.add(ownerId);
     try {
@@ -966,13 +1024,18 @@ export class Collaboration implements HostExtension {
 
   event(s: Session, type: EventType, detail?: Message | Pending) {
     if (this.closed || (s.kind !== 'chat' && s.kind !== 'task')) return;
+    const current = this.host.catalog.sessions.get(s.id);
+    if (!current || current.kind !== s.kind || current.parentId !== s.parentId ||
+        current.status !== s.status || (type === 'settled' && active(current))) return;
     if (type === 'message' && detail && 'role' in detail && detail.role === 'tool' &&
         !detail.running && detail.entryId && (detail.tool === 'wait_agent' || detail.tool === 'list_agents'))
       this.reports.receipts.reconcile(s.id, detail.entryId);
     if (type === 'settled') this.reports.receipts.reconcile(s.id);
+    if (type === 'settled' || (type === 'message' && detail && 'role' in detail &&
+        (detail.tool === 'wait_agent' || detail.tool === 'list_agents'))) this.waits.received(s.id);
     if (type === 'settled' && s.parentId && this.isChild(s.id)) {
       // A settled delegate loses authority. Its workers cannot continue as independent chats.
-      this.stopChildren(s.id);
+      this.stopChildren(s.id, true);
       const last = s.status === 'idle' ? this.host.view(s.id).messages.at(-1) : undefined;
       const cursor = this.checkpoints.current(s.parentId, s.id);
       // Never freeze an independent user's response as the original delegated reply.
@@ -988,6 +1051,7 @@ export class Collaboration implements HostExtension {
         this.reports.receipts.freeze(s.parentId, this.host.catalog.get(s.id), cursor.request, s.status, entry, last?.text);
     }
     if (type === 'settled' || type === 'request') {
+      this.waits.childChanged(s.id);
       for (const wake of this.waiters.get(s.id) ?? []) wake();
     }
     if (type === 'settled') {
@@ -1003,8 +1067,10 @@ export class Collaboration implements HostExtension {
   }
 
   close() {
+    if (this.closed) return;
     this.closed = true;
     for (const callbacks of this.waiters.values()) for (const wake of callbacks) wake();
+    if (this.host.catalog.db.isOpen) this.waits.closed();
     this.reports.close();
     this.goals.close();
   }

@@ -70,7 +70,7 @@ export function RecoveryOperationButton({
         throw Error('任务状态已变化，请查看当前状态后再操作。');
       await act(
         operation === 'quotaCancel'
-          ? { type: 'quota', id: task.sessionId, op: 'cancel' }
+          ? { type: 'quota', id: task.sessionId, op: 'cancel', token: session?.quota?.token }
           : { type: 'task', taskId: task.id, op: operation },
       );
       submitted.current = key;

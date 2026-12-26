@@ -1,4 +1,5 @@
-import { active } from './catalog';
+import { active, type StoredSession } from './catalog';
+import type { RecoveryCoordinator } from './recovery-coordinator';
 import { textError, type HostExtension, type PiHost } from './host';
 import type { Session, Message, Pending } from './shared';
 import {
@@ -7,6 +8,7 @@ import {
   type ScheduleMiss,
   type ScheduleRun,
   type ScheduleSpec,
+  type ScheduleState,
 } from './schedule';
 
 const PREFIX = 'chat:';
@@ -22,6 +24,7 @@ export type ChatScheduleAction = {
   id: string;
   op: 'save' | 'pause' | 'resume' | 'delete' | 'catchUp';
   config?: ChatScheduleConfig;
+  catchUpToken?: string;
 };
 export interface ChatScheduleHistory {
   id: string;
@@ -39,6 +42,7 @@ export interface ChatScheduleView {
   next?: number;
   missed?: number;
   missedCount: number;
+  catchUpToken?: string;
   runs: ChatScheduleHistory[];
 }
 interface Binding {
@@ -52,6 +56,7 @@ export class ChatSchedules {
   constructor(
     private readonly host: PiHost,
     private readonly schedule: PiSchedule,
+    private readonly recovery?: RecoveryCoordinator,
   ) {
     host.catalog.db.exec(`
       CREATE TABLE IF NOT EXISTS pi_chat_schedules(
@@ -66,6 +71,9 @@ export class ChatSchedules {
     return this.host.catalog.db.prepare('SELECT * FROM pi_chat_schedules WHERE session_id=?').get(id) as
       | Binding
       | undefined;
+  }
+  private catchUpBinding(s: StoredSession, binding: Binding, state: ScheduleState, miss: ScheduleMiss) {
+    return this.recovery!.binding(s, [binding.workspace, binding.prompt, state.spec, state.paused, miss]);
   }
   private ordinary(id: string) {
     const session = this.host.catalog.sessions.get(id);
@@ -115,6 +123,7 @@ export class ChatSchedules {
       return false;
     }
     try {
+      this.recovery?.arm(this.host.catalog.get(id), run.id);
       this.host.send({ type: 'send', id, text: binding.prompt, mode: 'followUp', requestId: run.id });
       if (this.schedule.describe(run.taskId)?.activeRun?.id === run.id) {
         this.detail(run, '已向原会话提交消息，等待会话结束。');
@@ -164,9 +173,15 @@ export class ChatSchedules {
       if (this.schedule.finish(run.id, status)) this.host.changed(s.id);
     }
   }
+  private pause(s: StoredSession) {
+    const run = this.schedule.pause(taskId(s.id))?.activeRun;
+    if (run) this.recovery?.invalidateDispatch(s, run.id);
+  }
   pauseForArchive(id: string) {
     if (!this.binding(id)) return;
-    this.schedule.pause(taskId(id));
+    const s = this.host.catalog.get(id);
+    this.pause(s);
+    this.recovery?.invalidate(s);
     this.host.changed(id);
   }
   act(action: ChatScheduleAction): { id?: string; message?: string } {
@@ -196,6 +211,7 @@ export class ChatSchedules {
         this.schedule.set(key, config.rule);
         if (state?.paused) this.schedule.pause(key);
       });
+      this.recovery?.invalidate(s);
       this.host.changed(id);
       return { id, message: '日程已保存' };
     }
@@ -203,7 +219,7 @@ export class ChatSchedules {
     let message: string;
     switch (action.op) {
       case 'pause':
-        this.schedule.pause(key);
+        this.pause(s);
         message = '日程已暂停';
         break;
       case 'resume':
@@ -225,8 +241,19 @@ export class ChatSchedules {
       case 'catchUp': {
         if (!state.missed.length) throw Error('暂无需要补跑的日程');
         if (this.busy(key)) throw Error('请等待原会话空闲并核实待处理消息后补跑');
-        const run = this.schedule.catchUp(key);
+        this.recovery?.requireReady();
+        const run = this.host.catalog.atomic(() => {
+          const latest = this.schedule.latestMiss(key);
+          const current = this.schedule.describe(key);
+          const source = this.binding(id);
+          if (!latest || !current || !source || !this.available(id, source))
+            throw Error('错过记录已变化，请重新查看。');
+          this.recovery?.verify(s, this.catchUpBinding(s, source, current, latest), action.catchUpToken);
+          return this.schedule.catchUp(key, false, latest.id);
+        });
         if (!run) throw Error('已有任务正在运行或错过记录已处理');
+        // Failed admissions must not re-arm a stale click for the same miss.
+        this.recovery?.invalidate(s);
         if (!this.due(run)) throw Error('补跑提交失败，请查看运行历史');
         message = '已向原会话提交补跑';
         break;
@@ -234,6 +261,7 @@ export class ChatSchedules {
       default:
         throw Error('无效的日程操作');
     }
+    this.recovery?.invalidate(s);
     this.host.changed(id);
     return { id, message };
   }
@@ -279,7 +307,11 @@ export class ChatSchedules {
           status: 'missed',
           summary: `${reasons[miss.reason]} · 错过 ${miss.count} 次${miss.resolvedAt ? ' · 已补跑' : ''}`,
         });
-      const missed = state.missed.at(-1)?.lastScheduledAt;
+      const latest = state.missed.length ? this.schedule.latestMiss(key) : undefined;
+      const missed = latest?.lastScheduledAt;
+      const catchUpToken = latest && !state.activeRun
+        ? this.recovery?.decision(id, s, this.catchUpBinding(s, binding, state, latest))
+        : undefined;
       return [
         {
           sessionId: id,
@@ -290,6 +322,7 @@ export class ChatSchedules {
           running: !!state.activeRun,
           next: state.nextRunAt,
           missed,
+          catchUpToken,
           missedCount: state.missed.reduce((sum, item) => sum + item.count, 0),
           runs: runs.sort((a, b) => b.at - a.at).slice(0, 30),
         },

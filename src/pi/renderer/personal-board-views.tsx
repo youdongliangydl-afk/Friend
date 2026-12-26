@@ -1,5 +1,6 @@
 import type { ComponentType, ReactNode, Ref } from 'react';
 import type { PersonalBoardItem } from '../personal-board-contract';
+import type { RunMilestone, RunProgress } from '../run-progress';
 import type { ReviewProgress, ReviewProgressReason } from '../review-progress';
 import { duration } from './progress';
 import { DeliveryActivities, DeliveryProgressView } from './DeliveryProgressView';
@@ -156,6 +157,59 @@ const reviewReason: Record<ReviewProgressReason, string> = {
   restart: '应用重启后需要核对上次记录。',
   manual: '已按你的选择处理本轮核验。',
 };
+
+const milestones: Record<RunMilestone['kind'], [string, string]> = {
+  created: ['已创建执行记录', '等待执行会话确认启动。'],
+  dispatched: ['已派发', '执行会话已启动。'],
+  revised: ['执行要求已更新', '按本轮最新要求继续核对。'],
+  waiting: ['等待子任务结果', '等待本次委派的子任务返回。'],
+  ready: ['子任务结果已就绪', '等待执行会话确认收件。'],
+  pending: ['子任务需要确认', '子任务仍有未处理的请求。'],
+  timeout: ['本次等待已超时', '迟到的结果不会重新开启本次等待。'],
+  cancelled: ['本次等待已取消', '本次等待已关闭。'],
+  interrupted: ['本次等待中断', '请核对已有记录。'],
+  invalid: ['原等待条件已失效', '请以当前任务的有效记录为准。'],
+  received: ['执行会话已收到子任务结果', '执行会话将结合实际结果继续处理。'],
+  attention: ['等待确认', '如需你决定，任务面板会显示「待我处理」。'],
+  decision: ['等待你的决定', '请返回任务面板查看「待我处理」。'],
+  resumed: ['已继续执行', '正在处理本轮任务。'],
+  generated: ['已生成文件', '已有文件写入记录，仍需核验。'],
+  review: ['待核验', '核对本轮提交的成果。'],
+  recovering: ['正在恢复只读核验', '只续核原有交付，不重新派工。'],
+  checked: ['已完成分项核对', '等待本轮核验结论。'],
+  blocked: ['核验已暂停', '请核对本轮核验状态及已有结果。'],
+  done: ['已记录通过结论', '本分工的核验结论已保存，最终交付以汇报为准。'],
+  ended: ['执行已结束', '请核对已有记录。'],
+  failed: ['未完成验收', '已保留本轮执行记录。'],
+  stopped: ['已停止执行', '已保留停止前的记录。'],
+  withdrawn: ['发布前复核未通过', '请查看本轮汇报，先前的核验结论已失效。'],
+};
+
+function RunProgressDetails({ progress }: { progress: RunProgress }) {
+  const last = progress.milestones.at(-1)!;
+  const [label, next] = milestones[last.kind];
+  return (
+    <details className="pi-board-run" data-run-progress={progress.seq}>
+      <summary aria-label="执行进度" aria-description={label}>执行进度 · {label}</summary>
+      <ol aria-label="已记录的步骤">
+        {progress.milestones.map(row => (
+          <li key={row.seq} data-run-seq={row.seq} data-run-kind={row.kind}>
+            <time dateTime={new Date(row.at).toISOString()}>{formatDeskTime(row.at)}</time>
+            <span>
+              {milestones[row.kind][0]}
+              {row.version !== undefined && ` · 第 ${row.version} 版`}
+              {row.total !== undefined && ` · ${row.finished} / ${row.total}`}
+              {row.reason && row.reason in reviewReason && (
+                <small>{reviewReason[row.reason as ReviewProgressReason]}</small>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p>{next}</p>
+    </details>
+  );
+}
 
 function ReviewDetails({ progress }: { progress: ReviewProgress }) {
   const { state, reason, finished, total, autoUsed, autoLimit, deadline, requests,
@@ -449,6 +503,7 @@ export function BoardDetailView({
                           在 Work 打开
                         </button>
                       )}
+                      {run.runProgress && <RunProgressDetails key={run.runProgress.runId} progress={run.runProgress} />}
                       {run.reviewProgress && <ReviewDetails progress={run.reviewProgress} />}
                       {files.length > 0 && (
                         <div className="pi-board-files">

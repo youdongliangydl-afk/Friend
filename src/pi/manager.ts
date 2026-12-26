@@ -1,3 +1,4 @@
+import { RunProgressStore } from './run-progress-store';
 import { ReviewRecovery } from './review-recovery';
 import type { RecoveryCoordinator } from './recovery-coordinator';
 import type { ReviewUsageBinding } from './review-usage';
@@ -432,6 +433,7 @@ const unavailable = (s: Session) => s.archived || active(s);
 /** The manager is a Pi session. These tools own durable assignment facts, never a second agent loop. */
 export class Manager implements HostExtension {
   private readonly reviews: ReviewRecovery;
+  readonly runProgress: RunProgressStore;
   private readonly workflow: DeliveryWorkflow;
   private readonly dependencies: ProjectDependencies;
   private readonly pendingHandoffs = new Set<string>();
@@ -580,9 +582,10 @@ export class Manager implements HostExtension {
       'activeChildren' | 'interruptChildren' | 'delegatedTask' | 'childIds'
     >,
     private readonly now: () => number = Date.now,
-    lifecycle?: RecoveryCoordinator,
+    private readonly lifecycle?: RecoveryCoordinator,
   ) {
     this.db = host.catalog.db;
+    this.runProgress = new RunProgressStore(this.db);
     this.reviews=new ReviewRecovery(host,{
       owner:()=>this.managerId, task:id=>this.records.get(id),
       current:(id,t)=>this.ordinaryReviewCurrent(id,t),
@@ -1081,9 +1084,10 @@ export class Manager implements HostExtension {
   private save(t: Assignment) {
     if (this.closed || this.resetting || this.records.get(t.id) !== t) return;
     t.updated = this.now();
-    this.reviews.persist(t, () => {
+    this.reviews.persist(t, () => this.runProgress.atomic(() => {
       this.db.prepare('INSERT OR REPLACE INTO assignments VALUES(?,?)').run(t.id, JSON.stringify(t));
-    });
+      this.runProgress.capture(t, this.managerId);
+    }));
     this.host.changed(t.sessionId);
     if (this.managerId) this.host.changed(this.managerId);
   }
@@ -1122,7 +1126,10 @@ export class Manager implements HostExtension {
         directory: { ...t.projectParticipation.directory },
       } }),
       currentRunId: t.current,
-      ...(!this.privateProjectAssignment(t) && { reviewProgress:this.reviews.progress(t) }),
+      ...(!this.privateProjectAssignment(t) && {
+        reviewProgress: this.reviews.progress(t),
+        runProgress: this.managerId && t.current ? this.runProgress.read(t.id, t.current, this.managerId) : undefined,
+      }),
       ...(t.dependency && {dependencyState:t.dependency.state}),
       ...(t.deliveryId && { deliveryScoped: true, deliveryProgress }),
       matterId: t.matterId,
@@ -4056,7 +4063,10 @@ export class Manager implements HostExtension {
     } else if (name === 'task_schedule') {
       if (t.creator) throw Error('创造任务不能设置日程。');
       if (!validScheduleSpec(args.schedule)) throw Error('日程无效');
+      const previous = this.schedules.describe(t.id)?.activeRun;
       this.schedules.set(t.id, args.schedule);
+      if (previous && previous.kind !== 'manual')
+        this.lifecycle?.invalidateDispatch(this.host.catalog.get(t.sessionId), previous.id);
       this.mac.triggers?.revoke(t.id);
       this.save(t);
     } else if (name === 'task_answer') {
@@ -4384,6 +4394,7 @@ export class Manager implements HostExtension {
       },
     });
     if (!ticket) throw Error('此问题已处理、不可见或失效。');
+    this.runProgress.decision(task, ownerId, req.id);
     this.panelQuestions.add(req);
     return { status: 'waitingForUser', taskId: task.id, requestId: req.id };
   }
@@ -4603,7 +4614,11 @@ export class Manager implements HostExtension {
       case 'resume': {
         const rule = a.op === 'pause' ? this.schedules.pause(t.id) : this.schedules.resume(t.id);
         if (!rule) throw Error('没有可调整的日程');
-        if (a.op === 'pause') this.mac.triggers?.revoke(t.id);
+        if (a.op === 'pause') {
+          if (rule.activeRun && rule.activeRun.kind !== 'manual')
+            this.lifecycle?.invalidateDispatch(s, rule.activeRun.id);
+          this.mac.triggers?.revoke(t.id);
+        }
         break;
       }
       case 'reviewAgain': {
@@ -4981,6 +4996,8 @@ export class Manager implements HostExtension {
         this.wake(t, '任务需要澄清。用 task_inspect 核对；能依据已有事实回答时用 task_answer，必须本人决定时用 task_request 在任务面板记录。');
       }
     } else if (type === 'started' || type === 'answer') {
+      if (type === 'started' && t.sessionId === s.id && t.id === s.taskId)
+        this.runProgress.dispatched(t, this.managerId);
       t.wake = undefined;
       this.status(
         t,

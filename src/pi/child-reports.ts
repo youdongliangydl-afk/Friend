@@ -48,8 +48,50 @@ export class ChildReports {
     }
   }
 
+  // Shares the original quiet-report and quota fences until the worker settles.
+  summarize(id: string, submit: () => void) {
+    if (this.reporting.has(id)) throw Error('已有汇总在执行。');
+    this.reporting.add(id);
+    try { submit(); }
+    catch (error) { this.reporting.delete(id); throw error; }
+  }
+
   running(id: string) {
     return this.reporting.has(id);
+  }
+
+  // A cold worker can become ready much later than reservation. Confirm the
+  // exact frozen batch again, including revocations during that window. Never
+  // grant rights based on the text of the pending background message.
+  check(owner: StoredSession, delivery: string, context?: string) {
+    const { catalog } = this.host;
+    if (!context || !this.running(owner.id) || !this.ownerScope(owner) || catalog.queue(owner.id).length ||
+        catalog.unresolved(owner.id).length || this.host.pending(owner.id).length ||
+        !catalog.internal(delivery, owner.id)) return false;
+    const turn = this.latest(owner.id);
+    const rows = catalog.db.prepare(`SELECT r.turn,r.child,r.request,r.status,r.entry,r.invalidated,
+        d.status AS actual,d.entry AS original FROM pi_child_receipts r
+      LEFT JOIN pi_delegations d ON d.child=r.child AND d.owner=r.owner
+      WHERE r.owner=? AND r.delivery=? AND r.channel='report' AND r.phase='reserved'`).all(owner.id, delivery);
+    const batch: unknown = JSON.parse(context);
+    if (!turn || !rows.length || !Array.isArray(batch) || batch.length !== rows.length) return false;
+    const limit = Math.min(6000, Math.floor(18000 / rows.length));
+    return rows.every(row => {
+      const s = catalog.sessions.get(String(row.child));
+      const item = batch.find(entry => entry?.id === row.child);
+      if (!s || row.turn !== turn || row.invalidated || !item || row.request !== this.latest(s.id) ||
+          s.status !== row.status || row.actual !== row.status || row.original !== row.entry ||
+          item.status !== row.status || !this.scope(s) || this.host.pending(s.id).length ||
+          catalog.queue(s.id).length || catalog.unresolved(s.id).length ||
+          !this.receipts.readable(owner, s, String(row.request))) return false;
+      if (row.status === 'failed' || row.status === 'interrupted')
+        return !item.summary && this.receipts.matches(String(row.request), row.status, null, s.error);
+      const last = this.host.view(s.id).messages.at(-1);
+      return row.status === 'idle' && last?.role === 'assistant' && last.entryId === row.entry &&
+        !last.error && !last.priorWorkspace && item.entryId === row.entry &&
+        last.text.slice(0, limit) === item.summary && (last.text.length > limit) === item.truncated &&
+        this.receipts.matches(String(row.request), 'idle', String(row.entry), last.text);
+    });
   }
 
   // Read-only view of an unclaimed receipt. Never consumes it or schedules a wake.

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import './composer-commands.css';
 
@@ -47,6 +47,7 @@ export function ComposerCommands({
   onSelect,
   skillQuery,
   onSkillQuery,
+  turnOptions,
 }: {
   commands: ComposerCommand[];
   slash?: boolean;
@@ -54,6 +55,7 @@ export function ComposerCommands({
   onSelect: (command: ComposerCommand) => void;
   skillQuery?: string;
   onSkillQuery?: (query: string) => void;
+  turnOptions?: ReactNode;
 }) {
   const active = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -85,9 +87,15 @@ export function ComposerCommands({
       {groups.map((group) => {
         const items = commands.filter((command) => command.group === group);
         if (!items.length) return null;
+        // Group the explicit per-turn choice with delegation in the + menu only.
+        if (!slash && turnOptions && group === '命令') {
+          const delegate = items.findIndex((item) => item.key === 'delegate');
+          if (delegate > 0) items.unshift(...items.splice(delegate, 1));
+        }
         return (
           <div key={group} role={slash ? 'group' : undefined} aria-label={group}>
             <div className="pi-picker-title">{group}</div>
+            {!slash && group === '命令' && turnOptions}
             {group === '技能' && !slash && (
               <input
                 className="pi-skill-filter"

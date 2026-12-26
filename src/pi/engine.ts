@@ -31,6 +31,7 @@ import { createPiTools, permittedInPlan } from './tools';
 import { createWidgetVerifier, widgetModelCheck } from './widget-review';
 import { recoveryReviewTools } from './review-interruption';
 import { reviewContext } from './review-history';
+import { hasWaitFields, isolateWaitReport } from './wait-report';
 import { DeliveryReview } from './completion-review';
 import { AdvisorRuntime } from './advisor-runtime';
 import { codemodeName, workspaceIncludesSessionData } from './codemode';
@@ -132,6 +133,8 @@ export class PiEngine {
   private readonly disabledTools: Set<string>;
   private noTerminal = false;
   private report?: Send;
+  private readonly allowWaitReport: boolean;
+  private waitReport?: ReturnType<typeof isolateWaitReport>;
   private readonly planNames: Set<string>;
   private approvedPlanCall?: string;
   private readonly emit: Emit;
@@ -157,6 +160,7 @@ export class PiEngine {
         : undefined;
     assertWorkMode(mode?.id, this.workMode);
     this.projectInstructions = !init.projectDiagnosis && fullToolMode(mode?.id);
+    this.allowWaitReport = init.kind === 'chat' && this.projectInstructions && !init.readFiles;
     const scoped =
       mode && !this.projectInstructions
         ? (mode.tools ?? []).filter((name) => modeToolChoices[mode.base].includes(name))
@@ -650,6 +654,7 @@ export class PiEngine {
         entry.details === this.report.id &&
         event.message.role === 'custom'
       ) {
+        this.waitReport?.acknowledge(entry.id, event.message);
         this.ackInput(this.report, 'consumed', entry.id);
         return;
       }
@@ -865,7 +870,7 @@ export class PiEngine {
 
   private onEvent(event: AgentSessionEvent) {
     this.usage?.observe(event);
-    this.advisor?.observe(event);
+    if (!this.waitReport) this.advisor?.observe(event);
     // timestamp comes from the Pi provider when the request starts. Observe the first
     // actual output fragment (thinking, text or tool arguments), not a stream header.
     if (event.type === 'message_start' && event.message.role === 'assistant') {
@@ -875,7 +880,7 @@ export class PiEngine {
     }
     if (event.type === 'message_update') {
       const update = event.assistantMessageEvent;
-      if (update.type === 'toolcall_delta' && Date.now() - this.lastPreview >= 240) {
+      if (!this.waitReport && update.type === 'toolcall_delta' && Date.now() - this.lastPreview >= 240) {
         const part = update.partial.content[update.contentIndex];
         if (part?.type === 'toolCall' && part.name === 'show_widget' &&
             this.tools.some(tool => tool.name === 'show_widget')) {
@@ -1027,6 +1032,9 @@ export class PiEngine {
   }
 
   private async submit(input: Send) {
+    if (this.waitReport || (hasWaitFields(input) && (!input.childReport || !input.internal ||
+        this.running || this.workMode !== 'normal' || !this.allowWaitReport)))
+      return this.ackInput(input, 'rejected', undefined, '此时无法继续原等待');
     if (this.busy || this.aborting || (!input.text.trim() && !input.images?.length)) {
       return this.ackInput(input, 'rejected', undefined, '当前不能提交该消息');
     }
@@ -1365,6 +1373,7 @@ export class PiEngine {
       const report = input.type === 'send' && input.internal && input.childReport ? input : undefined;
       this.applyToolScope(input, report);
       if (report) {
+        if (hasWaitFields(report)) this.waitReport = isolateWaitReport(this.session, this.sid, report);
         this.spawnedThisTurn.clear();
         this.userEntryId = undefined;
         this.delivery?.begin();
@@ -1426,7 +1435,9 @@ export class PiEngine {
       restoreCompaction?.();
       this.advisor?.finish();
       this.approvedPlanCall = undefined;
-      const quota = this.quotaSignal();
+      const quota = this.waitReport ? {} : this.quotaSignal();
+      this.waitReport?.restore();
+      this.waitReport = undefined;
       if (this.report || this.recoveryReview) this.applyToolScope({});
       this.taskContext = undefined;
       this.templateInput = undefined;

@@ -230,10 +230,27 @@ export class PiCatalog {
     this.save(s);
     return s;
   }
-  save(s: StoredSession) {
+  private persist(s: StoredSession) {
     this.db.prepare('INSERT INTO sessions(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
       .run(s.id, JSON.stringify(s));
+  }
+  save(s: StoredSession) {
+    this.persist(s);
     this.sessions.set(s.id, s);
+  }
+  // The timer and live workers hold references to these sessions. Publish the
+  // new waits only after the whole batch commits, including on startup.
+  transitionQuotas(sessions: StoredSession[], state: 'waiting' | 'confirm') {
+    if (!sessions.length) return;
+    const updates = sessions.map((s) => {
+      if (this.sessions.get(s.id) !== s || s.quota?.state !== (state === 'waiting' ? 'confirm' : 'waiting'))
+        throw Error('额度等待记录已变化，请重新查看。');
+      return { s, quota: { ...s.quota, state } };
+    });
+    this.atomic(() => {
+      for (const { s, quota } of updates) this.persist({ ...s, quota });
+    });
+    for (const { s, quota } of updates) s.quota = quota;
   }
   queue(id: string): QueueItem[] {
     return this.db
@@ -262,7 +279,7 @@ export class PiCatalog {
     return !!row;
   }
   admit(s: StoredSession, item: QueueItem, internal = false, ephemeral = false,
-        materials?: PreparedMaterials, rearm?: () => boolean) {
+        materials?: PreparedMaterials, rearm?: () => boolean, admitted?: () => void, reserve?: () => void) {
     this.atomic(() => {
       if (rearm) {
         // Only the pre-IPC internal command belonging to the active review
@@ -279,10 +296,12 @@ export class PiCatalog {
           throw Error('附件归属无效，请重新选择。');
         persistMaterials(this.db,materials);
       }
+      reserve?.();
       this.db
         .prepare("INSERT INTO commands VALUES (?,?,?,'queued',?)")
         .run(item.id, s.id, Date.now(), ephemeral ? null : JSON.stringify({ ...item, revision: 1 }));
       this.inputs.admit(s.id, item.id);
+      admitted?.();
       if (internal) this.db.prepare('INSERT INTO assistant_events VALUES(?,?,NULL)').run(item.id, s.id);
       this.save(s);
     });

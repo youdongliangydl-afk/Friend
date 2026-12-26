@@ -2,6 +2,8 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
+**[持久执行阶段 C](durable-execution.md)**　已接入按调用编号找回原派工、等待收件、重开后单轮只读汇总、过期确认拦截和 Personal 执行进度。开发版中断、排队、静默查看和重连已跑通。正在统一验收，真实模型与签名端另记。
+
 **[持久执行阶段 B](durable-execution.md)**　[RC36 逐项验收](acceptance/durable-b.json)和[工程结果](acceptance/rc36-engineering.json)已留档。真模型停止后零新请求，20 份文件核验 12 份后中断只补 8 份。同名替换、超时和未决操作保留核对入口。服务、账本与画面请求数一致。真实模型另有 4 次自然题面未完成，详见分项记录。
 
 **[持久执行阶段 A](durable-execution.md)**　已集成逐条输入凭证、原子取回、受控材料、父端收件和工具效果核实。RC32 [首测两端 31/35](acceptance/rc32-initial.json)，修复后 RC33 [开发与签名桌面各 35/35](acceptance/rc33-engineering.json)，2,057 项源码与集成通过。[七组观察](acceptance/durable-a.json)分开记录受控故障和真实模型。阶段 B 先解决跨重启工具过宽与同字节替换仍可结案。

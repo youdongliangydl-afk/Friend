@@ -114,7 +114,11 @@ function ScheduleEditor({ session, schedules, act, onClose }: Props) {
     setInfo('');
     setError('');
     try {
-      const result = await act({ type: 'chatSchedule', id: session.id, op, ...(config ? { config } : {}) });
+      const result = await act({
+        type: 'chatSchedule', id: session.id, op,
+        ...(config && { config }),
+        ...(op === 'catchUp' && { catchUpToken: current?.catchUpToken }),
+      });
       if (op === 'save') {
         setEditing(false);
         setInfo(result?.message || '日程已保存');
@@ -244,7 +248,7 @@ function ScheduleEditor({ session, schedules, act, onClose }: Props) {
               <button
                 className="pi-button"
                 title="补跑最近一条错过记录"
-                disabled={busy || running || readOnly}
+                disabled={busy || running || readOnly || !current.catchUpToken}
                 onClick={() => void perform('catchUp')}
               >
                 补跑一次

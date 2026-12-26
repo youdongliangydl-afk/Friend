@@ -82,6 +82,8 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
   const ownerRef = useRef(ownerId);
   const seq = useRef(0);
   const snapSeq = useRef(0);
+  const detailRead = useRef(0);
+  const missedChange = useRef<number | undefined>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const lastRead = useRef(0);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -117,15 +119,27 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
 
   const readDetail = useCallback(
     async (itemId: string, requestId: number): Promise<BoardDetail | undefined> => {
+      // A synchronous local reply can beat React's reducer commit. Track reads at issuance.
+      detailRead.current = requestId;
+      const current = () => ownerRef.current === ownerId && detailRead.current === requestId;
       const api = personalTasksApi();
-      const request = detailRequest(ownerId, itemId);
+      const prior = ownerRef.current === ownerId && stateRef.current.detail.itemId === itemId
+        ? stateRef.current.detail.data : undefined;
+      const request = detailRequest(ownerId, itemId, prior);
       if (!api || !request) {
         dispatch({ type: 'detail:fail', requestId, message: '任务详情入口暂不可用。' });
         return undefined;
       }
       try {
-        const parsed = parseDetail(await api(request));
-        if (!parsed) {
+        let parsed = parseDetail(await api(request),prior);
+        if (!current()) return undefined;
+        // A lost prefix, a changed Work token or a stale reply cannot be patched onto a different scope.
+        // One clean read of the same authorized detail repairs a gap without polling or executing work.
+        if (parsed?.missingProgress && request.progressAfter) {
+          parsed = parseDetail(await api({op:'detail',ownerId,itemId}));
+          if (!current()) return undefined;
+        }
+        if (!parsed || parsed.missingProgress) {
           dispatch({ type: 'detail:fail', requestId, message: '任务详情无法识别，未显示任何内容。' });
           return undefined;
         }
@@ -141,12 +155,15 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
 
   // Any user navigation, or a new owner, cancels an entry that is still in flight.
   const leaveEntry = useCallback(() => {
+    detailRead.current = 0;
+    missedChange.current = undefined;
     entryToken.current += 1;
     navigationToken.current += 1;
     snapSeq.current += 1;
     setEntryNotice('');
   }, []);
   useLayoutEffect(() => () => {
+    detailRead.current = 0;
     entryToken.current += 1;
     snapSeq.current += 1;
   }, []);
@@ -230,11 +247,19 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
 
   const refreshDetail = useCallback(() => {
     const { detail } = stateRef.current;
+    if (detail.status === 'loading') missedChange.current = detail.requestId;
     if (!detail.itemId || (detail.status !== 'ready' && detail.status !== 'error')) return;
     const requestId = ++seq.current;
     dispatch({ type: 'detail:refresh', requestId });
     void readDetail(detail.itemId, requestId);
   }, [readDetail]);
+
+  useEffect(() => {
+    if (state.detail.status === 'ready' && missedChange.current === state.detail.requestId) {
+      missedChange.current = undefined;
+      refreshDetail();
+    }
+  },[state.detail.status,state.detail.requestId,refreshDetail]);
 
   const refreshThread = useCallback(() => {
     const { thread } = stateRef.current;
@@ -267,7 +292,7 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
   }, [leaveEntry, ownerId, readList]);
 
   useEffect(() => {
-    const stop = onHostChanged(() => {
+    const scheduleRefresh = () => {
       // Coalesce bursts so a token-level update cannot cause a read per event.
       if (timer.current) return;
       const wait = Math.max(600, 1500 - (Date.now() - lastRead.current));
@@ -276,9 +301,17 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
         lastRead.current = Date.now();
         refresh();
       }, wait);
-    });
+    };
+    const stop = onHostChanged(scheduleRefresh);
+    window.addEventListener('pageshow',scheduleRefresh);
+    window.addEventListener('online',scheduleRefresh);
+    const visible = () => { if (document.visibilityState === 'visible') scheduleRefresh(); };
+    document.addEventListener('visibilitychange',visible);
     return () => {
       stop();
+      window.removeEventListener('pageshow',scheduleRefresh);
+      window.removeEventListener('online',scheduleRefresh);
+      document.removeEventListener('visibilitychange',visible);
       if (timer.current) {
         clearTimeout(timer.current);
         timer.current = undefined;

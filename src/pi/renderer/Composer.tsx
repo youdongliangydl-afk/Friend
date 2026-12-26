@@ -32,6 +32,8 @@ import {
 } from './ComposerCommands';
 import './session-metrics.css';
 import './queue-edit.css';
+import { waitSummaryScope } from './work-wait';
+import './work-wait.css';
 
 type QueueOp = 'edit' | 'remove' | 'steer' | 'acknowledge';
 type QueueEntry = {
@@ -60,6 +62,7 @@ const permissionNames: Record<Permission, string> = {
   allPermissions: '完全授权',
 };
 type Props = {
+  workRoot?: boolean;
   allowSuggestions?: boolean;
   side?: boolean;
   view: View;
@@ -98,9 +101,10 @@ type Props = {
   onConfirmMissing?: () => void;
   onResolveRestored?: (paths: string[]) => void;
   focusVersion: number;
-  onSend: (text: string, mode: Mode, attachments: string[]) => Promise<void>;
+  onSend: (text: string, mode: Mode, attachments: string[], waitSummary?: true) => Promise<void>;
 };
 export function Composer({
+  workRoot = false,
   allowSuggestions = false,
   side = false,
   view,
@@ -152,6 +156,8 @@ export function Composer({
   sessionIdRef.current = view.session.id;
   const [dictating, setDictating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [waitGrant, setWaitGrant] = useState<{ scope: string }>();
+  const claimedGrant = useRef<typeof waitGrant>(undefined);
   const [excerpt, setExcerpt] = useState<{
     sessionId: string;
     sourceId: string;
@@ -354,6 +360,15 @@ export function Composer({
   const currentProfile = session.profileId
     ? settings.profiles.find((p) => p.id === session.profileId)
     : activeModel;
+  const waitScope = workRoot && !side && !taskReference && !messageQuote && !attachments.length &&
+    !restoredAttachments.length && !draftNotice?.restoring && !draftNotice?.missing &&
+    currentProfile && !currentProfile.locked && !currentProfile.unlocking
+    ? waitSummaryScope(view, currentProfile.id)
+    : undefined;
+  const waitSelected = !!waitGrant && waitGrant.scope === waitScope;
+  useEffect(() => {
+    if (waitGrant && waitGrant.scope !== waitScope) setWaitGrant(undefined);
+  }, [waitGrant, waitScope]);
   const prepareEligible =
     !side &&
     !submitting &&
@@ -934,6 +949,11 @@ export function Composer({
       onSettings();
       return;
     }
+    // Two send events can run before React paints the disabled button. Reserve this choice synchronously.
+    if (waitSelected) {
+      if (claimedGrant.current === waitGrant) return;
+      claimedGrant.current = waitGrant;
+    }
     setError('');
     setSubmitting(true);
     setPicker(undefined);
@@ -943,8 +963,10 @@ export function Composer({
     try {
       const message = draft.trim();
       const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
-      await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments);
+      await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments, waitSelected ? true : undefined);
+      if (waitSelected) setWaitGrant((current) => current === waitGrant ? undefined : current);
     } catch (e) {
+      if (claimedGrant.current === waitGrant) claimedGrant.current = undefined;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
@@ -1478,6 +1500,23 @@ export function Composer({
         }}
         onDrop={dropped}
       >
+        {waitSelected && (
+          <button
+            type="button"
+            className="pi-wait-grant"
+            data-wait-summary-active=""
+            aria-label="取消本轮重开后只读汇总"
+            disabled={submitting}
+            onClick={() => {
+              setWaitGrant(undefined);
+              textarea.current?.focus();
+            }}
+          >
+            <Icon name="eye" size={14} />
+            本轮 · 重开后只读汇总
+            <span aria-hidden="true">×</span>
+          </button>
+        )}
         {!!draftNotice?.missing && (
           <div className="pi-restored-attachments" role="alert" data-draft-missing={draftNotice.missing}>
             <Icon name="file" size={14} />
@@ -1777,6 +1816,28 @@ export function Composer({
               {picker === 'files' && ordinaryCommands && (
                 <ComposerCommands
                   commands={commands}
+                  turnOptions={waitScope && (
+                    <button
+                      className="pi-wait-option"
+                      type="button"
+                      aria-label="重开后只读汇总"
+                      aria-description="仅本轮，重开后可调用模型汇总已有结果，不重跑子任务。"
+                      aria-pressed={waitSelected}
+                      disabled={submitting}
+                      onClick={() => {
+                        setWaitGrant(waitSelected ? undefined : { scope: waitScope });
+                        setPicker(undefined);
+                        textarea.current?.focus();
+                      }}
+                    >
+                      <Icon name="eye" size={16} />
+                      <span>
+                        重开后只读汇总
+                        <small>仅本轮，调用模型汇总已有结果，不重跑子任务</small>
+                      </span>
+                      {waitSelected && <Icon name="check" size={14} />}
+                    </button>
+                  )}
                   onSelect={(command) => selectCommand(command, false)}
                   skillQuery={skillQuery}
                   onSkillQuery={setSkillQuery}

@@ -1,3 +1,4 @@
+import { parseRunProgress, progressCursor } from './run-progress';
 import { parseReviewProgress } from './review-progress';
 import { isArchivedDeliveryVersion } from './delivery-document';
 import { jointFailureLabel, rejectedJointVersion } from './joint-delivery-result';
@@ -81,7 +82,14 @@ function parse(raw: unknown): PersonalBoardRequest {
   const record = raw as Record<string, unknown>;
   const op = record.op;
   if (typeof op !== 'string' || !Object.hasOwn(OPS, op)) return invalid();
-  const keys: readonly string[] = OPS[op as keyof typeof OPS];
+  let keys: readonly string[] = OPS[op as keyof typeof OPS];
+  if (op === 'detail' && Object.hasOwn(record,'progressAfter')) {
+    const cursors = record.progressAfter;
+    if (!Array.isArray(cursors) || !cursors.length || cursors.length > 64 ||
+        !Array.from(cursors).every(progressCursor) ||
+        new Set(cursors.map(c => c.sessionId)).size !== cursors.length) return invalid();
+    keys = [...keys,'progressAfter'];
+  }
   if (Object.keys(record).length !== keys.length || !keys.every((key) => Object.hasOwn(record, key)))
     return invalid();
   if (!validId(record.ownerId)) return invalid();
@@ -312,7 +320,7 @@ export class PersonalBoardService {
   ) {}
 
   handle(request: { op: 'list'; ownerId: string }): PersonalBoardListResult;
-  handle(request: { op: 'detail'; ownerId: string; itemId: string }): PersonalBoardDetailResult;
+  handle(request: Extract<PersonalBoardRequest, { op: 'detail' }>): PersonalBoardDetailResult;
   handle(request: {
     op: 'thread';
     ownerId: string;
@@ -364,6 +372,13 @@ export class PersonalBoardService {
           goal: found.goal,
           summary: found.summary,
           executions: found.executions.map(({ value }) => {
+            // A cursor can only narrow the already-authorized projection. New runs return a full snapshot.
+            const progress = value.runProgress;
+            const cursor = progress && request.progressAfter?.find(c =>
+              c.sessionId === value.sessionId && c.taskId === value.taskId && c.runId === progress.runId);
+            if (progress && cursor && cursor.seq <= progress.seq)
+              value = { ...value, runProgress: { ...progress, after: cursor.seq,
+                milestones: progress.milestones.slice(cursor.seq) } };
             const link = links.get(value.sessionId);
             if (!this.host.candidates || !link || link.taskId !== value.taskId || link.token !== value.workToken)
               return value;
@@ -646,6 +661,10 @@ export class PersonalBoardService {
         if (!row || row.sessionId !== session.id) continue;
         const work = workLinks?.get(row.sessionId);
         const reviewProgress = parseReviewProgress(task.reviewProgress);
+        const progress = parseRunProgress('runProgress' in task ? task.runProgress : undefined);
+        const runProgress = progress && progress.runId === task.currentRunId &&
+          task.runs.filter(run => run.id === progress.runId && run.sessionId === row.sessionId &&
+            run.delegationId === task.delegationId).length === 1 ? progress : undefined;
         entry = {
           matterId,
           bucket: bucketOf(task, row),
@@ -655,6 +674,7 @@ export class PersonalBoardService {
             sessionId: row.sessionId,
             taskId: task.id,
             title: row.title,
+            ...(runProgress && { runProgress }),
             ...(reviewProgress && { reviewProgress }),
             ...(task.dependencyState && { dependencyState:task.dependencyState }),
             statusLabel: row.statusLabel,

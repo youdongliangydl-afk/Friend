@@ -823,6 +823,7 @@
   }
 }
 
+.pi-board-run,
 .pi-board-review {
   flex: 1 1 100%;
   min-width: 0;
@@ -834,11 +835,13 @@
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
+.pi-board-run summary,
 .pi-board-review summary {
   padding-block: 7px 2px;
   color: var(--pi-ink);
   cursor: pointer;
 }
+.pi-board-run summary:focus-visible,
 .pi-board-review summary:focus-visible {
   outline: 2px solid var(--pi-brand);
   outline-offset: 2px;
@@ -876,5 +879,58 @@
   }
   .pi-board-review dt {
     flex-basis: 7em;
+  }
+}
+
+.pi-board-run ol {
+  padding: 0 0 0 4px;
+  margin: 6px 0 0;
+  list-style: none;
+}
+.pi-board-run li {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  position: relative;
+  min-width: 0;
+  padding: 0 0 8px 15px;
+}
+.pi-board-run li:not(:last-child) {
+  border-inline-start: 1px solid var(--pi-line);
+}
+.pi-board-run li::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pi-muted);
+}
+.pi-board-run li:last-child::before {
+  left: -3px;
+  background: var(--pi-ink);
+}
+.pi-board-run li:last-child span {
+  color: var(--pi-ink);
+  font-weight: 500;
+}
+.pi-board-run li small {
+  display: block;
+  font-size: 12px;
+  font-weight: normal;
+  color: var(--pi-secondary);
+}
+.pi-board-run p {
+  margin: 0 0 4px 18px;
+}
+@container delivery-board (width < 380px) {
+  .pi-board-run li {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .pi-board-run time {
+    font-size: 11px;
   }
 }

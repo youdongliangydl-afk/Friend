@@ -601,9 +601,10 @@ export function WorkspaceSidebar({
                 ))}
               {session.quota?.state === 'confirm' && (
                 <button
+                  disabled={!session.quota.token}
                   onClick={() => {
                     setMenu(undefined);
-                    void act({ type: 'quotaConfirm', ids: [session.id] }).catch(() => {});
+                    void act({ type: 'quotaConfirm', ids: [session.id], tokens: [session.quota!.token!] }).catch(() => {});
                   }}
                 >
                   <Icon name="check" size={15} />
@@ -612,9 +613,10 @@ export function WorkspaceSidebar({
               )}
               {session.quota && (
                 <button
+                  disabled={!session.quota.token}
                   onClick={() => {
                     setMenu(undefined);
-                    void act({ type: 'quota', id: session.id, op: 'cancel' }).catch(() => {});
+                    void act({ type: 'quota', id: session.id, op: 'cancel', token: session.quota?.token }).catch(() => {});
                   }}
                 >
                   <Icon name="history" size={15} />

@@ -165,7 +165,7 @@ export type GoalAction = {
 };
 export interface Session {
   goal?: SessionGoal;
-  quota?: { resetAt: number; queuedAt: number; state: 'waiting' | 'confirm' | 'blocked'; reason?: string };
+  quota?: { resetAt: number; queuedAt: number; state: 'waiting' | 'confirm' | 'blocked'; reason?: string; token?: string };
   advisorProfileId?: string;
   agent?: AgentProfile;
   thinkingChoice?: string;
@@ -277,6 +277,7 @@ export interface CompactionInfo {
   summary: string;
 }
 export interface View {
+  waitStatus?: import('./wait-view').WaitStatus[];
   teamTasks?: import('./team-board').TeamTask[];
   compaction?: CompactionInfo;
   projectInstructions?: ProjectInstructionsStatus;
@@ -398,6 +399,7 @@ export interface ToolActivity {
 }
 export interface Task {
   reviewProgress?: import('./review-progress').ReviewProgress;
+  runProgress?: import('./run-progress').RunProgress;
   dependencyState?: 'waiting' | 'pinned' | 'blocked';
   deliveryProgress?: import('./delivery-journal').DeliveryProgress;
   /** A scoped delivery whose projection can be hidden or awaiting verification. */
@@ -513,8 +515,8 @@ export interface Snapshot {
 export type Action =
   | { type: 'agentMode'; op: 'switch'; mode: string; id: string }
   | { type: 'agentMode'; op: 'default' | 'remove'; mode: string }
-  | { type: 'quota'; id: string; op: 'cancel' | 'resume' }
-  | { type: 'quotaConfirm'; ids: string[] }
+  | { type: 'quota'; id: string; op: 'cancel' | 'resume'; token?: string }
+  | { type: 'quotaConfirm'; ids: string[]; tokens?: string[] }
   | { type: 'waitQuestion'; id: string; requestId: string }
   | ChatScheduleAction
   | { type: 'cancelQuit' }
@@ -567,6 +569,7 @@ export type Action =
     }
   | {
       type: 'send';
+      waitSummary?: true;
       id: string;
       text: string;
       replyTo?: MessageQuote;
@@ -720,6 +723,7 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  waitResult(input: import('./wait-view').WaitResultInput): Promise<import('./wait-view').WaitPeek>;
   restoreDraft(id: string, request: DraftRestoreRequest, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
   readDraft(id: string, opId?: string, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
   saveDraft(id: string, input: DraftSave, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
