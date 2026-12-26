@@ -1481,9 +1481,9 @@ export class Manager implements HostExtension {
   }
   // An enabled preference may be withdrawn or corrected while a task waits
   // for a file. Carry only a kind across the wait, read at actual first launch.
-  private initialFormat(t:Assignment, owner:string) {
+  private initialFormat(t:Assignment, owner:string, commandId:string) {
     const kind=t.formatKind, requestId=t.creationDelegationId;
-    if (!kind || !requestId || t.delegationId!==requestId || t.authority!==0 || t.current || t.runs.length ||
+    if (!kind || !requestId || t.delegationId!==requestId || t.authority!==0 || !t.current || t.runs.length!==1 ||
         !this.readCollaborationTemplate || !this.templateAvailable || !t.projectCertificate ||
         !projectDirectoryCurrent(t.projectCertificate) || !this.host.catalog.has(requestId,owner) ||
         this.host.catalog.internal(requestId,owner) || !this.templateAvailable(owner,t.workspace,kind)) return;
@@ -1491,7 +1491,10 @@ export class Manager implements HostExtension {
     const candidate=project?.candidates.find(c=>c.path===t.workspace);
     if (project?.status!=='ready'||project.revoked?.includes(t.workspace)||!candidate ||
         !this.projectCandidateCurrent(this.host.catalog.get(owner),candidate,project.matterProjects)) return;
-    const recalled=this.readCollaborationTemplate(owner,{requestId,workspace:t.workspace,matterId:project.matterId},{kind});
+    const recalled=this.readCollaborationTemplate(owner,{
+      requestId, workspace:t.workspace, matterId:t.matterId,
+      dispatch:{commandId, sessionId:t.sessionId, taskId:t.id, runId:t.current},
+    },{kind});
     if (!recalled.found) return;
     const {layout,sections,checks}=recalled.template;
     return '本人已确认同项目的本类格式，若本轮另有要求则以本轮为准。' +
@@ -1524,7 +1527,9 @@ export class Manager implements HostExtension {
     const owner = this.managerId;
     const authority = owner ? this.projectAuthority(this.host.catalog.get(owner)) : undefined;
     const request = authority?.requestId;
-    const format = owner && !t.takeover && origin==='assistant' && this.initialFormat(t,owner);
+    // A fresh command ID binds the exact format to the worker's consumption receipt.
+    const formatCommand = owner && !t.takeover && origin === 'assistant' && t.formatKind &&
+      !t.current && !t.runs.length && !input.requestId && !run && !revisionOf ? randomUUID() : undefined;
     if (
       owner && request && request === t.delegationId && !t.takeover &&
       ((origin === 'assistant' && !this.schedules.describe(t.id)) || origin === 'retry') &&
@@ -1639,8 +1644,9 @@ export class Manager implements HostExtension {
       if (!t.takeover && t.projectCertificate &&
         (s.workspace !== t.projectCertificate.path || !projectDirectoryCurrent(t.projectCertificate)))
         throw Error('任务项目目录已变化，请核对后再执行。');
+      const format = owner && formatCommand && !running && this.initialFormat(t, owner, formatCommand);
       this.host.send(
-        { ...input, requestId: input.requestId ?? run?.id },
+        { ...input, requestId: input.requestId ?? run?.id ?? formatCommand },
         [adoption, context, matterContext, execution, format, options.deliveryContext].filter(Boolean).join('\n') || undefined,
         false,
         undefined,

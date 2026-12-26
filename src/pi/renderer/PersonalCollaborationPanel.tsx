@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import {
   collaborationKinds,
   collaborationLayouts,
+  collaborationSections,
   collaborationSectionLimits,
   isCollaborationSections,
   type CollaborationKind,
@@ -23,6 +24,7 @@ const defaultFormat: Format = { layout: 'summary-first', verify: true };
 
 function TemplateForm({
   format,
+  kind,
   busy,
   children,
   disabled,
@@ -30,6 +32,7 @@ function TemplateForm({
   cancel,
 }: {
   format: Format;
+  kind: CollaborationKind;
   busy: boolean;
   children?: ReactNode;
   disabled?: boolean;
@@ -71,6 +74,7 @@ function TemplateForm({
       <p className="pi-board-hint" id={sectionHelp}>
         每行一个中英文标题，最多 {collaborationSectionLimits.count} 个，每个最多 {collaborationSectionLimits.characters} 个字符。留空使用默认栏目。
       </p>
+      {!sectionText.trim() && <small>默认栏目 {collaborationSections[layout][kind].join(' → ')}</small>}
       {sectionError && <p className="pi-board-error" role="alert">请检查栏目名，填写互不重复的简短标题。</p>}
       <label className="pi-collaboration-check">
         <input type="checkbox" checked={verify} onChange={(event) => setVerify(event.target.checked)} />
@@ -93,15 +97,21 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<string>();
+  const [forgetting, setForgetting] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [selectedSource, setSelectedSource] = useState('');
   const [kind, setKind] = useState<CollaborationKind>('report');
   const sequence = useRef(0);
   const mutating = useRef(false);
+  const pendingRead = useRef(false);
   const api = typeof window === 'undefined' ? undefined : window.friendPi?.personalCollaboration;
 
   const run = useCallback(async (request: CollaborationRequest) => {
-    if (!api || mutating.current) return false;
+    if (!api) return false;
+    if (mutating.current) {
+      if (request.op === 'read') pendingRead.current = true;
+      return false;
+    }
     const write = request.op !== 'read';
     const sequenceId = ++sequence.current;
     if (write) {
@@ -123,6 +133,10 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
       if (write) {
         mutating.current = false;
         setBusy(false);
+        if (pendingRead.current && sequence.current === sequenceId) {
+          pendingRead.current = false;
+          void run({ op: 'read', ownerId: request.ownerId });
+        }
       }
     }
   }, [api]);
@@ -146,8 +160,22 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
     };
   }, [api, refresh]);
 
-  if (!api) return null;
   const chosen = view?.sources.find((source) => source.token === selectedSource);
+  useEffect(() => {
+    if (creating && selectedSource && !chosen) {
+      setCreating(false);
+      setSelectedSource('');
+    }
+  }, [creating, selectedSource, chosen]);
+  if (!api) return null;
+  const uses = new Map<string, Set<CollaborationTemplate>>();
+  for (const template of view?.templates ?? []) {
+    for (const use of template.uses) {
+      const group = uses.get(use.matterId) ?? new Set<CollaborationTemplate>();
+      group.add(template);
+      uses.set(use.matterId, group);
+    }
+  }
   return (
     <details className="pi-collaboration">
       <summary>长期协作{view && view.changes.length > 0 && <span className="pi-board-count">{view.changes.length} 项变化</span>}</summary>
@@ -174,7 +202,15 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
                     <button type="button" className="pi-board-row" onClick={() => onOpenMatter(change.id)}>
                       <span>{change.title}</span>
                       <small>{change.kind === 'new' ? '新增' : '更新'} · {change.statusLabel}</small>
+                      {change.kind === 'updated' && <small>{change.reasons.join(' · ')}</small>}
+                      {change.scopeSummary && <small>{change.scopeSummary}</small>}
                     </button>
+                    {[...(uses.get(change.id) ?? [])].map(template => (
+                      <button key={template.id} type="button" className="pi-button"
+                        onClick={() => onOpenMatter(template.source.matterId)}>
+                        分工曾收到的{collaborationKinds[template.kind]}范本来自「{template.source.matterTitle}」
+                      </button>
+                    ))}
                   </li>
                 ))}
               </ul>}
@@ -189,35 +225,69 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
             </section>
             <section className="pi-board-block" aria-label="办事范本">
               <h3>办事范本</h3>
+              <p className="pi-board-hint">只在同一项目的同类任务中复用已确认的格式。本次要求优先，事实、收件人和权限均需重新核对。</p>
               {!view.templates.length && <p className="pi-board-hint">从已授权项目的已完成工作中确认可复用的格式。</p>}
               {view.templates.map((template) => (
                 <div key={template.id} className="pi-collaboration-card">
                   <strong>{collaborationKinds[template.kind]} · {collaborationLayouts[template.layout]} · {template.enabled ? '已启用' : '已停用'}</strong>
-                  {template.sections && <p className="pi-board-hint">栏目顺序 {template.sections.join(' → ')}</p>}
+                  <p className="pi-board-hint">范本第 {template.revision} 版 · {(template.sections ??
+                    collaborationSections[template.layout][template.kind]).join(' → ')}</p>
                   <div className="pi-collaboration-source">{template.source.workspace}</div>
                   <div>{template.source.executionTitle} · {template.source.role}{template.source.deliveryVersion !== undefined && ' · 交付第 ' + template.source.deliveryVersion + ' 版'}{template.source.at !== undefined && ' · ' + formatDeskTime(template.source.at)}</div>
                   <div className="pi-board-toolbar">
                     <button type="button" className="pi-button" onClick={() => onOpenMatter(template.source.matterId)}>
-                      查看来源：{template.source.matterTitle}
+                      查看来源「{template.source.matterTitle}」
                     </button>
-                    <button type="button" className="pi-button" disabled={busy} onClick={() => setEditing(template.id)}>修改范本</button>
+                    <button type="button" className="pi-button" disabled={busy} onClick={() => {
+                      setForgetting(undefined);
+                      setEditing(template.id + ':' + template.revision);
+                    }}>修改范本</button>
                     <button type="button" className="pi-button" disabled={busy}
                       onClick={() => void run({ op: 'setEnabled', ownerId, id: template.id, revision: template.revision, enabled: !template.enabled })}>
                       {template.enabled ? '停用范本' : '恢复复用'}
                     </button>
+                    <button type="button" className="pi-button" disabled={busy} onClick={() => {
+                      setEditing(undefined);
+                      setForgetting(template.id + ':' + template.revision);
+                    }}>忘记范本</button>
                   </div>
+                  {forgetting === template.id + ':' + template.revision && (
+                    <div className="pi-collaboration-confirm" role="group" aria-label="忘记此范本">
+                      <p>将删除此范本及其复用记录，无法恢复。原事项、会话和已发送的任务保持不变。</p>
+                      <div className="pi-board-toolbar">
+                        <button type="button" className="pi-button" disabled={busy}
+                          onClick={() => void run({ op: 'forget', ownerId, id: template.id, revision: template.revision })
+                            .then(ok => { if (ok) setForgetting(undefined); })}>确认忘记</button>
+                        <button type="button" className="pi-button" disabled={busy}
+                          onClick={() => setForgetting(undefined)}>取消</button>
+                      </div>
+                    </div>
+                  )}
                   {template.lastRead && (
                     <p className="pi-board-hint">
-                      最近读取 {formatDeskTime(template.lastRead.at)}。该次任务与此项目的已确认偏好相符。
+                      最近读取 {formatDeskTime(template.lastRead.at)}。读取后是否送达分工，以收件记录为准。
                       {template.lastRead.matterId &&
                         <button type="button" className="pi-button" onClick={() => onOpenMatter(template.lastRead!.matterId!)}>
-                          查看本次事项
+                          查看读取事项
                         </button>}
                     </p>
                   )}
+                  {template.uses.length > 0 && (
+                    <details className="pi-collaboration-uses">
+                      <summary>已收件的分工 · {template.uses.length}</summary>
+                      <p className="pi-board-hint">派工时项目和任务类型与此范本匹配。这里只确认分工收到格式，成品请到对应事项核对。</p>
+                      {template.uses.map(use => (
+                        <button key={use.runId} className="pi-board-row" type="button" onClick={() => onOpenMatter(use.matterId)}>
+                          <span>{use.matterTitle} · {use.executionTitle}</span>
+                          <small>派工于 {formatDeskTime(use.at)} · 范本第 {use.revision} 版 · {collaborationLayouts[use.layout]}</small>
+                          <small>{use.sections.join(' → ')}{use.verify && ' · 附核验步骤'}</small>
+                        </button>
+                      ))}
+                    </details>
+                  )}
                   {template.verify && <small>核对本次产物、证据版本与待核实项</small>}
-                  {editing === template.id && (
-                    <TemplateForm key={template.id + ':' + template.revision} format={template} busy={busy}
+                  {editing === template.id + ':' + template.revision && (
+                    <TemplateForm key={template.id + ':' + template.revision} format={template} kind={template.kind} busy={busy}
                       save={(format) => void run({
                         op: 'edit', ownerId, id: template.id, revision: template.revision, ...format,
                       }).then((ok) => { if (ok) setEditing(undefined); })}
@@ -225,9 +295,10 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
                   )}
                 </div>
               ))}
+              {view.templates.length > 0 && <p className="pi-board-hint">修改、停用只影响之后的派工。停用后可恢复。</p>}
               {view.sources.length > 0 && (
                 creating ? (
-                  <TemplateForm format={defaultFormat} busy={busy} disabled={!chosen}
+                  <TemplateForm format={defaultFormat} kind={kind} busy={busy} disabled={!chosen}
                     save={(format) => {
                       if (!chosen) return;
                       void run({

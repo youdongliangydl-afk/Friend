@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { PiCatalog } from '../src/pi/catalog';
 import { Coordinator } from '../src/pi/coordinator';
+import type { DeliveryProgress } from '../src/pi/delivery-journal';
 import type { DesktopActions } from '../src/pi/desktop-actions';
 import { PiHost } from '../src/pi/host';
 import { LocalDeskService } from '../src/pi/local-desk-service';
@@ -277,7 +278,7 @@ test('只把实际看到的变化标记为已查看，重启后仍能看到变�
   const reopened = restart();
   const diff = reopened.handle({ op: 'read', ownerId: owner });
   assert.equal(diff.lastSeen, seen.lastSeen);
-  assert.deepEqual(diff.changes, [{ id: item.id, title: item.title, statusLabel: '已完成', kind: 'updated' }]);
+  assert.deepEqual(diff.changes, [{ id: item.id, title: item.title, statusLabel: '已完成', kind: 'updated', reasons: ['状态变为「已完成」'] }]);
   assert.deepEqual(reopened.handle({ op: 'markSeen', ownerId: owner, token: diff.token }).changes, []);
 });
 
@@ -350,13 +351,16 @@ test('主助理依据本人当轮已绑定事项读取范本，面板撤权与�
   let requestId: string | undefined;
   let inputText: string | undefined;
   const workContexts = new Map<string, string>();
+  const commands = new Map<string, string>();
   host.currentRequestId = () => requestId;
   host.currentInput = () => inputText;
   // Keep the real Manager matter binding and tool APIs; replace only the model transport.
   host.send = (input, context) => {
     if (input.id === manager.id) inputText = input.text;
     else if (context) workContexts.set(input.id, context);
-    return input.requestId ?? randomUUID();
+    const command = input.requestId ?? randomUUID();
+    commands.set(input.id, command);
+    return command;
   };
   const messages = new Map<string, Message[]>();
   const originalView = host.view.bind(host);
@@ -466,11 +470,28 @@ test('主助理依据本人当轮已绑定事项读取范本，面板撤权与�
   assert.doesNotMatch(workContext, /收件人 A|上周事项|Verifier/);
   assert.equal(service.handle({ op: 'read', ownerId }).templates[0]?.lastRead?.matterId, newMatter);
 
+  const uses = () => service.handle({ op: 'read', ownerId }).templates[0]!.uses;
+  assert.deepEqual(uses(), [], '准备上下文不能证明分工已收到格式');
+  const commandId = commands.get(launched.sessionId)!;
+  host.catalog.admit(host.catalog.get(launched.sessionId), {
+    id: commandId, text: '整理本轮本地草稿。', mode: 'followUp', status: 'queued', attachments: [],
+  });
+  assert.deepEqual(uses(), [], '入队不能证明收件');
+  assert.ok(host.catalog.mark(commandId, launched.sessionId, 'consumed', randomUUID()));
+  assert.equal(uses().length, 1);
+  assert.equal(uses()[0].matterId, newMatter);
+  assert.equal(uses()[0].revision, saved.revision + 1);
+  assert.deepEqual(uses()[0].sections, sections);
+  assert.equal(uses()[0].verify, false);
+  assert.equal(uses()[0].runId, coordinator.snapshot().tasks.find(t => t.sessionId === launched.sessionId)?.currentRunId);
+  assert.doesNotMatch(JSON.stringify(uses()), /收件人 A|上周事项|Verifier/);
+
   const oldConfirmation = authorizedCreate(service, { ...create, ownerId, sourceTaskId: task.taskId, sourceRunId: inspect.runId });
   manager.control({ type: 'task', taskId: task.taskId, op: 'takeover' });
   manager.control({ type: 'task', taskId: task.taskId, op: 'return' });
   assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
   assert.throws(() => service.handle(oldConfirmation), /来源已变化/);
+  assert.equal(host.catalog.db.prepare('SELECT COUNT(*) AS n FROM pi_collaboration_dispatch').get()?.n, 0);
   service.handle(authorizedCreate(service, oldConfirmation));
   project(false);
   project(true);
@@ -532,6 +553,7 @@ test('缩减到 v2 后，范本只可从当前核验成果所在执行轮确认'
     () => source.projectVersion, () => stillAuthorized,
   );
   assert.deepEqual(project(task).sources.map((row) => row.runId), [afterId]);
+  assert.doesNotMatch(JSON.stringify(project(task).deliveryStates?.get(matter.id)), /old-excel-file|excel-draft|报表导出/);
   const pending = { ...task, deliveryProgress: { ...task.deliveryProgress!, verified: undefined } };
   assert.deepEqual(project(pending).sources, []);
   const hiddenProgress = { ...task, deliveryScoped: true, deliveryProgress: undefined } as const;
@@ -556,14 +578,154 @@ test('旧交付版范本和确认卡随范围版本失效，即使执行轮标�
   assert.doesNotMatch(JSON.stringify(fresh.templates[0]?.source), /same-delivery/);
 });
 
+function delivery(check: 'adopted' | 'sent'): DeliveryProgress {
+  return {
+    id: 'delivery', version: 2, required: ['PDF'], excluded: ['Excel'], priority: [],
+    roles: [{ role: 'build', state: 'adopted' }, { role: 'check', state: check }],
+    changes: [], retained: [], issues: [], initialGoal: '私密原始目标', label: '执行中',
+  };
+}
+
 test('单独的交付同步变化会更新回顾，不能用旧已查看标记盖掉', (t) => {
   const { service, projection } = fixture(t);
-  projection.deliveryStates = new Map([[item.id, { version: 2, roles: ['adopted', 'sent'] }]]);
+  projection.deliveryStates = new Map([[item.id, [delivery('sent')]]]);
   const initial = service.handle({ op: 'read', ownerId: owner });
   const seen = service.handle({ op: 'markSeen', ownerId: owner, token: initial.token });
-  projection.deliveryStates = new Map([[item.id, { version: 2, roles: ['adopted', 'adopted'] }]]);
+  projection.deliveryStates = new Map([[item.id, [delivery('adopted')]]]);
   assert.throws(() => service.handle({ op: 'markSeen', ownerId: owner, token: seen.token }), /事项已变化/);
   const changed = service.handle({ op: 'read', ownerId: owner });
   assert.equal(changed.lastSeen, seen.lastSeen);
-  assert.deepEqual(changed.changes, [{ id: item.id, title: item.title, statusLabel: item.statusLabel, kind: 'updated' }]);
+  assert.deepEqual(changed.changes, [{ id: item.id, title: item.title, statusLabel: item.statusLabel, kind: 'updated',
+    reasons: ['分工同步更新，开发已采用、验收已采用'] }]);
+});
+
+test('按字段回顾改向、优先级、分工和核验，仅展示当前可见内容', t => {
+  const { service, projection, catalog } = fixture(t);
+  const old = { ...delivery('adopted'), version: 1, required: ['旧文件名', 'PDF'], excluded: [], priority: ['旧文件名'] };
+  projection.items = [{ ...item, title: '旧标题', owner: '旧负责人' }, { ...item, id: 'hidden', title: '不可见' }];
+  projection.deliveryStates = new Map([[item.id, [old]]]);
+  const read = () => service.handle({ op: 'read', ownerId: owner });
+  const baseline = service.handle({ op: 'markSeen', ownerId: owner, token: read().token });
+  const serialized = catalog.db.prepare('SELECT items FROM pi_collaboration_seen').get()?.items;
+  assert.doesNotMatch(String(serialized), /旧标题|旧负责人|旧文件名|私密原始目标|不可见/);
+  projection.items = [{ ...item, executionCount: 3, scopeSummary: '第 2 版 · 已交付 PDF' }, { ...item, id: 'fresh' }];
+  projection.deliveryStates = new Map([[item.id, [{
+    ...delivery('adopted'), verified: { files: 1, pages: 2, footers: [], tests: 1 },
+  }]]]);
+  const diff = read();
+  assert.deepEqual(diff.changes.map(change => change.kind), ['updated', 'new']);
+  assert.deepEqual(diff.changes[0].reasons, [
+    '事项名称已更新', '负责人变为「Worker」', '分工数量变为 3 项', '交付更新至第 2 版',
+    '交付范围有变化', '交付顺序有变化', '本版已核验',
+  ]);
+  assert.equal(diff.changes[0].scopeSummary, '第 2 版 · 已交付 PDF');
+  assert.doesNotMatch(JSON.stringify(diff), /旧标题|旧负责人|旧文件名|私密原始目标|不可见|hidden/);
+  assert.throws(() => service.handle({ op: 'markSeen', ownerId: owner, token: baseline.token }), /已变化/);
+  service.revokeScope(owner, { sessionId: 'now-private' });
+  assert.throws(() => service.handle({ op: 'markSeen', ownerId: owner, token: diff.token }), /已变化/);
+});
+
+test('升级读取旧摘要时，未变化不误报，已变化不编造原因', t => {
+  const { service, projection, catalog } = fixture(t);
+  const { id, ...old } = item;
+  const hash = createHash('sha256').update(JSON.stringify(old)).digest('hex');
+  catalog.db.prepare('INSERT INTO pi_collaboration_seen VALUES(?,1,1,?)').run(owner, JSON.stringify([[id, hash]]));
+  const read = () => service.handle({ op: 'read', ownerId: owner });
+  assert.deepEqual(read().changes, []);
+  projection.items = [{ ...item, updated: 200 }];
+  assert.match(read().changes[0].reasons.join(''), /旧记录/);
+  service.handle({ op: 'markSeen', ownerId: owner, token: read().token });
+  projection.items = [{ ...item, updated: 201 }];
+  assert.deepEqual(read().changes[0].reasons, ['事项更新时间有变化']);
+});
+
+function dispatchFixture(t: Parameters<typeof fixture>[0]) {
+  const setup = fixture(t);
+  const { catalog, projection, service } = setup;
+  const dispatch = { taskId: 'task-now', sessionId: 'session-now', commandId: 'command-now', runId: 'run-now' };
+  const target = {
+    title: '本周分工', statusLabel: '执行中', currentRunId: dispatch.runId, sessionId: dispatch.sessionId, workspace: source.workspace, matterId: item.id,
+    runs: [{ id: dispatch.runId, sessionId: dispatch.sessionId, delegationId: current.requestId,
+      summary: '机密结论', status: 'running', at: 200 }],
+  };
+  projection.executions = new Map([[dispatch.taskId, target]]);
+  const card = authorizedCreate(service);
+  const saved = service.handle({ ...card, sections: ['本期变化', '后续计划'] }).templates[0];
+  const read = () => service.handle({ op: 'read', ownerId: owner }).templates[0];
+  const prepare = () => service.recall(owner, { ...current, dispatch }, { kind: 'report' });
+  const consume = () => {
+    catalog.db.prepare("INSERT INTO commands VALUES(?,?,?,'consumed',NULL)").run(dispatch.commandId, dispatch.sessionId, 250);
+    catalog.db.prepare("INSERT INTO pi_input_receipts VALUES(?,?,?,'followUp')").run(dispatch.commandId, dispatch.sessionId, 'entry-now');
+  };
+  return { ...setup, card, saved, read, dispatch, target, prepare, consume };
+}
+
+test('收件按执行轮和指令绑定，后续读取、纠错、重启均不改写派工历史', t => {
+  const { service, catalog, projection, prepare, consume, saved, read, restart, target, dispatch } = dispatchFixture(t);
+  assert.equal(service.recall(owner, current, { kind: 'report' }).found, true);
+  assert.deepEqual(read().uses, []);
+  assert.equal(prepare().found, true);
+  assert.deepEqual(read().uses, []);
+  consume();
+  const received = read().uses;
+  assert.equal(received.length, 1);
+  assert.deepEqual(received[0].sections, saved.sections);
+  assert.equal(received[0].revision, 1);
+  assert.doesNotMatch(JSON.stringify(received), /机密结论|旧收件人|private|request-new/);
+  catalog.db.prepare("UPDATE pi_input_receipts SET sid='other'").run();
+  assert.deepEqual(read().uses, []);
+  catalog.db.prepare('UPDATE pi_input_receipts SET sid=?').run(dispatch.sessionId);
+  projection.executions = new Map([[dispatch.taskId, { ...target, runs: [{ ...target.runs[0], delegationId: 'other' }] }]]);
+  assert.deepEqual(read().uses, []);
+  projection.executions = new Map([[dispatch.taskId, target]]);
+  projection.items = [];
+  assert.equal(read().lastRead, undefined);
+  assert.deepEqual(read().uses, []);
+  projection.items = [item];
+  service.handle({ op: 'edit', ownerId: owner, id: saved.id, revision: 1, layout: 'table', verify: false });
+  const reopened = restart();
+  reopened.recall(owner, { ...current, requestId: 'lookup-only' }, { kind: 'report' });
+  const corrected = reopened.handle({ op: 'read', ownerId: owner }).templates[0];
+  assert.equal(corrected.layout, 'table');
+  assert.deepEqual(corrected.uses, received);
+  reopened.revokeScope(owner, { sessionId: dispatch.sessionId });
+  assert.deepEqual(read().uses, []);
+  assert.equal(read().enabled, true);
+});
+
+test('忘记只删除本范本和派工关联，拒绝旧确认卡、过期版本和重复操作', t => {
+  const { service, catalog, card, saved, prepare, consume, restart } = dispatchFixture(t);
+  prepare();
+  consume();
+  service.handle({ ...card, kind: 'testing' });
+  const forget = { op: 'forget', ownerId: owner, id: saved.id, revision: saved.revision };
+  assert.throws(() => service.handle({ ...forget, enabled: false }), /无效/);
+  const stopped = service.handle({ ...forget, op: 'setEnabled', enabled: false }).templates.find(row => row.id === saved.id)!;
+  assert.equal(stopped.uses.length, 1);
+  assert.throws(() => service.handle(forget), /已变化/);
+  const confirmed = { ...forget, revision: stopped.revision };
+  const after = service.handle(confirmed);
+  assert.deepEqual(after.templates.map(row => row.kind), ['testing']);
+  assert.equal(catalog.db.prepare('SELECT COUNT(*) AS n FROM pi_collaboration_dispatch').get()?.n, 0);
+  assert.equal(catalog.db.prepare('SELECT COUNT(*) AS n FROM pi_input_receipts').get()?.n, 1);
+  const reopened = restart();
+  assert.throws(() => reopened.handle(confirmed), /已变化/);
+  assert.throws(() => reopened.handle(card), /来源已变化/);
+  assert.equal(reopened.recall(owner, current, { kind: 'report' }).found, false);
+  const fresh = reopened.handle({ ...card, sourceToken: after.sources[0].token }).templates[0];
+  assert.notEqual(fresh.id, saved.id);
+  assert.deepEqual(fresh.uses, []);
+});
+
+test('其他分工仍在执行时，回访定位状态已变的分工，不展示隐藏分工', t => {
+  const { service, catalog, projection, target, dispatch } = dispatchFixture(t);
+  const read = () => service.handle({ op: 'read', ownerId: owner });
+  const first = service.handle({ op: 'markSeen', ownerId: owner, token: read().token });
+  assert.doesNotMatch(String(catalog.db.prepare('SELECT items FROM pi_collaboration_seen').get()?.items),
+    /本周分工|机密结论|session-now|task-now|run-now/);
+  projection.executions = new Map([[dispatch.taskId, { ...target, statusLabel: '待核验' }]]);
+  assert.deepEqual(read().changes[0].reasons, ['分工「本周分工」进度更新，当前待核验']);
+  assert.throws(() => service.handle({ op: 'markSeen', ownerId: owner, token: first.token }), /已变化/);
+  projection.executions = new Map();
+  assert.deepEqual(read().changes, []);
 });

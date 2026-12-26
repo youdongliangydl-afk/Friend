@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { eventually, fixture, isolatedApp, lastUser, repo, tool, toolNames, toolText } from './pi-desktop-fixture.mjs';
+import { eventually, fixture, isolatedApp, lastUser, repo, textOf, tool, toolNames, toolText } from './pi-desktop-fixture.mjs';
 
 const executable = process.argv[2];
 const out = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo, 'output/playwright'), 'personal-collaboration');
@@ -28,6 +28,7 @@ const attempts = {
   corrected: '更正格式后 R5_CORRECTED',
   otherProject: '同名项目对照 R5_OTHER_PROJECT',
   disabled: '停用范本以后 R5_DISABLED',
+  forgotten: '已忘记偏好 R5_FORGOTTEN',
   regranted: '撤权并重新授权以后 R5_REGRANTED',
 };
 const lookupTool = 'doro_task_template';
@@ -71,7 +72,7 @@ const model = await fixture((body, index) => {
       return tool('task_create', {
         title: '准备本周本地草稿',
         goal: 'R5_CURRENT_WORKER 只存本次本地草稿。' + JSON.stringify({
-          sections: result.template.sections, recipient: currentRecipient, channel: '本地草稿',
+          recipient: currentRecipient, channel: '本地草稿',
         }),
       }, 'r5_current_create_' + index);
     }
@@ -85,8 +86,12 @@ const model = await fixture((body, index) => {
   if (user.includes('R5_CURRENT_WORKER')) {
     if (call.startsWith('r5_current_write_')) return '本次本地草稿已经生成。';
     const input = JSON.parse(user.match(/R5_CURRENT_WORKER 只存本次本地草稿。(\{[^\n]+\})/)?.[1] ?? '{}');
-    assert.deepEqual(input, { sections: ['结论', '进展', '风险与后续'], recipient: currentRecipient, channel: '本地草稿' });
-    const content = input.sections.map((section) => '## ' + section).join('\n') +
+    assert.deepEqual(input, { recipient: currentRecipient, channel: '本地草稿' });
+    const facts = body.messages.map(textOf).join('\n');
+    assert.doesNotMatch(facts, new RegExp(oldMarker));
+    const sections = JSON.parse(facts.match(/按以下栏目顺序组织 (\[[^\n]+?\])。/)?.[1] ?? 'null');
+    assert.deepEqual(sections, ['结论', '进展', '风险与后续'], '栏目必须来自本次实际派工上下文');
+    const content = sections.map((section) => '## ' + section).join('\n') +
       '\n' + input.recipient + '\n' + input.channel + '\n';
     return tool('write', { path: draftFile, content }, 'r5_current_write_' + index);
   }
@@ -170,7 +175,7 @@ const dispatch = (title, workspace, goal) => act({
 async function query(attempt, workspace = client.workspace) {
   await waitIdle();
   const { id } = await dispatch(
-    attempts[attempt], workspace, '本次只在本地准备草稿，收件人标记使用 ' + currentRecipient,
+    attempts[attempt], workspace, '请整理本周周报，只在本地准备草稿，收件人标记使用 ' + currentRecipient,
   );
   await eventually(() => proof.recalls[attempt], '没有本次实际查询工具回执', 30_000);
   if (attempt !== 'applied') await waitIdle();
@@ -232,6 +237,14 @@ try {
     await panel().getByText(/最近读取/).waitFor();
     const used = (await collaboration({ op: 'read' })).templates[0];
     assert.equal(used.lastRead.matterId, id);
+    assert.equal(used.uses.length, 1);
+    assert.equal(used.uses[0].matterId, id);
+    assert.equal(used.uses[0].revision, used.revision);
+    assert.deepEqual(used.uses[0].sections, ['结论', '进展', '风险与后续']);
+    await issues.getByRole('button', { name: /范本来自.*上周报表核对/ }).waitFor();
+    const history = panel().locator('.pi-collaboration-uses');
+    await history.locator('summary').click();
+    await history.getByRole('button', { name: /R5_APPLIED.*范本第 1 版/ }).waitFor();
     proof.timeline.push({ appliedMatterId: id, templateId: used.id, sourceRunId: used.source.runId, draft });
     await capture('02-回来查看变化与读取来源');
   });
@@ -252,6 +265,11 @@ try {
     await query('corrected');
     assert.equal(proof.recalls.corrected.template.layout, 'table');
     assert.deepEqual(proof.recalls.corrected.template.checks, []);
+    const corrected = (await collaboration({ op: 'read' })).templates[0];
+    assert.equal(corrected.uses.length, 1, '只查范本没有派工，不增加收件记录');
+    assert.equal(corrected.uses[0].matterId, proof.timeline[1].appliedMatterId);
+    assert.equal(corrected.uses[0].revision, 1, '更正不改写旧记录');
+    assert.equal(corrected.revision, 2);
     await page.setViewportSize({ width: 740, height: 715 });
     for (const label of ['修改范本', '停用范本']) await button(label, panel()).waitFor();
     assert.ok(await panel().evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
@@ -272,7 +290,24 @@ try {
       const view = await collaboration({ op: 'read' });
       return view.templates[0]?.enabled && view.templates[0];
     }, '范本未恢复启用');
-    const oldSource = active.source;
+    await button('忘记范本', panel()).click();
+    await button('取消', panel()).click();
+    assert.equal((await collaboration({ op: 'read' })).templates.length, 1);
+    await button('忘记范本', panel()).click();
+    await button('确认忘记', panel()).click();
+    await eventually(async () => !(await collaboration({ op: 'read' })).templates.length, '忘记后范本仍存在');
+    await query('forgotten');
+    assert.deepEqual(proof.recalls.forgotten, { found: false });
+    assert.equal(readFileSync(join(client.workspace, draftFile), 'utf8'), proof.timeline[1].draft);
+    const oldSource = (await collaboration({ op: 'read' })).sources.find(row => row.runId === active.source.runId);
+    assert.ok(oldSource && oldSource.token !== active.source.token);
+    await button('新建范本', panel()).click();
+    await panel().getByLabel('已完成的来源').selectOption(oldSource.token);
+    await button('保存范本', panel()).click();
+    await panel().getByRole('button', { name: /查看来源.*上周报表核对/ }).waitFor();
+    const recreated = (await collaboration({ op: 'read' })).templates[0];
+    assert.notEqual(recreated.id, active.id);
+    assert.deepEqual(recreated.uses, []);
     await setProjectGrant(false);
     await setProjectGrant(true);
     await assert.rejects(collaboration({
@@ -283,7 +318,7 @@ try {
     assert.deepEqual(proof.recalls.regranted, { found: false });
     assert.equal((await collaboration({ op: 'read' })).templates.length, 0);
     await assert.rejects(collaboration({
-      op: 'setEnabled', id: active.id, revision: active.revision, enabled: true,
+      op: 'setEnabled', id: recreated.id, revision: recreated.revision, enabled: true,
     }));
     await assert.rejects(collaboration({ op: 'read', ownerId: 'different-owner-fixture' }));
     await capture('04-撤权后没有旧范本');

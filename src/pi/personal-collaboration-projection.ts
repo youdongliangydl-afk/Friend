@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { buildLocalProgress } from './local-progress';
 import type { PersonalBoardItem } from './personal-board-contract';
-import type { CollaborationProjection } from './personal-collaboration-service';
+import type { CollaborationDelivery, CollaborationExecution, CollaborationProjection } from './personal-collaboration-service';
 import type { Snapshot } from './shared';
 
 type Scope = { projects: readonly string[]; excluded: readonly string[] };
@@ -19,7 +19,8 @@ export function collaborationProjection(
   const tasks = new Map(snapshot.tasks.map((task) => [task.id, task]));
   const allowed = new Set(scope.projects);
   const identities = new Map<string, string | undefined>();
-  const deliveryStates = new Map<string, Map<string, unknown>>();
+  const deliveryStates = new Map<string, Map<string, CollaborationDelivery>>();
+  const executions = new Map<string, CollaborationExecution>();
   const projects = new Map<string, string>();
   const sources: CollaborationProjection['sources'][number][] = [];
   for (const row of buildLocalProgress(snapshot, scope)) {
@@ -29,35 +30,40 @@ export function collaborationProjection(
     if (!task || !session) continue;
     const item = itemsById.get(task.matterId);
     if (!item) continue;
+    if (task.projectParticipation && (task.projectParticipation.ownerId !== snapshot.assistantId ||
+        (participationCurrent && !participationCurrent(task.id)))) continue;
     const delivery = task.deliveryProgress;
     if (delivery) {
       let states = deliveryStates.get(item.id);
       if (!states) deliveryStates.set(item.id, states = new Map());
-      states.set(delivery.id, {
-        version: delivery.version,
-        required: delivery.required,
-        priority: delivery.priority,
-        excluded: delivery.excluded,
-        roles: delivery.roles.map(({ role, state }) => [role, state]),
-        label: delivery.label,
-        verified: delivery.verified,
+      const { id, version, required, priority, excluded, label, verified, partial } = delivery;
+      states.set(id, {
+        id, version, required, priority, excluded, label, verified, partial,
+        roles: delivery.roles.map(({ role, state, execution }) => ({
+          role, state, ...(execution && { execution: { state: execution.state } }),
+        })),
+        report: delivery.report?.filter(file => file.version === version),
       });
     }
     if (session.temporary !== false || !allowed.has(task.workspace) ||
-        task.needsVerification || task.reviewInterrupted ||
-        (task.projectParticipation && participationCurrent && !participationCurrent(task.id))) continue;
-    // Paired deliveries only admit the current independently verified revision.
-    // Historical, retained or partially staged files cannot seed a preference for this version.
-    if ((task.deliveryScoped || delivery) && (
-      task.status !== 'done' || row.statusLabel !== '已完成' || !delivery?.verified ||
-      !task.currentRunId || !delivery.report?.some((file) => file.version === delivery.version)
-    )) continue;
+        task.needsVerification || task.reviewInterrupted) continue;
     if (!identities.has(task.workspace)) identities.set(task.workspace, projectVersion(task.workspace));
     const version = identities.get(task.workspace);
     if (!version) continue;
     projects.set(task.workspace, version);
     const runIds = task.runs.map((run) => run.id);
     if (runIds.some((id) => !id) || new Set(runIds).size !== runIds.length) continue;
+    executions.set(task.id, {
+      matterId: item.id, sessionId: session.id, workspace: task.workspace, title: row.title,
+      statusLabel: row.statusLabel, currentRunId: task.currentRunId,
+      runs: task.runs.map(({ id, sessionId, delegationId }) => ({ id, sessionId, delegationId })),
+    });
+    // Paired deliveries only admit the current independently verified revision.
+    // Historical, retained or partially staged files cannot seed a preference for this version.
+    if ((task.deliveryScoped || delivery) && (
+      task.status !== 'done' || row.statusLabel !== '已完成' || !delivery?.verified ||
+      !task.currentRunId || !delivery.report?.some((file) => file.version === delivery.version)
+    )) continue;
     for (const run of task.runs) {
       if (run.status !== 'done' || run.sessionId !== row.sessionId ||
           (delivery && run.id !== task.currentRunId)) continue;
@@ -78,14 +84,40 @@ export function collaborationProjection(
   }
   sources.sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   return {
-    items, sources, projects,
-    deliveryStates: new Map([...deliveryStates].map(([id, states]) => [id, [...states].sort(([a], [b]) => a.localeCompare(b))])),
+    items, sources, projects, executions,
+    deliveryStates: new Map([...deliveryStates].map(([id, states]) => [id, [...states.values()].sort((a, b) => a.id.localeCompare(b.id))])),
   };
 }
 
 /** Persist source retirement in the same commit that changes the source, even while the board is closed. */
 export function installCollaborationSourceRetirement(db: DatabaseSync) {
   db.exec(`
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_removed AFTER DELETE ON sessions
+    BEGIN
+      DELETE FROM pi_collaboration_dispatch WHERE session=OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_private AFTER INSERT ON sessions
+    WHEN json_extract(NEW.data,'$.archived') = 1 OR json_extract(NEW.data,'$.takeover') = 1
+      OR json_extract(NEW.data,'$.privateAssignmentHistory') = 1
+    BEGIN
+      DELETE FROM pi_collaboration_dispatch WHERE session=NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_cancelled AFTER INSERT ON assignments
+    WHEN json_extract(NEW.data,'$.projectParticipation.withdrawn') = 1
+      OR json_extract(NEW.data,'$.status') = 'cancelled' OR json_extract(NEW.data,'$.takeover') = 1
+    BEGIN
+      DELETE FROM pi_collaboration_dispatch WHERE task=NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_deleted AFTER DELETE ON assignments
+    BEGIN
+      DELETE FROM pi_collaboration_dispatch WHERE task=OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_matter_removed AFTER DELETE ON pi_matters
+    BEGIN
+      DELETE FROM pi_collaboration_dispatch WHERE owner=OLD.owner AND matter=OLD.id;
+      UPDATE pi_collaboration_preferences SET read_request=NULL,read_matter=NULL,read_at=NULL
+        WHERE owner=OLD.owner AND read_matter=OLD.id;
+    END;
     CREATE TRIGGER IF NOT EXISTS pi_collaboration_session_removed AFTER DELETE ON sessions
     BEGIN
       DELETE FROM pi_collaboration_preferences WHERE source_session=OLD.id OR owner=OLD.id;

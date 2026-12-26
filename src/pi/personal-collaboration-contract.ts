@@ -12,6 +12,24 @@ export type CollaborationKind = keyof typeof collaborationKinds;
 export type CollaborationLayout = keyof typeof collaborationLayouts;
 export const collaborationSectionLimits = { count: 8, characters: 24 } as const;
 
+export const collaborationSections: Record<CollaborationLayout, Record<CollaborationKind, string[]>> = {
+  'summary-first': {
+    report: ['结论', '进展', '风险与后续'],
+    research: ['结论', '主要依据', '限制与待核实项'],
+    testing: ['结果', '覆盖范围', '失败与缺口'],
+  },
+  chronological: {
+    report: ['时间与进展', '当前结论', '下一步'],
+    research: ['问题', '调查过程', '结果'],
+    testing: ['准备', '执行步骤', '测试结果'],
+  },
+  table: {
+    report: ['事项', '变化', '当前状态', '下一步'],
+    research: ['问题', '发现', '依据', '待核实项'],
+    testing: ['用例', '预期', '实际', '结论'],
+  },
+};
+
 const sectionText = /^[\p{Script=Han}A-Za-z]+(?: [\p{Script=Han}A-Za-z]+)*$/u;
 const nonHeadingText = [
   /授权|权限|审批|批准|允许|许可|豁免|同意|免审|免确认|凭据|密码|密钥|令牌|验证码|收件人|发件人|收件地址|发件地址|邮箱|联系人|系统提示|提示词|指令/u,
@@ -69,6 +87,18 @@ export interface CollaborationSource {
   workspace: string;
   at?: number;
 }
+/** Received by this execution. No assertion about the contents of the final file. */
+export interface CollaborationUse {
+  matterId: string;
+  matterTitle: string;
+  executionTitle: string;
+  runId: string;
+  at: number;
+  revision: number;
+  layout: CollaborationLayout;
+  sections: readonly string[];
+  verify: boolean;
+}
 export interface CollaborationTemplate {
   id: string;
   revision: number;
@@ -78,6 +108,7 @@ export interface CollaborationTemplate {
   verify: boolean;
   enabled: boolean;
   source: CollaborationSource;
+  uses: CollaborationUse[];
   lastRead?: { at: number; matterId?: string };
 }
 export interface CollaborationView {
@@ -88,6 +119,8 @@ export interface CollaborationView {
     title: string;
     statusLabel: string;
     kind: 'new' | 'updated';
+    reasons: string[];
+    scopeSummary?: string;
   }[];
   sources: CollaborationSource[];
   templates: CollaborationTemplate[];
@@ -115,6 +148,7 @@ export type CollaborationRequest =
       sections?: readonly string[];
       verify: boolean;
     }
+  | { op: 'forget'; ownerId: string; id: string; revision: number }
   | { op: 'setEnabled'; ownerId: string; id: string; revision: number; enabled: boolean };
 
 export type CollaborationRecall =

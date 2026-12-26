@@ -1,9 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { digest, fingerprints, changesSince } from './personal-collaboration-changes';
+import type { DeliveryProgress } from './delivery-journal';
 import type { PiCatalog } from './catalog';
 import type { PersonalBoardItem } from './personal-board-contract';
 import {
   collaborationKinds,
   collaborationLayouts,
+  collaborationSections,
   isCollaborationSections,
   type CollaborationKind,
   type CollaborationLayout,
@@ -11,6 +14,7 @@ import {
   type CollaborationRequest,
   type CollaborationSource,
   type CollaborationTemplate,
+  type CollaborationUse,
   type CollaborationView,
 } from './personal-collaboration-contract';
 
@@ -19,10 +23,22 @@ type LiveSource = Omit<CollaborationSource, 'token'> & {
   deliveryId?: string;
 };
 type AuthorizedSource = LiveSource & { token: string };
+export type CollaborationDelivery = Pick<DeliveryProgress,
+  'id' | 'version' | 'required' | 'priority' | 'excluded' | 'roles' | 'label' | 'verified' | 'partial' | 'report'>;
+export interface CollaborationExecution {
+  matterId: string;
+  sessionId: string;
+  workspace: string;
+  title: string;
+  statusLabel: string;
+  currentRunId?: string;
+  runs: readonly { id: string; sessionId: string; delegationId?: string }[];
+}
 export interface CollaborationProjection {
   items: readonly PersonalBoardItem[];
   sources: readonly LiveSource[];
-  deliveryStates?: ReadonlyMap<string, unknown>;
+  deliveryStates?: ReadonlyMap<string, readonly CollaborationDelivery[]>;
+  executions?: ReadonlyMap<string, CollaborationExecution>;
   /** Exact paths from the current read scope and their checked directory identities. */
   projects: ReadonlyMap<string, string>;
 }
@@ -35,6 +51,8 @@ export interface CollaborationTurn {
   requestId: string | undefined;
   workspace?: string;
   matterId?: string;
+  /** Host generated, never taken from model arguments. */
+  dispatch?: { commandId: string; sessionId: string; taskId: string; runId: string };
 }
 type Preference = {
   id: string;
@@ -61,27 +79,10 @@ const fields = {
   markSeen: ['token'],
   create: ['sourceTaskId', 'sourceRunId', 'sourceToken', 'kind', 'layout', 'verify'],
   edit: ['id', 'revision', 'layout', 'verify'],
+  forget: ['id', 'revision'],
   setEnabled: ['id', 'revision', 'enabled'],
 } as const;
-const sections: Record<CollaborationLayout, Record<CollaborationKind, string[]>> = {
-  'summary-first': {
-    report: ['结论', '进展', '风险与后续'],
-    research: ['结论', '主要依据', '限制与待核实项'],
-    testing: ['结果', '覆盖范围', '失败与缺口'],
-  },
-  chronological: {
-    report: ['时间与进展', '当前结论', '下一步'],
-    research: ['问题', '调查过程', '结果'],
-    testing: ['准备', '执行步骤', '测试结果'],
-  },
-  table: {
-    report: ['事项', '变化', '当前状态', '下一步'],
-    research: ['问题', '发现', '依据', '待核实项'],
-    testing: ['用例', '预期', '实际', '结论'],
-  },
-};
 const evidenceSteps = ['核对本次实际产物与当前要求', '检查证据版本并标出未核实项'];
-const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const idOk = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\s\x00-\x1f\x7f]/.test(value);
 const hasKey = <T extends object>(dict: T, key: unknown): key is keyof T =>
@@ -135,13 +136,6 @@ function deliveryStamp(source: LiveSource) {
   return source.deliveryId ? digest([source.deliveryId, source.deliveryVersion]) : null;
 }
 
-function fingerprints(live: CollaborationProjection) {
-  return new Map(live.items.map(({ id, ...item }) => {
-    const delivery = live.deliveryStates?.get(id);
-    return [id, digest(delivery === undefined ? item : [item, delivery])];
-  }));
-}
-
 /** Local preferences and seen markers. Every access is rechecked against live source authority. */
 export class PersonalCollaborationService {
   private readonly db;
@@ -173,6 +167,30 @@ export class PersonalCollaborationService {
         PRIMARY KEY(owner,id),
         UNIQUE(owner,project,kind)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS pi_collaboration_dispatch(
+        command TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        preference TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        layout TEXT NOT NULL,
+        headings TEXT NOT NULL,
+        verify INTEGER NOT NULL,
+        delegation TEXT NOT NULL,
+        matter TEXT NOT NULL,
+        task TEXT NOT NULL,
+        session TEXT NOT NULL,
+        run TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS pi_collaboration_dispatch_owner ON pi_collaboration_dispatch(owner, preference);
+      CREATE TRIGGER IF NOT EXISTS pi_collaboration_forget_dispatch AFTER DELETE ON pi_collaboration_preferences
+      BEGIN
+        DELETE FROM pi_collaboration_dispatch WHERE owner=OLD.owner AND preference=OLD.id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS pi_collaboration_dispatch_removed AFTER DELETE ON pi_collaboration_dispatch
+      BEGIN
+        UPDATE pi_collaboration_preferences SET read_request=NULL,read_matter=NULL,read_at=NULL
+          WHERE owner=OLD.owner AND id=OLD.preference AND read_request=OLD.delegation;
+      END;
       CREATE TABLE IF NOT EXISTS pi_collaboration_seen(
         owner TEXT PRIMARY KEY,
         version INTEGER NOT NULL,
@@ -200,17 +218,23 @@ export class PersonalCollaborationService {
     this.catalog.atomic(() => {
       const column = project ? 'project' : 'source_session';
       this.db.prepare(`DELETE FROM pi_collaboration_preferences WHERE owner=? AND ${column}=?`).run(ownerId, key);
-      this.db.prepare(`
-        INSERT INTO pi_collaboration_source_generation VALUES(?,?,1)
-        ON CONFLICT(kind,id) DO UPDATE SET version=version+1
-      `).run(project ? 'project' : 'exclusion', JSON.stringify([ownerId, key]));
+      if (!project) this.db.prepare('DELETE FROM pi_collaboration_dispatch WHERE owner=? AND session=?').run(ownerId, key);
+      this.db.prepare('UPDATE pi_collaboration_seen SET version=version+1 WHERE owner=?').run(ownerId);
+      this.advanceScope(project ? 'project' : 'exclusion', ownerId, key);
     });
+  }
+
+  private advanceScope(kind: 'project' | 'exclusion', owner: string, key: string) {
+    this.db.prepare(`
+      INSERT INTO pi_collaboration_source_generation VALUES(?,?,1)
+      ON CONFLICT(kind,id) DO UPDATE SET version=version+1
+    `).run(kind, JSON.stringify([owner, key]));
   }
 
   handle(raw: unknown): CollaborationView {
     const request = requestOf(raw);
     const live = this.host.project(request.ownerId);
-    const sources = this.bySource(request.ownerId, live);
+    let sources = this.bySource(request.ownerId, live);
     // Retire a source observed missing even when the requested stale mutation then fails.
     const existing = this.catalog.atomic(() => this.preferences(request.ownerId, sources));
     const result = this.catalog.atomic(() => {
@@ -241,7 +265,12 @@ export class PersonalCollaborationService {
       } else {
         const row = existing.find((preference) => preference.id === request.id);
         if (!row || row.revision !== request.revision) throw Error('范本已变化，请刷新后重试。');
-        if (request.op === 'edit') {
+        if (request.op === 'forget') {
+          this.db.prepare('DELETE FROM pi_collaboration_preferences WHERE owner=? AND id=?').run(request.ownerId, row.id);
+          // An open creation form, even for another source in this project, cannot reinstate it.
+          this.advanceScope('project', request.ownerId, row.project);
+          sources = this.bySource(request.ownerId, live);
+        } else if (request.op === 'edit') {
           this.db.prepare(`
             UPDATE pi_collaboration_preferences SET layout=?,verify=?,custom_sections=?,revision=revision+1,
               read_request=NULL,read_matter=NULL,read_at=NULL WHERE owner=? AND id=?
@@ -249,7 +278,7 @@ export class PersonalCollaborationService {
             request.ownerId, row.id);
         } else {
           this.db.prepare(`
-            UPDATE pi_collaboration_preferences SET enabled=?,revision=revision+1
+            UPDATE pi_collaboration_preferences SET enabled=?,revision=revision+1,read_request=NULL,read_matter=NULL,read_at=NULL
             WHERE owner=? AND id=?
           `).run(Number(request.enabled), request.ownerId, row.id);
         }
@@ -281,7 +310,25 @@ export class PersonalCollaborationService {
         (candidate) => candidate.enabled === 1 && candidate.project === workspace && candidate.kind === kind,
       );
       if (!row) return { changed: false, result: { found: false } as const };
-      const changed = row.read_request !== requestId;
+      const headings = row.sections ?? collaborationSections[row.layout][row.kind];
+      const dispatch = turn.dispatch;
+      if (dispatch) {
+        const { commandId, taskId, sessionId, runId } = dispatch;
+        const target = live.executions?.get(taskId);
+        if (!target || !matterId || target.matterId !== matterId || target.workspace !== workspace ||
+            target.sessionId !== sessionId || target.currentRunId !== runId || !target.runs.some(run => run.id === runId &&
+              run.sessionId === sessionId && run.delegationId === requestId) ||
+            !idOk(commandId) || this.catalog.has(commandId, sessionId))
+          return { changed: false, result: { found: false } as const };
+        // Prepared before send. Never display it until this exact command has a committed Pi entry.
+        this.db.prepare(`
+          INSERT INTO pi_collaboration_dispatch(
+            command,owner,preference,revision,layout,headings,verify,delegation,matter,task,session,run
+          ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        `).run(commandId, ownerId, row.id, row.revision, row.layout, JSON.stringify(headings),
+          row.verify, requestId, matterId, taskId, sessionId, runId);
+      }
+      const changed = row.read_request !== requestId || row.read_matter !== (matterId ?? null);
       if (changed) {
         this.db.prepare(`
           UPDATE pi_collaboration_preferences SET read_request=?,read_matter=?,read_at=?
@@ -295,7 +342,7 @@ export class PersonalCollaborationService {
           template: {
             kind: row.kind,
             layout: row.layout,
-            sections: row.sections ?? sections[row.layout][row.kind],
+            sections: headings,
             checks: row.verify === 1 ? evidenceSteps : [],
             sourceMatterId: row.source_matter,
             reason: '用户为同一项目确认了此任务类型的格式偏好。',
@@ -354,6 +401,39 @@ export class PersonalCollaborationService {
     });
   }
 
+  private received(owner: string, live: CollaborationProjection, preferences: readonly Preference[]) {
+    const grouped = new Map<string, CollaborationUse[]>();
+    if (!preferences.length || !live.executions?.size) return grouped;
+    const items = new Map(live.items.map(item => [item.id, item]));
+    const byId = new Map(preferences.map(row => [row.id, row]));
+    const receipts = this.db.prepare(`
+      SELECT d.*, c.created FROM pi_collaboration_dispatch d
+      JOIN commands c ON c.id=d.command AND c.sid=d.session AND c.state='consumed'
+      JOIN pi_input_receipts r ON r.request_id=d.command AND r.sid=d.session AND r.entry_id<>''
+      WHERE d.owner=? ORDER BY c.created DESC, d.rowid DESC
+    `).all(owner);
+    for (const entry of receipts) {
+      const preference = byId.get(String(entry.preference));
+      const target = live.executions.get(String(entry.task));
+      const item = items.get(String(entry.matter));
+      if (!preference || !target || !item || !hasKey(collaborationLayouts, entry.layout) ||
+          target.workspace !== preference.project || target.sessionId !== entry.session || target.matterId !== item.id ||
+          !target.runs.some(run => run.id === entry.run && run.sessionId === entry.session &&
+            run.delegationId === entry.delegation)) continue;
+      const defaults = collaborationSections[entry.layout][preference.kind];
+      const headings = JSON.stringify(defaults) === entry.headings ? defaults : storedSections(String(entry.headings));
+      if (!headings) continue;
+      const uses = grouped.get(preference.id) ?? [];
+      uses.push({
+        matterId: item.id, matterTitle: item.title, executionTitle: target.title,
+        runId: String(entry.run), at: Number(entry.created), revision: Number(entry.revision),
+        layout: entry.layout, sections: headings, verify: entry.verify === 1,
+      });
+      grouped.set(preference.id, uses);
+    }
+    return grouped;
+  }
+
   private view(
     ownerId: string,
     live: CollaborationProjection,
@@ -361,16 +441,10 @@ export class PersonalCollaborationService {
     preferences: readonly Preference[],
   ): CollaborationView {
     const seen = this.db.prepare('SELECT version,at,items FROM pi_collaboration_seen WHERE owner=?').get(ownerId);
-    const prior = seen ? new Map<string, string>(JSON.parse(String(seen.items))) : undefined;
     const items = live.items;
+    const received = this.received(ownerId, live, preferences);
     const signatures = fingerprints(live);
-    const changes: CollaborationView['changes'] = [];
-    for (const { id, ...item } of items) {
-      if (prior && prior.get(id) !== signatures.get(id)) {
-        const { title, statusLabel } = item;
-        changes.push({ id, title, statusLabel, kind: prior.has(id) ? 'updated' : 'new' });
-      }
-    }
+    const changes = seen ? changesSince(live, signatures, String(seen.items)) : [];
     return {
       lastSeen: seen ? Number(seen.at) : null,
       token: digest([ownerId, seen?.version, [...signatures]]),
@@ -384,11 +458,12 @@ export class PersonalCollaborationService {
         ...(row.sections && { sections: row.sections }),
         verify: row.verify === 1,
         enabled: row.enabled === 1,
+        uses: received.get(row.id) ?? [],
         source: publicSource(sources.get(sourceKey(row.source_task, row.source_run))!),
-        ...(row.read_at !== null && {
+        ...(row.read_at !== null && (!row.read_matter || items.some(item => item.id === row.read_matter)) && {
           lastRead: {
             at: row.read_at,
-            ...(row.read_matter && items.some((item) => item.id === row.read_matter) && { matterId: row.read_matter }),
+            ...(row.read_matter && { matterId: row.read_matter }),
           },
         }),
       })),

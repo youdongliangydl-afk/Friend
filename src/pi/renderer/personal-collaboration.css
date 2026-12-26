@@ -72,3 +72,19 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.pi-collaboration-uses > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.pi-collaboration-uses .pi-board-row,
+.pi-collaboration .pi-board-rows .pi-button {
+  margin-top: 4px;
+}
+.pi-collaboration-confirm {
+  padding: 8px;
+  border: 1px solid var(--pi-line);
+  border-radius: 6px;
+}
+.pi-collaboration-confirm p {
+  margin: 0 0 6px;
+}
