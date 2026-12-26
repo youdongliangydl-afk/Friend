@@ -4730,11 +4730,12 @@ export class Manager implements HostExtension {
   }
   private unstartedHandoff(t: Assignment): UnstartedHandoff | undefined {
     const blocked = this.holdingHandoff(t);
-    if (!blocked || blocked.hold.cause === 'changed') return;
+    if (!blocked) return;
     const {sources,hold} = blocked;
+    if (hold.cause === 'changed') return;
     if (hold.cause === 'failed' && !sources.some(source =>
-        source.status === 'failed' && source.personalReview?.status === 'failed' && !source.wake &&
-        !source.pendingRejection || this.unstartedHandoffCause(source)==='failed')) return;
+        (source.status === 'failed' && source.personalReview?.status === 'failed' && !source.wake &&
+        !source.pendingRejection) || this.unstartedHandoffCause(source)==='failed')) return;
     if (hold.cause === 'declined' && sources.some(source => source.status !== 'done' &&
         this.unstartedHandoffCause(source)!=='declined')) return;
     // Each launched source still has to pass deliveryMember with a real run
@@ -4768,7 +4769,7 @@ export class Manager implements HostExtension {
         });
       const files = tasks[0].dependency!.inputs.map(input => input.path).join('、');
       decisions.publish({
-        ownerId,matterId:tasks[0].matterId,
+        ownerId,matterId:tasks[0].matterId,current,
         key:'handoff:'+sourceKey+':'+createHash('sha256').update(JSON.stringify(expected)).digest('hex'),
         title:'前置版本需要核对，后续分工尚未开始',
         detail:shorten('交接文件「'+files+'」与已验收记录无法对应。请先核对原项目。恢复原版本后可以重新核对，匹配时才会交接。结束等待会保留所有文件。涉及分工：'+

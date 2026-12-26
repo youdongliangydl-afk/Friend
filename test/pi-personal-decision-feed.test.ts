@@ -93,10 +93,15 @@ test('persistent failure stops automatic retries and preserves a manual way to r
 });
 
 test('a stopped owner read and an explicitly superseded read cannot publish late counts', async (t) => {
-  const oldResult = Promise.withResolvers<{ count: number }>();
+  function delayedCount() {
+    let resolve!: (result: { count: number }) => void;
+    const promise = new Promise<{ count: number }>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+  const oldResult = delayedCount();
   const old = fixture(t, { op: 'decisionCount', ownerId: 'old-owner' }, () => oldResult.promise);
   old.reader.close();
-  const pendingResult = Promise.withResolvers<{ count: number }>();
+  const pendingResult = delayedCount();
   let first = true;
   const current = fixture(t, { op: 'decisionCount', ownerId: 'new-owner' }, () => {
     if (!first) return Promise.resolve({ count: 1 });

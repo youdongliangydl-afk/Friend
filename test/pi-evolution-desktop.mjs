@@ -51,6 +51,7 @@ const scenarios = [
   ['joint-delivery-conflict','delivery-workflow','--conflict'],
   ['joint-delivery-restart-sent','delivery-workflow','--restart-sent'],
   ['joint-delivery-restart-adopted','delivery-workflow','--restart-adopted'],
+  ['delivery-edit','delivery-edit'],
   ['delivery-quiet-repair','delivery-repair'],
   ['delivery-failure','delivery-repair','--terminal-failure'],
   ['delivery-recheck','delivery-repair','--late-change'],
