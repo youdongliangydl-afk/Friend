@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { DeliverySource } from './delivery';
+import { sameJointVersion, unacceptedSteps } from './joint-delivery-result';
 import { reviewPresentation } from './personal-failure';
 import { provesPriority, type PriorityDeliveryProof } from './delivery-journal';
 import { safeReadTargetPath, type Message, type QueueItem, type Task } from './shared';
@@ -73,7 +74,7 @@ export interface PersonalDeliveryReport {
 export type PersonalDeliveryOutcome = 'done' | 'partial' | 'failed';
 
 export function personalDeliveryOutcome(report: PersonalDeliveryReport): PersonalDeliveryOutcome {
-  const failed = report.items.filter((item) => item.status === 'failed').length;
+  const failed = report.items.filter((item) => item.status === 'failed').length + unacceptedSteps(report).size;
   if (report.unstarted?.length) return failed === report.items.length ? 'failed' : 'partial';
   return failed === 0 ? 'done' : failed === report.items.length ? 'failed' : 'partial';
 }
@@ -172,21 +173,20 @@ function pairSummary(report: PersonalDeliveryReport) {
   const first = report.items.find((item) => item.delivery?.role === 'build');
   const checker = report.items.find((item) => item.delivery?.role === 'check');
   const plan = first?.delivery;
-  if (!plan || !checker || !first || report.items.length !== 2 ||
-      !first.matterId || checker.matterId!==first.matterId || first.taskId===checker.taskId ||
-      first.sessionId===checker.sessionId || !plan.id || report.items.some((item) =>
-        item.delivery?.id !== plan.id || item.delivery.version !== plan.version ||
-        JSON.stringify(item.delivery.required)!==JSON.stringify(plan.required) ||
-        JSON.stringify(item.delivery.priority)!==JSON.stringify(plan.priority) ||
-        JSON.stringify(item.delivery.excluded)!==JSON.stringify(plan.excluded))) return;
+  if (!plan || !checker || !first || report.items.length !== 2 || !sameJointVersion(first, checker)) return;
   const outcome = personalDeliveryOutcome(report);
   const names = plan.required.join('、');
   const introduction = outcome === 'done'
     ? '第 ' + plan.version + ' 版已交付 ' + names + '，独立核验通过。'
-    : outcome === 'failed' ? '本次交付未完成。' : '本次交付部分完成。';
-  const details = [...new Set(report.items.map((item) =>
-    (outcome === 'done' ? '' : item.title + (item.status === 'failed' ? ' · 未通过' : ' · 已通过') + '\n\n') +
-      reviewPresentation(item, true).summary.trim()).filter(Boolean))];
+    : '本次交付未完成。第 ' + plan.version + ' 版 ' + names + ' 未通过联合验收。';
+  const details = outcome === 'done'
+    ? [...new Set(report.items.map(item => item.summary.trim()).filter(Boolean))]
+    : [first,checker].map(item => {
+      const role = item === first ? '开发' : '独立测试';
+      return item.status === 'failed'
+        ? role + ' · 未通过\n\n' + reviewPresentation(item, true).summary.trim()
+        : role + ' · 分工已结束，未单独交付';
+    });
   const facts = plan.verified;
   const priorityDelivered = outcome === 'done' && facts &&
     provesPriority(plan.priorityProof, plan, report.delegationId, first);
@@ -255,13 +255,14 @@ function reportMessage(report: PersonalDeliveryReport): Message {
     partial: '本次交付部分完成。',
     failed: '本次交付未完成。',
   }[outcome];
+  const blocked = unacceptedSteps(report);
   const summaries = report.items.map((item) => {
-    if (item.status !== 'failed') return item.title + '\n\n' + item.summary;
+    if (item.status !== 'failed' && !blocked.has(item)) return item.title + '\n\n' + item.summary;
     const effects = item.effects ?? [];
     const paths = effects.map(({ path, kind }) => '    ' + (kind === 'remove' ? '已移除 ' : '已写入 ') + path);
     return [
-      item.title + ' · 未通过',
-      reviewPresentation(item, true).summary,
+      blocked.has(item) ? item.title + ' · 本版联合验收未通过' :
+        item.title + ' · 未通过\n\n' + reviewPresentation(item, true).summary,
       ...(paths.length ? ['已确认的文件变动', paths.join('\n')] : []),
     ].join('\n\n');
   });

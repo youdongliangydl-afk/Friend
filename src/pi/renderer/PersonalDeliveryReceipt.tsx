@@ -3,6 +3,7 @@ import { Markdown } from '../../renderer/ui';
 import type { ComponentProps } from 'react';
 import type { Task } from '../shared';
 import type { PersonalDeliveryReport } from '../personal-delivery';
+import { unacceptedSteps } from '../joint-delivery-result';
 import { reviewPresentation } from '../personal-failure';
 import type { ReceiptCard } from './assistant-desk';
 import type { PersonalDeliveryPresentation } from './personal-delivery-report';
@@ -32,8 +33,9 @@ export function ReportSources({ card, openSource }: {
 }
 
 export function ReviewNotes({ report }: { report: PersonalDeliveryReport }) {
+  const blocked = unacceptedSteps(report);
   return report.items.map(item => {
-    const { note } = reviewPresentation(item);
+    const note = blocked.has(item) ? item.summary : reviewPresentation(item).note;
     if (!note?.trim()) return null;
     return (
       <details className="pia-delivery-disclosure pia-delivery-note" key={item.taskId}>

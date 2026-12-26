@@ -1199,8 +1199,14 @@ export class DeliveryWorkflow {
   ready(t: Assignment) {
     if (!t.deliveryId) return true;
     const row = this.row(t);
-    if (!row || row.stopped || row.hold || row.members.some((m) => !this.current(row,m) ||
-        ['unknown','pending','sent','suspended'].includes(m.state))) return false;
+    if (!row || row.stopped || row.hold || row.members.length !== 2 ||
+        !row.members.some(m => m.role === 'build') || !row.members.some(m => m.role === 'check') ||
+        row.members.some(m => {
+          const task = this.current(row,m);
+          return !task || !m.runId || m.runId !== task.current || task.delegationId !== row.delegationId ||
+            (task.status === 'done' && m.state !== 'verified') ||
+            ['unknown','pending','sent','suspended'].includes(m.state);
+        })) return false;
     // An outdated archive cannot become verified evidence in a partial report either.
     if (row.archived.length && row.candidate &&
         outdatedDeliveryCheck(scope(row),row.candidate.version,row.check)) return false;
@@ -1313,6 +1319,10 @@ export class DeliveryWorkflow {
         return sync;
 
       const session = this.host.pi.catalog.sessions.get(task.sessionId);
+      // A new Work turn can be active before the previous task snapshot
+      // changes. Never project the prior verification over that activity.
+      if (session && active(session) && (task.status === 'done' || task.status === 'failed'))
+        return { ...sync, execution: { state: session.status === 'waiting' ? 'waiting' : 'running' } };
       if (task.status === 'failed' || task.status === 'stopped') {
         const reason = ownerText(taskResultSummary(task).trim()) || undefined;
         const state = task.status === 'failed' ? 'failed' : session?.status === 'interrupted' ? 'interrupted' : 'stopped';

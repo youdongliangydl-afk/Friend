@@ -1,3 +1,4 @@
+import { jointFailureLabel, rejectedJointVersion } from './joint-delivery-result';
 import type { Session, Snapshot, Task } from './shared';
 
 export type ProgressRow = {
@@ -176,6 +177,10 @@ function classifyManaged(task: Task, session: Session): Classification {
     };
   }
 
+  if ((task.status === 'failed' || (task.status === 'done' && session.status === 'idle' && !session.error)) &&
+      rejectedJointVersion(task.deliveryProgress)) return {
+    group: 'attention', statusLabel: jointFailureLabel, next: '查看本版未通过的原因', filesEligible: false,
+  };
   switch (task.status) {
     case 'running':
       if (session.status === 'failed') {
@@ -279,6 +284,9 @@ function classifyManaged(task: Task, session: Session): Classification {
       if (session.status !== 'idle' || (typeof session.error === 'string' && session.error.trim())) {
         return { group: 'attention', statusLabel: '状态待核对', next: '请在原会话核对错误信息', filesEligible: false };
       }
+      if (task.deliveryScoped && !task.deliveryProgress?.verified) return {
+        group: 'working', statusLabel: '待联合核验', next: '等待同一版交付完成核验', filesEligible: false,
+      };
       return { group: 'finished', statusLabel: '已完成', next: '', filesEligible: true };
 
     default:

@@ -85,7 +85,7 @@ function orderedDeliveryFiles(files: TaskFile[], scope: Scope) {
 }
 
 export function personalDeliveryPresentation(report: PersonalDeliveryReport, cards: ReceiptCard[]): PersonalDeliveryPresentation | undefined {
-  if (report.items.length !== 2 || cards.length !== 2) return;
+  if (report.unstarted?.length || report.items.length !== 2 || cards.length !== 2) return;
   const build = report.items.find((item) => item.delivery?.role === 'build');
   const check = report.items.find((item) => item.delivery?.role === 'check');
   const scope = build?.delivery;

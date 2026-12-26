@@ -1,3 +1,4 @@
+import { jointFailureLabel, rejectedJointVersion } from '../joint-delivery-result';
 import { useState } from 'react';
 import { deliveryEditText, type DeliveryEdit } from '../delivery-change';
 import type { Task } from '../shared';
@@ -58,6 +59,7 @@ export function DeliveryProgressView({ delivery, onOpenFile }: {
   onOpenFile: OpenFile;
 }) {
   const { priority, excluded, required, changes, outstanding, verified } = delivery;
+  const rejected = rejectedJointVersion(delivery);
   const failedStage = delivery.roles.some((role) => role.execution &&
     ['failed', 'stopped', 'interrupted'].includes(role.execution.state));
   const stageStatus = verified ? undefined : failedStage ? '未验收' : '待验收';
@@ -85,12 +87,14 @@ export function DeliveryProgressView({ delivery, onOpenFile }: {
       <ol className="pi-progress-roles" aria-label="分工执行状态">
         {delivery.roles.map(({ role, state, plan, issue, execution }) => {
           const executionLabel = execution && executionLabels[execution.state];
+          const receiptLabel = state !== 'verified' || verified ? receipt[state]
+            : rejected ? '分工已结束，' + jointFailureLabel : '待联合核验';
           const detail = execution?.reason || issue || plan;
           return (
             <li key={role} data-receipt={state} data-execution={execution?.state}>
               <span className="pi-progress-role">{role === 'check' ? '独立测试' : '开发'}</span>
               <span className="pi-progress-state">
-                <span>{receipt[state]}</span>{executionLabel && <span> · {executionLabel}</span>}
+                <span>{receiptLabel}</span>{executionLabel && <span> · {executionLabel}</span>}
               </span>
               {detail && <span className="pi-progress-plan">{detail}</span>}
             </li>

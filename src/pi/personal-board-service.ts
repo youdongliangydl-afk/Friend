@@ -1,4 +1,5 @@
 import { isArchivedDeliveryVersion } from './delivery-document';
+import { jointFailureLabel, rejectedJointVersion } from './joint-delivery-result';
 import type { DeliveryProgress } from './delivery-journal';
 import { isAbsolute, normalize } from 'node:path';
 import { buildLocalProgress, type ProgressRow } from './local-progress';
@@ -60,7 +61,7 @@ const OPS = {
 const THREAD_LIMIT = 40;
 const THREAD_TEXT_LIMIT = 4000;
 const THREAD_TOTAL_LIMIT = 48000;
-const CLOSED_LABELS = new Set(['执行失败', '执行中断', '已停止', '已中断', '已取消', '状态待核对']);
+const CLOSED_LABELS = new Set([jointFailureLabel, '执行失败', '执行中断', '已停止', '已中断', '已取消', '状态待核对']);
 
 function validId(value: unknown): value is string {
   return (
@@ -213,7 +214,8 @@ function mixedProgress(matter: BuiltMatter, snapshot: BoardSnapshot, hasDecision
     if (!task || task.sessionId !== value.sessionId || task.matterId !== matter.item.id) return {};
     const delivery = task.deliveryProgress;
     if (delivery) {
-      const ended = (bucket === 'closed' && (task.status === 'failed' || task.status === 'stopped')) ||
+      const ended = (bucket === 'closed' &&
+        (task.status === 'failed' || task.status === 'stopped' || rejectedJointVersion(delivery))) ||
         (bucket === 'done' && delivery.verified);
       if (!ended) closed.delete(delivery.id);
     } else if (bucket === 'active' && !task.deliveryScoped) {

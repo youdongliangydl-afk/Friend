@@ -3706,7 +3706,7 @@ test('A06/A09 restoring every item cannot release a shared-file decision or reus
   assert.equal(f.workflow.row(builder)?.version,3);
 });
 
-async function publishedPair(t: TestContext) {
+async function reviewablePair(t: TestContext) {
   const f = fixture(t);
   const items = ['JSON','CSV'];
   const {builder,checker} = await f.paired('给报表助手增加 JSON 和 CSV 导出',items);
@@ -3732,6 +3732,55 @@ async function publishedPair(t: TestContext) {
   f.finish(builder.sessionId);
   await verify();
   f.reviewWake();
+  return {...f,builder,checker,items,files,verify};
+}
+
+test('A10 a failed joint review cannot publish a verified half or use its previous run', async t => {
+  const f = await reviewablePair(t);
+  const { builder,checker } = f;
+  await f.inspect(builder);
+  await f.approve(builder);
+  await f.reject(checker,'无法验收本版。');
+  assert.equal(f.reports().length,0);
+  const member=f.workflow.row(builder)!.members.find(m=>m.taskId===builder.id)!;
+  const run=member.runId;
+  member.runId='prior-run';
+  f.finish(f.owner.id);
+  await nextTurn();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.reports().length,0,'a stale participant cannot enter the frozen report');
+  member.runId=run;
+  f.manager.reconcileDeliveries();
+  await nextTurn();
+  assert.equal(f.reports().length,1);
+  const [report]=f.reports();
+  assert.match(report.text,/^本次交付未完成[\s\S]+已写入 orders.json/);
+  assert.doesNotMatch(report.text,/已通过|部分完成/);
+  assert.equal(builder.status,'done','keep the review history');
+  assert.equal(checker.status,'failed');
+  assert.equal(f.workflow.summary(builder)?.verified,undefined);
+  const cards=reportCards(f.host.view(f.owner.id).messages,f.manager.list()).get(report.id);
+  assert.deepEqual(cards?.map(c=>c.status),['failed','failed']);
+  assert.ok(report.personalDelivery?.items.every(item=>!item.delivery?.verified));
+  const board = new PersonalBoardService(new LocalReviewStore(f.base), {
+    enabled: () => true,
+    snapshot: () => ({ assistantId: f.owner.id, sessions: f.host.catalog.list(), tasks: f.manager.list(), matters: [] }),
+    messages: id => f.host.view(id).messages,
+    reports: () => f.manager.personalFeedback(f.owner)?.reports ?? [],
+  });
+  const detail=board.handle({op:'detail',ownerId:f.owner.id,itemId:builder.matterId});
+  assert.ok(detail && 'reports' in detail);
+  assert.equal(detail.reports?.[0].outcome,'failed');
+  assert.equal(detail.item.phase,'closed');
+  assert.equal(detail.item.statusLabel,'联合验收未通过');
+  assert.equal(detail.reports?.[0].files.length,2);
+  assert.equal(detail.executions.flatMap(e=>e.files).length,0);
+  assert.equal(f.reports().length,1);
+});
+
+async function publishedPair(t: TestContext) {
+  const f = await reviewablePair(t);
+  const {builder,checker,items,files,verify} = f;
   await f.inspect(builder); await f.approve(builder);
   await f.inspect(checker); await f.approve(checker);
   f.finish(f.owner.id);

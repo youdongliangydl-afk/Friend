@@ -4091,7 +4091,7 @@ export function ReportLinks({
             ) : null}
             {status === 'failed' && files.length > 0 ? (
               <details className="pia-delivery-disclosure">
-                <summary>此前的文件快照 · {files.length} 份</summary>
+                <summary>{card.deliveryVersion ? '未通过验收的文件快照' : '此前的文件快照'} · {files.length} 份</summary>
                 {fileRows(card, files)}
               </details>
             ) : fileRows(card, files)}

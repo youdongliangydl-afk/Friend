@@ -163,6 +163,30 @@ test('interruption stays visible until a different, matching repair run starts',
   assert.match(f.render(), /查看保留副本：保留的草稿\.pdf/);
 });
 
+test('the board distinguishes a finished step from accepted delivery while its peer is active or failed', t => {
+  const f = fixture(t);
+  f.build.status = 'done';
+  f.developer.state = 'verified';
+  f.check.status = 'running';
+  f.sessions.get(f.check.sessionId)!.status = 'running';
+  assert.equal(f.list()[0].phase, 'active');
+  assert.doesNotMatch(f.render(), /已核验|已完成|已通过/);
+  f.sessions.get(f.check.sessionId)!.status = 'idle';
+  f.check.status = 'failed';
+  f.check.summary = '需修订页脚';
+  const item = f.list()[0];
+  assert.equal(item.phase, 'closed');
+  assert.equal(item.statusLabel, '联合验收未通过');
+  assert.equal(f.detail().deliveries?.[0]?.verified,undefined);
+  assert.equal(f.detail().executions.filter(run => run.statusLabel === '已完成').length,0);
+  assert.match(f.render(), /联合验收未通过/);
+  assert.match(f.render(), /需修订页脚/);
+  assert.doesNotMatch(f.render(), /已核验|部分完成|已通过/);
+  f.build.needsVerification = true;
+  assert.equal(f.list()[0].phase,'active');
+  assert.equal(f.list()[0].statusLabel,'待核对');
+});
+
 test('a completed and verified pair still looks done, but its old proof cannot label a new run', (t) => {
   const f = fixture(t);
   f.build.status = f.check.status = 'done';
@@ -190,6 +214,13 @@ test('a completed and verified pair still looks done, but its old proof cannot l
   assert.match(rendered,/class="pi-board-row-scope">第 2 版 · 已交付 PDF · 本版不含 Excel/);
   assert.equal(f.detail().deliveries?.[0]?.label, '已按本版要求核验');
   assert.match(f.render(), /1 条独立核验记录/);
+
+  f.sessions.get(f.build.sessionId)!.status = 'running';
+  assert.equal(f.workflow.summary(f.build)?.verified,undefined,'the old execution cannot verify active work');
+  assert.equal(f.list()[0].phase,'active');
+  assert.doesNotMatch(f.render(),/已核验|独立核验记录/);
+  f.sessions.get(f.build.sessionId)!.status = 'idle';
+  assert.equal(f.list()[0].phase,'done');
 
   f.check.current = 'new-check';
   f.check.status = 'running';

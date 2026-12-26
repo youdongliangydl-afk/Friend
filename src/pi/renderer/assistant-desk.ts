@@ -5,6 +5,7 @@ import {
   type DeliveryDifference,
   type DeliverySource,
 } from '../delivery';
+import { unacceptedSteps } from '../joint-delivery-result';
 import { personalDeliveryPresentation, type PersonalDeliveryPresentation } from './personal-delivery-report';
 
 export type TaskFile = Task['files'][number];
@@ -67,6 +68,7 @@ export function reportCards(messages: Message[], tasks: Task[]) {
           (task.projectParticipation && (task.projectParticipation.withdrawn || task.takeover));
       })) continue;
       const items: ReceiptCard[] = [];
+      const blocked = unacceptedSteps(report);
       for (const receipt of report.items) {
         const task = index.get(receipt.taskId);
         const status = receipt.status ?? 'done';
@@ -90,7 +92,7 @@ export function reportCards(messages: Message[], tasks: Task[]) {
           task: { ...task, title: receipt.title },
           runId: receipt.runId,
           ...(receipt.delivery && {deliveryVersion:receipt.delivery.version}),
-          status,
+          status: blocked.has(receipt) ? 'failed' : status,
           files,
           readSources: receipt.readSources,
         });

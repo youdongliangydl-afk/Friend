@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../src/pi/personal-delivery';
 import type { Message, Task } from '../src/pi/shared';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
-import { personalConversation } from '../src/pi/personal-delivery';
+import { unacceptedSteps } from '../src/pi/joint-delivery-result';
+import { personalConversation, personalDeliveryOutcome } from '../src/pi/personal-delivery';
 import { PersonalDeliveryReceipt, PersonalDeliveryTaskLinks, ReviewNotes } from '../src/pi/renderer/PersonalDeliveryReceipt';
 import type { DeliveryProgress } from '../src/pi/delivery-journal';
 import { DeliveryProgressView } from '../src/pi/renderer/DeliveryProgressView';
@@ -70,6 +71,66 @@ test('failed report notes from an earlier version stay traceable without overrid
   assert.equal(JSON.stringify(report), saved);
 });
 
+for (const failedRole of ['build', 'check'] as const) test(
+  'A14 a rejected joint version has no independently accepted half · ' + failedRole, () => {
+    const { report, build, check, tasks } = fixture();
+    const rejected = failedRole === 'check' ? check : build;
+    const other = rejected === check ? build : check;
+    rejected.status = 'failed';
+    tasks.find(task => task.id === rejected.taskId)!.runs[0].status = 'failed';
+    rejected.summary = '本版存在唯一问题。';
+    other.summary = '仍然保留这段分工说明。';
+    delete rejected.delivery!.verified;
+    delete other.delivery!.verified;
+    const historic = JSON.stringify(report);
+    const project = () => personalConversation([], { quietRequests: new Set(), reports: [report] }).messages[0];
+    assert.equal(personalDeliveryOutcome(report), 'failed');
+    const message = project();
+    assert.match(message.text, /^本次交付未完成[\s\S]+第 2 版[\s\S]+PDF/);
+    assert.match(message.text, /本版存在唯一问题/);
+    assert.doesNotMatch(message.text, /已通过|部分完成|仍然保留这段分工说明/);
+    const cards = reportCards([message],tasks).get(report.id)!;
+    assert.deepEqual(cards.map(card => card.status), ['failed','failed']);
+    assert.equal(cards.find(card => card.task.id === build.taskId)!.files.length,4);
+    assert.ok(cards.every(card => !card.presentation));
+    const notes = renderToStaticMarkup(createElement(ReviewNotes,{ report }));
+    assert.match(notes, /仍然保留这段分工说明/);
+    assert.doesNotMatch(notes, / open[=>]/);
+    assert.equal(JSON.stringify(report),historic);
+    assert.deepEqual(project(),message);
+
+    const ordinary = { ...other, taskId:'independent', runId:'third', sessionId:'side', delivery:undefined,
+      title:'独立需求', summary:'第三项交付达标。', files:[] };
+    report.items.push(ordinary);
+    assert.equal(personalDeliveryOutcome(report), 'partial');
+    assert.match(project().text,/本次交付部分完成[\s\S]+第三项交付达标/);
+    assert.doesNotMatch(project().text,/仍然保留这段分工说明/);
+  });
+
+test('only the matching failed version is withheld in a delegation with separate results', () => {
+  const { report, build, check } = fixture();
+  check.status = 'failed';
+  const another = fixture();
+  for (const item of another.report.items) {
+    item.taskId += '-other';
+    item.sessionId += '-other';
+    item.runId += '-other';
+    item.delivery!.id = 'separate-delivery';
+  }
+  report.items.push(...another.report.items);
+  assert.deepEqual([...unacceptedSteps(report)],[build]);
+  assert.equal(personalDeliveryOutcome(report),'partial');
+  for (const patch of [
+    { delivery: { ...check.delivery!, version: 3 } },
+    { delivery: { ...check.delivery!, required: ['CSV'] } },
+    { delivery: { ...check.delivery!, role: 'build' as const } },
+    { sessionId: build.sessionId }, { runId: build.runId }, { matterId: 'separate' },
+  ]) {
+    const isolated = { ...report,items:[build,{...check,...patch}] };
+    assert.equal(unacceptedSteps(isolated).size,0);
+  }
+});
+
 test('a published pair keeps its frozen scope, direct answer, hard limitations, links, and PDF snapshot', () => {
   const { message, tasks, build, check } = fixture();
   const originalText = message.text;
@@ -111,6 +172,10 @@ test('a published pair keeps its frozen scope, direct answer, hard limitations, 
 test('compact rendering requires a complete pair with matching matter, run, frozen scope, and evidence', () => {
   const changes: ((data: ReturnType<typeof fixture>) => void)[] = [
     ({ report }) => { report.items.pop(); },
+    ({ report, tasks }) => {
+      tasks.push({ ...tasks[0], id:'later', sessionId:'future', status:'stopped', files:[], runs:[] });
+      report.unstarted = [{ taskId: 'later', sessionId:'future', matterId: 'matter', title:'后续', reason:'failed' }];
+    },
     ({ check }) => { check.delivery!.role = 'build'; },
     ({ check, tasks }) => { check.matterId = tasks[1].matterId = 'another-matter'; },
     ({ check }) => { check.delivery!.version = 1; },

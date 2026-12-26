@@ -69,6 +69,7 @@ import {
 import { sessionMode } from './session-thinking';
 import { thinkingMode } from './model-config';
 import { deliveryMaterial } from '../desktop/composer-materials';
+import { rejectedJointVersion } from './joint-delivery-result';
 import { taskResultSummary } from './personal-failure';
 import { confirmedDeliveryEffects, PersonalDeliveryStore, type PersonalDeliveryItem, type UnstartedHandoff } from './personal-delivery';
 import { declinesTemplate, requestedTemplateKind, type CollaborationKind } from './personal-collaboration-contract';
@@ -576,7 +577,8 @@ export class Manager implements HostExtension {
         !!this.matters.get(this.managerId,t.matterId)?.projects.includes(t.workspace) &&
         (!this.projectAccess || this.projectAccess.permitted(this.managerId,t.workspace)),
       verified:(t) => !active(this.host.catalog.get(t.sessionId)) && !t.takeover &&
-        !this.host.catalog.get(t.sessionId).quota && this.deliveryReady(t,false),
+        !this.host.catalog.get(t.sessionId).quota && this.deliveryReady(t,false) &&
+        (!t.deliveryId || !!this.workflow.summary(t)?.verified),
       message:(sessionId,version) => this.host.view(sessionId).messages.find((m) => m.id === version),
       archive:(sessionId,version) => readArchivedDelivery(this.db,sessionId,version),
     });
@@ -1051,7 +1053,9 @@ export class Manager implements HostExtension {
     });
   }
   private facts(t: Assignment): Task {
-    const summary = taskResultSummary(t);
+    const deliveryProgress = t.deliveryId ? this.workflow.summary(t) : undefined;
+    const summary = t.status === 'done' && rejectedJointVersion(deliveryProgress)
+      ? '分工已结束，本版联合验收未通过。' : taskResultSummary(t);
     const rule = this.schedules.describe(t.id);
     const pending = this.host.pending(t.sessionId);
     return {
@@ -1062,7 +1066,7 @@ export class Manager implements HostExtension {
       } }),
       currentRunId: t.current,
       ...(t.dependency && {dependencyState:t.dependency.state}),
-      ...(t.deliveryId && { deliveryScoped: true, deliveryProgress: this.workflow.summary(t) }),
+      ...(t.deliveryId && { deliveryScoped: true, deliveryProgress }),
       matterId: t.matterId,
       ...(t.creator && { creatingTool: true, createdTools: t.lastCreation?.evidence }),
       ...(t.executionDate && { executionDate: t.executionDate }),
@@ -1092,7 +1096,7 @@ export class Manager implements HostExtension {
       pending,
       files: t.deliveryId ? t.files.filter((f) => isArchivedDeliveryVersion(f.version)) : t.files,
       runs: summary === t.summary ? t.runs : t.runs.map(run =>
-        run.id === t.current && run.status === 'failed' ? { ...run, summary } : run),
+        run.id === t.current && run.status === t.status ? { ...run, summary } : run),
       schedule: rule?.description,
       paused: rule?.paused,
       next: rule?.nextRunAt,
@@ -1261,11 +1265,15 @@ export class Manager implements HostExtension {
         run.sessionId === t.sessionId && run.delegationId === delegationId)
     )
       return;
-    if (status === 'failed' && this.failureMessages(t, this.host.view(t.sessionId).messages).some(
-      (message) => message.outcome === 'unknown' || message.projectChange?.status === 'unknown',
-    ))
-      return;
+    const progress = t.deliveryId && status === 'done' ? this.workflow.summary(t) : undefined;
+    const rejected = rejectedJointVersion(progress);
+    if (t.deliveryId && status === 'done' && !progress?.verified && !rejected) return;
     const { authority, delegationId: reviewedDelegation, ...item } = receipt;
+    if (status === 'failed' || rejected) {
+      const current = this.failureMessages(t, this.host.view(t.sessionId).messages);
+      if (current.some(m => m.outcome === 'unknown' || m.projectChange?.status === 'unknown')) return;
+      if (rejected) item.effects = confirmedDeliveryEffects(current);
+    }
     if (status==='done' && t.dependency?.state==='pinned') {
       const {inputs,pins} = t.dependency;
       if (!pins?.length || pins.length !== inputs.length || pins.some((pin,i) => pin.taskId !== inputs[i].taskId)) return;
@@ -1281,8 +1289,8 @@ export class Manager implements HostExtension {
     if (row && role) item.delivery = {
       id:row.id,version:row.version,role,required:row.required,priority:row.priority,
       excluded:row.excluded,retained:row.retained.length,
-      verified:status === 'done' ? this.workflow.summary(t)?.verified : undefined,
-      ...(status === 'done' && role === 'build' && { priorityProof: this.workflow.priorityProof(t) }),
+      verified:progress?.verified,
+      ...(progress?.verified && role === 'build' && { priorityProof: this.workflow.priorityProof(t) }),
     };
     return item;
   }
