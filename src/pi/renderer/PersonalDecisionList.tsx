@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import type { PersonalDecision, PersonalDecisionResponse, PersonalDecisionResult } from '../personal-board-contract';
 import { errorText, personalTasksApi } from './personal-bridge';
-import { useDecisionRead } from './personal-decision-feed';
+import { countPendingDecisions, type PersonalDecisionFeed } from './personal-decision-feed';
 
 type Action = PersonalDecisionResponse | 'revealProject' | 'stopChecking';
 type Submit = (decision: PersonalDecision, response?: Action) => Promise<PersonalDecisionResult>;
@@ -106,7 +106,7 @@ function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit
 
 export function DecisionCards({ decisions, submit }: { decisions: PersonalDecision[]; submit: Submit }) {
   if (!decisions.length) return null;
-  const count = decisions.filter((decision) => decision.state !== 'uncertain' || decision.canCheck).length;
+  const count = countPendingDecisions(decisions);
   const label = count ? `待我处理 ${count}` : '待核实决定';
   return (
     <section className="pi-board-decisions" aria-label={label}>
@@ -118,8 +118,7 @@ export function DecisionCards({ decisions, submit }: { decisions: PersonalDecisi
   );
 }
 
-export function PersonalDecisionList({ ownerId }: { ownerId: string }) {
-  const { result, reload, error } = useDecisionRead('decisions', ownerId);
+export function PersonalDecisionList({ ownerId, feed }: { ownerId: string; feed: PersonalDecisionFeed }) {
   async function submit(decision: PersonalDecision, response?: Action) {
     const api = personalTasksApi();
     if (!api) throw Error('个人事项的决定入口暂不可用。');
@@ -130,14 +129,16 @@ export function PersonalDecisionList({ ownerId }: { ownerId: string }) {
       return response ? await api({ op: 'resolveDecision', ...request, response })
         : await api({ op: 'checkDecision', ...request });
     } finally {
-      void reload();
+      feed.reload();
     }
   }
-  if (error) return (
-    <div className="pi-board-decision-error">
-      <p>待处理决定读取失败。{error}</p>
-      <button type="button" className="pi-button" onClick={() => void reload()}>重试</button>
-    </div>
+  if (feed.status === 'unavailable') return (
+    <section className="pi-board-decisions" aria-label="待处理决定暂不可用">
+      <p className="pi-board-hint">待处理决定暂不可用。</p>
+      <div><button type="button" className="pi-button" onClick={feed.reload}>重试</button></div>
+    </section>
   );
-  return <DecisionCards decisions={result?.decisions ?? []} submit={submit} />;
+  if (feed.status === 'loading' || !feed.decisions)
+    return <p className="pi-board-hint">正在读取待处理决定…</p>;
+  return <DecisionCards decisions={feed.decisions} submit={submit} />;
 }

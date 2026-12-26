@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import type { WorkExecutionLink } from '../personal-board-contract';
 import { LocalDeskAux } from './LocalDeskAux';
 import { PersonalDecisionList } from './PersonalDecisionList';
+import type { PersonalDecisionFeed } from './personal-decision-feed';
 import { ProjectFollowupSettings } from './ProjectFollowupSettings';
 import { PersonalCollaborationPanel } from './PersonalCollaborationPanel';
 import { holdPreview, personalMutationRequest } from './local-desk-model';
@@ -34,6 +35,7 @@ import './personal-task-board.css';
 
 type Props = {
   ownerId: string;
+  decisionFeed: PersonalDecisionFeed;
   onNewMatter: () => void;
   onMainChat: () => void;
   onOpenWork: (link: WorkExecutionLink, from: Omit<BoardEntry, 'request'>, current: () => boolean) => Promise<void>;
@@ -51,7 +53,7 @@ type SnapshotState = BoardSnapshotView & { sourceId: string; path: string; versi
  * re-validates for this owner; nothing is taken from the global snapshot, and a late
  * answer can never land on a newer selection. The linked Work execution is checked afresh.
  */
-export function PersonalTaskBoard({ ownerId, onNewMatter, onMainChat, onOpenWork, onOpenSource, onOpenReport, entry }: Props) {
+export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainChat, onOpenWork, onOpenSource, onOpenReport, entry }: Props) {
   const [state, dispatch] = useReducer(boardReducer, undefined, initialBoardState);
   const [snapshot, setSnapshot] = useState<SnapshotState>();
   const [entryNotice, setEntryNotice] = useState('');
@@ -419,7 +421,7 @@ export function PersonalTaskBoard({ ownerId, onNewMatter, onMainChat, onOpenWork
 
   return (
     <div className="pi-board" onKeyDown={onKeyDown}>
-      {state.view === 'list' && <PersonalDecisionList ownerId={ownerId} />}
+      {state.view === 'list' && <PersonalDecisionList ownerId={ownerId} feed={decisionFeed} />}
       {state.view === 'list' && (
         <BoardListView
           status={state.list.status}

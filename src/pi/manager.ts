@@ -3203,6 +3203,19 @@ export class Manager implements HostExtension {
     }
   }
 
+  private projectQuestionMatter(ownerId: string, request: ProjectRequest): MatterScope | undefined {
+    const matterId = request.matterId;
+    if (!matterId || !this.projectAccess) return;
+    const original = this.matters.binding(request.requestId);
+    const current = this.matters.scope(ownerId,matterId);
+    if (!current || original?.owner !== ownerId || original.matterId !== matterId ||
+        JSON.stringify(original.scope) !== JSON.stringify(current) ||
+        JSON.stringify(request.matterProjects) !== JSON.stringify(current.projects) ||
+        [...this.records.values()].some(task => task.matterId === matterId &&
+          (this.privateProjectAssignment(task) || this.decisionTargetExcluded?.(ownerId,task.sessionId)))) return;
+    return current;
+  }
+
   /** A dead worker cannot receive an answer. Restore the decision only. A new
    * turn requires an explicit answer and proof that no prior effect can be replayed. */
   private restoreProjectQuestion(ownerId: string) {
@@ -3211,13 +3224,19 @@ export class Manager implements HostExtension {
     const owner = this.host.catalog.sessions.get(ownerId);
     if (!decisions || !q || !owner || active(owner)) return;
     const dismiss = () => this.projectRequests.dismiss(ownerId,q.questionId);
-    if (!this.host.catalog.has(q.followupId,ownerId))
+    const matterId = this.projectRequests.get(ownerId,q.requestId)?.matterId;
+    if (!this.host.catalog.has(q.followupId,ownerId)) {
+      // An interrupted continuation may have saved the matter binding before the host admitted the message.
+      if (matterId && this.projectRequests.resumed(ownerId).has(q.followupId))
+        this.matters.unbind(ownerId,q.followupId,matterId);
       this.projectRequests.discardUnadmitted(ownerId,q.followupId);
+    }
     const current = () => {
       const request = this.projectRequests.get(ownerId,q.requestId);
       const session = this.host.catalog.sessions.get(ownerId);
       return !this.closed && !this.resetting && this.assistantEnabled && this.managerId === ownerId &&
         session?.kind === 'assistant' && !session.archived && request?.status === 'ready' &&
+        request.matterId === matterId && (!matterId || !!this.projectQuestionMatter(ownerId,request)) &&
         this.projectRequests.suspended(ownerId)?.questionId === q.questionId &&
         this.projectRequests.latest(ownerId,q.requestId) &&
         !request.revoked?.includes(q.target.path) && this.projectCandidateCurrent(session,q.target,request.matterProjects) &&
@@ -3234,7 +3253,7 @@ export class Manager implements HostExtension {
         return;
       }
       decisions.publish({
-        ownerId, key:JSON.stringify(['question-receipt',q.questionId]),
+        ownerId, matterId, key:JSON.stringify(['question-receipt',q.questionId]),
         title:q.title, choices:[], initialState:'uncertain', current,
         detail:'已记录你的答复，尚未确认原会话是否收到。核对只读取已有记录，不会再次发送。',
         resolve:() => { throw Error('旧回答只能核对是否送达，无法再次提交。'); },
@@ -3248,16 +3267,22 @@ export class Manager implements HostExtension {
     }
     const recover = () => {
       const request = this.projectRequests.get(ownerId,q.requestId);
-      if (!q.readOnly || !request || request.matterId || this.host.catalog.queue(ownerId).length ||
+      if (!q.readOnly || !request || this.host.catalog.queue(ownerId).length ||
           this.host.pending(ownerId).length || active(owner) || owner.quota ||
           [...this.records.values()].some(t => t.delegationId === q.requestId)) return;
-      const source = this.host.projectQuestionSource(ownerId,q.requestId,q.entryId,q.callId);
-      if (source?.readOnly && projectInputDigest(source.text) === request.inputDigest) return source.text;
+      const scope = matterId ? this.projectQuestionMatter(ownerId,request) : undefined;
+      if (matterId && (!scope || scope.projects?.length !== 1 || scope.projects[0] !== q.target.path ||
+          q.target.source !== 'matter' || scope.references.length || this.matters.creation(q.requestId))) return;
+      const source = this.host.projectQuestionSource(ownerId,q.requestId,q.entryId,q.callId,matterId);
+      if (!source?.readOnly || projectInputDigest(source.text) !== request.inputDigest) return;
+      if (scope && [source.text,scope.goal].some(text =>
+        projectReplyMode(text) === 'files' || requestedSourceFiles(text,text).length)) return;
+      return source.text;
     };
     const original = recover();
     const choices = (original ? q.options ?? [] : []).map((label,index) => ({id:'answer-'+index,label}));
     decisions.publish({
-      ownerId, key:JSON.stringify(['restored-question',q.requestId,q.questionId]),
+      ownerId, matterId, key:JSON.stringify(['restored-question',q.requestId,q.questionId]),
       title:q.title, choices, allowReject:true, allowSupplement:!!original, current,
       detail: original
         ? '此前的会话因退出中断。提交答复后，将在同一项目继续原交办。原交办为「'+shorten(original,1700)+'」。'
@@ -3274,12 +3299,13 @@ export class Manager implements HostExtension {
         const resumed: ProjectRequest = {
           ownerId, requestId:q.followupId, status:'ready', inputDigest:projectInputDigest(original),
           candidates:[q.target], selected:q.target, target:q.target.path,
+          ...(matterId && {matterId,matterProjects:[q.target.path]}),
         };
         this.projectRequests.linkResumption(ownerId,q.followupId,previous);
         const replies = [...(q.previous ?? []),{question:q.title,answer}];
         this.panelFacts = {ownerId,requestId:q.followupId,replies};
         try {
-          this.submitInput({id:ownerId,type:'send',requestId:q.followupId,mode:'steer',text:original},
+          this.submitInput({id:ownerId,type:'send',requestId:q.followupId,mode:'steer',text:original,matterId},
             false,resumed,replies);
         } catch (error) {
           if (this.host.catalog.has(q.followupId,ownerId)) { dismiss(); return 'uncertain'; }
@@ -3304,9 +3330,12 @@ export class Manager implements HostExtension {
     if (!requestId || !project || this.host.catalog.internal(requestId,ownerId)) return false;
     if (project.status === 'cancelled') return 'superseded';
     if (project.status !== 'ready') return false;
-    const target = project.selected ?? project.candidates.find(c =>
-      c.source === 'default' && c.path === project.defaultPath);
-    if (!target) return project.defaultPath && project.revoked?.includes(project.defaultPath) ? 'superseded' : false;
+    const matterPath = project.matterProjects?.length === 1 ? project.matterProjects[0] : undefined;
+    const target = project.selected ?? (matterPath
+      ? project.candidates.find(c => c.source === 'matter' && c.path === matterPath)
+      : project.candidates.find(c => c.source === 'default' && c.path === project.defaultPath));
+    if (!target) return matterPath || (project.defaultPath && project.revoked?.includes(project.defaultPath))
+      ? 'superseded' : false;
     if (!authored || project.inputDigest !== projectInputDigest(authored) ||
         this.host.pending(ownerId).some(other => other !== question && this.panelQuestions.has(other)))
       return 'superseded';
@@ -3319,6 +3348,8 @@ export class Manager implements HostExtension {
         !!owner && !owner.archived && owner.kind === 'assistant' && !this.host.stopping(ownerId) &&
         this.host.currentRequestId(ownerId) === requestId && activeRequest?.status === 'ready' &&
         activeRequest.inputDigest === project.inputDigest && !activeRequest.revoked?.includes(target.path) &&
+        activeRequest.matterId === project.matterId &&
+        (!activeRequest.matterId || !!this.projectQuestionMatter(ownerId,activeRequest)) &&
         this.projectCandidateCurrent(owner,target,activeRequest.matterProjects);
     };
     if (!authorized()) return 'superseded';
@@ -3367,7 +3398,7 @@ export class Manager implements HostExtension {
     if (ticket) {
       this.panelQuestions.add(question);
       if (entryId) {
-        const source = this.host.projectQuestionSource(ownerId,requestId,entryId,question.callId);
+        const source = this.host.projectQuestionSource(ownerId,requestId,entryId,question.callId,project.matterId);
         this.projectRequests.suspend(ownerId,{requestId,entryId,questionId:question.id,
           title:question.title,options:question.options,callId:question.callId,target,
           previous:this.panelFacts?.ownerId === ownerId && this.panelFacts.requestId === requestId

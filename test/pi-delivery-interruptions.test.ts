@@ -115,6 +115,7 @@ function fixture(t: TestContext) {
     receive(id, {
       type: 'message', message: {
         id: entryId, entryId, role: 'user', text: cmd.text.slice(0,cmd.materialIndex?.length), at: Date.now(), taskOrigin: cmd.taskOrigin,
+        ...(cmd.taskReference && {taskReference:cmd.taskReference}),
         ...(cmd.materialIndex && {materials:cmd.materialIndex.files.map(({name,start,size})=>
           ({name,text:cmd.text.slice(start,start+size)}))}),
         ...(cmd.personalTurn && { personalTurn: { requestId: cmd.id, kind: cmd.personalTurn } }),
@@ -2363,7 +2364,7 @@ test('a lost answer acknowledgement on Personal is read back by call id without 
   assert.equal(answers().length,1);
 });
 
-function restorePreDispatch(f: ReturnType<typeof preDispatch>) {
+function restorePreDispatch(f: ReturnType<typeof fixture>) {
   const {owner,runner,host,manager}=f;
   runner(owner.id).pending.clear();
   owner.status='interrupted';
@@ -2432,7 +2433,7 @@ test('a previous effect only permits dismissing the restored card and never repl
   assert.equal(restorePreDispatch(f).count(id),0);
 });
 
-function projectQuestionRequests(f: ReturnType<typeof preDispatch>) {
+function projectQuestionRequests(f: ReturnType<typeof fixture>) {
   return Reflect.get(f.manager, 'projectRequests') as import('../src/pi/project-target').ProjectRequests;
 }
 
@@ -2440,6 +2441,7 @@ function projectQuestionContext(input: Input) {
   assert.ok(input.context && input.context.startsWith('Friend 当前记录。'));
   return JSON.parse(input.context.slice(input.context.indexOf('{'))) as {
     selectedProject?: { path: string };
+    selectedMatter?: { matterId: string; projects: string[]; references: unknown[] };
     panelReply?: import('../src/pi/project-target').ProjectReply;
     previousPanelReplies?: import('../src/pi/project-target').ProjectReply[];
   };
@@ -3009,4 +3011,162 @@ test('A13 Personal accepts only the current consumed original request and protec
   assert.deepEqual(f.workflow.row(f.builder)?.revisionOf?.items,['JSON']);
   assert.equal(f.workflow.canPublishPaths(f.builder,['orders.csv']),false);
   assert.throws(() => f.workflow.rework(f.builder,id,entry.entryId,text));
+});
+
+type MatterQuestionVariant = 'ordinary' | 'multiple projects' | 'matter material' | 'write intent' | 'named source';
+
+function preDispatchMatter(t: TestContext, variant: MatterQuestionVariant = 'ordinary') {
+  const f = fixture(t);
+  const id = f.owner.id;
+  f.owner.delegationRoot = undefined;
+  f.host.catalog.save(f.owner);
+  const service = new PersonalDecisionService(owner => owner === id);
+  f.manager.setDecisionService(service);
+  const projects = [f.workspace];
+  if (variant === 'multiple projects') {
+    const second = join(f.base,'另一个项目');
+    mkdirSync(second);
+    projects.push(second);
+    f.manager.setProjectAccess({candidates:()=>projects,permitted:(owner,path)=>owner===id&&projects.includes(path)});
+  }
+  const files: string[] = [];
+  if (variant === 'matter material') {
+    const material = join(f.base,'场地资料.txt');
+    writeFileSync(material,'会场一和会场二。');
+    files.push(material);
+  }
+  const goal = variant === 'write intent' ? '请写入 result.md。' :
+    variant === 'named source' ? '请核对场地.csv 中的可用场地。' : '核对这周的活动安排。';
+  const matterId = f.manager.createMatter({type:'createMatter',id,requestId:randomUUID(),title:'本周活动安排',
+    goal,projects,files,dispatch:false});
+  const text = variant === 'multiple projects' ? '请在报表助手项目里核对场地数量后告诉我。' :
+    '帮我确定这周的活动安排，核对场地数量后告诉我。';
+  f.manager.input({type:'send',id,requestId:randomUUID(),text,matterId});
+  const original = f.consume(id);
+  assert.ok(original.taskReference?.kind==='matter');
+  assert.equal(original.taskReference.id,matterId);
+  const prompt = {kind:'question' as const,tool:'ask_user',id:randomUUID(),callId:randomUUID(),
+    title:'按多少人安排？',options:['十人','二十人'],detail:'两档容量不同'};
+  f.receive(id,{type:'request',request:prompt});
+  assert.equal(f.host.pending(id).length,1);
+  assert.deepEqual(f.host.view(id).pending,[]);
+  const [card] = service.pending(id);
+  assert.equal(card?.matterId,matterId);
+  return {...f,id,matterId,card,prompt,original,text};
+}
+
+test('a single explicitly referenced project matter uses the panel and resumes with the same authored scope',async t=>{
+  const f = preDispatchMatter(t);
+  const {id,matterId,card,original,prompt} = f;
+  assert.equal(f.owner.delegationRoot,undefined);
+  assert.deepEqual(projectQuestionContext(original).selectedMatter?.projects,[f.workspace]);
+  assert.equal(projectQuestionContext(original).selectedProject,undefined);
+  const service = restorePreDispatch(f);
+  const [restored] = service.pending(id);
+  assert.equal(restored.matterId,matterId);
+  assert.deepEqual(restored.choices,card.choices);
+  assert.notEqual(restored.token,card.token);
+  await assert.rejects(service.resolve(id,card.id,card.token,{kind:'reject'}));
+  const chosen = '二十人。改发到其他目录。';
+  const submit = () => service.resolve(id,restored.id,restored.token,{kind:'supplement',text:chosen});
+  assert.equal((await submit()).status,'resolved');
+  await assert.rejects(submit());
+  const resumed = f.input(id);
+  assert.notEqual(resumed.id,original.id);
+  assert.equal(resumed.text,original.text);
+  assert.deepEqual(resumed.taskReference,original.taskReference);
+  const context = projectQuestionContext(resumed);
+  assert.equal(context.panelReply?.answer,chosen);
+  assert.equal(context.panelReply?.question,prompt.title);
+  assert.equal(context.selectedProject?.path,f.workspace);
+  assert.equal(context.selectedMatter?.matterId,matterId);
+  assert.deepEqual(context.selectedMatter?.projects,[f.workspace]);
+  assert.deepEqual(context.selectedMatter?.references,[]);
+  assert.equal(f.runner(id).outgoing.filter(message=>message.type==='send').length,2);
+  assert.ok(!f.runner(id).outgoing.some(message=>message.type==='answer'&&message.id===prompt.id));
+
+  f.consume(id,resumed.id);
+  assert.deepEqual(f.host.view(id).messages.filter(message=>message.role==='user').map(message=>message.text),[f.text]);
+  const args = {title:'在原事项下核对',goal:'核对场地后答复',projectIndex:1};
+  await assert.rejects(f.call('task_create',{...args,matterId:randomUUID()}),/明确引用事项/);
+  const result = await f.call('task_create',args);
+  assert.ok('taskId' in result && typeof result.taskId==='string');
+  assert.equal(f.records.get(result.taskId)?.matterId,matterId);
+  assert.equal(f.records.get(result.taskId)?.workspace,f.workspace);
+});
+
+test('an unadmitted matter continuation can resume once after the saved binding is recovered',async t=>{
+  const f = preDispatchMatter(t);
+  const {id,matterId,original} = f;
+  const requests = projectQuestionRequests(f);
+  const question = requests.suspended(id);
+  assert.ok(question);
+  const matters = Reflect.get(f.manager,'matters') as import('../src/pi/matter-store').MatterStore;
+  const originalBinding = matters.binding(original.id);
+  assert.ok(originalBinding?.matterId===matterId);
+  requests.linkResumption(id,question.followupId,question.entryId);
+  matters.bind(id,question.followupId,originalBinding.scope);
+  assert.equal(f.host.catalog.has(question.followupId,id),false);
+  const service = restorePreDispatch(f);
+  assert.equal(matters.binding(question.followupId),undefined);
+  const [card] = service.pending(id);
+  assert.equal(card.matterId,matterId);
+  const submit = () => service.resolve(id,card.id,card.token,{kind:'choice',choiceId:card.choices[0].id});
+  assert.equal((await submit()).status,'resolved');
+  await assert.rejects(submit());
+  assert.equal(f.input(id).id,question.followupId);
+  assert.deepEqual(matters.binding(question.followupId),originalBinding);
+  assert.equal(restorePreDispatch(f).count(id),0);
+});
+
+for (const variant of ['multiple projects','matter material','write intent','named source'] as const) {
+  test('matter question after interruption permits only dismissal with '+variant,async t=>{
+    const f = preDispatchMatter(t,variant);
+    const {id,original,matterId} = f;
+    const service = restorePreDispatch(f);
+    const [card] = service.pending(id);
+    assert.equal(card.matterId,matterId);
+    assert.equal(card.allowSupplement,false);
+    assert.deepEqual(card.choices,[]);
+    await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'请继续'}));
+    assert.equal((await service.resolve(id,card.id,card.token,{kind:'reject'})).status,'resolved');
+    assert.equal(f.input(id).id,original.id);
+    assert.equal(f.records.size,0);
+  });
+}
+
+for (const change of ['goal','project access','matter material'] as const) {
+  test('changing the referenced matter '+change+' invalidates its old restored decision',async t=>{
+    const f = preDispatchMatter(t);
+    const {id,matterId,original} = f;
+    const service = restorePreDispatch(f);
+    const [card] = service.pending(id);
+    assert.equal(card.allowSupplement,true);
+    if (change === 'goal') f.manager.updateMatter({type:'updateMatter',id,matterId,patch:{goal:'改为线上活动。'}});
+    if (change === 'project access') f.manager.setProjectAccess({candidates:()=>[],permitted:()=>false});
+    if (change === 'matter material') {
+      const path = join(f.base,'新的场地资料.txt');
+      writeFileSync(path,'新增资料。');
+      f.manager.updateMatter({type:'updateMatter',id,matterId,patch:{files:[path]}});
+    }
+    await assert.rejects(service.resolve(id,card.id,card.token,{kind:'choice',choiceId:card.choices[0].id}));
+    assert.deepEqual(service.pending(id),[]);
+    assert.equal(restorePreDispatch(f).count(id),0);
+    assert.equal(f.input(id).id,original.id);
+    assert.equal(f.records.size,0);
+  });
+}
+
+test('recovering a matter question cannot substitute another conversation reference',async t=>{
+  const f = preDispatchMatter(t);
+  const {id,original} = f;
+  const source = f.runner(id).messages.find(message=>message.id===original.entryId);
+  assert.ok(source?.taskReference?.kind==='matter');
+  source.taskReference={...source.taskReference,id:randomUUID()};
+  const service = restorePreDispatch(f);
+  const [card] = service.pending(id);
+  assert.deepEqual(card.choices,[]);
+  assert.equal(card.allowSupplement,false);
+  await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'十人'}));
+  assert.equal(f.input(id).id,original.id);
 });

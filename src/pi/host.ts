@@ -499,7 +499,7 @@ export class PiHost {
   }
   /** Inspect the raw branch so hidden coordination, affected tools, or later user
    * instructions cannot be mistaken for an untouched, suspended project inquiry. */
-  projectQuestionSource(owner: string, requestId: string, entryId: string, callId?: string) {
+  projectQuestionSource(owner: string, requestId: string, entryId: string, callId?: string, matterId?: string) {
     const s = this.catalog.sessions.get(owner);
     if (!s || s.kind !== 'assistant' || s.archived || this.catalog.internal(requestId,owner) ||
         !this.catalog.has(requestId,owner)) return;
@@ -519,7 +519,10 @@ export class PiHost {
     if (later.some(m => m.role === 'user' && m.personalTurn?.kind !== 'coordination')) return;
     const observations = new Set(['task_list','task_inspect','doro_today','doro_recall','doro_inbox',
       'project_progress','doro_task_template','mac_apps','tool_search']);
-    const readOnly = !input.materials?.length && !input.taskReference && !input.replyTo &&
+    const reference = input.taskReference;
+    const referenceMatches = matterId === undefined ? reference === undefined :
+      reference?.kind === 'matter' && reference.id === matterId;
+    const readOnly = !input.materials?.length && referenceMatches && !input.replyTo &&
       !this.catalog.unresolved(owner).length && !runner?.remotes.size && !this.jobs?.active(owner) &&
       later.every(m => m.role === 'assistant' ? !m.finalAnswer :
         m.role === 'tool' && (m.tool === 'ask_user' && m.callId === callId ||

@@ -81,7 +81,7 @@ import {
 } from './workspace-cache';
 import { reportedFile } from './reported-file';
 import { PersonalTaskBoard } from './PersonalTaskBoard';
-import { usePendingDecisionCount } from './personal-decision-feed';
+import { usePersonalDecisionFeed } from './personal-decision-feed';
 import { SessionRolePicker } from './SessionRolePicker';
 import { ProductModeSwitch } from './ProductModeSwitch';
 import {
@@ -630,7 +630,6 @@ function visibleSnapshot(source: Snapshot): Snapshot {
 function App() {
   useWallpaper();
   const [rawSnapshot, setSnapshot] = useState<Snapshot>();
-  const pendingDecisions = usePendingDecisionCount(rawSnapshot?.assistantId);
   const savedMode = useRef(parseSavedProductMode(savedRecord(productModeKey, null)));
   const [mode, setMode] = useState<ProductMode>(savedMode.current.mode ?? 'work');
   const [personalPage, setPersonalPage] = useState<PersonalPage>(savedMode.current.page ?? 'chat');
@@ -718,6 +717,9 @@ function App() {
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const panelVisibility = useRef(new Map<string, boolean>());
   const prefs = desktopPrefs(snapshot?.settings);
+  const ownerId = rawSnapshot?.assistantId;
+  const boardPage = mode === 'personal' && personalPage === 'board';
+  const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, boardPage);
   const [assistantNavOverride, setAssistantNav] = useState<boolean>();
   const assistantNav = assistantNavOverride ?? !prefs.collapseOnAssistant;
   useLayoutEffect(() => setAssistantNav(undefined), [prefs.collapseOnAssistant]);
@@ -2213,8 +2215,6 @@ function App() {
   const viewingChild = activeTab.type === 'child' && !!sideView;
   const assistantPage = selected?.kind === 'assistant';
   const personalMode = mode === 'personal';
-  const boardPage = personalMode && personalPage === 'board';
-  const ownerId = rawSnapshot?.assistantId;
   // Archived sessions cannot be entered, so they never count as something to open.
   const workEmpty = mode === 'work' && enterableWorkSessions(workScope?.sessions ?? []).length === 0;
   const collapsed = personalMode ? !assistantNav : sidebarHidden;
@@ -2225,7 +2225,8 @@ function App() {
       mode={mode}
       personalDisabled={!prefs.assistantEnabled}
       personalHint="个人助理已在设置中停用"
-      pendingDecisions={pendingDecisions}
+      pendingDecisions={decisionFeed.status === 'unavailable' ? undefined : decisionFeed.count}
+      decisionsUnavailable={decisionFeed.status === 'unavailable'}
       onOpenDecisions={() => void enterPersonal('board')}
       onChange={(next) => (next === 'work' ? enterWork() : void returnToPersonal())}
     />
@@ -3392,6 +3393,7 @@ function App() {
                 <PersonalTaskBoard
                   key={boardMountKey(ownerId, boardEpoch)}
                   ownerId={ownerId}
+                  decisionFeed={decisionFeed}
                   entry={boardEntry}
                   onOpenWork={openWorkFromBoard}
                   onOpenSource={(id, workspace) => {

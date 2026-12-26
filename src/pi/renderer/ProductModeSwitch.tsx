@@ -13,6 +13,7 @@ export function ProductModeSwitch({
   personalDisabled,
   personalHint,
   pendingDecisions = 0,
+  decisionsUnavailable,
   onOpenDecisions,
   onChange,
 }: {
@@ -20,15 +21,18 @@ export function ProductModeSwitch({
   personalDisabled?: boolean;
   personalHint?: string;
   pendingDecisions?: number;
+  decisionsUnavailable?: boolean;
   onOpenDecisions?: () => void;
   onChange: (mode: ProductMode) => void;
 }) {
+  const pendingLabel = decisionsUnavailable
+    ? '待办暂不可用'
+    : pendingDecisions > 0 ? `待我处理 ${pendingDecisions}` : undefined;
   return (
     <div className="pi-product-mode" role="group" aria-label="Agent mode">
       {order.map((value) => {
         const disabled = value === 'personal' && !!personalDisabled;
-        const decisionsLabel = value === 'personal' && !disabled && pendingDecisions > 0
-          ? `待我处理 ${pendingDecisions}` : undefined;
+        const decisionsLabel = value === 'personal' && !disabled ? pendingLabel : undefined;
         return (
           <button
             key={value}
