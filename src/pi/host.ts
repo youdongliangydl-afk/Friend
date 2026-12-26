@@ -1,4 +1,5 @@
 import { readDraft, restoreDraft, saveDraft } from './draft-restore';
+import { ReviewUsage, type ReviewUsageBinding } from './review-usage';
 import { RunnerEffects } from './runner-effects';
 import type { EffectReply, ToolAuthority } from './tool-effect-contract';
 import { validatePanel } from './capability-panel';
@@ -93,7 +94,11 @@ function branchName(workspace: string) {
 }
 type Send = Extract<Action, { type: 'send' }>;
 export interface HostExtension {
+  reviewUsageBinding?(s: Session, requestId: string): ReviewUsageBinding | undefined;
   recoveryReady?(): boolean;
+  rearmReview?(owner: string, requestId: string): boolean;
+  reviewDispatch?(owner: string, requestId: string): void;
+  stopReview?(sid: string): void;
   shutdownDrained?(): void;
   inputConsumed?(s: Session, requestId: string, entryId: string, text: string, mode: import('./shared').Mode): void;
   coordinationRejected?(s: Session, requestId: string): void;
@@ -247,6 +252,7 @@ function sessionHour(created:number){
 
 export class PiHost {
   readonly catalog: PiCatalog;
+  readonly reviewUsage: ReviewUsage;
   readonly capabilities: CapabilityStore;
   curation?: TextMemoryController;
   enableMemory() {
@@ -296,6 +302,7 @@ export class PiHost {
   ) {
     if (catalog.root !== root) throw Error('会话库与应用资料目录不匹配。');
     this.catalog = catalog;
+    this.reviewUsage = new ReviewUsage(this.catalog.db);
     this.capabilities = new CapabilityStore(this.catalog.db, validatePanel);
     const staging = join(root, 'staging');
     mkdirSync(staging, { recursive: true, mode: 0o700 });
@@ -957,6 +964,7 @@ export class PiHost {
     const init: ToWorker = {
       type: 'init',
       durableEffects: true,
+      usageReceipts: true,
       id: s.id,
       workspace: s.workspace,
       dataDir,
@@ -1092,6 +1100,14 @@ export class PiHost {
     this.post(s, runner, init);
     return runner;
   }
+  private bindReviewUsage(s: StoredSession, requestId: string) {
+    if (this.reviewUsage.bound(s.id, requestId)) return;
+    const binding = this.extension.reviewUsageBinding?.(publicSession(s), requestId) ??
+      (s.kind === 'assistant' && !this.catalog.internal(requestId, s.id)
+        ? { owner: s.id, delegationId: requestId, role: 'main' as const } : undefined);
+    if (binding) this.reviewUsage.bind(s.id, requestId, binding);
+  }
+
   private post(s: StoredSession, r: Runner, cmd: ToWorker) {
     if (!r.ready && cmd.type !== 'init') {
       r.outgoing.push(cmd);
@@ -1100,7 +1116,12 @@ export class PiHost {
     if (!r.child.connected) throw Error('会话连接已关闭');
     if (cmd.type === 'send' && !cmd.internal && (cmd.materialIndex || cmd.replyTo))
       this.draftMaterials.assertDispatch(s,cmd.id);
-    if (cmd.type === 'send') cmd = { ...cmd, ...this.catalog.inputs.dispatch(s, cmd.id, r.inputWorkspace) };
+    if (cmd.type === 'send' && cmd.internal && cmd.recoveryReview)
+      this.extension.reviewDispatch?.(s.id, cmd.id);
+    if (cmd.type === 'send') {
+      cmd = { ...cmd, ...this.catalog.inputs.dispatch(s, cmd.id, r.inputWorkspace) };
+      try { this.bindReviewUsage(s, cmd.id); } catch { /* Telemetry cannot block dispatch. */ }
+    }
     r.child.send(cmd, (error) => {
       if (error) this.fail(s, r, '请求传输中断，结果待核实');
     });
@@ -1234,6 +1255,16 @@ export class PiHost {
       case 'widgetPreview':
         r.widgetPreview = e.widget;
         this.changed(s.id);
+        break;
+      case 'modelUsage':
+        try {
+          // An internal review may acquire its binding just after host.send.
+          // A late completion cannot inherit a newer run's identity.
+          if (e.event.phase === 'start' &&
+              (e.event.requestId === r.userRequestId || e.event.requestId === r.coordinationRequest))
+            this.bindReviewUsage(s, e.event.requestId);
+          this.reviewUsage.record(s.id, e.event);
+        } catch { /* Missing cost telemetry cannot cause work to be repeated. */ }
         break;
       case 'modelActivity':
         r.widgetPreview = undefined;
@@ -1834,7 +1865,8 @@ export class PiHost {
       (!text && !attachments.length && !matterMaterials?.length)
     )
       throw Error('请输入消息或添加附件');
-    if (this.catalog.has(id, s.id)) return id;
+    const rearm = internal && recoveryReview && this.extension.rearmReview?.(s.id, id) === true;
+    if (this.catalog.has(id, s.id) && !rearm) return id;
     const replyTo =
       input.replyTo === undefined ? undefined : resolveQuote(input.replyTo, this.view(s.id).messages);
     if (replyTo && !text) throw Error('请输入对引用消息的回复。');
@@ -1916,6 +1948,7 @@ export class PiHost {
       docs[0]?.name,
       undefined,
       prepared,
+      rearm,
     );
   }
 
@@ -1995,6 +2028,7 @@ export class PiHost {
     firstMaterial?: string,
     continuation?: Session['goal'],
     materials?: PreparedMaterials,
+    rearm = false,
   ) {
     const { id, mode } = input;
     let nextGoal = continuation;
@@ -2039,6 +2073,7 @@ export class PiHost {
         internal,
         input.childReport || input.personalTurn === 'coordination',
         materials,
+        rearm ? () => this.extension.rearmReview?.(s.id, id) === true : undefined,
       );
     } catch (err) {
       // The turn never reached the queue: roll the session back so it cannot stay "starting" forever.
@@ -2406,6 +2441,7 @@ export class PiHost {
   }
   stop(id: string) {
     if (this.stopping(id)) return;
+    this.extension.stopReview?.(id);
     this.extension.stopChildren?.(id);
     if (this.catalog.get(id).quota) return this.cancelQuota(id);
     const s = this.catalog.get(id),

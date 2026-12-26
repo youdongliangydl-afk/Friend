@@ -261,8 +261,19 @@ export class PiCatalog {
     if (row && row.sid !== sid) throw Error('消息编号已被其他会话使用');
     return !!row;
   }
-  admit(s: StoredSession, item: QueueItem, internal = false, ephemeral = false, materials?: PreparedMaterials) {
+  admit(s: StoredSession, item: QueueItem, internal = false, ephemeral = false,
+        materials?: PreparedMaterials, rearm?: () => boolean) {
     this.atomic(() => {
+      if (rearm) {
+        // Only the pre-IPC internal command belonging to the active review
+        // attempt can be posted once. Its original id and handoff stay intact.
+        if (!internal || !ephemeral || materials || s.kind !== 'assistant' || !rearm() ||
+            this.db.prepare(`UPDATE commands SET state='queued' WHERE sid=? AND id=?
+              AND state='uncertain' AND payload IS NULL`).run(s.id, item.id).changes !== 1)
+          throw Error('无法确认原核验是否已投递。');
+        this.save(s);
+        return;
+      }
       if (materials) {
         if (materials.sid !== s.id || materials.requestId !== item.id || ephemeral || internal)
           throw Error('附件归属无效，请重新选择。');

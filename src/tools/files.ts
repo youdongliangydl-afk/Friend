@@ -38,6 +38,7 @@ export interface FileEffectProof {
 }
 
 type OnFileStaged = (proof: FileEffectProof) => Promise<void>;
+type OnFileVerified = (identity: string) => void;
 
 type WorkspaceFileProposal = FileProposal & { readonly approvalIdentity?: ReturnType<typeof approvalIdentity> };
 
@@ -131,6 +132,12 @@ function directoryIdentities(target: TargetPath) {
     workspaceIdentity: `${target.workspaceIdentity}:${target.workspaceBirthtimeNs}`,
     parentIdentity: `${target.parentIdentity}:${target.parentBirthtimeNs}`,
   };
+}
+
+function matchesStagedTarget(target: Target, proof: FileEffectProof) {
+  const directories = directoryIdentities(target);
+  return target.path === proof.path && directories.workspaceIdentity === proof.workspaceIdentity &&
+    directories.parentIdentity === proof.parentIdentity && stagedIdentity(target.stat) === proof.stagedIdentity;
 }
 
 function approvalIdentity(target: TargetPath) {
@@ -273,8 +280,13 @@ export class WorkspaceFiles implements ToolExecutor {
     return { bytes, hash };
   }
 
-  readVersionedSnapshot(path: string, limit = 16 * 1024 * 1024) {
-    const { path: canonicalPath, bytes, hash, stat, workspaceIdentity } = this.#readBytes(this.#inspect(path), limit);
+  readVersionedSnapshot(path: string, limit = 16 * 1024 * 1024,
+    expected?: { identityHash: string; staged?: FileEffectProof }) {
+    const target = this.#inspect(path);
+    // Only open the authorized object. #readBytes also pins and rechecks the descriptor.
+    if (expected && (sha256(Buffer.from(versionedFileIdentity(target.workspaceIdentity, target.stat))) !== expected.identityHash ||
+        (expected.staged && !matchesStagedTarget(target, expected.staged)))) throw Error('文件身份已变化。');
+    const { path: canonicalPath, bytes, hash, stat, workspaceIdentity } = this.#readBytes(target, limit);
     return {
       path: canonicalPath,
       bytes,
@@ -287,10 +299,7 @@ export class WorkspaceFiles implements ToolExecutor {
     try {
       if (!/^[a-f0-9]{64}$/.test(proof.afterHash)) return undefined;
       const target = this.#inspect(proof.path);
-      const directories = directoryIdentities(target);
-      if (target.path !== proof.path || directories.workspaceIdentity !== proof.workspaceIdentity ||
-          directories.parentIdentity !== proof.parentIdentity ||
-          stagedIdentity(target.stat) !== proof.stagedIdentity) return undefined;
+      if (!matchesStagedTarget(target, proof)) return undefined;
       const written = this.#readBytes(target);
       if (written.hash === proof.afterHash) return versionedFileIdentity(written.workspaceIdentity, written.stat);
     } catch { /* The original written version could not be verified. */ }
@@ -423,13 +432,16 @@ export class WorkspaceFiles implements ToolExecutor {
     });
   }
 
-  async execute(proposal: FileProposal, signal: AbortSignal, onStaged?: OnFileStaged): Promise<{ hash: string }> {
+  async execute(proposal: FileProposal, signal: AbortSignal, onStaged?: OnFileStaged,
+    onVerified?: OnFileVerified): Promise<{ hash: string }> {
     checkCancellation(signal);
+    // Local tools without a host effect channel still verify the exact staged object.
+    if (onVerified) onStaged ??= async () => {};
     const approved: WorkspaceFileProposal = structuredClone(proposal);
     Object.freeze(approved.call);
     Object.freeze(approved.approvalIdentity);
     Object.freeze(approved);
-    if (approved.beforeHash === null) return this.#executeCreate(approved, signal, onStaged);
+    if (approved.beforeHash === null) return this.#executeCreate(approved, signal, onStaged, onVerified);
     let current: Snapshot;
     let after: Buffer;
     try {
@@ -459,16 +471,19 @@ export class WorkspaceFiles implements ToolExecutor {
     }
     try {
       await this.hooks.afterRename?.(approved);
-      if (proof ? !this.verifyEffect(proof) : this.#approvedTarget(approved).hash !== approved.afterHash) {
+      const verified = proof && this.verifyEffect(proof);
+      if (proof ? !verified : this.#approvedTarget(approved).hash !== approved.afterHash) {
         throw new Error('回读文件与目标版本不同');
       }
+      if (verified) onVerified?.(verified);
       return { hash: approved.afterHash };
     } catch (error) {
       throw new Error(`已替换文件，无法确认执行回执。${reason(error)}`, { cause: error });
     }
   }
 
-  async #executeCreate(approved: CreateProposal, signal: AbortSignal, onStaged?: OnFileStaged): Promise<{ hash: string }> {
+  async #executeCreate(approved: CreateProposal, signal: AbortSignal, onStaged?: OnFileStaged,
+    onVerified?: OnFileVerified): Promise<{ hash: string }> {
     let current: TargetPath;
     let bytes: Buffer;
     try {
@@ -497,7 +512,9 @@ export class WorkspaceFiles implements ToolExecutor {
     try {
       await this.hooks.afterRename?.(approved);
       if (proof) {
-        if (!this.verifyEffect(proof)) throw new Error('回读文件与目标版本不同');
+        const verified = this.verifyEffect(proof);
+        if (!verified) throw new Error('回读文件与目标版本不同');
+        onVerified?.(verified);
       } else {
         const written = this.#approvedTarget(approved);
         if (identity(written.stat) !== identity(staged.stat) || written.hash !== approved.afterHash) throw new Error('回读文件与目标版本不同');

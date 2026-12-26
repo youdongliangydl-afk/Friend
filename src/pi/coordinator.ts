@@ -41,7 +41,7 @@ export class Coordinator {
     this.quota = new QuotaQueue(host, (s) => this.assertSessionEnabled(s), now);
     this.plugins = new AssistantPlugins(host.catalog.db);
     this.agents = new Collaboration(host, (id) => !!this.schedule.describe('chat:' + id)?.activeRun);
-    this.manager = new Manager(host, this.schedule, this.agents, now);
+    this.manager = new Manager(host, this.schedule, this.agents, now, this.recovery);
     host.catalog.db
       .exec(`CREATE TRIGGER IF NOT EXISTS clear_task_capabilities AFTER DELETE ON assignments BEGIN
       DELETE FROM pi_task_capabilities WHERE task=OLD.id;
@@ -51,6 +51,10 @@ export class Coordinator {
     this.chats = new ChatSchedules(host, this.schedule);
     host.extension = {
       recoveryReady: () => this.recovery.allowed,
+      rearmReview: (id, request) => this.manager.rearmReview(id,request),
+      reviewDispatch: (id,request) => this.manager.reviewDispatch(id,request),
+      reviewUsageBinding: (s,id)=>this.manager.reviewUsageBinding(s,id),
+      stopReview: (id) => this.manager.stopReview(id),
       shutdownDrained: () => this.recovery.drained(),
       inputConsumed: (s, requestId, entryId, text, mode) => this.manager.inputConsumed(s,requestId,entryId,text,mode),
       coordinationRejected: (s, requestId) => this.manager.coordinationRejected(s,requestId),
@@ -80,7 +84,7 @@ export class Coordinator {
               throw Error('请在个人助理主对话中操作浏览器。');
             return desktop.call(s, name, args, signal, revision, callId);
           }
-          return this.manager.call(s, name, args, signal);
+          return this.manager.call(s, name, args, signal, revision, callId);
         }
         if (name.startsWith('mac_')) {
           const owner = this.manager.id;
@@ -352,6 +356,7 @@ export class Coordinator {
     if (recovery) {
       if (this.host.catalog.reconcileOnBoot) this.host.reconcileToolEffects();
       this.agents.reports.resumePending();
+      this.manager.recoverReviews();
     }
     this.quota.tick(recovery === 'startup');
     const events = this.schedule.tick({

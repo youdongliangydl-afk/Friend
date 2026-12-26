@@ -1,3 +1,6 @@
+import { ReviewRecovery } from './review-recovery';
+import type { RecoveryCoordinator } from './recovery-coordinator';
+import type { ReviewUsageBinding } from './review-usage';
 import {
   deliveryDifferences,
   deliverySnapshot,
@@ -427,6 +430,7 @@ const unavailable = (s: Session) => s.archived || active(s);
 
 /** The manager is a Pi session. These tools own durable assignment facts, never a second agent loop. */
 export class Manager implements HostExtension {
+  private readonly reviews: ReviewRecovery;
   private readonly workflow: DeliveryWorkflow;
   private readonly dependencies: ProjectDependencies;
   private readonly pendingHandoffs = new Set<string>();
@@ -575,8 +579,29 @@ export class Manager implements HostExtension {
       'activeChildren' | 'interruptChildren' | 'delegatedTask' | 'childIds'
     >,
     private readonly now: () => number = Date.now,
+    lifecycle?: RecoveryCoordinator,
   ) {
     this.db = host.catalog.db;
+    this.reviews=new ReviewRecovery(host,{
+      owner:()=>this.managerId, task:id=>this.records.get(id),
+      current:(id,t)=>this.ordinaryReviewCurrent(id,t),
+      single:t=>!this.schedules.describe(t.id)&&this.batch(t).length===1,
+      safe:(id,t)=>this.safeOrdinaryReview(id,t),
+      files:(t,messages)=>this.deliveryFiles(t,messages),
+      messages:(t,messages)=>this.currentMessages(t,messages),
+      save:t=>this.save(t),
+      waiting:(id,t)=>!!this.host.pending(id).length||!!this.host.pending(t.sessionId).length||
+        !!this.decisionService?.pending(id).some(item=>item.matterId===t.matterId)||
+        !!this.projectRequests.suspended(id),
+      block:(t,cause,requestId)=>{
+        if(!t.current||!this.managerId)return;
+        t.reviewInterruption={id:randomUUID(),ownerId:this.managerId,requestId,runId:t.current,
+          delegationId:t.delegationId,authority:t.authority,cause};
+        t.checked=t.checkedDelivery=t.checkedScope=undefined;
+        this.save(t);
+        this.publishReviewInterruption(t);
+      },
+    },now,lifecycle);
     this.personalDeliveries = new PersonalDeliveryStore(this.db);
     this.dependencies = new ProjectDependencies({
       task:(id) => this.records.get(id),
@@ -706,7 +731,13 @@ export class Manager implements HostExtension {
         this.db.prepare('UPDATE assignments SET data=? WHERE id=?').run(JSON.stringify(t),t.id);
       }
       this.records.set(t.id, t);
-      if ((t.reviewInterruption || t.wake?.manualReview) && t.status === 'review') {
+      // Recovery must judge the original authorization, not a constructor's
+      // reconstruction. Legacy wakes have no cross-process authority.
+      const checkpoint = this.reviews.step(t);
+      const preserved = checkpoint && (checkpoint.state==='waiting'||checkpoint.state==='checking') &&
+        t.wake?.id===checkpoint.wake_id && !t.pendingRejection;
+      if (!preserved && (t.reviewInterruption || t.wake?.manualReview ||
+           (t.wake && t.personalDelivery && !t.deliveryId && !t.dependency && !t.nextProject && !t.creator && !t.pendingRejection)) && t.status === 'review') {
         // A read-only wake has no recoverable admission payload. Require a new panel decision after restart.
         t.wake = t.checked = t.checkedScope = t.checkedDelivery = undefined;
         if (t.pendingRejection) t.pendingRejection = t.personalReview = undefined;
@@ -719,8 +750,12 @@ export class Manager implements HostExtension {
       }
       if (['running', 'waiting'].includes(t.status) && !(t.status === 'waiting' && t.inputWait && !t.current) &&
           !host.catalog.sessions.get(t.sessionId)?.quota) {
+        // A joint delivery must not create a new all-tools turn merely to
+        // announce interrupted work. Its own board is the durable notification.
+        const jointStop=!!t.deliveryId && t.personalDelivery===true;
+        if(jointStop)t.wake=undefined;
         this.status(t, 'stopped', '上次执行中断，请核对已有结果再继续。');
-        this.wake(t, '上次执行中断，请核对已有结果再继续。');
+        if(!jointStop)this.wake(t, '上次执行中断，请核对已有结果再继续。');
       }
     }
     const scope = this.managerId ? host.catalog.sessions.get(this.managerId)?.quotaScope : undefined;
@@ -1035,7 +1070,9 @@ export class Manager implements HostExtension {
   private save(t: Assignment) {
     if (this.closed || this.resetting || this.records.get(t.id) !== t) return;
     t.updated = this.now();
-    this.db.prepare('INSERT OR REPLACE INTO assignments VALUES(?,?)').run(t.id, JSON.stringify(t));
+    this.reviews.persist(t, () => {
+      this.db.prepare('INSERT OR REPLACE INTO assignments VALUES(?,?)').run(t.id, JSON.stringify(t));
+    });
     this.host.changed(t.sessionId);
     if (this.managerId) this.host.changed(this.managerId);
   }
@@ -1074,6 +1111,7 @@ export class Manager implements HostExtension {
         directory: { ...t.projectParticipation.directory },
       } }),
       currentRunId: t.current,
+      ...(!this.privateProjectAssignment(t) && { reviewProgress:this.reviews.progress(t) }),
       ...(t.dependency && {dependencyState:t.dependency.state}),
       ...(t.deliveryId && { deliveryScoped: true, deliveryProgress }),
       matterId: t.matterId,
@@ -1341,7 +1379,9 @@ export class Manager implements HostExtension {
   }
   private finalizeOrdinaryDelivery(task: Assignment, receipt: PersonalDeliveryItem): PersonalDeliveryItem {
     if (task.deliveryId || receipt.status === 'failed') return receipt;
-    const summary = ordinaryPublicationProblem(task.workspace, receipt.files, effectiveHandoffVersion(task));
+    const summary = !this.reviews.publicationMatches(task,this.host.view(task.sessionId).messages,receipt.files)
+      ? '已保存验收结果，但发布前原交付文件或所属版本发生变化。请核对当前文件。'
+      : ordinaryPublicationProblem(task.workspace, receipt.files, effectiveHandoffVersion(task));
     if (!summary) return receipt;
     const failure = { ...receipt, status: 'failed' as const, failureEvidence: 'system' as const, summary, readSources: [], received: undefined };
     task.personalReview = { ...failure, delegationId: task.delegationId, authority: task.authority };
@@ -1504,6 +1544,7 @@ export class Manager implements HostExtension {
       run.status = status;
       run.summary = t.summary;
     }
+    this.reviews.retire(t);
     this.save(t);
   }
   private assertManaged(t: Assignment) {
@@ -1563,6 +1604,7 @@ export class Manager implements HostExtension {
   }
   private suspendReview(ownerId: string, t: Assignment, cause: ReviewInterruptionCause, requestId: string, retry = false) {
     if (!this.safeOrdinaryReview(ownerId,t) || !t.current) return false;
+    ({retry,cause}=this.reviews.pause(t,requestId,retry,cause));
     t.reviewInterruption = { id:randomUUID(), ownerId, requestId, runId:t.current,
       delegationId:t.delegationId, authority:t.authority, cause };
     t.checked = t.checkedScope = t.checkedDelivery = undefined;
@@ -1583,9 +1625,11 @@ export class Manager implements HostExtension {
     this.decisionService.publish({
       ownerId:block.ownerId, matterId:t.matterId, key:'review-interruption:' + block.id,
       title:'交付核验中断 · ' + t.title.slice(0,80),
-      detail:reviewInterruptionText[block.cause] + ' 工作成果与执行记录已保留。你可以继续核对现有成果，或结束这次交付。',
+      detail:reviewInterruptionText[block.cause] + (block.cause==='changed'
+        ? ' 原始记录已保留。请结束本次核验，确认当前文件后重新交办。'
+        : ' 工作成果与执行记录已保留。你可以继续核对现有成果，或结束这次交付。'),
       choices:[
-        { id:'inspect', label:'继续只读核验', detail:'查看本轮成果和回执并提交核验结果。' },
+        ...(block.cause==='changed'?[]:[{ id:'inspect', label:'继续只读核验', detail:'查看本轮成果和回执并提交核验结果。' }]),
         { id:'finish', label:'保留结果并结束', detail:'保留已有工作，把本轮记为未完成验收。' },
       ],
       current,
@@ -1596,12 +1640,14 @@ export class Manager implements HostExtension {
         if (!messages || this.host.catalog.queue(owner.id).length || this.host.pending(owner.id).length ||
             (answer.choiceId === 'inspect' && (unavailable(owner) || owner.quota || this.processing.size)))
           throw Error('当前会话有正在进行或待核实的操作，请稍后核对。');
-        if (answer.choiceId === 'inspect') this.resumeBlockedReview(t,block);
+        if (answer.choiceId === 'inspect' && block.cause!=='changed') this.resumeBlockedReview(t,block);
         else if (answer.choiceId === 'finish') {
           const summary = reviewInterruptionText[block.cause] + ' 已按你的选择保留工作记录并结束，本次成果尚未通过验收。';
           this.finishSchedule(t,'failed');
           t.personalReview = this.failedDelivery(t,summary,messages);
           this.status(t,'failed',summary);
+          const step=this.reviews.step(t);
+          if(step)this.reviews.steps.retire(step,'ended',block.cause);
           this.kick();
         }
       },
@@ -1613,9 +1659,15 @@ export class Manager implements HostExtension {
         unavailable(owner) || owner.quota || this.processing.size || this.host.catalog.queue(owner.id).length ||
         this.host.pending(owner.id).length)
       throw Error('当前没有可恢复的核验。');
+    const saved={checked:t.checked,checkedScope:t.checkedScope,checkedDelivery:t.checkedDelivery};
     t.checked = t.checkedScope = t.checkedDelivery = undefined;
     t.wake = { id:randomUUID(), runId:block.runId, reason:'用户选择继续核验本次已有成果。', attempts:1, recoveryReview:true };
-    this.save(t);
+    try{
+      if(!this.reviews.arm(t,true)){
+        if(this.reviews.step(t))throw Error('原验收版本已变化，无法继续只读核验。');
+        this.save(t);
+      }
+    }catch(error){Object.assign(t,saved); t.wake=undefined; throw error}
     this.kick();
   }
   private backgroundBound(t: Assignment) {
@@ -3659,7 +3711,7 @@ export class Manager implements HostExtension {
         (s.takeover ? '' : '\n' + managed + '提交前重读交付正文，逐笔复算并检查结论是否与原始明细、正文和最终摘要一致，删掉自相矛盾的说法。');
     return '';
   }
-  async call(s: Session, name: string, args: Record<string, unknown>, signal: AbortSignal) {
+  async call(s: Session, name: string, args: Record<string, unknown>, signal: AbortSignal, _revision?:number, callId?:string) {
     this.live();
     this.assertAssistantEnabled();
     signal.throwIfAborted();
@@ -3931,6 +3983,7 @@ export class Manager implements HostExtension {
         signal.throwIfAborted();
         if (!this.projectParticipationCurrent(t.id) || this.managerId !== s.id) throw Error('交付归属已变化。');
       }
+      if(background && this.reviewRequestId)await this.reviews.inspect(s.id,this.reviewRequestId,t,signal,callId);
       return this.inspect(t, args, background, signal);
     }
     this.assertManaged(t);
@@ -4027,6 +4080,7 @@ export class Manager implements HostExtension {
       const readSources = deliverySources(current, deliveryFiles);
       if (t.checkedDelivery !== checkedDelivery)
         throw Error('本次交付证据已变化。请先用 task_inspect 重新核对对应版本。');
+      if (background && this.reviewRequestId) this.reviews.verdict(s.id,this.reviewRequestId,t);
       if (args.verdict === 'done') {
         if (t.integratedOutputIssue) throw Error(t.integratedOutputIssue);
         if (t.nextProject && this.outstandingTransfer(t,this.batch(t))) {
@@ -4510,8 +4564,7 @@ export class Manager implements HostExtension {
             }
           }
           t.takeoverEvidence = undefined;
-          // An existing, outstanding wake remains eligible after return; unchanged completed
-          // work has no wake and requires no repeated acceptance or report.
+          // Returning an unchanged task never restores its former durable review grant.
           this.kick();
         }
         break;
@@ -4831,6 +4884,10 @@ export class Manager implements HostExtension {
         if (cause && t.status === 'failed' && t.personalReview?.status === 'failed') handled++;
       }
     }
+    for(const id of this.processing.keys()){
+      const task=this.records.get(id);
+      if(task)this.reviews.finish(reviewRequest,task);
+    }
     const settled = new Set<string>();
     for (const checker of interrupted) {
       const builder = this.finishUnsubmittedReview(s.id,checker);
@@ -4976,8 +5033,26 @@ export class Manager implements HostExtension {
         owner:this.managerId, authority:t.authority, delegation:t.delegationId,
       }}),
     };
-    this.save(t);
+    if(!this.reviews.arm(t,manualReview))this.save(t);
     this.kick();
+  }
+  rearmReview(id:string,requestId:string){ return this.reviews.canRearm(id,requestId); }
+  reviewDispatch(id:string,requestId:string){ this.reviews.dispatch(id,requestId); }
+  stopReview(id:string){ this.reviews.stop(id,this.reviewRequestId); }
+  recoverReviews(){ this.reviews.recover(); }
+  reviewUsageBinding(s:Session,requestId:string):ReviewUsageBinding|undefined{
+    if(!this.managerId)return;
+    if(s.id===this.managerId){
+      const record=this.reviews.steps.forRequest(requestId);
+      if(!record||record.owner!==s.id)return;
+      return {owner:s.id,delegationId:record.delegation_id,role:'review',taskId:record.task_id,
+        runId:record.run_id,attemptId:this.reviews.steps.attempt(requestId)?.attempt_id};
+    }
+    const source=s.taskId?s:this.agents?.delegatedTask(s.id);
+    const task=source?.taskId&&this.records.get(source.taskId);
+    if(!task||!task.current||!source||task.sessionId!==source.id||task.takeover||!task.personalDelivery)return;
+    return {owner:this.managerId,delegationId:task.delegationId,taskId:task.id,runId:task.current,
+      role:source.id===s.id?'work':'child'};
   }
   kick() {
     if (!this.managerId || this.timer || !this.canSchedule) return;
@@ -5184,7 +5259,9 @@ export class Manager implements HostExtension {
     if (s.quota || unavailable(s) || this.processing.size) return;
     this.advanceHandoffs();
     this.publishPersonalReports(s);
+    this.reviews.recover();
     for (const t of this.records.values()) {
+      if(this.reviews.parked(t))continue;
       if (t.wake?.manualReview) {
         if (!this.manualReviewCurrent(s.id,t)) {
           t.wake = undefined;
@@ -5202,7 +5279,7 @@ export class Manager implements HostExtension {
       if (current) this.publishReviewInterruption(t);
     }
     const eligible = [...this.records.values()].filter(
-      (t) => !t.takeover && !this.privateProjectAssignment(t) && t.wake &&
+      (t) => !t.takeover && !this.privateProjectAssignment(t) && !this.reviews.parked(t) && t.wake &&
         t.wake.attempts < 2 && t.wake.runId === (t.current ?? ''),
     );
     // A completed task is held for a grouped review while any peer from its user turn
@@ -5229,8 +5306,10 @@ export class Manager implements HostExtension {
     const recoveryReview = manualReview || !!candidates[0].wake?.recoveryReview;
     // One explicit recovery grants inspection of one run. Never batch it with
     // another review, or a normal wake which could request a correction.
-    const due = manualReview ? [candidates[0]] :
-      candidates.filter(t => !t.wake?.manualReview && quiet(t) === silentTurn && !!t.wake?.recoveryReview === recoveryReview);
+    const isolated = manualReview || candidates[0].wake?.id===this.reviews.step(candidates[0])?.wake_id;
+    const due = isolated ? [candidates[0]] :
+      candidates.filter(t => !t.wake?.manualReview && quiet(t) === silentTurn && !!t.wake?.recoveryReview===recoveryReview &&
+        t.wake?.id!==this.reviews.step(t)?.wake_id);
     const dueIds = new Set(due.map((t) => t.id));
     const clock = this.clock();
     const groups = new Set(due.map((t) => t.delegationId));
@@ -5245,7 +5324,12 @@ export class Manager implements HostExtension {
         silentTurn ? !!this.deliveryMember(other, t.delegationId) : !inProgress.has(other.status) && !other.takeover,
       ),
     }));
-    const requestId = randomUUID();
+    let requestId: string = randomUUID();
+    if (due.length===1&&silentTurn) {
+      const claimed=this.reviews.claim(s.id,due[0],requestId,recoveryReview);
+      if(!claimed){this.kick();return}
+      requestId=claimed;
+    }
     try {
       this.host.send(
         { type: 'send', id: s.id, requestId, mode: 'followUp', text: '[Friend 任务事件] ' + JSON.stringify(events) },

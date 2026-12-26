@@ -279,6 +279,7 @@ export function reviewDeliveryVersion(
     }
     if (!file.snapshotAvailable || !receipt || typeof receipt.after !== 'string' ||
       sha256(receipt.after) !== snapshot.sha256 ||
+      (receipt.afterIdentity !== undefined && receipt.afterIdentity !== sha256(snapshot.identity)) ||
       (receipt.afterHash !== undefined && receipt.afterHash !== snapshot.sha256) ||
       (receipt.hash !== undefined && receipt.hash !== snapshot.sha256))
       version.problems.push({ path: file.path, reason: '实际交付文件与已应用的写入回执不同。' });
@@ -332,6 +333,23 @@ export function integratedDocuments(messages:readonly Message[], requiredPaths:r
   return [...changed.values()].filter(({path,sha256})=>required.size ? required.has(key(path)) : verified.get(key(path))===sha256);
 }
 
+function integratedScope(taskId: string): DeliveryScope {
+  return { deliveryId:taskId, version:1, requirement:'本轮项目写入' };
+}
+
+function archiveId(scope: DeliveryScope, producer: DeliveryActor, key: string, path: string) {
+  return 'delivery-' + sha256(JSON.stringify([scope, producer, key, path]));
+}
+
+/** Recompute the original archive ID from the entire integration, not from a preview or one file's name. */
+export function integratedArchiveVersion(
+  producer: DeliveryActor, workspace: string, files: readonly DeliveryVersionFile[], path: string,
+) {
+  const sorted = [...files].sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const key = versionKey(workspace, sorted.map(file => file.path), sorted);
+  return archiveId(integratedScope(producer.taskId), producer, key, path);
+}
+
 /** Called within the catalog transaction. The archive rechecks identity
  * and bytes before saving. No shell command is rerun to obtain a snapshot. */
 export function archiveIntegratedDocuments(
@@ -343,7 +361,7 @@ export function archiveIntegratedDocuments(
       !documents.every(d=>version.files.some(f=>f.path===d.path && f.sha256===d.sha256 &&
         (d.identityHash===undefined || sha256(f.identity)===d.identityHash))))
     throw Error('项目中的实际文件与终端集成回执不符。');
-  return archiveDeliveryVersion(db,{deliveryId:actor.taskId,version:1,requirement:'本轮项目写入'},actor,version)
+  return archiveDeliveryVersion(db,integratedScope(actor.taskId),actor,version)
     .map(file=>({...file,projectWrite:documents.find(d=>d.path===file.path)!.projectWrite}));
 }
 
@@ -600,7 +618,7 @@ export function archiveDeliveryVersion(
   const find = db.prepare('SELECT at FROM verified_delivery_files WHERE session_id = ? AND version = ?');
   const now = Date.now();
   return files.map((file) => {
-    const version = 'delivery-' + sha256(JSON.stringify([scope, producer, expected.key, file.path]));
+    const version = archiveId(scope, producer, expected.key, file.path);
     insert.run(producer.sessionId, version, file.path, file.sha256, now, captured.bytes.get(file.path)!);
     return { path: file.path, sessionId: producer.sessionId, runId: producer.runId, version,
       at: Number(find.get(producer.sessionId, version)?.at), sha256: file.sha256, size: file.size, snapshotAvailable: true };

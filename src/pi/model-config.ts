@@ -325,6 +325,7 @@ export async function streamConfiguredModel(
   options?: SimpleStreamOptions,
   captureQuota?: (at: number | undefined) => void,
   modelProxy?: string,
+  attempts?: import('./provider-usage').ProviderAttempts,
 ) {
   captureQuota?.(undefined);
   const upstreamFetch = withModelProxy(modelProxy, options?.fetch ?? globalThis.fetch);
@@ -332,10 +333,18 @@ export async function streamConfiguredModel(
     ...options,
     fetch: async (input, init) => {
       captureQuota?.(undefined);
-      const response = await upstreamFetch(input, { ...init, redirect: 'manual' });
-      if (captureQuota && !options?.signal?.aborted && !init?.signal?.aborted)
-        captureQuota(quotaResetAt(response));
-      return response;
+      const send = upstreamFetch(input, { ...init, redirect: 'manual' });
+      attempts?.start();
+      try {
+        const response = await send;
+        attempts?.response(response.status);
+        if (captureQuota && !options?.signal?.aborted && !init?.signal?.aborted)
+          captureQuota(quotaResetAt(response));
+        return response;
+      } catch (error) {
+        attempts?.finish();
+        throw error;
+      }
     },
   };
   let stream: AssistantMessageEventStream;
@@ -371,10 +380,11 @@ export async function streamConfiguredModel(
     default:
       throw new Error('模型接口协议无效');
   }
-  if (captureQuota) {
+  if (captureQuota || attempts) {
     void stream.result().then((message) => {
-      if (message.stopReason === 'aborted' || options?.signal?.aborted) captureQuota(undefined);
-    });
+      attempts?.finish(message.usage);
+      if (message.stopReason === 'aborted' || options?.signal?.aborted) captureQuota?.(undefined);
+    }, () => attempts?.finish());
   }
   return stream;
 }

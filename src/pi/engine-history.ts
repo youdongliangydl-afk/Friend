@@ -273,6 +273,9 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     applied: extra.applied,
     beforeHash: extra.beforeHash,
     afterHash: extra.afterHash,
+    ...((message.toolName === 'write' || message.toolName === 'edit') && !message.isError &&
+      extra.applied === true && extra.status === 'ok' && typeof extra.afterIdentity === 'string' &&
+      /^[a-f0-9]{64}$/.test(extra.afterIdentity) && { afterIdentity: extra.afterIdentity }),
     hash: extra.hash,
     sources: extra.sources,
     ...(searchAttempts && { searchAttempts }),

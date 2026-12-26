@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
-import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
+import { getCurrentSystemMessage, normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { convertToLlm, estimateTokens } from '@earendil-works/pi-coding-agent';
 import type {
   AgentSession,
@@ -16,6 +16,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
 import { displayMessage, latestCompaction, widgetQuestion } from './engine-history';
+import { ProviderUsage, withUsageSource } from './provider-usage';
 import { sessionMetrics } from './session-metrics';
 import { connectSession, forkTranscript, openTranscript, type ForkSource, type Init } from './engine-session';
 import type { FromWorker, ToWorker } from './wire';
@@ -29,6 +30,7 @@ import { ToolFailure, waitForHost } from './tool-execution';
 import { createPiTools, permittedInPlan } from './tools';
 import { createWidgetVerifier, widgetModelCheck } from './widget-review';
 import { recoveryReviewTools } from './review-interruption';
+import { reviewContext } from './review-history';
 import { DeliveryReview } from './completion-review';
 import { AdvisorRuntime } from './advisor-runtime';
 import { codemodeName, workspaceIncludesSessionData } from './codemode';
@@ -82,6 +84,7 @@ export class PiEngine {
   private session!: AgentSession;
   private readonly tools: ToolDefinition[];
   private readonly advisor?: AdvisorRuntime;
+  private readonly usage?: ProviderUsage;
   private readonly delivery?: DeliveryReview;
   private readonly compression?: Init['compression'];
   private readonly sandboxEnabled: boolean;
@@ -109,6 +112,7 @@ export class PiEngine {
   private autoCompacted = false;
   private checkReplyRoom?: (messages: AgentMessage[]) => void;
   private recoveryReview = false;
+  private restoreReviewCompaction = false;
   private captureQuota = (at?: number) => {
     this.quotaResetAt = at;
   };
@@ -197,12 +201,14 @@ export class PiEngine {
       (s) => s.enabled && isSkillName(s.name) && isSkillRef(s) && s.instructions?.trim(),
     );
     this.emit = (event) => send(this.sanitize(event));
+    if (init.usageReceipts) this.usage = new ProviderUsage(event => this.emit({ type: 'modelUsage', event }));
     if (this.projectInstructions && init.kind === 'chat' && init.advisor) {
       this.advisor = new AdvisorRuntime(
         init.advisor,
         () => this.session,
         (text) => this.redact(text),
         this.emit,
+        this.usage,
       );
     }
     if (init.kind === 'chat' && init.sessionCreated !== undefined && !init.readFiles &&
@@ -235,7 +241,7 @@ export class PiEngine {
         owner:()=>this.userEntryId,
         question: () => widgetQuestion(this.session.sessionManager.getBranch(), this.userEntryId),
         probe:(html,signal)=>this.waitForAnswer({type:'remote',id:randomUUID(),name:'show_widget',args:{html}}, signal),
-        complete:(input,signal)=>widgetModelCheck(this.session,input,signal),
+        complete:(input,signal)=>withUsageSource('widget-review', () => widgetModelCheck(this.session,input,signal)),
         redact:value=>this.redact(value),
       }):undefined,
       standardBatch: init.sessionCreated !== undefined && mode?.id === 'standard' &&
@@ -462,6 +468,7 @@ export class PiEngine {
       engine.earlyAutoCompaction,
       engine.projectInstructions,
       engine.ptcRecovery,
+      engine.usage,
     );
     engine.bind(session);
     const messages = manager
@@ -540,6 +547,15 @@ export class PiEngine {
     if (this.noTerminal === !!input.noTerminal && this.recoveryReview === !!input.recoveryReview && this.report === report) return;
     this.report = report;
     this.noTerminal = !!input.noTerminal;
+    // Pi may compact the previous turn before transformContext is invoked.
+    // Do not send that history to a separate summary request during a restricted review.
+    if (input.recoveryReview && !this.recoveryReview) {
+      this.restoreReviewCompaction = this.session.autoCompactionEnabled;
+      if (this.restoreReviewCompaction) this.session.setAutoCompactionEnabled(false);
+    } else if (!input.recoveryReview && this.recoveryReview && this.restoreReviewCompaction) {
+      this.session.setAutoCompactionEnabled(true);
+      this.restoreReviewCompaction = false;
+    }
     this.recoveryReview = !!input.recoveryReview;
     this.session.setActiveToolsByName(this.activeTools());
     this.emit({ type: 'tools', tools: this.session.getActiveToolNames() });
@@ -560,6 +576,8 @@ export class PiEngine {
     const transform = session.agent.transformContext;
     session.agent.transformContext = async (messages, signal) => {
       const current = this.aborting ? undefined : this.taskContext;
+      if (this.recoveryReview)
+        messages = reviewContext(messages, this.templateInput, getCurrentSystemMessage(messages));
       // The marker persists for provenance. Project the untrusted receipt only on this request.
       // Reproject from stable Pi entry timestamps, not the time of a retry or worker restart.
       // Refresh the local clock only when its hour changes, outside the visible transcript.
@@ -705,6 +723,7 @@ export class PiEngine {
   }
 
   private ackInput(input: Send, status: Extract<FromWorker, { type: 'ack' }>['status'], entryId?: string, error?: string) {
+    if (status === 'consumed') this.usage?.bind(input);
     this.emit({ type: 'ack', id: input.id, status, entryId, error,
       inputRevision: input.inputRevision, inputOperation: input.inputOperation });
   }
@@ -845,6 +864,7 @@ export class PiEngine {
   }
 
   private onEvent(event: AgentSessionEvent) {
+    this.usage?.observe(event);
     this.advisor?.observe(event);
     // timestamp comes from the Pi provider when the request starts. Observe the first
     // actual output fragment (thinking, text or tool arguments), not a stream header.
@@ -1331,6 +1351,9 @@ export class PiEngine {
   private async run(input: Send | Extract<ToWorker, { type: 'quotaResume' }>) {
     if (input.type === 'send' && !input.internal) this.loopGuard?.reset();
     this.running = true;
+    // Preflight compaction may precede the user entry. A queued steer or
+    // follow-up takes ownership only when its own entry is consumed.
+    this.usage?.bind(input.type === 'send' ? input : undefined);
     this.captureQuota();
     this.autoCompacted = false;
     this.settled = false;
@@ -1362,6 +1385,11 @@ export class PiEngine {
           !this.session.messages.includes(last.message)
         )
           throw Error('待继续的消息已不在当前上下文中，请核对进度。');
+        const stamp = (last.message as { forestInput?: InputStamp }).forestInput;
+        if (stamp && stamp.sid === this.sid && stamp.piSessionId === this.session.sessionManager.getSessionId() &&
+            !stamp.cancelled) this.usage?.bind({
+          id: stamp.requestId, inputRevision: stamp.revision, inputOperation: stamp.operationId,
+        });
         this.userEntryId = last.id;
         this.delivery?.begin(last.id);
         this.approvalRevision = input.revision;
@@ -1411,6 +1439,7 @@ export class PiEngine {
       });
       const aborted = this.aborting;
       this.running = this.aborting = false;
+      this.usage?.bind();
       this.refreshContext();
       this.emit({
         type: 'settled',
@@ -1483,7 +1512,7 @@ export class PiEngine {
       const model = this.session.model;
       if (!model) return;
       try {
-        const result = await this.session.modelRuntime.completeSimple(
+        const result = await withUsageSource('unrelated', () => this.session.modelRuntime.completeSimple(
           model,
           {
             systemPrompt:
@@ -1491,7 +1520,7 @@ export class PiEngine {
             messages: [{ role: 'user', content: cmd.text.slice(0, 500), timestamp: Date.now() }],
           },
           { signal: AbortSignal.timeout(12000), maxTokens: 100 },
-        );
+        ));
         const title = result.content.find((part) => part.type === 'text')?.text.trim();
         if (result.stopReason === 'stop' && title && !/[\r\n]/.test(title) && Array.from(title).length <= 32)
           this.emit({ type: 'suggestedTitle', title });
@@ -1564,6 +1593,7 @@ export class PiEngine {
           this.earlyAutoCompaction,
           this.projectInstructions,
           this.ptcRecovery,
+          this.usage,
         );
         this.session.dispose();
         this.supportsImages = cmd.config.supportsImages !== false;

@@ -1,3 +1,6 @@
+import { installReviewBatch } from './review-batch';
+import { installReviewUsage } from './review-usage';
+import { installReviewCheckpoints } from './review-checkpoints';
 import { installToolEffects } from './tool-effects';
 import { installChildReceipts } from './child-receipts';
 import { installDurableMaterials } from './durable-materials';
@@ -57,6 +60,30 @@ const migrations: ExecutionMigration[] = [
       state TEXT NOT NULL CHECK(state IN ('starting','ready','asleep','closing','closed')),
       at INTEGER NOT NULL, was_interrupted INTEGER NOT NULL CHECK(was_interrupted IN (0,1))
     ) STRICT;`);
+    },
+  },
+  {
+    version: 2,
+    tables: [
+      'pi_review_accounts',
+      'pi_review_steps',
+      'pi_review_attempts',
+      'pi_review_batches',
+      'pi_review_batch_items',
+      'pi_review_usage_bindings',
+      'pi_review_usage',
+    ],
+    triggers: [
+      'pi_review_admit',
+      'pi_review_route',
+      'pi_review_forget',
+      'pi_review_usage_forget',
+      'pi_review_batches_forget',
+    ],
+    install(db) {
+      installReviewCheckpoints(db);
+      installReviewBatch(db);
+      installReviewUsage(db);
     },
   },
 ];

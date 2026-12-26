@@ -6,7 +6,7 @@ function tokenCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
-function recordedUsage(usage?: Usage): ModelUsage | undefined {
+export function recordedUsage(usage?: Usage): ModelUsage | undefined {
   if (!usage) return;
   const { input, output, cacheRead, cacheWrite } = usage;
   if (![input, output, cacheRead, cacheWrite].every(tokenCount)) return;

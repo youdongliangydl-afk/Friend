@@ -36,6 +36,7 @@ export type ToWorker =
       allowTaskBatch?: boolean;
       /** Use host-side reservations and synchronous effect acknowledgements. */
       durableEffects?: true;
+      usageReceipts?: true;
       /** Stable clock anchor for replaying ordinary conversations. */
       sessionCreated?: number;
       readFiles?: string[];
@@ -119,6 +120,7 @@ export type FromWorker =
   | { type: 'delta'; text: string }
   | { type: 'widgetPreview'; widget: NonNullable<View['widgetPreview']> }
   | { type: 'modelActivity'; at?: number }
+  | { type: 'modelUsage'; event: import('./provider-usage').UsageEvent }
   | { type: 'suggestedTitle'; title: string }
   | {
       type: 'settled';

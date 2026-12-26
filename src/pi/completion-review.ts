@@ -1,4 +1,5 @@
 import type { AgentSession, ExtensionFactory, SessionEntry } from '@earendil-works/pi-coding-agent';
+import { withUsageSource } from './provider-usage';
 import { displayMessage } from './engine-history';
 import { collectedChildren } from './goal-progress';
 
@@ -447,7 +448,7 @@ export class DeliveryReview {
           };
           for (let audit = 0; audit < 2; audit++) {
             if (signal.aborted || this.owner !== owner || !this.allowed()) return;
-            const result = await session.modelRuntime.completeSimple(
+            const result = await withUsageSource('delivery-review', () => session.modelRuntime.completeSimple(
               model,
               {
                 systemPrompt:
@@ -469,7 +470,7 @@ export class DeliveryReview {
                 cacheRetention: 'none',
                 maxTokens: Math.min(1024, model.maxTokens),
               },
-            );
+            ));
             if (result.usage?.totalTokens)
               pi.appendUsage({
                 kind: 'delivery-review',

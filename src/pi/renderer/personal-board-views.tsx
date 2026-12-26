@@ -1,5 +1,7 @@
 import type { ComponentType, ReactNode, Ref } from 'react';
 import type { PersonalBoardItem } from '../personal-board-contract';
+import type { ReviewProgress, ReviewProgressReason } from '../review-progress';
+import { duration } from './progress';
 import { DeliveryActivities, DeliveryProgressView } from './DeliveryProgressView';
 import { formatDeskTime, textOrUnknown } from './local-desk-model';
 import {
@@ -128,6 +130,78 @@ export function BoardListView({
         </>
       )}
     </section>
+  );
+}
+
+const reviewStatus: Record<ReviewProgress['state'], [string, string]> = {
+  checking: ['正在核验', '只核对本轮已提交的成果。'],
+  waiting: ['等待续核', '等待核验条件恢复，已有成果保留。'],
+  blocked: ['自动续核已停止', '如需你决定，请返回任务面板查看「待我处理」。'],
+  completed: ['核验结论已记录', '交付结果以本轮汇报为准。'],
+  ended: ['已结束 · 未完成验收', '已有成果和执行记录已保留。'],
+  invalid: ['原核验已失效', '本轮不能沿用此前的核验结论。'],
+};
+
+const reviewReason: Record<ReviewProgressReason, string> = {
+  transport: '上次核验时服务连接中断。',
+  receipt: '上次核验请求的收件情况待核对。',
+  configuration: '需要在设置中恢复助理模型。',
+  budget: '这一步的自动续核次数已用完。',
+  expired: '已超过自动续核截止时间。',
+  changed: '原材料或核验范围已变化。',
+  authority: '原核验授权已失效。',
+  uncertain: '上次操作的结果尚未核实。',
+  paused: '核验已暂停。',
+  stopped: '已停止本轮核验。',
+  restart: '应用重启后需要核对上次记录。',
+  manual: '已按你的选择处理本轮核验。',
+};
+
+function ReviewDetails({ progress }: { progress: ReviewProgress }) {
+  const { state, reason, finished, total, autoUsed, autoLimit, deadline, requests,
+    transportRetries, knownTokens, missingUsage, elapsedMs } = progress;
+  const [label, next] = reviewStatus[state];
+  const expires = deadline === undefined ? undefined : new Date(deadline);
+  return (
+    <details className="pi-board-review" data-review-progress={state}>
+      <summary>
+        只读核验 · {label}{' '}
+        <span data-review-finished={finished} data-review-total={total}>
+          {total ? `已核对 ${finished} / ${total} 项` : '核验项数待确认'}
+        </span>
+      </summary>
+      <p>{reason==='budget' && autoLimit!==undefined && autoUsed>=autoLimit
+        ? '这次委托的自动续核次数已用完。'
+        : reason && reviewReason[reason]}{next}</p>
+      <dl>
+        <div>
+          <dt>委托续核次数</dt>
+          <dd data-review-auto-used={autoUsed} data-review-auto-limit={autoLimit}>
+            {autoLimit === undefined ? `已用 ${autoUsed} 次` : `已用 ${autoUsed} / ${autoLimit} 次`}
+          </dd>
+        </div>
+        {expires && (
+          <div>
+            <dt>自动续核截止</dt>
+            <dd data-review-deadline={deadline}>
+              <time dateTime={expires.toISOString()}>
+                {expires.toLocaleString('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })}
+              </time>
+            </dd>
+          </div>
+        )}
+        <div><dt>模型请求</dt><dd data-review-requests={requests}>{requests} 次</dd></div>
+        <div><dt>传输重试</dt><dd data-review-transport-retries={transportRetries}>{transportRetries} 次</dd></div>
+        <div>
+          <dt>Token 用量</dt>
+          <dd data-review-known-tokens={knownTokens}>
+            {!requests || (missingUsage && !knownTokens) ? '未知' : (missingUsage ? '已知 ' : '') + knownTokens.toLocaleString('zh-CN')}
+          </dd>
+        </div>
+        <div><dt>用量未知</dt><dd data-review-missing-usage={missingUsage}>{missingUsage} 次请求</dd></div>
+        <div><dt>请求总耗时</dt><dd data-review-elapsed-ms={elapsedMs}>{duration(elapsedMs)}</dd></div>
+      </dl>
+    </details>
   );
 }
 
@@ -375,6 +449,7 @@ export function BoardDetailView({
                           在 Work 打开
                         </button>
                       )}
+                      {run.reviewProgress && <ReviewDetails progress={run.reviewProgress} />}
                       {files.length > 0 && (
                         <div className="pi-board-files">
                           <span className="pi-board-field-label">可见成果</span>

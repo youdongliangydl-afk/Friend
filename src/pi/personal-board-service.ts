@@ -1,3 +1,4 @@
+import { parseReviewProgress } from './review-progress';
 import { isArchivedDeliveryVersion } from './delivery-document';
 import { jointFailureLabel, rejectedJointVersion } from './joint-delivery-result';
 import type { DeliveryProgress } from './delivery-journal';
@@ -644,6 +645,7 @@ export class PersonalBoardService {
         const row = managedByTask.get(task.id);
         if (!row || row.sessionId !== session.id) continue;
         const work = workLinks?.get(row.sessionId);
+        const reviewProgress = parseReviewProgress(task.reviewProgress);
         entry = {
           matterId,
           bucket: bucketOf(task, row),
@@ -653,6 +655,7 @@ export class PersonalBoardService {
             sessionId: row.sessionId,
             taskId: task.id,
             title: row.title,
+            ...(reviewProgress && { reviewProgress }),
             ...(task.dependencyState && { dependencyState:task.dependencyState }),
             statusLabel: row.statusLabel,
             owner: row.owner,

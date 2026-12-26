@@ -822,3 +822,59 @@
     flex-wrap: wrap;
   }
 }
+
+.pi-board-review {
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 0 12px 8px;
+  border-top: 1px solid var(--pi-line);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.pi-board-review summary {
+  padding-block: 7px 2px;
+  color: var(--pi-ink);
+  cursor: pointer;
+}
+.pi-board-review summary:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.pi-board-review summary span {
+  display: inline-block;
+  margin-inline-start: 8px;
+  color: var(--pi-secondary);
+}
+.pi-board-review p {
+  margin: 3px 0 7px;
+}
+.pi-board-review dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px 28px;
+  margin: 0 0 6px;
+}
+.pi-board-review dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 8px;
+  justify-content: space-between;
+}
+.pi-board-review dd {
+  margin: 0;
+  color: var(--pi-ink);
+}
+@container delivery-board (width >= 550px) {
+  .pi-board-review dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pi-board-review dl > div {
+    justify-content: flex-start;
+  }
+  .pi-board-review dt {
+    flex-basis: 7em;
+  }
+}

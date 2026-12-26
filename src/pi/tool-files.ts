@@ -223,10 +223,13 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     try {
       if (canCommit && !await canCommit(true,[proposal.path]))
         throw new FileWriteNotApplied('交付版本或托管权限已变化，旧文件提案未提交。','conflict');
-      const result = await files.execute(proposal, signal, staged);
+      let afterIdentity: string | undefined;
+      const result = await files.execute(proposal, signal, staged, identity => {
+        afterIdentity = createHash('sha256').update(identity).digest('hex');
+      });
       return {
         message: JSON.stringify({ status: 'applied', path: proposal.path, sha256: result.hash }),
-        details: { ...detail, hash: result.hash, applied: true },
+        details: { ...detail, hash: result.hash, afterIdentity, applied: true },
       };
     } catch (error) {
       if (error instanceof FileWriteNotApplied)

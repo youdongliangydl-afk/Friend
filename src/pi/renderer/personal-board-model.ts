@@ -1,3 +1,4 @@
+import { parseReviewProgress } from '../review-progress';
 import type { DeliveryProgress } from '../delivery-journal';
 import type {
   PersonalBoardActivity,
@@ -210,10 +211,11 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
       continue;
     }
     seen.add(raw.sessionId);
-    const { candidates: references, ...run } = raw;
+    const { candidates: references, reviewProgress: progress, ...run } = raw;
+    const reviewProgress = parseReviewProgress(progress);
     const workToken = usableId(run.workToken) ? run.workToken : undefined;
     const candidates = workToken && !/[/\\]/u.test(run.sessionId) ? candidateReferences(references) : undefined;
-    executions.push({ ...run, workToken, ...(candidates && { candidates }) });
+    executions.push({ ...run, workToken, ...(candidates && { candidates }), ...(reviewProgress && { reviewProgress }) });
   }
   const reports = Array.isArray(record.reports)
     ? record.reports.filter((raw): raw is PersonalBoardReportLink =>

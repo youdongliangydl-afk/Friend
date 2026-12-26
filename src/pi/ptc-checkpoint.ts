@@ -1,4 +1,5 @@
 import { checkpointTotals } from './ptc-totals';
+import { ensureCheckpointStore } from './ptc-checkpoint-store';
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -673,12 +674,31 @@ function failureItem(path: string, error: unknown): CheckpointFailure {
   return { path: shown, ok: false, error: safeError(error) };
 }
 
+// Host-only projection of one already versioned WorkspaceFiles read. This is not
+// part of the model tool schema. The opaque root keeps ordinary cache rows and
+// other runs out of every lookup, including the bounded cross-parameter search.
+interface ReviewCheckpoint {
+  namespace: string;
+  source: ReturnType<WorkspaceFiles['readVersionedSnapshot']>;
+  guard(): void;
+}
+
+function reviewText(review: ReviewCheckpoint, path: string) {
+  review.guard();
+  const { bytes, hash, path: source } = review.source;
+  if (source !== path || bytes.length > 2 * 1024 * 1024 || bytes.includes(0))
+    throw Error('需原版本的 UTF-8 文本文件。');
+  const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  return { path, content, hash, size: bytes.length };
+}
+
 export async function ptcCheckpoint(
   db: DatabaseSync,
   sessionId: string,
   workspace: string,
   args: Record<string, unknown>,
   signal: AbortSignal,
+  review?: ReviewCheckpoint,
 ): Promise<{
   items: CheckpointItem[];
   totals?: ReturnType<typeof checkpointTotals>;
@@ -704,28 +724,32 @@ export async function ptcCheckpoint(
   }
   const request = parseArgs(args);
   const files = new WorkspaceFiles(workspace);
-  const root = files.root;
+  if (review && (request.paths.length !== 1 || !/^[a-f0-9]{64}:[a-f0-9]{64}$/.test(review.namespace)))
+    throw Error('文件核验范围无效。');
+  const root = review ? 'review:' + review.namespace + ':' + PARAMS_VERSION : files.root;
+  const keyPath = (path: string) => review ? sha256Hex(path) : path;
   const params = paramsDigest(request);
+  // Ordinary PTC retains its on-disk format. For review, bind the stored result
+  // to the exact source and parameter key even when it is used as a subset.
+  const checksum = (key: string, payload: string) =>
+    sha256Hex(JSON.stringify([root, key, review?.source.hash, payload]));
+  const cachedValue = (raw: unknown, key: unknown): unknown => {
+    if (!review) return raw;
+    if (typeof key !== 'string' || typeof raw !== 'string' || raw.length > MAX_CACHED_RESULT_CHARS) return;
+    try {
+      const entry = JSON.parse(raw);
+      if (entry && typeof entry.payload === 'string' && entry.digest === checksum(key, entry.payload))
+        return entry.payload;
+    } catch { /* Unverified material cannot contribute to a review. */ }
+    return;
+  };
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS ptc_checkpoints(
-      sid TEXT NOT NULL,
-      root TEXT NOT NULL,
-      params TEXT NOT NULL,
-      path TEXT NOT NULL,
-      sha256 TEXT NOT NULL,
-      result TEXT NOT NULL,
-      updated INTEGER NOT NULL,
-      PRIMARY KEY(sid, root, params, path)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS ptc_checkpoints_file_sha
-      ON ptc_checkpoints(sid, root, path, sha256, updated DESC);
-  `);
+  ensureCheckpointStore(db);
   const lookup = db.prepare(
     'SELECT sha256, result FROM ptc_checkpoints WHERE sid = ? AND root = ? AND params = ? AND path = ?',
   );
   const candidateLookup = db.prepare(
-    'SELECT result FROM ptc_checkpoints WHERE sid = ? AND root = ? AND path = ? AND sha256 = ? ' +
+    'SELECT params, result FROM ptc_checkpoints WHERE sid = ? AND root = ? AND path = ? AND sha256 = ? ' +
       'AND params != ? AND length(result) <= ? ORDER BY updated DESC, rowid DESC LIMIT ?',
   );
   const upsert = db.prepare(
@@ -777,7 +801,7 @@ export async function ptcCheckpoint(
         if (literal === undefined) continue;
         const key = literalKeyByText.get(literal)!;
         if (found.has(key)) continue;
-        const restored = cachedResult(row.result, { mode: 'count', paths: [], text: literal });
+        const restored = cachedResult(cachedValue(row.result, row.params), { mode: 'count', paths: [], text: literal });
         if (restored && 'hits' in restored) found.set(key, restored.hits);
       }
     }
@@ -792,7 +816,7 @@ export async function ptcCheckpoint(
       MAX_CANDIDATE_ROWS,
     );
     for (const candidate of candidates) {
-      const hits = cachedLiteralHits(candidate.result, wantedKeys);
+      const hits = cachedLiteralHits(cachedValue(candidate.result, candidate.params), wantedKeys);
       if (!hits) continue;
       for (const [key, value] of hits) {
         if (!found.has(key)) found.set(key, value);
@@ -821,7 +845,7 @@ export async function ptcCheckpoint(
       MAX_CANDIDATE_ROWS,
     );
     return combineCachedFields(
-      candidates.map((candidate) => candidate.result),
+      candidates.map((candidate) => cachedValue(candidate.result, candidate.params)),
       fields,
     );
   };
@@ -846,12 +870,12 @@ export async function ptcCheckpoint(
         const target = checkpointPath(path);
         // Reading first is mandatory: cache hits only skip analysis, never the safe read
         // or the sha256 comparison against the actual file. Batch counts share this read.
-        const snapshot = files.readText(target);
+        const snapshot = review ? reviewText(review, target) : files.readText(target);
         bytes += snapshot.size;
         if (bytes > 8 * 1024 * 1024) throw Error('整批输入超过 8 MiB');
-        const row = lookup.get(sessionId, root, params, snapshot.path);
+        const row = lookup.get(sessionId, root, params, keyPath(snapshot.path));
         if (row && row.sha256 === snapshot.hash) {
-          const restored = cachedResult(row.result, request);
+          const restored = cachedResult(cachedValue(row.result, params), request);
           if (restored) {
             items[index] = itemFor(snapshot.path, restored, snapshot.hash, true, restoreOrder);
             continue;
@@ -861,7 +885,7 @@ export async function ptcCheckpoint(
         let storedLits: Record<string, number> | undefined;
         let fullyReused = false;
         if (request.mode === 'json_fields') {
-          const reused = resolveCachedFields(snapshot.path, snapshot.hash, request.fields);
+          const reused = resolveCachedFields(keyPath(snapshot.path), snapshot.hash, request.fields);
           if (reused) {
             items[index] = itemFor(snapshot.path, reused, snapshot.hash, true);
             continue;
@@ -869,7 +893,7 @@ export async function ptcCheckpoint(
           result = extractFields(snapshot.content, request.fields);
         } else if (request.mode === 'count') {
           const key = literalKeyByText.get(request.text)!;
-          const cachedHits = resolveCachedHits(snapshot.path, snapshot.hash).get(key);
+          const cachedHits = resolveCachedHits(keyPath(snapshot.path), snapshot.hash).get(key);
           if (cachedHits !== undefined) {
             result = { hits: cachedHits };
             fullyReused = true;
@@ -878,7 +902,7 @@ export async function ptcCheckpoint(
             storedLits = countLiteralMap([request.text], [result.hits]);
           }
         } else {
-          const found = resolveCachedHits(snapshot.path, snapshot.hash);
+          const found = resolveCachedHits(keyPath(snapshot.path), snapshot.hash);
           const values = canonicalCounts.map((literal) => {
             const cachedHits = found.get(literalKeyByText.get(literal)!);
             return cachedHits !== undefined
@@ -905,12 +929,14 @@ export async function ptcCheckpoint(
                   ...(storedLits ? { lits: storedLits } : {}),
                 }
               : result;
-        const serialized = JSON.stringify(stored);
+        const payload = JSON.stringify(stored);
+        const serialized = review ? JSON.stringify({ payload, digest: checksum(params, payload) }) : payload;
         if (typeof serialized !== 'string' || serialized.length > MAX_CACHED_RESULT_CHARS) {
           throw new Error('结果超过缓存大小限制');
         }
         signal.throwIfAborted();
-        upsert.run(sessionId, root, params, snapshot.path, snapshot.hash, serialized, Date.now());
+        review?.guard();
+        upsert.run(sessionId, root, params, keyPath(snapshot.path), snapshot.hash, serialized, Date.now());
         items[index] = itemFor(snapshot.path, result, snapshot.hash, false, restoreOrder);
       } catch (error) {
         if (signal.aborted) {
@@ -960,9 +986,9 @@ export async function ptcCheckpoint(
           break;
         }
         let hit: number | undefined;
-        const row = lookup.get(sessionId, root, relatedDigest, item.path);
+        const row = lookup.get(sessionId, root, relatedDigest, keyPath(item.path));
         if (row && row.sha256 === item.sha256) {
-          const restored = cachedResult(row.result, {
+          const restored = cachedResult(cachedValue(row.result, relatedDigest), {
             mode: 'count',
             paths: [],
             text: relatedLiteral,
@@ -973,14 +999,14 @@ export async function ptcCheckpoint(
           const candidates = candidateLookup.all(
             sessionId,
             root,
-            item.path,
+            keyPath(item.path),
             item.sha256,
             params,
             MAX_CACHED_RESULT_CHARS,
             MAX_CANDIDATE_ROWS,
           );
           for (const candidate of candidates) {
-            const found = cachedLiteralHits(candidate.result, [relatedKey]);
+            const found = cachedLiteralHits(cachedValue(candidate.result, candidate.params), [relatedKey]);
             const value = found?.get(relatedKey);
             if (value !== undefined) {
               hit = value;

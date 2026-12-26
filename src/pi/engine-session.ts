@@ -28,6 +28,7 @@ import {
   friendCodemodeExtension,
   programmaticToolScope,
 } from './codemode';
+import type { ProviderUsage, UsageSource } from './provider-usage';
 import type { ToWorker } from './wire';
 
 export type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
@@ -140,6 +141,8 @@ async function resources(
 export async function connectModelRuntime(
   config: OpenAIConfig,
   captureQuota?: (at: number | undefined) => void,
+  usage?: ProviderUsage,
+  source?: UsageSource,
 ) {
   const { model: selectedModel, thinkingLevel } = nativeModel(config);
   const { id, provider, api, baseUrl } = selectedModel;
@@ -153,13 +156,15 @@ export async function connectModelRuntime(
     api,
     baseUrl,
     models: [selectedModel],
-    streamSimple: (model, context, options) =>
-      lazyStream(
+    streamSimple: (model, context, options) => {
+      const attempts = usage?.stream(source);
+      return lazyStream(
         model,
-        () => streamConfiguredModel(model, context, options, captureQuota, config.modelProxy),
+        () => streamConfiguredModel(model, context, options, captureQuota, config.modelProxy, attempts),
         undefined,
         options?.signal,
-      ),
+      );
+    },
   });
   await modelRuntime.setRuntimeApiKey(provider, config.apiKey);
   const model = modelRuntime.getModel(provider, id);
@@ -168,13 +173,13 @@ export async function connectModelRuntime(
   return { modelRuntime, model, thinkingLevel };
 }
 
-function compressionExtension(config: OpenAIConfig): ExtensionFactory {
+function compressionExtension(config: OpenAIConfig, usage?: ProviderUsage): ExtensionFactory {
   return (pi) => {
     pi.on('session_before_compact', async (event, ctx) => {
       const { preparation, customInstructions, signal } = event;
       if (signal.aborted) return { cancel: true };
       try {
-        const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config);
+        const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config, undefined, usage, 'compression');
         try {
           signal.throwIfAborted();
           const compaction = await compact(
@@ -251,13 +256,14 @@ export async function connectSession(
   earlyAutoCompaction = false,
   projectInstructions = true,
   ptcRecovery = false,
+  usage?: ProviderUsage,
 ) {
   const names = tools.map((t) => t.name);
   if (sandboxEnabled) names.push(codemodeName);
   if (new Set(names).size !== names.length || names.some((name) => !/^[a-zA-Z_][\w-]*$/.test(name))) {
     throw new Error('工具名重复或无效');
   }
-  const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config, captureQuota);
+  const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config, captureQuota, usage);
   const { id, provider, api, baseUrl, contextWindow, maxTokens } = model;
   const { timeoutMs = 90_000 } = config;
   const settingsManager = SettingsManager.inMemory(
@@ -273,7 +279,7 @@ export async function connectSession(
   );
   // Native Pi compaction uses a standalone summary prompt with cacheRetention "none".
   // Auto uses the selected chat model; prior cache hits cannot prove this summary can reuse one.
-  const factories = compression ? [...extensions, compressionExtension(compression)] : [...extensions];
+  const factories = compression ? [...extensions, compressionExtension(compression, usage)] : [...extensions];
   if (sandboxEnabled) factories.push(friendCodemodeExtension(ptcRecovery));
   const { session, modelFallbackMessage } = await createAgentSession({
     cwd: manager.getCwd(),

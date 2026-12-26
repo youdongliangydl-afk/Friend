@@ -91,6 +91,8 @@ export interface Message {
   applied?: boolean;
   beforeHash?: string | null;
   afterHash?: string;
+  /** Digest of the published file identity verified against the staged object. */
+  afterIdentity?: string;
   hash?: string;
 }
 /** A failed read may expose its target only when it is a plain, in-workspace relative path. */
@@ -395,6 +397,7 @@ export interface ToolActivity {
   failed: number;
 }
 export interface Task {
+  reviewProgress?: import('./review-progress').ReviewProgress;
   dependencyState?: 'waiting' | 'pinned' | 'blocked';
   deliveryProgress?: import('./delivery-journal').DeliveryProgress;
   /** A scoped delivery whose projection can be hidden or awaiting verification. */

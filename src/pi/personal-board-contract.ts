@@ -45,6 +45,7 @@ export interface PersonalBoardItem {
 }
 
 export interface PersonalExecution {
+  reviewProgress?: import('./review-progress').ReviewProgress;
   candidates?: Array<{ messageId: string; state: 'conflict' | 'retained'; count: number; at: number }>;
   dependencyState?: 'waiting' | 'pinned' | 'blocked';
   sessionId: string;

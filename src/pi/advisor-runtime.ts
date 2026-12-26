@@ -68,8 +68,9 @@ function validSchedule({ mode, interval, timeoutSeconds }: AdvisorConfig) {
 }
 
 /** One isolated, tool-free model call. The main model runtime and its credentials stay untouched. */
-async function askAdvisor(config: AdvisorConfig, content: TranscriptPart[], signal: AbortSignal) {
-  const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config.config);
+async function askAdvisor(config: AdvisorConfig, content: TranscriptPart[], signal: AbortSignal,
+  usage?: import('./provider-usage').ProviderUsage) {
+  const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config.config, undefined, usage, 'advisor');
   try {
     signal.throwIfAborted();
     const result = await modelRuntime.completeSimple(
@@ -111,6 +112,7 @@ export class AdvisorRuntime {
     private readonly session: () => AgentSession,
     private readonly redact: (text: string) => string,
     private readonly emit: (event: Status) => void,
+    private readonly usage?: import('./provider-usage').ProviderUsage,
   ) {
     this.enabled = validSchedule(config);
     if (!this.enabled || config.mode !== 'demand') return;
@@ -320,7 +322,7 @@ export class AdvisorRuntime {
     let result: Review;
     try {
       const content = this.transcript(question);
-      result = await waitForHost(() => askAdvisor(this.config, content, signal), signal);
+      result = await waitForHost(() => askAdvisor(this.config, content, signal, this.usage), signal);
       if (result.status === 'advice') {
         result = { ...result, text: this.redact(result.text) };
         if (this.config.mode !== 'demand' && turn.delivered.has(result.text))
