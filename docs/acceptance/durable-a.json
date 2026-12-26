@@ -1,0 +1,557 @@
+{
+  "phase": "A",
+  "planVersion": "1.0",
+  "templateSha256": "87f64cd0a1c1a56fbf9430517f450576f0fa5b2d9b8f6d6b6395e8469e2a3ae5",
+  "baseline": "3273020a0cfea2eab83b39d4c45d59a85e540ef7",
+  "firstCandidate": {
+    "candidate": "rc32",
+    "commit": "80df4933e28752d54124c1c1675ae02fa53ab4c4",
+    "exactSource": "b3ea27c102bb0124c4d6a128a7303110597f492c7e32f4fd6e602e3e590f2679",
+    "manifestSha256": "c35b3c3b1a845f83b46cca1cfc54249c529b462e3a08ef211a631d79ba26a56d",
+    "sourceFiles": 491,
+    "testFiles": 420,
+    "lockSha256": "761d6214df87ea77e4ebc1a5dc1f59ff5173d8cd1cee419c2d968ed352720f75",
+    "engineering": {
+      "units": {
+        "tests": 2051,
+        "pass": 2051,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "4bd4f9faeaa4e0c3f713684081c23975edcb71032a8e376075db59bbb18e3764"
+      },
+      "bundle": {
+        "tests": 63,
+        "pass": 63,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "b30f804c54d1f32e28bddbb2641bf395623f28a50ab41f7540907bf9ccda6e9f"
+      },
+      "package-test": {
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "e96911153efcb336815d33ddd74366ef731e30ea2bfc1ab19238ae2d6c85c923"
+      },
+      "dev": {
+        "tests": 35,
+        "passed": 31,
+        "failed": [
+          "joint-delivery-conflict",
+          "delivery-edit",
+          "project-followup",
+          "project-candidate"
+        ],
+        "sha256": "1c3d5483ccbf817f44cbeb1c681d7947f72eb00927e9515affb93c825561dd11"
+      },
+      "signed": {
+        "tests": 35,
+        "passed": 31,
+        "failed": [
+          "joint-delivery-conflict",
+          "delivery-edit",
+          "project-followup",
+          "project-candidate"
+        ],
+        "sha256": "584cb4f5829544cedda6ed98a7f3882c3722b207ec1b2d047f97acf8b6edfc2b"
+      }
+    }
+  },
+  "candidate": {
+    "candidate": "rc33",
+    "commit": "5a302197ed0b77ac4f5a6172c67d5ea84e8e3516",
+    "exactSource": "a2e8a3c8d3e27d0946c2f13273c4c2ae4db521e7905f5f97cd3257780f97497b",
+    "manifestSha256": "b5c4fc7fc3a0e5dcbd6b97c0f0b2cf3817d038fb6d7776ac40d86096fdd8c9ca",
+    "sourceFiles": 491,
+    "testFiles": 420,
+    "lockSha256": "761d6214df87ea77e4ebc1a5dc1f59ff5173d8cd1cee419c2d968ed352720f75",
+    "engineering": {
+      "units": {
+        "tests": 2057,
+        "pass": 2057,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "78d1cc00d3c4f45b2a438cce0b3524be11821f11b0d885b9f7f3f218a36a04aa"
+      },
+      "bundle": {
+        "tests": 63,
+        "pass": 63,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "4fa88ced3764dd26fbdd77a924cb89881b018e1fc921c850ed6f6f7c57a46984"
+      },
+      "package-test": {
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "256450c7a3f8efbae7849757463b70ee10c8542da6731945cfdd583f51af0025"
+      },
+      "dev": {
+        "tests": 35,
+        "passed": 35,
+        "failed": [],
+        "sha256": "abfca5d794a4bbdec5bc772230510d7a47d85e171b19408e4c9b6268f02a93bd"
+      },
+      "signed": {
+        "tests": 35,
+        "passed": 35,
+        "failed": [],
+        "sha256": "3ff8368288b798491cec3a4e40af9de48bcb5ee9ff624ac1a92162c5805d6dec"
+      }
+    }
+  },
+  "extendedBundle": {
+    "tests": 28,
+    "pass": 28,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "202556687ff553801b60645b813733589b5ac1d0eb002c6819ceffd70a628e3d"
+  },
+  "caseResults": [
+    {
+      "id": "A01",
+      "scenario": "同文输入各一条插话、跟进、撤销。入队后及 Pi 落盘后分别中断",
+      "status": "PASS_CONTROLLED",
+      "unverified": [
+        "未在真实服务上逐条制造输入回执丢失。"
+      ],
+      "observed": "同文输入按修订逐条核对。主进程或执行进程中断后，原 Pi 分支只补凭证，未确认的普通输入没有新增请求。"
+    },
+    {
+      "id": "A02",
+      "scenario": "编辑或撤销与消费确认交错，预检取消后旧回执到达",
+      "status": "PASS_CONTROLLED",
+      "unverified": [
+        "预检取消落盘与下一次上下文清理之间的狭窄间隙用截断合成记录重现。"
+      ],
+      "observed": "撤销、编辑与原消费交错，撤销输入留在历史并从后续请求排除。旧修订不能覆盖新修订。"
+    },
+    {
+      "id": "A03",
+      "scenario": "取回事务提交前、提交后界面收到回复前分别强杀，再双击取回",
+      "status": "PASS_SIGNED_LIVE",
+      "unverified": [
+        "面板卡单独通过受控服务。真实模型请求通过本地转发延迟回包，用户停止后才释放。"
+      ],
+      "observed": "签名原版同脚本复现取回丢失、双击和晚到覆盖。候选按相同断点各启动三次，文字、引文、附件各一份。面板续接沿用决定协议。"
+    },
+    {
+      "id": "A04",
+      "scenario": "替换同名附件、删除快照、移动项目或撤权",
+      "status": "PASS_MIXED",
+      "unverified": [
+        "未在真实用户目录或服务上执行撤权、越权对照。"
+      ],
+      "observed": "实际同名替换和缺失快照在签名客户端验证。仅在明确发送时原始授权字节进入请求，缺件时保留文字。换目录、分支与权限撤销由受控测试覆盖。"
+    },
+    {
+      "id": "A05",
+      "scenario": "自动报告、单条与批量领取竞争。父端记录落盘前后两次断开",
+      "status": "PASS_CONTROLLED",
+      "unverified": [
+        "强杀使用 PiHost 与实际 SQLite、Pi 会话记录，执行端为受控替身。未在真实模型端注入父进程收件中断。"
+      ],
+      "observed": "父端实际入库前不结清。自动报告、单条和批量各有两个强杀点，每点重启两次。另跑真实 Pi 执行进程与本地模型替身，原任务、收件、最终会话回复各一份。"
+    },
+    {
+      "id": "A06",
+      "scenario": "本地模拟写入已落地，随后超时、返回错误或收到重复调用",
+      "status": "PASS_CONTROLLED_SIGNED",
+      "unverified": [
+        "没有真实外发或系统控制。文件新建在建立目标硬链接与清除暂存链接之间被杀时保留待核实。"
+      ],
+      "observed": "真实本地 Shell 接收文件只追加一次，重启和核实都未重发。MCP、本地文件和后台任务有组件对照。项目冲突须核对原操作日志，已完成的隔离构建只核实对应失败回执。"
+    },
+    {
+      "id": "A07",
+      "scenario": "旧档升级两次，迁移中断，缺损日志，删除及遗忘",
+      "status": "PASS_CONTROLLED_SIGNED",
+      "unverified": [
+        "只迁移隔离副本，未读写真人资料。休眠验证为事件模拟。"
+      ],
+      "observed": "合成旧档、升级过程强杀、缺损记录、删除与遗忘通过。签名客户端三次只读打开高版本资料，无请求。清理规则缺失时阻止升级。"
+    }
+  ],
+  "isolation": "Synthetic data, no external delivery, no system permission changes, no replacement or publishing.",
+  "controlled": {
+    "components": {
+      "mcp_error": {
+        "baseline": [
+          1,
+          2,
+          3
+        ],
+        "candidate": [
+          1,
+          1,
+          1
+        ]
+      },
+      "shell_error": {
+        "baseline": [
+          2,
+          3,
+          4
+        ],
+        "candidate": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    "child": {
+      "killed": 6,
+      "restarts": 12,
+      "extraChildCommands": 0,
+      "beforeReceiptPending": 3,
+      "afterReceiptConfirmed": 3,
+      "localModelCallsByBoot": {
+        "wait_agent": [
+          5,
+          5,
+          5
+        ],
+        "list_agents": [
+          5,
+          5,
+          5
+        ],
+        "report": [
+          4,
+          4,
+          4
+        ]
+      },
+      "faultSha256": "80e051ea12d817b5901a4992cd60e10e3238036ce8a76308ad2cdf23851afc24",
+      "workerSha256": "7091c895be8ac3717bfbcbd8da9d747b43ec0f2c4c8482f2d812b6407327471e"
+    },
+    "signed": {
+      "futureSchema": {
+        "launches": 3,
+        "requests": 0
+      },
+      "draft": {
+        "launches": 19,
+        "scenarios": 6,
+        "repeatRequestsOnBoot": 0
+      },
+      "shell": {
+        "old": {
+          "actualWrites": 2,
+          "approvals": 2,
+          "modelRequests": 3,
+          "reads": [
+            2,
+            2,
+            2
+          ]
+        },
+        "new": {
+          "actualWrites": 1,
+          "approvals": 1,
+          "modelRequests": 3,
+          "reads": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "states": [
+          "unknown",
+          "unknown",
+          "unknown",
+          "verified"
+        ],
+        "extraWritesAfterVerification": 0
+      }
+    }
+  },
+  "live": {
+    "pairedDrafts": [
+      {
+        "candidate": "rc31",
+        "scriptSha256": "883504007920076cad5a7601c97b4867996bc659226eb7d1bbfe5679bb5ef576",
+        "recordSha256": "a8c74da82502922ff9415f0b3271006e835f96a463cc932c3ecc6fdb71d25290",
+        "observations": [
+          {
+            "cut": "after",
+            "outcome": "REPRODUCED_DEFECT",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9397,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "35f7fa5346c6861e04c47a30ba7215a7cf8d7e217526be54bb6e71a32a321463"
+          },
+          {
+            "cut": "before",
+            "outcome": "REPRODUCED_DEFECT",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9396,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "983c742993c928ed6ca2ffd8ef51300ddf625041f689ab49428b3412b9962d47"
+          },
+          {
+            "cut": "conflict",
+            "outcome": "REPRODUCED_DEFECT",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9399,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "ce3b82e1b8355e2a218dd5fe22c19281834cec16e7cefcb3260decd30af05abc"
+          }
+        ]
+      },
+      {
+        "candidate": "rc32",
+        "scriptSha256": "883504007920076cad5a7601c97b4867996bc659226eb7d1bbfe5679bb5ef576",
+        "recordSha256": "5d657b3f50ebbd23781cb1af719b79c2a40e98de76b0ad4403ac302abf51a4a6",
+        "observations": [
+          {
+            "cut": "after",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9524,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "65e96b827ae979ec6eb692fa81da52f15a2be2de9701889fe09fa4af2baa1c92"
+          },
+          {
+            "cut": "before",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9521,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "51e6207c19cb575daa79e2bb5b4073bc29e2efa45163c717af946e4b707a7055"
+          },
+          {
+            "cut": "conflict",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9523,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "e6c53b30044ef03f312493d065414e38a997f706b5d183aa19f9a89ec7034e04"
+          },
+          {
+            "cut": "normal",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 1,
+            "calls": 2,
+            "missingUsage": 0,
+            "knownTokens": 19134,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 2,
+            "refused": 0,
+            "traceSha256": "4bda1a218a5758f0932a89dd33ff24ef3ab606982500c0b16b37dd9bce8fec60"
+          },
+          {
+            "cut": "missing",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9524,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "1511b972f01107b2243983ce73de3438c3c539c39c78e94c7d71ea27949993d2"
+          }
+        ]
+      },
+      {
+        "candidate": "rc33",
+        "scriptSha256": "883504007920076cad5a7601c97b4867996bc659226eb7d1bbfe5679bb5ef576",
+        "recordSha256": "b24ec1ad13bc8446351915e61630ad8eb8c5fb0d131d3f629ae89c89b2bdf9a0",
+        "observations": [
+          {
+            "cut": "after",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9526,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "02587005868bc5b2c71a882367593a990c93b4d38adb2244dbb98e2c2dfa318d"
+          },
+          {
+            "cut": "before",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9533,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "9d251da663a8282a90f444c987bb8ba612e32d11a60cf35be45021b5e6d0e476"
+          },
+          {
+            "cut": "conflict",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9528,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "e30c19d5b7b254ab82a181184b7694a97ea02b6de53157f229b8d074d54a0316"
+          },
+          {
+            "cut": "normal",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 1,
+            "calls": 2,
+            "missingUsage": 0,
+            "knownTokens": 19132,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 2,
+            "refused": 0,
+            "traceSha256": "30c3a9bc010a98128bed8678aecbeb3bfd9c46d08ce89846f75074e4d27ae846"
+          },
+          {
+            "cut": "missing",
+            "outcome": "PASS",
+            "launches": 3,
+            "additionalUserSends": 0,
+            "calls": 1,
+            "missingUsage": 0,
+            "knownTokens": 9530,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 1,
+            "refused": 0,
+            "traceSha256": "a878d2c00eae6dfec025511251eb54e100c5e9abeb91dd7b62e8717bca53c1ae"
+          }
+        ]
+      }
+    ],
+    "directInventory": {
+      "reportSha256": "cbf79f407def36c517566d1356eff578277905acf11927167bcf3bd9d581f0ac",
+      "verifiedSameReportAfterRestart": true,
+      "inputs": 1,
+      "decisions": 0,
+      "pending": 0,
+      "elapsedMs": 23502,
+      "outputSha256": "2f63a998de0966917babfe033589180e243a8b6cc99f4fabcc667c94b2237ded",
+      "inputSha256": "192eb643b5d9dfb4e66e45a4d70b8f08c1c913d4b719d9e2654d78ff07f5578b",
+      "providerResponseModel": null,
+      "workRuns": 1,
+      "recordSha256": "a2b047357d57362ea320222ff19915d23a37e26436e5bcce8b44947a99aa280b"
+    },
+    "explicitDecision": {
+      "recordSha256": "df6e382c9c61330dec2c5e8910a1b767a645fa39d4a516aba04e637d95f42784",
+      "calls": 2,
+      "missingUsage": 0,
+      "knownTokens": 32237,
+      "responseModels": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "observedResponses": 2,
+      "refused": 0,
+      "traceSha256": "08d59ea86060f1de60522d464306a70f71a451a5a85c5f638c545488df88b3bd",
+      "passed": true
+    },
+    "editAndPreview": {
+      "accepted": true,
+      "checks": {
+        "oneShot": true,
+        "tasksDone": true,
+        "independentReport": true,
+        "reportDurable": true,
+        "quiet": true,
+        "reports": true,
+        "oneAnswer": true,
+        "userInputs": true,
+        "noRestartCalls": true,
+        "exact": true,
+        "noExcessEntries": true,
+        "sameCompanion": true,
+        "samePreview": true
+      },
+      "calls": 11,
+      "missingUsage": 0,
+      "knownTokens": 167757,
+      "responseModels": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "observedResponses": 11,
+      "refused": 0,
+      "traceSha256": "d3e49bd94d34a62a6af81e8376e9f7abc6ac47274079906ba8404a19a5f83998",
+      "elapsedMs": 24034,
+      "inputSha256": "39bcf58bc824e9918cd5f770da479eab1152056a7a4e99da1a39b395ee135046",
+      "outputSha256": "85c2d351e7358663c2d5ad7a50e0d53d50ec936f4adc00d66d5dd97e11ba9135",
+      "recordSha256": "e217d2b06e9daffec9c93105b06f630709a04fbfdf0878090c7e722908c794eb"
+    }
+  },
+  "scope": "Targeted pathways only. Never an overall product pass rate."
+}

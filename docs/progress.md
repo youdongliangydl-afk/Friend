@@ -2,7 +2,7 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**[持久执行阶段 A](durable-execution.md)**　已集成逐条输入凭证、原子取回、受控材料、父端收件和工具效果核实。RC32 桌面首测两端均 31/35。四组项目协作回归已分别修复并通过开发版定向复测。准备重新冻结，保留[原始分母](acceptance/rc32-initial.json)。阶段 B、C 保留了未修改客户端的故障样本。
+**[持久执行阶段 A](durable-execution.md)**　已集成逐条输入凭证、原子取回、受控材料、父端收件和工具效果核实。RC32 [首测两端 31/35](acceptance/rc32-initial.json)，修复后 RC33 [开发与签名桌面各 35/35](acceptance/rc33-engineering.json)，2,057 项源码与集成通过。[七组观察](acceptance/durable-a.json)分开记录受控故障和真实模型。阶段 B 先解决跨重启工具过宽与同字节替换仍可结案。
 
 **下一轮设计待决定**　[产品能力、五张窗口图和可点击样机](experience-review.md)。交付与核对、静默托管、会话协作、复用与代办均为评审选项。正式客户端未接入样机分支。
 
