@@ -61,7 +61,7 @@ export function reportCards(messages: Message[], tasks: Task[]) {
       const report = m.personalDelivery;
       // The conversation view can arrive before a snapshot that removes access to a task.
       // A partially visible report must not expose the other execution's stored text or sources.
-      if (report.items.some((receipt) => {
+      if ([...report.items,...(report.unstarted ?? [])].some((receipt) => {
         const task = index.get(receipt.taskId);
         return !task || task.sessionId !== receipt.sessionId ||
           (task.projectParticipation && (task.projectParticipation.withdrawn || task.takeover));

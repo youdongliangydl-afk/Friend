@@ -434,7 +434,8 @@ export class PersonalBoardService {
         tasks.get(item.taskId)?.runs.some((run) => run.id === item.runId && run.status === (item.status ?? 'done') &&
           run.sessionId === item.sessionId && run.delegationId === report.delegationId),
       );
-      if (!items.length) return [];
+      if (!items.length || report.unstarted?.some(item => item.matterId === matter.item.id &&
+          executions.get(item.taskId) !== item.sessionId)) return [];
       const files = items.flatMap((item) => item.files.flatMap((file) => {
         if (
           !file.version || file.sessionId !== item.sessionId || file.snapshotAvailable !== true ||
@@ -447,7 +448,20 @@ export class PersonalBoardService {
         return { sessionId: file.sessionId, path: file.path, version: file.version };
       }));
       const outcome = personalDeliveryOutcome(report);
-      return { id: report.id, at: report.at, files, ...(outcome !== 'done' && { outcome }) };
+      const transfers = items.flatMap(consumer => {
+        if (consumer.status === 'failed') return [];
+        const pins = consumer.receivedInputs ?? (consumer.received ? [consumer.received] : []);
+        return pins.flatMap(pin => {
+          const source = items.find(entry => entry.taskId === pin.taskId && entry.runId === pin.runId &&
+            entry.status !== 'failed' && entry.sessionId !== consumer.sessionId);
+          if (!source || !/^[a-f0-9]{64}$/u.test(pin.sha256)) return [];
+          const file = files.find(entry => entry.sessionId === source.sessionId && entry.version === pin.version &&
+            entry.path.normalize('NFC').replace(/^\.\//u,'') === pin.path);
+          return file ? [{ ...file,consumerId:consumer.taskId }] : [];
+        });
+      });
+      return { id: report.id, at: report.at, files, ...(outcome !== 'done' && { outcome }),
+        ...(transfers.length && {transfers}) };
     });
   }
 

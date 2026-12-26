@@ -95,6 +95,8 @@ export interface PersonalBoardReportLink {
   at: number;
   outcome?: 'partial' | 'failed';
   files: PersonalBoardReportFile[];
+  /** Both endpoints must still be visible in this matter. */
+  transfers?: (PersonalBoardReportFile & {consumerId:string})[];
 }
 
 export type PersonalBoardReportFileResult = PersonalBoardReportFile & (

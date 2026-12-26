@@ -63,7 +63,7 @@ import {
 import { sessionMode } from './session-thinking';
 import { thinkingMode } from './model-config';
 import { deliveryMaterial } from '../desktop/composer-materials';
-import { confirmedDeliveryEffects, PersonalDeliveryStore, type PersonalDeliveryItem } from './personal-delivery';
+import { confirmedDeliveryEffects, PersonalDeliveryStore, type PersonalDeliveryItem, type UnstartedHandoff } from './personal-delivery';
 import { declinesTemplate, requestedTemplateKind, type CollaborationKind } from './personal-collaboration-contract';
 
 type Control = Extract<Action, { type: 'task' }>;
@@ -429,6 +429,7 @@ export class Manager implements HostExtension {
   setProjectAccess(access: ProjectAccess) {
     this.projectAccess = access;
     this.restoreSourceWaits();
+    this.restoreHandoffDecisions();
   }
   setProjectDecisionService(decisions: ProjectDecisionPublisher) {
     this.projectDecisions = decisions;
@@ -466,6 +467,7 @@ export class Manager implements HostExtension {
     this.workflow.bind(decisions);
     this.restoreQuestionDeliveries(decisions);
     this.restoreSourceWaits();
+    this.restoreHandoffDecisions();
   }
   private capabilityEvidence?: (grant: CreationGrant) => CapabilityEvidence[];
   setCapabilityEvidence(read: (grant: CreationGrant) => CapabilityEvidence[]) {
@@ -691,10 +693,12 @@ export class Manager implements HostExtension {
       const current = this.personalDeliveries.feedback(s.id);
       current.resumedRequests = this.projectRequests.resumed(s.id);
       if (this.hasPanelContinuation(s,current.resumedRequests)) current.panelContinuation = true;
-      current.reports = current.reports.filter((report) => report.items.every(({taskId,sessionId}) => {
+      current.reports = current.reports.filter((report) => [...report.items,...(report.unstarted ?? [])].every(({taskId,sessionId}) => {
         const t = this.records.get(taskId);
         return !!t && t.sessionId === sessionId && !this.privateProjectAssignment(t) &&
-          (!t.projectParticipation || this.projectParticipationCurrent(taskId)) &&
+          (!t.projectParticipation || (this.projectParticipationCurrent(taskId) &&
+            (!this.projectAccess || this.projectAccess.permitted(s.id,t.workspace)) &&
+            (t.projectSource !== 'matter' || !!this.matters.get(s.id,t.matterId)?.projects.includes(t.workspace)))) &&
           !this.decisionTargetExcluded?.(s.id,sessionId);
       }));
       return current;
@@ -1190,13 +1194,14 @@ export class Manager implements HostExtension {
     ))
       return;
     const { authority, delegationId: reviewedDelegation, ...item } = receipt;
-    if (status==='done' && t.dependency?.state==='pinned' && t.dependency.inputs.length===1 &&
-        t.dependency.pins?.length===1) {
-      const [pin]=t.dependency.pins;
-      const [input]=t.dependency.inputs;
-      if (pin.taskId===input.taskId) item.received={
-        taskId:pin.taskId,runId:pin.runId,version:pin.version,path:input.path,sha256:pin.sha256,
-      };
+    if (status==='done' && t.dependency?.state==='pinned') {
+      const {inputs,pins} = t.dependency;
+      if (!pins?.length || pins.length !== inputs.length || pins.some((pin,i) => pin.taskId !== inputs[i].taskId)) return;
+      const receipts = pins.map((pin,i) => ({
+        taskId:pin.taskId, runId:pin.runId, version:pin.version, path:inputs[i].path, sha256:pin.sha256,
+      }));
+      if (receipts.length === 1) item.received = receipts[0];
+      else item.receivedInputs = receipts;
     }
     const row = this.workflow.row(t);
     const role = row?.members.find((m) => m.taskId === t.id)?.role;
@@ -1215,7 +1220,8 @@ export class Manager implements HostExtension {
       visited.add(delegation);
       if (this.pendingReports.has(delegation) || this.personalDeliveries.hasReport(owner.id, delegation)) continue;
       const batch = this.batch(task);
-      if (!batch.length || batch.some((member) => !['done','failed'].includes(member.status))) continue;
+      if (!batch.length || batch.some((member) =>
+          !['done','failed'].includes(member.status) && !this.unstartedHandoff(member))) continue;
       const confirm = new Map<string,Assignment>();
       for (const member of batch) if (member.deliveryId && member.status === 'done' &&
           !batch.some((peer) => peer.deliveryId === member.deliveryId && peer.status === 'failed'))
@@ -1252,9 +1258,19 @@ export class Manager implements HostExtension {
     if ([...this.records.values()].some((member) =>
       !memberIds.has(member.id) && member.runs.some((run) => run.delegationId === delegation),
     )) return;
-    const verified = batch.map((member) => this.deliveryMember(member, delegation));
-    if (!verified.length || !verified.every((receipt) => receipt !== undefined)) return;
-    if (this.personalDeliveries.publish(owner.id, delegation, this.now(), verified)) {
+    const verified: PersonalDeliveryItem[] = [];
+    const unstarted: UnstartedHandoff[] = [];
+    for (const member of batch) {
+      const skipped = this.unstartedHandoff(member);
+      if (skipped) unstarted.push(skipped);
+      else {
+        const receipt = this.deliveryMember(member,delegation);
+        if (!receipt) return;
+        verified.push(receipt);
+      }
+    }
+    if (!verified.length) return;
+    if (this.personalDeliveries.publish(owner.id, delegation, this.now(), verified, unstarted)) {
       this.host.updatePersonalLastReply(owner);
       this.host.changed(owner.id);
     }
@@ -3980,6 +3996,7 @@ export class Manager implements HostExtension {
     if (t.dependency && (a.op === 'retry' || a.op === 'resume')) this.dependencies.require(t);
     if (t.dependency && (a.op === 'stop' || a.op === 'cancel' || a.op === 'takeover') && !t.current) {
       t.dependency.state = 'blocked';
+      t.dependency.interruption = undefined;
       if (a.op === 'stop') this.status(t,'stopped','已停止等待前置成果。');
     }
     if (a.op === 'takeover' || a.op === 'stop' || a.op === 'cancel')
@@ -4444,14 +4461,133 @@ export class Manager implements HostExtension {
         this.blockHandoff(t);
       }
     }
+    this.restoreHandoffDecisions();
+  }
+
+  /** A stopped worker is not a failed delivery. This exception is only for
+   * an explicitly registered consumer with proof it NEVER had an execution. */
+  private unlaunchedSources(t: Assignment) {
+    const plan = t.dependency;
+    if (!plan || plan.owner !== this.managerId || this.closed || this.resetting || !this.assistantEnabled ||
+        this.records.get(t.id) !== t || !t.personalDelivery || t.current || t.runs.length || t.takeover ||
+        t.deliveryId || t.wake || t.questionDeliveries?.length || t.localInquiry ||
+        this.host.catalog.has(plan.id,t.sessionId) || this.host.catalog.queue(t.sessionId).length ||
+        this.host.pending(t.sessionId).length || this.uncertain(t) || this.host.jobs?.active(t.sessionId) ||
+        this.agents?.activeChildren(t.sessionId).length) return;
+    const session = this.host.catalog.sessions.get(t.sessionId);
+    if (!session || session.kind !== 'task' || session.taskId !== t.id || session.archived ||
+        session.isChild || session.parentId || session.quota || active(session)) return;
+    const sources = this.dependencies.participants(t);
+    if (!sources?.length) return;
+    // Include all inputs. Consumers blocked on the same exact source versions
+    // share a decision, independent of the order in which they named them.
+    const identity = sources.map((s,i) => JSON.stringify([s.id, s.sessionId, s.current, s.authority,
+      s.acceptedVersion?.key, plan.inputs[i].path,plan.inputs[i].token])).sort();
+    const sourceKey = createHash('sha256').update(JSON.stringify([plan.owner,plan.requestId,t.matterId,identity])).digest('hex');
+    return { sources, sourceKey };
+  }
+  private holdingHandoff(t: Assignment) {
+    const plan = t.dependency;
+    const hold = plan?.interruption;
+    if (!plan || !hold || plan.state !== 'blocked' || t.status !== 'stopped' || t.authority !== hold.authority ||
+        this.personalDeliveries.hasReport(plan.owner,plan.requestId)) return;
+    const refs = this.unlaunchedSources(t);
+    if (!refs || refs.sourceKey !== hold.sourceKey) return;
+    return { ...refs, hold, plan };
+  }
+  private unstartedHandoff(t: Assignment): UnstartedHandoff | undefined {
+    const blocked = this.holdingHandoff(t);
+    if (!blocked || blocked.hold.cause === 'changed') return;
+    const {sources,hold} = blocked;
+    if (hold.cause === 'failed' && !sources.some(source =>
+        source.status === 'failed' && source.personalReview?.status === 'failed' && !source.wake &&
+        !source.pendingRejection || this.unstartedHandoffCause(source)==='failed')) return;
+    if (hold.cause === 'declined' && sources.some(source => source.status !== 'done' &&
+        this.unstartedHandoffCause(source)!=='declined')) return;
+    // Each launched source still has to pass deliveryMember with a real run
+    // and matching review. A downstream stop cannot substitute for that review.
+    return {taskId:t.id,sessionId:t.sessionId,matterId:t.matterId,title:t.title,reason:hold.cause};
+  }
+  private unstartedHandoffCause(t:Assignment) {
+    return t.status === 'stopped' && t.dependency?.state === 'blocked' ?
+      t.dependency.interruption?.cause : undefined;
+  }
+  private restoreHandoffDecisions() {
+    const ownerId = this.managerId;
+    const decisions = this.decisionService;
+    if (!ownerId || !decisions || !this.projectAccess || this.closed || this.resetting) return;
+    const grouped = new Map<string,Assignment[]>();
+    for (const t of this.records.values()) {
+      if (t.dependency?.interruption?.cause !== 'changed') continue;
+      const blocked = this.holdingHandoff(t);
+      if (!blocked || blocked.sources.some(x => x.status !== 'done')) continue;
+      const group = grouped.get(blocked.sourceKey) ?? [];
+      group.push(t);
+      grouped.set(blocked.sourceKey,group);
+    }
+    for (const [sourceKey, tasks] of grouped) {
+      const expected = tasks.map(t=>t.dependency!.interruption!.id);
+      const current = () => ownerId === this.managerId && decisions === this.decisionService &&
+        tasks.every((t,i) => {
+          const state = this.holdingHandoff(t);
+          return state?.sourceKey === sourceKey && state.hold.id === expected[i] &&
+            state.hold.cause === 'changed' && state.sources.every(source => source.status === 'done');
+        });
+      const files = tasks[0].dependency!.inputs.map(input => input.path).join('、');
+      decisions.publish({
+        ownerId,matterId:tasks[0].matterId,
+        key:'handoff:'+sourceKey+':'+createHash('sha256').update(JSON.stringify(expected)).digest('hex'),
+        title:'前置版本需要核对，后续分工尚未开始',
+        detail:shorten('交接文件「'+files+'」与已验收记录无法对应。请先核对原项目。恢复原版本后可以重新核对，匹配时才会交接。结束等待会保留所有文件。涉及分工：'+
+          tasks.map(t=>t.title).join('、'),3600),
+        choices:[{id:'check',label:'重新核对原版本，匹配后继续'},{id:'end',label:'保留文件，结束本次交接'}],
+        resolve: response => {
+          if (!current() || response.kind!=='choice') throw Error('交接记录或权限已变化，请刷新后再处理。');
+          const resume = response.choiceId==='check';
+          if (resume) {
+            try { for (const t of tasks) this.dependencies.checkRestored(t); }
+            catch { throw Error('前置文件尚未恢复到已验收版本。本次没有开工或覆盖文件。'); }
+          }
+          if (!current()) throw Error('交接记录已变化。');
+          const updates = tasks.map(t => {
+            const plan=t.dependency!;
+            const next:DependencyTicket=resume ? {...plan,state:'waiting',pins:undefined,interruption:undefined} :
+              {...plan,interruption:{...plan.interruption!,cause:'declined'}};
+            return {...t,dependency:next,status:resume ? 'scheduled' as const : 'stopped' as const,updated:this.now(),
+              summary:resume ? '等待复核前置成果，核验后自动开始。' : '已保留文件并结束交接，未启动本分工。'};
+          });
+          this.host.catalog.atomic(()=>{
+            const save=this.db.prepare('UPDATE assignments SET data=? WHERE id=?');
+            for (const t of updates) if (save.run(JSON.stringify(t),t.id).changes!==1) throw Error('分工已变化。');
+          });
+          updates.forEach((t,i) => Object.assign(tasks[i],t));
+          for (const t of tasks) this.host.changed(t.sessionId);
+          this.host.changed(ownerId);
+          this.kick();
+        },
+      });
+    }
   }
   private blockHandoff(t: Assignment) {
     if (!t.dependency || t.dependency.state === 'blocked') return;
+    const refs=this.unlaunchedSources(t);
+    const failed=refs?.sources.some(source=>source.status==='failed' || this.unstartedHandoffCause(source)==='failed');
+    const declined=refs?.sources.some(source=>this.unstartedHandoffCause(source)==='declined');
+    // If an earlier transfer is still awaiting a version decision, this
+    // downstream task stays in the queue. Do not ask a second time.
+    if (refs && refs.sources.some(source => this.unstartedHandoffCause(source)==='changed' ||
+        ['scheduled','running','waiting','review'].includes(source.status) || source.pendingRejection ||
+        (source.status === 'failed' && source.wake))) return;
     t.dependency.state = 'blocked';
     t.authority++;
+    if (refs && (failed || declined || refs.sources.every(source=>source.status==='done')))
+      t.dependency.interruption={id:randomUUID(),authority:t.authority,sourceKey:refs.sourceKey,
+        cause:failed ? 'failed' : declined ? 'declined' : 'changed'};
     t.wake = undefined;
     this.workflow.cancel(t,'前置成果已变化');
-    this.status(t,'stopped','前置成果或授权有变化，已保留现有进度。请核对后重新交办。');
+    this.status(t,'stopped',failed ? '前置分工未通过验收，未启动本分工。' :
+      declined ? '已结束前置交接，未启动本分工。' : t.dependency.interruption ?
+      '前置版本待核对，未启动本分工。' : '前置成果或授权有变化，已保留现有进度。请核对后重新交办。');
     this.host.jobs.stopAll(t.sessionId);
     const session = this.host.catalog.get(t.sessionId);
     if (active(session) || session.quota) this.host.stop(t.sessionId);

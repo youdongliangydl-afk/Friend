@@ -712,3 +712,33 @@ test('未通过终报仅从对应的失败执行回到原消息', (t) => {
   h.store.exclude('owner', sid, true);
   assert.throws(() => h.call(request), /找不到|不存在|不可见/);
 });
+
+test('交接记录只投影当前可见的同一事项、同一执行和同一文件版本', t => {
+  const h=setup(t);
+  const sources=['left','right'].map((taskId,i)=>{
+    const sid='s-'+taskId;
+    const runId='run-'+taskId;
+    const file={sessionId:sid,runId,path:'input'+i+'.csv',version:'v'+i,at:10,snapshotAvailable:true};
+    const worker=h.dispatch({id:taskId,sessionId:sid,status:'done',currentRunId:runId,files:[file],
+      runs:[run(runId,sid,'done',{delegationId:'d'})]});
+    return {taskId,sessionId:sid,runId,matterId:worker.matterId,title:worker.title,files:[file],summary:'已核对',readSources:[]};
+  });
+  const consumer=h.dispatch({id:'consumer',sessionId:'s-final',currentRunId:'final',status:'done',
+    runs:[run('final','s-final','done',{delegationId:'d'})]});
+  const inputs=sources.map(({taskId,runId,files:[file]})=>({
+    taskId,runId,path:file.path,version:file.version,sha256:'a'.repeat(64),
+  }));
+  h.reports.push({id:'batch',at:30,delegationId:'d',items:[...sources,{
+    taskId:consumer.id,matterId:consumer.matterId,title:consumer.title,sessionId:consumer.sessionId,runId:'final',
+    summary:'已交付',files:[],readSources:[],receivedInputs:inputs,
+  }]});
+  const transfers=()=>(h.call({op:'detail',ownerId:'owner',itemId:consumer.matterId}) as PersonalBoardDetailResult)
+    .reports?.[0]?.transfers;
+  const expected=sources.map(({sessionId,files:[file]})=>({consumerId:'consumer',sessionId,path:file.path,version:file.version}));
+  assert.deepEqual(transfers(),expected);
+  assert.deepEqual(h.reads(),[]);
+  inputs[1].version='different';
+  assert.deepEqual(transfers(),[expected[0]]);
+  inputs[0].runId='another';
+  assert.equal(transfers(),undefined);
+});

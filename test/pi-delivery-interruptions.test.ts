@@ -2431,3 +2431,105 @@ test('ordinary interruptions remain resumable when no pending decision exists',t
   assert.equal(f.manager.hasPanelContinuation(f.owner),false);
   assert.ok(!f.host.view(f.owner.id).hidePersonalActivity);
 });
+
+test('a failed upstream publishes exactly one failed outcome without inventing a downstream execution', async t => {
+  const f = await handoff(t);
+  f.finish(f.owner.id);
+  f.consume(f.parent.sessionId);
+  f.finish(f.parent.sessionId,'无法核对来源。');
+  f.reviewWake();
+  await f.reject(f.parent,'输入缺少实际合同字段。');
+  f.manager.reconcileDeliveries();
+  assert.equal(f.reports().length,0,'a provisional rejection could still be corrected in this review');
+  f.finish(f.owner.id);
+  f.manager.reconcileDeliveries();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.child.dependency?.state,'blocked');
+  assert.equal(f.child.runs.length,0);
+  assert.equal(f.count(),0);
+  const [report] = f.reports();
+  assert.equal(f.reports().length,1);
+  assert.match(report.text,/未完成[\s\S]*前端页面[\s\S]*未开工[\s\S]*输入缺少实际合同字段/);
+  assert.deepEqual(report.personalDelivery!.items.map(item=>item.taskId),[f.parent.id]);
+  assert.deepEqual(report.personalDelivery!.unstarted?.map(item=>item.taskId),[f.child.id]);
+  assert.equal(f.manager.list().find(row=>row.id===f.child.id)?.runs.length,0);
+  f.manager.revokeProjectParticipation(f.owner.id,{sessionId:f.child.sessionId});
+  assert.equal(f.reports().length,0,'a revoked participant must no longer be visible in a historical report');
+});
+
+async function changedHandoff(t: TestContext) {
+  const f=await handoff(t);
+  const decisions=new PersonalDecisionService(id=>id===f.owner.id);
+  f.manager.setDecisionService(decisions);
+  await f.publish();
+  const path=join(f.parent.workspace,'contract.json');
+  writeFileSync(path,'{"user":"local edit"}');
+  f.finish(f.owner.id);
+  f.manager.reconcileDeliveries();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.count(),0);
+  assert.equal(f.reports().length,0);
+  const [card]=decisions.pending(f.owner.id);
+  assert.equal(decisions.count(f.owner.id),1);
+  assert.ok(card);
+  const select=(choiceId:string)=>decisions.resolve(f.owner.id,card.id,card.token,{kind:'choice',choiceId});
+  return {...f,path,card,select,decisions};
+}
+
+test('an unlaunched transfer rechecks the immutable upstream after restart before accepting a single continuation',async t=>{
+  const f=await changedHandoff(t);
+  await assert.rejects(f.select('check'),/原.*版本|已验收版本/);
+  assert.equal(f.count(),0);
+  assert.equal(f.decisions.count(f.owner.id),1);
+  const next=new PersonalDecisionService(id=>id===f.owner.id);
+  f.manager.setDecisionService(next);
+  const [card]=next.pending(f.owner.id);
+  assert.equal(card.title,f.card.title);
+  assert.notEqual(card.token,f.card.token);
+  await assert.rejects(f.select('end'));
+  writeFileSync(f.path,f.contents);
+  const submit=()=>next.resolve(f.owner.id,card.id,card.token,{kind:'choice',choiceId:'check'});
+  assert.equal((await submit()).status,'resolved');
+  await assert.rejects(submit());
+  f.manager.reconcileDeliveries();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.count(),1);
+  assert.equal(f.child.dependency?.state,'pinned');
+  assert.ok(f.input(f.child.sessionId).text.includes(f.contents));
+  assert.equal(next.count(f.owner.id),0);
+});
+
+test('ending an unlaunched transfer keeps the user edit and emits only a partial or failed outcome',async t=>{
+  const f=await changedHandoff(t);
+  assert.equal((await f.select('end')).status,'resolved');
+  f.manager.reconcileDeliveries();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.count(),0);
+  assert.equal(f.reports().length,1);
+  const [report]=f.reports();
+  assert.match(report.text,/部分完成|本次交付未完成/);
+  assert.match(report.text,/未开工/);
+  assert.doesNotMatch(report.text,/两个项目已完成交接/);
+  const {readFileSync}=await import('node:fs');
+  assert.equal(readFileSync(f.path,'utf8'),'{"user":"local edit"}');
+});
+
+for(const loss of ['revoke','scope','stop','unknown'] as const)
+  test('a version decision cannot release an unstarted handoff after '+loss,async t=>{
+    const f=await changedHandoff(t);
+    if(loss==='revoke') f.manager.revokeProjectParticipation(f.owner.id,{sessionId:f.parent.sessionId});
+    if(loss==='scope') f.manager.updateMatter({type:'updateMatter',id:f.owner.id,matterId:f.child.matterId,
+      patch:{projects:[f.parent.workspace]}});
+    if(loss==='stop') f.manager.control({type:'task',taskId:f.child.id,op:'stop'});
+    if(loss==='unknown'){
+      f.host.catalog.db.prepare("INSERT INTO commands VALUES(?,?,?,'uncertain',NULL)")
+        .run(f.child.dependency!.id,f.child.sessionId,Date.now());
+    }
+    writeFileSync(f.path,f.contents);
+    await assert.rejects(f.select('check'));
+    await assert.rejects(f.select('end'));
+    f.manager.reconcileDeliveries();
+    assert.equal(f.child.runs.length,0);
+    assert.equal(f.reports().length,0);
+    assert.equal(f.decisions.count(f.owner.id),0);
+  });

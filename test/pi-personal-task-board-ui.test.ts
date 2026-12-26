@@ -762,3 +762,21 @@ test('A refused follow-up says so, and the detail stays', () => {
   assert.match(html, /未展示成果快照/);
   assert.match(html, /aria-label="任务详情"/);
 });
+
+test('交接记录只允许打开同一事项内确实收到并可见的前置版本',()=>{
+  const source=execution({sessionId:'source-session',title:'数据来源'});
+  const destination=execution({sessionId:'dest-session',title:'整理清单'});
+  const file={version:'v1',path:'input.csv',sessionId:source.sessionId};
+  const report={id:'transfer',at:3,files:[file],transfers:[{...file,consumerId:destination.taskId}]};
+  const data=parseDetail(detail({executions:[source,destination],reports:[report]}))?.detail;
+  const html=renderToStaticMarkup(createElement(BoardDetailView,{
+    status:'ready',refreshing:false,dropped:0,message:'',data,
+    onBack:()=>{},onOpenThread:()=>{},onOpenFile:()=>{},onOpenReport:()=>{},onCloseSnapshot:()=>{},onRetry:()=>{},
+  }));
+  assert.match(html,/查看整理清单收到的input\.csv，来自数据来源/);
+  for (const patch of [{version:'v2'},{consumerId:source.taskId},{consumerId:'other'},{sessionId:'hidden'}]){
+    const forged={...report,transfers:[{...report.transfers[0],...patch}]};
+    const parsed=parseDetail(detail({executions:[source,destination],reports:[forged]}))?.detail;
+    assert.equal(parsed?.reports,undefined);
+  }
+});

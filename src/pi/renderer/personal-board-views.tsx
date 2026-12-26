@@ -251,6 +251,21 @@ export function BoardDetailView({
                         <span className="pi-board-row-meta">{formatDeskTime(report.at)}</span>
                         <span className="pi-board-row-go" aria-hidden="true" />
                       </button>
+                      {report.transfers?.map(file => {
+                        const consumer = executions.find(run => run.taskId === file.consumerId);
+                        const source = executions.find(run => run.sessionId === file.sessionId);
+                        if (!source || !consumer) return null;
+                        return (
+                          <div className="pi-board-files" key={[consumer.taskId,source.sessionId,file.path,file.version].join('/')}>
+                            <span className="pi-board-field-label">{consumer.title} 收到的版本</span>
+                            <button type="button" className="pi-progress-link" title={'来自'+source.title}
+                              aria-label={'查看'+consumer.title+'收到的'+file.path+'，来自'+source.title}
+                              onClick={() => onOpenFile(file.sessionId,file.path,file.version,file.path)}>
+                              {file.path}
+                            </button>
+                          </div>
+                        );
+                      })}
                       {version && report.files.map((file) => (
                         <button key={file.version} type="button" className="pi-progress-link"
                           aria-label={'打开第 ' + version + ' 版成果：' + file.path}

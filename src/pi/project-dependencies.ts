@@ -33,6 +33,14 @@ export interface DependencyTicket {
   inputs: ProjectInput[];
   state: 'waiting' | 'pinned' | 'blocked';
   pins?: InputReceipt[];
+  /** Only automatic stops before the first command are eligible. A manual
+   * stop or a previously launched worker must never flow through this path. */
+  interruption?: {
+    id: string;
+    authority: number;
+    sourceKey: string;
+    cause: 'failed' | 'changed' | 'declined';
+  };
 }
 
 interface Access {
@@ -112,6 +120,38 @@ export class ProjectDependencies {
     return { id: randomUUID(), owner:options.owner, requestId:options.requestId, inputs, state:'waiting' };
   }
 
+  /** Re-read the participant grants even for an explanation of a blocked
+   * transfer. A withdrawn or replaced project is never an actionable error. */
+  participants(task: Assignment) {
+    const ticket = task.dependency;
+    if (!ticket || !ticket.inputs.length || task.delegationId !== ticket.requestId ||
+        task.creationDelegationId !== ticket.requestId || task.projectParticipation?.ownerId !== ticket.owner ||
+        !this.access.allowed(task)) return;
+    const sources: Assignment[] = [];
+    for (const input of ticket.inputs) {
+      const source = this.access.task(input.taskId);
+      if (!source || source.sessionId !== input.sessionId || source.projectParticipation?.ownerId !== ticket.owner ||
+          source.projectParticipation.token !== input.token || source.delegationId !== ticket.requestId ||
+          source.creationDelegationId !== ticket.requestId || source.matterId !== task.matterId ||
+          source.workspace === task.workspace || !source.outputPaths?.includes(input.path) ||
+          !this.access.allowed(source)) return;
+      sources.push(source);
+    }
+    return sources;
+  }
+
+  /** The exact reviewed inputs must be back in place. This is a read-only
+   * preflight, not a launch grant. Normal release checks run again after the
+   * panel closes, including approvals, other decisions and integrated checks. */
+  checkRestored(task: Assignment) {
+    const sources = this.participants(task);
+    if (!task.dependency || !sources) throw Error(changed);
+    for (const [index, source] of sources.entries()) {
+      if (source.status !== 'done') throw Error(changed);
+      this.freeze(source,task.dependency.inputs[index]);
+    }
+  }
+
   private source(ticket: DependencyTicket, input: ProjectInput) {
     const source = this.access.task(input.taskId);
     if (!source || source.sessionId !== input.sessionId || source.projectParticipation?.ownerId !== ticket.owner ||
@@ -163,8 +203,11 @@ export class ProjectDependencies {
     const pins: InputReceipt[] = [];
     const materials: MatterMaterial[] = [];
     const sources: Assignment[] = [];
-    for (const input of ticket.inputs) {
-      const source = this.source(ticket,input);
+    // Inspect all dependencies before waiting for an unfinished one. A
+    // failed second input must not be hidden behind a slow first input.
+    const upstreamTasks = ticket.inputs.map(input => this.source(ticket,input));
+    for (const [index,input] of ticket.inputs.entries()) {
+      const source = upstreamTasks[index];
       if (source.matterId !== task.matterId || source.workspace === task.workspace) throw Error(changed);
       if (source.status !== 'done' || !this.access.verified(source)) return;
       if (source.dependency && !visited.has(source.id)) {

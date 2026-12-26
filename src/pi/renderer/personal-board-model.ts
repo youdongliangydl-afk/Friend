@@ -188,6 +188,14 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
     ? record.reports.filter((raw): raw is PersonalBoardReportLink =>
         !!raw && usableId(raw.id) && Number.isFinite(raw.at) && Array.isArray(raw.files) &&
         (raw.outcome === undefined || raw.outcome === 'partial' || raw.outcome === 'failed') &&
+        (raw.transfers === undefined || (Array.isArray(raw.transfers) && raw.transfers.every((pin: unknown) => {
+          if (!pin || typeof pin !== 'object') return false;
+          const entry = pin as Record<string,unknown>;
+          return usableId(entry.consumerId) && usableId(entry.sessionId) && seen.has(entry.sessionId) &&
+            executions.some(run => run.taskId === entry.consumerId && run.sessionId !== entry.sessionId) &&
+            raw.files.some((file: {sessionId?: string; path?: string; version?: string}) =>
+              file && file.sessionId === entry.sessionId && file.path === entry.path && file.version === entry.version);
+        }))) &&
         raw.files.every((file: { sessionId?: string; path?: string; version?: string }) =>
           !!file && usableId(file.sessionId) && typeof file.path === 'string' && !!file.path && usableId(file.version),
         ),

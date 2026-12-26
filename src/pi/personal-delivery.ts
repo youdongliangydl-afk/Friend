@@ -8,6 +8,23 @@ export type PersonalTurn = { requestId: string; kind: PersonalTurnKind };
 
 type PersonalDeliveryEffect = { path: string; kind: 'write' | 'remove' };
 
+export interface ReceivedDeliveryFile {
+  taskId: string;
+  runId: string;
+  path: string;
+  version: string;
+  sha256: string;
+}
+
+/** No worker run is invented for a consumer that never received a command. */
+export interface UnstartedHandoff {
+  taskId: string;
+  sessionId: string;
+  matterId: string;
+  title: string;
+  reason: 'failed' | 'declined';
+}
+
 export interface PersonalDeliveryItem {
   taskId: string;
   matterId: string;
@@ -19,7 +36,8 @@ export interface PersonalDeliveryItem {
   summary: string;
   effects?: PersonalDeliveryEffect[];
   /** Only file provenance, never project paths, approvals or input contents. */
-  received?: { taskId:string; runId:string; path:string; version:string; sha256:string };
+  received?: ReceivedDeliveryFile;
+  receivedInputs?: ReceivedDeliveryFile[];
   /** Frozen at publication. Changes to the task or a later rework cannot relabel this report. */
   delivery?: {
     id: string;
@@ -40,12 +58,14 @@ export interface PersonalDeliveryReport {
   delegationId: string;
   at: number;
   items: PersonalDeliveryItem[];
+  unstarted?: UnstartedHandoff[];
 }
 
 export type PersonalDeliveryOutcome = 'done' | 'partial' | 'failed';
 
 export function personalDeliveryOutcome(report: PersonalDeliveryReport): PersonalDeliveryOutcome {
   const failed = report.items.filter((item) => item.status === 'failed').length;
+  if (report.unstarted?.length) return failed === report.items.length ? 'failed' : 'partial';
   return failed === 0 ? 'done' : failed === report.items.length ? 'failed' : 'partial';
 }
 
@@ -117,8 +137,9 @@ export class PersonalDeliveryStore {
     ).get(owner, delegation);
   }
 
-  publish(owner: string, delegationId: string, at: number, items: PersonalDeliveryItem[]) {
-    const report: PersonalDeliveryReport = { id: 'delivery-report-' + randomUUID(), delegationId, at, items };
+  publish(owner: string, delegationId: string, at: number, items: PersonalDeliveryItem[], unstarted?: UnstartedHandoff[]) {
+    const report: PersonalDeliveryReport = { id: 'delivery-report-' + randomUUID(), delegationId, at, items,
+      ...(unstarted?.length && {unstarted}) };
     return this.db.prepare('INSERT OR IGNORE INTO pi_personal_delivery_reports VALUES(?,?,?)')
       .run(owner, delegationId, JSON.stringify(report)).changes === 1;
   }
@@ -138,6 +159,7 @@ export class PersonalDeliveryStore {
 }
 
 function pairSummary(report: PersonalDeliveryReport) {
+  if (report.unstarted?.length) return;
   const first = report.items.find((item) => item.delivery?.role === 'build');
   const checker = report.items.find((item) => item.delivery?.role === 'check');
   const plan = first?.delivery;
@@ -174,8 +196,24 @@ function pairSummary(report: PersonalDeliveryReport) {
 }
 
 function transferSummary(report: PersonalDeliveryReport) {
-  if (report.items.length!==2 || personalDeliveryOutcome(report)!=='done' ||
-      report.items.some(item=>item.delivery)) return;
+  if (personalDeliveryOutcome(report)!=='done' || report.items.some(item=>item.delivery)) return;
+  if (report.items.length!==2 || report.items.some(item=>item.receivedInputs)) {
+    const handoffs:string[]=[];
+    for (const item of report.items) {
+      const pins=item.receivedInputs ?? (item.received ? [item.received] : []);
+      if (!pins.length) continue;
+      for (const pin of pins) {
+        const source=report.items.find(i=>i.taskId===pin.taskId);
+        if (!source || source.sessionId===item.sessionId || source.runId!==pin.runId ||
+            source.matterId!==item.matterId || !safeReadTargetPath(pin.path) || !/^[a-f0-9]{64}$/u.test(pin.sha256) ||
+            !source.files.some(f=>f.snapshotAvailable && f.sessionId===source.sessionId && f.runId===source.runId &&
+              f.version===pin.version && f.path.normalize('NFC').replace(/^\.\//u,'')===pin.path)) return;
+      }
+      handoffs.push('「'+item.title+'」收到已核验的 '+pins.map(pin=>'「'+pin.path+'」').join('、')+'。');
+    }
+    if (!handoffs.length) return;
+    return ['已完成并核对本次交付。',...handoffs,...report.items.map(i=>i.title+'\n'+i.summary)].join('\n\n');
+  }
   const consumer=report.items.find(item=>item.received);
   const pin=consumer?.received;
   const source=report.items.find(item=>item.taskId===pin?.taskId);
@@ -213,7 +251,10 @@ function reportMessage(report: PersonalDeliveryReport): Message {
     id: report.id,
     at: report.at,
     role: 'assistant',
-    text: pairSummary(report) ?? transferSummary(report) ?? (heading + '\n\n' + summaries.join('\n\n')),
+    text: pairSummary(report) ?? transferSummary(report) ?? [heading,
+      ...(report.unstarted ?? []).map(item => '「' + item.title + '」未开工。' +
+        (item.reason==='failed' ? '前置分工未通过验收，没有交接文件。' : '前置版本有变化，已按你的决定结束等待。未使用替换后的文件。')),
+      ...summaries].join('\n\n'),
     finalAnswer: true,
     personalDelivery: report,
   };
