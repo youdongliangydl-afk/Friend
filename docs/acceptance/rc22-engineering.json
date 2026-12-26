@@ -1,0 +1,370 @@
+{
+  "candidate": {
+    "commit": "3ce23274049f8fe4bee433e1f5c4205940650376",
+    "sourceSha256": "c5ced04e373f32cbe42ad4b145cedc190a3e549db1b83b088fe4bed9c1e93197",
+    "inputs": 476,
+    "testFiles": 398,
+    "signedManifestSha256": "92682306cb34e9f28c3e1478a548d3110918a0a677aecc833997031fe3241a55",
+    "signingMode": "local-certificate",
+    "notarized": false,
+    "configuration": "production renderer, isolated test data"
+  },
+  "results": {
+    "units": {
+      "tests": 1665,
+      "pass": 1665,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "logSha256": "8c1add669c3840886780f8c2e97a87f639611df413d4cb3f791e091cd5ce1419"
+    },
+    "bundle": {
+      "tests": 54,
+      "pass": 54,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "logSha256": "1a66ce6a6bb7610a52026d3b448a5c80ee53711eb37c5616715823911595d0ed"
+    },
+    "package-test": {
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "logSha256": "90799d6be925246426248b27597be78a0171c7aefc4129c3d0367855958c94d0"
+    }
+  },
+  "desktop": {
+    "development": {
+      "platform": "darwin",
+      "architecture": "arm64",
+      "node": "v26.0.0",
+      "fixtureModel": true,
+      "passed": 22,
+      "planned": 22,
+      "suiteSha256": "71d92c45d3480942036106c540f80dd4164ee9d86169ce8d6b2d814bb0c6d17d",
+      "checks": [
+        {
+          "name": "ordinary",
+          "file": "test/pi-083-ordinary-desktop.mjs",
+          "scriptSha256": "93d146fe407e79033caf1da6e53c556df9ef786a3d4c2e706d470931cab018a5",
+          "passed": true,
+          "resultSha256": "50e1454b30d40648aafe4b8393699b9a5322d6cab1239c3714e58375b4c7de31"
+        },
+        {
+          "name": "personal-work-modes",
+          "file": "test/pi-personal-work-modes-desktop.mjs",
+          "scriptSha256": "e27fd692dfc719df7d59c94652efb520724048734765861cf52fd7bc3bf63f0a",
+          "passed": true,
+          "resultSha256": "656c2f571b3b5a9b7838f8a52163b142c1b595fada27ddb50b4649d5a9f4b606"
+        },
+        {
+          "name": "personal-mode-regression",
+          "file": "test/pi-local-workbench-desktop.mjs",
+          "scriptSha256": "ec1c561cdf5c0edf8301805a5993390b47d64a90688bd198147da38b2413a817",
+          "passed": true,
+          "resultSha256": "e4b3e802163a9fbb9b905eee9307c4e85259b2f6b894df6636c1baf76f6d334c"
+        },
+        {
+          "name": "project-execution-work",
+          "file": "test/pi-project-execution-work-desktop.mjs",
+          "scriptSha256": "7962646eb9499d56f0708d8a555d209974db226c9d66ceb75b5ae4d44ed8c448",
+          "passed": true,
+          "resultSha256": "247ee74d65092398fbab3e9c7df99d4642be1c6d2b4fcefd94d3c9114f9a3be9"
+        },
+        {
+          "name": "joint-delivery",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "f9dc7e12b74eedcd20a870880652a117b3773a7565c47182e203795eda02fdc2"
+        },
+        {
+          "name": "joint-delivery-priority",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "7478c299572d7d995569fe33ec3e85b5a3cabacfcfa5d6bf4019361c199d894b"
+        },
+        {
+          "name": "joint-delivery-feature",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "0a1876c50a6a6d8c4e7c00e66325dddf92d1a6449621f2ba14029d0666b0d3c0"
+        },
+        {
+          "name": "joint-delivery-ambiguous",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "fc3dc0cf08537684035a6fd9131873fd60f9423f9f1a4710a79597493f367660"
+        },
+        {
+          "name": "joint-delivery-conflict",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "d60d42764a826fddbe85718a4a99fab57fe17eb667cb6cf18ca019bfe9b8ae8c"
+        },
+        {
+          "name": "joint-delivery-restart-sent",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "a5c7d94e01df9263061af24080b40783354046a6f29c39d9b6a3542860a0a87b"
+        },
+        {
+          "name": "joint-delivery-restart-adopted",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "6f5ae857778ed6a587de0327adbde2a1fdc859c17a96e69a5f54d791561acdad"
+        },
+        {
+          "name": "delivery-quiet-repair",
+          "file": "test/pi-delivery-repair-desktop.mjs",
+          "scriptSha256": "c5eba86be8ecdf556918fa5b5b6f0ff4ad7ed0951745607f9285da989927a44d",
+          "passed": true,
+          "resultSha256": "4b79edd42c6ab610359fd03f372422d07a93c81ac473d8adbd348f11291ce772"
+        },
+        {
+          "name": "delivery-failure",
+          "file": "test/pi-delivery-repair-desktop.mjs",
+          "scriptSha256": "c5eba86be8ecdf556918fa5b5b6f0ff4ad7ed0951745607f9285da989927a44d",
+          "passed": true,
+          "resultSha256": "a9485079c368f761d2f27dc8e28abec2170ec033fe872788c9e1b42b9773dcd8"
+        },
+        {
+          "name": "delivery-recheck",
+          "file": "test/pi-delivery-repair-desktop.mjs",
+          "scriptSha256": "c5eba86be8ecdf556918fa5b5b6f0ff4ad7ed0951745607f9285da989927a44d",
+          "passed": true,
+          "resultSha256": "779083a64751417542523bd5e803d19b947d21ee8ea0bcb9d28ff156be052b1a"
+        },
+        {
+          "name": "personal-decisions",
+          "file": "test/pi-personal-decisions-desktop.mjs",
+          "scriptSha256": "566339f5fdd5879526d6113d61499b4d892624cc226fec3d3b17997b5ae5948c",
+          "passed": true,
+          "resultSha256": "de8454aaaa529527ad4d7d6b37b4479abd54c0a95afd58ddaa4bdf6cc6492e82"
+        },
+        {
+          "name": "personal-project-question",
+          "file": "test/pi-personal-project-question-desktop.mjs",
+          "scriptSha256": "fabc08d8ad6fad9bdcdc7f7b57d4576cc168d72577803969c740e62382aa0f5b",
+          "passed": true,
+          "resultSha256": "38ae37e8457665f0eb767e9b2c865819abec428b90aacef3f87acff1ba677101"
+        },
+        {
+          "name": "personal-project-question-restart",
+          "file": "test/pi-personal-project-question-desktop.mjs",
+          "scriptSha256": "fabc08d8ad6fad9bdcdc7f7b57d4576cc168d72577803969c740e62382aa0f5b",
+          "passed": true,
+          "resultSha256": "d4552d36b9ef51fdbb7c0d808733f7e7211114c322a7e6cd0f11e0e4b5b8a0ef"
+        },
+        {
+          "name": "project-followup",
+          "file": "test/pi-project-followup-desktop.mjs",
+          "scriptSha256": "d4d60f0b5c9cbe7e5de3f16eab9d1a9cecf0cbe64fcb034fb2456854ab468586",
+          "passed": true,
+          "resultSha256": "5cf7da5cc7fab033bc9a282d438d0d1cd20e58e4f2032bcad47899caa81ec42f"
+        },
+        {
+          "name": "project-handoff",
+          "file": "test/pi-project-handoff-desktop.mjs",
+          "scriptSha256": "f6229d8d6b17dda781fc883edaddb2c8913bc6d800adc36e42b6da4c71bd01eb",
+          "passed": true,
+          "resultSha256": "a8d3821a3d30991bce58fdf1987f9c9f2d3c430695e4d8f9e283789389ff75ef"
+        },
+        {
+          "name": "project-candidate",
+          "file": "test/pi-project-candidate-desktop.mjs",
+          "scriptSha256": "ca412619622827d93137ecf7470a9708e7164f88868df44a16b0bf2cdd76c136",
+          "passed": true,
+          "resultSha256": "f4eb4a77a945fa8cd19275392aca21e6bd53c4760acf6de50951213d98c97670"
+        },
+        {
+          "name": "mac-delivery",
+          "file": "test/pi-mac-delivery-desktop.mjs",
+          "scriptSha256": "24be6140b15c4b9033ffac18874efbcdee8f3d29428247e9c30d44e14a1c3e81",
+          "passed": true,
+          "resultSha256": "26f20348d0077b31280d289f30c06a4a07b9c9f80cb26316d7b5021627b6276a"
+        },
+        {
+          "name": "personal-collaboration",
+          "file": "test/pi-personal-collaboration-desktop.mjs",
+          "scriptSha256": "69b07a42a555017ff57a8c3f2296622914c7011673e210829423b39c9e4294e9",
+          "passed": true,
+          "resultSha256": "3de548a0784bd7747ca72784aee1f16056a090f548951351802061df3de33bc5"
+        }
+      ]
+    },
+    "signed": {
+      "platform": "darwin",
+      "architecture": "arm64",
+      "node": "v26.0.0",
+      "fixtureModel": true,
+      "passed": 22,
+      "planned": 22,
+      "suiteSha256": "de4b8a8479e8b51b2f350665001bde58a4ee6a648c1661c6668df57630af3479",
+      "checks": [
+        {
+          "name": "ordinary",
+          "file": "test/pi-083-ordinary-desktop.mjs",
+          "scriptSha256": "93d146fe407e79033caf1da6e53c556df9ef786a3d4c2e706d470931cab018a5",
+          "passed": true,
+          "resultSha256": "b5a91fb6d0760172703d706a5153d2b8825e69fbfa3faf261eed64d079ad2fe6"
+        },
+        {
+          "name": "personal-work-modes",
+          "file": "test/pi-personal-work-modes-desktop.mjs",
+          "scriptSha256": "e27fd692dfc719df7d59c94652efb520724048734765861cf52fd7bc3bf63f0a",
+          "passed": true,
+          "resultSha256": "656c2f571b3b5a9b7838f8a52163b142c1b595fada27ddb50b4649d5a9f4b606"
+        },
+        {
+          "name": "personal-mode-regression",
+          "file": "test/pi-local-workbench-desktop.mjs",
+          "scriptSha256": "ec1c561cdf5c0edf8301805a5993390b47d64a90688bd198147da38b2413a817",
+          "passed": true,
+          "resultSha256": "e4b3e802163a9fbb9b905eee9307c4e85259b2f6b894df6636c1baf76f6d334c"
+        },
+        {
+          "name": "project-execution-work",
+          "file": "test/pi-project-execution-work-desktop.mjs",
+          "scriptSha256": "7962646eb9499d56f0708d8a555d209974db226c9d66ceb75b5ae4d44ed8c448",
+          "passed": true,
+          "resultSha256": "247ee74d65092398fbab3e9c7df99d4642be1c6d2b4fcefd94d3c9114f9a3be9"
+        },
+        {
+          "name": "joint-delivery",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "f895fc62c54146ad5f847d07af9a7e8e45202a464258e712b11670d7fe70c57c"
+        },
+        {
+          "name": "joint-delivery-priority",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "7850474be14b6177d7963d0f5795ee8bb94f3715f8d1a9e43d066305067b4eca"
+        },
+        {
+          "name": "joint-delivery-feature",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "b5af4df25a402f6b3ae230cc098db48cabfc653412d2472d3f8d65ad921faa36"
+        },
+        {
+          "name": "joint-delivery-ambiguous",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "a840a734c780e86bb442a96b127eaec1f56ba04ddd4acfbdbaea9c323403456f"
+        },
+        {
+          "name": "joint-delivery-conflict",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "496764b63a146edfad51aa7f7fb701a085098c8c9d9bc484c9ef52cf1ef9864c"
+        },
+        {
+          "name": "joint-delivery-restart-sent",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "3cf8d0fdf0ae40fbda6eddddc25bde2040520a5a03e15911df1b49a5ff599c24"
+        },
+        {
+          "name": "joint-delivery-restart-adopted",
+          "file": "test/pi-delivery-workflow-desktop.mjs",
+          "scriptSha256": "d6e65ed355b1697cf1d78d3923d6f87138cd24bb050cbc3afed5c5fd8302ec2e",
+          "passed": true,
+          "resultSha256": "9c9fdd4aee268b25fe7229d1677d252c65c192c9e4379f280f5aad699a7fb1f4"
+        },
+        {
+          "name": "delivery-quiet-repair",
+          "file": "test/pi-delivery-repair-desktop.mjs",
+          "scriptSha256": "c5eba86be8ecdf556918fa5b5b6f0ff4ad7ed0951745607f9285da989927a44d",
+          "passed": true,
+          "resultSha256": "0b95d96ea1be9778a178f53f9d3e9623f2d54f6944f3fd8c9f9beda257f0d36b"
+        },
+        {
+          "name": "delivery-failure",
+          "file": "test/pi-delivery-repair-desktop.mjs",
+          "scriptSha256": "c5eba86be8ecdf556918fa5b5b6f0ff4ad7ed0951745607f9285da989927a44d",
+          "passed": true,
+          "resultSha256": "e37adb8ecef9570a0800467972eb8cbad6b5ffec184188a3e8a601168440a7ee"
+        },
+        {
+          "name": "delivery-recheck",
+          "file": "test/pi-delivery-repair-desktop.mjs",
+          "scriptSha256": "c5eba86be8ecdf556918fa5b5b6f0ff4ad7ed0951745607f9285da989927a44d",
+          "passed": true,
+          "resultSha256": "7b9d6fa3efc784e7d3c02022b98371da08a2396015adf8d8b1f9e76ba073a899"
+        },
+        {
+          "name": "personal-decisions",
+          "file": "test/pi-personal-decisions-desktop.mjs",
+          "scriptSha256": "566339f5fdd5879526d6113d61499b4d892624cc226fec3d3b17997b5ae5948c",
+          "passed": true,
+          "resultSha256": "de8454aaaa529527ad4d7d6b37b4479abd54c0a95afd58ddaa4bdf6cc6492e82"
+        },
+        {
+          "name": "personal-project-question",
+          "file": "test/pi-personal-project-question-desktop.mjs",
+          "scriptSha256": "fabc08d8ad6fad9bdcdc7f7b57d4576cc168d72577803969c740e62382aa0f5b",
+          "passed": true,
+          "resultSha256": "5e0ad335660aa161a01dba45dc853750952ea5766a58e731af1728acd146bcdb"
+        },
+        {
+          "name": "personal-project-question-restart",
+          "file": "test/pi-personal-project-question-desktop.mjs",
+          "scriptSha256": "fabc08d8ad6fad9bdcdc7f7b57d4576cc168d72577803969c740e62382aa0f5b",
+          "passed": true,
+          "resultSha256": "cb2b728a7cf10e939b788ca7a38a3148e4b91b389067b6a67d66cf0318de3208"
+        },
+        {
+          "name": "project-followup",
+          "file": "test/pi-project-followup-desktop.mjs",
+          "scriptSha256": "d4d60f0b5c9cbe7e5de3f16eab9d1a9cecf0cbe64fcb034fb2456854ab468586",
+          "passed": true,
+          "resultSha256": "6b6958c74b8d3c31a57508ca39c26e677e1aa449b73e716bceb74672fdfb4dc0"
+        },
+        {
+          "name": "project-handoff",
+          "file": "test/pi-project-handoff-desktop.mjs",
+          "scriptSha256": "f6229d8d6b17dda781fc883edaddb2c8913bc6d800adc36e42b6da4c71bd01eb",
+          "passed": true,
+          "resultSha256": "5aded545bd49b857309188cb45c020948e43fd9c98a25ca96bad1074e341c471"
+        },
+        {
+          "name": "project-candidate",
+          "file": "test/pi-project-candidate-desktop.mjs",
+          "scriptSha256": "ca412619622827d93137ecf7470a9708e7164f88868df44a16b0bf2cdd76c136",
+          "passed": true,
+          "resultSha256": "fb4fb917a3f9d0717981075717a1101aa1fa9f46d4e7341d54e5e2e6351fcbe8"
+        },
+        {
+          "name": "mac-delivery",
+          "file": "test/pi-mac-delivery-desktop.mjs",
+          "scriptSha256": "24be6140b15c4b9033ffac18874efbcdee8f3d29428247e9c30d44e14a1c3e81",
+          "passed": true,
+          "resultSha256": "26f20348d0077b31280d289f30c06a4a07b9c9f80cb26316d7b5021627b6276a"
+        },
+        {
+          "name": "personal-collaboration",
+          "file": "test/pi-personal-collaboration-desktop.mjs",
+          "scriptSha256": "69b07a42a555017ff57a8c3f2296622914c7011673e210829423b39c9e4294e9",
+          "passed": true,
+          "resultSha256": "215d2483ec45769bd21bdcc59f9a0d4a7473bc45365439ac437bdf9f8b0d6438"
+        }
+      ]
+    }
+  }
+}
