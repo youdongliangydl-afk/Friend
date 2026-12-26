@@ -132,6 +132,7 @@ const model = await fixture((body,index) => {
   }
   if (key === 'guard') {
     assert.equal(result.projectChange?.status,'conflict',last?.slice(0,250));
+    assert.deepEqual(excelIdentity(),facts.originalExcel,'冲突后 Excel 原件不得被修改或替换');
     facts.blockedChange = result.projectChange.status;
     return call('revise','edit',{path:'report.pdf',oldText:'32 16 Td (Page 2)',newText:'32 31 Td (Page 2)'});
   }
@@ -184,6 +185,12 @@ async function capture(name) {
 }
 async function launch() {
   ({app,page} = await isolated.launch());
+  // Exercise the board, archive permission check and materialization. Stop
+  // only the last OS handoff, just like pi-delivery-workflow-desktop.
+  await app.evaluate(({shell}) => {
+    globalThis.openedFiles = [];
+    shell.openPath = async path => { globalThis.openedFiles.push(path); return ''; };
+  });
   page.on('pageerror',error => facts.errors.push(String(error)));
   await page.setViewportSize({width:1280,height:900});
   await button('Work Agent').waitFor();
@@ -358,6 +365,7 @@ async function finishVersion(version) {
     assert.equal(item.delivery.id,current.id);
     assert.equal(item.taskId,ids[item.delivery.role]);
     assert.deepEqual(item.delivery.required,items);
+    assert.deepEqual(item.delivery.priority,version === 4 ? ['PDF'] : []);
     assert.deepEqual(item.delivery.excluded,[]);
   }
   const files = report.personalDelivery.items.flatMap(item => item.files);
@@ -368,6 +376,35 @@ async function finishVersion(version) {
     assert.equal(sha(file(entry.path)),entry.sha256);
     archive(entry,expected);
     writeFileSync(join(output,'v'+version+'-'+entry.path),file(entry.path));
+  }
+  const producer = report.personalDelivery.items.find(item => item.taskId === ids.build);
+  const proof = producer.delivery.priorityProof;
+  const finalPdf = producer.files.find(f => f.path === 'report.pdf');
+  if (version === 4) {
+    // An instruction alone is not evidence of an earlier usable file.
+    assert.equal(current.priorityStage.otherSubmitted,true);
+    assert.equal(proof.deliveryId,current.id);
+    assert.equal(proof.version,version);
+    assert.equal(proof.delegationId,current.delegationId);
+    assert.notEqual(facts.earlyPdf.version,finalPdf.version);
+    assert.deepEqual(proof.files,[{
+      path:'report.pdf',items:['PDF'],stagedVersion:facts.earlyPdf.version,
+      finalVersion:finalPdf.version,sha256:facts.earlyPdf.sha256,
+    }]);
+    assert.match(report.text,/已优先交付\s*PDF/);
+    facts.priorityProof = proof;
+  } else {
+    assert.equal(proof,undefined);
+    assert.doesNotMatch(report.text,/已优先交付/);
+    assert.equal(current.revisionOf.version,4);
+    assert.deepEqual(current.revisionOf.items,['PDF']);
+    assert.deepEqual(current.revisionOf.unchanged.map(({path,items,sha256}) => ({path,items,sha256})),
+      [{path:'report.xlsx',items:['Excel'],sha256:facts.originalExcel.hash}]);
+    assert.deepEqual(current.check.pdfs.find(doc => doc.path === 'report.pdf').footerPages,[2]);
+    const priorPdf = facts.reports[0].files.find(f => f.path === 'report.pdf');
+    assert.notEqual(priorPdf.version,finalPdf.version);
+    assert.notEqual(priorPdf.sha256,finalPdf.sha256);
+    archive(priorPdf,pdf(16));
   }
   assert.equal(file('excel-draft.txt').toString(),draft);
   assert.equal((await view(owner)).messages.filter(m => m.role === 'assistant').length,expectedCount);
@@ -435,10 +472,32 @@ try {
     await button('Personal Agent').click();
     await button('任务面板').click();
     await button('查看任务详情：报表导出').click();
-    await button('查看阶段成果：report.pdf').waitFor();
-    await visible(page.getByText('PDF 优先，其他交付项仍需验收。',{exact:true})).waitFor();
+    const progress = page.getByRole('region',{name:'本版交付与验收',exact:true});
+    const early = progress.getByRole('button',{name:'查看阶段成果：report.pdf',exact:true});
+    await early.waitFor();
+    const [stage] = plan.partial;
+    assert.deepEqual(stage.items,['PDF']);
+    assert.equal(stage.sessionId,pair.build.sessionId);
+    assert.deepEqual(plan.outstanding,['Excel']);
+    assert.equal(plan.verified,undefined);
+    assert.equal((await board({op:'detail',itemId:pair.build.matterId})).item.phase,'active');
+    const status = await progress.innerText();
+    assert.match(status,/优先要求\s*PDF/);
+    assert.match(status,/尚缺\s*Excel/);
+    assert.match(status,/阶段成果\s*·\s*待验收/);
+    assert.doesNotMatch(status,/已优先交付/);
+    assert.match(await early.innerText(),/report\.pdf.*PDF（优先项）/);
     await capture('v4-partial');
+    await early.click();
+    const opened = await until(() => app.evaluate(() => globalThis.openedFiles[0]),'阶段 PDF 未打开');
+    const bytes = readFileSync(opened);
+    assert.equal(sha(bytes),sha(pdf(16)));
+    assert.equal(sha(bytes),sha(file('report.pdf')));
+    writeFileSync(join(output,'v4-early-report.pdf'),bytes);
+    facts.earlyPdf = {...stage,sha256:sha(bytes),outstanding:plan.outstanding};
+    assert.equal(existsSync(join(workspace,'report.xlsx')),false);
     assert.equal((await reports()).length,0);
+    assert.equal((await view(owner)).messages.filter(m => m.role === 'assistant').length,0);
     gate('excel').resolve();
   });
   await scene('A10/A14 · 两种文件通过集成版本复验，主对话与面板指向同一份终报',async () => {
@@ -447,6 +506,8 @@ try {
     await visible(page.locator('.pia-report-task')).waitFor();
     await visible(page.locator('[data-delivery-version="4"]')).waitFor();
     assert.equal(await page.locator('[data-delivery-version="4"]:visible').count(),1);
+    assert.match(await visible(page.locator('[data-delivery-version="4"] [data-delivery-scope]')).innerText(),
+      /已优先交付\s*PDF/);
     await capture('v4-report');
     facts.originalExcel = excelIdentity();
     await until(async () => (await live()).canReturn,'已发布版本没有返工入口');
@@ -470,6 +531,8 @@ try {
     await button('主对话').click();
     await visible(page.locator('[data-delivery-version="5"]')).waitFor();
     assert.equal(await page.locator('[data-delivery-version="5"]:visible').count(),1);
+    assert.doesNotMatch(await visible(page.locator('[data-delivery-version="5"] [data-delivery-scope]')).innerText(),
+      /已优先交付|优先要求/);
     await capture('v5-report');
   });
   await scene('A08/A12 · 重启核对两版原件、终报编号和执行次数',async () => {
@@ -485,7 +548,11 @@ try {
     await visible(page.locator('.pi-progress-history summary')).click();
     await capture('v5-history');
     assert.equal((await snapshot()).tasks.length,2);
-    assert.deepEqual((await reports()).map(m => m.id),facts.reports.map(r => r.id));
+    const history = await reports();
+    assert.deepEqual(history.map(m => m.id),facts.reports.map(r => r.id));
+    assert.deepEqual(history[0].personalDelivery.items.find(i => i.taskId === ids.build).delivery.priorityProof,
+      facts.priorityProof);
+    archive(facts.earlyPdf,pdf(16));
     const detail = await board({op:'detail',itemId:pair.build.matterId});
     assert.deepEqual(detail.reports.map(r => r.id).sort(),facts.reports.map(r => r.id).sort());
     for (const report of facts.reports) for (const entry of report.files) {
