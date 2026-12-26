@@ -8,6 +8,7 @@ import { Coordinator } from '../src/pi/coordinator';
 import type { DesktopActions } from '../src/pi/desktop-actions';
 import { PiHost } from '../src/pi/host';
 import type { MatterMaterial } from '../src/pi/matter-store';
+import { PersonalDecisionService } from '../src/pi/personal-decision-service';
 import { explicitIndexedHandoff, orderedHandoff } from '../src/pi/project-dependencies';
 import { authoredProjectTarget, authoredProjectTargets, type ProjectDecisionRegistration } from '../src/pi/project-target';
 import type { Action, Settings } from '../src/pi/shared';
@@ -110,6 +111,164 @@ const choose = async (decision: ProjectDecisionRegistration, path: string) => {
   assert.ok(target);
   return decision.resolve({ kind: 'choice', choiceId: target.id });
 };
+
+function matterChoices(f: ReturnType<typeof fixture>) {
+  f.permitted.add(f.second);
+  const owner = f.owner.id;
+  const decisions = new PersonalDecisionService((id) => id === owner);
+  f.manager.setProjectDecisionService(decisions);
+  const matter = (title: string, projects = [f.first, f.second], dispatch = false) =>
+    f.manager.createMatter({ type: 'createMatter', id: owner, requestId: randomUUID(), title,
+      goal: exportRequest, projects, files: [], dispatch });
+  const card = (id: string) => {
+    const candidate = decisions.pending(owner).find((entry) => entry.matterId === id);
+    assert.ok(candidate, 'the original matter must keep its own decision');
+    return candidate;
+  };
+  const pick = (item: ReturnType<typeof card>, path: string) => {
+    const choice = item.choices.find((entry) => entry.detail === path);
+    assert.ok(choice);
+    return decisions.resolve(owner, item.id, item.token, { kind:'choice', choiceId: choice.id });
+  };
+  return { owner, decisions, matter, card, pick };
+}
+
+test('two independent matters keep their project choices across restart and route each reply exactly once', async (t) => {
+  const f = fixture(t);
+  const { owner, decisions, matter, card } = matterChoices(f);
+  const a = matter('一月报表', undefined, true);
+  const first = card(a);
+  const b = matter('二月报表', undefined, true);
+  assert.equal(decisions.count(owner), 2);
+  assert.equal(card(a).token, first.token);
+  assert.equal(f.sends.length, 0);
+  await f.restart();
+  const resumed = matterChoices(f);
+  assert.equal(resumed.decisions.count(owner), 2);
+  const earlier = resumed.card(a);
+  const later = resumed.card(b);
+  assert.match(earlier.detail, /一月报表/);
+  assert.match(later.detail, /二月报表/);
+  await assert.rejects(resumed.pick(first, f.first), /失效/);
+  await resumed.pick(later, f.second);
+  assert.equal(resumed.decisions.count(owner), 1);
+  await assert.rejects(resumed.pick(later, f.first), /失效/);
+  assert.equal(resumed.card(a).token, earlier.token);
+  await resumed.pick(earlier, f.first);
+  assert.equal(resumed.decisions.count(owner), 0);
+  assert.deepEqual(f.sends.map(({ input }) => input.matterId), [b, a]);
+  for (const [input, workspace] of [[f.sends[0].input, f.second], [f.sends[1].input, f.first]] as const) {
+    f.consume(input);
+    const task = await f.create();
+    assert.equal(f.host.catalog.get(task.sessionId!).workspace, workspace);
+    assert.equal(f.manager.list().find((item) => item.id === task.taskId)?.matterId, input.matterId);
+  }
+});
+
+test('selecting a waiting project cannot steer the running foreground work of another matter', async (t) => {
+  const f = fixture(t);
+  const { owner, decisions, matter, card, pick } = matterChoices(f);
+  const a = matter('一月报表');
+  const b = matter('二月报表', [f.fallback]);
+  const pending = f.input(exportRequest, { matterId: a, mode: 'steer' });
+  const held = card(a);
+  const work = f.input('请汇总当月实际金额。', { matterId: b });
+  f.consume(work);
+  assert.equal(decisions.count(owner), 1);
+  f.owner.status = 'running';
+  await pick(held, f.first);
+  assert.equal(f.host.currentRequestId(owner), work.requestId);
+  assert.equal(f.sends[1].input.requestId, pending.requestId);
+  assert.equal(f.sends[1].input.mode, 'followUp');
+  assert.equal(decisions.count(owner), 0);
+  assert.equal(f.owner.status, 'running');
+  f.owner.status = 'idle';
+});
+
+test('revising one matter or withdrawing a project invalidates only its own pending choice', async (t) => {
+  const f = fixture(t);
+  const { owner, decisions, matter, card, pick } = matterChoices(f);
+  const third = f.path('other/报表助手');
+  f.permitted.add(third);
+  const a = matter('待修改', [f.first, third], true);
+  const b = matter('保持不变', undefined, true);
+  const old = card(a);
+  const peer = card(b);
+  f.input('在报表助手项目中核对进度。', { matterId: a });
+  await assert.rejects(pick(old, third), /失效/);
+  assert.equal(decisions.count(owner), 2);
+  const replacement = card(a);
+  assert.notEqual(replacement.token, old.token);
+  f.permitted.delete(third);
+  f.manager.revokeProjectSelection(owner, third);
+  f.permitted.add(third);
+  await assert.rejects(pick(replacement, third), /失效/);
+  assert.equal(decisions.count(owner), 1);
+  assert.equal(card(b).token, peer.token);
+  assert.equal(f.sends.length, 0);
+  await pick(peer, f.second);
+  assert.deepEqual(f.sends.map(({ input }) => input.matterId), [b]);
+});
+
+test('an unscoped replacement still retires an earlier unresolved project choice', async (t) => {
+  const f = fixture(t);
+  const { owner, decisions, matter, card, pick } = matterChoices(f);
+  const a = matter('待替换', undefined, true);
+  const first = card(a);
+  f.input('先不用处理原来的委托。');
+  await assert.rejects(pick(first, f.first), /失效/);
+  assert.equal(decisions.count(owner), 0);
+});
+
+test('an input-side project choice disappears when a linked execution is withdrawn', async (t) => {
+  const f = fixture(t);
+  const { owner, decisions, matter, card, pick } = matterChoices(f);
+  const a = matter('一月报表');
+  const initial = f.input('按原有要求核对订单。', { matterId: a });
+  f.consume(initial);
+  const work = await f.create({ projectIndex:1 });
+  assert.ok(work.sessionId);
+  f.input(exportRequest, { matterId: a });
+  const old = card(a);
+  f.manager.revokeProjectParticipation(owner, { sessionId:work.sessionId });
+  assert.equal(decisions.count(owner), 0);
+  await assert.rejects(pick(old, f.first), /失效/);
+  const peer = matter('二月报表', undefined, true);
+  assert.equal(decisions.count(owner), 1);
+  await f.restart();
+  const restored = matterChoices(f);
+  assert.equal(restored.decisions.count(owner), 1);
+  assert.equal(restored.decisions.pending(owner)[0].matterId, peer);
+});
+
+for (const update of [false, true]) {
+  test('a delayed tool-side choice uses only its original matter binding · changed scope=' + update, async (t) => {
+    const f = fixture(t);
+    const { owner, decisions, matter, card, pick } = matterChoices(f);
+    const a = matter('待委派的报表');
+    const b = matter('独立项目', [f.fallback]);
+    const original = f.input('这周希望 PDF 导出可用，报表助手', { matterId: a });
+    f.consume(original);
+    assert.equal((await f.create({ projectQuote:'报表助手' })).status, 'waitingForProject');
+    const held = card(a);
+    const peer = f.input('核对打印机数量。', { matterId: b });
+    f.consume(peer);
+    assert.equal(decisions.count(owner), 1);
+    if (update) {
+      f.manager.updateMatter({ type:'updateMatter', id:owner, matterId:a, patch:{ goal:'取消导出，改为核对进度。' } });
+      await assert.rejects(pick(held, f.second), /失效/);
+      assert.equal(f.manager.list().length, 0);
+    } else {
+      assert.equal((await pick(held, f.second)).status, 'resolved');
+      const [task] = f.manager.list();
+      assert.equal(task.matterId, a);
+      assert.equal(task.workspace, f.second);
+      assert.equal(task.delegationId, original.requestId);
+    }
+    assert.equal(f.host.currentRequestId(owner), peer.requestId);
+    assert.equal(decisions.count(owner), 0);
+  });
+}
 
 test('a Personal assignment selects only the uniquely authorized exact project and binds the worker', async (t) => {
   // The returned task includes a wall clock. Both admissions must see the same instant.

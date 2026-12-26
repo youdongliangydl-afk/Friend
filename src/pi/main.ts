@@ -544,6 +544,7 @@ async function act(
       if (!valid()) throw Error('助理状态已变化，请重新选择项目。');
       if (owner.delegationRoot && owner.delegationRoot !== path)
         coordinator.manager.revokeProjectSelection(owner.id,owner.delegationRoot);
+      if (!owner.delegationRoot && path) coordinator.manager.dismissTemporaryQuestion(owner.id);
       owner.delegationRoot = path;
       host.catalog.save(owner);
       host.changed(owner.id);

@@ -2700,6 +2700,192 @@ function preDispatch(t: TestContext, {
   return {...f,service,prompt,card,answers,original};
 }
 
+
+function temporaryQuestion(t: TestContext, text='每车坐六人，请先在任务面板让我选人数，答复后只说需要几辆车。') {
+  const f = fixture(t);
+  const id = f.owner.id;
+  f.owner.delegationRoot = undefined;
+  f.host.catalog.save(f.owner);
+  const service = new PersonalDecisionService(owner => owner === id);
+  f.manager.setDecisionService(service);
+  const original = f.consume(id,f.send(id,text));
+  const prompt = {kind:'question' as const,tool:'ask_user',id:randomUUID(),callId:randomUUID(),
+    title:'共多少人乘车？',options:['18 人','24 人'],detail:'请选择人数。'};
+  f.receive(id,{type:'request',request:prompt});
+  return {...f,service,prompt,original};
+}
+
+test('an explicit temporary matter dispatch asks on the board even without spelling out the UI',async t=>{
+  const f=fixture(t);
+  const id=f.owner.id;
+  f.owner.delegationRoot=undefined;
+  f.host.catalog.save(f.owner);
+  const service=new PersonalDecisionService(owner=>owner===id);
+  f.manager.setDecisionService(service);
+  const requestId=randomUUID();
+  const matterId=f.manager.createMatter({type:'createMatter',id,requestId,title:'接驳安排',
+    goal:'先确认人数，再计算需要几辆车。',projects:[],files:[],dispatch:true});
+  f.consume(id,requestId);
+  f.receive(id,{type:'request',request:{kind:'question',tool:'ask_user',id:randomUUID(),callId:randomUUID(),
+    title:'共多少人？',options:['18 人','24 人'],detail:'请选择人数。'}});
+  const [card]=service.pending(id);
+  assert.equal(card?.matterId,matterId);
+  assert.equal(service.count(id),1);
+  assert.deepEqual(f.host.view(id).pending,[]);
+  const restored=restorePreDispatch(f);
+  const [check]=restored.pending(id);
+  assert.equal(check.allowSupplement,false,'do not replay an original create-and-dispatch operation');
+  assert.deepEqual(check.choices,[]);
+  assert.equal(f.input(id).id,requestId);
+  assert.equal(f.records.size,0);
+});
+
+test('a temporary Personal request for a panel question yields one decision without granting a project',async t=>{
+  const f=temporaryQuestion(t);
+  const {owner:{id},prompt,service}=f;
+  assert.equal(service.count(id),1);
+  const [card]=service.pending(id);
+  assert.deepEqual(card.choices.map(c=>c.label),prompt.options);
+  assert.deepEqual(f.host.view(id).pending,[]);
+  assert.throws(()=>f.host.answer(id,prompt.id,'18 人'),/任务面板/u);
+  const submit=()=>service.resolve(id,card.id,card.token,{kind:'choice',choiceId:card.choices[1].id});
+  const once=submit();
+  await assert.rejects(submit());
+  const answers=f.runner(id).outgoing.filter(x=>x.type==='answer');
+  assert.equal(answers.length,1);
+  assert.equal(answers[0].value,'24 人');
+  f.receive(id,{type:'ack',id:prompt.id,status:'sent'});
+  assert.equal((await once).status,'resolved');
+  assert.equal(service.count(id),0);
+  assert.equal(f.records.size,0);
+  assert.equal(f.owner.delegationRoot,undefined);
+  f.finish(id,'4 辆');
+  assert.equal(f.host.view(id).messages.filter(x=>x.role==='assistant'&&x.text==='4 辆').length,1);
+});
+
+test('an interrupted temporary panel question resumes once without using any available project as default',async t=>{
+  const f=temporaryQuestion(t,'请通过任务面板问我人数，再安排用车。');
+  const id=f.owner.id;
+  const [old]=f.service.pending(id);
+  const service=restorePreDispatch(f);
+  assert.equal(service.count(id),1);
+  const [card]=service.pending(id);
+  assert.match(card.detail,/临时/u);
+  await assert.rejects(service.resolve(id,old.id,old.token,{kind:'reject'}));
+  const answer='24 人，改去报表助手。';
+  const submit=()=>service.resolve(id,card.id,card.token,{kind:'supplement',text:answer});
+  assert.equal((await submit()).status,'resolved');
+  await assert.rejects(submit());
+  const resumed=f.input(id);
+  assert.notEqual(resumed.id,f.original.id);
+  assert.equal(resumed.text,f.original.text);
+  assert.equal(projectQuestionContext(resumed).panelReply?.answer,answer);
+  assert.equal(projectQuestionContext(resumed).selectedProject,undefined);
+  assert.match(resumed.context!,/每个新任务使用独立临时项目/u);
+  const request=projectQuestionRequests(f).get(id,resumed.id)!;
+  assert.equal(request.defaultPath,undefined);
+  assert.equal(request.selected,undefined);
+  assert.deepEqual(request.candidates,[]);
+  assert.equal(f.records.size,0);
+  assert.equal(restorePreDispatch(f).count(id),0);
+  assert.equal(f.runner(id).outgoing.filter(m=>m.type==='send').length,2);
+});
+
+test('a temporary pending panel response cannot follow the user into a newly selected project',async t=>{
+  const f=temporaryQuestion(t);
+  const id=f.owner.id;
+  const service=restorePreDispatch(f);
+  const [card]=service.pending(id);
+  assert.ok(card?.allowSupplement);
+  f.owner.delegationRoot=f.workspace;
+  f.host.catalog.save(f.owner);
+  await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'24 人'}));
+  assert.equal(service.count(id),0);
+  assert.equal(f.input(id).id,f.original.id);
+  assert.equal(f.records.size,0);
+});
+
+
+test('once dismissed, a temporary question is not revived by removing the new default again',async t=>{
+  const f=temporaryQuestion(t);
+  const id=f.owner.id;
+  const service=restorePreDispatch(f);
+  const [card]=service.pending(id);
+  f.manager.dismissTemporaryQuestion(id);
+  f.owner.delegationRoot=f.workspace;
+  f.host.catalog.save(f.owner);
+  f.manager.revokeProjectSelection(id,f.workspace);
+  f.owner.delegationRoot=undefined;
+  f.host.catalog.save(f.owner);
+  await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'24 人'}));
+  assert.equal(restorePreDispatch(f).count(id),0);
+  assert.equal(f.input(id).id,f.original.id);
+});
+
+test('a temporary question with earlier tool effects cannot replay the original order',async t=>{
+  const f=temporaryQuestion(t);
+  const id=f.owner.id;
+  recordPersonalTool(f,{tool:'write_file',text:'已写入'});
+  const service=restorePreDispatch(f);
+  const [card]=service.pending(id);
+  assert.equal(card.allowSupplement,false);
+  assert.deepEqual(card.choices,[]);
+  await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'24 人'}));
+  await service.resolve(id,card.id,card.token,{kind:'reject'});
+  assert.equal(f.input(id).id,f.original.id);
+  assert.equal(restorePreDispatch(f).count(id),0);
+});
+
+for (const restart of [false,true]) test('a temporary panel reply cannot bind a different matter · restart='+restart,async t=>{
+  const f=temporaryQuestion(t);
+  const id=f.owner.id;
+  const matterId=f.manager.createMatter({type:'createMatter',id,requestId:randomUUID(),title:'另一事项',
+    goal:'其他工作。',projects:[f.workspace],files:[],dispatch:false});
+  const service=restart ? restorePreDispatch(f) : f.service;
+  const [card]=service.pending(id);
+  const answered=service.resolve(id,card.id,card.token,{kind:'supplement',text:'24 人，请改为另一事项。'});
+  if (!restart) f.receive(id,{type:'ack',id:f.prompt.id,status:'sent'});
+  assert.equal((await answered).status,'resolved');
+  if (restart) f.consume(id);
+  const request = {title:'核对人数',goal:'核对人数'};
+  await assert.rejects(f.call('task_create',{...request,matterId}),/项目|事项/);
+  await assert.rejects(f.call('task_create',{...request,projectQuote:'报表助手'}),/项目|事项/);
+  assert.equal(f.records.size,0);
+  assert.equal(f.service.count(id),0);
+  assert.equal(service.count(id),0);
+
+  // The restriction belongs only to the clarification, not to the next user request.
+  f.finish(id,'4 辆');
+  f.manager.input({type:'send',id,text:'按本事项安排用车。',requestId:randomUUID(),matterId});
+  f.consume(id);
+  const accepted=await f.call('task_create',{...request,matterId}) as {taskId:string};
+  assert.equal(f.records.get(accepted.taskId)?.workspace,f.workspace);
+});
+
+for (const text of [
+  '请在任务面板让我选择要不要安排接送。',
+  'Ask me to choose the head count in the task panel before proceeding.',
+]) test('an explicit temporary panel instruction remains actionable · '+text,t=>{
+  const f=temporaryQuestion(t,text);
+  assert.equal(f.service.count(f.owner.id),1);
+  assert.deepEqual(f.host.view(f.owner.id).pending,[]);
+});
+
+for (const text of [
+  '我们随便聊聊吧。',
+  '任务面板在哪里？',
+  '解释一下「请先在任务面板让我选人数」是什么意思。',
+  '不要在任务面板问我，直接在这里问。',
+  '上次在任务面板让我选人数的事到哪了？',
+  '我在任务面板确认了，为什么还要再确认？',
+  'Please do not ask me in the task panel.',
+]) test('ordinary temporary conversation stays in chat · '+text,t=>{
+  const f=temporaryQuestion(t,text);
+  assert.equal(f.service.count(f.owner.id),0);
+  assert.equal(f.host.view(f.owner.id).pending[0]?.id,f.prompt.id);
+  assert.equal(projectQuestionRequests(f).suspended(f.owner.id),undefined);
+});
+
 test('before dispatch a real Personal question can be answered exactly once through the panel',async t=>{
   const {owner,host,prompt,card,service,receive,answers}=preDispatch(t);
   assert.throws(()=>host.answer(owner.id,prompt.id,'直接代答'),/任务面板/);
@@ -2994,7 +3180,7 @@ for (const checkpoint of ['linked resumption', 'persisted project request'] as c
     assert.ok(oldCard?.allowSupplement);
     const requests = projectQuestionRequests(f);
     const q = requests.suspended(id);
-    assert.ok(q);
+    assert.ok(q?.target);
     const source = requests.get(id, q.requestId);
     assert.ok(source);
 
@@ -3675,8 +3861,61 @@ function preDispatchMatter(t: TestContext, variant: MatterQuestionVariant = 'ord
   assert.deepEqual(f.host.view(id).pending,[]);
   const [card] = service.pending(id);
   assert.equal(card?.matterId,matterId);
-  return {...f,id,matterId,card,prompt,original,text};
+  return {...f,id,matterId,card,prompt,original,text,service};
 }
+
+function awaitOtherProject(f: ReturnType<typeof preDispatchMatter>) {
+  const { id } = f;
+  const second = join(f.base,'peer','报表助手');
+  mkdirSync(second, { recursive:true });
+  const projects = [f.workspace, second];
+  f.manager.setProjectAccess({ candidates:()=>projects, permitted:(owner,path)=>owner===id && projects.includes(path) });
+  const other = f.manager.createMatter({ type:'createMatter', id, requestId:randomUUID(), title:'另一事项',
+    goal:'给报表助手加 PDF 导出', projects, files:[], dispatch:false });
+  f.manager.input({ type:'send', id, requestId:randomUUID(), mode:'steer', matterId:other, text:'给报表助手加 PDF 导出' });
+  return other;
+}
+
+test('a delayed project choice queues behind another matter without withdrawing its live panel question',async t=>{
+  const f = preDispatchMatter(t);
+  const { id, service, card, prompt, original } = f;
+  f.manager.setProjectDecisionService(service);
+  const other = awaitOtherProject(f);
+  assert.equal(service.count(id), 2);
+  const project = service.pending(id).find(item=>item.matterId===other);
+  assert.ok(project);
+  const pick = () => service.resolve(id,project.id,project.token,{ kind:'choice', choiceId:project.choices[0].id });
+  assert.equal((await pick()).status, 'resolved');
+  await assert.rejects(pick());
+  assert.equal(service.count(id), 1);
+  assert.equal(service.pending(id)[0].token, card.token);
+  assert.deepEqual(f.host.pending(id).map(request=>request.id), [prompt.id]);
+  assert.equal(f.host.currentRequestId(id), original.id);
+  assert.equal(f.input(id).mode, 'followUp');
+  assert.equal(projectQuestionContext(f.input(id)).selectedMatter?.matterId, other);
+  assert.equal(f.runner(id).outgoing.filter(message=>message.type==='send').length, 2);
+  assert.equal(f.runner(id).outgoing.some(message=>message.type==='answer'), false);
+});
+
+test('a different matter awaiting project selection cannot erase the original panel question on restart',async t=>{
+  const f = preDispatchMatter(t);
+  const { id, matterId, original } = f;
+  const before = restorePreDispatch(f);
+  const other = awaitOtherProject(f);
+  assert.equal(f.input(id).id, original.id);
+  assert.equal(before.count(id), 2);
+  assert.equal(f.manager.hasPanelContinuation(f.owner), true);
+  const service = restorePreDispatch(f);
+  assert.equal(service.count(id), 2);
+  const question = service.pending(id).find(card=>card.matterId===matterId);
+  assert.ok(question?.allowSupplement);
+  assert.equal((await service.resolve(id,question.id,question.token,
+    { kind:'choice',choiceId:question.choices[0].id })).status, 'resolved');
+  assert.equal(service.count(id), 1);
+  assert.equal(service.pending(id)[0].matterId, other);
+  assert.equal(f.input(id).text, original.text);
+  assert.equal(projectQuestionContext(f.input(id)).panelReply?.answer, f.prompt.options[0]);
+});
 
 test('a single explicitly referenced project matter uses the panel and resumes with the same authored scope',async t=>{
   const f = preDispatchMatter(t);

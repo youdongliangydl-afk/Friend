@@ -48,7 +48,8 @@ export type ProjectClarification = {
   callId?: string;
   title: string;
   options?: string[];
-  target: ProjectCandidate;
+  /** Null is an explicitly temporary question. Never infer a project from a missing checkpoint. */
+  target: ProjectCandidate | null;
   followupId: string;
   readOnly: boolean;
   blocker?: ProjectQuestionBlocker;
@@ -70,6 +71,8 @@ export interface ProjectRequest {
   revoked?: string[];
   /** A panel reply narrowed the format for this request only. */
   templateDeclined?: true;
+  /** A clarification answered without a project may not redirect a new delegation to an old matter. */
+  temporaryPanel?: true;
   held?:
     | { kind: 'input'; input: Send; scope?: MatterScope; attachments?: MatterMaterial[]; creationDispatch: boolean }
     | { kind: 'tool'; calls: { name: string; args: Record<string, unknown> }[]; authored: string };
@@ -163,17 +166,24 @@ export class ProjectRequests {
   }
 
   latest(owner: string, id: string): boolean {
-    return this.db.prepare('SELECT id FROM pi_project_requests WHERE owner=? ORDER BY rowid DESC LIMIT 1')
-      .get(owner)?.id === id;
+    // Only different explicit matter bindings are independent. An unscoped
+    // input on either side still invalidates the earlier selection or question.
+    return !!this.db.prepare(`SELECT 1 FROM pi_project_requests AS original
+      WHERE original.owner=? AND original.id=? AND NOT EXISTS (
+        SELECT 1 FROM pi_project_requests AS later
+        WHERE later.owner=original.owner AND later.rowid>original.rowid
+          AND COALESCE(json_extract(later.data,'$.matterId')=json_extract(original.data,'$.matterId'), 1)
+      )`).get(owner,id);
   }
 
-  cancel(owner: string, path?: string, except?: string, source?: ProjectCandidate['source']) {
+  cancel(owner: string, path?: string, replacement?: ProjectRequest, source?: ProjectCandidate['source']) {
     const requests = path
       ? this.db.prepare("SELECT data FROM pi_project_requests WHERE owner=? AND status<>'cancelled'")
           .all(owner).map((row) => JSON.parse(String(row.data)) as ProjectRequest)
       : this.pending(owner);
     for (const request of requests) {
-      if (request.requestId === except) continue;
+      if (!path && replacement && (request.requestId === replacement.requestId ||
+          (request.matterId && replacement.matterId && request.matterId !== replacement.matterId))) continue;
       if (path) {
         if (source && !request.candidates.some((entry) => entry.path === path && entry.source === source)) continue;
         if (source && request.selected?.path === path && request.selected.source !== source) continue;

@@ -6,22 +6,26 @@ import { join, resolve } from 'node:path';
 import { deferred, eventually, fixture, isolatedApp, repo, textOf, tool, toolNames, userTexts } from './pi-desktop-fixture.mjs';
 
 const restart = process.argv.includes('--restart');
-const name = restart ? 'personal-project-question-restart' : 'personal-project-question';
+const temporary = process.argv.includes('--temporary');
+const name = (temporary ? 'personal-temporary-question' : 'personal-project-question') + (restart ? '-restart' : '');
 const output = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo, 'output', 'playwright'), name);
 const resultPath = join(output, 'result.json');
 if (existsSync(resultPath)) throw Error('Choose an unused evidence directory.');
 mkdirSync(output, { recursive: true });
 const proof = {
   sourceSha256: JSON.parse(readFileSync(join(repo, 'dist-pi', 'build-info.json'), 'utf8')).sourceSha256,
-  fixtureModel: true, restart, passed: false, checks: [], screens: [], errors: [], browserDialogs: [], launches: [],
+  fixtureModel: true, restart, temporary, passed: false, checks: [], screens: [], errors: [], browserDialogs: [], launches: [],
   domSurfaces: [], nativePopups: [],
 };
 
-const prompt = '请帮我决定这周活动安排，按当前时间估算，核对场地数量后告诉我。';
+const prompt = temporary
+  ? '每辆接驳车能坐六人，请先在任务面板让我选人数，收到选择后只答最少几辆车。不读写文件，不创建任务。'
+  : '请帮我决定这周活动安排，按当前时间估算，核对场地数量后告诉我。';
 const question = '人数按哪一档？';
 const options = ['按 30 人', '按 60 人'];
 const [choice] = options;
-const answer = '按 30 人档估算。本周安排两场活动，每场预留一处场地。';
+const answer = temporary ? '5 辆' : '按 30 人档估算。本周安排两场活动，每场预留一处场地。';
+const projectContext = () => temporary ? '每个新任务使用独立临时项目' : client.workspace;
 const callId = 'personal_project_question';
 const finishReply = deferred();
 let initialUsers;
@@ -33,7 +37,8 @@ const endpoint = await fixture((body) => {
   if (!initialUsers) {
     assert.equal(users.filter((text) => text.includes(prompt)).length, 1);
     const context = users.find((text) => text.startsWith('Friend 当前记录。'));
-    assert.ok(context?.includes('"projectForNewTasks":' + JSON.stringify(client.workspace)), 'missing the user-selected default project');
+    assert.ok(context?.includes('"projectForNewTasks":' + JSON.stringify(projectContext())), 'unexpected project scope');
+    if (temporary) assert.doesNotMatch(context, /"(?:selectedProject|projectAccess|defaultProject)":/u);
     assert.doesNotMatch(context, /"projectFileRoute"/u);
     initialUsers = users;
     return tool('ask_user', { question, options }, callId);
@@ -45,7 +50,8 @@ const endpoint = await fixture((body) => {
       .map((text) => JSON.parse(text.slice(text.indexOf('{'))))
       .filter((context) => Object.hasOwn(context, 'panelReply'));
     assert.deepEqual(panelReplies.map((context) => context.panelReply.answer), [choice]);
-    assert.equal(panelReplies[0].projectForNewTasks, client.workspace);
+    assert.equal(panelReplies[0].projectForNewTasks, projectContext());
+    if (temporary) assert.equal(panelReplies[0].selectedProject, undefined);
     assert.equal(users.at(-1), prompt, 'the recovered turn must continue the original user request');
     assert.ok(!body.messages.some((message) => message.role === 'tool' &&
       message.tool_call_id === callId && textOf(message) === choice), 'a disconnected tool call cannot supply the confirmed answer');
@@ -183,9 +189,15 @@ try {
   await button('Personal Agent').click();
   await button('主对话').click();
   owner = await until(async () => (await snap()).assistantId, 'Personal 主对话未打开');
-  await button('委派项目').click();
-  await button('选择项目文件夹').click();
-  await until(async () => (await button('委派项目').getAttribute('title')) === client.workspace, '默认委派目录未生效');
+  if (temporary) {
+    await button('委派项目').waitFor();
+    assert.equal((await view()).session.delegationRoot, undefined);
+    assert.match(await button('委派项目').innerText(), /临时项目/u);
+  } else {
+    await button('委派项目').click();
+    await button('选择项目文件夹').click();
+    await until(async () => (await button('委派项目').getAttribute('title')) === client.workspace, '默认委派目录未生效');
+  }
   assert.deepEqual(await board({ op: 'decisionCount' }), { count: 0 });
   const earlierMessages = new Set((await view()).messages.map((message) => message.id));
   await watchPopups();
@@ -202,6 +214,20 @@ try {
   proof.checks.push('派工前的真实待答只增加入口计数，主对话未显示问题卡');
 
   const originalDecision = await singleDecision();
+  if (temporary) {
+    stage = 'same temporary decision from Work';
+    await button('Work Agent').click();
+    await button('主对话').waitFor({ state: 'hidden' });
+    await button('Personal Agent · 待我处理 1').waitFor();
+    await checkMainQuestionHidden();
+    assert.equal((await singleDecision()).token, originalDecision.token);
+    await capture('01b-work-count');
+    await button('Personal Agent · 待我处理 1').click();
+    await button('主对话').click();
+    assert.equal((await view()).session.delegationRoot, undefined);
+    assert.equal(endpoint.requests.length, 1);
+    proof.checks.push('临时项目在 Work 只显示入口计数，切换后仍是原先的问题，未增加目录权限');
+  }
   let decision = originalDecision;
   if (restart) {
     stage = 'restart with an unanswered question';
@@ -216,7 +242,9 @@ try {
     await visible(page.getByText(prompt, { exact: true })).first().waitFor();
     assert.equal(await visible(page.getByText(prompt, { exact: true })).count(), 1);
     decision = await singleDecision();
-    assert.match(decision.detail, /此前的会话因退出中断[。\s]*提交答复后，将在同一项目继续原交办/u);
+    assert.match(decision.detail, temporary
+      ? /此前的会话因退出中断[。\s]*提交答复后，将沿用临时项目设置继续原交办/u
+      : /此前的会话因退出中断[。\s]*提交答复后，将在同一项目继续原交办/u);
     assert.ok(decision.detail.includes(prompt));
     assert.deepEqual(decision.choices, originalDecision.choices);
     assert.notEqual(decision.token, originalDecision.token);
@@ -272,6 +300,7 @@ try {
     await rejectOldDecision(originalDecision);
     await rejectOldDecision(decision);
     const restored = await view();
+    if (temporary) assert.equal(restored.session.delegationRoot, undefined);
     assert.deepEqual(restored.messages.filter((message) => message.role === 'assistant' && message.text === answer)
       .map((message) => message.id), [replies[0].id]);
     await verifyNoExecution(2);
