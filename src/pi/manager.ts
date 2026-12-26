@@ -5,7 +5,7 @@ import {
   runDeliveryFiles,
   textMetrics,
 } from './delivery';
-import { orderedHandoff, ProjectDependencies, type DependencyTicket } from './project-dependencies';
+import { effectiveHandoffVersion, orderedHandoff, ProjectDependencies, type DependencyTicket, type HandoffConfirmation } from './project-dependencies';
 import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
 import { archiveIntegratedDocuments, integratedDocuments, ordinaryPublicationProblem, previewArchivedDelivery, readArchivedDelivery, reviewDeliveryVersion, type DeliveryVersion } from './delivery-evidence';
 import { isArchivedDeliveryVersion } from './delivery-document';
@@ -169,6 +169,7 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   admissionDigest?: string;
   dependency?: DependencyTicket;
   acceptedVersion?: DeliveryVersion;
+  handoffConfirmation?: HandoffConfirmation;
   localInquiry?: string;
   inquiryInRun?: boolean;
   inquiries?: string[];
@@ -1280,7 +1281,7 @@ export class Manager implements HostExtension {
   }
   private finalizeOrdinaryDelivery(task: Assignment, receipt: PersonalDeliveryItem): PersonalDeliveryItem {
     if (task.deliveryId || receipt.status === 'failed') return receipt;
-    const summary = ordinaryPublicationProblem(task.workspace, receipt.files, task.acceptedVersion);
+    const summary = ordinaryPublicationProblem(task.workspace, receipt.files, effectiveHandoffVersion(task));
     if (!summary) return receipt;
     const failure = { ...receipt, status: 'failed' as const, summary, readSources: [], received: undefined };
     task.personalReview = { ...failure, delegationId: task.delegationId, authority: task.authority };
@@ -1572,6 +1573,7 @@ export class Manager implements HostExtension {
     t.checkedDelivery = undefined;
     t.checkedScope = undefined;
     t.personalReview = undefined;
+    t.handoffConfirmation = undefined;
     t.reviewInterruption = undefined;
     t.numericRecheck = undefined;
     t.integratedOutputIssue = undefined;
@@ -4772,15 +4774,24 @@ export class Manager implements HostExtension {
         ownerId,matterId:tasks[0].matterId,current,
         key:'handoff:'+sourceKey+':'+createHash('sha256').update(JSON.stringify(expected)).digest('hex'),
         title:'前置版本需要核对，后续分工尚未开始',
-        detail:shorten('交接文件「'+files+'」与已验收记录无法对应。请先核对原项目。恢复原版本后可以重新核对，匹配时才会交接。结束等待会保留所有文件。涉及分工：'+
+        detail:shorten('交接文件「'+files+'」与已验收记录无法对应。请先核对原项目。恢复原内容后可以重新核对。只有项目和全部文件内容都与验收记录一致，才会交接。结束等待会保留所有文件。涉及分工：'+
           tasks.map(t=>t.title).join('、'),3600),
         choices:[{id:'check',label:'重新核对原版本，匹配后继续'},{id:'end',label:'保留文件，结束本次交接'}],
         resolve: response => {
           if (!current() || response.kind!=='choice') throw Error('交接记录或权限已变化，请刷新后再处理。');
           const resume = response.choiceId==='check';
+          const confirmations = new Map<Assignment,HandoffConfirmation>();
           if (resume) {
-            try { for (const t of tasks) this.dependencies.checkRestored(t); }
+            try { for (const t of tasks) this.dependencies.checkRestored(t, confirmations); }
             catch { throw Error('前置文件尚未恢复到已验收版本。本次没有开工或覆盖文件。'); }
+            for (const source of confirmations.keys()) {
+              const started = [...this.records.values()].some(consumer =>
+                consumer.dependency?.inputs.some(input=>input.taskId===source.id) &&
+                (consumer.current || consumer.runs.length || consumer.dependency.state==='pinned'));
+              if (started || this.busy(source.id) || this.uncertain(source) ||
+                  this.host.pending(source.sessionId).length || this.host.catalog.queue(source.sessionId).length)
+                throw Error('其他分工正在使用原版本或仍有待核对操作，本次没有切换版本。');
+            }
           }
           if (!current()) throw Error('交接记录已变化。');
           const updates = tasks.map(t => {
@@ -4792,8 +4803,12 @@ export class Manager implements HostExtension {
           });
           this.host.catalog.atomic(()=>{
             const save=this.db.prepare('UPDATE assignments SET data=? WHERE id=?');
+            for (const [source, handoffConfirmation] of confirmations) {
+              if (save.run(JSON.stringify({...source,handoffConfirmation}),source.id).changes!==1) throw Error('前置分工已变化。');
+            }
             for (const t of updates) if (save.run(JSON.stringify(t),t.id).changes!==1) throw Error('分工已变化。');
           });
+          for (const [source, confirmation] of confirmations) source.handoffConfirmation = confirmation;
           updates.forEach((t,i) => Object.assign(tasks[i],t));
           for (const t of tasks) this.host.changed(t.sessionId);
           this.host.changed(ownerId);

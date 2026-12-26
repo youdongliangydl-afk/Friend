@@ -89,6 +89,14 @@ function identity(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}`;
 }
 
+/** The first device/inode pair identifies the project, even if a restored file
+ * now has a different inode or timestamp. Reject unknown and legacy formats. */
+export function sameVersionedWorkspace(left: string, right: string): boolean {
+  const format = /^(\d+:\d+):\d+:\d+:\d+:\d+$/u;
+  const root = format.exec(left)?.[1];
+  return !!root && format.exec(right)?.[1] === root;
+}
+
 function createStagingName(proposal: CreateProposal): string {
   if (typeof proposal.stagingId !== 'string' || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(proposal.stagingId)) {
     throw new Error('新建提案的暂存位置无效');

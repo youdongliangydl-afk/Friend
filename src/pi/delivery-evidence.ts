@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { stripVTControlCharacters } from 'node:util';
 import { extractOfficeText } from '../desktop/office-text';
 import { projectVersion } from '../tools/project-integration';
-import { WorkspaceFiles } from '../tools/files';
+import { sameVersionedWorkspace, WorkspaceFiles } from '../tools/files';
 import { shellSegments } from '../tools/shell';
 import { inquiryOnly } from './delivery-change';
 import { DELIVERY_DOCUMENT_LIMIT, deliveryDocumentBytesAllowed, isArchivedDeliveryVersion } from './delivery-document';
@@ -169,6 +169,22 @@ export function compareDeliveryVersions(expected: DeliveryVersion, current: Deli
     expected.key === versionKey(expected.workspace, expected.paths, expected.files) &&
     current.key === versionKey(current.workspace, current.paths, current.files) &&
     expected.key === current.key;
+}
+
+/** Only an explicit recheck on an unstarted handoff may accept a new file
+ * identity. All original paths, sizes, bytes and project identities must match,
+ * and files outside the requested handoff must keep their old identity. */
+export function restoredHandoffMatches(
+  reviewed: DeliveryVersion, live: DeliveryVersion, inputs: ReadonlySet<string>,
+) {
+  return compareDeliveryVersions(reviewed, reviewed) && compareDeliveryVersions(live, live) &&
+    reviewed.workspace === live.workspace && reviewed.files.length === live.files.length &&
+    reviewed.files.every((file, index) => {
+      const actual = live.files[index];
+      return file.path === actual.path && file.size === actual.size && file.sha256 === actual.sha256 &&
+        (file.identity === actual.identity || (inputs.has(outputPathKey(file.path)) &&
+          sameVersionedWorkspace(file.identity, actual.identity)));
+    });
 }
 
 const outputPathKey = (path: string) => path.replace(/^\.\//u, '').normalize('NFC');

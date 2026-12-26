@@ -21,7 +21,7 @@ import { LocalReviewStore } from '../src/pi/local-review-store';
 import { localFileAssignment, locateProjectInputs, requestedSourceFiles, unavailableSources } from '../src/pi/project-inputs';
 import { orderedHandoff } from '../src/pi/project-dependencies';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
-import { archiveDeliveryVersion, captureDeliveryVersion, integratedDocuments, readArchivedDelivery, recordDeliveryCheck } from '../src/pi/delivery-evidence';
+import { archiveDeliveryVersion, captureDeliveryVersion, restoredHandoffMatches, integratedDocuments, readArchivedDelivery, recordDeliveryCheck } from '../src/pi/delivery-evidence';
 import { createPiTools } from '../src/pi/tools';
 
 type Send = Extract<Action, { type: 'send' }>;
@@ -162,7 +162,7 @@ function fixture(t: TestContext) {
     receive(task.sessionId, { type: 'message', message });
   }
   function artifact(task: Assignment, path: string, bytes: string | Buffer) {
-    writeFileSync(join(workspace, path), bytes);
+    writeFileSync(join(task.workspace, path), bytes);
     addTool(task, {
       tool: 'write', file: path, applied: true, afterHash: createHash('sha256').update(bytes).digest('hex'),
       ...(typeof bytes === 'string' && { after: bytes }),
@@ -2723,6 +2723,90 @@ test('an unlaunched transfer rechecks the immutable upstream after restart befor
   assert.equal(f.child.dependency?.state,'pinned');
   assert.ok(f.input(f.child.sessionId).text.includes(f.contents));
   assert.equal(next.count(f.owner.id),0);
+});
+
+test('only the panel can rebind the original bytes, and final review still checks the new identity',async t=>{
+  const f = await changedHandoff(t);
+  const original = f.parent.acceptedVersion!;
+  rmSync(f.path);
+  writeFileSync(f.path,f.contents);
+  f.manager.reconcileDeliveries();
+  assert.equal(f.count(),0);
+  assert.equal(f.parent.handoffConfirmation,undefined);
+  assert.equal((await f.select('check')).status,'resolved');
+  f.manager.reconcileDeliveries();
+  assert.equal(f.count(),1);
+  assert.deepEqual(f.parent.acceptedVersion,original);
+  const confirmed = f.records.get(f.parent.id)!.handoffConfirmation!;
+  assert.equal(confirmed.key,original.key);
+  assert.notEqual(confirmed.version.key,original.key);
+  assert.equal(confirmed.version.key,f.child.dependency!.pins![0].sourceVersion);
+  assert.equal(confirmed.version.files[0].sha256,original.files[0].sha256);
+  f.consume(f.child.sessionId);
+  f.artifact(f.child,'page.md','price');
+  f.finish(f.child.sessionId,'已按 contract.json 写入 page.md。');
+  f.reviewWake();
+  await f.inspect(f.child);
+  await f.approve(f.child);
+  f.finish(f.owner.id);
+  f.manager.reconcileDeliveries();
+  assert.equal(f.reports().length,1);
+  const items=f.reports()[0].personalDelivery!.items;
+  assert.equal(items.length,2);
+  assert.ok(items.every(item=>item.status!=='failed'));
+  assert.equal(items.find(item=>item.taskId===f.child.id)?.received?.sha256,original.files[0].sha256);
+});
+
+test('a second edit after panel confirmation blocks the transfer again without reusing the first decision',async t=>{
+  const f = await changedHandoff(t);
+  writeFileSync(f.path,f.contents);
+  assert.equal((await f.select('check')).status,'resolved');
+  writeFileSync(f.path,'unreviewed');
+  f.manager.reconcileDeliveries();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.count(),0);
+  assert.equal(f.reports().length,0);
+  const again=f.decisions.pending(f.owner.id);
+  assert.equal(again.length,1);
+  assert.notEqual(again[0].token,f.card.token);
+  await assert.rejects(f.select('check'));
+  assert.equal(readFileSync(f.path,'utf8'),'unreviewed');
+});
+
+test('explicit recheck never admits a symlink, a changed byte, or a different project with identical files',async t=>{
+  const f = await changedHandoff(t);
+  const other=join(f.base,'other-contract.json');
+  writeFileSync(other,f.contents);
+  rmSync(f.path);
+  symlinkSync(other,f.path);
+  await assert.rejects(f.select('check'));
+  rmSync(f.path);
+  writeFileSync(f.path,f.contents.replace('price','stock'));
+  await assert.rejects(f.select('check'));
+  writeFileSync(f.path,f.contents);
+  renameSync(f.parent.workspace,f.parent.workspace+'-original');
+  mkdirSync(f.parent.workspace);
+  writeFileSync(f.path,f.contents);
+  await assert.rejects(f.select('check'));
+  f.manager.reconcileDeliveries();
+  assert.equal(f.parent.handoffConfirmation,undefined);
+  assert.equal(f.count(),0);
+});
+
+test('new identities on an unrelated reviewed file invalidate a selective handoff recheck', t=>{
+  const f=fixture(t);
+  const names=['input.md','private.md'];
+  for (const path of names) writeFileSync(join(f.workspace,path),path);
+  const original=captureDeliveryVersion(f.workspace,names);
+  const rewrite=(path:string)=>{
+    renameSync(join(f.workspace,path),join(f.workspace,path+'.old'));
+    writeFileSync(join(f.workspace,path),path);
+  };
+  rewrite('input.md');
+  const scoped = new Set(['input.md']);
+  assert.equal(restoredHandoffMatches(original,captureDeliveryVersion(f.workspace,names),scoped),true);
+  rewrite('private.md');
+  assert.equal(restoredHandoffMatches(original,captureDeliveryVersion(f.workspace,names),scoped),false);
 });
 
 test('ending an unlaunched transfer keeps the user edit and emits only a partial or failed outcome',async t=>{

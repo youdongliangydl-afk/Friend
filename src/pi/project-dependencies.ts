@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { sep } from 'node:path';
 import { deliveryMaterial } from '../desktop/composer-materials';
 import { isArchivedDeliveryVersion } from './delivery-document';
-import { captureDeliveryVersion, compareDeliveryVersions } from './delivery-evidence';
+import { captureDeliveryVersion, compareDeliveryVersions, restoredHandoffMatches, type DeliveryVersion } from './delivery-evidence';
 import type { Assignment } from './manager';
 import type { MatterMaterial } from './matter-store';
 import type { Message } from './shared';
@@ -41,6 +41,24 @@ export interface DependencyTicket {
     sourceKey: string;
     cause: 'failed' | 'changed' | 'declined';
   };
+}
+
+export interface HandoffConfirmation {
+  key: string;
+  authority: number;
+  runId: string;
+  decisionId: string;
+  version: DeliveryVersion;
+}
+
+/** Keep the original review intact. A panel confirmation only pins a new
+ * filesystem identity for that same reviewed run, within the same authority. */
+export function effectiveHandoffVersion(task: Assignment): DeliveryVersion | undefined {
+  const original = task.acceptedVersion;
+  const confirmation = task.handoffConfirmation;
+  if (!original || !confirmation || task.deliveryId || confirmation.key !== original.key ||
+      confirmation.runId !== task.current || confirmation.authority !== task.authority) return original;
+  return confirmation.version;
 }
 
 interface Access {
@@ -143,12 +161,28 @@ export class ProjectDependencies {
   /** The exact reviewed inputs must be back in place. This is a read-only
    * preflight, not a launch grant. Normal release checks run again after the
    * panel closes, including approvals, other decisions and integrated checks. */
-  checkRestored(task: Assignment) {
+  checkRestored(task: Assignment, confirmations: Map<Assignment,HandoffConfirmation>) {
     const sources = this.participants(task);
-    if (!task.dependency || !sources) throw Error(changed);
+    const ticket = task.dependency;
+    if (!ticket || !sources || ticket.interruption?.cause !== 'changed') throw Error(changed);
     for (const [index, source] of sources.entries()) {
-      if (source.status !== 'done') throw Error(changed);
-      this.freeze(source,task.dependency.inputs[index]);
+      const original = source.acceptedVersion;
+      if (source.status !== 'done' || !source.current || !original || source.takeover || source.pendingRejection)
+        throw Error(changed);
+      const accepted = effectiveHandoffVersion(source)!;
+      const live = captureDeliveryVersion(source.workspace, original.paths);
+      if (!compareDeliveryVersions(accepted,live)) {
+        const allowed = new Set(ticket.inputs.filter(item => item.taskId === source.id).map(item => item.path));
+        // Integrated work needs a real rerun of its checks, not a byte comparison.
+        if (source.deliveryId || !restoredHandoffMatches(original,live,allowed)) throw Error(changed);
+        const prior = confirmations.get(source);
+        if (prior && !compareDeliveryVersions(prior.version, live)) throw Error(changed);
+        confirmations.set(source, {
+          key: original.key, authority:source.authority, runId:source.current,
+          decisionId:ticket.interruption.id, version:live,
+        });
+      }
+      this.freeze(source,ticket.inputs[index],live);
     }
   }
 
@@ -162,7 +196,7 @@ export class ProjectDependencies {
     return source;
   }
 
-  private freeze(task: Assignment, input: ProjectInput) {
+  private freeze(task: Assignment, input: ProjectInput, expected = effectiveHandoffVersion(task)) {
     const receipt = task.personalReview;
     const original = task.acceptedVersion;
     if (!receipt || !original || !task.current || receipt.runId !== task.current ||
@@ -174,7 +208,7 @@ export class ProjectDependencies {
     if (!file?.version) throw Error(changed);
     const live = captureDeliveryVersion(task.workspace,original.paths);
     const checked = live.files.find((f) => normalize(f.path) === input.path);
-    if (!checked || !compareDeliveryVersions(original,live)) throw Error(changed);
+    if (!expected || !checked || !compareDeliveryVersions(expected,live)) throw Error(changed);
     let bytes: Buffer;
     if (isArchivedDeliveryVersion(file.version)) {
       const archived = this.access.archive(input.sessionId,file.version);
@@ -190,7 +224,7 @@ export class ProjectDependencies {
     if (createHash('sha256').update(bytes).digest('hex') !== checked.sha256) throw Error(changed);
     const material = deliveryMaterial(input.path,bytes);
     const pin: InputReceipt = { taskId:task.id, runId:task.current, authority:task.authority,
-      version:file.version, sha256:checked.sha256, sourceVersion:original.key };
+      version:file.version, sha256:checked.sha256, sourceVersion:expected.key };
     return { pin, material:{ sourceName:material.name, material } satisfies MatterMaterial };
   }
 
