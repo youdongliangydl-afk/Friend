@@ -6,14 +6,17 @@ import { projectReplyMode } from './project-inputs';
 import { projectVersion } from '../tools/project-integration';
 import { active } from './catalog';
 import { parseVerification } from './verification-receipt';
-import { classifyDeliveryChange, deliverySupportFile, explicitRework, matchesRequestedFormat, inquiryOnly, planRevision, type DeliveryChange } from './delivery-change';
+import {
+  classifyDeliveryChange, deliveryEditText, deliverySupportFile, explicitRework, inquiryOnly,
+  matchesRequestedFormat, namedReturn, planRevision, type DeliveryChange, type DeliveryEdit,
+} from './delivery-change';
 import {
   archiveDeliveryVersion, assessJointDelivery, captureDeliveryVersion, compareDeliveryVersions,
-  outdatedDeliveryCheck, projectTestRequirement, recordDeliveryCheck, type DeliveryActor, type DeliveryScope,
+  outdatedDeliveryCheck, projectTestRequirement, recordDeliveryCheck, type ArchivedDeliveryFile, type DeliveryActor, type DeliveryScope,
 } from './delivery-evidence';
 import {
-  DeliveryJournal, describePhase, describePlan, type DeliveryMember, type DeliveryProgress,
-  type DeliveryRevision, type DeliveryRole, type DeliverySource, type ScopedFile,
+  DeliveryJournal, describePhase, describePlan, priorityOutputItems, type DeliveryMember, type DeliveryProgress,
+  type DeliveryRevision, type DeliveryRole, type DeliverySource, type PriorityDeliveryProof, type ScopedFile,
 } from './delivery-journal';
 import type { PiHost } from './host';
 import type { Assignment } from './manager';
@@ -89,9 +92,50 @@ function actor(t: Assignment): DeliveryActor {
   return { taskId: t.id, sessionId: t.sessionId, runId: t.current };
 }
 function outstandingItems(row: DeliveryRevision) {
-  return row.required.filter(item=>!row.staged.some(file=>
+  return (row.revisionOf?.items ?? row.required).filter(item=>!row.staged.some(file=>
     file.items.includes(item) && matchesRequestedFormat(item,file.path)));
 }
+function recordPriorityStage(row: DeliveryRevision, submitted: ScopedFile[]) {
+  const stage = row.priorityStage;
+  if (!stage || stage.otherSubmitted) return;
+  // Once any other required item is submitted, even in the same call, the
+  // earlier stage is fixed. Rework within this version cannot change the order.
+  if (submitted.some((file) => file.items.some((item) =>
+    !row.priority.includes(item) && matchesRequestedFormat(item, file.path)))) {
+    stage.otherSubmitted = true;
+    return;
+  }
+  const files = row.partial?.flatMap((archive) => {
+    const file = row.staged.find(({ path }) => path === archive.path);
+    const items = file ? priorityOutputItems(row.priority, file) : [];
+    return items.length ? [{ ...archive, items }] : [];
+  });
+  if (files && row.priority.every((item) => files.some((file) => file.items.includes(item))))
+    stage.files = files;
+}
+
+function matchingPriorityStage<T extends Pick<ArchivedDeliveryFile, 'path' | 'sha256'>>(
+  row: DeliveryRevision,
+  current: readonly T[],
+) {
+  const stage = row.priorityStage;
+  if (!stage?.otherSubmitted || !stage.files.length) return;
+  const expected = row.staged.flatMap((file) => {
+    const items = priorityOutputItems(row.priority, file);
+    return items.length ? [{ path: file.path, items }] : [];
+  });
+  if (!row.priority.every((item) => expected.some((file) => file.items.includes(item)))) return;
+  const matched = [];
+  for (const { path, items } of expected) {
+    const final = current.find((file) => file.path === path);
+    const prior = stage.files.find((file) => file.path === path && file.sha256 === final?.sha256 &&
+      items.every((item) => file.items.includes(item)));
+    if (!final || !prior) return;
+    matched.push({ prior, final, items });
+  }
+  return matched;
+}
+
 function scope(row: DeliveryRevision): DeliveryScope {
   return { deliveryId: row.id, version: row.version, requirement: row.requirement,
     requiresProjectTests: row.requiresProjectTests ?? projectTestRequirement(row.initialGoal ?? row.requirement) };
@@ -107,6 +151,7 @@ function afterEntry(messages: readonly Message[], entryId?: string) {
   const pos = messages.findIndex((m) => m.id === entryId && m.role === 'user');
   return pos < 0 ? [] : messages.slice(pos + 1);
 }
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 const ownerText = (source: string) => source.replace(/[\u0000-\u001f]/g, ' ').slice(0, 600);
 const changedPublicationFile = '交付前实际文件已被替换或移除，未覆盖任何变动。请确认保留当前文件的方式。';
 
@@ -122,7 +167,9 @@ function frozenPaths(row: DeliveryRevision) {
   return [...new Set([
     ...(row.hold?.paths ?? []),
     ...(row.lockedPaths ?? []),
-    ...(row.excluded.length ? row.retained.map((item) => item.path) : []),
+    ...(row.revisionOf?.unchanged.map(file => file.path) ?? []),
+    ...(row.excluded.length ? row.retained.filter(file =>
+      !file.items?.length || file.items.some(item => row.excluded.includes(item))).map(file => file.path) : []),
   ])];
 }
 
@@ -201,6 +248,7 @@ export class DeliveryWorkflow {
       version: row.version,
       role: member.role,
       required: row.required, priority: row.priority, excluded: row.excluded,
+      reworkItems: row.revisionOf?.items,
       ...(member.candidateKey && { candidate: row.candidate?.version.files.map(({ path, sha256 }) => ({ path, sha256 })) }),
     };
     // Keep the chat, quotes and task-board preview readable. The structured turn
@@ -217,6 +265,9 @@ export class DeliveryWorkflow {
       row.hold && (isPathScoped(row.hold)
         ? '共用改动仍待本人决定。已采用本版的开发方可用 write 或 edit 准备独立文件。先查 status 的 readOnlyPaths，待决定前不提交成果。'
         : '待本人决定期间保持原文件，只读准备。'),
+      row.revisionOf && (row.revisionOf.items.length
+        ? '只返工 ' + row.revisionOf.items.join('、') + '。其余原件保持只读，由系统回读后一并交给测试方。开发只提交返工项，独立复验仍覆盖全部 required。'
+        : '本版只保留原交付中未退回的成果。请核对原件后只读提交，整体验收。'),
       row.lockedPaths?.length && '以下原文件只读。' + JSON.stringify(row.lockedPaths),
       row.resolution && '本次决定不能扩大权限。' + JSON.stringify(row.resolution),
     ].filter(Boolean).join('\n');
@@ -281,10 +332,11 @@ export class DeliveryWorkflow {
       // Persist the attempt *before* talking to Pi. The same command id is used only if
       // we can show that no preceding attempt made it into the durable command queue.
       member.attempts++;
-      this.save(row);
       const initial = !task.current;
+      const { text, context } = this.instruction(row, member, initial ? task.goal : undefined);
+      member.instructionHash = digest(text);
+      this.save(row);
       try {
-        const { text, context } = this.instruction(row, member, initial ? task.goal : undefined);
         this.host.send(task, member.commandId, text, initial, context);
         member.runId = task.current;
         member.issue = undefined;
@@ -319,8 +371,8 @@ export class DeliveryWorkflow {
         const task = this.current(row,member);
         if (task && receipt?.entryId) {
           const message = this.host.pi.view(task.sessionId).messages.find((m) => m.id === receipt.entryId);
-          if (message?.role === 'user' && message.taskOrigin === 'assistant') {
-            member.runId = task.current;
+          if (message && this.instructionReceived(member, message) && member.runId === task.current &&
+              this.journal.commandState(member.commandId,member.sessionId) === 'consumed') {
             this.received(row,member,message.id);
             member.issue = undefined;
             this.save(row);
@@ -338,10 +390,45 @@ export class DeliveryWorkflow {
       if (row.members.some((member) => member.state === 'pending')) this.flush(row);
     }
   }
-  expect(t: Assignment, requestId: string) {
+  private instructionReceived(member: DeliveryMember, entry: Message) {
+    return entry.role === 'user' && entry.taskOrigin === 'assistant' && !entry.priorWorkspace &&
+      !!member.instructionHash && digest(entry.text) === member.instructionHash;
+  }
+  private pairBinding(row: DeliveryRevision) {
+    return digest(JSON.stringify([row.owner,row.id,row.matter,row.version,row.delegationId,
+      row.members.map(m => {
+        const task = this.host.task(m.taskId);
+        return [m.role,m.taskId,m.sessionId,task?.authority,task?.projectParticipation?.token,
+          this.host.pi.catalog.sessions.get(m.sessionId)?.permission];
+      })]));
+  }
+  private editable(row: DeliveryRevision, origin?: Assignment, order = 0) {
+    return row.members.length === 2 && row.members.every(m => {
+      const earlier = order && this.journal.pendingInputs(row.id).some(input =>
+        input.task === m.taskId && Number(input.ordinal) < order && input.authority === this.host.task(m.taskId)?.authority);
+      const task = this.current(row,m,origin?.id !== m.taskId && !earlier);
+      return task && m.state !== 'suspended' && task.delegationId === row.delegationId &&
+        !task.inputWait && (!this.host.eligible || this.host.eligible(task));
+    });
+  }
+  private canReturn(row: DeliveryRevision) {
+    return !!row.archived.length && !!row.candidate && row.members.every(m => m.state === 'verified') &&
+      !!this.host.published?.(row.owner,row.delegationId);
+  }
+  validateEdit(t: Assignment, edit: DeliveryEdit, text: string) {
+    const row = this.row(t);
+    if (!row || !this.editable(row) || this.journal.pendingInputs(row.id).length ||
+        row.members.some(m => ['unknown','failed'].includes(m.state)) ||
+        deliveryEditText(row, edit) !== text || (edit.kind === 'rework' && !this.canReturn(row)))
+      throw Error('本版交付或分工已变化，请核对当前版本和授权后再提交。');
+  }
+  expect(t: Assignment, requestId: string, text: string, edit?: DeliveryEdit) {
     const row = this.row(t);
     if (!row || row.stopped) return;
-    this.journal.expect(row.id, t.sessionId, t.id, t.authority, requestId, this.host.now());
+    this.journal.expect(row.id, t.sessionId, t.id, t.authority, requestId, this.host.now(), {
+      hash:digest(text.trim()), pair:this.pairBinding(row),
+      ...(edit && {edit:{id:edit.id, version:edit.version, kind:edit.kind, items:edit.items}}),
+    });
   }
   forget(requestId: string, sessionId: string) {
     this.journal.forgetCommand(requestId,sessionId);
@@ -359,29 +446,38 @@ export class DeliveryWorkflow {
     const row = this.row(t);
     if (!row || row.stopped || !entryId) return;
     const member = row.members.find((m) => m.taskId === t.id)!;
+    const receipt = this.journal.receipt(requestId,t.sessionId);
+    if (receipt?.entryId !== entryId || receipt.mode !== mode ||
+        this.journal.commandState(requestId,t.sessionId) !== 'consumed') return;
+    const recorded = this.host.pi.view(t.sessionId).messages.find((m) => m.id === entryId);
+    if (!recorded || recorded.text !== text) return;
     if (member.commandId === requestId && (member.state === 'sent' || member.state === 'unknown') &&
-        this.journal.receipt(requestId,t.sessionId)?.entryId === entryId && this.current(row, member) && t.current === member.runId) {
+        this.instructionReceived(member,recorded) && this.current(row, member) && t.current === member.runId) {
       this.received(row,member,entryId);
       this.save(row);
       return;
     }
     const direct = this.journal.direct(row.id, t.sessionId, t.id, requestId);
-    if (!direct || this.journal.receipt(requestId,t.sessionId)?.entryId !== entryId) return;
+    if (!direct || recorded.role !== 'user' || recorded.taskOrigin || recorded.priorWorkspace ||
+        digest(recorded.text) !== direct.hash || this.journal.seen(row.id,requestId)) return;
     const order = this.journal.order(requestId);
-    if (!order || Number(direct.authority) !== t.authority || !this.current(row,member,false) ||
-        (mode === 'steer' && order < (row.source.order ?? 0))) {
+    // A newer steer in the other session can already have invalidated this
+    // authority. Keep the older intent visible until the newer receipt resolves
+    // so a restore-to-original instruction is not mistaken for a no-op.
+    if (order && direct.pair !== this.pairBinding(row) &&
+        this.journal.pendingInputs(row.id).some(input => Number(input.ordinal) > order)) return;
+    if (!order || direct.authority !== t.authority || !this.current(row,member,false) ||
+        order < (row.source.order ?? 0) || direct.pair !== this.pairBinding(row)) {
       this.forget(requestId,t.sessionId);
       return;
     }
-    const recorded = this.host.pi.view(t.sessionId).messages.find((m) => m.id === entryId);
-    if (!recorded || recorded.role !== 'user' || recorded.taskOrigin || recorded.priorWorkspace ||
-        recorded.text.trim() !== text.trim() || this.journal.seen(row.id,requestId)) return;
     // Commands from two different workers can be consumed in reverse order. If an
     // earlier change is still in flight, an explicit restoration is meaningful even
     // when the old visible state happens to show the original set already.
     const older = this.journal.pendingInputs(row.id).some((input) => Number(input.ordinal) < order);
     const restore = older ? classifyDeliveryChange(text,row.original,[]) : undefined;
-    const change = classifyDeliveryChange(text,row.original,row.required) ??
+    const change = direct.edit ?? classifyDeliveryChange(text,row.original,row.required) ??
+      (this.canReturn(row) ? namedReturn(text,row.required) : undefined) ??
       (restore?.kind === 'scope' && sameItems(row.original,restore.items) ? restore : undefined);
     if (!change) {
       this.forget(requestId,t.sessionId);
@@ -403,20 +499,28 @@ export class DeliveryWorkflow {
       this.save(row);
       return;
     }
+    if (!this.editable(row,t,order) || (change.kind === 'rework' && !this.canReturn(row))) {
+      this.forget(requestId,t.sessionId);
+      return;
+    }
     if (mode === 'followUp') {
       t.authority++;
       t.wake = undefined;
     }
     this.revise(row, change, {requestId, sessionId: t.sessionId, entryId, mode, kind: change.kind,
-      at: this.host.now(), order, text: ownerText(text)}, t);
-    this.forget(requestId,t.sessionId);
+      at: this.host.now(), order, text: direct.edit ? text : ownerText(text)}, t);
   }
   /** A Personal rework has to name an existing task and have a *new* live user turn. */
   rework(t: Assignment, requestId: string, entryId: string, text: string) {
     const row = this.row(t);
-    if (!row || row.stopped || !entryId || !text.trim() || this.journal.seen(row.id,requestId))
+    const pi = this.host.pi;
+    if (!row || !this.editable(row) || !entryId || !text.trim() || this.journal.seen(row.id,requestId) ||
+        this.journal.commandState(requestId,row.owner) !== 'consumed' || pi.catalog.internal(requestId,row.owner) ||
+        pi.currentRequestId(row.owner) !== requestId || pi.currentUserEntryId(row.owner) !== entryId ||
+        pi.currentInput(row.owner) !== text || pi.projectQuestionSource(row.owner,requestId,entryId)?.text !== text)
       throw Error('返工必须关联原始交付，且不能重复提交。');
-    const change = classifyDeliveryChange(text, row.original, row.required);
+    const change = classifyDeliveryChange(text, row.original, row.required) ??
+      (this.canReturn(row) ? namedReturn(text,row.original) : undefined);
     if (!change && !explicitRework(text))
       throw Error('未确认当前版本返工要求。普通追问仅查看交付记录。');
     this.revise(row, change ?? { kind:'rework', items:[...row.required] },
@@ -467,13 +571,32 @@ export class DeliveryWorkflow {
           continue;
         }
         if (recent.has(path) && receipt?.beforeHash && !prior) issues.add(path);
-        next.retained.push(...archiveDeliveryVersion(this.host.pi.catalog.db,scope(row),actor(task),current));
+        const producer = row.candidate?.producer ?? actor(task);
+        const [archived] = archiveDeliveryVersion(this.host.pi.catalog.db,scope(row),producer,current);
+        next.retained.push({...archived,items:[...names]});
       } catch {
         issues.add(path);
       }
     }
     if (issues.size) next.hold = fileConflict([...issues],
       '有共用、归属不明或已被编辑的文件。原文件未移除，交付范围已调整。独立检查可以继续。');
+  }
+  /** A partial return pins the other items to the last delivery, never to
+   * whatever happens to exist at the path when the next submit arrives. */
+  private prepareReturn(row: DeliveryRevision, next: DeliveryRevision, items: string[]) {
+    const unchanged: NonNullable<DeliveryRevision['revisionOf']>['unchanged'] = [];
+    const shared: string[] = [];
+    for (const file of row.staged) {
+      const kept = file.items.filter(item => !items.includes(item));
+      if (!kept.length) continue;
+      const prior = row.candidate?.version.files.find(v => v.path === file.path);
+      if (!prior || !row.archived.some(v => v.path === file.path && v.sha256 === prior.sha256))
+        throw Error('原版归档与交付清单不一致。');
+      if (kept.length !== file.items.length) shared.push(file.path);
+      unchanged.push({ path:file.path, items:kept, sha256:prior.sha256, identity:prior.identity });
+    }
+    next.revisionOf = { version:row.version, items:[...items], unchanged };
+    if (shared.length) next.hold = fileConflict(shared,'返工项与已验收项使用同一文件。请决定如何保留原件并单独修订。');
   }
   private revise(row: DeliveryRevision, change: DeliveryChange, source: DeliverySource, origin?: Assignment) {
     if (row.stopped || this.journal.get(row.id) !== row) return;
@@ -500,8 +623,19 @@ export class DeliveryWorkflow {
       requiresProjectTests: projectTestRequirement(source.text) ?? scope(row).requiresProjectTests,
       archived: [], retained: [...row.retained], staged: [], issues: [], repairs: 0,
     };
-    if (members.every((member) => member.state !== 'suspended')) this.retain(row,next);
-    if (row.hold && next.excluded.length) {
+    if (members.every((member) => member.state !== 'suspended')) {
+      if (change.kind === 'rework' && row.archived.length) this.prepareReturn(row,next,change.items);
+      else if (row.revisionOf && !row.archived.length) {
+        const unchanged = row.revisionOf.unchanged.map(file => ({
+          ...file, items:file.items.filter(item => next.required.includes(item)),
+        })).filter(file => file.items.length);
+        next.revisionOf = { version:row.revisionOf.version, unchanged,
+          items:next.required.filter(item => !unchanged.some(file =>
+            file.items.includes(item) && matchesRequestedFormat(item,file.path))) };
+      }
+      this.retain(row,next);
+    }
+    if (row.hold) {
       if (!next.hold) next.hold = { ...row.hold, id:randomUUID() };
       else {
         const paths = [...new Set([...row.hold.paths,...next.hold.paths])];
@@ -519,7 +653,7 @@ export class DeliveryWorkflow {
         t.delegationId = next.delegationId;
         const run = t.runs.find((candidate) => candidate.id === t.current);
         if (run && active(this.host.pi.catalog.get(t.sessionId))) run.delegationId = next.delegationId;
-        t.personalReview = t.checkedScope = undefined;
+        t.personalReview = t.checkedScope = t.acceptedVersion = undefined;
         t.authority = member.authority;
         t.checked = t.checkedDelivery = t.lastWakeKey = t.pendingRejection = undefined;
         t.wake = undefined;
@@ -528,6 +662,7 @@ export class DeliveryWorkflow {
         this.host.notify(t);
       }
       this.save(next);
+      if (origin) this.forget(source.requestId,origin.sessionId);
     });
     this.host.invalidate(next.owner,next.matter);
     if (next.hold) this.publish(next);
@@ -667,8 +802,10 @@ export class DeliveryWorkflow {
     // Frozen shared changes never confer new authority. Pure tests can proceed in an independent session.
     if (risk === 'external' || risk === 'delete') return false;
     if (t.localInquiry || this.host.pi.currentRequestId(t.sessionId) !== member.commandId) return false;
-    if (row.hold && risk === 'write' && (tool === 'write' || tool === 'edit') && this.canPrepareFiles(row,member,t))
-      return this.canPublishPaths(t,paths);
+    if (risk === 'write' && (tool === 'write' || tool === 'edit')) {
+      if (!this.canPublishPaths(t,paths)) return false;
+      if (row.hold) return this.canPrepareFiles(row,member,t);
+    }
     if (row.hold || member.candidateKey || (member.role === 'build' && row.candidate))
       return member.role === 'check' && risk === 'execute' && (tool === 'run_tests' || tool === 'run_shell');
     return true;
@@ -691,6 +828,12 @@ export class DeliveryWorkflow {
     if (member.role !== 'build' || member.state !== 'adopted' || row.hold)
       throw Error('仅已采用本版要求且没有冲突的开发分工可以提交成果。');
     const files = parseFiles(raw, row.required);
+    const unchanged = row.revisionOf?.unchanged ?? [];
+    if (row.revisionOf && files.some(file => {
+      const pinned = unchanged.find(old => old.path === file.path);
+      return pinned ? !sameItems(pinned.items,file.items) :
+        file.items.some(name => !row.revisionOf!.items.includes(name)) || !this.canPublishPaths(t,[file.path]);
+    })) throw Error('未退回的原件保持只读，不能改作返工成果。');
     const messages = afterEntry(this.host.pi.view(t.sessionId).messages, member.entryId);
     const version = captureDeliveryVersion(t.workspace, files.map((file) => file.path));
     if (version.problems.length) throw Error(version.problems.map((item) => item.reason).join(' '));
@@ -705,6 +848,7 @@ export class DeliveryWorkflow {
     }
     // An incomplete priority delivery remains available on the board without closing the whole matter.
     const indexed = new Map(row.staged.map((file) => [file.path,file]));
+    for (const {path,items} of unchanged) indexed.set(path,{path,items});
     for (const file of files) indexed.set(file.path,file);
     // Retire provisional drafts only when this submission provides their actual formats.
     // Their archived bytes and workspace files are left intact. Never silently drop a file
@@ -713,7 +857,7 @@ export class DeliveryWorkflow {
     const support = (path: string) => deliverySupportFile(path,row.excluded,
       [row.initialGoal,row.source.text].filter(Boolean).join('，'));
     for (const [path, previous] of indexed) {
-      if (files.some((file) => file.path === path) || support(path) ||
+      if (unchanged.some(file => file.path === path) || files.some((file) => file.path === path) || support(path) ||
           previous.items.some((item) => matchesRequestedFormat(item,path))) continue;
       if (previous.items.every((item) => files.some((file) => file.items.includes(item) &&
           matchesRequestedFormat(item,file.path)))) {
@@ -725,31 +869,46 @@ export class DeliveryWorkflow {
     const ready = row.required.every((item) => staged.some((file) =>
       file.items.includes(item) && matchesRequestedFormat(item,file.path)));
     const stagedVersion = captureDeliveryVersion(t.workspace,staged.map((file) => file.path));
+    if (unchanged.some(old => !stagedVersion.files.some(file =>
+        file.path === old.path && file.sha256 === old.sha256 && file.identity === old.identity)))
+      throw Error('未退回的成果已变化，请先核对原版。');
     if (stagedVersion.problems.length || row.partial?.some((old) =>
         !replaced.has(old.path) && !files.some((file) => file.path === old.path) &&
         !stagedVersion.files.some((file) => file.path === old.path && file.sha256 === old.sha256)))
       throw Error('阶段成果已变更，须按当前版本重新提交。');
     if (!ready) {
-      row.partial = archiveDeliveryVersion(this.host.pi.catalog.db, scope(row), actor(t), stagedVersion);
+      const before = {
+        partial: row.partial, staged: row.staged, updated: row.updated,
+        priorityStage: row.priorityStage && { ...row.priorityStage },
+      };
+      try {
+        this.host.pi.catalog.atomic(() => {
+          row.partial = archiveDeliveryVersion(this.host.pi.catalog.db, scope(row), actor(t), stagedVersion);
+          row.staged = staged;
+          recordPriorityStage(row, files);
+          this.save(row);
+        });
+      } catch (error) {
+        Object.assign(row, before);
+        throw error;
+      }
+      return;
     }
-    if (ready) {
-      const draft = staged.find((file) => !file.items.some((item) => matchesRequestedFormat(item,file.path)) && !support(file.path));
-      if (draft) throw Error('请从本次 submit 清单排除不匹配的文件 ' + draft.path +
-        '，保留原件。提交对应格式的实际成果及配套源码与测试即可，不需要用户决定。');
-      const expected = stagedVersion;
-      if (expected.problems.length) throw Error('部分成果已变化或无法读取，须重新核对。');
-      if (row.candidate && compareDeliveryVersions(row.candidate.version,expected) &&
-          JSON.stringify(row.staged) === JSON.stringify(staged)) return;
-      const tester = row.members.find((m) => m.role === 'check')!;
-      this.updateTarget(row,tester,'依据实际文件验证本版交付。',expected.key);
-      row.partial = undefined;
-      row.candidate = { version:expected, producer:actor(t) };
-      row.check = undefined;
-      row.issues = [];
-    }
+    const draft = staged.find((file) => !file.items.some((item) => matchesRequestedFormat(item,file.path)) && !support(file.path));
+    if (draft) throw Error('请从本次 submit 清单排除不匹配的文件 ' + draft.path +
+      '，保留原件。提交对应格式的实际成果及配套源码与测试即可，不需要用户决定。');
+    if (row.candidate && compareDeliveryVersions(row.candidate.version,stagedVersion) &&
+        JSON.stringify(row.staged) === JSON.stringify(staged)) return;
+    const tester = row.members.find((m) => m.role === 'check')!;
+    this.updateTarget(row,tester,'依据实际文件验证本版交付。',stagedVersion.key);
+    row.partial = undefined;
+    row.candidate = { version:stagedVersion, producer:actor(t) };
+    row.check = undefined;
+    row.issues = [];
     row.staged = staged;
+    recordPriorityStage(row, files);
     this.save(row);
-    if (ready) this.flush(row);
+    this.flush(row);
   }
   tool(session: Session, args: Record<string,unknown>) {
     const t = session.taskId && this.host.task(session.taskId);
@@ -795,6 +954,7 @@ export class DeliveryWorkflow {
       requiresProjectTests:scope(row).requiresProjectTests,
       status:member.state, blocked:!!row.hold, resolution:row.resolution,
       readOnlyPaths:frozenPaths(row),
+      ...(row.revisionOf && { reworkItems:row.revisionOf.items, previousVersion:row.revisionOf.version }),
       candidate:member.candidateKey ? row.candidate?.version.files.map(({path,sha256}) => ({path,sha256})) : undefined,
       submitted:row.staged.map(({path}) => path), readyForCheck:!!row.candidate, issues:row.issues };
   }
@@ -856,6 +1016,20 @@ export class DeliveryWorkflow {
   files(t: Assignment) {
     const row = this.row(t);
     return row?.archived.filter((f) => f.runId === t.current && f.sessionId === t.sessionId);
+  }
+  priorityProof(t: Assignment): PriorityDeliveryProof | undefined {
+    const row = this.row(t);
+    if (!row?.archived.length || !row.check || row.issues.length || row.delegationId !== t.delegationId ||
+        row.candidate?.producer.taskId !== t.id) return;
+    const matches = matchingPriorityStage(row, row.archived);
+    if (!matches || matches.some(({ prior, final }) => prior.sessionId !== t.sessionId ||
+      final.sessionId !== t.sessionId || final.runId !== t.current || prior.version === final.version)) return;
+    return {
+      deliveryId: row.id, version: row.version, delegationId: row.delegationId,
+      files: matches.map(({ prior, final, items }) => ({
+        path: final.path, stagedVersion: prior.version, finalVersion: final.version, sha256: final.sha256, items,
+      })),
+    };
   }
   private unsettledEffects(row: DeliveryRevision) {
     const pi = this.host.pi;
@@ -1112,16 +1286,29 @@ export class DeliveryWorkflow {
         this.host.published?.(row.owner,row.delegationId) === true);
     const history = this.journal.history(row);
     const build = row.members.find((m) => m.role === 'build')!;
+    const stage = row.candidate && matchingPriorityStage(row, row.candidate.version.files);
+    const partial = stage?.map(({ prior, items }) => ({
+      path: prior.path, sessionId: prior.sessionId, version: prior.version, items,
+    })) ?? row.partial?.flatMap(({ path, sessionId, version }) => {
+      const file = row.staged.find((entry) => entry.path === path);
+      if (!file) return [];
+      const priorityItems = priorityOutputItems(row.priority, file);
+      const items = file.items.filter((item) => row.priority.includes(item)
+        ? priorityItems.includes(item)
+        : matchesRequestedFormat(item, path));
+      return items.length ? [{ path, sessionId, version, items }] : [];
+    });
     return {
       id:row.id, version:row.version, required:row.required, priority:row.priority, excluded:row.excluded,
       initialGoal:row.initialGoal ?? row.requirement, label:t.dependency?.state === 'waiting' ?
         '等待前置成果' : t.dependency?.state === 'blocked' ? '前置成果已失效' : describePhase(row, roles, verified), roles,
+      ...(row.revisionOf && { revisionOf:{ version:row.revisionOf.version, items:row.revisionOf.items } }),
       issues:row.issues.slice(0,8), retained:row.retained.map((file) => file.path),
       changes:history.map(({version,at,text}) => ({version,at,text})),
-      partial:row.partial?.filter((file) => row.staged.some((s) => s.path === file.path &&
-        s.items.some((item) => matchesRequestedFormat(item,file.path))))
-        .map(({path,sessionId,version}) => ({path,sessionId,version})),
+      partial,
+      ...(row.priority.length > 0 && !verified && { outstanding: outstandingItems(row) }),
       preserved:row.retained.map(({path,sessionId,version}) => ({path,sessionId,version})),
+      ...(verified && this.canReturn(row) && {canReturn:true}),
       ...(row.check && verified && {
         verified: { files:row.archived.length, pages:row.check.pdfs.reduce((n,doc) => n+doc.pageCount,0),
           footers:row.check.pdfs.flatMap((doc) => doc.footerPages), tests:row.check.receipts.length },

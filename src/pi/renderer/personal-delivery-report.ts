@@ -1,4 +1,5 @@
 import { deliverySupportFile, matchesRequestedFormat } from '../delivery-change';
+import { provesPriority } from '../delivery-journal';
 import { safeReadTargetPath } from '../shared';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../personal-delivery';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
@@ -11,6 +12,7 @@ export interface PersonalDeliveryPresentation {
   version: number;
   required: string[];
   priority: string[];
+  priorityDelivered: boolean;
   excluded: string[];
   retained: number;
   verified: NonNullable<Scope['verified']>;
@@ -125,6 +127,7 @@ export function personalDeliveryPresentation(report: PersonalDeliveryReport, car
     version: scope.version,
     required: scope.required,
     priority: scope.priority,
+    priorityDelivered: provesPriority(scope.priorityProof, scope, report.delegationId, build),
     excluded: scope.excluded,
     retained: scope.retained,
     verified,

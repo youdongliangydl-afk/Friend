@@ -34,7 +34,7 @@ type MarkdownProps = Omit<ComponentProps<typeof Markdown>, 'text'>;
 export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & {
   delivery: PersonalDeliveryPresentation;
 }) {
-  const { build, check, version, required, priority, excluded, retained, verified } = delivery;
+  const { build, check, version, required, priority, priorityDelivered, excluded, retained, verified } = delivery;
   const { onOpenUrl } = links;
   const metrics = [
     `${verified.files} 份文件`,
@@ -50,7 +50,7 @@ export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & 
       </div>
       <div className="pia-delivery-scope" data-delivery-scope>
         <span><b>交付范围</b> {required.join('、')}</span>
-        {priority.length > 0 && <span><b>优先项</b> {priority.join('、')}</span>}
+        {priority.length > 0 && <span><b>{priorityDelivered ? '已优先交付' : '优先要求'}</b> {priority.join('、')}</span>}
         {excluded.length > 0 && <span><b>本版不交付</b> {excluded.join('、')}</span>}
         {retained > 0 && <span>任务面板保留 {retained} 份副本</span>}
       </div>

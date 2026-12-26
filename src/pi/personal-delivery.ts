@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { DeliverySource } from './delivery';
+import { provesPriority, type PriorityDeliveryProof } from './delivery-journal';
 import { safeReadTargetPath, type Message, type QueueItem, type Task } from './shared';
 
 export type PersonalTurnKind = 'user' | 'coordination';
@@ -46,6 +47,7 @@ export interface PersonalDeliveryItem {
     required: string[];
     excluded: string[];
     priority: string[];
+    priorityProof?: PriorityDeliveryProof;
     retained: number;
     verified?: {files:number;tests:number;pages:number;footers:number[]};
   };
@@ -177,11 +179,15 @@ function pairSummary(report: PersonalDeliveryReport) {
     : outcome === 'failed' ? '本次交付未完成。' : '本次交付部分完成。';
   const details = [...new Set(report.items.map((item) => item.summary.trim()).filter(Boolean))];
   const facts = plan.verified;
+  const priorityDelivered = outcome === 'done' && facts &&
+    provesPriority(plan.priorityProof, plan, report.delegationId, first);
   const files = report.items.flatMap((item) => item.effects ?? []);
   const effects = [...new Set(files.map((item) => (item.kind === 'remove' ? '已移除 ' : '已写入 ') + item.path))];
   return [
     introduction,
-    outcome === 'done' && plan.priority.length && '已优先交付 ' + plan.priority.join('、') + '，其余项目已一并核验。',
+    plan.priority.length && (priorityDelivered
+      ? '已优先交付 ' + plan.priority.join('、') + '，其余项目已一并核验。'
+      : '本版优先要求为 ' + plan.priority.join('、') + '。'),
     plan.excluded.length && '本次不交付 ' + plan.excluded.join('、') + '。' +
       (plan.retained ? '任务面板保留了 ' + plan.retained + ' 份副本。' : ''),
     details.join('\n'),

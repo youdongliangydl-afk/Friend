@@ -206,3 +206,30 @@ test('unknown outcomes and revoked participation keep their existing board bound
   assert.deepEqual(f.list(), []);
   assert.throws(() => f.detail(), /找不到对应事项/);
 });
+
+test('Work exposes only current paired choices and hides a private, mismatched or missing peer', async t => {
+  const { workDeliveryPlan, WorkDeliveryEditor } = await import('../src/pi/renderer/DeliveryProgressView');
+  const f = fixture(t);
+  f.row.excluded = ['搜索和替换'];
+  const tasks = [f.build,f.check].map(task => ({
+    ...task,pending:[],deliveryProgress:f.workflow.summary(task),
+  }));
+  const links = tasks.map(task => ({ownerId:f.owner,sessionId:task.sessionId,taskId:task.id,token:task.projectParticipation!.token}));
+  const plan = workDeliveryPlan(tasks,links,links[0]);
+  assert.ok(plan);
+  assert.equal('initialGoal' in plan,false);
+  assert.equal('roles' in plan,false);
+  assert.equal(workDeliveryPlan(tasks,links.slice(0,1),links[0]),undefined);
+  assert.equal(workDeliveryPlan(tasks,links,{...links[0],token:'stale'}),undefined);
+  assert.equal(workDeliveryPlan(tasks.slice(0,1),links,links[0]),undefined);
+  const render = (canReturn?: true) => renderToStaticMarkup(createElement(WorkDeliveryEditor,{
+    plan:{...plan,canReturn},onSend:async () => assert.fail('render cannot dispatch'),
+  }));
+  assert.match(render(),/搜索和替换（已移出）/);
+  assert.match(render(),/恢复全部/);
+  assert.doesNotMatch(render(),/退回返工/);
+  assert.match(render(true),/退回返工/);
+  assert.match(render(true),/返工说明/);
+  tasks[1].deliveryProgress!.version++;
+  assert.equal(workDeliveryPlan(tasks,links,links[0]),undefined);
+});

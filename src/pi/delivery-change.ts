@@ -40,6 +40,8 @@ export function contractItems(value: unknown, input?: string): string[] | undefi
 }
 
 export type DeliveryChange = { kind: 'priority' | 'scope' | 'rework'; items: string[] };
+export type DeliveryEdit = DeliveryChange & { id: string; version: number; note?: string };
+
 export interface DeliveryPlan {
   required: string[];
   priority: string[];
@@ -47,14 +49,41 @@ export interface DeliveryPlan {
 }
 
 export function planRevision(original: string[], current: string[], change: DeliveryChange): DeliveryPlan {
-  const required = change.kind === 'scope' ? change.items : current;
-  if (!required.length || change.items.some((item) => !original.includes(item)))
+  const required = change.kind === 'scope'
+    ? change.items.length === original.length ? original : change.items
+    : current;
+  const allowed = change.kind === 'scope' ? original : current;
+  if (!required.length || !change.items.length || change.items.length > allowed.length ||
+      new Set(change.items).size !== change.items.length ||
+      Array.from(change.items).some((item) => !original.includes(item) || !allowed.includes(item)))
     throw Error('范围不属于本次交付。');
   return {
     required: [...required],
     priority: change.kind === 'priority' ? [...change.items] : [],
     excluded: original.filter((item) => !required.includes(item)),
   };
+}
+
+// A Work selection is an explicit instruction. Never parse a displayed label back
+// into an item list, or accept an edit for a different delivery or revision.
+export function deliveryEditText(plan: DeliveryPlan & { id: string; version: number }, edit: DeliveryEdit): string {
+  if (!edit || edit.id !== plan.id || edit.version !== plan.version ||
+      !['priority','scope','rework'].includes(edit.kind) || !Array.isArray(edit.items) ||
+      (edit.note !== undefined && (edit.kind !== 'rework' || typeof edit.note !== 'string' ||
+        edit.note !== edit.note.trim() || !edit.note || edit.note.length > 240 || /[\p{Cc}\p{Cf}]/u.test(edit.note))))
+    throw Error('本版交付或操作已变化，请重新选择。');
+  const original = [...plan.required, ...plan.excluded];
+  planRevision(original, plan.required, edit);
+  const same = (names: string[]) => names.length === edit.items.length && names.every(name => edit.items.includes(name));
+  if ((edit.kind === 'scope' && same(plan.required)) ||
+      (edit.kind === 'priority' && (same(plan.required) || same(plan.priority))))
+    throw Error('请选择需要调整的交付项。');
+  const items = edit.items.map(name => '「' + name + '」').join('、');
+  const text = '调整第 ' + plan.version + ' 版交付。' + (edit.kind === 'scope'
+    ? '本次交付和验收' + items + '，保留已有工作。'
+    : edit.kind === 'priority' ? '优先交付' + items + '，验收范围不变。'
+    : '仅返工' + items + '，保留其余成果并整体验收。' + (edit.note ?? ''));
+  return text;
 }
 
 // Resolve *all* of an expression against the known deliverables. A partial match, including
@@ -248,4 +277,13 @@ export function explicitRework(text: string): boolean {
   const request = clause.replace(/^(?:麻烦|请|劳烦)?(?:你)?(?:帮我)?(?:现在)?(?:再)?/u, '');
   return /^(?:修复|修改|修正|修补|修好|修一下|调整|纠正|更正|补齐|重新做|返工|重做)(?!记录|历史|过程|方案|说明|进度|情况|完|了|过|的)/u.test(request) ||
     /^把[^,。!?]{1,80}(?:改成|改为|调成|换成|修好|修复|补齐|调整|重新做|重做)/u.test(request);
+}
+
+/** Only a complete return instruction naming known items can select a subset.
+ * A free-form fix description is never used to infer which files to protect. */
+export function namedReturn(text: string, original: string[]): DeliveryChange | undefined {
+  if (!explicitRework(text)) return;
+  const request = fold(text).replace(/[。.!]+$/u, '').match(/^(?:请)?返工(.+)$/u);
+  const items = request && itemList(request[1],original);
+  return items ? {kind:'rework',items} : undefined;
 }

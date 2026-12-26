@@ -534,7 +534,8 @@ export class Manager implements HostExtension {
       owner: () => !this.closed && !this.resetting && this.assistantEnabled ? this.managerId : undefined,
       task: (id) => this.records.get(id),
       allowed: (t) => !t.takeover && t.status !== 'cancelled' && !!t.projectParticipation &&
-        this.projectParticipationCurrent(t.id) && !this.decisionTargetExcluded?.(t.projectParticipation.ownerId,t.sessionId),
+        this.projectParticipationCurrent(t.id) && !this.decisionTargetExcluded?.(t.projectParticipation.ownerId,t.sessionId) &&
+        (!this.projectAccess || this.projectAccess.permitted(t.projectParticipation.ownerId,t.workspace)),
       eligible: (t) => this.dependencies.current(t),
       notify: (t) => this.save(t),
       invalidate: (owner,matterId) => this.stopMacMatter(owner,matterId),
@@ -1209,6 +1210,7 @@ export class Manager implements HostExtension {
       id:row.id,version:row.version,role,required:row.required,priority:row.priority,
       excluded:row.excluded,retained:row.retained.length,
       verified:status === 'done' ? this.workflow.summary(t)?.verified : undefined,
+      ...(status === 'done' && role === 'build' && { priorityProof: this.workflow.priorityProof(t) }),
     };
     return item;
   }
@@ -1529,7 +1531,7 @@ export class Manager implements HostExtension {
       this.host.catalog.has(request, owner) && !this.host.catalog.internal(request, owner)
     ) {
       t.personalDelivery = true;
-      if (authority?.authored && !t.deliveryId && !t.matterScope && !t.creator && t.projectParticipation) {
+      if (authority?.authored && !t.deliveryId && !t.creator && t.projectParticipation) {
         const mode=projectReplyMode(authority.authored);
         if (mode) t.replyOnly=mode==='reply' || undefined;
       }
@@ -1546,7 +1548,8 @@ export class Manager implements HostExtension {
       t.creationRun = undefined;
     }
     if (!running) {
-      if (!revisionOf) t.runOutputPaths = !t.current || run || origin === 'retry' ? t.outputPaths : undefined;
+      if (t.replyOnly) t.runOutputPaths = undefined;
+      else if (!revisionOf) t.runOutputPaths = !t.current || run || origin === 'retry' ? t.outputPaths : undefined;
       // An inspected run may require several corrections before its schedule is settled.
       if (run) t.scheduledRun = run.id;
       this.newRun(t, run, revisionOf);
@@ -1796,6 +1799,9 @@ export class Manager implements HostExtension {
     const s = this.host.catalog.get(a.id);
     this.assertSessionEnabled(s);
     if (a.workExecution) this.assertWorkBinding(a.workExecution, s.id, s.taskId);
+    if (a.deliveryEdit !== undefined && (!a.workExecution || !s.taskId || a.mode !== 'steer' ||
+        a.replyTo || a.attachments?.length || a.taskId || a.fileRef || a.matterId))
+      throw Error('请从原 Work 分工单独提交本版调整。');
     let bound: ReturnType<MatterStore['binding']>;
     if (a.requestId !== undefined) {
       if (
@@ -2018,7 +2024,11 @@ export class Manager implements HostExtension {
       const t = this.lookup(s.taskId);
       if (t.sessionId !== s.id || t.status === 'cancelled') throw Error('任务关联已变化');
       if (!t.takeover && t.dependency) this.dependencies.require(t);
-      if (!t.takeover && (t.deliveryId || t.inputWait) && inquiryOnly(a.text)) {
+      if (t.deliveryId && !t.takeover && t.projectParticipation && this.projectAccess &&
+          !this.projectAccess.permitted(t.projectParticipation.ownerId,t.workspace))
+        throw Error('交付项目授权已失效，请先核对项目。');
+      if (a.deliveryEdit !== undefined) this.workflow.validateEdit(t, a.deliveryEdit, a.text);
+      if (!a.deliveryEdit && !t.takeover && (t.deliveryId || t.inputWait) && inquiryOnly(a.text)) {
         if (!this.projectParticipationCurrent(t.id) || this.uncertain(t))
           throw Error('请先核对这条会话的可见范围与未确认消息。');
         const requestId = a.requestId ?? randomUUID();
@@ -2062,7 +2072,7 @@ export class Manager implements HostExtension {
         t.delegationId = requestId;
         t.sourceFiles = undefined;
       }
-      if (!t.takeover && t.deliveryId) this.workflow.expect(t, requestId);
+      if (!t.takeover && t.deliveryId) this.workflow.expect(t, requestId, a.text, a.deliveryEdit);
       try {
         this.launch(t, { ...a, requestId }, { noTerminal: t.deliveryId ? t.runNoTerminal : undefined,
           ...(waiting && {deliveryContext:'原委托因缺少输入未开工。按本人本次更新继续，先读文件再执行。原任务和当前输入为 ' +
@@ -2152,7 +2162,7 @@ export class Manager implements HostExtension {
     if (!task.deliveryId) {
       // Only the host's committed, direct Work message can revise a local
       // delivery restriction. Queued text and manager follow-ups cannot.
-      if (task.personalDelivery && task.projectParticipation && !task.matterScope && !task.creator) {
+      if (task.personalDelivery && task.projectParticipation && !task.creator) {
         const entry=this.host.view(s.id).messages.find(m=>m.id===entryId);
         const kind=entry?.role==='user' && !entry.taskOrigin && !entry.priorWorkspace &&
           !entry.materials?.length && entry.text===text && projectReplyMode(text);
@@ -2297,10 +2307,12 @@ export class Manager implements HostExtension {
     const { approved, authored, project, requestId: currentRequest } = this.projectAuthority(owner);
     if (this.projectAccess && !currentRequest) throw Error('需要本轮用户的交办才能创建任务。');
     const creator = args.agentMode === 'create';
-    if (authored && currentRequest && !deliveryId && !creator && !args.schedule && !args.dependsOn &&
-        !this.matters.binding(currentRequest) && projectReplyMode(authored)==='reply' &&
-        (args.outputPaths!==undefined || args.deliverables!==undefined || args.verificationGoal!==undefined))
-      throw Error('本人只要求对话答复，不能添加写入交付物。请省略 outputPaths、deliverables 和 verificationGoal。');
+    // Resolve the delivery restriction from the authenticated user text,
+    // before any model-selected matter, role or delayed file wait is admitted.
+    const replyOnly = !!(authored && currentRequest && !args.schedule && projectReplyMode(authored)==='reply');
+    if (replyOnly && (creator || deliveryId || args.outputPaths!==undefined ||
+        args.deliverables!==undefined || args.verificationGoal!==undefined))
+      throw Error('本人只要求对话答复，不能添加写入交付物。请使用普通分工并省略 outputPaths、deliverables 和 verificationGoal。');
     if (!deliveryId && (args.deliverables !== undefined || args.verificationGoal !== undefined)) {
       const names = contractItems(args.deliverables, authored);
       if (!names || !currentRequest || !authored) throw Error('请明确列出本轮用户要求的交付项。');
@@ -2528,6 +2540,7 @@ export class Manager implements HostExtension {
         directory:{path:downstream.path,device:downstream.device,inode:downstream.inode}}}),
       ...(deliveryId && {deliveryId,personalDelivery:true as const}),
       ...(dependency && {dependency,personalDelivery:true as const}),
+      ...(replyOnly && projectParticipation && !s.temporary && {replyOnly:true}),
       ...(creator && { creator: true }),
       ...(projectParticipation && !s.temporary && { projectParticipation }),
       ...(outputPaths && { outputPaths, jsonShape:!deliveryId && authored ?

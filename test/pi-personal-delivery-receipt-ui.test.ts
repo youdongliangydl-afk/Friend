@@ -6,6 +6,8 @@ import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../src/pi/per
 import type { Message, Task } from '../src/pi/shared';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
 import { PersonalDeliveryReceipt, PersonalDeliveryTaskLinks } from '../src/pi/renderer/PersonalDeliveryReceipt';
+import type { DeliveryProgress } from '../src/pi/delivery-journal';
+import { DeliveryProgressView } from '../src/pi/renderer/DeliveryProgressView';
 import { personalDeliveryFile } from '../src/pi/renderer/personal-delivery-report';
 
 function fixture() {
@@ -62,7 +64,7 @@ test('a published pair keeps its frozen scope, direct answer, hard limitations, 
   const [visible, evidence] = html.split('<details');
   assert.match(visible, /data-delivery-version="2"/);
   assert.match(visible, /交付范围<\/b> PDF/);
-  assert.match(visible, /优先项<\/b> PDF/);
+  assert.match(visible, /优先要求<\/b> PDF/);
   assert.match(visible, /本版不交付<\/b> Excel/);
   assert.match(visible, /任务面板保留 1 份副本/);
   assert.match(visible, /订单合计 <strong>208<\/strong>，五项测试均通过/);
@@ -124,4 +126,51 @@ test('Markdown direct answers stay complete and an explicitly requested source s
   assert.equal(delivery.summary, build.summary);
   assert.equal(delivery.files[0].path, 'report.mjs');
   assert.equal(delivery.supportFiles.some((file) => file.path === 'report.mjs'), false);
+});
+
+test('a priority receipt needs an exact stage-to-final pin of the same published version', () => {
+  const { message, tasks, build, check, report } = fixture();
+  build.delivery!.required = check.delivery!.required = ['PDF', 'CSV'];
+  const archive = 'delivery-' + 'b'.repeat(64);
+  build.files[3].version = archive;
+  tasks[0].files.find((file) => file.runId === build.runId && file.path === 'report.pdf')!.version = archive;
+  const proof = {
+    deliveryId: build.delivery!.id,
+    version: build.delivery!.version,
+    delegationId: report.delegationId,
+    files: [{
+      path: 'report.pdf', stagedVersion: 'delivery-' + 'a'.repeat(64), finalVersion: archive,
+      sha256: 'c'.repeat(64), items: ['PDF'],
+    }],
+  };
+  build.delivery!.priorityProof = proof;
+  const markup = () => {
+    const delivery = reportCards([message], tasks).get(message.id)?.[0].presentation;
+    assert.ok(delivery);
+    return renderToStaticMarkup(createElement(PersonalDeliveryReceipt, { delivery, onOpenUrl: () => {} }));
+  };
+  assert.match(markup(), /已优先交付<\/b> PDF/);
+  build.delivery!.priorityProof = { ...proof, version: 1 };
+  assert.match(markup(), /优先要求<\/b> PDF/);
+  assert.doesNotMatch(markup(), /已优先交付/);
+  build.delivery!.priorityProof = { ...proof, files: [{ ...proof.files[0], finalVersion: 'delivery-' + 'd'.repeat(64) }] };
+  assert.doesNotMatch(markup(), /已优先交付/);
+});
+
+test('a saved stage in the Personal panel identifies preferred output, remaining work and pending review', () => {
+  const delivery: DeliveryProgress = {
+    id: 'delivery', version: 2, required: ['PDF', 'CSV'], priority: ['PDF'], excluded: ['Excel'],
+    label: '等待开发提交', initialGoal: '导出报表',
+    roles: [{ role: 'build', state: 'adopted' }, { role: 'check', state: 'adopted' }],
+    issues: [], retained: ['previous.xlsx'], changes: [], outstanding: ['CSV'],
+    partial: [{ path: 'report.pdf', sessionId: 'build', version: 'delivery-' + 'a'.repeat(64), items: ['PDF'] }],
+    preserved: [{ path: 'previous.xlsx', sessionId: 'build', version: 'delivery-' + 'b'.repeat(64) }],
+  };
+  const markup = renderToStaticMarkup(createElement(DeliveryProgressView, { delivery, onOpenFile: () => {} }));
+  assert.match(markup, /优先要求 PDF/);
+  assert.match(markup, /尚缺 CSV/);
+  assert.match(markup, /阶段成果 · 待验收/);
+  assert.match(markup, /report\.pdf · PDF（优先项）/);
+  assert.match(markup, /保留副本[\s\S]*previous\.xlsx/);
+  assert.doesNotMatch(markup, /已优先交付|条独立核验记录|aria-live/);
 });

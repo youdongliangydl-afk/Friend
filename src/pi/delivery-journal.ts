@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { Mode } from './shared';
-import type { DeliveryChange, DeliveryPlan } from './delivery-change';
+import { safeReadTargetPath, type Mode, type Task } from './shared';
+import { matchesRequestedFormat, type DeliveryChange, type DeliveryEdit, type DeliveryPlan } from './delivery-change';
 import type {
   ArchivedDeliveryFile, DeliveryActor, DeliveryVersion, IndependentDeliveryCheck,
 } from './delivery-evidence';
@@ -17,6 +17,7 @@ export interface DeliveryMember {
   authority: number;
   runId?: string;
   commandId: string;
+  instructionHash?: string;
   state: SyncState;
   attempts: number;
   entryId?: string;
@@ -43,6 +44,51 @@ export interface ScopedFile {
   items: string[];
 }
 
+export function priorityOutputItems(priority: readonly string[], file: ScopedFile) {
+  const filename = file.path.split('/').at(-1)?.normalize('NFC').toLowerCase();
+  return file.items.filter((item) => priority.includes(item) &&
+    (item.normalize('NFC').toLowerCase() === filename ||
+      (!matchesRequestedFormat(item, '') && matchesRequestedFormat(item, file.path))));
+}
+
+type StageFile = ArchivedDeliveryFile & { items: string[] };
+
+export interface PriorityDeliveryProof {
+  deliveryId: string;
+  version: number;
+  delegationId: string;
+  files: { path: string; stagedVersion: string; finalVersion: string; sha256: string; items: string[] }[];
+}
+
+/** The publication pins the accepted stage to exact files in the producer receipt. */
+export function provesPriority(
+  proof: PriorityDeliveryProof | undefined,
+  plan: Pick<DeliveryPlan, 'priority' | 'required'> & { id: string; version: number },
+  delegationId: string,
+  producer: { sessionId: string; runId: string; files: Task['files'] },
+) {
+  if (!proof || proof.deliveryId !== plan.id || proof.version !== plan.version ||
+      proof.delegationId !== delegationId || !plan.priority.length ||
+      plan.priority.length >= plan.required.length ||
+      !plan.priority.every((item) => plan.required.includes(item)) ||
+      !Array.isArray(proof.files) || !proof.files.length) return false;
+  const covered = new Set<string>();
+  const paths = new Set<string>();
+  const archiveId = /^delivery-[a-f0-9]{64}$/u;
+  for (const file of proof.files) {
+    if (!file || !safeReadTargetPath(file.path) || paths.has(file.path) ||
+        !archiveId.test(file.stagedVersion) || !archiveId.test(file.finalVersion) ||
+        file.stagedVersion === file.finalVersion || !/^[a-f0-9]{64}$/u.test(file.sha256) ||
+        !Array.isArray(file.items) || !file.items.length ||
+        priorityOutputItems(plan.priority, file).length !== file.items.length ||
+        !producer.files.some((saved) => saved.path === file.path && saved.version === file.finalVersion &&
+          saved.sessionId === producer.sessionId && saved.runId === producer.runId && saved.snapshotAvailable)) return false;
+    paths.add(file.path);
+    for (const item of file.items) covered.add(item);
+  }
+  return plan.priority.every((item) => covered.has(item));
+}
+
 export interface DeliveryRevision extends DeliveryPlan {
   id: string;
   owner: string;
@@ -63,8 +109,15 @@ export interface DeliveryRevision extends DeliveryPlan {
   lockedPaths?: string[];
   archived: ArchivedDeliveryFile[];
   partial?: ArchivedDeliveryFile[];
-  retained: ArchivedDeliveryFile[];
+  /** Present only when observation started with this requirement version. */
+  priorityStage?: { otherSubmitted: boolean; files: StageFile[] };
+  retained: (ArchivedDeliveryFile & { items?: string[] })[];
   staged: ScopedFile[];
+  revisionOf?: {
+    version: number;
+    items: string[];
+    unchanged: (ScopedFile & { sha256: string; identity: string })[];
+  };
   candidate?: { version: DeliveryVersion; producer: DeliveryActor };
   check?: IndependentDeliveryCheck;
   issues: string[];
@@ -82,6 +135,7 @@ export interface DeliveryProgress {
   priority: string[];
   excluded: string[];
   label: string;
+  revisionOf?: { version: number; items: string[] };
   initialGoal: string;
   roles: {
     role: DeliveryRole;
@@ -92,8 +146,10 @@ export interface DeliveryProgress {
   }[];
   issues: string[];
   retained: string[];
-  partial?: { path:string; sessionId:string; version:string }[];
+  partial?: { path:string; sessionId:string; version:string; items?:string[] }[];
+  outstanding?: string[];
   preserved?: { path:string; sessionId:string; version:string }[];
+  canReturn?: true;
   verified?: { files:number; pages:number; footers:number[]; tests:number };
   changes: { version: number; at: number; text: string }[];
   report?: { version: number; taskId: string; sessionId: string; path: string; fileVersion: string }[];
@@ -153,6 +209,8 @@ export class DeliveryJournal {
       request_id TEXT PRIMARY KEY, delivery_id TEXT NOT NULL, sid TEXT NOT NULL, task_id TEXT NOT NULL,
       authority INTEGER NOT NULL, received_at INTEGER NOT NULL
     ) STRICT;`);
+    if (!db.prepare('PRAGMA table_info(pi_delivery_commands)').all().some(column => column.name === 'binding'))
+      db.exec('ALTER TABLE pi_delivery_commands ADD COLUMN binding TEXT');
     for (const saved of db.prepare(`SELECT data FROM pi_delivery_revisions AS r WHERE revision=(
       SELECT max(revision) FROM pi_delivery_revisions WHERE delivery_id=r.delivery_id)`).all()) {
       const row = JSON.parse(String(saved.data)) as DeliveryRevision;
@@ -167,13 +225,17 @@ export class DeliveryJournal {
   seen(id: string, source: string) {
     return !!this.db.prepare('SELECT 1 FROM pi_delivery_revisions WHERE delivery_id=? AND source_id=?').get(id, source);
   }
-  expect(id: string, sessionId: string, taskId: string, authority: number, requestId: string, at: number) {
-    this.db.prepare('INSERT INTO pi_delivery_commands VALUES(?,?,?,?,?,?)')
-      .run(requestId, id, sessionId, taskId, authority, at);
+  expect(id: string, sessionId: string, taskId: string, authority: number, requestId: string, at: number,
+         binding: { hash: string; pair: string; edit?: DeliveryEdit }) {
+    this.db.prepare('INSERT INTO pi_delivery_commands VALUES(?,?,?,?,?,?,?)')
+      .run(requestId, id, sessionId, taskId, authority, at, JSON.stringify(binding));
   }
   direct(id: string, sessionId: string, taskId: string, requestId: string) {
-    return this.db.prepare(`SELECT authority FROM pi_delivery_commands
+    const row = this.db.prepare(`SELECT authority,binding FROM pi_delivery_commands
       WHERE request_id=? AND delivery_id=? AND sid=? AND task_id=?`).get(requestId,id,sessionId,taskId);
+    if (!row || typeof row.binding !== 'string') return;
+    const binding = JSON.parse(row.binding) as { hash: string; pair: string; edit?: DeliveryEdit };
+    return { authority: Number(row.authority), ...binding };
   }
   forgetCommand(requestId: string, sessionId: string) {
     this.db.prepare('DELETE FROM pi_delivery_commands WHERE request_id=? AND sid=?').run(requestId,sessionId);
@@ -190,7 +252,7 @@ export class DeliveryJournal {
       c.rowid AS ordinal, d.authority AS authority, r.entry_id AS entryId,r.mode AS mode
       FROM pi_delivery_commands d JOIN commands c ON c.id=d.request_id AND c.sid=d.sid
       LEFT JOIN pi_input_receipts r ON r.request_id=d.request_id AND r.sid=d.sid
-      WHERE d.delivery_id=? ORDER BY c.rowid`).all(deliveryId);
+      WHERE d.delivery_id=? AND c.state!='discarded' AND d.binding IS NOT NULL ORDER BY c.rowid`).all(deliveryId);
   }
   commandState(requestId: string, sessionId: string) {
     return this.db.prepare('SELECT state FROM commands WHERE id=? AND sid=?').get(requestId,sessionId)?.state;
@@ -200,6 +262,11 @@ export class DeliveryJournal {
     if (previous && (row.owner !== previous.owner || row.matter !== previous.matter ||
         (row !== previous && row.version !== previous.version + 1)))
       throw Error('交付要求已变化，请重新核对本版。');
+    // Start collecting only on a new requirement. An old row's last snapshot
+    // cannot establish whether the other items were submitted earlier.
+    if (previous !== row) row.priorityStage = row.priority.length && row.priority.length < row.required.length
+      ? { otherSubmitted: false, files: [] }
+      : undefined;
     this.db.prepare(`INSERT INTO pi_delivery_revisions VALUES(?,?,?,?,?,?)
       ON CONFLICT(delivery_id,revision) DO UPDATE SET data=excluded.data
       WHERE source_id=excluded.source_id AND owner=excluded.owner AND matter=excluded.matter`)

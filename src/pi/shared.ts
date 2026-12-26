@@ -541,6 +541,7 @@ export type Action =
       matterId?: string;
       requestId?: string;
       workExecution?: import('./personal-board-contract').WorkExecutionLink;
+      deliveryEdit?: import('./delivery-change').DeliveryEdit;
     }
   | { type: 'stop' | 'compact' | 'resume'; id: string }
   | { type: 'fork'; id: string; entryId?: string; side?: boolean }

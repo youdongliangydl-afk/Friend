@@ -12,6 +12,7 @@ import type { DesktopActions } from '../src/pi/desktop-actions';
 import type { StoredSession } from '../src/pi/catalog';
 import type { Action, Message } from '../src/pi/shared';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
+import { deliveryEditText, type DeliveryEdit } from '../src/pi/delivery-change';
 import { DeliveryWorkflow } from '../src/pi/delivery-workflow';
 import type { Assignment } from '../src/pi/manager';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
@@ -128,16 +129,16 @@ function fixture(t: TestContext) {
     receive(id, { type: 'settled', aborted: false });
   }
   const request = () => send(owner.id, '给报表助手加 PDF 和 Excel 导出，做好告诉我');
-  const create = () => call('task_create', {
-    title: '报表导出', goal: '实现报表导出', deliverables: ['PDF', 'Excel'],
+  const create = (deliverables = ['PDF', 'Excel']) => call('task_create', {
+    title: '报表导出', goal: '实现报表导出', deliverables,
   }).then((result) => {
     assertPair(result);
     return result;
   });
-  async function paired(text?: string) {
+  async function paired(text?: string, deliverables?: string[]) {
     const requestId = text ? send(owner.id, text) : request();
     consume(owner.id, requestId);
-    const selected = await create();
+    const selected = await create(deliverables);
     finish(owner.id);
     consume(selected.sessionId);
     consume(selected.verification.sessionId);
@@ -861,16 +862,20 @@ test('A07 an idle Work progress question preserves the delivery run and candidat
   assert.equal(row.members.find((member) => member.role === 'build')?.runId, builder.current);
 });
 
-test('A09 a later restore request wins even if an earlier scope request is acknowledged afterward', async (t) => {
+for (const reverse of [true,false]) test('A09 a later restore wins across workers · reverse acknowledgements '+reverse, async (t) => {
   const f = fixture(t);
   const { builder, checker } = await f.paired();
   f.adopt(builder);
   f.adopt(checker);
   const first = f.send(builder.sessionId, '这版只做 PDF');
   const second = f.send(checker.sessionId, '这版恢复两种');
+  if (!reverse) f.consume(builder.sessionId, first);
   f.consume(checker.sessionId, second);
-  f.consume(builder.sessionId, first);
+  if (reverse) f.consume(builder.sessionId, first);
+  f.workflow.reconcile();
   assert.deepEqual(f.workflow.row(builder)?.required, ['PDF', 'Excel']);
+  assert.equal(f.workflow.row(builder)?.source.requestId,second);
+  assert.equal(f.workflow.row(builder)?.members.some(member => member.state === 'suspended'),false);
 });
 
 test('A12 admission after the assignment transaction recovers the missing workflow journal', async (t) => {
@@ -984,6 +989,145 @@ function reportPdf() {
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf);
 }
+
+async function priorityFixture(t: TestContext) {
+  const f = fixture(t);
+  const required = ['PDF', 'CSV'];
+  const request = f.send(f.owner.id, '给报表助手加 PDF 和 CSV 导出，做好告诉我');
+  f.consume(f.owner.id, request);
+  const result = await f.call('task_create', { title: '报表导出', goal: '实现 PDF 和 CSV 导出', deliverables: required });
+  assertPair(result);
+  f.finish(f.owner.id);
+  f.consume(result.sessionId);
+  f.consume(result.verification.sessionId);
+  const builder = f.records.get(result.taskId)!;
+  const checker = f.records.get(result.verification.taskId)!;
+  f.adopt(builder, required);
+  f.adopt(checker, required);
+  f.consume(builder.sessionId, f.send(builder.sessionId, '先交付 PDF'));
+  f.adopt(builder, required, 2);
+  f.consume(checker.sessionId);
+  f.adopt(checker, required, 2);
+  f.finish(checker.sessionId);
+  const submit = (...files: { path: string; items: string[] }[]) => f.tool(builder, { op: 'submit', version: 2, files });
+  return { ...f, builder, checker, submit };
+}
+
+for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'restart', 'legacy'] as const) {
+  test('A04 the final result distinguishes priority submission from the request · ' + order, async (t) => {
+    const f = await priorityFixture(t);
+    const { builder, checker, submit } = f;
+    const pdf = { path: 'report.pdf', items: ['PDF'] };
+    const csv = { path: 'report.csv', items: ['CSV'] };
+    const bytes = reportPdf();
+    let workflow = f.workflow;
+    let priorityArchive: string | undefined;
+
+    if (order === 'other-first') {
+      f.artifact(builder, csv.path, 'day,total\n1,2\n');
+      submit(csv);
+      assert.deepEqual(workflow.summary(builder)?.outstanding, ['PDF']);
+      assert.deepEqual(workflow.summary(builder)?.partial?.map(({ items }) => items), [['CSV']]);
+    }
+    f.artifact(builder, pdf.path, bytes);
+    if (order === 'priority-first' || order === 'replaced' || order === 'restart' || order === 'legacy') {
+      submit(pdf);
+      const draft = workflow.summary(builder);
+      assert.deepEqual(draft?.priority, ['PDF']);
+      assert.deepEqual(draft?.outstanding, ['CSV']);
+      assert.equal(draft?.verified, undefined);
+      const [stage] = draft?.partial ?? [];
+      assert.deepEqual(stage?.items, ['PDF']);
+      assert.ok(stage);
+      priorityArchive = stage.version;
+      assert.deepEqual(readArchivedDelivery(f.host.catalog.db, stage.sessionId, stage.version)?.bytes, bytes);
+    }
+    assert.equal(f.reports().length, 0);
+    assert.equal(f.host.view(f.owner.id).messages.some((message) => message.role === 'assistant'), false);
+    if (order === 'restart' || order === 'legacy') {
+      if (order === 'legacy') {
+        const row = { ...workflow.row(builder)!, priorityStage: undefined };
+        f.host.catalog.db.prepare('UPDATE pi_delivery_revisions SET data=? WHERE delivery_id=? AND revision=?')
+          .run(JSON.stringify(row), row.id, row.version);
+      }
+      workflow = new DeliveryWorkflow(Reflect.get(workflow, 'host'));
+      Reflect.set(f.manager, 'workflow', workflow);
+      assert.equal(workflow.summary(builder)?.partial?.[0].version, priorityArchive);
+    }
+    if (order === 'replaced')
+      f.artifact(builder, pdf.path, Buffer.concat([bytes, Buffer.from('\n')]));
+    if (order !== 'other-first')
+      f.artifact(builder, csv.path, 'day,total\n1,2\n');
+    if (order === 'priority-first' || order === 'restart' || order === 'legacy') submit(csv);
+    else if (order === 'other-first') submit(pdf);
+    else submit(pdf, csv);
+    f.finish(builder.sessionId);
+    f.consume(checker.sessionId);
+    assert.equal(f.reports().length, 0);
+
+    const verify = createPiTools({ workspace: f.workspace, authorize: async () => true })
+      .find((tool) => tool.name === 'verify_deliverable');
+    assert.ok(verify);
+    for (const { path } of [pdf, csv]) {
+      const result = await verify.execute(randomUUID(), { path }, new AbortController().signal, undefined, undefined as never);
+      const receipt = result.content.find((item) => item.type === 'text');
+      assert.ok(receipt?.type === 'text' && !result.isError);
+      f.addTool(checker, { tool: 'verify_deliverable', text: receipt.text });
+    }
+    f.finish(checker.sessionId);
+    await workflow.inspect(builder);
+    assert.deepEqual(workflow.row(builder)?.issues, []);
+    f.reviewWake();
+    await f.inspect(builder); await f.approve(builder);
+    await f.inspect(checker); await f.approve(checker);
+    assert.equal(f.reports().length, 0, 'Personal still owns the quiet review turn');
+    f.finish(f.owner.id);
+    await nextTurn();
+
+    const [report] = f.reports();
+    assert.equal(f.reports().length, 1);
+    assert.deepEqual(workflow.summary(builder)?.required, ['PDF', 'CSV']);
+    assert.ok(workflow.summary(builder)?.verified);
+    const build = report.personalDelivery?.items.find((item) => item.taskId === builder.id);
+    assert.ok(build);
+    const proof = build.delivery?.priorityProof;
+    if (order === 'priority-first' || order === 'restart') {
+      assert.match(report.text, /已优先交付 PDF/);
+      const [file] = proof?.files ?? [];
+      assert.equal(file?.path, pdf.path);
+      assert.equal(file?.stagedVersion, priorityArchive);
+      assert.equal(file?.finalVersion, build.files.find((item) => item.path === pdf.path)?.version);
+      assert.notEqual(file?.stagedVersion, file?.finalVersion);
+      assert.equal(file?.sha256, createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(workflow.summary(builder)?.partial?.[0].version, priorityArchive);
+    } else {
+      assert.match(report.text, /本版优先要求为 PDF/);
+      assert.doesNotMatch(report.text, /已优先交付/);
+      assert.equal(proof, undefined);
+    }
+  });
+}
+
+test('A04 a support file or an earlier requirement does not stand in for a priority output', async (t) => {
+  const f = await priorityFixture(t);
+  const { builder, checker, submit, workflow } = f;
+  f.artifact(builder, 'report.mjs', 'export const total = 2;\n');
+  submit({ path: 'report.mjs', items: ['PDF'] });
+  assert.deepEqual(workflow.summary(builder)?.outstanding, ['PDF', 'CSV']);
+  assert.deepEqual(workflow.row(builder)?.priorityStage?.files, []);
+  f.artifact(builder, 'report.pdf', reportPdf());
+  submit({ path: 'report.pdf', items: ['PDF'] });
+  assert.deepEqual(workflow.row(builder)?.priorityStage?.files.map((file) => file.path), ['report.pdf']);
+
+  f.consume(builder.sessionId, f.send(builder.sessionId, '先交付 CSV'));
+  f.adopt(builder, ['PDF', 'CSV'], 3);
+  f.consume(checker.sessionId);
+  f.adopt(checker, ['PDF', 'CSV'], 3);
+  assert.equal(workflow.row(builder)?.version, 3);
+  assert.deepEqual(workflow.row(builder)?.priorityStage?.files, []);
+  assert.equal(workflow.summary(builder)?.partial, undefined);
+  assert.equal(f.reports().length, 0);
+});
 
 for (const stage of ['awaiting-review', 'awaiting-publication', 'published'] as const) {
   test('A10/A12 reopening a profile with a legacy PDF check at ' + stage, async (t) => {
@@ -2533,3 +2677,256 @@ for(const loss of ['revoke','scope','stop','unknown'] as const)
     assert.equal(f.reports().length,0);
     assert.equal(f.decisions.count(f.owner.id),0);
   });
+
+for (const order of ['single','named'] as const)
+  test('a read-only request within an existing matter preserves protection · '+order,async t=>{
+    const f=fixture(t);
+    const id=f.owner.id;
+    const other=join(f.base,'第二个目录');
+    mkdirSync(other);
+    const projects=order==='single'?[f.workspace]:[other,f.workspace];
+    f.manager.setProjectAccess({candidates:()=>projects,permitted:(owner,path)=>owner===id&&projects.includes(path)});
+    const matterId=f.manager.createMatter({type:'createMatter',id,requestId:randomUUID(),title:'已有数据事项',
+      projects,files:[],dispatch:false,goal:'之前可以在项目写入周报。'});
+    const requestId=randomUUID();
+    f.manager.input({type:'send',id,requestId,matterId,text:'核对本周数据，全程只读，只在聊天里告诉我结果。'});
+    f.consume(id,requestId);
+    const job={title:'核查数据',goal:'核对后额外输出报告。',projectIndex:projects.length,matterId};
+    for (const extra of [{outputPaths:['report.md']},{deliverables:['报告']},{agentMode:'create'}])
+      await assert.rejects(f.call('task_create',{...job,...extra}),/只要求对话答复/);
+    assert.equal(f.records.size,0);
+    const result=await f.call('task_create',job);
+    assert.ok('taskId' in result && typeof result.taskId==='string');
+    const task=f.records.get(result.taskId)!;
+    const session=f.host.catalog.get(task.sessionId);
+    f.finish(id);
+    f.consume(session.id);
+    assert.equal(task.replyOnly,true);
+    assert.equal(task.matterId,matterId);
+    assert.equal(task.runOutputPaths,undefined);
+    assert.match(f.input(session.id).context??'',/不生成或修改文件/);
+    for(const risk of ['write','delete','external'] as const)
+      assert.equal(f.manager.authorize(session,{id:randomUUID(),kind:'approval',risk,title:'变更',detail:'',tool:'write'}),false);
+    assert.equal(f.manager.candidateAuthority(session,['file.txt']),undefined);
+    assert.equal(f.manager.canPublishProject(session,true,['file.txt']),false);
+    assert.equal(f.manager.canPublishProject(session,false),true);
+    const work=f.send(session.id,'现在把结果保存为 report.md。');
+    assert.equal(task.replyOnly,true,'enqueuing the message is not authority');
+    f.consume(session.id,work);
+    assert.equal(task.replyOnly,undefined);
+  });
+
+
+function workEdit(f: ReturnType<typeof fixture>, task: Assignment, kind: DeliveryEdit['kind'], items: string[], note?: string) {
+  const row = f.workflow.row(task)!;
+  const binding = task.projectParticipation!;
+  const deliveryEdit = {id:row.id, version:row.version, kind, items, note};
+  return {
+    type:'send', mode:'steer', id:task.sessionId, requestId:randomUUID(),
+    workExecution:{ownerId:binding.ownerId,sessionId:task.sessionId,taskId:task.id,token:binding.token},
+    deliveryEdit, text:deliveryEditText(row,deliveryEdit),
+  } as const;
+}
+
+test('A03–A05/A09 a Work selection requires the active pair and version before changing either member', async t => {
+  const f = fixture(t);
+  const {builder,checker} = await f.paired();
+  f.adopt(builder); f.adopt(checker);
+  const request = workEdit(f,checker,'priority',['Excel']);
+  const before = checker.authority;
+  assert.throws(() => f.manager.input({...request,workExecution:undefined}));
+  assert.throws(() => f.manager.input({...request,workExecution:{...request.workExecution,token:'stale'}}));
+  assert.throws(() => f.manager.input({...request,text:'这版只做 PDF'}));
+  assert.throws(() => f.manager.input({...request,deliveryEdit:{...request.deliveryEdit,id:'other'}}));
+  assert.throws(() => f.manager.input(workEdit(f,checker,'rework',['Excel'])));
+  assert.equal(checker.authority,before);
+  f.manager.input(request);
+  assert.throws(() => f.manager.input({...request,requestId:randomUUID()}));
+  assert.equal(f.workflow.row(builder)?.version,1);
+  const entry = f.consume(checker.sessionId,request.requestId);
+  f.workflow.consumed(checker,request.requestId,entry.entryId,request.text,'steer');
+  f.consume(builder.sessionId);
+  assert.deepEqual(f.workflow.row(builder)?.priority,['Excel']);
+  assert.deepEqual(f.workflow.row(checker)?.required,['PDF','Excel']);
+  assert.equal(f.workflow.row(checker)?.version,2);
+  assert.throws(() => f.manager.input({...request,requestId:randomUUID()}));
+  f.adopt(builder,['PDF','Excel'],2); f.adopt(checker,['PDF','Excel'],2);
+  f.finish(builder.sessionId);
+  const narrow = workEdit(f,builder,'scope',['Excel']);
+  f.manager.input(narrow);
+  f.consume(builder.sessionId,narrow.requestId);
+  f.consume(checker.sessionId);
+  f.adopt(builder,['Excel'],3); f.adopt(checker,['Excel'],3);
+  assert.deepEqual(f.workflow.row(checker)?.excluded,['PDF']);
+  const restore = workEdit(f,checker,'scope',['PDF','Excel']);
+  f.manager.input(restore);
+  f.consume(checker.sessionId,restore.requestId);
+  assert.deepEqual(f.workflow.row(builder)?.excluded,[]);
+  assert.equal(f.workflow.row(builder)?.version,4);
+  assert.equal(f.records.size,2);
+  assert.throws(() => f.adopt(checker,['Excel'],3));
+});
+
+for (const reason of ['changed-text','revoked','different-grant','permission','intact'] as const)
+  test('A07/A08 consumed Work selection reconciliation · '+reason, async t => {
+    const f = fixture(t);
+    const {builder,checker} = await f.paired();
+    const request = workEdit(f,builder,'scope',['PDF']);
+    const prior = f.input(checker.sessionId);
+    f.manager.input(request);
+    const callback = f.host.extension.inputConsumed;
+    f.host.extension.inputConsumed = () => {};
+    const entry = f.consume(builder.sessionId,request.requestId);
+    f.host.extension.inputConsumed = callback;
+    if (reason === 'changed-text')
+      f.runner(builder.sessionId).messages.find(m => m.id === entry.entryId)!.text = '这版只做 Excel';
+    if (reason === 'revoked') f.manager.revokeProjectParticipation(f.owner.id,{sessionId:checker.sessionId});
+    if (reason === 'different-grant') checker.projectParticipation!.token = randomUUID();
+    if (reason === 'permission') f.manager.setProjectAccess({candidates:() => [],permitted:() => false});
+    const workflow = new DeliveryWorkflow(Reflect.get(f.workflow,'host'));
+    Reflect.set(f.manager,'workflow',workflow);
+    workflow.reconcile();
+    workflow.reconcile();
+    const row = workflow.row(builder)!;
+    assert.equal(row.version,reason === 'intact' ? 2 : 1);
+    assert.deepEqual(row.required,reason === 'intact' ? ['PDF'] : ['PDF','Excel']);
+    if (reason === 'intact') {
+      assert.equal(row.source.entryId,entry.entryId);
+      assert.equal(row.source.text,request.text);
+      assert.equal(f.runner(checker.sessionId).outgoing.filter(m => m.type === 'send').length,2);
+    } else assert.equal(f.input(checker.sessionId).id,prior.id);
+  });
+
+test('A06/A09 restoring every item cannot release a shared-file decision or reuse the old card', async t => {
+  const f = fixture(t);
+  const decisions = new PersonalDecisionService(owner => owner === f.owner.id);
+  f.manager.setDecisionService(decisions);
+  const {builder,checker} = await f.paired();
+  f.adopt(builder); f.adopt(checker);
+  f.tool(builder,{op:'conflict',version:1,files:[{path:'report.js',items:['PDF','Excel']}]});
+  f.consume(builder.sessionId,f.send(builder.sessionId,'只做 PDF'));
+  f.consume(checker.sessionId);
+  const [card] = decisions.pending(f.owner.id);
+  f.consume(checker.sessionId,f.send(checker.sessionId,'恢复全部'));
+  f.consume(builder.sessionId);
+  assert.equal(decisions.count(f.owner.id),1);
+  assert.notEqual(decisions.pending(f.owner.id)[0].id,card.id);
+  assert.equal(f.workflow.canPublishPaths(builder,['report.js']),false);
+  assert.deepEqual(f.workflow.row(builder)?.required,['PDF','Excel']);
+  assert.equal(f.workflow.row(builder)?.version,3);
+});
+
+async function publishedPair(t: TestContext) {
+  const f = fixture(t);
+  const items = ['JSON','CSV'];
+  const {builder,checker} = await f.paired('给报表助手增加 JSON 和 CSV 导出',items);
+  f.adopt(builder,items); f.adopt(checker,items);
+  f.finish(checker.sessionId);
+  f.artifact(builder,'orders.json','{"orders":1}');
+  f.artifact(builder,'orders.csv','orders\n1\n');
+  const files = [{path:'orders.json',items:['JSON']},{path:'orders.csv',items:['CSV']}];
+  const verify = async () => {
+    f.consume(checker.sessionId);
+    const tool = createPiTools({workspace:f.workspace,authorize:async () => true}).find(tool => tool.name === 'verify_deliverable')!;
+    for (const {path} of files) {
+      const result = await tool.execute(randomUUID(),{path},undefined,undefined,undefined as never);
+      const text = result.content.find(item => item.type === 'text');
+      assert.ok(text?.type === 'text' && !result.isError);
+      f.addTool(checker,{tool:'verify_deliverable',text:text.text});
+    }
+    f.finish(checker.sessionId);
+    await f.workflow.inspect(builder);
+    assert.equal(f.workflow.row(builder)?.archived.length,2);
+  };
+  f.tool(builder,{op:'submit',version:1,files});
+  f.finish(builder.sessionId);
+  await verify();
+  f.reviewWake();
+  await f.inspect(builder); await f.approve(builder);
+  await f.inspect(checker); await f.approve(checker);
+  f.finish(f.owner.id);
+  await nextTurn();
+  assert.equal(f.reports().length,1);
+  assert.equal(f.workflow.summary(builder)?.canReturn,true);
+  return {...f,builder,checker,items,files,verify};
+}
+
+for (const changed of [false,true])
+  test('A10/A13 partial return preserves the original report and rechecks the whole candidate · changed sibling '+changed, async t => {
+    const f = await publishedPair(t);
+    const {builder,checker,items,files} = f;
+    const original = f.workflow.row(builder)!;
+    const request = workEdit(f,builder,'rework',['JSON'],'修正订单数');
+    f.manager.input(request);
+    f.consume(builder.sessionId,request.requestId);
+    f.consume(checker.sessionId);
+    f.adopt(builder,items,2); f.adopt(checker,items,2);
+    f.finish(checker.sessionId);
+    const current = f.workflow.row(builder)!;
+    assert.equal(current.id,original.id);
+    assert.equal(current.matter,original.matter);
+    assert.equal(current.source.requestId,request.requestId);
+    assert.deepEqual(current.revisionOf?.items,['JSON']);
+    assert.deepEqual(current.required,items);
+    assert.deepEqual(current.excluded,[]);
+    assert.equal(current.check,undefined);
+    assert.equal(f.workflow.canPublishPaths(builder,['orders.csv']),false);
+    assert.equal(f.workflow.canAct(builder,'write','write',['ORDERS.csv']),false);
+    assert.deepEqual(f.tool(builder,{op:'status'}).missingFormats,['JSON']);
+    f.artifact(builder,'orders.json','{"orders":2}');
+    assert.throws(() => f.tool(builder,{op:'submit',version:2,files}));
+    const submit = () => f.tool(builder,{op:'submit',version:2,files:[files[0]]});
+    if (changed) {
+      writeFileSync(join(f.workspace,'orders.csv'),'orders\n3\n');
+      assert.throws(submit,/未退回的成果已变化/);
+      assert.equal(current.candidate,undefined);
+    } else {
+      submit();
+      assert.deepEqual(current.candidate?.version.paths,['orders.csv','orders.json']);
+      f.finish(builder.sessionId);
+      await f.verify();
+      const latest = f.workflow.row(builder)?.check;
+      assert.equal(latest?.scope.version,2);
+      assert.notEqual(latest?.checker.runId,original.check?.checker.runId);
+      assert.deepEqual(current.archived.map(file => file.path),['orders.csv','orders.json']);
+    }
+    assert.equal(f.reports()[0].personalDelivery?.delegationId,original.delegationId);
+    assert.equal(f.records.size,2);
+    const old = original.archived.find(file => file.path === 'orders.json')!;
+    assert.equal(readArchivedDelivery(f.host.catalog.db,builder.sessionId,old.version)?.bytes.toString(),'{"orders":1}');
+  });
+
+test('A05/A09 restoring one of two retained items unlocks only that item and keeps both archives', async t => {
+  const f = fixture(t);
+  const items = ['JSON','CSV','PDF'];
+  const {builder,checker} = await f.paired('给报表助手增加 JSON、CSV 和 PDF 导出',items);
+  f.adopt(builder,items); f.adopt(checker,items);
+  f.artifact(builder,'orders.json','{}');
+  f.artifact(builder,'orders.csv','orders\n1\n');
+  f.tool(builder,{op:'submit',version:1,files:[
+    {path:'orders.json',items:['JSON']},{path:'orders.csv',items:['CSV']},
+  ]});
+  f.consume(builder.sessionId,f.send(builder.sessionId,'这版只做 PDF'));
+  f.consume(checker.sessionId);
+  const restore = workEdit(f,builder,'scope',['PDF','CSV']);
+  f.manager.input(restore);
+  f.consume(builder.sessionId,restore.requestId);
+  const row = f.workflow.row(builder)!;
+  assert.deepEqual(row.excluded,['JSON']);
+  assert.equal(row.retained.length,2);
+  assert.equal(f.workflow.canPublishPaths(builder,['orders.csv']),true);
+  assert.equal(f.workflow.canPublishPaths(builder,['orders.json']),false);
+});
+
+test('A13 Personal accepts only the current consumed original request and protects the named sibling', async t => {
+  const f = await publishedPair(t);
+  const text = '请返工 JSON';
+  const id = f.send(f.owner.id,text);
+  const entry = f.consume(f.owner.id,id);
+  assert.throws(() => f.workflow.rework(f.builder,id,entry.entryId,'请返工 CSV'));
+  assert.throws(() => f.workflow.rework(f.builder,id,randomUUID(),text));
+  f.workflow.rework(f.builder,id,entry.entryId,text);
+  assert.deepEqual(f.workflow.row(f.builder)?.revisionOf?.items,['JSON']);
+  assert.equal(f.workflow.canPublishPaths(f.builder,['orders.csv']),false);
+  assert.throws(() => f.workflow.rework(f.builder,id,entry.entryId,text));
+});

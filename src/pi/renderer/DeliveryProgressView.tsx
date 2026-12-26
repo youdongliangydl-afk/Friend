@@ -1,5 +1,9 @@
+import { useState } from 'react';
+import { deliveryEditText, type DeliveryEdit } from '../delivery-change';
+import type { Task } from '../shared';
+import type { WorkExecutionLink } from '../personal-board-contract';
 import type { DeliveryExecutionState, DeliveryProgress, SyncState } from '../delivery-journal';
-import type { PersonalBoardActivity, PersonalBoardReportFile } from '../personal-board-contract';
+import type { PersonalBoardActivity } from '../personal-board-contract';
 import { formatDeskTime } from './local-desk-model';
 
 const receipt: Record<SyncState, string> = {
@@ -26,20 +30,23 @@ const executionLabels: Record<DeliveryExecutionState, string> = {
 
 type OpenFile = (sourceId: string, path: string, version: string, name: string) => void;
 
-function SavedFiles({ label, files, onOpen }: {
+function SavedFiles({ label, files, priority = [], status, onOpen }: {
   label: string;
-  files?: PersonalBoardReportFile[];
+  files?: DeliveryProgress['partial'];
+  priority?: string[];
+  status?: '待验收' | '未验收';
   onOpen: OpenFile;
 }) {
   if (!files?.length) return null;
   return (
     <div className="pi-progress-files">
-      <span>{label}</span>
-      {files.map(({ path, sessionId, version }) => (
+      <span>{label}{status && ' · ' + status}</span>
+      {files.map(({ path, sessionId, version, items }) => (
         <button type="button" className="pi-progress-link" key={sessionId + version + path}
           aria-label={'查看' + label + '：' + path}
           onClick={() => onOpen(sessionId, path, version, path.split('/').at(-1) ?? path)}>
-          {path}
+          {path}{items?.length ? ' · ' + items.join('、') : ''}
+          {items?.some((item) => priority.includes(item)) && '（优先项）'}
         </button>
       ))}
     </div>
@@ -50,7 +57,10 @@ export function DeliveryProgressView({ delivery, onOpenFile }: {
   delivery: DeliveryProgress;
   onOpenFile: OpenFile;
 }) {
-  const { priority, excluded, required, changes, verified } = delivery;
+  const { priority, excluded, required, changes, outstanding, verified } = delivery;
+  const failedStage = delivery.roles.some((role) => role.execution &&
+    ['failed', 'stopped', 'interrupted'].includes(role.execution.state));
+  const stageStatus = verified ? undefined : failedStage ? '未验收' : '待验收';
   const change = changes.find((item) => item.version === delivery.version);
   const facts = verified && [
     verified.files + ' 份文件',
@@ -64,10 +74,13 @@ export function DeliveryProgressView({ delivery, onOpenFile }: {
         <span className="pi-progress-number">第 {delivery.version} 版</span>
         <h3>本版交付 {required.join('、')}</h3>
       </div>
-      {!!priority.length && <p>{priority.join('、')} 优先，其他交付项仍需验收。</p>}
+      {!!delivery.revisionOf?.items.length && <p>修订第 {delivery.revisionOf.version} 版的{delivery.revisionOf.items.join('、')}，本版全部交付项重新验收。</p>}
+      {!!priority.length && <p>优先要求 {priority.join('、')}</p>}
+      {!!outstanding?.length && <p>尚缺 {outstanding.join('、')}</p>}
       {!!excluded.length && <p>{excluded.join('、')} 已移出本版，已有工作保留。</p>}
       {delivery.version > 1 && change && <p className="pi-progress-source">最新要求　{change.text}</p>}
-      <SavedFiles label="阶段成果" files={delivery.partial} onOpen={onOpenFile} />
+      <SavedFiles label={verified ? '优先阶段成果' : '阶段成果'} files={delivery.partial}
+        priority={priority} status={stageStatus} onOpen={onOpenFile} />
       <SavedFiles label="保留副本" files={delivery.preserved} onOpen={onOpenFile} />
       <ol className="pi-progress-roles" aria-label="分工执行状态">
         {delivery.roles.map(({ role, state, plan, issue, execution }) => {
@@ -126,5 +139,78 @@ export function DeliveryActivities({ activities, onOpenReport }: {
           </li>)}
       </ol>
     </section>
+  );
+}
+
+type WorkPlan = Pick<DeliveryProgress, 'id' | 'version' | 'required' | 'priority' | 'excluded' | 'canReturn'>;
+
+// Work needs only the manifest of this pair. Never expose the Personal goal,
+// sibling history, files or matter details through a project conversation.
+export function workDeliveryPlan(tasks: Task[], links: WorkExecutionLink[], link: WorkExecutionLink): WorkPlan | undefined {
+  const current = tasks.find(task => task.id === link.taskId && task.sessionId === link.sessionId);
+  const plan = current?.deliveryProgress;
+  if (!plan || current?.projectParticipation?.token !== link.token ||
+      plan.roles.some(role => ['suspended','unknown','failed'].includes(role.state))) return;
+  const members = tasks.filter(task => task.deliveryProgress?.id === plan.id);
+  if (members.length !== 2 || members[0].sessionId === members[1].sessionId || members.some(task =>
+      task.matterId !== current.matterId || task.deliveryProgress?.version !== plan.version ||
+      task.projectParticipation?.withdrawn || task.projectParticipation?.ownerId !== link.ownerId ||
+      !links.some(other => other.taskId === task.id && other.sessionId === task.sessionId &&
+        other.ownerId === link.ownerId && other.token === task.projectParticipation?.token))) return;
+  const { id, version, required, priority, excluded, canReturn } = plan;
+  if (!canReturn && required.length + excluded.length < 2) return;
+  return { id, version, required, priority, excluded, canReturn };
+}
+
+export function WorkDeliveryEditor({ plan, onSend }: {
+  plan: WorkPlan;
+  onSend: (edit: DeliveryEdit, text: string) => Promise<void>;
+}) {
+  const { id, version, required, priority, excluded, canReturn } = plan;
+  const all = [...required,...excluded];
+  const [kind, setKind] = useState<DeliveryEdit['kind']>(canReturn ? 'rework' : 'scope');
+  const [items, setItems] = useState<string[]>(canReturn ? [] : required);
+  const [note, setNote] = useState('');
+  const [pending, setPending] = useState(false);
+  const choices = kind === 'scope' ? all : required;
+  const edit: DeliveryEdit = { id, version, kind, items, ...(kind === 'rework' && note.trim() && {note:note.trim()}) };
+  let text = '';
+  let error = '';
+  try { text = deliveryEditText(plan,edit); }
+  catch (reason) { error = reason instanceof Error ? reason.message : '请核对本版选择。'; }
+  return (
+    <details className="pi-work-delivery">
+      <summary>调整交付 · 第 {version} 版 · {required.join('、')}{priority.length ? ' · 优先 ' + priority.join('、') : ''}</summary>
+      <div className="pi-work-delivery-options">
+        <label>操作
+          <select aria-label="调整方式" value={kind} disabled={pending} onChange={event => {
+            const value = event.target.value as DeliveryEdit['kind'];
+            setKind(value);
+            setItems(value === 'scope' ? required : []);
+          }}>
+            {all.length > 1 && <option value="scope">本版交付范围</option>}
+            {!canReturn && required.length > 1 && <option value="priority">优先交付</option>}
+            {canReturn && <option value="rework">退回返工</option>}
+          </select>
+        </label>
+        {choices.map(name => <label key={name}>
+          <input type="checkbox" checked={items.includes(name)} disabled={pending}
+            onChange={() => setItems(items.includes(name) ? items.filter(item => item !== name) : [...items,name])} />
+          {name}{excluded.includes(name) && '（已移出）'}
+        </label>)}
+        {kind === 'scope' && !!excluded.length &&
+          <button type="button" className="pi-button" disabled={pending} onClick={() => setItems(all)}>恢复全部</button>}
+        {kind === 'rework' &&
+          <input type="text" aria-label="返工说明" maxLength={240} placeholder="返工说明（可选）"
+            disabled={pending} value={note} onChange={e => setNote(e.target.value)} />}
+        <span>{pending ? '已提交，等待确认版本' : text || (items.length ? error : '请至少选择一项。')}</span>
+        <button type="button" className="pi-button pi-primary" disabled={pending || !text} onClick={async () => {
+          if (pending || !text) return;
+          setPending(true);
+          try { await onSend(edit,text); }
+          catch { setPending(false); } // The desktop action displays the admission error.
+        }}>提交调整</button>
+      </div>
+    </details>
   );
 }

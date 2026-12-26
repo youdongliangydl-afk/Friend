@@ -710,3 +710,42 @@
   font-size: 12px;
   color: var(--pi-ink);
 }
+
+.pi-work-delivery {
+  flex: 0 0 auto;
+  align-self: center;
+  width: min(760px, calc(100% - 32px));
+  max-height: 28vh;
+  overflow: auto;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pi-work-delivery summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--pi-secondary);
+}
+.pi-work-delivery-options,
+.pi-work-delivery-options label {
+  display: flex;
+  gap: 6px 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.pi-work-delivery-options {
+  padding: 10px;
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+}
+.pi-work-delivery-options :is(select, input[type=text]) {
+  background: var(--pi-paper);
+  color: inherit;
+  padding: 5px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--pi-line);
+}
+.pi-work-delivery-options span {
+  flex: 1 1 65%;
+  color: var(--pi-secondary);
+}

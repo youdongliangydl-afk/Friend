@@ -144,13 +144,16 @@ function progressRecord(raw: unknown, visible: Set<string>): raw is DeliveryProg
   const d = raw as DeliveryProgress;
   const lines = (items: unknown) => Array.isArray(items) && items.every((item) => typeof item === 'string');
   const versions = (files: DeliveryProgress['partial']) => files === undefined || (Array.isArray(files) &&
-    files.every((f) => !!f && visible.has(f.sessionId) && typeof f.path === 'string' && !!f.path && usableId(f.version)));
+    files.every((f) => !!f && visible.has(f.sessionId) && typeof f.path === 'string' && !!f.path && usableId(f.version) &&
+      (f.items === undefined || (lines(f.items) && f.items.every((item) => d.required.includes(item))))));
   const optional = (value: unknown) => value === undefined || typeof value === 'string';
   const states = ['pending','sent','received','adopted','verified','unknown','failed','suspended'];
   const executionStates = ['running', 'waiting', 'review', 'awaiting-delivery', 'done', 'failed', 'interrupted', 'stopped'];
   const proof = d.verified;
   return usableId(d.id) && Number.isSafeInteger(d.version) && d.version > 0 &&
     typeof d.label === 'string' && typeof d.initialGoal === 'string' &&
+    (!d.revisionOf || (Number.isSafeInteger(d.revisionOf.version) && d.revisionOf.version > 0 &&
+      d.revisionOf.version < d.version && lines(d.revisionOf.items))) &&
     lines(d.required) && d.required.length > 0 && lines(d.priority) && lines(d.excluded) && lines(d.issues) && lines(d.retained) &&
     Array.isArray(d.roles) && d.roles.length === 2 && d.roles.every((role) => role &&
       ['build','check'].includes(role.role) && states.includes(role.state) && optional(role.plan) && optional(role.issue) &&
@@ -160,6 +163,7 @@ function progressRecord(raw: unknown, visible: Set<string>): raw is DeliveryProg
     Array.isArray(d.changes) && d.changes.every((c) => c && Number.isSafeInteger(c.version) &&
       Number.isFinite(c.at) && typeof c.text === 'string') &&
     versions(d.partial) && versions(d.preserved) &&
+    (d.outstanding === undefined || (lines(d.outstanding) && d.outstanding.every((item) => d.required.includes(item)))) &&
     (d.report === undefined || (Array.isArray(d.report) && d.report.every((f) => f && Number.isSafeInteger(f.version) &&
       visible.has(f.sessionId) && typeof f.path === 'string' && usableId(f.fileVersion)))) &&
     (!proof || (d.roles.every((r) => r.state === 'verified') && [proof.files,proof.tests,proof.pages].every(Number.isSafeInteger) &&

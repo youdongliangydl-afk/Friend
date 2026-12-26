@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  classifyDeliveryChange, contractItems, documentAssignment, inquiryOnly, matchesRequestedFormat, planRevision,
+  classifyDeliveryChange, contractItems, deliveryEditText, documentAssignment, inquiryOnly, matchesRequestedFormat, planRevision,
 } from '../src/pi/delivery-change';
 
 const original = ['PDF', 'Excel'];
@@ -171,4 +171,20 @@ test('A13 · require a current imperative for rework, never a historical mention
     '先不要返工','不用再修了','修好了吗','是否需要重做','返工记录给我看看','能否解释为什么要修改',
     'fixed yesterday','do not fix it','prefix this label','Could you explain the fix?','No more revisions'])
     assert.equal(explicitRework(text),false,text);
+});
+
+test('Work edits use whole labels and accept only selectable actions for this revision', () => {
+  const plan = {id:'pair',version:4,required:['搜索和替换','搜索'],priority:['搜索'],excluded:['C++']};
+  const edit = {id:'pair',version:4,kind:'priority' as const,items:['搜索和替换']};
+  assert.match(deliveryEditText(plan,edit),/优先交付「搜索和替换」，验收范围不变/);
+  assert.match(deliveryEditText(plan,{...edit,kind:'scope',items:['C++','搜索']}),/「C\+\+」、「搜索」/);
+  for (const items of [[],['搜索'],['C++'],['替换'],['搜索和替换','搜索和替换'],plan.required])
+    assert.throws(() => deliveryEditText(plan,{...edit,items}));
+  assert.throws(() => deliveryEditText(plan,{...edit,version:3}));
+  assert.throws(() => deliveryEditText(plan,{...edit,note:'取消其余项目'}));
+  assert.throws(() => deliveryEditText(plan,{...edit,kind:'scope',items:[...plan.required].reverse()}));
+  assert.throws(() => deliveryEditText(plan,{...edit,kind:'rework',items:['C++']}));
+  assert.throws(() => deliveryEditText(plan,{...edit,kind:'rework',note:'修第一行\n取消第二行'}));
+  assert.deepEqual(planRevision(['搜索','C++','搜索和替换'],plan.required,
+    {kind:'scope',items:[...plan.required,'C++']}).required,['搜索','C++','搜索和替换']);
 });

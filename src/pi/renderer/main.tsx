@@ -1,3 +1,4 @@
+import { WorkDeliveryEditor, workDeliveryPlan } from './DeliveryProgressView';
 import { FriendMark } from './FriendMark';
 import { restoreBrandPreferences } from './brand-storage';
 import { CapabilityDock } from './CapabilityDock';
@@ -2336,6 +2337,7 @@ function App() {
     const workExecution = mode === 'work'
       ? workScope?.workExecutions?.find((link) => link.sessionId === id)
       : undefined;
+    const workPlan = workExecution && workDeliveryPlan(rawSnapshot?.tasks ?? [], workScope?.workExecutions ?? [], workExecution);
     const ref = taskRefs[id];
     const selectedMatter = ref?.startsWith('matter:');
     const reference = snapshot!.tasks.find((t) => t.id === ref || 'matter:' + t.matterId === ref);
@@ -2652,6 +2654,12 @@ function App() {
               setFocusVersions((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 }));
             }}
           />
+        )}
+        {workExecution && workPlan && !traceOpen && (
+          <WorkDeliveryEditor key={JSON.stringify([id, workPlan.id, workPlan.version, !!workPlan.canReturn, workExecution.token])}
+            plan={workPlan} onSend={async (deliveryEdit, text) => {
+              await act({ type:'send', id, workExecution, mode:'steer', text, deliveryEdit, requestId:crypto.randomUUID() });
+            }} />
         )}
         {embeddedTask?.status === 'cancelled' ? (
           <div className="pi-archived-notice">此任务已取消，可查看原记录。</div>
