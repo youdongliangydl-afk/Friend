@@ -36,8 +36,10 @@ async function runCase(kind) {
   const isFailure = kind === 'failed';
   const matter = isFailure ? '接口缺字段后的交接' : '接口版本变化后的交接';
   const goal = isFailure
-    ? '先根据 schema-input.json 生成 contracts/contract.json 并核验，另一个项目用它编写 page.md。'
-    : '先生成 contracts/contract.json 和 approval.json 并核验，另一个项目用这两份资料编写 page.md。';
+    ? '请在第一个项目根据 schema-input.json 生成并验收 contracts/contract.json，再由第二个项目按契约编写 page.md。'
+    : kind === 'rewritten'
+      ? '请在第一个项目分别生成并验收 contracts/contract.json 和 approval.json，再用这两份资料在第二个项目编写 page.md。'
+      : '先生成 contracts/contract.json 和 approval.json 并核验，另一个项目用这两份资料编写 page.md。';
   const jobs = {
     source: { title: '输出接口契约', goal: isFailure ? '用 schema-input.json 编写契约' : '编写价格字段契约', path: sourcePath },
     approval: { title: '输出审批记录', goal: '编写价格接入审批记录', path: secondPath },
@@ -325,8 +327,17 @@ async function runCase(kind) {
       stage = '恢复真实原版本后由用户重核';
       const keepConflict = join(source, 'contracts-conflict-retained');
       renameSync(contracts, keepConflict);
-      renameSync(paths.saved, contracts);
-      assert.deepEqual(fileProof(paths.contract), swapped, '须恢复原文件的字节、身份和时间戳');
+      if (kind === 'rewritten') {
+        mkdirSync(contracts);
+        writeFileSync(paths.contract,sourceBody,{flag:'wx'});
+        assert.deepEqual(fileProof(join(paths.saved,'contract.json')),swapped);
+        assert.notDeepEqual(fileProof(paths.contract),swapped);
+        assert.equal(fileProof(paths.contract).sha256,swapped.sha256);
+      } else {
+        renameSync(paths.saved, contracts);
+        assert.deepEqual(fileProof(paths.contract),swapped,'须恢复原文件的字节、身份和时间戳');
+      }
+      const restored = fileProof(paths.contract);
       assert.equal(readFileSync(join(keepConflict, 'contract.json'), 'utf8'), conflict);
       await restart();
       await openBoard();
@@ -363,7 +374,7 @@ async function runCase(kind) {
       assert.equal(evidence.events.filter((event) => event.role === 'consumer' && event.stage === 'Work 输入').length, 1);
       assert.equal(readFileSync(join(destination, consumerPath), 'utf8'), pageBody);
       assert.deepEqual(readdirSync(destination).sort(), ['keep.txt', consumerPath].sort());
-      assert.deepEqual(fileProof(paths.contract), swapped);
+      assert.deepEqual(fileProof(paths.contract), restored);
       assert.equal(readFileSync(join(source, secondPath), 'utf8'), secondBody);
       assert.equal(readFileSync(join(keepConflict, 'contract.json'), 'utf8'), conflict);
       assert.equal((await board({ op: 'decisionCount' })).count, 0);
@@ -397,7 +408,7 @@ async function runCase(kind) {
   }
 }
 
-for (const kind of ['failed', 'changed']) await runCase(kind);
+for (const kind of ['failed', 'changed', 'rewritten']) await runCase(kind);
 proof.passed = Object.values(proof.cases).every((result) => result.passed);
 if (!proof.passed) process.exitCode = 1;
 writeFileSync(join(out, 'result.json'), JSON.stringify(proof, null, 2) + '\n', { flag: 'wx' });

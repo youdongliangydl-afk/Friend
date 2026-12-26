@@ -8,6 +8,7 @@ import { Coordinator } from '../src/pi/coordinator';
 import type { DesktopActions } from '../src/pi/desktop-actions';
 import { PiHost } from '../src/pi/host';
 import type { MatterMaterial } from '../src/pi/matter-store';
+import { explicitIndexedHandoff, orderedHandoff } from '../src/pi/project-dependencies';
 import { authoredProjectTarget, authoredProjectTargets, type ProjectDecisionRegistration } from '../src/pi/project-target';
 import type { Action, Settings } from '../src/pi/shared';
 
@@ -384,6 +385,115 @@ test('a selected matter keeps its ordered approved project indices and rejects a
   f.consume(precise);
   await assert.rejects(f.create({ projectIndex: 2 }), /选定/);
   assert.equal(f.host.catalog.get((await f.create({ projectIndex: 3 })).sessionId!).workspace, f.second);
+});
+
+const indexedSingle = '请在第一个项目用 input.json 生成并验收 out/catalog.json，再由第二个项目根据该文件编写 summary.md。';
+const indexedMultiple = '请在第一个项目分别生成并验收 out/catalog.json 和 rules.json，再用这两份资料在第二个项目输出 summary.md。';
+
+test('explicit retargeting only recognizes ordered project and artifact clauses', () => {
+  assert.deepEqual(explicitIndexedHandoff(indexedSingle), { source:['out/catalog.json'], destination:['summary.md'] });
+  assert.deepEqual(explicitIndexedHandoff(indexedSingle.replace('根据该文件','按契约')),
+    { source:['out/catalog.json'], destination:['summary.md'] });
+  assert.deepEqual(explicitIndexedHandoff(indexedMultiple),
+    { source:['out/catalog.json','rules.json'], destination:['summary.md'] });
+  assert.equal(orderedHandoff(indexedSingle), undefined);
+  assert.equal(orderedHandoff(indexedMultiple), undefined);
+  for (const value of [
+    '如果' + indexedSingle,
+    indexedSingle.replace('第一个项目', '项目甲'),
+    indexedSingle.replace('第二个项目', '第三个项目'),
+    indexedSingle + '请在第三个项目另生成 extras.md。',
+    indexedSingle.replace('根据该文件', '独立'),
+    indexedSingle.replace('根据该文件', '根据现有文件'),
+    indexedSingle.replace('根据该文件', '不根据该文件'),
+    indexedSingle.replace('根据该文件', '根据 previous/out/catalog.json'),
+    indexedSingle.replace('out/catalog.json', '../out/catalog.json'),
+    indexedSingle.replace('再由', '不要再由'),
+    indexedSingle.replace('再由', '不能再由'),
+    indexedMultiple.replace('这两份', '这份'),
+    indexedMultiple.replace('和 rules.json', '和 rules.exe'),
+    '“' + indexedSingle + '”是旧要求，请复述。',
+  ]) assert.equal(explicitIndexedHandoff(value), undefined, value);
+});
+
+function startIndexedMatter(t: TestContext, body: string, second = true) {
+  const f = fixture(t);
+  f.permitted.add(f.second);
+  const matterId = f.manager.createMatter({
+    type:'createMatter', id:f.owner.id, requestId:randomUUID(), title:'索引交接', goal:'',
+    projects:second ? [f.first, f.second] : [f.first], files:[], dispatch:false,
+  });
+  writeFileSync(join(f.first,'input.json'),'{}');
+  const input = f.input(body,{ matterId });
+  if (f.sends.length) f.consume(input);
+  const producer = (path = 'out/catalog.json') => f.create({
+    title:'整理 ' + path, goal:'生成 ' + path, projectIndex:1, outputPaths:[path],
+  });
+  const consumer = (inputs?: { taskId:string; path:string }[]) => f.create({
+    title:'综合资料', goal:'输出 summary.md', projectIndex:2, outputPaths:['summary.md'],
+    ...(inputs && {dependsOn:inputs}),
+  });
+  return {f,matterId,producer,consumer};
+}
+
+for (const multiple of [false,true]) {
+  test('numbered cross-project registration uses the original selected order and exact dependencies · multiple=' + multiple, async (t) => {
+    const {f,matterId,producer,consumer} = startIndexedMatter(t,multiple ? indexedMultiple : indexedSingle);
+    assert.equal(f.cards.size,0,'同名目录由用户明确的顺序定位');
+    await assert.rejects(consumer(),/dependsOn/);
+    await assert.rejects(producer('summary.md'),/本人明确指定/);
+    const source = await producer();
+    assert.equal(f.host.catalog.get(source.sessionId!).workspace,f.first);
+    const deps = [{ taskId:source.taskId!, path:'out/catalog.json' }];
+    if (multiple) {
+      await assert.rejects(consumer(deps),/全部前置成果/);
+      const rules = await producer('rules.json');
+      assert.equal(f.host.catalog.get(rules.sessionId!).workspace,f.first);
+      deps.push({ taskId:rules.taskId!, path:'rules.json' });
+    }
+    await assert.rejects(consumer([{ taskId:source.taskId!, path:'input.json' }]),/前置/);
+    const target = await consumer(deps);
+    assert.equal(f.host.catalog.get(target.sessionId!).workspace,f.second);
+    const item = f.manager.list().find(task => task.id === target.taskId);
+    assert.equal(item?.matterId,matterId);
+    assert.equal(item?.dependencyState,'waiting');
+    assert.deepEqual(item?.runs,[]);
+    assert.equal(f.sends.filter(({ input }) => input.id === target.sessionId).length,0);
+    assert.equal((await consumer(deps)).taskId,target.taskId);
+    assert.equal(f.manager.list().length,multiple ? 3 : 2);
+  });
+}
+
+for (const change of ['revoked','directory','scope'] as const) {
+  test('an indexed downstream registration cannot refresh the original project authorization · ' + change, async (t) => {
+    const {f,matterId,producer,consumer} = startIndexedMatter(t,indexedSingle);
+    const source = await producer();
+    if (change === 'revoked') {
+      f.permitted.delete(f.second);
+      f.manager.revokeProjectSelection(f.owner.id,f.second);
+    } else if (change === 'directory') {
+      renameSync(f.second,f.second + '-old');
+      mkdirSync(f.second);
+    } else {
+      f.manager.updateMatter({type:'updateMatter',id:f.owner.id,matterId,patch:{projects:[f.second,f.first]}});
+    }
+    await assert.rejects(consumer([{taskId:source.taskId!,path:'out/catalog.json'}]),/目录或授权已变化|撤回/);
+    assert.equal(f.manager.list().length,1);
+  });
+}
+
+test('a single-project matter keeps its original project index limits for explicit transfer text', async (t) => {
+  const {f,consumer} = startIndexedMatter(t,indexedSingle,false);
+  if (f.cards.size) assert.equal(f.sends.length,0);
+  else await assert.rejects(consumer([{taskId:randomUUID(),path:'out/catalog.json'}]),/编号/);
+  assert.equal(f.manager.list().length,0);
+});
+
+test('a negated second project cannot inherit the first project grant', async (t) => {
+  const {f,producer,consumer} = startIndexedMatter(t,indexedSingle.replace('再由','不要再由'));
+  const source = await producer();
+  await assert.rejects(consumer([{taskId:source.taskId!,path:'out/catalog.json'}]),/选定/);
+  assert.equal(f.manager.list().length,1);
 });
 
 test('tool-side project ambiguity uses the original user turn and rejects fabricated or repeated decisions', async (t) => {

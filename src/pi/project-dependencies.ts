@@ -95,6 +95,61 @@ export function orderedHandoff(input: string) {
     return {source,destination};
 }
 
+// This only describes an explicitly numbered registration. The caller must
+// still find the prior tasks and validate every supplied dependency.
+export function explicitIndexedHandoff(input: string) {
+  const text = input.replace(/^请处理事项「[^」\n]+」。\s*/u, '').normalize('NFC');
+  if (text.length > 4000 ||
+      /[?？「」『』“”‘’"'\x60>]|例如|比如|假设|假如|如果|若是|可能|暂时|暂不|不要|先别|无需|无须|不必|不应|不得|不能|不可|不许|禁止|不再|不在|不涉及|不使用|不依赖|不需要|不用(?:交接|前置|上述|它)|取消|停止|跳过|拒绝|下次|延期|等我|旧要求|上次|此前|之前|或者|独立|各自|仅供|只做|只需|确认后/u.test(text)) return;
+  const locations = [...text.matchAll(/第([一二三四五六七八九十0-9]+)\s*个\s*项目|项目\s*([0-9]+)/gu)];
+  if (locations.length !== 2) return;
+  const [first, second] = locations;
+  if (!/^[一1]$/u.test(first[1] ?? first[2]) || !/^[二2]$/u.test(second[1] ?? second[2]) ||
+      !/^(?:(?:请|本轮|这次|先)\s*)*(?:在|由)\s*$/u.test(text.slice(0, first.index).trim())) return;
+  const firstBody = text.slice(first.index + first[0].length, second.index);
+  const transition = /(?:再|然后|随后|接着|之后)\s*(?:(?:用|使用|按|根据|依据)\s*([^，,。；;\n]{1,96}?)\s*)?(?:在|由)\s*$/u.exec(firstBody);
+  if (!transition) return;
+  const secondBody = text.slice(second.index + second[0].length);
+  const source = authoredHandoffOutputs(firstBody.slice(0, transition.index));
+  const destination = authoredHandoffOutputs(secondBody);
+  if (!source || !destination || source.paths.some(path => destination.paths.includes(path))) return;
+  const reference = (transition[1] ??
+    /^\s*[，,]?\s*(?:使用|根据|依据|按|用)\s*([^，,。；;\n]{1,96})$/u.exec(secondBody.slice(0, destination.start))?.[1])?.trim();
+  if (!reference || /现有|旧版|原有|其他|另一个|任何/u.test(reference)) return;
+  // A literal reference binds the listed outputs. A reference to the previous
+  // artifacts binds all of them. A singular artifact noun requires one source.
+  const names = reference.match(/[\p{L}\p{N}_.\/-]+\.(?:json|md|txt|csv|tsv)(?=$|[\s，,、。；;]|(?:以及|和|与|及))/giu);
+  const literal = !!names && source.paths.every(path => names.includes(path));
+  const artifact = '(?:契约|接口契约|文档|资料|文件|成果|产物|清单|报表|报告|数据|快照|输出|记录|结果)';
+  const noun = new RegExp(`^(?:本轮|同一|该|这份)?${artifact}$`, 'u');
+  const plural = new RegExp(`^(?:这些|上述|上面|上一步|前一步|前置|刚生成|刚产出)(?:的)?${artifact}$`, 'u');
+  const quantity = new RegExp(`^这([一二两三四五六七八1-8])份${artifact}$`, 'u').exec(reference)?.[1];
+  const count = quantity && (Number(quantity) || '一二三四五六七八'.indexOf(quantity === '两' ? '二' : quantity) + 1);
+  const prior = reference === '它们' || plural.test(reference) || count === source.paths.length;
+  const singular = source.paths.length === 1 && (reference === '它' || noun.test(reference));
+  if (literal || prior || singular) return { source:source.paths, destination:destination.paths };
+}
+
+function authoredHandoffOutputs(clause: string) {
+  const path = /^(?:\.\/)?((?:[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,95}\/){0,6}[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,95}\.(?:json|md|txt|csv|tsv))(?=$|[\s，,。；;、]|(?:以及|和|与|及))/iu;
+  const write = /(?:写入|写成|编写|生成|创建|保存为|输出|产出|写)(?:并(?:核对|验收|验证|审阅|检查|复核))?\s*(?:(?:一份|一个|出|到)\s*)?/gu;
+  const outputs = new Set<string>();
+  let start: number | undefined;
+  for (const verb of clause.matchAll(write)) {
+    let rest = clause.slice(verb.index + verb[0].length);
+    for (let match = path.exec(rest); match; match = path.exec(rest)) {
+      start ??= verb.index;
+      outputs.add(match[1]);
+      rest = rest.slice(match[0].length);
+      const separator = /^\s*(?:、|以及|和|与|及)\s*/u.exec(rest);
+      if (!separator) break;
+      rest = rest.slice(separator[0].length);
+      if (!path.test(rest)) return;
+    }
+  }
+  if (start !== undefined && outputs.size <= 8) return { start, paths:[...outputs] };
+}
+
 export class ProjectDependencies {
   constructor(private readonly access: Access) {}
 

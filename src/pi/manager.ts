@@ -5,7 +5,7 @@ import {
   runDeliveryFiles,
   textMetrics,
 } from './delivery';
-import { effectiveHandoffVersion, orderedHandoff, ProjectDependencies, type DependencyTicket, type HandoffConfirmation } from './project-dependencies';
+import { effectiveHandoffVersion, explicitIndexedHandoff, orderedHandoff, ProjectDependencies, type DependencyTicket, type HandoffConfirmation } from './project-dependencies';
 import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
 import { archiveIntegratedDocuments, integratedDocuments, ordinaryPublicationProblem, previewArchivedDelivery, readArchivedDelivery, reviewDeliveryVersion, type DeliveryVersion } from './delivery-evidence';
 import { isArchivedDeliveryVersion } from './delivery-document';
@@ -83,6 +83,10 @@ function projectSelectors(input:string, candidates:ProjectCandidate[], projects?
     // own index and use the original ordered matter snapshot.
     return path && handoff ? [] : [path??name];
   });
+}
+function indexedHandoff(input: string, targets: string[], projects?: string[]) {
+  if (projects?.length === 2 && targets.every(target => projects.includes(target)) && !orderedHandoff(input))
+    return explicitIndexedHandoff(input);
 }
 // An execution target is unambiguous only if every authored selector resolves
 // and they all identify the same directory. A second, unknown name must not
@@ -2021,7 +2025,9 @@ export class Manager implements HostExtension {
       const scope = record ? (bound?.scope ?? this.matters.scope(s.id, record.id)!) : undefined;
       if (typeof a.text !== 'string' || a.text.length > 180000 || a.text.includes('\0')) throw Error('消息无效');
       const candidates = projectChoice?.candidates ?? this.projectCandidates(s, scope);
-      const targets = projectChoice ? [] : projectSelectors(a.text, candidates, scope?.projects);
+      const selectors = projectChoice ? [] : projectSelectors(a.text, candidates, scope?.projects);
+      // The numbered clauses constrain separate registrations inside the selected matter.
+      const targets = !projectChoice && indexedHandoff(a.text, selectors, scope?.projects) ? [] : selectors;
       const selection = projectSelection(targets, candidates, scope?.projects);
       const project: ProjectRequest = projectChoice ?? {
         ownerId: s.id,
@@ -2524,7 +2530,29 @@ export class Manager implements HostExtension {
       if (index===1 && args.dependsOn!==undefined)
         throw Error('第一个项目是交接来源，不能依赖下游。');
     }
-    const targets = project?.selected ? [] : project?.target ? [project.target] :
+    const indexed = binding && project && !project.target && !project.selected && authored &&
+      indexedHandoff(authored, projectSelectors(authored, candidates, projects), projects);
+    if (indexed) {
+      if (!currentRequest || approved || args.schedule || creator || deliveryId ||
+          project.ownerId !== owner.id || project.matterId !== matterId ||
+          project.inputDigest !== projectInputDigest(authored) || !this.projectRequests.latest(owner.id,currentRequest) ||
+          !this.host.catalog.has(currentRequest,owner.id) || this.host.catalog.internal(currentRequest,owner.id) ||
+          JSON.stringify(projects) !== JSON.stringify(project.matterProjects) ||
+          JSON.stringify(projects) !== JSON.stringify(this.matters.scope(owner.id,matterId)?.projects) ||
+          !projects?.every(path => candidates.some(candidate => candidate.path === path &&
+            candidate.source === 'matter' && !project.revoked?.includes(path) &&
+            this.projectCandidateCurrent(owner,candidate,projects))))
+        throw Error('两个交接项目的目录或授权已变化，请重新确认后再登记。');
+      const expected = index === 1 ? indexed.source : index === 2 ? indexed.destination : undefined;
+      if (!expected || !outputPaths?.length || outputPaths.some(path => !expected.includes(path)) ||
+          (index === 2 && outputPaths.length !== expected.length))
+        throw Error('请分别用 projectIndex 登记两个已选项目及本人明确指定的交付路径。');
+      if (index === 2 && args.dependsOn === undefined)
+        throw Error('后续项目需要以 dependsOn 登记前置分工及其明确指定的文件。');
+      if (index === 1 && args.dependsOn !== undefined)
+        throw Error('第一个项目是交接来源，不能依赖下游。');
+    }
+    const targets = indexed || project?.selected ? [] : project?.target ? [project.target] :
       authored ? projectSelectors(authored, candidates, projects) : [];
     const selectedProject = project?.selected ?? projectSelection(targets, candidates, projects).selected;
     if (targets.length && !selectedProject) throw Error('请先确认本次委派对应的项目目录。');
@@ -2558,6 +2586,9 @@ export class Manager implements HostExtension {
       if (handoff && (dependency.inputs.length!==1 || dependency.inputs[0].path!==handoff.source ||
           this.records.get(dependency.inputs[0].taskId)?.nextProject?.destination!==handoff.destination))
         throw Error('只能交接本轮已指定的前置成果。');
+      if (indexed && (dependency.inputs.length !== indexed.source.length ||
+          dependency.inputs.some(input => !indexed.source.includes(input.path))))
+        throw Error('请逐一登记本人指定的全部前置成果。');
     }
     const projectParticipation = workspace && !creator && !args.schedule
       ? { ownerId: owner.id, token: randomUUID(), directory: projectDirectory(workspace) }
@@ -2588,6 +2619,10 @@ export class Manager implements HostExtension {
         return this.snapshot(existing);
       }
     }
+    if (indexed && [...this.records.values()].some(task => task.creationDelegationId === currentRequest &&
+        task.matterId === matterId && task.workspace === workspace &&
+        task.outputPaths?.some(path => outputPaths?.includes(path))))
+      throw Error('该项目本轮已登记对应的交付文件，请核对原分工。');
     // Snapshot the prompt's new-task preference when allocating a Pi session.
     // Continuations, schedules and review keep that session's binding.
     const settings = this.host.config.get();
