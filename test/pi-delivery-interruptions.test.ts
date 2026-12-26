@@ -2294,14 +2294,28 @@ test('a multi-format title cannot be accepted as proof for separate outputs or s
   assert.equal(row.requiresProjectTests,true);
 });
 
-function preDispatch(t: TestContext) {
+type PersonalToolObservation = Pick<Message,'tool'|'text'|'error'|'outcome'|'running'>;
+const capabilityCatalogObservation = {tool:'list_capabilities',text:'[]'};
+
+function recordPersonalTool(f: ReturnType<typeof fixture>, observation: PersonalToolObservation) {
+  f.receive(f.owner.id,{type:'message',message:{
+    role:'tool',id:randomUUID(),callId:randomUUID(),at:Date.now(),...observation,
+  }});
+}
+
+function preDispatch(t: TestContext, {
+  text = '帮我确定这周的活动安排，核对场地数量后告诉我。',
+  priorTools = [],
+  options = ['十人','二十人'],
+}: {text?: string; priorTools?: PersonalToolObservation[]; options?: string[]} = {}) {
   const f=fixture(t);
   const owner=f.owner.id;
   const service=new PersonalDecisionService(id=>id===owner);
   f.manager.setDecisionService(service);
-  f.consume(owner,f.send(owner,'帮我确定这周的活动安排，核对场地数量后告诉我。'));
+  const original = f.consume(owner,f.send(owner,text));
+  for (const observation of priorTools) recordPersonalTool(f,observation);
   const prompt={kind:'question' as const, tool:'ask_user',id:randomUUID(),callId:randomUUID(),
-    title:'按多少人安排？',options:['十人','二十人'],detail:'两档容量不同'};
+    title:'按多少人安排？',options,detail:'两档容量不同'};
   f.receive(owner,{type:'request',request:prompt});
   const [card]=service.pending(owner);
   assert.ok(card);
@@ -2310,7 +2324,7 @@ function preDispatch(t: TestContext) {
   assert.equal(f.host.pending(owner).length,1);
   assert.equal(f.host.view(owner).pending.length,0);
   const answers=()=>f.runner(owner).outgoing.filter(r=>r.type==='answer'&&r.id===prompt.id);
-  return {...f,service,prompt,card,answers};
+  return {...f,service,prompt,card,answers,original};
 }
 
 test('before dispatch a real Personal question can be answered exactly once through the panel',async t=>{
@@ -2403,7 +2417,7 @@ test('a restored panel question continues once with the original authority and a
 
 for(const reason of ['revoked','steered','entry-changed'] as const)
   test('a restored question cannot continue after '+reason,async t=>{
-    const f=preDispatch(t);
+    const f=preDispatch(t,{priorTools:[capabilityCatalogObservation]});
     const id=f.owner.id;
     const service=restorePreDispatch(f);
     const [card]=service.pending(id);
@@ -2446,6 +2460,118 @@ function projectQuestionContext(input: Input) {
     previousPanelReplies?: import('../src/pi/project-target').ProjectReply[];
   };
 }
+
+test('completed metadata observations preserve a supplement-only project question through cold history and one answer',async t=>{
+  const f=preDispatch(t,{
+    text:'帮我比较会场容量。只在聊天告诉我推荐哪个。', options:[],
+    priorTools:[
+      {tool:'mac_apps',text:'操作不被允许',error:true,outcome:'rejected'},
+      {tool:'doro_today',text:'{}'}, {tool:'task_list',text:'[]'}, capabilityCatalogObservation,
+    ],
+  });
+  const {owner,original}=f;
+  const id=owner.id;
+  assert.equal(projectQuestionRequests(f).suspended(id)?.readOnly,true);
+  const runner=f.runner(id);
+  const timestamp=new Date().toISOString();
+  const dir=f.host.catalog.dir(id);
+  mkdirSync(dir,{recursive:true});
+  owner.piSessionId=randomUUID();
+  owner.file=join(dir,'fixture_'+owner.piSessionId+'.jsonl');
+  const entries: ({id:string} & Record<string,unknown>)[]=[
+    {type:'session',version:3,id:owner.piSessionId,timestamp,cwd:owner.workspace},
+    {type:'message',id:original.entryId,parentId:null,timestamp,message:{
+      role:'user',content:original.text,timestamp:Date.now(),forestPersonalTurn:{requestId:original.id,kind:'user'},
+    }},
+  ];
+  for (const m of runner.messages.filter(m=>m.role==='tool')) {
+    entries.push({type:'message',id:m.id,parentId:entries.at(-1)!.id,timestamp,message:{
+      role:'toolResult',toolName:m.tool,toolCallId:m.callId,content:m.text,timestamp:m.at,
+      isError:m.error,details:{status:m.outcome},
+    }});
+  }
+  writeFileSync(owner.file,entries.map(entry=>JSON.stringify(entry)).join('\n')+'\n');
+  runner.ready=false;
+  const first=restorePreDispatch(f);
+  const [firstCard]=first.pending(id);
+  assert.equal(firstCard?.title,f.prompt.title);
+  assert.equal(firstCard.allowSupplement,true);
+  assert.deepEqual(firstCard.choices,[]);
+  assert.match(firstCard.detail,/将在同一项目继续原交办/u);
+  assert.equal(f.input(id).id,original.id);
+
+  const second=restorePreDispatch(f);
+  const [card]=second.pending(id);
+  assert.equal(second.count(id),1);
+  assert.notEqual(card.token,firstCard.token);
+  const answer={kind:'supplement' as const,text:'只比较能坐二十人的会场'};
+  await assert.rejects(second.resolve(id,firstCard.id,firstCard.token,answer));
+  runner.ready=true;
+  const resolve=()=>second.resolve(id,card.id,card.token,answer);
+  const result=resolve();
+  await assert.rejects(resolve());
+  assert.equal((await result).status,'resolved');
+  assert.equal(f.input(id).text,original.text);
+  const context=projectQuestionContext(f.input(id));
+  assert.equal(context.panelReply?.question,f.prompt.title);
+  assert.equal(context.panelReply?.answer,answer.text);
+  assert.equal(context.selectedProject?.path,f.workspace);
+  assert.equal(runner.outgoing.filter(m=>m.type==='send').length,2);
+  assert.equal(f.answers().length,0);
+  assert.equal(f.records.size,0);
+  assert.equal(restorePreDispatch(f).count(id),0);
+});
+
+for (const observation of [
+  {tool:'write_file',text:'已写入'},
+  {tool:'run_capability',text:'已运行能力'},
+  {tool:'list_capabilities',text:'未收到回执',outcome:'unknown'},
+  {tool:'list_capabilities',text:'仍在查询',running:true},
+]) {
+  test('a project question stays dismissible after an unverified or non-observational receipt · '+observation.text,async t=>{
+    const f=preDispatch(t,{priorTools:[capabilityCatalogObservation,observation]});
+    const id=f.owner.id;
+    assert.equal(projectQuestionRequests(f).suspended(id)?.readOnly,false);
+    const service=restorePreDispatch(f);
+    const [card]=service.pending(id);
+    assert.equal(card.allowSupplement,false);
+    assert.deepEqual(card.choices,[]);
+    assert.match(card.detail,/工具操作需要核对/u);
+    await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'继续'}));
+    assert.equal((await service.resolve(id,card.id,card.token,{kind:'reject'})).status,'resolved');
+    assert.equal(f.input(id).id,f.original.id);
+    assert.equal(f.answers().length,0);
+  });
+}
+
+test('a project question with an already dispatched assignment sends the user back to Work',async t=>{
+  const f=preDispatch(t,{priorTools:[capabilityCatalogObservation]});
+  const id=f.owner.id;
+  await f.call('task_create',{title:'核对本周会场',goal:'核对本周的场地容量后回复。'});
+  assert.ok([...f.records.values()].some(task=>task.delegationId===f.original.id));
+  const service=restorePreDispatch(f);
+  const [card]=service.pending(id);
+  assert.equal(card.allowSupplement,false);
+  assert.match(card.detail,/对应 Work 会话/u);
+  await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'重新执行'}));
+  assert.equal((await service.resolve(id,card.id,card.token,{kind:'reject'})).status,'resolved');
+  assert.equal(f.input(id).id,f.original.id);
+  assert.equal(f.answers().length,0);
+});
+
+test('a legacy negative checkpoint cannot be reopened from metadata observations alone',async t=>{
+  const f=preDispatch(t,{priorTools:[capabilityCatalogObservation]});
+  const id=f.owner.id;
+  const requests=projectQuestionRequests(f);
+  const question=requests.suspended(id);
+  assert.ok(question?.readOnly);
+  requests.suspend(id,{...question,readOnly:false});
+  const [card]=restorePreDispatch(f).pending(id);
+  assert.equal(card.allowSupplement,false);
+  assert.deepEqual(card.choices,[]);
+  assert.match(card.detail,/记录不足以确认可以续接/u);
+  assert.equal(f.input(id).id,f.original.id);
+});
 
 for (const checkpoint of ['linked resumption', 'persisted project request'] as const) {
   test('a crash after ' + checkpoint + ' but before command admission preserves the recoverable question', async t => {
@@ -3129,6 +3255,7 @@ function preDispatchMatter(t: TestContext, variant: MatterQuestionVariant = 'ord
   const original = f.consume(id);
   assert.ok(original.taskReference?.kind==='matter');
   assert.equal(original.taskReference.id,matterId);
+  recordPersonalTool(f,capabilityCatalogObservation);
   const prompt = {kind:'question' as const,tool:'ask_user',id:randomUUID(),callId:randomUUID(),
     title:'按多少人安排？',options:['十人','二十人'],detail:'两档容量不同'};
   f.receive(id,{type:'request',request:prompt});
@@ -3212,6 +3339,7 @@ for (const variant of ['multiple projects','matter material','write intent','nam
     assert.equal(card.matterId,matterId);
     assert.equal(card.allowSupplement,false);
     assert.deepEqual(card.choices,[]);
+    assert.match(card.detail,/资料、事项范围或写入目标需要重新核对/u);
     await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'请继续'}));
     assert.equal((await service.resolve(id,card.id,card.token,{kind:'reject'})).status,'resolved');
     assert.equal(f.input(id).id,original.id);

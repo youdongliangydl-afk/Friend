@@ -517,19 +517,22 @@ export class PiHost {
         input.personalTurn.requestId !== requestId || input.priorWorkspace || s.priorEntryIds?.includes(entryId)) return;
     const later = branch.slice(i+1);
     if (later.some(m => m.role === 'user' && m.personalTurn?.kind !== 'coordination')) return;
+    // The capability catalog reads local metadata. Executing or changing a
+    // capability still needs a separately authorized call.
     const observations = new Set(['task_list','task_inspect','doro_today','doro_recall','doro_inbox',
-      'project_progress','doro_task_template','mac_apps','tool_search']);
+      'project_progress','doro_task_template','mac_apps','tool_search','list_capabilities']);
     const reference = input.taskReference;
     const referenceMatches = matterId === undefined ? reference === undefined :
       reference?.kind === 'matter' && reference.id === matterId;
-    const readOnly = !input.materials?.length && referenceMatches && !input.replyTo &&
-      !this.catalog.unresolved(owner).length && !runner?.remotes.size && !this.jobs?.active(owner) &&
-      later.every(m => m.role === 'assistant' ? !m.finalAnswer :
-        m.role === 'tool' && (m.tool === 'ask_user' && m.callId === callId ||
-          !m.running && observations.has(m.tool ?? '')));
+    let blocker: 'source' | 'busy' | 'operation' | undefined;
+    if (input.materials?.length || !referenceMatches || input.replyTo) blocker = 'source';
+    else if (this.catalog.unresolved(owner).length || runner?.remotes.size || this.jobs?.active(owner)) blocker = 'busy';
+    else if (!later.every(m => m.role === 'assistant' ? !m.finalAnswer :
+      m.role === 'tool' && (m.tool === 'ask_user' && m.callId === callId ||
+        !m.running && m.outcome !== 'unknown' && observations.has(m.tool ?? '')))) blocker = 'operation';
     const receipt = callId ? later.findLast(m => m.role === 'tool' && m.tool === 'ask_user' &&
       m.callId === callId && !m.running && !m.priorWorkspace && !s.priorEntryIds?.includes(m.id)) : undefined;
-    return {text:input.text,readOnly,receipt};
+    return {text:input.text,readOnly:blocker === undefined,blocker,receipt};
   }
   /** A failed background inspection may be scheduled once more. Use the raw
    * runner and its actual consumed entry, never the filtered Personal view. */

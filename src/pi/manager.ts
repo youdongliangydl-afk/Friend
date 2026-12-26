@@ -54,6 +54,7 @@ import {
   type ProjectCandidate,
   type ProjectCertificate,
   type ProjectDecisionPublisher,
+  type ProjectQuestionBlocker,
   type ProjectRequest,
   type ProjectReply,
 } from './project-target';
@@ -128,6 +129,13 @@ type QuestionDelivery = {
   answerHash?: string;
 };
 const answerFingerprint = (answer: string) => createHash('sha256').update(answer).digest('hex');
+const projectQuestionRecoveryDetail: Record<ProjectQuestionBlocker, string> = {
+  source: '原交办引用的资料、事项范围或写入目标需要重新核对。可关闭此项，在聊天中重新说明已核实的范围和仍需完成的内容。',
+  operation: '退出前已有工具操作需要核对。请查看原项目和执行记录，再关闭此项。',
+  busy: '会话中还有活动需要核对。请先查看执行记录，可关闭此项。',
+  work: '原交办已经启动 Work。请在对应 Work 会话中查看进展或处理待答。可关闭此项。',
+  record: '退出前的记录不足以确认可以续接。请先查看项目和执行记录。可关闭此项，在聊天中重新说明仍需完成的内容。',
+};
 const inProgress = new Set<Task['status']>(['running', 'waiting', 'review']);
 function projectDirectory(path: string): { dev: number; ino: number } {
   const entry = lstatSync(path);
@@ -3302,32 +3310,37 @@ export class Manager implements HostExtension {
       });
       return;
     }
-    const recover = () => {
+    const recover = (): {text: string; blocker?: never} | {text?: never; blocker: ProjectQuestionBlocker} => {
       const request = this.projectRequests.get(ownerId,q.requestId);
-      if (!q.readOnly || !request || this.host.catalog.queue(ownerId).length ||
-          this.host.pending(ownerId).length || active(owner) || owner.quota ||
-          [...this.records.values()].some(t => t.delegationId === q.requestId)) return;
+      if (!request) return {blocker:'record'};
+      if ([...this.records.values()].some(t => t.delegationId === q.requestId)) return {blocker:'work'};
+      if (this.host.catalog.queue(ownerId).length || this.host.pending(ownerId).length || active(owner) || owner.quota)
+        return {blocker:'busy'};
       const scope = matterId ? this.projectQuestionMatter(ownerId,request) : undefined;
       if (matterId && (!scope || scope.projects?.length !== 1 || scope.projects[0] !== q.target.path ||
-          q.target.source !== 'matter' || scope.references.length || this.matters.creation(q.requestId))) return;
+          q.target.source !== 'matter' || scope.references.length || this.matters.creation(q.requestId)))
+        return {blocker:'source'};
       const source = this.host.projectQuestionSource(ownerId,q.requestId,q.entryId,q.callId,matterId);
-      if (!source?.readOnly || projectInputDigest(source.text) !== request.inputDigest) return;
+      if (!source || projectInputDigest(source.text) !== request.inputDigest) return {blocker:'record'};
+      if (source.blocker) return {blocker:source.blocker};
       if (scope && [source.text,scope.goal].some(text =>
-        projectReplyMode(text) === 'files' || requestedSourceFiles(text,text).length)) return;
-      return source.text;
+        projectReplyMode(text) === 'files' || requestedSourceFiles(text,text).length)) return {blocker:'source'};
+      // An older false flag can also mean competing live work at suspension.
+      // A clean-looking transcript alone does not replace that checkpoint.
+      return q.readOnly ? {text:source.text} : {blocker:q.blocker ?? 'record'};
     };
-    const original = recover();
+    const {text:original,blocker} = recover();
     const choices = (original ? q.options ?? [] : []).map((label,index) => ({id:'answer-'+index,label}));
     decisions.publish({
       ownerId, matterId, key:JSON.stringify(['restored-question',q.requestId,q.questionId]),
       title:q.title, choices, allowReject:true, allowSupplement:!!original, current,
       detail: original
         ? '此前的会话因退出中断。提交答复后，将在同一项目继续原交办。原交办为「'+shorten(original,1700)+'」。'
-        : '此前的会话已中断，无法确认是否已有操作。请先检查原项目和执行记录。关闭此项不会重做任何操作。',
+        : '此前的会话因退出中断。'+projectQuestionRecoveryDetail[blocker ?? 'record'],
       resolve:response => {
         if (!current()) throw Error('本次交办或目录权限已变化。');
         if (response.kind === 'reject') { dismiss(); return; }
-        if (!original || recover() !== original) throw Error('原会话仍在处理或历史已变化，请核实后再试。');
+        if (!original || recover().text !== original) throw Error('原会话仍在处理或历史已变化，请核实后再试。');
         const answer = response.kind === 'supplement' ? response.text :
           choices.find(option => option.id === response.choiceId)!.label;
         const previous = this.projectRequests.resumed(ownerId).get(q.requestId) ?? q.entryId;
@@ -3436,11 +3449,13 @@ export class Manager implements HostExtension {
       this.panelQuestions.add(question);
       if (entryId) {
         const source = this.host.projectQuestionSource(ownerId,requestId,entryId,question.callId,project.matterId);
+        const blocker = !source || source.text !== authored ? 'record' :
+          this.host.pending(ownerId).length !== 1 ? 'busy' : source.blocker;
         this.projectRequests.suspend(ownerId,{requestId,entryId,questionId:question.id,
           title:question.title,options:question.options,callId:question.callId,target,
           previous:this.panelFacts?.ownerId === ownerId && this.panelFacts.requestId === requestId
             ? this.panelFacts.replies : undefined,
-          readOnly:!!source?.readOnly && source.text === authored && this.host.pending(ownerId).length === 1,
+          readOnly:blocker === undefined,blocker,
           followupId:randomUUID()});
       }
     }

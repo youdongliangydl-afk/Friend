@@ -39,6 +39,7 @@ export type ProjectCandidate = ProjectCertificate & { source: 'matter' | 'defaul
 type Send = Extract<Action, { type: 'send' }>;
 
 export type ProjectReply = { question: string; answer: string };
+export type ProjectQuestionBlocker = 'source' | 'operation' | 'busy' | 'work' | 'record';
 
 export type ProjectClarification = {
   requestId: string;
@@ -50,6 +51,7 @@ export type ProjectClarification = {
   target: ProjectCandidate;
   followupId: string;
   readOnly: boolean;
+  blocker?: ProjectQuestionBlocker;
   previous?: ProjectReply[];
   receipt?: { answerHash?: string };
 };

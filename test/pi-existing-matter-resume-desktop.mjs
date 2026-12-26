@@ -5,7 +5,10 @@ import { dirname, join, resolve } from 'node:path';
 import { sha256, verifySource } from '../scripts/pi-runtime.mjs';
 import { deferred, eventually, fixture, isolatedApp, repo, textOf, tool, userTexts } from './pi-desktop-fixture.mjs';
 
-const output = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo,'output','playwright'),'existing-matter-resume');
+const probe = process.argv.includes('--observe');
+const beforeAnswer = probe ? 2 : 1;
+const output = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo,'output','playwright'),
+  probe ? 'existing-matter-observation' : 'existing-matter-resume');
 if (existsSync(output)) throw Error('Choose an unused evidence directory.');
 mkdirSync(output,{recursive:true,mode:0o700});
 const proof = {
@@ -35,7 +38,7 @@ const until = (predicate,why) => eventually(async () => {
 
 function modelReply(body,index) {
   assert.ok(matterId,'opening the matter must not invoke the model');
-  assert.ok(index===0 || (index===1 && confirmationStarted),'a restart or stale decision started an extra turn');
+  assert.ok((index < beforeAnswer && !confirmationStarted) || (index===beforeAnswer && confirmationStarted),'a restart or stale decision started an extra turn');
   const users = userTexts(body);
   assert.equal(users.at(-1),prompt);
   const contexts = users.filter(text => text.startsWith('Friend 当前记录。'))
@@ -51,8 +54,16 @@ function modelReply(body,index) {
   assert.equal(latest.projectForNewTasks,workspace);
   assert.equal(latest.projectFileRoute,undefined,'this is a business question without a named source file');
   const replies = contexts.filter(context=>Object.hasOwn(context,'panelReply'));
-  if (index===0) {
+  if (index < beforeAnswer) {
     assert.deepEqual(replies,[]);
+    if (probe && index===0) return tool('list_capabilities',{},'read_catalog');
+    if (probe) {
+      const last = body.messages.at(-1);
+      assert.equal(last.role,'tool');
+      assert.equal(last.tool_call_id,'read_catalog');
+      assert.match(JSON.stringify(last.content),/\[\]/);
+      proof.checks.push('提问前只查看能力目录，未运行任何已保存的能力');
+    }
     assert.equal(latest.selectedProject,undefined,'the single matter project should be the only project authority');
     assert.equal(latest.defaultProject,undefined);
     proof.modelRequests.push({stage:'initial',matterId,project:workspace});
@@ -147,7 +158,7 @@ async function idleWithoutWork(count) {
     assert.ok(session && !['starting','running'].includes(session.status));
     assert.equal(session.delegationRoot,undefined);
     assert.equal(state.tasks.length,0);
-    assert.equal(endpoint.requests.length,count);
+    assert.equal(endpoint.requests.length,count+(probe ? 1 : 0));
     return Date.now()>=deadline;
   },'the quiet restart observation did not complete');
 }
@@ -241,7 +252,7 @@ try {
   assert.equal(await shown(page.getByText('等待你的回复',{exact:true})).count(),0);
   assert.equal(await shown(pending()).count(),0);
   assert.equal((await snap()).tasks.length,0);
-  assert.equal(endpoint.requests.length,1);
+  assert.equal(endpoint.requests.length,beforeAnswer);
   const originalDecision=await readDecision();
   const [originalMessage]=(await view()).messages.filter(message=>message.role==='user');
   assert.equal(originalMessage?.text,prompt);
