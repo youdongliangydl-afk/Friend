@@ -1,0 +1,1686 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Friend · 一次交办的产品体验提案</title>
+<style>
+:root{--ink:#172638;--muted:#657489;--soft:#8492a6;--line:#e2e8ef;--panel:#f6f8fb;--fog:#edf2f8;--paper:#fff;--blue:#205be3;--link:#1c54cc;--tint:#eaf1ff;--green:#11785d;--ice:#ecf8f2;--amber:#a55b11;--honey:#fff4de;--red:#be4536;--rose:#fff1ee;--mono:"SF Mono","Menlo",Consolas,monospace;--sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei",Arial,sans-serif;--max:1510px;color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+*{box-sizing:border-box}
+html{min-width:320px;min-height:100%;background:#e8eff8}
+body{padding:0;margin:0}
+body:before{content:"";position:fixed;inset:0;z-index:-2;background:radial-gradient(ellipse 73% 82% at 102% 104%,#aac8f3,transparent 85%),radial-gradient(ellipse 60% 85% at 4% -5%,#cfdef4,transparent 86%),linear-gradient(123deg,#e3edf9 5%,#f1f5fb 60%,#e3eef9)}
+body:after{content:"";position:fixed;background:repeating-linear-gradient(134deg,transparent 0 23px,#fff6 23px 24px);mask-image:linear-gradient(135deg,transparent 65%,#111);inset:0;pointer-events:none;z-index:-1}
+h1,h2,h3,h4,b,p{margin:0}
+h1,h2,h3,h4,strong,b{font-weight:600}
+h1{font-size:26px;line-height:1.35;letter-spacing:-.035em}
+h2{font-size:20px;line-height:1.4;letter-spacing:-.015em}
+h3{font-size:15px}
+h4{font-size:14px}
+p{line-height:1.75}
+small,.fine{font-size:12px;line-height:1.65;color:var(--muted);font-weight:400}
+button,input,textarea,select{font:inherit;color:inherit}
+button{padding:0;background:transparent;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;flex-shrink:0;border-radius:8px;transition:color .14s,background .14s,box-shadow .14s,transform .14s;white-space:nowrap;text-decoration:none;line-height:1.4}
+button:active:not(:disabled){transform:scale(.975)}
+button:disabled,button.inactive{opacity:.48;cursor:default;pointer-events:none}
+button:focus-visible,input:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px solid #286df265;outline-offset:2px}
+textarea{display:block;resize:vertical;width:100%;background:white;border-radius:10px;border:1px solid #c7d2e1;padding:12px 14px;line-height:1.6}
+button svg,.ico,.friendMark{flex:none}
+.friendMark{display:block;width:26px;height:26px}
+.ico{vertical-align:-3px}
+button:hover{background:#e8eef69e}
+.row,.between,.mastbrand,.mastend,.guide>div,.modes,.byline,.controls,.navitem,.project,.recentItem,.sideend,.appbar,.toolsline,.drawerbar,.tabsline,.papercontrols,.filetitle,.factline,.quick,.docktail,.taskrow,.dashhead,.asktop,.scopeHero,.switchrow,.pophead,.popfoot,.navhint,.privacyfoot,.decisionTitle{display:flex;align-items:center;gap:9px;min-width:0}
+.between,.sideend,.appbar,.factline,.dashhead,.drawerbar,.pophead,.decisionTitle{justify-content:space-between}
+.wrapgap{flex-wrap:wrap}
+.spacer{flex:1}
+.ib{width:30px;height:30px;display:inline-grid;place-items:center;color:var(--muted);padding:0}
+.ib:hover,.tool:hover,.quiet:hover,.link:hover,.navitem:hover{color:var(--link);background:var(--tint)}
+.quiet,.link,.tool,.primary,.lite,.crumb{font-weight:500;font-size:13px}
+.quiet,.tool,.link{padding:6px 8px;color:var(--muted)}
+.link{color:var(--link)}
+.primary,.lite{border-radius:9px;min-height:34px;padding:7px 14px;box-shadow:0 1px 2px #1f438508}
+.primary{color:white;background:var(--blue);border:1px solid #1b56db}
+.primary:hover{background:#1248c3}
+.lite{background:white;border:1px solid #dbe2eb;color:#34445a}
+.lite:hover,.lite.sel{color:var(--link);background:#f0f5ff;border-color:#acc5f7}
+.danger{color:var(--red)}
+#review{position:relative;max-width:calc(var(--max) + 88px);margin:0 auto;padding:0 clamp(20px,3.05vw,56px)}
+.mast{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;height:72px}
+.mastbrand{gap:6px;font-size:20px}
+.mastbrand strong{font-size:20px;letter-spacing:-.8px;font-weight:690}
+.mastbrand .friendMark{width:31px;height:31px}
+.mastsub{border-left:1px solid #324f7836;padding-left:13px;margin-left:8px;font-size:14px;color:#435778;letter-spacing:.02em;font-weight:500}
+.modes{gap:2px;padding:4px;background:#aabfdf38;box-shadow:inset 0 1px 2px #1f447016;border-radius:12px}
+.viewtab{padding:7px 18px;font-weight:500;color:#496080;font-size:13px}
+.viewtab.active{background:#fff;box-shadow:0 2px 5px #324d701d,0 0 0 1px #0f366007;color:var(--ink)}
+.mastend{justify-content:flex-end;gap:12px}
+.devtag{display:flex;align-items:center;gap:7px;color:#566d90;font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;background:#b9c4d4;flex:none}
+.dot.blue{background:#387cf3}.dot.sky{background:#7ebbfa}.dot.green{background:#35a482}.dot.amber{background:#e29321}.dot.red{background:#c45947}
+.experience{display:grid;grid-template-areas:'display' 'panel' 'hint';grid-template-rows:minmax(615px,1fr) auto auto;height:calc(100svh - 72px);min-height:730px;max-height:1070px;align-items:center}
+.window{grid-area:display;width:100%;height:100%;isolation:isolate;display:grid;grid-template-columns:clamp(184px,16.6%,240px) minmax(0,1fr);background:white;box-shadow:0 21px 50px -16px #253f6f40,0 5px 12px -7px #15294e22,0 0 0 1px #7087ab2e;border-radius:18px;overflow:hidden;min-height:0;position:relative}
+.window.collapsed{grid-template-columns:0 minmax(0,1fr)}
+.window.collapsed .sidebar{visibility:hidden}
+.room{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.appbar{height:56px;border-bottom:1px solid var(--line);flex-shrink:0;padding:0 19px 0 25px}
+.appbar b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.crumb{color:var(--muted);display:flex;align-items:center;gap:6px;font-size:13px}
+.slash{color:#b0bac9}
+.sideToggle,.menuback{display:none}
+.collapsed .sideToggle{display:contents}
+.split{display:flex;flex:1;min-width:0;min-height:0;position:relative}
+.mainpane,.dialogue{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1}
+.scroll,.chatScroll,.sidebar{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#bac6d7aa transparent}
+.sidebar{display:flex;flex-direction:column;padding:0 13px 0;min-height:0;background:#f6f8fc;border-right:1px solid var(--line);letter-spacing:.01em;font-size:13px}
+.controls{height:56px;flex-shrink:0;justify-content:space-between;padding:0 2px 0 8px}
+.traffic{display:flex;gap:8px}
+.traffic i{width:12px;height:12px;border-radius:50%;background:#ff6157;box-shadow:inset 0 0 0 1px #0000000d}
+.traffic i:nth-child(2){background:#ffbd44}.traffic i:nth-child(3){background:#27c840}
+.switch{background:#e8ecf3;padding:3px;display:flex;border-radius:10px}
+.switcher{padding:7px 2px;flex:1;font-size:12px;font-weight:560;color:#60708a;min-width:0;gap:5px}
+.switcher.picked{color:#1b2c45;background:#fff;box-shadow:0 1px 3px #30405e22,0 0 0 1px #2b47800b}
+.count{min-width:17px;line-height:17px;text-align:center;color:white;background:#d77a15;font-size:11px;border-radius:8.5px;font-weight:600}
+.navgroup{margin-top:23px;display:grid;gap:4px}
+.navitem,.recentItem,.treeitem{width:100%;padding:10px 11px;justify-content:flex-start;border-radius:8px;color:#3e516b;font-size:14px;gap:11px}
+.navitem span:not(.count){flex:1;text-align:left}
+.navitem.active,.treeitem.active,.recentItem.current{background:#e2ecff;color:#1a56ce;font-weight:560}
+.navlabel{margin:28px 10px 9px;color:#7c8aa0;font-weight:500;font-size:12px}
+.recentItem{font-size:13px;padding-left:13px;color:#4c5d75;white-space:normal;text-align:left}
+.recentItem .dot{background:#a7b7ce;width:5px;height:5px}
+.sideend{border-top:1px solid var(--line);padding:11px 3px 12px 5px;margin-top:10px}
+.sideend .friendMark{width:23px;height:23px}
+.sideend b{font-size:14px;letter-spacing:-.3px}
+.project{padding:9px 10px;gap:8px}
+.tree{margin-left:17px;padding-left:8px;border-left:1px solid #dbe2eb}
+.treeitem{font-size:13px;display:flex;justify-content:space-between;white-space:normal;text-align:left}
+.sidetext{display:grid;gap:2px}
+.sidetext small{font-size:11px}
+.navhint,.privacyfoot{color:var(--muted);font-size:12px;line-height:1.7;padding:15px 8px}
+.privacyfoot{padding:20px 24px}
+.rail{grid-area:panel;position:relative;display:flex;overflow:auto;justify-content:safe center;margin-top:22px;gap:4px;scrollbar-width:none;align-items:center}
+.railitem{padding:9px 16px;color:#425a79;font-size:14px;font-weight:500;gap:8px}
+.number{font-size:11px;font-weight:530;line-height:1;opacity:.72;font-family:var(--mono);letter-spacing:-.05em}
+.railitem.active{color:white;background:#203960;box-shadow:0 2px 5px #0001}
+.railitem:hover:not(.active){background:#ffffff82}
+.guide{grid-area:hint;display:flex;justify-content:center;gap:26px;padding:9px 0 16px;align-items:center;color:#415779;font-size:13px}
+.guide .quiet{color:#475f83}.guide .link{color:#184fbe}
+.guide>.row{gap:3px;flex:none}
+#review.focus{max-width:none;padding:0}
+.focus .mast,.focus .rail,.focus .guide{display:none}
+.focus .experience{height:100svh;max-height:none;min-height:550px;grid-template-rows:100%}
+.focus .window{border-radius:0}
+.exitFocus{position:fixed;right:11px;bottom:10px;background:white;box-shadow:0 1px 6px #20305e33;z-index:6}
+
+
+/* Dialogue and report */
+.chatScroll{flex:1;min-height:0}
+.innerchat,.composerzone{max-width:820px;width:100%;padding-inline:clamp(24px,3.2vw,58px);margin:0 auto}
+.innerchat{padding-block:20px 16px;display:flex;flex-direction:column;gap:21px}
+.innerchat .day{text-align:center;font-size:12px;color:#8190a5;margin:0 0 -7px}
+.bubble{align-self:flex-end;max-width:86%;border-radius:17px 17px 5px 17px;background:#eaf1ff;padding:12px 17px;color:#173866;font-size:15px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+.mutedbubble{color:#334660;background:#eff2f7}
+.byline{font-size:14px;gap:7px;margin-bottom:11px}
+.byline .friendMark{width:23px;height:23px}
+.answer h1{font-size:clamp(21px,1.6vw,26px);margin:7px 0}
+.answer h2{font-size:19px;margin-bottom:8px}
+.answer>p{color:#435268;font-size:15px;line-height:1.75;letter-spacing:.002em}
+.numberLink{display:inline;color:var(--link);font-family:var(--sans);font-size:16px;font-weight:650;line-height:1.15;outline-offset:3px;border-bottom:1px dotted currentColor;border-radius:0}
+.attachments,.failed-box,.mailcard{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:19px 0 0;box-shadow:0 1px 3px #172c5c05}
+.attach{display:flex;width:100%;padding:15px 17px;gap:12px;border-radius:11px;text-align:left;white-space:normal;align-items:center}
+.attachments .attach{border-radius:0}
+.attachments .attach+.attach{border-top:1px solid var(--line)}
+.attach:hover,.attach.reading{background:#f5f8ff}
+.doc-icon{display:inline-block;width:35px;line-height:0;flex-shrink:0;color:#e15a4d}
+.doc-icon svg{width:100%;display:block}
+.doc-icon.mini{width:22px}
+.doc-icon.small{width:29px}
+.doc-icon.sheet,.doc-icon.csv{color:#168a65}
+.attachtext,.samplefile>span:not(.doc-icon){display:grid;flex:1;gap:3px}
+.attach .ico{color:var(--soft)}
+.attachtext b{font-size:14.5px;overflow-wrap:anywhere}
+.tinyblue{font-size:12px;color:var(--blue)}
+.factline{margin:8px -5px 0;gap:4px}
+.factline button{font-size:12px;padding:5px}
+.verified{color:var(--green);font-weight:520}
+.verified:hover{background:var(--ice)}
+.replyactions{display:flex;flex-wrap:wrap;gap:10px;margin-top:19px}
+.replyactions .lite{padding:6px 12px;border-radius:18px}
+.earlier,.under{text-align:right}
+.under{margin-top:-14px}
+.trackLink{font-size:12px;color:var(--muted);padding:4px}
+.failed-box{padding:17px 19px;margin-bottom:12px;background:#fffbf5;border-color:#f2dbbf}
+.failed-box>div:first-child,.warning,.orange{color:var(--amber)}
+.failed-box>div:first-child{display:flex;align-items:center;gap:7px}
+.failed-box p{margin:9px 0 12px}
+.answer .fine{font-size:13px}
+.composerzone{padding:12px clamp(19px,2.6vw,42px) 22px}
+.composer{padding:13px 13px 10px 15px;border:1px solid #d5deea;box-shadow:0 3px 14px #1e3b7010,0 1px 3px #1d315607;border-radius:19px;background:white;transition:box-shadow .15s}
+.composer:focus-within{border-color:#9cbbf8;box-shadow:0 0 0 3px #205be312}
+.composer textarea{border:none;outline:0;resize:none;padding:0 3px 6px;background:transparent;font-size:14px;line-height:1.55}
+textarea::placeholder{color:#8997ab}
+.toolsline{gap:6px}
+.toolsline .tool{font-size:12px;color:#485974;padding:6px 8px}
+.toolsline .round{border-radius:50%;background:#f3f5f9;color:#48617a}
+.toolsline .chosen{max-width:115px;background:var(--tint);color:var(--blue)}
+.submit,.stoppingAlt{color:white;display:grid;place-items:center;border-radius:50%;width:33px;height:33px}
+.submit{background:var(--blue)}
+.submit:not(:disabled):hover{background:#1149c5}
+.submit:disabled{opacity:1;background:#b4c9ec}
+.submit.stopping,.stoppingAlt{background:var(--ink)}
+.submit.stopping svg,.stoppingAlt svg{fill:white;width:15px;height:15px}
+.stoppingAlt{height:25px;width:25px}
+.subcompose{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.initial .chatScroll{display:flex}
+.initial .innerchat{margin:auto}
+.welcome{max-width:600px;margin:16px auto 20px}
+.welcome>.friendMark{width:50px;height:50px;margin-bottom:20px}
+.welcome h1{font-size:clamp(24px,2.25vw,36px);letter-spacing:-.03em;margin-bottom:9px}
+.welcome p{font-size:15px;color:var(--muted);margin-bottom:20px}
+.samplefile{padding:17px;display:flex;align-items:center;gap:14px;border-radius:13px;background:#f6f8fc;margin-top:30px}
+.drawer{width:40.5%;max-width:493px;min-width:336px;border-left:1px solid var(--line);min-height:0;display:flex;flex-direction:column;background:white}
+.drawerbar{height:55px;flex-shrink:0;padding:0 16px 0 22px}
+.drawerbar b{font-size:14px}
+.drawerbar .row{gap:6px}
+.tabsline{height:40px;flex:none;border-bottom:1px solid var(--line);padding:0 21px;gap:23px}
+.tabsline>button:not(.quiet){height:100%;color:var(--muted);font-weight:520;font-size:13px;border-radius:0;border-bottom:2px solid transparent}
+.tabsline>button.on{color:var(--blue);border-bottom-color:currentColor}
+.tabsline>button:hover{background:none;color:var(--link)}
+.tabsline .quiet{font-size:12px}
+.paperarea{flex:1;min-height:0;display:flex;background:linear-gradient(#eef2f8,#e8eef7);padding:clamp(12px,1.7vw,30px);container-type:size}
+.pageart{position:relative;display:flex;flex-direction:column;flex:none;container-type:inline-size;background:#fff;margin:auto;width:min(100%,max(266px,75cqh));aspect-ratio:3/4;padding:0;border:1px solid #dbe2eb;box-shadow:0 8px 22px #23426814,0 2px 4px #2539530c;color:#162e52;font-variant-numeric:tabular-nums}
+.pageline,.paperfoot,.totalstrip{display:flex;align-items:center;justify-content:space-between}
+.pageart>*{margin-inline:7.6cqw}
+.pageline{margin-top:6cqw;border-top:.6cqw solid #183c80;padding-top:2.8cqw;color:#274c81;font-size:2.3cqw;font-family:var(--sans);white-space:nowrap}
+.pageline strong{letter-spacing:.03em}
+.papertitle{position:relative;margin-top:6.6cqw}
+.papertitle h2{font-family:"Songti SC",STSong,Georgia,"PingFang SC",serif;color:#193469;font-size:7.7cqw;font-weight:760;line-height:1.12;letter-spacing:.06em}
+.papertitle span{font:italic 3.45cqw Georgia,serif;color:#4a6292}
+.fold{position:absolute;right:-3cqw;top:-4cqw;width:45cqw;height:auto}
+.monthly{margin-top:6.3cqw}
+.monthly label{font-size:2.7cqw;letter-spacing:.09em;font-weight:540;display:block;color:#4f6180}
+.monthly>div{font-size:5cqw;font-weight:500;line-height:1.2;color:#183d88;letter-spacing:-.04em}
+.monthly strong{font-size:10.7cqw;letter-spacing:-.06em}
+.monthly span{font-size:4.5cqw}
+.bargraphic{height:24cqw;position:relative;display:flex;align-items:end;justify-content:space-around;gap:2.2cqw;background:repeating-linear-gradient(0deg,transparent 0 calc(6cqw - 1px),#e5ecf7 calc(6cqw - 1px) 6cqw);border-bottom:1px solid #d0dced;margin-top:5.6cqw;padding:0 1cqw}
+.columnitem{position:relative;width:20%;height:100%;display:flex;align-items:end;justify-content:center}
+.columnitem>span,.chartbar small{position:absolute;top:calc(100% + 1cqw);font:2.7cqw var(--mono);color:#60728c;text-align:center;left:0;right:0}
+.chartbar{width:73%;height:calc(var(--v)*80%);background:#b8cfee;border-radius:.9cqw .9cqw 0 0;position:relative}
+.chartbar.on{background:#2a68e7}
+.chartbar small{font-weight:600;color:#172c48;top:-4cqw}
+.tablewrap{margin-top:9.5cqw}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+.tablewrap th,.tablewrap td{text-align:right;padding:1.46cqw 1cqw;border-bottom:1px solid #e7edf6;font-size:3cqw;line-height:1.3}
+.tablewrap th{text-align:right;color:#52709a;font-size:2.5cqw;font-weight:540;background:#eef4fd}
+.tablewrap th:first-child,.tablewrap td:first-child{text-align:left}
+.totalstrip{font-weight:500;padding:12px 4px}
+.pageart .totalstrip,.pageart .added{padding:1.86cqw 1cqw;font-size:3cqw;color:#142f5f;line-height:1.25}
+.pageart .added{display:flex;justify-content:space-between;background:#dff7ee;color:#0a7453;font-weight:600}
+.paperfoot{margin-top:auto;border-top:1px solid #dce6f2;padding:2.4cqw 0 4.8cqw;font-size:2.45cqw;color:#657997}
+.papercontrols{padding:12px 15px;flex:none;min-height:52px;gap:7px;border-top:1px solid var(--line)}
+.papercontrols .row{gap:3px;font:12px var(--mono)}
+.papercontrols .lite{font-size:12px;padding:5px 10px;min-height:30px}
+.papercontrols .quiet{font-size:12px}
+
+
+/* File evidence */
+.audit,.workfiles{min-height:0;flex:1;padding:23px}
+.audithead{display:flex;gap:11px;align-items:center;color:var(--green);margin:0 0 20px}
+.audithead.mismatch,.red{color:var(--red)}
+.audithead h2{font-size:18px}
+.twonums{display:flex;align-items:center;gap:18px;background:var(--panel);border:1px solid #e5ebf2;padding:18px;border-radius:13px;color:var(--muted);font-size:12.5px}
+.twonums>div{flex:1;text-align:center}
+.twonums>span{font:22px var(--mono)}
+.twonums strong{display:block;color:var(--ink);font-size:26px;line-height:1.4;font-variant-numeric:tabular-nums;letter-spacing:-.05em}
+.twonums .red{color:var(--red)}
+.audit h4{display:flex;justify-content:space-between;margin:21px 0 11px;align-items:center}
+.auditrows{display:grid;gap:2px;font:13px var(--mono)}
+.auditrows button{display:grid;grid-template-columns:1fr 1.3fr 1fr 1fr;gap:5px;align-items:center;justify-items:start;padding:11px 14px}
+.auditrows .sel{background:var(--tint);color:var(--link)}
+.auditrows .ico,.auditrows .red{justify-self:end;color:var(--green)}
+.auditrows .red{font:12px var(--sans);color:var(--red)}
+.original{background:var(--panel);border-radius:9px;padding:13px 15px;margin:10px 0 13px;display:grid;gap:9px}
+.original>span{font-size:12px;color:var(--muted)}
+.original code{font-size:12px}
+.audit>.row{margin-top:17px}
+.sheetView{background:white;border-radius:9px;border:1px solid var(--line);width:100%;margin:auto;box-shadow:0 4px 14px #192f4c12;font-size:12px;min-width:257px;max-width:520px}
+.sheetTitle{display:flex;align-items:center;gap:8px;color:var(--green);padding:15px;font-size:14px;font-weight:560}
+.sheetTitle>span{margin-left:auto;font-size:11px;font-weight:400}
+.formula{font:12px var(--mono);display:flex;align-items:center;gap:16px;color:#31495d;padding:9px 17px;border-block:1px solid var(--line)}
+.formula em{color:var(--muted)}
+.sheetView td,.sheetView th{border:1px solid #e2e9eb;font-weight:400;text-align:center;height:35px;white-space:nowrap}
+.sheetView th{background:#f5f8f8;color:#687e80;font-size:11px;padding:0 5px}
+.sheetView tr:first-child td{background:#147860;color:white;font-weight:550}
+.sheetView tr:last-child td{background:#edf8f3;color:var(--green);font-weight:600}
+.sheetView tr td:last-child{width:18%}
+.sheetView td button{width:100%;height:100%;border-radius:0}
+.sheetView .cellbad{background:#fff0e8;color:var(--red);font-weight:bold}
+.incell{box-shadow:inset 0 0 0 2px #28a77c}
+.sheetView p{margin:15px}
+.tag{display:inline-flex;gap:5px;align-items:center;white-space:nowrap;padding:4px 9px;background:#eff2f7;color:#627187;border-radius:7px;font-size:12px;line-height:1.5;font-weight:500}
+.tag.orange{color:var(--amber);background:var(--honey)}
+.tag.green{background:var(--ice);color:var(--green)}
+.tag.blue{background:var(--tint);color:var(--blue)}
+.eyebrow{font-size:12px;letter-spacing:.07em;color:#617796;margin-bottom:8px;font-weight:540}
+/* Work */
+.workchat .innerchat{padding-inline:clamp(23px,3.2vw,48px)}
+.codejump{margin-top:14px;border:1px solid #e0e6ef;gap:12px;font:12px var(--mono);padding:10px 15px}
+.addedtext{color:var(--green)}
+.worknote{display:flex;gap:9px;align-items:flex-start;text-align:left;font-size:13px;line-height:1.65;color:#415b81;padding:13px 15px;border-left:3px solid #9bbcf7;background:#f5f8fe;border-radius:0 8px 8px 0}
+.worknote svg{margin-top:3px}
+.quick{gap:8px;flex-wrap:wrap}
+.quick small{margin-right:auto}
+.workdrawer{width:43%;max-width:552px}
+.workfiles{padding:0;background:#fbfcfe}
+.filetitle{padding:15px 20px;font:13px var(--mono);border-bottom:1px solid var(--line)}
+.filetitle small{font-family:var(--sans);font-size:11px}
+.codearea{padding:11px 0;background:white;border-bottom:1px solid var(--line)}
+.codeLine{display:flex;font:12.5px/1.95 var(--mono);align-items:start;padding-right:7px}
+.codeLine span{min-width:44px;padding-right:10px;text-align:right;color:#9caab9;font-size:12px;user-select:none}
+.codeLine code{overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap;color:#324d71}
+.codeLine.pos{background:#e4f7ef}.codeLine.pos code{color:#10664d}
+.codeLine.neg{background:#ffebe8}.codeLine.neg code{color:#9c4139}
+.codeLine.warnline{background:var(--honey)}
+.codenote,.boardend,.line-info{display:flex;color:var(--muted);align-items:flex-start;gap:8px;padding:18px 20px;font-size:12px;line-height:1.7}
+.codenote svg,.boardend svg{margin-top:3px}
+.docktail{border-top:1px solid var(--line);padding:12px 17px;flex-shrink:0;color:var(--link)}
+.terminal{margin:18px;border-radius:13px;padding:17px 20px 24px;background:#172638;color:white}
+.terminal>div{display:flex;align-items:center;gap:8px;color:#bdd0e9;font-size:12px;margin-bottom:18px}
+.terminal code{color:#e9f0ff;font:13px/2 var(--mono);display:block;overflow-wrap:anywhere}
+.terminal code.ok{color:#9ee8ca}.terminal code.bad{color:#ffa69d}
+.scopeinfo{padding:24px 25px}
+.steps{margin:25px 0}
+.step{padding:0 0 24px;position:relative;display:flex;gap:16px}
+.step:last-child{padding-bottom:0}
+.step:not(:last-child):before{content:"";width:1px;background:#d9e3f0;position:absolute;top:15px;bottom:0;left:5px}
+.step i{width:11px;height:11px;flex:none;border-radius:50%;border:2.5px solid #2062de;display:block;margin-top:5px;background:white}
+.step i.wait{border-color:#df922e}
+.step b{font-size:14px}
+.step p{color:var(--muted);font-size:13px;margin:4px 0 0}
+/* Task panel */
+.dashboard{width:100%;max-width:990px;margin-inline:auto;padding:clamp(24px,3.15vw,48px) clamp(26px,4vw,80px) 38px;position:relative}
+.dashboard h1{font-size:clamp(23px,2.2vw,32px);letter-spacing:-.04em}
+.dashboard h3{margin:26px 0 12px;font-size:15px}
+.dashboard h3 small{font:12px var(--mono);padding-left:5px}
+.dashboard>p,.dashhead p,.scopeHero p,.askCard p,.prefsgrid p,.callout p{color:var(--muted);line-height:1.65;margin-top:5px}
+.dashhead{align-items:start;margin-bottom:22px}
+.dashhead .tag{margin-top:5px}
+.taskrow{width:100%;border-bottom:1px solid var(--line);border-radius:0;padding:16px 8px;gap:13px;justify-content:flex-start;text-align:left}
+.taskrow:hover{background:#f6f9fd;border-radius:8px}
+.statusspot{height:35px;width:35px;flex-shrink:0;display:grid;place-items:center;border-radius:11px;background:var(--tint);color:var(--blue)}
+.statusspot.green{background:var(--ice);color:var(--green)}
+.statusspot.red{background:var(--rose);color:var(--red)}
+.taskcopy{flex:1;display:flex;flex-direction:column;gap:3px;white-space:normal}
+.smallstate{color:var(--muted);font-size:12px}
+.taskrow>.ico{color:#8596ae}
+.boardtabs{padding-left:3px;gap:27px;margin-top:24px}
+.boardend{padding-inline:4px}
+.scopeHero,.askCard{align-items:stretch;flex-direction:column;background:#f6f9fd;border:1px solid #dae5f4;border-radius:17px;padding:19px 23px;gap:8px}
+.scopeHero h2{font-size:19px}
+.scopeHero .attach{background:white}
+.scopeHero p{margin:0}
+.scopeHero>.row{margin-top:9px}
+.scopeHero .good{color:var(--green);padding:4px 0}
+.askCard{background:linear-gradient(160deg,#fffaf2 0,white 47%);border-color:#e7d7ba;box-shadow:0 4px 24px #63441907}
+.asktop{color:#8f662f;font-size:12px;margin-bottom:12px}
+.askCard h2{font-size:20px}
+.askCard>p{font-size:13px}
+.beforeafter{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:15px}
+.beforeafter>div{background:white;border:1px solid var(--line);border-radius:11px;padding:13px 16px;display:grid;gap:6px;align-content:start}
+.beforeafter>div:last-child{background:#f1f6ff;border-color:#d9e5fb}
+.radioOptions{display:flex;flex-direction:column;gap:2px;margin:12px 0 13px}
+.radioOptions label{padding:8px;display:flex;gap:9px;align-items:center;border-radius:9px;cursor:pointer}
+.radioOptions label:hover{background:#f7f9fd}
+.radioOptions label:has(input:checked){background:#eff5ff}
+.radioOptions label>span{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.radioOptions label b{font-size:13.5px}
+.radioOptions input{accent-color:var(--blue);flex:none;width:16px;height:16px}
+.empty{font-size:14px;padding:32px 0}
+
+
+/* Preferences and scoped delivery */
+.prefsgrid{display:grid;grid-template-columns:1.25fr 1fr;gap:clamp(20px,4vw,55px);margin:25px 0}
+.prefsgrid h3:first-child{margin-top:8px}
+.prefsgrid>div:first-child>.row{margin-top:20px}
+.switchrow{cursor:pointer;position:relative;border-bottom:1px solid var(--line);padding:15px 0;gap:14px;justify-content:space-between}
+.switchrow span{display:grid;gap:4px}
+.switchrow input{position:absolute;opacity:0}
+.switchrow i{width:38px;height:22px;border-radius:11px;background:#cbd4e0;position:relative;flex-shrink:0;transition:background .14s}
+.switchrow i:after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:white;box-shadow:0 1px 3px #26395330;transition:transform .18s}
+.switchrow input:checked+i{background:var(--blue)}
+.switchrow input:checked+i:after{transform:translateX(16px)}
+.switchrow input:focus-visible+i{outline-offset:3px;outline:3px solid #205be366}
+.examplepaper{background:linear-gradient(139deg,#f4f7fc,#e2ecfb);padding:23px 26px;border-radius:17px}
+.examplepaper h2{font-size:18px}
+.examplepaper p{margin-bottom:12px;font-size:13px;color:#436088}
+.miniPaper{background:white;position:relative;box-shadow:0 6px 22px #2447781a;padding:22px;margin:23px auto 20px;border-radius:5px;overflow:hidden;border-top:3px solid #1b3f8b}
+.miniPaper .fold{right:-10px;top:11px;width:44%}
+.miniPaper b{display:block;font-family:'Songti SC',Georgia,serif;font-weight:700;font-size:21px;color:#163665}
+.miniPaper small{display:block;margin-top:17px}
+.miniPaper strong{color:#143b82;font-size:17px}
+.miniPaper span{display:block;height:5px;border-radius:4px;background:#dbe7f6;margin-top:10px}
+.miniPaper span:last-child{width:67%}
+.callout{display:flex;align-items:center;justify-content:space-between;gap:20px;border-block:1px solid var(--line);padding:18px 6px}
+.callout p{font-size:13px}
+.mailcard{padding:10px 23px;margin-bottom:21px}
+.mailcard p{padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+.mailcard p:nth-child(3){padding:28px 0}
+.mailcard p span{display:inline-block;color:var(--muted);width:80px}
+.mailcard .attach{padding-inline:0}
+.dashboard>.fine{margin-top:15px}
+/* Review layer */
+.proposal{width:min(1200px,100%);margin:18px auto 60px}
+.planhero,.decisionTitle{display:flex;align-items:center;justify-content:space-between;gap:7%;margin:40px 0}
+.planhero>div:first-child{flex:1}
+.planhero h1,.decisionTitle h1{color:#112f57;font-size:clamp(32px,3.1vw,48px);line-height:1.27;letter-spacing:-.05em;font-weight:630}
+.planhero p,.decisionTitle p{font-size:15px;color:#495d7c;max-width:540px;margin:15px 0 21px}
+.planhero>div:first-child>.link{margin-left:12px}
+.planhero .primary,.proposal .callout .primary{min-height:40px;padding-inline:17px}
+.observations{background:#f9fcffde;border:1px solid #fff;border-radius:22px;padding:27px 30px;flex:0 0 44%;box-shadow:0 12px 36px #2b4f7810}
+.observations p{margin:20px 0 0;font-size:12px}
+.observations .eyebrow{color:#33547e;font-size:12px}
+.bench{margin:16px 0}
+.bench label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+.bench label b{font-size:17px;letter-spacing:-.03em}
+.bench label b span{font-size:13px;color:var(--muted)}
+.bench>div{display:flex;gap:3px;margin-top:7px}
+.bench i{flex:1;height:12px;background:#dae4f2;border-radius:2px}
+.bench i.ok{background:#719bdf}
+.bench i.last{background:#235bd8}
+.planlist,.choices{border-radius:18px;background:white;box-shadow:0 5px 26px -12px #435a8233;padding:0 31px;border:1px solid #728fb723}
+.optionrow{padding:32px 3px;display:grid;grid-template-columns:.92fr 1.08fr;gap:6%}
+.optionrow+.optionrow,.voting+.voting{border-top:1px solid var(--line)}
+.optionmain{display:flex;gap:22px}
+.idx,.ordering>b{font:italic 36px/1.2 Georgia,serif;color:#2959ab}
+.optionmain p{margin-top:10px;font-size:14px;color:#53647c}
+.optionmain .link{padding-left:0;margin-top:6px}
+.optionfacts{display:grid;gap:10px}
+.optionfacts>div{display:grid;grid-template-columns:68px 1fr;font-size:13px;line-height:1.7}
+.optionfacts>div b{color:#355376}
+.optionfacts>div span{color:#465772}
+details>summary{cursor:pointer;color:#315eac;font-size:13px;user-select:none;width:fit-content}
+.optionfacts details p{font-size:13px;color:var(--muted);margin-top:8px}
+.proposal>.callout{border:none;margin-top:20px;padding-inline:16px}
+.proposal>.callout p{color:#304e73}
+.decisionTitle p{margin-bottom:0}
+.decisionGrid{display:grid;grid-template-columns:1.55fr 1fr;gap:24px;align-items:start}
+.voting{display:flex;gap:23px;padding:24px 0}
+.ordering{display:flex;align-items:center;flex-direction:column;gap:3px}
+.ordering .reverse svg{transform:rotate(180deg)}
+.ordering>b{font-size:27px;color:#7189ab;margin-bottom:6px}
+.mainvote{flex:1;min-width:0}
+.mainvote p{font-size:13px;color:var(--muted);margin:5px 0 12px}
+.mainvote textarea{margin-top:11px;padding:9px 11px;font-size:13px}
+.choicestrip{display:flex;gap:4px}
+.choicestrip button{font-size:13px;background:var(--panel);padding:6px 14px;border:1px solid transparent}
+.choicestrip button.on{background:var(--tint);border-color:#abc5f9;color:var(--link)}
+.decisionPreview{background:#fff;border-radius:18px;padding:28px;box-shadow:0 7px 28px #24487315;position:sticky;top:16px;min-width:0}
+.decisionPreview pre,.copytext{white-space:pre-wrap;overflow-wrap:anywhere;background:#f2f6fb;border-radius:11px;font:14px/1.75 var(--sans);padding:20px;max-height:38vh;overflow:auto}
+.decisionPreview label,.field{display:block;font-weight:550;margin-top:19px}
+.decisionPreview textarea,.field textarea{font-size:13px;margin:9px 0 16px;font-weight:400}
+.decisionPreview .fine{margin-top:14px}
+dialog{color:var(--ink);border:none;padding:0;width:min(535px,93vw);max-height:90svh;box-shadow:0 22px 90px #112e5d4d;border-radius:20px;overflow:hidden}
+dialog[open]{display:flex;flex-direction:column}
+dialog::backdrop{background:#1529474d;backdrop-filter:blur(4px)}
+.pophead,.popfoot{padding:18px 24px;flex:none}
+.pophead{border-bottom:1px solid var(--line)}
+.pophead h2{font-size:18px}
+.popfoot{border-top:1px solid var(--line);justify-content:flex-end;gap:9px;flex-wrap:wrap}
+.popbody{overflow:auto;padding:22px 24px;min-height:45px}
+.popbody>p{color:#425775;font-size:14px}
+.popbody>.fine{margin-top:16px;font-size:12.5px}
+.popbody .steps{margin-bottom:8px}
+.rawtable,.picklist{margin-top:12px}
+.rawline,.keydemo>div,.picklist button{display:flex;align-items:center;gap:12px;padding:13px 10px;border-bottom:1px solid var(--line)}
+.rawline span{width:20px;font:13px var(--mono);color:var(--muted)}
+.rawline.selected,.picklist button:hover{background:var(--tint)}
+.rawline b,.keydemo>div span{margin-left:auto}
+.rawline code{font:12px var(--mono)}
+.keydemo{margin-bottom:13px}.keydemo>div>.ico{color:var(--blue)}
+.picklist button{width:100%;text-align:left;white-space:normal;justify-content:space-between}
+.patchbox{margin-top:16px;padding:16px;background:var(--panel);border-radius:11px}
+.patchbox>div{display:flex;align-items:center;gap:5px}
+.patchbox p{padding:4px 10px}
+.changeNew{color:var(--green);background:#daf3eb}
+.enlarged{width:min(710px,93vw)}
+.enlarged .popbody{background:var(--fog)}
+.enlarged .pageart{width:min(530px,100%)}
+.toast{position:fixed;z-index:20;left:50%;bottom:66px;transform:translate(-50%,15px);background:#142b50ee;color:white;padding:10px 19px;border-radius:12px;font-size:13px;opacity:0;transition:.2s;pointer-events:none;max-width:85vw;min-width:126px;text-align:center}
+.toast.shown{opacity:1;transform:translate(-50%,0)}
+#paperRun{display:none}
+@keyframes enter{from{transform:translateY(4px);opacity:0}to{transform:translateY(0);opacity:1}}
+@media(prefers-reduced-motion:no-preference){dialog[open],.audit,.scopeinfo,.answer,.dashboard,.welcome,.proposal{animation:enter .18s ease-out both}}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+
+
+/* Short displays and narrow windows */
+@media(max-width:1220px){
+ #review{padding-inline:19px}.sidebar{padding-inline:10px}.window{grid-template-columns:188px minmax(0,1fr)}
+ .innerchat{padding-inline:26px}.composerzone{padding-inline:22px}.railitem{padding-inline:13px}
+ .drawer{width:41%;min-width:315px}.mastbrand strong{font-size:18px}
+ .workfiles .codeLine{font-size:11.5px}.dashhead h1{font-size:24px}.dashboard{padding-inline:31px}
+}
+@media(max-height:830px) and (min-width:761px){
+ .mast{height:57px}.experience{height:calc(100svh - 57px);min-height:615px;grid-template-rows:minmax(525px,1fr) auto auto}
+ .rail{margin-top:13px}.railitem{padding-block:6px}.guide{padding:4px 0 9px}
+ .innerchat{gap:14px;padding-block:13px}.chatScroll{scroll-padding:12px}
+ .innerchat .day{display:none}.bubble{font-size:14px;padding:10px 14px}
+ .answer>p{font-size:14px;line-height:1.65}.answer h1{font-size:21px;margin:4px 0}.byline{margin-bottom:6px}
+ .attachments,.failed-box{margin-top:12px}.attach{padding:10px 14px}.attachtext{gap:0}.attachtext b{font-size:14px}
+ .replyactions{margin-top:8px}.factline{margin-top:5px}.composerzone{padding-block:7px 13px}
+ .composer{padding-block:10px 8px}.composer textarea{height:34px;padding-bottom:0}.initial .composer textarea{height:57px}
+ .appbar,.controls,.drawerbar{height:47px}.papercontrols{padding-block:7px;min-height:45px}
+ .tabsline{height:35px}.audit{padding:16px 20px}.twonums{padding:12px}.audithead{margin-bottom:13px}.audit h4{margin-top:12px}
+ .auditrows button{padding-block:8px}.original{margin:7px 0}.audit>.row{margin-top:9px}
+ .dashboard{padding-block:19px}.dashhead{margin-bottom:13px}.askCard{padding:14px 21px}
+ .radioOptions label{padding-block:6px}.radioOptions{margin:8px 0}
+ .navlabel{margin-top:18px}.navgroup{margin-top:14px}
+}
+@media(max-width:1080px){.innerchat{padding-inline:21px}.composerzone{padding-inline:15px}.paperarea{padding:13px}.appbar{padding-inline:16px}.viewtab{padding-inline:13px}.railitem{font-size:13px;padding-inline:10px}.guide{font-size:12px}.drawer{min-width:300px}.proposal{padding-inline:5px}.optionrow{gap:3%}.optionmain{gap:15px}.drawerbar{padding-inline:13px}.mastsub{font-size:12px}}
+@media(max-width:940px){
+ .mastbrand .mastsub,.mastend .devtag{display:none}.window{grid-template-columns:184px minmax(0,1fr)}
+ .mainpane{width:100%}.drawer{position:absolute;inset:0 0 0 auto;z-index:4;width:min(100%,477px);max-width:none;box-shadow:-14px 0 70px #20365422}
+ .hasDrawer .mainpane{visibility:hidden}.hasDrawer .drawer{width:100%;border-left:none;box-shadow:none}
+ .paperarea{padding:17px}.pageart{width:min(100%,max(259px,71cqh))}
+ .rail{justify-content:flex-start;gap:1px}.railitem{padding-inline:9px}
+ .guide{justify-content:space-between;gap:8px}.guide>.row{flex:none}
+ .planhero{gap:20px;align-items:start}.planhero h1{font-size:32px}.observations{padding:21px;flex-basis:48%}
+ .choicestrip button{font-size:12px;padding-inline:9px}.choices{padding-inline:17px}.decisionGrid{gap:15px;grid-template-columns:1.3fr 1fr}.decisionPreview{padding:20px}.voting{gap:15px}.decisionTitle{gap:10px;flex-wrap:wrap}
+ .prefsgrid{gap:18px}.examplepaper{padding:17px}
+}
+@media(max-width:760px){
+ #review{padding-inline:11px}.mast{height:58px;grid-template-columns:auto auto auto;gap:5px;justify-content:space-between}
+ .mastbrand strong{font-size:16px}.mastbrand .friendMark{width:24px;height:24px}.mastend{gap:0}
+ .modes{padding:3px;gap:1px}.viewtab{font-size:12px;padding:7px 10px}.mastend>.lite{padding:4px 6px;font-size:12px}
+ .experience{min-height:560px;height:calc(100svh - 58px);grid-template-rows:minmax(458px,1fr) auto auto}
+ .window,.window.collapsed{border-radius:14px;display:flex}
+ .sidebar,.window.collapsed .sidebar{display:none;visibility:visible}
+ .sidebar.open,.window.collapsed .sidebar.open{display:flex;position:absolute;inset:0 auto 0 0;width:min(264px,85%);z-index:10;padding:0 14px}
+ .menuOpen .menuback{display:block;position:absolute;inset:0;width:100%;background:#26365147;z-index:9}
+ .room{flex:1}.sideToggle{display:contents}.appbar{padding-inline:10px;height:49px}
+ .appbar>.row{gap:5px}.appbar b{font-size:13px}.appbar .tool span,.appbar .crumb:not(button),.appbar .crumb:not(button)+.slash{display:none}
+ .appbar .tool{padding:6px}.appbar .ib,.controls .ib{width:26px}
+ .rail{margin-top:12px;scroll-snap-type:x proximity}
+ .railitem{font-size:13px;padding:8px 10px;scroll-snap-align:start}
+ .guide{align-items:center;gap:4px;padding:7px 2px 11px}
+ .guide .row .quiet{font-size:0;gap:0}.guide .link{font-size:12px;padding-inline:3px}
+ .guide>div:first-child{gap:5px;font-size:11.5px;line-height:1.45}
+ .guide>div>.ico{display:none}.innerchat,.workchat .innerchat{padding:17px 20px;gap:15px}
+ .innerchat .day{font-size:11px;margin:0}
+ .bubble{padding:10px 13px;font-size:14px;max-width:96%}.byline{margin-bottom:6px}
+ .answer h1{font-size:21px}.answer h2{font-size:18px}.answer>p{font-size:14px}
+ .attach{padding:12px;gap:10px}.attachments{margin-top:14px}.attach .doc-icon{width:29px}.attachtext b{font-size:14px}
+ .replyactions{margin-top:12px}.factline{margin-top:5px}.factline .quiet{font-size:11.5px}
+ .composerzone{padding:10px 13px 13px}.composer{padding:11px 10px 9px 11px;border-radius:16px}.composer textarea{height:36px}.initial .composer textarea{height:76px}
+ .welcome{margin:0}.welcome>.friendMark{width:43px;height:43px}
+ .toolsline{gap:3px}.toolsline .tool{padding:4px}.toolsline .tool.chosen{max-width:88px;font-size:10px}
+ .dashboard{padding:21px}.dashhead{gap:8px;flex-wrap:wrap;margin-bottom:16px}
+ .dashboard h1{font-size:23px}.dashboard h2{font-size:18px}
+ .askCard,.scopeHero{padding:16px}.asktop{gap:7px;font-size:11px;flex-wrap:wrap}
+ .radioOptions label{padding:6px 0}.radioOptions label>span{gap:2px;display:grid}
+ .beforeafter{gap:7px}.beforeafter>div{padding:12px}.beforeafter b{font-size:13px}
+ .taskrow{padding:14px 1px;gap:9px}.statusspot{width:30px;height:30px}.taskrow .smallstate{display:none}
+ .quick{gap:5px}.quick .lite{font-size:12px;padding:5px 9px}
+ .drawer{min-width:0}.paperarea{padding:15px}.tabsline{height:40px;gap:15px;padding:0 16px}.drawerbar{height:48px}
+ .papercontrols{padding:8px;gap:3px}.papercontrols .quiet{padding-inline:4px}
+ .audit{padding:19px}.auditrows button{padding:10px 12px}.prefsgrid{grid-template-columns:1fr}.callout{align-items:flex-start;flex-direction:column;gap:7px}
+ .proposal{margin:0 auto 32px;padding:0 1px}
+ .planhero,.decisionTitle{display:flex;align-items:stretch;flex-direction:column;gap:19px;margin:18px 7px 23px}
+ .planhero h1,.decisionTitle h1{font-size:30px}
+ .planhero p,.decisionTitle p{font-size:14px}.planhero>div:first-child>.link{margin-left:7px;font-size:12px}
+ .observations{padding:17px 18px}.observations p{font-size:12px;margin-bottom:0}
+ .planlist{padding:0 17px}.optionrow{grid-template-columns:1fr;padding:26px 0;gap:12px}
+ .optionmain{gap:13px}.optionmain h2{font-size:18px}.idx{font-size:27px}.optionfacts>div{grid-template-columns:65px auto}
+ .decisionGrid{display:block}.decisionPreview{margin-top:15px;position:static}.voting{gap:9px}
+ .mainvote h3{font-size:14px}.mainvote .link{font-size:12px}.mainvote textarea{font-size:14px}
+ dialog{border-radius:15px}.pophead,.popfoot,.popbody{padding:15px 17px}
+ .rawline{font-size:12px;flex-wrap:wrap;gap:6px}.popfoot{gap:6px}
+}
+@media(max-width:505px){.mastbrand strong{display:none}.mastbrand{width:29px;gap:0}.mastbrand .friendMark{width:25px;height:25px}.mastend>.lite{font-size:0;gap:0}.mastend>.lite svg{width:16px}}
+@media(max-width:400px){.viewtab{font-size:11.5px;padding:7px 7px}.innerchat,.workchat .innerchat{padding-inline:15px}.dashboard{padding:15px}.choicestrip button{padding-inline:7px}.factline{gap:1px}.factline button{font-size:11px}.composerzone{padding-inline:10px}.quick small{display:none}.tinyblue{display:none}.mainvote .link{font-size:11px}.askCard{padding:12px}.paperarea{padding:10px}.beforeafter>div{padding:10px}.examplepaper{padding:16px}}
+
+
+/* Evidence from a failed review and a text-only delivery */
+.monthly .paperamount{color:#173e85;font-size:4.5cqw;font-weight:540;line-height:1.12;letter-spacing:-.04em;align-items:baseline;gap:0}
+.monthly .paperamount strong{font-size:10cqw;line-height:1.14}
+.monthly .paperamount:hover{box-shadow:0 0 0 3px var(--tint);background:var(--tint)}
+.pageart{width:min(100%,max(252px,72cqh))}
+.pageart .pageline{margin-top:5.8cqw}
+.papertitle{margin-top:5.7cqw}
+.monthly{margin-top:4.9cqw}.monthly label{font-size:2.8cqw}
+.pageart .bargraphic{margin-top:4.5cqw;height:23cqw}
+.paperfoot{padding-bottom:4cqw}
+.prosepage{max-width:810px}
+.prosepage .bubble{margin:16px 0 26px auto;width:fit-content}
+.deliverText{background:#f4f8fd;border:1px solid #dbe6f4;border-radius:13px;padding:13px 18px;margin:16px 0}
+.deliverText pre{font:15px/2 var(--mono);margin:12px 0;white-space:pre-wrap}
+.quoted p{font-size:13px;margin-top:10px}
+.ledgercompare{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.ledgercompare>div{padding:18px 24px;border-radius:14px;background:#eef8f5;color:#146450;display:grid;gap:4px;font-size:13px}
+.ledgercompare>div:last-child{background:#fff3ed;color:#a14729}
+.ledgercompare strong{font-size:32px;letter-spacing:-.05em}
+.ledgercompare strong small{color:inherit;font-size:15px}
+.billline,.billresult{display:flex;gap:22px;padding:18px 0;align-items:center;justify-content:space-between}
+.billline p,.billresult p,.billgrid p{color:var(--muted);font-size:13px;margin:5px 0 0}
+.billgrid{padding:15px 17px;background:#f6f9fd;border:1px solid #dbe5f4;border-radius:14px;font-size:13px;color:#496484;margin:0 0 14px}
+.billgrid table{background:white;margin-block:10px;font-size:13px;text-align:left}
+.billgrid th,.billgrid td{padding:6px 9px;border-bottom:1px solid #e6eef6}
+.billgrid .match{background:#e0ebff;color:var(--link);font-weight:600}
+.billresult{align-items:start;justify-content:start;gap:12px;border-top:1px solid var(--line)}
+.billresult .ico{color:var(--green);margin-top:2px}
+.guide>div:first-child{min-width:0}
+.guide .row{white-space:nowrap}
+.guide>.row button:hover,.railitem:not(.active):hover{background:#ffffff9c}
+.menuback:not(:focus-visible){outline:none}
+@media(max-height:940px) and (min-width:761px){
+ .innerchat{gap:16px;padding-block:14px 8px}
+ .replyactions{margin-top:12px}
+ .composerzone{padding-block:8px 18px}
+ .attachments{margin-top:15px}.attach{padding-block:12px}
+ .dashboard{padding-block:30px 24px}
+ .examplepaper{padding:20px}
+ .taskrow{padding-block:12px}
+ .miniPaper{padding:15px;margin-block:16px}
+}
+@media(max-height:885px) and (min-width:761px){
+ .innerchat{gap:14px}.innerchat .day{display:none}.composer textarea{height:39px}
+ .initial .composer textarea{height:66px}.bubble{font-size:14.5px}
+ .replyactions{margin-top:10px}.answer>p{font-size:14.5px}
+ .dashboard{padding-block:21px 17px}.guide{padding-bottom:10px}
+ .papercontrols{min-height:48px;padding-block:9px}
+}
+@media(max-height:770px) and (min-width:761px){
+ .innerchat{padding-block:10px 6px;gap:11px}.composerzone{padding-block:6px 10px}
+ .attachments{margin-top:10px}.attach{padding-block:8px}.composer textarea{height:31px}
+ .initial .composer textarea{height:64px}
+ .answer .byline{margin:0}.answer h1{font-size:19px;margin:4px 0}
+ .replyactions{margin-top:7px}.answer>p{line-height:1.55;font-size:14px}
+ .navgroup{gap:2px}
+}
+@media(max-width:1050px){
+ .guide{gap:5px}.guide>div:first-child{font-size:12px}.guide>.row button{font-size:12px;padding-inline:5px}.guide>.row .quiet{font-size:0;gap:0}
+}
+@media(max-width:760px){
+ .guide{flex-wrap:wrap;justify-content:flex-end;gap:1px;padding:6px 4px}
+ .guide>div:first-child{flex:auto;line-height:1.4;justify-content:flex-start}
+ .guide>.row button{font-size:11px;padding:4px}
+ .guide>.row .quiet{font-size:0}
+ .experience{min-height:604px;grid-template-rows:minmax(450px,1fr) auto auto}
+ .ledgercompare>div{padding:13px}.ledgercompare strong{font-size:24px}
+ .billline{align-items:flex-start;flex-direction:column;gap:10px;padding-block:12px}
+ .billgrid{padding:12px 6px}.billgrid table{font-size:11px}.billgrid th,.billgrid td{padding:6px 3px}
+ .paperarea .pageart{width:min(100%,max(230px,71cqh))}
+ .audithead{margin-bottom:10px}.twonums{padding:10px}.audit h4{margin-top:12px}.auditrows button{padding-block:8px}
+ .rawline code{font-size:11px}
+}
+
+.compactPending{gap:4px;padding:4px 5px;border-radius:7px;background:#eef3fc;color:#234b95;font-size:12px}
+.compactPending .count{margin:0}
+@media(min-width:761px){
+ .ledger .dashhead{margin-bottom:14px}
+ .ledger .ledgercompare>div{padding:13px 19px}
+ .ledger .billline{padding:11px 0}
+ .ledger .billgrid{padding:10px 14px;margin-bottom:5px}
+ .ledger .billresult{padding:10px 0}
+}
+@media(max-width:390px){
+ .appbar>.row{gap:2px}
+ .appbar>.row:first-child{min-width:0}
+ .appbar>.row:last-child{flex:none}
+ .appbar .compactPending{font-size:11px;padding:4px}
+ .compactPending .count{font-size:10px;min-width:15px;height:15px}
+}
+
+
+.transferPath{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,.82fr) auto minmax(0,1fr);align-items:center;gap:14px;color:#8aa4ca}
+.transferNode{text-align:left;flex-direction:column;gap:4px;align-items:flex-start;padding:18px 21px;color:var(--ink);background:#f7f9fc;border:1px solid #e1e7ef;transition:background .15s;box-shadow:0 1px 3px #17375a04;border-radius:14px}
+.transferNode:hover{background:#eef4ff}
+.transferNode.selected{border-color:#82a8fa;background:#eef4ff;box-shadow:0 0 0 2px #d1defa4f}
+.transferNode .linecap{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px}
+.transferNode.selected .linecap{color:var(--link)}
+.transferNode h3{font-size:16px;margin:6px 0}
+.transferNode span{font:13px var(--mono);overflow-wrap:anywhere;white-space:normal}
+.transferNode small{color:var(--muted);font-weight:400}
+.transferRead{margin:23px 0 15px;border:1px solid #dbe3ee;padding:19px 23px 15px;border-radius:16px;background:white;box-shadow:0 8px 26px #1232520b}
+.transferRead h2{margin:24px 0 14px;font-size:22px}
+.transferRead pre{padding:6px 0;color:#1c58b6;font:14px/1.6 var(--mono);overflow-wrap:anywhere;white-space:pre-wrap}
+.pagegrid{display:grid;grid-template-columns:1.8fr 1fr .7fr .7fr;gap:10px;padding:16px 18px;border-radius:9px;background:#f2f6fc}
+.pagegrid small{display:block;margin-bottom:7px;color:var(--muted)}
+.pagegrid code{font:13px var(--mono);color:var(--link);overflow-wrap:anywhere}
+.traceLine,.accessList>div,.afterChange{display:flex;align-items:center;gap:9px}
+.traceLine{margin-top:16px;color:var(--green);font-size:13px;flex-wrap:wrap}
+.traceLine code{margin-left:auto;font:12px var(--mono);color:var(--muted)}
+.accessList{padding:15px 0 0}
+.accessList>div{border-bottom:1px solid #ecf0f6;padding:12px 0;align-items:baseline;font-size:14px}
+.accessList span{flex:none;color:var(--muted);font-size:13px;margin-right:24px}
+.accessList .ico{color:var(--muted);align-self:center}
+.accessList>div:first-child .ico{color:var(--green)}
+.afterChange{padding:11px 15px;background:#fff7e7;border-radius:11px;color:#8a561b;font-size:13px}
+@media(max-width:1080px){.transferPath{gap:7px}.transferNode{padding:12px}.transferNode h3{white-space:normal}.pagegrid{grid-template-columns:1.45fr 1fr}}
+@media(max-width:760px){
+ .transferPath{grid-template-columns:1fr;gap:6px}
+ .transferPath>.ico,.transferNode .linecap,.transferNode small{display:none}
+ .transferNode{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:10px 14px}
+ .transferNode h3{margin:0;font-size:14px}.transferNode span{font-size:11px}
+ .transferRead{padding:14px;margin-top:13px}.pagegrid{padding:11px;grid-template-columns:1.45fr 1fr;gap:14px}.transferRead h2{font-size:17px;margin:14px 0 9px}
+ .accessList span{margin-right:2px}.accessList>div{font-size:12px}.transferRead pre{font-size:12px}
+}
+
+
+.reviewEvidence{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:0 auto 32px;gap:4%;color:#34527b}
+.reviewEvidence>div{padding:5px 18px;border-left:2px solid #8babde}
+.reviewEvidence p{font-size:13.5px;line-height:1.72;margin-top:6px;color:#455e80}
+@media(max-width:760px){.reviewEvidence{grid-template-columns:1fr;gap:13px;margin:10px 7px 22px}.reviewEvidence p{font-size:13px;line-height:1.65}.decisionTitle .lite{padding-inline:8px;font-size:12px}}
+
+
+@media screen and (min-width:941px) and (min-height:831px) and (max-height:1050px){
+ .dashboard:has(.askCard){padding-block:22px 14px}
+ .dashboard:has(.askCard)>.dashhead{margin-bottom:14px}
+ .dashboard:has(.askCard)>.taskrow{padding-block:9px}
+ .dashboard:has(.askCard)>h3{margin-block:16px 6px}
+ .dashboard:has(.askCard)>.boardend{margin-top:12px}
+ .dashboard:has(.askCard)>.boardtabs{margin-top:12px}
+ .dashboard .askCard{padding:16px 22px}
+ .askCard .radioOptions{margin-block:9px}
+ .askCard .radioOptions label{padding-block:7px}
+}
+
+</style>
+</head>
+<body>
+<div id="review"></div>
+<dialog id="modal"></dialog>
+<div class="toast" role="status" aria-live="polite" id="notice"></div>
+<div id="paperRun"></div>
+<noscript>这是一个离线交互样机。请用支持 JavaScript 的浏览器打开，或阅读随附的分镜 PDF。</noscript>
+<script>'use strict';
+const windowOutline = 'M6 4.5h12a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2Z';
+const drawings = {
+  eye: { outline: 'M2.5 12S6 4.8 12 4.8 21.5 12 21.5 12 18 19.2 12 19.2 2.5 12 2.5 12Z', details:'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z' },
+  source: { outline: 'm7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18' },
+  copy: { outline: 'M6 8h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM8 8V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2' },
+  changes: { outline: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z', details: 'M9 9.5h6M12 6.5v6M9 16h6' },
+  agent: { outline: 'M4 9a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2ZM12 7V3M2 12v2m20-2v2M9 12v2m6-2v2' },
+  keyboard: { outline: 'M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM6 9h.3m3.6 0h.3m3.6 0h.3m3.6 0h.3M6 12h.3m3.6 0h.3m3.6 0h.3m3.6 0h.3M8 15.5h8' },
+  appearance: { outline:'M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10Z', details:'M18 2v6m-3-3h6' },
+  reply: { outline:'M10 5 3 11l7 6v-4h3c4 0 6 2 8 5 0-7-3-10-9-10h-2Z' },
+  skills: { outline: 'M5 4h4.5v2a2.5 2.5 0 0 0 5 0V4H19a1 1 0 0 1 1 1v4.5h-2a2.5 2.5 0 0 0 0 5h2V19a1 1 0 0 1-1 1h-5v-1.75a2 2 0 0 0-4 0V20H5a1 1 0 0 1-1-1v-5h1.75a2 2 0 0 0 0-4H4V5a1 1 0 0 1 1-1Z' },
+  check: { outline: 'm5.5 12.25 4.25 4.25L18.5 7.75' },
+  rounds: { outline: 'M4.75 5.75h.75m-.75 6.25h.75m-.75 6.25h.75M9 5.75h10.25M9 12h10.25M9 18.25h10.25' },
+  schedule: {
+    outline: 'M5.75 5h12.5a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5.75a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z',
+    details: 'M8 3.25v3.5M16 3.25v3.5M4.5 9.5h15M8.25 14.5l2.4 2.25 4.9-4.75',
+  },
+  goal: {
+    outline: 'M19.75 11.75A8 8 0 1 1 12.25 4.25M15.75 11.75a4 4 0 1 1-3.5-3.5',
+    details: 'm12 12 7.5-7.5M16 4.5h3.5V8',
+  },
+  globe: {
+    outline: 'M20 12A8 8 0 1 1 4 12a8 8 0 1 1 16 0Z',
+    details: 'M4.5 12h15M12 4.25c2.2 2.1 3.25 4.7 3.25 7.75S14.2 17.65 12 19.75c-2.2-2.1-3.25-4.7-3.25-7.75S9.8 6.35 12 4.25Z',
+    shade: true,
+    facet: 'M12 4.5A7.5 7.5 0 0 1 19.5 12h-4.25C15.25 9 14.2 6.6 12 4.5Z',
+  },
+  back: { outline: 'M10 6.25 4.25 12 10 17.75M4.5 12h15' },
+  forward: { outline: 'M14 6.25 19.75 12 14 17.75M4.5 12h15' },
+  compose: {
+    outline: 'M11.5 5H6.75a2 2 0 0 0-2 2v10.25a2 2 0 0 0 2 2H17a2 2 0 0 0 2-2V12.5',
+    details: 'm10 13.1 7.5-7.5a1.75 1.75 0 0 1 2.5 2.45l-7.5 7.5-3.5 1Zm6.35-6.35 2.45 2.45',
+    facet: 'm16.65 7.25 1.2-1.2a1.2 1.2 0 0 1 1.7 1.7l-1.2 1.2Z',
+  },
+  hand: {
+    outline: 'M8 12V6.5a1.5 1.5 0 0 1 3 0V5a1.5 1.5 0 0 1 3 0v1.5a1.5 1.5 0 0 1 3 0V8a1.5 1.5 0 0 1 3 0v6.75c0 3.4-2.65 5.75-6 5.75h-1.25a6.3 6.3 0 0 1-5.1-2.6l-3-4a1.6 1.6 0 0 1 2.45-2.05l.9 1Z',
+    details: 'M11 7v3.5M14 7v3.5M17 8.5V11',
+    shade: true,
+    facet: 'M12.5 12H19.5v2.5c0 3-2.1 5.15-5.1 5.45l-3-6.2Z',
+  },
+  smart: {
+    outline: 'M12 3.75c1 4.2 4.05 7.25 8.25 8.25-4.2 1-7.25 4.05-8.25 8.25-1-4.2-4.05-7.25-8.25-8.25 4.2-1 7.25-4.05 8.25-8.25Z',
+    shade: true,
+    facet: 'M12 4.5c1 3.8 3.7 6.5 7.5 7.5H12Z',
+  },
+  chat: {
+    outline: 'M6 5h12a2 2 0 0 1 2 2v7.25a2 2 0 0 1-2 2h-7.5l-5.25 3.5v-3.6a2 2 0 0 1-1.25-1.9V7a2 2 0 0 1 2-2Z',
+    shade: true,
+    facet: 'M12.75 5.5h5a1.75 1.75 0 0 1 1.75 1.75v2.25l-6.75 3Z',
+  },
+  folder: {
+    outline: 'M5.75 6h4.5l2 2h5.75a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7.75A1.75 1.75 0 0 1 5.75 6Z',
+    details: 'M4.5 10.75h15',
+    shade: true,
+    facet: 'M12 11.25h7.5v5a1.75 1.75 0 0 1-1.75 1.75h-9Z',
+  },
+  sidebar: {
+    outline: windowOutline,
+    details: 'M9.75 5v14',
+    shade: true,
+    facet: 'M6.5 5h3.25v14H6.5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z',
+  },
+  file: {
+    outline: 'M7.25 4h6.5L19 9.25v9a1.75 1.75 0 0 1-1.75 1.75h-10a1.75 1.75 0 0 1-1.75-1.75V5.75A1.75 1.75 0 0 1 7.25 4Z',
+    details: 'M13.75 4.5v3.25A1.5 1.5 0 0 0 15.25 9.25h3.25M9 13h6.5M9 16.25h4',
+    shade: true,
+    facet: 'm14.25 5.25 4 4h-2.75a1.25 1.25 0 0 1-1.25-1.25Z',
+  },
+  swarm: {
+    outline: 'M14.25 5.75a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Zm-6 12a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Zm12 0a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 0 1 4.5 0Z',
+    details: 'M12 8.25V12l-4.5 4.1m4.5-4.1 4.5 4.1',
+    shade: true,
+    facet: 'M12 4a1.75 1.75 0 0 1 0 3.5Z',
+  },
+  context: {
+    outline: 'm12 4 8 4-8 4-8-4Z',
+    details: 'm4.5 12 7.5 3.75L19.5 12m-15 4 7.5 3.75L19.5 16',
+    shade: true,
+    facet: 'm12 4.5 7 3.5-7 3.5Z',
+  },
+  settings: {
+    outline: 'M11.75 7.5a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm4 9a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z',
+    details: 'M4.25 7.5H8m4 0h7.75m-15.5 9H12m4 0h3.75',
+    shade: true,
+  },
+  history: {
+    outline: 'M5.35 7.75a8 8 0 1 1 0 8.5',
+    details: 'M4.75 4.5v4.25H9M12 8v4.25l2.75 1.75',
+  },
+  search: {
+    outline: 'M16.25 10.75a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z',
+    details: 'm14.85 14.85 4.4 4.4',
+    shade: true,
+    facet: 'M10.75 5.75a5 5 0 0 1 5 5h-5Z',
+  },
+  shield: {
+    outline: 'M12 4l7 2.75v4.75c0 3.5-2.75 6.45-7 8.5-4.25-2.05-7-5-7-8.5V6.75Z',
+    details: 'm8.75 11.75 2.2 2.2 4.3-4.3',
+    shade: true,
+    facet: 'm12 4.5 6.5 2.6v4.4c0 3.3-2.65 6.1-6.5 8Z',
+  },
+  plan: {
+    outline: 'M9 16.75v-.6c0-1.15-.6-1.9-1.35-2.7a6 6 0 1 1 8.7 0c-.75.8-1.35 1.55-1.35 2.7v.6Z',
+    details: 'M9.75 20h4.5',
+    shade: true,
+    facet: 'M12 4.1a5.45 5.45 0 0 1 4 9.05c-.75.8-1.45 1.6-1.5 3.1H12Z',
+  },
+  single: {
+    outline: 'M15.25 7.75a3.25 3.25 0 1 1-6.5 0 3.25 3.25 0 0 1 6.5 0Z',
+    details: 'M5.5 19v-.5a6.5 6.5 0 0 1 13 0v.5',
+    shade: true,
+    facet: 'M12 5a2.75 2.75 0 0 1 0 5.5Z',
+  },
+  plus: { outline: 'M12 5.5v13M5.5 12h13' },
+  pin: {
+    outline: 'M9.5 4.25h5a1.25 1.25 0 0 1 1.2 1.6l-.9 3a3 3 0 0 0 .2 2.1l1.1 2.1a.75.75 0 0 1-.65 1.1H8.55a.75.75 0 0 1-.65-1.1l1.1-2.1a3 3 0 0 0 .2-2.1l-.9-3a1.25 1.25 0 0 1 1.2-1.6Z',
+    details: 'M12 14.5v5.25',
+  },
+  archive: {
+    outline: 'M4.25 5.75h15.5a.75.75 0 0 1 .75.75v2.25a.75.75 0 0 1-.75.75H4.25a.75.75 0 0 1-.75-.75V6.5a.75.75 0 0 1 .75-.75Z',
+    details: 'M5.5 9.5v8.25c0 .4.35.75.75.75h11.5c.4 0 .75-.35.75-.75V9.5M9.75 13.25h4.5',
+  },
+  terminal: {
+    outline: 'M4.5 5.25h15a1.75 1.75 0 0 1 1.75 1.75v10a1.75 1.75 0 0 1-1.75 1.75h-15A1.75 1.75 0 0 1 2.75 17V7A1.75 1.75 0 0 1 4.5 5.25Z',
+    details: 'm7 9.25 3 2.75-3 2.75M12.5 14.75h4.25',
+  },
+  workbench: {
+    outline: windowOutline,
+    details: 'M10.5 5v14m.5-7h8.5',
+    shade: true,
+    facet: 'M6.5 5h4v14h-4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z',
+  }
+};
+const mark="<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1024 1024\" aria-hidden=\"true\" class=\"friendMark\"><g fill=\"currentColor\" transform=\"translate(989 -18) scale(-1 1) rotate(-13 497 530)\"><path d=\"M612 351H745Q857 351 857 463V611Q857 726 743 726H612V659H737Q790 659 790 606V469Q790 416 739 416H612Z\"/><path d=\"M182 262H672L668 788Q668 855 601 855H253Q186 855 186 788Z\"/><path d=\"M262 402V758M593 389V758\" fill=\"none\" stroke=\"var(--foam,white)\" stroke-width=\"40\" stroke-linecap=\"round\"/><path d=\"M427 495V758\" stroke=\"var(--foam,white)\" stroke-width=\"38\" stroke-linecap=\"round\"/><circle cx=\"483\" cy=\"370\" r=\"20\" fill=\"var(--foam,white)\"/><circle cx=\"505\" cy=\"433\" r=\"13\" fill=\"var(--foam,white)\"/><path d=\"M204 335C139 326 141 252 211 252 Q231 252 247 257C258 201 326 183 379 213C427 152 529 164 557 218C645 186 719 264 650 302Q615 321 546 307C475 293 427 297 407 347L396 384C384 428 335 424 332 385L330 350Q327 312 278 330Z\" stroke=\"currentColor\" stroke-width=\"39\" stroke-linejoin=\"round\" fill=\"var(--foam,white)\"/><path d=\"M214 212 C184 209 163 204 160 186 C155 164 177 155 193 166Q211 178 221 199Q227 214 214 212Z\"/><path d=\"M251 167C236 150 230 126 242 112C255 99 273 107 276 125Q278 144 266 166Q259 177 251 167Z\"/></g></svg>";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const paths={
+ arrow:'M12 19V5M5.5 11.5 12 5l6.5 6.5',
+ right:'m9 5 7 7-7 7',left:'m15 5-7 7 7 7',down:'m5 9 7 7 7-7',close:'m6 6 12 12M18 6 6 18',
+ wide:'M9 4H4v5M20 9V4h-5M4 15v5h5M15 20h5v-5',exit:'M4 9h5V4M15 4v5h5M9 20v-5H4M20 15h-5v5',
+ send:'M5 12h14m-6-6 6 6-6 6',open:'M9 6H5a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4M12 3h9v9M21 3 10 14',
+ cycle:'M3 6v5h5M3.5 11a8.6 8.6 0 1 1 1 5',edit:'m12 20 8 0M4 16l-1 5 5-1L20.5 7.5a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0ZM14 6l4 4',lines:'M4 6h16M4 12h10M4 18h13',dash:'M6 12h12',download:'M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4',
+ timer:'M12 21a9 9 0 1 0 0-18 9 9 0 1 0 0 18ZM12 7v5l3 2',
+ info:'M12 21a9 9 0 1 0 0-18 9 9 0 1 0 0 18ZM12 11v5m0-9v.3',lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+ confirm:'M21 12a9 9 0 1 1-9-9 9 9 0 0 1 9 9ZM8 12l2.8 2.8L16.5 9',
+ fork:'M6 4v12M6 18a2 2 0 1 1 0 .1M18 4a2 2 0 1 1 0 .1M6 4a2 2 0 1 1 0 .1M18 6v2a4 4 0 0 1-4 4h-4a4 4 0 0 0-4 4',
+ table:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 9h18M3 14h18M9 9v11M15 9v11',
+ bars:'M4 18v-4m6 4V6m6 12V9m5 9V4',collapse:'M4 4h16v16H4ZM10 4v16M7 9v6',
+ flag:'M6 21V4c5-5 9 4 14 0v10c-5 4-9-5-14 0',stack:'m3 7 9-4 9 4-9 4L3 7Zm0 5 9 4 9-4M3 17l9 4 9-4',
+ alert:'M12 9v4m0 3v.2M10.3 4a2 2 0 0 1 3.4 0L22 18a1.7 1.7 0 0 1-1.5 2.5h-17A1.7 1.7 0 0 1 2 18Z',
+ corner:'M20 5v8a3 3 0 0 1-3 3H4m5-5-5 5 5 5',stop:'M6 6h12v12H6Z',play:'m7 4 13 8-13 8z',
+ branch:'M6 4v5a3 3 0 0 0 3 3h8M6 9v7a3 3 0 0 0 3 3h8m-3-10 3 3-3 3m0 1 3 3-3 3',bookmark:'M6 3h12v18l-6-4-6 4Z',
+};
+function icon(name,size=17) {
+ const q=drawings[name]||{outline:paths[name]}; if(!q.outline)throw Error('icon '+name);
+ return `<svg aria-hidden="true" class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="${q.outline}"/>${q.details?'<path d="'+q.details+'"/>':''}</svg>`;
+}
+const btn=(text,action,cls='',attrs='')=>`<button type="button" class="${cls}" data-do="${esc(action)}" ${attrs}>${text}</button>`;
+const ib=(sym,label,action,cls='',size=17)=>btn(icon(sym,size),action,'ib '+cls,'title="'+esc(label)+'" aria-label="'+esc(label)+'"');
+const tag=(text,cls='')=>`<span class="tag ${cls}">${text}</span>`;
+const avatar=()=>`<div class="byline">${mark}<b>Friend</b></div>`;
+const line=(value,kind='')=>`<div class="line-info ${kind}">${value}</div>`;
+const money=n=>'¥'+n.toLocaleString('zh-CN');
+const orderData=[
+  {"id":"A101","product":"Paper","count":12,"price":5},
+  {"id":"A102","product":"Notebook","count":4,"price":16},
+  {"id":"A103","product":"Envelope","count":15,"price":2},
+  {"id":"A104","product":"Folder","count":9,"price":6}
+];
+const names=['打印纸','笔记本','信封','文件夹'];
+const orders=orderData.map(({id,product,count,price},i)=>({id,product,count,price,name:names[i],sum:count*price}));
+const sum=rows=>rows.reduce((a,b)=>a+b.sum,0);
+const total=sum(orders);
+const promptText='给报表助手加上 PDF 和 Excel 导出，原来的 CSV 也要能用。核对好再一起告诉我。';
+const reworkText='只在 PDF 第 2 页末尾加一行「本月合计」，第一页和 Excel 都别改。';
+const firstText='先把 PDF 做出来。';
+const onlyText='这版只做 PDF。';
+const scenes=[
+ ['out','看交付','点报告里的金额，核实它是从哪几笔订单算出来的。','用实际文件判断结果，觉得不对时直接指定要改哪一处。'],
+ ['give','交办一次','发送已经填好的委托。可以离开，也可以打开任务面板。','沿用已选项目。中途不需要你再说一次“继续”。'],
+ ['work','中途改向','在开发会话里试试“先做”或“只做”，观察测试范围。','只对相关会话生效。你可以随时切回 Personal。'],
+ ['pick','只问一次','点 Personal 旁的数字。一个问题影响两个分工，只需要答一次。','只暂停存在冲突的步骤，登录页和独立检查继续。'],
+ ['bad','发现差错','查看没有通过核对的工作表。看清哪些结果暂时不能用。','复核失败后先给依据，保留已确认的改动。'],
+ ['link','跨项目交接','两个同名项目之间只交一件。点两个工作台，看哪些内容曾经跨过去。','只有核对过的契约能交接。上游后来修改的草稿不会改写本次结果。'],
+ ['again','下次沿用','确认下次可以复用什么。交付、收件人与发送权限分开。','演示保存格式、准备草稿，以及回执丢失后为什么不会自动重发。']
+];
+const plans=[
+ {key:'A',title:'先看到可用成果',label:'交付与核对',scene:'out',why:'终报偶尔和文件说法不一致。让用户直接看到成品，点金额就能对回原始订单。',current:'已能归档按版本交付的文件，独立验收并保留失败与改动。',delta:'同窗打开成品。关键数字和页码跳到它们的来源，存疑时只修有问题的部分。',gate:'只有原件、计算与交付版本一致才展示「已核对」。缺一项就明确显示检查范围。',cost:'先做可复算的表格和 PDF 文本。自由写作不标成事实已核实。',tech:'交付归档保留来源文件版本、数据行和计算过程。预览只取本次获准的快照，检查结果绑定当前版。',avoid:'少一次用户下载后手工重算。'},
+ {key:'B',title:'只把必要的选择留给我',label:'静默托管',scene:'pick',why:'无须介入时，用户不必一直盯着任务。出现风险时，要知道不同选择各有什么后果。',current:'主对话保持安静，待办按决定计数。独立事项可分别续答。',delta:'一张卡里并排看原件与候选、哪些步骤还在继续，以及每个选项会改什么。',gate:'两分工同一问题只计 1。旧按钮不能覆盖刚改过的文件，重启后不重放操作。',cost:'首轮只覆盖可核实的本地文件冲突与缺资料。授权或外发另定。',tech:'复用决定编号、原请求与文件版本。只有仍有效的答复可以恢复对应步骤，迟到回执只作记录。',avoid:'争取把可自解的等待变成后台处理。'},
+ {key:'C',title:'在 Work 说一次就生效',label:'会话协作',scene:'work',why:'“先做”与“只做”的后果相差很大。用户要能看出谁已改口、谁还在用旧要求。',current:'可以在原会话插话，调整优先级或范围，并追踪开发和测试回执。',delta:'输入区只留一个主按钮。在同一窗口查改动与测试，跨项目时看清交出的文件、版本和权限。',gate:'优先不取消 Excel，缩围不丢用户代码。只在文件先可取时显示先交，不打断无关会话。',cost:'首轮只放当前交付相关的工具。不把 Personal 私人事项带入 Work。',tech:'读取同一执行会话与需求版本，分开记录已发出、已采用和已核验。右侧仅展示获准的文件和输出。跨项目只交指定快照，转交失败不能算整体成功。',avoid:'降低来回询问两个会话的成本。'},
+ {key:'D',title:'下次少交代一些',label:'复用与代办',scene:'again',why:'有些需求每周相同，有些决定每次都必须重新做。旧金额、旧收件人和旧权限尤其危险。',current:'可确认、停用与忘记范本，能记录本地草稿与模拟收件回执。',delta:'按需沿用版式和检查方法。每次重新读取资料，按本次授权准备草稿、核对收件。',gate:'更换来源重新核实，拒用旧格式当次生效。结果不明只核对，同一份不自动重发。',cost:'首轮只准备本地草稿。真实发送与前台接管需要另行决定。',tech:'把偏好来源与本次目录、文件、收件人和单次批准分开存。按实际回执更新交付，停用后新请求不读。',avoid:'避免复用一次性的事实与授权。'}
+];
+const states=['未选择','首轮','随后','暂缓'];
+const proposalKey='friend-next-review-v1';
+const emptyVotes=()=>({ranking:['A','B','C','D'],stage:{},note:{},common:''});
+let votes=emptyVotes(),saved=true;
+try{const x=JSON.parse(localStorage.getItem(proposalKey));if(x?.ranking?.slice().sort().join('')==='ABCD'&&x.stage&&x.note)votes=x}catch{saved=false}
+const restoreId=id=>scenes.some(x=>x[0]===id)?id:'out';
+function seed(id='out'){
+ const s={id,view:'chat',work:false,phase:'done',scope:'all',sync:true,revision:1,look:1,drawer:'file',file:'pdf',page:1,sub:'dev',editor:'code',decision:'',pending:false,
+  altered:false,showHistory:false,table:false,queued:false,workDraft:'',comment:'',draft:'',menu:false,checked:false,pause:false,sendMode:'local',retained:'',autoplay:false,
+  follow:true,record:true,format:true,checks:true,memory:false,refuse:false,delivery:'none',document:'',target:'报表助手',tab:'all',input:promptText,filters:'',tip:'',demoFocus:false,progress:0};
+ if(id==='give')Object.assign(s,{phase:'draft',drawer:'',draft:promptText});
+ if(id==='work')Object.assign(s,{work:true,phase:'running',drawer:'code',workDraft:''});
+ if(id==='pick')Object.assign(s,{work:true,phase:'decision',pending:true,drawer:'code',sub:'login',scope:'only',revision:2,look:2});
+ if(id==='bad')Object.assign(s,{phase:'failed',drawer:'audit',file:'sheet',page:2});
+ if(id==='link')Object.assign(s,{view:'transfer',drawer:'',linkPart:'to',changedSource:false});
+ if(id==='again')Object.assign(s,{view:'prefs',drawer:'',memory:false});
+ return s;
+}
+let S=seed(restoreId(location.hash.slice(1))), mode=location.hash==='#plan'?'plan':location.hash==='#choose'?'choose':'demo', full=false, collapsed=false, timers=[],noticeTimer;
+function cancelTimers(){for(const t of timers)clearTimeout(t);timers=[];S.autoplay=false}
+function later(cb,ms){timers.push(setTimeout(cb,ms))}
+const doing=()=>['running','check','partial','repair','revise'].includes(S.phase);
+const latest=()=>S.revision;
+const revised=()=>S.page===2 && S.document==='revised' && S.look===latest();
+const amber=()=>S.pending?'<span class="count" aria-label="待我处理 1">1</span>':'';
+const status=()=>S.pending?'待我处理':S.pause?'已暂停':({draft:'待交办',running:'执行中',check:'核对中',partial:'已交付一部分',repair:'修正中',revise:'局部修订中',done:'已完成',failed:'未通过核对',closed:'已结束'}[S.phase]);
+const scopeName=()=>S.scope==='only'?'只交 PDF':S.scope==='first'?'先交 PDF，保留 Excel':'PDF 和 Excel';
+const dot=(color='')=>'<i class="dot '+color+'"></i>';
+function fileIcon(type,sm=''){
+ const label=type==='pdf'?'PDF':type==='sheet'?'XLS':'CSV';
+ return `<span class="doc-icon ${type} ${sm}"><svg viewBox="0 0 36 42" aria-hidden="true"><path d="M6 1h15l10 10v25a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z" fill="currentColor" opacity=".1"/><path d="M6 1h15l10 10v25a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V5a4 4 0 0 1 4-4Z" stroke="currentColor" stroke-opacity=".35" fill="none"/><path d="M21 1v7a3 3 0 0 0 3 3h7Z" fill="currentColor" opacity=".65"/><rect x="0" y="19" width="30" height="15" rx="3" fill="currentColor"/><text x="15" y="30" text-anchor="middle" font-size="10" letter-spacing=".15" font-weight="750" fill="white">${label}</text></svg></span>`;
+}
+
+
+const selectedCount=()=>plans.filter(p=>votes.stage[p.key]).length;
+function reviewHeader(){
+ const modeBtn=(id,title)=>btn(title,'mode:'+id,'viewtab'+(id===mode?' active':''),'aria-pressed="'+(id===mode)+'"');
+ return `<header class="mast"><div class="mastbrand">${mark}<strong>Friend</strong><span class="mastsub">体验提案</span></div>
+ <nav class="modes" aria-label="评审方式">${modeBtn('demo','交互样机')}${modeBtn('plan','演进方案')}${modeBtn('choose','我的选择'+(selectedCount()?' · '+selectedCount():''))}</nav>
+ <div class="mastend"><span class="devtag">${dot('blue')}示例数据 · 尚未上线</span>${mode==='demo'?ib('wide','只看产品窗口','wide'):btn(icon('copy',15)+'导出意见','export','lite')}</div></header>`;
+}
+function sceneRail(){
+ return `<nav class="rail" aria-label="选择演示情境">${scenes.map(([id,title],i)=>btn('<span class="number">'+String(i+1).padStart(2,'0')+'</span>'+title,'scene:'+id,'railitem '+(id===S.id?'active':''),'aria-pressed="'+(S.id===id)+'"')).join('')}</nav>`;
+}
+function guide(){
+ let [,title,example,context]=scenes.find(q=>q[0]===S.id);
+ if(S.id==='out'&&S.drawer==='audit')example='逐行对比源数据和交付件。点一笔订单，核对它来自哪一行。';
+ if(S.id==='give'&&S.phase!=='draft')example=S.phase==='done'?'交办结束。没有追问、额外批准或中途聊天，最后只收到一份结果。':'你可以什么都不做。这里把执行时间缩短到十几秒。';
+ if(S.phase==='decision'&&!S.work)example='同一个问题只选一次。试试把原文件再改一次，看旧选择能否使用。';
+ if(S.id==='work'&&S.scope!=='all')example='到 Personal 面板看谁已采用新要求，也可以重新选择另一种改法。';
+ if(S.document==='revised')example='第二页新增合计，点击「对比修改」查看两版。原报告仍然能打开。';
+ if(S.pending&&S.work)example='还有一件事需要你决定。当前会话照常工作，点 Personal 旁的数字查看。';
+ if(S.phase==='done'&&['pick','work'].includes(S.id))example='助理已完成这次交办。回到主对话查看结果。';
+ if(S.phase==='failed')example='这份报表在验收时遇到差异。也可以打开真实错例的改进方案。';
+ if(S.view==='ledger')example='以真实错例重演。点来源行看为什么应当保留 35 件。';
+ if(S.view==='transfer')example='选择「接口组」或「页面组」检查实际交接内容。试试原件在交接后再次变化。';
+ if(S.view==='build')example='自动跟进只对有授权的项目生效。关闭后，已有的委托和交付会保留。';
+ if(S.view==='chapters')example='五行都在正文里，一键整段复制。验收说明和可复制内容分开。';
+ const extra=S.view==='transfer'&&!S.work?btn(S.changedSource?'恢复演示原件':'模拟上游又改了','changeSource','link'):S.pending&&!S.work&&['board','detail'].includes(S.view)?btn('模拟原件又变了','corrupt','link'):S.phase==='failed'&&!S.work&&S.view!=='ledger'?btn('复盘对账错例','ledger','link'):
+ doing()&&!S.pause?btn(S.autoplay?'定格演示':'继续演示',S.autoplay?'hold':'play','link')+(S.scope==='first'&&S.phase!=='partial'?btn('看阶段交付','stage','link'):btn('跳到结果','finish','link')):'';
+ const i=scenes.findIndex(q=>q[0]===S.id);
+ return `<footer class="guide"><div>${icon('hand',16)}<span>${example}</span></div><div class="row">${extra}${btn(icon('cycle',14)+'重置本段','reset','quiet')}${btn(i===scenes.length-1?'查看取舍':'下一场景'+icon('right',14),i===scenes.length-1?'mode:plan':'scene:'+scenes[i+1][0],'link')}</div></footer>`;
+}
+function appSidebar(){
+ const item=(sym,text,id,active=false,extra='')=>btn(icon(sym,17)+'<span>'+text+'</span>'+extra,id,'navitem '+(active?'active':''),'aria-current="'+(active?'page':'false')+'"');
+ const child=(id,name,signal,sub='')=>btn(`<span class="sidetext"><span>${name}</span>${sub?'<small>'+sub+'</small>':''}</span>${signal?dot(signal):''}`,'session:'+id,'treeitem '+(S.sub===id?'active':''));
+ return `<aside class="sidebar ${S.menu?'open':''}"><div class="controls"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>${ib('sidebar','收起侧栏','toggleSide')}</div>
+ <nav class="switch" aria-label="工作区">${btn('Work Agent','work','switcher '+(S.work?'picked':''))}${btn('Personal'+amber(),'personal','switcher '+(!S.work?'picked':''),'aria-label="Personal Agent'+(S.pending?' · 待我处理 1':'')+'"')}</nav>
+ ${S.work?`<div class="navgroup">${item('compose','新建会话','newwork')}${item('search','查找项目','find')}</div>
+ <div class="navlabel">本地项目</div><div class="project">${icon('folder',17)} <b>报表助手</b></div>
+ <div class="tree">${child('dev','开发报表导出',doing()?'blue':'','助理跟进')}${child('qa','独立测试',doing()?'sky':'','助理跟进')}${child('login','优化登录页','')}</div>
+ <div class="navhint">${icon('lock',14)}当前只显示项目会话</div>`:
+ `<div class="navgroup">${item('chat','主对话','chat',S.view==='chat')}${item('plan','任务面板','board',S.view==='board'||S.view==='detail',amber())}${item('archive','交付记录','archive',S.view==='archive')}</div>
+ <div class="navlabel">最近的委托</div><div class="recent">${S.phase==='draft'?'':btn(dot(S.pending?'amber':S.phase==='failed'?'red':doing()?'blue':'green')+'报表助手 · 订单导出','detail','recentItem '+(S.view==='detail'?'current':''))}${btn(dot('green')+'登录页 · 构建修复','build','recentItem '+(S.view==='build'?'current':''))}
+ ${btn(dot('green')+'视频 · 章节时间','chapters','recentItem '+(S.view==='chapters'?'current':''))}
+ ${btn(dot('green')+'物料 · 核对结算单','ledger','recentItem '+(S.view==='ledger'?'current':''))}
+ ${btn(dot('green')+'商品 · 跨项目交接','transfer','recentItem '+(S.view==='transfer'?'current':''))}</div>`}
+ <div class="spacer"></div>${S.work?'':item('bookmark','我的偏好','prefs',S.view==='prefs')}
+ <div class="sideend"><div class="row">${mark}<b>Friend</b></div>${ib('settings','样机选项','options')}</div></aside>`;
+}
+const pageTitles={chat:'主对话',board:'任务面板',detail:'订单导出',archive:'交付记录',prefs:'我的偏好',build:'登录页构建修复',draft:'发送前核对',ledger:'核对结算单',chapters:'新版章节时间',transfer:'商品字段与页面说明'};
+function appHeader(){
+ const title=S.work?({dev:'开发报表导出',qa:'独立测试',login:'优化登录页',new:'新会话'})[S.sub]:pageTitles[S.view];
+ const inTask=!S.work&&['detail','build','ledger','chapters','transfer'].includes(S.view);
+ const start=inTask?btn(icon('left',14)+'任务面板','board','crumb'):S.work?'<span class="crumb">'+icon('folder',15)+'报表助手</span>':S.view==='chat'?'<span class="crumb">个人助理</span>':'';
+ const previewable=['done','partial','failed','revise','repair'].includes(S.phase);
+ return `<header class="appbar"><div class="row"><span class="sideToggle">${ib('sidebar','显示侧栏','toggleSide')}${S.pending&&S.work?btn('Personal'+amber(),'personal','compactPending','aria-label="Personal 待我处理 1"'):''}</span>${start}${start?'<span class="slash">/</span>':''}<b>${title}</b></div>
+ <div class="row">${S.work?btn(icon('terminal',16)+'<span>终端</span>','dock:term','tool')+ib('workbench','查看改动','dock:code'):S.view==='chat'?btn(icon('history',15)+'<span>处理记录</span>','timeline','tool')+(previewable?ib('workbench',S.drawer?'收起预览':'打开预览','peek'):'' ):S.view==='prefs'?btn('代办草稿'+icon('right',14),'composeMail','link'):''}${ib('info','这页与现版有什么不同','delta')}</div></header>`;
+}
+function composer(work=false){
+ const active=doing()&&!S.pause && (!work||['dev','qa'].includes(S.sub));
+ const val=work?S.workDraft:S.draft;
+ const stop=active&&!val.trim();
+ const hint=work?'给当前会话补充要求…':S.phase==='draft'?'把想做的事交给 Friend…':'追问这份结果，或交代下一件事…';
+ return `<div class="composerzone"><div class="composer">
+ <textarea id="compose" rows="2" maxlength="600" placeholder="${hint}" aria-label="输入消息" spellcheck="false">${esc(val)}</textarea>
+ <div class="toolsline">${ib('plus','附加示例资料','attach','round',18)}${btn(icon('folder',15)+esc(S.target)+icon('down',12),work?'find':'project','tool')}
+ ${S.checked?btn('orders.json '+icon('close',12),'detach','tool chosen'):''}<span class="spacer"></span>
+ ${active?ib('timer','执行选项','sendOptions','',17):''}
+ ${btn(icon(stop?'stop':'arrow',19),stop?'pause':'send','submit '+(stop?'stopping':''),'id="send" aria-label="'+(stop?'停止当前执行':'发送')+'" title="'+(stop?'停止当前执行':'发送 · Enter')+'" '+(!stop&&!val.trim()?'disabled':''))}</div>
+ </div>${S.pause?`<div class="subcompose">已暂停 · 草稿已保存 ${btn('继续执行','resume','link')}</div>`:S.queued&&work?`<div class="subcompose">下一轮 · ${esc(S.queued)} ${btn('取回','recall','link')}</div>`:''}</div>`;
+}
+function renderWindow(){
+ let drawer=S.drawer;
+ if(!S.work&&!['chat','detail','archive','draft'].includes(S.view))drawer='';
+ const content=S.work?workPage():({chat:personal,board:boardPage,detail:taskPage,archive:archivePage,build:buildPage,prefs:prefsPage,draft:draftPage,ledger:ledgerPage,chapters:chapterPage,transfer:transferPage}[S.view])();
+ return `<div class="window ${collapsed?'collapsed':''} ${S.menu?'menuOpen':''} ${drawer?'hasDrawer':''}" aria-label="Friend 产品样机"><button aria-label="关闭导航" class="menuback" data-do="closeSide"></button>${appSidebar()}
+ <div class="room">${appHeader()}<div class="split"><div class="mainpane">${content}</div>
+ ${drawer?`<aside class="drawer ${S.work?'workdrawer':''}">${S.work?workDrawer():fileDrawer()}</aside>`:''}</div></div>
+ </div>`;
+}
+function render(){
+ const root=$('review');
+ const typing=document.activeElement?.id==='compose'?[document.activeElement.selectionStart,document.activeElement.selectionEnd,document.activeElement.scrollTop]:null;
+ root.className=(full&&mode==='demo'?'focus ':'')+mode;
+ root.innerHTML=reviewHeader()+(mode==='demo'?`<main class="experience">${sceneRail()}${renderWindow()}${guide()}</main>`:mode==='plan'?planPage():choosePage())+(full&&mode==='demo'?ib('exit','退出沉浸视图','wide','exitFocus',18):'');
+ if(mode==='demo'){
+  const active=root.querySelector('.railitem.active');if(active)active.parentElement.scrollLeft=active.offsetLeft-active.parentElement.offsetLeft-22;
+  document.querySelectorAll('[data-end]').forEach(n=>{n.scrollTop=n.scrollHeight});
+  const box=$('compose');
+  if(typing&&box&&box.checkVisibility?.({visibilityProperty:true})&&!$('modal').open){
+   box.focus({preventScroll:true});box.setSelectionRange(typing[0],typing[1]);box.scrollTop=typing[2];
+  }
+ }
+}
+
+
+function attachment(kind,sub,action='file:'+kind){
+ const current=S.file===kind&&S.drawer==='file'&&S.look===S.revision;
+ const name={pdf:'订单报告.pdf',sheet:'订单明细.xlsx',csv:'订单明细.csv'}[kind];
+ return btn(fileIcon(kind)+`<span class="attachtext"><b>${name}</b><small>${sub}</small></span>`+(current?'<span class="tinyblue">预览中</span>':'')+icon('right',15),action,'attach '+(current?'reading':''));
+}
+function filesList(only=false){
+ return `<div class="attachments">${attachment('pdf','2 页 · '+(S.document==='revised'?'修订版':S.selection==='copy'?'独立副本':'含分页小计'))}${only?'':attachment('sheet','4 笔订单 · 保留计算公式')}</div>`;
+}
+function mainReceipt(){
+ const only=S.scope==='only';
+ const title=S.document==='revised'?'第二页已加上合计':S.document==='corrected'?'金额已更正，复核通过':only?'PDF 已做好，Excel 草稿已保留':'两份报表都已核对';
+ return `<section class="answer">${avatar()}<h1>${title}</h1>
+ <p>${S.document==='revised'?'只改了 PDF 的第二页，第一页保持原样。':S.document==='corrected'?'原表把第一笔数量写成了 8，已按源文件改回 12。':only?'按你在 Work 的新要求，这次只交 PDF。':''}
+ 4 笔订单合计 ${btn(money(total),'dock:audit','numberLink')}，两页小计分别是 ¥124 和 ¥84。原有 CSV 导出正常。</p>
+ ${filesList(only)}
+ <div class="factline">${btn(icon('confirm',16)+'逐笔核对通过'+icon('right',13),'dock:audit','verified')}${btn(S.document==='revised'?'对比修改'+icon('changes',15):'查看记录'+icon('history',15),S.document==='revised'?'compare':'timeline','quiet')}</div>
+ <div class="replyactions">${(S.document==='revised'?btn(icon('history',15)+'原交付','old','lite'):btn(icon('edit',15)+'只改一处','edit','lite'))}${btn(icon('bookmark',15)+'下次沿用','prefs','lite')}</div></section>`;
+}
+function failureReceipt(){
+ return `<section class="answer">${avatar()}<h1>表格少了 ¥20，暂时不能交付</h1><p>原始订单合计 ¥208，表格只有 ¥188。第一笔的数量不一致，并且这份表格刚被其他人编辑过。我保留了两份内容。</p>
+ <div class="failed-box"><div>${icon('alert',18)}<b>未通过核对</b></div><p>订单 A101　·　原件 12 份，表格 8 份</p>
+ <div class="row">${btn('查看差异','dock:audit','lite')}${btn('查看已有文件','file:sheet','quiet')}</div></div>
+ <p class="fine">没有覆盖原表或发送文件。可在独立副本中修正并重新核验。</p>
+ <div class="replyactions">${btn('在副本修正','repair','primary')}${btn('查看处理记录','timeline','lite')}</div></section>`;
+}
+function personal(){
+ const first=S.phase==='draft';
+ const revise=S.phase==='revise';
+ const update=S.document==='revised'||revise;
+ const result=S.phase==='done'?mainReceipt():S.phase==='failed'?failureReceipt():'';
+ return `<section class="dialogue ${first?'initial':''}"><div class="chatScroll scroll" ${update?'data-end':''}>
+ <div class="innerchat">${first?`<div class="welcome">${mark}<h1>今天想交给我什么？</h1><p>已有项目就接着做。需要你拍板的事，留在任务面板。</p><div class="samplefile">${fileIcon('csv','small')}<span><b>报表助手</b><small>示例项目有 4 笔订单，已选为这次工作的目录。</small></span>${btn('看原件','source','link')}</div></div>`:
+ `<div class="day">今天　10:12</div>
+ <div class="bubble">${esc(S.input)}</div>
+ ${doing()||S.pending||S.pause?`<div class="under">${btn(dot('blue')+(S.pause?'已暂停':S.pending?'查看任务面板':'助理跟进中')+icon('right',13),'detail','trackLink')}</div>`:''}
+ ${update?`<div class="earlier">${btn(icon('history',15)+(S.scope==='only'?'原交付 · PDF':'原交付 · 两份文件')+icon('right',13),'old','quiet')}</div><div class="bubble">${esc(S.comment||reworkText)}</div>`:''}
+ ${result}
+ ${S.phase==='closed'?'<div class="earlier">这项委托已经停止。保留原有文件。</div>':''}
+ ${S.asked?`<div class="bubble">${esc(S.asked)}</div><div class="answer">${avatar()}<p>${S.phase==='done'?'订单核实完毕，已发布的版本可随时查看。':'当前只按已确认的范围工作。可以在任务面板查看进展。'}</p></div>`:''}`}
+ </div></div>${composer(false)}</section>`;
+}
+function graphic(){
+ return `<svg class="fold" viewBox="0 0 210 156" fill="none" aria-hidden="true">
+ <path d="M16 61 112 6l85 51-93 58z" fill="#b6d7ff"/>
+ <path d="M13 90 112 33l86 51-97 61z" fill="#7bc5ed"/>
+ <path d="M13 78 112 21l86 51-97 61z" fill="#2564cc"/>
+ <path d="M13 66 112 9l86 51-97 61z" fill="#0e3c95"/>
+ <path d="m13 66 88 55 30-55-43-25z" fill="#286ef2"/>
+ <path d="m13 66 56-54 62 54-30 55z" fill="#5a9cfb"/>
+ <path d="m13 66 56-54 32 109z" fill="#9fcfff"/>
+ <path d="M69 12 153 4l45 56-67 6z" fill="#3075f3"/>
+ <path d="m153 4-22 62-30 55 97-61z" fill="#1444af"/>
+ <path d="m20 91 81 52 88-55m-167-9 79 50 86-51" stroke="#fff" opacity=".65"/>
+ </svg>`;
+}
+function reportRows(list,byId=false){
+ return list.map((o,i)=>`<tr><td>${byId?o.id:o.name}</td><td>${o.count}</td><td>${money(o.price)}</td><td>${money(o.sum)}</td></tr>`).join('');
+}
+function reportPage(){
+ const p=S.page, part=orders.slice((p-1)*2,p*2);
+ return `<div class="pageart"><div class="pageline"><strong>Q I N G L A N　 /　青岚文具</strong><span>2026 . 11　/　0${p}</span></div>
+ <div class="papertitle"><h2>订单月报</h2><span>Monthly order report</span>${graphic()}</div>
+ <div class="monthly"><label>全月订单金额</label>${btn('¥ <strong>'+total+'</strong><span>.00</span>','dock:audit','paperamount','aria-label="核对 208 元的来源"')}</div>
+ <div class="bargraphic">${orders.map((o,i)=>`<div class="columnitem"><div class="chartbar ${part.includes(o)?'on':''}" style="--v:${o.sum/64}"><small>${o.sum}</small></div><span>${o.id}</span></div>`).join('')}</div>
+ <div class="tablewrap"><table><thead><tr><th>商品</th><th>数量</th><th>单价</th><th>金额</th></tr></thead><tbody>${reportRows(part)}</tbody></table></div>
+ <div class="totalstrip">本页小计 <strong>${money(sum(part))}.00</strong></div>
+ ${revised()?'<div class="added">本月合计 <b>¥208.00</b></div>':''}
+ <div class="paperfoot"><span>${S.selection==='keep'?(S.altered?'内部核对 · 仅财务':'仅供内部核对'):'青岚文具　/　订单明细'}</span><span>${S.selection==='copy'?'第 '+p+' 页 / 共 2 页':p+'　/　2'}</span></div></div>`;
+}
+function sheetPage(){
+ const bad=S.phase==='failed'||S.phase==='repair';
+ const data=orders.map((o,i)=>i===0&&bad?{...o,count:8,sum:40}:o);
+ return `<section class="sheetView"><div class="sheetTitle">${icon('table')}订单明细<span>工作表 1</span></div>
+ <div class="formula"><b>${S.cell||'E6'}</b><em>ƒx</em>${S.cell?'=C'+S.cell.slice(1)+'*D'+S.cell.slice(1):'=SUM(E2:E5)'}</div><table><thead><tr>${['','A','B','C','D','E'].map(s=>'<th>'+s+'</th>').join('')}</tr></thead><tbody>
+ <tr><th>1</th><td>订单</td><td>商品</td><td>数量</td><td>单价</td><td>金额</td></tr>
+ ${data.map((o,i)=>`<tr><th>${i+2}</th><td>${o.id}</td><td>${o.name}</td><td class="${bad&&!i?'cellbad':''}">${o.count}</td><td>${o.price}</td><td>${btn(o.sum,'cell:E'+(i+2),S.cell==='E'+(i+2)?'incell':'')}</td></tr>`).join('')}
+ <tr><th>6</th><td>合计</td><td></td><td></td><td></td><td>${btn(sum(data),'cell:',S.cell?'':'incell')}</td></tr>
+ </tbody></table><p class="fine">点击金额单元格查看公式。${bad?'第一行数量与原始订单不符。':''}</p></section>`;
+}
+function auditPage(){
+ const bad=S.phase==='failed'||S.phase==='repair', amount=bad?188:208;
+ return `<div class="audit scroll">
+ <div class="audithead ${bad?'mismatch':''}">${icon(bad?'alert':'confirm',22)}
+ <div><h2>${bad?'1 笔与原件不符':'4 笔金额全部一致'}</h2><small>来源　orders.json　·　${bad?'修正前':S.phase==='partial'?'阶段文件':S.look!==S.revision?'原交付':'当前版'}</small></div></div>
+ <div class="twonums"><div>原始合计<strong>¥208</strong></div><span>${bad?'≠':'='}</span><div>${bad?'表格合计':'报表合计'}<strong class="${bad?'red':''}">${money(amount)}</strong></div></div>
+ <h4>订单明细 <small>选择一笔查看出处</small></h4>
+ <div class="auditrows">${orders.map((o,i)=>btn(`<b>${o.id}</b><span>${o.count} × ${o.price}</span><strong>${money(o.sum)}</strong>${bad&&i===0?'<span class="red">表内 ¥40</span>':icon('check',15)}`,'row:'+i,(S.row||0)===i?'sel':'')).join('')}</div>
+ ${(()=>{const o=orders[S.row||0];return `<div class="original"><span>orders.json　·　第 ${(S.row||0)+2} 行</span><code>${o.id}  ${o.product}  × ${o.count}  @ ¥${o.price}</code></div>`})()}
+ ${bad?'<p class="fine">这份表里的 8 份应为 12 份。差额为 4 × ¥5。</p>':`<p class="fine">已对照原始数量、单价与导出值。金额相符不能证明页面上每个字都清晰可见。</p>`}
+ <div class="row">${btn(icon('source',15)+'查看原件','source','lite')}${btn('看文件','dock:file','link')}</div></div>`;
+}
+function fileDrawer(){
+ const pdf=S.file==='pdf';
+ const checked=S.drawer==='audit';
+ return `<div class="drawerbar"><div class="row">${fileIcon(S.file,'mini')}<b>${pdf?'订单报告.pdf':'订单明细.xlsx'}</b>${S.look!==S.revision&&S.phase==='done'?tag('历史版本','orange'):''}</div>${ib('close','关闭预览','hide')}</div>
+ <div class="tabsline">${btn('预览','dock:file',checked?'':'on')}${btn('逐笔核对','dock:audit',checked?'on':'')}
+ <span class="spacer"></span>${['partial','revise','repair'].includes(S.phase)?tag(S.phase==='partial'?'阶段文件':S.phase==='revise'?'修订前':'原件未通过','orange'):S.phase==='failed'||S.phase==='repair'?tag('未通过','orange'):btn('第 '+S.look+' 版'+icon('down',12),'versions','quiet')}</div>
+ ${checked?auditPage():`<div class="paperarea scroll">${pdf?reportPage():sheetPage()}</div>
+ <div class="papercontrols">${pdf?`<div class="row">${ib('left','上一页','page:1',S.page===1?'inactive':'',16)}<span>${S.page} / 2</span>${ib('right','下一页','page:2',S.page===2?'inactive':'',16)}</div>`:btn('核对来源','dock:audit','link')}
+ <span class="spacer"></span>${btn(icon('wide',14)+'放大','enlarge','quiet')}${pdf&&S.phase==='done'&&S.revision===S.look&&S.document!=='revised'?btn(icon('edit',14)+(S.page===2?'改第二页':'指定修改'),'edit','lite'):''}</div>`}
+ `;
+}
+
+function boardPage(){
+ const show=tab=>S.tab==='all'||S.tab===tab;
+ const running=doing()||S.pending;
+ const recent=!S.pending&&S.phase!=='draft';
+ return `<section class="dashboard scroll"><div class="dashhead"><div><h1>任务面板</h1><p>${S.pending?'需要你做 1 个决定。其他工作照常进行。':doing()?'助理正在继续，不需要你回复。':'现在没有需要你处理的事。'}</p></div>${btn(icon('plus',16)+'交办','scene:give','lite')}</div>
+ ${S.pending?decisionCard():''}
+ <div class="tabsline boardtabs">${[['all','全部'],['active','进行中'],['done','已结束']].map(([t,l])=>btn(l,'filter:'+t,S.tab===t?'on':'')).join('')}</div>
+ ${recent&&show(running?'active':'done')?taskRow('detail','报表助手 · 订单导出',scopeName()+'　·　'+(S.phase==='partial'?'PDF 可先查看':status()),running?'blue':S.phase==='failed'?'red':'green',status()):''}
+ ${show('done')?taskRow('build','登录页 · 构建修复','独立排查并重新构建，原会话未被打断','green','已恢复'):''}
+ ${show('done')?taskRow('transfer','商品 · 跨项目交接','从接口组到页面组，只交了一份文件','green','已完成'):''}
+ ${S.tab==='active'&&(!running||S.pending)?'<p class="empty">没有其他进行中的任务。</p>':''}
+ <div class="boardend">${icon('lock',14)}只跟进你授权的项目。回到主对话不会重发委托。</div></section>`;
+}
+function taskRow(action,title,detail,color,state){
+ return btn(`<span class="statusspot ${color}">${icon(color==='green'?'confirm':color==='red'?'alert':'rounds',21)}</span><span class="taskcopy"><b>${title}</b><small>${detail}</small></span><span class="smallstate">${state}</span>${icon('right',16)}`,action,'taskrow');
+}
+function decisionCard(){
+ const choices=[['keep','保留我的页脚','继续导出，不把候选页脚写进原文件。'],['copy','另存独立版本','保留原模板，新文件单独测试。'],['stop','结束这次导出','原件与候选都保留，不再执行。']];
+ return `<div class="askCard"><div class="asktop">${tag('待我处理 · 1','orange')}<span>订单导出　/　开发和测试共用</span></div>
+ <h2>页脚刚被改过，使用哪一版？</h2>
+ <p>你的改动和助理改在同一行。写回已暂停，订单金额仍在核对。</p>
+ <div class="beforeafter"><div><small>你的文件　template.ts</small><b>${S.altered?'内部核对 · 仅财务':'仅供内部核对'}</b></div>
+ <div><small>助理保留的候选</small><b>第 1 页 / 共 2 页</b></div></div>
+ ${S.altered?'<p class="warning">原件又有变化。上一次选择已作废，请按上面的新内容决定。</p>':''}
+ <div class="radioOptions">${choices.map(([id,title,meta])=>`<label><input type="radio" name="decision" value="${id}" ${id===S.decision?'checked':''}><span><b>${title}</b><small>${meta}</small></span></label>`).join('')}</div>
+ <div class="between wrapgap">${btn('在 Work 查看差异'+icon('open',13),'conflictWork','quiet')}${btn(S.decision==='stop'?'确认结束':'确认并继续','resolve','primary','id="resolve" '+(S.decision?'':'disabled'))}</div></div>`;
+}
+function taskPage(){
+ const done=S.phase==='done', bad=S.phase==='failed';
+ if(S.phase==='draft')return boardPage();
+ const name=scopeName();
+ const active=doing();
+ return `<section class="dashboard scroll"><div class="dashhead"><div><div class="eyebrow">报表助手　/　第 ${S.revision} 版</div><h1>订单导出</h1></div>${tag(status(),done?'green':bad||S.pending?'orange':'blue')}</div>
+ ${S.pending?decisionCard():`<div class="scopeHero"><h2>${name}</h2>
+ <p>${S.pause?'已暂停，不会自动重启。':S.phase==='partial'?'PDF 已归档，可先查看。Excel 仍会继续，全部完成后一起汇报。':bad?'表格总额与源文件差 ¥20，未验收。':S.phase==='closed'?'你已结束本次操作，保留了文件。':done?'按当前要求核对完毕。打开主对话查看原交付。':!S.sync?'开发已经采用新要求。测试尚未确认，旧版测试不会用于结案。':S.scope==='only'?'开发和测试都改为 PDF，Excel 草稿保留。':S.scope==='first'?'开发和测试都已把 PDF 放在前面。Excel 仍在验收清单中。':'先生成样例，独立测试会按交付文件重新核对。'}</p>
+ ${S.retained?line(esc(S.retained),'good'):''}
+ ${S.phase==='partial'?attachment('pdf','先交文件 · 尚未整体验收'):''}
+ <div class="row wrapgap">${done?btn('打开唯一终报'+icon('right',15),'chat','primary'):bad?btn('核实差额','chat','primary'):S.pause?btn('继续执行','resume','primary'):active?btn(icon('timer',15)+'暂停任务','pause','lite'):''}${btn('查看原始要求','timeline','quiet')}</div></div>`}
+ <h3>相关会话 <small>2</small></h3>
+ ${taskRow('session:dev','开发报表导出',S.scope==='only'?'保留 Excel 草稿，仅交 PDF':S.scope==='first'?'先交 PDF，继续做 Excel':'PDF、Excel 与原有 CSV',done?'green':'blue',S.pending?'写回暂停':S.pause?'已暂停':done?'已交付':bad?'待修正':!active?'已结束':'已采用')}
+ ${taskRow('session:qa','独立测试',!S.sync?'还在检查上一版，旧结果不能用于结案':S.scope==='only'?'PDF 和 CSV 回归':'两种导出与 CSV 回归',done?'green':!S.sync||bad?'red':'blue',S.pause?'已暂停':done?'已核验':bad?'不一致':!S.sync?'待采用':S.pending?'核对金额':!active?'已结束':'已采用')}
+ <div class="boardend">${icon('lock',14)}点击会话进入 Work。打开会话不会改变负责人或授权。</div></section>`;
+}
+function archivePage(){
+ return `<section class="dashboard scroll"><div class="dashhead"><div><h1>交付记录</h1><p>文件按交付时保存的版本打开。</p></div></div>
+ ${S.phase==='done'?taskRow('chat','订单导出 · 第 '+S.revision+' 版',S.document==='revised'?'仅修订 PDF 第 2 页':scopeName(),'green','已核验'):''}
+ ${S.document==='revised'?taskRow('old','订单导出 · 原交付','首次交付的 PDF 与表格','green','历史版本'):''}
+ ${S.phase==='failed'||S.document==='corrected'?taskRow('beforefix','订单导出 · 待核对版本','合计相差 20 元，保留原表','red','未通过'):''}
+ ${taskRow('build','登录页构建','已复核修复后的版本','green','已恢复')}
+ <div class="boardend">${icon('history',14)}旧文件保留历史标签。已有交付只保留一份终报。</div></section>`;
+}
+function buildPage(){
+ return `<section class="dashboard scroll"><div class="dashhead"><div><div class="eyebrow">报表助手　/　来自 Work</div><h1>登录页构建已恢复</h1></div>${tag('已核实','green')}</div>
+ <p>独立排查会话找到了导入路径问题。原会话保持在上次编辑的位置，其他工作照常进行。</p>
+ ${steps([['发现构建失败','登录页无法找到表单组件。'],['单独排查','只查看本次报错的源文件，沿用项目已有权限。'],['同一版复验通过','已按修正后的版本重跑原构建，保留输出。']])}
+ <div class="row wrapgap">${btn('回到原会话'+icon('open',14),'session:login','primary')}${btn(S.follow?'暂停后续跟进':'启用后续跟进','follow','lite')}</div>
+ <p class="fine">${S.follow?'如果文件在复验前再次变化，先核对新版本，不将他人的修正归到旧建议。':'以后不再对新故障主动开会话。已有的委托和历史保留。'}</p></section>`;
+}
+function steps(items){return '<div class="steps">'+items.map(([name,txt,label])=>`<div class="step"><i class="${label||''}"></i><div><b>${name}</b><p>${txt}</p></div></div>`).join('')+'</div>'}
+function workPage(){
+ const login=S.sub==='login',test=S.sub==='qa',blank=S.sub==='new'||S.phase==='draft'&&!login;
+ const changed=S.scope!=='all', completed=S.phase==='done';
+ const goal=test?'独立核对导出文件与原始订单，保留 CSV 回归。':'为报表助手增加 PDF 和 Excel 导出，保留 CSV。';
+ const update=S.scope==='only'?'这版只交 PDF。Excel 的已有工作会保留。':'PDF 会先交，Excel 仍在本次交付范围。';
+ return `<section class="dialogue workchat"><div class="chatScroll scroll" data-end><div class="innerchat">${blank?`<div class="welcome">${icon('folder',32)}<h2>报表助手</h2><p>这个窗口用来接着做项目工作。先从 Personal 发出示例委托。</p>${btn('去交办','scene:give','primary')}</div>`:
+ login?`<div class="day">今天　09:48</div><div class="bubble">调整登录表单的对齐方式，再跑一遍构建。</div><div class="answer">${avatar()}<h2>登录表单已对齐</h2><p>构建时发现引用路径有误，已单独排查并完成复验。</p>${btn(icon('terminal')+'查看构建输出','dock:term','lite')}</div><div class="worknote">${icon('lock',15)}已按项目授权单独复验，没有修改登录逻辑。</div>`:
+ `<div class="day">来自助理　·　报表助手</div><div class="bubble mutedbubble">${goal}</div>
+ <div class="answer">${avatar()}<p>${test?'已读取 4 笔订单。将分别检查文件格式、两页小计和合计。':'已保留原有 CSV 的导出路径，Excel 部分也已单独保存。'}</p>${btn(icon('source')+(test?'export.test.ts':'export.ts')+' <span class="addedtext">+ '+(test?'12':'8')+'</span> '+icon('right',14),'dock:code','codejump')}</div>
+ ${changed?`<div class="bubble">${esc(S.scope==='only'?onlyText:firstText)}</div>
+ <div class="answer"><p>${!S.sync&&test?'当前测试仍在上一版，尚未采用新要求。':S.pending?'已保留发生冲突的文件。文件核对仍可继续。':update}</p></div>`:''}
+ <div class="worknote">${icon('branch',15)}<div>${completed?'本次工作已结束':S.pause?'本轮暂停':test&&!S.sync?'上版检查暂不采用':'本会话 · 第 '+S.revision+' 版'}　·　${test&&!S.sync?'两种格式':scopeName()}</div></div>
+ ${!S.pending&&(!test||S.sync)?`<div class="quick"><small>试着改变交付要求</small>${btn('先做 PDF','first','lite '+(S.scope==='first'?'sel':''))}${btn('只做 PDF','only','lite '+(S.scope==='only'?'sel':''))}</div>`:''}`}</div></div>
+ ${login?`<div class="privacyfoot">${btn('查看排查经过','build','lite')}</div>`:blank?'':composer(true)}</section>`;
+}
+
+
+function workDrawer(){
+ const login=S.sub==='login',qa=S.sub==='qa';
+ const file=login?'login.tsx':qa?'export.test.ts':'export.ts';
+ const branch=S.scope==='only',pending=S.pending&&!login;
+ const seqa=qa&&!S.sync;
+ const lines=login?['  import { useState } from "react"','- import Form from "./form"','+ import Form from "./Form"','  ','  export function Login() {','    return <Form align="left" />','  }']:qa?[
+ '  test("订单合计", () => {','+   expect(totals).toEqual([124, 84])','+   expect(sum).toBe(208)','  })','  ','  test("导出文件", async () => {','    await verify("csv")','+   await verify("pdf")',(branch&&!seqa?'-':'+')+'   await verify("xlsx")','  })']:pending?[
+ '  function footer(page, pages) {','-   return ""','  // 你刚保存的内容','+   return "'+(S.altered?'内部核对 · 仅财务':'仅供内部核对')+'"','  // 候选仍在独立副本','!   return formatPage(page, pages)','  }']:['  import { orders } from "./data"','  import { writeCsv } from "./csv"','+ import { writePdf } from "./pdf"',(branch?'-':'+')+' import { writeXlsx } from "./xlsx"','  ','  export async function run() {','    await writeCsv(orders)','+   await writePdf(orders)',(branch?'-':'+')+'   await writeXlsx(orders)','  }'];
+ const output=login?['$ make build','src/login.tsx:2','Cannot find module "./form"','','找到了 ./Form.tsx','修正导入路径，按原命令复验','✓ build passed']:['$ npm run test:export','✓ 4 笔金额，合计 ¥208','✓ CSV 导出回归',S.pending?'… 等待页脚选择':S.phase==='done'?'✓ PDF 两页可见':'… PDF 分页核验',S.scope==='only'?'  XLSX 本版不参与':S.phase==='done'?'✓ Excel 两页小计':'… Excel 公式核验',S.phase==='done'?'✓ 本次测试通过':'  尚未完成'];
+ const active=S.drawer;
+ return `<div class="drawerbar"><b>${login?'登录表单':pending?'共用页脚':'报表导出'}</b>${ib('close','关闭工作区侧栏','hide')}</div>
+ <div class="tabsline">${[['code','改动'],['term','终端'],['range','范围']].map(([key,value])=>btn(value,'dock:'+key,active===key?'on':'')).join('')}</div>
+ <div class="scroll workfiles">
+ ${active==='code'?`<div class="filetitle">${icon('source',15)} <b>${pending?'template.ts':file}</b> <span class="spacer"></span><small>本次改动节选</small></div>
+ <div class="codearea">${lines.map((l,i)=>`<div class="codeLine ${({'+':'pos','-':'neg','!':'warnline'})[l[0]]||''}"><span>${16+i}</span><code>${esc(l)}</code></div>`).join('')}</div>
+ <div class="codenote">${icon('info',15)}<span>${login?'保留了表单布局与文案。':pending?'两份内容尚未合并，原件未覆盖。':branch?'Excel 暂不参与这一版，已有代码保留在草稿。':'CSV 导出保持原样。所有示例改动只在样机中展示。'}</span></div>`
+ :active==='term'?`<div class="terminal"><div>${icon('terminal')}<span>${login?'build':'test:export'}　·　示例输出</span></div>${output.map(l=>`<code class="${l.includes('✓')?'ok':l.includes('Cannot')?'bad':''}">${esc(l)||'&nbsp;'}</code>`).join('')}</div>`
+ :`<div class="scopeinfo"><div class="eyebrow">本会话的要求</div><h2>${login?'调整登录表单':seqa?'上一版 · PDF 和 Excel':scopeName()}</h2>
+ ${steps(login?[['你的要求','检查表单对齐，不调整登录逻辑。'],['复验','登录页已按原命令重新构建。']]:[
+ ['原委托','新增 PDF 和 Excel，保留 CSV。'],
+ ...(S.scope!=='all'?[[S.scope==='only'?onlyText:firstText,seqa?'等待本会话采用。':branch?'Excel 移出本版，保留已有工作。':'先交可用 PDF，随后继续做表格。',seqa?'wait':'']]:[]),
+ ['本会话验收',qa?'核对导出格式、原始明细与回归结果。':'每份文件都要和本版要求对应。']])}</div>`}
+ </div>
+ <div class="docktail">${login?btn('查看构建过程','build','link'):btn(S.pending?'去 Personal 做决定':'在 Personal 查看本次委托','detail','link')}${icon('open',14)}</div>`;
+}
+function toggle(label,hint,key,value){
+ return `<label class="switchrow"><span><b>${label}</b><small>${hint}</small></span><input type="checkbox" data-key="${key}" role="switch" ${value?'checked':''} aria-label="${label}"><i></i></label>`;
+}
+function prefsPage(){
+ return `<section class="dashboard scroll"><div class="eyebrow">报表助手　/　来自这一次交付</div><div class="dashhead"><div><h1>下次还这样做吗？</h1><p>只在你下次主动交办同类报告时使用，可以随时改口。</p></div>${S.memory?tag(S.refuse?'本次不用':'已记住','green'):tag('尚未记住')}</div>
+ <div class="prefsgrid"><div><h3>可以沿用</h3>
+ ${toggle('报告格式','两页明细和分页小计。','format',S.format)}
+ ${toggle('核对方法','逐笔重算，新文件重新检查。','checks',S.checks)}
+ <h3>不会沿用</h3><p class="fine">${icon('lock',14)} 订单数据、项目权限和收件人不会从上一次继承。没有定时任务，也不会自动外发。</p>
+ <div class="row wrapgap">${btn(S.memory?'保存更改':'记住选中项','remember','primary',!S.format&&!S.checks?'disabled':'')}${S.memory?btn('忘记这条偏好','forget','quiet danger'):''}</div></div>
+ <div class="examplepaper"><div class="eyebrow">下次交办示例</div>
+ <h2>“做一下本月的订单报告。”</h2>
+ <div class="miniPaper">${graphic()}<b>订单月报</b><small>本月订单金额</small><strong>待重新读取</strong><span></span><span></span></div>
+ <p>${!S.memory?'勾选并记住后才会生效。':S.refuse?'本次按新要求执行，以后仍保留所选设置。':(S.format?'沿用版式。':'不限定版式。')+(S.checks?'重新逐笔核对。':'不附加特殊检查。')}</p>
+ ${S.memory?btn((S.refuse?'恢复选中偏好':'仅这次不沿用'),'decline','lite'):''}
+ </div></div>
+ <div class="callout"><div><b>想把报告发给同事？</b><p>先看准备好的内容，以本次接收对象为准。</p></div>${btn('体验代办'+icon('right',14),'composeMail','link')}</div>
+ </section>`;
+}
+function draftPage(){
+ const lost=S.delivery==='unknown',sent=S.delivery==='sent';
+ return `<section class="dashboard scroll"><div class="eyebrow">隔离演示　/　只在此页模拟</div>
+ <div class="dashhead"><div><h1>${lost?'尚不能确认收件':sent?'已核对模拟收件记录':'本次发送草稿'}</h1>
+ <p>${lost?'操作已经发出，暂时没收到回执。先核对，不再发一次。':sent?'同一份内容只有一条模拟收件记录。没有实际外发。':'接收对象与这份内容只适用于本次。'}</p></div>${tag(sent?'已核对':lost?'待核对':'未发出',sent?'green':lost?'orange':'')}</div>
+ <div class="mailcard"><p><span>接收对象</span><b>财务协作组</b>　·　模拟收件箱</p><p><span>主题</span>11 月订单报告</p>
+ <p>本月订单已核对，共 4 笔，合计 208 元。两页明细和分页小计见附件。</p>
+ ${attachment('pdf','这次选中的交付版本')}</div>
+ <div class="row wrapgap">${sent?btn('查看核对依据','mailproof','lite'):lost?btn('只核对，不重发','reconcile','primary'):btn('模拟投递','simulate','primary')}
+ ${S.delivery==='none'?btn('模拟回执丢失','lose','lite'):''}${btn('返回偏好','prefs','quiet')}</div>
+ <p class="fine">${icon('lock',14)} 所有按钮只改变样机状态。未连接真实应用，不会触发键鼠或发送消息。</p></section>`;
+}
+
+function chapterPage(){
+ return `<section class="dashboard prosepage scroll"><div class="eyebrow">只读任务　/　交付记录　/　第 1 版</div>
+ <div class="bubble">给我一份新版章节时间，回在这儿，我要直接贴进视频。</div>
+ <div class="answer">${avatar()}<h1>五行时间表已经排好</h1>
+ <p>移除了「到场」和「收尾」，下面只保留可以直接粘贴的正文。</p>
+ <div class="deliverText"><div class="between"><b>视频章节</b>${btn(icon('copy',15)+'复制正文','copyChapters','lite')}</div>
+ <pre id="chapterCopy">00:00 撤展准备
+00:20 入口
+00:23 布景
+01:11 门廊
+02:11 工作台</pre></div>
+ <details class="quoted"><summary>查看本次依据和删除名</summary>
+ <p>原片删除 00:23 至 00:37 以及 01:25 至 01:48 两段，共 37 秒。入口早于首个删段。门廊和工作台的原始时间分别为 01:48、02:48，各减 37 秒。</p></details></div>
+ <p class="fine">体验提案 · 按 RC29 的 W4 合成任务演示。实际终报遗漏三行，这里展示希望用户最终直接拿到的内容。</p>
+ </section>`;
+}
+function ledgerPage(){
+ const fixed=S.bill==='fixed';
+ return `<section class="dashboard ledger scroll">
+ <div class="eyebrow">真实错例重演　/　物料对账　/　RK661</div>
+ <div class="dashhead"><div><h1>${fixed?'保留原版的 35 件':'为什么不能把 35 件改成 33 件？'}</h1>
+ <p>实际复测中，初稿正确，复核时却被改错。下方演示建议的核对方式。</p></div>${tag(fixed?'依据已匹配':'修订暂不采用',fixed?'green':'orange')}</div>
+ <div class="ledgercompare">
+ <div><div class="between"><span>首次生成</span>${icon('confirm',18)}</div><strong>35 <small>件</small></strong><span>应付 ¥897.54</span></div>
+ <div><div class="between"><span>复核建议</span>${icon('alert',18)}</div><strong>33 <small>件</small></strong><span>少计 ¥61.98</span></div>
+ </div>
+ <div class="billline"><div><b>差异在 RK-28 · 指引桌牌</b><p>原件正式签收 5 件，没有确认退回。这次建议写成 3 件，找不到对应的扣减记录。</p></div>${btn(S.billRows?'收起原始行':'定位原始行', 'billRows','lite')}</div>
+ ${S.billRows?`<div class="billgrid"><div>仓库验收流水　·　已筛选 RK-28</div>
+ <table><tbody><tr><th>原始行</th><th>批次</th><th>记录类型</th><th>数量</th><th>本批</th></tr>
+ <tr><td>2</td><td>RK661-补</td><td>正式签收</td><td>5</td><td>排除</td></tr>
+ <tr class="match"><td>5</td><td>RK661</td><td>正式签收</td><td>5</td><td>计入</td></tr>
+ <tr><td>9</td><td>RK661</td><td>待验</td><td>1</td><td>排除</td></tr></tbody></table>
+ <p>净收 13 + 17 + 5 = 35 件。少计的 2 件 × ¥30.99 = ¥61.98。</p></div>`:''}
+ <div class="billresult">${icon('shield',20)}<div><b>${fixed?'使用有来源的一版，重新核对其余列':'助理先复核，暂不覆盖原表'}</b>
+ <p>${fixed?'应付 ¥897.54，预付 ¥75.86，未付 ¥821.68。保留修订记录供回查。':'原件能明确判断时自动按依据纠正。只有依据冲突或需要改你的文件时才请你选择。'}</p></div></div>
+ <div class="row wrapgap">${btn(fixed?'重看争议':'演示自动复核结果',fixed?'bill:review':'bill:fixed','primary')}${btn('查看另一类内容交付','chapters','link')}</div></section>`;
+}
+
+
+function transferPage(){
+ const from=S.linkPart==='from',sending=S.linkPart==='sent',changed=S.changedSource;
+ const item=(key,iconName,head,group,name,sub)=>btn(`<div class="linecap">${icon(iconName,17)}${head}</div>
+  <h3>${group}</h3><span>${name}</span><small>${sub}</small>`,'transferPart:'+key,'transferNode '+(S.linkPart===key?'selected':''),'aria-pressed="'+(S.linkPart===key)+'"');
+ return `<section class="dashboard transfer scroll"><div class="eyebrow">项目交接　/　本人委托　/　2 个工作台</div>
+ <div class="dashhead"><div><h1>页面用的是哪一份价格？</h1>
+ <p>页面组使用了已核对的第 1 版，商品原价为 <b>¥357.24</b>。只交出了一份文件。</p></div>${tag('已交付','green')}</div>
+ <div class="transferPath">
+ ${item('from','folder','来源项目','接口组 / 工作台','contract.json',changed?'交付后又有编辑':'第 1 版 · 已核对')}
+ ${icon('send',19)}
+ ${item('sent','lock','仅此文件','交接记录','contract.json','第 1 版 · 1 份')}
+ ${icon('send',19)}
+ ${item('to','folder','接收项目','页面组 / 工作台','page.md','第 1 版 · 已核对')}
+ </div>
+ <div class="transferRead">
+ <div class="between"><div class="row">${icon(sending?'lock':'file',18)}<b>${from?'contract.json　·　已交付版':sending?'页面组能看到什么':'page.md　·　交付正文'}</b></div>${tag('只读')}</div>
+ ${from?`<pre>{
+  "field": "retailPrice_084efbc2",
+  "label": "商品原价",
+  "unit": "CNY",
+  "example": 357.24
+}</pre>`:sending?`<div class="accessList"><div>${icon('confirm',16)}<span>已交接</span><b>contract.json　·　第 1 版</b></div>
+ <div>${icon('lock',16)}<span>未交接</span><b>原始说明、其他文件、接口组会话</b></div><div>${icon('lock',16)}<span>未开放</span><b>接口组目录及其后续改动</b></div></div>`:`<h2>商品页面字段说明</h2>
+ <div class="pagegrid"><div><small>字段名</small><code>retailPrice_084efbc2</code></div><div><small>中文名称</small><b>商品原价</b></div><div><small>单位</small><b>CNY</b></div><div><small>示例值</small><b>357.24</b></div></div>`}
+ <div class="traceLine">${icon('confirm',16)}交出的文件与核对版本一致 <code>fe5785d9…d5a0</code></div>
+ </div>
+ ${changed?`<div class="afterChange">${icon('history',18)}<p><b>接口组后来把本地示例改为 ¥359.00</b>　旧交付仍是 ¥357.24。没有新委托，不会重交或改动页面组的结果。</p></div>`:
+ `<p class="fine">选择上面的任一环节查看本次内容。同名的两个工作台互相独立，项目授权不会跟着文件转移。</p>`}
+ </section>`;
+}
+
+function planPage(){
+ return `<main class="proposal">
+ <section class="planhero"><div><div class="eyebrow">给产品负责人的建议</div><h1>先让交到手里的结果<br>一眼就能核实。</h1>
+ <p>建议先做 <b>A 交付与核对</b> 和 <b>B 静默托管</b>。拿到的文件可查，错误能补救。下一步优化 Work 会话，暂缓扩大代办权限。</p>
+ ${btn('选择首轮范围'+icon('right',15),'mode:choose','primary')}${btn('体验结果有误时','scene:bad','link')}</div>
+ <div class="observations"><div class="eyebrow">真实委托实测　/　RC29 · 同题复测</div>
+ ${[['全程无中途打扰',27],['唯一成功终报，重启仍可查',26],['交付和全部细节都正确',18]].map(([label,count],i)=>`<div class="bench"><label>${label}<b>${count} <span>/ 30</span></b></label><div>${Array.from({length:30},(_,j)=>'<i class="'+(j<count?(i===2?'last':'ok'):'')+'"></i>').join('')}</div></div>`).join('')}
+ <p>原 26 题与补充 4 题合计。前两轮各有 20/30 严格通过，本轮为 18/30。三轮记录独立留存，演示不计入。</p>
+ </div></section>
+ <aside class="reviewEvidence"><div><strong>已经验证</strong><p>在 RC30 签名客户端，先交 PDF 和只做 PDF 各跑通一次。先交那次仍用了 95 次模型响应。</p></div>
+ <div><strong>需要你选的取舍</strong><p>先做 A 和 B，用户能少花时间核实与补救。若近期重点是编程用户，可先做 C，交付核对稍后跟进。</p></div>
+ <div><strong>下一轮怎么判断</strong><p>建议同题至少 24/30 严格通过、安静不少于 27/30。新题独立考核，漏问关键决定也算失败。</p></div></aside>
+ <div class="planlist">${plans.map((p,i)=>`<section class="optionrow" id="plan-${p.key}">
+ <div class="optionmain"><span class="idx">${p.key}</span><div><div class="row wrapgap"><h2>${p.title}</h2>${tag(i<2?'首轮建议':i===2?'第二步':'建议暂缓',i<2?'blue':'')}</div><p>${p.why}</p><div class="row wrapgap">${btn('进入样机'+icon('open',13),'scene:'+p.scene,'link')}${p.key==='A'?btn('复盘对账错例','showBill','quiet')+btn('试用正文复制','showCopy','quiet'):''}${p.key==='C'?btn('试跨项目交接','scene:link','quiet')+btn('输入区的两种状态','keyguide','quiet'):''}${p.key==='B'?btn('模拟两次修改','staleScene','quiet')+btn('看自动排查','autoStory','quiet'):''}</div></div></div>
+ <div class="optionfacts">${[['已有基础',p.current],['这次提议',p.delta],['通过条件',p.gate]].map(([a,b])=>`<div><b>${a}</b><span>${b}</span></div>`).join('')}
+ <details><summary>实施边界和依赖</summary><p>${p.tech}</p><p>${p.cost}</p></details></div></section>`).join('')}</div>
+ <div class="callout"><div><b>先按完整任务验收，再扩大范围。</b><p>对照同组与新题，分别记录打扰、文件正确、错误判定与真实恢复。发错、重复执行、覆盖用户改动都不能上线。</p></div>${btn('排开发顺序'+icon('right',16),'mode:choose','primary')}</div>
+ </main>`;
+}
+function choosePage(){
+ return `<main class="proposal choose">
+ <header class="decisionTitle"><div><div class="eyebrow">由你确认的开发顺序</div><h1>下一轮，先做哪些？</h1>
+ <p>可先选一种顺序，再为每项定阶段、调先后。复制或导出后发回对话，由你确认。</p></div><div class="row wrapgap">${btn('交付优先 · 建议','recommend','lite')}${btn('Work 优先','workPriority','lite')}${btn('清空','erase','quiet')}</div></header>
+ <div class="decisionGrid"><div class="choices">${votes.ranking.map((id,i)=>{
+ const p=plans.find(p=>p.key===id);
+ return `<section class="voting"><div class="ordering"><b>${i+1}</b>${ib('arrow','上移 '+p.label,'up:'+id,i===0?'inactive':'',15)}${ib('arrow','下移 '+p.label,'down:'+id,'reverse '+(i===3?'inactive':''),15)}</div><div class="mainvote">
+ <div class="between"><h3>${p.key}　${p.label}</h3>${btn('看样机'+icon('open',13),'scene:'+p.scene,'link')}</div>
+ <p>${p.delta}</p><div class="choicestrip">${states.map((name,k)=>btn(name,'rank:'+id+','+k,(votes.stage[id]||0)===k?'on':'','aria-pressed="'+((votes.stage[id]||0)===k)+'"')).join('')}</div>
+ <textarea rows="1" maxlength="700" aria-label="${p.label}的意见" placeholder="具体想改哪里？可留空" data-vote="${id}">${esc(votes.note[id])}</textarea></div></section>`}).join('')}</div>
+ <aside class="decisionPreview"><h2>我的决定</h2><pre id="selectionText">${esc(decisionText())}</pre>
+ <label for="commonNote">还有哪些约束？</label>
+ <textarea data-vote="common" id="commonNote" rows="3" maxlength="1100" placeholder="例如先做 Mac，继续暂停前台接管">${esc(votes.common)}</textarea>
+ <div class="row wrapgap">${btn(icon('copy',15)+'复制决定','copy','primary')}${btn(icon('download',15)+'导出文本','export','lite')}</div>
+ <div class="fine" id="saveStatus">${saved?'仅在本机浏览器保存。':'当前窗口临时保存，请导出留档。'}不联网，不会自动开工。</div></aside></div></main>`;
+}
+function decisionText(){
+ return 'Friend · 下一轮开发意见\n'+[1,2,3,0].map(n=>{
+ const group=votes.ranking.filter(k=>(votes.stage[k]||0)===n);
+ return group.length?'\n'+states[n]+'\n'+group.map(k=>k+'　'+plans.find(p=>p.key===k).label+(votes.note[k]?.trim()?' — '+votes.note[k].trim():'')).join('\n'):'';
+ }).filter(Boolean).join('\n')+(votes.common?.trim()?'\n\n补充\n'+votes.common.trim():'');
+}
+function save(){
+ try{localStorage.setItem(proposalKey,JSON.stringify(votes));saved=true}catch{saved=false}
+ if($('selectionText'))$('selectionText').textContent=decisionText();
+ if(!saved&&$('saveStatus'))$('saveStatus').textContent='浏览器未保留本机存储，请复制或导出后离开。';
+}
+function pop(title,body,foot='',cls=''){
+ const modal=$('modal');modal.className=cls;
+ modal.innerHTML=`<div class="pophead"><h2>${title}</h2>${ib('close','关闭对话框','dismiss')}</div><div class="popbody scroll">${body}</div>${foot?'<div class="popfoot">'+foot+'</div>':''}`;
+ if(!modal.open)modal.showModal();
+}
+const close=()=>$('modal').close();
+function tell(text){
+ const n=$('notice');n.textContent=text;n.classList.add('shown');clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>n.classList.remove('shown'),2450);
+}
+function delta(){
+ const id=({give:'B',out:'A',pick:'B',bad:'A',work:'C',link:'C',again:'D'})[S.id];const option=plans.find(p=>p.key===(S.view==='transfer'?'C':S.view==='prefs'||S.view==='draft'?'D':S.view==='build'?'B':id));
+ pop('这段体验改了什么？',`<h3>${option.title}</h3>${steps([['当前基础',option.current],['建议增加',option.delta],['如何判断有效',option.gate]])}
+ <p class="fine">本样机在浏览器内模拟操作，无模型连接和真实项目访问。所有执行时间都已缩短。</p>`,btn('去看方案','mode:plan','lite')+btn('继续体验','dismiss','primary'));
+}
+
+
+const compact=()=>matchMedia('(max-width: 940px)').matches;
+const small=()=>matchMedia('(max-width: 760px)').matches;
+function setHash(key){try{history.replaceState(null,'','#'+key)}catch{}}
+function jump(id){
+ close();cancelTimers();mode='demo';collapsed=false;S=seed(restoreId(id));
+ if(compact()&&id!=='bad')S.drawer='';
+ if(id==='bad'&&small())S.drawer='';
+ setHash(S.id);render();window.scrollTo(0,0);
+}
+function view(target){
+ S.view=target; S.work=false;S.menu=false;
+ S.drawer=target==='chat'&&!compact()&&['done','failed'].includes(S.phase)?(S.phase==='failed'?'audit':'file'):'';
+ if(target==='draft')S.file='pdf';
+ render();
+}
+function openWork(who){
+ S.work=true;S.sub=who;S.menu=false;
+ S.drawer=compact()?'':'code';render();
+}
+const normalize=t=>t.trim().replace(/[\s，,。.:：！？?！]/gu,'').toLowerCase();
+const exampleScope=t=>['这版只做pdf','只做pdf'].includes(normalize(t))?'only':['先把pdf做出来','先做pdf'].includes(normalize(t))?'first':'';
+function complete(){
+ const now=exampleScope(S.queued||'');
+ if(now&&S.scope!==now){
+  const typing=S.workDraft;
+  applyScope(now);S.workDraft=typing;render();return;
+ }
+ const previous=S.phase;
+ cancelTimers();S.phase='done';S.pause=false;S.sync=true;S.progress=3;
+ if(previous==='revise'){S.document='revised';S.file='pdf';S.page=2}
+ if(previous==='repair'){S.document='corrected';S.file='sheet';S.page=1}
+ if(S.scope==='only')S.file='pdf';
+ S.look=latest();S.queued=false;
+ if(!S.work&&S.view==='chat'&&!compact())S.drawer='file';
+ if(!S.work&&S.view==='chat'&&compact())S.drawer='';
+ render();
+}
+function play(){
+ cancelTimers();S.autoplay=true;render();
+ if(S.phase==='repair'||S.phase==='revise'){later(complete,3200);return}
+ if(!S.sync)later(()=>{S.sync=true;render()},4450);
+ if(S.scope==='first'&&S.phase!=='partial'){
+  later(()=>{S.phase='partial';S.progress=2;render()},6800);
+ }else if(S.phase==='running')later(()=>{S.phase='check';S.progress=2;render()},5500);
+ later(complete,S.phase==='partial'?7000:S.scope==='first'?16800:11700);
+}
+function applyScope(scope){
+ if(S.pending){view('detail');return}
+ if(S.phase==='draft')return jump('give');
+ if(S.scope===scope&&doing()){S.workDraft='';view('detail');return}
+ cancelTimers();Object.assign(S,{scope,revision:S.revision+1,phase:'running',pause:false,sync:false,workDraft:'',queued:false,document:'',file:'pdf',look:S.revision+1,page:1,asked:'',retained:''});
+ S.drawer=S.work?(compact()?'':'range'):'';play();
+}
+function startDraft(){
+ if(!S.draft.trim())return;
+ const text=S.draft.trim();
+ if(S.phase==='draft'){
+  if(normalize(text)!==normalize(promptText))return demoLimit();
+  S.input=text;S.draft='';S.phase='running';S.progress=1;S.drawer='';play();return;
+ }
+ if(S.pending){view('detail');return}
+ if(exampleScope(text)){S.draft='';return applyScope(exampleScope(text))}
+ if(/第二页|第 2 页|第2页/.test(text)&&/合计/.test(text)&&S.phase==='done'){S.draft='';return revise(text)}
+ if(doing()&&['现在进展怎么样','现在到哪了','进展怎么样'].includes(normalize(text))){S.draft='';return view('detail')}
+ if(!doing()&&['现在进展怎么样','现在到哪了','进展怎么样'].includes(normalize(text))){S.asked=text;S.draft='';render();return}
+ demoLimit();
+}
+function demoLimit(){
+ pop('试试这几种输入',`<p>本机样机只演示订单导出和图中的固定分支。自由输入不会送给模型，点击下方示例会替换草稿。</p>
+ <div class="picklist">${(S.phase==='draft'?[[promptText,'fill:base']]:[[firstText,'fill:first'],[onlyText,'fill:only'],...(!doing()||S.work?[[ '现在进展怎么样？','fill:ask']]:[])]).map(([t,a])=>btn(t+icon('right',14),a)).join('')}</div>`);
+}
+function revise(text){
+ close();S.comment=text;S.revision++;S.phase='revise';S.drawer='';S.pause=false;S.file='pdf';
+ S.work=false;S.view='chat';S.menu=false;S.look=S.revision-1;play();
+}
+function showSource(){
+ const body=orders.map((o,i)=>`<div class="rawline ${i===(S.row??-1)?'selected':''}"><span>${i+2}</span><code>${o.id}　${o.product}</code><b>${o.count} × ¥${o.price}　=　¥${o.sum}</b></div>`).join('');
+ pop('源文件 · orders.json','<p>报表助手　/　4 笔示例订单</p><div class="rawtable">'+body+'</div><div class="totalstrip">合计 <b>¥'+total+'</b></div><p class="fine">示例来自 Friend 的报表助手测试项目。此处没有读取你电脑上的文件。</p>',btn('关闭','dismiss','primary'));
+}
+function timeline(){
+ const entries=[['10:12　收到交办',esc(S.input)]];
+ if(S.scope!=='all')entries.push(['10:14　在 Work 改了要求',S.scope==='first'?firstText+' Excel 保留。':onlyText+' Excel 草稿保留。']);
+ if(S.pending)entries.push(['10:15　等待同一个决定','共用模板刚被改过，候选保留。其他核对照常进行。','wait']);
+ if(S.retained)entries.push(['10:16　使用你的选择',esc(S.retained)]);
+ if(S.phase==='partial')entries.push(['10:17　PDF 可先查看','阶段文件已经可取，Excel 尚未交齐。','wait']);
+ if(S.document==='corrected'||S.phase==='failed')entries.push(['10:19　表格核对未通过','A101 的数量与原件不一致。原件没有被覆盖。','wait']);
+ if(S.document==='revised')entries.push(['10:24　同一事项下返工',esc(S.comment||reworkText)]);
+ if(S.phase==='done')entries.push(['第 '+S.revision+' 版　已验收',S.document==='corrected'?'在新副本复核 4 笔订单，保留问题版。':S.document==='revised'?'第二页已改，保留旧版与未变文件。':'4 笔订单合计 ¥208，原有 CSV 可用。']);
+ pop('处理记录',steps(entries)+'<p class="fine">这里只显示你主动打开的记录。模拟过程不会向主对话另发进度消息。</p>',S.phase==='draft'?btn('回到交办','dismiss','lite'):btn('看任务详情','detail','lite')+btn('去 Work','session:dev','primary'));
+}
+function editDialog(){
+ const only=S.scope==='only';
+ const txt=only?'只在 PDF 第 2 页末尾加一行「本月合计」，第一页别改。':reworkText;
+ pop('指定要改的地方',`<p class="fine">来源　订单报告.pdf　·　第 ${S.look} 版</p>
+ <div class="patchbox"><div>${icon('file')}<b>第 2 页 · 页脚</b></div><p>本页小计　¥84.00</p><p class="changeNew">＋ 本月合计　¥208.00</p></div>
+ <label class="field">给助理的要求<textarea rows="3" maxlength="340" id="revisionText">${txt}</textarea></label>
+ <p class="fine">原版本仍可打开。完成后会重新核对修改处和保留的内容。</p>`,btn('取消','dismiss','lite')+btn('只改第二页','confirmRevision','primary'));
+}
+function showDiff(){
+ pop('第 2 页的变化',`<p>订单报告.pdf　·　原件可查</p><div class="beforeafter"><div><small>原交付</small><b>本页小计　¥84</b></div><div><small>修订版</small><b>本页小计　¥84</b><b class="addedtext">＋ 本月合计　¥208</b></div></div>
+ <p>第 1 页${S.scope==='only'?'':'、Excel 文件'}与上一版相同。两页小计和总额已重新核对。</p>`,btn('看原件','old','lite')+btn('看修订版','latest','primary'));
+}
+function keyboardHelp(){
+ pop('输入区只留一个主按钮',`<div class="keydemo"><div><b>运行中，输入为空</b><span>停止本轮</span>${icon('stop',20)}</div><div><b>开始输入新要求</b><span>立即发出</span>${icon('arrow',20)}</div></div>
+ <p>下一轮再做可用时钟图标。输入后仍可通过更多操作停止，草稿会保留。这里演示的是交互提案。</p>`,btn('在 Work 试一下','scene:work','primary'));
+}
+function dispatch(action){
+ const [op,arg]=action.split(':');
+ if(['dismiss','close'].includes(op)){close();return}
+ close();
+ if(op==='mode'){cancelTimers();mode=arg;full=false;S.menu=false;setHash(arg==='demo'?S.id:arg);render();scrollTo(0,0);return}
+ if(op==='scene')return jump(arg);
+ if(op==='reset')return jump(S.id);
+ if(op==='wide'){full=!full;render();return}
+ if(op==='toggleSide'){if(small())S.menu=!S.menu;else collapsed=!collapsed;render();return}
+ if(op==='closeSide'){S.menu=false;render();return}
+ if(op==='work'||op==='session')return openWork(arg||'dev');
+ if(op==='newwork')return openWork('new');
+ if(op==='personal')return view(S.pending?'board':S.phase==='draft'||S.phase==='done'?'chat':'detail');
+ if(['chat','board','detail','build','archive','prefs','chapters','ledger','transfer'].includes(op))return view(op);
+ if(op==='dock'){S.drawer=arg;render();return}
+ if(op==='file'){
+  S.drawer='file';S.file=arg;S.page=1;S.cell='';S.look=S.revision;render();return;
+ }
+ if(op==='peek'){S.drawer=S.drawer?'':'file';render();return}
+ if(op==='page'){S.page=Number(arg);render();return}
+ if(op==='row'){S.row=Number(arg);render();return}
+ if(op==='cell'){S.cell=arg;render();return}
+ if(op==='hide'){S.drawer='';render();return}
+ if(op==='source')return showSource();
+ if(op==='enlarge'){pop(S.file==='pdf'?'订单报告.pdf':'订单明细.xlsx',S.file==='pdf'?reportPage():sheetPage(),
+ S.file==='pdf'?btn('第 1 页','zoom:1','lite')+btn('第 2 页','zoom:2','lite'):btn('查看原件','source','lite'),'enlarged');return}
+ if(op==='zoom'){S.page=Number(arg);render();return dispatch('enlarge')}
+ if(op==='showBill'||op==='showCopy'){jump(op==='showBill'?'bad':'out');view(op==='showBill'?'ledger':'chapters');return}
+ if(op==='transferPart'){S.linkPart=arg;render();return}
+ if(op==='changeSource'){S.changedSource=!S.changedSource;S.linkPart='from';render();return}
+ if(op==='autoStory'){jump('out');view('build');return}
+ if(op==='bill'){S.bill=arg;render();return}
+ if(op==='billRows'){S.billRows=!S.billRows;render();return}
+ if(op==='copyChapters'){
+  const text=$('chapterCopy').textContent; const fallback=()=>pop('选择正文复制','<textarea rows="6" readonly>'+esc(text)+'</textarea>');
+  if(!navigator.clipboard)return fallback();
+  navigator.clipboard.writeText(text).then(()=>tell('已复制 5 行正文'),fallback);return;
+ }
+ if(op==='versions'){
+  const rows=btn('第 '+S.revision+' 版 · 当前交付'+icon('check',16),'latest')
+   +(S.document==='revised'?btn('原交付 · 第 '+(S.revision-1)+' 版'+icon('right',15),'old')+btn('对比两版','compare'):S.document==='corrected'?btn('未通过的原表','beforefix'):'');
+  return pop('选择版本',`<div class="picklist">${rows}</div><p class="fine">只列出可以回读的版本，过程中的要求变更见处理记录。</p>`,btn('处理记录','timeline','lite'));
+ }
+ if(op==='old'||op==='latest'){
+  S.file='pdf';S.page=2;S.look=op==='old'?Math.max(1,S.revision-1):S.revision;S.drawer='file';S.view='chat';S.work=false;render();return;
+ }
+ if(op==='timeline')return timeline();
+ if(op==='compare')return showDiff();
+ if(op==='edit')return editDialog();
+ if(op==='beforefix')return jump('bad');
+ if(op==='first'||op==='only')return applyScope(op);
+ if(op==='fill'){
+  S[S.work?'workDraft':'draft']=({base:promptText,first:firstText,only:onlyText,ask:'现在进展怎么样？'})[arg];render();$('compose')?.focus();return;
+ }
+ if(op==='send'){
+  if(!S.work)return startDraft();
+  const t=S.workDraft.trim();
+  if(!t)return;
+  if(exampleScope(t))return applyScope(exampleScope(t));
+  if(t.includes('进展')){S.workDraft='';render();return timeline()}
+  return demoLimit();
+ }
+ if(op==='pause'){cancelTimers();S.pause=true;render();return}
+ if(op==='resume'){S.pause=false;play();return}
+ if(op==='sendOptions'){
+  return pop('当前正在执行',`<p>有输入时，主按钮用于发送。停止只影响这一轮，保留草稿。</p><div class="picklist">
+  ${S.work?btn('排到下一轮　⌥ Enter','enqueue','',S.workDraft.trim()?'':'disabled'):''}
+  ${btn('停止当前执行，保留草稿','pause','danger')}</div>`,btn('返回','dismiss','lite'));
+ }
+ if(op==='enqueue'){
+  if(!S.workDraft.trim())return keyboardHelp();
+  if(!doing()||S.pause||S.pending)return;
+  if(!exampleScope(S.workDraft))return demoLimit();
+  if(S.queued)return tell('下一轮已有一条要求，可以先取回。');
+  S.queued=S.workDraft;S.workDraft='';if(!S.autoplay)play();render();return;
+ }
+ if(op==='recall'){if(S.workDraft.trim())return tell('草稿里还有内容，请先保留你的改动。');S.workDraft=S.queued;S.queued=false;render();$('compose')?.focus();return}
+ if(op==='attach')return pop('在合成项目中选择',`<div class="picklist">${btn(icon('file')+'orders.json · 4 笔订单'+icon('plus'),'attachOrder')}</div><p class="fine">仅在样机中添加引用，不访问你的本地文件。</p>`);
+ if(op==='attachOrder'||op==='detach'){S.checked=op==='attachOrder';render();return}
+ if(op==='project'||op==='find')return pop('本次项目',`<div class="picklist">${btn(icon('folder')+' 报表助手　·　当前项目'+icon('check'),'dismiss')}${btn(icon('source')+'查看订单原件','source')}</div><p class="fine">示例只使用报表助手演示项目。</p>`);
+ if(op==='filter'){S.tab=arg;render();return}
+ if(op==='conflictWork'){S.sub='dev';S.work=true;S.drawer='code';render();return}
+ if(op==='resolve'){
+  if(!S.pending||!S.decision)return;
+  S.selection=S.decision;S.pending=false;S.retained=({keep:'已保留你的页脚，不覆盖现有模板。',copy:'已选独立副本，原件不变。',stop:'按你的要求结束，不再写入。'})[S.decision];
+  S.phase=S.decision==='stop'?'closed':'running';S.sync=true;S.decision='';S.pause=false;view('detail');
+  if(S.phase!=='closed')play();return;
+ }
+ if(op==='staleScene'){jump('pick');S.altered=true;S.decision='';view('board');return}
+ if(op==='repair'){S.revision++;S.phase='repair';S.drawer='';S.file='sheet';play();return}
+ if(op==='follow'){S.follow=!S.follow;render();return}
+ if(op==='remember'){S.memory=true;S.refuse=false;render();tell('已在样机中记住选择');return}
+ if(op==='forget'){S.memory=false;S.format=S.checks=S.refuse=false;render();return}
+ if(op==='decline'){S.refuse=!S.refuse;render();return}
+ if(op==='composeMail'){if(S.phase!=='done')return tell('还没有通过核验的本次报告。');view('draft');return}
+ if(['simulate','lose','reconcile'].includes(op)){
+  if((op==='reconcile'&&S.delivery!=='unknown')||(op!=='reconcile'&&S.delivery!=='none'))return;
+  S.delivery=op==='lose'?'unknown':'sent';S.drawer='';render();return;
+ }
+ if(op==='mailproof')return pop('模拟收件的依据',steps([['已匹配收件对象','财务协作组 · 模拟收件箱'],['已匹配内容','主题、文件版本与模拟收件时间一致。'],['模拟投递 1 次','复核没有再次提交。实际对外发送 0 次。']]));
+ if(op==='keyguide')return keyboardHelp();
+ if(op==='options')return pop('关于这个样机',`<p>这里的 Friend 只使用示例资料和固定分支。它不会调用模型，也不会改变你的真实项目或设置。</p>`,btn('重置这段体验','reset','lite')+btn('查看开发选项','mode:choose','primary'));
+ if(op==='delta')return delta();
+ if(op==='rank'){const [id,n]=arg.split(',');votes.stage[id]=Number(n);save();render();return}
+ if(op==='recommend'||op==='workPriority'){
+  const workFirst=op==='workPriority';
+  votes.ranking=workFirst?['C','A','B','D']:plans.map(p=>p.key);
+  votes.stage=workFirst?{A:2,B:2,C:1,D:3}:{A:1,B:1,C:2,D:3};
+  save();render();tell('已填入建议，保留全部批注。仍可逐项调整。');return;
+ }
+ if(op==='up'||op==='down'){
+  const list=votes.ranking,i=list.indexOf(arg),j=i+(op==='up'?-1:1);
+  if(j<0||j>=list.length)return;
+  [list[i],list[j]]=[list[j],list[i]];save();render();return;
+ }
+ if(op==='erase')return pop('清空本地选择？','<p>首轮范围、先后顺序和所有批注将还原，建议内容保留。</p>',btn('保留','dismiss','lite')+btn('清空','confirmErase','primary'));
+ if(op==='confirmErase'){votes=emptyVotes();save();render();return}
+ if(op==='export'){
+  const u=URL.createObjectURL(new Blob([decisionText()],{type:'text/plain;charset=utf-8'}));
+  const a=document.createElement('a');a.href=u;a.download='Friend-我的开发选择.txt';a.click();setTimeout(()=>URL.revokeObjectURL(u),1200);return;
+ }
+ if(op==='copy'){
+  const manual=()=>pop('复制后发回对话','<textarea id="manual" rows="12" readonly>'+esc(decisionText())+'</textarea>',btn('导出文本','export','primary'));
+  if(!navigator.clipboard)return manual();
+  navigator.clipboard.writeText(decisionText()).then(()=>tell('决定已复制，可以发回对话。'),manual);return;
+ }
+}
+
+
+function activate(action){
+ if(action==='confirmRevision'){
+  const value=$('revisionText').value.trim();
+  if(!/(?:2|二)\s*页/.test(value)||!value.includes('合计')){
+   $('revisionText').setCustomValidity('此分支演示在第二页新增合计。可以修改措辞，或直接使用预填说明。');$('revisionText').reportValidity();return;
+  }
+  return revise(value);
+ }
+ if(action==='corrupt'){S.altered=true;S.decision='';render();return}
+ if(action==='finish'&&doing()&&!S.pause)return complete();
+ if(action==='hold'){cancelTimers();render();return}
+ if(action==='play'&&doing()&&!S.pause){play();return}
+ if(action==='stage'&&S.scope==='first'){cancelTimers();S.phase='partial';S.sync=true;view('detail');return}
+ if(action==='reviseDemo'){jump('out');S.page=2;render();return editDialog()}
+ return dispatch(action);
+}
+document.addEventListener('click',e=>{
+ const t=e.target.closest('button[data-do]');
+ if(!t||t.disabled||t.classList.contains('inactive'))return;
+ activate(t.dataset.do);
+});
+$('modal').addEventListener('click',e=>{
+ if(e.target!==$('modal'))return;
+ const r=e.target.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();
+});
+document.addEventListener('input',e=>{
+ const t=e.target;
+ if(t.id==='revisionText'){t.setCustomValidity('');return}
+ if(t.id==='compose'){
+  const text=t.value; S[S.work?'workDraft':'draft']=text;
+  const el=$('send'),run=doing()&&!S.pause&&(!S.work||['dev','qa'].includes(S.sub));
+  const stop=run&&!text.trim();
+  el.innerHTML=icon(stop?'stop':'arrow',19);el.dataset.do=stop?'pause':'send';
+  el.classList.toggle('stopping',stop);el.disabled=!stop&&!text.trim();el.title=stop?'停止当前执行':'发送 · Enter';el.setAttribute('aria-label',stop?'停止当前执行':'发送');
+  return;
+ }
+ if(t.dataset.vote){
+  if(t.dataset.vote==='common')votes.common=t.value;else votes.note[t.dataset.vote]=t.value;
+  save();
+ }
+});
+document.addEventListener('change',e=>{
+ const t=e.target;
+ if(t.name==='decision'){
+  S.decision=t.value;$('resolve').disabled=false;$('resolve').textContent=t.value==='stop'?'确认结束':'确认并继续';return;
+ }
+ if(t.dataset.key){S[t.dataset.key]=t.checked;S.memory=false;S.refuse=false;render();document.querySelector('[data-key="'+t.dataset.key+'"]')?.focus({preventScroll:true})}
+});
+document.addEventListener('keydown',e=>{
+ if(e.isComposing||e.keyCode===229)return;
+ if(e.key==='Escape'&&!$('modal').open&&mode==='demo'){
+  if(S.menu)S.menu=false;else if(full)full=false;else S.drawer='';render();return;
+ }
+ if(e.target.id==='compose'&&e.key==='Enter'&&!e.shiftKey){
+  e.preventDefault();
+  if(!e.target.value.trim())return;
+  if(e.altKey&&S.work&&doing()&&!S.pause)activate('enqueue');else activate('send');
+ }
+});
+window.addEventListener('hashchange',()=>{
+ const id=location.hash.slice(1);if(id==='plan'||id==='choose')dispatch('mode:'+id);else jump(restoreId(id));
+});
+if(compact()&&mode==='demo')S.drawer='';
+render();
+
+</script>
+</body>
+</html>
