@@ -5,6 +5,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { ImageContent } from '@earendil-works/pi-ai';
+import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
+import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
+import { convertToLlm, estimateTokens } from '@earendil-works/pi-coding-agent';
 import type {
   AgentSession,
   AgentSessionEvent,
@@ -99,6 +102,7 @@ export class PiEngine {
   private failure?: string;
   private quotaResetAt?: number;
   private autoCompacted = false;
+  private checkReplyRoom?: (messages: AgentMessage[]) => void;
   private recoveryReview = false;
   private captureQuota = (at?: number) => {
     this.quotaResetAt = at;
@@ -571,10 +575,13 @@ export class PiEngine {
             timestamp: current.message.timestamp,
           });
       }
-      const effective = transform ? await transform(projected, signal) : projected;
-      if (this.sessionCreated === undefined) return effective;
-      const reads = compactReadEvidence(effective, this.delegatedReads);
-      return this.ptcRecovery ? compactCheckpointEvidence(reads) : reads;
+      let effectiveMessages = transform ? await transform(projected, signal) : projected;
+      if (this.sessionCreated !== undefined) {
+        effectiveMessages = compactReadEvidence(effectiveMessages, this.delegatedReads);
+        if (this.ptcRecovery) effectiveMessages = compactCheckpointEvidence(effectiveMessages);
+      }
+      this.checkReplyRoom?.(effectiveMessages);
+      return effectiveMessages;
     };
     // Agent listeners are awaited in registration order. The SDK registers its persistence
     // listener before this one, so a failed append cannot acknowledge a queued user input.
@@ -1180,6 +1187,57 @@ export class PiEngine {
     };
   }
 
+  // Pi reserves extra context space when serializing a request. Its response budget
+  // can already be 1 token while the usual compaction threshold is still far away.
+  // Only react to pressure from prior history, never re-run a failed turn.
+  private protectNextReply(input: Send) {
+    const { model, settingsManager, messages } = this.session;
+    if (
+      !model || model.maxTokens <= 1 || input.internal || !this.session.autoCompactionEnabled ||
+      !messages.some((m) => m.role === 'assistant')
+    ) return;
+    const exhausted = (history: AgentMessage[]) =>
+      clampMaxTokensToContext(model, normalizeContext({ messages: convertToLlm(history) }), model.maxTokens) === 1;
+    if (!exhausted(messages)) return;
+    const tokens = this.session.getContextUsage()?.tokens;
+    if (!tokens || tokens <= 1) return;
+
+    // Use Pi's existing threshold path once, including its configured summary model.
+    // Choose the cut size from the actual messages. Usage may include a large prefix
+    // (tools and system instructions) which Pi cannot compact.
+    const normal = settingsManager.getCompactionSettings(model);
+    const historyTokens = messages.reduce((n, m) => m.role === 'system' ? n : n + estimateTokens(m), 0);
+    const reserveTokens = Math.max(normal.reserveTokens, model.contextWindow - tokens + 1);
+    const keepRecentTokens = Math.min(normal.keepRecentTokens, Math.max(1, Math.floor(historyTokens / 3)));
+    settingsManager.applyOverrides({ compaction: { reserveTokens, keepRecentTokens } });
+    let active = true;
+    const restore = () => {
+      if (!active) return;
+      active = false;
+      settingsManager.applyOverrides({ compaction: normal });
+      unsubscribe();
+    };
+    const unsubscribe = this.session.subscribe((e) => {
+      if (e.type === 'compaction_end') restore();
+    });
+    this.checkReplyRoom = (projected) => {
+      this.checkReplyRoom = undefined;
+      restore();
+      // Only the summary has been requested. A reset header on it must not arm
+      // timed resumption of the user's as-yet undispatched question.
+      const limitedSummary = this.quotaResetAt !== undefined;
+      this.captureQuota();
+      if (exhausted(projected)) {
+        if (limitedSummary) throw Error('压缩历史时遇到模型限流，本次问题尚未发给模型。请稍后重试。');
+        throw Error('会话剩余空间不足，无法生成完整回复。请先压缩历史或切换到上下文更大的模型。');
+      }
+    };
+    return () => {
+      this.checkReplyRoom = undefined;
+      restore();
+    };
+  }
+
   private async run(input: Send | Extract<ToWorker, { type: 'quotaResume' }>) {
     if (input.type === 'send' && !input.internal) this.loopGuard?.reset();
     this.running = true;
@@ -1189,6 +1247,7 @@ export class PiEngine {
     this.failure = undefined;
     this.buffered = '';
     this.emit({ type: 'started' });
+    let restoreCompaction: (() => void) | undefined;
     try {
       const report = input.type === 'send' && input.internal && input.childReport ? input : undefined;
       this.applyToolScope(input, report);
@@ -1230,6 +1289,7 @@ export class PiEngine {
         );
       } else {
         const images = input.images?.map((image) => ({ ...image, type: 'image' as const }));
+        restoreCompaction = this.protectNextReply(input);
         // prompt() spans all agent_end events, including retries and automatic compactions.
         await this.inputDispatch.run({ method: 'prompt', input }, () =>
           this.session.prompt(input.text, {
@@ -1245,6 +1305,7 @@ export class PiEngine {
     } catch (error) {
       this.failure = this.error(error);
     } finally {
+      restoreCompaction?.();
       this.advisor?.finish();
       this.approvedPlanCall = undefined;
       const quota = this.quotaSignal();

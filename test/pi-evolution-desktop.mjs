@@ -60,6 +60,7 @@ const scenarios = [
   ['personal-project-question','personal-project-question'],
   ['personal-project-question-restart','personal-project-question','--restart'],
   ['personal-temporary-question-restart','personal-project-question','--temporary','--restart'],
+  ['multiple-project-decisions','multiple-project-decisions'],
   ['existing-matter-resume','existing-matter-resume'],
   ['existing-matter-observation','existing-matter-resume','--observe'],
   ['existing-matter-named','existing-matter-resume','--named'],

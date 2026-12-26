@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
-import { readHistory, readHistoryView, readTranscript } from '../src/pi/engine-history';
+import { displayMessage, readHistory, readHistoryView, readTranscript } from '../src/pi/engine-history';
 import { isHttp413Error } from '../src/pi/renderer/error-retry';
 import { LOOP_BLOCKED_TEXT, LOOP_LIMIT_TEXT, LOOP_NOTICE_TEXT } from '../src/pi/round-budget';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
@@ -29,6 +29,7 @@ type Body = {
   model: string;
   messages: unknown[];
   max_completion_tokens?: number;
+  max_tokens?: number;
   thinking?: unknown;
   tools?: { function: { name: string } }[];
 };
@@ -56,7 +57,8 @@ async function fixture(t: TestContext) {
   writeFileSync(join(workspace, 'hello.txt'), 'tool-proof');
   const requests: { body: Body; auth?: string }[] = [];
   type ToolAction = { name: string; args: object };
-  const actions: (string | number | ToolAction | ToolAction[])[] = [];
+  type LimitedAnswer = { text: string; input: number; stop: 'length' | 'stop' };
+  const actions: (string | number | ToolAction | ToolAction[] | LimitedAnswer)[] = [];
   const server = createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
     let raw = '';
@@ -65,7 +67,10 @@ async function fixture(t: TestContext) {
     requests.push({ body, auth: req.headers.authorization });
     const action = actions.shift() ?? 'done';
     if (typeof action === 'number') {
-      res.writeHead(action, { 'content-type': 'application/json' });
+      res.writeHead(action, {
+        'content-type': 'application/json',
+        ...(action === 429 && { 'retry-after': '60' }),
+      });
       return res.end(JSON.stringify({ error: { message: 'Server error ' + secret } }));
     }
     const chunk = (delta: object, finish_reason: string | null = null) => {
@@ -77,6 +82,11 @@ async function fixture(t: TestContext) {
       chunk({ role: 'assistant', content: action });
       if (action === 'hold') return;
       chunk({}, 'stop');
+    } else if ('stop' in action) {
+      chunk({ role: 'assistant', content: action.text });
+      chunk({}, action.stop);
+      const usage = { prompt_tokens: action.input, completion_tokens: action.stop === 'length' ? body.max_tokens : 5 };
+      res.write('data: ' + JSON.stringify({ id: 'sample', model: body.model, choices: [], usage }) + '\n\n');
     } else {
       chunk({
         role: 'assistant',
@@ -160,6 +170,162 @@ async function fixture(t: TestContext) {
   }
   return { start, home, workspace, dataDir, requests, actions, config };
 }
+
+test('Personal leaves room for a new short request after a real length stop, without resending the failed input', async (t) => {
+  const { start, config, actions, requests, dataDir, workspace } = await fixture(t);
+  const options = { kind: 'assistant' as const, config: { ...config, contextWindow: 8192, maxOutputTokens: 1024 } };
+  const w = start(options);
+  const ready = await w.wait('ready');
+  // Leave a compressible prefix. The prior 5,824 tokens fit the session's default 7,168
+  // threshold but Pi's request adapter reserves additional room and would send max_tokens=1.
+  actions.push(
+    { text: 'kept answer', input: 1100, stop: 'stop' },
+    { text: 'PARTIAL RESULT', input: 4800, stop: 'length' },
+  );
+  w.prompt('first ' + 'x'.repeat(4800), 'u1');
+  assert.equal((await w.wait('settled')).error, undefined);
+  w.prompt('second ' + 'y'.repeat(4800), 'u2');
+  assert.equal((await w.wait('settled')).error, '模型输出达到上限');
+  assert.equal(requests.length, 2);
+  w.send({ type: 'close' });
+  await once(w.child, 'exit');
+  const retry = start({ ...options, file: ready.file, piSessionId: ready.piSessionId });
+  const prior = (await retry.wait('ready')).messages.at(-1)!;
+  assert.equal(prior.lengthTruncated, true);
+  assert.equal(prior.finalAnswer, undefined);
+  actions.push('summary after truncation', { text: '13', input: 2800, stop: 'stop' }, '14');
+  retry.prompt('6+7?', 'u3');
+  const result = await retry.wait('settled');
+  const after = requests.slice(2).map((r) => r.body);
+  const question = after.find((r) => JSON.stringify(r.messages).includes('6+7?'));
+  assert.ok(question);
+  assert.equal(question.max_tokens, 1024);
+  assert.equal(after.length, 2);
+  assert.match(JSON.stringify(after[0].messages), /You are a context summarization assistant/);
+  assert.equal(after[0].tools, undefined);
+  assert.match(JSON.stringify(question.messages), /summary after truncation/);
+  assert.equal(result.autoCompacted, true);
+  assert.equal(result.error, undefined);
+  retry.prompt('7+7?', 'u4');
+  assert.equal((await retry.wait('settled')).error, undefined);
+  assert.equal(requests.length, 5);
+  const messages = readHistory(ready.file, dataDir, workspace, ready.piSessionId);
+  assert.equal(messages.filter((m) => m.role === 'user').length, 4);
+  assert.equal(messages.find((m) => m.id === prior.id)?.error, true);
+  assert.deepEqual(messages.filter((m) => m.finalAnswer).map((m) => m.text), ['kept answer', '13', '14']);
+});
+
+test('Personal leaves ordinary truncation alone when the next request still has room', async (t) => {
+  const { start, config, actions, requests } = await fixture(t);
+  const w = start({ kind: 'assistant', config: { ...config, contextWindow: 32768, maxOutputTokens: 1024 } });
+  await w.wait('ready');
+  actions.push({ text: '13', input: 800, stop: 'length' }, 'answer to the new question');
+  w.prompt('6+7?', 'original');
+  assert.equal((await w.wait('settled')).error, '模型输出达到上限');
+  w.prompt('a different question', 'next');
+  const result = await w.wait('settled');
+  assert.equal(result.error, undefined);
+  assert.equal(result.autoCompacted, undefined);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.max_tokens, 1024);
+});
+
+test('Personal never dispatches a one-token follow-up or promotes a truncated summary when recovery fails', async (t) => {
+  const { start, config, actions, requests, dataDir, workspace } = await fixture(t);
+  const w = start({ kind: 'assistant', config: { ...config, contextWindow: 8192, maxOutputTokens: 1024 } });
+  const ready = await w.wait('ready');
+  actions.push(
+    { text: 'old reply', input: 1100, stop: 'stop' },
+    { text: 'partial', input: 4800, stop: 'length' },
+    { text: 'bad partial summary', input: 1000, stop: 'length' },
+  );
+  w.prompt('first ' + 'x'.repeat(4800), 'u1');
+  assert.equal((await w.wait('settled')).error, undefined);
+  w.prompt('second ' + 'y'.repeat(4800), 'u2');
+  assert.equal((await w.wait('settled')).error, '模型输出达到上限');
+  w.prompt('6+7?', 'u3');
+  const failed = await w.wait('settled');
+  assert.match(failed.error ?? '', /会话剩余空间不足/);
+  assert.equal(failed.autoCompacted, undefined);
+  assert.equal(requests.length, 3);
+  assert.match(JSON.stringify(requests[2].body.messages), /You are a context summarization assistant/);
+  const history = readHistoryView(ready.file, dataDir, workspace, ready.piSessionId);
+  assert.equal(history.compaction, undefined);
+  assert.deepEqual(history.messages.filter((m) => m.finalAnswer).map((m) => m.text), ['old reply']);
+  assert.equal(history.messages.filter((m) => m.role === 'user' && m.text === '6+7?').length, 1);
+});
+
+test('only the dispatched Personal question can arm its quota timer, never an unsuccessful recovery summary', async (t) => {
+  for (const summarySucceeds of [false, true]) {
+    const { start, config, actions, requests } = await fixture(t);
+    const w = start({ kind: 'assistant', config: { ...config, contextWindow: 8192, maxOutputTokens: 1024 } });
+    await w.wait('ready');
+    actions.push(
+      { text: 'old reply', input: 1100, stop: 'stop' },
+      { text: 'partial', input: 4800, stop: 'length' },
+    );
+    if (summarySucceeds) actions.push('verified summary');
+    actions.push(429, 429, 429);
+    w.prompt('x'.repeat(4800), 'u1');
+    assert.equal((await w.wait('settled')).error, undefined);
+    w.prompt('y'.repeat(4800), 'u2');
+    assert.equal((await w.wait('settled')).error, '模型输出达到上限');
+    w.prompt('6+7?', 'u3');
+    const failed = await w.wait('settled');
+    const later = requests.slice(2).map((r) => JSON.stringify(r.body.messages));
+    assert.match(later[0], /You are a context summarization assistant/);
+    assert.equal(later.some((m) => m.includes('6+7?')), summarySucceeds);
+    if (summarySucceeds) {
+      assert.ok(failed.quotaResetAt && failed.entryId);
+      assert.equal(failed.autoCompacted, true);
+    } else {
+      assert.equal(failed.quotaResetAt, undefined);
+      assert.equal(failed.entryId, undefined);
+      assert.match(failed.error ?? '', /压缩历史时.*限流/);
+    }
+  }
+});
+
+test('a full earlier answer cannot silently squeeze the next user request down to one token', async (t) => {
+  const { start, config, actions, requests } = await fixture(t);
+  const w = start({ kind: 'assistant', config: { ...config, contextWindow: 8192, maxOutputTokens: 1024 } });
+  await w.wait('ready');
+  actions.push(
+    { text: 'earlier', input: 1100, stop: 'stop' },
+    { text: 'finished', input: 4800, stop: 'stop' },
+    'compact',
+    'later',
+  );
+  for (const [id, text] of [['u1', 'x'.repeat(4800)], ['u2', 'y'.repeat(4800)], ['u3', 'next']]) {
+    w.prompt(text, id);
+    assert.equal((await w.wait('settled')).error, undefined);
+  }
+  assert.equal(requests.length, 4);
+  assert.equal(requests.at(-1)?.body.max_tokens, 1024);
+  assert.match(JSON.stringify(requests.at(-1)?.body.messages), /compact/);
+});
+
+test('an explicit one-token setting stays intact, and an empty request error is not a length stop', async (t) => {
+  const { start, config, actions, requests, dataDir, workspace } = await fixture(t);
+  const w = start({ kind: 'assistant', config: { ...config, contextWindow: 8192, maxOutputTokens: 1 } });
+  const ready = await w.wait('ready');
+  actions.push({ text: 'x', input: 4800, stop: 'length' }, 'y');
+  w.prompt('first');
+  assert.equal((await w.wait('settled')).error, '模型输出达到上限');
+  w.prompt('second');
+  assert.equal((await w.wait('settled')).error, undefined);
+  assert.deepEqual(requests.map((r) => r.body.max_tokens), [1, 1]);
+  const entry = readTranscript(ready.file, dataDir, workspace, ready.piSessionId).branch.find(
+    (e) => e.type === 'message' && e.message.role === 'assistant',
+  );
+  assert.ok(entry?.type === 'message' && entry.message.role === 'assistant');
+  const failure = displayMessage({
+    ...entry, message: { ...entry.message, content: [], stopReason: 'error', errorMessage: undefined },
+  });
+  assert.equal(failure?.text, '模型请求失败');
+  assert.equal(failure?.lengthTruncated, undefined);
+  assert.equal(failure?.emptyFailure, true);
+});
 
 test('scoped Pi turn removes command tools, rejects fabricated calls and restores the following ordinary turn', async (t) => {
   const { start, actions, requests, workspace, config } = await fixture(t);

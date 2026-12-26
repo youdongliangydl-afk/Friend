@@ -243,7 +243,7 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
       ...(message.stopReason === 'stop' && { finalAnswer: true as const }),
       ...(message.stopReason === 'length' && { lengthTruncated: true as const }),
       ...(!text && message.stopReason === 'error' && { emptyFailure: true }),
-      text: text || message.errorMessage || '模型输出达到上限',
+      text: text || message.errorMessage || (message.stopReason === 'length' ? '模型输出达到上限' : '模型请求失败'),
       ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}),
     };
   }
