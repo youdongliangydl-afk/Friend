@@ -39,7 +39,10 @@ import { contextImageMediaUsage } from './image-budget';
 type Send = Extract<ToWorker, { type: 'send' }>;
 type UserMessage = Extract<SessionMessageEntry['message'], { role: 'user' }>;
 type InputDispatch = { method: 'prompt' | Send['mode']; input?: Send };
-type InputBinding = Pick<Send, 'mode' | 'text' | 'recall'> & { input: Send };
+type InputBinding = Pick<Send, 'mode' | 'text' | 'recall'> & {
+  input: Send;
+  cancelledBeforePrompt: boolean;
+};
 type TaskContext = { entryId: string; message: UserMessage; facts: string };
 type QueueEdit = Extract<ToWorker, { type: 'queueEdit' }>;
 type Answer = Extract<ToWorker, { type: 'answer' }>;
@@ -599,6 +602,12 @@ export class PiEngine {
         return;
       }
       if (entry?.type !== 'message' || entry.message !== event.message) return;
+      // Pi still records the starting message after a preflight abort. Match our
+      // exact input binding and persisted entry, never text or an already-sent turn.
+      // Keep the visible transcript, but don't send the abandoned request later.
+      if (entry.message.role === 'user' && this.aborting &&
+          this.inputsByMessage.get(entry.message)?.cancelledBeforePrompt && this.inputFor(entry.message))
+        session.sessionManager.appendContextEdit(entry.id, null);
       const item = displayMessage(entry);
       if (item) this.emit({ type: 'message', message: item });
       if (item && this.workMode === 'goal' && !this.aborting && this.goalProgress.observe(item)) {
@@ -662,7 +671,10 @@ export class PiEngine {
       const dispatch = this.inputDispatch.getStore();
       if (message?.role !== 'user' || dispatch?.method !== method || !dispatch.input) return;
       const input = dispatch.input;
-      this.inputsByMessage.set(message, { input, mode: input.mode, text: input.text, recall: input.recall });
+      this.inputsByMessage.set(message, {
+        input, mode: input.mode, text: input.text, recall: input.recall,
+        cancelledBeforePrompt: method === 'prompt' && this.aborting && !input.internal && !input.taskOrigin,
+      });
       dispatch.input = undefined;
     };
     const prompt = agent.prompt.bind(agent);

@@ -327,6 +327,86 @@ test('an explicit one-token setting stays intact, and an empty request error is 
   assert.equal(failure?.emptyFailure, true);
 });
 
+for (const restart of [false, true]) {
+  test('a user cancellation during preflight keeps history but never forwards the abandoned question' +
+    (restart ? ' after restart, including identical text' : ' on the next turn'), async (t) => {
+    const { start, config, requests, actions, workspace, dataDir } = await fixture(t);
+    // Exercise both the budget guard in an existing Personal session and the native
+    // Pi threshold on a Work session reopened with a smaller context window.
+    const settings = (window: number) => ({
+      kind: restart ? 'chat' as const : 'assistant' as const,
+      config: { ...config, contextWindow: window, maxOutputTokens: 1024 },
+    });
+    let w = start(settings(restart ? 65536 : 8192));
+    const ready = await w.wait('ready');
+    const reopen = async () => {
+      w.send({ type: 'close' });
+      await once(w.child, 'exit');
+      w = start({ ...settings(restart ? 24576 : 8192), file: ready.file, piSessionId: ready.piSessionId });
+      await w.wait('ready');
+    };
+    actions.push({ text: 'old reply', input: 1100, stop: 'stop' });
+    if (restart) actions.push({ name: 'read', args: { path: 'hello.txt' } });
+    actions.push({ text: 'partial', input: restart ? 23000 : 4800, stop: 'length' }, 'hold');
+    w.prompt('x'.repeat(restart ? 10000 : 4800), 'first');
+    assert.equal((await w.wait('settled')).error, undefined);
+    w.prompt('neighbour ' + 'y'.repeat(restart ? 35000 : 4800), 'neighbour');
+    assert.equal((await w.wait('settled')).error, '模型输出达到上限');
+    if (restart) await reopen();
+
+    const startAt = requests.length;
+    const old = 'a question withdrawn during compaction';
+    w.prompt(old, 'withdrawn');
+    const timeout = Date.now() + 5000;
+    while (requests.length === startAt) {
+      if (Date.now() > timeout) throw Error('waiting for summary during preflight');
+      await delay(20);
+    }
+    assert.match(JSON.stringify(requests[startAt].body.messages), /You are a context summarization assistant/);
+    w.send({ type: 'abort' });
+    assert.equal((await w.wait('settled')).aborted, true);
+    assert.equal(requests.length, startAt + 1);
+    const withdrawn = readHistory(ready.file, dataDir, workspace, ready.piSessionId).find((m) => m.text === old);
+    assert.ok(withdrawn);
+    if (restart) await reopen();
+
+    actions.push('summary after explicit new user input', 'new answer');
+    w.prompt(restart ? old : 'a different question', 'fresh');
+    assert.equal((await w.wait('settled')).error, undefined);
+    const next = requests.slice(startAt).map((r) => JSON.stringify(r.body.messages));
+    assert.equal(next.join('').split(old).length - 1, restart ? 1 : 0);
+    assert.match(next.at(-1)!, /neighbour/);
+    if (restart) assert.match(next.at(-1)!, /tool-proof/);
+    const messages = readHistory(ready.file, dataDir, workspace, ready.piSessionId);
+    assert.equal(messages.filter((m) => m.role === 'user').length, 4);
+    assert.equal(messages.filter((m) => m.role === 'tool').length, restart ? 1 : 0);
+    assert.equal(messages.find((m) => m.id === withdrawn.id)?.text, old);
+    assert.equal(messages.at(-1)?.text, 'new answer');
+    const edits = readTranscript(ready.file, dataDir, workspace, ready.piSessionId).branch
+      .flatMap((e) => e.type === 'context_edit' && e.replacement === null ? [e.targetId] : []);
+    assert.deepEqual(edits, [withdrawn.id]);
+  });
+}
+
+test('an abort after dispatch cannot hide the original user entry or its real tool receipt', async (t) => {
+  const { start, requests, actions, workspace, dataDir } = await fixture(t);
+  const w = start();
+  const ready = await w.wait('ready');
+  actions.push({ name: 'read', args: { path: 'hello.txt' } }, 'hold', 'later answer');
+  w.prompt('already dispatched');
+  await w.wait('delta');
+  assert.equal(requests.length, 2);
+  w.send({ type: 'abort' });
+  assert.equal((await w.wait('settled')).aborted, true);
+  w.prompt('new request');
+  assert.equal((await w.wait('settled')).error, undefined);
+  const last = JSON.stringify(requests.at(-1)?.body.messages);
+  assert.match(last, /already dispatched/);
+  assert.match(last, /tool-proof/);
+  const branch = readTranscript(ready.file, dataDir, workspace, ready.piSessionId).branch;
+  assert.equal(branch.some((e) => e.type === 'context_edit'), false);
+});
+
 test('scoped Pi turn removes command tools, rejects fabricated calls and restores the following ordinary turn', async (t) => {
   const { start, actions, requests, workspace, config } = await fixture(t);
   const w = start();
