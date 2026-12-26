@@ -1,8 +1,8 @@
 # Friend 开发进度
 
-[同步分支](https://github.com/youdongliangydl-afk/Friend/tree/progress/r1-r5) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/progress/r1-r5/) · [构建与验收](development.md#阶段开发与统一验收)
+[GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**2026-12-26 · RC23 签名客户端已通过恢复流程验收。** 一次委托仍有可能多问或误算，尚不能保证无人托管的结果都正确。进度分支用于跨设备查看和构建，未发布安装包。
+**2026-12-26 · RC23 签名客户端已通过恢复流程验收。** 一次委托仍有可能多问或误算，尚不能保证无人托管的结果都正确。上一轮九个提交已合入 `main`。后续每个阶段直接同步主分支，未发布安装包。
 
 [当前源码 cac3867](https://github.com/youdongliangydl-afk/Friend/commit/cac3867b353f370cea22fda9d4726152e6c1ac26) · [工程验收](acceptance/rc23-engineering.json) · [真实客户端定向复测](acceptance/targeted-client.json) · [逐题归因](live-acceptance.md) · 本机查看截图与原件（本机记录）
 
@@ -107,9 +107,9 @@
 在已有的 Friend 仓库中运行以下只读命令，保留当前分支和未提交改动。
 
 ```sh
-git fetch origin progress/r1-r5
+git fetch origin main
 git log -5 --oneline FETCH_HEAD
 git show FETCH_HEAD:docs/progress.md
 ```
 
-需要独立目录时，可以使用 `git worktree add --detach ../Friend-progress FETCH_HEAD`。构建说明见[开发文档](development.md)。
+需要独立目录时，可以使用 `git worktree add --detach ../Friend-main FETCH_HEAD`。构建说明见[开发文档](development.md)。
