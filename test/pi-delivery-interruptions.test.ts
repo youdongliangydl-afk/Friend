@@ -4467,3 +4467,86 @@ test('A14 a user can explicitly retry an unfinished producer instead of requesti
   assert.equal(f.checker.current,check);
   assert.equal(f.reports().length,0);
 });
+
+async function writtenOrdinaryRun(t: TestContext) {
+  const f = fixture(t);
+  const goal = '在项目中写一份核对记录。';
+  f.consume(f.owner.id, f.send(f.owner.id, goal));
+  await f.call('task_create', { title: '整理记录', goal });
+  const [task] = f.records.values();
+  f.finish(f.owner.id);
+  f.consume(task.sessionId);
+  f.artifact(task, '本轮.md', '第一版\n');
+  const background = () => f.runner(f.owner.id).outgoing.filter(i => i.type === 'send' && i.internal);
+  const stored = () => JSON.parse(String(f.host.catalog.db.prepare(
+    'SELECT data FROM assignments WHERE id=?').get(task.id)!.data)) as Assignment;
+  assert.equal(task.status, 'running');
+  assert.equal(task.personalDelivery, true);
+  return { ...f, task, stored, background };
+}
+
+for (const from of ['Work', 'panel'] as const)
+  test('B07 stop before review fences dispatch before worker abort and after a late reply · ' + from, async t => {
+    const f = await writtenOrdinaryRun(t);
+    const { task } = f;
+    const stop = () => from === 'Work' ? f.host.stop(task.sessionId) :
+      f.manager.control({ type: 'task', taskId: task.id, op: 'stop' });
+    let atAbort: Assignment | undefined;
+    const child = f.runner(task.sessionId).child;
+    const send = child.send.bind(child);
+    child.send = cmd => {
+      if (cmd.type === 'abort') atAbort = f.stored();
+      send(cmd);
+    };
+    stop();
+    stop();
+    assert.equal(f.runner(task.sessionId).outgoing.filter(i => i.type === 'abort').length, 1);
+    f.finish(task.sessionId, '已完成。');
+    assert.equal(task.status, 'stopped');
+    Reflect.get(f.manager, 'dispatchEvents').call(f.manager);
+    await nextTurn();
+    assert.equal(f.background().length, 0, 'stopping must not request a new attention turn');
+    assert.equal(atAbort?.status, 'stopped');
+    assert.equal(atAbort?.wake, undefined);
+    assert.equal(f.stored().wake, undefined);
+    assert.equal(f.reports().length, 0);
+    assert.equal(readFileSync(join(task.workspace, '本轮.md'), 'utf8'), '第一版\n');
+    assert.equal(task.runs.length, 1);
+    f.manager.control({ type: 'task', taskId: task.id, op: 'retry' });
+    assert.equal(task.runs.length, 2, 'the user can still explicitly start a new run');
+    assert.equal(f.background().length, 0);
+  });
+
+for (const status of ['stopped', 'running', 'waiting'] as const)
+  test('B07 cold start must not redispatch an interrupted task as an unrestricted attention turn · ' + status, async t => {
+    const f = await writtenOrdinaryRun(t);
+    const { task } = f;
+    const assignment = f.stored();
+    assignment.status = status;
+    assignment.wake = { id: randomUUID(), reason: 'earlier attention', attempts: 0, runId: task.current! };
+    f.host.catalog.db.prepare('UPDATE assignments SET data=? WHERE id=?').run(JSON.stringify(assignment), task.id);
+    await f.close();
+    for (let boot=0; boot<2; boot++) {
+      const host = new PiHost(join(f.base, 'profile'), '', f.host.config, () => {});
+      const coordinator = new Coordinator(host, { tools: () => [] } as unknown as DesktopActions);
+      const starts: unknown[] = [];
+      Reflect.set(host, 'send', (...args: unknown[]) => { starts.push(args); throw Error('unexpected send'); });
+      try {
+        await coordinator.start();
+        coordinator.manager.kick();
+        Reflect.get(coordinator.manager, 'dispatchEvents').call(coordinator.manager);
+        await nextTurn();
+        const current = JSON.parse(String(host.catalog.db.prepare(
+          'SELECT data FROM assignments WHERE id=?').get(task.id)!.data)) as Assignment;
+        assert.equal(current.status, 'stopped');
+        assert.equal(starts.length, 0);
+        assert.equal(current.wake, undefined);
+        assert.equal(current.runs.length, 1);
+        assert.equal(current.files.length, 1);
+        assert.equal(readFileSync(join(task.workspace, '本轮.md'), 'utf8'), '第一版\n');
+      } finally {
+        coordinator.close();
+        await host.close();
+      }
+    }
+  });

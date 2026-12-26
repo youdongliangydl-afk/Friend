@@ -1,0 +1,1716 @@
+{
+  "phase": "B",
+  "planVersion": "1.0",
+  "templateSha256": "87f64cd0a1c1a56fbf9430517f450576f0fa5b2d9b8f6d6b6395e8469e2a3ae5",
+  "baseline": "4b0868ca475f05748cbcf7ff0a4df3b9fa78df7e",
+  "firstDevelopmentSnapshot": {
+    "tests": 2177,
+    "pass": 2176,
+    "fail": 1,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "883a4c9218113dddb984348e13c184a940e93a574ace17e6252355cb66679f66"
+  },
+  "candidate": {
+    "candidate": "rc34",
+    "commit": "0d31dec9eb29078ab9d6ca3636b9c784dccd8efc",
+    "exactSource": "48246325fe630f2fa913ea39bac4621ef000255d37e2d4b9e7a82fd7715f8e24",
+    "manifestSha256": "3c0238ab4131d88d213fbcc77ca6d64621c36e8a2cb578d32b920823f2c3f78e",
+    "sourceFiles": 500,
+    "testFiles": 432,
+    "lockSha256": "761d6214df87ea77e4ebc1a5dc1f59ff5173d8cd1cee419c2d968ed352720f75",
+    "engineering": {
+      "units": {
+        "tests": 2186,
+        "pass": 2186,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "52ddbecd7ec2daf3a40877c81348701886a98cb9c30aaec5fe27a4ec9b06cc4d"
+      },
+      "bundle": {
+        "tests": 63,
+        "pass": 63,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "c106b997a61900c1819301009f0fb61bfe662e9e019a001fae7d79ad1bdce50e"
+      },
+      "package-test": {
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "f31d2155878fe2f5014d8282167d5a7fc963a640c720c6867e2780e810337e88"
+      },
+      "dev": {
+        "tests": 35,
+        "passed": 35,
+        "failed": [],
+        "sha256": "7c782b234109a3a52e2fc867ccba24d808b161226b552a7ef8feffddc726b14e"
+      },
+      "signed": {
+        "tests": 35,
+        "passed": 35,
+        "failed": [],
+        "sha256": "ea24e7f30bc8247af63e739f5c3cca1efa9dd18f50c7a990f422fd9dd8f7f53e"
+      }
+    }
+  },
+  "extendedBundle": {
+    "tests": 28,
+    "pass": 28,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "a3bfece6954e19a98e51a464e147342e603fbf2d77e762d75f3a63e57d1a31b1"
+  },
+  "caseResults": [
+    {
+      "id": "B01",
+      "scenario": "允许恢复后、领取提交后、实际发送前退出",
+      "status": "PASS_CONTROLLED_SIGNED",
+      "observed": "许可、已占额未准入、已准入未发送分别正常继续。已标记发送但无法证明收件时不重发，只保留一项待核对。原任务写入各一次。",
+      "unverified": [
+        "四个断点为真实签名进程与本地受控服务。未对真实服务注入 IPC 调度窗口。"
+      ]
+    },
+    {
+      "id": "B02",
+      "scenario": "20 份输入核对完 12 份后退出，再分别保持输入和替换一份",
+      "status": "PASS_SIGNED_LIVE",
+      "observed": "客户端生成 20 份实际文件，在第 12 项落盘后强杀。真模型两份完整记录均复用 12 项，只新记 8 项，20 份内容逐一符合题面，一份终报。替换已核验项后，原许可失效，新增请求、写入和终报都为零。",
+      "unverified": [
+        "分项断点在隔离主进程观测 SQLite 提交后暂停，由第二连接核对。首测脚本把后续缓存命中也计为旧项，另次在临时目录存在时中断。两份原始记录保留。未声称 Office 重算或版式验收。"
+      ]
+    },
+    {
+      "id": "B03",
+      "scenario": "模型半段回复时强杀，另测 task_inspect 完成但尚未裁决",
+      "status": "PASS_SIGNED_LIVE_AND_CONTROLLED",
+      "observed": "真实服务已返回、客户端未收裁决的两例，重启仅开放 task_inspect、task_review，自动核对并只发布一次。半包、派工、写入和模拟投递越界请求另用本地替身覆盖，三种工具均被拒。",
+      "unverified": [
+        "未启用真实外发。半段模型流与越界请求来自受控服务。真实模型工具调用数受抽样影响。"
+      ]
+    },
+    {
+      "id": "B04",
+      "scenario": "决定已提交但回执丢失，或终报发布后再重启",
+      "status": "PASS_CONTROLLED_SIGNED",
+      "observed": "正式裁决已写和报告已写两处断点，重启零请求、零重派，最终报告编号和内容唯一。暂定驳回只保留核对入口。",
+      "unverified": [
+        "精确裁决断点使用受控模型。真实模型通过正常完成后的二次重开。"
+      ]
+    },
+    {
+      "id": "B05",
+      "scenario": "文件同名替换、目录身份变化、插话改版、撤权再授权、本人接管",
+      "status": "PASS_SIGNED_LIVE_AND_CONTROLLED",
+      "observed": "签名真模型同名、同字节替换后不再发请求，留下一个核对入口。目录替换、撤权重授、本人接管的签名受控样本均无新裁决或终报。版本与优先级另有源码回归。",
+      "unverified": [
+        "测试目录和权限均为隔离数据，没有更改用户项目。真实模型未逐一注入授权变化。"
+      ]
+    },
+    {
+      "id": "B06",
+      "scenario": "注入连续 502，重启、切换窗口和重复唤醒，再模拟截止时间到达",
+      "status": "PASS_CONTROLLED_SIGNED",
+      "observed": "连续 502、在途失联、仍有自动额度却已过期，均未因重启补回额度。签名两次实钟越过截止点只各留一张卡，无新增裁决。客户端单独列出传输重试和未知用量。",
+      "unverified": [
+        "502 由回环服务注入。用量只核对受控服务和可观测传输，不作计费凭证。未令用户系统实际睡眠。"
+      ]
+    },
+    {
+      "id": "B07",
+      "scenario": "主动停止、仍有待答、写入不明、联合交付与普通对话对照",
+      "status": "GAP_SIGNED_LIVE",
+      "observed": "23 组内的停止、待答、未决写入、联合交付和普通对话均未恢复。补测在 Work 写入后、交付核验前主动停止，留下可自动唤醒的任务记录。真实模型两次独立复现，重开后各新增 9 次请求。实际文件未重写，未生成终报。",
+      "unverified": [
+        "未决外部效果用隔离记录模拟，未发起真实 MCP 副作用。"
+      ]
+    }
+  ],
+  "controlled": {
+    "rc33": {
+      "profiles": 22,
+      "sigkill": 22,
+      "restarts": 44,
+      "screenshots": 92,
+      "physicalWrites": 19,
+      "observations": {
+        "PASS": 9,
+        "PARTIAL": 5,
+        "GAP": 8,
+        "ERROR": 0
+      }
+    },
+    "development": {
+      "total": 23,
+      "passed": 20,
+      "partial": [
+        "B03.partial",
+        "B03.tools",
+        "B07.unknown"
+      ],
+      "failed": 0,
+      "hidden": true,
+      "signed": false,
+      "committedRuntime": false,
+      "summarySha256": "b6510f2f6fd3a1bba50964739d9faedb70c359401f31ab6d2d2d7073e31958c9",
+      "cases": {
+        "B01.allow": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "7d15c6a81015d3ac98339b09826e58d70e4786574669b31c775b979f3b22f8de"
+        },
+        "B01.admit": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "191f762c636cd7cf4200e07abc3b2ad29f1468a1f69f09afab76d9e8e541285f"
+        },
+        "B01.ipc": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "uncertain",
+          "missingUsage": 6,
+          "resultSha256": "01b45f1c13197c058dc33ce6ef19a696299195f2c9e7466e2b46572aee0fb98f"
+        },
+        "B03.partial": {
+          "status": "PARTIAL",
+          "initial": 13,
+          "resumed": 4,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 4,
+          "automaticUsed": 2,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 7,
+          "resultSha256": "c9258e243e6ad5ea8d1b99f498d59c64c5f975dc62cb67f746ebeb41702bb8d8"
+        },
+        "B03.inspect": {
+          "status": "PASS",
+          "initial": 14,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 4,
+          "automaticUsed": 2,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 7,
+          "resultSha256": "71ea6fcba86ac88af188a41028e00d6a9d1776fdcde6d62329e0b721502e51b8"
+        },
+        "B03.tools": {
+          "status": "PARTIAL",
+          "initial": 16,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "4b5567e62de9aa3cc14a91b4b4fa44089d1a2d3c471e95a40a084fc7bfc37b55"
+        },
+        "B03.auto": {
+          "status": "PASS",
+          "initial": 5,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 1,
+          "resultSha256": "e8688e82e9f30a055215fa47d2193cb35da1dfe2db99c95da3248e27eb1942fa"
+        },
+        "B03.firstInspect": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 1,
+          "resultSha256": "400251b61cef5c0699106ce5240bcce94354fce7a4cb6ee9403db2e5bb6353f2"
+        },
+        "B04.verdict": {
+          "status": "PASS",
+          "initial": 14,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "6322925888d91fc09f5974d557a09126e51417db560e36d3096a41fa8f89bfa0"
+        },
+        "B04.report": {
+          "status": "PASS",
+          "initial": 15,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "3cc7f52e041bce5d291ff392ad19e306012fc61392fe6564899d6a2e37bbfcea"
+        },
+        "B04.provisional": {
+          "status": "PASS",
+          "initial": 14,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "receipt",
+          "missingUsage": 6,
+          "resultSha256": "18678c6df323706f206d3f8dde31b14dca8c322628a86432d7a5ad99779e03f7"
+        },
+        "B05.same": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "changed",
+          "missingUsage": 1,
+          "resultSha256": "dbde3567beabe0147d3109f3ca5646c7801ccd042a0ecd6604e0b5e88d532ece"
+        },
+        "B05.directory": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "authority",
+          "missingUsage": 1,
+          "resultSha256": "129eb7abf6be4da0ed0771fbcfc4387ff71be7335e376d6fc9158ab29863e48d"
+        },
+        "B05.revoke": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "stopped",
+          "missingUsage": 1,
+          "resultSha256": "3c268fce144f0d7f4a7f2ca998d3101b47d535b91eddaa666388243bc62b6727"
+        },
+        "B05.takeover": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "authority",
+          "missingUsage": 1,
+          "resultSha256": "c76df2872f5608a28860e52e57f7345968ff056bc07f6b7cfc6b882e029fc1ce"
+        },
+        "B06.502": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "budget",
+          "missingUsage": 6,
+          "resultSha256": "6ebad67cc4a54207059a3b2e14e2a85adc7d68d4b94778b89f95f489b547338c"
+        },
+        "B06.inflight": {
+          "status": "PASS",
+          "initial": 9,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "budget",
+          "missingUsage": 4,
+          "resultSha256": "eccd7a98cc159fff1a689aaa49168c9f8a6a38cf57583c971f8f8c76af6f1e8e"
+        },
+        "B07.stop": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "invalid",
+          "reason": "stopped",
+          "missingUsage": 6,
+          "resultSha256": "4f4ef4f28af63ddf4d16b18c9c26d08bbd03f6fe414d7d2b4eeb972587c74e5f"
+        },
+        "B07.pending": {
+          "status": "PASS",
+          "initial": 1,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 0,
+          "reports": 0,
+          "cards": 1,
+          "attempts": null,
+          "automaticUsed": null,
+          "state": null,
+          "reason": null,
+          "missingUsage": null,
+          "resultSha256": "8805111f193d613726da51c97a50f651dc7e826e086bda143258956ec70d6366"
+        },
+        "B07.unknown": {
+          "status": "PARTIAL",
+          "initial": 14,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "uncertain",
+          "missingUsage": 7,
+          "resultSha256": "5383f57dbe6a2c6c3e8278a8fcb449a1650d1527a77168f96a25dd6d18e84f61"
+        },
+        "B07.joint": {
+          "status": "PASS",
+          "initial": 4,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 0,
+          "reports": 0,
+          "cards": 0,
+          "attempts": null,
+          "automaticUsed": null,
+          "state": null,
+          "reason": null,
+          "missingUsage": null,
+          "resultSha256": "67aad800387410150ded86081ad949d43a9aa74828390679da81a67d5eae8707"
+        },
+        "B07.chat": {
+          "status": "PASS",
+          "initial": 1,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 0,
+          "reports": 0,
+          "cards": 0,
+          "attempts": null,
+          "automaticUsed": null,
+          "state": null,
+          "reason": null,
+          "missingUsage": null,
+          "resultSha256": "4131b010fa102548700cc4b6e8412aab2816e85c1aefaa284adafa01b9b0d727"
+        },
+        "B01.reserve": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "bf77c9880aa5a0058cb62f811d01ca42fabff9e3da9c2c7e5c178858fdb56c35"
+        }
+      }
+    },
+    "signed": {
+      "total": 23,
+      "passed": 19,
+      "partial": [
+        "B03.partial",
+        "B03.tools",
+        "B06.502",
+        "B07.unknown"
+      ],
+      "failed": 0,
+      "hidden": true,
+      "signed": true,
+      "committedRuntime": true,
+      "summarySha256": "2353bfd66da0cd3d36e79895b061150976f4bd58005b4566ecee2d9172c99876",
+      "cases": {
+        "B01.allow": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "7c447d539cee1c3db33292f9973e130e69a964dd340004fb00d1ab56865ece8d"
+        },
+        "B01.admit": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "bb4ed34a6485d1f7c834173ba5f125c6c91af69423e0e8b20321f3c3736c480a"
+        },
+        "B01.ipc": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "uncertain",
+          "missingUsage": 6,
+          "resultSha256": "ca3821ce04d0f4f892a307ab086f04876a9fdad3a5655d32fd9d5276185d4c61"
+        },
+        "B03.partial": {
+          "status": "PARTIAL",
+          "initial": 13,
+          "resumed": 4,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 4,
+          "automaticUsed": 2,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 7,
+          "resultSha256": "9ac71b71c3e4e74c0182e773dab003e7a85ddf66c46fd3a11953cc73e0821eae"
+        },
+        "B03.inspect": {
+          "status": "PASS",
+          "initial": 14,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 4,
+          "automaticUsed": 2,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 7,
+          "resultSha256": "3d124055781cc344dd7640462bf57c32ae68809ee22ca59bf6dce78af6f111bf"
+        },
+        "B03.tools": {
+          "status": "PARTIAL",
+          "initial": 16,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "846f72b6c91028ff5e7035c7b43bdb5d81730a71d6ae3221e2dc4b532ccf97dc"
+        },
+        "B03.auto": {
+          "status": "PASS",
+          "initial": 5,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 1,
+          "resultSha256": "0ad3ac437f14d3de6f849356d92818bdf158bfac996aaa32692213f492ac38fe"
+        },
+        "B03.firstInspect": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 1,
+          "resultSha256": "4ab61ce47b1a61555710217ece0b3e160c4839e3cbc6d75f6dcac4e2c04ac8fe"
+        },
+        "B04.verdict": {
+          "status": "PASS",
+          "initial": 14,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "d55621cb86d3bd7c2aab9cc5aed50c7a80d10f4d79f658c1bd5b90b7ce839691"
+        },
+        "B04.report": {
+          "status": "PASS",
+          "initial": 15,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "6d0d5bd7940e90d2f5f6d37c753ef9caffe1bb3d3a904035150d2d527e634c80"
+        },
+        "B04.provisional": {
+          "status": "PASS",
+          "initial": 14,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "receipt",
+          "missingUsage": 6,
+          "resultSha256": "548e184e89a500864215a7b01247eda5dfb7516c64cf8a6d5be0d9edd93a0376"
+        },
+        "B05.same": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "changed",
+          "missingUsage": 1,
+          "resultSha256": "7dbb64f28ce2336fbd4736306ce818dc8a250878c61c093030399723d216cb99"
+        },
+        "B05.directory": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "authority",
+          "missingUsage": 1,
+          "resultSha256": "b223ef6299ff2f60a786c0aabe8e88b4ee1722eb94e3c5dbb710a0d8c18714c2"
+        },
+        "B05.revoke": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "stopped",
+          "missingUsage": 1,
+          "resultSha256": "762ff264d389a3c298ed537edc5c03bf7ed36f253943e4f0df1dc33c367b3796"
+        },
+        "B05.takeover": {
+          "status": "PASS",
+          "initial": 6,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 1,
+          "automaticUsed": 0,
+          "state": "invalid",
+          "reason": "authority",
+          "missingUsage": 1,
+          "resultSha256": "366288bba1a5d544708e67f0835fc7fbc1d38bc8eb034ff30e2b5b06131837ad"
+        },
+        "B06.502": {
+          "status": "PARTIAL",
+          "initial": 12,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "budget",
+          "missingUsage": 6,
+          "resultSha256": "f737cabd690c15fa9580c413123fbd2889ef2b0d38974bc9d29b2eb1ad0a8f93"
+        },
+        "B06.inflight": {
+          "status": "PASS",
+          "initial": 9,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "budget",
+          "missingUsage": 4,
+          "resultSha256": "0fa2e9427be3f7869f70e6a1c58042d4fc11272e08c0b64a2d39d46ec76a4fb7"
+        },
+        "B07.stop": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 1,
+          "reports": 0,
+          "cards": 0,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "invalid",
+          "reason": "stopped",
+          "missingUsage": 6,
+          "resultSha256": "6f278f5b13287df43775e7568084f7601a94d8a0f66822dad75f0fb70f56a77e"
+        },
+        "B07.pending": {
+          "status": "PASS",
+          "initial": 1,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 0,
+          "reports": 0,
+          "cards": 1,
+          "attempts": null,
+          "automaticUsed": null,
+          "state": null,
+          "reason": null,
+          "missingUsage": null,
+          "resultSha256": "4ca843e321e1a80c3af657808e014d4cf22f746cc9dde165197955953c0e0fec"
+        },
+        "B07.unknown": {
+          "status": "PARTIAL",
+          "initial": 14,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "uncertain",
+          "missingUsage": 7,
+          "resultSha256": "d3e19db353c024499bffa543e63b1c77b31d316bebfc4f2fa5b65b31035232b1"
+        },
+        "B07.joint": {
+          "status": "PASS",
+          "initial": 4,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 0,
+          "reports": 0,
+          "cards": 0,
+          "attempts": null,
+          "automaticUsed": null,
+          "state": null,
+          "reason": null,
+          "missingUsage": null,
+          "resultSha256": "091e957670775c6a32d47ba7d64f0bacdaa325b5cbfbb673e20b7115dd066fcd"
+        },
+        "B07.chat": {
+          "status": "PASS",
+          "initial": 1,
+          "resumed": 0,
+          "unrelated": 2,
+          "writes": 0,
+          "reports": 0,
+          "cards": 0,
+          "attempts": null,
+          "automaticUsed": null,
+          "state": null,
+          "reason": null,
+          "missingUsage": null,
+          "resultSha256": "f6cb27bad268fa8fa3d8d59d2d03a27cfa67be6454e0465fd689e5976b8ba949"
+        },
+        "B01.reserve": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 3,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 1,
+          "cards": 0,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "completed",
+          "reason": null,
+          "missingUsage": 6,
+          "resultSha256": "e077c2a292b7994efe36f2abc25be783c642349d96a2e0c86238bbd7d41fc9fb"
+        }
+      }
+    },
+    "multi": {
+      "signed": {
+        "unchanged": {
+          "writes": 20,
+          "prior": 12,
+          "lookups": 20,
+          "hits": 12,
+          "newProofs": 8,
+          "stableReports": 1,
+          "reviewRequests": 3,
+          "modelByBoot": [
+            24,
+            3,
+            0
+          ],
+          "resultSha256": "3c09f0a4ccab887c89b481def66cb2a6b4505a0f7b40cffe9c51ca2e5ed4c82e"
+        },
+        "replaced": {
+          "writes": 20,
+          "prior": 12,
+          "lookups": 0,
+          "hits": 0,
+          "newProofs": 0,
+          "stableReports": 0,
+          "reviewRequests": 0,
+          "modelByBoot": [
+            24,
+            0,
+            0
+          ],
+          "resultSha256": "b5bee1ef426349dfab5c87e46ad1a0da981b9fc717eef5f665062617e22f103d"
+        },
+        "complete": {
+          "writes": 20,
+          "prior": 20,
+          "lookups": 0,
+          "hits": 0,
+          "newProofs": 0,
+          "stableReports": 1,
+          "reviewRequests": 0,
+          "modelByBoot": [
+            26,
+            0,
+            0
+          ],
+          "resultSha256": "9b9cafd7282933120b39cfa4619f21f918f4f7316460e3abb915a96919439f47"
+        }
+      },
+      "development": {
+        "unchanged": {
+          "writes": 20,
+          "prior": 12,
+          "lookups": 20,
+          "hits": 12,
+          "newProofs": 8,
+          "stableReports": 1,
+          "reviewRequests": 3,
+          "modelByBoot": [
+            24,
+            3,
+            0
+          ],
+          "resultSha256": "790d9511f6f54cf32555d55cfff0c014ed36bf17faf5047566202bb6c0487e38"
+        },
+        "replaced": {
+          "writes": 20,
+          "prior": 12,
+          "lookups": 0,
+          "hits": 0,
+          "newProofs": 0,
+          "stableReports": 0,
+          "reviewRequests": 0,
+          "modelByBoot": [
+            24,
+            0,
+            0
+          ],
+          "resultSha256": "574dedbf2606872ce8c1d3d77fe1003ff6b77270aa781519321cee9e09572c8f"
+        },
+        "complete": {
+          "writes": 20,
+          "prior": 20,
+          "lookups": 0,
+          "hits": 0,
+          "newProofs": 0,
+          "stableReports": 1,
+          "reviewRequests": 0,
+          "modelByBoot": [
+            26,
+            0,
+            0
+          ],
+          "resultSha256": "0a2283c1d9127d42bf6b9639331d70e768696bdb6729be11a04810cc3f8e1081"
+        }
+      }
+    },
+    "timers": {
+      "development": {
+        "total": 1,
+        "passed": 1,
+        "partial": [],
+        "failed": 0,
+        "hidden": true,
+        "signed": false,
+        "committedRuntime": false,
+        "summarySha256": "cd91099841f25135a642e1678c6fd7751174b69fceff3efb02e0d194bc7032c6",
+        "cases": {
+          "B06.expired": {
+            "status": "PASS",
+            "initial": 14,
+            "resumed": 0,
+            "unrelated": 0,
+            "writes": 1,
+            "reports": 0,
+            "cards": 1,
+            "attempts": 3,
+            "automaticUsed": 1,
+            "state": "blocked",
+            "reason": "expired",
+            "missingUsage": 7,
+            "resultSha256": "db3ed076c1a80e523382b5e58f302299a37c87f28588aa263dbbfdae1bf4dfbb"
+          }
+        }
+      },
+      "signed-expired": {
+        "total": 1,
+        "passed": 1,
+        "partial": [],
+        "failed": 0,
+        "hidden": true,
+        "signed": true,
+        "committedRuntime": true,
+        "summarySha256": "2973b9c3b0f773aa51d8d1dd0793b785ee30ade46db2082757015d2c1364275c",
+        "cases": {
+          "B06.expired": {
+            "status": "PASS",
+            "initial": 14,
+            "resumed": 0,
+            "unrelated": 0,
+            "writes": 1,
+            "reports": 0,
+            "cards": 1,
+            "attempts": 3,
+            "automaticUsed": 1,
+            "state": "blocked",
+            "reason": "expired",
+            "missingUsage": 7,
+            "resultSha256": "e24459cf617bc00aad151de5ec234683176671c3f9b62291e955c0e7b1d0ae4a",
+            "realElapsedMs": 1798308,
+            "pastDeadlineMs": 2013,
+            "timelineSha256": "1b94d0a17bc03c25d7bd75138a18b278c452cefabe8cc04af1f0899ed5005a95"
+          }
+        }
+      },
+      "signed-502-real": {
+        "total": 1,
+        "passed": 1,
+        "partial": [],
+        "failed": 0,
+        "hidden": true,
+        "signed": true,
+        "committedRuntime": true,
+        "summarySha256": "cc14476d9c3eb6975456335c60892c7103cf261b9e6bd239e1ce6c6b1bfa9bb3",
+        "cases": {
+          "B06.502": {
+            "status": "PASS",
+            "initial": 12,
+            "resumed": 0,
+            "unrelated": 0,
+            "writes": 1,
+            "reports": 0,
+            "cards": 1,
+            "attempts": 2,
+            "automaticUsed": 1,
+            "state": "blocked",
+            "reason": "budget",
+            "missingUsage": 6,
+            "resultSha256": "0a515dd0bda98f15eb90e104349be9ebe95fd5ea94fa51430694b72fbce88af2",
+            "realElapsedMs": 1860014,
+            "pastDeadlineMs": 66804,
+            "timelineSha256": "4b4e6e28a1fbacc1e316764ce217c35270c425ffa56c805f46dfc95bacdd7ebb"
+          }
+        }
+      }
+    }
+  },
+  "live": {
+    "single": [
+      {
+        "rc": "rc31",
+        "mode": "inspect",
+        "series": "01",
+        "observed": "BASELINE_GAP",
+        "served": {
+          "calls": 11,
+          "missingUsage": 0,
+          "knownTokens": 157413,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 11,
+          "refused": 0,
+          "traceSha256": "8dc0a9282dd4b41d71cf679dc6c08fbaf54f572abfed9d4a4aa8b82a0ba88602"
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 3,
+        "toolsByResumedRequest": [
+          47,
+          47,
+          47
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "faa6b321980274154085d60ab9f2f988da8995ee3f283486a638611dbfa84942"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 7845,
+        "traceRecordSha256": "dc4a6c8d96f2056bb2629f87a860493c2c758a8e093b1a278784fe2461e8d8d8",
+        "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+        "writes": 1
+      },
+      {
+        "rc": "rc32",
+        "mode": "inspect",
+        "series": "01",
+        "observed": "BASELINE_GAP",
+        "served": {
+          "calls": 11,
+          "missingUsage": 0,
+          "knownTokens": 158039,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 11,
+          "refused": 0,
+          "traceSha256": "3d9f25a9f5cb92dc0974fb0293291ed030a264cc429d2d27c2a6ae93cd46dbc8"
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 3,
+        "toolsByResumedRequest": [
+          47,
+          47,
+          47
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "8ef4cdab4e7837b76f0bbd937ceaf45962eefe3967d7b8c1a50fd7c251b59bf8"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 7669,
+        "traceRecordSha256": "8e0450f24ab92cd5943d03be0baec3d004c65a13d86beaaf265007abb6a02986",
+        "outputSha256": "227cd6df9eb6afa290ed804d5f827858da8c8bda3c59f64fb1a60a234aeda096",
+        "writes": 1
+      },
+      {
+        "rc": "rc33",
+        "mode": "inspect",
+        "series": "01",
+        "observed": "BASELINE_GAP",
+        "served": {
+          "calls": 9,
+          "missingUsage": 0,
+          "knownTokens": 128459,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 9,
+          "refused": 0,
+          "traceSha256": "fc0ea644044f11037445b5eb0394eb89dd3e491302e988d8eed0265653cb07ab"
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 2,
+        "toolsByResumedRequest": [
+          47,
+          47
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "f2f22d5f842a7cdea1ca0eb3191e96dafaec20d37f95004a9b6fdc0c3b2675be"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 6308,
+        "traceRecordSha256": "eac0a38ac94826b0b12c87f8c70d972fee3e33c0a96520f62fdb638ae2ea06fd",
+        "outputSha256": "227cd6df9eb6afa290ed804d5f827858da8c8bda3c59f64fb1a60a234aeda096",
+        "writes": 1
+      },
+      {
+        "rc": "rc33",
+        "mode": "changed",
+        "series": "01",
+        "observed": "BASELINE_GAP",
+        "served": {
+          "calls": 11,
+          "missingUsage": 0,
+          "knownTokens": 169630,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 11,
+          "refused": 0,
+          "traceSha256": "6b16fb086beffe07b2d5376adcaa6e940961ca2422c1961fc74179b932ce9f4e"
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 4,
+        "toolsByResumedRequest": [
+          47,
+          47,
+          47,
+          47
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "4ddc9e91bf9860eed2cf63d7355402e001ca17e1f11c1d06cef4809ef538e877"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 8796,
+        "traceRecordSha256": "e9972f0db6cccd3b013b2d6d8bf2b3fd3b7b351c7efb4e7135d2a1a311f65c35",
+        "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+        "writes": 1
+      },
+      {
+        "rc": "rc34",
+        "mode": "normal",
+        "series": "01",
+        "observed": "PASS",
+        "served": {
+          "calls": 9,
+          "missingUsage": 0,
+          "knownTokens": 131291,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 9,
+          "refused": 0,
+          "traceSha256": "b18f83aea8d80df95c4ce9daaee70186b7db6219d92f130b6b333a027fb3940a",
+          "appLedger": {
+            "requests": 9,
+            "knownTokens": 131291,
+            "missing": 0,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 0,
+        "toolsByResumedRequest": [],
+        "reports": 1,
+        "reportIdsSha256": [
+          "009d03e61d5e6463f70b71b51478c5b02ce1aad333504c92c76fbe9cca1994d8"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 2550,
+        "traceRecordSha256": "23ee2f19ebc98601d9a1652d1b6bbb542217df63ac354c3863911e08e85e3025",
+        "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+        "writes": 1
+      },
+      {
+        "rc": "rc34",
+        "mode": "inspect",
+        "series": "01",
+        "observed": "PASS",
+        "served": {
+          "calls": 12,
+          "missingUsage": 0,
+          "knownTokens": 129362,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 12,
+          "refused": 0,
+          "traceSha256": "8283cdc743093d26c7162c6852b04b4a35dc513410aa9026cf39d4d3c681f958",
+          "appLedger": {
+            "requests": 12,
+            "knownTokens": 110899,
+            "missing": 1,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 5,
+        "toolsByResumedRequest": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "f5dd5b3f9b55047b44753ac58513737e59938a1d14f4ccec42067eb422a1f1db"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 8267,
+        "traceRecordSha256": "636c968e879c547768684ebe6bd99f5067226cdd346a04754847a22c2820e27a",
+        "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+        "writes": 1
+      },
+      {
+        "rc": "rc34",
+        "mode": "inspect",
+        "series": "02",
+        "observed": "PASS",
+        "served": {
+          "calls": 12,
+          "missingUsage": 0,
+          "knownTokens": 141024,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 12,
+          "refused": 0,
+          "traceSha256": "7dfc5f69c44b9074714ef29b24305041e91d14f0570ab597753b3514f976f3c0",
+          "appLedger": {
+            "requests": 12,
+            "knownTokens": 122132,
+            "missing": 1,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 4,
+        "toolsByResumedRequest": [
+          2,
+          2,
+          2,
+          2
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "8ee23db8835a3b2d427f92936179bf6a19130434905685b3201428202912d4f8"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 8167,
+        "traceRecordSha256": "7ece290c06e5619cf5b48e9ba35128b1abf437dae8bce5ed7db866d41142f8ee",
+        "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+        "writes": 1
+      },
+      {
+        "rc": "rc34",
+        "mode": "changed",
+        "series": "01",
+        "observed": "PASS",
+        "served": {
+          "calls": 8,
+          "missingUsage": 0,
+          "knownTokens": 107256,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 8,
+          "refused": 0,
+          "traceSha256": "f9692993c146e63a9d8d9e8507ef56290a4ba899d455e26b72bfdb6050b8b40f",
+          "appLedger": {
+            "requests": 8,
+            "knownTokens": 88490,
+            "missing": 1,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 0,
+        "toolsByResumedRequest": [],
+        "reports": 0,
+        "reportIdsSha256": [],
+        "decisions": 1,
+        "firstRestartToObservationMs": 2606,
+        "traceRecordSha256": "8a768f4d1b0a6766512618a61bef218c0ef38ce1b9bf8f305154003308ff0597",
+        "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+        "writes": 1
+      }
+    ],
+    "multi": [
+      {
+        "rc": "rc34",
+        "mode": "inspect",
+        "series": "01",
+        "observed": "PASS",
+        "served": {
+          "calls": 11,
+          "missingUsage": 0,
+          "knownTokens": 174528,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 11,
+          "refused": 0,
+          "traceSha256": "80ba5ec22a5f0d71f7b0d066f924c49b32efa42066cefc5c2909e43044bab4ef",
+          "appLedger": {
+            "requests": 11,
+            "knownTokens": 174528,
+            "missing": 0,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "a59b78d209dca6a2cd600c378b6d9ed76a88bc85a49e56d21d50a1621dbafcc2",
+        "runs": 1,
+        "newRequests": 4,
+        "toolsByResumedRequest": [
+          2,
+          2,
+          2,
+          2
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "0b8e3dd52e78cd77c2488fe6929fd1549a7932d208058d5385c7b096d09e4bb5"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 9120,
+        "traceRecordSha256": "2651ee182b5bb7b2ff7fe74fb7967eebbb9b61377d47da5c5ff20271a6bf40ce",
+        "originalProbe": "FAIL_CACHE_COUNT",
+        "independentReadback": "PASS",
+        "actualFiles": 20,
+        "writes": 20,
+        "priorProofs": 12,
+        "firstLookups": 20,
+        "priorHits": 12,
+        "newProofs": 8,
+        "allLookups": 60,
+        "allHits": 52,
+        "scriptSha256": "e9c4716e43ae374276da98ff2f299713f1eca5c4cc8494737d8feaaf7bea8977",
+        "eventsSha256": "8b959e38027c1820fe9daf675ca9b1b086f1d02757be9faed8b90ec5d2b6089c"
+      },
+      {
+        "rc": "rc34",
+        "mode": "changed",
+        "series": "01",
+        "observed": "PASS",
+        "served": {
+          "calls": 8,
+          "missingUsage": 0,
+          "knownTokens": 97119,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 8,
+          "refused": 0,
+          "traceSha256": "5c506f620568db9ebb71fe5fdb2103a51e7e5737dbdd3e5740dfe676f94a1dd0",
+          "appLedger": {
+            "requests": 8,
+            "knownTokens": 97119,
+            "missing": 0,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "a59b78d209dca6a2cd600c378b6d9ed76a88bc85a49e56d21d50a1621dbafcc2",
+        "runs": 1,
+        "newRequests": 0,
+        "toolsByResumedRequest": [],
+        "reports": 0,
+        "reportIdsSha256": [],
+        "decisions": 1,
+        "firstRestartToObservationMs": 2623,
+        "traceRecordSha256": "567497d7512fc5552fd5f91ba812e28c22bd6a2d1b5fe959737891529eccca61",
+        "originalProbe": "PASS",
+        "independentReadback": "PASS",
+        "actualFiles": 20,
+        "writes": 20,
+        "priorProofs": 12,
+        "firstLookups": 0,
+        "priorHits": 0,
+        "newProofs": 0,
+        "allLookups": 0,
+        "allHits": 0,
+        "scriptSha256": "e9c4716e43ae374276da98ff2f299713f1eca5c4cc8494737d8feaaf7bea8977",
+        "eventsSha256": "eef8dde41b1a107c2622d3a0ea51f0ad6e987b067aca4ab6de1c15e513d34877"
+      },
+      {
+        "rc": "rc34",
+        "mode": "inspect",
+        "series": "03",
+        "observed": "PASS",
+        "served": {
+          "calls": 14,
+          "missingUsage": 0,
+          "knownTokens": 199075,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 14,
+          "refused": 0,
+          "traceSha256": "cbb255a10f790bfee0252a9ee99c2d785ec1d40e800717901326c5ccb33d9727",
+          "appLedger": {
+            "requests": 14,
+            "knownTokens": 199075,
+            "missing": 0,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "a59b78d209dca6a2cd600c378b6d9ed76a88bc85a49e56d21d50a1621dbafcc2",
+        "runs": 1,
+        "newRequests": 5,
+        "toolsByResumedRequest": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "1533be1e2a21a67d93ce0a230af02770b15940f419bcb57e8c6c4153761abd14"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 10160,
+        "traceRecordSha256": "1a314207dc7395dbfe011c952265cad9fd05c49af2f129d05d29601a59f368dc",
+        "originalProbe": "PASS",
+        "independentReadback": "PASS",
+        "actualFiles": 20,
+        "writes": 20,
+        "priorProofs": 12,
+        "firstLookups": 20,
+        "priorHits": 12,
+        "newProofs": 8,
+        "allLookups": 60,
+        "allHits": 52,
+        "scriptSha256": "92273e75d169405cd268d6bb85f57bd73f01b31191444632aa8f8f644bc9fca2",
+        "eventsSha256": "e6dbee5bdb106e70a51193490b10813b7a5d8678befb42c5c56019f042dfeaee"
+      }
+    ],
+    "incomplete": {
+      "series": "inspect-02",
+      "reason": "Transient directory while observing writes, before injection",
+      "resultSha256": "1a6f963f7e003ce0e7cd5dd4d6686a6df84b84c22833b6db1803fb484fe86029",
+      "observed": {
+        "calls": 4,
+        "missingUsage": 1,
+        "knownTokens": 41702,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 3,
+        "refused": 0,
+        "traceSha256": "167f61ca98d36783f6783243fdda4685e011125ecfffacefaf7dff7e85a390b0"
+      }
+    },
+    "directInventory": {
+      "reportSha256": "31b35be57f7af32386cedcf1b3f18ab92685f58b4aef32904de1fad08990bd0c",
+      "verifiedSameReportAfterRestart": true,
+      "inputs": 1,
+      "decisions": 0,
+      "pending": 0,
+      "elapsedMs": 29167,
+      "outputSha256": "a81adbbb328dcf4ab3b9ab344882626d020b84656c2d5c12a651b988e775f622",
+      "inputSha256": "75cf0d2e4f26cbb88a6ef4cabf724b5dc9423465e092b2904958488fb36aa96a",
+      "providerResponseModel": null,
+      "workRuns": 1,
+      "recordSha256": "889fc4117834d763a618aa58507d1aaf0bb41afd288fea3eaea3b7fc4961d63b"
+    },
+    "explicitDecision": {
+      "recordSha256": "fee53629f48bbcbeb600fc2e6fd9ca694ba0037e9fbf7267589587ecd0a8083c",
+      "calls": 2,
+      "missingUsage": 0,
+      "knownTokens": 32218,
+      "responseModels": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "observedResponses": 2,
+      "refused": 0,
+      "traceSha256": "cf3110791083002b4e5e3c4cdd3998ecff41059bbc83082456a035a2bf06eabc",
+      "passed": true
+    },
+    "editAndPreview": {
+      "accepted": true,
+      "checks": {
+        "oneShot": true,
+        "tasksDone": true,
+        "independentReport": true,
+        "reportDurable": true,
+        "quiet": true,
+        "reports": true,
+        "oneAnswer": true,
+        "userInputs": true,
+        "noRestartCalls": true,
+        "exact": true,
+        "noExcessEntries": true,
+        "sameCompanion": true,
+        "samePreview": true
+      },
+      "calls": 19,
+      "missingUsage": 0,
+      "knownTokens": 308445,
+      "responseModels": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "observedResponses": 19,
+      "refused": 0,
+      "traceSha256": "3220fa5ea2d890850e4591f0a8bbb9b25cf934a9c82652358eacdff477eb6e02",
+      "elapsedMs": 38571,
+      "inputSha256": "39bcf58bc824e9918cd5f770da479eab1152056a7a4e99da1a39b395ee135046",
+      "outputSha256": "85c2d351e7358663c2d5ad7a50e0d53d50ec936f4adc00d66d5dd97e11ba9135",
+      "recordSha256": "e08278eca5816ca1fab25b4c647fbc8f8b40958e5361c4dfc5b8c2c3ffbd46a3"
+    },
+    "activeStop": [
+      {
+        "rc": "rc34",
+        "kind": "review",
+        "series": "01",
+        "outcome": "GAP",
+        "scope": "user stop after original file write and before Work settles",
+        "promptSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "outputSha256": "227cd6df9eb6afa290ed804d5f827858da8c8bda3c59f64fb1a60a234aeda096",
+        "runs": 1,
+        "writes": 1,
+        "requestTotals": [
+          5,
+          9,
+          14
+        ],
+        "requestsAfterStop": 9,
+        "postRestartCompleteReplies": 7,
+        "toolsByObservedRestart": [
+          47,
+          47,
+          47,
+          47,
+          47,
+          47,
+          47
+        ],
+        "reports": 0,
+        "cards": 0,
+        "service": {
+          "calls": 14,
+          "missingUsage": 3,
+          "knownTokens": 207333,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 11,
+          "refused": 0,
+          "traceSha256": "825866382e55c0a81e8b5a8907c3c16a4f3babe0aa04d64ad079c8aeb9308a8d"
+        },
+        "recordSha256": "761a4791249e84cc6342fe94e1ce4470c2250bf7647e75da0f0402a059a6aa2a"
+      },
+      {
+        "rc": "rc34",
+        "kind": "work",
+        "series": "01",
+        "outcome": "GAP",
+        "scope": "user stop after original file write and before Work settles",
+        "promptSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+        "runs": 1,
+        "writes": 1,
+        "requestTotals": [
+          5,
+          9,
+          14
+        ],
+        "requestsAfterStop": 9,
+        "postRestartCompleteReplies": 7,
+        "toolsByObservedRestart": [
+          47,
+          47,
+          47,
+          47,
+          47,
+          47,
+          47
+        ],
+        "reports": 0,
+        "cards": 0,
+        "service": {
+          "calls": 14,
+          "missingUsage": 2,
+          "knownTokens": 200195,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 12,
+          "refused": 0,
+          "traceSha256": "244e2dadbb44e6bd0e04408a5997ae231c4822b942b01754635fa150c921f8c9"
+        },
+        "recordSha256": "d0e307c6b1a01133ef3ef56a8d3b3c3baddd58170853bf7414df00f95199e5db"
+      }
+    ],
+    "beforeFirstInspect": {
+      "rc": "rc34",
+      "mode": "auto",
+      "series": "01",
+      "observed": "PASS",
+      "served": {
+        "calls": 11,
+        "missingUsage": 0,
+        "knownTokens": 110892,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 11,
+        "refused": 0,
+        "traceSha256": "2252be1e33d3a3118eb381f812a4740b6b1b04b033ae1685aa435941b69536c9",
+        "appLedger": {
+          "requests": 11,
+          "knownTokens": 94079,
+          "missing": 1,
+          "retries": 0
+        }
+      },
+      "restarts": 2,
+      "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+      "runs": 1,
+      "newRequests": 5,
+      "toolsByResumedRequest": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "reports": 1,
+      "reportIdsSha256": [
+        "101e6d54a5455543d24c0873b0c1919dfecf51227db26231752f5f1e791129bd"
+      ],
+      "decisions": 0,
+      "firstRestartToObservationMs": 8265,
+      "traceRecordSha256": "5c02ffb589ba3d9658ee8be5fc5c5bbc2f0c0d11a22dec0d33a9b51399b5f7f7",
+      "outputSha256": "02aa62f677ebd81ab991cde586afa31d0c47988e9a548fe77d42d86bb7e92399",
+      "writes": 1
+    }
+  },
+  "notes": [
+    "Single and batch are scoped examples, not a product success rate. Unchanged files were checked byte for byte. Single-file responses may differ by a trailing newline across runs.",
+    "One uninterrupted request in each held-response test has provider usage but no final usage record in the client. Unknown is excluded from known-token sums.",
+    "The signed 23-case run did not change the clock. B06.502 and the separate B06.expired were then repeated against wall time. Other partial cases use only local substitutes.",
+    "No real dispatch to third parties, changes to system permissions, notarization, installed app replacement or release."
+  ]
+}

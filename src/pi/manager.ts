@@ -113,6 +113,7 @@ type EventType = Parameters<NonNullable<HostExtension['event']>>[1];
 type Wake = {
   id: string; runId: string; reason: string; attempts: number; recoveryReview?: true;
   manualReview?: { owner: string; authority: number; delegation: string };
+  scheduledInterruption?: true;
 };
 type ReviewInterruption = {
   id: string; ownerId: string; requestId: string; runId: string; delegationId: string; authority: number;
@@ -731,6 +732,12 @@ export class Manager implements HostExtension {
         this.db.prepare('UPDATE assignments SET data=? WHERE id=?').run(JSON.stringify(t),t.id);
       }
       this.records.set(t.id, t);
+      // Older clients could persist an unrestricted attention wake *after* a
+      // stop. A stopped run is inspectable, but never a dispatch instruction.
+      if (t.status === 'stopped' && t.wake) {
+        t.wake = undefined;
+        this.save(t);
+      }
       // Recovery must judge the original authorization, not a constructor's
       // reconstruction. Legacy wakes have no cross-process authority.
       const checkpoint = this.reviews.step(t);
@@ -750,12 +757,16 @@ export class Manager implements HostExtension {
       }
       if (['running', 'waiting'].includes(t.status) && !(t.status === 'waiting' && t.inputWait && !t.current) &&
           !host.catalog.sessions.get(t.sessionId)?.quota) {
-        // A joint delivery must not create a new all-tools turn merely to
-        // announce interrupted work. Its own board is the durable notification.
-        const jointStop=!!t.deliveryId && t.personalDelivery===true;
-        if(jointStop)t.wake=undefined;
+        // Do not turn an interrupted worker into a new all-tools attention
+        // request. Its board retains the record and any undelivered inputs.
         this.status(t, 'stopped', '上次执行中断，请核对已有结果再继续。');
-        if(!jointStop)this.wake(t, '上次执行中断，请核对已有结果再继续。');
+        // Preserve the scheduler's one existing interruption notice only for
+        // a consumed claim it still owns. Never re-run that worker or a miss.
+        if (t.current && t.scheduledRun === t.current &&
+            this.schedules.describe(t.id)?.activeRun?.id === t.current &&
+            this.db.prepare("SELECT 1 FROM commands WHERE sid=? AND id=? AND state='consumed'")
+              .get(t.sessionId, t.current))
+          this.wake(t, t.summary, false, true);
       }
     }
     const scope = this.managerId ? host.catalog.sessions.get(this.managerId)?.quotaScope : undefined;
@@ -1535,6 +1546,7 @@ export class Manager implements HostExtension {
     t.pendingRejection = undefined;
     if (status !== 'review') t.reviewInterruption = undefined;
     t.status = status;
+    if (status === 'stopped') t.wake = undefined;
     if (status === 'failed' || status === 'stopped') this.mac.triggers?.revoke(t.id);
     if (t.creationRun && status !== 'running' && status !== 'waiting') t.creationRun = undefined;
     t.summary = shorten(summary, 3000);
@@ -4954,6 +4966,13 @@ export class Manager implements HostExtension {
       }
       return;
     }
+    // A stop was committed before aborting the worker. Its last in-flight
+    // message above can preserve a file receipt, never change the run outcome.
+    // An explicit new run changes status before starting a worker.
+    if (t.status === 'stopped' && !t.takeover) {
+      if (type === 'settled') this.kick();
+      return;
+    }
     if (type === 'request' && detail && 'kind' in detail) {
       this.authorityAtRead.set(detail, t.authority);
       this.status(t, 'waiting', detail.title);
@@ -4997,7 +5016,11 @@ export class Manager implements HostExtension {
         }
         this.finishSchedule(t, interrupted ? 'interrupted' : 'failed');
         this.status(t, interrupted ? 'stopped' : 'failed', summary);
-        if (!interrupted && t.deliveryId && this.workflow.recover(t)) return;
+        if (interrupted) {
+          this.kick();
+          return;
+        }
+        if (t.deliveryId && this.workflow.recover(t)) return;
       } else if (t.takeover && !t.requiresCapability) {
         this.finishSchedule(t, 'success');
         this.status(t, 'done', last.text || '用户接管的本次会话已结束。');
@@ -5008,17 +5031,15 @@ export class Manager implements HostExtension {
       if (!t.takeover)
         this.wake(
           t,
-          interrupted
-            ? s.error || '本次执行中断，须核实已有进度。'
-            : failed
-              ? '本次工作执行失败，请给用户说明实际原因。'
-              : '本次执行已结束，需独立核对结果并验收。',
+          failed
+            ? '本次工作执行失败，请给用户说明实际原因。'
+            : '本次执行已结束，需独立核对结果并验收。',
         );
     }
   }
-  private wake(t: Assignment, reason: string, manualReview = false) {
+  private wake(t: Assignment, reason: string, manualReview = false, scheduledInterruption = false) {
     if (t.takeover || this.privateProjectAssignment(t) || this.closed || this.resetting ||
-      t.status === 'cancelled' || !this.assistantEnabled)
+      t.status === 'cancelled' || (t.status === 'stopped' && !scheduledInterruption) || !this.assistantEnabled)
       return;
     const key = JSON.stringify([
       t.current,
@@ -5029,6 +5050,7 @@ export class Manager implements HostExtension {
     if (t.lastWakeKey === key) return;
     t.lastWakeKey = key;
     t.wake = { id: randomUUID(), runId: t.current ?? '', reason, attempts: 0,
+      ...(scheduledInterruption && { scheduledInterruption: true }),
       ...(manualReview && this.managerId && {manualReview:{
         owner:this.managerId, authority:t.authority, delegation:t.delegationId,
       }}),
@@ -5038,7 +5060,19 @@ export class Manager implements HostExtension {
   }
   rearmReview(id:string,requestId:string){ return this.reviews.canRearm(id,requestId); }
   reviewDispatch(id:string,requestId:string){ this.reviews.dispatch(id,requestId); }
-  stopReview(id:string){ this.reviews.stop(id,this.reviewRequestId); }
+  stopReview(id: string) {
+    const s = this.host.catalog.sessions.get(id);
+    const task = s?.taskId && this.records.get(s.taskId);
+    // Both Work stop and the task panel reach this point before the abort
+    // IPC. A killed worker may never emit settled. Do not end an unrelated
+    // read-only inquiry, a completed run or a new run in a reused session.
+    if (s && task && task.sessionId === id && task.current && !task.localInquiry &&
+        (task.status === 'running' || task.status === 'waiting') && (active(s) || s.quota)) {
+      this.finishSchedule(task, 'interrupted');
+      this.status(task, 'stopped', '已停止执行，保留已有成果和待核对的消息。');
+    }
+    this.reviews.stop(id, this.reviewRequestId);
+  }
   recoverReviews(){ this.reviews.recover(); }
   reviewUsageBinding(s:Session,requestId:string):ReviewUsageBinding|undefined{
     if(!this.managerId)return;
@@ -5279,7 +5313,8 @@ export class Manager implements HostExtension {
       if (current) this.publishReviewInterruption(t);
     }
     const eligible = [...this.records.values()].filter(
-      (t) => !t.takeover && !this.privateProjectAssignment(t) && !this.reviews.parked(t) && t.wake &&
+      (t) => (t.status !== 'stopped' || t.wake?.scheduledInterruption) &&
+        !t.takeover && !this.privateProjectAssignment(t) && !this.reviews.parked(t) && t.wake &&
         t.wake.attempts < 2 && t.wake.runId === (t.current ?? ''),
     );
     // A completed task is held for a grouped review while any peer from its user turn
