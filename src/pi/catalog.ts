@@ -1,4 +1,9 @@
+import type { RestoredDraft } from './draft-restore';
+import { migrateExecution } from './durable-storage';
+import { persistMaterials, type PreparedMaterials } from './durable-materials';
+import { ToolEffects, type EffectScope } from './tool-effects';
 import { databaseFile } from './profile-location';
+import { InputHandoffs } from './input-handoff';
 import { applyMode, migrateMode, ModeStore } from './mode-store';
 import { pauseGoal } from './goal-state';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,6 +19,9 @@ export interface QuotaProcessingBinding {
   authority: number;
 }
 export interface StoredSession extends Session {
+  draftRestore?: RestoredDraft;
+  /** Covers revocation and re-grant even if the resulting policy looks identical. */
+  effectEpoch?: number;
   /** Only set at spawn. Follow-ups and worker restarts keep the same restriction. */
   readFiles?: string[];
   /** Only opaque digests, kept out of renderer snapshots and model context. */
@@ -37,6 +45,8 @@ export interface StoredSession extends Session {
   roleHistory?: RoleBoundary[];
 }
 export function publicSession({
+  draftRestore,
+  effectEpoch,
   goalLedger,
   file,
   piSessionId,
@@ -49,7 +59,7 @@ export function publicSession({
   roleHistory,
   ...summary
 }: StoredSession): Session {
-  return summary;
+  return draftRestore ? { ...summary, restoredDraft: true } : summary;
 }
 export function active(s: Session) {
   return ['starting', 'running', 'waiting'].includes(s.status);
@@ -60,15 +70,23 @@ export function active(s: Session) {
 export class PiCatalog {
   readonly db: DatabaseSync;
   readonly modes: ModeStore;
+  // Deployment switches only reduce startup work. Live receipts, duplicate
+  // protection, unresolved operations and the user's manual controls stay on.
+  readonly reconcileOnBoot = process.env.FRIEND_DURABLE_RECEIPTS !== '0';
+  readonly inputs = new InputHandoffs(this);
+  readonly effects = new ToolEffects(this);
   readonly sessions = new Map<string, StoredSession>();
   constructor(readonly root: string) {
     mkdirSync(root, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(databaseFile(root));
-    this.db.exec(`
-      PRAGMA journal_mode=WAL;
-      PRAGMA synchronous=FULL;
-      PRAGMA secure_delete=ON;
-      PRAGMA busy_timeout=4000;
+    try {
+      this.db.exec(`
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=FULL;
+        PRAGMA secure_delete=ON;
+        PRAGMA busy_timeout=4000;
+      `);
+      migrateExecution(this.db, () => this.db.exec(`
       CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY, sid TEXT NOT NULL, created INTEGER NOT NULL,
         state TEXT NOT NULL, payload TEXT) STRICT;
@@ -93,8 +111,13 @@ export class PiCatalog {
         sid TEXT NOT NULL, entry_id TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL,
         PRIMARY KEY(sid,entry_id,kind)
       ) STRICT;
-      UPDATE commands SET state='uncertain' WHERE state='queued';
-    `);
+      `));
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+    this.db.exec("UPDATE commands SET state='uncertain' WHERE state='queued'");
+    this.effects.interrupt();
     this.modes = new ModeStore(this.db);
     for (const row of this.db.prepare('SELECT data FROM sessions').all()) {
       const s = JSON.parse(String(row.data)) as StoredSession;
@@ -118,6 +141,13 @@ export class PiCatalog {
       }
       this.sessions.set(s.id, s);
     }
+    if (this.reconcileOnBoot) this.reconcileInputs();
+  }
+  reconcileInputs() {
+    this.inputs.reconcile();
+  }
+  inputBranchMatches(s: StoredSession, requestId: string) {
+    return this.inputs.branchMatches(s, requestId);
   }
   atomic<T>(fn: () => T): T {
     this.db.exec('BEGIN IMMEDIATE');
@@ -201,60 +231,47 @@ export class PiCatalog {
     return s;
   }
   save(s: StoredSession) {
-    this.db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)').run(s.id, JSON.stringify(s));
+    this.db.prepare('INSERT INTO sessions(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+      .run(s.id, JSON.stringify(s));
     this.sessions.set(s.id, s);
   }
   queue(id: string): QueueItem[] {
     return this.db
       .prepare(
-        'SELECT payload,state FROM commands WHERE sid=? AND payload IS NOT NULL ORDER BY created,rowid',
+        "SELECT json_remove(payload,'$.pendingText') AS payload,state FROM commands WHERE sid=? AND payload IS NOT NULL ORDER BY created,rowid",
       )
       .all(id)
       .map((row) => ({ ...JSON.parse(String(row.payload)), status: row.state }));
   }
   queueItem(id: string, sid: string): QueueItem | undefined {
     const row = this.db
-      .prepare('SELECT payload,state FROM commands WHERE id=? AND sid=? AND payload IS NOT NULL')
+      .prepare("SELECT json_remove(payload,'$.pendingText') AS payload,state FROM commands WHERE id=? AND sid=? AND payload IS NOT NULL")
       .get(id, sid);
     return row ? { ...JSON.parse(String(row.payload)), status: row.state } : undefined;
   }
   internal(id: string, sid: string) {
     return !!this.db.prepare('SELECT 1 FROM assistant_events WHERE request_id=? AND sid=?').get(id, sid);
   }
-  // Only mutate a row that is still queued; a concurrent consumption wins.
-  editQueued(id: string, sid: string, patch: Partial<Pick<QueueItem, 'text' | 'mode'>>) {
-    const row = this.db
-      .prepare("SELECT payload FROM commands WHERE id=? AND sid=? AND state='queued' AND payload IS NOT NULL")
-      .get(id, sid);
-    if (!row) return false;
-    const next = { ...(JSON.parse(String(row.payload)) as QueueItem), ...patch };
-    return (
-      this.db
-        .prepare(
-          "UPDATE commands SET payload=? WHERE id=? AND sid=? AND state='queued' AND payload IS NOT NULL",
-        )
-        .run(JSON.stringify(next), id, sid).changes === 1
-    );
-  }
   removeQueued(id: string, sid: string) {
-    return (
-      this.db
-        .prepare(
-          "UPDATE commands SET state='discarded',payload=NULL WHERE id=? AND sid=? AND state='queued' AND payload IS NOT NULL",
-        )
-        .run(id, sid).changes === 1
-    );
+    const remove = () => this.queueItem(id, sid)?.status === 'queued' && this.mark(id, sid, 'discarded');
+    return this.db.isTransaction ? remove() : this.atomic(remove);
   }
   has(id: string, sid: string) {
     const row = this.db.prepare('SELECT sid FROM commands WHERE id=?').get(id);
     if (row && row.sid !== sid) throw Error('消息编号已被其他会话使用');
     return !!row;
   }
-  admit(s: StoredSession, item: QueueItem, internal = false, ephemeral = false) {
+  admit(s: StoredSession, item: QueueItem, internal = false, ephemeral = false, materials?: PreparedMaterials) {
     this.atomic(() => {
+      if (materials) {
+        if (materials.sid !== s.id || materials.requestId !== item.id || ephemeral || internal)
+          throw Error('附件归属无效，请重新选择。');
+        persistMaterials(this.db,materials);
+      }
       this.db
         .prepare("INSERT INTO commands VALUES (?,?,?,'queued',?)")
-        .run(item.id, s.id, Date.now(), ephemeral ? null : JSON.stringify(item));
+        .run(item.id, s.id, Date.now(), ephemeral ? null : JSON.stringify({ ...item, revision: 1 }));
+      this.inputs.admit(s.id, item.id);
       if (internal) this.db.prepare('INSERT INTO assistant_events VALUES(?,?,NULL)').run(item.id, s.id);
       this.save(s);
     });
@@ -291,32 +308,32 @@ export class PiCatalog {
     }
   }
   mark(id: string, sid: string, state: 'consumed' | 'uncertain' | 'discarded', entryId?: string) {
-    if (entryId && state === 'consumed') {
-      // The transcript entry and its queue receipt are one fact. This also closes the crash
-      // window before the delivery journal observes the consumed callback.
-      const commit = () => {
-        const command = this.queueItem(id,sid);
-        if (!this.mark(id,sid,state)) return false;
+    const commit = () => {
+      const command = entryId && state === 'consumed' ? this.queueItem(id, sid) : undefined;
+      const result = this.db.prepare(`UPDATE commands SET state=?,
+        payload=CASE WHEN ?='uncertain' THEN payload ELSE NULL END
+        WHERE id=? AND sid=? AND state IN ('queued','uncertain')
+          AND (payload IS NOT NULL OR state='queued' OR
+            (? IS NOT NULL AND EXISTS (SELECT 1 FROM assistant_events WHERE sid=? AND request_id=? AND entry_id IS NULL)))`)
+        .run(state, state, id, sid, entryId ?? null, sid, id);
+      if (!result.changes) return false;
+      if (state !== 'uncertain') this.inputs.settled(sid, id, state, entryId);
+      if (entryId && state === 'consumed') {
         this.db.prepare('UPDATE assistant_events SET entry_id=? WHERE request_id=? AND sid=? AND entry_id IS NULL')
-          .run(entryId,id,sid);
+          .run(entryId, id, sid);
         if (command && this.sessions.get(sid)?.taskId)
           this.db.prepare('INSERT OR IGNORE INTO pi_input_receipts VALUES(?,?,?,?)')
-            .run(id,sid,entryId,command.mode);
-        return true;
-      };
-      return this.db.isTransaction ? commit() : this.atomic(commit);
-    }
-    const r = this.db
-      .prepare(
-        "UPDATE commands SET state=?,payload=CASE WHEN ?='uncertain' THEN payload ELSE NULL END WHERE id=? AND sid=? AND (payload IS NOT NULL OR state='queued')",
-      )
-      .run(state, state, id, sid);
-    return r.changes === 1;
+            .run(id, sid, entryId, command.mode);
+      }
+      return true;
+    };
+    return this.db.isTransaction ? commit() : this.atomic(commit);
   }
   interrupted(sid: string) {
     this.db.prepare("UPDATE commands SET state='uncertain' WHERE sid=? AND state='queued'").run(sid);
   }
-  record(sid: string, req: Pending, actor: string, value: boolean | string) {
+  record(sid: string, req: Pending, actor: string, value: boolean | string,
+         effect?: { operationId: string; scope: EffectScope }) {
     this.atomic(() => {
       if (value === true && req.tool === 'mcp_call' && req.risk === 'external') {
         if (!req.callId || !req.target || this.unresolved(sid).length) throw Error('请先核实上次外部操作。');
@@ -324,6 +341,11 @@ export class PiCatalog {
         this.db
           .prepare('INSERT INTO external_calls VALUES(?,?,?,?,?)')
           .run(req.id, sid, req.callId, req.target, Date.now());
+      }
+      if (effect) {
+        if (sid !== effect.scope.sid) throw Error('操作和审批所属会话不一致。');
+        if (value === true) this.effects.approve(effect.scope, effect.operationId, req);
+        else this.effects.reject(effect.scope, effect.operationId, req);
       }
       this.db
         .prepare('INSERT INTO decisions VALUES(?,?,?,?,?,?)')
@@ -334,7 +356,8 @@ export class PiCatalog {
     return this.db
       .prepare('SELECT id,target,issued AS at FROM external_calls WHERE sid=?')
       .all(sid)
-      .map((row) => ({ id: String(row.id), target: String(row.target), at: Number(row.at) }));
+      .map((row) => ({ id: String(row.id), target: String(row.target), at: Number(row.at) }))
+      .concat(this.effects.pending(sid));
   }
   receipt(sid: string, message: Message) {
     if (
@@ -342,22 +365,30 @@ export class PiCatalog {
       message.running ||
       message.tool !== 'mcp_call' ||
       !message.callId ||
-      !['ok', 'conflict', 'rejected', 'error'].includes(message.outcome ?? '')
+      message.outcome !== 'ok'
     )
       return;
-    this.db.prepare('DELETE FROM external_calls WHERE sid=? AND call_id=?').run(sid, message.callId);
+    // Legacy workers only. A new operation requires its own host-issued ID.
+    this.db.prepare(`DELETE FROM external_calls WHERE sid=? AND call_id=?
+      AND NOT EXISTS(SELECT 1 FROM pi_tool_effects e WHERE e.approval=external_calls.id)`)
+      .run(sid, message.callId);
   }
   verified(sid: string, id: string) {
     if (active(this.get(sid))) throw Error('请先等待操作结束或停止会话');
-    if (!this.db.prepare('DELETE FROM external_calls WHERE sid=? AND id=?').run(sid, id).changes)
-      throw Error('核实记录已变化');
+    this.atomic(() => {
+      if (!this.unresolved(sid).some(row => row.id === id)) throw Error('核实记录已变化');
+      const removed = this.db.prepare('DELETE FROM external_calls WHERE sid=? AND id=?').run(sid, id).changes;
+      if (!this.effects.verified(sid, id) && !removed) throw Error('核实记录已变化');
+    });
   }
   forget(id: string) {
+    this.effects.forget(id);
     this.db.prepare('DELETE FROM pi_team_tasks WHERE root=?').run(id);
     this.db.prepare('DELETE FROM message_annotations WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM assistant_events WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM external_calls WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM pi_input_receipts WHERE sid=?').run(id);
+    this.db.prepare('DELETE FROM pi_input_handoffs WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM commands WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM decisions WHERE sid=?').run(id);
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ptc_checkpoints'").get())

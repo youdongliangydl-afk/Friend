@@ -204,9 +204,14 @@ export interface Session {
   privateAssignmentHistory?: true;
   parentId?: string;
   draft?: string;
+  draftRevision?: number;
+  draftEditId?: string;
+  restoredDraft?: true;
   lastReplyId?: string;
 }
 export interface MessageQuote {
+  /** Opaque binding for an explicitly restored quote. Never forwarded to Pi. */
+  draftRef?: string;
   /** Source is attached by the host only, never accepted from the draft. */
   widget?: { selection: string; source?: string };
   id: string;
@@ -214,7 +219,33 @@ export interface MessageQuote {
   text: string;
   clipped?: boolean;
 }
+export interface DraftRestoreRequest {
+  opId: string;
+  requestId: string;
+  queueRevision: number;
+  draftRevision: number;
+  draft: string;
+}
+export interface DraftSave {
+  editId: string;
+  revision: number;
+  draft: string;
+  retain?: { attachments: string[]; quote: boolean; clearMissing?: boolean };
+}
+export interface DraftSnapshot {
+  editId?: string;
+  status: 'current' | 'restored' | 'conflict' | 'unknown';
+  opId?: string;
+  revision: number;
+  draft: string;
+  appendAt?: number;
+  attachments: string[];
+  replyTo?: MessageQuote;
+  missing: number;
+}
 export interface QueueItem {
+  /** Absent on legacy rows. Independent of tool approval generations. */
+  revision?: number;
   replyTo?: MessageQuote;
   /** Projected acknowledgement only for an uncertain, bound Personal panel continuation. */
   resumedQuestion?: true;
@@ -565,6 +596,7 @@ export type Action =
   | {
       type: 'queueEdit';
       id: string;
+      revision?: number;
       requestId: string;
       op: 'edit' | 'remove' | 'steer';
       text?: string;
@@ -685,6 +717,9 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  restoreDraft(id: string, request: DraftRestoreRequest, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
+  readDraft(id: string, opId?: string, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
+  saveDraft(id: string, input: DraftSave, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
   projectCandidate<R extends import('./project-candidate-contract').ProjectCandidateRequest>(
     request: R,
   ): Promise<import('./project-candidate-contract').ProjectCandidateResponses[R['op']]>;
@@ -777,13 +812,13 @@ export interface Bridge {
     id: string,
     url: string,
   ): Promise<{ url: string; finalUrl: string; title: string; text: string; truncated: boolean }>;
-  pickFiles(): Promise<string[]>;
+  pickFiles(sessionId?: string): Promise<string[]>;
   pickMatterProjects(): Promise<string[]>;
   pickHandoffProject(): Promise<string | undefined>;
   matterPreview(matterId: string, index: number): Promise<{ name: string; text?: string; image?: string }>;
   loginItem(enabled?: boolean): Promise<'on' | 'off' | 'approval' | 'unsupported'>;
   systemSettings(section: 'login'): Promise<void>;
-  filePath(file: File): string;
+  filePath(file: File, sessionId?: string): string;
   list(id: string, dir?: string): Promise<string[]>;
   read(id: string, path: string): Promise<FileResult>;
   documentPreview(id: string, path: string): Promise<DocumentPreviewResult>;
@@ -811,6 +846,7 @@ export function canArchiveStorageSession(s: Session): boolean {
     !s.delegationRoot &&
     !s.takeover &&
     (!s.workMode || s.workMode === 'normal') &&
+    !s.restoredDraft &&
     !s.draft?.trim()
   );
 }

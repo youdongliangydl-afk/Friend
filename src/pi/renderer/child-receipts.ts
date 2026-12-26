@@ -81,7 +81,9 @@ export function delegatedReceipts(
     )
       continue;
     const result = readResult(message);
-    if (!result) continue;
+    // Readback and following pages must not replace a delivery card with a
+    // suffix or make a previously truncated answer look complete.
+    if (!result || result.readOnly === true) continue;
     const tool = message.tool || '';
     if (tool === 'list_agents') {
       if (!workspace || !Array.isArray(result.readyIds) || !Array.isArray(result.receipts)) continue;

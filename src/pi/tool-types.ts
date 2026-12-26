@@ -1,3 +1,4 @@
+import type { EffectCommand, EffectReply } from './tool-effect-contract';
 import type { ProjectExecution } from '../tools/project-integration';
 import type { FileProposal, McpKernelPort, PlanStep, ProjectTestProposal } from '../contracts';
 import type { SkillRef, TurnSkills } from '../core/skills';
@@ -51,7 +52,9 @@ export interface PiToolsOptions {
   authorize?: (request: PiApprovalRequest, signal: AbortSignal) => Promise<boolean>;
   askUser?: (request: PiAskRequest, signal: AbortSignal) => Promise<string>;
   onPlan?: (callId: string, steps: PlanStep[]) => void | Promise<void>;
-  onReceipt?: (receipt: PiToolReceipt) => void | Promise<void>;
+  effect?: (command: EffectCommand, signal?: AbortSignal) => Promise<EffectReply>;
+  registeredMcpRead?: (server: string, tool: string) => boolean;
+  onReceipt?: (receipt: PiToolReceipt) => void | Promise<void | EffectReply>;
   web?: WebSettings | WebPort;
   skills?: {
     catalog: TurnSkills['catalog'];

@@ -38,7 +38,7 @@ try {
   await electron.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, pdfPath);
-  const picked = await page.evaluate(() => window.friendPi.pickFiles());
+  const picked = await page.evaluate(id => window.friendPi.pickFiles(id), created.id);
   assert.deepEqual(picked, [pdfPath], '文件选择未返回 PDF 附件');
   await page.evaluate(
     ({ id, path }) =>

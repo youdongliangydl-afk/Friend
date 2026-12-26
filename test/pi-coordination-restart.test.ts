@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { SessionManager } from '@earendil-works/pi-coding-agent';
 import type { StoredSession } from '../src/pi/catalog';
 import { Collaboration } from '../src/pi/collaboration';
 import { PiHost } from '../src/pi/host';
@@ -43,7 +44,8 @@ function fixture(t: TestContext) {
     const service = new Collaboration(host);
     host.extension = {
       event: (s, kind, detail) => service.event(s, kind, detail),
-      call: (s, name, args, signal) => service.call(s, name, args, signal),
+      call: (s, name, args, signal, revision, callId) => service.call(s, name, args, signal, revision, callId),
+      childReportConsumed: (id, request, entry) => service.reports.receipts.reconcile(id, entry, request),
       invalidateReports: (id) => service.reports.changed(id),
       stopChildren: (id) => service.stopChildren(id),
       isDelegatedChild: (s) => service.childIds().has(s.id),
@@ -107,8 +109,8 @@ function fixture(t: TestContext) {
       });
       receive(s, { type: 'settled', aborted: false });
     }
-    const call = (s: StoredSession, name: string, args: Record<string, unknown> = {}) =>
-      service.call(s, name, args, new AbortController().signal);
+    const call = (s: StoredSession, name: string, args: Record<string, unknown> = {}, callId?: string) =>
+      service.call(s, name, args, new AbortController().signal, 0, callId);
     async function spawn(s: StoredSession) {
       const { id } = await call(s, 'spawn_agent', { title: 'check', prompt: 'inspect' });
       const child = host.catalog.get(id!);
@@ -132,7 +134,7 @@ function fixture(t: TestContext) {
   return open();
 }
 
-test('restart recovers only unread frozen replies, consumes them with ephemeral admission and never retries', async (t) => {
+test('restart recovers only unread frozen replies and never retries an unacknowledged report', async (t) => {
   const f = fixture(t);
   const parent = f.begin();
   const a = await f.spawn(parent);
@@ -442,4 +444,328 @@ test('a rolled-back admission cannot drop an unread batch and deletion purges bo
   catalog.forget(child.id);
   assert.equal(count('pi_child_reports'), 0);
   assert.equal(count('pi_agent_checkpoints'), 0);
+});
+
+for (const tool of ['wait_agent', 'list_agents']) {
+  test('A05 ' + tool + ' reserves without consuming before the parent has a tool result', async (t) => {
+    const f = fixture(t);
+    const owner = f.begin();
+    const child = await f.spawn(owner);
+    f.finish(child, 'only-this-result');
+    const args = tool === 'wait_agent' ? { id: child.id } : { waitForAll: [child.id], collectReady: true };
+    const value = await f.call(owner, tool, args);
+    assert.match(JSON.stringify(value), /only-this-result/);
+    const state = () => f.host.catalog.db.prepare(
+      'SELECT wait_state FROM pi_agent_checkpoints WHERE owner=? AND child=?',
+    ).get(owner.id, child.id)?.wait_state;
+    assert.notEqual(state(), 'collected', 'there is no parent Pi entry yet');
+    f.finish(owner, 'parent finished');
+    await setImmediate();
+    assert.equal(f.outgoing.filter((input) => input.childReport).length, 0);
+    assert.notEqual(state(), 'collected');
+  });
+}
+
+test('A05 automatic report and batch compete for a single still-unconfirmed result', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const child = await f.spawn(owner);
+  f.finish(owner, 'dispatched');
+  f.finish(child, 'only-this-result');
+  await setImmediate();
+  const reports = f.outgoing.filter((input) => input.childReport);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].context!, /only-this-result/);
+  const batch = await f.call(owner, 'list_agents', { waitForAny: [child.id], collectReady: true });
+  assert.ok('receipts' in batch);
+  assert.deepEqual(batch.receipts, [], 'the same result is already reserved for the parent report');
+});
+
+test('A05 an overlong child answer remains explicitly readable after the first page', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const child = await f.spawn(owner);
+  f.finish(child, 'x'.repeat(12000) + 'visible-on-second-page');
+  const batch = await f.call(owner, 'list_agents', { waitForAll: [child.id], collectReady: true });
+  assert.ok('receipts' in batch && 'fetchIds' in batch);
+  assert.deepEqual(batch.receipts, []);
+  assert.deepEqual(batch.fetchIds, [child.id]);
+  const page = await f.call(owner, 'wait_agent', { id: child.id });
+  assert.ok('truncated' in page && 'entryId' in page);
+  assert.equal(page.truncated, true);
+  assert.ok('nextOffset' in page);
+  assert.equal(page.nextOffset, 12000);
+  await assert.rejects(f.call(owner, 'wait_agent', { id: child.id, offset: 12000, entryId: 'wrong' }), /条目/);
+  await assert.rejects(f.call(owner, 'wait_agent', { id: child.id, requestId: 'wrong', readOnly: true }), /请求编号/);
+  const rest = await f.call(owner, 'wait_agent', { id: child.id, offset: 12000, entryId: page.entryId });
+  assert.ok('summary' in rest);
+  assert.equal(rest.summary?.slice(0, 25), 'visible-on-second-page');
+});
+
+// The worker is replaced, but the receiver is the installed Pi SessionManager.
+// Inject the disconnect on either side of its real JSONL append, before the IPC event.
+function parentLog(f: ReturnType<typeof fixture>, owner: StoredSession) {
+  const log = SessionManager.create(owner.workspace, f.host.catalog.dir(owner.id));
+  log.appendMessage({ role: 'user', content: 'original', timestamp: 1 });
+  owner.file = log.getSessionFile();
+  owner.piSessionId = log.getSessionId();
+  f.host.catalog.save(owner);
+  return log;
+}
+
+function ledger(f: ReturnType<typeof fixture>, child: StoredSession) {
+  return f.host.catalog.db.prepare(`
+    SELECT r.*, c.wait_state FROM pi_child_receipts r
+    JOIN pi_agent_checkpoints c ON c.owner=r.owner AND c.child=r.child AND c.request=r.request
+    WHERE r.child=?
+  `).get(child.id)!;
+}
+
+function appendResult(log: SessionManager, name: string, callId: string, value: unknown, isError = false) {
+  return log.appendMessage({
+    role: 'toolResult', toolName: name, toolCallId: callId, isError, timestamp: 4,
+    content: [{ type: 'text', text: JSON.stringify(value) }],
+  });
+}
+
+for (const channel of ['wait_agent', 'list_agents', 'report'] as const) {
+  for (const cut of ['before append', 'after append', 'after acknowledgement'] as const) {
+    test('A05 ' + channel + ' double restart ' + cut, async (t) => {
+      const f = fixture(t);
+      const owner = f.begin();
+      const turn = f.outgoing.at(-1)!.id;
+      const child = await f.spawn(owner);
+      const request = f.outgoing.at(-1)!.id;
+      const automatic = channel === 'report';
+      if (automatic) f.finish(owner, 'dispatched');
+      const log = automatic ? SessionManager.open(owner.file!) : parentLog(f, owner);
+      f.finish(child, 'frozen child reply');
+      assert.equal(ledger(f, child).phase, 'pending');
+      const call = 'one-tool-call';
+      const value = automatic ? undefined : await f.call(owner, channel, channel === 'list_agents'
+        ? { waitForAll: [child.id], collectReady: true }
+        : { id: child.id }, call);
+      await setImmediate();
+      const row = ledger(f, child);
+      assert.partialDeepStrictEqual({ ...row }, {
+        owner: owner.id, turn, child: child.id, request, channel, entry: child.lastReplyId,
+        status: 'idle', phase: 'reserved', parent_entry: null, parent_pi: owner.piSessionId,
+        call_id: automatic ? null : call,
+      });
+      assert.doesNotMatch(JSON.stringify(row), /frozen child reply|original/);
+      const delivery = String(row.delivery);
+      const outgoing = f.outgoing.filter((input) => input.childReport);
+      assert.equal(outgoing.length, Number(automatic));
+      if (automatic) assert.equal(outgoing[0].id, delivery);
+      else assert.ok(JSON.stringify(value).includes(delivery));
+      const replay = await f.call(owner, 'list_agents', { waitForAny: [child.id], collectReady: true });
+      assert.partialDeepStrictEqual(replay, { receipts: [], reservedIds: [child.id] });
+      assert.ok(!('alreadyCollectedIds' in replay));
+      const competing = await f.call(owner, 'wait_agent', { id: child.id });
+      assert.doesNotMatch(JSON.stringify(competing), /frozen child reply|deliveryId/);
+      let entry: string | null = null;
+      if (cut !== 'before append') {
+        entry = automatic
+          ? log.appendCustomMessageEntry('forest_child_report', outgoing[0].text, false, delivery)
+          : appendResult(log, channel, call, value);
+        if (cut === 'after acknowledgement') {
+          for (let i = 0; i < 2; i++) {
+            if (automatic) f.receive(owner, { type: 'ack', id: delivery, status: 'consumed', entryId: entry });
+            else f.receive(owner, { type: 'message', message: tool(entry, channel, {
+              callId: call, text: JSON.stringify(value),
+            }) });
+          }
+          assert.equal(ledger(f, child).parent_entry, entry);
+        } else assert.equal(ledger(f, child).parent_entry, null);
+      }
+      await f.close();
+      for (let i = 1; i <= 2; i++) {
+        const r = f.open();
+        await setImmediate();
+        assert.deepEqual(r.outgoing, [], 'no child or parent is posted on restart ' + i);
+        const current = ledger(r, child);
+        assert.equal(current.phase, entry ? 'received' : 'reserved');
+        assert.equal(current.delivery, delivery);
+        assert.equal(current.parent_entry, entry);
+        assert.equal(current.wait_state === 'collected', !!entry);
+        const hints = await r.call(r.host.catalog.get(owner.id), 'list_agents', {
+          waitForAll: [child.id], collectReady: true, timeoutMs: 0,
+        });
+        assert.partialDeepStrictEqual(hints, entry
+          ? { receipts: [], alreadyCollectedIds: [child.id] }
+          : { receipts: [], reservedIds: [child.id] });
+        assert.equal(r.host.catalog.db.prepare('SELECT count(*) AS n FROM commands WHERE sid=?')
+          .get(child.id)?.n, 1);
+        assert.equal(r.host.catalog.db.prepare('SELECT count(*) AS n FROM pi_child_receipts WHERE child=?')
+          .get(child.id)?.n, 1);
+        if (automatic) assert.equal(r.host.catalog.db.prepare(
+          'SELECT entry_id FROM assistant_events WHERE sid=? AND request_id=?',
+        ).get(owner.id, delivery)?.entry_id, entry);
+        const inspect = await r.call(r.host.catalog.get(owner.id), 'wait_agent', { id: child.id, readOnly: true });
+        assert.partialDeepStrictEqual(inspect, { readOnly: true, summary: 'frozen child reply' });
+        assert.equal(ledger(r, child).parent_entry, entry);
+        assert.deepEqual(r.outgoing, []);
+        await r.close();
+      }
+    });
+  }
+}
+
+test('A05 recovery gate holds eligible reports, honours invalidation, resumes once and only once', async (t) => {
+  const f = fixture(t);
+  let ready = true;
+  f.host.extension.recoveryReady = () => ready;
+  const owner = f.begin();
+  const child = await f.spawn(owner);
+  const stopped = f.begin();
+  const sibling = await f.spawn(stopped);
+  ready = false;
+  f.finish(owner, 'dispatched');
+  f.finish(child, 'eligible');
+  f.finish(stopped, 'also dispatched');
+  f.finish(sibling, 'do not publish');
+  await setImmediate();
+  f.service.reports.resumePending();
+  assert.equal(f.outgoing.filter((input) => input.childReport).length, 0);
+  assert.equal(ledger(f, child).phase, 'pending');
+  f.host.stop(stopped.id);
+  ready = true;
+  f.service.reports.resumePending();
+  f.service.reports.resumePending();
+  await setImmediate();
+  const reports = f.outgoing.filter((input) => input.childReport);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].context!, /eligible/);
+  assert.doesNotMatch(reports[0].context!, /do not publish/);
+});
+
+test('A05 wrong delivery, wrong tool call, error, wrong branch and a torn line cannot settle a receipt', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const child = await f.spawn(owner);
+  const log = parentLog(f, owner);
+  f.finish(child, 'only the frozen reply');
+  const value = await f.call(owner, 'wait_agent', { id: child.id }, 'wait');
+  const wrong = appendResult(log, 'wait_agent', 'wait', { ...value, deliveryId: 'other' });
+  appendResult(log, 'wait_agent', 'other', value);
+  appendResult(log, 'wait_agent', 'wait', value, true);
+  appendResult(log, 'wait_agent', 'wait', { ...value, requestId: 'other' });
+  appendResult(log, 'wait_agent', 'wait', { ...value, entryId: 'other' });
+  appendResult(log, 'wait_agent', 'wait', { ...value, summary: 'forged' });
+  appendResult(log, 'wait_agent', 'wait', { ...value, readOnly: true });
+  f.service.reports.receipts.reconcile(owner.id);
+  assert.equal(ledger(f, child).phase, 'reserved');
+  appendResult(log, 'wait_agent', 'wait', value);
+  log.branch(wrong);
+  log.appendMessage({ role: 'user', content: 'a different branch', timestamp: 5 });
+  f.service.reports.receipts.reconcile(owner.id);
+  assert.equal(ledger(f, child).phase, 'reserved');
+  appendFileSync(owner.file!, '{"type":"message"');
+  await f.close();
+  const r = f.open();
+  await setImmediate();
+  assert.equal(ledger(r, child).phase, 'reserved');
+  assert.deepEqual(r.outgoing, []);
+});
+
+test('A05 one batch can confirm a failure without inventing a reply or settling a missing sibling', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const child = await f.spawn(owner);
+  const failed = await f.spawn(owner);
+  const log = parentLog(f, owner);
+  f.finish(child, 'intact answer');
+  f.receive(failed, { type: 'settled', aborted: false, error: 'synthetic failure' });
+  const value = await f.call(owner, 'list_agents', { waitForAll: [child.id, failed.id], collectReady: true }, 'batch');
+  assert.ok('receipts' in value && value.receipts);
+  assert.equal(value.receipts.length, 2);
+  assert.equal(ledger(f, failed).entry, null);
+  assert.equal(ledger(f, failed).status, 'failed');
+  const one = { ...value, receipts: value.receipts.filter((item) => item.id === failed.id) };
+  const entry = appendResult(log, 'list_agents', 'batch', one);
+  f.service.reports.receipts.reconcile(owner.id);
+  assert.equal(ledger(f, failed).parent_entry, entry);
+  assert.equal(ledger(f, child).parent_entry, null);
+  const inspect = await f.call(owner, 'wait_agent', { id: failed.id, readOnly: true });
+  assert.partialDeepStrictEqual(inspect, { status: 'failed', error: 'synthetic failure', readOnly: true });
+  assert.ok(!('entryId' in inspect));
+  assert.doesNotMatch(JSON.stringify(ledger(f, failed)), /synthetic failure/);
+});
+
+test('A05 explicit reads recheck permission even after it changes back, deletion removes bindings', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const child = await f.spawn(owner);
+  f.finish(child, 'private');
+  await f.call(owner, 'wait_agent', { id: child.id });
+  f.host.update(owner.id, { permission: 'allPermissions' });
+  f.host.update(owner.id, { permission: 'ask' });
+  await assert.rejects(f.call(owner, 'wait_agent', { id: child.id, readOnly: true }), /权限/);
+  assert.equal(ledger(f, child).invalidated, 1);
+  f.host.catalog.forget(owner.id);
+  assert.equal(f.host.catalog.db.prepare('SELECT count(*) AS n FROM pi_child_receipts').get()?.n, 0);
+});
+
+test('A05 only an idle, eligible reservation before command admission can be offered once again', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const child = await f.spawn(owner);
+  f.finish(owner, 'dispatched');
+  f.finish(child, 'waiting for admission');
+  const row = ledger(f, child);
+  const target = f.service.reports.receipts.begin(owner.id, 'report');
+  assert.equal(f.service.reports.receipts.reserve(target, String(row.request), {
+    id: child.id, status: 'idle', entryId: child.lastReplyId,
+  }), true);
+  assert.equal(ledger(f, child).phase, 'reserved');
+  assert.equal(f.host.catalog.has(target.delivery, owner.id), false);
+  await f.close();
+  const once = f.open();
+  await setImmediate();
+  assert.equal(once.outgoing.length, 1);
+  assert.equal(once.outgoing[0].childReport, true);
+  assert.match(once.outgoing[0].context!, /waiting for admission/);
+  assert.equal(once.outgoing[0].id, ledger(once, child).delivery);
+  await once.close();
+  const twice = f.open();
+  await setImmediate();
+  assert.deepEqual(twice.outgoing, []);
+  assert.equal(ledger(twice, child).phase, 'reserved');
+});
+
+for (const change of ['same entry, changed text', 'replaced transcript'] as const) {
+  test('A05 refuses readback and automatic delivery for ' + change, async (t) => {
+    const f = fixture(t);
+    const owner = f.begin();
+    const child = await f.spawn(owner);
+    f.finish(owner, 'dispatched');
+    f.finish(child, 'frozen text');
+    const path = child.file!;
+    const before = readFileSync(path, 'utf8');
+    if (change === 'replaced transcript') renameSync(path, path + '.original');
+    writeFileSync(path, before.replace('frozen text', 'unexpected replacement'));
+    await setImmediate();
+    assert.equal(f.outgoing.filter((input) => input.childReport).length, 0);
+    await assert.rejects(f.call(owner, 'wait_agent', { id: child.id, readOnly: true }), /结果/);
+    assert.equal(ledger(f, child).phase, 'pending');
+  });
+}
+
+test('A05 delayed acknowledgement for an old assignment never marks a follow-up collected', async (t) => {
+  const f = fixture(t);
+  const owner = f.begin();
+  const log = parentLog(f, owner);
+  const child = await f.spawn(owner);
+  f.finish(child, 'earlier');
+  const value = await f.call(owner, 'wait_agent', { id: child.id }, 'old');
+  const before = ledger(f, child);
+  const next = await f.call(owner, 'send_message', { id: child.id, text: 'new assignment' });
+  assert.ok('requestId' in next && next.requestId !== before.request);
+  const entry = appendResult(log, 'wait_agent', 'old', value);
+  f.service.reports.receipts.reconcile(owner.id, entry);
+  assert.equal(f.host.catalog.db.prepare('SELECT parent_entry FROM pi_child_receipts WHERE request=?')
+    .get(before.request)?.parent_entry, entry);
+  assert.equal(ledger(f, child).request, next.requestId);
+  assert.equal(ledger(f, child).wait_state, null);
+  assert.equal(ledger(f, child).parent_entry, null);
 });

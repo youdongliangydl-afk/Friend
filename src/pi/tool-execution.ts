@@ -2,6 +2,7 @@ import type { Usage } from '@earendil-works/pi-ai';
 import { Type, type Static, type TSchema } from 'typebox';
 import { Check } from 'typebox/value';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { effectSpec, localEffects, type EffectReply, type StagedEffect } from './tool-effect-contract';
 import { FileWriteNotApplied } from '../contracts';
 import type { PiApprovalRequest, PiToolReceipt, PiToolsOptions } from './tool-types';
 
@@ -57,12 +58,20 @@ export async function authorize(
   if (approved !== true) throw new ToolFailure('用户拒绝此次操作。', 'rejected');
 }
 
+function readback(proof: Extract<EffectReply, { kind: 'observed' }>): Outcome {
+  const { operationId, file, hash } = proof;
+  return {
+    message: JSON.stringify({ status: 'already_applied', path: file, sha256: hash, repeated: false }),
+    details: { operationId, replayed: true, ...(file && { file, hash, afterHash: hash }) },
+  };
+}
+
 export interface ToolFactory {
   <T extends TSchema>(
     name: string,
     description: string,
     schema: T,
-    execute: (callId: string, input: Static<T>, signal: AbortSignal) => Promise<Outcome>,
+    execute: (callId: string, input: Static<T>, signal: AbortSignal, staged?: StagedEffect) => Promise<Outcome>,
   ): void;
 }
 
@@ -83,6 +92,7 @@ export function toolFactory(
       async execute(callId, input, providedSignal) {
         const signal = providedSignal ?? new AbortController().signal;
         let receipt: PiToolReceipt;
+        let operationId: string | undefined;
         let usage: Usage | undefined;
         let message: string;
         let images: { data: string; mimeType: string }[] = [];
@@ -90,7 +100,24 @@ export function toolFactory(
           signal.throwIfAborted();
           if (!allowed(name)) throw new ToolFailure('此回合没有该工具权限。', 'rejected');
           if (!Check(parameters, input)) throw new ToolFailure('工具参数不符合约定的 schema。');
-          const result = await execute(callId, input, signal);
+          let replay: Outcome | undefined;
+          let staged: StagedEffect | undefined;
+          const args = input as Record<string, unknown>;
+          if (options.effect && localEffects.has(name) &&
+              !(name === 'mcp_call' && options.registeredMcpRead?.(String(args.server), String(args.tool)))) {
+            const claim = await options.effect({ phase: 'reserve', ...effectSpec(name, callId, args) }, signal);
+            if (claim.kind === 'blocked') throw new ToolFailure(claim.error, claim.status);
+            if (claim.kind === 'observed') replay = readback(claim);
+            else if (claim.kind === 'reserved') {
+              operationId = claim.operationId;
+              staged = async proof => {
+                const ack = await options.effect!({ phase: 'staged', operationId: claim.operationId, proof }, signal);
+                if (ack.kind !== 'recorded') throw Error('文件写入凭证未获确认。');
+              };
+            } else throw new ToolFailure('工具执行意图未获确认。', 'rejected');
+          }
+          signal.throwIfAborted();
+          const result = replay ?? await execute(callId, input, signal, staged);
           receipt = { ...result.details, tool: name, callId, status: 'ok' };
           message = result.message;
           usage = result.usage;
@@ -110,7 +137,16 @@ export function toolFactory(
           receipt = { ...details, tool: name, callId, status, error: message };
         }
         try {
-          await options.onReceipt?.(structuredClone(receipt));
+          if (operationId) receipt.operationId = operationId;
+          const recorded = await options.onReceipt?.(structuredClone(receipt));
+          if (recorded?.kind === 'observed') {
+            const result = readback(recorded);
+            receipt = { ...result.details, tool: name, callId, status: 'ok' };
+            message = result.message;
+          } else if (recorded?.kind === 'blocked') {
+            message = receipt.status === 'ok' ? recorded.error : message + '\n' + recorded.error;
+            receipt = { ...receipt, status: recorded.status, error: message };
+          }
         } catch (error) {
           // Returning a successful write without its required host-side receipt would be misleading.
           const errorMessage =

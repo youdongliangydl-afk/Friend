@@ -14,6 +14,7 @@ export function collectedChildren(m: Message): { id: string; entryId: string }[]
     for (const row of rows) {
       if (
         row?.status === 'idle' &&
+        !row.readOnly &&
         row.active === false &&
         !row.truncated &&
         !row.pending &&

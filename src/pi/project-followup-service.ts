@@ -58,6 +58,7 @@ export interface FollowupDecision {
 }
 
 type Host = {
+  ready?(): boolean;
   owner(): string | undefined;
   session(id: string): StoredSession | undefined;
   sessions(): Iterable<StoredSession>;
@@ -674,7 +675,7 @@ export class ProjectFollowupService {
   }
 
   async advance() {
-    if (this.closed) return;
+    if (this.closed || this.host.ready?.() === false) return;
     this.invalidate();
     const owner = this.host.owner();
     if (!owner) return;

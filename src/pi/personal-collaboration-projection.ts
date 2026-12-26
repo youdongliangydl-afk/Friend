@@ -107,16 +107,42 @@ export function installCollaborationSourceRetirement(db: DatabaseSync) {
       AND NOT EXISTS (SELECT 1 FROM json_each(NEW.data,'$.projects') WHERE value=json_extract(a.data,'$.workspace'))
     ON CONFLICT(kind,id) DO UPDATE SET version=version+1;
   `;
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_removed AFTER DELETE ON sessions
-    BEGIN
-      DELETE FROM pi_collaboration_dispatch WHERE session=OLD.id;
-    END;
-    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_private AFTER INSERT ON sessions
+  // Catalog upserts existing sessions in place. Both the initial insert and
+  // any update must invalidate selections, even if access is restored later.
+  for (const [event, suffix] of [['INSERT', ''], ['UPDATE OF data', '_updated']]) {
+    db.exec(`
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_private${suffix} AFTER ${event} ON sessions
     WHEN json_extract(NEW.data,'$.archived') = 1 OR json_extract(NEW.data,'$.takeover') = 1
       OR json_extract(NEW.data,'$.privateAssignmentHistory') = 1
     BEGIN
       DELETE FROM pi_collaboration_dispatch WHERE session=NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_session_changed${suffix} AFTER ${event} ON sessions
+    BEGIN
+      DELETE FROM pi_collaboration_preferences WHERE source_session=NEW.id AND (
+        json_extract(NEW.data,'$.kind') IS NOT 'task'
+        OR json_extract(NEW.data,'$.taskId') IS NOT source_task
+        OR json_extract(NEW.data,'$.workspace') IS NOT project
+        OR COALESCE(json_extract(NEW.data,'$.temporary'),1) <> 0
+        OR json_extract(NEW.data,'$.archived') = 1
+        OR json_extract(NEW.data,'$.takeover') = 1
+        OR json_extract(NEW.data,'$.managed') = 0
+        OR json_extract(NEW.data,'$.parentId') IS NOT NULL
+        OR json_extract(NEW.data,'$.delegationRoot') IS NOT NULL
+      );
+    END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_selection_taken_over${suffix} AFTER ${event} ON sessions
+    WHEN json_extract(NEW.data,'$.archived') = 1 OR json_extract(NEW.data,'$.takeover') = 1
+    BEGIN
+      INSERT INTO pi_collaboration_source_generation VALUES('session',NEW.id,1)
+      ON CONFLICT(kind,id) DO UPDATE SET version=version+1;
+    END;
+    `);
+  }
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_removed AFTER DELETE ON sessions
+    BEGIN
+      DELETE FROM pi_collaboration_dispatch WHERE session=OLD.id;
     END;
     CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_cancelled AFTER INSERT ON assignments
     WHEN json_extract(NEW.data,'$.projectParticipation.withdrawn') = 1
@@ -139,20 +165,6 @@ export function installCollaborationSourceRetirement(db: DatabaseSync) {
       DELETE FROM pi_collaboration_preferences WHERE source_session=OLD.id OR owner=OLD.id;
       DELETE FROM pi_collaboration_seen WHERE owner=OLD.id;
     END;
-    CREATE TRIGGER IF NOT EXISTS pi_collaboration_session_changed AFTER INSERT ON sessions
-    BEGIN
-      DELETE FROM pi_collaboration_preferences WHERE source_session=NEW.id AND (
-        json_extract(NEW.data,'$.kind') IS NOT 'task'
-        OR json_extract(NEW.data,'$.taskId') IS NOT source_task
-        OR json_extract(NEW.data,'$.workspace') IS NOT project
-        OR COALESCE(json_extract(NEW.data,'$.temporary'),1) <> 0
-        OR json_extract(NEW.data,'$.archived') = 1
-        OR json_extract(NEW.data,'$.takeover') = 1
-        OR json_extract(NEW.data,'$.managed') = 0
-        OR json_extract(NEW.data,'$.parentId') IS NOT NULL
-        OR json_extract(NEW.data,'$.delegationRoot') IS NOT NULL
-      );
-    END;
     CREATE TRIGGER IF NOT EXISTS pi_collaboration_assignment_removed AFTER DELETE ON assignments
     BEGIN
       DELETE FROM pi_collaboration_preferences WHERE source_task=OLD.id;
@@ -172,12 +184,6 @@ export function installCollaborationSourceRetirement(db: DatabaseSync) {
             AND json_extract(run.value,'$.status') = 'done'
         )
       );
-    END;
-    CREATE TRIGGER IF NOT EXISTS pi_collaboration_selection_taken_over AFTER INSERT ON sessions
-    WHEN json_extract(NEW.data,'$.archived') = 1 OR json_extract(NEW.data,'$.takeover') = 1
-    BEGIN
-      INSERT INTO pi_collaboration_source_generation VALUES('session',NEW.id,1)
-      ON CONFLICT(kind,id) DO UPDATE SET version=version+1;
     END;
     CREATE TRIGGER IF NOT EXISTS pi_collaboration_selection_session_removed AFTER DELETE ON sessions
     BEGIN

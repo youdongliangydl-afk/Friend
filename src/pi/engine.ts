@@ -19,10 +19,12 @@ import { displayMessage, latestCompaction, widgetQuestion } from './engine-histo
 import { sessionMetrics } from './session-metrics';
 import { connectSession, forkTranscript, openTranscript, type ForkSource, type Init } from './engine-session';
 import type { FromWorker, ToWorker } from './wire';
+import type { InputStamp } from './input-handoff';
 import type { Pending } from './shared';
 import { isSkillName, isSkillRef } from '../core/skills';
 import { McpManager } from '../mcp/manager';
 import { assistantMcpHint } from './tool-mcp';
+import { effectReceipt, type EffectCommand, type EffectReply } from './tool-effect-contract';
 import { ToolFailure, waitForHost } from './tool-execution';
 import { createPiTools, permittedInPlan } from './tools';
 import { createWidgetVerifier, widgetModelCheck } from './widget-review';
@@ -39,7 +41,7 @@ import { contextImageMediaUsage } from './image-budget';
 type Send = Extract<ToWorker, { type: 'send' }>;
 type UserMessage = Extract<SessionMessageEntry['message'], { role: 'user' }>;
 type InputDispatch = { method: 'prompt' | Send['mode']; input?: Send };
-type InputBinding = Pick<Send, 'mode' | 'text' | 'recall'> & {
+type InputBinding = Pick<Send, 'mode' | 'text' | 'recall' | 'inputRevision' | 'inputOperation'> & {
   input: Send;
   cancelledBeforePrompt: boolean;
 };
@@ -117,6 +119,7 @@ export class PiEngine {
   private buffered = '';
   private lastPreview = 0;
   private firstOutput?: { timestamp: number; elapsed: number };
+  private readonly sid: string;
   private readonly sessionCreated?: number;
   private readonly delegatedReads?: readonly string[];
   private readonly system: () => string | undefined;
@@ -132,6 +135,7 @@ export class PiEngine {
   private earlyAutoCompaction: boolean;
 
   private constructor(init: Init, send: Emit) {
+    this.sid = init.id;
     this.sessionCreated = init.sessionCreated;
     this.delegatedReads = init.readFiles;
     this.transcriptCwd = init.transcriptCwd;
@@ -210,7 +214,19 @@ export class PiEngine {
       );
     }
     const academicSearch = init.academicSearch !== false;
+    const effect = init.durableEffects && (async (command: EffectCommand, signal?: AbortSignal) =>
+      await this.waitForAnswer({
+        type: 'toolEffect', id: randomUUID(), revision: this.approvalRevision, command,
+      }, signal) as EffectReply);
     this.tools = createPiTools({
+      effect,
+      // A server's hint or a read-like tool name is not a recovery policy.
+      registeredMcpRead: (server, tool) => servers.some(s =>
+        s.name === server && s.readOnlyTools?.includes(tool) && !s.writeTools?.includes(tool)),
+      onReceipt: effect && (async receipt => {
+        const result = effectReceipt(receipt);
+        if (result) return effect({ phase: 'receipt', ...result });
+      }),
       workspace: init.workspace,
       readFiles: init.readFiles,
       verifyWidget: init.widgetCheck ? createWidgetVerifier({
@@ -420,6 +436,16 @@ export class PiEngine {
   static async open(init: Init, emit: Emit) {
     const engine = new PiEngine(init, emit);
     const manager = openTranscript(init);
+    // A process kill can split the cancelled user append from its context edit.
+    // Repair before Pi projects the branch (including preflight compaction).
+    const branch = manager.getBranch();
+    const excluded = new Set(branch.flatMap(e =>
+      e.type === 'context_edit' && e.replacement === null ? [e.targetId] : []));
+    for (const entry of branch) {
+      if (entry.type === 'message' && entry.message.role === 'user' &&
+          (entry.message as { forestInput?: InputStamp }).forestInput?.cancelled === true && !excluded.has(entry.id))
+        manager.appendContextEdit(entry.id, null);
+    }
     const session = await connectSession(
       manager,
       init.config,
@@ -443,6 +469,8 @@ export class PiEngine {
       .flatMap((entry) => (entry.type === 'message' ? (displayMessage(entry) ?? []) : []));
     engine.emit({
       type: 'ready',
+      inputReceipts: true,
+      effectReceipts: init.durableEffects,
       file: manager.getSessionFile()!,
       piSessionId: manager.getSessionId(),
       messages,
@@ -578,7 +606,13 @@ export class PiEngine {
             timestamp: current.message.timestamp,
           });
       }
-      let effectiveMessages = transform ? await transform(projected, signal) : projected;
+      // Keep the receipt out of provider adapters and third-party context projections.
+      const visible = projected.flatMap((message): typeof projected => {
+        if (message.role !== 'user' || !('forestInput' in message)) return [message];
+        const { forestInput, ...user } = message as UserMessage & { forestInput: InputStamp };
+        return forestInput?.cancelled ? [] : [user];
+      });
+      let effectiveMessages = transform ? await transform(visible, signal) : visible;
       if (this.sessionCreated !== undefined) {
         effectiveMessages = compactReadEvidence(effectiveMessages, this.delegatedReads);
         if (this.ptcRecovery) effectiveMessages = compactCheckpointEvidence(effectiveMessages);
@@ -598,16 +632,16 @@ export class PiEngine {
         entry.details === this.report.id &&
         event.message.role === 'custom'
       ) {
-        this.emit({ type: 'ack', id: this.report.id, entryId: entry.id, status: 'consumed' });
+        this.ackInput(this.report, 'consumed', entry.id);
         return;
       }
       if (entry?.type !== 'message' || entry.message !== event.message) return;
       // Pi still records the starting message after a preflight abort. Match our
       // exact input binding and persisted entry, never text or an already-sent turn.
       // Keep the visible transcript, but don't send the abandoned request later.
-      if (entry.message.role === 'user' && this.aborting &&
-          this.inputsByMessage.get(entry.message)?.cancelledBeforePrompt && this.inputFor(entry.message))
-        session.sessionManager.appendContextEdit(entry.id, null);
+      const cancelled = entry.message.role === 'user' && this.aborting &&
+        this.inputsByMessage.get(entry.message)?.cancelledBeforePrompt && !!this.inputFor(entry.message);
+      if (cancelled) session.sessionManager.appendContextEdit(entry.id, null);
       const item = displayMessage(entry);
       if (item) this.emit({ type: 'message', message: item });
       if (item && this.workMode === 'goal' && !this.aborting && this.goalProgress.observe(item)) {
@@ -638,16 +672,22 @@ export class PiEngine {
         }
       }
       if (message.role !== 'user') return;
-      this.spawnedThisTurn.clear();
-      this.userEntryId = entry.id;
-      this.templateInput = message;
-      this.delivery?.begin(entry.id);
-      this.taskContext = undefined;
       const input = this.inputFor(message);
       this.inputsByMessage.delete(message);
       if (input) {
         this.inputs.splice(this.inputs.indexOf(input), 1);
         this.queuedIds.delete(input.id);
+        if (cancelled) {
+          this.ackInput(input, 'cancelled', entry.id);
+          return;
+        }
+      }
+      this.spawnedThisTurn.clear();
+      this.userEntryId = entry.id;
+      this.templateInput = message;
+      this.delivery?.begin(entry.id);
+      this.taskContext = undefined;
+      if (input) {
         this.applyToolScope(input);
         // A queued follow-up can have arrived before a steer. Never roll the version back.
         this.approvalRevision = Math.max(this.approvalRevision, input.revision ?? 0);
@@ -658,10 +698,15 @@ export class PiEngine {
             facts: [input.context, input.recall].filter(Boolean).join('\n\n'),
           };
         }
-        this.emit({ type: 'ack', id: input.id, entryId: entry.id, status: 'consumed' });
+        this.ackInput(input, 'consumed', entry.id);
       }
       if (!this.aborting) this.advisor?.beginUser(entry.id);
     });
+  }
+
+  private ackInput(input: Send, status: Extract<FromWorker, { type: 'ack' }>['status'], entryId?: string, error?: string) {
+    this.emit({ type: 'ack', id: input.id, status, entryId, error,
+      inputRevision: input.inputRevision, inputOperation: input.inputOperation });
   }
 
   private bindInputSources(agent: AgentSession['agent']) {
@@ -673,6 +718,7 @@ export class PiEngine {
       const input = dispatch.input;
       this.inputsByMessage.set(message, {
         input, mode: input.mode, text: input.text, recall: input.recall,
+        inputRevision: input.inputRevision, inputOperation: input.inputOperation,
         cancelledBeforePrompt: method === 'prompt' && this.aborting && !input.internal && !input.taskOrigin,
       });
       dispatch.input = undefined;
@@ -697,7 +743,8 @@ export class PiEngine {
     if (!binding || !this.inputs.includes(binding.input)) return;
     const { input, mode, text, recall } = binding;
     // A queue edit can change the input after Pi selected this older message for delivery.
-    if (mode === input.mode && text === input.text && recall === input.recall) return input;
+    if (mode === input.mode && text === input.text && recall === input.recall &&
+        binding.inputRevision === input.inputRevision && binding.inputOperation === input.inputOperation) return input;
   }
 
   private taskFactIndex(messages: AgentMessage[], current: TaskContext) {
@@ -773,7 +820,7 @@ export class PiEngine {
     );
   }
 
-  private waitForAnswer(event: Extract<FromWorker, { type: 'request' | 'remote' | 'projectCommit' }>, signal?: AbortSignal) {
+  private waitForAnswer(event: Extract<FromWorker, { type: 'request' | 'remote' | 'projectCommit' | 'toolEffect' }>, signal?: AbortSignal) {
     const id = event.type === 'request' ? event.request.id : event.id;
     return new Promise<unknown>((resolve, reject) => {
       const cancel = () => finish();
@@ -845,6 +892,15 @@ export class PiEngine {
         if (!input?.internal) this.loopGuard?.reset();
         // Do not copy transient context, credentials or the input itself into trace metadata.
         if (input) {
+          if (input.inputRevision && input.inputOperation) {
+            const manager = this.session.sessionManager;
+            const forestInput: InputStamp = {
+              sid: this.sid, piSessionId: manager.getSessionId(), requestId: input.id,
+              revision: input.inputRevision, operationId: input.inputOperation, parentId: manager.getLeafId(),
+              ...(this.aborting && this.inputsByMessage.get(message)?.cancelledBeforePrompt && { cancelled: true }),
+            };
+            Object.assign(message, { forestInput });
+          }
           const authored = input.text.slice(0, input.materialIndex?.length);
           const flags = {
             ...(input.internal && { internal: true, ...(this.workMode === 'goal' && { goal: true }) }),
@@ -952,12 +1008,12 @@ export class PiEngine {
 
   private async submit(input: Send) {
     if (this.busy || this.aborting || (!input.text.trim() && !input.images?.length)) {
-      return this.emit({ type: 'ack', id: input.id, status: 'rejected', error: '当前不能提交该消息' });
+      return this.ackInput(input, 'rejected', undefined, '当前不能提交该消息');
     }
     if (this.running) {
       return this.queueLock(async () => {
         if (this.busy || this.aborting || !this.running || this.settled) {
-          return this.emit({ type: 'ack', id: input.id, status: 'rejected', error: '当前不能提交该消息' });
+          return this.ackInput(input, 'rejected', undefined, '当前不能提交该消息');
         }
         // Pi processes steering messages first, even if a follow-up with identical text arrived earlier.
         const next = input.mode === 'steer' ? this.inputs.findIndex((i) => i.mode === 'followUp') : -1;
@@ -973,14 +1029,14 @@ export class PiEngine {
           const status = await queued;
           if (status !== 'queued') throw Error('Pi 未将消息加入队列');
           if (this.inputs.includes(input)) this.queuedIds.add(input.id);
-          this.emit({ type: 'ack', id: input.id, status: 'queued' });
+          this.ackInput(input, 'queued');
         } catch (error) {
           const index = this.inputs.indexOf(input);
           if (index >= 0) this.inputs.splice(index, 1);
           this.queuedIds.delete(input.id);
           if (input.mode === 'steer' && !this.inputs.some((waiting) => waiting.mode === 'steer'))
             this.advisor?.resumeAfterRejectedCorrection();
-          this.emit({ type: 'ack', id: input.id, status: 'rejected', error: this.error(error) });
+          this.ackInput(input, 'rejected', undefined, this.error(error));
         }
       });
     }
@@ -1047,16 +1103,30 @@ export class PiEngine {
   private async handleQueueEdit(cmd: QueueEdit) {
     try {
       await this.queueLock(() => this.applyQueueEdit(cmd));
-      this.emit({ type: 'queueEdited', id: cmd.editId, ok: true });
     } catch (error) {
       this.emit({ type: 'queueEdited', id: cmd.editId, ok: false, error: this.error(error) });
+      return;
     }
+    if (cmd.inputRevision !== undefined) {
+      // A native queue edit can outlive the IPC reply even before a user entry
+      // exists. This branch-local receipt has no content and never enters context.
+      // Failure after native mutation is ambiguous. Let the worker fail closed.
+      const manager = this.session.sessionManager;
+      const stamp: InputStamp = {
+        sid: this.sid, piSessionId: manager.getSessionId(), requestId: cmd.requestId,
+        revision: cmd.inputRevision, operationId: cmd.editId, parentId: manager.getLeafId(),
+      };
+      manager.appendCustomEntry('friend_queue_edit', { ...stamp, action: cmd.op });
+    }
+    this.emit({ type: 'queueEdited', id: cmd.editId, ok: true });
   }
 
   private async applyQueueEdit(cmd: QueueEdit) {
     if (!this.running || this.aborting || this.settled || this.busy) throw Error('当前没有运行中的会话');
     const target = this.inputs.find((input) => input.id === cmd.requestId);
     if (!target || !this.queuedIds.has(target.id)) throw Error('该消息已开始处理或不在排队中');
+    if (target.inputRevision !== undefined && cmd.inputRevision !== target.inputRevision + 1)
+      throw Error('排队消息版本已变化，请刷新后重试');
     if (!PiEngine.pureQueueText(target)) throw Error('仅可修改纯文字排队消息');
     if (cmd.op === 'edit') {
       if (
@@ -1142,6 +1212,12 @@ export class PiEngine {
     const oldRecall = target.recall;
     const oldMode = target.mode;
     const oldRevision = target.revision;
+    const oldInputRevision = target.inputRevision;
+    const oldOperation = target.inputOperation;
+    if (cmd.inputRevision !== undefined) {
+      target.inputRevision = cmd.inputRevision;
+      target.inputOperation = cmd.editId;
+    }
     let desired: Send[];
     let paused = false;
     if (cmd.op === 'edit') {
@@ -1167,6 +1243,8 @@ export class PiEngine {
     target.recall = oldRecall;
     target.mode = oldMode;
     target.revision = oldRevision;
+    target.inputRevision = oldInputRevision;
+    target.inputOperation = oldOperation;
     const live = priorInputs.filter(
       (entry) => this.inputs.includes(entry) || (entry === target && cmd.op === 'remove'),
     );
@@ -1308,7 +1386,7 @@ export class PiEngine {
             images,
             expandPromptTemplates: false,
             preflightResult: (status) => {
-              if (status === 'started') this.emit({ type: 'ack', id: input.id, status: 'sent' });
+              if (status === 'started') this.ackInput(input, 'sent');
             },
           }),
         );
@@ -1328,7 +1406,7 @@ export class PiEngine {
         this.session.clearQueue();
         this.queuedIds.clear();
         for (const waiting of this.inputs.splice(0)) {
-          this.emit({ type: 'ack', id: waiting.id, status: 'rejected', error: '此消息未被 Pi 消费' });
+          this.ackInput(waiting, 'rejected', undefined, '此消息未被 Pi 消费');
         }
       });
       const aborted = this.aborting;

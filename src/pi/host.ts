@@ -1,3 +1,6 @@
+import { readDraft, restoreDraft, saveDraft } from './draft-restore';
+import { RunnerEffects } from './runner-effects';
+import type { EffectReply, ToolAuthority } from './tool-effect-contract';
 import { validatePanel } from './capability-panel';
 import { CapabilityStore } from './capability-store';
 import { capabilityInput, capabilityLoadout, creationGuidance, isCapabilityTool } from './capability-access';
@@ -32,10 +35,13 @@ import { resolveAgentProfile, agentModelAvailable } from './agent-profiles';
 import { attributeAgentNames, copyRoleHistory, type RoleBoundary } from './session-role';
 import { TrajectoryReader } from './trajectory';
 import { personalConversation, personalQuestionQueue, type PersonalFeedback } from './personal-delivery';
+import { DurableMaterials, editedMaterials, isMaterialRef, type PreparedMaterials } from './durable-materials';
 import { quotedBody, resolveQuote } from './message-quote';
 import { editBoundary, editedInput, withoutImages } from './edit-input';
 import type {
   Action,
+  DraftRestoreRequest,
+  DraftSave,
   Message,
   Pending,
   ProjectInstructionsStatus,
@@ -62,6 +68,7 @@ import { isHttp413Error } from './renderer/error-retry';
 import { recoveryReviewTools } from './review-interruption';
 
 export interface Config {
+  ready?: Promise<unknown>;
   get(): Settings;
   desktop?(): Settings['desktop'];
   model(profileId?: string): OpenAIConfig;
@@ -86,6 +93,8 @@ function branchName(workspace: string) {
 }
 type Send = Extract<Action, { type: 'send' }>;
 export interface HostExtension {
+  recoveryReady?(): boolean;
+  shutdownDrained?(): void;
   inputConsumed?(s: Session, requestId: string, entryId: string, text: string, mode: import('./shared').Mode): void;
   coordinationRejected?(s: Session, requestId: string): void;
   personalFeedback?(s: Session): PersonalFeedback | undefined;
@@ -97,6 +106,7 @@ export interface HostExtension {
   teamTasks?(s: Session): View['teamTasks'];
   stopChildren?(ownerId: string): void;
   invalidateReports?(id: string): void;
+  childReportConsumed?(id: string, request: string, entry: string): void;
   tools?(s: Session): RemoteTool[];
   system?(s: Session): string;
   personalDelivery?(s: Session, messages: Message[], userText: string | undefined): {
@@ -117,6 +127,7 @@ export interface HostExtension {
     detail?: Message | Pending,
   ): void;
   managed?(s: Session): boolean;
+  toolAuthority?(s: Session): ToolAuthority | false | undefined;
   quotaEligible?(s: Session): boolean;
   isDelegatedChild?(s: Session): boolean;
   pluginResources?(s: Session, resources: PiResources): PiResources;
@@ -126,6 +137,7 @@ export interface HostExtension {
   authorize?(s: Session, req: Pending): boolean | undefined;
 }
 interface Runner {
+  effects?: RunnerEffects;
   protectedProject?: string;
   projectInstructions?: ProjectInstructionsStatus;
   reloadingInstructions?: boolean;
@@ -140,6 +152,8 @@ interface Runner {
   metrics?: View['metrics'];
   child: ChildProcess;
   ready: boolean;
+  inputReceipts?: true;
+  inputWorkspace: Pick<BigIntStats, 'dev' | 'ino'>;
   messages: Message[];
   delta: string;
   modelStartedAt?: number;
@@ -249,6 +263,9 @@ export class PiHost {
   }
   readonly jobs = new ShellJobs(this);
   readonly materials: ComposerMaterials;
+  readonly draftMaterials: DurableMaterials;
+  // Desktop rechecks native selections after bounded extraction, before retaining any bytes.
+  selectionCurrent?: (sid: string, path: string) => boolean;
   private readonly live = new Map<string, Runner>();
   private readonly panelOnlyQuestions = new WeakSet<Pending>();
   private readonly disposed = new Set<Promise<void>>();
@@ -275,12 +292,15 @@ export class PiHost {
     readonly config: Config,
     readonly notify: (id?: string) => void,
     private readonly generateTitles = false,
+    catalog: PiCatalog = new PiCatalog(root),
   ) {
-    this.catalog = new PiCatalog(root);
+    if (catalog.root !== root) throw Error('会话库与应用资料目录不匹配。');
+    this.catalog = catalog;
     this.capabilities = new CapabilityStore(this.catalog.db, validatePanel);
     const staging = join(root, 'staging');
     mkdirSync(staging, { recursive: true, mode: 0o700 });
     this.materials = new ComposerMaterials(staging);
+    this.draftMaterials = new DurableMaterials(this.catalog);
     this.unsubscribeSettings = config.subscribe?.((patch) => {
       if (Object.hasOwn(patch, 'academicSearch')) this.refreshAcademicSearch();
     });
@@ -936,6 +956,7 @@ export class PiHost {
     const includeMemory = !!this.curation && canRemember(this, s) && modeRemoteAllowed(mode?.id, 'remember');
     const init: ToWorker = {
       type: 'init',
+      durableEffects: true,
       id: s.id,
       workspace: s.workspace,
       dataDir,
@@ -1031,6 +1052,7 @@ export class PiHost {
     const fail = () =>
       this.fail(s, runner, '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。');
     const runner: Runner = {
+      inputWorkspace: identity,
       projectInstructions: fullTools ? projectInstructionsStatus(s.workspace) : undefined,
       advisor: advisor && { model: advisor.model, mode: prefs.advisorMode },
       resourceSignature: signature,
@@ -1051,6 +1073,7 @@ export class PiHost {
       compacting: false,
       boot: setTimeout(() => this.fail(s, runner, 'Pi 会话启动超时'), 30000),
     };
+    runner.effects = new RunnerEffects(this, s, runner, identity);
     this.jobs.bind(init);
     this.live.set(s.id, runner);
     child.once('error', fail);
@@ -1075,6 +1098,9 @@ export class PiHost {
       return;
     }
     if (!r.child.connected) throw Error('会话连接已关闭');
+    if (cmd.type === 'send' && !cmd.internal && (cmd.materialIndex || cmd.replyTo))
+      this.draftMaterials.assertDispatch(s,cmd.id);
+    if (cmd.type === 'send') cmd = { ...cmd, ...this.catalog.inputs.dispatch(s, cmd.id, r.inputWorkspace) };
     r.child.send(cmd, (error) => {
       if (error) this.fail(s, r, '请求传输中断，结果待核实');
     });
@@ -1114,6 +1140,19 @@ export class PiHost {
     }, 180_000);
     r.reaper.unref();
   }
+  reconcileToolEffects() {
+    if (this.closed) return;
+    for (const sid of this.catalog.effects.recoverableSessions()) {
+      const s = this.catalog.sessions.get(sid);
+      if (!s || !s.piSessionId || s.archived || active(s) || s.takeover || s.readFiles ||
+          s.isChild || s.projectDiagnosis || s.workMode === 'plan' || this.retiring.has(sid) ||
+          this.extension.isDelegatedChild?.(s)) continue;
+      try {
+        this.catalog.effects.reconcile(s, () => this.extension.toolAuthority?.(s));
+      } catch { /* Missing authority or target leaves the original operation unresolved. */ }
+    }
+  }
+
   private receive(s: StoredSession, r: Runner, e: FromWorker) {
     switch (e.type) {
       case 'advisor':
@@ -1145,6 +1184,10 @@ export class PiHost {
         this.save(s);
         break;
       case 'ready': {
+        // A stale preloaded or partially upgraded worker cannot safely execute
+        // even the first queued turn. Keep all commands on the host side.
+        if (!e.inputReceipts || !e.effectReceipts)
+          throw Error('执行进程不支持当前版本的消息与操作回执。请检查客户端版本后重试。');
         if (
           dirname(e.file) !== this.catalog.dir(s.id) ||
           (s.file && s.file !== e.file) ||
@@ -1153,11 +1196,19 @@ export class PiHost {
           throw Error('Pi 会话标识不匹配');
         clearTimeout(r.boot);
         r.ready = true;
+        r.inputReceipts = e.inputReceipts;
         r.messages = e.messages;
         r.tools = e.tools;
+        const firstBranch = !s.file && !s.piSessionId;
         s.file = e.file;
         s.piSessionId = e.piSessionId;
-        this.save(s);
+        if (firstBranch) {
+          this.catalog.atomic(() => {
+            this.draftMaterials.bindFirstBranch(s);
+            this.catalog.save(s);
+          });
+          this.changed(s.id);
+        } else this.save(s);
         // Keep a command in the buffer until post succeeds so a closed pipe can
         // distinguish an unposted coordination from a missing execution receipt.
         while (r.outgoing.length) {
@@ -1204,7 +1255,9 @@ export class PiHost {
         if (m.role === 'user') r.personalEntry = m.personalTurn ? m.id : undefined;
         if (m.role === 'assistant' && !m.error && m.text && (s.kind !== 'assistant' || !this.extension.personalFeedback))
           s.lastReplyId = m.id;
-        this.catalog.receipt(s.id, m);
+        // Upgraded workers acknowledge an operation before returning their
+        // result. A reused call ID in history must not clear a legacy placeholder.
+        if (!r.effects) this.catalog.receipt(s.id, m);
         if (m.role === 'assistant' || (m.role === 'tool' && m.running)) r.delta = '';
         const i = r.messages.findIndex(
           (item) => item.id === m.id || (m.callId && item.running && item.callId === m.callId),
@@ -1216,9 +1269,26 @@ export class PiHost {
         break;
       }
       case 'ack': {
-        if (e.status === 'rejected' && r.submission?.id === e.id) r.submission = undefined;
-        if (e.status === 'rejected') r.pendingPersonalInputs?.delete(e.id);
         const control = r.callbacks.get(e.id);
+        // Legacy controls use the same channel. Versioned input receipts must be
+        // validated before touching user scope, callbacks, curation or the queue.
+        if ((e.status === 'consumed' || e.status === 'cancelled' ||
+            (e.status === 'rejected' && (!control || control.input))) &&
+            (r.inputReceipts || e.inputRevision !== undefined) &&
+            ((e.status !== 'rejected' && !e.entryId) || !this.catalog.inputs.accepts(s, e, r.stopping))) break;
+        if (e.status === 'rejected' || e.status === 'cancelled') {
+          if (r.submission?.id === e.id) r.submission = undefined;
+          r.pendingPersonalInputs?.delete(e.id);
+        }
+        if (e.status === 'cancelled') {
+          this.catalog.mark(e.id, s.id, 'discarded', e.entryId);
+          if (control?.input) {
+            r.callbacks.delete(e.id);
+            control.reject(Error('消息已在提交前取消'));
+          }
+          this.changed(s.id);
+          break;
+        }
         if (control && !control.session && !control.input && e.status === 'sent') {
           r.callbacks.delete(e.id);
           control.resolve(e.id);
@@ -1252,6 +1322,8 @@ export class PiHost {
           const isBackground = this.curation && this.catalog.internal(e.id, s.id);
           const authored = s.taskId && this.extension.inputConsumed ? this.catalog.queueItem(e.id,s.id) : undefined;
           const committed = this.catalog.mark(e.id, s.id, 'consumed', e.entryId);
+          if (committed && e.entryId && s.kind === 'chat' && this.catalog.internal(e.id, s.id))
+            this.extension.childReportConsumed?.(s.id, e.id, e.entryId);
           // A previous 'settled' can overtake an input sent at the very end of a turn.
           // Only the original live worker's exact, persisted entry settles that uncertainty.
           // A discarded command has no payload and cannot reach this path.
@@ -1287,11 +1359,15 @@ export class PiHost {
         break;
       }
       case 'queueEdited': {
+        const applied = this.catalog.inputs.finishEdit(s.id, e.id, e.ok);
         const control = r.callbacks.get(e.id);
-        if (!control) break;
+        if (!control) {
+          if (applied) this.changed(s.id);
+          break;
+        }
         r.callbacks.delete(e.id);
-        if (e.ok) control.resolve(e.id);
-        else control.reject(Error(e.error || '排队消息未能修改'));
+        if (applied) control.resolve(e.id);
+        else control.reject(Error(e.error || '排队消息已开始处理或未能修改'));
         break;
       }
       case 'request': {
@@ -1361,6 +1437,17 @@ export class PiHost {
         else this.event(s, 'request', req);
         break;
       }
+      case 'toolEffect': {
+        let value: EffectReply;
+        try {
+          if (!r.effects || this.closed) throw Error('工具宿主已关闭。');
+          value = r.effects.local(e.command, e.revision);
+        } catch {
+          value = { kind: 'blocked', status: 'unknown', error: '无法核实操作凭证，请先检查实际结果。' };
+        }
+        this.post(s, r, { type: 'answer', id: e.id, value });
+        break;
+      }
       case 'projectCommit': {
         const valid = !this.closed && !r.stopping && !s.archived && active(s) &&
           r.protectedProject === s.workspace && this.extension.protectProject?.(s) === true &&
@@ -1373,7 +1460,7 @@ export class PiHost {
       case 'remote': {
         const control = new AbortController();
         r.remotes.set(e.id, control);
-        const reply = (value: unknown, error?: string, outcome?: 'superseded' | 'rejected') => {
+        const reply = (value: unknown, error?: string, outcome?: 'superseded' | 'rejected' | 'unknown' | 'conflict') => {
           r.agentWaits?.delete(control);
           if (r.remotes.delete(e.id) && this.live.get(s.id) === r)
             this.post(s, r, { type: 'answer', id: e.id, value, error, outcome });
@@ -1524,14 +1611,12 @@ export class PiHost {
             if (!this.extension.call) throw Error('该工具尚未连接');
             if (jobNames.has(e.name) && (!r.tools.includes('run_shell') || !r.tools.includes(e.name)))
               throw new ToolFailure('本轮未启用后台命令。', 'rejected');
-            return this.extension.call(
-              publicSession(s),
-              e.name,
-              e.args,
-              control.signal,
-              e.revision ?? 0,
-              e.callId,
-            );
+            const call = this.extension.call;
+            const invoke = () => call.call(this.extension, publicSession(s), e.name, e.args,
+              control.signal, e.revision ?? 0, e.callId);
+            return r.effects
+              ? r.effects.remote(e.name, e.args, e.callId, e.revision ?? 0, invoke)
+              : invoke();
           })
           .then(
             (result) => reply(result),
@@ -1540,7 +1625,8 @@ export class PiHost {
               reply(
                 null,
                 textError(err),
-                status === 'superseded' || status === 'rejected' ? status : undefined,
+                status === 'superseded' || status === 'rejected' || status === 'unknown' || status === 'conflict'
+                  ? status : undefined,
               );
             },
           )
@@ -1556,6 +1642,7 @@ export class PiHost {
         this.save(s);
         break;
       case 'settled':
+        r.effects?.interrupt();
         r.submission = undefined;
         r.modelStartedAt = undefined;
         r.widgetPreview = undefined;
@@ -1570,9 +1657,9 @@ export class PiHost {
         r.messages = r.messages.filter((m) => !m.running);
         s.status = e.aborted ? 'interrupted' : e.error ? 'failed' : 'idle';
         s.error = e.aborted ? e.error || '已停止，本次未执行的消息可以取回。' : e.error;
-        if (this.catalog.unresolved(s.id).length) {
+        if (this.catalog.effects.requiresInterruption(s.id)) {
           s.status = 'interrupted';
-          s.error = '外部操作缺少回执，请先向目标服务核实，避免重复提交。';
+          s.error = '操作缺少回执，请先核实实际文件或目标服务，避免重复提交。';
         }
         this.catalog.interrupted(s.id);
         if (
@@ -1683,6 +1770,40 @@ export class PiHost {
     }
   }
 
+  recoverDraftMaterials(s: StoredSession, draft: Pick<import('./shared').QueueItem, 'attachments' | 'replyTo'>, requestId?: string) {
+    return this.draftMaterials.recover(s, draft,
+      quote => resolveQuote(quote, this.view(s.id).messages.filter(m => !m.priorWorkspace)), requestId);
+  }
+
+  freezeAttachments(s: StoredSession, attachments: string[], requireCanonical = false, targetId?: string) {
+    // Reserved handles are never interpreted as filesystem paths, including on lookup failure.
+    const external = new Set<string>();
+    const selected = [...new Set(attachments.map(path => {
+      const p = string(path, 4096, '附件路径');
+      if (isMaterialRef(p)) return p;
+      if (p.startsWith('/')) { external.add(p); return p; }
+      if (p.split('/').includes('..')) throw Error('附件不在项目中');
+      const local = join((s.kind === 'assistant' && s.delegationRoot) || s.workspace, p);
+      if (realpathSync.native(local) !== local) throw Error('附件路径已变化，请重新选择。');
+      return local;
+    }))];
+    const assertCurrent = () => {
+      if (this.selectionCurrent) for (const path of external) {
+        if (!this.selectionCurrent(s.id,path)) throw Error('附件已变化或找不到，请重新选择。');
+      }
+    };
+    assertCurrent();
+    const restored = this.draftMaterials.open(s,selected.filter(isMaterialRef),targetId);
+    const picked = this.materials.freeze(selected.filter(p => !isMaterialRef(p)), {
+      requireCanonical, excludedDirectories:[join(this.root,matterDirectory)],
+    });
+    assertCurrent();
+    let local = 0, frozen = 0;
+    const docs = selected.map(p => isMaterialRef(p) ? restored[frozen++] : picked[local++]);
+    assertMaterialBatch(docs);
+    return docs;
+  }
+
   send(
     input: Send,
     context?: string,
@@ -1697,6 +1818,7 @@ export class PiHost {
     const s = this.catalog.get(input.id);
     // Recovery narrows tools independently of whether the legacy desk shows
     // the manager's response. The input must still be an internal assistant turn.
+    if (this.extension.recoveryReady?.() === false) throw Error('正在准备或暂停执行，草稿仍可编辑。');
     if (recoveryReview && (s.kind !== 'assistant' || !internal || active(s)))
       throw Error('仅可从空闲的个人助理会话续核。');
     if (s.projectDiagnosis && !internal) throw Error('此会话仅运行原项目的只读排查。');
@@ -1716,21 +1838,13 @@ export class PiHost {
     const replyTo =
       input.replyTo === undefined ? undefined : resolveQuote(input.replyTo, this.view(s.id).messages);
     if (replyTo && !text) throw Error('请输入对引用消息的回复。');
+    if (replyTo && input.replyTo) this.draftMaterials.verifyQuote(s,input.replyTo,replyTo,id);
     const mode = input.mode ?? this.config.get().defaultMode;
     if (mode !== 'steer' && mode !== 'followUp') throw Error('发送模式无效');
-    const paths = attachments.map((p) => {
-      string(p, 4096, '附件路径');
-      if (p.startsWith('/')) return p;
-      if (p.split('/').includes('..')) throw Error('附件不在项目中');
-      return join((s.kind === 'assistant' && s.delegationRoot) || s.workspace, p);
-    });
-    // Matter copies are injected by Manager only. They cannot be re-attached to an
-    // unrelated conversation by supplying their internal filesystem paths.
-    const materialOptions = { excludedDirectories: [join(this.root, matterDirectory)] };
-    const staged = matterMaterials === undefined ? this.materials.pick(this, paths, materialOptions) : [];
-    const ids = staged.map((a) => a.id);
-    this.materials.settle(this, ids, []);
-    const docs = this.materials.capture(s.id, ids);
+    const picked = this.freezeAttachments(s, attachments, matterMaterials !== undefined,id);
+    // Only the user's own attachments may be restored to a draft. Matter copies stay
+    // under the original Manager selection and are never issued as reusable handles.
+    const docs = matterMaterials === undefined ? picked : [];
     if (matterMaterials !== undefined) {
       const used = new Set<string>(),
         archived = new Set<string>();
@@ -1740,7 +1854,7 @@ export class PiHost {
         archived.add(key(material.name));
         docs.push({ ...material, name: uniqueMaterialName(material.name, used) });
       }
-      for (const material of this.materials.freeze(paths, { ...materialOptions, requireCanonical: true })) {
+      for (const material of picked) {
         if (archived.has(material.sha256 + ':' + material.name.normalize('NFC').toLowerCase())) continue;
         docs.push({ ...material, name: uniqueMaterialName(material.name, used) });
       }
@@ -1754,7 +1868,6 @@ export class PiHost {
       this.config.get().profiles.find((p) => (s.profileId ? p.id === s.profileId : p.active))
         ?.supportsImages === false
     ) {
-      for (const mid of ids) this.materials.discard(mid);
       throw Error('当前模型仅接收文本。请移除图片或切换至支持图片的模型。');
     }
     // Persist offsets, never guess where the author's text ends by parsing delimiters.
@@ -1774,14 +1887,15 @@ export class PiHost {
       return { name: doc.name, start, size: doc.text.length };
     });
     const materialIndex = files.length ? { length: authored.length, files } : undefined;
-    for (const mid of ids) this.materials.discard(mid);
+    const held = matterMaterials?.filter(item => item.heldInput).map(item => item.material) ?? [];
+    const prepared = !internal ? this.draftMaterials.prepare(s,id,[...held,...picked],replyTo) : undefined;
     // Bind the retrieval to the original submission, not to the latest queued draft.
     // Pi projects this as transient context only when it consumes the matching message.
     const recall = !internal && !taskOrigin ? this.recallNotes(s, text) : undefined;
     return this.admitInput(
       s,
       text,
-      attachments,
+      prepared?.attachments ?? attachments,
       {
         type: 'send',
         id,
@@ -1800,11 +1914,13 @@ export class PiHost {
       },
       internal,
       docs[0]?.name,
+      undefined,
+      prepared,
     );
   }
 
   // Host-only, idle-only input. The child data is never a user message or a recoverable draft.
-  reportChildren(id: string, context: string) {
+  reportChildren(id: string, context: string, requestId: string = randomUUID()) {
     const { s, runner } = this.handoffEligible(id, '汇报子任务');
     if (
       s.status !== 'idle' ||
@@ -1823,7 +1939,7 @@ export class PiHost {
       [],
       {
         type: 'send',
-        id: randomUUID(),
+        id: requestId,
         mode: 'followUp',
         text,
         context,
@@ -1878,6 +1994,7 @@ export class PiHost {
     internal = false,
     firstMaterial?: string,
     continuation?: Session['goal'],
+    materials?: PreparedMaterials,
   ) {
     const { id, mode } = input;
     let nextGoal = continuation;
@@ -1918,9 +2035,10 @@ export class PiHost {
       if (nextGoal) s.goal = nextGoal;
       this.catalog.admit(
         s,
-        { id, text, attachments, mode, status: 'queued', ...(input.replyTo && { replyTo: input.replyTo }) },
+        { id, text, attachments, mode, status: 'queued', ...(input.replyTo && { replyTo: materials?.replyTo ?? input.replyTo }) },
         internal,
         input.childReport || input.personalTurn === 'coordination',
+        materials,
       );
     } catch (err) {
       // The turn never reached the queue: roll the session back so it cannot stay "starting" forever.
@@ -2160,7 +2278,8 @@ export class PiHost {
   ) {
     // A decision is committed once, before allowing execution. The stale response uses
     // its own request id and can neither approve nor replace a later proposal.
-    this.catalog.record(s.id, req, actor, value);
+    const effect = req.kind === 'approval' ? r.effects?.approval(req, value === true) : undefined;
+    this.catalog.record(s.id, req, actor, value, effect);
     const action = value === true && goalActionKey(s, req);
     if (action) {
       const ledger = (s.goalLedger ??= { facts: [], approvals: [] });
@@ -2209,6 +2328,7 @@ export class PiHost {
     if (!r || r.stopping) throw Error('任务已停止');
     const request: Pending = {
       ...fields,
+      callId: fields.callId ?? r.effects?.currentCallId(fields.tool),
       kind: 'approval',
       id: randomUUID(),
       revision: revision ?? r.revision,
@@ -2825,12 +2945,14 @@ export class PiHost {
       if (nextDisabledTools?.length) branch.disabledTools = [...new Set(nextDisabledTools)];
       branch.draft = text;
       this.save(branch);
-      const requestId = this.admitInput(branch, text, [], {
+      const commandId = randomUUID();
+      const materials = this.draftMaterials.prepare(branch,commandId,editedMaterials(input),input.replyTo);
+      const requestId = this.admitInput(branch, text, materials?.attachments ?? [], {
         type: 'send',
-        id: randomUUID(),
+        id: commandId,
         mode: 'steer',
         ...input,
-      });
+      }, false, undefined, undefined, materials);
       const runner = this.live.get(branch.id)!;
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
@@ -3174,7 +3296,11 @@ export class PiHost {
       return this.switchModel(s, patch.profileId);
     }
     if (patch.workMode !== undefined) assertWorkMode(s.agentMode, patch.workMode);
-    if (patch.draft !== undefined) s.draft = string(patch.draft, 180000, '草稿');
+    if (patch.draft !== undefined) {
+      if (s.draftRestore || s.draftEditId) throw Error('请按当前草稿修订保存。');
+      s.draft = string(patch.draft, 180000, '草稿');
+      s.draftRevision = (s.draftRevision ?? 0) + 1;
+    }
     if (patch.title !== undefined) {
       const title = string(patch.title, 120, '标题').trim();
       if (!title) throw Error('标题不能为空');
@@ -3186,6 +3312,7 @@ export class PiHost {
     if (patch.archived !== undefined) {
       if (active(s) || s.taskId || s.kind === 'assistant') throw Error('请先结束运行或解除托管再归档');
       if (patch.archived === true && s.quota) this.cancelQuota(id);
+      if (s.archived !== (patch.archived === true)) s.effectEpoch = (s.effectEpoch ?? 0) + 1;
       s.archived = patch.archived === true;
       if (s.archived) this.extension.invalidateReports?.(id);
       if (s.archived) {
@@ -3199,7 +3326,10 @@ export class PiHost {
         throw Error('托管会话由助理自动处理。');
       if (!['ask', 'auto', 'allPermissions'].includes(patch.permission)) throw Error('权限设置无效');
       if (s.quota) this.cancelQuota(id);
-      if (s.permission !== patch.permission) this.extension.invalidateReports?.(id);
+      if (s.permission !== patch.permission) {
+        s.effectEpoch = (s.effectEpoch ?? 0) + 1;
+        this.extension.invalidateReports?.(id);
+      }
       s.permission = patch.permission;
     }
     if (patch.workMode !== undefined) {
@@ -3213,7 +3343,7 @@ export class PiHost {
     }
     this.save(s);
   }
-  async queueEdit(id: string, requestId: string, op: 'edit' | 'remove' | 'steer', text?: string) {
+  async queueEdit(id: string, requestId: string, op: 'edit' | 'remove' | 'steer', text?: string, revision?: number) {
     this.ensureOpen();
     if (typeof id !== 'string' || typeof requestId !== 'string' || !requestId)
       throw Error('无效的排队消息操作');
@@ -3244,14 +3374,21 @@ export class PiHost {
     const item = this.catalog.queueItem(requestId, id);
     if (!item) throw Error('该消息已开始处理或不在排队中');
     if (item.status !== 'queued') throw Error('消息状态待核实，无法修改');
+    if (revision !== undefined && revision !== (item.revision ?? 0)) throw Error('排队消息版本已变化，请刷新后核对。');
     if (this.catalog.internal(requestId, id)) throw Error('内部消息不可修改');
     if (item.attachments.length || item.replyTo) throw Error('仅可修改纯文字消息');
+    if ((op === 'edit' && value === item.text) || (op === 'steer' && item.mode === 'steer')) return;
     const converting = op === 'steer' && item.mode === 'followUp';
     const steerRevision = converting ? r.revision + 1 : undefined;
     const editId = randomUUID();
+    const inputRevision = this.catalog.inputs.beginEdit(id, item, editId, op, value);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (r.callbacks.delete(editId)) reject(Error('修改排队消息超时，请刷新后核对'));
+        if (r.callbacks.delete(editId)) {
+          this.catalog.mark(requestId, id, 'uncertain');
+          this.changed(id);
+          reject(Error('修改排队消息超时，请刷新后核对'));
+        }
       }, 35000);
       r.callbacks.set(editId, {
         resolve: () => {
@@ -3267,6 +3404,7 @@ export class PiHost {
         this.post(s, r, {
           type: 'queueEdit',
           editId,
+          inputRevision,
           requestId,
           op,
           ...(op === 'edit' ? { text: value!, recall: this.recallNotes(s, value!) } : {}),
@@ -3275,17 +3413,11 @@ export class PiHost {
       } catch (error) {
         clearTimeout(timer);
         r.callbacks.delete(editId);
+        this.catalog.inputs.finishEdit(id, editId, false);
         reject(error instanceof Error ? error : Error('修改排队消息失败'));
       }
     });
-    // The worker confirmed the native queue change. Apply to the catalog conditionally: a
-    // concurrent consumption may have completed first and must win.
-    const applied =
-      op === 'edit'
-        ? this.catalog.editQueued(requestId, id, { text: value! })
-        : op === 'remove'
-          ? this.catalog.removeQueued(requestId, id)
-          : this.catalog.editQueued(requestId, id, { mode: 'steer' });
+    // queueEdited committed the exact operation before releasing this callback.
     if (converting) {
       // Steering a queued message now joins the current turn, so it supersedes stale approvals
       // exactly like a newly sent steer.
@@ -3296,11 +3428,32 @@ export class PiHost {
         if (this.superseded(s, r, req)) this.withdraw(s, r, req);
       }
     }
-    if (applied) {
-      s.updated = Date.now();
-      this.save(s);
-    }
+    s.updated = Date.now();
+    this.save(s);
     this.changed(s.id);
+  }
+  private draftSession(id: string) {
+    this.ensureOpen();
+    const s = this.catalog.get(id);
+    if (s.archived || s.projectDiagnosis || s.privateAssignmentHistory)
+      throw Error('请在可编辑的原会话中核对草稿。');
+    return s;
+  }
+  readDraft(id: string, opId?: string) {
+    return readDraft(this,this.draftSession(id),opId);
+  }
+  saveDraft(id: string, input: DraftSave) {
+    return saveDraft(this,this.draftSession(id),input);
+  }
+  restoreDraft(id: string, input: DraftRestoreRequest) {
+    const s = this.draftSession(id);
+    if (this.extension.isDelegatedChild?.(s) || (s.kind !== 'assistant' &&
+        !s.takeover && (s.managed || this.extension.managed?.(s) || s.taskId || s.isChild)))
+      throw Error('请在可编辑的原会话中核对草稿。');
+    if (active(s) || this.editing.has(id) || this.handoffJobs.has(id) || s.quota)
+      throw Error('请先停止运行并核对待处理消息。');
+    return restoreDraft(this,s,input,requestId => s.kind === 'assistant' &&
+      !!this.extension.personalFeedback?.(s)?.resumedRequests?.has(requestId));
   }
   dequeue(id: string, requestId: string) {
     const s = this.catalog.get(id);
@@ -3319,6 +3472,7 @@ export class PiHost {
       return;
     }
     this.live.delete(id);
+    r.effects?.interrupt();
     const jobsClosed = this.jobs.release(id);
     this.retiring.add(id);
     clearTimeout(r.boot);
@@ -3464,7 +3618,8 @@ export class PiHost {
     }
     await Promise.all([...this.live.keys()].map((id) => this.release(id)));
     await Promise.allSettled(this.disposed);
+    this.draftMaterials.close();
     this.materials.close();
-    this.catalog.close();
+    try { this.extension.shutdownDrained?.(); } finally { this.catalog.close(); }
   }
 }

@@ -104,6 +104,7 @@ test('批量子任务领取和单项领取共享进度证据，查询状态、�
   const a = { id: 'a', entryId: 'f', active: false, status: 'idle', summary: 'ok' };
   const single = goalFacts(make('wait_agent', a));
   assert.equal(single.length, 1);
+  assert.deepEqual(goalFacts(make('wait_agent', { ...a, readOnly: true, offset: 12000 })), []);
   assert.deepEqual(
     goalFacts(
       make('list_agents', {

@@ -1,7 +1,7 @@
 import { clipboard, nativeImage, shell, type BrowserWindow } from 'electron';
 import { execFile } from 'node:child_process';
 import { lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { MAX_MATERIAL_BYTES } from '../contracts';
@@ -9,6 +9,7 @@ import { longPasteDecision } from './long-paste';
 import { plainTextAttachmentError } from '../desktop/composer-materials';
 import type { WorkspaceFiles } from '../tools/files';
 import type { PiHost } from './host';
+import { isMaterialRef } from './durable-materials';
 import type { DraftAttachmentStore } from './draft-attachments';
 import { boundedRegion, validatePicture, type CaptureCache, type CaptureRegion } from './capture-cache';
 
@@ -42,16 +43,21 @@ export function registerCaptures(
   draftAttachments: DraftAttachmentStore,
   main: () => BrowserWindow,
   host: PiHost,
-  files: Set<string>,
+  userSession: (id: string) => string,
   project: (id: string) => WorkspaceFiles,
 ) {
   function ready(id: string) {
-    if (host.catalog.get(id).archived) throw Error('请先恢复会话。');
+    if (host.catalog.get(userSession(id)).archived) throw Error('请先恢复会话。');
+  }
+  function remember(id: string, path: string) {
+    draftAttachments.remember(id,[path]);
+    return path;
   }
   let selecting = false;
   on('captureRegion', async (id: string, area: CaptureRegion | 'system') => {
     ready(id);
     if (selecting) throw Error('请先完成当前截图。');
+    const token = host.draftMaterials.scope(host.catalog.get(id),true);
     selecting = true;
     try {
       const window = main();
@@ -62,10 +68,10 @@ export function registerCaptures(
           : (await window.webContents.capturePage(boundedRegion(area, width, height))).toPNG();
       if (!bytes) return;
       ready(id);
-      if (window.isDestroyed()) return;
+      if (window.isDestroyed() || host.draftMaterials.scope(host.catalog.get(id)) !== token) return;
       const path = cache.add(id, bytes, 'image/png', '截图');
       if (cache.copy) clipboard.writeImage(nativeImage.createFromBuffer(bytes));
-      return path;
+      return remember(id,path);
     } finally {
       selecting = false;
     }
@@ -78,7 +84,7 @@ export function registerCaptures(
     validatePicture(bytes, mime);
     if ((mime === 'image/png' || mime === 'image/jpeg') && nativeImage.createFromBuffer(bytes).isEmpty())
       throw Error('无法识别这张图片。');
-    return cache.add(id, bytes, mime, '粘贴图片');
+    return remember(id,cache.add(id, bytes, mime, '粘贴图片'));
   });
   on('pasteText', (id: string, text: string) => {
     ready(id);
@@ -88,40 +94,51 @@ export function registerCaptures(
     if (decision === 'too-large') throw Error('粘贴文本超过 96 KiB，未加入对话。');
     const textError = plainTextAttachmentError(text);
     if (textError) throw Error(textError);
-    return cache.addText(id, text);
+    return remember(id,cache.addText(id, text));
   });
   on('attachmentImage', (id: string, path: string) => {
     ready(id);
     if (typeof path !== 'string' || !path || path.length > 4096 || !/[.](png|jpe?g|gif|webp)$/i.test(path))
       throw Error('暂不支持预览该附件。');
+    if (isMaterialRef(path)) {
+      const [item] = host.draftMaterials.open(host.catalog.get(id),[path]);
+      if (item.kind !== 'image') throw Error('无法预览这张图片。');
+      return 'data:' + item.image.mediaType + ';base64,' + item.image.data;
+    }
     const absolute = isAbsolute(path);
-    if (absolute && !files.has(path) && !cache.owns(id, path)) throw Error('请重新选择图片。');
+    if (absolute && !host.selectionCurrent?.(id,path)) throw Error('请重新选择图片。');
     const file = absolute ? path : project(id).target(path);
     const [item] = host.materials.freeze([file], {
       filesOnly: true,
       requireCanonical: !absolute,
       excludedDirectories: [join(host.root, 'matters')],
     });
-    if (item.kind !== 'image') throw Error('无法预览这张图片。');
+    if (item.kind !== 'image' || (absolute && !host.selectionCurrent?.(id,path))) throw Error('无法预览这张图片。');
     return 'data:' + item.image.mediaType + ';base64,' + item.image.data;
   });
+  const visible = (id: string) => {
+    try { ready(id); return true; } catch { return false; }
+  };
   on('syncCaptures', (drafts: Record<string, string[]>) => {
     const clean = Object.fromEntries(
       Object.entries(drafts).filter(([id, paths]) => host.catalog.sessions.has(id) && Array.isArray(paths)),
     );
-    const result = cache.sync(clean);
+    const allowed = Object.fromEntries(Object.entries(clean).filter(([id]) => visible(id)));
+    const result = cache.sync(draftAttachments.verify(allowed));
     // A consumed/removed draft must not leave a reusable external-file authorization behind.
-    draftAttachments.retain(Object.values(clean).flat());
+    draftAttachments.retain(clean);
     return result;
   });
   on('verifyDraftAttachments', (drafts: Record<string, unknown>) => {
     const candidates = Object.fromEntries(
       Object.entries(drafts).filter(
-        ([id, paths]) => host.catalog.sessions.has(id) && Array.isArray(paths),
+        ([id, paths]) => visible(id) && Array.isArray(paths),
       ),
     );
     const verified = draftAttachments.verify(candidates);
-    for (const paths of Object.values(verified)) for (const path of paths) files.add(path);
+    for (const [id, paths] of Object.entries(verified)) {
+      verified[id] = paths.filter(path => dirname(path) !== join(host.root,'captures') || cache.owns(id,path));
+    }
     return verified;
   });
   on('captureInfo', () => cache.info());

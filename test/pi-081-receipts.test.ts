@@ -189,3 +189,13 @@ test('tool failures, running output and unrelated direct-parent-like ids stay ex
     [],
   );
 });
+
+test('A05 an explicit second page is not a new delivery and keeps the original truncated card', () => {
+  const first = tool('initial', 'wait_agent', {
+    id: 'a', status: 'idle', active: false, entryId: 'result', summary: 'first part', truncated: true,
+  });
+  const page = tool('page', 'wait_agent', {
+    id: 'a', status: 'idle', active: false, entryId: 'result', summary: 'last part', readOnly: true, offset: 12000,
+  });
+  assert.deepEqual(delegatedReceipts([first, page], 'parent', sessions), delegatedReceipts([first], 'parent', sessions));
+});

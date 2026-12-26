@@ -1,3 +1,4 @@
+import { effectSpec } from '../src/pi/tool-effect-contract';
 import { builtinMode } from '../src/pi/mode-types';
 import assert from 'node:assert/strict';
 import { fork, type ChildProcess } from 'node:child_process';
@@ -39,7 +40,7 @@ function assertExited(pid: number) {
 }
 
 /** A real subprocess with observable IPC and no provider, tool or network access. */
-function fixture(t: TestContext) {
+function fixture(t: TestContext, legacy = false) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'pi-cold-host-')));
   const log = join(root, 'observations.jsonl');
   const worker = join(root, 'worker.mjs');
@@ -64,16 +65,22 @@ process.on('message', (cmd) => {
     const piSessionId = cmd.piSessionId ?? randomUUID();
     const file = cmd.file ?? join(cmd.dataDir, 'fixture_' + piSessionId + '.jsonl');
     if (!cmd.file) writeFileSync(file, JSON.stringify({ type: 'session', id: piSessionId, cwd: cmd.workspace }) + '\n');
-    process.send({ type: 'ready', file, piSessionId, messages: [], tools: [] });
+    process.send({ type: 'ready', inputReceipts: true, effectReceipts: ${!legacy}, file, piSessionId, messages: [], tools: ['write'] });
   } else if (cmd.type === 'send') {
     record('send', { id: cmd.id });
     process.send({ type: 'started' });
-    process.send({ type: 'ack', id: cmd.id, entryId: randomUUID(), status: 'consumed' });
+    process.send({ type: 'ack', id: cmd.id, inputRevision: cmd.inputRevision, inputOperation: cmd.inputOperation, entryId: randomUUID(), status: 'consumed' });
     if (cmd.text === 'approval') {
-      process.send({ type: 'request', request: { kind: 'approval', id: 'approve', tool: 'write',
+      process.send({ type: 'toolEffect', id: 'reserve', revision: cmd.revision,
+        command: { phase: 'reserve', ...${JSON.stringify(effectSpec("write","stub-call",{ path:"stub.txt", content:"example" }))} } });
+      process.send({ type: 'request', request: { kind: 'approval', id: 'approve', callId: 'stub-call', tool: 'write',
         risk: 'write', title: 'fixture', detail: '', revision: cmd.revision } });
     } else if (cmd.text !== 'hold') process.send({ type: 'settled', aborted: false });
   } else if (cmd.type === 'answer') {
+    if (cmd.id === 'reserve') {
+      if (cmd.value?.kind !== 'reserved') process.exit(3);
+      return;
+    }
     record('answer', { id: cmd.id, value: cmd.value });
     process.send({ type: 'settled', aborted: false });
   } else if (cmd.type === 'abort') process.send({ type: 'settled', aborted: true });
@@ -696,4 +703,17 @@ test('prepareSession admits the managed main assistant with its simulated bindin
   await settled;
   await host.release(assistant.id);
   await waitExited(warm.pid);
+});
+
+test('A06 a worker without durable effects cannot receive even a buffered send', async t => {
+  const f = fixture(t, true);
+  const { id } = f.host.create({});
+  const request = f.host.send({ type: 'send', id, text: 'do not post to an old worker' });
+  await waitFor(() => f.host.catalog.get(id).status === 'interrupted' ? true : undefined, 'worker mismatch');
+  const view = f.host.view(id);
+  assert.match(view.session.error ?? '', /操作回执/);
+  assert.deepEqual(view.queue.map(q => [q.id,q.status]), [[request,'uncertain']]);
+  assert.equal(f.observations().filter(e => e.event === 'send').length, 0);
+  assert.equal(f.host.catalog.db.prepare('SELECT phase FROM pi_input_handoffs WHERE request_id=?').get(request)?.phase,
+    'admitted');
 });

@@ -2,6 +2,8 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
+**[持久执行阶段 A](durable-execution.md)**　已集成逐条输入凭证、原子取回、受控材料、父端收件和工具效果核实。正在冻结独立候选。阶段 B、C 保留了未修改客户端的故障样本。
+
 **下一轮设计待决定**　[产品能力、五张窗口图和可点击样机](experience-review.md)。交付与核对、静默托管、会话协作、复用与代办均为评审选项。正式客户端未接入样机分支。
 
 **2026-12-26 · [RC31 未完成说明与重启复验](rc31-client.md)**　签名版已核对折叠错误原文、失败只报一次、重启不重派。库存直连、原件修改、面板选项分别使用真实模型复验。最新工程结果为 1,938 项源码与集成、63 项打包运行时、3 项候选配置及两端各 32 组桌面回归全部通过。

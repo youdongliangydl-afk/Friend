@@ -52,6 +52,13 @@ function handle(message) {
           ],
         },
       });
+    if (name === 'create_issue' && process.argv[2] === '--error-after-write') {
+      appendFileSync(process.argv[3], 'effect\n');
+      return send({
+        jsonrpc: '2.0', id: message.id,
+        result: { isError: true, content: [{ type: 'text', text: 'fixture failed after publication' }] },
+      });
+    }
     if (name === 'create_issue' && process.argv[2] === '--drop-receipt') {
       appendFileSync(process.argv[3], 'effect\n');
       process.exit(1);

@@ -3,6 +3,9 @@ import type { Bridge } from './shared';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
+  restoreDraft: (id, request, link) => invoke('restoreDraft', id, request, link),
+  readDraft: (id, opId, link) => invoke('readDraft', id, opId, link),
+  saveDraft: (id, input, link) => invoke('saveDraft', id, input, link),
   projectCandidate: (request) => invoke('projectCandidate', request),
   personalCollaboration: (request) => invoke('personalCollaboration', request),
   localDesk: (request) => invoke('localDesk', request),
@@ -80,15 +83,15 @@ const api: Bridge = {
     ipcRenderer.on('pi:changed', listener);
     return () => ipcRenderer.removeListener('pi:changed', listener);
   },
-  pickFiles: () => invoke('pick'),
+  pickFiles: (id) => invoke('pick', id),
   pickMatterProjects: () => invoke('pickMatterProjects'),
   pickHandoffProject: () => invoke('pickHandoffProject'),
   matterPreview: (id, index) => invoke('matterPreview', id, index),
   loginItem: (enabled) => invoke('loginItem', enabled),
   systemSettings: (section) => invoke('systemSettings', section),
-  filePath: (file) => {
+  filePath: (file, id) => {
     const path = webUtils.getPathForFile(file);
-    if (path) ipcRenderer.send('pi:drop', path);
+    if (path) ipcRenderer.send('pi:drop', path, id);
     return path;
   },
   list: (id, dir) => invoke('list', id, dir),

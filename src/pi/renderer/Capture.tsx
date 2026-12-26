@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { draftToken } from './draft-buffer';
 import { Icon } from '../../renderer/Icons';
 import type { CaptureRegion } from '../capture-cache';
 import { nameOf } from './Conversation';
@@ -15,7 +16,7 @@ export function DraftChip({ id, path, onRemove }: { id: string; path: string; on
   const dialog = useRef<HTMLDialogElement>(null);
   const name = nameOf(path);
   useEffect(() => {
-    if (!isPicture(path)) return;
+    if (draftToken(path) || !isPicture(path)) return;
     let active = true;
     void window.friendPi.attachmentImage(id, path).then(
       (value) => {
@@ -31,7 +32,7 @@ export function DraftChip({ id, path, onRemove }: { id: string; path: string; on
   }, [id, path]);
   const label = name.replace(/^(截图|粘贴图片)-\d{4}-.*/, '$1');
   return (
-    <span className={'pi-draft-chip' + (image ? ' with-image' : '')} title={path}>
+    <span className={'pi-draft-chip' + (image ? ' with-image' : '')} title={draftToken(path) ? name + ' · 发送时的快照' : path}>
       {image ? (
         <button
           type="button"

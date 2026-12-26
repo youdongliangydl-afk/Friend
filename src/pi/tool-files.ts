@@ -24,6 +24,7 @@ import { executeProject, projectChangeSummary, projectRecovery, type ProjectSand
 import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS, shellRisk } from '../tools/shell';
 import { authorize, params, path, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
 import { documentPreviewKind, safeReadTargetPath, type DocumentPreviewKind } from './shared';
+import type { StagedEffect } from './tool-effect-contract';
 import type { PiToolsOptions } from './tool-types';
 
 function checkedPath(value: string): string {
@@ -187,7 +188,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     },
   );
 
-  async function write(call: FileWriteCall, tool: string, signal: AbortSignal) {
+  async function write(call: FileWriteCall, tool: string, signal: AbortSignal, staged?: StagedEffect) {
     checkedPath(call.path);
     const canCommit = options.projectCommit?.(signal,'file');
     const proposal = await files.propose(call, signal);
@@ -222,7 +223,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     try {
       if (canCommit && !await canCommit(true,[proposal.path]))
         throw new FileWriteNotApplied('交付版本或托管权限已变化，旧文件提案未提交。','conflict');
-      const result = await files.execute(proposal, signal);
+      const result = await files.execute(proposal, signal, staged);
       return {
         message: JSON.stringify({ status: 'applied', path: proposal.path, sha256: result.hash }),
         details: { ...detail, hash: result.hash, applied: true },
@@ -242,13 +243,13 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     'write',
     'Create a new UTF-8 workspace file with user approval. Use edit for existing files.',
     params({ path, content: text(2 * 1024 * 1024, 0) }, strict),
-    (id, input, signal) => write({ id, name: 'create_file', ...input }, 'write', signal),
+    (id, input, signal, staged) => write({ id, name: 'create_file', ...input }, 'write', signal, staged),
   );
   add(
     'edit',
     'Replace an exact unique text span in an existing workspace file with user approval.',
     params({ path, oldText: text(2 * 1024 * 1024), newText: text(2 * 1024 * 1024, 0) }, strict),
-    (id, input, signal) => write({ id, name: 'edit_file', ...input }, 'edit', signal),
+    (id, input, signal, staged) => write({ id, name: 'edit_file', ...input }, 'edit', signal, staged),
   );
 
   add(

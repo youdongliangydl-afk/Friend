@@ -2,18 +2,22 @@ import { createHash } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
 import { active, type StoredSession } from './catalog';
 import type { PiHost } from './host';
+import { ChildReceipts } from './child-receipts';
 import type { Session } from './shared';
 
 // Persist the right to report a specific pair of commands, never the prompts, replies or
 // a runnable continuation. A historical pi_delegations row alone is not an unread report.
 export class ChildReports {
+  readonly receipts: ChildReceipts;
   private readonly scheduledFlush = new Map<string, NodeJS.Immediate>();
   private readonly reporting = new Set<string>();
+  private readonly deferred = new Map<string, boolean>();
 
   constructor(
     private readonly host: PiHost,
     private readonly scheduled: (id: string) => boolean,
   ) {
+    this.receipts = new ChildReceipts(host);
     host.catalog.db.exec(`
       CREATE TABLE IF NOT EXISTS pi_child_reports(
         owner TEXT NOT NULL, turn TEXT NOT NULL, scope TEXT NOT NULL,
@@ -23,7 +27,7 @@ export class ChildReports {
       DROP TRIGGER IF EXISTS pi_child_report_admission;
       CREATE TRIGGER pi_child_report_admission AFTER INSERT ON commands BEGIN
         DELETE FROM pi_child_reports
-        WHERE owner=NEW.sid OR (child=NEW.sid AND NEW.payload IS NOT NULL);
+        WHERE (owner=NEW.sid OR child=NEW.sid) AND NEW.payload IS NOT NULL;
       END;
       CREATE TRIGGER IF NOT EXISTS pi_child_report_forget AFTER DELETE ON sessions BEGIN
         DELETE FROM pi_child_reports WHERE owner=OLD.id OR child=OLD.id;
@@ -32,6 +36,7 @@ export class ChildReports {
     // The callback runs after Coordinator has installed its authority checks. Only a
     // previously idle, persisted parent can recover. Never wake an interrupted turn.
     // Ancestors recover first so they capture the frozen reply before a child is woken.
+    if (!host.catalog.reconcileOnBoot) return;
     const owners = host.catalog.db
       .prepare('SELECT owner FROM pi_child_reports GROUP BY owner ORDER BY MIN(rowid)')
       .all();
@@ -160,22 +165,26 @@ export class ChildReports {
     return this.scheduled(s.id) ? undefined : this.ownerScopeValue(s);
   }
 
-  track(owner: StoredSession, child: StoredSession, request: string) {
-    if (!active(owner) || this.running(owner.id)) return;
+  track(owner: StoredSession, child: StoredSession, request: string, automatic = true) {
+    const turn = this.latest(owner.id);
+    const current = this.host.currentRequestId?.(owner.id);
+    this.receipts.bind(owner, child, request, current ?? turn);
+    if (!automatic || !active(owner) || this.running(owner.id) || (current && current !== turn)) return;
     const scope = this.ownerScope(owner);
     const childScope = this.scope(child);
-    const turn = this.latest(owner.id);
     if (!scope || !childScope || !turn) return;
     this.host.catalog.db
       .prepare('INSERT OR REPLACE INTO pi_child_reports VALUES(?,?,?,?,?,?)')
       .run(owner.id, turn, scope, child.id, request, childScope);
   }
 
+  // Withdraw only the automatic wake. Receipt ownership survives until deletion.
   consume(owner: string, child: string) {
     this.host.catalog.db.prepare('DELETE FROM pi_child_reports WHERE owner=? AND child=?').run(owner, child);
   }
 
   cancel(id: string) {
+    this.deferred.delete(id);
     const flush = this.scheduledFlush.get(id);
     if (flush) clearImmediate(flush);
     this.scheduledFlush.delete(id);
@@ -183,6 +192,7 @@ export class ChildReports {
   }
 
   changed(id: string) {
+    this.receipts.invalidate(id);
     this.cancel(id);
     const owner = this.host.catalog.sessions.get(id)?.parentId;
     if (owner) this.consume(owner, id);
@@ -201,14 +211,28 @@ export class ChildReports {
     this.schedule(s.id);
   }
 
+  // Only work actually held back by the coordinator is eligible. A stop,
+  // superseding turn or authority change removes its original eligibility.
+  resumePending() {
+    if (this.host.extension.recoveryReady?.() === false) return;
+    for (const [id, recovered] of this.deferred) {
+      this.deferred.delete(id);
+      this.schedule(id, recovered);
+    }
+  }
+
   // Let wait_agent continuations consume their receipt first. A running parent or
   // sibling gets another chance on its own settled event, without polling.
   private schedule(id: string, recovered = false) {
-    if (this.scheduledFlush.has(id)) return;
+    if (this.scheduledFlush.has(id) || this.deferred.has(id)) return;
     if (!this.host.catalog.db.prepare('SELECT 1 FROM pi_child_reports WHERE owner=?').get(id)) return;
     const handle = setImmediate(() => {
       this.scheduledFlush.delete(id);
       try {
+        if (this.host.extension.recoveryReady?.() === false) {
+          this.deferred.set(id, recovered);
+          return;
+        }
         this.flush(id, recovered);
       } catch {
         // Never retry an ambiguous admission, nor change the original wait_agent receipt.
@@ -251,8 +275,8 @@ export class ChildReports {
     }
 
     const results: (
-      | { id: string; status: string }
-      | { id: string; status: string; entryId: string; text: string }
+      | { id: string; request: string; status: string }
+      | { id: string; request: string; status: string; entryId: string; text: string }
     )[] = [];
     const receipt = catalog.db.prepare('SELECT status,entry FROM pi_delegations WHERE owner=? AND child=?');
     for (const binding of bindings) {
@@ -272,7 +296,8 @@ export class ChildReports {
       if (active(child)) return;
       const request = this.latest(childId);
       if (
-        request !== binding.request ||
+        !request || request !== binding.request ||
+        !this.receipts.readable(owner, child, request) ||
         child.status !== link.status ||
         catalog.queue(childId).length ||
         catalog.unresolved(childId).length ||
@@ -280,11 +305,13 @@ export class ChildReports {
       )
         continue;
       if (link.status === 'failed' || link.status === 'interrupted') {
-        results.push({ id: childId, status: link.status });
+        if (!this.receipts.matches(request, link.status, null, child.error)) continue;
+        results.push({ id: childId, request, status: link.status });
       } else if (link.status === 'idle' && link.entry) {
         const last = this.host.view(childId).messages.at(-1);
         if (
           last?.entryId !== link.entry ||
+          !this.receipts.matches(request, 'idle', link.entry, last.text) ||
           last.role !== 'assistant' ||
           last.error ||
           last.priorWorkspace ||
@@ -292,13 +319,20 @@ export class ChildReports {
           (recovered && !last.finalAnswer)
         )
           continue;
-        results.push({ id: childId, status: 'idle', entryId: link.entry, text: last.text });
+        results.push({ id: childId, request, status: 'idle', entryId: link.entry, text: last.text });
       }
     }
     if (results.length && (recovered || results.some((item) => item.status !== 'interrupted'))) {
+      const target = this.receipts.begin(id, 'report');
+      const reserved = results.filter((result) => {
+        // Pre-upgrade eligibility is valid only for the exact original command pair.
+        this.receipts.bind(owner, catalog.get(result.id), result.request, turn);
+        return this.receipts.reserve(target, result.request, result);
+      });
+      if (!reserved.length) return this.cancel(id);
       // Share the summary budget across the results that are actually delivered.
-      const limit = Math.min(6000, Math.floor(18000 / results.length));
-      const payload = results.map((result) =>
+      const limit = Math.min(6000, Math.floor(18000 / reserved.length));
+      const payload = reserved.map((result) =>
         'text' in result
           ? {
               id: result.id,
@@ -307,12 +341,12 @@ export class ChildReports {
               summary: result.text.slice(0, limit),
               truncated: result.text.length > limit,
             }
-          : result,
+          : { id: result.id, status: result.status },
       );
       this.reporting.add(id);
-      // The commands INSERT trigger consumes the batch atomically with the internal
-      // input. A crash before admission leaves it recoverable, after admission never retry.
-      this.host.reportChildren(id, JSON.stringify(payload));
+      // The request ID was reserved before admission. Only the persisted Pi custom
+      // message can acknowledge that batch. Ambiguous sends are not retried.
+      this.host.reportChildren(id, JSON.stringify(payload), target.delivery);
     }
     this.cancel(id);
   }
@@ -320,6 +354,7 @@ export class ChildReports {
   close() {
     for (const flush of this.scheduledFlush.values()) clearImmediate(flush);
     this.scheduledFlush.clear();
+    this.deferred.clear();
     this.reporting.clear();
   }
 }

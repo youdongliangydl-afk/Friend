@@ -39,6 +39,7 @@ import { HandoffDialog } from './HandoffDialog';
 import { ProjectDialog } from './ProjectDialog';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { Composer } from './Composer';
+import { DraftBuffer, draftScope, draftToken, pendingDraft, type DraftNotice } from './draft-buffer';
 import { BrowserLinkContext } from './FilePreview';
 import { clearAssistantDesk, AssistantPanel, ReportLinks } from './AssistantPanel';
 import { WorkspaceSidebar, manualUnreadMark } from './WorkspaceSidebar';
@@ -135,7 +136,7 @@ function savedAttachmentDrafts(): Record<string, string[]> {
     const paths = [
       ...new Set(
         value.filter(
-          (path): path is string => typeof path === 'string' && path.length > 0 && path.length <= 4096,
+          (path): path is string => typeof path === 'string' && path.length > 0 && path.length <= 4096 && !draftToken(path),
         ),
       ),
     ].slice(0, 20);
@@ -909,7 +910,11 @@ function App() {
   const [focusVersions, setFocusVersions] = useState<Record<string, number>>({});
 
   const [rename, setRename] = useState<Session>();
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => savedRecord(DRAFT_CACHE, {}));
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const draftBuffers = useRef(new Map<string,DraftBuffer>());
+  const draftScopes = useRef(new Map<string,string>());
+  const recoveredQuotes = useRef(new Map<string,MessageQuote>());
+  const [draftNotices,setDraftNotices] = useState<Record<string,DraftNotice>>({});
   const [attachments, setAttachments] = useState<Record<string, string[]>>({});
   const [restoredAttachments, setRestoredAttachments] =
     useState<Record<string, string[]>>(savedAttachmentDrafts);
@@ -917,14 +922,16 @@ function App() {
   const [quotes, setQuotes] = useState<Record<string, MessageQuote>>(() =>
     Object.fromEntries(
       Object.entries(savedRecord<Record<string, MessageQuote>>(QUOTE_CACHE, {})).filter(([, value]) =>
-        isQuote(value),
+        isQuote(value) && !('draftRef' in value),
       ),
     ),
   );
   const quotesLive = useRef(quotes);
   function saveQuotes(next: Record<string, MessageQuote>) {
     quotesLive.current = next;
-    saveRecord(QUOTE_CACHE, next);
+    // Recovered references are owned and revalidated by the main process on every reopen.
+    saveRecord(QUOTE_CACHE, Object.fromEntries(Object.entries(next).filter(([id,value]) =>
+      value !== recoveredQuotes.current.get(id) && !('draftRef' in value))));
     setQuotes(next);
   }
   function setQuote(id: string, quote?: MessageQuote) {
@@ -956,7 +963,6 @@ function App() {
     initialized = useRef(false);
   const refreshSequence = useRef(0),
     viewSequences = useRef<Record<string, number>>({});
-  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const draftValues = useRef<Record<string, string>>({ ...drafts });
   sideRef.current = secondarySession;
   const knownIds = useMemo(
@@ -1029,6 +1035,36 @@ function App() {
 
     setFocusVersions((v) => ({ ...v, [id]: (v[id] || 0) + 1 }));
   }, []);
+  function draftEvents(id: string) {
+    return {
+      cache(local?: import('./draft-buffer').PendingDraft) {
+        if (invalidSessions.current.has(id)) return;
+        const cached = savedRecord<Record<string,unknown>>(DRAFT_CACHE,{});
+        if (local) cached[id] = local;
+        else if (id in cached) delete cached[id];
+        else return;
+        saveRecord(DRAFT_CACHE,cached);
+      },
+      update(text: string, state: DraftNotice, recovered?: import('../shared').DraftSnapshot) {
+        if (invalidSessions.current.has(id)) return;
+        draftValues.current[id] = text;
+        setDrafts(d => ({ ...d, [id]: text }));
+        setDraftNotices(current => ({ ...current, [id]: state }));
+        if (!recovered || (!recovered.opId && !recoveredQuotes.current.has(id))) return;
+        if (recovered.replyTo) {
+          recoveredQuotes.current.set(id,recovered.replyTo);
+          setQuote(id,recovered.replyTo);
+        } else if (recoveredQuotes.current.has(id)) {
+          if (quotesLive.current[id] === recoveredQuotes.current.get(id)) setQuote(id);
+          recoveredQuotes.current.delete(id);
+        }
+        setAttachments(a => ({ ...a, [id]: [...new Set([...(a[id] ?? []).filter(p => !draftToken(p)),...recovered.attachments])] }));
+      },
+      error(e: unknown) {
+        if (!resettingAssistant.current && !invalidSessions.current.has(id)) setError(messageError(e));
+      },
+    };
+  }
   const refreshView = useCallback(async (id: string) => {
     if (invalidSessions.current.has(id)) return;
     const source = rawSnapshotRef.current;
@@ -1041,8 +1077,22 @@ function App() {
     viewSequences.current[id] = seq;
     try {
       const data = await bridge.view(id, workExecution);
-      if (!invalidSessions.current.has(id) && viewSequences.current[id] === seq)
-        setViews((old) => ({ ...old, [id]: data }));
+      if (invalidSessions.current.has(id) || viewSequences.current[id] !== seq) return;
+      const scope = draftScope(data.session,workExecution);
+      if (draftScopes.current.get(id) !== scope) {
+        draftBuffers.current.get(id)?.close();
+        draftBuffers.current.delete(id);
+        draftScopes.current.set(id,scope);
+      }
+      const buffer = draftBuffers.current.get(id);
+      if (buffer) buffer.link = workExecution;
+      else if (!data.session.archived && !data.session.privateAssignmentHistory) {
+        const local = pendingDraft(savedRecord<Record<string,unknown>>(DRAFT_CACHE,{})[id]);
+        const open = await DraftBuffer.open(bridge,data.session,draftEvents(id),workExecution,local);
+        if (invalidSessions.current.has(id) || viewSequences.current[id] !== seq) return;
+        draftBuffers.current.set(id,open());
+      }
+      setViews((old) => ({ ...old, [id]: data }));
     } catch (e) {
       if (
         !resettingAssistant.current &&
@@ -1189,7 +1239,9 @@ function App() {
     return () => {
       stopNotification();
       stop();
-      for (const timer of Object.values(timers.current)) clearTimeout(timer);
+      for (const buffer of draftBuffers.current.values()) buffer.close();
+      draftBuffers.current.clear();
+      draftScopes.current.clear();
     };
   }, [refresh, refreshView]);
   useEffect(() => {
@@ -1203,8 +1255,10 @@ function App() {
     invalidSessions.current.add(id);
     delete draftValues.current[id];
     viewSequences.current[id] = (viewSequences.current[id] || 0) + 1;
-    clearTimeout(timers.current[id]);
-    delete timers.current[id];
+    draftBuffers.current.get(id)?.close();
+    draftBuffers.current.delete(id);
+    draftScopes.current.delete(id);
+    recoveredQuotes.current.delete(id);
     forgetWorkspaceKeys(reading.current, trees.current, id);
     panelVisibility.current.delete(id);
     prior.current = prior.current.filter((value) => value !== id);
@@ -1535,8 +1589,10 @@ function App() {
         invalidSessions.current.add(staleId);
         delete draftValues.current[staleId];
         viewSequences.current[staleId] = (viewSequences.current[staleId] || 0) + 1;
-        clearTimeout(timers.current[staleId]);
-        delete timers.current[staleId];
+        draftBuffers.current.get(staleId)?.close();
+        draftBuffers.current.delete(staleId);
+        draftScopes.current.delete(staleId);
+        recoveredQuotes.current.delete(staleId);
       }
       function prune<T>(record: Record<string, T>) {
         return Object.fromEntries(Object.entries(record).filter(([key]) => !stale.has(key)));
@@ -1593,28 +1649,23 @@ function App() {
   }
   function updateDraft(id: string, text: string) {
     if (invalidSessions.current.has(id)) return;
-    setDrafts((d) => ({ ...d, [id]: text }));
-    draftValues.current[id] = text;
-    clearTimeout(timers.current[id]);
-    const pending = savedRecord<Record<string, string>>(DRAFT_CACHE, {});
-    pending[id] = text;
-    saveRecord(DRAFT_CACHE, pending);
-    timers.current[id] = setTimeout(() => {
-      if (invalidSessions.current.has(id)) return;
-      void bridge
-        .act({ type: 'update', id, patch: { draft: text } })
-        .then(() => {
-          const cached = savedRecord<Record<string, string>>(DRAFT_CACHE, {});
-          if (cached[id] === text) {
-            delete cached[id];
-            saveRecord(DRAFT_CACHE, cached);
-          }
-        })
-        .catch((e) => {
-          if (!resettingAssistant.current && !invalidSessions.current.has(id)) setError(messageError(e));
-        });
-    }, 180);
+    const buffer = draftBuffers.current.get(id);
+    if (buffer) buffer.edit(text);
+    else {
+      // An action from the task panel can precede the first conversation view.
+      const session = rawSnapshotRef.current?.sessions.find(s => s.id === id);
+      if (!session || session.archived) return;
+      const events = draftEvents(id);
+      events.update(text,{});
+      events.cache({ text, revision: session.draftRevision ?? 0 });
+      void refreshView(id);
+    }
   }
+  useEffect(() => {
+    for (const [id,buffer] of draftBuffers.current) {
+      buffer.retainMaterials(attachments[id] ?? [],!!quotes[id] && quotes[id] === recoveredQuotes.current.get(id));
+    }
+  },[attachments,quotes]);
   // Personal keeps its conversation across project switches. Never retarget
   // unsent @ references to same-named files in the newly selected project.
   const assistantFileRoot = useRef<{id: string; root: string} | undefined>(undefined);
@@ -1626,7 +1677,7 @@ function App() {
     const prior = assistantFileRoot.current;
     assistantFileRoot.current = {id, root: projectRoot};
     if (prior?.id !== id || prior.root === projectRoot) return;
-    const refs = attachments[id]?.filter(path => !path.startsWith('/'));
+    const refs = attachments[id]?.filter(path => !path.startsWith('/') && !draftToken(path));
     if (!refs?.length) return;
     setRestoredAttachments(a => ({...a, [id]: [...new Set([...(a[id] ?? []), ...refs])]}));
     setAttachments(a => ({...a, [id]: (a[id] ?? []).filter(path => !refs.includes(path))}));
@@ -1637,7 +1688,7 @@ function App() {
       [...ids]
         .map((id): [string, string[]] => [
           id,
-          [...new Set([...(restoredAttachments[id] || []), ...(attachments[id] || [])])],
+          [...new Set([...(restoredAttachments[id] || []), ...(attachments[id] || [])])].filter(p => !draftToken(p)),
         ])
         .filter(([, paths]) => paths.length),
     );
@@ -1728,7 +1779,7 @@ function App() {
       text,
       mode,
       attachments: paths,
-      ...(paths.some(p => !p.startsWith('/')) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
+      ...(paths.some(p => !p.startsWith('/') && !draftToken(p)) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
       replyTo,
       taskId: isMatter ? undefined : (delivery?.taskId ?? reference),
       fileRef: delivery?.file,
@@ -1740,17 +1791,19 @@ function App() {
     if (taskRefsLive.current[id] === reference && reference) updateTaskRef(id);
     if (replyTo && quotesLive.current[id] === replyTo) setQuote(id);
     if (draftValues.current[id] === original) {
-      clearTimeout(timers.current[id]);
-      draftValues.current[id] = '';
-      setDrafts((d) => ({ ...d, [id]: '' }));
-      const cached = savedRecord<Record<string, string>>(DRAFT_CACHE, {});
-      delete cached[id];
-      saveRecord(DRAFT_CACHE, cached);
-      void act({ type: 'update', id, patch: { draft: '' } }).catch(() => {});
+      const buffer = draftBuffers.current.get(id);
+      if (buffer) {
+        buffer.edit('');
+        void buffer.flush().catch(draftEvents(id).error);
+      }
     }
     setAttachments((a) => ({ ...a, [id]: (a[id] || []).filter((path) => !paths.includes(path)) }));
   }
   function quote(view: View, message: Message, text: string) {
+    if (draftBuffers.current.get(view.session.id)?.restoring) {
+      setSessionNotice('请等消息取回后再添加引用。');
+      return;
+    }
     if (!text.trim() && !message.widget) return;
     const ref = quoteMessage(message, text);
     if (ref.widget) {
@@ -1796,18 +1849,14 @@ function App() {
     });
     // Same session keeps its draft, selection and messages. Everything tied to the old project resets.
     viewSequences.current[id] = (viewSequences.current[id] || 0) + 1;
-    const moved = attachments[id] ?? [];
+    const moved = (attachments[id] ?? []).filter(p => !draftToken(p));
     if (moved.length)
       setRestoredAttachments((current) => ({
         ...current,
         [id]: [...new Set([...(current[id] ?? []), ...moved])],
       }));
-    setAttachments((current) => {
-      if (!(id in current)) return current;
-      const next = { ...current };
-      delete next[id];
-      return next;
-    });
+    // The next view revalidates controlled references in the new project before displaying them.
+    setAttachments(current => ({ ...current, [id]: (current[id] ?? []).filter(draftToken) }));
     const refs = { ...taskRefsLive.current };
     delete refs[id];
     taskRefsLive.current = refs;
@@ -2775,12 +2824,15 @@ function App() {
             messageQuote={quotes[id]}
             onQuoteChange={(value) => setQuote(id, value)}
             restoredAttachments={restoredAttachments[id] || []}
-            markRestoredAttachments={(paths) =>
-              setRestoredAttachments((current) => ({
-                ...current,
-                [id]: [...new Set([...(current[id] || []), ...paths])],
-              }))
-            }
+            draftNotice={draftNotices[id]}
+            onConfirmMissing={() => draftBuffers.current.get(id)?.retainMaterials(attachments[id] ?? [],
+              !!quotes[id] && quotes[id] === recoveredQuotes.current.get(id),true)}
+            onRestoreDraft={async item => {
+              const buffer = draftBuffers.current.get(id);
+              if (!buffer) throw Error('请先重新打开原会话。');
+              await buffer.restore(item);
+              if (!invalidSessions.current.has(id)) void refreshView(id);
+            }}
             onResolveRestored={(paths) => {
               setRestoredAttachments((r) => {
                 const next = { ...r };

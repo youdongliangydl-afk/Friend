@@ -18,6 +18,7 @@ type WaitAllResult = {
   reason: 'all' | 'attention' | 'timeout' | 'changed';
   receipts?: Receipt[];
   alreadyCollectedIds?: string[];
+  reservedIds?: string[];
   needsInputIds?: string[];
   fetchIds?: string[];
 };
@@ -470,7 +471,7 @@ test('waitForAll cleans waiters on abort and close, and aborted calls do not con
   assert.equal(waiters(service).size, 0);
 });
 
-test('waitForAll returns sparse collected, input and fetch hints without duplicating receipts', async (t) => {
+test('waitForAll distinguishes reserved results from confirmed collections, input and fetch hints', async (t) => {
   const { host, parent, service, spawn, finish, signal } = fixture(t);
   const [a, b, c] = await Promise.all([spawn('A'), spawn('B'), spawn('C')]);
   finish(a, 'done A');
@@ -490,7 +491,7 @@ test('waitForAll returns sparse collected, input and fetch hints without duplica
   assert.ok(!('needsInputIds' in first));
   assert.ok(!('fetchIds' in first));
 
-  // Repeated and concurrent calls report the previously collected child without copying content.
+  // No Pi entry has been appended in this worker-free fixture. The copy is reserved only.
   const repeated = waitAll(
     await service.call(
       parent,
@@ -499,7 +500,8 @@ test('waitForAll returns sparse collected, input and fetch hints without duplica
       signal,
     ),
   );
-  assert.deepEqual(repeated.alreadyCollectedIds, [a.id]);
+  assert.equal(repeated.alreadyCollectedIds, undefined);
+  assert.deepEqual(repeated.reservedIds, [a.id]);
   assert.deepEqual(repeated.receipts, []);
   assert.ok(!('fetchIds' in repeated));
   const [one, two] = await Promise.all([
@@ -508,7 +510,8 @@ test('waitForAll returns sparse collected, input and fetch hints without duplica
   ]);
   for (const raw of [one, two]) {
     const result = waitAll(raw);
-    assert.deepEqual(result.alreadyCollectedIds, [a.id]);
+    assert.equal(result.alreadyCollectedIds, undefined);
+    assert.deepEqual(result.reservedIds, [a.id]);
     assert.deepEqual(result.receipts, []);
     assert.deepEqual(result.readyIds, []);
   }
@@ -527,7 +530,8 @@ test('waitForAll returns sparse collected, input and fetch hints without duplica
   );
   assert.equal(attention.reason, 'attention');
   assert.deepEqual(attention.needsInputIds, [b.id]);
-  assert.deepEqual(attention.alreadyCollectedIds, [a.id]);
+  assert.equal(attention.alreadyCollectedIds, undefined);
+  assert.deepEqual(attention.reservedIds, [a.id]);
   assert.deepEqual(attention.receipts, []);
   assert.ok(!('fetchIds' in attention));
 
@@ -563,7 +567,8 @@ test('waitForAll returns sparse collected, input and fetch hints without duplica
       signal,
     ),
   );
-  assert.deepEqual(afterFetch.alreadyCollectedIds, [c.id]);
+  assert.equal(afterFetch.alreadyCollectedIds, undefined);
+  assert.deepEqual(afterFetch.reservedIds, [c.id]);
   assert.deepEqual(afterFetch.receipts, []);
   assert.ok(!('fetchIds' in afterFetch));
 

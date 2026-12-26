@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   accessSync, closeSync, constants, fchmodSync, fchownSync, fstatSync, fsyncSync, ftruncateSync,
-  linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
+  linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync,
   type BigIntStats,
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -27,6 +27,20 @@ const EDITABLE_MAC_FLAGS = 0x00008001;
 type EditCall = Extract<FileWriteCall, { name: 'edit_file' }>;
 type CreateProposal = Extract<FileProposal, { beforeHash: null }>;
 
+export interface FileEffectProof {
+  readonly path: string;
+  readonly workspaceIdentity: string;
+  readonly parentIdentity: string;
+  readonly beforeHash: string | null;
+  readonly beforeIdentity: string | null;
+  readonly afterHash: string;
+  readonly stagedIdentity: string;
+}
+
+type OnFileStaged = (proof: FileEffectProof) => Promise<void>;
+
+type WorkspaceFileProposal = FileProposal & { readonly approvalIdentity?: ReturnType<typeof approvalIdentity> };
+
 interface FileHooks {
   canonicalRoot?: boolean;
   beforeRename?: (proposal: FileProposal) => void | Promise<void>;
@@ -37,7 +51,9 @@ interface TargetPath {
   path: string;
   absolute: string;
   workspaceIdentity: string;
+  workspaceBirthtimeNs: bigint;
   parentIdentity: string;
+  parentBirthtimeNs: bigint;
   stat?: BigIntStats;
 }
 
@@ -48,6 +64,12 @@ interface Target extends TargetPath {
 interface Snapshot extends Target {
   bytes: Buffer;
   hash: string;
+}
+
+interface StagedFile {
+  directory: string;
+  directoryStat: BigIntStats;
+  stat: BigIntStats;
 }
 
 interface MacMetadata {
@@ -89,6 +111,37 @@ function identity(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}`;
 }
 
+function sameObject(first: BigIntStats, next: BigIntStats): boolean {
+  return identity(first) === identity(next) && first.birthtimeNs === next.birthtimeNs;
+}
+
+function sameLocation(first: TargetPath, next: TargetPath): boolean {
+  return first.absolute === next.absolute && first.workspaceIdentity === next.workspaceIdentity &&
+    first.workspaceBirthtimeNs === next.workspaceBirthtimeNs && first.parentIdentity === next.parentIdentity &&
+    first.parentBirthtimeNs === next.parentBirthtimeNs;
+}
+
+function stagedIdentity(stat: BigIntStats): string {
+  // Linking, unlinking the staging name and renaming can update ctime.
+  return [identity(stat), stat.birthtimeNs, stat.mtimeNs, stat.size, stat.mode, stat.uid, stat.gid].join(':');
+}
+
+function directoryIdentities(target: TargetPath) {
+  return {
+    workspaceIdentity: `${target.workspaceIdentity}:${target.workspaceBirthtimeNs}`,
+    parentIdentity: `${target.parentIdentity}:${target.parentBirthtimeNs}`,
+  };
+}
+
+function approvalIdentity(target: TargetPath) {
+  const { stat } = target;
+  return {
+    ...directoryIdentities(target),
+    fileIdentity: stat ? `${identity(stat)}:${stat.birthtimeNs}` : null,
+    fileVersion: stat ? `${stagedIdentity(stat)}:${stat.ctimeNs}` : null,
+  };
+}
+
 export function versionedFileIdentity(workspaceIdentity: string, stat: BigIntStats): string {
   return [workspaceIdentity, identity(stat), stat.ctimeNs, stat.mtimeNs].join(':');
 }
@@ -109,7 +162,7 @@ function createStagingName(proposal: CreateProposal): string {
 }
 
 function unchanged(first: BigIntStats, next: BigIntStats): boolean {
-  return identity(first) === identity(next) && first.ctimeNs === next.ctimeNs &&
+  return sameObject(first, next) && first.ctimeNs === next.ctimeNs &&
     first.mtimeNs === next.mtimeNs && first.size === next.size;
 }
 
@@ -230,6 +283,20 @@ export class WorkspaceFiles implements ToolExecutor {
     };
   }
 
+  verifyEffect(proof: FileEffectProof): string | undefined {
+    try {
+      if (!/^[a-f0-9]{64}$/.test(proof.afterHash)) return undefined;
+      const target = this.#inspect(proof.path);
+      const directories = directoryIdentities(target);
+      if (target.path !== proof.path || directories.workspaceIdentity !== proof.workspaceIdentity ||
+          directories.parentIdentity !== proof.parentIdentity ||
+          stagedIdentity(target.stat) !== proof.stagedIdentity) return undefined;
+      const written = this.#readBytes(target);
+      if (written.hash === proof.afterHash) return versionedFileIdentity(written.workspaceIdentity, written.stat);
+    } catch { /* The original written version could not be verified. */ }
+    return undefined;
+  }
+
   async list(path = '.', signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted();
     const scope = discoveryDirectory(path);
@@ -325,6 +392,7 @@ export class WorkspaceFiles implements ToolExecutor {
         workspace: this.root,
         workspaceIdentity: target.workspaceIdentity,
         parentIdentity: target.parentIdentity,
+        approvalIdentity: Object.freeze(approvalIdentity(target)),
         stagingId: randomUUID(),
         path: target.path,
         beforeHash: null,
@@ -344,6 +412,7 @@ export class WorkspaceFiles implements ToolExecutor {
     return Object.freeze({
       workspace: this.root,
       workspaceIdentity: current.workspaceIdentity,
+      approvalIdentity: Object.freeze(approvalIdentity(current)),
       path: current.path,
       beforeHash: current.hash,
       afterHash: sha256(afterBytes),
@@ -354,16 +423,17 @@ export class WorkspaceFiles implements ToolExecutor {
     });
   }
 
-  async execute(proposal: FileProposal, signal: AbortSignal): Promise<{ hash: string }> {
+  async execute(proposal: FileProposal, signal: AbortSignal, onStaged?: OnFileStaged): Promise<{ hash: string }> {
     checkCancellation(signal);
-    const approved = structuredClone(proposal);
+    const approved: WorkspaceFileProposal = structuredClone(proposal);
     Object.freeze(approved.call);
+    Object.freeze(approved.approvalIdentity);
     Object.freeze(approved);
-    if (approved.beforeHash === null) return this.#executeCreate(approved, signal);
+    if (approved.beforeHash === null) return this.#executeCreate(approved, signal, onStaged);
     let current: Snapshot;
     let after: Buffer;
     try {
-      current = this.#approvedTarget(approved);
+      current = this.#approvedTarget(approved, true);
       if (current.hash !== approved.beforeHash) throw new FileWriteNotApplied('文件基线已变化，需要重新审批', 'conflict');
       const before = decode(current.bytes);
       const revised = replaceOnce(before, approved.call);
@@ -379,18 +449,26 @@ export class WorkspaceFiles implements ToolExecutor {
     }
 
     await this.hooks.beforeRename?.(approved);
-    this.#replace(current, after, signal);
+    const staged = this.#stageReplace(current, after, signal);
+    let proof: FileEffectProof | undefined;
+    try {
+      if (onStaged) proof = await this.#reportStaged(approved, current, staged, onStaged, signal);
+      this.#publishReplacement(current, staged, signal);
+    } finally {
+      this.#discardStage(current, staged);
+    }
     try {
       await this.hooks.afterRename?.(approved);
-      const written = this.#approvedTarget(approved);
-      if (written.hash !== approved.afterHash) throw new Error('回读摘要与目标版本不同');
-      return { hash: written.hash };
+      if (proof ? !this.verifyEffect(proof) : this.#approvedTarget(approved).hash !== approved.afterHash) {
+        throw new Error('回读文件与目标版本不同');
+      }
+      return { hash: approved.afterHash };
     } catch (error) {
       throw new Error(`已替换文件，无法确认执行回执。${reason(error)}`, { cause: error });
     }
   }
 
-  async #executeCreate(approved: CreateProposal, signal: AbortSignal): Promise<{ hash: string }> {
+  async #executeCreate(approved: CreateProposal, signal: AbortSignal, onStaged?: OnFileStaged): Promise<{ hash: string }> {
     let current: TargetPath;
     let bytes: Buffer;
     try {
@@ -408,55 +486,94 @@ export class WorkspaceFiles implements ToolExecutor {
     }
 
     await this.hooks.beforeRename?.(approved);
-    const writtenIdentity = this.#publishCreate(approved, current, bytes, signal);
+    const staged = this.#stageCreate(approved, current, bytes, signal);
+    let proof: FileEffectProof | undefined;
+    try {
+      if (onStaged) proof = await this.#reportStaged(approved, current, staged, onStaged, signal);
+      this.#publish(current, staged, signal, 'create', () => this.#requireUnused(this.#approvedCreateTarget(approved)));
+    } finally {
+      this.#discardStage(current, staged);
+    }
     try {
       await this.hooks.afterRename?.(approved);
-      const written = this.#approvedTarget(approved);
-      if (identity(written.stat) !== writtenIdentity || written.hash !== approved.afterHash) throw new Error('回读文件与目标版本不同');
-      return { hash: written.hash };
+      if (proof) {
+        if (!this.verifyEffect(proof)) throw new Error('回读文件与目标版本不同');
+      } else {
+        const written = this.#approvedTarget(approved);
+        if (identity(written.stat) !== identity(staged.stat) || written.hash !== approved.afterHash) throw new Error('回读文件与目标版本不同');
+      }
+      return { hash: approved.afterHash };
     } catch (error) {
       throw new Error(`已新建文件，无法确认执行回执。${reason(error)}`, { cause: error });
     }
   }
 
-  #publishCreate(approved: CreateProposal, target: TargetPath, bytes: Buffer, signal: AbortSignal): string {
+  #stageCreate(approved: CreateProposal, target: TargetPath, bytes: Buffer, signal: AbortSignal): StagedFile {
+    try {
+      checkCancellation(signal);
+      return this.#withPinnedParent(target, () => {
+        this.#requireUnused(this.#approvedCreateTarget(approved));
+        const directory = createStagingName(approved);
+        mkdirSync(directory, { mode: 0o700 });
+        return this.#prepareStage(directory, bytes);
+      });
+    } catch (error) {
+      if (error instanceof FileWriteNotApplied) throw error;
+      throw new FileWriteNotApplied(reason(error), 'rejected');
+    }
+  }
+
+  async #reportStaged(
+    proposal: FileProposal, target: TargetPath, staged: StagedFile, onStaged: OnFileStaged, signal: AbortSignal,
+  ): Promise<FileEffectProof> {
+    checkCancellation(signal);
+    const proof = Object.freeze({
+      path: target.path,
+      ...directoryIdentities(target),
+      beforeHash: proposal.beforeHash,
+      beforeIdentity: target.stat ? versionedFileIdentity(target.workspaceIdentity, target.stat) : null,
+      afterHash: proposal.afterHash,
+      stagedIdentity: stagedIdentity(staged.stat),
+    });
+    try {
+      await onStaged(proof);
+    } catch (error) {
+      checkCancellation(signal);
+      if (error instanceof FileWriteNotApplied) throw error;
+      throw new FileWriteNotApplied(reason(error), 'rejected');
+    }
+    return proof;
+  }
+
+  #publish(
+    target: TargetPath, staged: StagedFile, signal: AbortSignal | undefined, operation: 'create' | 'replace', checkTarget: () => void,
+  ): void {
     let publishing = false;
     try {
       checkCancellation(signal);
-      return this.#withPinnedCreateParent(target, () => {
-        this.#requireUnused(this.#approvedCreateTarget(approved));
-        const staging = createStagingName(approved);
-        const temp = join(staging, STAGING_FILE);
-        mkdirSync(staging, { mode: 0o700 });
-        const directory = lstatSync(staging, { bigint: true });
-        if (!directory.isDirectory()) throw new FileWriteNotApplied('暂存目录已变化', 'conflict');
-        let staged: BigIntStats | undefined;
-        try {
-          const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-          try {
-            staged = fstatSync(fd, { bigint: true });
-            writeFileSync(fd, bytes);
-            fsyncSync(fd);
-            staged = fstatSync(fd, { bigint: true });
-          } finally {
-            closeSync(fd);
-          }
-          const sealed = staged;
-          withFileCommitLock(target.absolute, () => {
-            this.#requireUnused(this.#approvedCreateTarget(approved));
-            if (!unchanged(sealed, lstatSync(temp, { bigint: true }))) throw new FileWriteNotApplied('暂存文件已变化', 'conflict');
-            checkCancellation(signal);
-            publishing = true;
-            linkSync(temp, basename(target.absolute));
-          });
-          return identity(staged);
-        } finally {
-          this.#removeCreateStaging(staging, directory, staged);
+      const publish = () => {
+        checkTarget();
+        const directory = lstatSync(staged.directory, { bigint: true, throwIfNoEntry: false });
+        if (!directory?.isDirectory() || !sameObject(staged.directoryStat, directory) || (directory.mode & 0o077n)) {
+          throw new FileWriteNotApplied('暂存目录已变化', 'conflict');
         }
+        const temp = join(staged.directory, STAGING_FILE);
+        const sealed = lstatSync(temp, { bigint: true, throwIfNoEntry: false });
+        if (!sealed?.isFile() || sealed.nlink !== 1n || !unchanged(staged.stat, sealed)) {
+          throw new FileWriteNotApplied('暂存文件已变化', 'conflict');
+        }
+        checkCancellation(signal);
+        publishing = true;
+        if (operation === 'create') linkSync(temp, basename(target.absolute));
+        else renameSync(temp, target.absolute);
+      };
+      withFileCommitLock(target.absolute, () => {
+        if (operation === 'create') this.#withPinnedParent(target, publish);
+        else publish();
       });
     } catch (error) {
       if (publishing) {
-        if (typeof error === 'object' && error && 'code' in error && error.code === 'EEXIST') {
+        if (operation === 'create' && typeof error === 'object' && error && 'code' in error && error.code === 'EEXIST') {
           throw new FileWriteNotApplied('目标路径已存在，无法新建文件', 'conflict');
         }
         throw error;
@@ -466,28 +583,46 @@ export class WorkspaceFiles implements ToolExecutor {
     }
   }
 
-  #withPinnedCreateParent<T extends string | void>(target: TargetPath, action: () => T): T {
+  #requireOriginalParent(target: TargetPath, path: string): void {
+    const directory = lstatSync(path, { bigint: true });
+    if (!directory.isDirectory() || realpathSync.native(path) !== dirname(target.absolute) ||
+        identity(directory) !== target.parentIdentity || directory.birthtimeNs !== target.parentBirthtimeNs) {
+      throw new FileWriteNotApplied('目标目录已变化，需要重新审批', 'conflict');
+    }
+  }
+
+  #withPinnedParent<T extends StagedFile | void>(target: TargetPath, action: () => T): T {
     const parent = dirname(target.absolute);
     const previousDirectory = process.cwd();
     // A replaced ancestor cannot redirect relative I/O in this synchronous section of the execution worker.
     process.chdir(parent);
     try {
-      if (realpathSync.native('.') !== parent || identity(lstatSync('.', { bigint: true })) !== target.parentIdentity) {
-        throw new FileWriteNotApplied('目标目录已变化，需要重新审批', 'conflict');
-      }
+      this.#requireOriginalParent(target, '.');
       return action();
     } finally {
       process.chdir(previousDirectory);
     }
   }
 
-  #removeCreateStaging(staging: string, directory: BigIntStats, staged?: BigIntStats): void {
+  #discardStage(target: TargetPath, staged: StagedFile): void {
+    try {
+      const discard = () => this.#removeStaging(staged.directory, staged.directoryStat, staged.stat);
+      if (isAbsolute(staged.directory)) {
+        this.#requireOriginalParent(target, dirname(target.absolute));
+        discard();
+      } else {
+        this.#withPinnedParent(target, discard);
+      }
+    } catch { /* The original directory could not be located safely. */ }
+  }
+
+  #removeStaging(staging: string, directory: BigIntStats, staged?: BigIntStats): void {
     try {
       const onDisk = lstatSync(staging, { bigint: true, throwIfNoEntry: false });
-      if (!onDisk?.isDirectory() || identity(onDisk) !== identity(directory)) return;
+      if (!onDisk?.isDirectory() || !sameObject(onDisk, directory)) return;
       const temp = join(staging, STAGING_FILE);
       const shadow = lstatSync(temp, { bigint: true, throwIfNoEntry: false });
-      if (staged && shadow?.isFile() && identity(shadow) === identity(staged)) unlinkSync(temp);
+      if (staged && shadow?.isFile() && sameObject(shadow, staged)) unlinkSync(temp);
       rmdirSync(staging);
     } catch { /* Preserve the write outcome for verification. */ }
   }
@@ -499,7 +634,7 @@ export class WorkspaceFiles implements ToolExecutor {
       const before = target.stat;
       if (!before?.isFile() || before.nlink !== 2n || process.getuid === undefined) return;
       const owner = BigInt(process.getuid());
-      this.#withPinnedCreateParent(target, () => {
+      this.#withPinnedParent(target, () => {
         const staging = createStagingName(proposal);
         const directory = lstatSync(staging, { bigint: true, throwIfNoEntry: false });
         if (!directory?.isDirectory() || directory.uid !== owner || (directory.mode & 0o077n)) return;
@@ -507,7 +642,7 @@ export class WorkspaceFiles implements ToolExecutor {
         const shadow = lstatSync(join(staging, STAGING_FILE), { bigint: true, throwIfNoEntry: false });
         if (!destination?.isFile() || destination.nlink !== 2n || !unchanged(before, destination) ||
             !shadow?.isFile() || shadow.uid !== owner || !unchanged(destination, shadow)) return;
-        this.#removeCreateStaging(staging, directory, shadow);
+        this.#removeStaging(staging, directory, shadow);
       });
     } catch { /* A shadow that cannot be verified stays untouched. */ }
   }
@@ -532,7 +667,10 @@ export class WorkspaceFiles implements ToolExecutor {
       const current = this.#approvedTarget(proposal);
       const { hash } = current;
       const kind = hash === proposal.afterHash ? 'after' : hash === proposal.beforeHash ? 'before' : 'other';
-      if (forWrite && kind === 'before') this.#editableMetadata(current);
+      if (forWrite && kind === 'before') {
+        this.#requireApprovalIdentity(proposal, current, true);
+        this.#editableMetadata(current);
+      }
       return { kind, hash };
     } catch (error) {
       return { kind: 'unavailable', reason: reason(error) };
@@ -547,17 +685,40 @@ export class WorkspaceFiles implements ToolExecutor {
     if (current.hash !== expectedHash) return { conflict: true as const, currentHash: current.hash, currentContent };
     const hash = sha256(bytes);
     checkCancellation(signal);
-    if (hash !== current.hash) this.#replace(current, bytes, signal);
+    if (hash !== current.hash) {
+      const staged = this.#stageReplace(current, bytes, signal);
+      try {
+        this.#publishReplacement(current, staged, signal);
+      } finally {
+        this.#discardStage(current, staged);
+      }
+    }
     return { saved: true as const, path: current.path, hash, size: bytes.length };
   }
 
-  #approvedTarget(proposal: FileProposal): Snapshot {
+  #requireApprovalIdentity(proposal: WorkspaceFileProposal, target: TargetPath, requireBefore = false): void {
+    const approved = proposal.approvalIdentity;
+    if (approved === undefined) return; // Legacy proposals used the canonical path and byte hash.
+    const current = approvalIdentity(target);
+    if (!approved || approved.workspaceIdentity !== current.workspaceIdentity || approved.parentIdentity !== current.parentIdentity ||
+        (requireBefore && approved.fileIdentity !== current.fileIdentity)) {
+      throw new FileWriteNotApplied('审批时的文件或目录已变化，需要重新审批', 'conflict');
+    }
+    if (requireBefore && approved.fileVersion !== current.fileVersion) {
+      // Preserve permission or protection errors for the original file.
+      if (target.stat) this.#editableMetadata({ ...target, stat: target.stat });
+      throw new FileWriteNotApplied('审批时的文件版本已变化，需要重新审批', 'conflict');
+    }
+  }
+
+  #approvedTarget(proposal: FileProposal, requireBefore = false): Snapshot {
     if (proposal.workspace !== this.root) throw new Error('提案工作区已变化');
     const target = this.#inspect(proposal.path);
     if (target.workspaceIdentity !== proposal.workspaceIdentity || target.path !== proposal.path) {
       throw new Error('提案的工作区身份或规范路径已变化');
     }
     if (proposal.beforeHash === null && target.parentIdentity !== proposal.parentIdentity) throw new Error('提案的目标目录已变化');
+    this.#requireApprovalIdentity(proposal, target, requireBefore);
     return this.#readBytes(target);
   }
 
@@ -567,6 +728,7 @@ export class WorkspaceFiles implements ToolExecutor {
     if (target.workspaceIdentity !== proposal.workspaceIdentity || target.path !== proposal.path || target.parentIdentity !== proposal.parentIdentity) {
       throw new Error('提案的工作区身份或规范路径已变化');
     }
+    this.#requireApprovalIdentity(proposal, target);
     return target;
   }
 
@@ -590,11 +752,14 @@ export class WorkspaceFiles implements ToolExecutor {
     let stat: BigIntStats | undefined = lstatSync(this.root, { bigint: true });
     if (!stat.isDirectory() || realpathSync.native(this.root) !== this.root) throw new Error('工作区目录已变化');
     const workspaceIdentity = identity(stat);
+    const workspaceBirthtimeNs = stat.birthtimeNs;
     let parentIdentity = workspaceIdentity;
+    let parentBirthtimeNs = workspaceBirthtimeNs;
     let pathOnDisk = this.root;
     for (const [index, part] of parts.entries()) {
       if (!stat?.isDirectory()) throw new Error('文件的父路径必须是目录');
       parentIdentity = identity(stat);
+      parentBirthtimeNs = stat.birthtimeNs;
       pathOnDisk = join(pathOnDisk, part);
       stat = lstatSync(pathOnDisk, { bigint: true, throwIfNoEntry: !allowMissingLeaf || index !== parts.length - 1 });
       if (stat?.isSymbolicLink()) throw new Error('工作区文件工具拒绝符号链接');
@@ -606,8 +771,11 @@ export class WorkspaceFiles implements ToolExecutor {
       throw new Error('规范路径超出受控工作区文件范围');
     }
     if (stat && absolute !== pathOnDisk && !unchanged(stat, lstatSync(absolute, { bigint: true }))) throw new Error('文件路径读取时发生变化');
-    if (!stat && identity(lstatSync(dirname(absolute), { bigint: true })) !== parentIdentity) throw new Error('文件的父目录已变化');
-    return { path: canonicalPath, absolute, workspaceIdentity, parentIdentity, stat };
+    if (!stat) {
+      const parent = lstatSync(dirname(absolute), { bigint: true });
+      if (identity(parent) !== parentIdentity || parent.birthtimeNs !== parentBirthtimeNs) throw new Error('文件的父目录已变化');
+    }
+    return { path: canonicalPath, absolute, workspaceIdentity, workspaceBirthtimeNs, parentIdentity, parentBirthtimeNs, stat };
   }
 
   #snapshot(path: string): Snapshot {
@@ -618,7 +786,7 @@ export class WorkspaceFiles implements ToolExecutor {
     const fd = openSync(target.absolute, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const before = fstatSync(fd, { bigint: true });
-      if (!before.isFile() || !unchanged(target.stat, before)) throw new Error('文件读取时发生变化');
+      if (!before.isFile() || before.nlink !== 1n || !unchanged(target.stat, before)) throw new Error('文件读取时发生变化');
       if (before.size > limit) throw new Error(`文件超过 ${limit / 1024 / 1024} MiB`);
       const buffer = Buffer.alloc(Number(before.size) + 1);
       let length = 0;
@@ -629,7 +797,7 @@ export class WorkspaceFiles implements ToolExecutor {
       }
       const after = this.#inspect(target.path);
       if (length !== Number(before.size) || !unchanged(before, fstatSync(fd, { bigint: true })) ||
-          target.workspaceIdentity !== after.workspaceIdentity || target.absolute !== after.absolute || !unchanged(before, after.stat)) {
+          !sameLocation(target, after) || !unchanged(before, after.stat)) {
         throw new Error('文件读取时发生变化');
       }
       const bytes = buffer.subarray(0, length);
@@ -655,71 +823,69 @@ export class WorkspaceFiles implements ToolExecutor {
   }
 
   #sameTarget(current: Snapshot, recent: Target): void {
-    if (current.workspaceIdentity !== recent.workspaceIdentity || current.absolute !== recent.absolute || !unchanged(current.stat, recent.stat)) {
+    if (!sameLocation(current, recent) || !unchanged(current.stat, recent.stat)) {
       throw new FileWriteNotApplied('文件路径、权限或版本已变化，需要重新审批', 'conflict');
     }
   }
 
-  #replace(current: Snapshot, content: Buffer, signal?: AbortSignal): void {
-    let staging: string | undefined;
+  #stageReplace(current: Snapshot, content: Buffer, signal?: AbortSignal): StagedFile {
     try {
-      let temp: string;
-      try {
-        checkCancellation(signal);
-        this.#sameTarget(current, this.#inspect(current.path));
-        const metadata = this.#editableMetadata(current);
-        // ditto replaces existing destinations, so keep the temporary file inside a private directory on the same volume.
-        staging = mkdtempSync(join(dirname(current.absolute), STAGING_PREFIX));
-        temp = join(staging, STAGING_FILE);
-        this.#stageContent(current, temp, content, metadata);
-
-      } catch (error) {
-        if (error instanceof FileWriteNotApplied) throw error;
-        throw new FileWriteNotApplied(reason(error), 'rejected');
-      }
-
-      withFileCommitLock(current.absolute, () => {
-        try {
-          const recent = this.#snapshot(current.path);
-          this.#sameTarget(current, recent);
-          if (recent.hash !== current.hash) throw new FileWriteNotApplied('文件基线已变化，需要重新审批', 'conflict');
-          this.#writable(recent);
-          checkCancellation(signal);
-        } catch (error) {
-          if (error instanceof FileWriteNotApplied) throw error;
-          throw new FileWriteNotApplied(reason(error), 'rejected');
-        }
-        renameSync(temp, current.absolute);
-      });
-    } finally {
-      if (staging) {
-        try { rmSync(staging, { recursive: true, force: true }); } catch { /* Preserve the original write result. */ }
-      }
+      checkCancellation(signal);
+      this.#sameTarget(current, this.#inspect(current.path));
+      const metadata = this.#editableMetadata(current);
+      // ditto replaces existing destinations, so keep the temporary file inside a private directory on the same volume.
+      const directory = mkdtempSync(join(dirname(current.absolute), STAGING_PREFIX));
+      return this.#prepareStage(directory, content, current, metadata);
+    } catch (error) {
+      if (error instanceof FileWriteNotApplied) throw error;
+      throw new FileWriteNotApplied(reason(error), 'rejected');
     }
   }
 
-  #stageContent(current: Snapshot, temp: string, content: Buffer, metadata?: MacMetadata): void {
-    if (metadata) {
-      appleTool('/bin/chmod', ['-N', dirname(temp)]);
-      appleTool('/usr/bin/ditto', ['--noclone', '--rsrc', '--acl', '--extattr', '--qtn', current.absolute, temp]);
-    }
-    const flags = metadata ? constants.O_WRONLY : constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
-    const fd = openSync(temp, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  #publishReplacement(current: Snapshot, staged: StagedFile, signal?: AbortSignal): void {
+    this.#publish(current, staged, signal, 'replace', () => {
+      const recent = this.#inspect(current.path);
+      this.#sameTarget(current, recent);
+      if (this.#readBytes(recent).hash !== current.hash) throw new FileWriteNotApplied('文件基线已变化，需要重新审批', 'conflict');
+      this.#writable(recent);
+    });
+  }
+
+  #prepareStage(directory: string, content: Buffer, current?: Snapshot, metadata?: MacMetadata): StagedFile {
+    const directoryStat = lstatSync(directory, { bigint: true });
+    if (!directoryStat.isDirectory() || (directoryStat.mode & 0o077n)) throw new FileWriteNotApplied('暂存目录已变化', 'conflict');
+    const temp = join(directory, STAGING_FILE);
+    let staged: BigIntStats | undefined;
     try {
-      const stat = fstatSync(fd, { bigint: true });
-      if (!stat.isFile() || stat.nlink !== 1n) throw new Error('暂存文件不是普通文件');
-      ftruncateSync(fd, 0);
-      writeFileSync(fd, content);
-      if (stat.uid !== current.stat.uid || stat.gid !== current.stat.gid) fchownSync(fd, Number(current.stat.uid), Number(current.stat.gid));
-      if (stat.mode !== current.stat.mode) fchmodSync(fd, Number(current.stat.mode & 0o777n));
-      fsyncSync(fd);
-      const staged = fstatSync(fd, { bigint: true });
-      if (staged.uid !== current.stat.uid || staged.gid !== current.stat.gid || staged.mode !== current.stat.mode ||
-          (metadata && !sameMetadata(metadata, macMetadata(temp)))) {
-        throw new Error('暂存文件无法保留原权限或 macOS 文件元数据');
+      if (metadata && current) {
+        appleTool('/bin/chmod', ['-N', directory]);
+        appleTool('/usr/bin/ditto', ['--noclone', '--rsrc', '--acl', '--extattr', '--qtn', current.absolute, temp]);
       }
-    } finally {
-      closeSync(fd);
+      const flags = metadata ? constants.O_WRONLY : constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL;
+      const fd = openSync(temp, flags | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+      try {
+        staged = fstatSync(fd, { bigint: true });
+        if (!staged.isFile() || staged.nlink !== 1n) throw new Error('暂存文件不是普通文件');
+        if (metadata) ftruncateSync(fd, 0);
+        writeFileSync(fd, content);
+        const original = current?.stat;
+        if (original) {
+          if (staged.uid !== original.uid || staged.gid !== original.gid) fchownSync(fd, Number(original.uid), Number(original.gid));
+          if (staged.mode !== original.mode) fchmodSync(fd, Number(original.mode & 0o777n));
+        }
+        fsyncSync(fd);
+        staged = fstatSync(fd, { bigint: true });
+        if (original && (staged.uid !== original.uid || staged.gid !== original.gid || staged.mode !== original.mode ||
+            (metadata && !sameMetadata(metadata, macMetadata(temp))))) {
+          throw new Error('暂存文件无法保留原权限或 macOS 文件元数据');
+        }
+        return { directory, directoryStat, stat: staged };
+      } finally {
+        closeSync(fd);
+      }
+    } catch (error) {
+      this.#removeStaging(directory, directoryStat, staged);
+      throw error;
     }
   }
 }

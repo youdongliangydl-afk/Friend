@@ -117,7 +117,7 @@ try {
   await electron.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, photoPath);
-  const picked = await page.evaluate(() => window.friendPi.pickFiles());
+  const picked = await page.evaluate(id => window.friendPi.pickFiles(id), session.id);
   assert.deepEqual(picked, [photoPath], '文件选择未返回 PNG 附件');
   await page.evaluate(
     ({ id, path }) => window.friendPi.act({ type: 'send', id, text: '', attachments: [path] }),
@@ -337,7 +337,7 @@ try {
   await electron.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, fenceAttachmentPath);
-  const fenceAttachmentPicked = await page.evaluate(() => window.friendPi.pickFiles());
+  const fenceAttachmentPicked = await page.evaluate(id => window.friendPi.pickFiles(id), session.id);
   assert.deepEqual(fenceAttachmentPicked, [fenceAttachmentPath], '文件选择未返回文本附件');
   await page.evaluate(
     ({ id, text, picked }) => window.friendPi.act({ type: 'send', id, text, attachments: picked }),

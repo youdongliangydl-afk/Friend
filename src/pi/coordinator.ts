@@ -1,3 +1,4 @@
+import { RecoveryCoordinator } from './recovery-coordinator';
 import { macTools } from './doro-mac-tools';
 import { jobNames, remoteJobTools } from './job-tools';
 import { QuotaQueue } from './quota';
@@ -20,7 +21,8 @@ export class Coordinator {
   private readonly agents: Collaboration;
   private readonly plugins: AssistantPlugins;
   private timer?: NodeJS.Timeout;
-  private asleep = false;
+  readonly recovery: RecoveryCoordinator;
+  private starting?: Promise<void>;
   private closing = false;
   private previousAssistantEnabled: boolean;
 
@@ -30,6 +32,7 @@ export class Coordinator {
     now: () => number = Date.now,
     onEvent?: (session: import('./shared').Session, event: 'settled' | 'request') => void,
   ) {
+    this.recovery = new RecoveryCoordinator(host.catalog, now, !!host.config.ready);
     this.schedule = new PiSchedule(
       host.catalog.db,
       now,
@@ -47,12 +50,15 @@ export class Coordinator {
     this.previousAssistantEnabled = this.assistantEnabled;
     this.chats = new ChatSchedules(host, this.schedule);
     host.extension = {
+      recoveryReady: () => this.recovery.allowed,
+      shutdownDrained: () => this.recovery.drained(),
       inputConsumed: (s, requestId, entryId, text, mode) => this.manager.inputConsumed(s,requestId,entryId,text,mode),
       coordinationRejected: (s, requestId) => this.manager.coordinationRejected(s,requestId),
       personalFeedback: (s) => this.manager.personalFeedback(s),
       creationGrant: (s) => this.manager.creationGrant(s),
       teamTasks: (s) => this.agents.teamTasks(s),
       invalidateReports: (id) => this.agents.reports.changed(id),
+      childReportConsumed: (id, request, entry) => this.agents.reports.receipts.reconcile(id, entry, request),
       stopChildren: (id) => this.agents.stopChildren(id),
       tools: (s) => [
         ...(this.manager.coordinated(s) ? [] : desktop.tools(s)),
@@ -72,7 +78,7 @@ export class Coordinator {
           if (name.startsWith('browser_')) {
             if (this.manager.id !== s.id || !this.host.currentRequestId(s.id))
               throw Error('请在个人助理主对话中操作浏览器。');
-            return desktop.call(s, name, args, signal, revision);
+            return desktop.call(s, name, args, signal, revision, callId);
           }
           return this.manager.call(s, name, args, signal);
         }
@@ -91,10 +97,11 @@ export class Coordinator {
             .then((result) => ({ macAction: name, result }));
         }
         if (jobNames.has(name)) return host.jobs.call(s.id, name, args, signal, revision, callId);
-        if (name.startsWith('browser_')) return desktop.call(s, name, args, signal, revision);
-        return this.agents.call(s, name, args, signal);
+        if (name.startsWith('browser_')) return desktop.call(s, name, args, signal, revision, callId);
+        return this.agents.call(s, name, args, signal, revision, callId);
       },
       managed: (s) => this.manager.managed(s),
+      toolAuthority: (s) => this.manager.toolAuthority(s),
       canPublishProject: (s,changed,paths,fromFile) => this.manager.canPublishProject(s,changed,paths,fromFile),
       coordinated: (s) => this.manager.coordinated(s),
       protectProject: (s) => s.kind !== 'assistant' && s.temporary === false && this.manager.managed(s),
@@ -338,7 +345,14 @@ export class Coordinator {
     };
   }
   tick(recovery?: 'startup' | 'resume') {
-    if (this.asleep || this.closing) return;
+    this.recovery.run(recovery, cause => this.advance(cause));
+  }
+  private advance(recovery?: 'startup' | 'resume') {
+    if (this.closing) return;
+    if (recovery) {
+      if (this.host.catalog.reconcileOnBoot) this.host.reconcileToolEffects();
+      this.agents.reports.resumePending();
+    }
     this.quota.tick(recovery === 'startup');
     const events = this.schedule.tick({
       recovery,
@@ -360,24 +374,32 @@ export class Coordinator {
     }
   }
   suspend = () => {
-    this.asleep = true;
+    this.recovery.suspend();
   };
   resume = () => {
-    this.asleep = false;
-    this.tick('resume');
+    if (this.recovery.resume()) this.tick('resume');
   };
-  async start(beforeTimers?: () => Promise<void>) {
+  start(beforeTimers?: () => Promise<void>) {
+    return this.starting ??= this.initialize(beforeTimers);
+  }
+  private async initialize(beforeTimers?: () => Promise<void>) {
+    if (this.closing) return;
+    this.recovery.begin();
     await this.manager.recoverReset();
     if (this.closing) return;
     this.plugins.retain(this.manager.id);
     if (beforeTimers) await beforeTimers();
+    await this.host.config.ready;
     if (this.closing) return;
+    this.recovery.prepared();
     this.tick('startup');
     this.timer = setInterval(() => this.tick(), 5000);
     this.timer.unref();
   }
   close() {
+    if (this.closing) return;
     this.closing = true;
+    this.recovery.close();
     clearInterval(this.timer);
     this.manager.close();
     this.agents.close();

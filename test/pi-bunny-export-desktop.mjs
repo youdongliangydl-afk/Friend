@@ -175,7 +175,7 @@ try {
     },
     attachmentPath,
   );
-  const picked = await page.evaluate(() => window.friendPi.pickFiles());
+  const picked = await page.evaluate(id => window.friendPi.pickFiles(id), assistantId);
   assert.deepEqual(picked, [attachmentPath], '文件选择未返回主对话附件');
   await page.evaluate(
     ({ id, text, attachments }) =>

@@ -42,7 +42,8 @@ import {
   recoveryReviewTools, reviewAdmissionFailure, reviewInterruptionText, wasReviewTransportFailure,
   type ReviewInterruptionCause,
 } from './review-interruption';
-import { MatterStore, matterDirectory, type MatterMaterial, type MatterScope } from './matter-store';
+import { isMaterialRef } from './durable-materials';
+import { MatterStore, type MatterMaterial, type MatterScope } from './matter-store';
 import {
   authoredProjectTargets,
   matchingProjects,
@@ -507,6 +508,7 @@ export class Manager implements HostExtension {
   }
   revokeProjectSelection(ownerId: string, path?: string) {
     this.projectRequests.cancel(ownerId, path);
+    if (path) this.dropRevokedMaterials(ownerId,path);
     const suspended = this.projectRequests.suspended(ownerId);
     if (suspended && (!path || suspended.target?.path === path)) {
       this.projectRequests.dismiss(ownerId,suspended.questionId);
@@ -663,6 +665,7 @@ export class Manager implements HostExtension {
       },
     }, this.now);
     this.projectRequests = new ProjectRequests(this.db);
+    if (host.draftMaterials) host.draftMaterials.authority = (s,id) => this.materialAuthority(s,id);
     this.secretary = new Secretary(this.db, makeInboxHost(host, this.mac,
       owner=>!!owner && !this.closed && !this.resetting && this.assistantEnabled && owner===this.managerId),
       createSources(), this.now);
@@ -1903,17 +1906,39 @@ export class Manager implements HostExtension {
     if (candidate.source === 'collaboration' && !this.projectAccess?.candidates(owner.id).includes(candidate.path)) return false;
     return (!this.projectAccess || this.projectAccess.permitted(owner.id, candidate.path)) && projectDirectoryCurrent(candidate);
   }
+  private dropRevokedMaterials(owner: string, path: string) {
+    this.host.draftMaterials?.dropRequests(owner, id => {
+      const project = this.projectRequests.get(owner,id);
+      return !project || project.status === 'cancelled' ||
+        (!!project.revoked?.includes(path) && (project.defaultPath === path || !!project.matterProjects?.includes(path)));
+    });
+  }
+  private materialAuthority(s: Session, requestId: string) {
+    const denied = '原交办的附件授权已变化，请重新选择。';
+    if (s.taskId) {
+      const task = this.records.get(s.taskId);
+      if (!task || task.sessionId !== s.id || task.workspace !== s.workspace || task.status === 'cancelled' ||
+          (!s.takeover && !this.projectParticipationCurrent(task.id))) throw Error(denied);
+      return JSON.stringify([task.id,task.projectParticipation?.token,s.takeover ? 'owner' : task.authority]);
+    }
+    if (s.kind !== 'assistant') return '';
+    if (s.id !== this.managerId || !this.assistantEnabled || this.closed || this.resetting) throw Error(denied);
+    const project = this.projectRequests.get(s.id,requestId);
+    if (!project || project.status === 'cancelled') throw Error(denied);
+    const paths = project.selected ? [project.selected.path]
+      : project.matterProjects ?? (project.defaultPath ? [project.defaultPath] : []);
+    const binding = paths.map(path => {
+      const candidate = project.selected ?? project.candidates.find(c => c.path === path);
+      if (!candidate || project.revoked?.includes(path) ||
+          !this.projectCandidateCurrent(s,candidate,project.matterProjects)) throw Error(denied);
+      return [candidate.path,candidate.device,candidate.inode,candidate.source];
+    });
+    return JSON.stringify([project.matterId,binding]);
+  }
   private heldAttachments(owner: Session, input: Send): MatterMaterial[] | undefined {
     if (!input.attachments?.length) return;
-    const paths = input.attachments.map((path) => {
-      if (isAbsolute(path)) return path;
-      if (path.split(sep).includes('..')) throw Error('附件不在项目中');
-      return join(owner.delegationRoot ?? owner.workspace, path);
-    });
-    return this.host.materials.freeze(paths, {
-      requireCanonical: true,
-      excludedDirectories: [join(this.host.root, matterDirectory)],
-    }).map((material) => ({ material, sourceName: material.name }));
+    return this.host.freezeAttachments(this.host.catalog.get(owner.id),input.attachments,true)
+      .map((material) => ({ material, sourceName: material.name, heldInput: true }));
   }
   private projectDecisionScope(ownerId: string, matterId?: string) {
     if (!matterId || [...this.records.values()].some(task => task.matterId === matterId &&
@@ -2125,6 +2150,8 @@ export class Manager implements HostExtension {
       };
       if (!projectChoice && targets.length && !selection.selected) {
         if (!this.projectDecisions) throw Error('请选择本次交办的项目目录后重试。');
+        if (a.attachments?.some(isMaterialRef) || a.replyTo?.draftRef)
+          throw Error('请先明确交办项目，再使用原会话的附件或引用。');
         project.status = 'pending';
         project.candidates = selection.choices;
         project.held = { kind: 'input', input: { ...a, requestId }, scope, attachments: this.heldAttachments(s, a), creationDispatch };
@@ -2415,8 +2442,12 @@ export class Manager implements HostExtension {
     task.localInquiry = task.inquiryInRun = undefined;
     this.workflow.consumed(task,requestId,entryId,text,mode);
   }
+  private get canSchedule() {
+    return !this.closed && !this.resetting && this.assistantEnabled &&
+      this.host.extension?.recoveryReady?.() !== false;
+  }
   reconcileDeliveries() {
-    if (!this.managerId || this.closed || this.resetting || !this.assistantEnabled) return;
+    if (!this.managerId || !this.canSchedule) return;
     this.advanceHandoffs();
     this.workflow.reconcile();
     const owner = this.host.catalog.sessions.get(this.managerId);
@@ -4300,6 +4331,18 @@ export class Manager implements HostExtension {
     return Boolean(task && task.sessionId === owner.id && !task.takeover &&
       task.status !== 'cancelled' && !this.privateProjectAssignment(task));
   }
+  toolAuthority(s: Session): import('./tool-effect-contract').ToolAuthority | false | undefined {
+    const owner = s.taskId ? s : this.agents?.delegatedTask(s.id);
+    if (!owner?.taskId || owner.takeover) return;
+    const task = this.records.get(owner.taskId);
+    if (!task?.current || !this.assistantEnabled || !this.managed(s) ||
+        task.sessionId !== owner.id || task.workspace !== owner.workspace ||
+        !this.projectParticipationCurrent(task.id) || task.inputWait ||
+        (task.projectParticipation && (this.projectAccess
+          ? !this.projectAccess.permitted(task.projectParticipation.ownerId, task.workspace) : !active(s))) ||
+        (task.dependency && !this.dependencies.current(task))) return false;
+    return { taskId: task.id, runId: task.current, delegationId: task.delegationId, authority: task.authority };
+  }
   authorize(s: Session, req: Pending): boolean | undefined {
     const owner = s.taskId ? s : this.agents?.delegatedTask(s.id);
     const task = owner?.taskId ? this.records.get(owner.taskId) : undefined;
@@ -4574,7 +4617,10 @@ export class Manager implements HostExtension {
   revokeProjectParticipation(ownerId: string, scope: { sessionId: string } | { workspace: string; source?: ProjectCandidate['source'] }): void {
     this.live();
     if (ownerId !== this.managerId) throw Error('助理已切换，请重新确认。');
-    if ('workspace' in scope) this.projectRequests.cancel(ownerId,scope.workspace,undefined,scope.source);
+    if ('workspace' in scope) {
+      this.projectRequests.cancel(ownerId,scope.workspace,undefined,scope.source);
+      this.dropRevokedMaterials(ownerId,scope.workspace);
+    } else this.host.draftMaterials?.revoke(scope.sessionId);
     for (const task of this.records.values()) {
       const binding = task.projectParticipation;
       if ('sessionId' in scope ? task.sessionId !== scope.sessionId : task.workspace !== scope.workspace) continue;
@@ -4586,6 +4632,7 @@ export class Manager implements HostExtension {
       this.deliveries.stop({ ownerId, matterId: task.matterId }, true);
       if (!binding) continue;
       this.workflow.cancel(task,'项目协作权限已撤回');
+      this.host.draftMaterials?.revoke(task.sessionId);
       binding.withdrawn = true;
       task.authority++;
       task.wake = undefined;
@@ -4933,7 +4980,7 @@ export class Manager implements HostExtension {
     this.kick();
   }
   kick() {
-    if (this.closed || this.resetting || this.timer || !this.managerId || !this.assistantEnabled) return;
+    if (!this.managerId || this.timer || !this.canSchedule) return;
     this.timer = setTimeout(() => {
       this.timer = undefined;
       this.dispatchEvents();
@@ -4945,7 +4992,7 @@ export class Manager implements HostExtension {
    * durable command and an exact frozen file receipt, including across restart.
    */
   private advanceHandoffs() {
-    if (this.closed || this.resetting || !this.assistantEnabled || !this.managerId) return;
+    if (!this.managerId || !this.canSchedule) return;
     for (const t of this.records.values()) {
       const plan = t.dependency;
       if (!plan || (!t.current && this.pendingHandoffs.has(t.id)) || t.takeover || t.status === 'cancelled' ||
@@ -5132,7 +5179,7 @@ export class Manager implements HostExtension {
   }
 
   private dispatchEvents() {
-    if (this.closed || this.resetting || !this.managerId || !this.assistantEnabled) return;
+    if (!this.managerId || !this.canSchedule) return;
     const s = this.host.catalog.get(this.managerId);
     if (s.quota || unavailable(s) || this.processing.size) return;
     this.advanceHandoffs();

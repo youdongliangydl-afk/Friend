@@ -39,6 +39,8 @@ export interface MatterScope {
   references: Reference[];
 }
 export interface MatterMaterial {
+  /** A file selected by the sender while waiting for the Personal project decision. */
+  heldInput?: true;
   material: FrozenMaterial;
   sourceName: string;
 }

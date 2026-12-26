@@ -35,6 +35,7 @@ export class DesktopActions {
     args: Record<string, unknown>,
     signal: AbortSignal,
     revision?: number,
+    callId?: string,
   ) {
     const request = name === 'browser_fill' ? this.host.currentRequestId(s.id) : undefined;
     const check = () => {
@@ -72,6 +73,7 @@ export class DesktopActions {
                     ? '打开动态网页（运行网页脚本）'
                     : '浏览器导航',
         tool: name,
+        callId,
         detail: target,
         target,
         risk: 'external',

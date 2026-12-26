@@ -34,6 +34,8 @@ export type ToWorker =
       agentMode?: AgentMode;
       disableSandbox?: boolean;
       allowTaskBatch?: boolean;
+      /** Use host-side reservations and synchronous effect acknowledgements. */
+      durableEffects?: true;
       /** Stable clock anchor for replaying ordinary conversations. */
       sessionCreated?: number;
       readFiles?: string[];
@@ -57,6 +59,8 @@ export type ToWorker =
   | {
       type: 'send';
       id: string;
+      inputRevision?: number;
+      inputOperation?: string;
       context?: string;
       recall?: string;
       text: string;
@@ -80,6 +84,7 @@ export type ToWorker =
     }
   | {
       type: 'queueEdit';
+      inputRevision?: number;
       editId: string;
       requestId: string;
       op: 'edit' | 'remove' | 'steer';
@@ -99,7 +104,7 @@ export type ToWorker =
       id: string;
       value: unknown;
       error?: string;
-      outcome?: 'superseded' | 'rejected';
+      outcome?: 'superseded' | 'rejected' | 'unknown' | 'conflict';
       confirmedBy?: 'user' | 'manager';
       acknowledge?: true;
     };
@@ -107,7 +112,7 @@ export type ToWorker =
 export type FromWorker =
   | ({ type: 'advisor'; userEntryId?: string } & Pick<AdvisorReview, 'status' | 'text'>)
   | { type: 'context'; usage?: View['context']; metrics?: View['metrics'] }
-  | { type: 'ready'; file: string; piSessionId: string; messages: Message[]; tools: string[] }
+  | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
   | { type: 'mode'; mode: 'normal'; tools: string[] }
   | { type: 'tools'; tools: string[] }
   | { type: 'message'; message: Message }
@@ -130,11 +135,14 @@ export type FromWorker =
       type: 'ack';
       id: string;
       entryId?: string;
-      status: 'queued' | 'sent' | 'consumed' | 'rejected';
+      inputRevision?: number;
+      inputOperation?: string;
+      status: 'queued' | 'sent' | 'consumed' | 'cancelled' | 'rejected';
       error?: string;
     }
   | { type: 'queueEdited'; id: string; ok: boolean; error?: string }
   | { type: 'request'; request: Pending }
+  | { type: 'toolEffect'; id: string; revision: number; command: import('./tool-effect-contract').EffectCommand }
   | { type: 'projectCommit'; id: string; revision: number; changed: boolean; file?: true; paths?: readonly string[] }
   | {
       type: 'remote';

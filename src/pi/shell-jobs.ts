@@ -113,6 +113,11 @@ export class ShellJobs {
     };
   }
 
+  completion(id: string, jobId: string) {
+    const { job } = this.find(id, jobId);
+    return job.done.then(() => ({ ...job.info }));
+  }
+
   async stop(id: string, jobId: string) {
     const { job } = this.find(id, jobId);
     job.abort.abort();

@@ -32,6 +32,8 @@ export class AgentCheckpoints {
       .prepare(
         `
       SELECT request, waiting_since, wait_state,
+        (SELECT phase FROM pi_child_receipts r WHERE r.request=pi_agent_checkpoints.request
+          AND r.owner=pi_agent_checkpoints.owner AND r.child=pi_agent_checkpoints.child) AS receipt,
         (SELECT id FROM commands WHERE sid=child ORDER BY rowid DESC LIMIT 1) AS latest,
         (SELECT state FROM commands WHERE sid=child AND id=request) AS state
       FROM pi_agent_checkpoints WHERE owner=? AND child=?
@@ -43,6 +45,7 @@ export class AgentCheckpoints {
       request: String(row.request),
       current: row.request === row.latest,
       consumed: row.state === 'consumed',
+      reserved: row.receipt === 'reserved',
       wait: row.wait_state ? { state: String(row.wait_state), since: Number(row.waiting_since) } : undefined,
     };
   }
@@ -51,14 +54,14 @@ export class AgentCheckpoints {
     owner: string,
     child: string,
     request: string,
-    state: 'waiting' | 'cancelled' | 'pending' | 'timeout' | 'collected',
+    state: 'waiting' | 'cancelled' | 'pending' | 'timeout',
   ) {
     this.catalog.db
       .prepare(
         `
       UPDATE pi_agent_checkpoints SET wait_state=?,
         waiting_since=CASE WHEN ?='waiting' THEN ? ELSE COALESCE(waiting_since,?) END
-      WHERE owner=? AND child=? AND request=?
+      WHERE owner=? AND child=? AND request=? AND wait_state IS NOT 'collected'
     `,
       )
       .run(state, state, Date.now(), Date.now(), owner, child, request);

@@ -52,7 +52,7 @@ try {
   await electron.evaluate(({ dialog }, paths) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths });
   }, paths);
-  const picked = await page.evaluate(() => window.friendPi.pickFiles());
+  const picked = await page.evaluate(id => window.friendPi.pickFiles(id), created.id);
   assert.deepEqual(picked, paths, '文件选择未返回 Office 附件');
   await page.evaluate(
     ({ id, paths }) =>

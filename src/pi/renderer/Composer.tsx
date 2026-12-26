@@ -1,3 +1,5 @@
+import type { DraftNotice } from './draft-buffer';
+import { toolName } from '../tool-labels';
 import { GoalPanel } from './GoalPanel';
 import { DoroVoice } from './DoroVoice';
 import { ModelPicker } from './ModelPicker';
@@ -36,7 +38,7 @@ type QueueEntry = {
   item: QueueItem;
   pendingOp: QueueOp | undefined;
   manageable: boolean;
-  editing: { sessionId: string; id: string; text: string; original: string } | undefined;
+  editing: { sessionId: string; id: string; text: string; original: string; revision: number } | undefined;
 };
 const queueKey = (sessionId: string, itemId: string) => sessionId + ':' + itemId;
 const delegateInstruction = '请在适合的情况下委派独立子任务，等待其返回并核对实际结果。';
@@ -91,7 +93,9 @@ type Props = {
   messageQuote?: MessageQuote;
   onQuoteChange: (value?: MessageQuote) => void;
   restoredAttachments?: string[];
-  markRestoredAttachments?: (paths: string[]) => void;
+  draftNotice?: DraftNotice;
+  onRestoreDraft?: (item: QueueItem) => Promise<void>;
+  onConfirmMissing?: () => void;
   onResolveRestored?: (paths: string[]) => void;
   focusVersion: number;
   onSend: (text: string, mode: Mode, attachments: string[]) => Promise<void>;
@@ -123,7 +127,9 @@ export function Composer({
   messageQuote,
   onQuoteChange,
   restoredAttachments = [],
-  markRestoredAttachments,
+  draftNotice,
+  onRestoreDraft,
+  onConfirmMissing,
   onResolveRestored,
   focusVersion,
   onSend,
@@ -168,6 +174,7 @@ export function Composer({
     id: string;
     text: string;
     original: string;
+    revision: number;
   }>();
   const [queueBusy, setQueueBusy] = useState<Record<string, QueueOp>>({});
   const [queueExpanded, setQueueExpanded] = useState(true);
@@ -262,6 +269,8 @@ export function Composer({
       !messageQuote &&
       !attachments.length &&
       !restoredAttachments.length &&
+      !draftNotice?.restoring &&
+      !draftNotice?.missing &&
       !view.pending.length &&
       !view.queue.length &&
       !view.delta &&
@@ -613,7 +622,8 @@ export function Composer({
       if (!current) return current;
       if (current.sessionId !== session.id || !queueManageable) return undefined;
       const item = view.queue.find((queuedItem) => queuedItem.id === current.id);
-      if (!item || !canManageQueueItem(item) || item.text !== current.original) return undefined;
+      if (!item || !canManageQueueItem(item) || item.text !== current.original ||
+          (item.revision ?? 0) !== current.revision) return undefined;
       return current;
     });
     // canManageQueueItem is derived from these inputs; avoid rerunning on every keystroke.
@@ -750,7 +760,7 @@ export function Composer({
   }
   function paste(files: File[]) {
     void collect(async () => {
-      const inputs = files.map(file => ({file, selected: window.friendPi.filePath(file)}));
+      const inputs = files.map(file => ({file, selected: window.friendPi.filePath(file, session.id)}));
       const selectedPaths = inputs.flatMap(({selected}) => selected ? [selected] : []);
       const count = mergeDraftPaths(fileProject, [...attachments, ...selectedPaths]).length;
       if (count + restoredAttachments.length + inputs.length - selectedPaths.length > 20)
@@ -772,7 +782,7 @@ export function Composer({
   }
   async function pickFiles() {
     try {
-      attach(await window.friendPi.pickFiles());
+      attach(await window.friendPi.pickFiles(session.id));
       textarea.current?.focus();
     } catch (e) {
       setError(String(e));
@@ -913,7 +923,8 @@ export function Composer({
       if (selectedCommand) selectCommand(selectedCommand, true);
       return;
     }
-    if (dictating || submitting || processing || needsVision || (!draft.trim() && !attachments.length)) return;
+    if (dictating || submitting || processing || needsVision || draftNotice?.restoring ||
+        draftNotice?.missing || (!draft.trim() && !attachments.length)) return;
     if (currentProfile?.unlocking) return;
     if (restoredAttachments.length) {
       setError('请重新选择重启前的附件，或移除附件记录。');
@@ -1065,7 +1076,7 @@ export function Composer({
     setQueueExpanded(true);
     queueComposing.current = false;
     setError('');
-    setQueueEditing({ sessionId: session.id, id: item.id, text: item.text, original: item.text });
+    setQueueEditing({ sessionId: session.id, id: item.id, text: item.text, original: item.text, revision: item.revision ?? 0 });
   }
   function cancelQueueEdit() {
     if (!queueEditing) return;
@@ -1094,7 +1105,9 @@ export function Composer({
     setQueueBusy((current) => ({ ...current, [key]: op }));
     const request = op === 'acknowledge'
       ? act({ type: 'dequeue', id: requestSession, requestId: item.id })
-      : act({ type: 'queueEdit', id: requestSession, requestId: item.id, op, ...(op === 'edit' && { text: editText }) });
+      : act({ type: 'queueEdit', id: requestSession, requestId: item.id, op,
+          ...(op === 'edit' ? { text: editText, revision: queueEditing?.revision ?? item.revision ?? 0 }
+            : { revision: item.revision ?? 0 }) });
     void request
       .then(() => {
         if (sessionIdRef.current !== requestSession || queuePendingRef.current[key]?.token !== token) return;
@@ -1184,22 +1197,26 @@ export function Composer({
       )}
       {!busy &&
         view.unresolved?.map((call) => (
-          <div key={call.id} className="pi-pending-card" role="alert">
-            <strong>外部操作待核实 · {call.target}</strong>
-            <p>
-              {new Date(call.at).toLocaleString()}{' '}
-              的请求缺少回执。请到目标服务确认是否生效。核实后只解除暂停，不会重新提交。
-            </p>
-            <button
-              className="pi-button"
-              onClick={() =>
-                void act({ type: 'verified', id: session.id, requestId: call.id }).catch((e) =>
-                  setError(String(e)),
-                )
-              }
-            >
-              我已核实结果
-            </button>
+          <div key={call.id} className="pi-pending-card pi-effect-check" role="status">
+            <div className="pi-pending-heading">
+              <Icon name="shield" size={16} />
+              <strong>操作待核实</strong>
+              <span title={call.target}>{toolName(call.target)}</span>
+              <time dateTime={new Date(call.at).toISOString()}>{new Date(call.at).toLocaleString()}</time>
+            </div>
+            <div className="pi-pending-body">
+              <span>操作可能已生效，请核对实际文件或目标服务。确认后只解除暂停，不会重新提交。</span>
+              <button
+                className="pi-button"
+                onClick={() =>
+                  void act({ type: 'verified', id: session.id, requestId: call.id }).catch((e) =>
+                    setError(String(e)),
+                  )
+                }
+              >
+                我已核实结果
+              </button>
+            </div>
           </div>
         ))}
       {queued.length > 0 && (
@@ -1286,7 +1303,7 @@ export function Composer({
                   key={item.id}
                 >
                   <span className="pi-queue-mode">
-                    {item.status === 'uncertain' ? '需核对' : modeName(item.mode)}
+                    {item.status === 'uncertain' ? '待核对' : modeName(item.mode)}
                   </span>
                   {editing ? (
                     <>
@@ -1395,33 +1412,40 @@ export function Composer({
                       )}
                     </>
                   )}
-                  {item.status === 'uncertain' && (
+                  {item.status === 'uncertain' && onRestoreDraft && (
                     <button
+                      type="button"
                       title="取回消息到草稿"
+                      aria-label="取回"
+                      className="pi-queue-action"
+                      data-restore-draft={item.id}
+                      disabled={!!draftNotice?.restoring || submitting || busy || !!session.quota}
                       onClick={() => {
                         if (taskReference || messageQuote) {
                           setError('当前草稿已有引用，请先手动移除引用，再取回这条消息。');
                           return;
                         }
-                        void act({ type: 'dequeue', id: session.id, requestId: item.id })
-                          .then(() => {
-                            setDraft([draft, item.text].filter(Boolean).join('\n\n'));
-                            if (item.replyTo) onQuoteChange(item.replyTo);
-                            if (session.kind === 'assistant')
-                              setError('已取回消息。若原消息引用了事项或任务，请重新引用再发送。');
-                            if (markRestoredAttachments) markRestoredAttachments(item.attachments);
-                            else attach(item.attachments);
-                          })
-                          .catch((e) => setError(String(e)));
+                        if (new Set([...attachments,...restoredAttachments,...item.attachments]).size > 20) {
+                          setError('合并后附件超过 20 个，请先整理草稿。');
+                          return;
+                        }
+                        setError('');
+                        void onRestoreDraft(item).catch(e => setError(e instanceof Error ? e.message : String(e)));
                       }}
                     >
-                      取回
+                      {draftNotice?.restoring === item.id ? '取回中' : '取回到草稿'}
                     </button>
                   )}
                 </div>
               );
             })}
           </div>
+        </div>
+      )}
+      {draftNotice?.message && (
+        <div className="pi-draft-status" data-draft-status role="status">
+          {draftNotice.message}
+          {session.kind === 'assistant' && !draftNotice.restoring && ' 如需引用事项或任务，请重新选择。'}
         </div>
       )}
       {error && (
@@ -1454,6 +1478,16 @@ export function Composer({
         }}
         onDrop={dropped}
       >
+        {!!draftNotice?.missing && (
+          <div className="pi-restored-attachments" role="alert" data-draft-missing={draftNotice.missing}>
+            <Icon name="file" size={14} />
+            <div>
+              <strong>有 {draftNotice.missing} 处附件或引用无法恢复</strong>
+              <small>正文已保留。请重新添加缺少的材料，或确认不再需要。</small>
+            </div>
+            <button type="button" onClick={onConfirmMissing}>已核对</button>
+          </div>
+        )}
         {restoredAttachments.length > 0 && (
           <div className="pi-restored-attachments">
             <Icon name="file" size={14} />
@@ -1466,7 +1500,7 @@ export function Composer({
             <button
               onClick={() =>
                 void window.friendPi
-                  .pickFiles()
+                  .pickFiles(session.id)
                   .then((paths) => {
                     if (paths.length) onResolveRestored?.(paths);
                   })
@@ -2122,6 +2156,7 @@ export function Composer({
                 !!processing ||
                 needsVision ||
                 currentProfile?.unlocking ||
+                !!draftNotice?.restoring || !!draftNotice?.missing ||
                 !!restoredAttachments.length ||
                 (!draft.trim() && !attachments.length)
               }

@@ -31,17 +31,17 @@ test('remembered files and directories verify after reload, but paths never sele
   mkdirSync(directory);
   writeFileSync(unselected, '存在但从未被选择');
 
-  const store = new DraftAttachmentStore(registry);
-  store.remember([file, directory]);
+  const store = new DraftAttachmentStore(registry, sid => 'test-' + sid);
+  store.remember('session', [file, directory]);
   assert.deepEqual(store.verify({ session: [file, directory], other: [file] }), {
     session: [file, directory],
-    other: [file],
+    // A selection in another session cannot authorize this path.
   });
   // renderer localStorage is untrusted: existing paths that main never remembered must not verify.
   assert.deepEqual(store.verify({ forged: [unselected] }), {});
   assert.deepEqual(store.verify({ session: [unselected, directory] }), { session: [directory] });
 
-  const reloaded = new DraftAttachmentStore(registry);
+  const reloaded = new DraftAttachmentStore(registry, sid => 'test-' + sid);
   assert.deepEqual(reloaded.verify({ session: [file, directory] }), {
     session: [file, directory],
   });
@@ -52,16 +52,16 @@ test('verify rejects a remembered file after content, mtime, or inode changes; r
   const { root, registry } = scratch(t);
   const file = join(root, 'note.txt');
   writeFileSync(file, 'original');
-  const store = new DraftAttachmentStore(registry);
-  store.remember([file]);
+  const store = new DraftAttachmentStore(registry, sid => 'test-' + sid);
+  store.remember('session', [file]);
   assert.deepEqual(store.verify({ session: [file] }), { session: [file] });
 
   // Content change (also changes size).
   writeFileSync(file, 'changed content with a different size');
   assert.deepEqual(store.verify({ session: [file] }), {});
-  store.remember([file]);
+  store.remember('session', [file]);
   assert.deepEqual(store.verify({ session: [file] }), { session: [file] });
-  assert.deepEqual(new DraftAttachmentStore(registry).verify({ session: [file] }), {
+  assert.deepEqual(new DraftAttachmentStore(registry, sid => 'test-' + sid).verify({ session: [file] }), {
     session: [file],
   });
 
@@ -69,7 +69,7 @@ test('verify rejects a remembered file after content, mtime, or inode changes; r
   const touched = new Date(Date.now() + 60_000);
   utimesSync(file, touched, touched);
   assert.deepEqual(store.verify({ session: [file] }), {});
-  store.remember([file]);
+  store.remember('session', [file]);
   assert.deepEqual(store.verify({ session: [file] }), { session: [file] });
 
   // Same path, same size, same mtime, but a different inode: it is not the selected object.
@@ -85,7 +85,7 @@ test('verify rejects a remembered file after content, mtime, or inode changes; r
   assert.equal(String(current.mtimeNs), saved.mtimeNs, '测试前提：替换文件 mtime 应相同');
   assert.notEqual(String(current.ino), saved.ino, '测试前提：替换文件应有不同 inode');
   assert.deepEqual(store.verify({ session: [file] }), {});
-  store.remember([file]);
+  store.remember('session', [file]);
   assert.deepEqual(store.verify({ session: [file] }), { session: [file] });
 
   unlinkSync(file);
@@ -101,15 +101,15 @@ test('a remembered file replaced by a symlink is rejected and symlinks are never
   writeFileSync(target, 'imposter');
   symlinkSync(target, link);
 
-  const store = new DraftAttachmentStore(registry);
-  store.remember([file, link]);
+  const store = new DraftAttachmentStore(registry, sid => 'test-' + sid);
+  store.remember('session', [file, link]);
   assert.deepEqual(store.verify({ session: [file, link] }), { session: [file] });
   assert.deepEqual(store.verify({ session: [link] }), {});
 
   unlinkSync(file);
   symlinkSync(target, file);
   assert.deepEqual(store.verify({ session: [file] }), {});
-  store.remember([file]);
+  store.remember('session', [file]);
   assert.deepEqual(store.verify({ session: [file] }), {});
 });
 
@@ -140,8 +140,8 @@ test('remember ignores invalid paths and verify filters crafted drafts', (t) => 
   const { root, registry } = scratch(t);
   const good = join(root, 'good.txt');
   writeFileSync(good, 'ok');
-  const store = new DraftAttachmentStore(registry);
-  store.remember([good, 'relative.txt', '/tmp/control\npath', 42, null]);
+  const store = new DraftAttachmentStore(registry, sid => 'test-' + sid);
+  store.remember('session', [good, 'relative.txt', '/tmp/control\npath', 42, null]);
   assert.deepEqual(store.verify({ session: [good, 'relative.txt', '/tmp/control\npath', 42, null] }), {
     session: [good],
   });
@@ -159,17 +159,17 @@ test('retain drops remembered paths that are no longer present in any draft', (t
   writeFileSync(kept, 'kept');
   writeFileSync(dropped, 'dropped');
   mkdirSync(directory);
-  const store = new DraftAttachmentStore(registry);
-  store.remember([kept, dropped, directory]);
+  const store = new DraftAttachmentStore(registry, sid => 'test-' + sid);
+  store.remember('session', [kept, dropped, directory]);
   assert.deepEqual(store.verify({ session: [kept, dropped, directory] }), {
     session: [kept, dropped, directory],
   });
-  store.retain([kept]);
+  store.retain({session: [kept]});
   assert.deepEqual(store.verify({ session: [kept, dropped, directory] }), { session: [kept] });
-  assert.deepEqual(new DraftAttachmentStore(registry).verify({ session: [kept, dropped, directory] }), {
+  assert.deepEqual(new DraftAttachmentStore(registry, sid => 'test-' + sid).verify({ session: [kept, dropped, directory] }), {
     session: [kept],
   });
-  store.retain(['relative.txt', '']);
+  store.retain({session: ['relative.txt', '']});
   assert.deepEqual(store.verify({ session: [kept] }), {});
 });
 
@@ -178,11 +178,11 @@ test('missing or corrupt registry JSON never throws and behaves like an empty st
   const file = join(root, 'note.txt');
   writeFileSync(file, 'ok');
 
-  const missing = new DraftAttachmentStore(registry);
+  const missing = new DraftAttachmentStore(registry, sid => 'test-' + sid);
   assert.deepEqual(missing.verify({ session: [file] }), {});
   assert.deepEqual(missing.verify({}), {});
-  missing.remember([file]);
-  assert.deepEqual(new DraftAttachmentStore(registry).verify({ session: [file] }), {
+  missing.remember('session', [file]);
+  assert.deepEqual(new DraftAttachmentStore(registry, sid => 'test-' + sid).verify({ session: [file] }), {
     session: [file],
   });
 
@@ -197,9 +197,9 @@ test('missing or corrupt registry JSON never throws and behaves like an empty st
     '{"version":1,"entries":[{"path":"' + file + '","identity":null}]}',
   ]) {
     writeFileSync(registry, payload);
-    const store = new DraftAttachmentStore(registry);
+    const store = new DraftAttachmentStore(registry, sid => 'test-' + sid);
     assert.deepEqual(store.verify({ session: [file] }), {}, 'corrupt registry: ' + payload);
-    store.remember([file]);
+    store.remember('session', [file]);
     assert.deepEqual(store.verify({ session: [file] }), { session: [file] });
   }
 });

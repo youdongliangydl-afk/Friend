@@ -72,6 +72,9 @@ const scenarios = [
   ['personal-collaboration','personal-collaboration'],
   ['draft-project-reference','draft-project-reference'],
   ['project-document-read','project-document-read'],
+  ['durable-protection','durable-protection'],
+  ['durable-draft','durable-draft'],
+  ['durable-effect','durable-effect'],
 ];
 function fixtureHashes() {
   const tests = new Set(['evolution','desktop-fixture','delivery-samples',...scenarios.map(([,s])=>s+'-desktop')]);

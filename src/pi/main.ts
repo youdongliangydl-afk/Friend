@@ -18,12 +18,13 @@ import {
   session,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { basename, join, isAbsolute, relative } from 'node:path';
+import { basename, dirname, join, isAbsolute, relative } from 'node:path';
 import { mkdirSync, mkdtempSync, realpathSync, lstatSync, statSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { PiHost, textError } from './host';
-import { active } from './catalog';
+import { active, PiCatalog } from './catalog';
+import { ExecutionUpgradeBlocked } from './durable-storage';
 import { createPiSettings } from './settings';
 import { searchMessages } from './search';
 import { searchProject } from './project-search';
@@ -473,6 +474,7 @@ async function act(
       await host.deleteArchivedSession(id);
       host.curation?.forget(id);
       captures.forget(id);
+      draftAttachments.forget(id);
       return {};
     }
     case 'reloadInstructions':
@@ -563,6 +565,7 @@ async function act(
       host.curation?.forget(a.assistantId);
       doroVoice.cancel();
       captures.forget(a.assistantId);
+      draftAttachments.forget(a.assistantId);
       suggestions.clear(a.assistantId);
       changed();
       return { id };
@@ -574,8 +577,8 @@ async function act(
         if (a.attachmentProject !== ((s.kind === 'assistant' && s.delegationRoot) || s.workspace))
           throw Error('项目已切换，请重新选择引用的文件。');
       }
-      if (a.attachments?.some((p) => isAbsolute(p) && !files.has(p) && !captures.owns(owner, p)))
-        throw Error('请重新选择附件');
+      if (a.attachments?.some((p) => isAbsolute(p) && !host.selectionCurrent?.(owner,p)))
+        throw Error('附件已变化或找不到，请重新选择。');
       coordinator.manager.input(a);
       suggestions.clear(owner);
       return { id: a.id };
@@ -685,6 +688,7 @@ async function act(
         suggestions.clear(id);
         validate();
         await host.switchProject(id, { workspace: destination, temporary }, validate);
+        draftAttachments.forget(id);
         host.curation?.forget(id);
         keep = true;
         const after = host.catalog.sessions.get(id);
@@ -727,7 +731,7 @@ async function act(
       coordinator.manager.kick();
       return {};
     case 'queueEdit':
-      await host.queueEdit(a.id, a.requestId, a.op, a.text);
+      await host.queueEdit(a.id, a.requestId, a.op, a.text, a.revision);
       return {};
     case 'verified':
       host.catalog.verified(a.id, a.requestId);
@@ -956,6 +960,7 @@ function register() {
   );
   projectFollowupDecisionPublisher = (decision) => { personalDecisions.publish(decision); };
   projectFollowup = new ProjectFollowupService(host.catalog.db, {
+    ready: () => coordinator.recovery.allowed,
     owner: () => {
       const owner = coordinator.manager.id;
       const session = owner && host.catalog.sessions.get(owner);
@@ -1254,6 +1259,15 @@ function register() {
       session = host.catalog.get(session.parentId);
     }
   }
+  function draftSession(id: string, link: unknown) {
+    if (link !== undefined) personalBoard.assertWorkExecution(id,link);
+    return userSession(id);
+  }
+  on('readDraft', (id: string, opId?: string, link?: unknown) => host.readDraft(draftSession(id,link),opId));
+  on('restoreDraft', (id: string, request: import('./shared').DraftRestoreRequest, link?: unknown) =>
+    host.restoreDraft(draftSession(id,link),request));
+  on('saveDraft', (id: string, input: import('./shared').DraftSave, link?: unknown) =>
+    host.saveDraft(draftSession(id,link),input));
   on('view', (id: string, workExecution?: unknown) => {
     if (workExecution !== undefined) personalBoard.assertWorkExecution(id, workExecution);
     return host.view(userSession(id));
@@ -1323,23 +1337,29 @@ function register() {
     projects.add(path);
     return path;
   });
-  on('pick', async () => {
+  on('pick', async (id?: string) => {
+    const token = id === undefined ? undefined : host.draftMaterials.scope(host.catalog.get(userSession(id)),true);
     const r = await dialog.showOpenDialog(win!, {
       properties: ['openFile', 'openDirectory', 'multiSelections'],
       title: '添加文件或目录',
     });
     if (r.canceled) return [];
-    for (const path of r.filePaths) files.add(path);
-    draftAttachments.remember(r.filePaths);
+    if (id === undefined) {
+      // The matter picker is separate from a session's draft grants.
+      for (const path of r.filePaths) files.add(path);
+    } else {
+      if (token !== host.draftMaterials.scope(host.catalog.get(userSession(id)))) throw Error('会话已变化，请重新选择附件。');
+      draftAttachments.remember(id,r.filePaths);
+    }
     return r.filePaths;
   });
-  ipcMain.on('pi:drop', (e, path: string) => {
+  ipcMain.on('pi:drop', (e, path: string, id?: string) => {
     try {
       verify(e);
       checkFile(path);
       if (isAbsolute(path)) {
-        files.add(path);
-        draftAttachments.remember([path]);
+        if (id === undefined) files.add(path);
+        else draftAttachments.remember(userSession(id),[path]);
       }
     } catch {
       /* Untrusted sender */
@@ -1349,7 +1369,7 @@ function register() {
     const s = host.catalog.get(userSession(id));
     return new WorkspaceFiles((s.kind === 'assistant' && s.delegationRoot) || s.workspace);
   };
-  registerCaptures(on, captures, draftAttachments, () => win!, host, files, project);
+  registerCaptures(on, captures, draftAttachments, () => win!, host, userSession, project);
   let scan: ReturnType<typeof scanStorage> | undefined;
   on(
     'storage',
@@ -1561,16 +1581,46 @@ function register() {
     return interactive.open(id, url);
   });
 }
+// An unsupported profile must never reach the preload bridge, credentials,
+// automatic rules or worker init. Do not interpolate any stored text in this view.
+async function showProtectedProfile() {
+  const info = new BrowserWindow({
+    title: 'Friend · 资料保护', width: 560, height: 340, show: false, resizable: false,
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, javascript: false },
+  });
+  info.webContents.setWindowOpenHandler(() => ({action:'deny'}));
+  info.webContents.on('will-navigate', event => event.preventDefault());
+  info.once('closed', () => app.quit());
+  const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+    <title>Friend · 资料保护</title>
+    <style>:root{color-scheme:light dark}body{font:15px/1.65 system-ui;margin:34px}small{opacity:.7}h1{font-size:22px;margin:10px 0}</style>
+    <main><small>Friend　/　资料保护</small><h1>执行记录已按只读方式保护</h1>
+    <p>当前版本无法安全打开这份资料，未启动任务或发送模型请求。</p>
+    <p>请先保留原资料，使用支持该资料格式的版本重新打开。请勿用旧备份直接覆盖。</p></main></html>`;
+  await info.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page));
+  if (!hiddenTest && !info.isDestroyed()) info.show();
+}
+
 async function setup() {
   markStartup('ready');
   installCardSandbox();
   session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
+  let catalog: PiCatalog;
+  try { catalog = new PiCatalog(root); }
+  catch (error) {
+    if (error instanceof ExecutionUpgradeBlocked) return showProtectedProfile();
+    throw error;
+  }
   settings = createPiSettings(root, changed);
-  host = new PiHost(root, join(__dirname, 'worker.mjs'), settings, changed, true);
+  host = new PiHost(root, join(__dirname, 'worker.mjs'), settings, changed, true, catalog);
   host.checkWidget = (html,signal) => testCard(win?.webContents,html,signal);
   captures = new CaptureCache(root, host.catalog.db);
-  draftAttachments = new DraftAttachmentStore(join(root, 'draft-attachments.json'));
+  draftAttachments = new DraftAttachmentStore(join(root, 'draft-attachments.json'),
+    (id, issue) => host.draftMaterials.scope(host.catalog.get(id), issue));
+  host.selectionCurrent = (id,path) => draftAttachments.allows(id,path) &&
+    (dirname(path) !== join(root,'captures') || captures.owns(id,path));
   suggestions = new SuggestionService(host);
   desktop = new DesktopActions(
     host,
@@ -1586,6 +1636,13 @@ async function setup() {
       host.curation?.settled(s);
     }
   });
+  powerMonitor.on('suspend', coordinator.suspend);
+  powerMonitor.on('suspend', () => {
+    doroVoice.cancel();
+    coordinator.manager.mac.cancel();
+  });
+  powerMonitor.on('resume', coordinator.resume);
+  powerMonitor.on('resume', () => { host.curation?.resume(); projectFollowup?.wake(); });
   // Recover any interrupted reset before exposing data. Allow browsing and drafting while
   // the OS is unlocking the model, and do not run startup jobs with incomplete credentials.
   await coordinator.start(async () => {
@@ -1608,13 +1665,7 @@ async function setup() {
     changed();
   });
   if (closing) return;
-  powerMonitor.on('suspend', coordinator.suspend);
-  powerMonitor.on('suspend', () => {
-    doroVoice.cancel();
-    coordinator.manager.mac.cancel();
-  });
-  powerMonitor.on('resume', coordinator.resume);
-  powerMonitor.on('resume', () => host.curation?.resume());
+  projectFollowup?.wake();
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {

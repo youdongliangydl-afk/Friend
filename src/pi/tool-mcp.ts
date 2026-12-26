@@ -110,7 +110,8 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
         throw new ToolFailure('该 MCP 工具不可用或未通过 tool_search 激活。', 'rejected');
       if (!Check(descriptor.inputSchema as TSchema, input.arguments))
         throw new ToolFailure('参数不符合 MCP 工具 schema。');
-      if (!descriptor.readOnly) {
+      const guarded = !descriptor.readOnly || (options.effect && !options.registeredMcpRead?.(input.server, input.tool));
+      if (guarded) {
         await authorize(
           options,
           {
@@ -132,7 +133,7 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
       try {
         response = await options.mcp!.call(input.server, input.tool, input.arguments, signal);
       } catch (error) {
-        if (descriptor.readOnly) throw error;
+        if (!guarded) throw error;
         throw new ToolFailure(
           'MCP 调用已派发，但无法验证外部执行状态：' + (error instanceof Error ? error.message : String(error)),
           'unknown',
@@ -148,7 +149,7 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
         truncated: response.truncated,
         sources,
       };
-      if (response.isError) throw new ToolFailure(JSON.stringify(result), 'error', result);
+      if (response.isError) throw new ToolFailure(JSON.stringify(result), guarded ? 'unknown' : 'error', result);
       return { message: JSON.stringify(result), details: result };
     },
   );

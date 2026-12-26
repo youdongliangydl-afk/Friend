@@ -222,3 +222,35 @@
     flex-basis: 96px;
   }
 }
+
+.pi-draft-status {
+  margin-bottom: 6px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pi-restored-attachments[data-draft-missing] small {
+  white-space: normal;
+}
+
+.pi-effect-check .pi-pending-heading > span:nth-last-child(2) {
+  text-align: left;
+}
+.pi-effect-check time {
+  color: var(--pi-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pi-effect-check .pi-pending-body {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  line-height: 1.6;
+}
+.pi-effect-check .pi-pending-body > span {
+  flex: 1 1 270px;
+}
+.pi-effect-check .pi-pending-body .pi-button {
+  white-space: nowrap;
+  margin-left: auto;
+}
