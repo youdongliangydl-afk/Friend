@@ -82,6 +82,34 @@ export function projectReplyMode(input: string): 'reply' | 'files' | undefined {
   if (!files && chatOnly && !possibleFileWork.test(prose)) return 'reply';
 }
 
+// A narrow fallback for an existing document when the user explicitly names
+// the edit target but no outputPaths were supplied. Never grant write access,
+// search by basename, or use a path mentioned only by the model.
+export function namedDocumentEdit(input: string): string | undefined {
+  if (!input || input.length > 12000 || uncertainRequest.test(input) || projectReplyMode(input)==='reply' ||
+      /(?:只读|禁止修改|不要改|不得修改|不改原|另存|替代稿|示例|附件|重命名|移动|删除|\x60{3}|^\s*>)/imu.test(input)) return;
+  for (const part of input.split(/[，,。!！；;\r\n]|\.(?=\s|$)/u)) {
+    const clause=part.trim().replace(/^(?:但(?:是)?|but\b)\s*/iu,'').replace(requestLead,'');
+    if (readOnlyRequest.test(clause) || noFileWrite.test(clause) ||
+        /^(?:原件|原稿|原文|原文件)?(?:先|暂时)?(?:别|勿|不要|禁止|不得|不许)(?:改|修改|编辑|更新|写)/u.test(clause)) return;
+  }
+  const source = input.normalize('NFC').trim().replace(requestLead, '');
+  const verb = /^(?:(?:直接|就地|原地)?(?:编辑|修改|更新|修订|改写)|(?:edit|update|modify)\s+)\s*/iu.exec(source);
+  const tail = source.slice(verb?.[0].length ?? 0);
+  const quoted = tail.match(fileQuotes)?.[0];
+  const literal = quoted && tail.startsWith(quoted) ? quoted :
+    /^(?:[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\/)*[\p{L}\p{N}_-][\p{L}\p{N}_.-]*\.(?:txt|text|md|markdown|csv|tsv|json|jsonl|xlsx|pdf)(?=$|[\s，。；,;])/iu.exec(tail)?.[0];
+  if (!literal) return;
+  const path = literal === quoted ? literal.slice(1,-1) : literal;
+  const rest = tail.slice(literal.length).trimStart();
+  if (!verb && !/^(?:请|帮我)?(?:直接|就地|原地)?(?:改|修改|编辑|更新|修订)(?:原件|原文|原稿|原文件)/u.test(rest)) return;
+  if (verb && /^(?:的?(?:副本|拷贝|备份|复制)|copy\b)/iu.test(rest)) return;
+  if (!safeReadTargetPath(path) || path.length>512 ||
+      !/\.(?:txt|text|md|markdown|csv|tsv|json|jsonl|xlsx|pdf)$/iu.test(path) ||
+      path.includes('\\') || path.split('/').some(p=>!p || p.startsWith('.') || p==='node_modules')) return;
+  return path;
+}
+
 // Without a word boundary a Chinese location or a second filename can be
 // captured as part of the input. Let Work resolve such prose in context.
 const uncertainSourceName = /(?:项目|目录|文件夹|仓库|工作区)(?:里|中|内|下)的|\.[a-z][a-z0-9]{0,11}(?:里|中|内|的|按|生成|整理|写|做|统计|汇总|提取|分析)/iu;

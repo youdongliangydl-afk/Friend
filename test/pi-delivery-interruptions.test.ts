@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
+import { databaseFile } from '../src/pi/profile-location';
 import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
@@ -18,10 +20,10 @@ import type { Assignment } from '../src/pi/manager';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
 import { PersonalBoardService } from '../src/pi/personal-board-service';
 import { LocalReviewStore } from '../src/pi/local-review-store';
-import { localFileAssignment, locateProjectInputs, requestedSourceFiles, unavailableSources } from '../src/pi/project-inputs';
+import { localFileAssignment, locateProjectInputs, namedDocumentEdit, requestedSourceFiles, unavailableSources } from '../src/pi/project-inputs';
 import { orderedHandoff } from '../src/pi/project-dependencies';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
-import { archiveDeliveryVersion, captureDeliveryVersion, restoredHandoffMatches, integratedDocuments, readArchivedDelivery, recordDeliveryCheck } from '../src/pi/delivery-evidence';
+import { archiveDeliveryVersion, captureDeliveryVersion, restoredHandoffMatches, integratedDocuments, previewArchivedDelivery, readArchivedDelivery, recordDeliveryCheck } from '../src/pi/delivery-evidence';
 import { createPiTools } from '../src/pi/tools';
 
 type Send = Extract<Action, { type: 'send' }>;
@@ -87,7 +89,10 @@ function fixture(t: TestContext) {
   function receive(id: string, event: FromWorker) {
     Reflect.get(host, 'receive').call(host, host.catalog.get(id), runner(id), event);
   }
+  let closed = false;
   const close = async () => {
+    if (closed) return;
+    closed = true;
     coordinator.close();
     await host.close();
   };
@@ -197,7 +202,7 @@ function fixture(t: TestContext) {
     consume(check.sessionId);
     return { docs, check };
   }
-  return { base, workspace, call, host, manager, owner, workflow, records, request, create, paired, adopt, tool, input, send, consume, finish,
+  return { base, workspace, call, close, host, manager, owner, workflow, records, request, create, paired, adopt, tool, input, send, consume, finish,
     coordinatorSnapshot: () => coordinator.snapshot(),
     receive, runner, addTool, artifact, inspect, approve, reject, reports, reviewWake, ordinaryPair };
 }
@@ -370,6 +375,106 @@ for(const variant of ['declared','verified','drift','altered','unclaimed','late 
     } else writeFileSync(join(f.workspace,path),'unrelated later edit');
     assert.equal(readArchivedDelivery(f.host.catalog.db,task.sessionId,file.version!)?.bytes.toString(),contents);
     assert.equal(readArchivedDelivery(f.host.catalog.db,f.owner.id,file.version!),undefined);
+  });
+
+test('only an explicit in-place document target is eligible for automatic capture',()=>{
+  assert.equal(namedDocumentEdit('《交接说明.md》直接改原件。保留其它所有段落。'),'交接说明.md');
+  assert.equal(namedDocumentEdit('请直接修改「值班记录/第二 组.txt」的时间。'),'值班记录/第二 组.txt');
+  assert.equal(namedDocumentEdit('Please edit reports/time.csv in place.'),'reports/time.csv');
+  assert.equal(namedDocumentEdit('《仓库清单.md》直接改原件。首尾两行分别改为第一批、第二批。'),'仓库清单.md');
+  for (const text of [
+    '请核对《文件.md》内容。','请修改《文件.md》的副本','如果更新《文件.md》，能否更方便？',
+    '「请修改《文件.md》」只是示例','按文件.md汇总，只回复结果。','不要修改《文件.md》原件。',
+    '修改《../文件.md》','修改《/tmp/文件.md》','修改《.private/文件.md》','修改《node_modules/x.md》',
+    '修改《文件.sh》','请修改《文件.md》，另存为新稿。',
+    '修改《文件.md》，但不要修改原件。','修改《文件.md》，原件别改。','edit copy.csv, do not modify files.', 'edit copy.csv, read-only.'
+  ]) assert.equal(namedDocumentEdit(text),undefined,text);
+});
+
+for (const variant of ['named','only edit','incidental','unclaimed','new','wrong journal','wrong session',
+    'replaced','after archive','prior run','later edit','read only','revoked'] as const)
+  test('in-place project edit without outputPaths · '+variant,{skip:process.platform!=='darwin'},async t=>{
+    const f=fixture(t);
+    const path='分组/排班.md', contents='周末 17:30\n';
+    mkdirSync(join(f.workspace,'分组'));
+    const file=join(f.workspace,path);
+    if (variant!=='new') writeFileSync(file,'周末 16:00\n');
+    const source=variant==='unclaimed'?'按资料检查日程。':
+      variant==='read only'?'只读核对《分组/排班.md》，直接回复。':
+      variant==='only edit'?'请直接编辑「分组/排班.md」，周末改为 17:30。':
+      variant==='incidental'?'根据《分组/排班.md》汇总，另存为清单。':
+      '《分组/排班.md》直接改原件。只动“周末”的时间，改成 17:30，其余不动。';
+    f.consume(f.owner.id,f.send(f.owner.id,source));
+    const result=await f.call('task_create',{title:'调整排班',goal:'在项目中对分组/排班.md 修改原件，核对时间。'});
+    assert.ok('taskId' in result && typeof result.taskId==='string');
+    const task=f.records.get(result.taskId)!;
+    f.finish(f.owner.id);
+    f.consume(task.sessionId);
+    const recoveryRoot=join(realpathSync.native(f.host.root),'project-recovery',variant==='wrong session'?'other':task.sessionId);
+    // Even a real integration journal must not override a read-only request or revoked participation.
+    const shell=createPiTools({workspace:f.workspace,projectExecution:{recoveryRoot},authorize:async()=>true})
+      .find(tool=>tool.name==='run_shell')!;
+    const write=await shell.execute(randomUUID(),{
+      command:"printf '周末 17:30\\n' > '分组/排班.md' && printf 'log\\n' > extra.txt",
+    },undefined,undefined,undefined as never);
+    assert.ok(!write.isError);
+    const projectChange=(write.details as {projectChange:Message['projectChange']}).projectChange;
+    assert.equal(projectChange?.status,'integrated');
+    assert.equal(projectChange.totalChanges,2);
+    if (variant==='wrong journal') projectChange.recoveryRecord='a'.repeat(64);
+    if (variant==='prior run') task.runs[0].at=Date.now()+60_000;
+    f.addTool(task,{tool:'run_shell',outcome:'ok',exitCode:0,projectChange});
+    // A later unrelated read via the terminal must not lose the last successful write.
+    f.addTool(task,{tool:'run_shell',outcome:'ok',exitCode:0,projectChange:{
+      beforeVersion:projectChange.integratedVersion!,integratedVersion:projectChange.integratedVersion!,
+      totalChanges:0,status:'unchanged',changes:[],
+    }});
+    const replace=()=>{
+      writeFileSync(join(f.workspace,'other.md'),contents);
+      renameSync(join(f.workspace,'other.md'),file);
+    };
+    if (variant==='replaced') replace();
+    if (variant==='revoked') f.manager.setDecisionService(new PersonalDecisionService(id=>id===f.owner.id),(_owner,session)=>session===task.sessionId);
+    f.finish(task.sessionId,'已修改原件。');
+    if (['unclaimed','incidental','read only','revoked'].includes(variant)) {
+      assert.equal(task.files.length,0);
+      return;
+    }
+    if (variant==='after archive') replace();
+    f.reviewWake();
+    await f.inspect(task);
+    if (['replaced','wrong journal','wrong session','prior run','new'].includes(variant)) {
+      assert.equal(task.files.length,0);
+      await assert.rejects(f.approve(task),/集成|交付/);
+      return;
+    }
+    const [saved]=task.files;
+    assert.deepEqual(task.files.map(item=>item.path),[path]);
+    assert.ok(saved?.version?.startsWith('delivery-'));
+    assert.equal(saved.runId,task.current);
+    assert.equal(readArchivedDelivery(f.host.catalog.db,task.sessionId,saved.version!)?.bytes.toString(),contents);
+    if (variant==='after archive') {
+      await assert.rejects(f.approve(task),/终端写入|实际文件/);
+      return;
+    }
+    await f.approve(task);
+    if (variant==='later edit') replace();
+    f.finish(f.owner.id);
+    const report=f.reports()[0].personalDelivery!;
+    assert.equal(task.status,variant==='later edit'?'failed':'done');
+    assert.equal(report.items[0].files[0]?.version,saved.version);
+    writeFileSync(file,'用户后续内容');
+    const database=databaseFile(f.host.root);
+    await f.close();
+    const reopened=new DatabaseSync(database,{readOnly:true});
+    try {
+      const archive=readArchivedDelivery(reopened,task.sessionId,saved.version!);
+      assert.ok(archive);
+      assert.equal(archive.bytes.toString(),contents);
+      assert.deepEqual(await previewArchivedDelivery(archive),{kind:'text',text:contents,textTruncated:false});
+    } finally {
+      reopened.close();
+    }
   });
 
 test('a document with misplaced development fields must be corrected before a single no-terminal dispatch',async(t)=>{

@@ -89,6 +89,10 @@ function identity(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}`;
 }
 
+export function versionedFileIdentity(workspaceIdentity: string, stat: BigIntStats): string {
+  return [workspaceIdentity, identity(stat), stat.ctimeNs, stat.mtimeNs].join(':');
+}
+
 /** The first device/inode pair identifies the project, even if a restored file
  * now has a different inode or timestamp. Reject unknown and legacy formats. */
 export function sameVersionedWorkspace(left: string, right: string): boolean {
@@ -222,7 +226,7 @@ export class WorkspaceFiles implements ToolExecutor {
       path: canonicalPath,
       bytes,
       hash,
-      identity: [workspaceIdentity, identity(stat), stat.ctimeNs, stat.mtimeNs].join(':'),
+      identity: versionedFileIdentity(workspaceIdentity, stat),
     };
   }
 

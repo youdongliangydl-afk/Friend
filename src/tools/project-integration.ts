@@ -8,7 +8,7 @@ import {
 import { lstat, open, readdir, readlink, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createTwoFilesPatch } from 'diff';
-import { WorkspaceFiles, withFileCommitLock } from './files';
+import { versionedFileIdentity, WorkspaceFiles, withFileCommitLock } from './files';
 import { runShell, SHELL_TIMEOUT_MS } from './shell';
 
 export interface ProjectExecution {
@@ -39,6 +39,8 @@ export interface ProjectPathChange {
   before: string | null;
   after: string | null;
   patch?: string;
+  /** Hash of the post-publication file identity, never the device or inode itself. */
+  afterIdentity?: string;
 }
 
 export interface ProjectChangeReceipt {
@@ -761,6 +763,10 @@ export async function executeProject<T>(
           checkWorktree(baseline.worktree);
           change.status = 'integrated';
           change.integratedVersion = integrated.version;
+          for (const item of change.changes) {
+            const file = integrated.entries.get(item.path);
+            if (file?.kind === 'file') item.afterIdentity = digest(versionedFileIdentity(identity(integrated.root), file.stat));
+          }
         }
       }
     }
@@ -878,7 +884,8 @@ function retainedRecord(execution: ProjectExecution, workspace: string, receipt:
       record.integratedVersion !== receipt.integratedVersion || record.totalChanges !== receipt.totalChanges ||
       !Array.isArray(record.changes) || !Array.isArray(receipt.changes) ||
       record.changes.length !== receipt.changes.length || record.changes.some((item, i) =>
-        item.path !== receipt.changes[i].path || item.before !== receipt.changes[i].before || item.after !== receipt.changes[i].after))
+        item.path !== receipt.changes[i].path || item.before !== receipt.changes[i].before ||
+        item.after !== receipt.changes[i].after || item.afterIdentity !== receipt.changes[i].afterIdentity))
     throw Error('恢复记录属于其他项目、版本或执行。');
   const root = lstatSync(workspace, { bigint: true });
   if (!root.isDirectory() || realpathSync.native(workspace) !== workspace || identity(root) !== record.workspaceIdentity)
@@ -900,6 +907,21 @@ export function retainedProjectChangeInTurn(
   const { record } = retainedRecord(execution, workspace, receipt);
   return typeof record.startedAt === 'number' && Number.isSafeInteger(record.startedAt) &&
     since <= record.startedAt && record.startedAt <= at;
+}
+
+// A user-named in-place edit requires an original file and a finalized, same-session
+// publication journal. Neither a new file nor a worker's narrative establishes this.
+export function requireIntegratedEdit(
+  execution: ProjectExecution, workspace: string, receipt: ProjectChangeReceipt,
+  path: string, since: number, at: number,
+) {
+  const { record } = retainedRecord(execution, workspace, receipt);
+  const matches = record.changes.filter(item => item.path === path);
+  const target = matches[0];
+  if (record.status !== 'integrated' || !candidateHash.test(record.integratedVersion ?? '') ||
+      typeof record.startedAt !== 'number' || !Number.isSafeInteger(record.startedAt) || !(since <= record.startedAt && record.startedAt <= at) ||
+      matches.length !== 1 || !candidateHash.test(target.before ?? '') || !candidateHash.test(target.afterIdentity ?? ''))
+    throw Error('本轮未取得原件修改的集成记录。');
 }
 
 export function loadRetainedProjectCandidate(execution: ProjectExecution, workspace: string, receipt: ProjectChangeReceipt, path: string) {

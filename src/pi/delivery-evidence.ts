@@ -264,6 +264,11 @@ export function reviewDeliveryVersion(
         version.problems.push({path:file.path,reason:'本版缺少原始项目集成回执。'});
         continue;
       }
+      const published=messages[write].projectChange?.changes.find(c=>c.path===file.path)?.afterIdentity;
+      if (published!==undefined && published!==sha256(snapshot.identity)) {
+        version.problems.push({path:file.path,reason:'实际文件在终端写入后已被替换或再次修改。请核对当前版本，勿重放命令。'});
+        continue;
+      }
       const last=messages.slice(write+1).findLast(m=>isCurrentToolMessage(m) && m.tool==='verify_deliverable' &&
         key(m.file??m.targetPath??parseVerification(m)?.path??'')===key(file.path));
       const check=last && parseVerification(last);
@@ -301,7 +306,7 @@ function isSuccess(message: Message) {
 export function integratedDocuments(messages:readonly Message[], requiredPaths:readonly string[] = []) {
   const key=(path:string)=>path.normalize('NFC').replace(/^\.\//u,'');
   const required=new Set(requiredPaths.map(key));
-  const changed=new Map<string,{path:string;sha256:string;projectWrite:string}>();
+  const changed=new Map<string,{path:string;sha256:string;projectWrite:string;identityHash?:string}>();
   const verified=new Map<string,string>();
   for (const m of messages) {
     if (!isCurrentToolMessage(m) || !isSuccess(m)) continue;
@@ -315,12 +320,13 @@ export function integratedDocuments(messages:readonly Message[], requiredPaths:r
     if (m.tool!=='run_shell' || m.exitCode!==0 || delta?.status!=='integrated' ||
         !/^[a-f0-9]{64}$/u.test(delta.integratedVersion??'') || delta.beforeVersion===delta.integratedVersion ||
         delta.totalChanges!==delta.changes.length) continue;
-    for (const {path,before,after} of delta.changes) {
+    for (const {path,before,after,afterIdentity} of delta.changes) {
       if (!safeReadTargetPath(path) || path.includes('\\') ||
           path.split('/').some(p=>p.startsWith('.') || p==='node_modules') ||
           !/\.(?:txt|text|md|markdown|csv|tsv|json|jsonl|xlsx|pdf)$/iu.test(path)) continue;
       if (!after || !/^[a-f0-9]{64}$/u.test(after)) {changed.delete(key(path));continue;}
-      if (before!==after) changed.set(key(path),{path,sha256:after,projectWrite:m.id});
+      if (before!==after) changed.set(key(path),{path,sha256:after,projectWrite:m.id,
+        ...(afterIdentity!==undefined && {identityHash:afterIdentity})});
     }
   }
   return [...changed.values()].filter(({path,sha256})=>required.size ? required.has(key(path)) : verified.get(key(path))===sha256);
@@ -334,7 +340,8 @@ export function archiveIntegratedDocuments(
 ) {
   const version=captureDeliveryVersion(workspace,documents.map(d=>d.path));
   if (!documents.length || version.problems.length || documents.length!==version.files.length ||
-      !documents.every(d=>version.files.some(f=>f.path===d.path && f.sha256===d.sha256)))
+      !documents.every(d=>version.files.some(f=>f.path===d.path && f.sha256===d.sha256 &&
+        (d.identityHash===undefined || sha256(f.identity)===d.identityHash))))
     throw Error('项目中的实际文件与终端集成回执不符。');
   return archiveDeliveryVersion(db,{deliveryId:actor.taskId,version:1,requirement:'本轮项目写入'},actor,version)
     .map(file=>({...file,projectWrite:documents.find(d=>d.path===file.path)!.projectWrite}));

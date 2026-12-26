@@ -6,7 +6,8 @@ import {
   textMetrics,
 } from './delivery';
 import { effectiveHandoffVersion, explicitIndexedHandoff, orderedHandoff, ProjectDependencies, type DependencyTicket, type HandoffConfirmation } from './project-dependencies';
-import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
+import { requireIntegratedEdit } from '../tools/project-integration';
+import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, namedDocumentEdit, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
 import { archiveIntegratedDocuments, integratedDocuments, ordinaryPublicationProblem, previewArchivedDelivery, readArchivedDelivery, reviewDeliveryVersion, type DeliveryVersion } from './delivery-evidence';
 import { isArchivedDeliveryVersion } from './delivery-document';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -185,6 +186,8 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   nextProject?: { source:string; destination:string; directory:ProjectCertificate };
   inputWait?: { key: string; authority: number; names: string[] };
   runOutputPaths?: string[];
+  /** Archive evidence only. Never provided as execution instructions or permissions. */
+  runEditTarget?: string;
   /** User specified a chat result only. Model-authored repairs cannot lift this. */
   replyOnly?: boolean;
   integratedOutputIssue?: string;
@@ -1711,6 +1714,7 @@ export class Manager implements HostExtension {
     const owner = this.managerId;
     const authority = owner ? this.projectAuthority(this.host.catalog.get(owner)) : undefined;
     const request = authority?.requestId;
+    if (!revisionOf) t.runEditTarget = undefined;
     // A fresh command ID binds the exact format to the worker's consumption receipt.
     const formatCommand = owner && !t.takeover && origin === 'assistant' && t.formatKind &&
       !t.current && !t.runs.length && !input.requestId && !run && !revisionOf ? randomUUID() : undefined;
@@ -1723,6 +1727,8 @@ export class Manager implements HostExtension {
       if (authority?.authored && !t.deliveryId && !t.creator && t.projectParticipation) {
         const mode=projectReplyMode(authority.authored);
         if (mode) t.replyOnly=mode==='reply' || undefined;
+        if (!t.current && !run && !revisionOf && !t.replyOnly && !t.outputPaths?.length && !t.dependency && !t.nextProject)
+          t.runEditTarget = namedDocumentEdit(authority.authored);
       }
       this.personalDeliveries.quiet(owner, request);
     }
@@ -3001,11 +3007,28 @@ export class Manager implements HostExtension {
     if (!t.current || !t.personalDelivery || t.deliveryId || t.takeover || !t.projectParticipation ||
         t.requiresCapability || t.noTerminal || t.runNoTerminal || !this.managerId ||
         this.decisionTargetExcluded?.(this.managerId,t.sessionId) || !this.projectParticipationCurrent(t.id)) return;
+    const named = !t.runOutputPaths?.length && !t.replyOnly && !t.userRequestEntry &&
+      !current.some(m => m.role==='user' && !m.taskOrigin) ? t.runEditTarget : undefined;
     const documents=integratedDocuments(current,t.runOutputPaths);
-    if (!documents.length) return;
+    // Keep every previously verified deliverable. The fallback adds only the
+    // explicitly named original when it lacks a separate verification receipt.
+    const edited=named && !documents.some(d=>outputPathKey(d.path)===outputPathKey(named))
+      ? integratedDocuments(current,[named])[0] : undefined;
+    if (!documents.length && !edited) return;
     const actor={taskId:t.id,sessionId:t.sessionId,runId:t.current};
     const previous=t.files;
     try {
+      if (edited) {
+        const run = t.runs.find(r=>r.id===t.current && r.sessionId===t.sessionId && r.delegationId===t.delegationId);
+        const user = current.findLast(m=>m.role==='user');
+        const message = current.find(m=>m.id===edited.projectWrite);
+        if (!run || !user || user.at<run.at || !this.hasConsumedWorkInput(t,[user]) || !message?.projectChange ||
+            current.indexOf(message)<=current.indexOf(user))
+          throw Error('无法确认原件的执行轮。');
+        requireIntegratedEdit({recoveryRoot:join(realpathSync.native(this.host.root),'project-recovery',t.sessionId)},
+          t.workspace,message.projectChange,edited.path,user.at,message.at);
+        documents.push(edited);
+      }
       this.host.catalog.atomic(()=>{
         const files=archiveIntegratedDocuments(this.db,t.workspace,actor,documents);
         const added=files.filter(file=>!t.files.some(f=>f.version===file.version));
