@@ -37,6 +37,7 @@ type Props = {
   onNewMatter: () => void;
   onMainChat: () => void;
   onOpenWork: (link: WorkExecutionLink, from: Omit<BoardEntry, 'request'>, current: () => boolean) => Promise<void>;
+  onOpenSource?: (sessionId: string, workspace: string) => void;
   onOpenReport?: (id: string) => void;
   /** A task reference or report to open; each request number is consumed once. */
   entry?: BoardEntry;
@@ -50,7 +51,7 @@ type SnapshotState = BoardSnapshotView & { sourceId: string; path: string; versi
  * re-validates for this owner; nothing is taken from the global snapshot, and a late
  * answer can never land on a newer selection. The linked Work execution is checked afresh.
  */
-export function PersonalTaskBoard({ ownerId, onNewMatter, onMainChat, onOpenWork, onOpenReport, entry }: Props) {
+export function PersonalTaskBoard({ ownerId, onNewMatter, onMainChat, onOpenWork, onOpenSource, onOpenReport, entry }: Props) {
   const [state, dispatch] = useReducer(boardReducer, undefined, initialBoardState);
   const [snapshot, setSnapshot] = useState<SnapshotState>();
   const [entryNotice, setEntryNotice] = useState('');
@@ -411,7 +412,7 @@ export function PersonalTaskBoard({ ownerId, onNewMatter, onMainChat, onOpenWork
         打开主助理对话
       </button>
     </div>
-    <ProjectFollowupSettings key={ownerId} ownerId={ownerId} />
+    <ProjectFollowupSettings key={ownerId} ownerId={ownerId} onOpenSource={onOpenSource} />
     <PersonalCollaborationPanel ownerId={ownerId} onOpenMatter={openDetail} />
     </>
   );

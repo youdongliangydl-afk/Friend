@@ -150,6 +150,7 @@ try {
   const grantPanel = await openAux('项目主动跟进');
   const grant = grantPanel.getByRole('switch', { name: '允许主动跟进 ' + client.workspace, exact: true });
   await grant.waitFor();
+  await grantPanel.getByText(/make build、npm run build 或 npm run check/).waitFor();
   assert.equal(await grant.isChecked(), false);
   assert.deepEqual((await followup()).projects, []);
   await capture('01-read-only.png');
@@ -259,7 +260,18 @@ try {
   await toBoard();
   await openAux('项目主动跟进');
   await page.getByText('需逐次批准构建 · 已修改，待构建复验', { exact: true }).waitFor();
+  const manualRow = publicSteps.locator('details').filter({ hasText: '需逐次批准构建 · 已修改，待构建复验' });
+  await manualRow.locator('summary').click();
+  await manualRow.getByRole('button', { name: '核对文件版本' }).click();
+  await manualRow.getByRole('status').filter({ hasText: '与拟改版本一致' }).waitFor();
+  assert.equal((await followup()).cases.find((row) => row.id === pendingManual.id).verificationId, undefined);
+  assert.deepEqual(readdirSync(verificationRoot), [verified.isolatedVerification.retainedId]);
   await capture('04-followup-permission.png');
+  await manualRow.getByRole('button', { name: '在 Work 打开原会话' }).click();
+  await page.locator(`[data-session-id="${limited}"] button[aria-current="true"]`).waitFor();
+  assert.equal((await view(limited)).messages.filter((m) => m.role === 'user').length, 1);
+  assert.equal((await view(limited)).messages.filter((m) => m.tool === 'run_shell').length, 1);
+  result.checks.push('面板核对仅检查文件，原会话入口不发送消息或复用单次构建授权');
   result.evidence.singleApproval = { session: limited, failureReceipt: limitedFailure.id, state: pendingManual.status };
   result.checks.push('单次人工构建批准仅能运行原命令一次，编辑权限仍可完成修复');
 

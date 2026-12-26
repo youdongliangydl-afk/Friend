@@ -1,6 +1,9 @@
+export type FollowupAction = 'check' | 'retry' | 'stop';
+
 export type ProjectFollowupRequest = { ownerId: string } & (
   | { op: 'read' }
   | { op: 'recent' }
+  | { op: 'case'; caseId: string; token: string; action: FollowupAction }
   | { op: 'project'; sessionId?: string; workspace: string; enabled: boolean }
   | { op: 'pause'; sessionId: string; workspace: string; paused: boolean }
 );
@@ -26,11 +29,19 @@ export interface ProjectFollowupCase {
   at: number;
   reason?: string;
   note?: string;
+  controls?: { token: string; actions: FollowupAction[] };
+  latestFailure?: { id: string; exitCode: number; count: number };
+  previousRepairs?: (NonNullable<ProjectFollowupCase['repair']> & {
+    verificationId?: string;
+    isolatedVerification?: ProjectFollowupCase['isolatedVerification'];
+  })[];
+  checked?: { path: string; hash?: string; matches: 'before' | 'after' | 'other' | 'unknown' };
   repair?: {
     path: string;
     beforeHash: string;
     afterHash: string;
     mode: 'automatic' | 'approved';
+    observedOnly?: boolean;
   };
   verificationId?: string;
   isolatedVerification?: {

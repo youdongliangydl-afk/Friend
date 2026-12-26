@@ -3394,6 +3394,14 @@ function App() {
                   ownerId={ownerId}
                   entry={boardEntry}
                   onOpenWork={openWorkFromBoard}
+                  onOpenSource={(id, workspace) => {
+                    const snapshot = rawSnapshotRef.current;
+                    if (modeRef.current !== 'personal' || personalPageRef.current !== 'board' || snapshot?.assistantId !== ownerId ||
+                      !scopeSnapshot(snapshot, 'work')?.sessions.some((s) => s.id === id && s.workspace === workspace &&
+                        s.kind === 'chat' && !s.archived && !s.temporary && !s.takeover && !s.parentId))
+                      throw Error('原 Work 会话入口已失效，请刷新后核对。');
+                    enterWork(id);
+                  }}
                   onNewMatter={() => {
                     matterSubmit.current = undefined;
                     setNewMatter(true);

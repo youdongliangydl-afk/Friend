@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { FileWriteNotApplied, type FileProposal } from '../contracts';
@@ -9,7 +8,7 @@ import {
   type captureProjectVerification, type verifyProjectBuild,
 } from '../tools/project-integration';
 import { active, type StoredSession } from './catalog';
-import type { ProjectFollowupCase, ProjectFollowupRequest, ProjectFollowupView } from './project-followup-contract';
+import type { FollowupAction, ProjectFollowupCase, ProjectFollowupRequest, ProjectFollowupView } from './project-followup-contract';
 import {
   buildCoordinates, buildFailure, buildReceipt, diagnoseBody, diagnosisResult,
   type BuildFailure, type FollowupPatch,
@@ -18,7 +17,11 @@ import type { Message, Pending } from './shared';
 
 type Grant = { owner: string; workspace: string; generation: string; identity: string };
 type Source = { id: string; owner: string; workspace: string; generation: string; paused: number };
-type Case = Omit<ProjectFollowupCase, 'sourceTitle'> & {
+type Case = Omit<ProjectFollowupCase, 'sourceTitle' | 'controls'> & {
+  revision?: string;
+  retry?: boolean;
+  restoreDiagnosis?: boolean;
+  lastFailure?: BuildFailure;
   owner: string;
   generation: string;
   failure: BuildFailure;
@@ -38,7 +41,7 @@ type BuildStart = {
   command: string;
   cwd: string;
   commandText?: string;
-  verification?: { id: string; version: string };
+  incident?: { id: string; version: string; repairMatches: boolean };
   proof?: BuildProof;
 };
 type DecisionResponse = { kind: 'choice'; choiceId: string } | { kind: 'reject' } | { kind: 'supplement'; text: string };
@@ -74,12 +77,14 @@ type Host = {
   };
 };
 
-const activeStatuses = ['queued', 'diagnosing', 'waiting', 'approval', 'applying', 'verifying'];
+const activeStatuses = ['queued', 'diagnosing', 'waiting', 'approval', 'applying', 'verifying', 'conflict'];
 const id = (value: unknown): value is string => typeof value === 'string' && /^[\w:-]{1,160}$/.test(value);
 function parseRequest(raw: unknown): ProjectFollowupRequest {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('主动跟进操作无效。');
   const a = raw as Partial<ProjectFollowupRequest>;
   if (id(a.ownerId) && (a.op === 'read' || a.op === 'recent') && Object.keys(a).length === 2) return a as ProjectFollowupRequest;
+  if (a.op === 'case' && id(a.ownerId) && id(a.caseId) && id(a.token) &&
+    (a.action === 'check' || a.action === 'retry' || a.action === 'stop') && Object.keys(a).length === 5) return a as ProjectFollowupRequest;
   if (
     id(a.ownerId) && (a.op === 'project' || a.op === 'pause') &&
     typeof a.workspace === 'string' && a.workspace.length <= 4096 && !a.workspace.includes('\0') &&
@@ -111,15 +116,38 @@ function fileHash(workspace: string, path: string): string | undefined {
   catch { return undefined; }
 }
 
-function buildVersion(workspace: string, path: string, hash: string): string | undefined {
-  try {
-    const files = new WorkspaceFiles(workspace);
-    if (files.readText(path).hash !== hash) return;
-    const info = statSync(files.target(path), { bigint: true });
-    return [info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(':');
-  } catch {
-    return;
+function evidenceHashes(session: StoredSession, failure: BuildFailure): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  for (const path of new Set([...failure.locations.map((entry) => entry.path), ...failure.configuration])) {
+    if (session.readFiles && !session.readFiles.includes(path)) continue;
+    const hash = fileHash(session.workspace, path);
+    if (hash) hashes[path] = hash;
   }
+  return hashes;
+}
+
+// Original Work builds have no isolated snapshot. Bind the receipt to the known inputs
+// without reading unrelated files, and distinguish a later user fix from our own edit.
+function buildVersion(item: Case) {
+  const files = new WorkspaceFiles(item.workspace);
+  const paths = new Set(Object.keys(item.initialHashes));
+  if (item.repair) paths.add(item.repair.path);
+  let repairMatches = !!item.repair;
+  const versions = [...paths].map((path) => {
+    try {
+      const snapshot = files.readVersionedSnapshot(path, 512 * 1024);
+      const expected = path === item.repair?.path ? item.repair.afterHash : item.initialHashes[path];
+      if (snapshot.hash !== expected) repairMatches = false;
+      return [path, snapshot.identity, snapshot.hash];
+    } catch { repairMatches = false; return [path, null]; }
+  });
+  return { id: item.id, version: JSON.stringify(versions), repairMatches };
+}
+
+function patchCurrent(item: Case): boolean {
+  const patch = item.patch;
+  return !!patch && fileHash(item.workspace, patch.path) === patch.hash &&
+    Object.entries(item.initialHashes).every(([path, hash]) => path === patch.path || fileHash(item.workspace, path) === hash);
 }
 
 function smallLocatedEdit(item: Case, patch: FollowupPatch, before: string): boolean {
@@ -135,6 +163,8 @@ function smallLocatedEdit(item: Case, patch: FollowupPatch, before: string): boo
 
 export class ProjectFollowupService {
   private closed = false;
+  private readonly controls = new Map<string, string>();
+  private idleCheck?: NodeJS.Timeout;
   private timer?: NodeJS.Immediate;
   private readonly applying = new Map<string, AbortController>();
   private readonly repairProofs = new Map<string, BuildProof>();
@@ -159,6 +189,7 @@ export class ProjectFollowupService {
       CREATE INDEX IF NOT EXISTS pi_project_followup_case_owner ON pi_project_followup_case(owner,at);
     `);
     for (const item of this.casesWhere("json_extract(data,'$.status') IN ('queued','diagnosing','applying')")) {
+      if (item.status === 'diagnosing') item.restoreDiagnosis = true;
       this.save(item, 'interrupted', '重启后需核对上一轮诊断或编辑记录。');
     }
     // A completed diagnosis can be displayed again; an unstarted auto-edit is not replayed.
@@ -197,9 +228,12 @@ export class ProjectFollowupService {
 
   private current(item: Case): StoredSession | undefined {
     const enrolled = this.source(item.sourceId);
-    if (enrolled?.generation !== item.generation || enrolled.paused) return;
+    if (!enrolled || enrolled.generation !== item.generation || enrolled.paused ||
+      enrolled.owner !== item.owner || enrolled.workspace !== item.workspace ||
+      (item.diagnosticId && this.host.excluded(item.owner, item.diagnosticId))) return;
     const session = this.authority(enrolled);
-    if (diagnosable(session)) return session;
+    if (diagnosable(session) && Object.keys(item.initialHashes).every((path) =>
+      !session.readFiles || session.readFiles.includes(path))) return session;
   }
 
   enroll(session: StoredSession) {
@@ -223,7 +257,9 @@ export class ProjectFollowupService {
     const request = parseRequest(raw);
     const owner = this.host.owner();
     if (this.closed || !owner || request.ownerId !== owner) throw Error('请在当前已启用的个人助理中操作。');
-    if (request.op === 'project' && !request.enabled) {
+    if (request.op === 'case') {
+      this.act(owner, request.caseId, request.token, request.action);
+    } else if (request.op === 'project' && !request.enabled) {
       this.db.prepare('DELETE FROM pi_project_followup_grant WHERE owner=? AND workspace=?').run(owner, request.workspace);
       this.invalidate();
       this.host.changed();
@@ -247,7 +283,8 @@ export class ProjectFollowupService {
       this.host.changed();
     }
 
-    const sources = request.op === 'recent' ? [] :
+    const recent = request.op === 'recent' || request.op === 'case';
+    const sources = recent ? [] :
       (this.db.prepare('SELECT * FROM pi_project_followup_source WHERE owner=?').all(owner) as Source[])
       .filter((candidate) => this.authority(candidate))
       .map(({ id: sessionId, paused }) => ({ id: sessionId, paused: !!paused }));
@@ -256,19 +293,110 @@ export class ProjectFollowupService {
       const enrolled = this.source(item.sourceId);
       const source = this.authority(enrolled);
       if (!source || enrolled?.generation !== item.generation || item.status === 'cancelled') continue;
-      const { owner: _owner, generation, failure, initialHashes, patch, intent, verificationApproval, ...view } = item;
-      cases.push({ ...view, sourceTitle: source.title });
+      if ((item.diagnosticId && this.host.excluded(owner, item.diagnosticId)) || source.disabledTools?.includes('read') ||
+        (source.readFiles && Object.keys(item.initialHashes).some((path) => !source.readFiles!.includes(path)))) continue;
+      const { owner: _owner, generation, failure, initialHashes, patch, intent, verificationApproval,
+        revision, retry, lastFailure, restoreDiagnosis, ...view } = item;
+      // Keep the original Work link available when a session itself is interrupted.
+      // A link does not authorize a retry. act() always checks the live source again.
+      const actions = diagnosable(source) ? this.actions(item) : [];
+      cases.push({ ...view, sourceTitle: source.title,
+        ...(!enrolled.paused && { controls: { token: this.token(item), actions } }) });
     }
-    if (request.op === 'recent') {
+    if (recent) {
       // A collapsed board needs no list of other conversations or grant candidates.
-      const active = (item:ProjectFollowupCase) => Number(activeStatuses.includes(item.status));
-      cases.sort((a,b) => active(b)-active(a) || b.at-a.at);
-      return {ownerId:owner,projects:[],targets:[],sources:[],cases:cases.slice(0,3)};
+      const priority = (item: ProjectFollowupCase) => activeStatuses.includes(item.status) ? 2 :
+        ['interrupted', 'verification-failed', 'applied', 'diagnosed'].includes(item.status) ? 1 : 0;
+      cases.sort((a, b) => priority(b) - priority(a) || b.at - a.at);
+      return { ownerId: owner, projects: [], targets: [], sources: [], cases: cases.slice(0, 3) };
     }
     const targets = [...this.host.sessions()]
       .filter((session) => ordinary(session) && !this.host.excluded(owner, session.id))
       .map(({ id: candidateId, workspace, title }) => ({ id: candidateId, workspace, title }));
     return { ownerId: owner, projects: this.authorizedProjects(owner), targets, sources, cases };
+  }
+
+  private token(item: Case) {
+    const token = this.controls.get(item.id) ?? randomUUID();
+    this.controls.set(item.id, token);
+    return token;
+  }
+
+  private actions(item: Case): FollowupAction[] {
+    switch (item.status) {
+      case 'queued': case 'diagnosing': return ['stop'];
+      case 'waiting': case 'applied': return ['check', 'stop'];
+      case 'diagnosed': case 'interrupted': case 'verification-failed':
+        return [
+          ...(item.patch || item.repair || item.intent ? ['check' as const] : []),
+          ...(!item.intent || item.repair ? ['retry' as const] : []), 'stop',
+        ];
+      case 'declined': return ['retry'];
+      case 'verified': return item.repair ? ['check'] : [];
+      default: return [];
+    }
+  }
+
+  private act(owner: string, id: string, token: string, action: FollowupAction) {
+    const item = this.case(id);
+    const source = item && this.current(item);
+    if (!item || !source || item.owner !== owner || this.controls.get(item.id) !== token || !this.actions(item).includes(action))
+      throw Error('这条跟进已变化，请刷新后核对。');
+    if (action === 'stop') this.cancel(item, 'declined');
+    else if (action === 'retry') this.retry(item, source);
+    else this.checkFile(item, source);
+    this.wake();
+  }
+
+  private retry(item: Case, source: StoredSession) {
+    const diagnosis = item.diagnosticId && this.host.session(item.diagnosticId);
+    if (diagnosis && active(diagnosis)) throw Error('上次排查仍在运行，请稍后核对。');
+    this.discardBuildProof(item.id);
+    if (item.repair) (item.previousRepairs ??= []).push({
+      ...item.repair, verificationId: item.verificationId, isolatedVerification: item.isolatedVerification,
+    });
+    // Re-diagnose only from a real failure and fresh scoped reads. Neither an earlier
+    // edit approval nor an automatic build policy proof transfers to this attempt.
+    item.failure = item.lastFailure ?? item.failure;
+    item.initialHashes = evidenceHashes(source, item.failure);
+    item.retry = true;
+    delete item.restoreDiagnosis;
+    delete item.diagnosticId;
+    delete item.diagnosticReplyId;
+    delete item.diagnosticReadId;
+    delete item.reason;
+    delete item.patch;
+    delete item.intent;
+    delete item.checked;
+    delete item.repair;
+    delete item.verificationApproval;
+    delete item.verificationId;
+    delete item.isolatedVerification;
+    this.save(item, 'queued');
+  }
+
+  private checkFile(item: Case, source: StoredSession) {
+    const edit = item.repair ?? item.intent;
+    const path = edit?.path ?? item.patch?.path;
+    if (!path || (source.readFiles && !source.readFiles.includes(path))) throw Error('没有可核对的文件。');
+    const hash = fileHash(item.workspace, path);
+    const matches = !hash ? 'unknown' : hash === edit?.afterHash ? 'after' :
+      hash === (edit?.beforeHash ?? item.patch?.hash) ? 'before' : 'other';
+    item.checked = { path, hash, matches };
+    if (item.status === 'verified') return this.save(item, 'verified', '构建回执仅对应当时版本。');
+    if (matches === 'unknown') return this.save(item, item.status, '无法读取原文件，未执行修改或构建。');
+    if (matches === 'after' && edit) {
+      if (!item.repair) {
+        item.repair = { ...edit, observedOnly: true };
+        return this.save(item, 'applied', '文件与拟改版本一致，写入来源未知。没有重放修改，仍需构建复验。');
+      }
+      return this.save(item, item.status, item.note);
+    }
+    if (item.repair || matches !== 'before' || !item.patch)
+      return this.save(item, 'conflict', '当前文件和拟改版本不一致，未覆盖已有改动。');
+    if (item.status === 'waiting') return this.save(item, 'waiting', '文件仍与诊断一致，项目空闲后继续。');
+    if (!this.host.canEdit(source)) return this.save(item, 'diagnosed', '原会话仅允许排查，未修改文件。');
+    this.save(item, 'approval', '当前文件与修改前一致，需要重新确认修改。');
   }
 
   private casesWhere(where: string, ...args: (string | number)[]): Case[] {
@@ -281,6 +409,8 @@ export class ProjectFollowupService {
   }
 
   private save(item: Case, status: Case['status'], note?: string) {
+    this.controls.delete(item.id);
+    item.revision = randomUUID();
     item.status = status;
     item.note = note;
     if (['diagnosed', 'declined', 'conflict', 'cancelled', 'interrupted', 'recovered'].includes(status))
@@ -289,8 +419,10 @@ export class ProjectFollowupService {
     this.host.changed();
   }
 
-  private latest(source: Source): Case | undefined {
-    return this.casesWhere('source=? AND generation=? ORDER BY at DESC,rowid DESC LIMIT 1', source.id, source.generation)[0];
+  private latest(source: Source, build: { command: string; cwd: string }): Case | undefined {
+    return this.casesWhere(`source=? AND generation=? AND json_extract(data,'$.command')=?
+      AND json_extract(data,'$.cwd')=? ORDER BY at DESC,rowid DESC LIMIT 1`,
+      source.id, source.generation, build.command, build.cwd)[0];
   }
 
   /** Called only for a durable, approved policy decision issued for this exact original tool call. */
@@ -300,7 +432,7 @@ export class ProjectFollowupService {
     const started = this.builds.get(session.id + '\0' + approval.callId);
     const source = this.source(session.id);
     if (
-      !started || started.proof || started.verification || started.requestId !== requestId || !source || source.paused ||
+      !started || started.proof || started.incident || started.requestId !== requestId || !source || source.paused ||
       started.source.generation !== source.generation || !this.authority(source) ||
       approval.detail !== started.commandText || !supportsIsolatedBuild(approval.detail) ||
       approval.target !== resolve(session.workspace, started.cwd)
@@ -333,14 +465,12 @@ export class ProjectFollowupService {
     }
     const source = this.source(session.id);
     if (!source || source.paused || !diagnosable(session) || !this.authority(source)) return;
-    const previous = this.latest(source);
-    const sameBuild = previous?.command === coordinates.command && previous.cwd === coordinates.cwd;
     if (started || !id(coordinates.callId) || !requestId) return;
     const run: BuildStart = { source, requestId, ...coordinates, commandText: message.command };
-    if (sameBuild && previous.repair && ['applied', 'verifying', 'verification-failed'].includes(previous.status)) {
+    const previous = this.latest(source, coordinates);
+    if (previous && !['verified', 'recovered', 'cancelled'].includes(previous.status) && this.current(previous)) {
       if (previous.status === 'verifying') this.leaveVerification(previous, '原会话已开始构建，等待原会话回执。');
-      const version = buildVersion(previous.workspace, previous.repair.path, previous.repair.afterHash);
-      if (version) run.verification = { id: previous.id, version };
+      run.incident = buildVersion(previous);
     }
     this.builds.set(key, run);
   }
@@ -355,35 +485,39 @@ export class ProjectFollowupService {
       started.command !== coordinates.command || started.cwd !== coordinates.cwd) return;
     const receipt = buildReceipt(message);
     if (!receipt) return;
-    const previous = this.latest(source);
-    const sameBuild = previous?.command === coordinates.command && previous.cwd === coordinates.cwd;
-    if (sameBuild && previous.repair && started.verification?.id === previous.id &&
-      ['applied', 'verification-failed'].includes(previous.status)) {
-      if (buildVersion(previous.workspace, previous.repair.path, previous.repair.afterHash) === started.verification.version) {
-        previous.verificationId = message.id;
-        this.save(previous, receipt.exitCode === 0 ? 'verified' : 'verification-failed');
-      } else {
-        this.save(previous, 'conflict', '重新构建期间文件版本已变化，需重新核对。');
-      }
-      return;
-    }
-    if (receipt.exitCode === 0) {
-      if (sameBuild && !previous.repair && !['recovered', 'verified', 'cancelled'].includes(previous.status)) {
-        previous.verificationId = message.id;
-        this.cancel(previous, 'recovered');
-      }
-      return;
-    }
-    // Repeated failures in the same incident do not create more helper sessions.
-    if (previous && !['verified', 'recovered', 'cancelled'].includes(previous.status)) return;
     if (!id(receipt.id) || !id(receipt.callId)) return;
-    const failure = buildFailure(receipt, message, session.workspace);
-    const initialHashes: Record<string, string> = {};
-    for (const path of new Set([...failure.locations.map((entry) => entry.path), ...failure.configuration])) {
-      if (session.readFiles && !session.readFiles.includes(path)) continue;
-      const hash = fileHash(session.workspace, path);
-      if (hash) initialHashes[path] = hash;
+    const previous = this.latest(source, coordinates);
+    if (started.incident) {
+      if (!previous || started.incident.id !== previous.id || !this.current(previous) ||
+        ['verified', 'recovered', 'cancelled', 'applying'].includes(previous.status)) return;
+      if (started.incident.version !== buildVersion(previous).version) {
+        if (previous.status !== 'declined' && (previous.repair || previous.patch)) this.save(previous, 'conflict', '构建期间相关文件已变化，未采用这次回执。');
+        return;
+      }
+      if (receipt.exitCode === 0) {
+        previous.verificationId = message.id;
+        if (started.incident.repairMatches && previous.repair) this.save(previous, 'verified');
+        else this.cancel(previous, 'recovered');
+        return;
+      }
+      if (previous.status === 'declined') return;
+      if (previous.failureId === receipt.id || previous.latestFailure?.id === receipt.id) return;
+      previous.lastFailure = buildFailure(receipt, message, session.workspace);
+      previous.latestFailure = { id: receipt.id, exitCode: receipt.exitCode, count: (previous.latestFailure?.count ?? 1) + 1 };
+      if (previous.repair && started.incident.repairMatches) {
+        previous.verificationId = message.id;
+        this.save(previous, 'verification-failed', '原会话复验仍失败，未重复派工。');
+      } else if (previous.repair) {
+        this.save(previous, 'conflict', '修复后的文件已另改，最新构建仍失败。');
+      } else {
+        this.save(previous, previous.status, previous.note);
+      }
+      return;
     }
+    // Concurrent starts or a late result cannot create another helper for an open incident.
+    if (receipt.exitCode === 0 || (previous && !['verified', 'recovered', 'cancelled'].includes(previous.status))) return;
+    const failure = buildFailure(receipt, message, session.workspace);
+    const initialHashes = evidenceHashes(session, failure);
     const item: Case = {
       id: randomUUID(), owner: source.owner, generation: source.generation, sourceId: source.id,
       workspace: source.workspace, failureId: receipt.id, command: receipt.command, cwd: receipt.cwd,
@@ -423,8 +557,8 @@ export class ProjectFollowupService {
     item.diagnosticReplyId = reply.id;
     const { reason, patch } = diagnosisResult(reply.text);
     item.reason = reason;
-    if (!patch || !item.failure.locations.some((location) => location.path === patch.path) || !this.host.canEdit(source))
-      return this.save(item, 'diagnosed');
+    if (!patch || !item.failure.locations.some((location) => location.path === patch.path))
+      return this.save(item, 'diagnosed', '没有可安全应用的修改，未改动项目。');
     const receipt = messages.findLast((message) => message.role === 'tool' && message.tool === 'read' &&
       !message.running && !message.error && !message.priorWorkspace && message.file === patch.path &&
       typeof message.hash === 'string' && /^[a-f0-9]{64}$/.test(message.hash));
@@ -432,19 +566,29 @@ export class ProjectFollowupService {
       return this.save(item, 'diagnosed', '补丁缺少相关源文件的读取依据。');
     item.diagnosticReadId = receipt.id;
     item.patch = { ...patch, hash: receipt.hash! };
+    if (!this.host.canEdit(source))
+      return this.save(item, 'diagnosed', '原会话仅允许排查。可在 Work 自行修复并复验，或在原权限允许编辑后核对建议。');
+    if (item.retry || item.status === 'interrupted')
+      return this.save(item, 'approval', '已按当前文件核对建议，需确认后才会修改。');
     this.save(item, 'waiting');
   }
 
-  private cancel(item: Case, status: 'cancelled' | 'recovered' = 'cancelled') {
+  private cancel(item: Case, status: 'cancelled' | 'recovered' | 'declined' = 'cancelled') {
     this.applying.get(item.id)?.abort();
     this.discardBuildProof(item.id);
     this.save(item, status);
     const diagnosis = item.diagnosticId ? this.host.session(item.diagnosticId) : undefined;
-    if (diagnosis && active(diagnosis)) this.host.stop(diagnosis.id);
+    if (diagnosis?.projectDiagnosis && active(diagnosis)) this.host.stop(diagnosis.id);
   }
 
   invalidate() {
     if (this.closed) return;
+    for (const id of this.controls.keys()) {
+      const item = this.case(id);
+      const source = item && this.source(item.sourceId);
+      if (!source || source.paused || !this.authority(source) || source.generation !== item?.generation ||
+        (item.diagnosticId && this.host.excluded(item.owner, item.diagnosticId))) this.controls.delete(id);
+    }
     for (const [key, build] of this.builds) {
       const source = this.source(build.source.id);
       const session = this.authority(source);
@@ -463,9 +607,9 @@ export class ProjectFollowupService {
           this.leaveVerification(item, '会话状态或授权已变化，待在原项目复验。');
         continue;
       }
-      if (!source || (item.diagnosticId && this.host.excluded(item.owner, item.diagnosticId))) {
+      if (!source) {
         this.cancel(item);
-      } else if (item.patch && !this.host.canEdit(source)) {
+      } else if (item.status !== 'conflict' && item.patch && !this.host.canEdit(source)) {
         this.applying.get(item.id)?.abort();
         this.discardBuildProof(item.id);
         this.save(item, 'diagnosed', '原会话的当前权限仅允许排查。');
@@ -489,21 +633,49 @@ export class ProjectFollowupService {
     this.invalidate();
     const owner = this.host.owner();
     if (!owner) return;
-    for (const item of this.casesWhere("owner=? AND json_extract(data,'$.status') IN ('queued','waiting','approval') ORDER BY at", owner)) {
+    for (const item of this.casesWhere(`owner=? AND (json_extract(data,'$.status') IN ('queued','waiting','approval','conflict')
+      OR (json_extract(data,'$.status')='interrupted' AND json_extract(data,'$.checked') IS NULL
+        AND (json_extract(data,'$.intent') IS NOT NULL OR json_extract(data,'$.restoreDiagnosis')=1))) ORDER BY at`, owner)) {
+      // Another event can settle, pause or resolve a later row while we await an edit.
+      if (this.closed) return;
+      if (this.case(item.id)?.revision !== item.revision) continue;
       const source = this.current(item);
       if (!source) continue;
-      if (item.status === 'queued') {
+      if (item.restoreDiagnosis) {
+        delete item.restoreDiagnosis;
+        const diagnosis = item.diagnosticId && this.host.session(item.diagnosticId);
+        if (diagnosis && diagnosis.projectDiagnosis && diagnosis.workspace === item.workspace && diagnosis.status === 'idle') {
+          try { this.collect(item, diagnosis); }
+          catch { this.save(item, 'interrupted', '排查回执无法核实，未重新派工。'); }
+        } else this.save(item, 'interrupted', '排查没有完整回执，未重新派工。');
+      } else if (item.status === 'interrupted') {
+        this.checkFile(item, source);
+      } else if (item.status === 'queued') {
         try {
           // Persist the diagnosis session and its link before sending model input.
           item.diagnosticId = this.host.open(source, Object.keys(item.initialHashes));
           this.save(item, 'diagnosing');
-          this.host.launch(item.diagnosticId, 'followup:' + item.id, diagnoseBody(item.failure));
+          this.host.launch(item.diagnosticId, 'followup:' + (item.retry ? randomUUID() : item.id), diagnoseBody(item.failure));
         } catch {
           this.save(item, 'interrupted', '排查会话未能启动，需检查原记录。');
         }
+      } else if (item.status === 'conflict') {
+        this.publishConflict(item, source);
+      } else if (item.status === 'waiting' && (source.status !== 'idle' || !this.host.readyToEdit(source))) {
+        // A busy project can still change or recover. Avoid reading or asking about an intermediate edit.
+        if (!this.idleCheck) {
+          this.idleCheck = setTimeout(() => {
+            this.idleCheck = undefined;
+            this.wake();
+          }, 3000);
+          this.idleCheck.unref();
+        }
+      } else if (item.patch && !patchCurrent(item)) {
+        this.save(item, 'conflict', '诊断后文件已变化，旧建议已失效。');
+        this.publishConflict(item, source);
       } else if (item.status === 'approval') {
         this.publish(item, source);
-      } else if (source.status === 'idle' && this.host.readyToEdit(source)) {
+      } else {
         if (!this.host.canEdit(source) || !item.patch) {
           this.discardBuildProof(item.id);
           this.save(item, 'diagnosed');
@@ -523,24 +695,56 @@ export class ProjectFollowupService {
     }
   }
 
+  private publishConflict(item: Case, source: StoredSession) {
+    const live = () => {
+      if (this.closed) return;
+      const candidate = this.case(item.id);
+      if (candidate?.status === 'conflict' && candidate.revision === item.revision && this.current(candidate)) return candidate;
+    };
+    this.host.decide({
+      ownerId: item.owner,
+      key: 'project-followup:conflict:' + (item.revision ?? item.id),
+      title: source.title.slice(0, 730) + ' · 构建版本冲突',
+      detail: [item.workspace, item.command, item.repair?.path ?? item.patch?.path, item.note,
+        '不会覆盖现有文件。重新排查只读取相关文件，修改前需再次确认。'].filter(Boolean).join('\n'),
+      choices: [{ id: 'retry', label: '按当前文件重新排查' }, { id: 'keep', label: '保留现状，停止本次跟进' }],
+      current: () => !!live(),
+      resolve: async (response) => {
+        const candidate = live();
+        if (!candidate) throw Error('构建版本决定已失效。');
+        if (response.kind === 'choice' && response.choiceId === 'retry') this.retry(candidate, this.current(candidate)!);
+        else if (response.kind === 'reject' || (response.kind === 'choice' && response.choiceId === 'keep'))
+          this.cancel(candidate, 'declined');
+        else throw Error('请使用当前核对选项。');
+        this.wake();
+      },
+    });
+  }
+
   private publish(item: Case, source: StoredSession) {
     if (!item.patch || !this.host.canEdit(source)) return;
     const { path, oldText, newText } = item.patch;
     this.host.decide({
       ownerId: item.owner,
-      key: 'project-followup:' + item.id,
-      title: source.title + ' · 构建修复',
-      detail: [item.reason, '文件 ' + path, '当前片段\n' + oldText, '拟改为\n' + newText].filter(Boolean).join('\n\n'),
+      key: 'project-followup:' + (item.revision ?? item.id),
+      title: source.title.slice(0, 730) + ' · 构建修复',
+      detail: [item.workspace.slice(0, 2000), item.command, item.note, item.reason, '文件 ' + path, '当前片段\n' + oldText, '拟改为\n' + newText].filter(Boolean).join('\n\n'),
       choices: [{ id: 'apply', label: '应用此修改' }, { id: 'keep', label: '保留诊断' }],
       current: () => {
         if (this.closed) return false;
         const candidate = this.case(item.id);
         const current = candidate && this.current(candidate);
-        return candidate?.status === 'approval' && !!current && this.host.canEdit(current);
+        if (candidate?.status !== 'approval' || candidate.revision !== item.revision || !current || !this.host.canEdit(current))
+          return false;
+        if (patchCurrent(item)) return true;
+        this.save(candidate, 'conflict', '诊断后文件已变化，旧建议已失效。');
+        this.wake();
+        return false;
       },
       resolve: async (response) => {
         const candidate = this.case(item.id);
-        if (candidate?.status !== 'approval' || !this.current(candidate)) throw Error('修复决定已失效。');
+        if (candidate?.status !== 'approval' || candidate.revision !== item.revision || !this.current(candidate))
+          throw Error('修复决定已失效。');
         if (response.kind === 'reject' || (response.kind === 'choice' && response.choiceId === 'keep')) {
           this.discardBuildProof(item.id);
           this.save(candidate, 'declined');
@@ -633,6 +837,7 @@ export class ProjectFollowupService {
     this.applying.set(id, control);
     this.save(item, 'applying');
     let submitted = false;
+    let waitForIdle = false;
     let baseline: ProjectVerificationBaseline | undefined;
     try {
       if (mode === 'automatic') baseline = await this.repairProofs.get(id)?.baseline;
@@ -640,8 +845,11 @@ export class ProjectFollowupService {
       const files = new WorkspaceFiles(item.workspace, {
         beforeRename: () => {
           const current = this.current(item);
-          if (!current || current.status !== 'idle' || !this.host.canEdit(current) || !this.host.readyToEdit(current) ||
-            (mode === 'automatic' && (current.permission === 'ask' || !this.host.clean(item.workspace, patch.path))))
+          if (!current || !this.host.canEdit(current) || !patchCurrent(item)) control.abort();
+          else if (current.status !== 'idle' || !this.host.readyToEdit(current)) {
+            waitForIdle = mode === 'automatic';
+            control.abort();
+          } else if (mode === 'automatic' && (current.permission === 'ask' || !this.host.clean(item.workspace, patch.path)))
             control.abort();
           control.signal.throwIfAborted();
         },
@@ -661,6 +869,7 @@ export class ProjectFollowupService {
         this.publish(item, source);
         return;
       }
+      delete item.checked;
       item.intent = { path: proposal.path, beforeHash: proposal.beforeHash, afterHash: proposal.afterHash, mode };
       this.save(item, 'applying');
       submitted = true;
@@ -669,13 +878,20 @@ export class ProjectFollowupService {
       const persisted = this.case(id);
       if (!persisted) return;
       persisted.repair = { ...item.intent, afterHash: result.hash };
-      this.save(persisted, persisted.status === 'applying' ? 'applied' : persisted.status, persisted.note);
+      const note = !this.repairProofs.has(id) ? (supportsIsolatedBuild(item.command)
+        ? '未取得可沿用的持续构建授权或隔离依据，单次批准不会复用。' : '此命令不支持自动隔离复验。') : undefined;
+      this.save(persisted, persisted.status === 'applying' ? 'applied' : persisted.status, persisted.note ?? note);
     } catch (error) {
       if (this.closed) return;
       const persisted = this.case(id);
       if (persisted?.status !== 'applying') {
         if (mode === 'approved') throw error;
         return;
+      }
+      if (waitForIdle) {
+        // The pre-rename guard rejected the write. No edit was submitted to the filesystem.
+        delete persisted.intent;
+        return this.save(persisted, 'waiting');
       }
       if (control.signal.aborted || error instanceof FileWriteNotApplied) return failConflict();
       if (!submitted) throw error;
@@ -690,9 +906,11 @@ export class ProjectFollowupService {
   close() {
     this.closed = true;
     clearImmediate(this.timer);
+    clearTimeout(this.idleCheck);
     for (const control of this.applying.values()) control.abort();
     for (const build of this.builds.values()) build.proof?.control.abort();
     for (const control of this.repairProofs.values()) control.control.abort();
+    this.controls.clear();
     this.repairProofs.clear();
     this.builds.clear();
   }

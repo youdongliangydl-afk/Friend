@@ -10,6 +10,8 @@ import { WorkspaceFiles } from '../src/tools/files';
 import type { StoredSession } from '../src/pi/catalog';
 import type { Message } from '../src/pi/shared';
 import { ProjectFollowupService, type FollowupDecision } from '../src/pi/project-followup-service';
+import { PersonalDecisionService } from '../src/pi/personal-decision-service';
+import type { FollowupAction, ProjectFollowupCase } from '../src/pi/project-followup-contract';
 import { trackedFileIsClean } from '../src/pi/project-followup-git';
 import { captureProjectVerification, verifyProjectBuild } from '../src/tools/project-integration';
 
@@ -23,7 +25,7 @@ function setup(t: { after(fn: () => void): void }, verification?: VerificationHo
   writeFileSync(join(workspace, path), 'const attempts: number = "3";\n');
   const files = new WorkspaceFiles(workspace);
   let db = new DatabaseSync(database);
-  t.after(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
+  t.after(() => { service.close(); db.close(); rmSync(root, { recursive: true, force: true }); });
   const sessions = new Map<string, StoredSession>();
   const messages = new Map<string, Message[]>();
   const excluded = new Set<string>();
@@ -32,6 +34,7 @@ function setup(t: { after(fn: () => void): void }, verification?: VerificationHo
   const stopped: string[] = [];
   const decisions = new Map<string, FollowupDecision>();
   let owner = 'owner';
+  const board = new PersonalDecisionService((id) => id === owner);
   let clean = true;
   let busy = false;
   let identity = '1:2';
@@ -66,7 +69,7 @@ function setup(t: { after(fn: () => void): void }, verification?: VerificationHo
     stop: (id) => { stopped.push(id); },
     messages: (id) => messages.get(id) ?? [],
     changed() {},
-    decide: (decision) => { decisions.set(decision.key, decision); },
+    decide: (decision) => { decisions.set(decision.key, decision); board.publish(decision); },
     verification,
   }, () => ++clock);
   let service = make();
@@ -110,7 +113,15 @@ function setup(t: { after(fn: () => void): void }, verification?: VerificationHo
   };
   return {
     get service() { return service; }, restart() { service.close(); db.close(); db = new DatabaseSync(database); service = make(); },
-    workspace, path, files, old, create, grant, receipt, trigger, triggerWithPolicy, finish,
+    workspace, path, files, old, create, grant, receipt, trigger, triggerWithPolicy, finish, board, messages,
+    act: (item: ProjectFollowupCase, action: FollowupAction) => service.handle({
+      op: 'case', ownerId: owner, caseId: item.id, token: item.controls?.token, action,
+    }),
+    loseWriteReceipt(id: string) {
+      // Restore the durable point between persisting the write intent and confirming the result.
+      db.prepare(`UPDATE pi_project_followup_case SET data=json_set(json_remove(data,'$.repair'),'$.status','applying')
+        WHERE id=?`).run(id);
+    },
     view: () => service.handle({ op: 'read', ownerId: owner }),
     text: () => readFileSync(join(workspace, path), 'utf8'),
     write: (text: string) => writeFileSync(join(workspace, path), text),
@@ -438,4 +449,272 @@ test('面板折叠摘要只显示获准案件，不返回项目候选或其他�
   assert.deepEqual(read().cases,[]);
   f.switchOwner();
   assert.throws(read);
+});
+
+test('相同构建持续失败只更新同一记录，另一命令或目录的构建独立跟进', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work', { status: 'running' });
+  for (let i = 1; i <= 5; i++) h.trigger(source, h.receipt('repeat-' + i));
+  h.trigger(source, h.receipt('check', { command: 'npm run check' }));
+  h.trigger(source, h.receipt('subdir', { cwd: 'sub' }));
+  await h.service.advance();
+  await h.service.advance();
+  assert.equal(h.launched.length, 3);
+  const first = h.view().cases.find((row) => row.failureId === 'repeat-1')!;
+  assert.deepEqual(first.latestFailure, { id: 'repeat-5', exitCode: 2, count: 5 });
+  assert.equal('lastFailure' in first, false);
+  h.trigger(source, h.receipt('fixed', { exitCode: 0, outcome: 'ok', error: false }));
+  assert.equal(h.view().cases.find((row) => row.id === first.id)?.status, 'recovered');
+  assert.equal(h.view().cases.filter((row) => row.status === 'diagnosing').length, 2);
+  assert.equal(source.status, 'running');
+  assert.deepEqual(h.stopped, []);
+});
+
+test('等待时只核对文件，停止只影响本次跟进，重复或伪造操作全部失效', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work', { status: 'running' });
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  const waiting = h.view().cases[0]!;
+  assert.equal(waiting.status, 'waiting');
+  assert.throws(() => h.act(waiting, 'retry'));
+  assert.throws(() => h.service.handle({ op: 'case', caseId: waiting.id, token: waiting.controls!.token,
+    ownerId: 'owner', action: 'check', path: '../other' }));
+  const checked = h.act(waiting, 'check');
+  assert.deepEqual(checked.targets, []);
+  assert.equal(checked.cases[0]?.checked?.matches, 'before');
+  assert.throws(() => h.act(waiting, 'stop'));
+  h.act(checked.cases[0]!, 'stop');
+  assert.throws(() => h.act(checked.cases[0]!, 'stop'));
+  assert.equal(source.status, 'running');
+  source.status = 'idle';
+  h.service.settled(source);
+  await h.service.advance();
+  assert.equal(h.view().cases[0]?.status, 'declined');
+  assert.match(h.text(), /"3"/);
+  assert.deepEqual(h.stopped, []);
+  assert.equal(h.board.count('owner'), 0);
+});
+
+test('重启后不重放诊断，面板显式继续只排查一次，修订经统一待办核对', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  h.restart();
+  await h.service.advance();
+  const interrupted = h.view().cases[0]!;
+  assert.equal(h.launched.length, 1);
+  assert.ok(interrupted.controls?.actions.includes('retry'));
+  h.restart();
+  assert.throws(() => h.act(interrupted, 'retry'));
+  const current = h.view().cases[0]!;
+  h.act(current, 'retry');
+  assert.throws(() => h.act(current, 'retry'));
+  await h.service.advance();
+  assert.equal(h.launched.length, 2);
+  assert.equal(h.view().cases.length, 1);
+  await h.finish();
+  await h.service.advance();
+  assert.equal(h.board.count('owner'), 1);
+  assert.match(h.text(), /"3"/);
+  const decision = h.board.pending('owner')[0]!;
+  const submit = () => h.board.resolve('owner', decision.id, decision.token, { kind: 'choice', choiceId: 'apply' });
+  const settled = await Promise.allSettled([submit(), submit()]);
+  assert.equal(settled.filter((entry) => entry.status === 'fulfilled').length, 1);
+  assert.equal(h.board.count('owner'), 0);
+  assert.equal(h.view().cases[0]?.repair?.mode, 'approved');
+  assert.equal(h.text(), 'const attempts: number = 3;\n');
+});
+
+test('重启前只读排查已留下最终答复，从该会话恢复建议，不重发或自行写入', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  h.messages.set(h.opened[0]!, [
+    { id: 'read', at: 1, role: 'tool', tool: 'read', file: h.path, hash: h.files.readText(h.path).hash, text: '' },
+    { id: 'reply', at: 2, role: 'assistant', finalAnswer: true, text: JSON.stringify({
+      reason: '类型不匹配', patch: { path: h.path, oldText: '"3"', newText: '3' },
+    }) },
+  ]);
+  h.restart();
+  await h.service.advance();
+  await h.service.advance();
+  assert.equal(h.view().cases[0]?.diagnosticReplyId, 'reply');
+  assert.equal(h.board.count('owner'), 1);
+  assert.match(h.text(), /"3"/);
+  assert.equal(h.launched.length, 1);
+});
+
+for (const disk of ['after', 'before', 'other'] as const) {
+  test('重启核对写入意图，磁盘版本 ' + disk + ' 不得重写或伪造成功', async (t) => {
+    const h = setup(t);
+    h.grant();
+    const source = h.create('work');
+    const original = h.text();
+    h.trigger(source, h.receipt());
+    await h.service.advance();
+    await h.finish();
+    const applied = h.view().cases[0]!;
+    h.loseWriteReceipt(applied.id);
+    if (disk === 'before') h.write(original);
+    if (disk === 'other') h.write('用户保留的版本\n');
+    const saved = h.text();
+    h.restart();
+    await h.service.advance();
+    await h.service.advance();
+    const item = h.view().cases[0]!;
+    assert.equal(item.checked?.matches, disk);
+    assert.equal(item.status, disk === 'after' ? 'applied' : disk === 'before' ? 'approval' : 'conflict');
+    assert.equal(item.repair?.observedOnly, disk === 'after' ? true : undefined);
+    assert.equal(item.verificationId, undefined);
+    assert.equal(h.board.count('owner'), disk === 'after' ? 0 : 1);
+    assert.equal(h.launched.length, 1);
+    assert.equal(h.text(), saved);
+    assert.throws(() => h.act(applied, 'check'));
+  });
+}
+
+test('原权限仅允许排查，核对不提权，原会话后来允许编辑也不能自行补写', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('restricted', { disabledTools: ['edit'] });
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  const item = h.view().cases[0]!;
+  assert.match(item.note!, /仅允许排查/);
+  h.act(item, 'check');
+  assert.equal(h.board.count('owner'), 0);
+  assert.deepEqual(source.disabledTools, ['edit']);
+  delete source.disabledTools;
+  await h.service.advance();
+  assert.equal(h.board.count('owner'), 0);
+  h.act(h.view().cases[0]!, 'check');
+  await h.service.advance();
+  assert.equal(h.board.count('owner'), 1);
+  assert.match(h.text(), /"3"/);
+  h.grant(false);
+  assert.equal(h.board.count('owner'), 0);
+  assert.deepEqual(h.view().cases, []);
+});
+
+test('复验连续失败不派工，手动重新排查保留此前修订，撤权使旧面板按钮失效', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  for (let i = 1; i <= 3; i++) h.trigger(source, h.receipt('failed-' + i));
+  await h.service.advance();
+  const failed = h.view().cases[0]!;
+  assert.equal(failed.status, 'verification-failed');
+  assert.equal(failed.latestFailure?.count, 4);
+  assert.equal(h.launched.length, 1);
+  h.service.pause(source.id);
+  h.service.handle({ op: 'pause', ownerId: 'owner', sessionId: source.id, workspace: h.workspace, paused: false });
+  assert.throws(() => h.act(failed, 'retry'));
+  h.act(h.view().cases[0]!, 'retry');
+  await h.service.advance();
+  assert.equal(h.launched.length, 2);
+  const prior = h.view().cases[0]?.previousRepairs?.[0];
+  assert.equal(prior?.afterHash, failed.repair?.afterHash);
+  assert.equal(prior?.verificationId, 'failed-3');
+  const diagnosing = h.view().cases[0]!;
+  h.grant(false);
+  h.grant();
+  assert.throws(() => h.act(diagnosing, 'stop'));
+  assert.deepEqual(h.view().cases, []);
+});
+
+test('原会话修复了另一版本，成功回执标为已恢复，不能冒认旧修复通过', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  h.write('const attempts: number = 42;\n');
+  const success = h.receipt('success', { error: false, outcome: 'ok', exitCode: 0 });
+  h.trigger(source, success);
+  assert.equal(h.view().cases[0]?.status, 'recovered');
+  assert.equal(h.view().cases[0]?.verificationId, success.id);
+  assert.equal(h.text(), 'const attempts: number = 42;\n');
+  h.trigger(source, h.receipt('another-failure'));
+  await h.service.advance();
+  assert.equal(h.launched.length, 2);
+});
+
+test('构建期间配置改变拒收成功，面板重新排查后旧决定失效且不覆盖原改动', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  writeFileSync(join(h.workspace, 'package.json'), '{}');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  const success = h.receipt('stale', { error: false, outcome: 'ok', exitCode: 0 });
+  h.service.message(source, { ...success, running: true }, 'turn');
+  writeFileSync(join(h.workspace, 'package.json'), '{"name":"changed"}');
+  h.service.message(source, success, 'turn');
+  await h.service.advance();
+  assert.equal(h.view().cases[0]?.status, 'conflict');
+  assert.equal(h.view().cases[0]?.verificationId, undefined);
+  assert.equal(h.board.count('owner'), 1);
+  const choice = h.board.pending('owner')[0]!;
+  const retry = () => h.board.resolve('owner', choice.id, choice.token, { kind: 'choice', choiceId: 'retry' });
+  await retry();
+  await assert.rejects(retry);
+  await h.service.advance();
+  assert.equal(h.board.count('owner'), 0);
+  assert.equal(h.launched.length, 2);
+  assert.equal(h.text(), 'const attempts: number = 3;\n');
+});
+
+test('写入前项目重新忙碌，仍等空闲，不将忙碌当成文件冲突或重复排查', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  const finishing = h.finish();
+  h.setBusy(true);
+  await finishing;
+  assert.equal(h.view().cases[0]?.status, 'waiting');
+  assert.match(h.text(), /"3"/);
+  assert.equal(h.board.count('owner'), 0);
+  h.setBusy(false);
+  await h.service.advance();
+  assert.equal(h.view().cases[0]?.status, 'applied');
+  assert.equal(h.launched.length, 1);
+  assert.equal(h.text(), 'const attempts: number = 3;\n');
+});
+
+test('审批前相关配置变化，旧决定不能提交，版本冲突只出现一次并可停止', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work', { permission: 'ask' });
+  writeFileSync(join(h.workspace, 'package.json'), '{}');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  const approval = h.board.pending('owner')[0]!;
+  writeFileSync(join(h.workspace, 'package.json'), '{"name":"updated"}');
+  await assert.rejects(h.board.resolve('owner', approval.id, approval.token, { kind: 'choice', choiceId: 'apply' }));
+  await h.service.advance();
+  await h.service.advance();
+  assert.equal(h.board.count('owner'), 1);
+  const conflict = h.board.pending('owner')[0]!;
+  assert.notEqual(conflict.id, approval.id);
+  await h.board.resolve('owner', conflict.id, conflict.token, { kind: 'choice', choiceId: 'keep' });
+  assert.equal(h.view().cases[0]?.status, 'declined');
+  assert.match(h.text(), /"3"/);
+  assert.equal(h.board.count('owner'), 0);
 });
