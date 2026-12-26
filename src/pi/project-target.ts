@@ -38,6 +38,22 @@ export interface ProjectAccess {
 export type ProjectCandidate = ProjectCertificate & { source: 'matter' | 'default' | 'collaboration' };
 type Send = Extract<Action, { type: 'send' }>;
 
+export type ProjectReply = { question: string; answer: string };
+
+export type ProjectClarification = {
+  requestId: string;
+  entryId: string;
+  questionId: string;
+  callId?: string;
+  title: string;
+  options?: string[];
+  target: ProjectCandidate;
+  followupId: string;
+  readOnly: boolean;
+  previous?: ProjectReply[];
+  receipt?: { answerHash?: string };
+};
+
 export interface ProjectRequest {
   ownerId: string;
   requestId: string;
@@ -79,7 +95,46 @@ export class ProjectRequests {
     this.db.exec(`CREATE TABLE IF NOT EXISTS pi_project_requests (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, status TEXT NOT NULL, data TEXT NOT NULL
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS pi_project_requests_owner_status ON pi_project_requests(owner,status);`);
+    CREATE INDEX IF NOT EXISTS pi_project_requests_owner_status ON pi_project_requests(owner,status);
+    CREATE TABLE IF NOT EXISTS pi_project_clarifications(
+      owner TEXT PRIMARY KEY, question TEXT NOT NULL, data TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS pi_project_resumptions(
+      owner TEXT NOT NULL, request TEXT NOT NULL, entry TEXT NOT NULL, PRIMARY KEY(owner,request)
+    ) STRICT;`);
+  }
+
+  // A foreground Personal runner has at most one outstanding clarification.
+  // Don't copy the original input. Keep earlier panel facts only while a later
+  // question is suspended. An unconfirmed live answer needs just a fingerprint.
+  suspend(owner: string, question: ProjectClarification) {
+    this.db.prepare('INSERT OR REPLACE INTO pi_project_clarifications VALUES(?,?,?)')
+      .run(owner,question.questionId,JSON.stringify(question));
+  }
+  suspended(owner: string): ProjectClarification | undefined {
+    const row = this.db.prepare('SELECT data FROM pi_project_clarifications WHERE owner=?').get(owner);
+    return row ? JSON.parse(String(row.data)) : undefined;
+  }
+  dismiss(owner: string, questionId: string) {
+    this.db.prepare('DELETE FROM pi_project_clarifications WHERE owner=? AND question=?').run(owner,questionId);
+  }
+  discardUnadmitted(owner: string, requestId: string) {
+    // Startup only. A crash can leave the link and project row written just
+    // before the host committed the command. Delete the link last for re-entry.
+    if (!this.db.prepare('SELECT 1 FROM pi_project_resumptions WHERE owner=? AND request=?')
+      .get(owner,requestId)) return;
+    this.remove(owner, requestId);
+    this.unlinkResumption(owner, requestId);
+  }
+  linkResumption(owner: string, requestId: string, entryId: string) {
+    this.db.prepare('INSERT INTO pi_project_resumptions VALUES(?,?,?)').run(owner,requestId,entryId);
+  }
+  unlinkResumption(owner: string, requestId: string) {
+    this.db.prepare('DELETE FROM pi_project_resumptions WHERE owner=? AND request=?').run(owner,requestId);
+  }
+  resumed(owner: string) {
+    return new Map(this.db.prepare('SELECT request,entry FROM pi_project_resumptions WHERE owner=?')
+      .all(owner).map(row => [String(row.request),String(row.entry)] as const));
   }
 
   get(owner: string, id: string): ProjectRequest | undefined {
@@ -133,6 +188,8 @@ export class ProjectRequests {
   }
 
   clear(owner: string) {
+    this.db.prepare('DELETE FROM pi_project_clarifications WHERE owner=?').run(owner);
+    this.db.prepare('DELETE FROM pi_project_resumptions WHERE owner=?').run(owner);
     this.db.prepare('DELETE FROM pi_project_requests WHERE owner=?').run(owner);
   }
 }

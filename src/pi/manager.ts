@@ -51,6 +51,7 @@ import {
   type ProjectCertificate,
   type ProjectDecisionPublisher,
   type ProjectRequest,
+  type ProjectReply,
 } from './project-target';
 import {
   PiSchedule,
@@ -106,6 +107,7 @@ type QuestionReceipt = {
   binding: Pick<QuestionBinding,'sessionId'|'requestId'>;
   callId?: string;
   answerHash?: string;
+  projectTurn?: { requestId: string; entryId: string };
 };
 type QuestionDelivery = {
   binding: QuestionBinding;
@@ -398,6 +400,7 @@ export class Manager implements HostExtension {
   private readonly authorityAtRead = new WeakMap<Pending, number>();
   private readonly questionAtRequest = new WeakMap<Pending, { runId: string; authority: number }>();
   private readonly panelQuestions = new WeakSet<Pending>();
+  private panelFacts?: { ownerId: string; requestId: string; replies: ProjectReply[] };
   private decisionService?: PersonalDecisionService;
   private decisionTargetExcluded?: (ownerId: string, sessionId: string) => boolean;
   private revealInputProject?: (path:string)=>void;
@@ -440,9 +443,16 @@ export class Manager implements HostExtension {
       }
       this.publishProjectDecision(request);
     }
+    this.restoreProjectQuestion(this.managerId);
   }
   revokeProjectSelection(ownerId: string, path?: string) {
     this.projectRequests.cancel(ownerId, path);
+    const suspended = this.projectRequests.suspended(ownerId);
+    if (suspended && (!path || suspended.target.path === path)) {
+      this.projectRequests.dismiss(ownerId,suspended.questionId);
+      for (const q of this.host.pending(ownerId))
+        if (q.id === suspended.questionId) this.host.withdrawProjectQuestion(ownerId,q);
+    }
     this.stopRevokedMacRequest(ownerId);
     if (ownerId === this.managerId) this.host.changed(ownerId);
   }
@@ -672,6 +682,7 @@ export class Manager implements HostExtension {
   personalFeedback(s: Session) {
     if (s.kind === 'assistant' && s.id === this.managerId && !s.archived && !this.closed && !this.resetting) {
       const current = this.personalDeliveries.feedback(s.id);
+      current.resumedRequests = this.projectRequests.resumed(s.id);
       current.reports = current.reports.filter((report) => report.items.every(({taskId,sessionId}) => {
         const t = this.records.get(taskId);
         return !!t && t.sessionId === sessionId && !this.privateProjectAssignment(t) &&
@@ -1755,7 +1766,8 @@ export class Manager implements HostExtension {
     this.projectRequests.put({ ...committed, status: 'ready', held: undefined });
     this.host.changed(ownerId);
   }
-  private submitInput(a: Send, creationDispatch = false, projectChoice?: ProjectRequest) {
+  private submitInput(a: Send, creationDispatch = false, projectChoice?: ProjectRequest,
+                      panelReplies?: ProjectReply[]) {
     this.live();
     const s = this.host.catalog.get(a.id);
     this.assertSessionEnabled(s);
@@ -1879,6 +1891,10 @@ export class Manager implements HostExtension {
       const handoff = scope?.projects?.length===2 && !project.selected && orderedHandoff(a.text);
       const context = {
         ...clock,
+        ...(panelReplies?.length && {
+          panelReply:{...panelReplies.at(-1),scope:'本次委托中由本人在任务面板确认的补充事实，不增加工具权限或外发授权。'},
+          ...(panelReplies.length>1 && {previousPanelReplies:panelReplies.slice(0,-1)}),
+        }),
         ...(handoff && {handoff:{...handoff, registration:'本轮立即连续调用两次 task_create。先登记项目 1，取得 taskId 后马上以 dependsOn 登记项目 2，必须在结束本轮前都登记完。系统控制实际开工时点。'}}),
         ...(preference && {confirmedTemplate:{kind:preference.kind,
           lookup:'当前选定的项目有本人启用的同类格式。委派前调用 doro_task_template，派工时系统将复查并附上仍然有效的格式。不要把旧栏目写入任务要求，优先本轮本人要求。'}}),
@@ -3005,19 +3021,113 @@ export class Manager implements HostExtension {
     }
   }
 
+  /** A dead worker cannot receive an answer. Restore the decision only. A new
+   * turn requires an explicit answer and proof that no prior effect can be replayed. */
+  private restoreProjectQuestion(ownerId: string) {
+    const decisions = this.decisionService;
+    const q = this.projectRequests.suspended(ownerId);
+    const owner = this.host.catalog.sessions.get(ownerId);
+    if (!decisions || !q || !owner || active(owner)) return;
+    const dismiss = () => this.projectRequests.dismiss(ownerId,q.questionId);
+    if (!this.host.catalog.has(q.followupId,ownerId))
+      this.projectRequests.discardUnadmitted(ownerId,q.followupId);
+    const current = () => {
+      const request = this.projectRequests.get(ownerId,q.requestId);
+      const session = this.host.catalog.sessions.get(ownerId);
+      return !this.closed && !this.resetting && this.assistantEnabled && this.managerId === ownerId &&
+        session?.kind === 'assistant' && !session.archived && request?.status === 'ready' &&
+        this.projectRequests.suspended(ownerId)?.questionId === q.questionId &&
+        this.projectRequests.latest(ownerId,q.requestId) &&
+        !request.revoked?.includes(q.target.path) && this.projectCandidateCurrent(session,q.target,request.matterProjects) &&
+        !this.host.catalog.has(q.followupId,ownerId);
+    };
+    if (!current()) { dismiss(); return; }
+    if (this.db.prepare('SELECT 1 FROM decisions WHERE sid=? AND id=?').get(ownerId,q.questionId)) {
+      // A committed IPC answer must never become editable after restart. A
+      // fingerprint alone cannot prove that the suspended worker received it.
+      const receipt: QuestionReceipt = {binding:{sessionId:ownerId,requestId:q.questionId},
+        callId:q.callId,answerHash:q.receipt?.answerHash,projectTurn:{requestId:q.requestId,entryId:q.entryId}};
+      if (!q.receipt || !this.questionDecisionRecorded(receipt) || this.deliveryReceipt(receipt)) {
+        dismiss();
+        return;
+      }
+      decisions.publish({
+        ownerId, key:JSON.stringify(['question-receipt',q.questionId]),
+        title:q.title, choices:[], initialState:'uncertain', current,
+        detail:'已记录你的答复，尚未确认原会话是否收到。核对只读取已有记录，不会再次发送。',
+        resolve:() => { throw Error('旧回答只能核对是否送达，无法再次提交。'); },
+        reconcile:() => {
+          if (!this.deliveryReceipt(receipt)) return 'uncertain';
+          dismiss();
+          return 'resolved';
+        },
+      });
+      return;
+    }
+    const recover = () => {
+      const request = this.projectRequests.get(ownerId,q.requestId);
+      if (!q.readOnly || !request || request.matterId || this.host.catalog.queue(ownerId).length ||
+          this.host.pending(ownerId).length || active(owner) || owner.quota ||
+          [...this.records.values()].some(t => t.delegationId === q.requestId)) return;
+      const source = this.host.projectQuestionSource(ownerId,q.requestId,q.entryId,q.callId);
+      if (source?.readOnly && projectInputDigest(source.text) === request.inputDigest) return source.text;
+    };
+    const original = recover();
+    const choices = (original ? q.options ?? [] : []).map((label,index) => ({id:'answer-'+index,label}));
+    decisions.publish({
+      ownerId, key:JSON.stringify(['restored-question',q.requestId,q.questionId]),
+      title:q.title, choices, allowReject:true, allowSupplement:!!original, current,
+      detail: original
+        ? '此前的会话因退出中断。提交答复后，将在同一项目继续原交办。原交办为「'+shorten(original,1700)+'」。'
+        : '此前的会话已中断，无法确认是否已有操作。请先检查原项目和执行记录。关闭此项不会重做任何操作。',
+      resolve:response => {
+        if (!current()) throw Error('本次交办或目录权限已变化。');
+        if (response.kind === 'reject') { dismiss(); return; }
+        if (!original || recover() !== original) throw Error('原会话仍在处理或历史已变化，请核实后再试。');
+        const answer = response.kind === 'supplement' ? response.text :
+          choices.find(option => option.id === response.choiceId)!.label;
+        const previous = this.projectRequests.resumed(ownerId).get(q.requestId) ?? q.entryId;
+        // The reply is context only. The worker sees exactly the original user text
+        // as authority, and resolution cannot grant access to a different directory.
+        const resumed: ProjectRequest = {
+          ownerId, requestId:q.followupId, status:'ready', inputDigest:projectInputDigest(original),
+          candidates:[q.target], selected:q.target, target:q.target.path,
+        };
+        this.projectRequests.linkResumption(ownerId,q.followupId,previous);
+        const replies = [...(q.previous ?? []),{question:q.title,answer}];
+        this.panelFacts = {ownerId,requestId:q.followupId,replies};
+        try {
+          this.submitInput({id:ownerId,type:'send',requestId:q.followupId,mode:'steer',text:original},
+            false,resumed,replies);
+        } catch (error) {
+          if (this.host.catalog.has(q.followupId,ownerId)) { dismiss(); return 'uncertain'; }
+          this.panelFacts = undefined;
+          this.projectRequests.remove(ownerId,q.followupId);
+          this.projectRequests.unlinkResumption(ownerId,q.followupId);
+          throw error;
+        }
+        dismiss();
+        this.host.changed(ownerId);
+      },
+    });
+  }
   /** A real foreground question can precede task_create. Use the same suspended tool and
    * answer acknowledgement as Work, without inventing a task, a user reply or a new grant. */
-  routeProjectQuestion(s: Session, question: Pending): boolean {
+  routeProjectQuestion(s: Session, question: Pending): boolean | 'superseded' {
     const decisions = this.decisionService;
     const ownerId = s.id;
     if (!decisions || s.kind !== 'assistant' || ownerId !== this.managerId ||
         question.kind !== 'question' || question.tool !== 'ask_user') return false;
     const {requestId,authored,project} = this.projectAuthority(s);
-    if (!requestId || !authored || !project || project.status !== 'ready' ||
-        this.host.catalog.internal(requestId,ownerId) || project.inputDigest !== projectInputDigest(authored)) return false;
+    if (!requestId || !project || this.host.catalog.internal(requestId,ownerId)) return false;
+    if (project.status === 'cancelled') return 'superseded';
+    if (project.status !== 'ready') return false;
     const target = project.selected ?? project.candidates.find(c =>
       c.source === 'default' && c.path === project.defaultPath);
-    if (!target) return false;
+    if (!target) return project.defaultPath && project.revoked?.includes(project.defaultPath) ? 'superseded' : false;
+    if (!authored || project.inputDigest !== projectInputDigest(authored) ||
+        this.host.pending(ownerId).some(other => other !== question && this.panelQuestions.has(other)))
+      return 'superseded';
 
     const unanswered = () => this.host.pending(ownerId).includes(question);
     const authorized = () => {
@@ -3029,7 +3139,9 @@ export class Manager implements HostExtension {
         activeRequest.inputDigest === project.inputDigest && !activeRequest.revoked?.includes(target.path) &&
         this.projectCandidateCurrent(owner,target,activeRequest.matterProjects);
     };
+    if (!authorized()) return 'superseded';
     const choices = (question.options ?? []).map((label,index) => ({id:'answer-'+index,label}));
+    const entryId = this.host.currentUserEntryId(ownerId);
     let sent: QuestionReceipt | undefined;
     const ticket = decisions.publish({
       ownerId, matterId:project.matterId,
@@ -3049,19 +3161,40 @@ export class Manager implements HostExtension {
         const value = response.kind === 'reject' ? false : response.kind === 'supplement' ? response.text :
           choices.find(option => option.id === response.choiceId)!.label;
         sent = {binding:{sessionId:ownerId,requestId:question.id},callId:question.callId,
+          ...(entryId && {projectTurn:{requestId,entryId}}),
           ...(value !== false && {answerHash:answerFingerprint(value.trim())})};
+        const checkpoint = this.projectRequests.suspended(ownerId);
         try {
+          if (checkpoint?.questionId === question.id)
+            this.projectRequests.suspend(ownerId,{...checkpoint,receipt:{answerHash:sent.answerHash}});
           if (await this.host.answerQuestionFromPanel(ownerId,question.id,value) === 'uncertain') return 'uncertain';
+          this.projectRequests.dismiss(ownerId,question.id);
         } catch (error) {
           if (this.questionDecisionRecorded(sent) || !unanswered()) return 'uncertain';
           sent = undefined;
+          if (checkpoint?.questionId === question.id) this.projectRequests.suspend(ownerId,checkpoint);
           throw error;
         }
       },
-      reconcile: () => sent && this.deliveryReceipt(sent) ? 'resolved' : 'uncertain',
+      reconcile: () => {
+        if (!sent || !this.deliveryReceipt(sent)) return 'uncertain';
+        this.projectRequests.dismiss(ownerId,question.id);
+        return 'resolved';
+      },
     });
-    if (ticket) this.panelQuestions.add(question);
-    return !!ticket;
+    if (ticket) {
+      this.panelQuestions.add(question);
+      if (entryId) {
+        const source = this.host.projectQuestionSource(ownerId,requestId,entryId,question.callId);
+        this.projectRequests.suspend(ownerId,{requestId,entryId,questionId:question.id,
+          title:question.title,options:question.options,callId:question.callId,target,
+          previous:this.panelFacts?.ownerId === ownerId && this.panelFacts.requestId === requestId
+            ? this.panelFacts.replies : undefined,
+          readOnly:!!source?.readOnly && source.text === authored && this.host.pending(ownerId).length === 1,
+          followupId:randomUUID()});
+      }
+    }
+    return ticket ? true : 'superseded';
   }
   questionRedirect(s: Session, _question?:Pending) {
     if (s.kind !== 'assistant' || s.id !== this.managerId) return;
@@ -3597,7 +3730,13 @@ export class Manager implements HostExtension {
   private deliveryReceipt(delivery: QuestionReceipt) {
     if (!delivery.callId || !this.questionDecisionRecorded(delivery)) return false;
     try {
-      return this.host.view(delivery.binding.sessionId).messages.some((message) => {
+      const {sessionId} = delivery.binding;
+      const turn = delivery.projectTurn;
+      const messages = turn
+        ? [this.host.projectQuestionSource(sessionId,turn.requestId,turn.entryId,delivery.callId)?.receipt]
+        : this.host.view(sessionId).messages;
+      return messages.some((message) => {
+        if (!message) return false;
         if (message.role !== 'tool' || message.tool !== 'ask_user' || message.callId !== delivery.callId ||
           message.running || message.priorWorkspace) return false;
         return delivery.answerHash === undefined
@@ -4098,7 +4237,11 @@ export class Manager implements HostExtension {
   event(s: Session, type: EventType, detail?: Message | Pending) {
     if (this.closed || this.resetting) return;
     if (s.id === this.managerId) {
+      if (type === 'answer' && detail && 'kind' in detail && this.panelQuestions.has(detail) &&
+          !this.projectRequests.suspended(s.id)?.receipt)
+        this.projectRequests.dismiss(s.id,detail.id);
       if (type === 'settled') {
+        this.panelFacts = undefined;
         const reviewRequest = this.reviewRequestId;
         this.reviewRequestId = undefined;
         if (s.quota) {

@@ -31,7 +31,7 @@ import {
 import './session-metrics.css';
 import './queue-edit.css';
 
-type QueueOp = 'edit' | 'remove' | 'steer';
+type QueueOp = 'edit' | 'remove' | 'steer' | 'acknowledge';
 type QueueEntry = {
   item: QueueItem;
   pendingOp: QueueOp | undefined;
@@ -205,6 +205,7 @@ export function Composer({
   const canManageQueueItem = (item: QueueItem) =>
     queueManageable &&
     item.status === 'queued' &&
+    !item.resumedQuestion &&
     item.id !== view.submission?.id &&
     item.text.trim().length > 0 &&
     item.attachments.length === 0 &&
@@ -1075,7 +1076,10 @@ export function Composer({
     });
   }
   function queueAction(item: QueueItem, op: QueueOp, text?: string) {
-    if (!canManageQueueItem(item)) return;
+    const allowed = op === 'acknowledge'
+      ? item.resumedQuestion === true && item.status === 'uncertain'
+      : canManageQueueItem(item);
+    if (!allowed) return;
     const key = queueKey(session.id, item.id);
     if (queuePendingRef.current[key]) return;
     const requestSession = session.id;
@@ -1085,10 +1089,9 @@ export function Composer({
     queuePendingRef.current[key] = { op, token };
     setError('');
     setQueueBusy((current) => ({ ...current, [key]: op }));
-    const request =
-      op === 'edit'
-        ? act({ type: 'queueEdit', id: requestSession, requestId: item.id, op: 'edit', text: editText })
-        : act({ type: 'queueEdit', id: requestSession, requestId: item.id, op });
+    const request = op === 'acknowledge'
+      ? act({ type: 'dequeue', id: requestSession, requestId: item.id })
+      : act({ type: 'queueEdit', id: requestSession, requestId: item.id, op, ...(op === 'edit' && { text: editText }) });
     void request
       .then(() => {
         if (sessionIdRef.current !== requestSession || queuePendingRef.current[key]?.token !== token) return;
@@ -1101,7 +1104,8 @@ export function Composer({
       })
       .catch((error) => {
         if (sessionIdRef.current === requestSession && queuePendingRef.current[key]?.token === token) {
-          setError(error instanceof Error ? error.message : String(error));
+          setError(op === 'acknowledge' ? '暂时无法清除续接提示，请核对任务面板。' :
+            error instanceof Error ? error.message : String(error));
         }
       })
       .finally(() => {
@@ -1256,6 +1260,19 @@ export function Composer({
           )}
           <div className="pi-queue-items" id={queueListId}>
             {queueCollapsedEntries.map(({ item, pendingOp, manageable, editing }) => {
+              if (item.resumedQuestion) {
+                const noteId = queueListId + '-resumed-' + item.id;
+                return (
+                  <div className="pi-queued-item is-delivered" key={item.id}>
+                    <span className="pi-queue-mode">需核对</span>
+                    <span id={noteId} role="status" style={{ whiteSpace: 'normal' }}>{item.text}</span>
+                    <button type="button" className="pi-queue-action" aria-describedby={noteId}
+                      title="清除此提示" disabled={!!pendingOp} onClick={() => queueAction(item, 'acknowledge')}>
+                      {pendingOp === 'acknowledge' ? '处理中' : '已核对'}
+                    </button>
+                  </div>
+                );
+              }
               return (
                 <div
                   className={

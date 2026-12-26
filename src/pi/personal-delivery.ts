@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { DeliverySource } from './delivery';
-import { safeReadTargetPath, type Message, type Task } from './shared';
+import { safeReadTargetPath, type Message, type QueueItem, type Task } from './shared';
 
 export type PersonalTurnKind = 'user' | 'coordination';
 export type PersonalTurn = { requestId: string; kind: PersonalTurnKind };
@@ -67,6 +67,25 @@ export function confirmedDeliveryEffects(messages: readonly Message[]) {
 export interface PersonalFeedback {
   quietRequests: ReadonlySet<string>;
   reports: PersonalDeliveryReport[];
+  /** Resumed request ID to the original user's visible message ID. */
+  resumedRequests?: ReadonlyMap<string, string>;
+}
+
+export function personalQuestionQueue(queue: QueueItem[], feedback?: PersonalFeedback): QueueItem[] {
+  return queue.flatMap<QueueItem>((item) => {
+    if (feedback?.resumedRequests?.has(item.id)) {
+      if (item.status !== 'uncertain') return [];
+      return [{
+        id: item.id, mode: item.mode, status: 'uncertain', resumedQuestion: true,
+        text: '面板续接的提交结果待核对。请先查看任务面板。', attachments: [],
+      }];
+    }
+    if ('resumedQuestion' in item) {
+      const { resumedQuestion: _, ...ordinary } = item;
+      return [ordinary];
+    }
+    return [item];
+  });
 }
 
 export class PersonalDeliveryStore {
@@ -201,6 +220,8 @@ function reportMessage(report: PersonalDeliveryReport): Message {
 /** Pi turns remain intact on disk. The chat has its own view over those turns and the delivery receipts. */
 export function personalConversation(messages: Message[], feedback: PersonalFeedback, bufferedEntry?: string) {
   const visible: Message[] = [];
+  const shownUserRequests = new Map<string, string>();
+  const resumedRequests = feedback.resumedRequests;
   let quiet = false;
   let background = false;
   let buffered = false;
@@ -210,7 +231,14 @@ export function personalConversation(messages: Message[], feedback: PersonalFeed
       background = personalTurn?.kind === 'coordination';
       quiet = background || (!!personalTurn && feedback.quietRequests.has(personalTurn.requestId));
       buffered = message.id === bufferedEntry;
-      if (!background) visible.push(personalTurn ? user : message);
+      if (background) continue;
+      if (resumedRequests?.size && personalTurn?.kind === 'user' && !message.priorWorkspace) {
+        const originalId = resumedRequests.get(personalTurn.requestId);
+        const original = originalId === undefined ? undefined : shownUserRequests.get(originalId);
+        if (original !== undefined && message.text === original) continue;
+        shownUserRequests.set(message.id, message.text);
+      }
+      visible.push(personalTurn ? user : message);
     } else if (!quiet && !buffered) visible.push(message);
   }
   for (const report of feedback.reports) {

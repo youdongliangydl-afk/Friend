@@ -31,7 +31,7 @@ import { displayMessage, readHistoryView, readTranscript } from './engine-histor
 import { resolveAgentProfile, agentModelAvailable } from './agent-profiles';
 import { attributeAgentNames, copyRoleHistory, type RoleBoundary } from './session-role';
 import { TrajectoryReader } from './trajectory';
-import { personalConversation, type PersonalFeedback } from './personal-delivery';
+import { personalConversation, personalQuestionQueue, type PersonalFeedback } from './personal-delivery';
 import { quotedBody, resolveQuote } from './message-quote';
 import { editBoundary, editedInput, withoutImages } from './edit-input';
 import type {
@@ -120,7 +120,7 @@ export interface HostExtension {
   pluginResources?(s: Session, resources: PiResources): PiResources;
   terminalBlocked?(s: Session): boolean;
   questionRedirect?(s: Session, question: Pending): string | undefined;
-  routeProjectQuestion?(s: Session, question: Pending): boolean;
+  routeProjectQuestion?(s: Session, question: Pending): boolean | 'superseded';
   authorize?(s: Session, req: Pending): boolean | undefined;
 }
 interface Runner {
@@ -492,6 +492,37 @@ export class PiHost {
   currentUserEntryId(id: string) {
     return this.live.get(id)?.userEntryId;
   }
+  /** Inspect the raw branch so hidden coordination, affected tools, or later user
+   * instructions cannot be mistaken for an untouched, suspended project inquiry. */
+  projectQuestionSource(owner: string, requestId: string, entryId: string, callId?: string) {
+    const s = this.catalog.sessions.get(owner);
+    if (!s || s.kind !== 'assistant' || s.archived || this.catalog.internal(requestId,owner) ||
+        !this.catalog.has(requestId,owner)) return;
+    const runner = this.live.get(owner);
+    let branch: Message[];
+    try {
+      if (runner?.ready) branch = runner.messages;
+      else if (s.file) branch = readHistoryView(s.file,this.catalog.dir(owner),
+        this.transcriptWorkspace(s),s.piSessionId).messages;
+      else return;
+    } catch { return; }
+    const i = branch.findIndex(m => m.id === entryId);
+    const input = branch[i];
+    if (!input || input.role !== 'user' || input.taskOrigin || input.personalTurn?.kind !== 'user' ||
+        input.personalTurn.requestId !== requestId || input.priorWorkspace || s.priorEntryIds?.includes(entryId)) return;
+    const later = branch.slice(i+1);
+    if (later.some(m => m.role === 'user' && m.personalTurn?.kind !== 'coordination')) return;
+    const observations = new Set(['task_list','task_inspect','doro_today','doro_recall','doro_inbox',
+      'project_progress','doro_task_template','mac_apps','tool_search']);
+    const readOnly = !input.materials?.length && !input.taskReference && !input.replyTo &&
+      !this.catalog.unresolved(owner).length && !runner?.remotes.size && !this.jobs?.active(owner) &&
+      later.every(m => m.role === 'assistant' ? !m.finalAnswer :
+        m.role === 'tool' && (m.tool === 'ask_user' && m.callId === callId ||
+          !m.running && observations.has(m.tool ?? '')));
+    const receipt = callId ? later.findLast(m => m.role === 'tool' && m.tool === 'ask_user' &&
+      m.callId === callId && !m.running && !m.priorWorkspace && !s.priorEntryIds?.includes(m.id)) : undefined;
+    return {text:input.text,readOnly,receipt};
+  }
   /** A failed background inspection may be scheduled once more. Use the raw
    * runner and its actual consumed entry, never the filtered Personal view. */
   readOnlyReview(id: string, requestId: string) {
@@ -628,7 +659,7 @@ export class PiHost {
         delta: '',
         pending: [],
         tools: [],
-        queue: this.catalog.queue(id),
+        queue: personalQuestionQueue(this.catalog.queue(id), feedback),
       };
     }
     if (s.priorEntryIds?.length) {
@@ -674,7 +705,7 @@ export class PiHost {
       metrics,
       ...(compaction && { compaction }),
       pending: personal?.background ? [] : this.pending(id).filter(req => !this.panelOnlyQuestions.has(req)),
-      queue: this.catalog.queue(id),
+      queue: personalQuestionQueue(this.catalog.queue(id), feedback),
       tools: runner?.tools ?? [],
       ...(this.sessionToolAllowlist.get(id)?.size
         ? { toolAllowlist: [...this.sessionToolAllowlist.get(id)!] }
@@ -1258,6 +1289,10 @@ export class PiHost {
         const onBoard = s.kind === 'assistant' && req.kind === 'question' && req.tool === 'ask_user' &&
           this.extension.routeProjectQuestion?.(s,req);
         if (onBoard) this.panelOnlyQuestions.add(req);
+        if (onBoard === 'superseded') {
+          this.withdrawProjectQuestion(s.id, req);
+          break;
+        }
         this.save(s, true);
         if (onBoard) break;
         const policy =

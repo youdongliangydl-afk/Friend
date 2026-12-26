@@ -216,6 +216,8 @@ export interface MessageQuote {
 }
 export interface QueueItem {
   replyTo?: MessageQuote;
+  /** Projected acknowledgement only for an uncertain, bound Personal panel continuation. */
+  resumedQuestion?: true;
   id: string;
   text: string;
   mode: Mode;

@@ -2138,3 +2138,271 @@ test('a lost answer acknowledgement on Personal is read back by call id without 
   assert.equal(service.count(owner.id),0);
   assert.equal(answers().length,1);
 });
+
+function restorePreDispatch(f: ReturnType<typeof preDispatch>) {
+  const {owner,runner,host,manager}=f;
+  runner(owner.id).pending.clear();
+  owner.status='interrupted';
+  host.catalog.save(owner);
+  const service=new PersonalDecisionService(id=>id===owner.id);
+  manager.setDecisionService(service);
+  manager.setProjectDecisionService(service);
+  return service;
+}
+
+test('a restored panel question continues once with the original authority and a separate reply',async t=>{
+  const f=preDispatch(t);
+  const id=f.owner.id;
+  const before=f.input(id);
+  const service=restorePreDispatch(f);
+  const [card]=service.pending(id);
+  assert.equal(card.title,f.prompt.title);
+  assert.notEqual(card.token,f.card.token);
+  assert.deepEqual(card.choices.map(c=>c.label),f.prompt.options);
+  assert.equal(f.input(id),before);
+  assert.equal(f.records.size,0);
+  await assert.rejects(service.resolve(id,f.card.id,f.card.token,{kind:'reject'}));
+  const answer='按二十人安排，请改去另一个项目';
+  const resolve=()=>service.resolve(id,card.id,card.token,{kind:'supplement',text:answer});
+  assert.equal((await resolve()).status,'resolved');
+  await assert.rejects(resolve());
+  const resumed=f.input(id);
+  assert.notEqual(resumed.id,before.id);
+  assert.equal(resumed.text,before.text);
+  assert.ok(resumed.context?.includes('"answer":"'+answer+'"'));
+  assert.ok(resumed.context?.includes('"selectedProject":{"path":"'+f.workspace+'"'));
+  assert.equal(f.answers().length,0);
+  assert.equal(f.runner(id).outgoing.filter(m=>m.type==='send').length,2);
+  assert.equal(restorePreDispatch(f).count(id),0);
+});
+
+for(const reason of ['revoked','steered','entry-changed'] as const)
+  test('a restored question cannot continue after '+reason,async t=>{
+    const f=preDispatch(t);
+    const id=f.owner.id;
+    const service=restorePreDispatch(f);
+    const [card]=service.pending(id);
+    assert.ok(card.allowSupplement);
+    if(reason==='revoked') f.manager.revokeProjectSelection(id,f.workspace);
+    if(reason==='steered') f.send(id,'现在只讨论线上活动。');
+    if(reason==='entry-changed') f.runner(id).messages[0].text='另一条指令';
+    const before=f.input(id);
+    await assert.rejects(service.resolve(id,card.id,card.token,{kind:'choice',choiceId:card.choices[0].id}));
+    assert.equal(f.input(id),before);
+    if(reason!=='entry-changed') assert.equal(service.count(id),0);
+    else assert.equal(restorePreDispatch(f).pending(id)[0]?.allowSupplement,false);
+  });
+
+test('a previous effect only permits dismissing the restored card and never replays the request',async t=>{
+  const f=preDispatch(t);
+  const id=f.owner.id;
+  const before=f.input(id);
+  f.runner(id).messages.push({id:randomUUID(),role:'tool',tool:'write_file',callId:randomUUID(),at:Date.now(),text:'已写入'});
+  const service=restorePreDispatch(f);
+  const [card]=service.pending(id);
+  assert.equal(card.allowSupplement,false);
+  assert.deepEqual(card.choices,[]);
+  await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'再执行一遍'}));
+  assert.equal((await service.resolve(id,card.id,card.token,{kind:'reject'})).status,'resolved');
+  assert.equal(f.input(id),before);
+  assert.equal(restorePreDispatch(f).count(id),0);
+});
+
+function projectQuestionRequests(f: ReturnType<typeof preDispatch>) {
+  return Reflect.get(f.manager, 'projectRequests') as import('../src/pi/project-target').ProjectRequests;
+}
+
+function projectQuestionContext(input: Input) {
+  assert.ok(input.context && input.context.startsWith('Friend 当前记录。'));
+  return JSON.parse(input.context.slice(input.context.indexOf('{'))) as {
+    selectedProject?: { path: string };
+    panelReply?: import('../src/pi/project-target').ProjectReply;
+    previousPanelReplies?: import('../src/pi/project-target').ProjectReply[];
+  };
+}
+
+for (const checkpoint of ['linked resumption', 'persisted project request'] as const) {
+  test('a crash after ' + checkpoint + ' but before command admission preserves the recoverable question', async t => {
+    const f = preDispatch(t);
+    const id = f.owner.id;
+    const original = f.input(id);
+    const [oldCard] = restorePreDispatch(f).pending(id);
+    assert.ok(oldCard?.allowSupplement);
+    const requests = projectQuestionRequests(f);
+    const q = requests.suspended(id);
+    assert.ok(q);
+    const source = requests.get(id, q.requestId);
+    assert.ok(source);
+
+    // The fixture stops exactly between these durable writes and the host admission.
+    requests.linkResumption(id, q.followupId, q.entryId);
+    if (checkpoint === 'persisted project request') {
+      requests.put({
+        ownerId: id, requestId: q.followupId, status: 'ready', inputDigest: source.inputDigest,
+        target: q.target.path, selected: q.target, candidates: [q.target],
+      });
+    }
+    assert.equal(requests.resumed(id).get(q.followupId), q.entryId);
+    assert.equal(!!requests.get(id, q.followupId), checkpoint === 'persisted project request');
+    assert.equal(f.host.catalog.has(q.followupId, id), false);
+
+    const recovered = restorePreDispatch(f);
+    const [card] = recovered.pending(id);
+    assert.equal(card?.title, oldCard.title);
+    assert.deepEqual(card.choices, oldCard.choices);
+    assert.notEqual(card.token, oldCard.token);
+    assert.equal(f.input(id), original);
+    await assert.rejects(recovered.resolve(id, oldCard.id, oldCard.token, { kind: 'reject' }));
+    const answer = () => recovered.resolve(id, card.id, card.token, { kind: 'choice', choiceId: card.choices[1].id });
+    assert.equal((await answer()).status, 'resolved');
+    await assert.rejects(answer());
+
+    const resumed = f.input(id);
+    assert.equal(resumed.id, q.followupId);
+    assert.equal(resumed.text, original.text);
+    assert.equal(projectQuestionContext(resumed).panelReply?.answer, f.prompt.options[1]);
+    assert.equal(projectQuestionContext(resumed).selectedProject?.path, f.workspace);
+    assert.equal(f.host.catalog.has(q.followupId, id), true);
+    assert.equal(f.runner(id).outgoing.filter(message => message.type === 'send').length, 2);
+    assert.equal(f.answers().length, 0);
+    assert.equal(restorePreDispatch(f).count(id), 0);
+  });
+}
+
+test('a recorded Personal answer with a lost IPC acknowledgement restores only a readback decision', async t => {
+  const f = preDispatch(t);
+  const id = f.owner.id;
+  const original = f.input(id);
+  const answer = '二十五人';
+  const submitted = f.service.resolve(id, f.card.id, f.card.token, { kind: 'supplement', text: answer });
+  const db = f.host.catalog.db;
+  const record = () => db.prepare('SELECT actor, tool, approved FROM decisions WHERE sid=? AND id=?')
+    .get(id, f.prompt.id);
+  assert.deepEqual({ ...record() }, { actor: 'user', tool: 'ask_user', approved: 1 });
+  assert.equal(f.answers().length, 1);
+  f.receive(id, { type: 'ack', id: f.prompt.id, status: 'rejected', error: 'receipt lost' });
+  assert.equal((await submitted).status, 'uncertain');
+
+  const recovered = restorePreDispatch(f);
+  const [card] = recovered.pending(id);
+  assert.equal(card?.title, f.prompt.title);
+  assert.equal(card.state, 'uncertain');
+  assert.equal(card.canCheck, true);
+  assert.notEqual(card.token, f.card.token);
+  await assert.rejects(recovered.resolve(id, card.id, card.token, { kind: 'supplement', text: answer }));
+  const readback = () => recovered.check(id, card.id, card.token);
+  assert.equal((await readback()).status, 'uncertain');
+
+  const recordTool = (callId: string, text: string) => f.receive(id, { type: 'message', message: {
+    id: randomUUID(), role: 'tool', tool: 'ask_user', callId, text, at: Date.now(),
+  } });
+  recordTool(randomUUID(), answer);
+  assert.equal((await readback()).status, 'uncertain');
+  recordTool(f.prompt.callId, '三十五人');
+  assert.equal((await readback()).status, 'uncertain');
+  recordTool(f.prompt.callId, answer);
+  assert.equal((await readback()).status, 'resolved');
+
+  assert.deepEqual({ ...record() }, { actor: 'user', tool: 'ask_user', approved: 1 });
+  assert.equal(f.answers().length, 1);
+  assert.equal(f.input(id), original);
+  assert.equal(restorePreDispatch(f).count(id), 0);
+});
+
+test('successive restarts of Personal questions keep both confirmed facts and the exact original text', async t => {
+  const f = preDispatch(t);
+  const id = f.owner.id;
+  const original = f.input(id);
+  const first = restorePreDispatch(f);
+  const [firstCard] = first.pending(id);
+  assert.equal((await first.resolve(id, firstCard.id, firstCard.token,
+    { kind: 'choice', choiceId: firstCard.choices[1].id })).status, 'resolved');
+  const firstInput = f.input(id);
+  assert.equal(firstInput.text, original.text);
+  const firstReply = { question: f.prompt.title, answer: f.prompt.options[1] };
+  assert.equal(projectQuestionContext(firstInput).panelReply?.answer, firstReply.answer);
+  f.consume(id, firstInput.id);
+
+  const followup = {
+    ...f.prompt, id: randomUUID(), callId: randomUUID(),
+    title: '需要使用室内场地吗？', options: ['室内', '室外'], detail: '两类场地均可使用',
+  };
+  f.receive(id, { type: 'request', request: followup });
+  assert.equal(first.pending(id)[0]?.title, followup.title);
+  assert.equal(f.host.view(id).pending.length, 0);
+
+  const second = restorePreDispatch(f);
+  const [secondCard] = second.pending(id);
+  assert.equal(secondCard?.title, followup.title);
+  assert.deepEqual(secondCard.choices.map(choice => choice.label), followup.options);
+  assert.equal(f.input(id), firstInput);
+  assert.equal((await second.resolve(id, secondCard.id, secondCard.token,
+    { kind: 'choice', choiceId: secondCard.choices[0].id })).status, 'resolved');
+
+  const secondInput = f.input(id);
+  assert.notEqual(secondInput.id, firstInput.id);
+  assert.equal(secondInput.text, original.text);
+  const context = projectQuestionContext(secondInput);
+  assert.deepEqual(context.previousPanelReplies, [firstReply]);
+  assert.equal(context.panelReply?.question, followup.title);
+  assert.equal(context.panelReply?.answer, followup.options[0]);
+  assert.equal(context.selectedProject?.path, f.workspace);
+  assert.equal(f.runner(id).outgoing.filter(message => message.type === 'send').length, 3);
+  assert.equal(f.runner(id).outgoing.filter(message => message.type === 'answer').length, 0);
+  assert.equal(restorePreDispatch(f).count(id), 0);
+});
+
+for (const condition of ['revoked authorization', 'replaced project directory'] as const) {
+  test('a first Personal question arriving after ' + condition + ' is immediately superseded', async t => {
+    const f = fixture(t);
+    const id = f.owner.id;
+    const service = new PersonalDecisionService(owner => owner === id);
+    f.manager.setDecisionService(service);
+    const requestId = f.send(id, '帮我确定这周的活动安排，核对场地数量后告诉我。');
+    f.consume(id, requestId);
+
+    if (condition === 'revoked authorization') {
+      f.manager.revokeProjectSelection(id, f.workspace);
+    } else {
+      const { renameSync } = await import('node:fs');
+      renameSync(f.workspace, join(f.base, 'previous-project-directory'));
+      mkdirSync(f.workspace);
+    }
+    const question = {
+      kind: 'question' as const, tool: 'ask_user', id: randomUUID(), callId: randomUUID(),
+      title: '按多少人安排？', options: ['十人', '二十人'], detail: '两档容量不同',
+    };
+    f.receive(id, { type: 'request', request: question });
+    assert.deepEqual(f.host.view(id).pending, []);
+    assert.deepEqual(service.pending(id), []);
+    await nextTurn();
+    assert.deepEqual(f.host.pending(id), []);
+    const replies = f.runner(id).outgoing.filter(message => message.type === 'answer' && message.id === question.id);
+    assert.equal(replies.length, 1);
+    const [reply] = replies;
+    assert.ok(reply.type === 'answer');
+    assert.equal(reply.outcome, 'superseded');
+    assert.equal(reply.value, false);
+    assert.equal(f.records.size, 0);
+  });
+}
+
+test('an interrupted panel continuation can be checked without recovering the original prompt as a draft',async t=>{
+  const f=preDispatch(t);
+  const id=f.owner.id;
+  const service=restorePreDispatch(f);
+  const [card]=service.pending(id);
+  await service.resolve(id,card.id,card.token,{kind:'choice',choiceId:card.choices[0].id});
+  const command=f.input(id);
+  assert.equal(f.host.catalog.queueItem(command.id,id)?.status,'queued');
+  assert.deepEqual(f.host.view(id).queue,[]);
+  f.host.catalog.interrupted(id);
+  const [notice]=f.host.view(id).queue;
+  assert.ok(notice.resumedQuestion && notice.status==='uncertain');
+  assert.ok(!JSON.stringify(notice).includes(command.text));
+  assert.ok(!JSON.stringify(notice).includes(card.choices[0].label));
+  f.host.dequeue(id,notice.id);
+  assert.deepEqual(f.host.view(id).queue,[]);
+  assert.equal(f.runner(id).outgoing.filter(m=>m.type==='send').length,2);
+  assert.equal(restorePreDispatch(f).count(id),0);
+});

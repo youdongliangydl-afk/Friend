@@ -111,6 +111,8 @@ const choose = async (decision: ProjectDecisionRegistration, path: string) => {
 };
 
 test('a Personal assignment selects only the uniquely authorized exact project and binds the worker', async (t) => {
+  // The returned task includes a wall clock. Both admissions must see the same instant.
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026,5,12,12).getTime() });
   const f = fixture(t);
   f.host.create({ workspace: f.second, title: '另一个同名 Work 项目（仅观察）' });
   const input = f.input(exportRequest);
