@@ -2398,11 +2398,36 @@ test('an interrupted panel continuation can be checked without recovering the or
   assert.deepEqual(f.host.view(id).queue,[]);
   f.host.catalog.interrupted(id);
   const [notice]=f.host.view(id).queue;
+  f.owner.status='interrupted';
+  assert.equal(f.manager.hasPanelContinuation(f.owner),true);
+  assert.ok(f.host.view(id).hidePersonalActivity);
   assert.ok(notice.resumedQuestion && notice.status==='uncertain');
   assert.ok(!JSON.stringify(notice).includes(command.text));
   assert.ok(!JSON.stringify(notice).includes(card.choices[0].label));
   f.host.dequeue(id,notice.id);
+  assert.equal(f.manager.hasPanelContinuation(f.owner),false);
   assert.deepEqual(f.host.view(id).queue,[]);
   assert.equal(f.runner(id).outgoing.filter(m=>m.type==='send').length,2);
   assert.equal(restorePreDispatch(f).count(id),0);
+});
+
+test('the recovery guard follows the exact question and leaves explicit steering available',t=>{
+  const f=preDispatch(t);
+  const id=f.owner.id;
+  const service=restorePreDispatch(f);
+  assert.equal(f.manager.hasPanelContinuation(f.owner),true);
+  assert.ok(f.host.view(id).hidePersonalActivity);
+  assert.equal(service.count(id),1);
+  f.send(id,'只按线上的形式准备，无需考虑人数了。');
+  assert.equal(service.count(id),0);
+  assert.equal(f.manager.hasPanelContinuation(f.owner),false);
+  assert.equal(f.input(id).text,'只按线上的形式准备，无需考虑人数了。');
+});
+
+test('ordinary interruptions remain resumable when no pending decision exists',t=>{
+  const f=fixture(t);
+  f.owner.status='interrupted';
+  f.host.catalog.save(f.owner);
+  assert.equal(f.manager.hasPanelContinuation(f.owner),false);
+  assert.ok(!f.host.view(f.owner.id).hidePersonalActivity);
 });

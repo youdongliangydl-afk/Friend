@@ -747,6 +747,12 @@ async function act(
     case 'resume': {
       const s = host.catalog.get(a.id);
       if (active(s)) throw Error('任务仍在运行');
+      // Generic resume submits a new instruction. It must not supersede a
+      // persisted decision or a panel submission awaiting acknowledgement.
+      if (coordinator.manager.hasPanelContinuation(s))
+        throw Error('请先在任务面板答复原问题或核对续接记录。');
+      if (s.kind === 'assistant' && (s.status !== 'interrupted' || s.quota))
+        throw Error('会话状态已变化，请刷新后再试。');
       coordinator.manager.input({
         type: 'send',
         id: s.id,

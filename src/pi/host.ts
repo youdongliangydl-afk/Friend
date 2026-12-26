@@ -668,7 +668,7 @@ export class PiHost {
     }
     const personal = feedback && personalConversation(messages, feedback, active(s) ? runner?.personalEntry : undefined);
     if (personal) messages = personal.messages;
-    const hidePersonalActivity = !!personal && (personal.quiet || active(s));
+    const hidePersonalActivity = !!personal && (personal.quiet || active(s) || !!feedback?.panelContinuation);
     if (s.kind === 'assistant' || s.kind === 'chat') {
       const events = this.catalog.eventIds(s.id);
       let backgroundStart: number | undefined;

@@ -221,6 +221,10 @@ try {
     assert.deepEqual(decision.choices, originalDecision.choices);
     assert.notEqual(decision.token, originalDecision.token);
     await rejectOldDecision(originalDecision, originalDecision.choices[1]);
+    assert.equal(await button('恢复执行').count(), 0, 'the generic resume button would submit a new request');
+    await assert.rejects(() => page.evaluate(id => window.friendPi.act({type:'resume',id}),owner), /任务面板/u);
+    assert.equal((await singleDecision()).token, decision.token);
+    proof.checks.push('不显示通用恢复执行，旧窗口请求也不能替代原决定或创建新指令');
     assert.deepEqual(await board({ op: 'decisionCount' }), { count: 1 });
     await verifyNoExecution(1);
     proof.checks.push('关闭进程后，原问题和原选项在同一资料目录恢复，旧决定失效，未自动启动模型或任务');

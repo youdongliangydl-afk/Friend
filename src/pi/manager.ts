@@ -679,10 +679,18 @@ export class Manager implements HostExtension {
   get id() {
     return this.resetting || this.closed ? undefined : this.managerId;
   }
+  hasPanelContinuation(s: Session, resumed?: ReadonlyMap<string,string>) {
+    if (s.kind !== 'assistant' || s.id !== this.managerId || s.status !== 'interrupted') return false;
+    const question = this.projectRequests.suspended(s.id);
+    if (question && this.projectRequests.latest(s.id,question.requestId)) return true;
+    const links = resumed ?? this.projectRequests.resumed(s.id);
+    return links.size > 0 && this.host.catalog.queue(s.id).some(item => links.has(item.id));
+  }
   personalFeedback(s: Session) {
     if (s.kind === 'assistant' && s.id === this.managerId && !s.archived && !this.closed && !this.resetting) {
       const current = this.personalDeliveries.feedback(s.id);
       current.resumedRequests = this.projectRequests.resumed(s.id);
+      if (this.hasPanelContinuation(s,current.resumedRequests)) current.panelContinuation = true;
       current.reports = current.reports.filter((report) => report.items.every(({taskId,sessionId}) => {
         const t = this.records.get(taskId);
         return !!t && t.sessionId === sessionId && !this.privateProjectAssignment(t) &&

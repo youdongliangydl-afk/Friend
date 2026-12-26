@@ -69,6 +69,8 @@ export interface PersonalFeedback {
   reports: PersonalDeliveryReport[];
   /** Resumed request ID to the original user's visible message ID. */
   resumedRequests?: ReadonlyMap<string, string>;
+  /** Only the bound decision or receipt can continue an interrupted question. */
+  panelContinuation?: true;
 }
 
 export function personalQuestionQueue(queue: QueueItem[], feedback?: PersonalFeedback): QueueItem[] {

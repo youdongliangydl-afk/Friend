@@ -2,9 +2,17 @@
 
 [同步分支](https://github.com/youdongliangydl-afk/Friend/tree/progress/r1-r5) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/progress/r1-r5/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**2026-12-26 · RC22 工程验收通过，真实模型定向复测中。** 分支用于跨设备同步源码。安装版独立发布。
+**2026-12-26 · 已修复重启后通用恢复入口覆盖待答问题的缺口，准备验证 RC23。** 分支用于跨设备同步源码。安装版独立发布。
 
-## 当前验收
+## 这次修复
+
+在 RC22 签名客户端重现了两条恢复路径相互干扰的情况。待办还在时点击「恢复执行」，系统插入了一条新指令，问题未答却消失。
+
+- 重启后如有未答问题或提交回执待核对，通用「恢复执行」入口暂时隐藏。后台也拒绝来自旧窗口的通用恢复请求。
+- 用户仍能主动发新要求。没有待办的普通中断仍可恢复。类型检查、构建、268 项定向测试和双重启桌面检查已通过，新增检查在恢复后直接提交旧窗口请求。
+- [入口判断](../src/pi/manager.ts) · [后台校验](../src/pi/main.ts) · [回归场景](../test/pi-personal-project-question-desktop.mjs)
+
+## RC22 验收
 
 [RC22 源码 3ce2327](https://github.com/youdongliangydl-afk/Friend/commit/3ce23274049f8fe4bee433e1f5c4205940650376) · [工程回执](acceptance/rc22-engineering.json) · [两轮逐题数据](acceptance/rc21-journeys.json) · [验收说明](live-acceptance.md)
 
