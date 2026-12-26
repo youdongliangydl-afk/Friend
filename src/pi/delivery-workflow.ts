@@ -1214,6 +1214,23 @@ export class DeliveryWorkflow {
     if (row.issues.length || !row.archived.length || !row.members.every((m) => m.state === 'verified')) return false;
     try { this.review(t); return true; } catch { return false; }
   }
+  /** Only a bound, adopted checker which never received a candidate can be
+   * marked unverified after its producer and the manager both failed. */
+  unsubmittedProducer(checker: Assignment) {
+    const row = this.row(checker);
+    if (!row || row.candidate || row.check || row.issues.length || row.retained.length ||
+        row.partial?.length || row.staged.length || row.priorityStage?.files.length || row.archived.length ||
+        row.revisionOf || this.journal.pendingInputs(row.id).length || !this.ready(checker) ||
+        row.members.some(m => m.state !== 'adopted' || m.candidateKey || !m.entryId ||
+          this.journal.receipt(m.commandId,m.sessionId)?.entryId !== m.entryId)) return;
+    const test = row.members.find(m => m.role === 'check');
+    const build = row.members.find(m => m.role === 'build');
+    if (test?.taskId !== checker.id || !build) return;
+    const producer = this.current(row,build);
+    if (producer?.status === 'failed' && checker.status === 'review' &&
+        producer.workspace === checker.workspace && producer.current !== checker.current)
+      return producer;
+  }
   /** Resume a consumed LOCAL step once after a model interruption. Do not
    * requeue an old command, repeat an uncertain action or revive a user stop. */
   recover(t: Assignment): boolean {

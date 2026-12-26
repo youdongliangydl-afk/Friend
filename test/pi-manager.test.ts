@@ -2459,8 +2459,13 @@ test('interrupted manager review resumes only the review after restart, without 
   const op = { type: 'task', taskId: worker.taskId, op: 'reviewAgain' } as const;
   f.manager.control(op);
   assert.throws(() => f.manager.control(op), /没有可恢复/);
-  await f.waitForSend(manager, 2);
+  const manual = await f.waitForSend(manager, 2);
+  assert.ok(f.recoveryReviewSends.has(manual.requestId!));
   assert.equal(f.sends.filter((s) => s.id === worker.sessionId).length, 1);
+  // A legacy visible review is still in the queue before the worker consumes it.
+  await assert.rejects(f.call('task_inspect', {taskId:worker.taskId}), /已变化/);
+  f.host.catalog.mark(manual.requestId!, manager, 'consumed');
+  await assert.rejects(f.call('task_continue', {taskId:worker.taskId, text:'重做'}), /仅限核验/);
   await f.review(worker.taskId);
   f.settle(manager, 'idle', '一份核对结果');
   assert.equal(f.task(worker.taskId).runs.length, 1);

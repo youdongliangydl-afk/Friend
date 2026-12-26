@@ -1695,7 +1695,9 @@ export class PiHost {
   ) {
     this.ensureOpen();
     const s = this.catalog.get(input.id);
-    if (recoveryReview && (s.kind !== 'assistant' || !internal || !personalCoordination || active(s)))
+    // Recovery narrows tools independently of whether the legacy desk shows
+    // the manager's response. The input must still be an internal assistant turn.
+    if (recoveryReview && (s.kind !== 'assistant' || !internal || active(s)))
       throw Error('仅可从空闲的个人助理会话续核。');
     if (s.projectDiagnosis && !internal) throw Error('此会话仅运行原项目的只读排查。');
     if (this.editing.has(s.id)) throw Error('正在创建编辑分支，请稍后发送');
@@ -1938,8 +1940,8 @@ export class PiHost {
     if (freshUserTurn) r.submission = { id, at: s.updated, recorded: false };
     try {
       const managed = this.extension.managed?.(s);
-      if (internal && input.personalTurn === 'coordination') {
-        r.coordinationRequest = id;
+      if (internal && (input.personalTurn === 'coordination' || input.recoveryReview)) {
+        r.coordinationRequest = input.personalTurn === 'coordination' ? id : undefined;
         r.recoveryReview = input.recoveryReview;
       }
       const correcting = !internal && mode === 'steer' &&

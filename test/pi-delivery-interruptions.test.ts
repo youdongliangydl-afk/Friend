@@ -4309,3 +4309,161 @@ for (const origin of ['builder', 'checker']) test(
   assert.throws(detail);
   assert.throws(() => candidates.handle({ op:'inspect', sessionId:builder.sessionId, messageId:current.id }));
 });
+
+async function interruptedPair(t: TestContext, stage = false) {
+  const f = fixture(t);
+  const decisions = new PersonalDecisionService(id => id === f.owner.id);
+  f.manager.setDecisionService(decisions);
+  const { builder, checker } = await f.paired('给报表助手增加 JSON 和 CSV 导出', ['JSON', 'CSV']);
+  f.adopt(builder, ['JSON', 'CSV']);
+  f.adopt(checker, ['JSON', 'CSV']);
+  f.finish(checker.sessionId, '只读准备已完成，尚未收到本版候选。');
+  f.artifact(builder, 'report.json', '{"draft":true}');
+  if (stage) f.tool(builder, { op:'submit', version:1, files:[{path:'report.json',items:['JSON']}] });
+  f.receive(builder.sessionId, { type:'settled', aborted:false, error:'执行服务中断' });
+  assert.equal(builder.status, 'failed');
+  assert.equal(checker.status, 'review');
+  const initial = [f.input(builder.sessionId).id, f.input(checker.sessionId).id];
+  f.reviewWake();
+  const failReview = (error = '核验服务中断') => f.receive(f.owner.id, { type:'settled', aborted:false, error });
+  const redispatch = () => {
+    f.manager.reconcileDeliveries();
+    Reflect.get(f.manager,'dispatchEvents').call(f.manager);
+  };
+  const noReplay = () => {
+    assert.deepEqual([f.input(builder.sessionId).id, f.input(checker.sessionId).id], initial);
+    assert.equal(readFileSync(join(f.workspace,'report.json'),'utf8'), '{"draft":true}');
+  };
+  return { ...f, builder, checker, decisions, failReview, redispatch, noReplay };
+}
+
+test('A14 a settled producer failure with no submitted candidate can end a blocked, interrupted inspection only once', async t => {
+  const f = await interruptedPair(t);
+  const initial = f.input(f.owner.id).id;
+  f.failReview();
+  f.redispatch();
+  f.redispatch();
+  assert.equal(f.reports().length, 1);
+  const report = f.reports()[0];
+  assert.deepEqual(report.personalDelivery?.items.map(item => item.status), ['failed','failed']);
+  assert.match(report.text, /执行服务中断/);
+  assert.match(report.text, /未收到.*候选.*未完成.*核验/);
+  assert.equal(f.input(f.owner.id).id, initial);
+  assert.equal(f.decisions.count(f.owner.id), 0);
+  assert.ok(report.personalDelivery?.items.every(item => !item.files.length && !item.delivery?.verified));
+  assert.equal(f.checker.status,'failed');
+  f.noReplay();
+});
+
+test('A14 a retryable read-only review keeps its bounded retry before closing a failed unsubmitted pair', async t => {
+  const f = await interruptedPair(t);
+  f.failReview('503 Service Unavailable');
+  assert.equal(f.reports().length, 0);
+  assert.ok(f.checker.wake);
+  f.reviewWake();
+  f.failReview('503 Service Unavailable');
+  f.redispatch();
+  assert.equal(f.reports().length,1);
+  f.noReplay();
+});
+
+test('A14 advanced review of a staged pair is inspect-only even after the producer failed', async t => {
+  const f=await interruptedPair(t,true);
+  assert.ok(f.workflow.row(f.builder)?.partial?.length);
+  f.failReview();
+  assert.equal(f.reports().length,0);
+  assert.equal(f.manager.list().find(row=>row.id===f.checker.id)?.reviewInterrupted,true);
+  const control = { type:'task', taskId:f.checker.id,op:'reviewAgain' } as const;
+  f.manager.control(control);
+  assert.throws(()=>f.manager.control(control));
+  f.reviewWake();
+  assert.equal(f.input(f.owner.id).recoveryReview,true);
+  await assert.rejects(f.call('task_continue',{taskId:f.checker.id,text:'补做'}),/仅限核验/);
+  await assert.rejects(f.call('task_create',{title:'其他', goal:'重做'}),/仅限核验/);
+  await assert.rejects(f.inspect(f.builder), /已变化/);
+  await f.reject(f.checker,'尚缺第二份，未完成本次核验。');
+  f.finish(f.owner.id);
+  f.redispatch();
+  assert.equal(f.reports().length,1);
+  f.noReplay();
+});
+
+for (const barrier of ['unknown','peer-unknown','background','worker','grant','directory','request','decision',
+  'missing-proof','changed-binding','pending-review','unclear-coordination','user-stop'] as const)
+  test('A14 never presume the unsubmitted pair is safe to close after '+barrier,async t=>{
+    const f=await interruptedPair(t);
+    const {builder,checker,owner}=f;
+    if (barrier==='unknown' || barrier==='peer-unknown') f.addTool(barrier==='unknown'?builder:checker,
+      {tool:'run_shell',outcome:'unknown',text:'待核对'});
+    if (barrier==='background') Reflect.set(f.host.jobs,'active',(sid:string)=>sid===checker.sessionId);
+    if (barrier==='worker') f.host.catalog.get(builder.sessionId).status='running';
+    if (barrier==='grant') f.manager.setProjectAccess({ candidates:()=>[], permitted:()=>false });
+    if (barrier==='directory') {
+      renameSync(f.workspace,f.workspace+'-old');
+      mkdirSync(f.workspace);
+    }
+    if (barrier==='request') f.runner(checker.sessionId).pending.set('approval',{id:'approval',kind:'approval',tool:'edit'});
+    if (barrier==='decision') f.decisions.publish({ownerId:owner.id,matterId:builder.matterId,key:'shared-file',
+      title:'保留当前文件', detail:'等待本人', choices:[{id:'keep',label:'保留'}], current:()=>true,resolve(){}});
+    if (barrier==='missing-proof') f.host.catalog.db.prepare('DELETE FROM pi_input_receipts WHERE sid=?').run(checker.sessionId);
+    if (barrier==='changed-binding') f.workflow.row(builder)!.members[0].authority++;
+    if (barrier==='pending-review') await f.reject(checker,'临时结论');
+    if (barrier==='unclear-coordination') f.addTool({sessionId:owner.id} as Assignment,{tool:'task_continue',outcome:'unknown'});
+    if (barrier==='user-stop') f.receive(owner.id,{type:'settled',aborted:true});
+    else f.failReview();
+    f.redispatch();
+    assert.equal(f.reports().length,0);
+    if (barrier!=='pending-review') assert.equal(checker.status,'review');
+    if (barrier!=='directory') f.noReplay();
+  });
+
+test('A14 recovery-only failure stays bound to the latest Work priority and permits a fresh user rework', async t=>{
+  const f=fixture(t);
+  const {builder,checker}=await f.paired();
+  f.adopt(builder); f.adopt(checker);
+  f.consume(builder.sessionId,f.send(builder.sessionId,'先把 PDF 做出来'));
+  f.consume(checker.sessionId);
+  f.adopt(builder,['PDF','Excel'],2); f.adopt(checker,['PDF','Excel'],2);
+  f.finish(checker.sessionId,'等待候选。');
+  f.receive(builder.sessionId,{type:'settled',aborted:false,error:'执行服务中断'});
+  f.reviewWake();
+  f.receive(f.owner.id,{type:'settled',aborted:false,error:'核验期间服务故障'});
+  const reports=f.reports();
+  assert.equal(reports.length,1);
+  assert.ok(reports[0].personalDelivery!.items.every(item=>item.status==='failed' &&
+    item.delivery?.version===2 && item.delivery.required.join(',')==='PDF,Excel'));
+  const next = f.send(f.owner.id,'请返工 PDF 和 Excel 导出。');
+  f.consume(f.owner.id,next);
+  await f.call('task_continue',{taskId:builder.id,text:'按本人最新要求补做。'});
+  assert.equal(f.workflow.row(builder)?.version,3);
+  assert.equal(builder.delegationId,next);
+  assert.equal(checker.delegationId,next);
+  assert.equal(f.reports().length,1);
+});
+
+test('A14 manual inspection cannot override changed project access or restart another delivery', async t=>{
+  const f=await interruptedPair(t,true);
+  f.failReview();
+  f.manager.control({type:'task',taskId:f.checker.id,op:'reviewAgain'});
+  f.reviewWake();
+  f.manager.setProjectAccess({candidates:()=>[],permitted:()=>false});
+  await assert.rejects(f.inspect(f.checker), /已变化/);
+  await assert.rejects(f.call('task_continue',{taskId:f.builder.id,text:'重新开发'}), /仅限核验/);
+  f.finish(f.owner.id);
+  f.redispatch();
+  f.noReplay();
+  assert.equal(f.reports().length,0);
+});
+
+test('A14 a user can explicitly retry an unfinished producer instead of requesting manual inspection',async t=>{
+  const f=await interruptedPair(t,true);
+  f.failReview();
+  const before = f.builder.current;
+  const check = f.checker.current;
+  f.manager.control({type:'task',taskId:f.builder.id,op:'retry'});
+  assert.notEqual(f.builder.current,before);
+  assert.equal(f.builder.runs[0].revisionOf,before);
+  assert.equal(f.builder.status,'running');
+  assert.equal(f.checker.current,check);
+  assert.equal(f.reports().length,0);
+});
