@@ -2,9 +2,9 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**2026-12-26 · RC23 签名客户端已通过恢复流程验收。** 一次委托仍有可能多问或误算，尚不能保证无人托管的结果都正确。上一轮九个提交已合入 `main`。后续每个阶段直接同步主分支，未发布安装包。
+**2026-12-26 · 已完成 [R1–R5 对照与分工](r1-r5-main.md)，正在并行开发。** 集成后统一验收。下方为 RC23 的历史结果。 一次委托仍有可能多问或误算，尚不能保证无人托管的结果都正确。上一轮九个提交已合入 `main`。后续每个阶段直接同步主分支，未发布安装包。
 
-[当前源码 cac3867](https://github.com/youdongliangydl-afk/Friend/commit/cac3867b353f370cea22fda9d4726152e6c1ac26) · [工程验收](acceptance/rc23-engineering.json) · [真实客户端定向复测](acceptance/targeted-client.json) · [逐题归因](live-acceptance.md) · 本机查看截图与原件（本机记录）
+[RC23 源码 cac3867](https://github.com/youdongliangydl-afk/Friend/commit/cac3867b353f370cea22fda9d4726152e6c1ac26) · [工程验收](acceptance/rc23-engineering.json) · [真实客户端定向复测](acceptance/targeted-client.json) · [逐题归因](live-acceptance.md) · 本机查看截图与原件（本机记录）
 
 | RC23 验证项 | 实际结果 |
 | --- | --- |
