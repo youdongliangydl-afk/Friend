@@ -6,8 +6,8 @@ type DecisionReadRequest = Extract<PersonalBoardRequest, { op: 'decisionCount' |
 type DecisionReadResult = PersonalBoardResultFor<DecisionReadRequest>;
 export type DecisionFeedState =
   | { status: 'loading'; count?: number }
-  | { status: 'unavailable' }
-  | { status: 'ready'; count: number; decisions?: PersonalDecision[] };
+  | { status: 'unavailable'; retainedDecisions?: PersonalDecision[]; refreshing?: true }
+  | { status: 'ready'; count: number; decisions?: PersonalDecision[]; refreshing?: true };
 
 export type PersonalDecisionFeed = DecisionFeedState & { reload(): void };
 
@@ -43,6 +43,12 @@ export function watchDecisionFeed({ request, read, subscribe, publish }: {
   let failures = 0;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let state: DecisionFeedState | undefined;
+
+  function update(next: DecisionFeedState) {
+    state = next;
+    publish(next);
+  }
 
   function schedule(delay: number) {
     if (closed || timer !== undefined) return;
@@ -59,15 +65,17 @@ export function watchDecisionFeed({ request, read, subscribe, publish }: {
     const version = generation;
     let retryDelay: number | undefined;
     try {
-      const state = readDecisionState(request.op, await read(request));
+      const next = readDecisionState(request.op, await read(request));
       if (!closed && version === generation) {
         failures = 0;
-        publish(state);
+        update(next);
       }
     } catch {
       if (!closed && version === generation) {
         retryDelay = retryDelays[failures++];
-        publish({ status: 'unavailable' });
+        const retained = state?.status === 'ready' ? state.decisions
+          : state?.status === 'unavailable' ? state.retainedDecisions : undefined;
+        update({ status: 'unavailable', ...(retained?.length && { retainedDecisions: retained }) });
       }
     } finally {
       reading = false;
@@ -93,7 +101,10 @@ export function watchDecisionFeed({ request, read, subscribe, publish }: {
       failures = 0;
       clearTimeout(timer);
       timer = undefined;
-      publish({ status: 'loading' });
+      if ((state?.status === 'ready' && state.decisions?.length) ||
+          (state?.status === 'unavailable' && state.retainedDecisions?.length))
+        update({ ...state, refreshing: true });
+      else update({ status: 'loading' });
       if (!reading) void load();
     },
     close() {

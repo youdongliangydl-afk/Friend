@@ -6,16 +6,19 @@ import { countPendingDecisions, type PersonalDecisionFeed } from './personal-dec
 type Action = PersonalDecisionResponse | 'revealProject' | 'stopChecking';
 type Submit = (decision: PersonalDecision, response?: Action) => Promise<PersonalDecisionResult>;
 
-function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit: Submit }) {
+function DecisionCard({ decision, submit, visible, refreshing }: {
+  decision: PersonalDecision; submit: Submit; visible: boolean; refreshing: boolean;
+}) {
   const [selection, setSelection] = useState<PersonalDecisionResponse>();
   const [supplement, setSupplement] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
-  const busy = submitting || decision.state === 'submitting';
+  const submittingDecision = submitting || decision.state === 'submitting';
+  const busy = refreshing || submittingDecision;
 
   async function send(response?: Action) {
-    if (inFlight.current || busy) return;
+    if (!visible || inFlight.current || busy) return;
     inFlight.current = true;
     setSubmitting(true);
     setError('');
@@ -39,6 +42,7 @@ function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit
     } else void send(selection);
   }
 
+  if (!visible) return null;
   const name = `decision-${decision.id}`;
   return (
     <li className="pi-board-decision">
@@ -95,7 +99,7 @@ function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit
           </fieldset>
           <button type="submit" className="pi-button pi-primary"
             disabled={busy || !selection || (selection.kind === 'supplement' && !supplement.trim())}>
-            {busy ? '正在提交…' : '提交决定'}
+            {submittingDecision ? '正在提交…' : refreshing ? '正在刷新…' : '提交决定'}
           </button>
         </form>
       )}
@@ -104,15 +108,18 @@ function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit
   );
 }
 
-export function DecisionCards({ decisions, submit }: { decisions: PersonalDecision[]; submit: Submit }) {
+export function DecisionCards({ decisions, submit, visible = true, refreshing = false }: {
+  decisions: PersonalDecision[]; submit: Submit; visible?: boolean; refreshing?: boolean;
+}) {
   if (!decisions.length) return null;
   const count = countPendingDecisions(decisions);
   const label = count ? `待我处理 ${count}` : '待核实决定';
   return (
-    <section className="pi-board-decisions" aria-label={label}>
-      <h2>{label}</h2>
+    <section className={visible ? 'pi-board-decisions' : undefined} aria-label={visible ? label : undefined} hidden={!visible}>
+      {visible && <h2>{label}</h2>}
       <ul className="pi-board-rows">
-        {decisions.map((decision) => <DecisionCard decision={decision} key={decision.token} submit={submit} />)}
+        {decisions.map((decision) => <DecisionCard decision={decision} key={JSON.stringify([decision.id, decision.token])}
+          submit={submit} visible={visible} refreshing={refreshing} />)}
       </ul>
     </section>
   );
@@ -120,6 +127,11 @@ export function DecisionCards({ decisions, submit }: { decisions: PersonalDecisi
 
 export function PersonalDecisionList({ ownerId, feed }: { ownerId: string; feed: PersonalDecisionFeed }) {
   async function submit(decision: PersonalDecision, response?: Action) {
+    const current = feed.status === 'ready' && !feed.refreshing &&
+      feed.decisions?.find(({ id, token }) => id === decision.id && token === decision.token);
+    const pendingAction = !!response && response !== 'stopChecking';
+    if (!current || (pendingAction ? current.state !== 'pending' : current.state !== 'uncertain'))
+      throw Error('请先核对当前待处理决定。');
     const api = personalTasksApi();
     if (!api) throw Error('个人事项的决定入口暂不可用。');
     const request = { ownerId, decisionId: decision.id, token: decision.token };
@@ -132,13 +144,19 @@ export function PersonalDecisionList({ ownerId, feed }: { ownerId: string; feed:
       feed.reload();
     }
   }
-  if (feed.status === 'unavailable') return (
-    <section className="pi-board-decisions" aria-label="待处理决定暂不可用">
-      <p className="pi-board-hint">待处理决定暂不可用。</p>
-      <div><button type="button" className="pi-button" onClick={feed.reload}>重试</button></div>
-    </section>
+  const decisions = feed.status === 'ready' ? feed.decisions : feed.status === 'unavailable' ? feed.retainedDecisions : undefined;
+  return (
+    <>
+      {feed.status === 'unavailable' ? (
+        <section className="pi-board-decisions" aria-label="待处理决定暂不可用">
+          <p className="pi-board-hint">待处理决定暂不可用。</p>
+          <div><button type="button" className="pi-button" disabled={feed.refreshing} onClick={feed.reload}>
+            {feed.refreshing ? '正在重试…' : '重试'}
+          </button></div>
+        </section>
+      ) : !decisions && <p className="pi-board-hint">正在读取待处理决定…</p>}
+      <DecisionCards key={ownerId} decisions={decisions ?? []} submit={submit} visible={feed.status === 'ready'}
+        refreshing={feed.status === 'ready' && feed.refreshing === true} />
+    </>
   );
-  if (feed.status === 'loading' || !feed.decisions)
-    return <p className="pi-board-hint">正在读取待处理决定…</p>;
-  return <DecisionCards decisions={feed.decisions} submit={submit} />;
 }

@@ -135,8 +135,62 @@ test('the Personal list receipt supplies the count and rejects repeated decision
   duplicated = true;
   changed();
   await tick(t, 160);
-  assert.deepEqual(states.at(-1), { status: 'unavailable' });
+  assert.deepEqual(states.at(-1), { status: 'unavailable', retainedDecisions: decisions });
   assert.deepEqual(requests, [request, request]);
+});
+
+const decision: PersonalDecision = {
+  id: 'question', token: 'confirmed-version', title: '核对交接文件', detail: '请先恢复已验收版本。',
+  choices: [{ id: 'check', label: '重新核对' }], allowSupplement: true, state: 'pending', canCheck: false,
+};
+
+test('refreshing a still-current decision never publishes a loading state that would clear the card', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const request = { op: 'decisions', ownerId: 'owner' } as const;
+  let answer: PersonalDecision[] | undefined = [decision];
+  const { reader, requests, states } = fixture(t, request, async () => {
+    if (!answer) throw Error('decision refresh failed');
+    return { decisions: answer };
+  });
+  await settle();
+  answer = undefined;
+  reader.reload();
+  assert.deepEqual(states.at(-1), { status: 'ready', count: 1, decisions: [decision], refreshing: true });
+  await settle();
+  assert.deepEqual(states.at(-1), { status: 'unavailable', retainedDecisions: [decision] });
+
+  answer = [{ ...decision }];
+  await tick(t, 300);
+  assert.deepEqual(states.at(-1), { status: 'ready', count: 1, decisions: answer });
+  assert.deepEqual(requests, [request, request, request]);
+  assert.ok(states.every(({ status }) => status !== 'loading'));
+
+  answer = [{ ...decision, token: 'replacement-version', state: 'uncertain', canCheck: true }];
+  reader.reload();
+  await settle();
+  assert.deepEqual(states.at(-1), { status: 'ready', count: 1, decisions: answer });
+  answer = [];
+  reader.reload();
+  await settle();
+  assert.deepEqual(states.at(-1), { status: 'ready', count: 0, decisions: [] });
+});
+
+test('the mounted decision has disabled controls while revalidating and offers only readback when uncertain', () => {
+  const reload = () => assert.fail('render must not reload or make a decision');
+  const render = (state: DecisionFeedState) => renderToStaticMarkup(createElement(PersonalDecisionList, {
+    ownerId: 'owner', feed: { ...state, reload },
+  }));
+  const refreshing = render({ status: 'ready', count: 1, decisions: [decision], refreshing: true });
+  assert.match(refreshing, /核对交接文件/u);
+  assert.match(refreshing, /<fieldset disabled=""/u);
+  assert.match(refreshing, /正在刷新…/u);
+  const unavailable = render({ status: 'unavailable', retainedDecisions: [decision] });
+  assert.match(unavailable, /重试/u);
+  assert.doesNotMatch(unavailable, /核对交接文件|请先恢复已验收版本|重新核对|补充要求|提交决定/u);
+
+  const uncertain = render({ status: 'ready', count: 1, decisions: [{ ...decision, state: 'uncertain', canCheck: true }] });
+  assert.match(uncertain, /提交结果待核实|核对结果/u);
+  assert.doesNotMatch(uncertain, /重新核对|补充要求|提交决定/u);
 });
 
 test('the Personal entry and board show a quiet unavailable state without a count or stale action', () => {
