@@ -348,6 +348,55 @@ test('restarting Work reconstructs copies and unresolved conflicts from the sour
   assert.equal(readFileSync(join(f.workspace, destination), 'utf8'), 'manual changes');
 });
 
+test('a mixed candidate distinguishes retained, subsequently edited and missing deletion targets without replaying a deletion', async t => {
+  const f = await retained(t, 'base', 'base', 'previous');
+  const kept = 'data/kept.txt', updated = 'data/updated.txt';
+  for (const name of [kept, updated]) writeFileSync(join(f.workspace, name), 'before');
+  const { change } = await executeProject(f.binding.execution, f.workspace, new AbortController().signal,
+    async ({ draft }) => {
+      for (const name of [kept, updated]) rmSync(join(draft, name));
+      writeFileSync(join(draft, path), 'proposal');
+      return true;
+    }, ok => ok);
+  assert.equal(change.status, 'conflict');
+  f.binding.receipt = change;
+  const h = inspection(f);
+  writeFileSync(join(f.workspace, updated), 'new user edit');
+  const progress = await h.inspect();
+  const states = (p: typeof progress) => Object.fromEntries(p.files.map(file => [file.path, file.state]));
+  assert.deepEqual(states(progress), { [kept]: 'delete-kept', [updated]: 'delete-changed', [path]: 'mergeable' });
+  assert.doesNotMatch(JSON.stringify(progress), /new user edit|proposal|project-recovery/);
+  for (const name of [kept, updated]) {
+    assert.throws(() => h.restart().handle({ ...h.request, op: 'review', path: name }));
+    assert.throws(() => h.restart().handle({ ...h.request, op: 'apply', action: 'merge', path: name, revision:'a'.repeat(64) }));
+  }
+  const { revision } = reviewProjectCandidate(f.binding, path);
+  applyProjectCandidate(f.binding, { path, revision, action:'save-copy', destination:'data/proposal.txt' });
+  assert.equal(readFileSync(join(f.workspace, 'data/proposal.txt'), 'utf8'), 'proposal');
+  assert.equal(readFileSync(f.file, 'utf8'), 'base');
+  assert.equal(readFileSync(join(f.workspace, kept), 'utf8'), 'before');
+  assert.equal(readFileSync(join(f.workspace, updated), 'utf8'), 'new user edit');
+  rmSync(join(f.workspace, updated));
+  assert.deepEqual(states(await h.inspect()), { [kept]: 'delete-kept', [updated]: 'delete-missing', [path]: 'mergeable' });
+});
+
+test('an uncertain execution outcome invalidates a retained candidate in Work as well as in Personal', async t => {
+  const f = await retained(t, 'base', 'base', 'change');
+  const h = inspection(f);
+  const service = h.restart();
+  const review = { ...h.request, op:'review', path };
+  const preview = service.handle(review);
+  assert.ok('revision' in preview);
+  h.messages[0].outcome = 'unknown';
+  const progress = await h.inspect();
+  assert.equal(progress.incomplete, true);
+  assert.equal(progress.test, 'unconfirmed');
+  assert.equal(progress.files[0].state, 'unavailable');
+  assert.throws(() => service.handle(review), /已失效/);
+  assert.throws(() => service.handle({ ...review, op:'apply', action:'merge', revision:preview.revision }), /已失效/);
+  assert.equal(readFileSync(f.file, 'utf8'), 'base');
+});
+
 test('only a later unchanged run_tests receipt from this session matches the post-merge project version', async t => {
   const f = await retained(t, 'a\nb\nc\n', 'mine\nb\nc\n', 'a\nb\ntheirs\n');
   const manifest = JSON.stringify({ scripts: { test: 'printf hello > unexpected' } });

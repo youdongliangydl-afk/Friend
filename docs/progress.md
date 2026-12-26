@@ -8,6 +8,15 @@
 
 [产品计划与缺口](r1-r5-main.md) · [RC24 首轮](rc24-client.md) · [RC25 同题对照](rc25-client.md) · [RC27 工程验收](acceptance/rc27-engineering.json) · [RC26–27 逐次记录](acceptance/rc26-27-controls.json) · 本机交互验收页（本机记录）
 
+## 托管体验复查
+
+以 [c287316](https://github.com/youdongliangydl-afk/Friend/commit/c2873162d24f16f6e3120a77aaa598f4e87e64c9) 为复查起点。以下是对已批准流程的修复。待评审的下一阶段体验单独列出，未获批准的设计不进入产品代码。
+
+| 范围 | 实际修正 | 验证进度 |
+| --- | --- | --- |
+| R2 · 连续构建失败 | 新报错位置会使旧建议失效，复验时核对新增的出错文件。区分用户修复与助理修复。 | 新增 10 个回归，原实现 9 个失败，改后均通过 |
+| R3 · 保留的项目改动 | 区分拟删除的文件在当前项目中仍在、已变或找不到。执行结果未知时只能读取记录，不能写回。 | 新增 4 个回归，原实现均失败，改后均通过 |
+
 ## RC23 历史对照
 
 [RC23 源码 cac3867](https://github.com/youdongliangydl-afk/Friend/commit/cac3867b353f370cea22fda9d4726152e6c1ac26) · [工程验收](acceptance/rc23-engineering.json) · [真实客户端定向复测](acceptance/targeted-client.json) · [逐题归因](live-acceptance.md) · 本机查看截图与原件（本机记录）

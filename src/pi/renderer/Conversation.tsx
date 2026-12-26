@@ -589,8 +589,9 @@ function ProjectChangeReview({ message }: { message: Message }) {
   const [writes, setWrites] = useState(0);
   const change = message.projectChange;
   if (!change) return null;
-  const reviewable = !!sessionId && !!change.recoveryRecord &&
+  const retained = !!sessionId && !!change.recoveryRecord &&
     (change.status === 'conflict' || change.status === 'retained');
+  const reviewable = retained && message.outcome !== 'unknown';
   const label = {
     unchanged: '集成版本已核对',
     integrated: '已集成并回读',
@@ -605,8 +606,8 @@ function ProjectChangeReview({ message }: { message: Message }) {
         {!!change.totalChanges && <small>{change.totalChanges} 项改动</small>}
       </div>
       {change.reason && <p>{change.reason}</p>}
-      {(reviewable || (sessionId && change.status === 'integrated' && change.recoveryRecord)) && change.totalChanges > 0 && (
-        <ProjectCandidateProgress key={JSON.stringify([sessionId, message.id, change.recoveryRecord])}
+      {(retained || (sessionId && change.status === 'integrated' && change.recoveryRecord)) && change.totalChanges > 0 && (
+        <ProjectCandidateProgress key={JSON.stringify([sessionId, message.id, message.outcome, change.recoveryRecord])}
           sessionId={sessionId} messageId={message.id} writes={writes} open={setSelected}
           onDraft={onDraft} />
       )}
@@ -1802,7 +1803,7 @@ function ToolTrace({
             if (steps) steps.open = true;
             jump(m.id);
           }}>
-            定位保留候选 · {m.projectChange!.changes[0]?.path}
+            {m.outcome === 'unknown' ? '定位待核对记录' : '定位保留候选'} · {m.projectChange!.changes[0]?.path}
             {m.projectChange!.totalChanges > 1 && ` 等 ${m.projectChange!.totalChanges} 项`}
           </button>
         ))}

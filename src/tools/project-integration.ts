@@ -970,6 +970,13 @@ export async function inspectProjectResolutions(
   }
   return {
     version: tree.version, kind: tree.worktree!.kind, resolutions, incomplete,
+    // A missing draft file is a deletion proposal, never proof of a published deletion.
+    deletionState(file: ProjectPathChange) {
+      if (file.after !== null || !file.before || !candidateHash.test(file.before)) return 'unavailable' as const;
+      const live = tree.entries.get(file.path);
+      if (!live) return 'delete-missing' as const;
+      return live.kind === 'file' && live.value === file.before ? 'delete-kept' as const : 'delete-changed' as const;
+    },
     matchesPublished(file: ProjectPathChange) {
       const entry = tree.entries.get(file.path);
       return record.status === 'integrated' && (entry?.kind === 'file' || entry?.kind === 'dir') &&

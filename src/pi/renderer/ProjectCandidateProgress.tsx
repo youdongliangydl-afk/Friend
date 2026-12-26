@@ -9,6 +9,9 @@ const stateLabel = {
   conflict: '冲突待处理',
   mergeable: '可预览合并',
   unavailable: '请核对原始差异和恢复目录',
+  'delete-kept': '候选拟删除，原文件内容未变',
+  'delete-changed': '候选拟删除，原路径内容或类型已变化',
+  'delete-missing': '候选拟删除，核对时未找到原路径',
 };
 const testLabel = {
   missing: '这项分工还没有后续测试记录。',

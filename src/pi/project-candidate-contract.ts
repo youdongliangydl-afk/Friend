@@ -14,7 +14,8 @@ export interface CandidateProgress {
   kind: 'plain' | 'git' | 'linked';
   files: {
     path: string;
-    state: ProjectCandidateReview['state'] | 'unavailable' | 'published' | 'changed';
+    state: ProjectCandidateReview['state'] | 'unavailable' | 'published' | 'changed'
+      | 'delete-kept' | 'delete-changed' | 'delete-missing';
     resolutions: CandidateResolution[];
   }[];
   omitted: number;

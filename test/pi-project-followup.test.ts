@@ -113,10 +113,13 @@ function setup(t: { after(fn: () => void): void }, verification?: VerificationHo
   };
   return {
     get service() { return service; }, restart() { service.close(); db.close(); db = new DatabaseSync(database); service = make(); },
-    workspace, path, files, old, create, grant, receipt, trigger, triggerWithPolicy, finish, board, messages,
+    workspace, path, files, old, create, grant, receipt, trigger, triggerWithPolicy, finish, board, messages, sessions,
     act: (item: ProjectFollowupCase, action: FollowupAction) => service.handle({
       op: 'case', ownerId: owner, caseId: item.id, token: item.controls?.token, action,
     }),
+    legacyEvidence(id: string) {
+      db.prepare("UPDATE pi_project_followup_case SET data=json_remove(data,'$.verificationContext') WHERE id=?").run(id);
+    },
     loseWriteReceipt(id: string) {
       // Restore the durable point between persisting the write intent and confirming the result.
       db.prepare(`UPDATE pi_project_followup_case SET data=json_set(json_remove(data,'$.repair'),'$.status','applying')
@@ -717,4 +720,145 @@ test('审批前相关配置变化，旧决定不能提交，版本冲突只出�
   assert.equal(h.view().cases[0]?.status, 'declined');
   assert.match(h.text(), /"3"/);
   assert.equal(h.board.count('owner'), 0);
+});
+
+for (const changed of ['before', 'during', 'legacy'] as const) {
+  const timing = { before: '复验前', during: '复验中', legacy: '旧版升级后' }[changed];
+  test('后续失败指出另一文件，用户在' + timing + '的修改不能记作原修复通过', async (t) => {
+    const h = setup(t);
+    h.grant();
+    const source = h.create('work');
+    const other = join(h.workspace, 'src/menu.ts');
+    writeFileSync(other, 'const count: number = "4";\n');
+    h.trigger(source, h.receipt());
+    await h.service.advance();
+    await h.finish();
+    const later = h.receipt('later', { text: JSON.stringify({ output: 'src/menu.ts(1,7): error TS2322: invalid type' }) });
+    h.trigger(source, later);
+    assert.equal(h.view().cases[0]?.status, 'verification-failed');
+    if (changed === 'legacy') h.legacyEvidence(h.view().cases[0]!.id);
+    h.restart();
+    const fixed = 'const count: number = 4;\n';
+    const success = h.receipt('success', { error: false, outcome: 'ok', exitCode: 0 });
+    if (changed !== 'during') writeFileSync(other, fixed);
+    h.service.message(source, { ...success, running: true }, 'rebuild');
+    if (changed === 'during') writeFileSync(other, fixed);
+    h.service.message(source, success, 'rebuild');
+    await h.service.advance();
+    const item = h.view().cases[0]!;
+    assert.equal(item.status, changed === 'during' ? 'conflict' : 'recovered');
+    assert.equal(item.verificationId, changed === 'during' ? later.id : success.id);
+    assert.equal(h.board.count('owner'), changed === 'during' ? 1 : 0);
+    assert.equal('verificationContext' in item, false);
+    assert.equal(h.launched.length, 1);
+    assert.deepEqual(h.stopped, []);
+    assert.equal(readFileSync(other, 'utf8'), fixed);
+  });
+}
+
+for (const stage of ['diagnosing', 'waiting', 'approval'] as const) {
+  test('新编译回执不再指向旧位置，不得继续按过时诊断修改 · ' + stage, async (t) => {
+    const h = setup(t);
+    h.grant();
+    const source = h.create('work', { permission: stage === 'approval' ? 'ask' : 'auto' });
+    writeFileSync(join(h.workspace, 'src/menu.ts'), 'const count: number = "4";\n');
+    h.trigger(source, h.receipt());
+    await h.service.advance();
+    if (stage === 'waiting') h.setBusy(true);
+    if (stage !== 'diagnosing') await h.finish();
+    assert.equal(h.view().cases[0]?.status, stage);
+    const decision = h.board.pending('owner')[0];
+    h.trigger(source, h.receipt('new-cause', {
+      text: JSON.stringify({ output: 'src/menu.ts(1,7): error TS2322: invalid type' }),
+    }));
+    if (stage === 'diagnosing') await h.finish();
+    h.setBusy(false);
+    await h.service.advance();
+    assert.equal(h.text(), 'const attempts: number = "3";\n');
+    const item = h.view().cases[0]!;
+    assert.equal(item.status, 'diagnosed');
+    assert.ok(item.controls?.actions.includes('retry'));
+    assert.equal(h.board.count('owner'), 0);
+    if (decision) await assert.rejects(h.board.resolve('owner', decision.id, decision.token, { kind: 'choice', choiceId: 'apply' }));
+    assert.equal(h.launched.length, 1);
+    assert.equal(h.view().cases.length, 1);
+    assert.deepEqual(h.stopped, []);
+  });
+}
+
+test('首次排查排队时错误位置已换，唯一的排查会话按最新构建定位', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  writeFileSync(join(h.workspace, 'src/menu.ts'), 'const count: number = "4";\n');
+  h.trigger(source, h.receipt('original'));
+  h.trigger(source, h.receipt('later', { text: JSON.stringify({ output: 'src/menu.ts(1,7): error TS2322: invalid type' }) }));
+  await h.service.advance();
+  const item = h.view().cases[0]!;
+  assert.equal(item.failureId, 'original');
+  assert.equal(item.latestFailure?.id, 'later');
+  assert.equal(h.launched.length, 1);
+  assert.deepEqual(h.sessions.get(item.diagnosticId!)?.readFiles, ['src/menu.ts']);
+});
+
+test('同一位置仍报原错误时待执行建议继续，修复后重复失败不会重开排查', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  h.setBusy(true);
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  h.trigger(source, h.receipt('again'));
+  h.setBusy(false);
+  await h.service.advance();
+  assert.equal(h.view().cases[0]?.status, 'applied');
+  h.trigger(source, h.receipt('failed-again'));
+  h.trigger(source, h.receipt('succeeded', { error: false, outcome: 'ok', exitCode: 0 }));
+  assert.equal(h.view().cases[0]?.status, 'verified');
+  assert.equal(h.view().cases[0]?.latestFailure?.count, 3);
+  assert.equal(h.launched.length, 1);
+  assert.equal(h.board.count('owner'), 0);
+});
+
+test('后续构建的新增位置也受原会话可读文件限制，旧操作不能越过收窄后的权限', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  writeFileSync(join(h.workspace, 'src/menu.ts'), 'const count: number = "4";\n');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  h.trigger(source, h.receipt('later', { text: JSON.stringify({ output: 'src/menu.ts(1,7): error TS2322: invalid type' }) }));
+  const item = h.view().cases[0]!;
+  source.readFiles = [h.path];
+  h.service.invalidate();
+  assert.equal(h.view().cases.length, 0);
+  assert.throws(() => h.act(item, 'retry'));
+  delete source.readFiles;
+  assert.throws(() => h.act(item, 'retry'));
+  assert.equal(h.launched.length, 1);
+});
+
+test('用户改过后续报错文件后再次失败，不得把该文件的新内容当作原修复基线', async (t) => {
+  const h = setup(t);
+  h.grant();
+  const source = h.create('work');
+  const other = join(h.workspace, 'src/menu.ts');
+  writeFileSync(other, 'const count: number = "4";\n');
+  h.trigger(source, h.receipt());
+  await h.service.advance();
+  await h.finish();
+  const text = JSON.stringify({ output: 'src/menu.ts(1,7): error TS2322: invalid type' });
+  h.trigger(source, h.receipt('later', { text }));
+  h.trigger(source, h.receipt('repeat', { text }));
+  assert.equal(h.view().cases[0]?.status, 'verification-failed');
+  writeFileSync(other, 'const count: number = 8;\n');
+  h.trigger(source, h.receipt('after-user-edit', { text }));
+  await h.service.advance();
+  assert.equal(h.board.count('owner'), 1);
+  h.trigger(source, h.receipt('succeeded', { error: false, outcome: 'ok', exitCode: 0 }));
+  assert.equal(h.view().cases[0]?.status, 'recovered');
+  assert.equal(h.board.count('owner'), 0);
+  assert.equal(h.launched.length, 1);
 });

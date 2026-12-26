@@ -75,6 +75,23 @@ test('Work keeps its compaction records and expandable summaries', () => {
   }
 });
 
+test('Work distinguishes a read-only location for an uncertain execution from a confirmed candidate', () => {
+  const work: Session = { ...session, id:'work', kind:'task', taskId:'task' };
+  const receipt: Message = {
+    id:'receipt', role:'tool', tool:'run_shell', callId:'call', text:'', at:at+1, command:'example',
+    outcome:'conflict', error:true, projectChange:{
+      status:'conflict', recoveryRecord:'c'.repeat(64), beforeVersion:'b'.repeat(64), totalChanges:1,
+      changes:[{ path:'proposal.txt', before:null, after:'a'.repeat(64), patch:'proposal diff' }],
+    },
+  };
+  const content = (message: Message) => render(view({ session:work, messages:[request,message,delivery] }), false);
+  const confirmed = content(receipt);
+  assert.match(confirmed, /定位保留候选/);
+  const uncertain = content({ ...receipt, outcome:'unknown' });
+  assert.match(uncertain, /定位待核对记录 · proposal\.txt/);
+  assert.doesNotMatch(uncertain, /定位保留候选/);
+});
+
 test('quiet rendering still gives access to quota recovery, terminal errors and pending decisions', () => {
   const quiet = view({ hidePersonalActivity: true, messages: [] });
   for (const [state, action] of [['waiting', '提前尝试'], ['confirm', '确认继续'], ['blocked', '立即继续']] as const) {

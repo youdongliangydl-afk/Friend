@@ -60,18 +60,24 @@ async function inspect(binding: ProjectCandidateBinding, messages: Message[], so
   const { execution, workspace, receipt, current } = binding;
   const snapshot = await inspectProjectResolutions(execution, workspace, receipt, current);
   const files: CandidateProgress['files'] = [];
-  let incomplete = snapshot.incomplete;
+  const uncertain = source.outcome === 'unknown';
+  let incomplete = snapshot.incomplete || uncertain;
   let latest = source.at;
   for (const item of receipt.changes) {
     // Let the host process revocations and UI events between bounded comparisons.
     await setImmediate();
     const path = item.path;
     let state: CandidateProgress['files'][number]['state'] = 'unavailable';
-    if (receipt.status === 'integrated') {
-      state = snapshot.matchesPublished(item) ? 'published' : 'changed';
-    } else if (item.after && validName(path)) {
-      try { state = reviewProjectCandidate(binding, path).state; }
-      catch { /* Non-text, missing, oversized or changed recovery data require manual review. */ }
+    // For an uncertain outcome, keep the recovery trail but never offer a write preview.
+    if (!uncertain) {
+      if (receipt.status === 'integrated') {
+        state = snapshot.matchesPublished(item) ? 'published' : 'changed';
+      } else if (item.after === null) {
+        state = snapshot.deletionState(item);
+      } else if (item.after && validName(path)) {
+        try { state = reviewProjectCandidate(binding, path).state; }
+        catch { /* Non-text, missing, oversized or changed recovery data require manual review. */ }
+      }
     }
     const resolutions = snapshot.resolutions.filter(row => row.sourcePath === path && authorized([path, row.path]));
     for (const row of resolutions) {
@@ -98,7 +104,7 @@ async function inspect(binding: ProjectCandidateBinding, messages: Message[], so
 
 function candidateReceipt(m: Message, inspect: boolean) {
   const receipt = m.projectChange;
-  if (m.role !== 'tool' || m.running || m.priorWorkspace ||
+  if (m.role !== 'tool' || m.running || m.priorWorkspace || (!inspect && m.outcome === 'unknown') ||
       !['run_shell','run_tests','read_job','stop_job'].includes(m.tool ?? '') ||
       !receipt?.recoveryRecord || (!['retained','conflict'].includes(receipt.status) &&
         !(inspect && receipt.status === 'integrated' && receipt.integratedVersion))) return;
@@ -184,7 +190,7 @@ export class ProjectCandidateService {
       const receipt = candidateReceipt(m, r.op === 'inspect');
       if (!receipt || (r.op !== 'inspect' && !receipt.changes.some(item => item.path === r.path && item.after))) return;
       if (r.op === 'inspect' && !this.pathsAuthorized(s, receipt, grant)) return;
-      const key = JSON.stringify([s.id,s.taskId,s.workspace,s.updated,grant,m.id,receipt.recoveryRecord,paths[0]]);
+      const key = JSON.stringify([s.id,s.taskId,s.workspace,s.updated,grant,m.id,m.outcome,receipt.recoveryRecord,paths[0]]);
       return { key, receipt, workspace: s.workspace, messages, source: m,
         authorized: (targets: string[]) => this.authority(s,targets) === grant };
     };

@@ -71,6 +71,27 @@ test('conflicting candidate can only be copied to a new name in the original dir
   });
 });
 
+test('Work and Personal identify proposed deletions without implying that files were deleted or offering to apply them', () => {
+  const progress: CandidateProgress = {
+    kind:'plain', version:'b'.repeat(64), omitted:0, incomplete:false, test:'missing',
+    files:[
+      { path:'old.txt', state:'delete-kept', resolutions:[] },
+      { path:'changed.txt', state:'delete-changed', resolutions:[] },
+      { path:'absent.txt', state:'delete-missing', resolutions:[] },
+      { path:'script.txt', state:'mergeable', resolutions:[] },
+    ],
+  };
+  for (const onDraft of [undefined, () => assert.fail()]) {
+    const html = renderToStaticMarkup(createElement(CandidateProgressSummary, { progress, open:() => assert.fail(), onDraft }));
+    assert.match(html, /4 项待核对/);
+    assert.match(html, /old\.txt<\/code> · 候选拟删除，原文件内容未变/);
+    assert.match(html, /changed\.txt<\/code> · 候选拟删除，原路径内容或类型已变化/);
+    assert.match(html, /absent\.txt<\/code> · 候选拟删除，核对时未找到原路径/);
+    assert.doesNotMatch(html, /已删除|继续审阅 (old|changed|absent)\.txt/);
+    assert.match(html, /继续审阅 script\.txt/);
+  }
+});
+
 test('Work lists pending files first, keeps copies distinct and limits verification to this snapshot', () => {
   const progress: CandidateProgress = {
     kind: 'linked', version: 'b'.repeat(64), omitted: 2, incomplete: false, test: 'stale',

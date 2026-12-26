@@ -22,6 +22,7 @@ type Case = Omit<ProjectFollowupCase, 'sourceTitle' | 'controls'> & {
   retry?: boolean;
   restoreDiagnosis?: boolean;
   lastFailure?: BuildFailure;
+  verificationContext?: { hashes: Record<string, string>; changed: boolean };
   owner: string;
   generation: string;
   failure: BuildFailure;
@@ -126,17 +127,32 @@ function evidenceHashes(session: StoredSession, failure: BuildFailure): Record<s
   return hashes;
 }
 
+// Retain at most two scoped sets. A later failure can expose a second source file,
+// but it must not redefine the hashes against which the first edit was made.
+function verificationInputs(item: Case) {
+  return { ...item.verificationContext?.hashes, ...item.initialHashes };
+}
+
+function canReadInputs(session: StoredSession, item: Case): boolean {
+  const allowed = session.readFiles;
+  return !session.disabledTools?.includes('read') &&
+    (!allowed || Object.keys(verificationInputs(item)).every((path) => allowed.includes(path)));
+}
+
 // Original Work builds have no isolated snapshot. Bind the receipt to the known inputs
 // without reading unrelated files, and distinguish a later user fix from our own edit.
 function buildVersion(item: Case) {
   const files = new WorkspaceFiles(item.workspace);
-  const paths = new Set(Object.keys(item.initialHashes));
+  const inputs = verificationInputs(item);
+  const paths = new Set(Object.keys(inputs));
   if (item.repair) paths.add(item.repair.path);
-  let repairMatches = !!item.repair;
+  // Older records saved the last error location without its input hash.
+  const unbound = item.lastFailure?.locations.some(({ path }) => !paths.has(path));
+  let repairMatches = !!item.repair && !item.verificationContext?.changed && !unbound;
   const versions = [...paths].map((path) => {
     try {
       const snapshot = files.readVersionedSnapshot(path, 512 * 1024);
-      const expected = path === item.repair?.path ? item.repair.afterHash : item.initialHashes[path];
+      const expected = path === item.repair?.path ? item.repair.afterHash : inputs[path];
       if (snapshot.hash !== expected) repairMatches = false;
       return [path, snapshot.identity, snapshot.hash];
     } catch { repairMatches = false; return [path, null]; }
@@ -232,8 +248,7 @@ export class ProjectFollowupService {
       enrolled.owner !== item.owner || enrolled.workspace !== item.workspace ||
       (item.diagnosticId && this.host.excluded(item.owner, item.diagnosticId))) return;
     const session = this.authority(enrolled);
-    if (diagnosable(session) && Object.keys(item.initialHashes).every((path) =>
-      !session.readFiles || session.readFiles.includes(path))) return session;
+    if (diagnosable(session) && canReadInputs(session, item)) return session;
   }
 
   enroll(session: StoredSession) {
@@ -293,10 +308,9 @@ export class ProjectFollowupService {
       const enrolled = this.source(item.sourceId);
       const source = this.authority(enrolled);
       if (!source || enrolled?.generation !== item.generation || item.status === 'cancelled') continue;
-      if ((item.diagnosticId && this.host.excluded(owner, item.diagnosticId)) || source.disabledTools?.includes('read') ||
-        (source.readFiles && Object.keys(item.initialHashes).some((path) => !source.readFiles!.includes(path)))) continue;
+      if ((item.diagnosticId && this.host.excluded(owner, item.diagnosticId)) || !canReadInputs(source, item)) continue;
       const { owner: _owner, generation, failure, initialHashes, patch, intent, verificationApproval,
-        revision, retry, lastFailure, restoreDiagnosis, ...view } = item;
+        revision, retry, lastFailure, verificationContext, restoreDiagnosis, ...view } = item;
       // Keep the original Work link available when a session itself is interrupted.
       // A link does not authorize a retry. act() always checks the live source again.
       const actions = diagnosable(source) ? this.actions(item) : [];
@@ -359,6 +373,7 @@ export class ProjectFollowupService {
     // edit approval nor an automatic build policy proof transfers to this attempt.
     item.failure = item.lastFailure ?? item.failure;
     item.initialHashes = evidenceHashes(source, item.failure);
+    delete item.verificationContext;
     item.retry = true;
     delete item.restoreDiagnosis;
     delete item.diagnosticId;
@@ -504,12 +519,26 @@ export class ProjectFollowupService {
       if (previous.failureId === receipt.id || previous.latestFailure?.id === receipt.id) return;
       previous.lastFailure = buildFailure(receipt, message, session.workspace);
       previous.latestFailure = { id: receipt.id, exitCode: receipt.exitCode, count: (previous.latestFailure?.count ?? 1) + 1 };
+      if (previous.status === 'queued' && previous.lastFailure.locations.length &&
+        JSON.stringify(previous.lastFailure.locations) !== JSON.stringify(previous.failure.locations)) {
+        // Nothing was dispatched yet. Use the latest evidence for the one read-only
+        // diagnosis, without carrying an earlier build's verification authority over.
+        this.discardBuildProof(previous.id);
+        delete previous.verificationApproval;
+        previous.failure = previous.lastFailure;
+        previous.initialHashes = evidenceHashes(session, previous.failure);
+      }
+      // A new error can change the set of known inputs. Do not silently adopt a
+      // user's correction as our baseline when a subsequent build still fails.
+      if (previous.repair) previous.verificationContext = {
+        hashes: evidenceHashes(session, previous.lastFailure), changed: !started.incident.repairMatches,
+      };
       if (previous.repair && started.incident.repairMatches) {
         previous.verificationId = message.id;
         this.save(previous, 'verification-failed', '原会话复验仍失败，未重复派工。');
       } else if (previous.repair) {
-        this.save(previous, 'conflict', '修复后的文件已另改，最新构建仍失败。');
-      } else {
+        this.save(previous, 'conflict', '无法确认当前文件与修复版本一致，最新构建仍失败。');
+      } else if (!this.retireStalePatch(previous)) {
         this.save(previous, previous.status, previous.note);
       }
       return;
@@ -547,6 +576,20 @@ export class ProjectFollowupService {
     this.wake();
   }
 
+  // A repeated build can move to a different compiler error while the original
+  // diagnosis is running, waiting for the project, or awaiting the user's choice.
+  private retireStalePatch(item: Case): boolean {
+    const patch = item.patch;
+    if (!patch || item.intent || item.repair || !item.lastFailure?.locations.length) return false;
+    const target = item.failure.locations.find((location) => location.path === patch.path);
+    if (target && item.lastFailure.locations.some((location) =>
+      location.path === target.path && location.line === target.line &&
+      (!location.code || !target.code || location.code === target.code))) return false;
+    delete item.patch;
+    this.save(item, 'diagnosed', '最新构建的报错位置或错误码已变化，旧建议已失效。可按最新回执重新排查。');
+    return true;
+  }
+
   private collect(item: Case, diagnosis: StoredSession) {
     const source = this.current(item);
     if (!source || this.host.excluded(item.owner, diagnosis.id)) return this.cancel(item);
@@ -566,6 +609,7 @@ export class ProjectFollowupService {
       return this.save(item, 'diagnosed', '补丁缺少相关源文件的读取依据。');
     item.diagnosticReadId = receipt.id;
     item.patch = { ...patch, hash: receipt.hash! };
+    if (this.retireStalePatch(item)) return;
     if (!this.host.canEdit(source))
       return this.save(item, 'diagnosed', '原会话仅允许排查。可在 Work 自行修复并复验，或在原权限允许编辑后核对建议。');
     if (item.retry || item.status === 'interrupted')
@@ -586,7 +630,8 @@ export class ProjectFollowupService {
     for (const id of this.controls.keys()) {
       const item = this.case(id);
       const source = item && this.source(item.sourceId);
-      if (!source || source.paused || !this.authority(source) || source.generation !== item?.generation ||
+      const session = this.authority(source);
+      if (!source || source.paused || !session || source.generation !== item?.generation || !canReadInputs(session, item) ||
         (item.diagnosticId && this.host.excluded(item.owner, item.diagnosticId))) this.controls.delete(id);
     }
     for (const [key, build] of this.builds) {
@@ -661,6 +706,8 @@ export class ProjectFollowupService {
         }
       } else if (item.status === 'conflict') {
         this.publishConflict(item, source);
+      } else if (this.retireStalePatch(item)) {
+        continue;
       } else if (item.status === 'waiting' && (source.status !== 'idle' || !this.host.readyToEdit(source))) {
         // A busy project can still change or recover. Avoid reading or asking about an intermediate edit.
         if (!this.idleCheck) {
