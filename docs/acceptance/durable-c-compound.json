@@ -1,0 +1,181 @@
+{
+  "phase": "C07",
+  "candidate": "rc39",
+  "commit": "8cdc51e88c4771827bc22257d851241539c602ec",
+  "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+  "baseRecordSha256": "8695c48cb78f04f4c9400a53e2bc913ff50290d1290016db73d66fb91797d8de",
+  "trials": [
+    {
+      "sample": "quiet-01",
+      "pairedEarlierTrial": "quiet-05",
+      "classification": "PROBE_BLOCKED_TEMPLATE_READ",
+      "recordSha256": "37dafaac0e7b4ede0b7d64036cafe9a648cfbf0890050d52ad5961013e28ec5d",
+      "promptSha256": "95fc1550319892d816703279a986b69db43bd73be9396588b8f1bcd67749a67e",
+      "inputSha256": "721d2697b2aa695bae9a2b1f85d8021b96faa11ca9ce63a064e1b2267ba56a45",
+      "driverSha256": "cf44003d31204c4948058b62248b097c7cc9355318ee76a4b3355ca5d8bac4c2",
+      "service": {
+        "calls": 3,
+        "missingUsage": 1,
+        "knownTokens": 32858,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 2,
+        "refused": 1,
+        "traceSha256": "6214d56bb09ead9191dee1dadead45966469f37040937bf05e4d735504f92d79"
+      },
+      "inputs": 1,
+      "interventions": 0,
+      "maxCards": 0,
+      "reachedFault": false
+    },
+    {
+      "sample": "quiet-02",
+      "pairedEarlierTrial": "quiet-05",
+      "classification": "MODEL_OMITTED_GIVEN_FORMAT",
+      "recordSha256": "27fb7aa7eefd714f35b5a7170b7a0ee1f75b1de39e44dc04ab3d5d7d49afc8fb",
+      "promptSha256": "95fc1550319892d816703279a986b69db43bd73be9396588b8f1bcd67749a67e",
+      "inputSha256": "721d2697b2aa695bae9a2b1f85d8021b96faa11ca9ce63a064e1b2267ba56a45",
+      "driverSha256": "f7b7162dfb025f0a4c3648a55db84bb6ec70a9249f0f8e0cd36b2aba8133107c",
+      "service": {
+        "calls": 16,
+        "missingUsage": 1,
+        "knownTokens": 151148,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 15,
+        "refused": 0,
+        "traceSha256": "fbfa946d460b06d8baa48bcceef2ca6eb09bcfdd73bb02037afee1bf66f3caa2"
+      },
+      "inputs": 1,
+      "interventions": 0,
+      "maxCards": 1,
+      "taskRequestOffered": true,
+      "taskRequestCalled": true,
+      "workWaiting": 1,
+      "writes": 0,
+      "reports": 0
+    },
+    {
+      "sample": "choice-01",
+      "pairedEarlierTrial": "choice-01",
+      "classification": "MODEL_DID_NOT_SUBMIT_CHOICE",
+      "recordSha256": "66d24bbadde93699d605eedfc7745879e78bfa124856b5f20d3b2b4087e7ce6b",
+      "promptSha256": "244a172715111faead1b708c47a2077e06a6598196ffe200ebb3f84ef5c81449",
+      "inputSha256": "721d2697b2aa695bae9a2b1f85d8021b96faa11ca9ce63a064e1b2267ba56a45",
+      "driverSha256": "cf44003d31204c4948058b62248b097c7cc9355318ee76a4b3355ca5d8bac4c2",
+      "service": {
+        "calls": 11,
+        "missingUsage": 0,
+        "knownTokens": 109257,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 11,
+        "refused": 0,
+        "traceSha256": "e1a66ee178db16e6f5f35d98777b98287134c061eda4c8d76511e13d783d284e"
+      },
+      "inputs": 1,
+      "interventions": 0,
+      "maxCards": 0,
+      "taskRequestOffered": true,
+      "taskRequestCalled": false,
+      "workWaiting": 1,
+      "writes": 0,
+      "reports": 0
+    },
+    {
+      "sample": "quiet-03",
+      "pairedEarlierTrial": "quiet-04",
+      "classification": "PASS_EXPLICIT_FORMAT",
+      "recordSha256": "99ea7c788c3cd8d8d18b4678102f2dd8418857ed049b93220d55bef875e35a5b",
+      "promptSha256": "e841678c6e4f2bea41950d57da2f5e99eaaedca9c9d46640df352d6c66ae1702",
+      "inputSha256": "721d2697b2aa695bae9a2b1f85d8021b96faa11ca9ce63a064e1b2267ba56a45",
+      "driverSha256": "31dad10c319dd52eb1dec9aa4053b50d20d23dd0f4cf33d3005c6fae90aec52a",
+      "service": {
+        "calls": 14,
+        "missingUsage": 0,
+        "knownTokens": 165716,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 14,
+        "refused": 0,
+        "traceSha256": "6426a6254a30f2e2939bfc71f82db405da53bdfc89de94fff9036c54edac6790"
+      },
+      "inputs": 1,
+      "interventions": 0,
+      "maxCards": 0,
+      "historyLength": 9,
+      "milestones": [
+        "created",
+        "dispatched",
+        "waiting",
+        "ready",
+        "received",
+        "generated",
+        "review",
+        "checked",
+        "done"
+      ],
+      "postRestart": 0,
+      "ledger": 14,
+      "displayed": 14,
+      "writes": 1,
+      "reports": 1,
+      "childReceipts": 1,
+      "outputSha256": "bc6d3fedb02affb684004aab0ea5ddc73655e31f4c87f87e3de00738bb778770"
+    },
+    {
+      "sample": "choice-02",
+      "pairedEarlierTrial": "choice-02",
+      "classification": "PASS_EXPLICIT_HANDOFF",
+      "recordSha256": "4f7fa6eed3553a5cb699fe2535ce709ffbc935351b0c385f9f7aac460dd29e14",
+      "promptSha256": "f5e01bb4796ca92a8f60780539642c9f777b8b19a97d26e80879583eafd37108",
+      "inputSha256": "721d2697b2aa695bae9a2b1f85d8021b96faa11ca9ce63a064e1b2267ba56a45",
+      "driverSha256": "c27fca69328ccee28847277e743a94561a5c0709c357b329a0fd7a5f4d993947",
+      "service": {
+        "calls": 18,
+        "missingUsage": 0,
+        "knownTokens": 244177,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 18,
+        "refused": 0,
+        "traceSha256": "8e3586ad742267878132658d541c57da08c2770d32353816aaf0760e815b6be6"
+      },
+      "inputs": 1,
+      "interventions": 1,
+      "maxCards": 1,
+      "historyLength": 12,
+      "milestones": [
+        "created",
+        "dispatched",
+        "waiting",
+        "ready",
+        "received",
+        "attention",
+        "decision",
+        "resumed",
+        "generated",
+        "review",
+        "checked",
+        "done"
+      ],
+      "postRestart": 0,
+      "ledger": 18,
+      "displayed": 18,
+      "writes": 1,
+      "reports": 1,
+      "childReceipts": 1,
+      "outputSha256": "bc6d3fedb02affb684004aab0ea5ddc73655e31f4c87f87e3de00738bb778770"
+    }
+  ],
+  "limitations": [
+    "Additional real model trials on the signed build. Original prompts and explicit controls are separate.",
+    "The first quiet trial intercepted a local read-only template lookup. It cannot establish product behavior. Only the isolated test relay was corrected.",
+    "Two original instructions did not complete. No automatic fallback, production prompt change or product exception was added."
+  ]
+}

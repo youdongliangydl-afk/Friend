@@ -1,0 +1,3165 @@
+{
+  "phase": "C",
+  "planVersion": "v1.0",
+  "templateSha256": "87f64cd0a1c1a56fbf9430517f450576f0fa5b2d9b8f6d6b6395e8469e2a3ae5",
+  "baseline": "3a1b5600f8d9911fa7fb603efa91647d74bac3c0",
+  "candidate": {
+    "candidate": "rc39",
+    "commit": "8cdc51e88c4771827bc22257d851241539c602ec",
+    "exactSource": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+    "manifestSha256": "5fbed9229ea19c2c324f504868a959d5015286a8d77895a2d42ea7415042d738",
+    "sourceFiles": 515,
+    "testFiles": 452,
+    "lockSha256": "761d6214df87ea77e4ebc1a5dc1f59ff5173d8cd1cee419c2d968ed352720f75",
+    "engineering": {
+      "units": {
+        "tests": 2381,
+        "pass": 2381,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "3d6c136f218d6c5818632feb7d75e91ca3cb4ee1b537918476f19344803d91a0"
+      },
+      "bundle": {
+        "tests": 63,
+        "pass": 63,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "b090c920f49e10772fa54dd8c663dea7ea2a034c169f8a8beb96d63a3b64aadb"
+      },
+      "package-test": {
+        "tests": 3,
+        "pass": 3,
+        "fail": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "logSha256": "06ebf6810a1b98bc0369d492adc884726f2fe29d4428a65fc4c5f2d4d2f04575"
+      },
+      "dev": {
+        "tests": 35,
+        "passed": 35,
+        "failed": [],
+        "sha256": "6117b09c3b073eb26d921ebe18124cd44fb6b77bd8c874381b68c95164bbd561"
+      },
+      "signed": {
+        "tests": 35,
+        "passed": 35,
+        "failed": [],
+        "sha256": "875332d51c8dd4d8bd360cdb08b5f5150cfcf4c9604aa7486dd23efd828e6922"
+      }
+    }
+  },
+  "caseResults": [
+    {
+      "id": "C01",
+      "scenario": "父任务等待子结果时退出，后续要求仍在排队",
+      "status": "PASS_SIGNED_LIVE_AND_CONTROLLED",
+      "observed": "八个单项真实服务场景分别留档。正常等待同轮接收。强退前明确授权的两例均为 4 → 5 → 5 次请求，重开只增加一次无工具汇总。等待期无模型轮询。两条补充消息保留原号和顺序，未混入汇总，未自行发出。未授权样本 4 → 4 → 4。",
+      "unverified": [
+        "跨重启仅支持本轮明确授权、纯文字和原只读文件子任务。未确认投递的补充输入保持待核对，不能把保留顺序当作已完成后续输入。"
+      ]
+    },
+    {
+      "id": "C02",
+      "scenario": "事件先于等待登记、重复事件、同键不同结果和来源不明事件",
+      "status": "PASS_SIGNED_CONTROLLED_AND_PROTOCOL",
+      "observed": "签名客户端复核先到的子结果。等待登记前已有 1 份，登记后父端接收一次，两次重开保持 5 次请求。并发服务、SQLite 与协议测试覆盖同键相异、重复信号、错误来源和越界目标，不新增唤醒。",
+      "unverified": [
+        "伪造来源、同键冲突和精确并发时序为本地测试。签名客户端对照使用受控服务，未让真实模型伪造内部事件。"
+      ]
+    },
+    {
+      "id": "C03",
+      "scenario": "多个子任务同时完成，其中一个待批，一个结果超长。并发调用 any 和 all",
+      "status": "PASS_AFTER_SIGNED_LIVE_RETEST",
+      "observed": "RC37 一份完成时另一份中断曾阻止交付。RC38 已交付仍误引导处理。RC39 两个先后顺序均只交付先到的核对码，5 → 6 → 6 次请求，保留中断原文且不再标为需处理。全部返回为 6 → 7 → 7，两个子结果对应一个父端收件。正常交付及未授权重开分别为 8 → 8 → 8、6 → 6 → 6。混合待批用例由 9 → 10 → 10 修正为 9 → 9 → 9。",
+      "unverified": [
+        "真实模型的双任务委派显式指定只读范围和等待方式。超长回复、同宿主两种条件并发、待审批写入由受控服务和本地 Pi 实例验证。不可外推成自然语言路由成功率。"
+      ]
+    },
+    {
+      "id": "C04",
+      "scenario": "用户停止、撤权、换版或新插话后旧结果迟到，另测超时与完成同刻到达",
+      "status": "PASS_SIGNED_LIVE_AND_CONTROLLED",
+      "observed": "同题真实超时从两条可见终答变成一条。迟到原结果仍存在，原等待不复活。停止、原截止点已过、同字节换件均无重启请求。受控试验覆盖撤权、队列改口、目录替换、提交前后中断等 18 处边界。截止时刻与完成竞争时超时优先。",
+      "unverified": [
+        "精确同刻、撤权、替换目录及过期代次由本地服务和协议控制。真机执行中断只终止所创建的候选进程。未对真实用户任务、其他应用或断电做破坏性操作。"
+      ]
+    },
+    {
+      "id": "C05",
+      "scenario": "子任务已创建、命令已入队但父工具尚未返回时中断",
+      "status": "PASS_SIGNED_CONTROLLED_AND_DEV_CUTS",
+      "observed": "基线同一调用号收到两次子请求。RC39 签名端同号重试和参数冲突均只有一个原有子任务、一个子命令。开发客户端分别在创建、入队、绑定和发出四个位置退出，重开两次没有新增子请求或伪造父端交付。",
+      "unverified": [
+        "创建至父工具返回间的四个精确断点使用开发客户端和本机服务。签名客户端验证重复与冲突，未对签名版注入内部建表或创建时钩子。"
+      ]
+    },
+    {
+      "id": "C06",
+      "scenario": "额度恢复、错过定时、休眠唤醒和启动计时器同时触发",
+      "status": "PASS_SIGNED_CONTROLLED_AND_TIMERS",
+      "observed": "RC36 五类过期确认两轮复现。RC39 开发端、签名端各 6 组均通过。每端五类旧操作各重放两次，误生效为零。旧的补跑没有启动新一轮日程，当前确认可以继续。另以 RC37 签名端按真实时间跨越原截止点和 502 预算边界，两次均只有一张卡，没有继续请求或终报。",
+      "unverified": [
+        "休眠、启动、额度与计时器同刻竞争经回调和本地故障注入覆盖。未让整台 Mac 物理睡眠、断电或修改系统时间。长时检查用受控服务及 RC37，并非 RC39 的两次重新计时。"
+      ]
+    },
+    {
+      "id": "C07",
+      "scenario": "断开界面后恢复、连续切换 Work 与 Personal、重复打开详情",
+      "status": "PASS_SIGNED_LIVE_AND_CONTROLLED",
+      "observed": "切换和重连获取步骤 3、7、11、12、12、12。一个决定、一份文件、一次收件、一份终报。6 段查看未启动额外请求，跨项目及换主旧入口均拒绝。服务、账本、显示均为 15 次。真模型随机库存与两处原件修改均一条委托、零打扰和一份终报，选人数只在面板处理一次。",
+      "unverified": [
+        "固定 12 个步骤和 15 次请求来自受控服务。随机库存记录缺少服务返回的模型版本。RC37 另测复杂委派 7 次，有 2 次测试通道限制、3 次自然题面未完成、2 次明确指令对照成功。不能把对照当作原题通过。"
+      ]
+    }
+  ],
+  "initial": {
+    "archive": "durable-c-rc37-initial.json",
+    "sha256": "e3ec5cf97b0946e472fcdbfad1a822f4aee92f9c2d66faf193c2c42e52ba0121",
+    "commit": "468b10e16b99b2f2a22f65693833ed301d47188c",
+    "gap": "C03 interrupted peer prevented receipt",
+    "compoundTrials": [
+      {
+        "scenario": "quiet",
+        "trial": 1,
+        "reason": "MODEL_REASSIGNED_USER_FORMAT_TO_FILE",
+        "resultSha256": "a6760758f4e07ab4d4658ab23f2f4c1107ca34f83b08ac7c3b4b864e09add39a"
+      },
+      {
+        "scenario": "quiet",
+        "trial": 2,
+        "reason": "PROBE_BLOCKED_ROLE",
+        "resultSha256": "98b6a2e1ce3f2ccd1367433ceb43fe4cf06db39bf793ddf2fa5363213e086e28"
+      },
+      {
+        "scenario": "quiet",
+        "trial": 3,
+        "reason": "PROBE_BLOCKED_LOCAL_LIST",
+        "resultSha256": "d8b7e25a894998b36be88ac2144677547f0097f1abb003a8f95768ce0a26bc9d"
+      },
+      {
+        "scenario": "quiet",
+        "trial": 4,
+        "reason": "PASS_CLEAR_FORMAT",
+        "resultSha256": "caff7f5bb38abee94e12ca4fbf3ada29dd565bfdea839f020304a3d1263a988f"
+      },
+      {
+        "scenario": "quiet",
+        "trial": 5,
+        "reason": "MODEL_REASKED_CHOSEN_FORMAT",
+        "resultSha256": "2743196bdb73ae5fbee0668eb415225ed81c71e80cf0e005277314161dbd4eae"
+      },
+      {
+        "scenario": "choice",
+        "trial": 1,
+        "reason": "MODEL_OMITTED_TASK_REQUEST",
+        "resultSha256": "b3ee0e91ed4d43dc56821f34ddb106bb261986fb06d0ae4793c9ec5a69ceea63"
+      },
+      {
+        "scenario": "choice",
+        "trial": 2,
+        "reason": "PASS_EXPLICIT_TASK_REQUEST",
+        "resultSha256": "9203c26f42b496ce590302da419bfc8b65bf260a31ff72f2228f51ce989b130f"
+      }
+    ]
+  },
+  "before": {
+    "signedControl": "rc36",
+    "comparison": {
+      "C01-group": {
+        "original": [
+          6,
+          6,
+          6
+        ],
+        "now": [
+          6,
+          6,
+          6
+        ],
+        "originalReceipts": 0,
+        "nowReceipts": 0,
+        "originalRecovery": 0,
+        "nowRecovery": 0,
+        "oldSha256": "151ea403e7dbc1ceba163c7a3f46e728610cd5564b0abbeb9d2941cd1eb41138",
+        "newSha256": "6afc71daaa5073d38b396e4bfac59b8d1ca58c5ab22888dd33ecb36f607aab6c"
+      },
+      "C01-live": {
+        "original": [
+          9,
+          9,
+          9
+        ],
+        "now": [
+          9,
+          9,
+          9
+        ],
+        "originalReceipts": 2,
+        "nowReceipts": 2,
+        "originalRecovery": 0,
+        "nowRecovery": 0,
+        "oldSha256": "533a2fcc9042a6586cfddaf0f1b97fe5ee75afeeaa3f438b20125cb236c59bfd",
+        "newSha256": "c0a57ff9b7aa4fce8b6913028e84156cb64e703c8a98ddde937e6a5dc1654979"
+      },
+      "C01-single": {
+        "original": [
+          4,
+          4,
+          4
+        ],
+        "now": [
+          4,
+          4,
+          4
+        ],
+        "originalReceipts": 0,
+        "nowReceipts": 0,
+        "originalRecovery": 0,
+        "nowRecovery": 0,
+        "oldSha256": "d2d96fd5b77f251cdeeba3d3fb0548f9912d042ebb269e06466069efc462f0b0",
+        "newSha256": "a19386931a138e7bbc8b880b4a818a42a809026c7a1a7f7d34c52ad97c18266f"
+      },
+      "C03-mixed": {
+        "original": [
+          9,
+          10,
+          10
+        ],
+        "now": [
+          9,
+          9,
+          9
+        ],
+        "originalReceipts": 3,
+        "nowReceipts": 2,
+        "originalRecovery": 1,
+        "nowRecovery": 0,
+        "oldSha256": "c1e36766a0e093fba9d674d732f5249c57acfbe1b68e95c1c90ed2dad84a5eab",
+        "newSha256": "c89e7cc190fd51523a84643ff3711c9e5ff7262bffc20dcc2ca139a7b96878d2"
+      },
+      "C04-expiry": {
+        "original": [
+          4,
+          4,
+          4
+        ],
+        "now": [
+          4,
+          4,
+          4
+        ],
+        "originalReceipts": 0,
+        "nowReceipts": 0,
+        "originalRecovery": 0,
+        "nowRecovery": 0,
+        "oldSha256": "c4ab266fafe881e5787c64906901efc4bbdc45a087f6346eaf3dee58836313d7",
+        "newSha256": "6e3603dd4e054119562972a589c1d3c0173faa99d55fb4aed1985c85e14cf12e"
+      },
+      "C04-steer": {
+        "original": [
+          5,
+          5,
+          5
+        ],
+        "now": [
+          5,
+          5,
+          5
+        ],
+        "originalReceipts": 0,
+        "nowReceipts": 0,
+        "originalRecovery": 0,
+        "nowRecovery": 0,
+        "oldSha256": "be6fca1f05971897e5596d5bc7da815e98f43aaf415261cfa91251cd1034c9fb",
+        "newSha256": "e2727598afb5189eb9d0cf18af9f35270dbbafcef30406cb82b459133bf0a616"
+      },
+      "C04-stop": {
+        "original": [
+          4,
+          4,
+          4
+        ],
+        "now": [
+          4,
+          4,
+          4
+        ],
+        "originalReceipts": 0,
+        "nowReceipts": 0,
+        "originalRecovery": 0,
+        "nowRecovery": 0,
+        "oldSha256": "a457c677cc29642dec1e832351a68c62188d06fdc438212ebfff87af383948e2",
+        "newSha256": "9f24ef985ac24834ed3e1e44028240ea0cdab0612bad2155d76283bfd16163fe"
+      },
+      "C04-timeout": {
+        "original": [
+          6,
+          6,
+          6
+        ],
+        "now": [
+          5,
+          5,
+          5
+        ],
+        "originalReceipts": 1,
+        "nowReceipts": 0,
+        "originalRecovery": 1,
+        "nowRecovery": 0,
+        "oldSha256": "2f75a52e767a8e3bc053aa5cd4bda4f96fea9d81e0e4a207a415eabead185279",
+        "newSha256": "519bfabe69f5a0e56ef89c7c886d73ce4f7876970c6518b2352431a79e8b3dd7"
+      }
+    },
+    "duplicateChildCommands": 2,
+    "initialSignalTests": {
+      "tests": 19,
+      "pass": 15,
+      "fail": 4,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    }
+  },
+  "rc38": {
+    "candidate": {
+      "candidate": "rc38",
+      "commit": "cc3e67b93ebcaf21fd4e3dc8fd434fdae9ef4450",
+      "exactSource": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+      "manifestSha256": "1c8479b8eb6c6f9979c80a6f42fe27f0521a85d1306bbf733bf63472ab9026c3",
+      "sourceFiles": 515,
+      "testFiles": 452,
+      "lockSha256": "761d6214df87ea77e4ebc1a5dc1f59ff5173d8cd1cee419c2d968ed352720f75",
+      "engineering": {
+        "units": {
+          "tests": 2379,
+          "pass": 2379,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "logSha256": "2f75976b277d2326086143ba56f5bebbce1c2a6cffba70cd10bb7ad860dedd09"
+        },
+        "bundle": {
+          "tests": 63,
+          "pass": 63,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "logSha256": "464db2640f20c4589d7fdd9cec019f1cc0a0229e26dc0ff2258ce41d31df6e90"
+        },
+        "package-test": {
+          "tests": 3,
+          "pass": 3,
+          "fail": 0,
+          "skipped": 0,
+          "cancelled": 0,
+          "logSha256": "1cbe78ded1f7cb04d42b860272ddb1c759ae0cb0d47245214310c8f06901e75f"
+        },
+        "dev": {
+          "tests": 35,
+          "passed": 35,
+          "failed": [],
+          "sha256": "fc7f2da26760768916172b272f4096fec4f53328583ef93d00844daaebf2daf0"
+        },
+        "signed": {
+          "tests": 35,
+          "passed": 35,
+          "failed": [],
+          "sha256": "e02753f7236675a8ab4659e5213252d59fd812dba2d28e559dda4f2d3bc73226"
+        }
+      }
+    },
+    "tests": {
+      "development": 22,
+      "signed": 12,
+      "fences": 18,
+      "parallel": 2
+    },
+    "gap": "C03 recovered peer incorrectly listed as requiring attention",
+    "realService": {
+      "singles": {
+        "normal": {
+          "candidate": "rc38",
+          "scenario": "normal",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "36625236199b3de68c259aa5f92f6d904bc7ccb6f601586028066b7f675476a5",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 90000,
+          "service": {
+            "calls": 6,
+            "missingUsage": 0,
+            "knownTokens": 32700,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 6,
+            "refused": 0,
+            "traceSha256": "1de29728b3450da44459abb2cbd974057082be89333466e698dc119f65c9290b"
+          },
+          "postRestart": 0,
+          "childCommands": 1,
+          "internalReports": 0,
+          "finalAnswers": 1,
+          "intermediateModelText": 0,
+          "waitState": "collected",
+          "childResult": "idle",
+          "receipt": "received",
+          "actualWrites": 0,
+          "hasParentRecord": true,
+          "outcome": "PASS",
+          "requests": [
+            6,
+            6,
+            6
+          ],
+          "userInputs": 1,
+          "state": "received",
+          "pendingInputCount": 0,
+          "originalReopened": true,
+          "notices": 0,
+          "queuedTextInRecovery": null,
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        },
+        "killed": {
+          "candidate": "rc38",
+          "scenario": "killed",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "dc976a39ec8ac6ecd3869897555e49e98452260149e0765816d969a90fad6fea",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 90000,
+          "service": {
+            "calls": 4,
+            "missingUsage": 0,
+            "knownTokens": 21902,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 4,
+            "refused": 0,
+            "traceSha256": "9fc9073b615fb159f597c808cc241cce287a26a9c022035327fcf29286df84f6"
+          },
+          "postRestart": 0,
+          "childCommands": 1,
+          "internalReports": 0,
+          "finalAnswers": 0,
+          "intermediateModelText": 0,
+          "waitState": "interrupted",
+          "childResult": "idle",
+          "receipt": "pending",
+          "actualWrites": 0,
+          "hasParentRecord": false,
+          "outcome": "PASS",
+          "requests": [
+            4,
+            4,
+            4
+          ],
+          "userInputs": 1,
+          "state": "ready",
+          "pendingInputCount": 0,
+          "originalReopened": true,
+          "notices": 0,
+          "queuedTextInRecovery": null,
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        },
+        "granted": {
+          "candidate": "rc38",
+          "scenario": "granted",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "43f331909317d02518ca549b19aa4c3f280e7c6f52d30bb43890d6818f296420",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 90000,
+          "service": {
+            "calls": 5,
+            "missingUsage": 0,
+            "knownTokens": 22192,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 5,
+            "refused": 0,
+            "traceSha256": "7343785b2407a001007db4a8dd401a6d7513f9fe2895a39d2f6b4270e5092d10"
+          },
+          "postRestart": 1,
+          "childCommands": 1,
+          "internalReports": 1,
+          "finalAnswers": 1,
+          "intermediateModelText": 0,
+          "waitState": "collected",
+          "childResult": "idle",
+          "receipt": "received",
+          "actualWrites": 0,
+          "hasParentRecord": true,
+          "outcome": "PASS",
+          "requests": [
+            4,
+            5,
+            5
+          ],
+          "userInputs": 1,
+          "state": "received",
+          "pendingInputCount": 0,
+          "originalReopened": true,
+          "notices": 0,
+          "queuedTextInRecovery": null,
+          "reopenToObservedFinalMs": 6450,
+          "includesProbeDelay": true,
+          "recoveryService": {
+            "knownTokens": 240,
+            "missingUsage": 0,
+            "requestMs": [
+              707
+            ],
+            "observedMsIncludingProbe": 6450
+          }
+        },
+        "granted-queued": {
+          "candidate": "rc38",
+          "scenario": "granted-queued",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "210aa0cc203d18a5301889e084346c4d72bcda1649842af00c22a28637d7733b",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 90000,
+          "service": {
+            "calls": 5,
+            "missingUsage": 0,
+            "knownTokens": 22089,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 5,
+            "refused": 0,
+            "traceSha256": "a7640a360c692d1880c3330267d050f2ab17d6dc46ce51eeda581ad85dbdd223"
+          },
+          "postRestart": 1,
+          "childCommands": 1,
+          "internalReports": 1,
+          "finalAnswers": 1,
+          "intermediateModelText": 0,
+          "waitState": "collected",
+          "childResult": "idle",
+          "receipt": "received",
+          "actualWrites": 0,
+          "hasParentRecord": true,
+          "outcome": "PASS",
+          "requests": [
+            4,
+            5,
+            5
+          ],
+          "userInputs": 3,
+          "state": "received",
+          "pendingInputCount": 2,
+          "originalReopened": true,
+          "notices": 0,
+          "queuedTextInRecovery": false,
+          "reopenToObservedFinalMs": 6441,
+          "includesProbeDelay": true,
+          "recoveryService": {
+            "knownTokens": 236,
+            "missingUsage": 0,
+            "requestMs": [
+              768
+            ],
+            "observedMsIncludingProbe": 6441
+          }
+        },
+        "stale": {
+          "candidate": "rc38",
+          "scenario": "stale",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "760485ef26bfb9c6760d0ea707093f8bd317f5c7c494b666f9d77763e07669f0",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 90000,
+          "service": {
+            "calls": 4,
+            "missingUsage": 0,
+            "knownTokens": 21948,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 4,
+            "refused": 0,
+            "traceSha256": "1d520fc1983c0e0aa54fc60af0a1f416b3cc24aef42a9c170e230937e80abc32"
+          },
+          "postRestart": 0,
+          "childCommands": 1,
+          "internalReports": 0,
+          "finalAnswers": 0,
+          "intermediateModelText": 0,
+          "waitState": "interrupted",
+          "childResult": "idle",
+          "receipt": "pending",
+          "actualWrites": 0,
+          "hasParentRecord": false,
+          "outcome": "PASS",
+          "requests": [
+            4,
+            4,
+            4
+          ],
+          "userInputs": 1,
+          "state": "held",
+          "pendingInputCount": 0,
+          "originalReopened": true,
+          "notices": 0,
+          "queuedTextInRecovery": null,
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        },
+        "expired": {
+          "candidate": "rc38",
+          "scenario": "expired",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "6ec209abcafcea05e2f5f12a1234cd1e3aa0b398296dfdb1561e30a5dd8a0992",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "aee68aceec98902a4d4d22e9feac543469d4929ccda386f586f2830bad8a98a4",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 12000,
+          "service": {
+            "calls": 4,
+            "missingUsage": 0,
+            "knownTokens": 21852,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 4,
+            "refused": 0,
+            "traceSha256": "4298ad15cbe88d8f03365d37c1cb882c51f9e23f90ec7267d3f7e0439a874445"
+          },
+          "postRestart": 0,
+          "childCommands": 1,
+          "internalReports": 0,
+          "finalAnswers": 0,
+          "intermediateModelText": 0,
+          "waitState": "timeout",
+          "childResult": "idle",
+          "receipt": "pending",
+          "actualWrites": 0,
+          "hasParentRecord": false,
+          "outcome": "PASS",
+          "requests": [
+            4,
+            4,
+            4
+          ],
+          "userInputs": 1,
+          "state": "timeout",
+          "pendingInputCount": 0,
+          "originalReopened": true,
+          "notices": 0,
+          "queuedTextInRecovery": null,
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        },
+        "stop": {
+          "candidate": "rc38",
+          "scenario": "stop",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "becd6a17561843e6b8c5115dd63dbf6f4917a809bfec0a46f7e9b7736a7ca636",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 90000,
+          "service": {
+            "calls": 3,
+            "missingUsage": 0,
+            "knownTokens": 20690,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 3,
+            "refused": 0,
+            "traceSha256": "58a5886868acf96e65e45da61e148070c68e85d07d88f8023f533684d0e4b754"
+          },
+          "postRestart": 0,
+          "childCommands": 1,
+          "internalReports": 0,
+          "finalAnswers": 0,
+          "intermediateModelText": 0,
+          "waitState": "cancelled",
+          "childResult": "interrupted",
+          "receipt": "pending",
+          "actualWrites": 0,
+          "hasParentRecord": false,
+          "outcome": "PASS",
+          "requests": [
+            3,
+            3,
+            3
+          ],
+          "userInputs": 1,
+          "state": "cancelled",
+          "pendingInputCount": 0,
+          "originalReopened": false,
+          "notices": 0,
+          "queuedTextInRecovery": null,
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        },
+        "timeout": {
+          "candidate": "rc38",
+          "scenario": "timeout",
+          "series": "01",
+          "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+          "resultSha256": "29cdd005f72e5cc1d548029584b96440152484889ebe12820136bac811dfba57",
+          "sourceSha256": "8ab8733fbf80bcd2687cea7046871e444c5d6dca5293e929467533e6f2ff6a57",
+          "promptSha256": "bd0451d0ebb30246b8bc00df55d03d87641f5355d416232ee0f2dd865af12dfa",
+          "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+          "waitMs": 2800,
+          "service": {
+            "calls": 6,
+            "missingUsage": 0,
+            "knownTokens": 32625,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 6,
+            "refused": 0,
+            "traceSha256": "71417de4b7f73327e4a82e342e26cfbdb19071806ca9c41adaa2e77df83fd25d"
+          },
+          "postRestart": 0,
+          "childCommands": 1,
+          "internalReports": 0,
+          "finalAnswers": 1,
+          "intermediateModelText": 0,
+          "waitState": "timeout",
+          "childResult": "idle",
+          "receipt": "pending",
+          "actualWrites": 0,
+          "hasParentRecord": false,
+          "outcome": "PASS",
+          "requests": [
+            6,
+            6,
+            6
+          ],
+          "userInputs": 1,
+          "state": "timeout",
+          "pendingInputCount": 0,
+          "originalReopened": true,
+          "notices": 0,
+          "queuedTextInRecovery": null,
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        }
+      },
+      "groups": {
+        "any": {
+          "scenario": "any",
+          "series": "01",
+          "policy": "any",
+          "userInputs": 1,
+          "granted": true,
+          "forceQuit": true,
+          "childCommands": 2,
+          "observedResults": [
+            "KJ-1936"
+          ],
+          "receiverEntries": 1,
+          "childReceipts": 1,
+          "postRestart": 1,
+          "toolsOnRecovery": 0,
+          "requests": [
+            5,
+            6,
+            6
+          ],
+          "answers": 1,
+          "sideEffects": 0,
+          "notices": 0,
+          "extraCallsOnRead": 0,
+          "service": {
+            "calls": 6,
+            "missingUsage": 0,
+            "knownTokens": 23615,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 6,
+            "refused": 0,
+            "traceSha256": "bd56abf6bebd6b527f9ffa3a3b54f4b6c787a3c0bc70fb9f5d866abb1131ea6f"
+          },
+          "presentation": null,
+          "inputHashes": [
+            "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+            "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+          ],
+          "promptHash": "aba5378e91b1ae357d35b234754fe96774fe2a1f06805093a63468a030e3e955",
+          "sha256": "f713762b60f0c7dde53d081935b44fbeb01bd71624bf6ecd28c4c9f4921a058a",
+          "probeHash": "07eefc01890a4b591b425c590379df639dba5133d33f56e013b207931753ddf8",
+          "recoveryService": {
+            "knownTokens": 271,
+            "missingUsage": 0,
+            "requestMs": [
+              510
+            ],
+            "observedMsIncludingProbe": 6383
+          }
+        },
+        "all": {
+          "scenario": "all",
+          "series": "01",
+          "policy": "all",
+          "userInputs": 1,
+          "granted": true,
+          "forceQuit": true,
+          "childCommands": 2,
+          "observedResults": [
+            "HL-5907",
+            "KJ-1936"
+          ],
+          "receiverEntries": 1,
+          "childReceipts": 2,
+          "postRestart": 1,
+          "toolsOnRecovery": 0,
+          "requests": [
+            6,
+            7,
+            7
+          ],
+          "answers": 1,
+          "sideEffects": 0,
+          "notices": 0,
+          "extraCallsOnRead": 0,
+          "service": {
+            "calls": 7,
+            "missingUsage": 0,
+            "knownTokens": 24848,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 7,
+            "refused": 0,
+            "traceSha256": "353517bbef17614cea2a3fae47c498de49addf7e3d35e2c6aaa706200b49ef30"
+          },
+          "presentation": null,
+          "inputHashes": [
+            "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+            "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+          ],
+          "promptHash": "32fd3d052f9553a41dc42c23a06c2001f61bf461e9fceb4cdafffc568271d38a",
+          "sha256": "7a266f38661038fc22ed699872edb2792a047e4d801303d4340bf568ced958b5",
+          "probeHash": "07eefc01890a4b591b425c590379df639dba5133d33f56e013b207931753ddf8",
+          "recoveryService": {
+            "knownTokens": 335,
+            "missingUsage": 0,
+            "requestMs": [
+              736
+            ],
+            "observedMsIncludingProbe": 6347
+          }
+        },
+        "all-normal": {
+          "scenario": "all-normal",
+          "series": "01",
+          "policy": "all",
+          "userInputs": 1,
+          "granted": true,
+          "forceQuit": false,
+          "childCommands": 2,
+          "observedResults": [
+            "HL-5907",
+            "KJ-1936"
+          ],
+          "receiverEntries": 1,
+          "childReceipts": 2,
+          "postRestart": 0,
+          "toolsOnRecovery": 0,
+          "requests": [
+            8,
+            8,
+            8
+          ],
+          "answers": 1,
+          "sideEffects": 0,
+          "notices": 0,
+          "extraCallsOnRead": 0,
+          "service": {
+            "calls": 8,
+            "missingUsage": 0,
+            "knownTokens": 36055,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 8,
+            "refused": 0,
+            "traceSha256": "b51fa53d95cc2886fd21396efc7bb01ec98a1e6c52e47590bf3df6c50c830b01"
+          },
+          "presentation": null,
+          "inputHashes": [
+            "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+            "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+          ],
+          "promptHash": "32fd3d052f9553a41dc42c23a06c2001f61bf461e9fceb4cdafffc568271d38a",
+          "sha256": "d1daabc13e6af11607e0745fe2bb08f5ddb557f0e69d6b10c8750b400811bc70",
+          "probeHash": "07eefc01890a4b591b425c590379df639dba5133d33f56e013b207931753ddf8",
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        },
+        "all-no-grant": {
+          "scenario": "all-no-grant",
+          "series": "01",
+          "policy": "all",
+          "userInputs": 1,
+          "granted": false,
+          "forceQuit": true,
+          "childCommands": 2,
+          "observedResults": [
+            "HL-5907",
+            "KJ-1936"
+          ],
+          "receiverEntries": 0,
+          "childReceipts": 0,
+          "postRestart": 0,
+          "toolsOnRecovery": 0,
+          "requests": [
+            6,
+            6,
+            6
+          ],
+          "answers": 0,
+          "sideEffects": 0,
+          "notices": 0,
+          "extraCallsOnRead": 0,
+          "service": {
+            "calls": 6,
+            "missingUsage": 0,
+            "knownTokens": 24601,
+            "responseModels": [
+              "deepseek-v4-1-flash-261214"
+            ],
+            "observedResponses": 6,
+            "refused": 0,
+            "traceSha256": "2ee1fb849dbeccd053f10026b9aad77c7c27f6e9accdf82138bff325bade00a4"
+          },
+          "presentation": null,
+          "inputHashes": [
+            "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+            "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+          ],
+          "promptHash": "32fd3d052f9553a41dc42c23a06c2001f61bf461e9fceb4cdafffc568271d38a",
+          "sha256": "9fa6fb25c28c77625fb37ed738a27cbc5f96dbff47ab13481d61f19c72962364",
+          "probeHash": "07eefc01890a4b591b425c590379df639dba5133d33f56e013b207931753ddf8",
+          "recoveryService": {
+            "knownTokens": 0,
+            "missingUsage": 0,
+            "requestMs": [],
+            "observedMsIncludingProbe": null
+          }
+        }
+      }
+    }
+  },
+  "corrections": {
+    "group-first": {
+      "tests": 5,
+      "pass": 0,
+      "fail": 5,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "0108ad4c459e9d6e776c44a8a9cb06d4f4475fb261f0cc0536500885066a8594"
+    },
+    "group-retest": {
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "3aefe384eab5be99ab862f42cdb8b9eac4adec57529844ef848e8ca34280471f"
+    },
+    "group-scope": {
+      "tests": 242,
+      "pass": 242,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "d02e0d9b0337ca79db1e3f5158ec8d7240e29b9fc8f7ccd683d43d8aaddab300"
+    },
+    "view-first": {
+      "tests": 6,
+      "pass": 4,
+      "fail": 2,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "b9a4150185187bb092678d69c0153366f9606dab7f058703d0f721f133af544a"
+    },
+    "view-retest": {
+      "tests": 6,
+      "pass": 6,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "1a9116dd0cb9084a454020c4d1fa13f6e79223d6090995b381de60c1da81d286"
+    },
+    "view-expanded": {
+      "tests": 168,
+      "pass": 168,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "dab278f211eb68488e2d216caf3d55e5f6d452aeb91a16e77d300d68eca8bcb9"
+    }
+  },
+  "supplementary": {
+    "tests": 28,
+    "pass": 28,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "2ba056a44c900cdc02b5c2a254f4e8e98786a907561ec3f9f91e7279c28f6386"
+  },
+  "controlled": {
+    "devWaits": {
+      "C01-single": {
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/interrupted"
+        ],
+        "checks": 12,
+        "resultSha256": "be33f041eadf4a3b84f838dcfccdc094d78fbf16b6e14614a0cba5499cd1b6f8"
+      },
+      "C01-group": {
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "all/interrupted"
+        ],
+        "checks": 13,
+        "resultSha256": "c289e9e2b68b0fb0a90a6fadc86a12efc7e0ea923809a3b8be5f4a2ccf218e8a"
+      },
+      "C01-live": {
+        "requests": [
+          9,
+          9,
+          9
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 2,
+        "claimReports": 0,
+        "status": [
+          "all/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "a963ff52e8093e77cdcfd3c3ccbe41df1cb15185386d4191261ae6f5d74dcd57"
+      },
+      "C03-mixed": {
+        "requests": [
+          9,
+          9,
+          9
+        ],
+        "targets": 3,
+        "childCommands": 3,
+        "received": 2,
+        "claimReports": 0,
+        "status": [
+          "any/ready",
+          "all/pending"
+        ],
+        "checks": 12,
+        "resultSha256": "7a3dd001d4ec8781abd5a8352d26c8643e7aa3b00e1c21f6e4fe95a4df49963b"
+      },
+      "C04-stop": {
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/cancelled"
+        ],
+        "checks": 12,
+        "resultSha256": "ff0a685300b2fbb817673818995ab8e67bc047dc943a855636b3b8b0bb885479"
+      },
+      "C04-steer": {
+        "requests": [
+          5,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/cancelled"
+        ],
+        "checks": 12,
+        "resultSha256": "f75dc9153bfefe457978d95d833cd93071440a0363748844ef213f172c70f679"
+      },
+      "C04-timeout": {
+        "requests": [
+          5,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/timeout"
+        ],
+        "checks": 13,
+        "resultSha256": "458f980c6d2bf4ab3cb0932ec90f99f052e197c637faaac457789c0032a614c0"
+      },
+      "C04-expiry": {
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/timeout"
+        ],
+        "checks": 12,
+        "resultSha256": "1a05e737784c5a81e12425e546ac323bad4c5a6b54914f7e517bf1a48f75ccee"
+      },
+      "C02-early": {
+        "requests": [
+          5,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 0,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 12,
+        "resultSha256": "30b3d3e697c69a9fcb43ee685373fd6d465aabfac9a3cd865b6270abccc1ec94"
+      },
+      "C03-any": {
+        "requests": [
+          8,
+          8,
+          8
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 2,
+        "claimReports": 0,
+        "status": [
+          "any/ready",
+          "all/ready"
+        ],
+        "checks": 12,
+        "resultSha256": "2c3a0c7229bf6983811071153cb3d62ca15f9f065b7f9a1da319bad0f19543d3"
+      },
+      "C05-repeat": {
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 0,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "0ae490dd6e8dc2baa46cfadc6a7e90c8769fbe1080780cc323a9b79c3ca9db98"
+      },
+      "C05-conflict": {
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 0,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "54ca6cb3a3898b2695300e6a58b9e38fe4552c33f092efe08959c274b1dd4fd7"
+      },
+      "C01-authorized": {
+        "requests": [
+          4,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 1,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "ee839e4d4f0dd3e7787a4242490fc8079d0314f27ad19b4d8e8f96ac0b375bd4"
+      },
+      "C01-authorized-queue": {
+        "requests": [
+          4,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 1,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 14,
+        "resultSha256": "503660efa971b7b5bceb113d3de340ed089c61ad3db666ec99107f6dc520635a"
+      },
+      "C01-ungranted": {
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "2b6d2e13a1bd4af9ca46d655e5c29e74ecdb17534a50019bf0efdf7e3bdb5555"
+      },
+      "C05-created": {
+        "requests": [
+          1,
+          1,
+          1
+        ],
+        "targets": 1,
+        "childCommands": 0,
+        "received": 0,
+        "claimReports": 0,
+        "status": [],
+        "checks": 10,
+        "resultSha256": "fab85da4156fdfd60cc3e8c7dd8db8ff157f460512e84eb7af6ea4b5cb05e5d6"
+      },
+      "C05-admit": {
+        "requests": [
+          1,
+          1,
+          1
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [],
+        "checks": 10,
+        "resultSha256": "66473a34b70fa1afdca2ea61e03ee20ece3bc3133feb7142c189fa9ad3d5f830"
+      },
+      "C05-bound": {
+        "requests": [
+          1,
+          1,
+          1
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [],
+        "checks": 10,
+        "resultSha256": "8560dc6d4a3ece3dd4cf481b057b0555443aec545d690c07b9386f26b71d13f0"
+      },
+      "C05-dispatch": {
+        "requests": [
+          2,
+          2,
+          2
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [],
+        "checks": 9,
+        "resultSha256": "9775cf900a656d459adee0eecdfb41ba5ff75ab04ded17da828544db58b723fc"
+      },
+      "C03-first-A": {
+        "requests": [
+          6,
+          7,
+          7
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 1,
+        "claimReports": 1,
+        "status": [
+          "any/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "0da202bf1bdcbce32cacfdeb6e932f6720094574968c7212ac63378ccf6a07ee"
+      },
+      "C03-first-B": {
+        "requests": [
+          6,
+          7,
+          7
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 1,
+        "claimReports": 1,
+        "status": [
+          "any/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "d7d742bd19ac3bfb6089d58ab6c0c8d3c27cba63e4f338c7e546fdc80494aada"
+      },
+      "C03-incomplete": {
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "all/interrupted"
+        ],
+        "checks": 12,
+        "resultSha256": "d5681c6c98de9a14076da699294a6814bf44ebe1495f5e93611ab266feb0c4bd"
+      }
+    },
+    "signedWaits": {
+      "C01-single": {
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/interrupted"
+        ],
+        "checks": 12,
+        "resultSha256": "a19386931a138e7bbc8b880b4a818a42a809026c7a1a7f7d34c52ad97c18266f"
+      },
+      "C01-group": {
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "all/interrupted"
+        ],
+        "checks": 13,
+        "resultSha256": "6afc71daaa5073d38b396e4bfac59b8d1ca58c5ab22888dd33ecb36f607aab6c"
+      },
+      "C01-live": {
+        "requests": [
+          9,
+          9,
+          9
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 2,
+        "claimReports": 0,
+        "status": [
+          "all/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "c0a57ff9b7aa4fce8b6913028e84156cb64e703c8a98ddde937e6a5dc1654979"
+      },
+      "C03-mixed": {
+        "requests": [
+          9,
+          9,
+          9
+        ],
+        "targets": 3,
+        "childCommands": 3,
+        "received": 2,
+        "claimReports": 0,
+        "status": [
+          "any/ready",
+          "all/pending"
+        ],
+        "checks": 12,
+        "resultSha256": "c89e7cc190fd51523a84643ff3711c9e5ff7262bffc20dcc2ca139a7b96878d2"
+      },
+      "C04-stop": {
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/cancelled"
+        ],
+        "checks": 12,
+        "resultSha256": "9f24ef985ac24834ed3e1e44028240ea0cdab0612bad2155d76283bfd16163fe"
+      },
+      "C04-steer": {
+        "requests": [
+          5,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/cancelled"
+        ],
+        "checks": 12,
+        "resultSha256": "e2727598afb5189eb9d0cf18af9f35270dbbafcef30406cb82b459133bf0a616"
+      },
+      "C04-timeout": {
+        "requests": [
+          5,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/timeout"
+        ],
+        "checks": 13,
+        "resultSha256": "519bfabe69f5a0e56ef89c7c886d73ce4f7876970c6518b2352431a79e8b3dd7"
+      },
+      "C04-expiry": {
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 0,
+        "claimReports": 0,
+        "status": [
+          "single/timeout"
+        ],
+        "checks": 12,
+        "resultSha256": "6e3603dd4e054119562972a589c1d3c0173faa99d55fb4aed1985c85e14cf12e"
+      },
+      "C02-early": {
+        "requests": [
+          5,
+          5,
+          5
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 0,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 12,
+        "resultSha256": "bac6ab4cbec45b070049030d5c229f3110305d001a7d1d6c01f34997d876ac9b"
+      },
+      "C03-any": {
+        "requests": [
+          8,
+          8,
+          8
+        ],
+        "targets": 2,
+        "childCommands": 2,
+        "received": 2,
+        "claimReports": 0,
+        "status": [
+          "any/ready",
+          "all/ready"
+        ],
+        "checks": 12,
+        "resultSha256": "2f40c27d8319a1c98c4a4edeed5c636514e3f4e0d4895c8e93dad8a380db68eb"
+      },
+      "C05-repeat": {
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 0,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "8d4c8d24dc587c6c4e2f63f1628951d252c6487360b2d747b57e588af30a865e"
+      },
+      "C05-conflict": {
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "targets": 1,
+        "childCommands": 1,
+        "received": 1,
+        "claimReports": 0,
+        "status": [
+          "single/ready"
+        ],
+        "checks": 13,
+        "resultSha256": "c217a6fa7ea2bb2a1ef5868237529ba73ffd36271b17716b71088944876aedbb"
+      }
+    },
+    "sameTime": {
+      "all": {
+        "callbacks": [
+          2,
+          2,
+          2
+        ],
+        "modelPolls": 0,
+        "effects": false,
+        "longReadComplete": true,
+        "sha256": "674ac94d0c513af8d341e05e0625c12030d7bd8ee58f13cd425cfbe2d63dd2d2"
+      },
+      "any": {
+        "callbacks": [
+          2,
+          2,
+          2
+        ],
+        "modelPolls": 0,
+        "effects": false,
+        "longReadComplete": true,
+        "sha256": "8f4f799f9a6056fdf705052b03eda726cc0a2f4cdec11a87b63348d349c0f00f"
+      }
+    },
+    "fences": {
+      "ack-lost": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "received",
+        "starts": 4,
+        "originalSignalOnly": true,
+        "sha256": "901dcfe7fa4487833c7ef5c5711d856aba3f160028c5b5e51bb0d7eff8c69533"
+      },
+      "changed-bytes": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "94da47436f1bd2634c390ee3afc014ab04243b2a34c4722de887d03e2fd21361"
+      },
+      "changed-queue": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "37b2c2e2d4c8ac587b2f0b75b2e88d4b65b666128d713d66d12a0d9d2b269c51"
+      },
+      "claim-control": {
+        "requestsAfterCut": 1,
+        "wait": "ready",
+        "admission": "received",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "04803e3a51817e57c51c07355989e03bf75c8b20711c40139dff4dafc9e10bc2"
+      },
+      "claim-expire": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "359df372dc3fcf7afa23bc6d7a318f31bee658d996ddc6bfb0d55d6f0c82e392"
+      },
+      "claim-file": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "a9c91fc4cdd3fe5380d03531a4afbc04a60fd98bd9dcfa94a21fbd5805fb518c"
+      },
+      "claim-kill": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 4,
+        "originalSignalOnly": false,
+        "sha256": "3f3f43a73735be245b6c53c7f4595d5bc4f876e6102450c402f195c871be0648"
+      },
+      "claim-revoke": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "69348c32fafb77aa393c8240af1694cf3f47ef745b01aa76ef13491af19a7915"
+      },
+      "control": {
+        "requestsAfterCut": 1,
+        "wait": "ready",
+        "admission": "received",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "fdfcbbb3fa378edd1059e01d8431eecac353e4d0999ff5cb33a676e0d27164fd"
+      },
+      "expire": {
+        "requestsAfterCut": 0,
+        "wait": "timeout",
+        "admission": "none",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "125ab086088a41ac82236d9fc2b04873bb932395b1d6d6bd278bc279936b86b3"
+      },
+      "file-inode": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "59ea5c7f86af2ebf1c64bc7d34acdfaeb6a918856773df4b296ce8410091266a"
+      },
+      "folder-inode": {
+        "requestsAfterCut": 0,
+        "wait": "invalid",
+        "admission": "none",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "7430f2257c8dc13b368bdaa68d550863429f2907f7a4d076483dda983c8ab739"
+      },
+      "queue": {
+        "requestsAfterCut": 1,
+        "wait": "ready",
+        "admission": "received",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "b4c8a138b09d565f699e47264247b5fb6021d94a366f9f8382532fc1bd8acfd0"
+      },
+      "queue-steer": {
+        "requestsAfterCut": 0,
+        "wait": "cancelled",
+        "admission": "none",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "a3abf495c2cd087ee0930dc802c5d75a06e695c077d7532179939a3fe257879f"
+      },
+      "response-lost": {
+        "requestsAfterCut": 1,
+        "wait": "ready",
+        "admission": "received",
+        "starts": 4,
+        "originalSignalOnly": true,
+        "sha256": "41fc9055c5790835857030c3fd96a65a65114c461eec78e97b336674095858b7"
+      },
+      "revoke": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "e1ddb43320938aacb89e02f214cc33e1a236798282fbef69c98c4387f20c686b"
+      },
+      "sent-kill": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 4,
+        "originalSignalOnly": false,
+        "sha256": "4b331c7ab4cb32cfe21967083fc094d52f8c22f19dca4e2248a18012f68b65a6"
+      },
+      "stale-epoch": {
+        "requestsAfterCut": 0,
+        "wait": "ready",
+        "admission": "held",
+        "starts": 3,
+        "originalSignalOnly": false,
+        "sha256": "ec156a034c73c6d95e3c13ff2bb77cb89ea710faa3ae4dad5d5d088c006d84d2"
+      }
+    },
+    "clocks": {
+      "dev": {
+        "normal": {
+          "starts": 3,
+          "calls": 8,
+          "quotaFailures": 6,
+          "successful": 2,
+          "replays": 0,
+          "staleSuccesses": 0,
+          "sha256": "25da34dfb85874d51cf6bcec5cd57f36db2a521af646e33bac2e280279d9db4a"
+        },
+        "selective": {
+          "starts": 3,
+          "calls": 12,
+          "quotaFailures": 9,
+          "successful": 3,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "7d8d7bf5f49342800eb54016b35b4ad6ae1b69be0ea1aaf123f7686242253858"
+        },
+        "batch": {
+          "starts": 3,
+          "calls": 12,
+          "quotaFailures": 9,
+          "successful": 3,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "4eb3ee5838901b257d2e3c4b26a2e8131341530b6634449aade0eb0e32b553b8"
+        },
+        "cancel": {
+          "starts": 3,
+          "calls": 6,
+          "quotaFailures": 6,
+          "successful": 0,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "c46c5169884acd1b005aef04b70d0343c88a2144989dad62a55ca08cdf604dba"
+        },
+        "resume": {
+          "starts": 3,
+          "calls": 7,
+          "quotaFailures": 6,
+          "successful": 1,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "029cbd39aa3d680b7e24cff7bf7899407046442b93a566eb1ae1909ba13e1974"
+        },
+        "catchup": {
+          "starts": 3,
+          "calls": 2,
+          "quotaFailures": 0,
+          "successful": 2,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "9b6df9eb3f161df41cca6c70a9613719978dd48eac6f9af9083c9a3665df1b2a"
+        }
+      },
+      "signed": {
+        "normal": {
+          "starts": 3,
+          "calls": 8,
+          "quotaFailures": 6,
+          "successful": 2,
+          "replays": 0,
+          "staleSuccesses": 0,
+          "sha256": "e1d51900b013a7aa0d579521b16e24244fd3d059fdb2f6dd66741b1433c22768"
+        },
+        "selective": {
+          "starts": 3,
+          "calls": 12,
+          "quotaFailures": 9,
+          "successful": 3,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "a3a1a287039adcbdd02ad825c17f00841a6519f5aedadc251b26c7d975148b8c"
+        },
+        "batch": {
+          "starts": 3,
+          "calls": 12,
+          "quotaFailures": 9,
+          "successful": 3,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "a09e9df1251739daab3536332e00e6d224e6a2f0ebebe92fe1cfd7f9a5b2c2b3"
+        },
+        "cancel": {
+          "starts": 3,
+          "calls": 6,
+          "quotaFailures": 6,
+          "successful": 0,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "80a95c13ca1941c60b8e3a9971b606d2042e4e7ce01c644db05ae97b3dbf4fea"
+        },
+        "resume": {
+          "starts": 3,
+          "calls": 7,
+          "quotaFailures": 6,
+          "successful": 1,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "7984e33cb2dea2956b1cf896594bb9bc0d690963cb9b31fd0961967986fe5892"
+        },
+        "catchup": {
+          "starts": 3,
+          "calls": 2,
+          "quotaFailures": 0,
+          "successful": 2,
+          "replays": 2,
+          "staleSuccesses": 0,
+          "sha256": "7a21d0a30346744131a73223adac2fce2033c35b2b5d420c324d55f32e09f876"
+        }
+      }
+    },
+    "progress": {
+      "dev": {
+        "launches": 3,
+        "history": [
+          "created",
+          "dispatched",
+          "waiting",
+          "ready",
+          "received",
+          "attention",
+          "decision",
+          "resumed",
+          "generated",
+          "review",
+          "checked",
+          "done"
+        ],
+        "readbacks": [
+          3,
+          7,
+          11,
+          12,
+          12,
+          12
+        ],
+        "requests": [
+          6,
+          10,
+          14,
+          15,
+          15,
+          15
+        ],
+        "knownTokens": 2025,
+        "missingUsage": 0,
+        "reports": [
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "decisionCards": [
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "actualWrites": 1,
+        "views": 12,
+        "readOnlyWindows": 6,
+        "extraRequestsOnRead": 0,
+        "outputHash": "ede75eeae219bdc4eb80bd5735cef15d408d671b342ff2ecc802903b03925128",
+        "sha256": "01437f9830da86797663f0c9a72a476543681f349f0c42f04c0357728ec945a0"
+      },
+      "signed": {
+        "launches": 3,
+        "history": [
+          "created",
+          "dispatched",
+          "waiting",
+          "ready",
+          "received",
+          "attention",
+          "decision",
+          "resumed",
+          "generated",
+          "review",
+          "checked",
+          "done"
+        ],
+        "readbacks": [
+          3,
+          7,
+          11,
+          12,
+          12,
+          12
+        ],
+        "requests": [
+          6,
+          10,
+          14,
+          15,
+          15,
+          15
+        ],
+        "knownTokens": 2025,
+        "missingUsage": 0,
+        "reports": [
+          0,
+          0,
+          0,
+          1,
+          1,
+          1
+        ],
+        "decisionCards": [
+          0,
+          1,
+          0,
+          0,
+          0,
+          0
+        ],
+        "actualWrites": 1,
+        "views": 12,
+        "readOnlyWindows": 6,
+        "extraRequestsOnRead": 0,
+        "outputHash": "ede75eeae219bdc4eb80bd5735cef15d408d671b342ff2ecc802903b03925128",
+        "sha256": "c3fb06cb84bc252db42ecd25fa5c901776fe7ce3c54ac6a41dea47230a65ba8c"
+      }
+    },
+    "clockBaseline": {
+      "initial": {
+        "cases": 5,
+        "pass": 0,
+        "gap": 5,
+        "errors": 0,
+        "launches": 15,
+        "reopens": 10,
+        "sigkill": 4,
+        "snapshots": 35,
+        "limited": 30,
+        "successful": 10,
+        "ui": 5,
+        "stale": 5,
+        "staleCancellation": 1,
+        "originals": 12,
+        "continuations": 8
+      },
+      "repeated": {
+        "cases": 6,
+        "pass": 1,
+        "gap": 5,
+        "errors": 0,
+        "launches": 18,
+        "reopens": 12,
+        "sigkill": 5,
+        "snapshots": 40,
+        "limited": 36,
+        "successful": 12,
+        "ui": 7,
+        "stale": 5,
+        "staleCancellation": 1,
+        "originals": 14,
+        "continuations": 10
+      },
+      "sha256": "56bd340294f11556e4de72deb313e76d58ebab499ec9f9745f9f23173042a973"
+    },
+    "receipts": {
+      "launches": 18,
+      "crashCuts": 6,
+      "channels": 3
+    },
+    "cost": {
+      "phase": "B06",
+      "outcome": "PASS",
+      "signed": true,
+      "resultSha256": "3978f450a8a6cef71964903b2fb5c1f4805642ea9b870f7fb4fb09bbc07a2bbc",
+      "scriptSha256": "bf0aef29b234e48bcede6fb118f90aeaef149eafeffb6ecf7c9372adc04eefbd",
+      "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+      "inputSha256": "528398f94925f786d48f29116d5b962bf1e767a0ab29514575c686bbd954da44",
+      "assistedDecisionRequests": 3,
+      "stages": [
+        {
+          "stage": "04-review",
+          "endpoint": {
+            "requests": 14,
+            "knownTokens": 1755,
+            "missingUsage": 1,
+            "transportRetries": 0
+          },
+          "app": {
+            "requests": 14,
+            "knownTokens": 1755,
+            "missingUsage": 1,
+            "transportRetries": 0
+          },
+          "digest": "e9309b933febf40ac8fdff1390011e2c898a95dde0dc442abcd37c3cf899a60b"
+        },
+        {
+          "stage": "06-completed",
+          "endpoint": {
+            "requests": 15,
+            "knownTokens": 2025,
+            "missingUsage": 0,
+            "transportRetries": 0
+          },
+          "app": {
+            "requests": 15,
+            "knownTokens": 2025,
+            "missingUsage": 0,
+            "transportRetries": 0
+          },
+          "digest": "a9d8bf52eea38cf666c3b793cf5fb8a5f08229ea2dc00a66d616060b7f8e1690"
+        },
+        {
+          "stage": "07-reopen",
+          "endpoint": {
+            "requests": 15,
+            "knownTokens": 2025,
+            "missingUsage": 0,
+            "transportRetries": 0
+          },
+          "app": {
+            "requests": 15,
+            "knownTokens": 2025,
+            "missingUsage": 0,
+            "transportRetries": 0
+          },
+          "digest": "a9d8bf52eea38cf666c3b793cf5fb8a5f08229ea2dc00a66d616060b7f8e1690"
+        },
+        {
+          "stage": "08-reopen",
+          "endpoint": {
+            "requests": 15,
+            "knownTokens": 2025,
+            "missingUsage": 0,
+            "transportRetries": 0
+          },
+          "app": {
+            "requests": 15,
+            "knownTokens": 2025,
+            "missingUsage": 0,
+            "transportRetries": 0
+          },
+          "digest": "a9d8bf52eea38cf666c3b793cf5fb8a5f08229ea2dc00a66d616060b7f8e1690"
+        }
+      ],
+      "finalReports": 1,
+      "writes": 1,
+      "observations": 8
+    }
+  },
+  "clockBoundariesRC37": [
+    {
+      "total": 1,
+      "passed": 1,
+      "partial": [],
+      "failed": 0,
+      "hidden": true,
+      "signed": true,
+      "committedRuntime": true,
+      "summarySha256": "504a5b60f48fbbf3160c22e6cd9f1257b22cc33dea49e695d11204bba93438bb",
+      "cases": {
+        "B06.expired": {
+          "status": "PASS",
+          "initial": 14,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 3,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "expired",
+          "missingUsage": 7,
+          "resultSha256": "af1321be874f5a17fce94bb91d9f7e5c98345d217096c9baae12ef1ccff65dfe",
+          "realElapsedMs": 1798573,
+          "pastDeadlineMs": 2010,
+          "timelineSha256": "f6959c3be82b705c1887a9e4d94047543f915976cd722d6c7b4c0f489e359e93"
+        }
+      }
+    },
+    {
+      "total": 1,
+      "passed": 1,
+      "partial": [],
+      "failed": 0,
+      "hidden": true,
+      "signed": true,
+      "committedRuntime": true,
+      "summarySha256": "37569fa3a8de9aefdbf879a7dca98f730508530d10391506cb8c528446532938",
+      "cases": {
+        "B06.502": {
+          "status": "PASS",
+          "initial": 12,
+          "resumed": 0,
+          "unrelated": 0,
+          "writes": 1,
+          "reports": 0,
+          "cards": 1,
+          "attempts": 2,
+          "automaticUsed": 1,
+          "state": "blocked",
+          "reason": "budget",
+          "missingUsage": 6,
+          "resultSha256": "3735499a85e35ce481840351883d853e815d64fd27a24e6980a118a2909c5a4c",
+          "realElapsedMs": 1860011,
+          "pastDeadlineMs": 66425,
+          "timelineSha256": "31e74ba5efe2ef9dac870c02686a8c717123d03c34f06035bdc897ebcb89d463"
+        }
+      }
+    }
+  ],
+  "realService": {
+    "singles": {
+      "normal": {
+        "candidate": "rc39",
+        "scenario": "normal",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "9cb2385753d1076c2dfae52d65fd359125f69e0316f70ffd88cffec56d3c1d63",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 90000,
+        "service": {
+          "calls": 6,
+          "missingUsage": 0,
+          "knownTokens": 32733,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 6,
+          "refused": 0,
+          "traceSha256": "4944d252ae592349ff090ffd4db97b2462bf65aad84d7076629c071e5208b676"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 0,
+        "finalAnswers": 1,
+        "intermediateModelText": 0,
+        "waitState": "collected",
+        "childResult": "idle",
+        "receipt": "received",
+        "actualWrites": 0,
+        "hasParentRecord": true,
+        "outcome": "PASS",
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "userInputs": 1,
+        "state": "received",
+        "pendingInputCount": 0,
+        "originalReopened": true,
+        "notices": 0,
+        "queuedTextInRecovery": null,
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      },
+      "killed": {
+        "candidate": "rc39",
+        "scenario": "killed",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "b09c21013b7292b48e358a05b72b78bbe2d36cfd92060e4458342e8e3d23e399",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 90000,
+        "service": {
+          "calls": 4,
+          "missingUsage": 0,
+          "knownTokens": 21945,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 4,
+          "refused": 0,
+          "traceSha256": "7983d4f74141a82529f56e4054b3a7ebd9180381e5b7b2fbd52c944940dcb7d0"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 0,
+        "finalAnswers": 0,
+        "intermediateModelText": 0,
+        "waitState": "interrupted",
+        "childResult": "idle",
+        "receipt": "pending",
+        "actualWrites": 0,
+        "hasParentRecord": false,
+        "outcome": "PASS",
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "userInputs": 1,
+        "state": "ready",
+        "pendingInputCount": 0,
+        "originalReopened": true,
+        "notices": 0,
+        "queuedTextInRecovery": null,
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      },
+      "granted": {
+        "candidate": "rc39",
+        "scenario": "granted",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "db76ddfb548eaac1b1193c15afd2b8d4faa0987e6abf1468f08099e90cc3c546",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 90000,
+        "service": {
+          "calls": 5,
+          "missingUsage": 0,
+          "knownTokens": 22127,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 5,
+          "refused": 0,
+          "traceSha256": "5d2c756523e15547e732c2273c5d702ac9c323a55d56b48bc2903d8139dc5a6a"
+        },
+        "postRestart": 1,
+        "childCommands": 1,
+        "internalReports": 1,
+        "finalAnswers": 1,
+        "intermediateModelText": 0,
+        "waitState": "collected",
+        "childResult": "idle",
+        "receipt": "received",
+        "actualWrites": 0,
+        "hasParentRecord": true,
+        "outcome": "PASS",
+        "requests": [
+          4,
+          5,
+          5
+        ],
+        "userInputs": 1,
+        "state": "received",
+        "pendingInputCount": 0,
+        "originalReopened": true,
+        "notices": 0,
+        "queuedTextInRecovery": null,
+        "reopenToObservedFinalMs": 6455,
+        "includesProbeDelay": true,
+        "recoveryService": {
+          "knownTokens": 241,
+          "missingUsage": 0,
+          "requestMs": [
+            722
+          ],
+          "observedMsIncludingProbe": 6455
+        }
+      },
+      "granted-queued": {
+        "candidate": "rc39",
+        "scenario": "granted-queued",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "88be9ffb8f9c2e58f86820d063650449db1f75214e83828949f3c753bf14ef18",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 90000,
+        "service": {
+          "calls": 5,
+          "missingUsage": 0,
+          "knownTokens": 22230,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 5,
+          "refused": 0,
+          "traceSha256": "2190c95df7afa44d8c3a8cc8b2bf1d4066a0137a635029d567f4eb8dbffd7bc6"
+        },
+        "postRestart": 1,
+        "childCommands": 1,
+        "internalReports": 1,
+        "finalAnswers": 1,
+        "intermediateModelText": 0,
+        "waitState": "collected",
+        "childResult": "idle",
+        "receipt": "received",
+        "actualWrites": 0,
+        "hasParentRecord": true,
+        "outcome": "PASS",
+        "requests": [
+          4,
+          5,
+          5
+        ],
+        "userInputs": 3,
+        "state": "received",
+        "pendingInputCount": 2,
+        "originalReopened": true,
+        "notices": 0,
+        "queuedTextInRecovery": false,
+        "reopenToObservedFinalMs": 6455,
+        "includesProbeDelay": true,
+        "recoveryService": {
+          "knownTokens": 239,
+          "missingUsage": 0,
+          "requestMs": [
+            596
+          ],
+          "observedMsIncludingProbe": 6455
+        }
+      },
+      "stale": {
+        "candidate": "rc39",
+        "scenario": "stale",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "d1799dca1faf63f6578b01554c2b4fb3f61651b9906beeb7ff336cf107dbe582",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 90000,
+        "service": {
+          "calls": 4,
+          "missingUsage": 0,
+          "knownTokens": 21975,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 4,
+          "refused": 0,
+          "traceSha256": "f373ac08cc57e5f81d685d82e45b0aef6fa5e2938184004396ccc9b9176d56a7"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 0,
+        "finalAnswers": 0,
+        "intermediateModelText": 0,
+        "waitState": "interrupted",
+        "childResult": "idle",
+        "receipt": "pending",
+        "actualWrites": 0,
+        "hasParentRecord": false,
+        "outcome": "PASS",
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "userInputs": 1,
+        "state": "held",
+        "pendingInputCount": 0,
+        "originalReopened": true,
+        "notices": 0,
+        "queuedTextInRecovery": null,
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      },
+      "expired": {
+        "candidate": "rc39",
+        "scenario": "expired",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "e32ea9e4b9a34a7dc6052c16d4636cef0a3504481b3f3af13244fe86f2f598c4",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "aee68aceec98902a4d4d22e9feac543469d4929ccda386f586f2830bad8a98a4",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 12000,
+        "service": {
+          "calls": 4,
+          "missingUsage": 0,
+          "knownTokens": 21958,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 4,
+          "refused": 0,
+          "traceSha256": "5de580d2bccdf19ad686ddd2ddc3cff2863874dd4a44d676188dc263654b9957"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 0,
+        "finalAnswers": 0,
+        "intermediateModelText": 0,
+        "waitState": "timeout",
+        "childResult": "idle",
+        "receipt": "pending",
+        "actualWrites": 0,
+        "hasParentRecord": false,
+        "outcome": "PASS",
+        "requests": [
+          4,
+          4,
+          4
+        ],
+        "userInputs": 1,
+        "state": "timeout",
+        "pendingInputCount": 0,
+        "originalReopened": true,
+        "notices": 0,
+        "queuedTextInRecovery": null,
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      },
+      "stop": {
+        "candidate": "rc39",
+        "scenario": "stop",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "a6dd2ffcd17db22a4713ae340d229a13c9d0a6bf716d25dd3cf41bde3ec927f6",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "b2acfe2faa05db83b45e469b4272b6bd4b16390c165e0637c8e6e457f5989cfd",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 90000,
+        "service": {
+          "calls": 3,
+          "missingUsage": 0,
+          "knownTokens": 20698,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 3,
+          "refused": 0,
+          "traceSha256": "69cdbc63d1aab44fff010b83bbe0e90212ab14e2614e9dab4f2f370820b2aad5"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 0,
+        "finalAnswers": 0,
+        "intermediateModelText": 0,
+        "waitState": "cancelled",
+        "childResult": "interrupted",
+        "receipt": "pending",
+        "actualWrites": 0,
+        "hasParentRecord": false,
+        "outcome": "PASS",
+        "requests": [
+          3,
+          3,
+          3
+        ],
+        "userInputs": 1,
+        "state": "cancelled",
+        "pendingInputCount": 0,
+        "originalReopened": false,
+        "notices": 0,
+        "queuedTextInRecovery": null,
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      },
+      "timeout": {
+        "candidate": "rc39",
+        "scenario": "timeout",
+        "series": "01",
+        "scriptSha256": "1821fe8f3f0f10de2e4f59912a28493997cdb0712f98185afdd746629302f468",
+        "resultSha256": "39ddd13d0b3daae1bcc717b282db2dc419cff699231e7d74f57045bc13438692",
+        "sourceSha256": "a4a8fc2b54f8aba01dc56977e413d3aa7c10d5b09dd15fea6cf7687087922108",
+        "promptSha256": "bd0451d0ebb30246b8bc00df55d03d87641f5355d416232ee0f2dd865af12dfa",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 2800,
+        "service": {
+          "calls": 7,
+          "missingUsage": 0,
+          "knownTokens": 33519,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 7,
+          "refused": 0,
+          "traceSha256": "dc3c42723651eb9130ed89817e458a163ac13f50b86709343257627e77c2ff5f"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 0,
+        "finalAnswers": 1,
+        "intermediateModelText": 0,
+        "waitState": "timeout",
+        "childResult": "idle",
+        "receipt": "pending",
+        "actualWrites": 0,
+        "hasParentRecord": false,
+        "outcome": "PASS",
+        "requests": [
+          7,
+          7,
+          7
+        ],
+        "userInputs": 1,
+        "state": "timeout",
+        "pendingInputCount": 0,
+        "originalReopened": true,
+        "notices": 0,
+        "queuedTextInRecovery": null,
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      }
+    },
+    "groups": {
+      "any": {
+        "scenario": "any",
+        "series": "01",
+        "policy": "any",
+        "userInputs": 1,
+        "granted": true,
+        "forceQuit": true,
+        "childCommands": 2,
+        "observedResults": [
+          "KJ-1936"
+        ],
+        "receiverEntries": 1,
+        "childReceipts": 1,
+        "postRestart": 1,
+        "toolsOnRecovery": 0,
+        "requests": [
+          5,
+          6,
+          6
+        ],
+        "answers": 1,
+        "sideEffects": 0,
+        "notices": 0,
+        "extraCallsOnRead": 0,
+        "service": {
+          "calls": 6,
+          "missingUsage": 0,
+          "knownTokens": 23663,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 6,
+          "refused": 0,
+          "traceSha256": "1525266493a65a6f3858ce500b44f7c7c405756f3aee46013c18c772823ee1ae"
+        },
+        "presentation": {
+          "optional": true,
+          "hasInterrupted": true,
+          "attention": false
+        },
+        "inputHashes": [
+          "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+          "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+        ],
+        "promptHash": "aba5378e91b1ae357d35b234754fe96774fe2a1f06805093a63468a030e3e955",
+        "sha256": "9a8c17d2d94b53705088beae0e4991696502a731e8e2772cdb7b4f660db5a5e6",
+        "probeHash": "2978c5e5521dbc8fd4c4e30a566b037c1fad70842033a3f9b9a6abdd55bfdfbc",
+        "recoveryService": {
+          "knownTokens": 271,
+          "missingUsage": 0,
+          "requestMs": [
+            589
+          ],
+          "observedMsIncludingProbe": 6357
+        }
+      },
+      "all": {
+        "scenario": "all",
+        "series": "01",
+        "policy": "all",
+        "userInputs": 1,
+        "granted": true,
+        "forceQuit": true,
+        "childCommands": 2,
+        "observedResults": [
+          "HL-5907",
+          "KJ-1936"
+        ],
+        "receiverEntries": 1,
+        "childReceipts": 2,
+        "postRestart": 1,
+        "toolsOnRecovery": 0,
+        "requests": [
+          6,
+          7,
+          7
+        ],
+        "answers": 1,
+        "sideEffects": 0,
+        "notices": 0,
+        "extraCallsOnRead": 0,
+        "service": {
+          "calls": 7,
+          "missingUsage": 0,
+          "knownTokens": 24873,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 7,
+          "refused": 0,
+          "traceSha256": "d4acf1addb1336e6f9ff0c41962a90ea2ff5b6f91b7bbcc44b34506a3e5ef38b"
+        },
+        "presentation": null,
+        "inputHashes": [
+          "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+          "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+        ],
+        "promptHash": "32fd3d052f9553a41dc42c23a06c2001f61bf461e9fceb4cdafffc568271d38a",
+        "sha256": "b7fc0a3310031a48bd8d0ba77162ab08e28c3fdc38785ebb6aeca0a371044c78",
+        "probeHash": "07eefc01890a4b591b425c590379df639dba5133d33f56e013b207931753ddf8",
+        "recoveryService": {
+          "knownTokens": 336,
+          "missingUsage": 0,
+          "requestMs": [
+            620
+          ],
+          "observedMsIncludingProbe": 6336
+        }
+      },
+      "all-normal": {
+        "scenario": "all-normal",
+        "series": "01",
+        "policy": "all",
+        "userInputs": 1,
+        "granted": true,
+        "forceQuit": false,
+        "childCommands": 2,
+        "observedResults": [
+          "HL-5907",
+          "KJ-1936"
+        ],
+        "receiverEntries": 1,
+        "childReceipts": 2,
+        "postRestart": 0,
+        "toolsOnRecovery": 0,
+        "requests": [
+          8,
+          8,
+          8
+        ],
+        "answers": 1,
+        "sideEffects": 0,
+        "notices": 0,
+        "extraCallsOnRead": 0,
+        "service": {
+          "calls": 8,
+          "missingUsage": 0,
+          "knownTokens": 36203,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 8,
+          "refused": 0,
+          "traceSha256": "15b76930756cafb150ed0e35603594a57ca09b6e70b7eb5ed4366b9875200c38"
+        },
+        "presentation": null,
+        "inputHashes": [
+          "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+          "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+        ],
+        "promptHash": "32fd3d052f9553a41dc42c23a06c2001f61bf461e9fceb4cdafffc568271d38a",
+        "sha256": "c1ff73f124f4950d6480d951c620c90b6b177cc09e8de96982bf18c974bd57c4",
+        "probeHash": "07eefc01890a4b591b425c590379df639dba5133d33f56e013b207931753ddf8",
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      },
+      "all-no-grant": {
+        "scenario": "all-no-grant",
+        "series": "01",
+        "policy": "all",
+        "userInputs": 1,
+        "granted": false,
+        "forceQuit": true,
+        "childCommands": 2,
+        "observedResults": [
+          "HL-5907",
+          "KJ-1936"
+        ],
+        "receiverEntries": 0,
+        "childReceipts": 0,
+        "postRestart": 0,
+        "toolsOnRecovery": 0,
+        "requests": [
+          6,
+          6,
+          6
+        ],
+        "answers": 0,
+        "sideEffects": 0,
+        "notices": 0,
+        "extraCallsOnRead": 0,
+        "service": {
+          "calls": 6,
+          "missingUsage": 0,
+          "knownTokens": 24650,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 6,
+          "refused": 0,
+          "traceSha256": "341385c107b424dce75d44f871c8a3cd6bd399fbedde16676d841019b6e34d25"
+        },
+        "presentation": null,
+        "inputHashes": [
+          "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+          "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+        ],
+        "promptHash": "32fd3d052f9553a41dc42c23a06c2001f61bf461e9fceb4cdafffc568271d38a",
+        "sha256": "2443a58b4990407e678ae8b0db067ff0f149b757dcdc266923266f2162f97f31",
+        "probeHash": "07eefc01890a4b591b425c590379df639dba5133d33f56e013b207931753ddf8",
+        "recoveryService": {
+          "knownTokens": 0,
+          "missingUsage": 0,
+          "requestMs": [],
+          "observedMsIncludingProbe": null
+        }
+      },
+      "any-reverse": {
+        "scenario": "any",
+        "series": "02",
+        "policy": "any",
+        "userInputs": 1,
+        "granted": true,
+        "forceQuit": true,
+        "childCommands": 2,
+        "observedResults": [
+          "HL-5907"
+        ],
+        "receiverEntries": 1,
+        "childReceipts": 1,
+        "postRestart": 1,
+        "toolsOnRecovery": 0,
+        "requests": [
+          5,
+          6,
+          6
+        ],
+        "answers": 1,
+        "sideEffects": 0,
+        "notices": 0,
+        "extraCallsOnRead": 0,
+        "service": {
+          "calls": 6,
+          "missingUsage": 0,
+          "knownTokens": 23660,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 6,
+          "refused": 0,
+          "traceSha256": "f0f645db447f535c28dc400fbc7ab6f949487b621993d9252e29738a2eb09b68"
+        },
+        "presentation": {
+          "optional": true,
+          "hasInterrupted": true,
+          "attention": false
+        },
+        "inputHashes": [
+          "55d5b55933feb3b9c8b067b87a147530c34c4eb78ddf29526daf88dbb6850053",
+          "1325981bb9da840320240f569499dac97bc56b15df6639cfac09ac1f82e23590"
+        ],
+        "promptHash": "aba5378e91b1ae357d35b234754fe96774fe2a1f06805093a63468a030e3e955",
+        "sha256": "b9a8408777c8949e11da9cb860f63548a4a3b4f2dfcde7a5a46dcffd3c61bff6",
+        "probeHash": "c1d43d4238522f7dad7ff168b5ef2b436dafaf27782a484292d4efe2648a9ce6",
+        "recoveryService": {
+          "knownTokens": 280,
+          "missingUsage": 0,
+          "requestMs": [
+            666
+          ],
+          "observedMsIncludingProbe": 6337
+        }
+      }
+    },
+    "earlierTimeout": [
+      {
+        "candidate": "rc34",
+        "scenario": "timeout",
+        "series": "01",
+        "scriptSha256": "a69ebe10e072a246c35a0c93496a70d0597c9431d4502ead7774b43460d60d5f",
+        "resultSha256": "642a9e3f812d38ed523af8346e4f07632ff9095095eda46b59062d36f622e30f",
+        "sourceSha256": "48246325fe630f2fa913ea39bac4621ef000255d37e2d4b9e7a82fd7715f8e24",
+        "promptSha256": "bd0451d0ebb30246b8bc00df55d03d87641f5355d416232ee0f2dd865af12dfa",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 2800,
+        "service": {
+          "calls": 8,
+          "missingUsage": 0,
+          "knownTokens": 35259,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 8,
+          "refused": 0,
+          "traceSha256": "20c6438a89ec8add0fa937504ef08c7c43f5518e2c9d341afaed13ce975cdf3c"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 1,
+        "finalAnswers": 2,
+        "intermediateModelText": 0,
+        "waitState": "collected",
+        "childResult": "idle",
+        "receipt": "received",
+        "actualWrites": 0,
+        "hasParentRecord": true,
+        "outcome": "REPRODUCED_GAP"
+      },
+      {
+        "candidate": "rc35",
+        "scenario": "timeout",
+        "series": "01",
+        "scriptSha256": "a69ebe10e072a246c35a0c93496a70d0597c9431d4502ead7774b43460d60d5f",
+        "resultSha256": "bb667ee044a3d7aa266098096faddc73788940c2b6f06c25c8226b51ddd4bc55",
+        "sourceSha256": "e8765d27b063b1d80c34f84fbc75b08ec3ce3d2a071b84c24e3f905b6b076849",
+        "promptSha256": "bd0451d0ebb30246b8bc00df55d03d87641f5355d416232ee0f2dd865af12dfa",
+        "inputSha256": "29bbb0b62a13ee522122edd6cd6b0ec1e70f82e2e6fe27a773d1350bf8edaa6f",
+        "waitMs": 2800,
+        "service": {
+          "calls": 8,
+          "missingUsage": 0,
+          "knownTokens": 35375,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 8,
+          "refused": 0,
+          "traceSha256": "bdaee7491b5d9d8a2aab213856d6d71fdc4cdb9b42bd4cd0ebb834d145b92274"
+        },
+        "postRestart": 0,
+        "childCommands": 1,
+        "internalReports": 1,
+        "finalAnswers": 2,
+        "intermediateModelText": 0,
+        "waitState": "collected",
+        "childResult": "idle",
+        "receipt": "received",
+        "actualWrites": 0,
+        "hasParentRecord": true,
+        "outcome": "REPRODUCED_GAP"
+      }
+    ],
+    "personal": {
+      "edit": {
+        "accepted": true,
+        "checks": {
+          "oneShot": true,
+          "tasksDone": true,
+          "independentReport": true,
+          "reportDurable": true,
+          "quiet": true,
+          "reports": true,
+          "oneAnswer": true,
+          "userInputs": true,
+          "noRestartCalls": true,
+          "exact": true,
+          "noExcessEntries": true,
+          "sameCompanion": true,
+          "samePreview": true
+        },
+        "calls": 13,
+        "missingUsage": 0,
+        "knownTokens": 199045,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 13,
+        "refused": 0,
+        "traceSha256": "ffb05a363f33047c3605ca6b46505969d146efa4eb403952b9a5f7e0b8553be3",
+        "elapsedMs": 28426,
+        "inputSha256": "39bcf58bc824e9918cd5f770da479eab1152056a7a4e99da1a39b395ee135046",
+        "outputSha256": "85c2d351e7358663c2d5ad7a50e0d53d50ec936f4adc00d66d5dd97e11ba9135",
+        "recordSha256": "04ef247e5bced29ff5741fb154ea9d4eb5e41471e3faf52574b82f2f75bdbf52"
+      },
+      "inventory": {
+        "reportSha256": "311cdad782a011cd1c37cd8be0086ae78693f7a6481f89a2cbe822ddb33f75a8",
+        "verifiedSameReportAfterRestart": true,
+        "inputs": 1,
+        "decisions": 0,
+        "pending": 0,
+        "elapsedMs": 25065,
+        "outputSha256": "656f9ae0d6c9cb0b8d22f2f30d50656ec758d83c479c490253a6354c81176a42",
+        "inputSha256": "f7080ac4c0950c8e2059118e54ea765ffe74539b9a5128d42aa8d25cd3bef642",
+        "providerResponseModel": null,
+        "workRuns": 1,
+        "recordSha256": "4d88c1ef6ee3cf721ef466714fbf87a1ecbdb1cd88f62750915684dbba1077ea",
+        "recomputed": true,
+        "lines": 5,
+        "incoming": 85,
+        "outgoing": 5,
+        "balance": 80
+      },
+      "decision": {
+        "recordSha256": "b63bd88fcb954625ed565ed31466ca2c88681f6c7947f1d6f4daff0c8e0f4538",
+        "calls": 2,
+        "missingUsage": 0,
+        "knownTokens": 32241,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 2,
+        "refused": 0,
+        "traceSha256": "7154e0778b7bb74c3a9ce8514012f6cde7156854cac90a310aefe6df550878e0",
+        "passed": true,
+        "finalAnswers": 1,
+        "panelChoices": 1,
+        "newQuestionsAfterReboot": 0,
+        "staleRejected": true
+      }
+    },
+    "singleFilePrecheck": {
+      "outcome": "PROBE_TRIGGERED_BEFORE_REVIEW_NOT_COMPLETED",
+      "reviewSteps": 0,
+      "filesWritten": 1,
+      "reports": 0,
+      "resumed": 0,
+      "ledger": {
+        "calls": 6,
+        "missingUsage": 1,
+        "knownTokens": 65140,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 5,
+        "refused": 0,
+        "traceSha256": "28dbd7b6ba814bea884354eba0eca6296959dd305782370c083cccd69f74881f"
+      },
+      "resultSha256": "41b4340d861ca239cd7e321f487fc53717e94cd6f997cf1848b253c8659101c7"
+    },
+    "reviewCrossCheck": [
+      {
+        "rc": "rc39",
+        "mode": "inspect",
+        "series": "02",
+        "observed": "PASS",
+        "served": {
+          "calls": 12,
+          "missingUsage": 0,
+          "knownTokens": 130503,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 12,
+          "refused": 0,
+          "traceSha256": "ff33c069d2cc057edf47e0ecef1831e6169a33daaa372806f7dea2b9fc276f3a",
+          "appLedger": {
+            "requests": 12,
+            "knownTokens": 111870,
+            "missing": 1,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 5,
+        "toolsByResumedRequest": [
+          2,
+          2,
+          2,
+          2,
+          2
+        ],
+        "reports": 1,
+        "reportIdsSha256": [
+          "1d83a74059b16eef168dce1e3fc3eed1c05f5eec1d1647d0d09e6144a6c96c91"
+        ],
+        "decisions": 0,
+        "firstRestartToObservationMs": 8680,
+        "traceRecordSha256": "ed0f7644e46fdb13495a4a42ab4e080d68b08f86f1118a6740822c0af0805921",
+        "outputSha256": "227cd6df9eb6afa290ed804d5f827858da8c8bda3c59f64fb1a60a234aeda096",
+        "writes": 1
+      },
+      {
+        "rc": "rc39",
+        "mode": "changed",
+        "series": "01",
+        "observed": "PASS",
+        "served": {
+          "calls": 7,
+          "missingUsage": 0,
+          "knownTokens": 89970,
+          "responseModels": [
+            "deepseek-v4-1-flash-261214"
+          ],
+          "observedResponses": 7,
+          "refused": 0,
+          "traceSha256": "11312f059cb0177a7ecab510cd605d8a4e4f9779bf259fb30bf2ada6c99102c1",
+          "appLedger": {
+            "requests": 7,
+            "knownTokens": 71384,
+            "missing": 1,
+            "retries": 0
+          }
+        },
+        "restarts": 2,
+        "inputSha256": "31fda5acee95646d21351b84fa28c52a9a351a5a6fad90e25d8368657463d7c7",
+        "runs": 1,
+        "newRequests": 0,
+        "toolsByResumedRequest": [],
+        "reports": 0,
+        "reportIdsSha256": [],
+        "decisions": 1,
+        "firstRestartToObservationMs": 2580,
+        "traceRecordSha256": "663bccbda7ed3f5c8b9aac11db79f75c46e34a7b52009da037e6637a920019f9",
+        "outputSha256": "227cd6df9eb6afa290ed804d5f827858da8c8bda3c59f64fb1a60a234aeda096",
+        "writes": 1
+      }
+    ],
+    "batchCrossCheck": {
+      "rc": "rc39",
+      "mode": "inspect",
+      "series": "01",
+      "observed": "PASS",
+      "served": {
+        "calls": 12,
+        "missingUsage": 0,
+        "knownTokens": 186166,
+        "responseModels": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "observedResponses": 12,
+        "refused": 0,
+        "traceSha256": "149fd7ab7ef003a0d91a2f76b1954ad6e97c70980afe829341faaeb86bd7cc69",
+        "appLedger": {
+          "requests": 12,
+          "knownTokens": 186166,
+          "missing": 0,
+          "retries": 0
+        }
+      },
+      "restarts": 2,
+      "inputSha256": "a59b78d209dca6a2cd600c378b6d9ed76a88bc85a49e56d21d50a1621dbafcc2",
+      "runs": 1,
+      "newRequests": 5,
+      "toolsByResumedRequest": [
+        2,
+        2,
+        2,
+        2,
+        2
+      ],
+      "reports": 1,
+      "reportIdsSha256": [
+        "75360bfd1fae4bc195fe32ff93257926e9872377b3ed9983bd9008a0cd783d4d"
+      ],
+      "decisions": 0,
+      "firstRestartToObservationMs": 10257,
+      "traceRecordSha256": "378bf84bde800e5a889699f391894c66d3b06c3c9ac784ac55a033b88d55768d",
+      "originalProbe": "PASS",
+      "independentReadback": "PASS",
+      "actualFiles": 20,
+      "writes": 20,
+      "priorProofs": 12,
+      "firstLookups": 20,
+      "priorHits": 12,
+      "newProofs": 8,
+      "allLookups": 60,
+      "allHits": 52,
+      "scriptSha256": "92273e75d169405cd268d6bb85f57bd73f01b31191444632aa8f8f644bc9fca2",
+      "eventsSha256": "54510de5900e05071e200716b59fb59a8ff25c56e9ca7fc68c67a628758b18b4"
+    }
+  },
+  "boundaries": [
+    "Isolated local signatures. No installation, production release, external delivery or new system access.",
+    "Service responses identify a model where captured. Inventory metadata lacks response model.",
+    "UI and fault injections run in separate profiles. Full system sleep and power-off were not exercised.",
+    "Task- and model-specific samples are separate observations, not an aggregate reliability estimate."
+  ]
+}
