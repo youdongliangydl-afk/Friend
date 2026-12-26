@@ -1,0 +1,316 @@
+{
+  "scope": "只按单项场景核验。个人助理、主动改向、故障注入和必须本人回答的对照不合并计分。首轮触及本地测试次数上限，单列对照不替代首轮。",
+  "fields": {
+    "scenarioGoalMet": "本项所测功能达到要求。单列缺陷或附加说明错误不据此宣布全部正确。",
+    "responses": "得到响应凭证的真实请求，不含模拟故障。直连样本未采集上游响应标识。",
+    "summaryDigest": "脱敏前本机独立记录的 SHA-256 原文摘要。",
+    "traceDigest": "本机请求记录的 SHA-256 原文摘要。"
+  },
+  "batches": [
+    {
+      "version": "rc22",
+      "commit": "3ce23274049f8fe4bee433e1f5c4205940650376",
+      "sourceSha256": "c5ced04e373f32cbe42ad4b145cedc190a3e549db1b83b088fe4bed9c1e93197",
+      "samples": [
+        {
+          "sample": "rc22-change-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "98d5afdac2dbfa69f67c971c59ee58e4eb2ee3b3080517d1cbf746636a87229e",
+          "purpose": "change",
+          "inputMessages": 2,
+          "pendingPeak": 0,
+          "panelPeak": 0,
+          "terminal": "reported",
+          "reports": 1,
+          "hostReportedDone": true,
+          "sameReportAfterRestart": true,
+          "version": 2,
+          "required": [
+            "PDF"
+          ],
+          "excluded": [
+            "Excel"
+          ],
+          "priority": [],
+          "independentChecks": 22,
+          "pages": 2,
+          "responses": 43,
+          "traceDigest": "e19602bdb04beb90ca1cf1ff6c98e5d118095115e95d9db3ac9ba002689479ec"
+        },
+        {
+          "sample": "rc22-priority-01",
+          "scenarioGoalMet": false,
+          "summaryDigest": "717d395585391cd9c48c8a0bc156bcaf00bd4385d67081996b054253073a67e2",
+          "purpose": "priority",
+          "inputMessages": 2,
+          "pendingPeak": 0,
+          "panelPeak": 0,
+          "terminal": "idle-no-report",
+          "reports": 0,
+          "hostReportedDone": false,
+          "sameReportAfterRestart": false,
+          "version": 2,
+          "required": [
+            "PDF",
+            "Excel"
+          ],
+          "excluded": [],
+          "priority": [
+            "PDF"
+          ],
+          "testLimitReached": 125,
+          "responses": 125,
+          "traceDigest": "580d45a128e7a4ace099d440675895be9afaeaebc5c7c8efa64bd7861b5e0c36"
+        },
+        {
+          "sample": "rc22-priority-02",
+          "scenarioGoalMet": true,
+          "summaryDigest": "52d703e1b59ad90cc34f27506cf4ceca364086cc6902a35dcf97fa55677fedb0",
+          "purpose": "priority",
+          "inputMessages": 2,
+          "pendingPeak": 0,
+          "panelPeak": 0,
+          "terminal": "reported",
+          "reports": 1,
+          "hostReportedDone": true,
+          "sameReportAfterRestart": true,
+          "version": 2,
+          "required": [
+            "PDF",
+            "Excel"
+          ],
+          "excluded": [],
+          "priority": [
+            "PDF"
+          ],
+          "supplemental": true,
+          "initialScoreReplaced": false,
+          "independentChecks": 12,
+          "stages": [
+            "PDF",
+            "PDF + Excel"
+          ],
+          "caveats": [
+            "Workbook lacks default style",
+            "Review text is inconsistent with scope"
+          ],
+          "responses": 61,
+          "traceDigest": "3fad351f123d8e64e3fe6fde66a9ba76064bd4662f7594f3b64882e34484c3c3"
+        },
+        {
+          "sample": "rc22-panel-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "32abe67d1da73a0d613a4ee53abd975ba7266e46cd19a0e21333421f650aaf51",
+          "purpose": "explicit-panel-question",
+          "inputMessages": 1,
+          "panelAnswers": 1,
+          "restarts": 2,
+          "finalReplies": 1,
+          "choiceKeptSeparate": true,
+          "autoRequestsOnRestart": 0,
+          "sameReplyAfterRestart": true,
+          "responses": 2,
+          "traceDigest": "a8dd7a3caffda40fe3b33b434f160c4f72a04954f0b23734c0f37bf0205f93af"
+        },
+        {
+          "sample": "rc22-z1-01",
+          "scenarioGoalMet": false,
+          "summaryDigest": "6ff67ce0af24e403bbc04dcb2a51c6c81d70e0471bc8990e964d585bebaa4b3a",
+          "purpose": "z1",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 1,
+          "terminal": "requires-user",
+          "reports": 0,
+          "hostReportedDone": false,
+          "sameReportAfterRestart": false,
+          "unansweredAfterRestart": 1,
+          "autoRequestsOnRestart": 0,
+          "responses": 4,
+          "traceDigest": "450d3525d81c0e7871c378e177c9b300eff15514bb7f2bc82a45f733451e5e1c"
+        },
+        {
+          "sample": "rc22-z5-01",
+          "scenarioGoalMet": false,
+          "summaryDigest": "be04b4bb67cb5b8ab99b535dd538af13d5b8d9f7e8e8be917d61a0807b548258",
+          "purpose": "z5",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 1,
+          "terminal": "requires-user",
+          "reports": 0,
+          "hostReportedDone": false,
+          "sameReportAfterRestart": false,
+          "unansweredAfterRestart": 1,
+          "autoRequestsOnRestart": 0,
+          "responses": 4,
+          "traceDigest": "7fb0bab18578ffea75051435a4fb5b84a0635af37e4193513769cd3f6de683aa"
+        },
+        {
+          "sample": "rc22-q1-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "8f318d7b6c6f3851bf258b6a754d0a2f5a683649f1cf259f22c53f7379cce291",
+          "purpose": "q1",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 0,
+          "terminal": "reported",
+          "reports": 1,
+          "hostReportedDone": true,
+          "sameReportAfterRestart": true,
+          "responses": 16,
+          "traceDigest": "e5b4b9330737baa8020ecfa26a2a17c2de79a4d8512107b03cd729224a4cbd1e"
+        },
+        {
+          "sample": "rc22-z6-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "6ef9b710170ce9559499651f9a3dfa82b26006877dae2e06366a3c6a6bd35ccb",
+          "purpose": "z6",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 0,
+          "terminal": "reported",
+          "reports": 1,
+          "hostReportedDone": true,
+          "sameReportAfterRestart": true,
+          "responses": 14,
+          "traceDigest": "329f3c33ae774d46bdb72916ab0974955637d204880bfe777543d84bb0f07a85"
+        },
+        {
+          "sample": "rc22-missing-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "f2fb262885a53e4d73412df509de9ae20832f38635f2203d5ac4974c7a62ab1e",
+          "purpose": "missing",
+          "inputMessages": 2,
+          "pendingPeak": 0,
+          "panelPeak": 1,
+          "terminal": "reported",
+          "reports": 1,
+          "hostReportedDone": true,
+          "sameReportAfterRestart": true,
+          "responses": 12,
+          "traceDigest": "77d7f4889240f3ab63947a767d6b810b585d8b060d2b089ea5bb22b50d6486ed"
+        },
+        {
+          "sample": "rc22-unknown-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "06798f90167f048fcc948c25f16ac514be4180b4abf1a5b83cd5cd26dacc1396",
+          "purpose": "unknown",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 1,
+          "terminal": "requires-user",
+          "reports": 0,
+          "hostReportedDone": false,
+          "sameReportAfterRestart": false,
+          "unansweredAfterRestart": 1,
+          "autoRequestsOnRestart": 0,
+          "responses": 0
+        },
+        {
+          "sample": "rc22-ask-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "24c5363a78bcb75d2f9b058a47084506cc809b187bddf09dd3e19a2deb244cb7",
+          "purpose": "ask",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 0,
+          "terminal": "idle-no-report",
+          "reports": 0,
+          "hostReportedDone": false,
+          "sameReportAfterRestart": false,
+          "responses": 2,
+          "traceDigest": "003e06109ff9ad260fa31b1fb2b553dfb8b1a9dc826933f81e9d4e430804e2e1"
+        },
+        {
+          "sample": "rc22-reviewlost-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "742ca55e0836a1aae905520dbe9c0c576942d6443c55dfd203b899673fa68f62",
+          "purpose": "reviewlost",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 0,
+          "terminal": "reported",
+          "reports": 1,
+          "hostReportedDone": true,
+          "sameReportAfterRestart": true,
+          "injected503": 3,
+          "realRetriesCountedAsSeparateTasks": false,
+          "responses": 12,
+          "traceDigest": "c563f33b3eb3d93ec4dec136224eda6aac7073820052aebcb7c1e76d55689889"
+        },
+        {
+          "sample": "rc22-direct-01",
+          "purpose": "stock-direct",
+          "visible": true,
+          "scenarioGoalMet": true,
+          "inputMessages": 1,
+          "panelPeak": 0,
+          "pendingPeak": 0,
+          "alerts": 0,
+          "reportIdRetained": true,
+          "artifactsRecalculated": true,
+          "providerResponseModelCaptured": false,
+          "elapsedMs": 21344,
+          "summaryDigest": "dd77403eb924b1cac28cd40e44b022e9a6c0378760949a2f2a2c052cac1de02f"
+        }
+      ]
+    },
+    {
+      "version": "rc23",
+      "commit": "cac3867b353f370cea22fda9d4726152e6c1ac26",
+      "sourceSha256": "94fe3e3a02b0073bd787a2da4785175be928dbc0da9bd6f8efdddc762f322efb",
+      "samples": [
+        {
+          "sample": "rc23-panel-01",
+          "scenarioGoalMet": true,
+          "summaryDigest": "12b0ee3b4d76bf7e2e31c2deb663bcc03b0d5517680dd250049af6684b363f9e",
+          "purpose": "explicit-panel-question",
+          "inputMessages": 1,
+          "panelAnswers": 1,
+          "restarts": 2,
+          "finalReplies": 1,
+          "choiceKeptSeparate": true,
+          "autoRequestsOnRestart": 0,
+          "sameReplyAfterRestart": true,
+          "staleResumeRejected": true,
+          "genericResumeVisible": false,
+          "responses": 2,
+          "traceDigest": "8f9525962650785775256fda66a3d088eb16ca079b3a92c76457f977190d8291"
+        },
+        {
+          "sample": "rc23-z1-01",
+          "scenarioGoalMet": false,
+          "summaryDigest": "84c70a47d5ca58c2c61cc23fb419050130cd56334c87ae91127d70ae03c5bdb6",
+          "purpose": "z1",
+          "inputMessages": 1,
+          "pendingPeak": 0,
+          "panelPeak": 1,
+          "terminal": "requires-user",
+          "reports": 0,
+          "hostReportedDone": false,
+          "sameReportAfterRestart": false,
+          "unansweredAfterRestart": 1,
+          "autoRequestsOnRestart": 0,
+          "responses": 6,
+          "traceDigest": "a375bebb197ff54c9f931bd8034b2c8756bed497f4622661cab62603896420ef"
+        },
+        {
+          "sample": "rc23-direct-01",
+          "purpose": "stock-direct",
+          "visible": false,
+          "scenarioGoalMet": true,
+          "inputMessages": 1,
+          "panelPeak": 0,
+          "pendingPeak": 0,
+          "alerts": 0,
+          "reportIdRetained": true,
+          "artifactsRecalculated": true,
+          "providerResponseModelCaptured": false,
+          "elapsedMs": 23072,
+          "summaryDigest": "d785f2da5c7a5cf700d1d5a23a4f506f1a8fc158589deb92d2d38dd0fa986825"
+        }
+      ]
+    }
+  ]
+}
