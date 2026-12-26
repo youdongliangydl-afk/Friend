@@ -111,6 +111,10 @@ const statusNames = {
 export function SessionStatus({ view }: { view: View; settings?: Settings }) {
   const status = view.session.status;
   const waiting = view.session.quota;
+  // Panel-only questions are shown by Personal's decision count. A second
+  // prompt here would point users to a reply box that is intentionally absent.
+  if (!waiting && status === 'waiting' && view.session.kind === 'assistant' &&
+      view.hidePersonalActivity && !view.pending.length) return null;
   const label = waiting
     ? { waiting: '等待额度恢复', confirm: '待确认继续', blocked: '自动继续已暂停' }[waiting.state]
     : status === 'waiting' && view.session.kind !== 'assistant' && isManagedSession(view.session)

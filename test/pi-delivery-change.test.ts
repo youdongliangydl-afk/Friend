@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyDeliveryChange, contractItems, documentAssignment, planRevision } from '../src/pi/delivery-change';
+import {
+  classifyDeliveryChange, contractItems, documentAssignment, inquiryOnly, matchesRequestedFormat, planRevision,
+} from '../src/pi/delivery-change';
 
 const original = ['PDF', 'Excel'];
 test('ordinary document work is recognized for validation of development-only arguments', () => {
@@ -74,8 +76,7 @@ test('A04/A05 · priority preserves every check, scope changes only the current 
 test('A01/A07 · deliverables are concrete names grounded in this request, not tools or instructions', () => {
   assert.deepEqual(contractItems(['PDF','Excel'], '做 PDF 和 Excel 导出'), original);
   const request = '给工具箱加 PDF 和 Excel 导出，另附两种格式的样例文件、自动化回归报告和操作说明。';
-  const group = ['操作说明', 'PDF 和 Excel 导出'];
-  assert.deepEqual(contractItems(group, request), group);
+  assert.throws(() => contractItems(['操作说明', 'PDF 和 Excel 导出'], request), /交付项/);
   const named = ['Excel', '两种格式的样例文件', 'PDF', '自动化回归报告'];
   assert.deepEqual(contractItems(named, request), named);
   assert.throws(() => contractItems(['PDF 导出', 'Excel 导出'], request), /交付项/);
@@ -88,7 +89,46 @@ test('A01/A07 · deliverables are concrete names grounded in this request, not t
     assert.throws(() => contractItems(labels, '做 PDF、pdf 和 Excel 导出，../x'), /交付项/);
 });
 
-import { inquiryOnly, matchesRequestedFormat } from '../src/pi/delivery-change';
+test('A01/A05 · an explicit multi-format export needs individually addressable original labels', () => {
+  const request = '给报表助手加 PDF 和 Excel 导出，做好告诉我';
+  for (const items of [['给报表助手加 PDF 和 Excel 导出'], ['PDF 和 Excel'], ['PDF'], ['Excel 导出'],
+    ['PDF', 'Excel', 'PDF 和 Excel 导出'], ['PDF', 'Excel', 'Excel 导出'], ['PDF 导出', 'Excel 导出']])
+    assert.throws(() => contractItems(items, request), /逐项.*本人原文.*独立改向和验收.*交付项/);
+
+  const items = ['Excel 导出', 'PDF'];
+  const accepted = contractItems(items, request)!;
+  assert.deepEqual(accepted, items);
+  assert.deepEqual(intent('先做 PDF', accepted), {kind:'priority',items:['PDF']});
+  const change = intent('这版只做 PDF，保留原来的 CSV，Excel 移出本次交付，按项目说明生成 report.pdf 并跑回归。', accepted)!;
+  assert.deepEqual(planRevision(accepted, accepted, change), {required:['PDF'],priority:[],excluded:['Excel 导出']});
+  assert.equal(matchesRequestedFormat(accepted[0], 'report.pdf'), false);
+});
+
+test('A01/A10 · export checks follow the requested formats and preserve other deliverables', () => {
+  const request = '保留原有 CSV 导出，新增 JSON、PNG 以及 Markdown 格式导出，另附操作说明和回归报告。';
+  const items = ['Markdown 格式导出', '操作说明和回归报告', 'PNG', 'JSON'];
+  assert.deepEqual(contractItems(items, request), items);
+  assert.throws(() => contractItems(['JSON', 'CSV', 'Markdown', '操作说明和回归报告'], request), /遗漏/);
+  assert.throws(() => contractItems(['JSON', 'PNG 以及 Markdown 格式导出'], request), /合并/);
+  assert.throws(() => contractItems(['DOCX', 'CSV'], '读取 DOCX，支持 Word 与 CSV 导出'), /遗漏/);
+  assert.throws(() => contractItems(['PPTX'], '支持 PPTX & PNG 导出'), /遗漏/);
+  assert.throws(() => contractItems(['CSV', 'PNG'], '加 CSV 导出并支持 PNG 与 JSON 导出'), /遗漏/);
+  const withGuide = ['CSV', 'JSON', 'CSV 和 JSON 对照说明'];
+  assert.deepEqual(contractItems(withGuide, '增加 CSV 和 JSON 导出，附 CSV 和 JSON 对照说明'), withGuide);
+});
+
+test('A01/A07 · unrelated formats and other compound names do not create independent export requirements', () => {
+  for (const [request, name] of [
+    ['旧版支持 CSV 和 JSON 导出，增加 PDF 导出，保留原来的 CSV。', 'PDF 导出'],
+    ['不要新增 CSV 和 JSON 导出，只实现搜索和替换', '搜索和替换'],
+    ['说明里提到「添加 CSV 和 JSON 导出」，本轮只实现搜索和替换', '搜索和替换'],
+    ['给工具增加 PDF 导出，另附 Excel 和 CSV 样例', '增加 PDF 导出'],
+    ['整理 PDF 和 Excel 的操作说明', 'PDF 和 Excel 的操作说明'],
+    ['实现搜索和替换，读取 Excel 和 Word 文件', '搜索和替换'],
+    ['添加 Excel 和 XLSX 导出', 'Excel 和 XLSX 导出'],
+    ['接入 CSV 和自定义格式导出', 'CSV 和自定义格式导出'],
+  ]) assert.deepEqual(contractItems([name], request), [name], request);
+});
 
 test('A04/A10 · a filename cannot claim mutually incompatible output formats', () => {
   assert.equal(matchesRequestedFormat('PDF','doc/实际.pdf'),true);

@@ -55,6 +55,7 @@ const scenarios = [
   ['delivery-failure','delivery-repair','--terminal-failure'],
   ['delivery-recheck','delivery-repair','--late-change'],
   ['personal-decisions','personal-decisions'],
+  ['personal-project-question','personal-project-question'],
   ['project-followup','project-followup'],
   ['project-handoff','project-handoff'],
   ['project-candidate','project-candidate'],

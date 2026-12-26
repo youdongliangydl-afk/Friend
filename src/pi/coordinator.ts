@@ -109,6 +109,7 @@ export class Coordinator {
       terminalBlocked: (s) => this.manager.terminalBlocked(s),
       authorize: (s, r) => this.manager.authorize(s, r),
       questionRedirect: (s,question) => this.manager.questionRedirect(s,question),
+      routeProjectQuestion: (s,question) => this.manager.routeProjectQuestion(s,question),
       event: (s, type, detail) => {
         if (type === 'settled') {
           const request = host.currentRequestId(s.id);

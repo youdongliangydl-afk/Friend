@@ -14,16 +14,29 @@ function inRequest(input: string, name: string) {
 
 export function contractItems(value: unknown, input?: string): string[] | undefined {
   if (value === undefined) return;
+  const guidance = '请逐项引用本人原文中的功能名，每个可独立改向和验收的功能各列一个交付项。';
   if (!input || !Array.isArray(value) || !value.length || value.length > 12)
-    throw Error('请列出本次委托原文中的交付项。');
+    throw Error(guidance);
   const seen = new Set<string>();
-  return value.map((item) => {
+  const items = value.map((item) => {
     if (typeof item !== 'string' || item !== item.trim() || !label.test(item) ||
         !inRequest(input,item) || seen.has(fold(item)))
-      throw Error('交付项必须来自本轮原文，名称不重复，不含路径或指令。');
+      throw Error(guidance + '仅用本轮原话，不补写、重复或包含路径与指令。');
     seen.add(fold(item));
     return item;
   });
+  const keys = items.map(formatKey);
+  for (const formats of requestedExportGroups(input)) {
+    // The same suffixes (e.g. Word and DOCX) are one acceptance check. Only
+    // names in this export request can satisfy it, never incidental file names.
+    const expected = outputKinds(formats);
+    if (expected.size < 2) continue;
+    const declared = keys.filter(key => formats.includes(key));
+    if (declared.length !== expected.size || outputKinds(declared).size !== expected.size ||
+        items.some(item => mergesExportFormats(item, formats)))
+      throw Error(guidance + '多种导出格式不能合并、遗漏或重复。若已有交付，请先核对原分工。');
+  }
+  return items;
 }
 
 export type DeliveryChange = { kind: 'priority' | 'scope' | 'rework'; items: string[] };
@@ -154,7 +167,7 @@ const formatKey = (name:string) => fold(name).replace(/(?:格式|导出|文件|�
 export function documentAssignment(input: string, proposed: unknown): boolean {
   if (!input || input.length > 12000 || !Array.isArray(proposed) || !proposed.length || proposed.length > 12 ||
       /(?:功能|程序|开发|新增.{0,12}导出|导出(?:器|模块)|修复|代码|实现|接入|重构|独立(?:核验|复验|复核|测试)|自动化|单元测试|回归|测试(?:用例|方案|脚本)|\b(?:implement|code|developer|independent|tests?)\b)/iu.test(input) ||
-      requestsExportFeature(input) ||
+      requestedExportGroups(input).length ||
       !/(?:写|制作|做[一个份]|整理|对账|归档|起草|保存|撰写|生成|放一份|发我一份|汇总|列出|输出|做成)/u.test(input)) return false;
   // Requiring both an authored document request and file-like labels keeps
   // an ungrounded model suggestion from silently becoming an ordinary task.
@@ -163,12 +176,35 @@ export function documentAssignment(input: string, proposed: unknown): boolean {
     /(?:^|\.)(?:csv|tsv|md|markdown|txt|json|jsonl|docx|xlsx|pdf|pptx|word|excel)$|(?:报告|周报|月报|文档|清单|对账单|纪要|公告|名单|说明书)$/iu.test(value));
 }
 
-function requestsExportFeature(input: string): boolean {
-  const targets = /(?:新增|增加|添加|实现|开发|接入|支持|加上|加|做)\s*((?:[a-z0-9]+)(?:\s*(?:和|与|及|、|以及|&)\s*[a-z0-9]+)*)\s*(?:格式的?|的)?导出/iu.exec(input);
-  if (!targets) return false;
-  const formats = targets[1].split(/\s*(?:和|与|及|、|以及|&)\s*/u).map(fold);
-  return formats.length <= 12 && new Set(formats).size === formats.length &&
-    formats.every(name => Object.hasOwn(extensions,name));
+const exportSeparator = /(?:和|与|及|、|以及|&)/u;
+const exportRequest = /(?:新增|增加|添加|实现|开发|接入|支持|加上|加|做)\s*([a-z0-9]+(?:\s*(?:和|与|及|、|以及|&)\s*[a-z0-9]+)*)\s*(?:格式的?|的)?导出/giu;
+
+function requestedExportGroups(input: string): string[][] {
+  const groups: string[][] = [];
+  // Keep separate requests separate. A compatibility clause is not a new target.
+  const prose = input.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, ' ');
+  for (const clause of prose.split(/[,。;!\n]/u)) {
+    if (inquiryOnly(clause)) continue;
+    for (const targets of clause.matchAll(exportRequest)) {
+      const lead = clause.slice(0,targets.index).trimEnd();
+      if (/(?:不|别|不要|不用|无需|不再|保留|保持|兼容|维持|已经|已|仍然|仍)$/u.test(lead) ||
+          (targets[0].startsWith('支持') && /(?:旧版|原来|原有|已有|现有|之前|继续)$/u.test(lead))) continue;
+      const formats = targets[1].split(exportSeparator).map(fold);
+      if (formats.length <= 12 && new Set(formats).size === formats.length &&
+          formats.every(name => Object.hasOwn(extensions,name))) groups.push(formats);
+    }
+  }
+  return groups;
+}
+
+const outputKinds = (formats: string[]) => new Set(formats.map(name => extensions[name].join('|')));
+
+// A separately named guide may mention both formats. Reject only a joined
+// target list, including a duplicate list next to correctly split labels.
+function mergesExportFormats(item: string, formats: string[]): boolean {
+  const parts = fold(item).replace(/(?:格式的?|的)?(?:导出(?:功能)?)?$/u,'').split(exportSeparator);
+  return parts.length > 1 && formats.includes(parts.at(-1)!) &&
+    formats.some(name => inRequest(parts.at(-2)!,name));
 }
 
 export function matchesRequestedFormat(name: string, path: string) {

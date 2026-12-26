@@ -119,7 +119,7 @@ export const managementTools: RemoteTool[] = [
       },
       deliverables: {
         type: 'array', minItems: 1, maxItems: 12, items: { type:'string', minLength:1, maxLength:48 },
-        description: '仅在明确的软件开发委托中填写本轮原话中的功能项。系统创建开发和独立测试会话。指定的输出路径填 outputPaths。',
+        description: '仅用于明确的软件开发委托。逐项引用本人本轮原文中的功能名，每个可独立改向和验收的功能各列一项。多种导出格式分别填原文中的格式名，不合并整句、不遗漏、不补写共用的后缀。系统创建开发和独立测试会话。指定的输出路径填 outputPaths。',
       },
       verificationGoal: field('Concrete independent test work on these deliverables. Use with deliverables, not for a summary, audit or monitoring task.',4000),
       agentMode: {

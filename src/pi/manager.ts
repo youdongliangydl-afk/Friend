@@ -102,6 +102,11 @@ type QuestionBinding = {
   authority: number;
   requestId: string;
 };
+type QuestionReceipt = {
+  binding: Pick<QuestionBinding,'sessionId'|'requestId'>;
+  callId?: string;
+  answerHash?: string;
+};
 type QuestionDelivery = {
   binding: QuestionBinding;
   title: string;
@@ -3000,12 +3005,72 @@ export class Manager implements HostExtension {
     }
   }
 
+  /** A real foreground question can precede task_create. Use the same suspended tool and
+   * answer acknowledgement as Work, without inventing a task, a user reply or a new grant. */
+  routeProjectQuestion(s: Session, question: Pending): boolean {
+    const decisions = this.decisionService;
+    const ownerId = s.id;
+    if (!decisions || s.kind !== 'assistant' || ownerId !== this.managerId ||
+        question.kind !== 'question' || question.tool !== 'ask_user') return false;
+    const {requestId,authored,project} = this.projectAuthority(s);
+    if (!requestId || !authored || !project || project.status !== 'ready' ||
+        this.host.catalog.internal(requestId,ownerId) || project.inputDigest !== projectInputDigest(authored)) return false;
+    const target = project.selected ?? project.candidates.find(c =>
+      c.source === 'default' && c.path === project.defaultPath);
+    if (!target) return false;
+
+    const unanswered = () => this.host.pending(ownerId).includes(question);
+    const authorized = () => {
+      const owner = this.host.catalog.sessions.get(ownerId);
+      const activeRequest = this.projectRequests.get(ownerId,requestId);
+      return !this.closed && !this.resetting && this.assistantEnabled && this.managerId === ownerId &&
+        !!owner && !owner.archived && owner.kind === 'assistant' && !this.host.stopping(ownerId) &&
+        this.host.currentRequestId(ownerId) === requestId && activeRequest?.status === 'ready' &&
+        activeRequest.inputDigest === project.inputDigest && !activeRequest.revoked?.includes(target.path) &&
+        this.projectCandidateCurrent(owner,target,activeRequest.matterProjects);
+    };
+    const choices = (question.options ?? []).map((label,index) => ({id:'answer-'+index,label}));
+    let sent: QuestionReceipt | undefined;
+    const ticket = decisions.publish({
+      ownerId, matterId:project.matterId,
+      key:JSON.stringify(['personal-question',requestId,question.id]),
+      title:question.title, detail:question.detail,
+      choices, allowReject:true, allowSupplement:true,
+      current: () => {
+        if (sent) return ownerId === this.managerId && !this.closed && !this.resetting;
+        if (!unanswered()) return false;
+        if (authorized()) return true;
+        // Do not strand the active turn after a claim has been withdrawn or the directory replaced.
+        queueMicrotask(() => this.host.withdrawProjectQuestion(ownerId,question));
+        return false;
+      },
+      resolve: async response => {
+        if (sent || !authorized() || !unanswered()) throw Error('本次交办已变化，请重新打开任务面板。');
+        const value = response.kind === 'reject' ? false : response.kind === 'supplement' ? response.text :
+          choices.find(option => option.id === response.choiceId)!.label;
+        sent = {binding:{sessionId:ownerId,requestId:question.id},callId:question.callId,
+          ...(value !== false && {answerHash:answerFingerprint(value.trim())})};
+        try {
+          if (await this.host.answerQuestionFromPanel(ownerId,question.id,value) === 'uncertain') return 'uncertain';
+        } catch (error) {
+          if (this.questionDecisionRecorded(sent) || !unanswered()) return 'uncertain';
+          sent = undefined;
+          throw error;
+        }
+      },
+      reconcile: () => sent && this.deliveryReceipt(sent) ? 'resolved' : 'uncertain',
+    });
+    if (ticket) this.panelQuestions.add(question);
+    return !!ticket;
+  }
   questionRedirect(s: Session, _question?:Pending) {
     if (s.kind !== 'assistant' || s.id !== this.managerId) return;
     const { requestId, authored, project } = this.projectAuthority(s);
     if ((!requestId && this.processing.size) || (requestId &&
         [...this.records.values()].some((t) => t.delegationId === requestId && t.personalDelivery)))
       return '已在托管中。用 task_inspect 核对执行会话，确需本人决定时用 task_request 将原问题送到任务面板，不直接追问。';
+    if (this.host.pending(s.id).some(q => this.panelQuestions.has(q)))
+      return '本轮问题已在任务面板等待本人处理，不重复提问。';
     if (project?.status === 'pending') return '请等待任务面板中的项目选择，不在聊天中重复提问。';
     if ((project?.selected || project?.defaultPath || project?.matterProjects?.length) &&
         authored && localFileAssignment(authored,project.selected?.path ?? project.matterProjects?.[0] ?? project.defaultPath))
@@ -3524,12 +3589,12 @@ export class Manager implements HostExtension {
   private panelQuestionKey(task: Assignment, binding: QuestionBinding) {
     return JSON.stringify(['task-question', task.id, binding.runId, binding.authority, binding.requestId]);
   }
-  private questionDecisionRecorded(delivery: QuestionDelivery) {
+  private questionDecisionRecorded(delivery: QuestionReceipt) {
     const { sessionId, requestId } = delivery.binding;
     return !!this.db.prepare("SELECT 1 FROM decisions WHERE sid=? AND id=? AND actor='user' AND tool='ask_user' AND approved=?")
       .get(sessionId, requestId, Number(delivery.answerHash !== undefined));
   }
-  private deliveryReceipt(delivery: QuestionDelivery) {
+  private deliveryReceipt(delivery: QuestionReceipt) {
     if (!delivery.callId || !this.questionDecisionRecorded(delivery)) return false;
     try {
       return this.host.view(delivery.binding.sessionId).messages.some((message) => {

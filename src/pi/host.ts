@@ -120,6 +120,7 @@ export interface HostExtension {
   pluginResources?(s: Session, resources: PiResources): PiResources;
   terminalBlocked?(s: Session): boolean;
   questionRedirect?(s: Session, question: Pending): string | undefined;
+  routeProjectQuestion?(s: Session, question: Pending): boolean;
   authorize?(s: Session, req: Pending): boolean | undefined;
 }
 interface Runner {
@@ -245,6 +246,7 @@ export class PiHost {
   readonly jobs = new ShellJobs(this);
   readonly materials: ComposerMaterials;
   private readonly live = new Map<string, Runner>();
+  private readonly panelOnlyQuestions = new WeakSet<Pending>();
   private readonly disposed = new Set<Promise<void>>();
   private readonly retiring = new Set<string>();
   private readonly editing = new Set<string>();
@@ -671,7 +673,7 @@ export class PiHost {
       imageUsage: runner?.context?.images ?? (!active(s) && s.file ? s.imageUsage : undefined),
       metrics,
       ...(compaction && { compaction }),
-      pending: personal?.background ? [] : this.pending(id),
+      pending: personal?.background ? [] : this.pending(id).filter(req => !this.panelOnlyQuestions.has(req)),
       queue: this.catalog.queue(id),
       tools: runner?.tools ?? [],
       ...(this.sessionToolAllowlist.get(id)?.size
@@ -1253,7 +1255,11 @@ export class PiHost {
         }
         r.pending.set(req.id, req);
         s.status = 'waiting';
+        const onBoard = s.kind === 'assistant' && req.kind === 'question' && req.tool === 'ask_user' &&
+          this.extension.routeProjectQuestion?.(s,req);
+        if (onBoard) this.panelOnlyQuestions.add(req);
         this.save(s, true);
+        if (onBoard) break;
         const policy =
           (!s.taskId || s.takeover) &&
           req.kind === 'approval' &&
@@ -1859,9 +1865,9 @@ export class PiHost {
         noTerminal,
         revision: r.revision,
       });
-      if (correcting)
+      if (correcting || (s.kind === 'assistant' && !internal && mode === 'steer'))
         for (const req of r.pending.values()) {
-          if (this.superseded(s, r, req)) this.withdraw(s, r, req);
+          if (this.panelOnlyQuestions.has(req) || this.superseded(s, r, req)) this.withdraw(s, r, req);
         }
     } catch (err) {
       this.fail(s, r, textError(err));
@@ -1903,6 +1909,7 @@ export class PiHost {
       r = this.live.get(id),
       req = r?.pending.get(requestId);
     if (!r || !req || r.stopping || this.superseded(s, r, req)) throw Error('该请求已处理或已失效');
+    if (this.panelOnlyQuestions.has(req) && !acknowledge) throw Error('请在任务面板处理此问题。');
     if (req.kind === 'approval' && typeof value !== 'boolean') throw Error('请求需要明确批准或拒绝');
     if (req.kind === 'question' && value !== false && !string(value, 4000, '回答').trim())
       throw Error('请填写回答');
@@ -2003,6 +2010,12 @@ export class PiHost {
   }
   private clearQuestionTimers(r: Runner) {
     for (const id of r.questionTimers.keys()) this.clearQuestionTimer(r, id);
+  }
+  withdrawProjectQuestion(id: string, question: Pending) {
+    const r = this.live.get(id);
+    if (!r || r.stopping || r.pending.get(question.id) !== question || !this.panelOnlyQuestions.has(question)) return;
+    this.resolveRequest(this.catalog.get(id), r, question, false, 'superseded',
+      new ToolFailure('本次交办或项目授权已变化，旧问题已撤销。', 'superseded'));
   }
   waitQuestion(id: string, requestId: string) {
     const r = this.live.get(id);

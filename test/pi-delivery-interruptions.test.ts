@@ -2045,3 +2045,96 @@ test('A06 a hold with no path-scope evidence or an explicit read-only restrictio
   assert.equal(canPrepare(),false);
   builder.authority = prior;
 });
+
+test('a multi-format title cannot be accepted as proof for separate outputs or start a partial pair',async t=>{
+  const f=fixture(t);
+  const request=f.request();
+  f.consume(f.owner.id,request);
+  const args={title:'报表导出',goal:'开发报表导出',verificationGoal:'逐项核验交付物'};
+  for (const deliverables of [['给报表助手加 PDF 和 Excel 导出'], ['PDF'], ['Excel 导出']]) {
+    await assert.rejects(f.call('task_create',{...args,deliverables}),/交付项/);
+    assert.equal(f.records.size,0);
+  }
+  const result=await f.call('task_create',{...args,deliverables:['PDF','Excel']});
+  assertPair(result);
+  const builder=f.records.get(result.taskId)!;
+  f.finish(f.owner.id);
+  f.consume(builder.sessionId);
+  f.consume(result.verification.sessionId);
+  f.consume(builder.sessionId,f.send(builder.sessionId,'这版只做 PDF，保留原来的 CSV，Excel 移出本次交付，按项目说明生成 report.pdf 并跑回归。'));
+  const row=f.workflow.row(builder)!;
+  assert.equal(row.version,2);
+  assert.deepEqual(row.required,['PDF']);
+  assert.deepEqual(row.excluded,['Excel']);
+  assert.equal(row.requiresProjectTests,true);
+});
+
+function preDispatch(t: TestContext) {
+  const f=fixture(t);
+  const owner=f.owner.id;
+  const service=new PersonalDecisionService(id=>id===owner);
+  f.manager.setDecisionService(service);
+  f.consume(owner,f.send(owner,'帮我确定这周的活动安排，核对场地数量后告诉我。'));
+  const prompt={kind:'question' as const, tool:'ask_user',id:randomUUID(),callId:randomUUID(),
+    title:'按多少人安排？',options:['十人','二十人'],detail:'两档容量不同'};
+  f.receive(owner,{type:'request',request:prompt});
+  const [card]=service.pending(owner);
+  assert.ok(card);
+  assert.equal(service.count(owner),1);
+  assert.equal(f.records.size,0);
+  assert.equal(f.host.pending(owner).length,1);
+  assert.equal(f.host.view(owner).pending.length,0);
+  const answers=()=>f.runner(owner).outgoing.filter(r=>r.type==='answer'&&r.id===prompt.id);
+  return {...f,service,prompt,card,answers};
+}
+
+test('before dispatch a real Personal question can be answered exactly once through the panel',async t=>{
+  const {owner,host,prompt,card,service,receive,answers}=preDispatch(t);
+  assert.throws(()=>host.answer(owner.id,prompt.id,'直接代答'),/任务面板/);
+  assert.equal(answers().length,0);
+  const submit=()=>service.resolve(owner.id,card.id,card.token,{kind:'choice',choiceId:card.choices[1].id});
+  const pending = submit();
+  await assert.rejects(submit());
+  const [sent]=answers();
+  assert.ok(sent?.type==='answer' && sent.acknowledge && sent.value==='二十人');
+  receive(owner.id,{type:'ack',id:prompt.id,status:'sent'});
+  assert.equal((await pending).status,'resolved');
+  await assert.rejects(submit());
+  assert.equal(service.count(owner.id),0);
+  assert.equal(answers().length,1);
+  assert.equal(host.pending(owner.id).length,0);
+});
+
+for(const condition of ['revoked','steered'] as const)
+  test('a '+condition+' Personal question cannot send an old answer or leave a hidden pending request',async t=>{
+    const {host,owner,service,manager,workspace,send,answers,card}=preDispatch(t);
+    if (condition==='revoked') manager.revokeProjectSelection(owner.id,workspace);
+    else send(owner.id,'改为线上活动，不需要场地了。');
+    assert.equal(service.count(owner.id),0);
+    await assert.rejects(service.resolve(owner.id,card.id,card.token,{kind:'supplement',text:'过期答复'}));
+    assert.equal(host.pending(owner.id).length,0);
+    const [sent]=answers();
+    assert.ok(sent?.type==='answer' && sent.outcome==='superseded');
+    assert.equal(answers().length,1);
+  });
+
+test('a lost answer acknowledgement on Personal is read back by call id without sending again',async t=>{
+  const {owner,service,receive,card,answers,prompt,finish}=preDispatch(t);
+  const send=()=>service.resolve(owner.id,card.id,card.token,{kind:'supplement',text:'二十五人'});
+  const result=send();
+  receive(owner.id,{type:'ack',id:prompt.id,status:'rejected',error:'receipt lost'});
+  assert.equal((await result).status,'uncertain');
+  await assert.rejects(send());
+  const check=()=>service.check(owner.id,card.id,card.token);
+  assert.equal((await check()).status,'uncertain');
+  const receipt=(callId:string)=>receive(owner.id,{type:'message',message:{
+    id:randomUUID(),role:'tool',tool:'ask_user',callId,text:'二十五人',at:Date.now(),
+  }});
+  receipt(randomUUID());
+  assert.equal((await check()).status,'uncertain');
+  receipt(prompt.callId);
+  finish(owner.id,'已按二十五人核对。');
+  assert.equal((await check()).status,'resolved');
+  assert.equal(service.count(owner.id),0);
+  assert.equal(answers().length,1);
+});
