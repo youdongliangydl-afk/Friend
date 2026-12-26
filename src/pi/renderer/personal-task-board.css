@@ -447,6 +447,15 @@
   padding-block: 5px;
   overflow-wrap: anywhere;
 }
+.pi-local-delivery {
+  flex-basis: 100%;
+  min-width: 0;
+  line-height: 1.65;
+}
+.pi-local-delivery summary {
+  cursor: pointer;
+  color: var(--pi-ink);
+}
 .pi-progress-link {
   font: inherit;
   color: var(--pi-ink);

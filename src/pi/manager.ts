@@ -597,6 +597,15 @@ export class Manager implements HostExtension {
     this.deliveries = new MacDelivery(this.db, {
       stamp: (binding) => this.macDeliveryStamp(binding),
       visible: (binding) => this.macDeliveryVisible(binding),
+      context: ({ ownerId, matterId, taskId }) => {
+        const task = taskId ? this.records.get(taskId) : undefined;
+        const matter = matterId ? this.matters.get(ownerId, matterId)?.title ?? task?.topic : undefined;
+        return {
+          title: [matter && '事项 ' + matter, task && '分工 ' + task.title].filter(Boolean).join(' · ').slice(0, 600),
+          // A new request referencing a finished execution has no pending Work report.
+          standalone: task?.status === 'done' || task?.status === 'failed',
+        };
+      },
       changed: () => { if (this.managerId) this.host.changed(this.managerId); },
       handlingFinished: ({ ownerId, taskId }) => {
         const task = taskId && this.records.get(taskId);
@@ -1175,7 +1184,8 @@ export class Manager implements HostExtension {
       !this.host.catalog.queue(t.sessionId).length &&
       !t.questionDeliveries?.length &&
       !(this.managerId && this.decisionService?.pending(this.managerId).some((item) => item.matterId === t.matterId)) &&
-      !this.macDeliveryEvidence(t.id).some((item) => item.state === 'unknown' ||
+      !this.macDeliveryEvidence(t.id).some((item) =>
+        (item.state === 'unknown' && !(item.reason === 'unchecked' && t.status === 'failed')) ||
         item.state === 'review' || (item.state === 'draft' && item.intent === 'simulate')) &&
       !this.host.jobs?.active(t.sessionId) &&
       !this.agents?.activeChildren(t.sessionId).length
@@ -3080,6 +3090,10 @@ export class Manager implements HostExtension {
     this.deliveries.connect(decisions, this.managerId);
   }
 
+  refreshMacDeliveryReceipts(ownerId: string) {
+    if (ownerId === this.id && this.assistantEnabled) this.deliveries.refreshReceipts(ownerId);
+  }
+
   macDeliveryViews(ownerId: string, matterId: string) {
     return this.deliveries.views(ownerId, matterId);
   }
@@ -3092,8 +3106,8 @@ export class Manager implements HostExtension {
   private macDeliveryEvidence(taskId: string) {
     if (!this.managerId) return [];
     return this.deliveries.taskViews(this.managerId, taskId).map(
-      ({ intent, state, subject, recipient, draftId, version, receipt }) =>
-        ({ intent, state, subject, recipient, draftId, version, receipt }),
+      ({ intent, state, reason, subject, recipient, draftId, version, receipt }) =>
+        ({ intent, state, reason, subject, recipient, draftId, version, receipt }),
     );
   }
 

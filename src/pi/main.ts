@@ -42,6 +42,7 @@ import { PiTerminals } from './terminal';
 import { Coordinator } from './coordinator';
 import { LocalDeskService } from './local-desk-service';
 import { LocalReviewStore } from './local-review-store';
+import { localDeliveryActivity } from './mac-delivery';
 import { PersonalBoardService } from './personal-board-service';
 import { PersonalDecisionService } from './personal-decision-service';
 import { ProjectFollowupService, type FollowupDecision } from './project-followup-service';
@@ -1037,6 +1038,7 @@ function register() {
   coordinator.manager.setMacDeliveryDecisions(personalDecisions);
   projectFollowup.wake();
   const personalBoard = new PersonalBoardService(reviewStore, {
+    refreshReceipts: owner => coordinator.manager.refreshMacDeliveryReceipts(owner),
     snapshot: () => coordinator.snapshot(),
     enabled: () => !closing && coordinator.assistantEnabled,
     messages: (sessionId) => host.view(sessionId).messages,
@@ -1058,16 +1060,11 @@ function register() {
       };
       const issue = { permission: '需要系统授权', locked:'屏幕已锁定', changed:'目标窗口已变化',
         expired:'超过前台监测时限', unavailable:'当前无法控制此窗口', stopped:'已明确停止', restarted:'应用已重启，需先核实结果' };
-      const status = {draft:'本地草稿', review:'等待核对模拟投递', sent:'模拟收件箱已回执',
-        unknown:'模拟投递结果待核对',cancelled:'本地代办已取消'};
       return [
         ...coordinator.manager.macForegroundViews(owner,itemId).map((a) => ({
           at:a.at, state:a.state, label:operation[a.state], detail:a.issue && issue[a.issue],
         })),
-        ...coordinator.manager.macDeliveryViews(owner,itemId).map((a) => ({
-          at:a.updated, state:a.state, label:a.state === 'draft' && a.reportId ? '本地草稿已保存' : status[a.state],
-          detail:a.subject, reportId:a.reportId,
-        })),
+        ...coordinator.manager.macDeliveryViews(owner,itemId).map(localDeliveryActivity),
       ].sort((a,b) => b.at - a.at);
     },
   },personalDecisions);

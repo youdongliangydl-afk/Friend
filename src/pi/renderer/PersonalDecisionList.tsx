@@ -3,7 +3,7 @@ import type { PersonalDecision, PersonalDecisionResponse, PersonalDecisionResult
 import { errorText, personalTasksApi } from './personal-bridge';
 import { useDecisionRead } from './personal-decision-feed';
 
-type Action = PersonalDecisionResponse | 'revealProject';
+type Action = PersonalDecisionResponse | 'revealProject' | 'stopChecking';
 type Submit = (decision: PersonalDecision, response?: Action) => Promise<PersonalDecisionResult>;
 
 function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit: Submit }) {
@@ -46,10 +46,12 @@ function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit
       {decision.detail && <p className="pi-board-text">{decision.detail}</p>}
       {decision.state === 'uncertain' ? (
         <div className="pi-board-decision-status">
-          <p>提交结果待核实。</p>
+          <p>{decision.canStopChecking ? '未核实收件。结束等待会保留未知结果，不会重发。' : '提交结果待核实。'}</p>
           {decision.canCheck && <button type="button" className="pi-button" disabled={busy} onClick={() => void send()}>
             核对结果
           </button>}
+          {decision.canStopChecking && <button type="button" className="pi-button" disabled={busy}
+            onClick={() => void send('stopChecking')}>结束等待</button>}
         </div>
       ) : decision.canRevealProject && decision.choices.length===1 && decision.choices[0].id==='ready' ? (
         <div className="pi-board-input-actions">
@@ -124,6 +126,7 @@ export function PersonalDecisionList({ ownerId }: { ownerId: string }) {
     const request = { ownerId, decisionId: decision.id, token: decision.token };
     if (response === 'revealProject') return api({op:'revealDecisionProject',...request});
     try {
+      if (response === 'stopChecking') return await api({ op: 'stopDecisionCheck', ...request });
       return response ? await api({ op: 'resolveDecision', ...request, response })
         : await api({ op: 'checkDecision', ...request });
     } finally {

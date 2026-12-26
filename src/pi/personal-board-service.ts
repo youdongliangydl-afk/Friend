@@ -33,6 +33,7 @@ export type PersonalBoardHost = {
   messages(id: string): readonly Message[];
   checkWorkProject?(task: Task): boolean;
   activities?(owner: string, itemId: string): PersonalBoardActivity[];
+  refreshReceipts?(owner: string): void;
   archiveText?(sessionId: string, version: string, path: string): { text: string; truncated: boolean } | undefined;
   reports?(owner: string): readonly PersonalDeliveryReport[];
 };
@@ -46,6 +47,7 @@ const OPS = {
   decisionCount: ['op', 'ownerId'],
   decisions: ['op', 'ownerId'],
   resolveDecision: ['op', 'ownerId', 'decisionId', 'token', 'response'],
+  stopDecisionCheck: ['op', 'ownerId', 'decisionId', 'token'],
   checkDecision: ['op', 'ownerId', 'decisionId', 'token'],
   revealDecisionProject: ['op', 'ownerId', 'decisionId', 'token'],
   savedFile: ['op','ownerId','itemId','sessionId','path','version'],
@@ -81,7 +83,7 @@ function parse(raw: unknown): PersonalBoardRequest {
   if (!validId(record.ownerId)) return invalid();
   if (Object.hasOwn(record, 'itemId') && !validId(record.itemId)) return invalid();
   if (Object.hasOwn(record, 'sessionId') && !validId(record.sessionId)) return invalid();
-  if (op === 'resolveDecision' || op === 'checkDecision' || op === 'revealDecisionProject') {
+  if (op === 'resolveDecision' || op === 'checkDecision' || op === 'stopDecisionCheck' || op === 'revealDecisionProject') {
     if (!validId(record.decisionId) || !validId(record.token)) return invalid();
     if (op === 'resolveDecision') {
       return { op, ownerId: record.ownerId, decisionId: record.decisionId, token: record.token,
@@ -198,13 +200,18 @@ type BuiltBoard = {
 };
 
 function directDesktopState(activities: readonly PersonalBoardActivity[]) {
-  const local = activities.find(({ state }) => ['draft','review','sent','unknown','cancelled'].includes(state));
+  // A newer receipt must not hide an older, independent decision in the same matter.
+  const pending = activities.find(({ state, reportId, local }) =>
+    state === 'review' || state === 'unknown' || (state === 'draft' && !reportId && local?.intent !== 'draft'));
+  const local = pending ?? activities.find(({ state }) => ['draft','sent','cancelled','unchecked'].includes(state));
   const current = local ?? activities.find(({ state }) => ['preparing','active','waiting','blocked'].includes(state));
   if (!current) return;
-  const phase: PersonalBoardPhase = current.state === 'sent' || (current.state === 'draft' && !!current.reportId)
-    ? 'done' : current.state === 'cancelled' ? 'closed' : 'active';
+  const saved = current.state === 'draft' && (!!current.reportId || current.local?.intent === 'draft');
+  const phase: PersonalBoardPhase = current.state === 'sent' || saved ? 'done'
+    : current.state === 'cancelled' || current.state === 'unchecked' ? 'closed' : 'active';
   return {
-    phase, statusLabel: current.label, owner: '个人助理', summary: current.detail ?? '暂无', updated: current.at,
+    phase, statusLabel: current.label, owner: '个人助理', summary: current.detail ?? '暂无',
+    pending: !!pending, local: !!local, at: current.at, updated: Math.max(current.at, activities[0]?.at ?? 0),
   };
 }
 
@@ -276,7 +283,7 @@ export class PersonalBoardService {
   handle(request: Extract<PersonalBoardRequest, { op: 'reportFile' | 'savedFile' }>): PersonalBoardReportFileResult;
   handle(request: Extract<PersonalBoardRequest, { op: 'openWork' }>): WorkExecutionLink;
   handle<R extends Extract<PersonalBoardRequest, { op: 'decisionCount' | 'decisions' }>>(request: R): PersonalBoardResultFor<R>;
-  handle<R extends Extract<PersonalBoardRequest, { op: 'resolveDecision' | 'checkDecision' | 'revealDecisionProject' }>>(request: R): Promise<PersonalBoardResultFor<R>>;
+  handle<R extends Extract<PersonalBoardRequest, { op: 'resolveDecision' | 'checkDecision' | 'stopDecisionCheck' | 'revealDecisionProject' }>>(request: R): Promise<PersonalBoardResultFor<R>>;
   handle(raw: unknown): PersonalBoardResult | Promise<PersonalBoardResult>;
   handle(raw: unknown): PersonalBoardResult | Promise<PersonalBoardResult> {
     const request = parse(raw);
@@ -284,10 +291,12 @@ export class PersonalBoardService {
     const { ownerId } = request;
     // The shell reads only the count. In particular it never builds the private task/thread view.
     if (this.decisions) {
+      if (request.op === 'decisionCount' || request.op === 'decisions') this.host.refreshReceipts?.(ownerId);
       switch (request.op) {
         case 'decisionCount': return { count: this.decisions.count(ownerId) };
         case 'decisions': return { decisions: this.decisions.pending(ownerId) };
         case 'resolveDecision': return this.decisions.resolve(ownerId, request.decisionId, request.token, request.response);
+        case 'stopDecisionCheck': return this.decisions.stopChecking(ownerId, request.decisionId, request.token);
         case 'checkDecision': return this.decisions.check(ownerId, request.decisionId, request.token);
         case 'revealDecisionProject': return this.decisions.revealProject(ownerId, request.decisionId, request.token);
       }
@@ -339,6 +348,7 @@ export class PersonalBoardService {
       case 'decisions': return { decisions: [] };
       case 'resolveDecision':
       case 'revealDecisionProject':
+      case 'stopDecisionCheck':
       case 'checkDecision': throw Error('此决定入口暂不可用。');
       case 'savedFile':
       case 'reportFile': {
@@ -665,7 +675,7 @@ export class PersonalBoardService {
           key: entry.taskId,
         })),
       ];
-      const direct = !stateEntries.length && snapshot.assistantId
+      const direct = snapshot.assistantId
         ? directDesktopState(this.host.activities?.(snapshot.assistantId, group.id) ?? []) : undefined;
       const state: MatterState =
         stateEntries.length === 0
@@ -687,6 +697,15 @@ export class PersonalBoardService {
       if (state.phase === 'done' && deliveries.some((delivery) => !delivery.verified)) {
         state.phase = 'active';
         state.statusLabel = deliveries.find((delivery) => !delivery.verified)?.label ?? '待核验';
+      }
+      // Local follow-ups may reference an already delivered Work task. Keep its own
+      // execution/result intact, but do not claim the whole matter has completed.
+      if (direct?.pending || (direct?.local && direct.phase === 'closed' && state.phase === 'done' &&
+          stateEntries.every(entry => entry.updated <= direct.at))) {
+        state.phase = direct.phase;
+        state.statusLabel = direct.statusLabel;
+        state.owner = direct.owner;
+        state.summary = direct.summary;
       }
       // The original title remains searchable. Describe the current scope
       // only when this row represents exactly one fully visible delivery.

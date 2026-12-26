@@ -28,6 +28,8 @@ export interface PersonalDecisionRegistration {
   resolve: (response: PersonalDecisionResponse) => void | 'uncertain' | Promise<void | 'uncertain'>;
   /** Check what happened after a possible commit, with no replay. */
   reconcile?: () => Resolution | Promise<Resolution>;
+  /** Optionally end a wait without turning an unknown result into success or permitting replay. */
+  stopChecking?: () => void;
   /** Resolves the authorized destination in the main process. IPC cannot supply a path. */
   revealProject?: () => void;
 }
@@ -146,7 +148,12 @@ export class PersonalDecisionService {
   }
 
   pending(ownerId: string): PersonalDecision[] {
-    return this.visible(ownerId).map(({ view }) => ({ ...view, choices: view.choices.map((choice) => ({ ...choice })) }));
+    return this.visible(ownerId).map(({ view, registration }) => ({
+      ...view, choices: view.choices.map((choice) => ({ ...choice })),
+      ...(view.state === 'uncertain' && registration.stopChecking && {
+        canStopChecking: true, choices: [], allowReject: false, allowSupplement: false,
+      }),
+    }));
   }
 
   private lookup(ownerId: string, id: string, token: string) {
@@ -173,6 +180,16 @@ export class PersonalDecisionService {
     const reconcile = entry.registration.reconcile;
     if (entry.view.state !== 'uncertain' || !reconcile) throw Error('此决定没有待核对的提交。');
     return this.commit(entry, reconcile);
+  }
+
+  async stopChecking(ownerId: string, id: string, token: string): Promise<PersonalDecisionResult> {
+    const entry = this.lookup(ownerId, id, token);
+    const stop = entry.registration.stopChecking;
+    if (entry.view.state !== 'uncertain' || !stop) throw Error('此决定不能结束核对。');
+    return this.commit(entry, () => {
+      stop();
+      return 'resolved';
+    });
   }
 
   async revealProject(ownerId: string, id: string, token: string): Promise<PersonalDecisionResult> {

@@ -3,7 +3,7 @@ import { deliveryEditText, type DeliveryEdit } from '../delivery-change';
 import type { Task } from '../shared';
 import type { WorkExecutionLink } from '../personal-board-contract';
 import type { DeliveryExecutionState, DeliveryProgress, SyncState } from '../delivery-journal';
-import type { PersonalBoardActivity } from '../personal-board-contract';
+import type { PersonalBoardActivity, PersonalExecution } from '../personal-board-contract';
 import { formatDeskTime } from './local-desk-model';
 
 const receipt: Record<SyncState, string> = {
@@ -118,19 +118,30 @@ export function DeliveryProgressView({ delivery, onOpenFile }: {
   );
 }
 
-export function DeliveryActivities({ activities, onOpenReport }: {
+export function DeliveryActivities({ activities, executions, onOpenReport }: {
   activities: PersonalBoardActivity[];
+  executions: PersonalExecution[];
   onOpenReport?: (report: string) => void;
 }) {
   return (
     <section className="pi-board-block" aria-label="电脑操作与本地代办">
       <h3>电脑操作与本地代办</h3>
       <ol className="pi-progress-activities">
-        {activities.map(({ state, at, label, detail, reportId }, index) =>
+        {activities.map(({ state, at, label, detail, reportId, local }, index) =>
           <li key={state + at + '-' + index}>
             <time>{formatDeskTime(at)}</time>
             <strong>{label}</strong>
             {detail && <span>{detail}</span>}
+            {local && <div className="pi-local-delivery">
+              {local.taskId && <div>关联分工　{executions.find(task => task.taskId === local.taskId)?.title}</div>}
+              <div>模拟收件人　{local.recipient} · 仅限本机，未对外发送</div>
+              <div>{local.note}</div>
+              {local.receipt && <div>收件时间　{formatDeskTime(local.receipt.received)} · 回执 {local.receipt.id}</div>}
+              <details>
+                <summary>查看草稿全文 · 版本 {local.version.slice(0, 12)}</summary>
+                <p className="pi-board-text">{local.body}</p>
+              </details>
+            </div>}
             {reportId && onOpenReport && (
               <button type="button" className="pi-progress-link" onClick={() => onOpenReport(reportId)}>
                 查看回执

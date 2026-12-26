@@ -4,7 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { MacDelivery, deliveryIntent, type MacDeliveryDecisions } from '../src/pi/mac-delivery';
+import { PersonalBoardService } from '../src/pi/personal-board-service';
+import type { LocalReviewStore } from '../src/pi/local-review-store';
+import { PersonalDecisionService } from '../src/pi/personal-decision-service';
+import { MacDelivery, deliveryIntent, localDeliveryActivity, type MacDeliveryDecisions } from '../src/pi/mac-delivery';
 import { PiHost } from '../src/pi/host';
 import { Coordinator } from '../src/pi/coordinator';
 import type { DesktopActions } from '../src/pi/desktop-actions';
@@ -264,4 +267,308 @@ test('real coordinator tool admission binds a Personal matter and closes the pan
     await host.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('task preview, scope, draft bytes and terminal readback stay bound to the same request', async () => {
+  using db = new DatabaseSync(':memory:');
+  const task = { ...binding, taskId: 'writer' };
+  const finished: string[] = [];
+  let visible = true;
+  const delivery = new MacDelivery(db, {
+    stamp: () => 'same-stamp', visible: () => visible, changed() {},
+    context: () => ({ title: '事项 报告 · 分工 起草', standalone: false }),
+    handlingFinished: ref => finished.push(ref.taskId!),
+  });
+  const panel = new PersonalDecisionService(id => id === task.ownerId);
+  delivery.connect(panel, task.ownerId);
+  delivery.bindRequest(task);
+  const draft = delivery.prepare(task, content, 'simulate', 'user-entry');
+  const args = { draftId: draft.draftId, version: draft.version };
+  assert.throws(() => delivery.review(binding, args));
+  assert.throws(() => delivery.review({ ...task, matterId: 'other' }, args));
+  assert.throws(() => delivery.prepare(task, content, 'simulate', 'other-entry'));
+  delivery.review(task, args);
+  delivery.review(task, args);
+  const [card] = panel.pending(task.ownerId);
+  assert.equal(panel.count(task.ownerId), 1);
+  assert.match(card.detail, /事项 报告 · 分工 起草/);
+  assert.ok(card.detail.includes(draft.version.slice(0, 12)));
+  assert.equal(localDeliveryActivity(delivery.views(task.ownerId, task.matterId)[0]).local?.taskId, task.taskId);
+  await assert.rejects(panel.stopChecking(task.ownerId, card.id, card.token));
+  await panel.resolve(task.ownerId, card.id, card.token, { kind: 'reject' });
+  await assert.rejects(panel.resolve(task.ownerId, card.id, card.token, approve));
+  const [cancelled] = delivery.taskViews(task.ownerId, task.taskId);
+  assert.equal(cancelled.reason, 'rejected');
+  assert.equal(cancelled.reportId, undefined);
+  assert.equal(cancelled.body, content.body);
+  assert.match(localDeliveryActivity(cancelled).label, /已拒绝/);
+  assert.deepEqual(finished, [task.taskId]);
+  assert.equal(panel.count(task.ownerId), 0);
+  visible = false;
+  assert.throws(() => delivery.review(task, args));
+  assert.throws(() => delivery.status(task.ownerId, { draftId: draft.draftId }));
+  assert.deepEqual(delivery.views(task.ownerId, task.matterId), []);
+  assert.deepEqual(delivery.taskViews(task.ownerId, task.taskId), []);
+  visible = true;
+  const second = { ...task, requestId: 'new-request' };
+  const next = delivery.prepare(second, content, 'simulate');
+  delivery.review(second, { draftId: next.draftId, version: next.version });
+  const [preview] = panel.pending(task.ownerId);
+  db.prepare('UPDATE mac_delivery_drafts SET content=? WHERE id=?')
+    .run(JSON.stringify({ ...content, body: '审核后被换掉' }), next.draftId);
+  await assert.rejects(panel.resolve(task.ownerId, preview.id, preview.token, approve));
+  assert.equal(panel.count(task.ownerId), 0);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM mac_simulated_inbox').get()?.n, 0);
+});
+
+test('restart before review preserves only the draft, never invents approval or repeats a finished-task report', () => {
+  using db = new DatabaseSync(':memory:');
+  const hooks = {
+    stamp: () => 'scope', visible: () => true, changed() {},
+    context: () => ({ title: '已完成分工', standalone: true }),
+  };
+  const task = { ...binding, taskId: 'finished-task' };
+  const original = new MacDelivery(db, hooks);
+  original.bindRequest(task);
+  const draft = original.prepare(task, content, 'simulate', 'user-entry');
+  const saved = original.prepare({ ...task, requestId: 'save-only' }, content, 'draft', 'other-entry');
+  const panel = new PersonalDecisionService(() => true);
+  for (let restart = 0; restart < 2; restart++) {
+    const reopened = new MacDelivery(db, hooks);
+    reopened.connect(panel, task.ownerId);
+    assert.deepEqual(reopened.requestBinding(task.ownerId, task.requestId), task);
+    const interrupted = reopened.status(task.ownerId, { draftId: draft.draftId });
+    assert.equal(interrupted.reason, 'interrupted');
+    assert.equal(interrupted.body, content.body);
+    assert.equal(reopened.review(task, { draftId: draft.draftId, version: draft.version }).state, 'cancelled');
+    assert.equal(panel.count(task.ownerId), 0);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mac_simulated_inbox').get()?.n, 0);
+    const reports = reopened.projectConversation(task.ownerId, []);
+    assert.equal(reports.length, 2);
+    assert.match(reports.find(m => m.id === interrupted.reportId)!.text, /审核前中断/);
+    assert.match(reports.find(m => m.id === saved.reportId)!.text, /已保存本地草稿/);
+  }
+});
+
+test('missing receipt after confirmed delivery reopens only a check, closing preserves unknown and prevents reuse', async () => {
+  using db = new DatabaseSync(':memory:');
+  const f = fixture(db);
+  const { ownerId } = binding;
+  const draft = f.review();
+  const [approval] = f.cards.values();
+  approval.resolve(approve);
+  const receipt = f.delivery.status(ownerId, { draftId: draft.draftId });
+  assert.ok(receipt.receipt);
+  db.prepare('UPDATE mac_simulated_inbox SET content=? WHERE id=?').run('mismatched', draft.draftId);
+  const panel = new PersonalDecisionService(id => id === ownerId);
+  const reopened = fixture(db);
+  reopened.delivery.connect(panel, ownerId);
+  const [check] = panel.pending(ownerId);
+  assert.equal(check.state, 'uncertain');
+  assert.equal(check.canStopChecking, true);
+  assert.deepEqual(check.choices, []);
+  assert.equal(reopened.delivery.projectConversation(ownerId, []).length, 0);
+  await assert.rejects(panel.resolve(ownerId, check.id, check.token, approve));
+  await assert.rejects(panel.stopChecking(ownerId, check.id, 'stale-token'));
+  assert.equal((await panel.check(ownerId, check.id, check.token)).status, 'uncertain');
+  const stop = panel.stopChecking(ownerId, check.id, check.token);
+  await assert.rejects(panel.stopChecking(ownerId, check.id, check.token));
+  assert.equal((await stop).status, 'resolved');
+  assert.equal(panel.count(ownerId), 0);
+  const after = fixture(db);
+  assert.equal(after.cards.size, 0);
+  const closed = after.delivery.status(ownerId, { draftId: draft.draftId });
+  assert.equal(closed.state, 'unknown');
+  assert.equal(closed.reason, 'unchecked');
+  assert.equal(closed.receipt, undefined);
+  assert.equal(closed.reportId, receipt.reportId);
+  const [report] = after.delivery.projectConversation(ownerId, []);
+  assert.match(report.text, /结果仍不明/);
+  assert.doesNotMatch(report.text, /已收到|未投递/);
+  const other = { ...binding, requestId: 'duplicate-unknown' };
+  const second = after.delivery.prepare(other, content, 'simulate');
+  assert.throws(() => after.delivery.review(other, { draftId: second.draftId, version: second.version }), /相同内容/);
+  assert.equal(after.delivery.status(ownerId, { draftId: second.draftId }).reason, 'duplicate');
+  assert.equal(after.count(), 1);
+  assert.equal(db.prepare('SELECT content FROM mac_simulated_inbox').get()?.content, 'mismatched');
+  db.prepare('UPDATE mac_simulated_inbox SET content=? WHERE id=?').run(JSON.stringify(content), draft.draftId);
+  const later = fixture(db);
+  assert.equal(later.cards.size, 0);
+  assert.equal(later.delivery.status(ownerId, { draftId: draft.draftId }).reason, 'unchecked');
+});
+
+test('late exact task receipt is read once on restart and only wakes its own review', () => {
+  using db = new DatabaseSync(':memory:');
+  const task = { ...binding, taskId: 'writer' };
+  const finished: string[] = [];
+  const hooks = {
+    stamp: () => 'scope', visible: () => true, changed() {},
+    handlingFinished: (ref: { taskId?: string }) => finished.push(ref.taskId!),
+  };
+  const delivery = new MacDelivery(db, hooks);
+  const panel = new PersonalDecisionService(() => true);
+  delivery.connect(panel, task.ownerId);
+  const draft = delivery.prepare(task, content, 'simulate');
+  delivery.review(task, { draftId: draft.draftId, version: draft.version });
+  db.exec("UPDATE mac_delivery_drafts SET state='sending'");
+  db.prepare('INSERT INTO mac_simulated_inbox VALUES(?,?,?,?,?)')
+    .run(draft.draftId, task.ownerId, draft.version, JSON.stringify(content), 127);
+  for (let restart = 0; restart < 2; restart++) {
+    const reopened = new MacDelivery(db, hooks);
+    const next = new PersonalDecisionService(() => true);
+    reopened.connect(next, task.ownerId);
+    assert.equal(next.count(task.ownerId), 0);
+    const [verified] = reopened.taskViews(task.ownerId, task.taskId);
+    assert.equal(verified.receipt?.received, 127);
+    assert.equal(verified.state, 'sent');
+    assert.equal(verified.reportId, undefined);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM mac_simulated_inbox').get()?.n, 1);
+  }
+  assert.deepEqual(finished, [task.taskId]);
+});
+
+test('pending drafts outlive the history preview limit and explicit stop never reopens an uncertain send', () => {
+  using db = new DatabaseSync(':memory:');
+  const f = fixture(db);
+  const { ownerId, matterId } = binding;
+  const draft = f.review();
+  db.prepare('UPDATE mac_delivery_drafts SET updated=0 WHERE id=?').run(draft.draftId);
+  for (let i = 0; i < 31; i++) {
+    f.delivery.prepare({ ...binding, requestId: 'saved-' + i }, { ...content, subject: '草稿' + i }, 'draft');
+  }
+  const views = f.delivery.views(ownerId, matterId);
+  assert.equal(views.length, 31);
+  assert.equal(views.at(-1)?.state, 'review');
+  const [card] = f.cards.values();
+  db.exec(`CREATE TRIGGER reject_delivery BEFORE INSERT ON mac_simulated_inbox
+    BEGIN SELECT RAISE(ABORT,'unavailable'); END`);
+  assert.equal(card.resolve(approve), 'uncertain');
+  f.delivery.stop({ ownerId, matterId });
+  assert.equal(card.current(), false);
+  const restored = fixture(db);
+  assert.equal(restored.cards.size, 0);
+  const outcome = restored.delivery.status(ownerId, { draftId: draft.draftId });
+  assert.equal(outcome.reason, 'unchecked');
+  assert.equal(outcome.state, 'unknown');
+  assert.equal(restored.count(), 0);
+});
+
+test('live receipt loss is discovered from the count alone and repeated subscription reads stay read-only', async () => {
+  using db = new DatabaseSync(':memory:');
+  const { ownerId, matterId } = binding;
+  let visible = true;
+  let notifications = 0;
+  let observing = false;
+  let finished = 0;
+  const delivery = new MacDelivery(db, {
+    stamp: () => 'scope', visible: () => visible, changed() {}, handlingFinished: () => { finished++; },
+  });
+  const panel = new PersonalDecisionService(id => id === ownerId, () => {
+    if (!observing) return;
+    assert.ok(++notifications < 8, 'a subscription read must not publish another card');
+    assert.equal(board.handle({ op: 'decisionCount', ownerId }).count, 1);
+    assert.equal(delivery.views(ownerId, matterId)[0].state, 'unknown');
+  });
+  const board: PersonalBoardService = new PersonalBoardService({} as LocalReviewStore, {
+    snapshot: () => assert.fail('decision refresh must not build the board'),
+    messages: () => assert.fail('decision refresh must not read a conversation'),
+    enabled: () => true, refreshReceipts: owner => delivery.refreshReceipts(owner),
+  }, panel);
+  const count = () => board.handle({ op: 'decisionCount', ownerId }).count;
+  const cards = () => board.handle({ op: 'decisions', ownerId }).decisions;
+  delivery.connect(panel, ownerId);
+  delivery.bindRequest(binding);
+  const draft = delivery.prepare(binding, content, 'simulate', 'origin');
+  const { draftId, version } = draft;
+  delivery.review(binding, { draftId, version });
+  const [approval] = cards();
+  await panel.resolve(ownerId, approval.id, approval.token, approve);
+  assert.equal(count(), 0);
+  const read = () => delivery.status(ownerId, { draftId });
+  const original = read();
+  assert.ok(original.receipt);
+  const stored = () => db.prepare('SELECT * FROM mac_delivery_drafts WHERE id=?').get(draftId);
+  const before = stored();
+  db.prepare('DELETE FROM mac_simulated_inbox WHERE id=?').run(draftId);
+  db.exec('PRAGMA query_only=ON');
+  observing = true;
+  assert.equal(count(), 1);
+  const [check] = cards();
+  assert.equal(check.state, 'uncertain');
+  assert.equal(check.canStopChecking, true);
+  assert.deepEqual(check.choices, []);
+  assert.notEqual(check.token, approval.token);
+  assert.equal(read().state, 'unknown');
+  assert.equal(delivery.projectConversation(ownerId, []).length, 0);
+  for (let i = 0; i < 4; i++) {
+    assert.equal(count(), 1);
+    assert.equal(cards()[0].token, check.token);
+  }
+  assert.equal(notifications, 1);
+  observing = false;
+  await assert.rejects(panel.resolve(ownerId, check.id, check.token, approve));
+  await assert.rejects(panel.check(ownerId, approval.id, approval.token));
+  assert.equal((await panel.check(ownerId, check.id, check.token)).status, 'uncertain');
+  assert.equal(db.prepare('SELECT count(*) AS n FROM mac_simulated_inbox').get()?.n, 0);
+  assert.deepEqual(stored(), before);
+
+  db.exec('PRAGMA query_only=OFF');
+  db.prepare('INSERT INTO mac_simulated_inbox VALUES(?,?,?,?,?)')
+    .run(draftId, ownerId, version, JSON.stringify(content), original.receipt.received + 1);
+  db.exec('PRAGMA query_only=ON');
+  assert.equal((await panel.check(ownerId, check.id, check.token)).status, 'uncertain');
+  assert.equal(cards()[0].token, check.token);
+  db.exec('PRAGMA query_only=OFF');
+  db.prepare('UPDATE mac_simulated_inbox SET received=? WHERE id=?').run(original.receipt.received, draftId);
+  db.exec('PRAGMA query_only=ON');
+  assert.equal(count(), 1);
+  assert.equal(read().state, 'unknown', 'refresh cannot confirm for the user');
+  assert.equal((await panel.check(ownerId, check.id, check.token)).status, 'resolved');
+  assert.equal(count(), 0);
+  assert.deepEqual(read(), original);
+  assert.deepEqual(stored(), before);
+  assert.deepEqual(delivery.projectConversation(ownerId, []).map(m => m.id), [original.reportId]);
+  assert.equal(finished, 1, 'verifying an old receipt must not wake the task a second time');
+
+  db.exec('PRAGMA query_only=OFF');
+  db.prepare('UPDATE mac_simulated_inbox SET received=received+1 WHERE id=?').run(draftId);
+  db.exec('PRAGMA query_only=ON');
+  assert.equal(read().state, 'unknown', 'a timestamp-only replacement also requires a check');
+  const [next] = cards();
+  assert.notEqual(next.token, check.token);
+  await assert.rejects(panel.stopChecking(ownerId, check.id, check.token));
+  visible = false;
+  assert.equal(count(), 0);
+  assert.deepEqual(cards(), []);
+  assert.deepEqual(delivery.views(ownerId, matterId), []);
+  assert.throws(read);
+  await assert.rejects(panel.check(ownerId, next.id, next.token));
+  await assert.rejects(panel.stopChecking(ownerId, next.id, next.token));
+  assert.deepEqual(stored(), before);
+});
+
+test('refresh never replays or settles an already uncertain approval, even after a late matching receipt', async () => {
+  using db = new DatabaseSync(':memory:');
+  const { ownerId } = binding;
+  const delivery = new MacDelivery(db, { stamp: () => 'scope', visible: () => true, changed() {} });
+  const panel = new PersonalDecisionService(id => id === ownerId);
+  delivery.connect(panel, ownerId);
+  const { draftId, version } = delivery.prepare(binding, content, 'simulate');
+  delivery.review(binding, { draftId, version });
+  db.exec(`CREATE TRIGGER offline BEFORE INSERT ON mac_simulated_inbox BEGIN SELECT RAISE(ABORT,'offline'); END`);
+  const [ticket] = panel.pending(ownerId);
+  assert.equal((await panel.resolve(ownerId, ticket.id, ticket.token, approve)).status, 'uncertain');
+  db.exec('DROP TRIGGER offline');
+  db.prepare('INSERT INTO mac_simulated_inbox VALUES(?,?,?,?,?)')
+    .run(draftId, ownerId, version, JSON.stringify(content), 452);
+  db.exec('PRAGMA query_only=ON');
+  for (let i = 0; i < 3; i++) delivery.refreshReceipts(ownerId);
+  assert.equal(delivery.status(ownerId, { draftId }).state, 'unknown');
+  assert.equal(panel.count(ownerId), 1);
+  assert.equal(panel.pending(ownerId)[0].token, ticket.token);
+  assert.equal(db.prepare('SELECT state FROM mac_delivery_drafts').get()?.state, 'unknown');
+  db.exec('PRAGMA query_only=OFF');
+  assert.equal((await panel.check(ownerId, ticket.id, ticket.token)).status, 'resolved');
+  assert.equal(delivery.status(ownerId, { draftId }).receipt?.received, 452);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM mac_simulated_inbox').get()?.n, 1);
 });

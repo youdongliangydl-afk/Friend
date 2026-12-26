@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import type { PersonalBoardActivity } from './personal-board-contract';
 import type { Message } from './shared';
 
 export type MacDeliveryBinding = { ownerId: string; requestId: string; matterId?: string; taskId?: string };
 type Envelope = { recipient: string; subject: string; body: string };
 type DeliveryIntent = 'draft' | 'simulate';
 type DeliveryState = 'draft' | 'review' | 'sending' | 'sent' | 'unknown' | 'cancelled';
+type EndReason = 'rejected' | 'stopped' | 'expired' | 'interrupted' | 'duplicate' | 'unchecked';
 type Draft = Omit<MacDeliveryBinding, 'matterId' | 'taskId'> & {
   id: string;
   matterId: string | null;
@@ -16,6 +18,9 @@ type Draft = Omit<MacDeliveryBinding, 'matterId' | 'taskId'> & {
   state: DeliveryState;
   intent: DeliveryIntent;
   entryId: string | null;
+  reason: EndReason | null;
+  standalone: number;
+  receiptAt: number | null;
   updated: number;
 };
 type InboxReceipt = { id: string; received: number };
@@ -27,6 +32,8 @@ export type MacDeliveryView = Envelope & {
   matterId?: string;
   taskId?: string;
   state: Exclude<DeliveryState, 'sending'>;
+  intent: DeliveryIntent;
+  reason?: EndReason;
   updated: number;
   simulated: true;
   externalSent: false;
@@ -51,7 +58,43 @@ export interface MacDeliveryDecisions {
     current: () => boolean;
     resolve: (response: DecisionResponse) => void | 'uncertain';
     reconcile: () => 'resolved' | 'uncertain';
+    stopChecking: () => void;
   }): { id: string; token: string } | undefined;
+}
+
+function contentVersion(content: string) {
+  return createHash('sha256').update(content).digest('hex');
+}
+
+const endLabels: Record<EndReason, string> = {
+  rejected: '已拒绝模拟投递',
+  stopped: '已停止模拟投递',
+  expired: '原要求或授权已失效',
+  interrupted: '提交审核前中断',
+  duplicate: '已拦截重复投递',
+  unchecked: '已结束核对，模拟投递结果不明',
+};
+
+export function localDeliveryActivity(view: MacDeliveryView): PersonalBoardActivity {
+  const { state, reason, subject, recipient, body, version, receipt, taskId, reportId, updated } = view;
+  const saved = view.intent === 'draft';
+  const label = reason ? endLabels[reason] : {
+    draft: saved ? '本地草稿已保存' : '已保存草稿，尚未提交审核',
+    review: '等待核对模拟投递', sent: '模拟收件箱已回执',
+    unknown: '模拟投递结果待核对', cancelled: '本地代办已取消',
+  }[state];
+  const note = reason === 'duplicate' ? '本次未投递。请核对此前相同内容的记录。'
+    : reason === 'unchecked' ? '未能核实收件，已停止等待。同一内容不会重发。'
+    : state === 'unknown' && reason === 'expired' ? '原要求或授权已变化，无法核实收件。不会重发。'
+    : state === 'unknown' ? '尚未核实收件。可在「待我处理」核对结果或结束等待，不会重发。'
+    : state === 'review' ? '尚未投递。请在「待我处理」核对全文后决定。拒绝将保留草稿。'
+    : state === 'sent' ? '已核实模拟收件人、主题和正文与本版草稿一致。'
+    : state === 'cancelled' ? '本次未投递，草稿保留在本地。如需继续，请按当前要求重新交办。'
+    : '仅保存于本机，未投递。';
+  return {
+    state: state === 'unknown' && reason ? 'unchecked' : state, label, at: updated, detail: subject, reportId,
+    local: { intent: view.intent, taskId, recipient, body, version, receipt, note },
+  };
 }
 
 function keys(args: Record<string, unknown>, allowed: string[]) {
@@ -104,9 +147,19 @@ function draftReference(args: Record<string, unknown>, versioned: boolean) {
   return { id: args.draftId, version: args.version };
 }
 
+const missingReceipt = `state='sent' AND NOT EXISTS (
+  SELECT 1 FROM mac_simulated_inbox AS inbox WHERE inbox.id=mac_delivery_drafts.id
+    AND inbox.ownerId=mac_delivery_drafts.ownerId AND inbox.version=mac_delivery_drafts.version
+    AND inbox.content=mac_delivery_drafts.content
+    AND (mac_delivery_drafts.receiptAt IS NULL OR inbox.received=mac_delivery_drafts.receiptAt)
+)`;
+
 /** Writes only Friend's local data. The simulation's inbox is an independent read-back of the send. */
 export class MacDelivery {
   private decisions?: MacDeliveryDecisions;
+  private readonly interrupted: Set<string>;
+  private readonly receiptChecks = new Map<string, { ownerId: string; key: string }>();
+  private refreshing = false;
 
   constructor(
     private readonly db: DatabaseSync,
@@ -114,6 +167,7 @@ export class MacDelivery {
       stamp: (binding: MacDeliveryBinding) => string | undefined;
       visible: (binding: MacDeliveryBinding) => boolean;
       changed: () => void;
+      context?: (binding: MacDeliveryBinding) => { title: string; standalone: boolean };
       handlingFinished?: (binding: MacDeliveryBinding) => void;
     },
     private readonly now: () => number = Date.now,
@@ -127,15 +181,22 @@ export class MacDelivery {
       version TEXT NOT NULL, stamp TEXT NOT NULL, content TEXT NOT NULL,
       state TEXT NOT NULL CHECK(state IN ('draft','review','sending','sent','unknown','cancelled')),
       intent TEXT NOT NULL CHECK(intent IN ('draft','simulate')), entryId TEXT,
-      updated INTEGER NOT NULL, UNIQUE(ownerId,requestId)
+      updated INTEGER NOT NULL, reason TEXT, standalone INTEGER NOT NULL DEFAULT 0, receiptAt INTEGER, UNIQUE(ownerId,requestId)
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS mac_delivery_once ON mac_delivery_drafts(ownerId,ifnull(matterId,''),version)
       WHERE state IN ('review','sending','sent','unknown');
     CREATE TABLE IF NOT EXISTS mac_simulated_inbox(
       id TEXT PRIMARY KEY, ownerId TEXT NOT NULL, version TEXT NOT NULL, content TEXT NOT NULL, received INTEGER NOT NULL
     ) STRICT;`);
-    for (const item of db.prepare("SELECT * FROM mac_delivery_drafts WHERE state IN ('sending','unknown')").all())
-      this.settle(item as unknown as Draft);
+    const columns = db.prepare('PRAGMA table_info(mac_delivery_drafts)').all().map(row => row.name);
+    if (!columns.includes('reason')) db.exec('ALTER TABLE mac_delivery_drafts ADD COLUMN reason TEXT');
+    if (!columns.includes('standalone'))
+      db.exec('ALTER TABLE mac_delivery_drafts ADD COLUMN standalone INTEGER NOT NULL DEFAULT 0');
+    // Older sent rows have no independent time evidence. Never backfill from a possibly replaced receipt.
+    if (!columns.includes('receiptAt')) db.exec('ALTER TABLE mac_delivery_drafts ADD COLUMN receiptAt INTEGER');
+    // A later reconnect within this process must not cancel a live preparation.
+    this.interrupted = new Set(db.prepare(`SELECT id FROM mac_delivery_drafts
+      WHERE intent='simulate' AND state='draft'`).all().map(row => String(row.id)));
   }
 
   bindRequest(binding: MacDeliveryBinding) {
@@ -155,13 +216,45 @@ export class MacDelivery {
   }
 
   connect(decisions: MacDeliveryDecisions, ownerId?: string) {
+    if (this.decisions !== decisions) this.receiptChecks.clear();
     this.decisions = decisions;
     if (!ownerId) return;
+    // The manager loads tasks and permissions after constructing this store.
+    // Recover only after those bindings are live. No restart path writes to the inbox.
     for (const row of this.db.prepare(`SELECT * FROM mac_delivery_drafts
-      WHERE ownerId=? AND state IN ('review','sending','unknown')`).all(ownerId)) {
+      WHERE ownerId=? AND intent='simulate' AND reason IS NULL AND state IN ('draft','review','sending','unknown')`).all(ownerId)) {
       const draft = row as unknown as Draft;
-      if (this.current(draft)) this.publish(draft);
-      else if (draft.state === 'review') this.move(draft, 'cancelled');
+      if (draft.state === 'draft') {
+        // The draft was saved, but no review was requested. Never infer approval.
+        if (this.interrupted.delete(draft.id) && this.move(draft, 'cancelled', 'interrupted') && this.current(draft))
+          this.hooks.handlingFinished?.(this.bindingOf(draft));
+        continue;
+      }
+      if (!this.current(draft)) {
+        if (draft.state === 'review') this.move(draft, 'cancelled', 'expired');
+        continue;
+      }
+      if (draft.state !== 'review' && this.settle(draft)) {
+        this.hooks.handlingFinished?.(this.bindingOf(draft));
+        continue;
+      }
+      const pending = this.find(ownerId, draft.id);
+      if (pending && !pending.reason) this.publish(pending);
+    }
+    this.refreshReceipts(ownerId);
+  }
+
+  // Read-only discovery for the count and decision list, including ungrouped requests.
+  // Never settle an unknown operation or replay an approval from a refresh.
+  refreshReceipts(ownerId: string) {
+    if (this.refreshing || !this.decisions) return;
+    this.refreshing = true;
+    try {
+      const rows = this.db.prepare(`SELECT * FROM mac_delivery_drafts
+        WHERE ownerId=? AND intent='simulate' AND reason IS NULL AND ${missingReceipt}`).all(ownerId);
+      for (const row of rows) this.watchReceipt(row as unknown as Draft);
+    } finally {
+      this.refreshing = false;
     }
   }
 
@@ -171,21 +264,29 @@ export class MacDelivery {
   }
 
   private matchingMessage(draft: Draft) {
-    return this.db.prepare(`SELECT id,received FROM mac_simulated_inbox
+    const receipt = this.db.prepare(`SELECT id,received FROM mac_simulated_inbox
       WHERE ownerId=? AND id=? AND version=? AND content=?`).get(draft.ownerId, draft.id, draft.version, draft.content) as
       unknown as InboxReceipt | undefined;
+    return draft.receiptAt === null || receipt?.received === draft.receiptAt ? receipt : undefined;
   }
 
   private view(draft: Draft): MacDeliveryView {
-    const receipt = draft.state === 'sent' ? this.matchingMessage(draft) : undefined;
+    const receipt = draft.state === 'sent' && !this.receiptChecks.has(draft.id)
+      ? this.matchingMessage(draft) : undefined;
+    const expired = draft.intent === 'simulate' && ['draft', 'review'].includes(draft.state) && !this.current(draft);
+    const lost = draft.state === 'sent' && !receipt;
+    if (lost && !this.receiptChecks.has(draft.id)) this.refreshReceipts(draft.ownerId);
+    const state = expired ? 'cancelled' : draft.state === 'sending' || lost ? 'unknown' : draft.state;
+    const reason = draft.reason ?? (expired || (state === 'unknown' && !this.current(draft)) ? 'expired' : undefined);
     return {
       ...(JSON.parse(draft.content) as Envelope),
       draftId: draft.id, version: draft.version, requestId: draft.requestId,
       ...(draft.matterId && { matterId: draft.matterId }),
       ...(draft.taskId && { taskId: draft.taskId }),
-      state: draft.state === 'sending' || (draft.state === 'sent' && !receipt) ? 'unknown' : draft.state,
+      state, intent: draft.intent, ...(reason && { reason }),
       updated: draft.updated, simulated: true, externalSent: false,
-      ...(!draft.taskId && (receipt || draft.state === 'cancelled' || (draft.intent === 'draft' && draft.state === 'draft')) && {
+      ...((!draft.taskId || draft.standalone) && (receipt || draft.state === 'cancelled' || reason === 'unchecked' ||
+          (draft.intent === 'draft' && draft.state === 'draft')) && {
         reportId: 'local-delivery-' + draft.id,
       }),
       ...(receipt && { receipt }),
@@ -194,16 +295,20 @@ export class MacDelivery {
 
   prepare(binding: MacDeliveryBinding, args: Record<string, unknown>, intent: DeliveryIntent, entryId?: string) {
     const stamp = this.hooks.stamp(binding);
-    if (stamp === undefined) throw Error('没有该事项的有效本地代办权限。');
+    if (stamp === undefined || !this.hooks.visible(binding)) throw Error('没有该事项的有效本地代办权限。');
     const content = JSON.stringify(envelope(args));
-    const version = createHash('sha256').update(content).digest('hex');
+    const version = contentVersion(content);
     const id = randomUUID();
-    this.db.prepare(`INSERT INTO mac_delivery_drafts VALUES(?,?,?,?,?,?,?,?,'draft',?,?,?)
+    const standalone = binding.taskId && this.hooks.context?.(binding).standalone;
+    this.db.prepare(`INSERT INTO mac_delivery_drafts
+      (id,ownerId,requestId,matterId,taskId,version,stamp,content,state,intent,entryId,updated,standalone)
+      VALUES(?,?,?,?,?,?,?,?,'draft',?,?,?,?)
       ON CONFLICT(ownerId,requestId) DO NOTHING`).run(id, binding.ownerId, binding.requestId,
-      binding.matterId ?? null, binding.taskId ?? null, version, stamp, content, intent, entryId ?? null, this.now());
+      binding.matterId ?? null, binding.taskId ?? null, version, stamp, content, intent, entryId ?? null, this.now(), standalone ? 1 : 0);
     const row = this.db.prepare('SELECT * FROM mac_delivery_drafts WHERE ownerId=? AND requestId=?')
       .get(binding.ownerId, binding.requestId) as unknown as Draft;
-    if (row.stamp !== stamp || row.version !== version || row.intent !== intent ||
+    if (row.stamp !== stamp || row.version !== version || row.content !== content || row.intent !== intent ||
+        row.entryId !== (entryId ?? null) ||
         row.matterId !== (binding.matterId ?? null) || row.taskId !== (binding.taskId ?? null))
       throw Error('草稿原有范围已变化，请用当前要求重新交办。');
     this.hooks.changed();
@@ -213,22 +318,26 @@ export class MacDelivery {
   review(binding: MacDeliveryBinding, args: Record<string, unknown>) {
     const { id, version } = draftReference(args, true);
     const draft = this.find(binding.ownerId, id);
-    if (!draft || draft.version !== version || draft.requestId !== binding.requestId)
+    if (!draft || draft.version !== version || draft.requestId !== binding.requestId ||
+        draft.matterId !== (binding.matterId ?? null) || draft.taskId !== (binding.taskId ?? null) || !this.current(draft))
       throw Error('本次请求没有这份草稿。');
     if (draft.intent !== 'simulate') throw Error('本次委托只要求保存本地草稿。');
     if (draft.state !== 'draft' && draft.state !== 'review') return this.view(draft);
-    if (!this.decisions || !this.current(draft)) throw Error('请重新核对本地代办范围和草稿版本。');
+    if (!this.decisions) throw Error('请重新核对本地代办范围和草稿版本。');
     const mustPublish = draft.state === 'draft';
     if (mustPublish) {
       const prior = this.db.prepare(`SELECT * FROM mac_delivery_drafts WHERE ownerId=? AND matterId IS ? AND version=?
         AND state='review'`).get(draft.ownerId, draft.matterId, draft.version) as unknown as Draft | undefined;
-      if (prior && !this.current(prior)) this.move(prior, 'cancelled');
+      if (prior && !this.current(prior)) this.move(prior, 'cancelled', 'expired');
       try {
-        this.move(draft, 'review');
+        if (!this.move(draft, 'review')) throw Error('草稿状态已变化，请核对当前记录。');
       } catch (error) {
         if (this.db.prepare(`SELECT id FROM mac_delivery_drafts WHERE ownerId=? AND matterId IS ? AND version=?
-          AND state IN ('review','sending','sent','unknown')`).get(draft.ownerId, draft.matterId, draft.version))
+          AND state IN ('review','sending','sent','unknown')`).get(draft.ownerId, draft.matterId, draft.version)) {
+          this.move(draft, 'cancelled', 'duplicate');
+          this.hooks.changed();
           throw Error('相同内容已有处理记录，请核对此前结果。');
+        }
         throw error;
       }
     }
@@ -243,20 +352,24 @@ export class MacDelivery {
 
   status(ownerId: string, args: Record<string, unknown>) {
     const draft = this.find(ownerId, draftReference(args, false).id);
-    if (!draft || !this.hooks.visible(this.bindingOf(draft))) throw Error('找不到可查看的本地草稿。');
+    if (!draft || !this.readable(draft)) throw Error('找不到可查看的本地草稿。');
     return this.view(draft);
   }
 
   views(ownerId: string, matterId: string) {
-    return (this.db.prepare(`SELECT * FROM mac_delivery_drafts WHERE ownerId=? AND matterId=?
-      ORDER BY updated DESC,id LIMIT 30`).all(ownerId, matterId) as unknown as Draft[])
-      .filter(draft => this.hooks.visible(this.bindingOf(draft))).map(draft => this.view(draft));
+    return (this.db.prepare(`SELECT * FROM mac_delivery_drafts WHERE ownerId=? AND matterId=? AND (
+        (intent='simulate' AND reason IS NULL AND (state IN ('draft','review','sending','unknown') OR (${missingReceipt}))) OR
+        id IN (SELECT value FROM json_each(?)) OR
+        id IN (SELECT id FROM mac_delivery_drafts WHERE ownerId=? AND matterId=? ORDER BY updated DESC,id LIMIT 30)
+      ) ORDER BY updated DESC,id`).all(ownerId, matterId, JSON.stringify([...this.receiptChecks.keys()]),
+        ownerId, matterId) as unknown as Draft[])
+      .filter(draft => this.readable(draft)).map(draft => this.view(draft));
   }
 
   taskViews(ownerId: string, taskId: string) {
     return (this.db.prepare(`SELECT * FROM mac_delivery_drafts WHERE ownerId=? AND taskId=?
       ORDER BY updated DESC,id`).all(ownerId, taskId) as unknown as Draft[])
-      .filter(draft => this.current(draft)).map(draft => ({ ...this.view(draft), intent: draft.intent }));
+      .filter(draft => this.current(draft)).map(draft => this.view(draft));
   }
 
   projectConversation(ownerId: string, messages: readonly Message[]): Message[] {
@@ -275,15 +388,17 @@ export class MacDelivery {
       result.push(message);
     }
     for (const draft of drafts) {
-      if (!this.hooks.visible(this.bindingOf(draft))) continue;
+      if (!this.readable(draft)) continue;
       const view = this.view(draft);
       if (!view.reportId) continue;
       const indent = (value: string) => value.split('\n').map(line => '    ' + line).join('\n');
       const text = view.receipt
         ? `模拟收件箱已收到草稿，已核对收件记录。\n\n${indent(view.subject)}\n${indent(view.recipient)}\n${indent('回执 ' + view.receipt.id)}`
-        : view.state === 'cancelled'
-          ? `模拟投递已取消，草稿保留在本地。\n\n${indent(view.subject)}`
-          : `已保存本地草稿。\n\n${indent(view.subject)}\n${indent(view.recipient)}\n\n${indent(view.body)}`;
+        : view.reason === 'unchecked'
+          ? `已结束核对，模拟收件结果仍不明。不会重发。\n\n${indent(view.subject)}`
+          : view.state === 'cancelled'
+            ? `${view.reason ? endLabels[view.reason] : '模拟投递已取消'}，本次未投递。草稿保留在本地。\n\n${indent(view.subject)}`
+            : `已保存本地草稿。\n\n${indent(view.subject)}\n${indent(view.recipient)}\n\n${indent(view.body)}`;
       const at = view.receipt?.received ?? view.updated;
       const origin = result.findIndex(message => (message.entryId ?? message.id) === draft.entryId);
       const position = Math.max(origin, result.findLastIndex(message => message.at <= at)) + 1;
@@ -296,21 +411,28 @@ export class MacDelivery {
   }
 
   stop(binding: Pick<MacDeliveryBinding, 'ownerId'> & Partial<MacDeliveryBinding>, matterOnly = false) {
-    const predicates = ['ownerId=?', "intent='simulate'", "state IN ('draft','review')"];
+    const predicates = ['ownerId=?', "intent='simulate'", 'reason IS NULL',
+      `(state IN ('draft','review','sending','unknown') OR (${missingReceipt}) OR id IN (SELECT value FROM json_each(?)))`];
     if (matterOnly) predicates.push('taskId IS NULL');
-    const args = [binding.ownerId];
+    const args = [binding.ownerId, JSON.stringify([...this.receiptChecks.keys()])];
     for (const key of ['requestId', 'matterId', 'taskId'] as const) {
       if (binding[key] !== undefined) {
         predicates.push(key + '=?');
         args.push(binding[key]);
       }
     }
-    const result = this.db.prepare(`UPDATE mac_delivery_drafts SET state='cancelled',updated=?
-      WHERE ${predicates.join(' AND ')}`).run(this.now(), ...args);
-    if (result.changes) this.hooks.changed();
+    const pending = this.db.prepare(`SELECT * FROM mac_delivery_drafts WHERE ${predicates.join(' AND ')}`)
+      .all(...args) as unknown as Draft[];
+    for (const draft of pending) {
+      if (draft.state === 'draft' || draft.state === 'review') this.move(draft, 'cancelled', 'stopped');
+      else this.endWait(draft);
+      this.receiptChecks.delete(draft.id);
+    }
+    if (pending.length) this.hooks.changed();
   }
 
   clear(ownerId: string) {
+    for (const [id, check] of this.receiptChecks) if (check.ownerId === ownerId) this.receiptChecks.delete(id);
     this.db.prepare('DELETE FROM mac_simulated_inbox WHERE ownerId=?').run(ownerId);
     this.db.prepare('DELETE FROM mac_delivery_drafts WHERE ownerId=?').run(ownerId);
     this.db.prepare('DELETE FROM mac_request_links WHERE ownerId=?').run(ownerId);
@@ -322,43 +444,109 @@ export class MacDelivery {
     return { ownerId, requestId, matterId: matterId ?? undefined, taskId: taskId ?? undefined };
   }
 
-  private current(draft: Draft) {
-    return this.hooks.stamp(this.bindingOf(draft)) === draft.stamp;
+  private readable(draft: Draft) {
+    return this.hooks.visible(this.bindingOf(draft)) && contentVersion(draft.content) === draft.version;
   }
 
-  private move(draft: Draft, state: DeliveryState) {
-    return this.db.prepare('UPDATE mac_delivery_drafts SET state=?,updated=? WHERE id=? AND state=?')
-      .run(state, this.now(), draft.id, draft.state).changes === 1;
+  private current(draft: Draft) {
+    return this.readable(draft) && this.hooks.stamp(this.bindingOf(draft)) === draft.stamp;
+  }
+
+  private move(draft: Draft, state: DeliveryState, reason: EndReason | null = null, receipt?: InboxReceipt) {
+    return this.db.prepare(`UPDATE mac_delivery_drafts SET state=?,reason=?,updated=?,receiptAt=?
+      WHERE id=? AND ownerId=? AND state=? AND version=? AND stamp=? AND content=? AND reason IS ? AND receiptAt IS ?`)
+      .run(state, reason, this.now(), receipt?.received ?? draft.receiptAt, draft.id, draft.ownerId, draft.state,
+        draft.version, draft.stamp, draft.content, draft.reason, draft.receiptAt).changes === 1;
   }
 
   private settle(draft: Draft) {
     const receipt = this.matchingMessage(draft);
-    if (receipt || draft.state === 'sending') this.move(draft, receipt ? 'sent' : 'unknown');
-    return receipt;
+    if (receipt) return this.move(draft, 'sent', null, receipt) ? receipt : undefined;
+    if (draft.state === 'sending') this.move(draft, 'unknown');
+  }
+
+  private endWait(draft: Draft) {
+    // Preserve the unique index reservation even when no receipt can be found.
+    const receipt = this.matchingMessage(draft);
+    if (!receipt) return this.move(draft, 'unknown', 'unchecked');
+    return draft.state === 'sent' || this.move(draft, 'sent', null, receipt);
+  }
+
+  private latest(draft: Draft) {
+    const item = this.find(draft.ownerId, draft.id);
+    if (item && !item.reason && item.version === draft.version && item.content === draft.content &&
+        item.requestId === draft.requestId && item.taskId === draft.taskId && item.matterId === draft.matterId &&
+        item.entryId === draft.entryId && item.intent === 'simulate' && item.stamp === draft.stamp && this.current(item))
+      return item;
+  }
+
+  private preview(draft: Draft) {
+    const context = this.hooks.context?.(this.bindingOf(draft));
+    const { recipient, subject, body } = JSON.parse(draft.content) as Envelope;
+    return [context?.title || undefined, '仅限本机模拟，不会对外发送。', `模拟收件人 ${recipient}`,
+      `主题 ${subject}`, `草稿版本 ${draft.version.slice(0, 12)}`, '', body].filter(line => line !== undefined).join('\n');
+  }
+
+  private watchReceipt(draft: Draft) {
+    const { id, ownerId, matterId } = draft;
+    if (!this.decisions || this.receiptChecks.has(id) || !this.current(draft)) return;
+    // The original approval has been consumed. A later loss of the same receipt
+    // needs a fresh token, but re-entrant reads during publish must share one card.
+    const check = { ownerId, key: 'mac-receipt-check:' + id + ':' + randomUUID() };
+    this.receiptChecks.set(id, check);
+    const latest = () => {
+      if (this.receiptChecks.get(id) !== check) return;
+      const item = this.latest(draft);
+      if (item?.state === 'sent' && item.receiptAt === draft.receiptAt) return item;
+      this.receiptChecks.delete(id);
+    };
+    const finish = (stop: boolean) => {
+      const item = latest();
+      if (!item) throw Error('本次收件核对已失效。');
+      if (!this.matchingMessage(item)) {
+        if (!stop) return 'uncertain';
+        if (!this.move(item, 'unknown', 'unchecked')) throw Error('收件记录已变化，请刷新。');
+      }
+      this.receiptChecks.delete(id);
+      return 'resolved';
+    };
+    let registered = false;
+    try {
+      registered = !!this.decisions.publish({
+        ownerId, matterId: matterId ?? undefined, key: check.key, title: '核对模拟收件箱结果',
+        detail: '原回执与模拟收件箱的记录不再一致。核对只读取现有记录。\n' + this.preview(draft),
+        initialState: 'uncertain', choices: [], allowReject: false,
+        current: () => !!latest(),
+        resolve: () => { throw Error('只能核对已有收件记录。'); },
+        reconcile: () => finish(false),
+        stopChecking: () => { finish(true); },
+      });
+    } finally {
+      if (!registered && this.receiptChecks.get(id) === check) this.receiptChecks.delete(id);
+    }
   }
 
   private publish(draft: Draft) {
     const { ownerId, matterId, id, version } = draft;
     if (!this.current(draft)) return;
     const uncertain = draft.state === 'sending' || draft.state === 'unknown';
-    const latest = () => this.find(ownerId, id);
-    const { recipient, subject, body } = JSON.parse(draft.content) as Envelope;
+    const latest = () => this.latest(draft);
     return this.decisions?.publish({
       ownerId, matterId: matterId ?? undefined, key: 'mac-simulated-delivery:' + id,
       title: uncertain ? '核对模拟收件箱结果' : '确认投递到模拟收件箱',
-      detail: `模拟收件人 ${recipient}\n主题 ${subject}\n\n${body}`,
+      detail: this.preview(draft),
       ...(uncertain && { initialState: 'uncertain' as const }),
       choices: uncertain ? [] : [{ id: 'deliver', label: '投递到模拟收件箱' }], allowReject: !uncertain,
       current: () => {
         const item = latest();
-        return !!item && item.version === version && this.current(item) && ['review','sending','unknown'].includes(item.state);
+        return !!item && ['review','sending','unknown'].includes(item.state);
       },
       resolve: (response) => {
         const item = latest();
-        if (!item || item.state !== 'review' || item.version !== version || !this.current(item))
+        if (!item || item.state !== 'review')
           throw Error('投递请求已变化，请重新核对。');
         if (response.kind === 'reject') {
-          if (!this.move(item, 'cancelled')) throw Error('投递请求已处理。');
+          if (!this.move(item, 'cancelled', 'rejected')) throw Error('投递请求已处理。');
           this.hooks.changed();
           this.hooks.handlingFinished?.(this.bindingOf(item));
           return;
@@ -385,9 +573,16 @@ export class MacDelivery {
         }
         return 'uncertain';
       },
+      stopChecking: () => {
+        const item = latest();
+        if (!item || !['sending','unknown'].includes(item.state)) throw Error('核对请求已变化。');
+        if (!this.endWait(item)) throw Error('核对请求已处理。');
+        this.hooks.changed();
+        this.hooks.handlingFinished?.(this.bindingOf(item));
+      },
       reconcile: () => {
         const item = latest();
-        if (!item || !['sending','unknown'].includes(item.state) || !this.current(item)) return 'uncertain';
+        if (!item || !['sending','unknown'].includes(item.state)) return 'uncertain';
         const receipt = this.settle(item);
         this.hooks.changed();
         if (receipt) this.hooks.handlingFinished?.(this.bindingOf(item));

@@ -22,6 +22,7 @@ export interface PersonalDecision {
   allowSupplement?: boolean;
   state: 'pending' | 'submitting' | 'uncertain';
   canCheck: boolean;
+  canStopChecking?: boolean;
   canRevealProject?: boolean;
 }
 
@@ -110,6 +111,15 @@ export interface PersonalBoardActivity {
   label: string;
   detail?: string;
   reportId?: string;
+  local?: {
+    intent: 'draft' | 'simulate';
+    taskId?: string;
+    recipient: string;
+    body: string;
+    version: string;
+    receipt?: { id: string; received: number };
+    note: string;
+  };
 }
 
 export interface PersonalBoardDetailResult {
@@ -143,6 +153,7 @@ export type PersonalBoardRequest =
   | { op: 'decisionCount'; ownerId: string }
   | { op: 'decisions'; ownerId: string }
   | { op: 'resolveDecision'; ownerId: string; decisionId: string; token: string; response: PersonalDecisionResponse }
+  | { op: 'stopDecisionCheck'; ownerId: string; decisionId: string; token: string }
   | { op: 'checkDecision'; ownerId: string; decisionId: string; token: string }
   | { op: 'revealDecisionProject'; ownerId: string; decisionId: string; token: string }
   | ({ op: 'savedFile'; ownerId: string; itemId: string } & PersonalBoardReportFile)
@@ -158,6 +169,7 @@ export interface PersonalBoardResultMap {
   decisions: { decisions: PersonalDecision[] };
   resolveDecision: PersonalDecisionResult;
   checkDecision: PersonalDecisionResult;
+  stopDecisionCheck: PersonalDecisionResult;
   revealDecisionProject: PersonalDecisionResult;
   savedFile: PersonalBoardReportFileResult;
   reportFile: PersonalBoardReportFileResult;

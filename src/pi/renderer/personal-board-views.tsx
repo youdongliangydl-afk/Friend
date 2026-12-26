@@ -232,7 +232,7 @@ export function BoardDetailView({
               </section>
             </>
           )}
-          {!!data.activities?.length && <DeliveryActivities activities={data.activities} onOpenReport={onOpenReport} />}
+          {!!data.activities?.length && <DeliveryActivities activities={data.activities} executions={executions} onOpenReport={onOpenReport} />}
           {onOpenReport && !!data.reports?.length && (
             <section className="pi-board-block" aria-label="交付汇报">
               <h3>交付汇报</h3>

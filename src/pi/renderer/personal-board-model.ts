@@ -207,11 +207,17 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
     : [];
   const deliveries = Array.isArray(record.deliveries) ?
     record.deliveries.filter((value): value is DeliveryProgress => progressRecord(value,seen)) : [];
+  const validLocal = (local: PersonalBoardActivity['local']) => local === undefined || (!!local &&
+    (local.intent === 'draft' || local.intent === 'simulate') &&
+    (local.taskId === undefined || executions.some(execution => execution.taskId === local.taskId)) &&
+    typeof local.recipient === 'string' && typeof local.body === 'string' && typeof local.note === 'string' &&
+    typeof local.version === 'string' && /^[0-9a-f]{64}$/.test(local.version) &&
+    (local.receipt === undefined || (!!local.receipt && usableId(local.receipt.id) && Number.isFinite(local.receipt.received))));
   const activities = Array.isArray(record.activities) ?
     record.activities.filter((value): value is PersonalBoardActivity =>
       !!value && usableId(value.state) && Number.isFinite(value.at) && typeof value.label === 'string' &&
       (value.detail === undefined || typeof value.detail === 'string') &&
-      (value.reportId === undefined || usableId(value.reportId))) : [];
+      (value.reportId === undefined || usableId(value.reportId)) && validLocal(value.local)) : [];
   return {
     detail: {
       item: record.item, goal: record.goal, summary: record.summary, executions,

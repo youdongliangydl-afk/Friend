@@ -780,3 +780,45 @@ test('交接记录只允许打开同一事项内确实收到并可见的前置�
     assert.equal(parsed?.reports,undefined);
   }
 });
+
+test('local details show the associated execution, escaped draft and independently verified receipt', () => {
+  const activity = {
+    state: 'sent', at: 100, label: '模拟收件箱已回执', detail: '日报', local: {
+      intent: 'simulate' as const, taskId: 'writer', recipient: 'reader@friend.invalid',
+      body: '<正文>\n只在本机', version: 'a'.repeat(64), note: '已核实模拟收件人、主题和正文与本版草稿一致。',
+      receipt: { id: 'receipt-1', received: 99 },
+    },
+  };
+  const data = parseDetail(detail({
+    executions: [execution({ sessionId: 'work', taskId: 'writer', title: '准备日报' })],
+    activities: [activity, { ...activity, local: { ...activity.local, taskId: 'hidden', body: '隐藏正文' } }],
+  }))?.detail;
+  const html = renderToStaticMarkup(createElement(BoardDetailView, {
+    status: 'ready', refreshing: false, dropped: 0, message: '', data,
+    onBack: () => {}, onOpenThread: () => {}, onOpenFile: () => {}, onOpenReport: () => {},
+    onCloseSnapshot: () => {}, onRetry: () => {},
+  }));
+  assert.match(html, /关联分工.*准备日报/);
+  assert.match(html, /reader@friend.invalid/);
+  assert.match(html, /未对外发送/);
+  assert.match(html, /&lt;正文&gt;/);
+  assert.match(html, /版本 a{12}/);
+  assert.match(html, /回执 receipt-1/);
+  assert.doesNotMatch(html, /隐藏正文|查看回执/);
+});
+
+test('uncertain local simulation offers readback or ending the wait, never another approval', () => {
+  const card: PersonalDecision = {
+    id: 'decision', token: 'private-token', title: '本地投递', detail: '预览', choices: [],
+    state: 'uncertain', canCheck: true, canStopChecking: true,
+  };
+  const render = (decision: PersonalDecision) => renderToStaticMarkup(createElement(DecisionCards, {
+    decisions: [decision], submit: async () => ({ status: 'resolved' as const }),
+  }));
+  const html = render(card);
+  assert.match(html, /核对结果/);
+  assert.match(html, /结束等待/);
+  assert.match(html, /不会重发/);
+  assert.doesNotMatch(html, /提交决定|拒绝|private-token/);
+  assert.doesNotMatch(render({ ...card, canStopChecking: false }), /结束等待/);
+});

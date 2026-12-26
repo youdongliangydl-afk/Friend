@@ -742,3 +742,57 @@ test('交接记录只投影当前可见的同一事项、同一执行和同一�
   inputs[0].runId='another';
   assert.equal(transfers(),undefined);
 });
+
+test('a pending local decision keeps a delivered matter active without changing the underlying Work run', t => {
+  const h = setup(t);
+  h.state.matters.push(matter());
+  h.dispatch({ status: 'done', currentRunId: 'r', runs: [run('r', 'task-session', 'done')], updated: 30 });
+  let activities: PersonalBoardActivity[] = [
+    { at: 50, state: 'sent', label: '另一份已收件' },
+    { at: 40, state: 'review', label: '等待核对模拟投递', detail: '私密主题' },
+  ];
+  const service = new PersonalBoardService(h.store, {
+    enabled: () => true, snapshot: () => h.state, messages: () => [],
+    activities: (owner, id) => owner === 'owner' && id === 'm' ? activities : [],
+  });
+  const list = () => service.handle({ op: 'list', ownerId: 'owner' }).items;
+  assert.equal(list()[0].phase, 'active');
+  assert.equal(list()[0].statusLabel, '等待核对模拟投递');
+  assert.equal(list()[0].updated, 50);
+  assert.doesNotMatch(JSON.stringify(list()), /私密主题/);
+  const detail = service.handle({ op: 'detail', ownerId: 'owner', itemId: 'm' });
+  assert.equal(detail.executions.length, 1);
+  assert.equal(detail.executions[0].taskId, 't');
+  assert.equal(detail.activities?.[1].detail, '私密主题');
+  activities = [{ at: 60, state: 'unchecked', label: '已结束核对，结果不明' }];
+  assert.equal(list()[0].phase, 'closed');
+  assert.equal(h.state.tasks[0].status, 'done');
+  activities = [{ at: 70, state: 'sent', label: '模拟收件箱已回执' }];
+  assert.equal(list()[0].phase, 'done');
+});
+
+test('ending an uncertain wait requires live owner, exact token and explicit domain support', async t => {
+  const h = setup(t);
+  const panel = new PersonalDecisionService(id => id === 'owner');
+  const service = new PersonalBoardService(h.store, {
+    enabled: () => true, snapshot: () => h.state, messages: () => [],
+  }, panel);
+  let stopped = 0;
+  const registration = {
+    ownerId: 'owner', key: 'unrelated', title: '检查', detail: '', choices: [],
+    initialState: 'uncertain' as const, current: () => true,
+    resolve: () => assert.fail('must not resolve by replay'), reconcile: () => 'uncertain' as const,
+  };
+  const ordinary = panel.publish(registration)!;
+  const local = panel.publish({ ...registration, key: 'local', stopChecking: () => { stopped++; } })!;
+  const request = { op: 'stopDecisionCheck', ownerId: 'owner', decisionId: local.id, token: local.token } as const;
+  await assert.rejects(service.handle({ ...request, decisionId: ordinary.id, token: ordinary.token }));
+  await assert.rejects(service.handle({ ...request, ownerId: 'another' }));
+  await assert.rejects(service.handle({ ...request, token: 'stale' }));
+  assert.throws(() => service.handle({ ...request, draftId: 'new' }));
+  assert.equal(stopped, 0);
+  assert.equal((await service.handle(request)).status, 'resolved');
+  await assert.rejects(service.handle(request));
+  assert.equal(stopped, 1);
+  assert.equal(panel.count('owner'), 1);
+});

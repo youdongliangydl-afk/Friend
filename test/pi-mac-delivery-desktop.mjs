@@ -147,13 +147,46 @@ try {
     const detail = await decide('detail', { itemId });
     assert.equal(detail.item.phase, 'done');
     assert.equal(detail.item.executionCount, 0);
-    assert.equal(detail.activities.find(activity => activity.state === 'sent').reportId, reportId);
+    const activity = detail.activities.find(activity => activity.state === 'sent');
+    assert.equal(activity.reportId, reportId);
+    assert.equal(activity.local.version, receipt.version);
+    assert.equal(activity.local.receipt.id, receipt.id);
     await button(new RegExp('查看任务详情.*' + subjects.normal)).click();
-    await page.getByRole('region', { name: '电脑操作与本地代办', exact: true })
-      .getByRole('button', { name: '查看回执', exact: true }).click();
+    const history = page.getByRole('region', { name: '电脑操作与本地代办', exact: true });
+    await history.getByText(/仅限本机，未对外发送/).waitFor();
+    await history.getByText(new RegExp(receipt.id)).waitFor();
+    await history.getByText(/查看草稿全文/).click();
+    await history.getByText(preview, { exact: true }).waitFor();
+    await history.getByRole('button', { name: '查看回执', exact: true }).click();
     await page.getByText('模拟收件箱已收到草稿，已核对收件记录。', { exact: true }).waitFor();
     assert.equal(await page.locator('#msg-' + reportId).count(), 1);
     await capture('03-verified-inbox');
+  });
+
+  await inspect('运行中回执被替换，刷新恢复唯一只读核对卡，原记录恢复后仅核对一次', async () => {
+    const [original] = inbox();
+    const replace = content => dbRead(db => db.prepare('UPDATE mac_simulated_inbox SET content=? WHERE id=?')
+      .run(content, original.id));
+    replace('fixture: replaced receipt');
+    assert.equal((await decide('decisionCount')).count, 1);
+    const card = await singleCard();
+    assert.equal(card.state, 'uncertain');
+    assert.deepEqual(card.choices, []);
+    const detail = await decide('detail', { itemId });
+    assert.equal(detail.item.phase, 'active');
+    assert.equal(detail.activities[0].state, 'unknown');
+    assert.equal(detail.activities[0].local.receipt, undefined);
+    assert.equal((await singleCard()).token, card.token);
+    assert.equal((await reports(subjects.normal)).length, 0);
+    const ticket = { decisionId: card.id, token: card.token };
+    await assert.rejects(decide('resolveDecision', { ...ticket, response: { kind: 'choice', choiceId: 'deliver' } }));
+    assert.equal((await decide('checkDecision', ticket)).status, 'uncertain');
+    assert.equal(inbox()[0].content, 'fixture: replaced receipt');
+    replace(original.content);
+    assert.equal((await decide('checkDecision', ticket)).status, 'resolved');
+    assert.equal((await decide('decisionCount')).count, 0);
+    assert.deepEqual(inbox(), [original]);
+    assert.deepEqual((await reports(subjects.normal)).map(message => message.id), [reportId]);
   });
 
   await inspect('已送达重启后仍只有同一回执和同一份终报，旧卡无效', async () => {
@@ -192,8 +225,24 @@ try {
     const restored = await singleCard();
     assert.equal(restored.state, 'uncertain');
     assert.deepEqual(restored.choices, []);
+    assert.equal(restored.canStopChecking, true);
     assert.equal(inbox().length, 1);
     assert.equal((await reports(subjects.unknown)).length, 0);
+    await assert.rejects(decide('stopDecisionCheck', request));
+    await button(/Personal Agent.*待我处理 1/).click();
+    const pending = page.getByRole('region', { name: '待我处理 1', exact: true });
+    await pending.getByRole('button', { name: '核对结果', exact: true }).waitFor();
+    assert.equal(await pending.getByRole('radio').count(), 0);
+    await pending.getByRole('button', { name: '结束等待', exact: true }).click();
+    await eventually(async () => (await decide('decisionCount')).count === 0, '结束等待后仍有旧决定');
+    const closed = await decide('detail', { itemId: unknown });
+    assert.equal(closed.item.phase, 'closed');
+    assert.equal(closed.activities[0].state, 'unchecked');
+    assert.equal(closed.activities[0].local.receipt, undefined);
+    const endings = await reports(subjects.unknown);
+    assert.equal(endings.length, 1);
+    assert.match(endings[0].text, /结果仍不明/);
+    assert.equal(inbox().length, 1);
   });
 
   assert.deepEqual(endpoint.errors, []);
