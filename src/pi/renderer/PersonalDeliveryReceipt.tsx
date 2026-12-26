@@ -39,7 +39,10 @@ export function ReviewNotes({ report }: { report: PersonalDeliveryReport }) {
     if (!note?.trim()) return null;
     return (
       <details className="pia-delivery-disclosure pia-delivery-note" key={item.taskId}>
-        <summary>{report.items.length > 1 ? item.title + ' · ' : ''}查看原始说明（验收未通过）</summary>
+        <summary>
+          {report.items.length > 1 ? item.title + ' · ' : ''}
+          {item.status === 'failed' && item.failureEvidence === 'system' ? '查看服务错误原文' : '查看原始说明（验收未通过）'}
+        </summary>
         <p>{note}</p>
       </details>
     );

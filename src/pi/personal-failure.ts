@@ -15,7 +15,14 @@ function failureFact(item: PersonalDeliveryItem) {
  * Keep the actual verdict and write receipts separate from the original note.
  * When nothing was written, retain the explanation of missing inputs inline. */
 export function reviewPresentation(item: PersonalDeliveryItem, markdown = false) {
-  if (item.status !== 'failed' || item.failureEvidence === 'system') return { summary: item.summary };
+  if (item.status !== 'failed') return { summary: item.summary };
+  if (item.failureEvidence === 'system') {
+    // A provider payload can contain markup and can be truncated. Keep it as
+    // plain text in the disclosure. Never infer a retry or a verdict from it.
+    if (/^\s*(?:HTTP\s+)?[45]\d{2}\s*:\s*(?:\{|\[)/i.test(item.summary))
+      return { summary: '服务请求失败，这一步未能完成。', note: item.summary };
+    return { summary: item.summary };
+  }
   const fact = failureFact(item);
   if (fact && (item.effects?.length || item.failureEvidence === 'conflict' || item.failureEvidence === 'invalid'))
     return { summary: fact, note: item.summary };

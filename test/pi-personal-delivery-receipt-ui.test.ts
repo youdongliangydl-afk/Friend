@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../src/pi/personal-delivery';
 import type { Message, Task } from '../src/pi/shared';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
+import { reviewPresentation, taskResultSummary } from '../src/pi/personal-failure';
 import { unacceptedSteps } from '../src/pi/joint-delivery-result';
 import { personalConversation, personalDeliveryOutcome } from '../src/pi/personal-delivery';
 import { PersonalDeliveryReceipt, PersonalDeliveryTaskLinks, ReviewNotes } from '../src/pi/renderer/PersonalDeliveryReceipt';
@@ -69,6 +70,49 @@ test('failed report notes from an earlier version stay traceable without overrid
   assert.doesNotMatch(note, /<a | open=|当前版本待核对/);
   assert.deepEqual(reopen(), message);
   assert.equal(JSON.stringify(report), saved);
+});
+
+test('Personal keeps the HTTP response body out of the verdict and the bound task, with a collapsed plain-text trace', () => {
+  const { build, check, report } = fixture();
+  const raw = '422: {"message":"<a href=/details>bad request</a>"}';
+  build.status = 'failed';
+  build.failureEvidence = 'system';
+  build.summary = raw;
+  build.files = [];
+  build.effects = [{ kind:'write', path:'local-draft.txt' }];
+  check.status = 'failed';
+  check.failureEvidence = 'system';
+  check.summary = '独立测试未收到本版候选成果。';
+  const record = JSON.stringify(report);
+  const reopened = personalConversation([], { quietRequests: new Set(), reports:[JSON.parse(record)] }).messages;
+  assert.equal(reopened.length,1);
+  assert.match(reopened[0].text,/本次交付未完成[\s\S]+服务请求失败[\s\S]+独立测试未收到本版候选成果[\s\S]+已写入 local-draft.txt/);
+  assert.doesNotMatch(reopened[0].text,/422|bad request|<a/);
+  assert.equal(JSON.stringify(reopened[0].personalDelivery),record);
+  const notes = renderToStaticMarkup(createElement(ReviewNotes, {report}));
+  assert.match(notes,/查看服务错误原文/);
+  assert.match(notes,/422:[\s\S]+&lt;a/);
+  assert.doesNotMatch(notes,/<a | open=|独立测试未收到/);
+  const task = {
+    ...build, id:build.taskId, current:build.runId, authority:1, delegationId:report.delegationId,
+    personalDelivery:true, personalReview:{ ...build, authority:1, delegationId:report.delegationId },
+  } as unknown as Parameters<typeof taskResultSummary>[0];
+  assert.match(taskResultSummary(task),/服务请求失败/);
+  assert.equal(taskResultSummary({...task, current:'new',summary:'另一轮的结论'}),'另一轮的结论');
+  assert.equal(JSON.stringify(report),record);
+});
+
+test('Only a failed system response with a structured payload is collapsed', () => {
+  const {build} = fixture();
+  const failure = { ...build, status:'failed' as const, failureEvidence:'system' as const };
+  for (const summary of ['HTTP 503: {\n  "error":"busy"\n}', '400: [{"message":"invalid"}]', ' 502: {"error":']) {
+    assert.equal(reviewPresentation({...failure,summary}).note,summary);
+    assert.equal(reviewPresentation({...build,summary}).summary,summary);
+    assert.doesNotMatch(reviewPresentation({...failure,failureEvidence:'review',summary}).summary,/服务请求失败/);
+  }
+  for (const summary of ['本次缺少指定文件，请核对项目位置。','服务返回 503，请稍后查看。','版本 422: {"field":4}','当前执行状态仍需核对。','422: 请先检查文件名。']) {
+    assert.deepEqual(reviewPresentation({...failure,summary}),{summary});
+  }
 });
 
 for (const failedRole of ['build', 'check'] as const) test(
