@@ -6,9 +6,10 @@ import { sha256, verifySource } from '../scripts/pi-runtime.mjs';
 import { deferred, eventually, fixture, isolatedApp, repo, textOf, tool, userTexts } from './pi-desktop-fixture.mjs';
 
 const probe = process.argv.includes('--observe');
+const named = process.argv.includes('--named');
 const beforeAnswer = probe ? 2 : 1;
 const output = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo,'output','playwright'),
-  probe ? 'existing-matter-observation' : 'existing-matter-resume');
+  named ? 'existing-matter-named' : probe ? 'existing-matter-observation' : 'existing-matter-resume');
 if (existsSync(output)) throw Error('Choose an unused evidence directory.');
 mkdirSync(output,{recursive:true,mode:0o700});
 const proof = {
@@ -17,7 +18,8 @@ const proof = {
 };
 
 const title = '本周活动安排', goal = '核对这周的活动安排。';
-const prompt = '帮我确定这周的活动安排，核对场地数量后告诉我。';
+const prompt = named ? '请在合成会务项目中帮我确定这周的活动安排，核对场地数量后告诉我。' :
+  '帮我确定这周的活动安排，核对场地数量后告诉我。';
 const question = '人数按哪一档？', options = ['十人','二十人'], answer = options[1];
 const final = '按二十人档估算，建议安排两场活动。';
 const callId = 'existing_matter_question';
@@ -64,7 +66,10 @@ function modelReply(body,index) {
       assert.match(JSON.stringify(last.content),/\[\]/);
       proof.checks.push('提问前只查看能力目录，未运行任何已保存的能力');
     }
-    assert.equal(latest.selectedProject,undefined,'the single matter project should be the only project authority');
+    if (named) {
+      assert.equal(latest.selectedProject?.path,workspace);
+      proof.checks.push('包含「项目」后缀的唯一已选目录没有触发第二次项目选择');
+    } else assert.equal(latest.selectedProject,undefined,'the single matter project should be the only project authority');
     assert.equal(latest.defaultProject,undefined);
     proof.modelRequests.push({stage:'initial',matterId,project:workspace});
     return tool('ask_user',{question,options},callId);

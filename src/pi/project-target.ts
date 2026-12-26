@@ -282,7 +282,11 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
       '(?:(?:项目|仓库|代码库|目录)(?:里|中|内)?|里|中|内)(?:的|[\\s，,]|(?=读取|核对|检查|修改|更新|导出|处理|生成|整理)|$)',
       'iu',
     );
-    return { english, action, container };
+    const positioned = new RegExp(
+      `(?:^|[，,、：:\\s])(?:请\\s*)?(?:在|到|切到|切换到|使用|选用)\\s*(${literal})\\s*` +
+      '(?:项目|目录|代码库|仓库)?[里中内](?![里中内]|\\s*(?:以及|和|与|或|、))', 'iu',
+    );
+    return { english, action, container, positioned };
   });
   const authored = input.replace(/```[\s\S]*?(?:```|$)/gu, '').replace(/^\s*>.*$/gmu, '');
   const targets = new Map<string, string>();
@@ -335,8 +339,20 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
       }
 
       const at = namedLocation.exec(unquoted);
-      const coordinated = at?.[1].trim().split(/\s*(?:以及|和|与|或|、)\s*/u);
-      if (at && coordinated && coordinated.length > 1 && !at[1].includes(quoteMask) && !matchingProjects(at[1].trim(), candidates).length) {
+      // In “在星火项目中…” the location parser consumes 项目 as a classifier.
+      // Preserve it as a possible literal suffix regardless of the next verb.
+      // If both directories are available they are distinct user choices.
+      const suffix = at?.[2].match(/^(项目|目录|代码库|仓库)[里中内]$/u)?.[1];
+      const literal = at && suffix && !at[1].includes(quoteMask) ? (at[1] + suffix).trim() : undefined;
+      // The first 中 can also be inside a longer name such as “星火项目中心”.
+      // Keep all exact readings ending at the furthest matched position.
+      const positions = literal && at ? known.flatMap(({ positioned }) => {
+        const match = positioned.exec(unquoted);
+        return match?.index === at.index ? [match] : [];
+      }) : [];
+      const end = positions.reduce((max, match) => Math.max(max, match[0].length),0);
+      const coordinated = (literal ?? at?.[1])?.trim().split(/\s*(?:以及|和|与|或|、)\s*/u);
+      if (at && !end && coordinated && coordinated.length > 1 && !at[1].includes(quoteMask) && !matchingProjects(at[1].trim(), candidates).length) {
         for (const name of coordinated) {
           const withoutPosition = name.replace(/[里中内]$/u, '').trim();
           const simple = withoutPosition.replace(/\s*(?:项目|目录|代码库|仓库)$/u, '').trim();
@@ -349,8 +365,10 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
       // plausible literal is retained when the classifier is also part of a name.
       const matches = known.flatMap(({ action, container }) => [action.exec(unquoted), container.exec(unquoted)])
         .filter((match) => match !== null).sort((left, right) => left.index - right.index);
-      if (matches.length) {
-        for (const match of matches) add(match[1]);
+      if (matches.length || end) {
+        for (const match of positions) if (match[0].length === end) add(match[1]);
+        for (const match of matches)
+          if (!end || match.index !== at?.index || match[0].length >= end) add(match[1]);
         continue;
       }
       const object = objectLocation.exec(unquoted)?.[1];

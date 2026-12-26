@@ -265,6 +265,58 @@ test('a classifier shared with an exact directory name requires a choice unless 
   assert.deepEqual(authoredProjectTargets('在小账本.csv里核对订单', candidates), []);
 });
 
+test('literal classifier suffixes survive location wording even when the next verb varies', () => {
+  for (const suffix of ['项目','仓库','代码库','目录']) {
+    const short = '远行', full = short+suffix;
+    const a={path:'/a/'+short}, b={path:'/b/'+full};
+    for (const position of ['里','中','内']) {
+      const text='请在'+full+position+'委托一次复查。';
+      assert.deepEqual(authoredProjectTargets(text,[b]),[full]);
+      assert.deepEqual(authoredProjectTargets(text,[a]),[short]);
+      assert.deepEqual(new Set(authoredProjectTargets(text,[a,b])),new Set([short,full]));
+      assert.deepEqual(authoredProjectTargets('在「'+full+'」'+position+'委托一次复查。',[a,b]),[full]);
+      assert.deepEqual(authoredProjectTargets('例如'+text,[a,b]),[]);
+      assert.deepEqual(authoredProjectTargets('将「'+text+'」译为英文。',[a,b]),[]);
+    }
+  }
+});
+
+test('an internal classifier and location syllable cannot mask a longer exact directory',()=>{
+  const candidates=['清点','清点项目','清点项目中心','清点项目中台'].map(name=>({path:'/demo/'+name}));
+  assert.deepEqual(authoredProjectTargets('请在清点项目中心里核对数据',candidates),['清点项目中心']);
+  assert.deepEqual(authoredProjectTargets('在清点项目中台中委托分工',candidates),['清点项目中台']);
+  assert.deepEqual(authoredProjectTargets('在清点项目中台中委托分工，在未知项目里核对数据',candidates),['清点项目中台','未知']);
+});
+
+test('a single selected matter directory keeps its complete name before dispatch',async t=>{
+  const f=fixture(t);
+  const directory=f.path('文稿项目');
+  f.permitted.add(directory);
+  f.collaborative.add(directory);
+  const matterId=f.manager.createMatter({ type:'createMatter',id:f.owner.id,requestId:randomUUID(),title:'核对稿件',
+    goal:'检查稿件',projects:[directory],files:[],dispatch:false });
+  const input=f.input('请在文稿项目中委托一个分工，核对文稿。',{matterId});
+  assert.equal(f.cards.size,0);
+  assert.equal(f.sends.length,1);
+  f.consume(input);
+  const worker=await f.create({projectIndex:1,matterId});
+  assert.equal(f.host.catalog.get(worker.sessionId!).workspace,directory);
+});
+
+test('an exact classifier suffix can conflict with a shorter authorized name and never selects it by default',async t=>{
+  const f=fixture(t);
+  const directories=[f.path('星火'),f.path('星火项目')];
+  for (const path of directories) {
+    f.collaborative.add(path);
+    f.permitted.add(path);
+  }
+  f.input('请在星火项目中委托一次复查。');
+  assert.equal(f.sends.length,0);
+  assert.equal(f.cards.size,1);
+  const [card]=f.cards.values();
+  assert.deepEqual(new Set(card.choices.map(item=>item.detail)),new Set(directories));
+});
+
 test('a whole statement or file name is not a new project choice and can be corrected without a user response',async(t)=>{
   const f=fixture(t);
   const clause='小组活动周五开始。请看《场地往来.md》，整理一份《周五安排.md》';
