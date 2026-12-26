@@ -78,7 +78,7 @@ try {
     page.cleanup();
   }
   const empty = pages.flatMap((text, index) => (text.trim() ? [] : [String(index + 1)])).slice(0, 8);
-  if (process.platform === 'darwin' && empty.length && bytes.length <= 32 * 1024 * 1024) {
+  if (!process.argv.includes('--text-only') && process.platform === 'darwin' && empty.length && bytes.length <= 32 * 1024 * 1024) {
     const binary = fileURLToPath(new URL('./doro-ocr', import.meta.url));
     const startedAt = Date.now();
     const remaining = () => OCR_BUDGET_MS - (Date.now() - startedAt);

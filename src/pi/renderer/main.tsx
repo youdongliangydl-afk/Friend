@@ -1,4 +1,5 @@
 import { WorkDeliveryEditor, workDeliveryPlan } from './DeliveryProgressView';
+import { attachmentProject, mergeDraftPaths } from './mention-options';
 import { FriendMark } from './FriendMark';
 import { restoreBrandPreferences } from './brand-storage';
 import { CapabilityDock } from './CapabilityDock';
@@ -1614,6 +1615,22 @@ function App() {
         });
     }, 180);
   }
+  // Personal keeps its conversation across project switches. Never retarget
+  // unsent @ references to same-named files in the newly selected project.
+  const assistantFileRoot = useRef<{id: string; root: string} | undefined>(undefined);
+  const assistantDraft = snapshot?.assistantId && views[snapshot.assistantId]?.session;
+  const projectRoot = assistantDraft ? attachmentProject(assistantDraft) : undefined;
+  useLayoutEffect(() => {
+    const id = snapshot?.assistantId;
+    if (!id || !projectRoot) return;
+    const prior = assistantFileRoot.current;
+    assistantFileRoot.current = {id, root: projectRoot};
+    if (prior?.id !== id || prior.root === projectRoot) return;
+    const refs = attachments[id]?.filter(path => !path.startsWith('/'));
+    if (!refs?.length) return;
+    setRestoredAttachments(a => ({...a, [id]: [...new Set([...(a[id] ?? []), ...refs])]}));
+    setAttachments(a => ({...a, [id]: (a[id] ?? []).filter(path => !refs.includes(path))}));
+  }, [snapshot?.assistantId, projectRoot, attachments]);
   useEffect(() => {
     const ids = new Set([...Object.keys(restoredAttachments), ...Object.keys(attachments)]);
     const all = Object.fromEntries(
@@ -1625,8 +1642,10 @@ function App() {
         .filter(([, paths]) => paths.length),
     );
     const restoredOnly = Object.fromEntries(
+      // A relative @ reference has no independently picked file identity. Leave
+      // it pending until the person reselects the original or removes the chip.
       Object.entries(restoredAttachments)
-        .map(([id, paths]): [string, string[]] => [id, [...new Set(paths)]])
+        .map(([id, paths]): [string, string[]] => [id, [...new Set(paths.filter(p => p.startsWith('/')))]])
         .filter(([, paths]) => paths.length),
     );
     saveRecord(ATTACHMENT_CACHE, all);
@@ -1709,6 +1728,7 @@ function App() {
       text,
       mode,
       attachments: paths,
+      ...(paths.some(p => !p.startsWith('/')) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
       replyTo,
       taskId: isMatter ? undefined : (delivery?.taskId ?? reference),
       fileRef: delivery?.file,
@@ -2768,7 +2788,7 @@ function App() {
                 return next;
               });
               if (paths.length)
-                setAttachments((a) => ({ ...a, [id]: [...new Set([...(a[id] || []), ...paths])] }));
+                setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), ...paths]) }));
             }}
             focusVersion={!side && finder?.id === id ? 0 : focusVersions[id] || 0}
             onSend={(text, mode, paths) => send(id, text, mode, paths, workExecution)}

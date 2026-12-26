@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Profile, Settings, Task } from '../src/pi/shared';
 import { draftDelivery, type MatterGroup } from '../src/pi/renderer/assistant-desk';
-import { mentionOptions, type MentionOption } from '../src/pi/renderer/mention-options';
+import { attachmentProject, mergeDraftPaths, mentionOptions, type MentionOption } from '../src/pi/renderer/mention-options';
 
 function makeProfile(id: string, patch: Partial<Profile> = {}): Profile {
   return { id, model: 'model-' + id, baseUrl: 'http://localhost', locked: false, active: false, ...patch };
@@ -530,4 +530,19 @@ test('filesOnly 或 query 带 / 时只返回项目文件/目录，并支持文�
     rootFolder.map((option) => option.label),
     ['src/pi/', 'src/other.ts'],
   );
+});
+
+test('draft merges native selection and @ reference only for the literal project path', () => {
+  const work = attachmentProject({kind:'chat', workspace:'/x/A', delegationRoot:'/x/B'});
+  const personal = attachmentProject({kind:'assistant', workspace:'/x/A', delegationRoot:'/x/B'});
+  assert.equal(work,'/x/A');
+  assert.equal(personal,'/x/B');
+  const file = 'src/方案.md', first = '/x/A/' + file, second = '/x/B/' + file;
+  assert.deepEqual(mergeDraftPaths(work,[file,first,second]), [first,second]);
+  assert.deepEqual(mergeDraftPaths(work,[first,second,file]), [first,second]);
+  assert.deepEqual(mergeDraftPaths(personal,[file,first,second]), [second,first]);
+  assert.deepEqual(mergeDraftPaths(work,[file,file]),[file]);
+  assert.deepEqual(mergeDraftPaths('/',[file,'/' + file]),['/' + file]);
+  const literals = ['src/plan.md','src/Plan.md','src/../plan.md','./plan.md','plan.md','/x/A/src/../plan.md'];
+  assert.deepEqual(mergeDraftPaths(work,literals),literals);
 });

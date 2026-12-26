@@ -50,6 +50,10 @@ const requestLead = /^(?:(?:请(?:你|帮我)?|麻烦(?:你|帮我)?|帮我|本�
 const readOnlyRequest = /^(?:(?:保持|全程|以|只能|只允许)?只读(?:$|\s|方式|模式|访问|查看|核对|检查|读取|原始资料)|read[- ]only\b)/iu;
 const noFileWrite = /^(?:不要|不得|不必|无需|不用|不许|不允许|禁止|别|勿|暂不|不需要|不(?=写|改|修改|落盘))\s*(?:落盘|(?:写(?:入|进|到|回)?|改(?:动)?|修改|创建|新建|生成|保存|另存|输出)(?:或(?:修改|新建|保存))?\s*(?:(?:任何|现有|项目|源|原有|原始)\s*)?(?:文件|目录|磁盘|代码|文档|原件))|^(?:do not|don't)\s+(?:write|modify|create|save)\s+(?:(?:any|project)\s+)?files?\b/iu;
 const chatReplyRequest = /^(?:(?:结果|结论|答案)\s*)?(?:(?:只|仅|直接)(?:需要|需|要)?\s*(?:在(?:聊天|对话|这里|这儿|此处)(?:里|中|内)?\s*(?:回|答|说|给|列|贴|告诉)|回复|回答|回我|答复)|(?:直接\s*)?(?:回|回复|答复|贴|列)(?:在|到)(?:这里|这儿|对话里|聊天里)|(?:only\s+reply|reply\s+only)\b)/iu;
+const chatAnswerSuffices = /^(?:(?:结果|结论|答案)\s*)?在(?:聊天|对话|这里|这儿|此处)(?:里|中|内)?\s*(?:回复|回答|回我|答复|告诉我|给我|列出|说)[\s\S]*(?:即可|就行|就好|就可以)(?:了)?$/u;
+// A short chat acknowledgement can coexist with a requested file. Do not
+// infer read-only from that acknowledgement, or infer a write permission.
+const possibleFileWork = /(?:写入|写到|写成|写进|写回|保存|另存|存成|存为|存到|存回|生成|导出|输出到|新建|创建|制作|编辑|更新|修改|追加|落盘|文件名|文件路径)/u;
 const fileSuffix = /\.[a-z][a-z0-9]{0,11}$/iu;
 const fileTarget = /(?:\uFFFC|\.[a-z][a-z0-9]{0,11}(?![a-z0-9_.-])|(?:文件|文档|代码|目录|磁盘|原处)(?:$|\s|在|里|中|内|下|的|\uFFFD)|\b(?:file|document|project root)\s*$)/iu;
 const directWrite = /^(?:直接\s*)?(?:写到|写入|写进|写成|写回|保存|另存|存到|存回|存为|输出到|导出到|新建|创建|生成|编辑|修改|更新|追加|(?:save|write)\s+(?:(?:as|to)\s+)?|(?:create|edit|update)\s+)(?!\s*[了过的])\s*(.+)$/iu;
@@ -64,16 +68,23 @@ export function projectReplyMode(input: string): 'reply' | 'files' | undefined {
     .replace(fileQuotes, quoted => fileSuffix.test(quoted.slice(1, -1)) ? '\uFFFC' : '\uFFFD');
   if (uncertainRequest.test(prose)) return;
   let reply = false;
+  let chatOnly = false;
   let files = false;
   for (const part of prose.split(/[，,。!！；;\r\n]|\.(?=\s|$)/u)) {
     const clause = part.trim().replace(requestLead, '');
     if (/^(?:正文|内容|原文|材料)(?:为|是|如下|[:：])/u.test(clause)) break;
     reply ||= readOnlyRequest.test(clause) || noFileWrite.test(clause) || chatReplyRequest.test(clause);
+    chatOnly ||= chatAnswerSuffices.test(clause);
     const target = (directWrite.exec(clause) ?? writeResult.exec(clause))?.[1];
     files ||= /^(?:直接\s*)?落盘(?:保存)?$/u.test(clause) || (!!target && fileTarget.test(target));
   }
   if (reply !== files) return reply ? 'reply' : 'files';
+  if (!files && chatOnly && !possibleFileWork.test(prose)) return 'reply';
 }
+
+// Without a word boundary a Chinese location or a second filename can be
+// captured as part of the input. Let Work resolve such prose in context.
+const uncertainSourceName = /(?:项目|目录|文件夹|仓库|工作区)(?:里|中|内|下)的|\.[a-z][a-z0-9]{0,11}(?:里|中|内|的|按|生成|整理|写|做|统计|汇总|提取|分析)/iu;
 
 // Restrict automatic checks to a required, named project input. A quoted
 // example, an output, an optional fallback or a path inferred by the model
@@ -87,6 +98,7 @@ export function requestedSourceFiles(input: string, goal: string, outputs: reado
   const names = /(?:把|将|根据|依据|基于|读取|核对|分析|整理|处理|使用|对照|从|项目(?:里|中|内)的|按同目录下|改用)\s*[《「“'"`]?((?:[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,78}\/){0,6}[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,118}\.(?:csv|tsv|json|jsonl|xlsx|md|txt|docx|pdf))[》」”'"`]?(?=$|[\s,，。；、]|里|中|内|的|按|生成|整理|写|做|统计|汇总|提取|分析)/giu;
   for (const match of source.matchAll(names)) {
     const name = match[1];
+    if (uncertainSourceName.test(name) && match[0].match(fileQuotes)?.[0]?.slice(1,-1) !== name) continue;
     if (!safeReadTargetPath(name) || !normalizedGoal.includes(name) || name.split('/').some(p=>p.toLowerCase()==='node_modules') ||
         outputs.some((out)=>out.normalize('NFC') === name) ||
         /(?:写到|写入|输出到|保存到|放到|生成到)[^，,。]{0,120}$/u.test(source.slice(0,match.index)) ||

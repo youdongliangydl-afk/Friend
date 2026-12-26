@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, DragEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Mode, Permission, Session, Settings, View } from '../shared';
-import { mentionOptions, type MentionOption } from './mention-options';
+import { attachmentProject, mergeDraftPaths, mentionOptions, type MentionOption } from './mention-options';
 import { MentionPicker } from './MentionPicker';
 import { conversationChoices } from './conversation-excerpt';
 import { ConversationExcerpt } from './ConversationExcerpt';
@@ -133,6 +133,7 @@ export function Composer({
   const composing = useRef(false);
   const caretRef = useRef(0);
   const session = view.session;
+  const fileProject = attachmentProject(session);
   const voiceDrafts = useRef(new Set<string>());
   useEffect(() => {
     if (!draft.trim()) voiceDrafts.current.delete(session.id);
@@ -692,7 +693,7 @@ export function Composer({
     return () => {
       valid = false;
     };
-  }, [session.id, mentionOpen, mentionDir]);
+  }, [session.id, fileProject, mentionOpen, mentionDir]);
   useEffect(() => {
     if (!mentionOpen) return;
     function close(event: MouseEvent) {
@@ -710,7 +711,7 @@ export function Composer({
   function attach(paths: string[]) {
     if (!paths.length) return;
     setAttachments((current) => {
-      const next = [...new Set([...current, ...paths])];
+      const next = mergeDraftPaths(fileProject, [...current, ...paths]);
       if (new Set([...restoredAttachments, ...next]).size > 20) {
         queueMicrotask(() => setError('最多添加 20 份附件。'));
         return current;
@@ -749,11 +750,13 @@ export function Composer({
   }
   function paste(files: File[]) {
     void collect(async () => {
-      if (new Set([...attachments, ...restoredAttachments]).size + files.length > 20)
+      const inputs = files.map(file => ({file, selected: window.friendPi.filePath(file)}));
+      const selectedPaths = inputs.flatMap(({selected}) => selected ? [selected] : []);
+      const count = mergeDraftPaths(fileProject, [...attachments, ...selectedPaths]).length;
+      if (count + restoredAttachments.length + inputs.length - selectedPaths.length > 20)
         throw Error('最多添加 20 份附件。');
       const paths: string[] = [];
-      for (const file of files) {
-        const selected = window.friendPi.filePath(file);
+      for (const {file, selected} of inputs) {
         if (selected) {
           paths.push(selected);
           continue;

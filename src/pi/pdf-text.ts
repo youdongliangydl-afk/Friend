@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 interface PdfTextOutput {
   ok: boolean;
@@ -12,17 +13,18 @@ interface PdfTextOutput {
 function defaultWorkerPath(): string {
   if (process.env.FRIEND_PDF_TEXT_WORKER) return process.env.FRIEND_PDF_TEXT_WORKER;
   if (typeof __dirname === 'string') return join(__dirname, 'pdf-text.mjs');
-  throw new Error('当前构建缺少 PDF 文本提取组件。');
+  return fileURLToPath(new URL('./pdf-text.mjs', import.meta.url));
 }
 
 /** Read the text layer of a PDF through the bundled Node helper. Synchronous by design. */
-export function extractPdfText(bytes: Buffer, workerPath = defaultWorkerPath()): {
+export function extractPdfText(bytes: Buffer, workerPath = defaultWorkerPath(), options: { textOnly?: boolean } = {}): {
   pageCount: number;
   pages: string[];
 } {
   let output: string;
   try {
-    output = execFileSync(process.execPath, [workerPath], {
+    const args = options.textOnly ? [workerPath, '--text-only'] : [workerPath];
+    output = execFileSync(process.execPath, args, {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
       input: bytes,
       encoding: 'utf8',

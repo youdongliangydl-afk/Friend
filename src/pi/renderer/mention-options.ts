@@ -1,4 +1,4 @@
-import type { Settings, Task } from '../shared';
+import type { Session, Settings, Task } from '../shared';
 import { getAgentProfiles } from '../agent-profiles';
 import { delegationProfile } from '../delegation-profile';
 import { draftDelivery, matterLabel, type MatterGroup } from './assistant-desk';
@@ -11,6 +11,24 @@ export type MentionOption = {
   kind: 'file' | 'agent' | 'skill' | 'matter' | 'task' | 'delivery' | 'local' | 'conversation';
   value: string;
 };
+
+export function attachmentProject(s: Pick<Session, 'kind' | 'workspace' | 'delegationRoot'>) {
+  return (s.kind === 'assistant' && s.delegationRoot) || s.workspace;
+}
+
+// Match only literal project references. A basename, a case-folded name or
+// an unverified relative traversal is not evidence that two files are equal.
+// Never synthesize an absolute pick: only the native picker can approve it.
+export function mergeDraftPaths(project: string, paths: readonly string[]) {
+  const keep = new Map<string, string>();
+  for (const path of paths) {
+    const absolute = path.startsWith('/');
+    const key = absolute || !path || path.split('/').some(p => !p || p === '.' || p === '..')
+      ? path : project.replace(/\/$/, '') + '/' + path;
+    if (!keep.has(key) || absolute) keep.set(key, path);
+  }
+  return [...keep.values()];
+}
 
 const FILE_LIMIT = 8;
 const GROUP_LIMIT = 5;

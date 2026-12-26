@@ -2426,15 +2426,34 @@ export class Manager implements HostExtension {
     const { project, authored, requestId, approved } = this.projectAuthority(owner);
     if (authored && args.agentMode !== 'create' && documentAssignment(authored,args.deliverables))
       throw Error('普通文档使用 outputPaths 逐字指定本人要求的交付路径。请去掉用于开发分工的 deliverables 和 verificationGoal。');
-    const candidate = project?.selected ?? project?.candidates.find(c => c.source==='default' && c.path===project.defaultPath);
-    if (!this.decisionService || !project || !requestId || !authored || !candidate ||
-        project.matterId || args.matterId || args.projectIndex !== undefined || args.dependsOn !== undefined ||
+    if (!this.decisionService || !project || !requestId || !authored || args.dependsOn !== undefined ||
         args.agentMode === 'create' || args.deliverables !== undefined || args.verificationGoal !== undefined ||
         this.host.view(owner.id).messages.find(m=>m.id===this.host.currentUserEntryId(owner.id))?.materials?.length)
       return this.create(args);
     const goal = text(args.goal);
     const sources = requestedSourceFiles(authored,goal,declaredOutputs(args.outputPaths,authored));
     if (!sources.length) return this.create(args);
+    // Resolve a bound matter against its own project list, never the assistant's default.
+    // A tool argument alone cannot select a different matter for this metadata lookup.
+    const binding = project.matterId ? this.matters.binding(requestId) : undefined;
+    if (project.matterId && (binding?.owner !== owner.id || binding.matterId !== project.matterId ||
+        binding.scope.references.length || JSON.stringify(binding.scope.projects) !== JSON.stringify(project.matterProjects)))
+      return this.create(args);
+    const sourceProject = (request:ProjectRequest) => {
+      if (!request.matterId) {
+        if (args.matterId !== undefined || args.projectIndex !== undefined) return;
+        return request.selected ?? request.candidates.find(c=>c.source==='default' && c.path===request.defaultPath);
+      }
+      const paths = request.matterProjects;
+      if (!paths?.length || (args.matterId !== undefined && args.matterId !== request.matterId)) return;
+      const index = args.projectIndex;
+      if (index !== undefined && (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 1 || index > paths.length)) return;
+      const path = index !== undefined ? paths[index-1] : request.selected?.path ?? (paths.length === 1 ? paths[0] : undefined);
+      if (!path || (request.selected && request.selected.path !== path)) return;
+      return request.candidates.find(c=>c.source==='matter' && c.path===path);
+    };
+    const candidate = sourceProject(project);
+    if (!candidate) return this.create(args);
     // A directory scan may yield to a newer message, stop, project replacement or revocation.
     // Check the original grant on both sides of every await and again at admission.
     const check = () => {
@@ -2447,8 +2466,9 @@ export class Manager implements HostExtension {
           live.requestId !== requestId || live.authored !== authored || !live.project ||
           live.project.status !== (approved ? 'committing' : 'ready') ||
           live.project.inputDigest !== projectInputDigest(authored) ||
-          (live.project.selected?.path ?? live.project.defaultPath) !== candidate.path ||
-          live.project.revoked?.includes(candidate.path) || !this.projectCandidateCurrent(stored,candidate,project.matterProjects))
+          live.project.matterId !== project.matterId || sourceProject(live.project)?.path !== candidate.path ||
+          (project.matterId && JSON.stringify(live.project.matterProjects) !== JSON.stringify(project.matterProjects)) ||
+          live.project.revoked?.includes(candidate.path) || !this.projectCandidateCurrent(stored,candidate,live.project.matterProjects))
         throw Error('原交办或项目授权已变化，未启动任务。');
     };
     check();

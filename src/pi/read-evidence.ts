@@ -1,6 +1,6 @@
 import { parseCheckpoint } from './ptc-receipt';
 import { createHash } from 'node:crypto';
-import type { Message } from './shared';
+import { documentPreviewKind, type Message } from './shared';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 
 type Receipt = {
@@ -9,6 +9,7 @@ type Receipt = {
   size: number;
   offset: 0;
   content: string;
+  extracted?: true;
 };
 
 type Evidence = Receipt & { toolCallId: string };
@@ -32,8 +33,8 @@ function singleText(content: unknown): string | undefined {
   return part.text;
 }
 
-/** Parse only a complete, unpaginated read receipt with no extra fields. */
-function parseReceipt(text: string): Receipt | undefined {
+/** Only coverage can accept a text projection. It must never qualify for plain-byte compaction. */
+function parseReceipt(text: string, allowExtracted = false): Receipt | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -42,14 +43,18 @@ function parseReceipt(text: string): Receipt | undefined {
   }
   const parsed = record(value);
   if (!parsed) return undefined;
-  if (Object.keys(parsed).length !== RECEIPT_KEYS.length) return undefined;
+  const document = allowExtracted ? record(parsed.documentText) : undefined;
+  if (Object.keys(parsed).length !== RECEIPT_KEYS.length + (document ? 1 : 0)) return undefined;
   if (!RECEIPT_KEYS.every((key) => Object.prototype.hasOwnProperty.call(parsed, key))) return undefined;
   const { path, sha256, size, offset, content } = parsed;
   if (typeof path !== 'string' || !path || typeof sha256 !== 'string' || !SHA256.test(sha256)) return undefined;
   if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined;
   if (offset !== 0) return undefined;
   if (typeof content !== 'string') return undefined;
-  return { path, sha256, size, offset: 0, content };
+  if (document && (Object.keys(document).length !== 2 || !document.kind ||
+    documentPreviewKind(path) !== document.kind || !content ||
+    createHash('sha256').update(content).digest('hex') !== document.sha256)) return undefined;
+  return { path, sha256, size, offset: 0, content, ...(document && { extracted: true as const }) };
 }
 
 /** Success must be verified by details.status=ok and must not contradict the receipt text. */
@@ -175,30 +180,25 @@ export function compactReadEvidence(messages: AgentMessage[], scope?: readonly s
 export function readCoverage(messages: readonly Message[], replyId: string, paths: readonly string[]) {
   const end = messages.findIndex((m) => m.role === 'assistant' && m.entryId === replyId);
   if (end < 0) return;
-  const last = new Map<string, boolean>();
+  const last = new Map<string, 'complete' | 'extracted' | 'unconfirmed'>();
   for (let i = end - 1; i >= 0; i--) {
     const step = messages[i];
     if (step.role === 'user') {
-      const complete = paths.filter((path) => last.get(path));
-      return { complete, unconfirmed: paths.filter((path) => !last.get(path)) };
+      const complete = paths.filter((path) => last.get(path) === 'complete');
+      const extracted = paths.filter((path) => last.get(path) === 'extracted');
+      const unconfirmed = paths.filter((path) => !last.has(path) || last.get(path) === 'unconfirmed');
+      return { complete, ...(extracted.length && { extracted }), unconfirmed };
     }
     if (step.role !== 'tool' || step.tool !== 'read') continue;
     const path = step.file ?? step.targetPath;
     if (!path || !paths.includes(path) || last.has(path)) continue;
-    const item = parseReceipt(step.text);
-    last.set(
-      path,
-      !!item &&
-        !step.priorWorkspace &&
-        !step.error &&
-        !step.running &&
-        !step.truncated &&
-        step.outcome === 'ok' &&
-        item.path === path &&
-        step.hash === item.sha256 &&
-        Buffer.byteLength(item.content) === item.size &&
-        createHash('sha256').update(item.content).digest('hex') === item.sha256,
-    );
+    const item = parseReceipt(step.text, true);
+    last.set(path, 'unconfirmed');
+    if (!item || step.priorWorkspace || step.error || step.running || step.truncated ||
+        step.outcome !== 'ok' || item.path !== path || step.hash !== item.sha256) continue;
+    if (item.extracted) last.set(path, 'extracted');
+    else if (Buffer.byteLength(item.content) === item.size &&
+             createHash('sha256').update(item.content).digest('hex') === item.sha256) last.set(path, 'complete');
   }
 }
 

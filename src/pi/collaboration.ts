@@ -35,7 +35,7 @@ const tools: RemoteTool[] = [
           minItems: 1,
           maxItems: 12,
           items: { type: 'string', minLength: 1, maxLength: 1000 },
-          description: 'For a text-file inspection task, provide the exact relative paths here. This child and its follow-ups may only use read on these files. Omit for general work.',
+          description: 'To inspect text files or DOCX/XLSX/PPTX/PDF text, provide exact relative paths. This child and its follow-ups may only use read on these files. Omit for general work.',
         },
         profileId: {
           type: 'string',

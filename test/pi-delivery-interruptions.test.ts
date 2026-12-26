@@ -424,6 +424,103 @@ test('a single authorized nested file is handed off to Work without interrupting
   assert.deepEqual(unavailableSources(f.workspace,['本周/本周订单.csv']),['本周/本周订单.csv']);
 });
 
+function matterSource(t:TestContext, dispatch:boolean, input = byDefault, numbered = false) {
+  const f=fixture(t);
+  const id=f.owner.id;
+  const service=new PersonalDecisionService(owner=>owner===id);
+  f.manager.setDecisionService(service);
+  const project=join(f.base,'店铺');
+  mkdirSync(project);
+  mkdirSync(join(project,'本周'));
+  writeFileSync(join(project,'本周/本周订单.csv'),'date,amount\n2026-12-11,20\n');
+  writeFileSync(join(f.workspace,'本周订单.csv'),'different project');
+  const allowed=[f.workspace,project];
+  f.manager.setProjectAccess({candidates:()=>allowed,permitted:(owner,path)=>owner===id&&allowed.includes(path)});
+  const requestId=randomUUID();
+  const matterId=f.manager.createMatter({type:'createMatter',id,requestId:dispatch?requestId:randomUUID(),
+    title:'门店订单',projects:numbered?allowed:[project],files:[],dispatch,goal:input});
+  if (!dispatch) f.manager.input({type:'send',id,requestId,matterId,text:input});
+  f.consume(id,requestId);
+  return {...f,service,project,matterId};
+}
+
+for (const dispatch of [true,false])
+  test('a matter locates a bare input in its own project without asking again · '+(dispatch?'dispatch':'reference'),async t=>{
+    const f=matterSource(t,dispatch);
+    await f.call('task_create',{...weeklyArgs,...(dispatch&&{matterId:f.matterId,projectIndex:1})});
+    const [task]=f.records.values();
+    assert.equal(task.workspace,f.project);
+    assert.equal(f.service.pending(f.owner.id).length,0);
+    assert.equal(task.runs.length,1);
+    assert.deepEqual(task.sourceFiles,['本周/本周订单.csv']);
+    assert.match(f.input(task.sessionId).context??'',/本周\/本周订单\.csv/);
+  });
+
+test('a chat answer alone keeps a located source read-only even when the model requests a document',async t=>{
+  const input='读取《本周订单.csv》中的记录，在对话里告诉我金额即可。';
+  const f=matterSource(t,false,input);
+  await assert.rejects(f.call('task_create',{title:'核查',goal:input,outputPaths:['本周订单.csv']}),/只要求对话答复/);
+  assert.equal(f.records.size,0);
+  await f.call('task_create',{title:'核查',goal:input});
+  const [task]=f.records.values();
+  assert.equal(task.replyOnly,true);
+  assert.deepEqual(task.sourceFiles,['本周/本周订单.csv']);
+  assert.equal(task.runs.length,1);
+  const session=f.host.catalog.get(task.sessionId);
+  assert.equal(f.manager.canPublishProject(session,true),false);
+  assert.equal(f.service.pending(f.owner.id).length,0);
+});
+
+test('a matter keeps explicit source paths literal even if the same basename exists elsewhere',async t=>{
+  const goal=byDefault.replace('本周订单.csv','归档/本周订单.csv');
+  const f=matterSource(t,false,goal);
+  await f.call('task_create',{...weeklyArgs,goal});
+  const [task]=f.records.values();
+  assert.equal(task.runs.length,0);
+  assert.equal(f.service.pending(f.owner.id).length,1);
+  assert.deepEqual(task.inputWait?.names,['归档/本周订单.csv']);
+});
+
+test('a matter grant revoked during input lookup prevents any Work admission',async t=>{
+  const f=matterSource(t,false);
+  const pending=f.call('task_create',weeklyArgs);
+  f.manager.setProjectAccess({candidates:()=>[f.workspace],permitted:(_,path)=>path===f.workspace});
+  await assert.rejects(pending,/授权|目录/);
+  assert.equal(f.records.size,0);
+  assert.equal(f.service.pending(f.owner.id).length,0);
+});
+
+test('an explicit project number limits a matter input search to that directory',async t=>{
+  const f=matterSource(t,false,byDefault,true);
+  await assert.rejects(f.call('task_create',{...weeklyArgs,projectIndex:3}),/编号/);
+  await assert.rejects(f.call('task_create',{...weeklyArgs,matterId:'wrong'}),/事项/);
+  assert.equal(f.records.size,0);
+  await f.call('task_create',{...weeklyArgs,projectIndex:2});
+  const [task]=f.records.values();
+  assert.equal(task.workspace,f.project);
+  assert.equal(task.runs.length,1);
+  assert.deepEqual(task.sourceFiles,['本周/本周订单.csv']);
+  assert.equal(f.service.pending(f.owner.id).length,0);
+});
+
+test('a location phrase or a second file in the same clause cannot invent a missing file',async t=>{
+  const f=fixture(t);
+  const service=new PersonalDecisionService(owner=>owner===f.owner.id);
+  f.manager.setDecisionService(service);
+  writeFileSync(join(f.workspace,'订单.csv'),'date,amount\n2026-12-11,20\n');
+  const goal='请把项目里的订单.csv按金额排序。';
+  f.consume(f.owner.id,f.send(f.owner.id,goal));
+  await f.call('task_create',{title:'排序',goal});
+  const [task]=f.records.values();
+  assert.equal(service.pending(f.owner.id).length,0);
+  assert.equal(task.runs.length,1);
+  assert.ok(!task.sourceFiles?.includes('项目里的订单.csv'));
+  const joined='读取订单.csv生成摘要.md。';
+  assert.deepEqual(requestedSourceFiles(joined,joined,['摘要.md']),[]);
+  const quoted='请把《项目里的订单.csv》按金额排序。';
+  assert.deepEqual(requestedSourceFiles(quoted,quoted),['项目里的订单.csv']);
+});
+
 test('lookup ignores links, metadata, vendor folders, and never invents a path for two possible inputs',async(t)=>{
   const f=fixture(t);
   const locate=()=>locateProjectInputs(f.workspace,['orders.csv'],()=>{},new AbortController().signal);

@@ -568,6 +568,11 @@ async function act(
     }
     case 'send': {
       const owner = a.id;
+      if (a.attachmentProject !== undefined && a.attachments?.some(p => !isAbsolute(p))) {
+        const s = host.catalog.get(owner);
+        if (a.attachmentProject !== ((s.kind === 'assistant' && s.delegationRoot) || s.workspace))
+          throw Error('项目已切换，请重新选择引用的文件。');
+      }
       if (a.attachments?.some((p) => isAbsolute(p) && !files.has(p) && !captures.owns(owner, p)))
         throw Error('请重新选择附件');
       coordinator.manager.input(a);

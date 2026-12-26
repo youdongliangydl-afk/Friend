@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { decodeUtf8Text, validateCsv } from './document-format';
+import { extractPdfText } from './pdf-text';
 import {
   PDF_VERIFICATION_MAX_FOOTERS,
   PDF_VERIFICATION_MAX_MISSING,
@@ -21,7 +23,7 @@ import { ProjectTestRunner } from '../tools/project-test';
 import { executeProject, projectChangeSummary, projectRecovery, type ProjectSandbox } from '../tools/project-integration';
 import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS, shellRisk } from '../tools/shell';
 import { authorize, params, path, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
-import { safeReadTargetPath } from './shared';
+import { documentPreviewKind, safeReadTargetPath, type DocumentPreviewKind } from './shared';
 import type { PiToolsOptions } from './tool-types';
 
 function checkedPath(value: string): string {
@@ -69,10 +71,35 @@ function normalizeLineEndings(value: string): string {
 
 const pdfScope = 'PDF.js 绘制指令、文本与页脚位置核验。视觉呈现需另行验收。';
 
+// Preserve the ordinary read budget for both the source and its text projection.
+const MAX_DOCUMENT_READ_BYTES = 2 * 1024 * 1024;
+
+function documentBody(kind: DocumentPreviewKind, bytes: Buffer) {
+  if (kind !== 'pdf') return extractOfficeText('.' + kind, bytes).text;
+  const { pages } = extractPdfText(bytes, undefined, { textOnly: true });
+  if (!pages.some(page => page.trim())) throw new Error('PDF 没有可提取的文字层，read 不进行 OCR。');
+  return pages.map((page, i) => `--- 第 ${i + 1} 页 ---\n${page.trimEnd() || '（此页没有可提取的文字层）'}`)
+    .join('\n\n').trim().normalize('NFKC');
+}
+
+function readSnapshot(files: WorkspaceFiles, target: string, expectedHash?: string) {
+  const kind = documentPreviewKind(target);
+  const snapshot = kind ? files.readVersionedSnapshot(target, MAX_DOCUMENT_READ_BYTES) : files.readText(target);
+  if (expectedHash && snapshot.hash !== expectedHash) throw new ToolFailure('文件已变化，请重新读取。', 'conflict');
+  if ('content' in snapshot) return { ...snapshot, documentText: undefined };
+  if (!kind || documentPreviewKind(snapshot.path) !== kind) throw new ToolFailure('文档路径已变化。', 'conflict');
+  const content = documentBody(kind, snapshot.bytes);
+  if (Buffer.byteLength(content) > MAX_DOCUMENT_READ_BYTES) throw new ToolFailure('提取出的文档正文超过 2 MiB。');
+  return {
+    path: snapshot.path, hash: snapshot.hash, size: snapshot.bytes.length, content,
+    documentText: { kind, sha256: createHash('sha256').update(content).digest('hex') },
+  };
+}
+
 export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: WorkspaceFiles): void {
   add(
     'read',
-    'Read one UTF-8 file, never a directory. The returned content is complete for the selected range unless nextOffset is present. Only for truncated reads use nextOffset and the returned sha256 as expectedHash. For grep hits use 1-based inclusive startLine/endLine.',
+    'Read one UTF-8 file or extract DOCX/XLSX/PPTX/PDF text (2 MiB limit, no OCR or visual verification). documentText identifies extracted content. size and sha256 always refer to original bytes. For truncated reads continue with nextOffset and sha256 as expectedHash. For grep hits use 1-based inclusive startLine/endLine.',
     params(
       {
         path: options.readFiles ? Type.String({ enum: [...options.readFiles] }) : path,
@@ -90,9 +117,8 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       if (options.readFiles && !options.readFiles.includes(target))
         throw new ToolFailure('当前子任务只允许读取分配的文件。', 'rejected');
       try {
-        const snapshot = files.readText(target);
-        if (input.expectedHash && snapshot.hash !== input.expectedHash)
-          throw new ToolFailure('文件已变化，请重新读取。', 'conflict');
+        const snapshot = readSnapshot(files, target, input.expectedHash);
+        signal.throwIfAborted();
         const source = snapshot.content;
         let from = 0,
           limit = source.length;
@@ -121,6 +147,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
           path: snapshot.path,
           sha256: snapshot.hash,
           size: snapshot.size,
+          ...(snapshot.documentText && { documentText: snapshot.documentText }),
           offset,
           content,
           ...(end < limit && { nextOffset: end, truncated: true }),

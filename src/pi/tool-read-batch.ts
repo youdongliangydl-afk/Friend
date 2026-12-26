@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { Type } from 'typebox';
 import { validDiscoveryPath } from '../contracts';
 import type { WorkspaceFiles } from '../tools/files';
-import { safeReadTargetPath } from './shared';
+import { documentPreviewKind, safeReadTargetPath } from './shared';
 import { params, path, strict, ToolFailure, type ToolFactory } from './tool-execution';
 
 const MAX_PATHS = 24;
@@ -90,7 +90,7 @@ function numericColumns(items: BatchItem[]) {
 export function addReadBatch(add: ToolFactory, files: WorkspaceFiles): void {
   add(
     'read_batch',
-    'Read 1 to 24 known relative UTF-8 text files from the workspace in one call. Use this when multiple paths are already known instead of calling read for each; if some items fail, retry only the failed paths with read. Read-only: cannot execute code or write files. Content is never truncated; items over batch limits report that you must use read separately.',
+    'Read 1 to 24 known relative UTF-8 text files from the workspace in one call. Use read instead for DOCX/XLSX/PPTX/PDF text or individual failed paths. Read-only: cannot execute code or write files. Content is never truncated; items over batch limits report that you must use read separately.',
     params({ paths: Type.Array(path, { minItems: 1, maxItems: MAX_PATHS }) }, strict),
     async (_id, input, signal) => {
       if (signal.aborted) throw cancelled();
@@ -104,6 +104,10 @@ export function addReadBatch(add: ToolFactory, files: WorkspaceFiles): void {
             ok: false,
             item: { path: INVALID_PATH_LABEL, ok: false, error: INVALID_PATH_ERROR },
           });
+          continue;
+        }
+        if (documentPreviewKind(raw)) {
+          prepared.push({ ok: false, item: { path: raw, ok: false, error: '请单独用 read 提取这份文档的正文。' } });
           continue;
         }
         try {

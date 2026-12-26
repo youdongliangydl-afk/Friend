@@ -538,6 +538,7 @@ export type Action =
       replyTo?: MessageQuote;
       mode?: Mode;
       attachments?: string[];
+      attachmentProject?: string;
       taskId?: string;
       fileRef?: NonNullable<Extract<TaskReference, { kind: 'task' }>['file']>;
       matterId?: string;
