@@ -59,3 +59,23 @@ export function recoveredWaitSteps(view: WaitView): ReadonlySet<Message> | undef
   }
   return resolved.size ? resolved : undefined;
 }
+
+/** Only an already delivered ANY result can make an unfinished peer optional.
+ * Keep the failed tool row, child session and all unrelated action items. */
+export function optionalWaitPeers(
+  view: WaitView,
+  messages: readonly Message[],
+  recovered?: ReadonlySet<Message>,
+): ReadonlySet<string> | undefined {
+  if (!recovered?.size) return;
+  const completed = new Set(messages.filter(m => recovered.has(m)).map(m => m.entryId));
+  const optional = new Set<string>();
+  for (const w of view.waitStatus ?? []) {
+    if (w.policy !== 'any' || !w.recovered || !completed.has(w.recovered.cancelledEntry) ||
+        w.targets.filter(t => t.state === 'received').length !== 1) continue;
+    for (const t of w.targets) {
+      if (t.state === 'interrupted' && !t.readable && t.request) optional.add(t.child);
+    }
+  }
+  return optional.size ? optional : undefined;
+}

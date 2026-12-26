@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Message } from '../src/pi/shared';
+import type { Message, Session } from '../src/pi/shared';
 import type { WaitStatus } from '../src/pi/wait-view';
 import type { WaitView } from '../src/pi/renderer/work-wait';
 import { WaitResults } from '../src/pi/renderer/WaitResults';
@@ -50,7 +50,7 @@ const wait: WaitStatus = {
   ],
 };
 const original = [user, spawn, cancelled, reply];
-function render(messages = original, waits: WaitStatus[] = [wait]) {
+function render(messages = original, waits: WaitStatus[] = [wait], sessions: Session[] = []) {
   const view: WaitView = {
     session: {
       id: 'parent',
@@ -76,6 +76,8 @@ function render(messages = original, waits: WaitStatus[] = [wait]) {
   const markup = renderToStaticMarkup(
     createElement(Conversation, {
       view,
+      sessions,
+      onSelectSession: sessions.length ? () => {} : undefined,
       onQuote: () => {},
       onOpenFile: () => {},
       onOpenUrl: () => {},
@@ -87,7 +89,7 @@ function render(messages = original, waits: WaitStatus[] = [wait]) {
     (m) => m[1],
   );
   assert.ok(headers.length);
-  return { headers, body: markup.slice(markup.indexOf('<div class="pi-tool-trace-body">')) };
+  return { headers, markup, body: markup.slice(markup.indexOf('<div class="pi-tool-trace-body">')) };
 }
 test('Work summary · show a recovered wait only on the exact original entry and a verified internal terminal answer', () => {
   const plain = render(original, []);
@@ -211,4 +213,50 @@ test('Work summary · batch recovery preserves unrelated failures and an earlier
     assert.doesNotMatch(current.headers[1], /查看子任务失败/);
     assert.match(current.body, /仅看失败 · 2/);
   }
+});
+
+function groupSummary(status: Session['status'], patch: Partial<WaitStatus> = {}, unrelated = false) {
+  const children = ['winner', 'peer', ...(unrelated ? ['unrelated'] : [])];
+  const sessions = children.map((id): Session => ({
+    id, parentId: 'parent', kind: 'chat', title: id, workspace: '/synthetic', permission: 'ask',
+    created: 1, updated: 5, status: id === 'winner' ? 'idle' : id === 'peer' ? status : 'waiting',
+    model: 'fixture', archived: false, pinned: false,
+  }));
+  const spawns = children.map(id => ({
+    ...spawn, id, entryId: 'spawn-' + id, text: JSON.stringify({ id, status: 'starting' }),
+  }));
+  return render([user, ...spawns, { ...cancelled, tool: 'list_agents' }, reply], [{
+    ...wait, policy: 'any', targets: [
+      { child: 'winner', request: 'one', title: 'winner', state: 'received', readable: true },
+      { child: 'peer', request: 'two', title: 'peer', state: 'interrupted', readable: false },
+    ], ...patch,
+  }], sessions).markup;
+}
+
+test('C03 a verified ANY summary has no actionable prompt for the disconnected sibling', () => {
+  const html = groupSummary('interrupted');
+  assert.doesNotMatch(html, /需处理/);
+  assert.match(html, /无需继续 1/);
+  assert.match(html, /已中断/);
+  assert.match(html, /已结束 1/);
+  assert.match(html, /打开子任务 peer/);
+  assert.match(html, /等待中断后已汇总/);
+});
+
+test('C03 keep other pending or failed work visible, including missing or incomplete summaries', () => {
+  for (const status of ['failed', 'waiting'] as const)
+    assert.match(groupSummary(status), /打开需处理的子任务：peer/);
+  for (const patch of [
+    { policy: 'all' as const }, { recovered: undefined }, { summaryIncomplete: true as const },
+    { recovered: { ...recovered, replyEntry: 'other-turn' } }, { authorized: false },
+    { state: 'ready' as const }, { targets: [] },
+  ]) {
+    const html = groupSummary('interrupted', patch);
+    assert.match(html, /打开需处理的子任务：peer/);
+    assert.doesNotMatch(html, /无需继续/);
+  }
+  const other = groupSummary('interrupted', {}, true);
+  assert.match(other, /需处理 1/);
+  assert.match(other, /无需继续 1/);
+  assert.match(other, /打开需处理的子任务：unrelated/);
 });

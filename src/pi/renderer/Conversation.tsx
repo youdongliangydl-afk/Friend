@@ -18,7 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 import { activeTurn, traceActivity, traceOperations, traceOverview, traceTarget } from './trace-summary';
-import { recoveredWaitSteps } from './wait-trace';
+import { optionalWaitPeers, recoveredWaitSteps } from './wait-trace';
 import './execution-trace.css';
 import { TraceNavigation } from './TraceNavigation';
 import './delegated-group.css';
@@ -444,14 +444,19 @@ function DelegatedTaskCard({
 }
 function DelegatedTaskGroup({
   receipts,
+  optional,
   onSelectSession,
 }: {
   receipts: DelegatedReceipt[];
+  optional?: ReadonlySet<string>;
   onSelectSession: (id: string) => void;
 }) {
   const [filter, setFilter] = useState('all');
+  const released = receipts.filter(({ session }) =>
+    session.status === 'interrupted' && !session.quota && optional?.has(session.id),
+  );
   const needsAttention = receipts.filter((receipt) =>
-    ['waiting', 'failed', 'interrupted'].includes(receipt.session.status),
+    ['waiting', 'failed', 'interrupted'].includes(receipt.session.status) && !released.includes(receipt),
   );
   const running = receipts.filter((receipt) =>
     ['starting', 'running'].includes(receipt.session.status),
@@ -459,7 +464,7 @@ function DelegatedTaskGroup({
   const ended = receipts.filter((receipt) => receipt.session.status === 'idle');
   const next =
     receipts.find((receipt) => receipt.session.status === 'waiting') ?? needsAttention[0];
-  const groups: Record<string, DelegatedReceipt[]> = { all: receipts, attention: needsAttention, running, ended };
+  const groups: Record<string, DelegatedReceipt[]> = { all: receipts, attention: needsAttention, running, ended, released };
   const selected = groups[filter]?.length ? filter : 'all';
   useEffect(() => {
     if (selected !== filter) setFilter('all');
@@ -472,6 +477,7 @@ function DelegatedTaskGroup({
     { key: 'attention', label: '需处理', count: needsAttention.length },
     { key: 'running', label: '运行中', count: running.length },
     { key: 'ended', label: '已结束', count: ended.length },
+    { key: 'released', label: '无需继续', count: released.length },
   ].filter((item) => item.count > 0);
   return (
     <details className="pi-delegated-group" open aria-label="本轮子任务">
@@ -1877,7 +1883,11 @@ function ToolTrace({
       ))}
       {onSelectSession &&
         (view.session.kind === 'chat' ? (
-          <DelegatedTaskGroup receipts={children} onSelectSession={onSelectSession} />
+          <DelegatedTaskGroup
+            receipts={children}
+            optional={optionalWaitPeers(view, messages, recovered)}
+            onSelectSession={onSelectSession}
+          />
         ) : (
           children.map((receipt) => (
             <DelegatedTaskCard key={receipt.session.id} receipt={receipt} onSelectSession={onSelectSession} />

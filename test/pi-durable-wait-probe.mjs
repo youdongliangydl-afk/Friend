@@ -543,6 +543,14 @@ async function run() {
     await inspectResults(n);
     await delay(400);
     const reopened=await snapshot('07-reopen-'+n);
+    if(firstOnly&&!observe){
+      const group=page.locator('.pi-delegated-group[aria-label="本轮子任务"]').first();
+      const text=await group.innerText({timeout:4000});
+      assert.match(text,/无需继续\s*1/);
+      assert.match(text,/已中断/);
+      assert.doesNotMatch(text,/需处理/);
+      event('verified-delivery-group',{n,optional:1,attention:0});
+    }
     event('read-only-check',{n,before:base,after:counts()});
     assert.equal(reopened.files[marker],undefined);
     assert.equal(reopened.files[source].sha,proof.inputSha);
