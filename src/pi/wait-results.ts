@@ -242,8 +242,10 @@ export class WaitResults {
     const results = [];
     let size = 0;
     for (const t of w.targets) {
-      if (!w.ready.includes(t.child)) continue;
+      // Verify even the assignments omitted from an ANY summary. They
+      // must remain original read-only children and never enter the payload.
       if (!this.spawns.verified(w.owner, w.turn, t.child, t.request)) return;
+      if (!w.ready.includes(t.child)) continue;
       const r = this.source(w.owner, t, true);
       const snapshot = facts.find((f) => f.child === t.child && f.request === t.request);
       if (

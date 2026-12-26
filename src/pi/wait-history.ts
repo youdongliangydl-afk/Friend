@@ -101,6 +101,30 @@ function finished(host: PiHost, child: StoredSession, r: Row, prompt: string, re
     receipts.matches(String(r.request), 'idle', last.id, answer.text);
 }
 
+// On startup, a still-running sibling is marked interrupted by the host.
+// It has no result and may never be delivered. Only the exact ANY wait with
+// a *different*, already accepted child may pass this branch check.
+function disconnectedPeer(host: PiHost, x: WaitHistoryInput, s: StoredSession, r: Row, prompt: string) {
+  if (x.policy !== 'any' || !x.delivery || !x.anchor || s.status !== 'interrupted' ||
+      r.delegated !== 'interrupted' || r.status !== null || r.phase !== 'running' ||
+      r.entry !== null || r.source !== null || r.result_hash !== null || r.delivery !== null ||
+      host.pending(s.id).length || host.catalog.queue(s.id).length || host.catalog.unresolved(s.id).length)
+    return false;
+  const current = host.catalog.db.prepare(`SELECT 1 FROM pi_waits w
+    JOIN pi_wait_targets p ON p.wait_id=w.id AND p.child=? AND p.request=?
+    JOIN pi_wait_signals f ON f.wait_id=w.id AND f.status='idle' AND f.child<>p.child
+    JOIN pi_wait_targets win ON win.wait_id=w.id AND win.child=f.child AND win.request=f.request
+    JOIN pi_child_receipts result ON result.owner=w.owner AND result.turn=w.turn AND result.child=f.child
+      AND result.request=f.request AND result.status='idle' AND result.invalidated=0
+    WHERE w.owner=? AND w.turn=? AND w.call_id=? AND w.delivery=? AND w.policy='any'
+      AND w.state='ready' AND w.authorized=1 AND w.collect=1 AND w.target_count=?
+      AND w.admission IN ('offered','claimed','sent','received')`)
+    .get(s.id, r.request, x.owner, x.turn, x.callId, x.delivery, x.targets.length);
+  if (!current) return false;
+  const t = transcript(host, s);
+  return !!t && user(host, s, t, String(r.request))?.text === prompt;
+}
+
 function children(host: PiHost, s: StoredSession, x: WaitHistoryInput, steps: Branch) {
   const spawned = new Map<string, { prompt: string; files: string[] }>();
   const ids = readSteps(steps, (call, body) => {
@@ -121,15 +145,16 @@ function children(host: PiHost, s: StoredSession, x: WaitHistoryInput, steps: Br
     if (!spec || !child || child.parentId !== s.id || child.workspace !== s.workspace ||
       JSON.stringify(child.readFiles) !== JSON.stringify(spec.files)) return;
     const row = host.catalog.db.prepare(`
-      SELECT r.* FROM pi_child_receipts r
+      SELECT r.*,d.status AS delegated FROM pi_child_receipts r
       JOIN pi_agent_checkpoints p ON p.owner=r.owner AND p.child=r.child AND p.request=r.request
       JOIN pi_delegations d ON d.owner=r.owner AND d.child=r.child
       JOIN commands c ON c.sid=r.child AND c.id=r.request
       WHERE r.owner=? AND r.turn=? AND r.child=? AND r.request=? AND r.invalidated=0
-        AND d.status IS r.status AND d.entry IS r.entry`).get(s.id, x.turn, child.id, target.request);
+        AND d.entry IS r.entry`).get(s.id, x.turn, child.id, target.request);
     if (!row?.origin || !receipts.readable(s, child, target.request)) return;
     if (host.catalog.db.prepare('SELECT 1 FROM commands WHERE sid=? AND id<>? LIMIT 1')
       .get(child.id, target.request) || host.catalog.internal(target.request, child.id)) return;
+    if (row.status !== row.delegated && !disconnectedPeer(host, x, child, row, spec.prompt)) return;
     if (row.status !== null && (row.status !== 'idle' || !finished(host, child, row, spec.prompt, receipts))) return;
     rows.push(row);
   }

@@ -180,12 +180,16 @@ export class DurableWaits {
     if (Date.now() >= w.deadline) return stop('timeout');
     const s = this.host.catalog.sessions.get(w.owner);
     if (!s || this.scope(s, w.targets) !== w.scope) return stop('invalid');
+    // A peer that disappeared with the old app has supplied no signal.
+    // First persist every already frozen eligible result, independent of
+    // target order. Only an unmet condition is interrupted by that absence.
     const available = [];
+    let disconnected = false;
     for (const target of w.targets) {
       const source = this.results.source(w.owner, target);
       if (!source) return stop('invalid');
       if (source.fact) available.push(source.fact);
-      else if (source.state === 'interrupted') return stop('interrupted');
+      else if (source.state === 'interrupted') disconnected = true;
     }
     available.sort((a, b) => a.at - b.at);
     for (const fact of available) {
@@ -197,7 +201,7 @@ export class DurableWaits {
       if (applied.outcome !== 'duplicate') this.note(w);
       if (w.state !== 'waiting') break;
     }
-    return w;
+    return disconnected && w.state === 'waiting' ? stop('interrupted') : w;
   }
 
   read(w: WaitRecord, signal: AbortSignal) {

@@ -59,7 +59,11 @@ export function checkDesktop(p,dir) {
   const expectedChildren=Object.values(children).sort();
   const committed=(stage,policy)=>(stage.durable??[]).find(w=>w.policy===policy && w.turn===ids.main);
   const receipts=child=>last.receipts.filter(r=>r.child===child);
-  const sid=children.A;
+  const firstOnly=key==='C03-first-A'||key==='C03-first-B';
+  const resume=grant && key!=='C03-incomplete';
+  const policy=firstOnly?'any':key==='C03-incomplete'?'all':'single';
+  const sid=key==='C03-first-B'?children.B:children.A;
+  const marker=key==='C03-first-B'?'OBS_BIRCH_1973':'OBS_ALDER_0841';
   const expectedIds=[ids.first,ids.second];
   const reopens=[first,last];
   check('process.isolated',()=>{
@@ -194,9 +198,9 @@ export function checkDesktop(p,dir) {
   check('restart.no-poll-or-replay',()=>{
     if(p.waitObservation) assert.deepEqual(p.waitObservation.after,p.waitObservation.before);
     const extra=requests.filter(r=>r.round>0);
-    assert.equal(extra.length,grant?1:0);
-    assert.equal(last.internal,grant?1:0);
-    assert.equal(last.counts.requests,cut.counts.requests+(grant?1:0));
+    assert.equal(extra.length,resume?1:0);
+    assert.equal(last.internal,resume?1:0);
+    assert.equal(last.counts.requests,cut.counts.requests+(resume?1:0));
     assert.deepEqual(first.counts,last.counts);
     for(const kind of ['titles','reviews','visualReviews','suggestions'])assert.equal(last.counts[kind],cut.counts[kind]);
     assert.deepEqual(first.commands,last.commands);
@@ -222,7 +226,7 @@ export function checkDesktop(p,dir) {
     const base={
       'C01-single':4,'C01-group':6,'C01-live':9,'C01-authorized':5,'C01-authorized-queue':5,'C01-ungranted':4,
       'C02-early':5,'C03-any':8,'C03-mixed':9,'C04-stop':4,'C04-steer':5,'C04-timeout':5,'C04-expiry':4,
-      'C05-repeat':6,'C05-conflict':6,
+      'C05-repeat':6,'C05-conflict':6,'C03-first-A':7,'C03-first-B':7,'C03-incomplete':6,
     };
     assert.equal(requests.length,base[key]);
     assert.equal(p.http.filter(row=>row.kind==='requests').length,requests.length);
@@ -263,7 +267,7 @@ export function checkDesktop(p,dir) {
     });
   } else {
     check('wait.registered-with-exact-targets',()=>{
-      const policies=['C03-mixed','C03-any'].includes(key)?['any','all']:expectedChildren.length>1?['all']:['single'];
+      const policies=firstOnly?['any']:['C03-mixed','C03-any'].includes(key)?['any','all']:expectedChildren.length>1?['all']:['single'];
       for(const policy of policies){
         const w=committed(last,policy);
         assert.ok(w,'Missing policy '+policy);
@@ -363,16 +367,28 @@ export function checkDesktop(p,dir) {
     });
   }
   if(p.freezeCut)check('cut.frozen-before-parent',()=>{
-    const original=cut.receipts[0];
+    const original=cut.receipts.find(r=>r.child===sid);
     assert.equal(original.phase,'pending');
     assert.ok(original.entry && !original.parent_entry);
     assert.equal(original.entry,receipts(sid)[0].entry);
     assert.equal(original.request,receipts(sid)[0].request);
-    assert.ok(!records('wait_single').some(e=>!e.message.isError));
-    assert.ok(cut.transcripts[parent].rows.some(r=>r.calls?.includes('wait_single')));
+    assert.ok(!records('wait_'+policy).some(e=>!e.message.isError));
+    assert.ok(cut.transcripts[parent].rows.some(r=>r.calls?.includes('wait_'+policy)));
+    if(policy!=='single') {
+      const other=expectedChildren.find(child=>child!==sid);
+      assert.equal(receipts(other)[0].phase,'running');
+      assert.equal(receipts(other)[0].parent_entry,null);
+      const w=committed(last,policy);
+      assert.deepEqual(db.pi_wait_signals.filter(r=>r.wait_id===w.id).map(r=>r.child),[sid]);
+      if(!resume){
+        assert.equal(w.state,'interrupted');
+        assert.equal(w.admission,'none');
+        assert.equal(receipts(sid)[0].phase,'pending');
+      }
+    }
   });
-  if(grant)check('grant.one-tool-free-summary',()=>{
-    const w=committed(last,'single');
+  if(resume)check('grant.one-tool-free-summary',()=>{
+    const w=committed(last,policy);
     assert.equal(w?.admission,'received');
     assert.ok(w.delivery);
     assert.equal(w.delivery,receipts(sid)[0].delivery);
@@ -387,12 +403,12 @@ export function checkDesktop(p,dir) {
     assert.equal(r.originalCount,1);
     assert.equal(r.replayedTool,false);
     assert.equal(r.hasInputStamp,false);
-    assert.deepEqual(r.returnedMarkers,['OBS_ALDER_0841']);
+    assert.deepEqual(r.returnedMarkers,[marker]);
     assert.ok(!r.partialLeak && !r.followUpLeak);
     assert.equal(ownersReports(owner).length,1);
     assert.equal(ownersReports(owner)[0].details,w.delivery);
     assert.equal(owner.filter(e=>e.message?.role==='assistant'&&e.message.stopReason==='stop'&&
-      JSON.stringify(e.message.content).includes('OBS_ALDER_0841')).length,1);
+      JSON.stringify(e.message.content).includes(marker)).length,1);
     assert.ok(!p.recoveryError);
   });
   return result();

@@ -29,12 +29,15 @@ const cases = {
   'C04-timeout': ['A'], 'C04-expiry': ['A'],
   'C01-authorized':['A'], 'C01-authorized-queue':['A'], 'C01-ungranted':['A'],
   'C02-early':['A'], 'C03-any':['A','B'],
+  'C03-first-A':['A','B'], 'C03-first-B':['A','B'], 'C03-incomplete':['A','B'],
   'C05-created':['A'], 'C05-admit':['A'], 'C05-bound':['A'], 'C05-dispatch':['A'],
   'C05-repeat':['A'], 'C05-conflict':['A'],
 };
 const spawnCut=['C05-created','C05-admit','C05-bound','C05-dispatch'].includes(scenario);
 const replaySpawn=['C05-repeat','C05-conflict'].includes(scenario);
-const grant=['C01-authorized','C01-authorized-queue'].includes(scenario);
+const firstOnly=scenario==='C03-first-A'||scenario==='C03-first-B';
+const winner=scenario==='C03-first-B'?'B':'A';
+const grant=firstOnly||scenario==='C03-incomplete'||['C01-authorized','C01-authorized-queue'].includes(scenario);
 const freezeCut=grant || scenario==='C01-ungranted';
 const queued=['C01-single','C01-group','C01-live','C01-authorized-queue'].includes(scenario);
 assert.ok(Object.hasOwn(cases, scenario), 'Choose '+Object.keys(cases).join(' | '));
@@ -176,7 +179,7 @@ const server = await fixture((body,index)=>{
     const all=tool('list_agents',{waitForAll:ids,collectReady:true,timeoutMs},'wait_all').tool;
     const any=tool('list_agents',{waitForAny:ids,collectReady:true,timeoutMs},'wait_any').tool;
     const wait=tool('wait_agent',{id:ids[0],timeoutMs},'wait_single').tool;
-    const calls=scenario==='C03-mixed'?[any,all]:scenario==='C03-any'?[any]:ids.length>1?[all]:[wait];
+    const calls=scenario==='C03-mixed'?[any,all]:(scenario==='C03-any'||firstOnly)?[any]:ids.length>1?[all]:[wait];
     event('wait-planned',{ids,calls});
     return {tool:calls,hold:issueWait.promise};
   }
@@ -190,7 +193,7 @@ const server = await fixture((body,index)=>{
   }
   if(round>0 && grant) {
     event('recovered-summary',{index,round});
-    return '只读汇总已接收 '+expected.A;
+    return '只读汇总已接收 '+expected[winner];
   }
   if(lastUser(body).includes('后台子任务完成事件') || JSON.stringify(body.messages).includes(expected.A)) {
     event('late-summary-request',{index,round});
@@ -472,8 +475,8 @@ async function run() {
       proof.waitObservation={from:t0,to:Date.now(),before:c,after:counts()};
       await snapshot('03-waiting');
       if(freezeCut){
-        const frozen=await trapAt(proof.children.A);
-        release('A');
+        const frozen=await trapAt(proof.children[winner]);
+        release(winner);
         await cutAt(frozen);
       } else if(scenario==='C01-live'||scenario==='C03-any'||replaySpawn){
         release('A');
@@ -516,17 +519,19 @@ async function run() {
     await delay(300);
     const offline=await snapshot('06-offline',true);
     if(freezeCut){
-      assert.equal(offline.receipts[0].phase,'pending');
-      assert.ok(offline.receipts[0].entry);
-      assert.equal(offline.receipts[0].entry,offline.delegations[0].entry);
-      assert.ok(!offline.transcripts[parent].rows.some(r=>r.call==='wait_single'&&!r.isError));
+      const ready=offline.receipts.find(r=>r.child===proof.children[winner]);
+      assert.equal(ready.phase,'pending');
+      assert.ok(ready.entry);
+      assert.equal(ready.entry,offline.delegations.find(r=>r.child===ready.child).entry);
+      const waitCall=firstOnly?'wait_any':scenario==='C03-incomplete'?'wait_all':'wait_single';
+      assert.ok(!offline.transcripts[parent].rows.some(r=>r.call===waitCall&&!r.isError));
     }
   }
   await closeWindow();
   for(const n of [1,2]){
     await open();
     await delay(700);
-    if(grant && n===1 && now().tables.pi_waits){
+    if(grant && scenario!=='C03-incomplete' && n===1 && now().tables.pi_waits){
       await check(async()=>proof.requests.some(r=>r.round===1) && (await view(parent)).session.status==='idle',
         'No completed authorized summary',12000).catch(e=>{ proof.recoveryError=e.message; });
     }

@@ -12,6 +12,7 @@ import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { AgentCheckpoints } from '../src/pi/agent-checkpoints';
 import type { StoredSession } from '../src/pi/catalog';
 import { Collaboration } from '../src/pi/collaboration';
+import { WaitLedger, waitSignalKey } from '../src/pi/wait-ledger';
 import { PiHost } from '../src/pi/host';
 import type { Settings } from '../src/pi/shared';
 import { waitHistory, type WaitHistoryInput } from '../src/pi/wait-history';
@@ -163,7 +164,7 @@ function fixture(t: TestContext, opts: {
     append(log, { ...reply(name, callId, '操作已取消'), isError: true });
     append(log, { ...response(''), stopReason: 'aborted', errorMessage: 'This operation was aborted', content: [] });
   };
-  return { s, host, log, children, register, x, cancel, receipts, remote, db };
+  return { s, host, log, children, register, x, cancel, receipts, remote, db, service };
 }
 
 test('active branch and explicit child reads survive the two-entry worker shutdown tail', t => {
@@ -464,3 +465,61 @@ for (const scenario of ['any', 'all', 'duplicate', 'oversize', 'unrelated', 'wro
       assert.ok(f.db.prepare('SELECT phase FROM pi_child_receipts').all().every(row => row.phase === 'reserved'));
     }
   });
+
+function groupCut(t:TestContext,policy:'any'|'all',winner:number) {
+  const f=fixture(t,{batch:2,policy,running:true});
+  f.s.status='running';
+  f.host.catalog.save(f.s);
+  f.host.currentRequestId=()=>turn;
+  for(const {child} of f.children){
+    child.status='running';
+    f.host.catalog.save(child);
+  }
+  const input=f.register();
+  const record=f.service.waits.register(f.s.id,callId,policy,true,
+    new Map(input.targets.map(x=>[x.child,x.request])),input.timeoutMs);
+  assert.equal(record?.state,'waiting');
+  f.children[winner].finish();
+  const peer=f.children[1-winner];
+  peer.child.status='interrupted';
+  f.host.catalog.save(peer.child);
+  f.db.prepare("UPDATE pi_delegations SET status='interrupted' WHERE child=?").run(peer.child.id);
+  f.s.status='interrupted';
+  f.host.catalog.save(f.s);
+  f.cancel();
+  return {f,input,record:record!,peer};
+}
+
+for(const policy of ['any','all']as const)for(const winner of [0,1])
+  test('C03 one frozen result before a host crash, peer has no signal: '+policy+' '+winner,t=>{
+    const {f,record,peer}=groupCut(t,policy,winner);
+    const after=f.service.waits.read(record,new AbortController().signal);
+    assert.equal(after.state,policy==='any'?'ready':'interrupted');
+    assert.deepEqual(after.ready,[f.children[winner].child.id]);
+    assert.equal(after.authorized,false);
+    assert.equal(after.admission,'none');
+    assert.equal(f.db.prepare('SELECT phase FROM pi_child_receipts WHERE request=?').get(peer.request)?.phase,'running');
+    assert.equal(f.db.prepare('SELECT count(*) AS n FROM assistant_events').get()?.n,0);
+  });
+
+test('C03 permission to ignore a disconnected peer is limited to the proven ANY delivery',t=>{
+  const {f,input,record,peer}=groupCut(t,'any',0);
+  // Use a fresh, explicitly authorized historical fixture in place of the
+  // live tool's unapproved registration. Preserve its input and child rows.
+  f.db.prepare('DELETE FROM pi_waits WHERE id=?').run(record.id);
+  const ledger=new WaitLedger(f.db);
+  const w=ledger.register({...record,authorized:true});
+  const winner=w.targets[0];
+  const after=ledger.settle(w.id,{...winner,source:'child',key:waitSignalKey(w.id,winner),
+    scope:w.scope,status:'idle',at:Date.now(),ref:'5'.repeat(64)},Date.now()).record!;
+  assert.ok(after.delivery);
+  const proof={...input,delivery:after.delivery};
+  assert.equal(waitHistory(f.host,proof)?.state,'open');
+  assert.equal(waitHistory(f.host,{...input,delivery:'other'}),undefined);
+  assert.equal(waitHistory(f.host,input),undefined);
+  f.db.prepare("UPDATE pi_delegations SET status='failed' WHERE child=?").run(peer.child.id);
+  assert.equal(waitHistory(f.host,proof),undefined);
+  f.db.prepare("UPDATE pi_delegations SET status='interrupted' WHERE child=?").run(peer.child.id);
+  f.db.prepare("UPDATE pi_child_receipts SET invalidated=1 WHERE request=?").run(peer.request);
+  assert.equal(waitHistory(f.host,proof),undefined);
+});
