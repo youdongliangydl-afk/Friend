@@ -8,6 +8,9 @@ import { strToU8, zipSync } from 'fflate';
 import { PiCatalog } from '../src/pi/catalog';
 import {
   archiveDeliveryVersion,
+  archiveIntegratedDocuments,
+  integratedDocuments,
+  reviewDeliveryVersion,
   assessJointDelivery,
   captureDeliveryVersion,
   compareDeliveryVersions,
@@ -19,11 +22,73 @@ import {
 import { WorkspaceFiles } from '../src/tools/files';
 import { ProjectTestRunner } from '../src/tools/project-test';
 import type { Message } from '../src/pi/shared';
+import { createPiTools } from '../src/pi/tools';
+import { declaredJsonShape, documentProblem } from '../src/pi/document-format';
 
 const producer = { taskId: 'build', sessionId: 'dev-session', runId: 'build-r2' };
 const checker = { taskId: 'test', sessionId: 'test-session', runId: 'test-r2' };
 const pdfPath = 'reports/report.pdf';
 const excelPath = 'reports/report.xlsx';
+
+test('enforce a closed, user-declared document shape without interpreting examples as requirements',()=>{
+  const text='先写一份 data.json，根节点必须是一个 JSON 对象，不能套数组。只保留 name、score、unit 三项，前一项用字符串，score 用数字，unit 为字符串。';
+  const shape=declaredJsonShape(text,['data.json']);
+  assert.deepEqual(shape,{path:'data.json',keys:['name','score','unit'],types:{name:'string',score:'number',unit:'string'}});
+  const obj={name:'sample',score:5,unit:'point'};
+  const check=(value:unknown)=>documentProblem('data.json',Buffer.from(JSON.stringify(value)),shape);
+  assert.equal(check(obj),undefined);
+  for (const value of [{rows:[obj]},[obj],{...obj,extra:1},{...obj,score:'5'},{...obj,score:null}])
+    assert.match(check(value)??'',/根对象/);
+  for (const value of ['例如'+text, '如果'+text,text.replace('只保留','可以包含'), text.replace('三项','四项'),
+    text.replace('根节点','本段'),text.replace('只保留','每个子对象只保留'),text.replace('score、unit','score、score')])
+    assert.equal(declaredJsonShape(value,['data.json']),undefined,value);
+  assert.equal(declaredJsonShape(text,['other.json']),undefined);
+  assert.equal(declaredJsonShape(text,['data.json','more.json']),undefined);
+  for(const [path,body] of [['data.json','<html>oops'],['a.csv','a,b\n1,2,3\n'],['a.jsonl','{"a":1}\nnot JSON'],['a.md','x\0y']])
+    assert.ok(documentProblem(path,Buffer.from(body)),path);
+});
+
+test('a valid terminal write cannot stand in for a content verification of a binary deliverable',async(t)=>{
+  const {workspace,root}=testProject(t);
+  const catalog=new PiCatalog(join(root,'archive'));
+  t.after(()=>catalog.close());
+  const session=catalog.create({profiles:[],permission:'ask',defaultMode:'steer',webProvider:'duckduckgo',webConfigured:false},
+    {kind:'task',workspace,taskId:producer.taskId});
+  const actor={...producer,sessionId:session.id};
+  const verifier=createPiTools({workspace,authorize:async()=>true}).find(tool=>tool.name==='verify_deliverable')!;
+  const verify=async(path:string,requiredText?:string)=>{
+    const result=await verifier.execute('verify',{path,...(requiredText&&{requiredText})},undefined,undefined,undefined as never);
+    const text=result.content.find(row=>row.type==='text');
+    assert.ok(text?.type==='text');
+    return {id:'verify',callId:'verify',tool:'verify_deliverable',role:'tool',file:path,
+      at:2,text:text.text,error:!!result.isError} satisfies Message;
+  };
+  for(const [path,data] of [[pdfPath,reportPdf(12)],[excelPath,reportExcel()]] as const) {
+    writeFileSync(join(workspace,path),data);
+    const extra='scratch.csv';
+    const scratch='name\nnot-for-delivery\n';
+    writeFileSync(join(workspace,extra),scratch);
+    const command:Message={id:'cmd',callId:'id',role:'tool',tool:'run_shell',exitCode:0,text:'ok',at:1,projectChange:{
+      status:'integrated',beforeVersion:'a'.repeat(64),integratedVersion:'b'.repeat(64),totalChanges:2,changes:[
+        {path,before:null,after:createHash('sha256').update(data).digest('hex')},
+        {path:extra,before:null,after:createHash('sha256').update(scratch).digest('hex')},
+      ]}};
+    const docs=integratedDocuments([command,await verify(extra)],[path]);
+    assert.deepEqual(docs.map(d=>d.path),[path]);
+    const files=archiveIntegratedDocuments(catalog.db,workspace,actor,docs);
+    const inspect=(...messages:Message[])=>reviewDeliveryVersion(workspace,files,messages,[path],catalog.db)!.problems;
+    const success=await verify(path);
+    const failure=await verify(path,'not present in the actual file');
+    assert.ok(!success.error && failure.error);
+    assert.ok(inspect(command).length);
+    assert.ok(inspect(success,command).length);
+    assert.ok(inspect(command,success,failure).length);
+    assert.deepEqual(inspect(command,failure,success),[]);
+    assert.ok(inspect(command,{...success,priorWorkspace:true}).length);
+    assert.ok(inspect({...command,id:'other'},success).length);
+    assert.ok(inspect(command,{...success,text:success.text.replace(/"sha256":"[a-f0-9]+"/u,'"sha256":"'+ 'f'.repeat(64)+'"')}).length);
+  }
+});
 
 function testProject(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'friend-delivery-evidence-')));

@@ -17,7 +17,7 @@ interface VerificationResult {
   sha256: string | null;
   format: string;
   verified: boolean;
-  checks: { name: string; status: string; rows?: number; columns?: number }[];
+  checks: { name: string; status: string; rows?: number; columns?: number; detail?: string }[];
   failures: string[];
   unverified: string[];
 }
@@ -159,6 +159,32 @@ test('verify_deliverable validates JSON, CSV and UTF-8 text content', async (t) 
   const badText = await call(root, { path: 'binary.txt' });
   assert.equal(badText.message?.verified, false);
   assert.ok(badText.message?.failures.some((line) => line.startsWith('content:')));
+});
+
+test('Excel evidence preview is bounded, opt-in, linked to the same bytes and skips hidden worksheets',async(t)=>{
+  const root=workspace(t);
+  const sheet=(name:string)=>`<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${name}</t></is></c><c r="B1"><v>12</v></c></row></sheetData></worksheet>`;
+  const book=zip({
+    'xl/workbook.xml':`<workbook xmlns:r="${OFFICE_REL}"><sheets><sheet name="private" sheetId="1" r:id="rId1" state="veryHidden"/><sheet name="orders" sheetId="2" r:id="rId2"/></sheets></workbook>`,
+    'xl/_rels/workbook.xml.rels':`<Relationships xmlns="${REL_NS}">`+
+      [1,2].map(i=>`<Relationship Id="rId${i}" Type="${OFFICE_REL}/worksheet" Target="worksheets/sheet${i}.xml"/>`).join('')+'</Relationships>',
+    'xl/worksheets/sheet1.xml':sheet('private-cell'),
+    'xl/worksheets/sheet2.xml':sheet('current-product'),
+  });
+  writeFileSync(join(root,'report.xlsx'),book);
+  const original=await call(root,{path:'report.xlsx'});
+  const visible=await call(root,{path:'report.xlsx',xlsxPreview:true});
+  const excerpt=visible.message?.checks.find(c=>c.name==='content')?.detail??'';
+  assert.equal(visible.message?.sha256,createHash('sha256').update(book).digest('hex'));
+  assert.equal(original.message?.sha256,visible.message?.sha256);
+  assert.match(excerpt,/current-product\t12/);
+  assert.doesNotMatch(excerpt,/private-cell/);
+  assert.doesNotMatch(JSON.stringify(original.message),/current-product/);
+  writeFileSync(join(root,'big.xlsx'),xlsx('long'.repeat(600)+'tail-end'));
+  const long=await call(root,{path:'big.xlsx',xlsxPreview:true});
+  assert.match(JSON.stringify(long.message),/已截断/);
+  assert.doesNotMatch(JSON.stringify(long.message),/tail-end/);
+  assert.equal((await call(root,{path:'wrong.txt',xlsxPreview:true})).result.isError,true);
 });
 
 test('verify_deliverable uses existing Office text extraction for xlsx, docx and pptx', async (t) => {

@@ -46,6 +46,25 @@ test('one logical decision counts once across workers, opens without dismissal, 
   assert.equal(publish(), undefined, 'late duplicate may not recreate the resolved issue');
 });
 
+test('reveal an authorized input folder without choosing an answer or reusing an old capability',async()=>{
+  const {decisions,publish}=fixture();
+  let count=0,visible=true;
+  const ticket=publish({revealProject:()=>{count++},current:()=>visible});
+  const reveal=(token=ticket.token)=>decisions.revealProject(owner,ticket.id,token);
+  assert.equal(decisions.pending(owner)[0].canRevealProject,true);
+  await assert.rejects(reveal('stale'));
+  assert.equal(count,0);
+  assert.deepEqual(await reveal(),{status:'pending'});
+  assert.equal(count,1);
+  assert.equal(decisions.count(owner),1);
+  visible=false;
+  await assert.rejects(reveal());
+  assert.equal(count,1);
+  assert.equal(decisions.count(owner),0);
+  const ordinary=publish({key:'another'});
+  await assert.rejects(decisions.revealProject(owner,ordinary.id,ordinary.token));
+});
+
 test('double submission between windows operates once; owner, opaque token and offered choices are verified', async () => {
   const { decisions, publish } = fixture();
   let release!: () => void;

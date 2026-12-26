@@ -45,6 +45,7 @@ import { LocalReviewStore } from './local-review-store';
 import { PersonalBoardService } from './personal-board-service';
 import { PersonalDecisionService } from './personal-decision-service';
 import { ProjectFollowupService, type FollowupDecision } from './project-followup-service';
+import { ProjectCandidateService } from './project-candidate-service';
 import { trackedFileIsClean } from './project-followup-git';
 import { captureProjectVerification, verifyProjectBuild } from '../tools/project-integration';
 import { PersonalCollaborationService } from './personal-collaboration-service';
@@ -938,6 +939,7 @@ function register() {
   }, () => changed());
   coordinator.manager.setDecisionService(personalDecisions, (ownerId, sessionId) =>
     reviewStore.scope(ownerId).excluded.includes(sessionId),
+    (path) => shell.showItemInFolder(path),
   );
   projectFollowupDecisionPublisher = (decision) => { personalDecisions.publish(decision); };
   projectFollowup = new ProjectFollowupService(host.catalog.db, {
@@ -1078,7 +1080,10 @@ function register() {
     changed: () => changed(),
   });
   installCollaborationSourceRetirement(host.catalog.db);
-  coordinator.manager.setCollaborationTemplateReader((owner, turn, args) => collaboration.recall(owner, turn, args));
+  coordinator.manager.setCollaborationTemplateReader(
+    (owner, turn, args) => collaboration.recall(owner, turn, args),
+    (owner, workspace, kind) => collaboration.available(owner, workspace, kind),
+  );
   const localDesk = new LocalDeskService(reviewStore, {
     snapshot: () => coordinator.snapshot(),
     enabled: () => !closing && coordinator.assistantEnabled,
@@ -1107,6 +1112,14 @@ function register() {
     }
     return state;
   });
+  const candidates = new ProjectCandidateService(host,(session,paths) => {
+    if (closing || !win || win.isDestroyed() || !coordinator.assistantEnabled ||
+        !personalBoard.workExecutions().some(link => link.sessionId === session.id && link.taskId === session.taskId))
+      return;
+    userSession(session.id);
+    return coordinator.manager.candidateAuthority(session,paths);
+  });
+  on('projectCandidate', (request: unknown) => candidates.handle(request));
   on('personalTasks', (request: unknown) => personalBoard.handle(request));
   on('personalCollaboration', (request: unknown) => collaboration.handle(request));
   on('spaceRecords', async (arg: unknown) => {

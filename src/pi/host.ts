@@ -89,7 +89,7 @@ export interface HostExtension {
   personalFeedback?(s: Session): PersonalFeedback | undefined;
   unattended?(s: Session): boolean;
   protectProject?(s: Session): boolean;
-  canPublishProject?(s: Session, changed: boolean, paths?: readonly string[]): boolean;
+  canPublishProject?(s: Session, changed: boolean, paths?: readonly string[], fromFile?: boolean): boolean;
   coordinated?(s: Session): boolean;
   creationGrant?(s: Session): import('./manager').CreationGrant | undefined;
   teamTasks?(s: Session): View['teamTasks'];
@@ -119,6 +119,7 @@ export interface HostExtension {
   isDelegatedChild?(s: Session): boolean;
   pluginResources?(s: Session, resources: PiResources): PiResources;
   terminalBlocked?(s: Session): boolean;
+  questionRedirect?(s: Session, question: Pending): string | undefined;
   authorize?(s: Session, req: Pending): boolean | undefined;
 }
 interface Runner {
@@ -488,6 +489,21 @@ export class PiHost {
   }
   currentUserEntryId(id: string) {
     return this.live.get(id)?.userEntryId;
+  }
+  /** A failed background inspection may be scheduled once more. Use the raw
+   * runner and its actual consumed entry, never the filtered Personal view. */
+  readOnlyReview(id: string, requestId: string) {
+    const runner = this.live.get(id);
+    if (!runner?.ready || runner.stopping || runner.pending.size || runner.remotes.size ||
+        this.catalog.get(id).kind !== 'assistant' || this.catalog.queue(id).length ||
+        this.catalog.unresolved(id).length || this.jobs?.active(id)) return false;
+    const index = runner.messages.findLastIndex(m => m.role === 'user');
+    const entry = runner.messages[index];
+    return !!entry && entry.personalTurn?.kind === 'coordination' &&
+      entry.personalTurn.requestId === requestId && this.catalog.internal(requestId,id) &&
+      this.catalog.eventIds(id).has(entry.id) &&
+      runner.messages.slice(index+1).every(m => !m.running && m.outcome !== 'unknown' &&
+        (m.role === 'assistant' || (m.role === 'tool' && ['task_inspect','task_list'].includes(m.tool ?? ''))));
   }
   pending(id: string): Pending[] {
     const runner = this.live.get(id);
@@ -1224,6 +1240,13 @@ export class PiHost {
           break;
         }
         if (req.kind === 'question') {
+          const redirect = req.tool === 'ask_user' && this.extension.questionRedirect?.(s,req);
+          if (redirect) {
+            // Redirect an unsupported tool call without simulating a user answer
+            // or briefly publishing a pending request in the conversation.
+            this.post(s,r,{type:'answer',id:req.id,value:false,error:redirect,outcome:'rejected'});
+            break;
+          }
           const otherQuestion = [...r.pending.values()].some((request) => request.kind === 'question');
           this.clearQuestionTimers(r);
           if (!otherQuestion) this.scheduleQuestion(s, r, req);
@@ -1253,7 +1276,7 @@ export class PiHost {
           r.protectedProject === s.workspace && this.extension.protectProject?.(s) === true &&
           ((e.file === true && e.changed) || !this.extension.terminalBlocked?.(s)) &&
           s.workMode !== 'plan' && r.revision === e.revision &&
-          this.extension.canPublishProject?.(s, e.changed !== false, e.paths) !== false;
+          this.extension.canPublishProject?.(s, e.changed !== false, e.paths, e.file === true) !== false;
         this.post(s, r, { type: 'answer', id: e.id, value: valid });
         break;
       }
@@ -2039,7 +2062,16 @@ export class PiHost {
     if (!r.pending.size && s.status === 'waiting') s.status = 'running';
     this.save(s, true);
     const approve = this.approvals.get(req.id);
-    if (approve) approve(withdrawn ?? value === true);
+    // Preserve who decided. A host policy denial is not a user's refusal.
+    // Never retry an effect automatically or relax the gate on a later call.
+    const denied = !withdrawn && value === false && actor === 'manager' && req.kind === 'approval'
+      ? new ToolFailure(req.risk === 'execute' && this.extension.terminalBlocked?.(s)
+        ? '操作未执行。本轮托管范围禁用终端。请遵守原有权限，不得换工具绕过。'
+        : r.tools?.includes('delivery_progress')
+          ? '操作未执行。当前交付状态或权限不允许。先查 delivery_progress 的 status。若为 received，先按本轮范围 adopt。若有冲突、冻结或权限限制，保留原件并遵守限制。'
+          : '操作未执行。当前托管权限不允许，请核对原任务范围，不得绕过限制。', 'rejected')
+      : undefined;
+    if (approve) approve(withdrawn ?? denied ?? value === true);
     else
       this.post(s, r, {
         type: 'answer',
@@ -2048,8 +2080,8 @@ export class PiHost {
           req.kind === 'question' && actor === 'question-auto'
             ? `已按提问设置采用模型推荐项（用户尚未回复，未提供任何授权）：${value}`
             : value,
-        error: withdrawn?.message,
-        outcome: withdrawn ? 'superseded' : undefined,
+        error: withdrawn?.message ?? denied?.message,
+        outcome: withdrawn ? 'superseded' : denied ? 'rejected' : undefined,
         confirmedBy: value === true && (actor === 'user' || actor === 'manager') ? actor : undefined,
         ...(acknowledge && { acknowledge: true as const }),
       });

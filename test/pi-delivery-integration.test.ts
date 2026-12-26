@@ -57,60 +57,9 @@ async function callTool(base: string, workspace: string, name: string, args: Rec
   return tools.find((item: { name: string }) => item.name === name).execute('audit-' + name, args, undefined, undefined, undefined);
 }
 
-async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old-job') {
-  const { base, workspace } = folder(t, false);
-  const common = join(workspace, 'common.txt');
-  writeFileSync(common, userContent);
-  // The checker deliberately executes a test with a side-effect in the isolated project.
-  writeFileSync(join(workspace, 'package.json'), JSON.stringify({ scripts: { test: 'printf test-side-effect > test-created.txt' } }));
-  const stages: string[] = [];
-  let blocked = false;
+async function serving(t: TestContext, base: string, workspace: string,
+  provider: (input: Input) => Promise<Call | string>, stages: string[]) {
   let count = 0;
-  const provider = async ({ tools, messages }: Input): Promise<Call | string> => {
-    const last = messages.findLastIndex((message) => message.role === 'user');
-    const input = textOf(messages[last]);
-    const receipt = messages.slice(last + 1).findLast((message) => message.role === 'tool');
-    const key = receipt?.tool_call_id?.split('-')[0];
-    const result = parse(textOf(receipt));
-    const personal = tools?.some((candidate) => candidate.function.name === 'task_create');
-    if (personal) {
-      if (!key && input.includes(initial)) return tool('pair', 'task_create', {
-        title: builder, topic: '报表导出', goal: '开发版实现本轮 PDF 和 Excel 导出', projectQuote: '报表助手',
-        agentMode: 'standard', deliverables: ['PDF', 'Excel'], verificationGoal: '独立核对当前交付版本',
-      });
-      if (key === 'pair') stages.push(result?.verification ? 'pair-created' : 'pair-failed ' + receipt?.content);
-      return '个人助理执行台账。';
-    }
-    if (!tools?.some((candidate) => candidate.function.name === 'delivery_progress')) return '会话无独立交付。';
-    if (!key) return tool('scope', 'delivery_progress', { op: 'status' });
-    if (key === 'scope') {
-      if (!result?.version) { stages.push('scope-failed ' + receipt?.content); return '当前交付范围不可用。'; }
-      return tool('adopt', 'delivery_progress', { op: 'adopt', version: result.version, items: result.required, plan: '核对该版全部必要范围' });
-    }
-    if (key === 'adopt') {
-      if (viewVersion(result) !== 1) return '已采用新版，等待独立复核。';
-      if (result?.role === 'build') {
-        if (scenario === 'read-only') return tool('conflict', 'delivery_progress', {
-          op: 'conflict', version: 1, files: [{ path: 'common.txt', items: ['PDF', 'Excel'] }], plan: '用户已有编辑，请保留共用文件',
-        });
-        if (scenario === 'retention') return tool('prepare', 'run_shell', {
-          command: "printf 'shared PDF and Excel change\\n' >> common.txt; printf 'Excel draft' > excel-draft.txt",
-        });
-        return tool('oldjob', 'start_job', { command: 'printf obsolete > old-excel.txt; printf waiting-for-scope; sleep 2' });
-      }
-      if (result?.role === 'check' && scenario === 'read-only') {
-        await until(() => blocked || undefined, 'builder hold');
-        return tool('overwrite', 'run_shell', { command: 'printf checker-overwrite > common.txt' });
-      }
-      return '此轮只准备测试。';
-    }
-    if (key === 'conflict') { blocked = result?.blocked === true; stages.push('hold ' + blocked); }
-    if (key === 'overwrite') return tool('runtest', 'run_tests', {});
-    if (key === 'runtest') return tool('startjob', 'start_job', { command: 'printf background-side-effect > job-created.txt' });
-    if (key && ['overwrite', 'runtest', 'startjob', 'prepare', 'oldjob'].includes(key))
-      stages.push(key + ' ' + String(result?.projectChange?.status ?? result?.status ?? receipt?.content).slice(0, 190));
-    return '执行结束。';
-  };
   const server = createServer(async (request, response) => {
     try {
       let raw = '';
@@ -153,6 +102,76 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
   const owner = host.catalog.get(manager.ensure());
   owner.delegationRoot = workspace;
   host.catalog.save(owner);
+  return {host,manager,owner};
+}
+
+async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old-job' | 'long-draft') {
+  const { base, workspace } = folder(t, false);
+  const common = join(workspace, 'common.txt');
+  writeFileSync(common, userContent);
+  // The checker deliberately executes a test with a side-effect in the isolated project.
+  writeFileSync(join(workspace, 'package.json'), JSON.stringify({ scripts: { test: 'printf test-side-effect > test-created.txt' } }));
+  const stages: string[] = [];
+  let blocked = false;
+  const provider = async ({ tools, messages }: Input): Promise<Call | string> => {
+    const last = messages.findLastIndex((message) => message.role === 'user');
+    const input = textOf(messages[last]);
+    const receipt = messages.slice(last + 1).findLast((message) => message.role === 'tool');
+    const key = receipt?.tool_call_id?.split('-')[0];
+    const result = parse(textOf(receipt));
+    const personal = tools?.some((candidate) => candidate.function.name === 'task_create');
+    if (scenario === 'long-draft') {
+      const notice = messages.filter(m=>['system','developer'].includes(m.role))
+        .map(textOf).join('\n').includes('本轮已有多次尝试');
+      if (notice && personal) stages.push('unexpected-personal');
+      if (key?.startsWith('draft')) {
+        const i = Number(key.slice(5));
+        stages.push('draft' + i + (notice?' advice':' clear'));
+        return i<7 ? tool('draft'+(i+1),'read',{path:'draft.txt'}) :
+          tool('checked','verify_deliverable',{path:'draft.txt'});
+      }
+      if (key==='checked') stages.push(notice?'stale-notice':'resolved');
+    }
+    if (personal) {
+      if (!key && input.includes(initial)) return tool('pair', 'task_create', {
+        title: builder, topic: '报表导出', goal: '开发版实现本轮 PDF 和 Excel 导出', projectQuote: '报表助手',
+        agentMode: 'standard', deliverables: ['PDF', 'Excel'], verificationGoal: '独立核对当前交付版本',
+      });
+      if (key === 'pair') stages.push(result?.verification ? 'pair-created' : 'pair-failed ' + receipt?.content);
+      return '个人助理执行台账。';
+    }
+    if (!tools?.some((candidate) => candidate.function.name === 'delivery_progress')) return '会话无独立交付。';
+    if (!key) return tool('scope', 'delivery_progress', { op: 'status' });
+    if (key === 'scope') {
+      if (!result?.version) { stages.push('scope-failed ' + receipt?.content); return '当前交付范围不可用。'; }
+      return tool('adopt', 'delivery_progress', { op: 'adopt', version: result.version, items: result.required, plan: '核对该版全部必要范围' });
+    }
+    if (key === 'adopt') {
+      if (viewVersion(result) !== 1) return '已采用新版，等待独立复核。';
+      if (result?.role === 'build') {
+        if (scenario === 'long-draft') return tool('draft0','write',{path:'draft.txt',content:'small draft'});
+        if (scenario === 'read-only') return tool('conflict', 'delivery_progress', {
+          op: 'conflict', version: 1, files: [{ path: 'common.txt', items: ['PDF', 'Excel'] }], plan: '用户已有编辑，请保留共用文件',
+        });
+        if (scenario === 'retention') return tool('prepare', 'run_shell', {
+          command: "printf 'shared PDF and Excel change\\n' >> common.txt; printf 'Excel draft' > excel-draft.txt",
+        });
+        return tool('oldjob', 'start_job', { command: 'printf obsolete > old-excel.txt; printf waiting-for-scope; sleep 2' });
+      }
+      if (result?.role === 'check' && scenario === 'read-only') {
+        await until(() => blocked || undefined, 'builder hold');
+        return tool('overwrite', 'run_shell', { command: 'printf checker-overwrite > common.txt' });
+      }
+      return '此轮只准备测试。';
+    }
+    if (key === 'conflict') { blocked = result?.blocked === true; stages.push('hold ' + blocked); }
+    if (key === 'overwrite') return tool('runtest', 'run_tests', {});
+    if (key === 'runtest') return tool('startjob', 'start_job', { command: 'printf background-side-effect > job-created.txt' });
+    if (key && ['overwrite', 'runtest', 'startjob', 'prepare', 'oldjob'].includes(key))
+      stages.push(key + ' ' + String(result?.projectChange?.status ?? result?.status ?? receipt?.content).slice(0, 190));
+    return '执行结束。';
+  };
+  const {host,manager,owner}=await serving(t,base,workspace,provider,stages);
   manager.input({ type: 'send', id: owner.id, text: initial, mode: 'steer' });
   const row = () => parse(host.catalog.db.prepare('SELECT data FROM pi_delivery_revisions ORDER BY revision DESC LIMIT 1').get()?.data as string | undefined);
   let roles;
@@ -163,6 +182,15 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
   assert.ok(dev?.sessionId && check?.sessionId && dev.sessionId !== check.sessionId);
   return { base, workspace, common, dev, check, row, stages, host, manager, owner };
 }
+
+test('a paired Pi worker receives bounded advice internally until verification, without editing history', {skip,timeout:60000},async t=>{
+  const {stages,host,dev,workspace}=await paired(t,'long-draft');
+  await until(()=>stages.find(x=>x==='resolved'||x==='stale-notice'),'delivery verification');
+  assert.ok(stages.includes('draft0 clear') && stages.includes('draft7 advice'),JSON.stringify(stages));
+  assert.ok(stages.includes('resolved') && !stages.includes('unexpected-personal'));
+  assert.equal(readFileSync(join(workspace,'draft.txt'),'utf8'),'small draft');
+  assert.doesNotMatch(JSON.stringify(host.view(dev.sessionId).messages),/本轮已有多次尝试/);
+});
 
 test('A06 checker Shell and test scripts respect the frozen shared project', { skip, timeout: 60000 }, async (t) => {
   const { workspace, common, check, row, host, stages } = await paired(t, 'read-only');

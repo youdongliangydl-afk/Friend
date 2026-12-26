@@ -1,3 +1,17 @@
+import { createRequire } from 'node:module';
+import { dirname, join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MessageChannel, Worker as WorkerThread } from 'node:worker_threads';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import type { TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
+import {
+  PDF_VERIFICATION_MAX_FOOTERS,
+  PDF_VERIFICATION_MAX_PAGES,
+  PDF_VERIFICATION_PREVIEW_CHARS,
+  type PdfVerificationEvidence,
+  type PdfVerificationPage,
+} from './verification-receipt';
+
 export interface PdfDeliveryCheck {
   pageCount?: number;
   footers?: readonly { page: number; text?: string }[];
@@ -24,71 +38,373 @@ function requestedFooterChecks(requirement: string): NonNullable<PdfDeliveryChec
   return [...pages].map((page) => ({ page }));
 }
 
-type Pdf = import('pdfjs-dist/legacy/build/pdf.mjs').PDFDocumentProxy;
+const READ_BUDGET_MS = 8_000;
+const MAX_PAGE_CHARS = 120_000;
+const MAX_PAGE_ITEMS = 12_000;
+const MAX_PAGE_OPERATORS = 100_000;
+const filename = typeof __filename === 'string' ? __filename : fileURLToPath(import.meta.url);
+const nodeRequire = createRequire(filename);
 
-async function withPdf<T>(bytes: Buffer, read: (document: Pdf) => Promise<T>) {
-  if (!bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw Error('PDF 格式无效。');
-  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const task = getDocument({ data: Uint8Array.from(bytes), stopAtErrors: true, verbosity: 0 });
+export class PdfVerificationLimit extends Error {}
+
+class PdfPageSyntaxError extends Error {}
+
+type BottomLine = { text: string; withinCrop: boolean; baselineFromBottom: number };
+type PdfDiagnostic = {
+  repaired: boolean;
+  drawingIssue: 'skipped' | { command: string; expected: number; actual: number } | null;
+};
+type PdfReadContext = {
+  checkBudget: () => void;
+  audit: () => Promise<PdfDiagnostic>;
+  disableAnnotations: number;
+};
+
+function checkPdfEnvelope(bytes: Buffer): void {
+  if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') throw Error('PDF 文件头无效。');
+  // PDF.js recovers some truncated files. Require the final cross-reference
+  // marker as well as a readable document before counting a delivery as valid.
+  const end = bytes.subarray(-4096).toString('latin1');
+  const start = /[\r\n]startxref[ \t\r\n]+(\d+)[ \t\r\n]+%%EOF[\x00\t\n\f\r ]*$/u.exec(end);
+  const xref = Number(start?.[1]);
+  if (!Number.isSafeInteger(xref) || xref < 1 || xref >= bytes.length)
+    throw Error('PDF 文件尾或交叉引用位置无效。');
+  if (!/^(?:xref(?=[\x00\t\n\f\r ])|\d+[\x00\t\n\f\r ]+\d+[\x00\t\n\f\r ]+obj\b)/u
+      .test(bytes.subarray(xref, xref + 128).toString('latin1')))
+    throw Error('PDF 交叉引用位置无效。');
+}
+
+async function withPdf<T>(
+  bytes: Buffer,
+  read: (document: PDFDocumentProxy, context: PdfReadContext) => Promise<T>,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  checkPdfEnvelope(bytes);
+  const { AnnotationMode, getDocument, PDFWorker, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  signal?.throwIfAborted();
+  const resources = dirname(nodeRequire.resolve('pdfjs-dist/package.json'));
+  const limit = new PdfVerificationLimit('PDF 解析超过时间预算。');
+  const deadline = performance.now() + READ_BUDGET_MS;
+  const checkBudget = () => {
+    signal?.throwIfAborted();
+    if (performance.now() >= deadline) throw limit;
+  };
+  let interrupt: (reason: unknown) => void = () => {};
+  const interrupted = new Promise<never>((_resolve, reject) => { interrupt = reject; });
+  const timer = setTimeout(() => interrupt(limit), READ_BUDGET_MS);
+  const abort = () => interrupt(signal?.reason);
+  signal?.addEventListener('abort', abort, { once: true });
+  const { port1, port2 } = new MessageChannel();
+  let thread: WorkerThread | undefined;
+  let proxy: ReturnType<typeof PDFWorker.create> | undefined;
   try {
-    const document = await task.promise;
-    if (!Number.isSafeInteger(document.numPages) || document.numPages < 1) throw Error('PDF 没有可读页。');
-    return await read(document);
+    thread = new WorkerThread(join(dirname(filename), 'delivery-pdf-worker.mjs'), {
+      execArgv: [],
+      env: {},
+      resourceLimits: { maxOldGenerationSizeMb: 128 },
+      workerData: port2,
+      transferList: [port2],
+    });
+    thread.on('error', (error) => interrupt('code' in error && error.code === 'ERR_WORKER_OUT_OF_MEMORY'
+      ? new PdfVerificationLimit('PDF 解析超过内存预算。')
+      : new PdfVerificationLimit('PDF 解析组件运行失败。')));
+    thread.on('exit', () => interrupt(new PdfVerificationLimit('PDF 解析组件提前退出。')));
+    // PDF.js uses the DOM Worker type, but only needs the shared MessagePort methods.
+    proxy = PDFWorker.create({ port: port1 as unknown as Worker, verbosity: VerbosityLevel.WARNINGS });
+    const worker = thread;
+    // Check diagnostics on the worker control channel after the corresponding
+    // PDF.js operation has finished to avoid depending on inter-port order.
+    const audit = () => new Promise<PdfDiagnostic>((resolve) => {
+      worker.once('message', resolve);
+      worker.postMessage('audit');
+    });
+    const reading = async () => {
+      const task = getDocument({
+        worker: proxy,
+        data: Uint8Array.from(bytes),
+        stopAtErrors: true,
+        enableXfa: false,
+        useWasm: false,
+        useWorkerFetch: false,
+        cMapUrl: join(resources, 'cmaps') + sep,
+        standardFontDataUrl: join(resources, 'standard_fonts') + sep,
+        verbosity: 0,
+      });
+      try {
+        const document = await task.promise;
+        checkBudget();
+        const diagnostic = await audit();
+        if (diagnostic.repaired) throw Error('PDF 页面树或交叉引用异常，解析时触发了结构修复。');
+        if (!Number.isSafeInteger(document.numPages) || document.numPages < 1)
+          throw Error('PDF 没有可解析页。');
+        return await read(document, { checkBudget, audit, disableAnnotations: AnnotationMode.DISABLE });
+      } finally {
+        await task.destroy().catch(() => {});
+      }
+    };
+    return await Promise.race([interrupted, reading()]);
   } finally {
-    await task.destroy();
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+    proxy?.destroy();
+    port1.close();
+    port2.close();
+    await thread?.terminate();
   }
 }
 
-// Bottom-of-page text can be extracted even when a glyph is cut off. Reuse the
-// same crop geometry for the independent check and the assistant's readback.
-async function readPage(document: Pdf, number: number) {
+// Bounding-box estimates identify off-crop footer text. PDF.js text extraction
+// does not establish how glyphs look or whether another object covers them.
+function bottomLine(
+  page: PDFPageProxy,
+  viewport: ReturnType<PDFPageProxy['getViewport']>,
+  item: TextItem,
+  style: TextContent['styles'][string] | undefined,
+) {
+  if (!item.str.trim() || !(item.width > 0) || !(item.height > 0)) return;
+  const [a, b, c, d, x, y] = item.transform;
+  const horizontal = Math.hypot(a, b);
+  if (!horizontal || !Math.hypot(c, d)) return;
+  const endX = x + a * item.width / horizontal;
+  const endY = y + b * item.width / horizontal;
+  const [start, end] = [[x, y], [endX, endY]].map(([px, py]) => viewport.convertToViewportPoint(px, py));
+  if (!start.every(Number.isFinite) || !end.every(Number.isFinite)) return;
+  const baseline = (start[1] + end[1]) / 2;
+  if (Math.abs(start[1] - end[1]) > 1 || baseline < viewport.height * 0.8) return;
+  const height = item.height * page.userUnit;
+  // PDF.js can return NaN for the bundled standard Courier font. Treat
+  // unavailable metrics like absent ones, while retaining both crop checks.
+  const up = style?.ascent, down = style?.descent;
+  const ascent = (up !== undefined && Number.isFinite(up) && up > 0 ? up : 0.9) * height;
+  const descent = (down !== undefined && Number.isFinite(down) && down < 0 ? Math.max(0.05, -down) : 0.25) * height;
+  const withinCrop = Math.min(start[0], end[0]) >= 0 && Math.max(start[0], end[0]) <= viewport.width &&
+    baseline - ascent >= 0 && baseline + descent < viewport.height;
+  return {
+    key: Math.round(baseline * 10),
+    text: item.str,
+    baselineFromBottom: Math.round((viewport.height - baseline) * 100) / 100,
+    withinCrop,
+  };
+}
+
+async function readPage(
+  document: PDFDocumentProxy,
+  number: number,
+  { checkBudget, audit, disableAnnotations }: PdfReadContext,
+  seen: Set<string>,
+) {
+  checkBudget();
   const page = await document.getPage(number);
   try {
+    const ref = page.ref && page.ref.num + ':' + page.ref.gen;
+    if (!ref || seen.has(ref) || page.pageNumber !== number) throw Error('无效或重复的 PDF 页面引用。');
+    seen.add(ref);
     const viewport = page.getViewport({ scale: 1 });
-    const content = await page.getTextContent();
-    const lines = new Map<number, { text: string; withinCrop: boolean; baselineFromBottom: number }>();
+    if (![viewport.height, viewport.width].every((size) => Number.isFinite(size) && size > 0))
+      throw Error('PDF 页面大小无效。');
+    const operators = await page.getOperatorList({ annotationMode: disableAnnotations });
+    checkBudget();
+    if (operators.fnArray.length > MAX_PAGE_OPERATORS)
+      throw new PdfVerificationLimit('PDF 单页绘制指令超过读取上限。');
+    const reader = page.streamTextContent().getReader();
+    const lines = new Map<number, BottomLine>();
+    // Distinct table cells sometimes render at the very same text origin.
+    // Look for repeated collisions, not general bounding-box overlap (which
+    // can be ordinary kerning). Never treat a clean scan as a visual proof.
+    const origins = new Map<string, string>();
+    const collisions = new Set<string>();
+    const styles: TextContent['styles'] = Object.create(null);
     const text: string[] = [];
-    for (const item of content.items) {
-      if (!('str' in item)) continue;
-      text.push(item.str, item.hasEOL ? '\n' : ' ');
-      if (!item.str.trim() || !(item.width > 0) || !(item.height > 0)) continue;
-      const [a, b, c, d, x, y] = item.transform;
-      const horizontal = Math.hypot(a, b);
-      if (!horizontal || !Math.hypot(c, d)) continue;
-      const endX = x + a * item.width / horizontal;
-      const endY = y + b * item.width / horizontal;
-      const [start, end] = [[x, y], [endX, endY]].map(([px, py]) => viewport.convertToViewportPoint(px, py));
-      const baseline = (start[1] + end[1]) / 2;
-      if (Math.abs(start[1] - end[1]) > 1 || baseline < viewport.height * 0.8) continue;
-      const ascent = (content.styles[item.fontName]?.ascent ?? 0.8) * item.height;
-      const descent = Math.max(0.05, -(content.styles[item.fontName]?.descent ?? -0.2)) * item.height;
-      const withinCrop = Math.min(start[0], end[0]) >= 0 && Math.max(start[0], end[0]) <= viewport.width &&
-        baseline - ascent >= 0 && baseline + descent < viewport.height;
-      const key = Math.round(baseline * 10);
-      const prior = lines.get(key);
-      lines.set(key, {
-        text: prior ? prior.text + ' ' + item.str : item.str,
-        baselineFromBottom: Math.round((viewport.height - baseline) * 100) / 100,
-        withinCrop: (prior?.withinCrop ?? true) && withinCrop,
-      });
+    let charCount = 0;
+    let itemCount = 0;
+    let ended = false;
+    try {
+      for (;;) {
+        checkBudget();
+        const chunk = await reader.read();
+        if (chunk.done) {
+          ended = true;
+          break;
+        }
+        const { items, styles: newStyles } = chunk.value as TextContent;
+        Object.assign(styles, newStyles);
+        itemCount += items.length;
+        if (itemCount > MAX_PAGE_ITEMS) throw new PdfVerificationLimit('PDF 单页文本超过读取上限。');
+        for (const item of items) {
+          if (!('str' in item)) continue;
+          charCount += item.str.length + 1;
+          if (charCount > MAX_PAGE_CHARS)
+            throw new PdfVerificationLimit('PDF 单页文本超过读取上限。');
+          text.push(item.str, item.hasEOL ? '\n' : '');
+          if (collisions.size < 2 && item.width > 0 && item.height >= 4 && item.dir === 'ltr') {
+            const [a,b,c,d,x,y] = item.transform;
+            const label = normalizeWhitespace(item.str);
+            if (a>0 && b===0 && c===0 && d>0 && /[\p{L}\p{N}]/u.test(label)) {
+              const [left,top] = viewport.convertToViewportPoint(x,y);
+              if (left>=0 && left<viewport.width && top>0 && top<=viewport.height) {
+                const origin = Math.round(left*4) + ':' + Math.round(top*4);
+                const earlier = origins.get(origin);
+                if (!earlier) origins.set(origin,label);
+                else if (earlier!==label) collisions.add(origin);
+              }
+            }
+          }
+          const line = bottomLine(page, viewport, item, styles[item.fontName]);
+          if (!line) continue;
+          const prior = lines.get(line.key);
+          lines.set(line.key, {
+            text: prior ? prior.text + ' ' + line.text : line.text,
+            baselineFromBottom: line.baselineFromBottom,
+            withinCrop: (prior?.withinCrop ?? true) && line.withinCrop,
+          });
+        }
+      }
+    } finally {
+      if (!ended) void reader.cancel().catch(() => {});
+      reader.releaseLock();
     }
-    return { text: text.join('').trim(), bottomLines: [...lines.values()].sort((a,b) =>
-      a.baselineFromBottom - b.baselineFromBottom) };
+    const result = text.join('').trim();
+    return {
+      text: result,
+      bottomLines: [...lines.values()].sort((a, b) => a.baselineFromBottom - b.baselineFromBottom),
+      repeatedOrigins: collisions.size >= 2,
+    };
   } finally {
     page.cleanup();
+    const { repaired, drawingIssue } = await audit();
+    if (repaired) throw new PdfPageSyntaxError('解析时触发了结构修复。');
+    if (drawingIssue === 'skipped')
+      throw new PdfPageSyntaxError('解析器跳过了无效的绘制指令。');
+    if (drawingIssue)
+      throw new PdfPageSyntaxError('绘制指令 ' + drawingIssue.command + ' 需要 ' +
+        drawingIssue.expected + ' 个参数，实读 ' + drawingIssue.actual + ' 个。');
   }
+}
+
+function normalizeWhitespace(text: string): string {
+  return text.normalize('NFC').replace(/\s+/gu, ' ').trim();
+}
+
+function receiptText(text: string): string {
+  return normalizeWhitespace(text.replace(/[\p{Cc}\p{Cf}]/gu, ' '));
+}
+
+export function pdfReceiptExcerpt(text: string): string {
+  return receiptText(text).slice(0, PDF_VERIFICATION_PREVIEW_CHARS).replace(/[\ud800-\udbff]$/u, '');
+}
+
+interface PdfVerificationFacts {
+  pdf: PdfVerificationEvidence;
+  failures: string[];
+  unverified: string[];
+  missingText: string[];
+}
+
+/** Read every page within budget, matching extracted text on individual pages. */
+export function verifyPdfDelivery(
+  bytes: Buffer,
+  expected?: PdfDeliveryCheck,
+  requiredTexts: readonly string[] = [],
+  signal?: AbortSignal,
+): Promise<PdfVerificationFacts> {
+  return withPdf(bytes, async (document, context) => {
+    const pageCount = document.numPages;
+    const failures: string[] = [];
+    const unverified: string[] = [];
+    const pages: PdfVerificationPage[] = [];
+    const seen = new Set<string>();
+    const footerMatches = new Map<number, boolean>();
+    const missingText = new Map(requiredTexts.map((text) => [text, normalizeWhitespace(text)]));
+    const footers = expected?.footers ?? [];
+    const boundedFooters = footers.slice(0, PDF_VERIFICATION_MAX_FOOTERS);
+    const pagesOmitted = Math.max(0, pageCount - PDF_VERIFICATION_MAX_PAGES);
+    if (expected?.pageCount !== undefined && expected.pageCount !== pageCount)
+      failures.push('PDF 应为 ' + expected.pageCount + ' 页，解析器报告 ' + pageCount + ' 页。');
+    if (pagesOmitted) unverified.push('PDF 超过 ' + PDF_VERIFICATION_MAX_PAGES + ' 页，尚有 ' + pagesOmitted + ' 页未读取。');
+    if (footers.length > boundedFooters.length) unverified.push('PDF 页脚检查超过数量上限。');
+    for (const footer of boundedFooters) {
+      if (!Number.isSafeInteger(footer.page) || footer.page < 1 || footer.page > pageCount)
+        failures.push('PDF 缺少待核对页脚的第 ' + footer.page + ' 页。');
+    }
+
+    for (let page = 1; page <= Math.min(pageCount, PDF_VERIFICATION_MAX_PAGES); page++) {
+      context.checkBudget();
+      try {
+        const { text, bottomLines, repeatedOrigins } = await readPage(document, page, context, seen);
+        const normalizedText = normalizeWhitespace(text);
+        const previewText = receiptText(text);
+        const preview = pdfReceiptExcerpt(previewText);
+        if (!preview) {
+          pages.push({ page, status: 'no-text' });
+          unverified.push('PDF 第 ' + page + ' 页无可抽取文本，可能为空白或图像。');
+          continue;
+        }
+        if (text.includes('\ufffd')) {
+          pages.push({ page, status: 'unverified' });
+          unverified.push('PDF 第 ' + page + ' 页出现无法解码的字符。');
+          continue;
+        }
+        if (repeatedOrigins)
+          unverified.push('PDF 第 ' + page + ' 页多处不同文字的起点重合，可能叠在一起。请检查各列的横坐标、行距与文字定位指令，重新生成后复核。');
+        pages.push({
+          page,
+          status: 'text',
+          text: preview,
+          textTruncated: previewText.length > PDF_VERIFICATION_PREVIEW_CHARS,
+        });
+        for (const [original, needle] of missingText) {
+          if (needle && normalizedText.includes(needle)) missingText.delete(original);
+        }
+        for (const footer of boundedFooters.filter((item) => item.page === page)) {
+          const needle = footer.text === undefined ? undefined : normalizeWhitespace(footer.text);
+          const found = bottomLines.some((line) => line.withinCrop &&
+            (needle === undefined || (needle !== '' && normalizeWhitespace(line.text).includes(needle))));
+          footerMatches.set(page, (footerMatches.get(page) ?? true) && found);
+          if (!found) {
+            const rows = bottomLines.slice(0,3).map(line =>
+              line.baselineFromBottom+' 点'+(line.withinCrop?'（框内）':'（可能裁切）'));
+            const position = rows.length
+              ? '底部文字基线距离下边缘为 '+rows.join('、')+'。请核对文字和边距。'
+              : '底部 20% 没有水平文字。请核对页脚绝对位置，避免在正文上连续叠加相对偏移。';
+            failures.push('PDF 第 ' + page + ' 页底部裁剪框内未找到所需页脚文字。'+position);
+          }
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error instanceof PdfVerificationLimit) {
+          pages.push({ page, status: 'unverified' });
+          unverified.push('PDF 第 ' + page + ' 页未读完。' + error.message);
+        } else {
+          pages.push({ page, status: 'failed' });
+          failures.push('PDF 第 ' + page + ' 页' +
+            (error instanceof PdfPageSyntaxError ? error.message : '内容或页面引用无法解析。'));
+        }
+      }
+    }
+    return {
+      pdf: {
+        pageCount, pages, pagesOmitted,
+        footerPages: [...footerMatches].filter(([, found]) => found).map(([page]) => page),
+      },
+      failures,
+      unverified,
+      missingText: [...missingText.keys()],
+    };
+  }, signal);
 }
 
 /** A bounded text preview of the requested version, never a visual-layout verdict. */
 export function previewPdfDelivery(bytes: Buffer, requested?: unknown) {
-  return withPdf(bytes, async (document) => {
+  return withPdf(bytes, async (document, context) => {
     const pageCount = document.numPages;
     if (requested !== undefined && (typeof requested !== 'number' || !Number.isSafeInteger(requested) ||
         requested < 1 || requested > pageCount)) throw Error('归档 PDF 页码无效。');
     const numbers = typeof requested === 'number' ? [requested] : [...new Set([1, Math.min(2,pageCount), pageCount])];
     const pages = [];
+    const seen = new Set<string>();
     for (const page of numbers) {
-      const {text,bottomLines} = await readPage(document,page);
+      const {text,bottomLines} = await readPage(document, page, context, seen);
       pages.push({
         page, text:text.slice(0,3200), textTruncated:text.length>3200,
         bottomLines:bottomLines.slice(0,6).map((line)=>({...line,text:line.text.slice(0,160)})),
@@ -100,32 +416,14 @@ export function previewPdfDelivery(bytes: Buffer, requested?: unknown) {
 }
 
 /** Inspect the PDF page tree and locate the requested footer inside the visible crop box. */
-export function inspectPdfDelivery(
+export async function inspectPdfDelivery(
   bytes: Buffer,
   expected: PdfDeliveryCheck | undefined,
   requirement: string,
 ): Promise<PdfDeliveryFacts> {
-  return withPdf(bytes, async (document) => {
-    const pageCount = document.numPages;
-    const failures: string[] = [];
-    const footerPages: number[] = [];
-    const footers = expected?.footers ?? requestedFooterChecks(requirement);
-    if (expected?.pageCount !== undefined && expected.pageCount !== pageCount)
-      failures.push('PDF 应为 ' + expected.pageCount + ' 页，实读为 ' + pageCount + ' 页。');
-    for (const check of footers) {
-      if (!Number.isSafeInteger(check.page) || check.page < 1 || check.page > pageCount) {
-        failures.push('PDF 缺少待核对页脚的第 ' + check.page + ' 页。');
-        continue;
-      }
-      const {bottomLines} = await readPage(document,check.page);
-      const requiredText = check.text?.normalize('NFC');
-      if (!bottomLines.some(({withinCrop,text}) => withinCrop &&
-          (requiredText === undefined || text.normalize('NFC').includes(requiredText)))) {
-        failures.push('PDF 第 ' + check.page + ' 页未找到完整、可见的页脚文字。');
-      } else footerPages.push(check.page);
-    }
-    await document.getPage(1);
-    if (pageCount > 1) await document.getPage(pageCount);
-    return { pageCount, footerPages, failures };
+  const { pdf, failures, unverified } = await verifyPdfDelivery(bytes, {
+    pageCount: expected?.pageCount,
+    footers: expected?.footers ?? requestedFooterChecks(requirement),
   });
+  return { pageCount: pdf.pageCount, footerPages: pdf.footerPages, failures: [...failures, ...unverified] };
 }

@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import {
+  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { applyProjectCandidate, reviewProjectCandidate, type ProjectCandidateBinding } from '../src/tools/project-candidate';
+import { ProjectCandidateService } from '../src/pi/project-candidate-service';
+import type { PiHost } from '../src/pi/host';
+import { executeProject, projectCandidateTextLimit } from '../src/tools/project-integration';
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const path = 'data/notes.txt';
+
+async function retained(t: TestContext, original: string | null, current: string | null, candidate: string) {
+  const directory = mkdtempSync(join(realpathSync.native(tmpdir()), 'friend-project-candidate-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const workspace = join(directory, 'work');
+  mkdirSync(join(workspace, 'data'), { recursive: true });
+  const file = join(workspace, path);
+  const execution = { recoveryRoot: join(directory, 'project-recovery', 'session-1') };
+  if (original !== null) writeFileSync(file, original);
+  const change = await executeProject(execution, workspace, new AbortController().signal, async ({ draft }) => {
+    writeFileSync(join(draft, path), candidate);
+    if (current !== null) writeFileSync(file, current);
+    else if (original !== null) rmSync(file);
+    return original !== current;
+  }, (result) => result);
+  assert.equal(change.change.status, original === current ? 'retained' : 'conflict');
+  assert.ok(change.change.recovery);
+  const binding: ProjectCandidateBinding = { execution, workspace, receipt: change.change, current: () => true };
+  return { file, directory, workspace, binding, recovery: change.change.recovery };
+}
+
+test('previews independent line changes and applies only the confirmed version with exact current and retained history', async (t) => {
+  const original = '左侧原值\r\n固定行\r\n右侧原值';
+  const current = '左侧用户编辑\r\n固定行\r\n右侧原值';
+  const candidate = '左侧原值\r\n固定行\r\n右侧候选';
+  const merged = '左侧用户编辑\r\n固定行\r\n右侧候选';
+  const f = await retained(t, original, current, candidate);
+  const review = reviewProjectCandidate(f.binding, path);
+  assert.deepEqual(review.original, { text: original, sha256: sha256(original) });
+  assert.deepEqual(review.current, { text: current, sha256: sha256(current) });
+  assert.deepEqual(review.candidate, { text: candidate, sha256: sha256(candidate) });
+  assert.equal(review.state, 'mergeable');
+  assert.ok(review.state === 'mergeable' && review.merged === merged);
+  assert.equal(readFileSync(f.file, 'utf8'), current);
+  const confirm = { path, revision: review.revision, action: 'merge' as const };
+  assert.deepEqual(applyProjectCandidate(f.binding, confirm), { path, sha256: sha256(merged), action: 'merge' });
+  assert.equal(readFileSync(f.file, 'utf8'), merged);
+  const resolutions = readdirSync(f.recovery).filter((name) => name.startsWith('review-'));
+  assert.equal(resolutions.length, 1);
+  const folder = join(f.recovery, resolutions[0]);
+  assert.equal(readFileSync(join(folder, 'current'), 'utf8'), current);
+  assert.equal(JSON.parse(readFileSync(join(folder, 'journal.json'), 'utf8')).status, 'applied');
+  assert.equal(readFileSync(join(f.recovery, 'base', path), 'utf8'), original);
+  assert.equal(readFileSync(join(f.recovery, 'draft', path), 'utf8'), candidate);
+  assert.throws(() => applyProjectCandidate(f.binding, confirm), /已变化/);
+  assert.equal(reviewProjectCandidate(f.binding, path).state, 'unchanged');
+});
+
+test('removing a final newline conflicts with appending a line on either side, without gluing text', async (t) => {
+  for (const eol of ['\n', '\r\n', '\r']) {
+    const original = 'x' + eol;
+    const appended = original + 'y' + eol;
+    for (const [current, candidate] of [['x', appended], [appended, 'x']]) {
+      const f = await retained(t, original, current, candidate);
+      const review = reviewProjectCandidate(f.binding, path);
+      assert.ok(review.state === 'conflict' && review.reason === 'overlap');
+      assert.throws(() => applyProjectCandidate(f.binding, { path, revision: review.revision, action: 'merge' }), /无法无冲突/);
+      assert.equal(readFileSync(f.file, 'utf8'), current);
+      assert.equal(readFileSync(join(f.recovery, 'draft', path), 'utf8'), candidate);
+    }
+  }
+});
+
+test('adjacent edits require separate line boundaries but an independent append still merges', async (t) => {
+  const joined = await retained(t, 'x\n', 'x\r', 'x\n\ny\n');
+  const conflict = reviewProjectCandidate(joined.binding, path);
+  assert.ok(conflict.state === 'conflict' && conflict.reason === 'overlap');
+  const independent = await retained(t, 'x\r\n', 'user\r\n', 'x\r\ny');
+  const review = reviewProjectCandidate(independent.binding, path);
+  assert.ok(review.state === 'mergeable' && review.merged === 'user\r\ny');
+  applyProjectCandidate(independent.binding, { path, revision: review.revision, action: 'merge' });
+  assert.equal(readFileSync(independent.file, 'utf8'), 'user\r\ny');
+});
+
+test('conflicting same-place edits are read-only and only a new confirmed sibling can receive a copy', async (t) => {
+  const f = await retained(t, '总额=40\n', '总额=43\n', '总额=42\n');
+  const review = reviewProjectCandidate(f.binding, path);
+  assert.equal(review.state, 'conflict');
+  assert.ok(review.state === 'conflict' && review.reason === 'overlap');
+  assert.throws(() => applyProjectCandidate(f.binding, { path, revision: review.revision, action: 'merge' }), /无法无冲突/);
+  const occupied = join(f.workspace, 'data', 'existing.txt');
+  writeFileSync(occupied, 'existing');
+  const copy = (destination: string) =>
+    applyProjectCandidate(f.binding, { path, revision: review.revision, action: 'save-copy', destination });
+  assert.throws(() => copy('data/existing.txt'), /已存在/);
+  assert.throws(() => copy('candidate.txt'), /同一目录/);
+  assert.throws(() => copy('data/../outside.txt'));
+  symlinkSync(occupied, join(f.workspace, 'data', 'linked.txt'));
+  assert.throws(() => copy('data/linked.txt'), /已存在/);
+  assert.deepEqual(copy('data/candidate.txt'), { path: 'data/candidate.txt', sha256: sha256('总额=42\n'), action: 'save-copy' });
+  assert.equal(readFileSync(join(f.workspace, 'data', 'candidate.txt'), 'utf8'), '总额=42\n');
+  assert.equal(readFileSync(f.file, 'utf8'), '总额=43\n');
+  assert.equal(readFileSync(occupied, 'utf8'), 'existing');
+  assert.throws(() => copy('data/candidate.txt'), /已存在/);
+});
+
+test('a newly produced text file can be applied without overwriting a file that later appeared', async (t) => {
+  const f = await retained(t, null, null, 'new\n');
+  const review = reviewProjectCandidate(f.binding, path);
+  assert.equal(review.original, null);
+  assert.equal(review.current, null);
+  assert.equal(review.state, 'mergeable');
+  const confirm = { path, revision: review.revision, action: 'merge' as const };
+  writeFileSync(f.file, 'created by user');
+  assert.throws(() => applyProjectCandidate(f.binding, confirm), /已变化/);
+  assert.equal(readFileSync(f.file, 'utf8'), 'created by user');
+  const next = reviewProjectCandidate(f.binding, path);
+  assert.ok(next.state === 'conflict' && next.reason === 'different-new-file');
+  rmSync(f.file);
+  const refreshed = reviewProjectCandidate(f.binding, path);
+  assert.equal(applyProjectCandidate(f.binding, { ...confirm, revision: refreshed.revision }).sha256, sha256('new\n'));
+  assert.equal(readFileSync(f.file, 'utf8'), 'new\n');
+});
+
+test('requires the original workspace and session receipt and rejects replaced files, tampered candidates, and revoked access', async (t) => {
+  const current = '保留我的编辑\n保留旧行\n';
+  const f = await retained(t, '第一行\n保留旧行\n', current, '第一行\n新行\n');
+  const review = reviewProjectCandidate(f.binding, path);
+  const confirm = { path, revision: review.revision, action: 'merge' as const };
+  assert.throws(() => reviewProjectCandidate({ ...f.binding, current: () => false }, path), /授权/);
+  assert.throws(() => applyProjectCandidate({ ...f.binding, current: () => false }, confirm), /授权/);
+  assert.throws(() => reviewProjectCandidate({ ...f.binding, execution: { recoveryRoot: join(f.directory, 'another-session') } }, path));
+  assert.throws(() => reviewProjectCandidate(f.binding, 'data/unrelated.txt'), /本次真实/);
+  renameSync(f.file, join(f.workspace, 'data', 'moved.txt'));
+  writeFileSync(f.file, current);
+  assert.throws(() => applyProjectCandidate(f.binding, confirm), /已变化/);
+  writeFileSync(join(f.recovery, 'draft', path), '修改过的候选');
+  assert.throws(() => reviewProjectCandidate(f.binding, path), /保留候选已发生变化/);
+  assert.equal(readFileSync(f.file, 'utf8'), current);
+});
+
+function reviewDirectory(recovery: string) {
+  const names = readdirSync(recovery).filter(name => name.startsWith('review-'));
+  assert.equal(names.length, 1);
+  return join(recovery, names[0]);
+}
+
+test('failed pre-publication checks release only this attempt so the same file version can be confirmed again', async (t) => {
+  for (const cause of ['authorization', 'journal']) {
+    const f = await retained(t, 'before\n', 'before\n', 'after\n');
+    const { revision } = reviewProjectCandidate(f.binding, path);
+    const confirm = { path, revision, action: 'merge' as const };
+    let checks = 0;
+    const binding = { ...f.binding, current() {
+      // First check inside the target lock. No file has been moved or linked.
+      if (++checks === 3) {
+        if (cause === 'authorization') return false;
+        writeFileSync(join(reviewDirectory(f.recovery), 'journal.next'), 'occupied', { flag: 'wx' });
+      }
+      return true;
+    } };
+    assert.throws(() => applyProjectCandidate(binding, confirm), /尚未写入项目/);
+    assert.equal(checks, 3);
+    assert.equal(readdirSync(f.recovery).some(name => name.startsWith('review-')), false);
+    assert.equal(readFileSync(f.file, 'utf8'), 'before\n');
+    assert.equal(reviewProjectCandidate(f.binding, path).revision, revision);
+    assert.equal(applyProjectCandidate(f.binding, confirm).sha256, sha256('after\n'));
+    assert.equal(readFileSync(f.file, 'utf8'), 'after\n');
+  }
+});
+
+test('an interrupted publication or failed final journal blocks replay and reports the actual write state', async (t) => {
+  for (const cause of ['interrupted', 'journal']) {
+    const f = await retained(t, 'before\n', 'user\n', 'candidate\n');
+    const { revision } = reviewProjectCandidate(f.binding, path);
+    const destination = 'data/candidate.txt';
+    const copy = join(f.workspace, destination);
+    const confirm = { path, revision, action: 'save-copy' as const, destination };
+    let checks = 0;
+    const binding = { ...f.binding, current() {
+      // The applying record already exists. Block the link or only the final journal.
+      if (++checks === 4) {
+        if (cause === 'interrupted') return false;
+        writeFileSync(join(reviewDirectory(f.recovery), 'journal.next'), 'occupied', { flag: 'wx' });
+      }
+      return true;
+    } };
+    assert.throws(() => applyProjectCandidate(binding, confirm), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, cause === 'journal' ? /已写入并回读.*最终记录未保存/ : /写入结果未确认/);
+      assert.match(error.message, /请核实项目文件，勿重复写入/);
+      assert.equal(error.message.includes('/'), false);
+      return true;
+    });
+    assert.equal(checks, 4);
+    assert.equal(readFileSync(f.file, 'utf8'), 'user\n');
+    if (cause === 'journal') {
+      assert.equal(readFileSync(copy, 'utf8'), 'candidate\n');
+      renameSync(copy, join(f.workspace, 'data', 'moved.txt'));
+    }
+    assert.equal(existsSync(copy), false);
+    assert.equal(reviewProjectCandidate(f.binding, path).revision, revision);
+    assert.throws(() => applyProjectCandidate(f.binding, confirm), /已使用或执行结果待核对/);
+    assert.equal(existsSync(copy), false);
+    const journal = join(reviewDirectory(f.recovery), 'journal.json');
+    assert.equal(JSON.parse(readFileSync(journal, 'utf8')).status, 'applying');
+  }
+});
+
+test('a late writer wins the destination and the displaced version remains recoverable', async (t) => {
+  const current = '我的首行\n第二行\n';
+  const f = await retained(t, '首行\n第二行\n', current, '首行\n候选末行\n');
+  const review = reviewProjectCandidate(f.binding, path);
+  let checks = 0;
+  const binding = { ...f.binding, current() {
+    if (++checks === 4) writeFileSync(f.file, '用户刚写的内容', { flag: 'wx' });
+    return true;
+  } };
+  assert.throws(() => applyProjectCandidate(binding, { path, revision: review.revision, action: 'merge' }));
+  assert.equal(readFileSync(f.file, 'utf8'), '用户刚写的内容');
+  const resolution = readdirSync(f.recovery).find((name) => name.startsWith('review-'))!;
+  assert.equal(readFileSync(join(f.recovery, resolution, 'before', path), 'utf8'), current);
+  assert.equal(JSON.parse(readFileSync(join(f.recovery, resolution, 'journal.json'), 'utf8')).status, 'applying');
+});
+
+test('does not follow linked sources or review files above the text size limit', async (t) => {
+  const first = await retained(t, 'original', 'current', 'candidate');
+  const outside = join(first.directory, 'outside.txt');
+  writeFileSync(outside, 'private data');
+  rmSync(first.file);
+  symlinkSync(outside, first.file);
+  assert.throws(() => reviewProjectCandidate(first.binding, path), /符号链接/);
+  assert.equal(readFileSync(outside, 'utf8'), 'private data');
+  const oversized = await retained(t, null, null, 'X'.repeat(projectCandidateTextLimit + 1));
+  assert.throws(() => reviewProjectCandidate(oversized.binding, path), /超过/);
+  assert.equal(existsSync(oversized.file), false);
+});
+
+test('rejects a tampered recovery journal even when the original and candidate bytes still match', async (t) => {
+  const f = await retained(t, 'original', 'current', 'candidate');
+  const journal = join(f.recovery, 'journal.json');
+  const record = JSON.parse(readFileSync(journal, 'utf8'));
+  writeFileSync(journal, JSON.stringify({ ...record, reason: 'changed' }));
+  assert.throws(() => reviewProjectCandidate(f.binding, path), /恢复日志与会话回执不同/);
+  assert.equal(readFileSync(f.file, 'utf8'), 'current');
+});
+
+test('IPC rebinds the actual Work receipt and consumes each matching preview at most once', async t => {
+  const f = await retained(t,'base\n','user\n','candidate\n');
+  const s = { id: 'session-1', taskId: 'task-1', status: 'idle', temporary: false, kind: 'task', updated: 1 };
+  const message = { id: 'entry-1', role: 'tool', tool: 'run_shell', projectChange: f.binding.receipt, priorWorkspace: false };
+  let grant: string | undefined = 'initial';
+  let changes = 0;
+  const host = {
+    root: f.directory,
+    catalog: { sessions: new Map([[s.id,{...s, workspace:f.workspace}]]),queue: () => [] },
+    pending: () => [], view: () => ({messages:[message]}),changed: () => ++changes,
+  };
+  const service = new ProjectCandidateService(host as unknown as PiHost,
+    (_s,paths) => paths.includes('data/frozen.txt') ? undefined : grant);
+  const target = {sessionId:s.id,messageId:message.id,path};
+  const read = { ...target, op: 'review' };
+  const current = host.catalog.sessions.get(s.id)!;
+  for (const patch of [{path:'../bad'},{workspace:f.workspace},{messageId:'other'},{sessionId:'other'},{recovery:f.recovery}])
+    assert.throws(() => service.handle({...read,...patch}));
+  message.priorWorkspace = true;
+  assert.throws(() => service.handle(read));
+  message.priorWorkspace = false;
+  current.status = 'running';
+  assert.throws(() => service.handle(read));
+  current.status = 'idle';
+  const preview = service.handle(read);
+  assert.ok('revision' in preview && preview.state === 'conflict');
+  const apply = {...target,op:'apply',revision:preview.revision,action:'save-copy',destination:'data/other.txt'};
+  assert.throws(() => service.handle({...apply,destination:'different/other.txt'}));
+  assert.throws(() => service.handle({...apply,destination:'data/frozen.txt'}));
+  grant = undefined;
+  assert.throws(() => service.handle(apply));
+  grant = 'new';
+  assert.throws(() => service.handle(apply),/对照已失效/);
+  assert.equal(changes,0);
+  const copy = service.handle(read);
+  assert.ok('revision' in copy);
+  const confirmed = {...apply,revision:copy.revision};
+  const result = service.handle(confirmed);
+  assert.deepEqual(result,{action:'save-copy',path:'data/other.txt',sha256:sha256('candidate\n')});
+  assert.throws(()=>service.handle({...confirmed,destination:'data/third.txt'}),/对照已失效/);
+  assert.equal(changes,1);
+  assert.equal(readFileSync(f.file,'utf8'),'user\n');
+  assert.equal(readFileSync(join(f.workspace,'data/other.txt'),'utf8'),'candidate\n');
+  assert.equal(existsSync(join(f.workspace,'data/third.txt')),false);
+});

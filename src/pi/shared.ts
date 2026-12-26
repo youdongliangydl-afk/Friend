@@ -413,6 +413,8 @@ export interface Task {
     sessionId: string;
     at: number;
     version?: string;
+    /** Original successful project integration message for a terminal-generated document. */
+    projectWrite?:string;
     runId?: string;
     snapshotAvailable?: boolean;
     characters?: number;
@@ -677,6 +679,9 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  projectCandidate<R extends import('./project-candidate-contract').ProjectCandidateRequest>(
+    request: R,
+  ): Promise<import('./project-candidate-contract').ProjectCandidateResponses[R['op']]>;
   personalCollaboration(
     request: import('./personal-collaboration-contract').CollaborationRequest,
   ): Promise<import('./personal-collaboration-contract').CollaborationView>;

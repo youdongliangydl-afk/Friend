@@ -64,6 +64,7 @@ try {
     'worker.mjs',
     'capability-worker.mjs',
     'voice-worker.mjs',
+    'delivery-pdf-worker.mjs',
     'doro-window',
     'Freefall-LICENSE.txt',
     'doro-voice',

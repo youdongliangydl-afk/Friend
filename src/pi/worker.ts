@@ -22,9 +22,29 @@ const send = (event: FromWorker) => {
 type Fork = Extract<ToWorker, { type: 'fork' }>;
 // Pi branch serialization is synchronous. A dedicated thread receives only paths and committed ids.
 function branch(source: ForkSource, cmd: Fork) {
-  const thread = new Worker(new URL(import.meta.url), { workerData: { source, cmd } });
-  thread.once('message', send);
-  thread.once('error', () => send({ type: 'ack', id: cmd.id, status: 'rejected', error: '分支复制失败' }));
+  let finished = false;
+  const reply = (event: FromWorker) => {
+    if (finished) return;
+    finished = true;
+    send(event);
+  };
+  const failed = () => reply({ type: 'ack', id: cmd.id, status: 'rejected', error: '分支复制失败' });
+  try {
+    const entry = new URL(import.meta.url);
+    // Threads share the process CWD. File publication can temporarily pin it to a
+    // project directory while this thread loads. Resolve source tooling from Friend.
+    const execArgv = entry.pathname.endsWith('.ts') ? ['--import', import.meta.resolve('tsx')] : undefined;
+    const thread = new Worker(entry, { workerData: { source, cmd }, execArgv });
+    thread.once('message', (event: FromWorker) => {
+      if ((event?.type === 'forked' || (event?.type === 'ack' && event.status === 'rejected')) && event.id === cmd.id)
+        reply(event);
+      else failed();
+    });
+    thread.once('error', failed);
+    thread.once('exit', failed);
+  } catch {
+    failed();
+  }
 }
 
 async function copy({ source, cmd }: { source: ForkSource; cmd: Fork }) {

@@ -147,12 +147,15 @@ function progressRecord(raw: unknown, visible: Set<string>): raw is DeliveryProg
     files.every((f) => !!f && visible.has(f.sessionId) && typeof f.path === 'string' && !!f.path && usableId(f.version)));
   const optional = (value: unknown) => value === undefined || typeof value === 'string';
   const states = ['pending','sent','received','adopted','verified','unknown','failed','suspended'];
+  const executionStates = ['running', 'waiting', 'review', 'awaiting-delivery', 'done', 'failed', 'interrupted', 'stopped'];
   const proof = d.verified;
   return usableId(d.id) && Number.isSafeInteger(d.version) && d.version > 0 &&
     typeof d.label === 'string' && typeof d.initialGoal === 'string' &&
     lines(d.required) && d.required.length > 0 && lines(d.priority) && lines(d.excluded) && lines(d.issues) && lines(d.retained) &&
     Array.isArray(d.roles) && d.roles.length === 2 && d.roles.every((role) => role &&
-      ['build','check'].includes(role.role) && states.includes(role.state) && optional(role.plan) && optional(role.issue)) &&
+      ['build','check'].includes(role.role) && states.includes(role.state) && optional(role.plan) && optional(role.issue) &&
+      (role.execution === undefined || (role.execution && executionStates.includes(role.execution.state) &&
+        optional(role.execution.reason)))) &&
     d.roles[0].role !== d.roles[1].role &&
     Array.isArray(d.changes) && d.changes.every((c) => c && Number.isSafeInteger(c.version) &&
       Number.isFinite(c.at) && typeof c.text === 'string') &&

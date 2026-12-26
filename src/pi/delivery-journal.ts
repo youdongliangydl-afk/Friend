@@ -7,6 +7,8 @@ import type {
 
 export type DeliveryRole = 'build' | 'check';
 export type SyncState = 'pending' | 'sent' | 'received' | 'adopted' | 'verified' | 'unknown' | 'failed' | 'suspended';
+export type DeliveryExecutionState = 'running' | 'waiting' | 'review' | 'awaiting-delivery' | 'done' |
+  'failed' | 'interrupted' | 'stopped';
 
 export interface DeliveryMember {
   taskId: string;
@@ -51,6 +53,8 @@ export interface DeliveryRevision extends DeliveryPlan {
   source: DeliverySource;
   requirement: string;
   initialGoal?: string;
+  /** Bound to the user's request, not to the worker's self-reported testing. */
+  requiresProjectTests?: boolean;
   members: DeliveryMember[];
   updated: number;
   hold?: { id: string; paths: string[]; reason: string };
@@ -65,6 +69,8 @@ export interface DeliveryRevision extends DeliveryPlan {
   check?: IndependentDeliveryCheck;
   issues: string[];
   repairs: number;
+  /** One continuation per role and version, independent of content repair attempts. */
+  recovered?: DeliveryRole[];
   stopped?: string;
 }
 
@@ -77,7 +83,13 @@ export interface DeliveryProgress {
   excluded: string[];
   label: string;
   initialGoal: string;
-  roles: { role: DeliveryRole; state: SyncState; plan?: string; issue?: string }[];
+  roles: {
+    role: DeliveryRole;
+    state: SyncState;
+    plan?: string;
+    issue?: string;
+    execution?: { state: DeliveryExecutionState; reason?: string };
+  }[];
   issues: string[];
   retained: string[];
   partial?: { path:string; sessionId:string; version:string }[];
@@ -95,16 +107,30 @@ export function describePlan(plan: DeliveryPlan) {
   ].filter(Boolean).join('。') + '。';
 }
 
-export function describePhase(row: DeliveryRevision) {
+export function describePhase(row: DeliveryRevision, roles: DeliveryProgress['roles'], verified: boolean) {
   if (row.stopped) return row.stopped;
   if (row.members.some((m) => m.state === 'suspended')) return '已暂停相关分工';
   if (row.hold) return '有共用改动需要你决定';
   if (row.members.some((m) => m.state === 'unknown')) return '投递结果待核对';
   if (row.members.some((m) => m.state === 'failed')) return '分工未能同步';
+  const states = new Set(roles.map((role) => role.execution?.state));
+  const running = states.has('running');
+  const failed = states.has('failed');
+  const interrupted = states.has('interrupted');
+  if (failed || interrupted || states.has('stopped')) {
+    if (running) return '有分工受阻，其余分工继续';
+    if (states.has('waiting') || states.has('review') || states.has('awaiting-delivery')) return '等待助理处理';
+    if (failed) return '执行失败';
+    return interrupted ? '执行中断' : '已停止';
+  }
   if (row.issues.length) return '需补做或重新核验';
-  if (row.members.every((m) => m.state === 'verified') && row.archived.length) return '已按本版要求核验';
+  if (verified) return '已按本版要求核验';
   if (row.members.some((m) => !['adopted', 'verified'].includes(m.state))) return '等待分工确认';
-  if (row.candidate) return '独立核验中';
+  if (states.has('waiting')) return '等待继续';
+  if (row.candidate) return roles.some(({ role, execution }) => role === 'check' && execution?.state === 'running')
+    ? '独立核验中' : '待核验';
+  if (!running) return '等待开发提交';
+  if (row.repairs) return '修复中';
   if (row.source.kind === 'rework') return '修订中';
   return row.version > 1 ? '已同步，等待交付' : '执行中';
 }

@@ -6,7 +6,7 @@ import { FileWriteNotApplied, type FileProposal } from '../contracts';
 import { WorkspaceFiles } from '../tools/files';
 import {
   supportsIsolatedBuild, type ProjectVerificationBaseline, type ProjectVerificationResult,
-  type verifyProjectBuild,
+  type captureProjectVerification, type verifyProjectBuild,
 } from '../tools/project-integration';
 import { active, type StoredSession } from './catalog';
 import type { ProjectFollowupCase, ProjectFollowupRequest, ProjectFollowupView } from './project-followup-contract';
@@ -69,7 +69,7 @@ type Host = {
   changed(): void;
   decide(decision: FollowupDecision): void;
   verification?: {
-    snapshot(workspace: string, signal: AbortSignal): Promise<ProjectVerificationBaseline>;
+    snapshot: typeof captureProjectVerification;
     run(input: Omit<Parameters<typeof verifyProjectBuild>[0], 'recoveryRoot'>): Promise<ProjectVerificationResult>;
   };
 };
@@ -309,7 +309,7 @@ export class ProjectFollowupService {
     started.proof = {
       approvalId: approval.id,
       control,
-      baseline: this.host.verification.snapshot(session.workspace, control.signal).catch(() => undefined),
+      baseline: this.host.verification.snapshot(session.workspace, control.signal, started).catch(() => undefined),
     };
   }
 

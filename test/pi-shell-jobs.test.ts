@@ -22,7 +22,9 @@ import { Coordinator } from '../src/pi/coordinator';
 import type { DesktopActions } from '../src/pi/desktop-actions';
 
 const apiKey = 'job-fixture-secret-key';
-const command = 'printf started; sleep 30 & echo $! > child.pid; wait';
+// Publish the complete PID atomically. Shell redirection creates an empty
+// file before echo writes, and the shutdown assertion can race that gap.
+const command = 'printf started; sleep 30 & echo $! > child.pid.tmp && mv child.pid.tmp child.pid; wait';
 const signal = new AbortController().signal;
 function gone(pid: number) {
   try {
@@ -390,4 +392,23 @@ test('taking over during a managed foreground shell keeps the staged candidate w
   assert.equal(shell?.projectChange?.status, 'conflict', shell?.text);
   assert.equal(existsSync(join(workspace, 'held.txt')), false);
   assert.equal(readFileSync(join(shell!.projectChange!.recovery!, 'draft', 'held.txt'), 'utf8'), 'candidate');
+});
+
+test('a background command cannot inherit publication rights granted after dispatch', { skip: skipProject }, async (t) => {
+  const { host, coordinator, chat, workspace, actions } = await fixture(t);
+  let allowed = false;
+  const previous = host.extension.canPublishProject;
+  host.extension.canPublishProject = (s,changed,paths) =>
+    (!changed || allowed) && previous?.(s,changed,paths) !== false;
+  actions.push({ name: 'start_job', args: { command: 'printf draft > late.txt; printf staged; sleep 1' } }, 'done');
+  coordinator.manager.adopt(chat.id, 'Run a read-only calculation');
+  await until(() => {
+    const [job] = host.jobs.list(chat.id);
+    return !!job && host.jobs.read(chat.id,job.jobId).output === 'staged';
+  });
+  allowed = true;
+  const [job] = host.jobs.list(chat.id);
+  await until(() => host.jobs.read(chat.id,job.jobId).status === 'failed');
+  assert.equal(host.jobs.read(chat.id,job.jobId).projectChange?.status,'conflict');
+  assert.equal(existsSync(join(workspace,'late.txt')),false);
 });

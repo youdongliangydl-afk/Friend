@@ -18,6 +18,8 @@ export interface PersonalDeliveryItem {
   status?: 'done' | 'failed';
   summary: string;
   effects?: PersonalDeliveryEffect[];
+  /** Only file provenance, never project paths, approvals or input contents. */
+  received?: { taskId:string; runId:string; path:string; version:string; sha256:string };
   /** Frozen at publication. Changes to the task or a later rework cannot relabel this report. */
   delivery?: {
     id: string;
@@ -116,9 +118,15 @@ export class PersonalDeliveryStore {
 
 function pairSummary(report: PersonalDeliveryReport) {
   const first = report.items.find((item) => item.delivery?.role === 'build');
+  const checker = report.items.find((item) => item.delivery?.role === 'check');
   const plan = first?.delivery;
-  if (!plan || report.items.length !== 2 || report.items.some((item) =>
-      item.delivery?.id !== plan.id || item.delivery.version !== plan.version)) return;
+  if (!plan || !checker || !first || report.items.length !== 2 ||
+      !first.matterId || checker.matterId!==first.matterId || first.taskId===checker.taskId ||
+      first.sessionId===checker.sessionId || !plan.id || report.items.some((item) =>
+        item.delivery?.id !== plan.id || item.delivery.version !== plan.version ||
+        JSON.stringify(item.delivery.required)!==JSON.stringify(plan.required) ||
+        JSON.stringify(item.delivery.priority)!==JSON.stringify(plan.priority) ||
+        JSON.stringify(item.delivery.excluded)!==JSON.stringify(plan.excluded))) return;
   const outcome = personalDeliveryOutcome(report);
   const names = plan.required.join('、');
   const introduction = outcome === 'done'
@@ -144,6 +152,25 @@ function pairSummary(report: PersonalDeliveryReport) {
   ].filter(Boolean).join('\n\n');
 }
 
+function transferSummary(report: PersonalDeliveryReport) {
+  if (report.items.length!==2 || personalDeliveryOutcome(report)!=='done' ||
+      report.items.some(item=>item.delivery)) return;
+  const consumer=report.items.find(item=>item.received);
+  const pin=consumer?.received;
+  const source=report.items.find(item=>item.taskId===pin?.taskId);
+  if (!pin || !consumer || !source || source.received || source.sessionId===consumer.sessionId ||
+      consumer.matterId!==source.matterId || pin.runId!==source.runId || !safeReadTargetPath(pin.path) ||
+      !/^[a-f0-9]{64}$/u.test(pin.sha256) || !source.files.some(file=>file.snapshotAvailable &&
+        file.sessionId===source.sessionId && file.version===pin.version && file.runId===pin.runId &&
+        file.path.normalize('NFC').replace(/^\.\//u,'')===pin.path)) return;
+  return [
+    '两个项目已完成交接。后续项目收到的是已核验的「' + pin.path + '」快照。',
+    consumer.summary,
+    '交接前的核验记录',
+    source.summary,
+  ].join('\n\n');
+}
+
 function reportMessage(report: PersonalDeliveryReport): Message {
   const outcome = personalDeliveryOutcome(report);
   const heading = {
@@ -165,7 +192,7 @@ function reportMessage(report: PersonalDeliveryReport): Message {
     id: report.id,
     at: report.at,
     role: 'assistant',
-    text: pairSummary(report) ?? (heading + '\n\n' + summaries.join('\n\n')),
+    text: pairSummary(report) ?? transferSummary(report) ?? (heading + '\n\n' + summaries.join('\n\n')),
     finalAnswer: true,
     personalDelivery: report,
   };

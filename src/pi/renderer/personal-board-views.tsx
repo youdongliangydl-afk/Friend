@@ -92,12 +92,15 @@ export function BoardListView({
                         type="button"
                         className="pi-board-row"
                         aria-label={'查看任务详情：' + item.title}
+                        aria-description={typeof item.scopeSummary === 'string' ? item.scopeSummary : undefined}
                         onClick={() => onOpenDetail(item.id)}
                       >
                         <span className="pi-board-row-title">{item.title}</span>
                         <span className={'pi-board-status tone-' + itemTone(item)}>
                           {textOrUnknown(item.statusLabel)}
                         </span>
+                        {typeof item.scopeSummary === 'string' && item.scopeSummary &&
+                          <span className="pi-board-row-scope">{item.scopeSummary}</span>}
                         <span className="pi-board-row-meta">
                           <span>
                             <span className="pi-board-field-label">负责人</span>

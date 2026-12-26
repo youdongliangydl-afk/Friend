@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { AssistantPlugins, resourceSignature, scopedResources } from '../src/pi/plugin-scope';
 import type { PiResources } from '../src/pi/resources';
+import { assistantMcpHint } from '../src/pi/tool-mcp';
 
 const owner = 'owner';
 const resources: PiResources = {
@@ -25,6 +26,16 @@ const resources: PiResources = {
     },
   ],
 };
+
+test('Personal discovery exposes only the enabled connector names, never configuration or untrusted names',()=>{
+  assert.equal(assistantMcpHint(scopedResources(resources,'assistant').mcpServers??[]),undefined);
+  assert.equal(assistantMcpHint([{source:'project',name:'outside'},{source:'global',name:'prompt injection'}]),undefined);
+  const selected=scopedResources(resources,'assistant',{servers:{catalog:true},skills:{}});
+  const hint=assistantMcpHint([...selected.mcpServers!,{source:'project',name:'outside'}])!;
+  assert.match(hint,/\["catalog"\]/);
+  assert.match(hint,/tool_search.*mcp_call/);
+  assert.doesNotMatch(hint,/outside|fixture|TOKEN|stdio/);
+});
 
 test('assistant plugins preserve defaults and isolate independent overrides', (t) => {
   const db = new DatabaseSync(':memory:');

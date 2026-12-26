@@ -5,6 +5,7 @@ import {
   type DeliveryDifference,
   type DeliverySource,
 } from '../delivery';
+import { personalDeliveryPresentation, type PersonalDeliveryPresentation } from './personal-delivery-report';
 
 export type TaskFile = Task['files'][number];
 export function draftDelivery(taskId: string, file: TaskFile) {
@@ -45,6 +46,7 @@ export interface ReceiptCard {
   runId?: string;
   differences?: DeliveryDifference[];
   readSources?: DeliverySource[];
+  presentation?: PersonalDeliveryPresentation;
 }
 
 // Attach a version to the answer following its review, never to a later status poll.
@@ -57,6 +59,13 @@ export function reportCards(messages: Message[], tasks: Task[]) {
   for (const m of messages) {
     if (m.role === 'assistant' && m.personalDelivery?.id === m.id) {
       const report = m.personalDelivery;
+      // The conversation view can arrive before a snapshot that removes access to a task.
+      // A partially visible report must not expose the other execution's stored text or sources.
+      if (report.items.some((receipt) => {
+        const task = index.get(receipt.taskId);
+        return !task || task.sessionId !== receipt.sessionId ||
+          (task.projectParticipation && (task.projectParticipation.withdrawn || task.takeover));
+      })) continue;
       const items: ReceiptCard[] = [];
       for (const receipt of report.items) {
         const task = index.get(receipt.taskId);
@@ -69,12 +78,14 @@ export function reportCards(messages: Message[], tasks: Task[]) {
           )
         )
           continue;
-        const files = receipt.files.filter((file) =>
-          !!file.version && task.files.some((local) =>
+        const files = receipt.files.flatMap((file) => {
+          const matched = file.version && task.files.find((local) =>
             local.path === file.path && local.version === file.version && local.sessionId === file.sessionId &&
             local.runId === file.runId && local.at === file.at,
-          ),
-        );
+          );
+          if (!matched) return [];
+          return [matched.snapshotAvailable === false ? { ...file, snapshotAvailable: false } : file];
+        });
         items.push({
           task: { ...task, title: receipt.title },
           runId: receipt.runId,
@@ -84,7 +95,8 @@ export function reportCards(messages: Message[], tasks: Task[]) {
           readSources: receipt.readSources,
         });
       }
-      if (items.length) cards.set(m.id, items);
+      const presentation = personalDeliveryPresentation(report, items);
+      cards.set(m.id, presentation ? items.map((item) => ({ ...item, presentation })) : items);
       continue;
     }
     if (m.role === 'user') pending.clear();

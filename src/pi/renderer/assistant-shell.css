@@ -190,7 +190,7 @@
 .pia-source-receipt[open] {
   width: 100%;
 }
-.pia-report-item .pia-source-receipt button {
+:is(.pia-report-item, .pia-delivery-evidence) .pia-source-receipt button {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
@@ -262,6 +262,104 @@
 }
 .pia-report-file .ui-icon {
   color: var(--pia-green);
+}
+.pi-manager-chat .pi-message-assistant .pi-message-body:has(> .pia-delivery-receipt) {
+  width: 84%;
+}
+.pia-delivery-receipt {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  font-size: 14px;
+}
+.pia-delivery-receipt-heading,
+.pia-delivery-scope,
+.pia-report-pair-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 12px;
+}
+.pia-delivery-receipt-heading > strong {
+  color: var(--pi-ink);
+  font-size: 16px;
+  font-weight: 650;
+}
+.pia-delivery-receipt-heading > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--pia-green);
+}
+.pia-delivery-scope,
+.pia-delivery-metrics {
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.pia-delivery-scope b {
+  color: var(--pi-ink);
+  font-weight: 550;
+}
+.pia-delivery-limitations {
+  display: grid;
+  gap: 3px;
+  padding: 6px 9px;
+  border-inline-start: 2px solid var(--pi-warning);
+  border-radius: 5px;
+  background: var(--pi-amber);
+  color: var(--pi-ink);
+  font-size: 13px;
+}
+.pia-delivery-limitations > strong {
+  color: var(--pi-warning);
+}
+.pia-delivery-disclosure {
+  min-width: 0;
+}
+.pia-delivery-disclosure > summary {
+  width: fit-content;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.pia-delivery-disclosure > summary:hover,
+.pia-report-pair .pia-report-task:hover {
+  background: var(--pi-fill);
+  color: var(--pi-ink);
+}
+.pia-delivery-evidence > .markdown,
+.pia-delivery-evidence > .pia-source-receipt {
+  margin-top: 6px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--pi-line);
+}
+.pia-delivery-evidence .pia-source-receipt button {
+  font-size: 12px;
+}
+.pia-delivery-support,
+.pia-report-pair-links {
+  width: 100%;
+}
+.pia-delivery-support > .pia-bunny-report-file {
+  margin-block-start: 4px;
+}
+.pia-report-pair .pia-report-task {
+  min-height: 24px;
+  padding: 3px 5px;
+  border-radius: 5px;
+  text-align: start;
+}
+.pia-report-pair .pia-report-task .ui-icon {
+  flex: none;
+}
+.pia-report-pair .pia-report-task:focus-visible,
+.pia-delivery-disclosure > summary:focus-visible {
+  outline: 2px solid var(--pia-blue);
+  outline-offset: 2px;
 }
 .pia-matter .pia-task-entry {
   border: 0;
@@ -383,6 +481,9 @@
   .pi-manager-chat .pi-message-assistant .pi-message-body {
     max-width: 97%;
   }
+  .pi-manager-chat .pi-message-assistant .pi-message-body:has(> .pia-delivery-receipt) {
+    width: 97%;
+  }
   .pi-manager-chat .pi-message-user .pi-message-body {
     max-width: 93%;
   }
@@ -401,6 +502,10 @@
   gap: 8px;
   padding: 10px 11px;
   border-radius: 12px;
+}
+.pia-report-links .pia-report-pair .pia-bunny-report-file {
+  padding: 7px 9px;
+  border-radius: 9px;
 }
 .pia-report-links .pia-report-item .pia-bunny-report-file .pia-report-file {
   display: grid;
@@ -421,6 +526,11 @@
   height: 39px;
   border-radius: 7px;
   padding: 7px;
+}
+.pia-report-pair .pia-report-file > .ui-icon {
+  width: 28px;
+  height: 32px;
+  padding: 6px;
 }
 .pia-report-file > small {
   grid-column: 2;

@@ -18,6 +18,7 @@ import {
   type TaskFile,
 } from './assistant-desk';
 import { matterTaskState } from './matter-task-status';
+import { personalDeliveryFile } from './personal-delivery-report';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { desktopPrefs } from '../preferences';
@@ -2135,6 +2136,13 @@ function App() {
       return { ...previous, [id]: replyId };
     });
   }, [selectedId, snapshot, views]);
+  const selected = snapshot?.sessions.find((session) => session.id === selectedId);
+  const personalMessages = mode === 'personal' && selected?.kind === 'assistant' ? views[selected.id]?.messages : undefined;
+  const reportTasks = snapshot?.tasks;
+  const reports = useMemo(
+    () => personalMessages && reportTasks ? reportCards(personalMessages, reportTasks) : undefined,
+    [personalMessages, reportTasks],
+  );
   if (!snapshot)
     return (
       <div className="pi-loading">
@@ -2192,7 +2200,6 @@ function App() {
   const loadedSideView = sideId ? views[sideId] : undefined;
   const view = mode === 'work' ? scopeWorkView(loadedView) : loadedView;
   const sideView = mode === 'work' ? scopeWorkView(loadedSideView) : loadedSideView;
-  const selected = snapshot.sessions.find((x) => x.id === selectedId);
   const panels =
     selected?.kind === 'chat' &&
     !selected.archived &&
@@ -2222,7 +2229,6 @@ function App() {
       onChange={(next) => (next === 'work' ? enterWork() : void returnToPersonal())}
     />
   );
-  const reports = assistantPage && view ? reportCards(view.messages, snapshot.tasks) : undefined;
   const linkedTasks = assistantPage && view ? relatedTasks(view.messages, snapshot.tasks) : undefined;
   function reportFor(task: Task) {
     const lastReport = Array.from(reports ?? []).findLast(([, cards]) =>
@@ -2460,6 +2466,8 @@ function App() {
           plainTextInput={prefs.plainTextInput}
           expandTools={snapshot!.settings.desktop?.expandTools}
           view={current}
+          personalMainChat={personalMode && assistantChat && !side && id === ownerId}
+          reportReceipts={assistantChat ? reports : undefined}
           onQuote={(message, text) => quote(current, message, text)}
           onEdit={
             ordinary && !selected?.isChild && !current.session.archived
@@ -2521,7 +2529,10 @@ function App() {
               : undefined
           }
           onOpenFile={(path, messageId) => {
-            const file = reportedFile(current, snapshot!.tasks, path, messageId);
+            const delivery = assistantChat && messageId ? reports?.get(messageId)?.[0]?.presentation : undefined;
+            // A link in a frozen receipt must resolve through that receipt's own archived files.
+            const file = delivery ? personalDeliveryFile(delivery, path) :
+              reportedFile(current, snapshot!.tasks, path, messageId);
             if (!file) {
               // An assistant delivery that cannot be located falls back to the board list.
               if (assistantChat) openBoardEntry();
@@ -2530,8 +2541,8 @@ function App() {
             }
             if (assistantChat) {
               // The board re-validates the item and this exact version; no match stays on the list.
-              const task = snapshot!.tasks.find((t) => t.sessionId === file.sessionId);
-              openTaskEntry(task, file);
+              const task = delivery?.build.task ?? snapshot!.tasks.find((t) => t.sessionId === file.sessionId);
+              openTaskEntry(task, file, delivery ? messageId : undefined);
               return;
             }
             if (embeddedTask) {
@@ -2611,16 +2622,14 @@ function App() {
             assistantChat
               ? (message) => {
                   const items = reports?.get(message.id);
-                  return (
-                    items && (
-                      <ReportLinks
-                        items={items}
-                        inspect={(task, file) => openTaskEntry(task, file, message.personalDelivery?.id)}
-                        onQuoteTask={quoteTask}
-                        openSource={(url) => void followLink(id, url).catch((e) => setError(messageError(e)))}
-                      />
-                    )
-                  );
+                  return items?.length ? (
+                    <ReportLinks
+                      items={items}
+                      inspect={(task, file) => openTaskEntry(task, file, message.personalDelivery?.id)}
+                      onQuoteTask={quoteTask}
+                      openSource={(url) => void followLink(id, url).catch((e) => setError(messageError(e)))}
+                    />
+                  ) : null;
                 }
               : undefined
           }

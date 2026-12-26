@@ -4,6 +4,7 @@ import type { PersonalBoardItem } from './personal-board-contract';
 import {
   collaborationKinds,
   collaborationLayouts,
+  isCollaborationSections,
   type CollaborationKind,
   type CollaborationLayout,
   type CollaborationRecall,
@@ -48,6 +49,8 @@ type Preference = {
   enabled: number;
   kind: CollaborationKind;
   layout: CollaborationLayout;
+  custom_sections: string | null;
+  sections?: readonly string[];
   verify: number;
   read_request: string | null;
   read_matter: string | null;
@@ -90,6 +93,11 @@ function requestOf(raw: unknown): CollaborationRequest {
   const record = raw as Record<string, unknown>;
   if (!hasKey(fields, record.op) || !idOk(record.ownerId)) return invalid();
   const keys: string[] = ['op', 'ownerId', ...fields[record.op]];
+  if ('sections' in record) {
+    if ((record.op !== 'create' && record.op !== 'edit') || !Object.hasOwn(record, 'sections') ||
+        !isCollaborationSections(record.sections)) return invalid();
+    keys.push('sections');
+  }
   if (Object.keys(record).length !== keys.length || keys.some((key) => !Object.hasOwn(record, key))) return invalid();
   if ('token' in record && (typeof record.token !== 'string' || !/^[a-f0-9]{64}$/.test(record.token))) return invalid();
   if ('sourceTaskId' in record && (
@@ -103,6 +111,16 @@ function requestOf(raw: unknown): CollaborationRequest {
     return invalid();
   if ('enabled' in record && typeof record.enabled !== 'boolean') return invalid();
   return raw as CollaborationRequest;
+}
+
+function storedSections(serialized: string) {
+  try {
+    const value: unknown = JSON.parse(serialized);
+    if (isCollaborationSections(value)) return value;
+  } catch {
+    // Invalid persisted headings cannot be reused as an effective preference.
+  }
+  return undefined;
 }
 
 function sourceKey(taskId: string, runId: string) {
@@ -151,6 +169,7 @@ export class PersonalCollaborationService {
         read_matter TEXT,
         read_at INTEGER,
         delivery_stamp TEXT,
+        custom_sections TEXT,
         PRIMARY KEY(owner,id),
         UNIQUE(owner,project,kind)
       ) STRICT;
@@ -170,6 +189,8 @@ export class PersonalCollaborationService {
     const columns = this.db.prepare('PRAGMA table_info(pi_collaboration_preferences)').all();
     if (!columns.some((column) => column.name === 'delivery_stamp'))
       this.db.exec('ALTER TABLE pi_collaboration_preferences ADD COLUMN delivery_stamp TEXT');
+    if (!columns.some((column) => column.name === 'custom_sections'))
+      this.db.exec('ALTER TABLE pi_collaboration_preferences ADD COLUMN custom_sections TEXT');
   }
 
   /** Must run before changing LocalReviewStore's authorization, including restoring scope. */
@@ -210,21 +231,22 @@ export class PersonalCollaborationService {
         this.db.prepare(`
           INSERT INTO pi_collaboration_preferences(
             owner,id,project,project_version,source_matter,source_task,source_session,source_run,
-            revision,enabled,kind,layout,verify,delivery_stamp
-          ) VALUES(?,?,?,?,?,?,?,?,1,1,?,?,?,?)
+            revision,enabled,kind,layout,verify,delivery_stamp,custom_sections
+          ) VALUES(?,?,?,?,?,?,?,?,1,1,?,?,?,?,?)
         `).run(
           request.ownerId, randomUUID(), source.workspace, source.projectVersion, source.matterId,
           source.taskId, source.sessionId, source.runId, request.kind, request.layout, Number(request.verify),
-          deliveryStamp(source),
+          deliveryStamp(source), request.sections ? JSON.stringify(request.sections) : null,
         );
       } else {
         const row = existing.find((preference) => preference.id === request.id);
         if (!row || row.revision !== request.revision) throw Error('范本已变化，请刷新后重试。');
         if (request.op === 'edit') {
           this.db.prepare(`
-            UPDATE pi_collaboration_preferences SET layout=?,verify=?,revision=revision+1,
+            UPDATE pi_collaboration_preferences SET layout=?,verify=?,custom_sections=?,revision=revision+1,
               read_request=NULL,read_matter=NULL,read_at=NULL WHERE owner=? AND id=?
-          `).run(request.layout, Number(request.verify), request.ownerId, row.id);
+          `).run(request.layout, Number(request.verify), request.sections ? JSON.stringify(request.sections) : null,
+            request.ownerId, row.id);
         } else {
           this.db.prepare(`
             UPDATE pi_collaboration_preferences SET enabled=?,revision=revision+1
@@ -238,6 +260,14 @@ export class PersonalCollaborationService {
     return result;
   }
 
+  /** Hint only. Do not mark a template as read until it is actually retrieved. */
+  available(ownerId: string, workspace: string, kind: CollaborationKind) {
+    if (!this.db.prepare('SELECT 1 FROM pi_collaboration_preferences WHERE owner=? AND project=? AND kind=? AND enabled=1')
+      .get(ownerId,workspace,kind)) return false;
+    const live = this.host.project(ownerId);
+    return this.catalog.atomic(() => this.preferences(ownerId,this.bySource(ownerId,live))
+      .some(row=>row.enabled===1 && row.project===workspace && row.kind===kind));
+  }
   recall(ownerId: string, turn: CollaborationTurn, raw: Record<string, unknown>): CollaborationRecall {
     if (Object.keys(raw).length !== 1 || !hasKey(collaborationKinds, raw.kind))
       throw Error('范本查询只接受当前任务类型。');
@@ -265,7 +295,7 @@ export class PersonalCollaborationService {
           template: {
             kind: row.kind,
             layout: row.layout,
-            sections: sections[row.layout][row.kind],
+            sections: row.sections ?? sections[row.layout][row.kind],
             checks: row.verify === 1 ? evidenceSteps : [],
             sourceMatterId: row.source_matter,
             reason: '用户为同一项目确认了此任务类型的格式偏好。',
@@ -310,10 +340,15 @@ export class PersonalCollaborationService {
     ).all(ownerId) as unknown as Preference[];
     return rows.filter((row) => {
       const source = sources.get(sourceKey(row.source_task, row.source_run));
+      const custom = row.custom_sections === null ? undefined : storedSections(row.custom_sections);
       if (source?.workspace === row.project && source.projectVersion === row.project_version &&
           source.sessionId === row.source_session && source.matterId === row.source_matter &&
           deliveryStamp(source) === row.delivery_stamp &&
-          hasKey(collaborationKinds, row.kind) && hasKey(collaborationLayouts, row.layout)) return true;
+          hasKey(collaborationKinds, row.kind) && hasKey(collaborationLayouts, row.layout) &&
+          (row.custom_sections === null || custom !== undefined)) {
+        if (custom) row.sections = custom;
+        return true;
+      }
       this.db.prepare('DELETE FROM pi_collaboration_preferences WHERE owner=? AND id=?').run(ownerId, row.id);
       return false;
     });
@@ -346,6 +381,7 @@ export class PersonalCollaborationService {
         revision: row.revision,
         kind: row.kind,
         layout: row.layout,
+        ...(row.sections && { sections: row.sections }),
         verify: row.verify === 1,
         enabled: row.enabled === 1,
         source: publicSource(sources.get(sourceKey(row.source_task, row.source_run))!),

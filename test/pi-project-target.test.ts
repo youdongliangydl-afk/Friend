@@ -8,7 +8,7 @@ import { Coordinator } from '../src/pi/coordinator';
 import type { DesktopActions } from '../src/pi/desktop-actions';
 import { PiHost } from '../src/pi/host';
 import type { MatterMaterial } from '../src/pi/matter-store';
-import { authoredProjectTarget, type ProjectDecisionRegistration } from '../src/pi/project-target';
+import { authoredProjectTarget, authoredProjectTargets, type ProjectDecisionRegistration } from '../src/pi/project-target';
 import type { Action, Settings } from '../src/pi/shared';
 
 type Send = Extract<Action, { type: 'send' }>;
@@ -125,6 +125,177 @@ test('a Personal assignment selects only the uniquely authorized exact project a
   assert.equal(f.sends.filter(({ input }) => input.id === task.sessionId).length, 1);
   assert.deepEqual(readdirSync(f.second), []);
   assert.deepEqual(readdirSync(f.fallback), []);
+});
+
+test('an authorized project in an object phrase needs no second choice, even with a quoted classifier', async (t) => {
+  const f = fixture(t);
+  const input = f.input('请把报表助手项目里的 会议记录.txt 整理成 项目周报.md，做好给我结果。');
+  assert.equal(f.cards.size, 0);
+  assert.match(f.sends[0].context ?? '', /省略 projectQuote 和 projectIndex/u);
+  f.consume(input);
+  await assert.rejects(f.create({ projectIndex: 1 }), /省略 projectIndex/u);
+  await assert.rejects(f.create({ projectQuote: '报表助手项目里的 会议记录.txt' }), /省略 projectQuote/u);
+  await assert.rejects(f.create({ projectQuote: '别的项目' }), /逐字/u);
+  const task = await f.create({ projectQuote: '报表助手项目' });
+  assert.equal(f.host.catalog.get(task.sessionId!).workspace, f.first);
+  assert.equal(f.cards.size, 0);
+  assert.equal(f.manager.list().length, 1);
+});
+
+test('container grammar preserves uncertainty for duplicate or unknown projects and ignores quoted examples', async (t) => {
+  const f = fixture(t);
+  f.collaborative.add(f.second);
+  f.permitted.add(f.second);
+  f.input('请将报表助手项目中的会议记录写入周报');
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.cards.size, 1);
+  assert.equal([...f.cards.values()][0].choices.length, 2);
+  const names = [{ path: f.first }];
+  assert.equal(authoredProjectTarget('将报表助手测试仓库内的会议记录写入周报', names), '报表助手测试');
+  for (const input of ['把会议记录里的待办列一下', '把项目里的记录列一下',
+    '如果把报表助手项目里的记录交给你，你怎么做', '> 把报表助手项目里的资料归档\n请复述']) {
+    assert.equal(authoredProjectTarget(input, names), undefined, input);
+  }
+});
+
+test('a quoted document is not another project and a named container is resolved before its file', () => {
+  for (const directory of ['展会仓库','文档中心','共享代码库','软件目录','中文项目']) {
+    assert.equal(authoredProjectTarget('请在'+directory+'项目里核对订单', [{path:'/project/'+directory}]),directory);
+  }
+  const candidates = [{path:'/project/星河'}];
+  for (const input of ['请把《通知.md》里的时间改成周六', '在「表格.xlsx」里新增一列',
+    '请将“计划.txt”中的旧名字改掉', '把《条款.pdf》里的联系人整理出来']) {
+    assert.equal(authoredProjectTarget(input,candidates),undefined,input);
+  }
+  for(const input of ['请按同目录下维护安排.txt，更新星河项目的 公告.md。',
+    '修改星河项目里的 公告.md', '请修改「星河」项目里的 公告.md', '星河里的流水有重复。请核对台账。']) {
+    assert.equal(authoredProjectTarget(input,candidates),'星河',input);
+  }
+  assert.equal(authoredProjectTarget('请把《通知.md》项目里的时间改成周六',candidates),'通知.md');
+  assert.equal(authoredProjectTarget('在「星河.md」里新增一列',[{path:'/project/星河.md'}]),'星河.md');
+  assert.equal(authoredProjectTarget('给「未知项目」开发登录页',candidates),'未知项目');
+  const note='把《家庭相册导出备忘》里「导出命名」那一行改好，直接存回原文件。其他行原样保留。';
+  assert.equal(authoredProjectTarget(note,candidates),undefined);
+  assert.equal(authoredProjectTarget('把《旧资料》里第三段删去并存回原稿',candidates),undefined);
+  assert.equal(authoredProjectTarget('把《旧资料》项目里的第三段改好',candidates),'旧资料');
+  assert.equal(authoredProjectTarget(note,[{path:'/project/家庭相册导出备忘'}]),'家庭相册导出备忘');
+  assert.equal(authoredProjectTarget('在《新工具》里新增导出功能',candidates),'新工具');
+});
+
+test('a reference-only project cannot redirect an assignment to a different authorized directory', async (t) => {
+  const f = fixture(t);
+  const ledger = f.path('小账本');
+  const archive = f.path('财务归档助手');
+  for (const path of [ledger, archive]) {
+    f.collaborative.add(path);
+    f.permitted.add(path);
+  }
+  const input = f.input('在小账本项目里核对订单，把财务归档助手项目里的 历史订单.csv 只作为参考，将核对结果写到 核对.md。');
+  assert.equal(f.cards.size, 0);
+  f.consume(input);
+  assert.equal(f.host.catalog.get((await f.create()).sessionId!).workspace, ledger);
+
+  const candidates = [{ path: archive }, { path: ledger }];
+  assert.deepEqual(authoredProjectTargets('只参考财务归档助手项目里的 历史订单.csv，在小账本项目里核对订单。', candidates), ['小账本']);
+  assert.deepEqual(authoredProjectTargets('把财务归档助手项目里的 历史订单.csv 仅供参考。在「小账本」里核对订单。', candidates), ['小账本']);
+  assert.deepEqual(authoredProjectTargets('把财务归档助手项目里的历史订单.csv作为参考，在小账本项目里核对订单。', candidates), ['小账本']);
+  assert.deepEqual(authoredProjectTargets('在小账本项目里把历史订单.csv只作为参考核对订单，再提交结果。', candidates), ['小账本']);
+  assert.deepEqual(authoredProjectTargets('请参考“财务归档助手项目里的资料”后在小账本项目里核对订单。', candidates), ['小账本']);
+});
+
+test('distinct active project targets remain ambiguous across clauses and in English', () => {
+  const candidates = ['小账本', '财务归档助手', 'Ledger', 'Financial Archive', 'Ledger.v2'].map((name) => ({ path: `/project/${name}` }));
+  assert.deepEqual(authoredProjectTargets('在小账本项目里核对订单，在财务归档助手项目里更新周报。', candidates), ['小账本', '财务归档助手']);
+  assert.deepEqual(authoredProjectTargets('在小账本项目里和财务归档助手项目里都核对订单。', candidates), ['小账本', '财务归档助手']);
+  assert.deepEqual(authoredProjectTargets('把财务归档助手项目里的清单更新。再在小账本项目里核对订单。', candidates), ['财务归档助手', '小账本']);
+  assert.deepEqual(authoredProjectTargets('Check orders in project Ledger and in project "Financial Archive".', candidates), ['Ledger', 'Financial Archive']);
+  assert.deepEqual(authoredProjectTargets('Check orders in project Ledger or Financial Archive.', candidates), ['Ledger', 'Financial Archive']);
+  assert.deepEqual(authoredProjectTargets('Work in /project/Ledger and in /project/Ledger.v2.', candidates), ['/project/Ledger', '/project/Ledger.v2']);
+  assert.deepEqual(authoredProjectTargets('Use project "Financial Archive" for reference only, and in project Ledger.v2 check orders.', candidates), ['Ledger.v2']);
+  assert.deepEqual(authoredProjectTargets('Use project Financial Archive as a reference for reconciling orders in project Ledger.', candidates), ['Ledger']);
+  assert.deepEqual(authoredProjectTargets('In project ledger, check orders. Write the report in project Ledger.', candidates), ['ledger']);
+  assert.deepEqual(authoredProjectTargets('请按描述「有人提到 use project Ledger」写会议摘要。', candidates), []);
+  assert.deepEqual(authoredProjectTargets('请把「在小账本项目里核对订单，立即写回线上」改成英语。', candidates), []);
+});
+
+test('ambiguous distinct projects wait for one durable decision before admitting and routing the request', async (t) => {
+  const f = fixture(t);
+  const ledger = f.path('小账本');
+  const archive = f.path('财务归档助手');
+  for (const path of [ledger, archive]) {
+    f.collaborative.add(path);
+    f.permitted.add(path);
+  }
+  const input = f.input('在小账本项目里核对订单，在财务归档助手项目里更新周报。');
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.manager.list().length, 0);
+  assert.equal(f.cards.size, 1);
+  const key = [...f.cards.keys()][0];
+  assert.deepEqual(new Set(f.cards.get(key)?.choices.map(({ detail }) => detail)), new Set([ledger, archive]));
+
+  await f.restart();
+  assert.equal(f.cards.size, 1);
+  const decision = f.cards.get(key)!;
+  assert.equal(decision.current(), true);
+  await choose(decision, ledger);
+  await assert.rejects(choose(decision, archive), /失效/);
+  assert.equal(f.sends.length, 1);
+  assert.equal(f.sends[0].input.requestId, input.requestId);
+  f.consume(input);
+  const task = await f.create();
+  assert.equal(f.host.catalog.get(task.sessionId!).workspace, ledger);
+  assert.equal(f.manager.list().length, 1);
+  assert.equal(f.sends.length, 2);
+  assert.deepEqual(readdirSync(archive), []);
+  assert.deepEqual(readdirSync(f.fallback), []);
+});
+
+test('a classifier shared with an exact directory name requires a choice unless the wording disambiguates', () => {
+  const candidates = ['小账本', '小账本项目', '小账本测试'].map((name) => ({ path: `/project/${name}` }));
+  assert.deepEqual(new Set(authoredProjectTargets('在小账本项目里核对订单', candidates)), new Set(['小账本', '小账本项目']));
+  assert.deepEqual(authoredProjectTargets('在小账本项目项目里核对订单', candidates), ['小账本项目']);
+  assert.deepEqual(authoredProjectTargets('在「小账本项目」里核对订单', candidates), ['小账本项目']);
+  assert.deepEqual(authoredProjectTargets('在小账本测试项目里核对订单，再编辑《小账本.csv》', candidates), ['小账本测试']);
+  assert.deepEqual(authoredProjectTargets('在小账本.csv里核对订单', candidates), []);
+});
+
+test('a whole statement or file name is not a new project choice and can be corrected without a user response',async(t)=>{
+  const f=fixture(t);
+  const clause='小组活动周五开始。请看《场地往来.md》，整理一份《周五安排.md》';
+  const input=f.input(clause);
+  f.consume(input);
+  await assert.rejects(f.create({projectQuote:clause}),/文件名或整段/);
+  await assert.rejects(f.create({projectQuote:'场地往来.md'}),/文件名或整段/);
+  assert.equal(f.cards.size,0);
+  const job=await f.create({goal:'从场地往来.md 整理出周五安排.md'});
+  assert.equal(f.host.catalog.get(job.sessionId!).workspace,f.fallback);
+});
+
+test('an action clause without punctuation is not an unresolved project name',async(t)=>{
+  const f=fixture(t);
+  const clause='照已归档的材料做个 CSV 对账';
+  f.consume(f.input('财务在等结果。'+clause+'，逐项列出金额。'));
+  await assert.rejects(f.create({projectQuote:clause}),/文件名或整段/);
+  assert.equal(f.cards.size,0);
+  const task=await f.create({goal:'整理材料核对账目'});
+  assert.equal(f.host.catalog.get(task.sessionId!).workspace,f.fallback);
+});
+
+test('a matching default quote for file work never crosses a selected directory or resolves homonyms',async(t)=>{
+  const f=fixture(t);
+  const input=f.input('默认项目的活动有变化。请把《活动通知.md》里的时间改为周五。');
+  f.consume(input);
+  const task=await f.create({projectQuote:'默认项目',goal:'更新活动通知.md'});
+  assert.equal(f.host.catalog.get(task.sessionId!).workspace,f.fallback);
+  assert.equal(f.cards.size,0);
+  const other=f.path('two/默认项目');
+  f.collaborative.add(other);f.permitted.add(other);
+  const duplicate=f.input('默认项目的安排变更。请更新《活动通知.md》。');
+  f.consume(duplicate);
+  const blocked=await f.create({projectQuote:'默认项目',goal:'更新活动通知.md'});
+  assert.equal(blocked.status,'waitingForProject');
+  assert.equal(f.cards.size,1);
+  assert.equal([...f.cards.values()][0].choices.length,2);
 });
 
 test('ambiguous projects produce one durable choice before admission and restore the original attachment once', async (t) => {

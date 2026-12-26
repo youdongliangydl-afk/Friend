@@ -16,6 +16,7 @@ import { desktopPrefs, type DesktopPreferences } from '../preferences';
 import { toolName } from '../tool-labels';
 import type { Action, MatterRecord, Pending, Session, Snapshot, Task } from '../shared';
 import { nameOf, type Act } from './Conversation';
+import { PersonalDeliveryTaskLinks, ReportSources } from './PersonalDeliveryReceipt';
 import { FilePreview } from './FilePreview';
 import { AssistantSettings } from './AssistantSettings';
 import {
@@ -3986,118 +3987,112 @@ export function ReportLinks({
       window.removeEventListener('resize', closeFloatingMenu);
     };
   }, []);
+  function fileRows({ task, deliveryVersion }: ReceiptCard, files: TaskFile[], compact = false) {
+    return files.map((file) => {
+      const versions = deliveryVersion === undefined ? taskFileVersions(task, file.path) : [];
+      const index = versions.findIndex((version) => fileKey(version) === fileKey(file));
+      const version = deliveryVersion ?? (index >= 0 ? versions.length - index : undefined);
+      const versionText = version === undefined ? '' : ' 第 ' + version + ' 版';
+      const target = (compact ? '' : task.title + ' · ') + file.path + versionText;
+      const previewLabel = '预览 ' + (compact ? '' : task.title + ' ') + file.path + versionText;
+      const versionLabel = deliveryVersion ? '交付第 ' + deliveryVersion + ' 版' :
+        version === undefined ? '交付版本' : 'v' + version;
+      const hasSnapshot = file.version && file.snapshotAvailable !== false;
+      return (
+        <div key={fileKey(file)} className="pia-bunny-report-file">
+          <button
+            type="button"
+            className="pia-report-file"
+            data-task-id={task.id}
+            data-file-session-id={file.sessionId}
+            data-file-path={file.path}
+            data-file-version={file.version}
+            data-file-at={file.at}
+            aria-label={previewLabel}
+            title={file.path}
+            onClick={() => inspect(task, file)}
+          >
+            <Icon name="file" size={16} />
+            <span>{nameOf(file.path)}</span>
+            <small title="文件快照统计，包含空格与标点，不计末尾换行">
+              {fileExtension(file.path)} · {versionLabel}
+              {hasSnapshot && file.characters !== undefined && ' · ' + file.characters + ' 字符'}
+              {hasSnapshot && file.lines !== undefined && ' · ' + file.lines + ' 行'}
+              {file.snapshotAvailable === false && ' · 无快照'}
+            </small>
+          </button>
+          <div className="pia-report-actions">
+            <button
+              type="button"
+              className="pia-report-open"
+              title={'打开 ' + file.path + versionText}
+              onClick={() => inspect(task, file)}
+            >
+              打开文件
+            </button>
+            <DeliveryMenu
+              label={'更多文件操作：' + target}
+              file={file}
+              preview={() => inspect(task, file)}
+              quote={onQuoteTask ? () => onQuoteTask(task, file) : undefined}
+            />
+          </div>
+        </div>
+      );
+    });
+  }
+  const delivery = items[0]?.presentation;
   return (
     <div ref={root} className="pia-report-links" aria-label="本次核对结果">
-      {items.map(({ task, files, status, differences, readSources, deliveryVersion }) => (
-        <div
-          className={'pia-report-item' + ((differences?.length ?? 0) > 0 ? ' pia-report-difference' : '')}
-          key={task.id}
-        >
-          <button
-            className="pia-report-task"
-            onClick={() => inspect(task)}
-            title={differences
-              ?.map(
-                (difference) =>
-                  `${nameOf(difference.path)} ${difference.metric === 'lines' ? '行数' : '字符数'}：汇报 ${difference.reported}，文件快照 ${difference.actual}`,
-              )
-              .join('\n')}
-          >
-            <Icon
-              name={(differences?.length ?? 0) > 0 ? 'history' : status === 'done' ? 'check' : 'chat'}
-              size={15}
-            />
-            {task.title} ·{' '}
-            {(differences?.length ?? 0) > 0 ? '有差异' : status === 'done' ? '已核对' : '未通过'}
-            <Icon name="forward" size={12} />
-          </button>
-          {readSources?.length ? (
-            <details className="pia-source-receipt">
-              <summary>
-                <Icon name="globe" size={14} />
-                本次读取 · {readSources.length}
-              </summary>
-              {readSources.map((source) => {
-                const cited = files.filter(
-                  (file) => file.version && file.snapshotAvailable && source.citedBy.includes(file.version),
-                );
-                return (
-                  <button
-                    type="button"
-                    key={source.version}
-                    title={source.url}
-                    onClick={() => openSource(source.url)}
-                  >
-                    <strong>{source.title || new URL(source.url).hostname}</strong>
-                    <span>{source.url}</span>
-                    {files.length > 0 && (
-                      <small>
-                        {cited.length
-                          ? '原链接见 ' + cited.map((f) => nameOf(f.path)).join('、')
-                          : '未在本次文件中匹配到原链接'}
-                      </small>
-                    )}
-                  </button>
-                );
-              })}
+      {delivery ? (
+        <div className="pia-report-item pia-report-pair" data-delivery-files={delivery.version}>
+          {fileRows(delivery.build, delivery.files, true)}
+          {delivery.supportFiles.length > 0 && (
+            <details className="pia-delivery-disclosure pia-delivery-support" data-delivery-support>
+              <summary>源文件与测试 · {delivery.supportFiles.length} 份</summary>
+              {fileRows(delivery.build, delivery.supportFiles, true)}
             </details>
-          ) : null}
-          {files.map((file) => {
-            const versions = taskFileVersions(task, file.path);
-            const index = versions.findIndex((version) => fileKey(version) === fileKey(file));
-            const v = deliveryVersion ?? (index >= 0 ? versions.length - index : undefined);
-            const hasSnapshot = file.version && file.snapshotAvailable !== false;
-            return (
-              <div key={fileKey(file)} className="pia-bunny-report-file">
-                <button
-                  className="pia-report-file"
-                  data-task-id={task.id}
-                  data-file-session-id={file.sessionId}
-                  data-file-path={file.path}
-                  data-file-version={file.version}
-                  data-file-at={file.at}
-                  aria-label={
-                    '预览 ' + task.title + ' ' + file.path + (v === undefined ? '' : ' 第 ' + v + ' 版')
-                  }
-                  title={file.path}
-                  onClick={() => inspect(task, file)}
-                >
-                  <Icon name="file" size={16} />
-                  <span>{nameOf(file.path)}</span>
-                  <small title="文件快照统计，包含空格与标点，不计末尾换行">
-                    {fileExtension(file.path)} · {deliveryVersion ? '交付第 ' + deliveryVersion + ' 版' : v !== undefined ? 'v' + v : '交付版本'}
-                    {hasSnapshot && file.characters !== undefined && ' · ' + file.characters + ' 字符'}
-                    {hasSnapshot && file.lines !== undefined && ' · ' + file.lines + ' 行'}
-                    {file.snapshotAvailable === false && ' · 无快照'}
-                  </small>
-                </button>
-                <div className="pia-report-actions">
-                  <button
-                    type="button"
-                    className="pia-report-open"
-                    title={'打开 ' + file.path + (v === undefined ? '' : ' 第 ' + v + ' 版')}
-                    onClick={() => inspect(task, file)}
-                  >
-                    打开文件
-                  </button>
-                  <DeliveryMenu
-                    label={
-                      '更多文件操作：' +
-                      task.title +
-                      ' · ' +
-                      file.path +
-                      (v === undefined ? '' : ' 第 ' + v + ' 版')
-                    }
-                    file={file}
-                    preview={() => inspect(task, file)}
-                    quote={onQuoteTask ? () => onQuoteTask(task, file) : undefined}
-                  />
-                </div>
-              </div>
-            );
-          })}
+          )}
+          <PersonalDeliveryTaskLinks delivery={delivery} inspect={inspect} />
         </div>
-      ))}
+      ) : items.map((card) => {
+        const { task, files, status, differences, readSources } = card;
+        return (
+          <div
+            className={'pia-report-item' + ((differences?.length ?? 0) > 0 ? ' pia-report-difference' : '')}
+            key={task.id}
+          >
+            <button
+              className="pia-report-task"
+              onClick={() => inspect(task)}
+              title={differences
+                ?.map(
+                  (difference) =>
+                    `${nameOf(difference.path)} ${difference.metric === 'lines' ? '行数' : '字符数'}：汇报 ${difference.reported}，文件快照 ${difference.actual}`,
+                )
+                .join('\n')}
+            >
+              <Icon
+                name={(differences?.length ?? 0) > 0 ? 'history' : status === 'done' ? 'check' : 'chat'}
+                size={15}
+              />
+              {task.title} ·{' '}
+              {(differences?.length ?? 0) > 0 ? '有差异' : status === 'done' ? '已核对' : '未通过'}
+              <Icon name="forward" size={12} />
+            </button>
+            {readSources?.length ? (
+              <details className="pia-source-receipt">
+                <summary>
+                  <Icon name="globe" size={14} />
+                  本次读取 · {readSources.length}
+                </summary>
+                <ReportSources card={card} openSource={openSource} />
+              </details>
+            ) : null}
+            {fileRows(card, files)}
+          </div>
+        );
+      })}
     </div>
   );
 }

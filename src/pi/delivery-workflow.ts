@@ -1,14 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import { trackedFileIsClean } from './project-followup-git';
+import { projectReplyMode } from './project-inputs';
 import { projectVersion } from '../tools/project-integration';
 import { active } from './catalog';
 import { parseVerification } from './verification-receipt';
-import { classifyDeliveryChange, explicitRework, matchesRequestedFormat, inquiryOnly, planRevision, type DeliveryChange } from './delivery-change';
+import { classifyDeliveryChange, deliverySupportFile, explicitRework, matchesRequestedFormat, inquiryOnly, planRevision, type DeliveryChange } from './delivery-change';
 import {
   archiveDeliveryVersion, assessJointDelivery, captureDeliveryVersion, compareDeliveryVersions,
-  recordDeliveryCheck, type DeliveryActor, type DeliveryScope,
+  outdatedDeliveryCheck, projectTestRequirement, recordDeliveryCheck, type DeliveryActor, type DeliveryScope,
 } from './delivery-evidence';
 import {
   DeliveryJournal, describePhase, describePlan, type DeliveryMember, type DeliveryProgress,
@@ -28,7 +29,7 @@ export const deliveryTool: RemoteTool = {
     type: 'object', additionalProperties: false,
     properties: {
       op: { type: 'string', enum: ['status', 'adopt', 'submit', 'conflict'] },
-      version: { type: 'integer', minimum: 1 },
+      version: { type: 'integer', minimum: 1, description:'Required on every adopt, submit and conflict. Use the exact version from the current status.' },
       items,
       plan: { type: 'string', maxLength: 600 },
       files: { type: 'array', minItems: 1, maxItems: 32, items: {
@@ -43,8 +44,13 @@ export const deliveryTool: RemoteTool = {
 export const deliveryInstructions = [
   '你在同一份项目交付的开发或测试会话中。当前版本和验收范围以 delivery_progress(op=status) 为准。',
   '接到委托、用户改变要求或新版通知后，先查 status，按其 version 和全部 required，用 op=adopt 提交 items 和具体 plan。已采用后才能继续修改。',
-  '仅开发方用 op=submit 提交当前版本的实际成果文件和逐文件 items 归属。每个文件在项目内，必须有实际写入或命令生成证据。优先项可先交，仍要补齐其余交付。',
-  '测试方先准备测试，收到独立复验通知时核对本轮 candidate，在当前会话真正运行 run_tests、标准测试命令或逐项 verify_deliverable，复验期间不能改被测产物。',
+  '用户说“先把其中一项做出来”只改变顺序。priority 先交后主动继续其余 required，不能据此结案，不需要询问是否取消其余项。只有已更新的 excluded 才移出交付。',
+  '仅开发方用 op=submit 一并提交本版实际成果、修改的源码和测试，逐文件填写所属 items。指定格式必须有实际对应文件，源码不能替代。每个文件都需项目内写入、生成或核验回执。优先项可先交，仍要补齐其余交付。工具参数和格式错误由本会话修正，不用 conflict 或 ask_user 求助。',
+  '测试方在收到 candidate 前只读准备并结束本轮，系统会在有成果时重新唤醒。收到独立复验通知后，在当前会话实际运行 run_tests、标准测试命令或逐项 verify_deliverable。不要改被测产物，不代开发方 submit。',
+  '交付 PDF 时优先用 verify_deliverable 检查正文、页数、页脚和逐页摘录。对照源数据核对是否漏页、漏行或裁切，不能把仅在文件字节中找到字符串当作已显示。回归测试覆盖输入变化、分页、计算和导出行为。已有独立解析工具时不额外开发文件解析器，避免对内部对象编号和二进制偏移量做无关假设。',
+  '项目要求页脚时，开发方提交前和测试方复验时都用 pdf.footers 逐页检查。文字出现在正文不代表位于页脚。若位置错误，请检查绝对和相对坐标，修复文件后按相同条件重验，不可删去失败条件。',
+  '验收工作簿用 verify_deliverable 的 xlsxPreview=true 读取首张非隐藏表的行节选，对照源数据。留意截断、遗漏和公式未重算。证据充分就结束，不因可选的截图工具或系统编译环境缺失而反复尝试。',
+  '修改已有文件用 edit，新建才用 write。每次 run_shell 都在新的隔离副本中执行。只使用项目相对路径，不要依赖前一次命令的临时目录，不要向项目写入临时检查脚本、缓存或调试材料。',
   '缩小范围时保留原工作，只从本次交付清单移出。发现共用代码或用户改动时先用 op=conflict 说明风险与相关 files，不得删除、回滚或重写冲突部分。面板决定仅约束本次范围，不授予任何额外权限。',
 ].join('\n');
 
@@ -52,6 +58,7 @@ interface Host {
   pi: PiHost;
   now(): number;
   owner(): string | undefined;
+  published?(owner: string, delegationId: string): boolean;
   task(id: string): Assignment | undefined;
   allowed(task: Assignment): boolean;
   eligible?(task: Assignment): boolean;
@@ -81,8 +88,13 @@ function actor(t: Assignment): DeliveryActor {
   if (!t.current) throw Error('分工还没有执行记录。');
   return { taskId: t.id, sessionId: t.sessionId, runId: t.current };
 }
+function outstandingItems(row: DeliveryRevision) {
+  return row.required.filter(item=>!row.staged.some(file=>
+    file.items.includes(item) && matchesRequestedFormat(item,file.path)));
+}
 function scope(row: DeliveryRevision): DeliveryScope {
-  return { deliveryId: row.id, version: row.version, requirement: row.requirement };
+  return { deliveryId: row.id, version: row.version, requirement: row.requirement,
+    requiresProjectTests: row.requiresProjectTests ?? projectTestRequirement(row.initialGoal ?? row.requirement) };
 }
 function problem(error: unknown) {
   return error instanceof Error ? error.message.slice(0, 280) : '无法核对执行结果';
@@ -96,6 +108,46 @@ function afterEntry(messages: readonly Message[], entryId?: string) {
   return pos < 0 ? [] : messages.slice(pos + 1);
 }
 const ownerText = (source: string) => source.replace(/[\u0000-\u001f]/g, ' ').slice(0, 600);
+const changedPublicationFile = '交付前实际文件已被替换或移除，未覆盖任何变动。请确认保留当前文件的方式。';
+
+function fileConflict(paths: string[], reason: string) {
+  return { id:randomUUID(), paths, reason, pathScoped:true as const };
+}
+
+function isPathScoped(hold: DeliveryRevision['hold']) {
+  return !!hold?.paths.length && 'pathScoped' in hold && hold.pathScoped === true;
+}
+
+function frozenPaths(row: DeliveryRevision) {
+  return [...new Set([
+    ...(row.hold?.paths ?? []),
+    ...(row.lockedPaths ?? []),
+    ...(row.excluded.length ? row.retained.map((item) => item.path) : []),
+  ])];
+}
+
+const pathKey = (path: string) => path.split(/[\\/]/).filter(part => part && part !== '.').join('/').normalize('NFC').toLowerCase();
+const pathsOverlap = (a: string,b: string) => a === b || a.startsWith(b+'/') || b.startsWith(a+'/');
+
+function scopedPath(workspace: string, path: string) {
+  if (!safeReadTargetPath(path)) return;
+  try {
+    let existing = join(workspace,path);
+    const missing: string[] = [];
+    while (!lstatSync(existing,{throwIfNoEntry:false})) {
+      missing.push(basename(existing));
+      const parent = dirname(existing);
+      if (parent === existing) return;
+      existing = parent;
+    }
+    const actual = realpathSync.native(existing);
+    const resolved = relative(workspace,join(actual,...missing.reverse()));
+    if (!safeReadTargetPath(resolved)) return;
+    const stat = lstatSync(actual,{bigint:true});
+    if (missing.length ? !stat.isDirectory() : !stat.isDirectory() && !stat.isFile()) return;
+    return { keys:[pathKey(path),pathKey(resolved)], identity:missing.length ? undefined : `${stat.dev}:${stat.ino}` };
+  } catch { /* An unresolved path cannot establish that a write is independent. */ }
+}
 
 /**
  * One pair of real, user-enterable Pi assignments shares one versioned acceptance plan.
@@ -155,8 +207,16 @@ export class DeliveryWorkflow {
     // context travels through Pi separately and is not the delegating user's text.
     const context = [
       '先用 delivery_progress 查询并采用本版计划。' + JSON.stringify(payload),
+      member.correction && !member.plan && '这次补做是一轮新的执行，即使版本号未变也要重新用 op=adopt 提交本轮计划。仅在 status 为 adopted 后方可操作。',
+      row.priority.length>0 && !check && '优先项完成并核实后用 op=submit 暂存，继续完成其他 required。只有 excluded 是本次不交付的内容。',
+      '依据本版交付项、本人明确条件、项目说明、实际数据和既有测试。助理派工中的实现建议不能新增验收条件，最新改向优先。优先级只影响顺序，未排除的交付项仍须完成。',
+      !check && '将改动限定在必要的实现、回归和实际交付件。已有文件用 edit，保留用户的改动和原始资料。',
+      member.candidateKey && member.plan && '同一版本的独立测试计划继续有效，仅验收本轮刚收到的文件。之前的核验结果不能复用。',
       check && '收到当前版本的实际成果后再独立复验。不得用旧结果验收，复验时不能改动项目。',
-      row.hold && '只可做无冲突的准备，不得自行解决用户决定。',
+      scope(row).requiresProjectTests && '本人明确要求跑测试。开发方自测后提交，独立测试方收到候选文件后必须在当前项目版本实际执行回归，单独的文件核验不能替代测试。',
+      row.hold && (isPathScoped(row.hold)
+        ? '共用改动仍待本人决定。已采用本版的开发方可用 write 或 edit 准备独立文件。先查 status 的 readOnlyPaths，待决定前不提交成果。'
+        : '待本人决定期间保持原文件，只读准备。'),
       row.lockedPaths?.length && '以下原文件只读。' + JSON.stringify(row.lockedPaths),
       row.resolution && '本次决定不能扩大权限。' + JSON.stringify(row.resolution),
     ].filter(Boolean).join('\n');
@@ -164,6 +224,7 @@ export class DeliveryWorkflow {
       '第 ' + row.version + ' 版 · ' + (check ? member.candidateKey ? '独立复验' : '独立测试' : '开发'),
       goal,
       describePlan(row),
+      (row.source.kind === 'scope' || row.source.kind === 'priority') && '本版用户要求　' + row.source.text,
       member.candidateKey && '开发已提交成果，请按本版范围复验。',
       row.hold && '共用改动待确认，先保留原文件。',
       row.lockedPaths?.length && '保留原文件　' + row.lockedPaths.join('、'),
@@ -184,6 +245,7 @@ export class DeliveryWorkflow {
       original, required: original, priority: [], excluded: [],
       source: { requestId, sessionId: owner, entryId, at, mode: 'followUp', kind: 'initial', text: ownerText(input) },
       requirement: ownerText(input), initialGoal: ownerText(input),
+      requiresProjectTests: projectTestRequirement(input),
       members: [target(builder, 'build'),target(checker, 'check')],
       archived: [], retained: [], staged: [], issues: [], repairs: 0,
     };
@@ -246,7 +308,11 @@ export class DeliveryWorkflow {
         if (message?.role === 'user' && !message.taskOrigin)
           this.consumed(task,String(receipt.id),message.id,message.text,receipt.mode === 'steer' ? 'steer' : 'followUp');
       }
-      if (this.journal.get(row.id) !== row || row.archived.length) continue;
+      if (this.journal.get(row.id) !== row) continue;
+      if (row.archived.length) {
+        this.recheckLegacy(row);
+        continue;
+      }
       for (const member of row.members) {
         if (!['pending','sent','unknown'].includes(member.state)) continue;
         const receipt = this.journal.receipt(member.commandId,member.sessionId);
@@ -255,8 +321,7 @@ export class DeliveryWorkflow {
           const message = this.host.pi.view(task.sessionId).messages.find((m) => m.id === receipt.entryId);
           if (message?.role === 'user' && message.taskOrigin === 'assistant') {
             member.runId = task.current;
-            member.entryId = message.id;
-            member.state = 'received';
+            this.received(row,member,message.id);
             member.issue = undefined;
             this.save(row);
             continue;
@@ -281,6 +346,14 @@ export class DeliveryWorkflow {
   forget(requestId: string, sessionId: string) {
     this.journal.forgetCommand(requestId,sessionId);
   }
+  private received(row: DeliveryRevision, member: DeliveryMember, entryId: string) {
+    member.entryId = entryId;
+    // Adopting a plan belongs to one requirement version. Receiving the
+    // candidate is a new, stricter read-only command, not a new requirement.
+    // No earlier check or tool receipt crosses this entry boundary.
+    member.state = member.role === 'check' && member.plan && member.candidateKey &&
+      member.candidateKey === row.candidate?.version.key ? 'adopted' : 'received';
+  }
   /** Pi emitted the authored entry and committed the exact request, including queued follow-ups. */
   consumed(t: Assignment, requestId: string, entryId: string, text: string, mode: Mode) {
     const row = this.row(t);
@@ -288,8 +361,7 @@ export class DeliveryWorkflow {
     const member = row.members.find((m) => m.taskId === t.id)!;
     if (member.commandId === requestId && (member.state === 'sent' || member.state === 'unknown') &&
         this.journal.receipt(requestId,t.sessionId)?.entryId === entryId && this.current(row, member) && t.current === member.runId) {
-      member.entryId = entryId;
-      member.state = 'received';
+      this.received(row,member,entryId);
       this.save(row);
       return;
     }
@@ -400,10 +472,8 @@ export class DeliveryWorkflow {
         issues.add(path);
       }
     }
-    if (issues.size) next.hold = {
-      id: randomUUID(), paths: [...issues],
-      reason: '有共用、归属不明或已被编辑的文件。原文件未移除，交付范围已调整。独立检查可以继续。',
-    };
+    if (issues.size) next.hold = fileConflict([...issues],
+      '有共用、归属不明或已被编辑的文件。原文件未移除，交付范围已调整。独立检查可以继续。');
   }
   private revise(row: DeliveryRevision, change: DeliveryChange, source: DeliverySource, origin?: Assignment) {
     if (row.stopped || this.journal.get(row.id) !== row) return;
@@ -427,10 +497,19 @@ export class DeliveryWorkflow {
       id:row.id, owner:row.owner, matter:row.matter, original:row.original, members,
       version:row.version+1, delegationId: source.requestId, updated: source.at,
       source, ...plan, lockedPaths:row.lockedPaths, initialGoal:row.initialGoal, requirement: describePlan(plan) + (change.kind === 'rework' ? ' ' + source.text : ''),
+      requiresProjectTests: projectTestRequirement(source.text) ?? scope(row).requiresProjectTests,
       archived: [], retained: [...row.retained], staged: [], issues: [], repairs: 0,
     };
     if (members.every((member) => member.state !== 'suspended')) this.retain(row,next);
-    if (row.hold && !next.hold && next.excluded.length) next.hold = { ...row.hold, id:randomUUID() };
+    if (row.hold && next.excluded.length) {
+      if (!next.hold) next.hold = { ...row.hold, id:randomUUID() };
+      else {
+        const paths = [...new Set([...row.hold.paths,...next.hold.paths])];
+        const reason = [...new Set([row.hold.reason,next.hold.reason])].join(' ');
+        next.hold = isPathScoped(row.hold) && isPathScoped(next.hold)
+          ? fileConflict(paths,reason) : { id:randomUUID(), paths, reason };
+      }
+    }
     // Supersede every affected approval, check and wake before any new send. A stale worker
     // cannot receive a new acceptance by reusing a previous run or background wake.
     this.host.pi.catalog.atomic(() => {
@@ -516,23 +595,27 @@ export class DeliveryWorkflow {
   canPublishPaths(t: Assignment, paths?: readonly string[]) {
     const row = this.row(t);
     if (!row) return false;
-    const locked = [
-      ...(row.lockedPaths ?? []),
-      ...(row.excluded.length ? row.retained.map((item) => item.path) : []),
-    ];
+    if (row.hold && !isPathScoped(row.hold)) return false;
+    const locked = frozenPaths(row);
     if (!locked.length) return true;
     if (!Array.isArray(paths) || paths.length === 0) return false;
-    const key = (path:string) => path.normalize('NFC').toLowerCase().replace(/^\.\//,'');
-    const forbidden = new Set(locked.map(key));
-    return paths.every((path) => safeReadTargetPath(path) && !forbidden.has(key(path)));
+    const forbidden = locked.map(path => scopedPath(t.workspace,path));
+    if (forbidden.some(path => !path)) return false;
+    return paths.every(path => {
+      const proposed = scopedPath(t.workspace,path);
+      return proposed && forbidden.every(frozen => frozen &&
+        (!proposed.identity || proposed.identity !== frozen.identity) &&
+        proposed.keys.every(key => frozen.keys.every(other => !pathsOverlap(key,other))));
+    });
   }
   /** A managed edit to a pre-existing file must preserve the user's uncommitted work.
    * A prior write by THIS exact task is distinguishable from a later edit by the user. */
   checkEdit(t: Assignment, target: string | undefined, before: string | undefined) {
     const row = this.row(t);
-    if (!row || row.stopped || row.hold || !target || typeof before !== 'string') return false;
+    if (!row || row.stopped || !target || typeof before !== 'string') return false;
     const path = relative(t.workspace,target);
-    if (!safeReadTargetPath(path) || !this.canPublishPaths(t,[path])) return false;
+    if (!safeReadTargetPath(path) || !(row.hold ? this.canAct(t,'write','edit',[path]) : this.canPublishPaths(t,[path])))
+      return false;
     const key = path.normalize('NFC').toLowerCase();
     let known: string | null | undefined;
     for (const message of this.host.pi.view(t.sessionId).messages) {
@@ -547,16 +630,35 @@ export class DeliveryWorkflow {
     if (known && known === createHash('sha256').update(before).digest('hex')) return true;
     if (known === undefined) {
       try {
-        if (!lstatSync(join(t.workspace,'.git'),{throwIfNoEntry:false}) ||
-            (!t.noTerminal && !t.runNoTerminal && trackedFileIsClean(t.workspace,path))) return true;
+        const repository = lstatSync(join(t.workspace,'.git'),{throwIfNoEntry:false});
+        if (!repository && !row.hold) return true;
+        if (repository && !t.noTerminal && !t.runNoTerminal && trackedFileIsClean(t.workspace,path)) return true;
       } catch { /* An unverifiable baseline requires a separate copy. */ }
     }
-    row.hold = {id:randomUUID(),paths:[path],reason:'这份文件有其他改动或无法核实基线，原件未改动。请选择如何在保留原件的前提下继续。'};
+    if (row.hold) return false;
+    row.hold = fileConflict([path],'这份文件有其他改动或无法核实基线，原件未改动。请选择如何在保留原件的前提下继续。');
     this.save(row);
     this.publish(row);
     return false;
   }
-  canAct(t: Assignment, risk: string | undefined, tool?: string) {
+  private canPrepareFiles(row: DeliveryRevision, member: DeliveryMember, t: Assignment) {
+    if (!isPathScoped(row.hold) || row.stopped || row.candidate || row.archived.length ||
+        member.role !== 'build' || member.state !== 'adopted' || !member.entryId || member.candidateKey ||
+        t.replyOnly || t.inputWait || !active(this.host.pi.catalog.get(t.sessionId))) return false;
+    if ([row.initialGoal,row.source.text].some(text => projectReplyMode(text ?? '') === 'reply')) return false;
+    const entryId = this.host.pi.currentUserEntryId(t.sessionId);
+    const authored = entryId && this.host.pi.view(t.sessionId).messages.find(message =>
+      message.id === entryId && message.role === 'user' && !message.taskOrigin && !message.priorWorkspace &&
+      !message.materials?.length);
+    return !authored || projectReplyMode(authored.text) !== 'reply';
+  }
+  canResolveCandidate(t: Assignment, paths: readonly string[]) {
+    const row = this.row(t);
+    const member = row?.members.find(m => m.taskId === t.id);
+    return !!row && !!member && this.current(row,member) === t && member.role === 'build' &&
+      member.state !== 'suspended' && !row.candidate && !row.hold && this.canPublishPaths(t,paths);
+  }
+  canAct(t: Assignment, risk: string | undefined, tool?: string, paths?: readonly string[]) {
     if (!t.deliveryId) return true;
     const row = this.row(t);
     const member = row?.members.find((m) => m.taskId === t.id);
@@ -565,6 +667,8 @@ export class DeliveryWorkflow {
     // Frozen shared changes never confer new authority. Pure tests can proceed in an independent session.
     if (risk === 'external' || risk === 'delete') return false;
     if (t.localInquiry || this.host.pi.currentRequestId(t.sessionId) !== member.commandId) return false;
+    if (row.hold && risk === 'write' && (tool === 'write' || tool === 'edit') && this.canPrepareFiles(row,member,t))
+      return this.canPublishPaths(t,paths);
     if (row.hold || member.candidateKey || (member.role === 'build' && row.candidate))
       return member.role === 'check' && risk === 'execute' && (tool === 'run_tests' || tool === 'run_shell');
     return true;
@@ -572,12 +676,14 @@ export class DeliveryWorkflow {
   private updateTarget(row: DeliveryRevision, m: DeliveryMember, correction: string, checkKey?: string) {
     const task = this.current(row,m);
     if (!task) throw Error('分工归属已变化。');
+    const plan = checkKey && m.role === 'check' && m.runId === task.current &&
+      (m.state === 'adopted' || m.state === 'verified') ? m.plan : undefined;
     task.authority++;
     task.checked = task.checkedDelivery = task.lastWakeKey = undefined;
     task.personalReview = undefined;
     task.acceptedVersion = undefined;
     task.wake = undefined;
-    Object.assign(m,target(task,m.role),{ entryId:undefined, plan:undefined, runId:undefined, correction,
+    Object.assign(m,target(task,m.role),{ entryId:undefined, plan, runId:undefined, correction,
       candidateKey:checkKey, issue:undefined });
     this.host.notify(task);
   }
@@ -604,8 +710,10 @@ export class DeliveryWorkflow {
     // Their archived bytes and workspace files are left intact. Never silently drop a file
     // explicitly included in this submission or change the scope of an earlier final product.
     const replaced = new Set<string>();
+    const support = (path: string) => deliverySupportFile(path,row.excluded,
+      [row.initialGoal,row.source.text].filter(Boolean).join('，'));
     for (const [path, previous] of indexed) {
-      if (files.some((file) => file.path === path) ||
+      if (files.some((file) => file.path === path) || support(path) ||
           previous.items.some((item) => matchesRequestedFormat(item,path))) continue;
       if (previous.items.every((item) => files.some((file) => file.items.includes(item) &&
           matchesRequestedFormat(item,file.path)))) {
@@ -625,8 +733,9 @@ export class DeliveryWorkflow {
       row.partial = archiveDeliveryVersion(this.host.pi.catalog.db, scope(row), actor(t), stagedVersion);
     }
     if (ready) {
-      if (staged.some((file) => !file.items.some((item) => matchesRequestedFormat(item,file.path))))
-        throw Error('提交中包含不匹配交付格式的草稿，请替换后复验。');
+      const draft = staged.find((file) => !file.items.some((item) => matchesRequestedFormat(item,file.path)) && !support(file.path));
+      if (draft) throw Error('请从本次 submit 清单排除不匹配的文件 ' + draft.path +
+        '，保留原件。提交对应格式的实际成果及配套源码与测试即可，不需要用户决定。');
       const expected = stagedVersion;
       if (expected.problems.length) throw Error('部分成果已变化或无法读取，须重新核对。');
       if (row.candidate && compareDeliveryVersions(row.candidate.version,expected) &&
@@ -651,6 +760,8 @@ export class DeliveryWorkflow {
         this.host.pi.currentRequestId(t.sessionId) !== member.commandId ||
         !active(this.host.pi.catalog.get(t.sessionId)) || !member.entryId || row.archived.length)
       throw Error('这条交付要求已变化或尚未生效。');
+    if (args.op !== 'status' && args.version === undefined)
+      throw Error('缺少必填的 version。请查 status，并将当前数字版号和原参数一起提交。');
     if (args.op !== 'status' && args.version !== row.version) throw Error('本版已变化，请先重新读取 status。');
     if (args.op === 'adopt') {
       if (!sameItems(row.required,args.items) || typeof args.plan !== 'string' || !args.plan.trim() || args.plan.length > 600)
@@ -665,15 +776,25 @@ export class DeliveryWorkflow {
     else if (args.op === 'conflict') {
       if (!row.hold) {
         const paths = parseFiles(args.files,row.original).map((file) => file.path);
-        row.hold = { id:randomUUID(), paths, reason: '分工发现共用改动风险，原文件保留。' +
-          (typeof args.plan === 'string' ? ownerText(args.plan) : '') };
+        row.hold = fileConflict(paths,'分工发现共用改动风险，原文件保留。' +
+          (typeof args.plan === 'string' ? ownerText(args.plan) : ''));
         this.save(row);
         this.publish(row);
       }
     } else if (args.op !== 'status') throw Error('未知交付操作。');
+    const missing = member.role==='build' ? outstandingItems(row) : [];
+    const next = row.stopped ? undefined
+      : member.state==='received' ? '本轮还未采用计划。请先用 op=adopt，按当前 version、全部 required 和处理方案提交。'
+      : row.hold ? (this.canPrepareFiles(row,member,t)
+        ? '可用 write 或 edit 准备独立文件。保留 readOnlyPaths 中的原文件，待本人决定后再提交。' : undefined)
+      : member.role==='build' && member.state==='adopted' && row.staged.length && missing.length
+      ? '目前仅暂存部分成果，尚未交给测试方。请继续生成未交付格式的实际文件，核验后用 op=submit 补交。不要等待测试方代为生成。'
+      : undefined;
     return { role:member.role, version:row.version, required:row.required, excluded:row.excluded, priority:row.priority,
+      ...(missing.length && {missingFormats:missing}), ...(next && {next}),
+      requiresProjectTests:scope(row).requiresProjectTests,
       status:member.state, blocked:!!row.hold, resolution:row.resolution,
-      readOnlyPaths:[...(row.lockedPaths ?? []),...(row.excluded.length ? row.retained.map((item) => item.path) : [])],
+      readOnlyPaths:frozenPaths(row),
       candidate:member.candidateKey ? row.candidate?.version.files.map(({path,sha256}) => ({path,sha256})) : undefined,
       submitted:row.staged.map(({path}) => path), readyForCheck:!!row.candidate, issues:row.issues };
   }
@@ -700,7 +821,12 @@ export class DeliveryWorkflow {
     const bound = this.matching(row);
     if (!bound) {
       if (row.members.every((m) => this.host.task(m.taskId)?.status === 'review')) {
-        row.issues = [!row.candidate ? '开发尚未提交覆盖本版全部交付项的成果。' : '分工尚未确认本版要求或执行轮不匹配。'];
+        const missing = outstandingItems(row);
+        row.issues = [row.candidate ? '分工尚未确认本版要求或执行轮不匹配。'
+          : '开发尚未提交覆盖本版全部交付项的成果。' +
+            (missing.length ? '仍须由开发方交付 ' + missing.join('、') + '。' : '') +
+            (row.priority.length ? '本人仅调整了顺序，所有 required 都须交付。' : '') +
+            '只需协调开发方一次，系统会自动安排复验。'];
         this.save(row);
       }
       return;
@@ -731,6 +857,44 @@ export class DeliveryWorkflow {
     const row = this.row(t);
     return row?.archived.filter((f) => f.runId === t.current && f.sessionId === t.sessionId);
   }
+  private unsettledEffects(row: DeliveryRevision) {
+    const pi = this.host.pi;
+    return row.members.some(({ sessionId, entryId }) => pi.jobs?.active(sessionId) ||
+      (entryId && afterEntry(pi.view(sessionId).messages,entryId).some(
+        (m) => m.outcome === 'unknown' || m.projectChange?.status === 'unknown',
+      )));
+  }
+  private reopenCheck(row: DeliveryRevision, test: DeliveryMember, key: string, correction: string, countRepair: boolean) {
+    this.host.pi.catalog.atomic(() => {
+      row.archived = [];
+      row.check = undefined;
+      row.issues = [];
+      if (countRepair) row.repairs++;
+      this.updateTarget(row,test,correction,key);
+      this.save(row);
+    });
+    this.flush(row);
+  }
+  private holdPublication(row: DeliveryRevision, paths: string[], reason: string) {
+    row.archived = [];
+    row.check = undefined;
+    row.issues = [reason];
+    row.hold = { id:randomUUID(), paths, reason };
+    this.save(row);
+    this.publish(row);
+  }
+  /** Pending approvals may have been archived under older verification rules. */
+  private recheckLegacy(row: DeliveryRevision) {
+    const candidate = row.candidate?.version;
+    if (!candidate || !outdatedDeliveryCheck(scope(row),candidate,row.check) ||
+        this.host.published?.(row.owner,row.delegationId) !== false) return;
+    const pair = this.matching(row);
+    if (!pair || this.unsettledEffects(row)) return;
+    const actual = captureDeliveryVersion(candidate.workspace,candidate.paths);
+    if (compareDeliveryVersions(candidate,actual))
+      this.reopenCheck(row,pair.test,candidate.key,'当前要求缺少有效的独立回执。请在本版重新执行实际核验，保留原文件。',false);
+    else this.holdPublication(row,candidate.paths,changedPublicationFile);
+  }
   /**
    * The last manager response can take seconds after task_review succeeds. Before
    * publishing, reconcile both the actual artifact bytes and the project test baseline.
@@ -739,31 +903,33 @@ export class DeliveryWorkflow {
   async confirmPublication(t: Assignment) {
     const row = this.row(t);
     if (!row || row.hold || row.stopped || !row.archived.length ||
-        !row.members.every((m) => m.state === 'verified')) return false;
+        !row.members.every((m) => m.state === 'verified') ||
+        this.host.published?.(row.owner,row.delegationId)) return false;
     const pair = this.matching(row);
     const check = row.check;
     if (!pair || !check) return false;
+    if (outdatedDeliveryCheck(scope(row),pair.candidate.version,check)) {
+      this.recheckLegacy(row);
+      return false;
+    }
     const live = check.projectVersion ? await projectVersion(t.workspace).catch(() => undefined) : undefined;
     if (this.journal.get(row.id) !== row || row.check !== check ||
-        this.matching(row)?.candidate !== pair.candidate || row.hold || row.stopped) return false;
-    const actual = captureDeliveryVersion(t.workspace,pair.candidate.version.paths);
+        this.matching(row)?.candidate !== pair.candidate || row.hold || row.stopped ||
+        this.host.published?.(row.owner,row.delegationId)) return false;
+    const expected = pair.candidate.version;
+    const actual = captureDeliveryVersion(t.workspace,expected.paths);
     const same = compareDeliveryVersions(pair.candidate.version,actual);
-    if (same && live === check.projectVersion && !row.issues.length) return true;
-    row.archived = [];
-    row.check = undefined;
-    if (same && live && row.repairs < 2) {
-      row.repairs++;
-      row.issues = [];
-      this.updateTarget(row,pair.test,'交付前项目基线改变，原文件未变。只重新运行独立核验，不要改动文件。',pair.candidate.version.key);
-      this.save(row);
-      this.flush(row);
+    const valid = same && assessJointDelivery({ scope:scope(row), producer:actor(pair.producer),
+      expected, expectedChecker:actor(pair.checker), check }).ok;
+    if (valid && live === check.projectVersion && !row.issues.length) return true;
+    if (this.unsettledEffects(row)) return false;
+    if (same && (live || !valid) && row.repairs < 2) {
+      this.reopenCheck(row,pair.test,expected.key,
+        valid ? '交付前项目基线改变，原文件未变。只重新运行独立核验，不要改动文件。' :
+          '当前要求缺少有效的独立回执。请在本版重新执行实际核验，保留原文件。',true);
     } else {
-      const reason = same ? '项目版本持续变化或无法核对，需要确认保留当前项目的方式。' :
-        '交付前实际文件已被替换或移除，未覆盖任何变动。请确认保留当前文件的方式。';
-      row.issues = [reason];
-      row.hold = {id:randomUUID(),paths:pair.candidate.version.paths,reason};
-      this.save(row);
-      this.publish(row);
+      const reason = same ? '项目版本持续变化或无法核对，需要确认保留当前项目的方式。' : changedPublicationFile;
+      this.holdPublication(row,expected.paths,reason);
     }
     return false;
   }
@@ -792,9 +958,12 @@ export class DeliveryWorkflow {
     const verdict = assessJointDelivery({ scope:scope(row), producer:actor(pair.producer),
       expected:pair.candidate.version, expectedChecker:actor(pair.checker), check:row.check });
     if (!verdict.ok) {
-      row.issues = verdict.problems.map((item) => item.reason);
-      this.save(row);
-      throw Error('成果已变化，请先补做后独立复验。');
+      const issues = verdict.problems.map((item) => item.reason);
+      if (!this.host.published?.(row.owner,row.delegationId)) {
+        row.issues = issues;
+        this.save(row);
+      }
+      throw Error('本版尚不能验收。' + issues.join(' '));
     }
   }
   verified(t: Assignment) {
@@ -811,12 +980,46 @@ export class DeliveryWorkflow {
     const row = this.row(t);
     if (!row || row.stopped || row.hold || row.members.some((m) => !this.current(row,m) ||
         ['unknown','pending','sent','suspended'].includes(m.state))) return false;
+    // An outdated archive cannot become verified evidence in a partial report either.
+    if (row.archived.length && row.candidate &&
+        outdatedDeliveryCheck(scope(row),row.candidate.version,row.check)) return false;
     if (row.members.some((m) => ['failed','stopped'].includes(this.host.task(m.taskId)!.status))) return true;
     if (row.issues.length || !row.archived.length || !row.members.every((m) => m.state === 'verified')) return false;
     try { this.review(t); return true; } catch { return false; }
   }
+  /** Resume a consumed LOCAL step once after a model interruption. Do not
+   * requeue an old command, repeat an uncertain action or revive a user stop. */
+  recover(t: Assignment): boolean {
+    const row = this.row(t);
+    const member = row?.members.find((m) => m.taskId === t.id);
+    const s = this.host.pi.catalog.sessions.get(t.sessionId);
+    if (!row || !member || !s || !member.entryId || !t.current ||
+        row.recovered?.includes(member.role) || row.issues.length || row.stopped || row.hold ||
+        !['adopted','received'].includes(member.state) || member.runId !== t.current ||
+        t.status !== 'failed' || s.status !== 'failed' || s.quota || t.localInquiry || t.dependency ||
+        t.personalReview?.status !== 'failed' || t.personalReview.runId !== t.current ||
+        t.personalReview.authority !== t.authority || t.personalReview.delegationId !== row.delegationId ||
+        !/^(?:模型输出达到上限|Connection (?:error|timed out)\.?|fetch failed|(?:ECONNRESET|ETIMEDOUT)|(?:502|503|504) (?:Bad Gateway|Service Unavailable|Gateway Timeout))$/iu.test(s.error ?? '') ||
+        this.journal.receipt(member.commandId,member.sessionId)?.entryId !== member.entryId ||
+        this.journal.pendingInputs(row.id).length ||
+        row.members.some((m) => !this.current(row,m) || !['adopted','received'].includes(m.state) ||
+          this.host.pi.pending(m.sessionId).length || this.host.pi.catalog.queue(m.sessionId).length ||
+          this.host.pi.catalog.unresolved(m.sessionId).length || this.host.pi.catalog.get(m.sessionId).quota ||
+          (m !== member && !['review','running'].includes(this.host.task(m.taskId)!.status))) ||
+        this.unsettledEffects(row)) return false;
+    const messages = this.host.pi.view(t.sessionId).messages;
+    const entry = messages.find((m) => m.id === member.entryId);
+    if (entry?.role !== 'user' || entry.taskOrigin !== 'assistant' || entry.priorWorkspace ||
+        afterEntry(messages, member.entryId).some((m) => m.role === 'user' || m.running || m.priorWorkspace ||
+          (m.projectChange && !['integrated','unchanged'].includes(m.projectChange.status)) ||
+          (m.role === 'tool' && (m.tool === 'ask_user' || /^(?:mac_|mail_|browser_|local_delivery_)/u.test(m.tool ?? ''))))) return false;
+    if (row.archived.length || (member.role === 'build' && row.candidate) ||
+        row.members.some((m) => this.host.task(m.taskId)?.delegationId !== row.delegationId)) return false;
+    this.retry(t, true);
+    return true;
+  }
   /** A user retry may replace one interrupted run, never one half of the delegation. */
-  retry(t: Assignment) {
+  retry(t: Assignment, recovering = false) {
     const row = this.row(t);
     const member = row?.members.find((m) => m.taskId === t.id);
     if (!row || !member || row.hold || row.stopped || row.archived.length ||
@@ -828,7 +1031,10 @@ export class DeliveryWorkflow {
       throw Error('本分工不能单独重试，请从 Personal 原事项发起返工。');
     }
     this.host.pi.catalog.atomic(() => {
-      this.updateTarget(row,member,'核实中断前的进度，按本版要求继续，不重复已完成的操作。',
+      if (recovering) (row.recovered ??= []).push(member.role);
+      this.updateTarget(row,member,recovering ?
+        '模型响应中断。先检查项目现状和已完成的回执，只补齐缺口，不重放操作。分小步执行，一次只改一处，核验后再提交。' :
+        '核实中断前的进度，按本版要求继续，不重复已完成的操作。',
         member.role === 'check' ? row.candidate?.version.key : undefined);
       row.check = undefined;
       this.save(row);
@@ -840,11 +1046,24 @@ export class DeliveryWorkflow {
     const row = this.row(t);
     const member = row?.members.find((m) => m.taskId === t.id);
     if (!row || !member || !this.current(row,member) || row.hold || row.stopped ||
-        t.status !== 'review' || row.repairs >= 2 || !row.members.every((m) => this.current(row,m)))
+        t.status !== 'review' || row.repairs >= 2 || !row.members.every((m) => this.current(row,m)) ||
+        this.unsettledEffects(row))
       throw Error('本轮不能继续自动修订，请核对授权或未解决的缺口。');
     const isCheck = member.role === 'check' && !!row.candidate && !row.issues.some((x) => x.includes('变化'));
     const toFix = isCheck ? member : row.members.find((m) => m.role === 'build')!;
-    this.updateTarget(row,toFix,'只修正本轮核对缺口。' + text, isCheck ? row.candidate?.version.key : undefined);
+    // Two review calls can refer to the same missing file. The checker
+    // cannot enqueue a second repair while its producer is already working.
+    if (toFix !== member && (['pending','sent','unknown'].includes(toFix.state) ||
+        ['running','waiting'].includes(this.host.task(toFix.taskId)?.status ?? '')))
+      throw Error('开发方已有执行或修订在途。请等待本轮结果，提交后系统自动启动复验。');
+    const remaining = !isCheck && outstandingItems(row);
+    const correction = [
+      '只修正本轮核对缺口。' + text,
+      remaining && remaining.length && '按当前版本，尚未收到 ' + remaining.join('、') + ' 的实际成果。请补做并连同已有成果完整提交。',
+      row.priority.length && '本人只调整了先后顺序。仍须交付 ' + row.required.join('、') +
+        '。以上核对建议若和本版范围冲突，以 delivery_progress 中的本版范围为准。',
+    ].filter(Boolean).join('\n');
+    this.updateTarget(row,toFix,correction, isCheck ? row.candidate?.version.key : undefined);
     row.repairs++;
     row.issues = [];
     row.check = undefined;
@@ -860,19 +1079,50 @@ export class DeliveryWorkflow {
       const member = this.host.task(m.taskId);
       return !member || !this.host.allowed(member);
     })) return;
+    const roles = row.members.map((member): DeliveryProgress['roles'][number] => {
+      const { role, state, plan, issue } = member;
+      const sync = { role, state, plan, issue };
+      const task = this.current(row, member);
+      if (!task || !member.runId || task.current !== member.runId || task.delegationId !== row.delegationId)
+        return sync;
+
+      const session = this.host.pi.catalog.sessions.get(task.sessionId);
+      if (task.status === 'failed' || task.status === 'stopped') {
+        const reason = ownerText(task.summary.trim()) || undefined;
+        const state = task.status === 'failed' ? 'failed' : session?.status === 'interrupted' ? 'interrupted' : 'stopped';
+        return { ...sync, execution: { state, reason } };
+      }
+      if (task.status === 'done') return { ...sync, execution: { state: 'done' } };
+      if (session?.status === 'failed' || session?.status === 'interrupted') return {
+        ...sync, execution: {
+          state: session.status === 'failed' ? 'failed' : 'interrupted',
+          reason: session.error ? ownerText(session.error) : undefined,
+        },
+      };
+      if (task.status === 'waiting' || (task.status === 'running' && session?.status === 'running'))
+        return { ...sync, execution: { state: task.status } };
+      if (task.status === 'review') return {
+        ...sync, execution: { state: role === 'check' && !member.candidateKey ? 'awaiting-delivery' : 'review' },
+      };
+      return sync;
+    });
+    const verified = !!row.check && !row.issues.length && !!row.archived.length &&
+      roles.every(({ state, execution }) => state === 'verified' && execution?.state === 'done') &&
+      (!row.candidate || !outdatedDeliveryCheck(scope(row),row.candidate.version,row.check) ||
+        this.host.published?.(row.owner,row.delegationId) === true);
     const history = this.journal.history(row);
     const build = row.members.find((m) => m.role === 'build')!;
     return {
       id:row.id, version:row.version, required:row.required, priority:row.priority, excluded:row.excluded,
       initialGoal:row.initialGoal ?? row.requirement, label:t.dependency?.state === 'waiting' ?
-        '等待前置成果' : t.dependency?.state === 'blocked' ? '前置成果已失效' : describePhase(row), roles:row.members.map(({role,state,plan,issue}) => ({role,state,plan,issue})),
+        '等待前置成果' : t.dependency?.state === 'blocked' ? '前置成果已失效' : describePhase(row, roles, verified), roles,
       issues:row.issues.slice(0,8), retained:row.retained.map((file) => file.path),
       changes:history.map(({version,at,text}) => ({version,at,text})),
       partial:row.partial?.filter((file) => row.staged.some((s) => s.path === file.path &&
         s.items.some((item) => matchesRequestedFormat(item,file.path))))
         .map(({path,sessionId,version}) => ({path,sessionId,version})),
       preserved:row.retained.map(({path,sessionId,version}) => ({path,sessionId,version})),
-      ...(row.check && !row.issues.length && row.archived.length && row.members.every((m) => m.state === 'verified') && {
+      ...(row.check && verified && {
         verified: { files:row.archived.length, pages:row.check.pdfs.reduce((n,doc) => n+doc.pageCount,0),
           footers:row.check.pdfs.flatMap((doc) => doc.footerPages), tests:row.check.receipts.length },
       }),

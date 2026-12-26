@@ -15,7 +15,7 @@
     "build": "node scripts/pi-build.mjs",
     "check": "tsc --noEmit",
     "pretest": "npm run build",
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "node --import tsx --test test/*.test.ts test/pi-live-context.test.mjs",
     "start": "npm run build && electron .",
     "package": "npm run build && node scripts/pi-package.mjs",
     "test:desktop": "node test/pi-batch.mjs",

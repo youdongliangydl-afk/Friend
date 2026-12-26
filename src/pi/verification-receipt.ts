@@ -3,6 +3,25 @@ import type { Message } from './shared';
 type CheckStatus = 'passed' | 'failed' | 'unverified';
 type Scalar = string | number;
 
+export const PDF_VERIFICATION_MAX_PAGES = 32;
+export const PDF_VERIFICATION_PREVIEW_CHARS = 120;
+export const PDF_VERIFICATION_MAX_FOOTERS = 16;
+export const PDF_VERIFICATION_MAX_MISSING = 8;
+
+export interface PdfVerificationPage {
+  page: number;
+  status: 'text' | 'no-text' | 'failed' | 'unverified';
+  text?: string;
+  textTruncated?: boolean;
+}
+
+export interface PdfVerificationEvidence {
+  pageCount: number;
+  pages: PdfVerificationPage[];
+  pagesOmitted: number;
+  footerPages: number[];
+}
+
 export interface VerificationCheck {
   name: string;
   status: CheckStatus;
@@ -14,6 +33,7 @@ export interface VerificationCheck {
   missing?: string[];
   rows?: number;
   columns?: number;
+  pdf?: PdfVerificationEvidence;
 }
 
 interface VerificationResult {
@@ -26,7 +46,7 @@ interface VerificationResult {
 }
 
 const checkNames = new Set(['path', 'readable', 'size', 'sha256', 'content', 'requiredText']);
-const formats = new Set(['docx', 'xlsx', 'pptx', 'json', 'csv', 'text', 'unknown']);
+const formats = new Set(['docx', 'xlsx', 'pptx', 'pdf', 'json', 'csv', 'text', 'unknown']);
 const checkFields = new Set([
   'name',
   'status',
@@ -38,6 +58,7 @@ const checkFields = new Set([
   'missing',
   'rows',
   'columns',
+  'pdf',
 ]);
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -62,6 +83,33 @@ function hash(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
+function validPdfEvidence(value: unknown, status: CheckStatus): boolean {
+  const evidence = record(value);
+  if (!evidence || Object.keys(evidence).length !== 4 || !integer(evidence.pageCount) ||
+      evidence.pageCount < 1 || !integer(evidence.pagesOmitted) || !Array.isArray(evidence.pages) ||
+      evidence.pages.length === 0 || evidence.pages.length > PDF_VERIFICATION_MAX_PAGES ||
+      evidence.pages.length + evidence.pagesOmitted !== evidence.pageCount ||
+      !Array.isArray(evidence.footerPages) || evidence.footerPages.length > PDF_VERIFICATION_MAX_FOOTERS)
+    return false;
+
+  const pagesWithText = new Set<number>();
+  for (const [index, raw] of evidence.pages.entries()) {
+    const page = record(raw);
+    if (!page || page.page !== index + 1) return false;
+    if (page.status === 'text') {
+      if (Object.keys(page).length !== 4 || typeof page.text !== 'string' || !page.text.trim() ||
+          page.text.length > PDF_VERIFICATION_PREVIEW_CHARS || typeof page.textTruncated !== 'boolean' ||
+          /[\p{Cc}\p{Cf}]/u.test(page.text)) return false;
+      pagesWithText.add(page.page);
+    } else if (Object.keys(page).length !== 2 ||
+        !['no-text', 'failed', 'unverified'].includes(page.status as string) ||
+        (status === 'unverified' && page.status === 'failed')) return false;
+  }
+  return evidence.footerPages.every((page, index) => integer(page) && pagesWithText.has(page) &&
+    (index === 0 || page > (evidence.footerPages as number[])[index - 1])) &&
+    (status !== 'passed' || (evidence.pagesOmitted === 0 && pagesWithText.size === evidence.pageCount));
+}
+
 function parseCheck(value: unknown): VerificationCheck | null {
   const input = record(value);
   if (
@@ -81,6 +129,9 @@ function parseCheck(value: unknown): VerificationCheck | null {
   )
     return null;
   const check = input as unknown as VerificationCheck;
+  const pdfContent = check.name === 'content' && check.kind === 'pdf';
+  if (check.pdf !== undefined && (!pdfContent || !validPdfEvidence(check.pdf, check.status))) return null;
+  if (pdfContent && (check.detail === undefined || (check.status === 'passed' && check.pdf === undefined))) return null;
   if (check.name === 'size' && check.expected !== undefined && !integer(check.expected)) return null;
   if (check.name === 'size' && check.actual !== undefined && !integer(check.actual)) return null;
   if (check.name === 'sha256' && check.expected !== undefined && !hash(check.expected)) return null;
@@ -182,6 +233,10 @@ export function parseVerification(message: Message): VerificationResult | null {
 
   for (const check of checks) {
     if (check.status === 'passed' && (check.error || check.missing?.length)) return null;
+    if (input.format === 'pdf' && check.name === 'requiredText' && check.missing &&
+        (check.missing.length > PDF_VERIFICATION_MAX_MISSING ||
+          check.missing.some((item) => !item.trim() || item.length > PDF_VERIFICATION_PREVIEW_CHARS ||
+            /[\p{Cc}\p{Cf}]/u.test(item)))) return null;
     if (check.name === 'size' || check.name === 'sha256') {
       if (check.status === 'unverified') continue;
       const actual = check.name === 'size' ? input.size : input.sha256;

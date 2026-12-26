@@ -47,6 +47,28 @@ const incompatible = '前置成果不属于这次交办的其他已选项目，�
 const changed = '前置成果或项目授权已变化，请重新核对后再交办。';
 const normalize = (value: string) => value.replace(/^\.\//u,'').normalize('NFC');
 
+/** A narrow, ordered two-project contract. Bind only two literal artifacts
+ * from the user's own directions, never facts inferred from a project file. */
+export function orderedHandoff(input: string) {
+  input = input.replace(/^请处理事项「[^」\n]+」。\s*/u,'');
+  if (input.length > 4000 ||
+      /(?:[?？「」『』“”‘’"'`>]|例如|假设|如果|可能|暂时|暂不|先不要|不要|不必|不用交接|取消|仅供|只需|只做|确认后|等我|问我|下次|择一|或者|先别|别做|只看|探讨|计划|原话|此前|之前|上次|旧要求|暂停|停止|延期|稍后再说|独立生成)/mu.test(input)) return;
+  const first = /(?:第[一1]个项目|项目\s*1(?!\d))/u.exec(input);
+  const second = /(?:第[二2]个项目|项目\s*2(?!\d))/u.exec(input);
+  if (!first || !second || first.index>=second.index) return;
+  const before = input.slice(first.index,second.index);
+  if (!/(?:交给|交接给|传给|传递给|转给)\s*(?:(?:所选|选中|选)的?)?\s*$/u.test(before) ||
+      /(?:不|无须|别|勿|拒绝|禁止|无需)[^。；\n]{0,42}(?:交给|交接|传给|转给|传递)/u.test(before)) return;
+  const extract = (clause:string) => {
+    const names = [...clause.matchAll(/(?:写|写入|生成|创建|保存为|输出|编写|产出|写成)(?:一份|一个|出|到)?\s*[《「“"`]?([\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,95}\.(?:json|md|txt|csv|tsv))(?=$|[\s》」”"`，,。；;、])/giu)];
+    if (names.length===1) return names[0][1].normalize('NFC');
+  };
+  const source = extract(input.slice(first.index,second.index));
+  const destination = extract(input.slice(second.index));
+  if (source && destination && source !== destination)
+    return {source,destination};
+}
+
 export class ProjectDependencies {
   constructor(private readonly access: Access) {}
 

@@ -47,7 +47,13 @@ export function planRevision(original: string[], current: string[], change: Deli
 // Resolve *all* of an expression against the known deliverables. A partial match, including
 // a trailing instruction, is never a reason to act on a second session.
 function itemList(raw: string, original: string[]): string[] | undefined {
-  const keys = original.map((name) => ({ name, key: fold(name) })).sort((a, b) => b.key.length - a.key.length);
+  const keys = original.flatMap((name) => {
+    const key = fold(name);
+    // A natural reference to “PDF” also identifies “PDF 导出” when unambiguous.
+    const alias = formatKey(name);
+    return key !== alias && Object.hasOwn(extensions,alias) && original.filter((other) => formatKey(other) === alias).length === 1
+      ? [{ name, key }, { name, key:alias }] : [{ name, key }];
+  }).sort((a, b) => b.key.length - a.key.length);
   const found: string[] = [];
   let rest = raw;
   while (rest) {
@@ -61,6 +67,23 @@ function itemList(raw: string, original: string[]): string[] | undefined {
     rest = separated;
   }
   return found.length ? found : undefined;
+}
+
+// A scope instruction often includes compatibility and regression constraints.
+// Only consume the whole sentence if every clause is tied to a known format,
+// preserves an existing format or asks for tests. Never infer permission to
+// remove files, operate on another directory, or add a new delivery.
+function compatibleClause(clause: string, kept: string[], original: string[], active: string[]) {
+  const drop = clause.match(/^(.+?)(?:(?:这版|本版|这次|本次)?(?:先不做|暂不做|不做了)|移出(?:本次|本版|这次|这版)交付)$/u);
+  if (drop) return itemList(drop[1],active)?.every((name) => !kept.includes(name)) === true;
+  const preserve = clause.match(/^保留(?:原来|原有|已有|现有)的?([a-z0-9]+)(?:导出|功能)?$/u);
+  if (preserve) return Object.hasOwn(extensions,preserve[1]) &&
+    !original.some((item) => !kept.includes(item) && formatKey(item) === preserve[1]);
+  const test = /^(?:并|再|然后)?(?:跑|运行|执行|重跑)(?:一下|一遍|一轮|完)?(?:原有|完整|全部)?(?:回归测试|回归|测试)$/u;
+  if (test.test(clause)) return true;
+  const output = clause.match(/^(?:按(?:项目说明|说明|要求))?(?:生成|输出)([\p{L}\p{N}_-]{1,80}\.[a-z0-9]{1,10})(.*)$/u);
+  return !!output && (!output[2] || test.test(output[2])) &&
+    kept.some((item) => Object.hasOwn(extensions,formatKey(item)) && matchesRequestedFormat(item,output[1]));
 }
 
 /**
@@ -90,14 +113,13 @@ export function classifyDeliveryChange(
   if (keep) {
     const names = itemList(keep[1], original);
     if (names) return changed(names);
-    // A second clause can confirm the removal, but not add new instructions.
+    // The remainder must be fully accounted for. Only accept a narrowing here.
     const parts = source.split(',');
-    if (parts.length !== 2) return;
+    if (parts.length < 2) return;
     const first = keepClause(parts[0]);
     const kept = first && itemList(first[1],original);
-    const clause = parts[1].match(/^(.+?)(?:这版|本版|这次|本次)?(?:先不做|暂不做|不做了)$/);
-    const omit = clause && itemList(clause[1],active);
-    return kept && omit && omit.every((item)=>!kept.includes(item)) ? changed(kept) : undefined;
+    return kept && kept.every((item)=>active.includes(item)) &&
+      parts.slice(1).every((part)=>compatibleClause(part,kept,original,active)) ? changed(kept) : undefined;
   }
   const remove = source.match(/^(?:取消|暂不做|移除|去掉|不再做|不做|先不做|cancel|drop)(.+)$/) ??
     source.match(/^(.+?)(?:先不做|暂不做|不做了|取消了?)$/);
@@ -126,10 +148,46 @@ const extensions: Record<string, string[]> = {
   pdf: ['.pdf'], excel: ['.xlsx'], xlsx: ['.xlsx'], csv: ['.csv'], word: ['.docx'], docx:['.docx'],
   pptx:['.pptx'], powerpoint:['.pptx'], json:['.json'], png:['.png'], markdown:['.md','.markdown'],
 };
+const formatKey = (name:string) => fold(name).replace(/(?:格式|导出|文件|报表|文档|版本)+$/u,'');
+
+/** Recognize ordinary document work so the caller can reject development-only arguments. */
+export function documentAssignment(input: string, proposed: unknown): boolean {
+  if (!input || input.length > 12000 || !Array.isArray(proposed) || !proposed.length || proposed.length > 12 ||
+      /(?:功能|程序|开发|新增.{0,12}导出|导出(?:器|模块)|修复|代码|实现|接入|重构|独立(?:核验|复验|复核|测试)|自动化|单元测试|回归|测试(?:用例|方案|脚本)|\b(?:implement|code|developer|independent|tests?)\b)/iu.test(input) ||
+      requestsExportFeature(input) ||
+      !/(?:写|制作|做[一个份]|整理|对账|归档|起草|保存|撰写|生成|放一份|发我一份|汇总|列出|输出|做成)/u.test(input)) return false;
+  // Requiring both an authored document request and file-like labels keeps
+  // an ungrounded model suggestion from silently becoming an ordinary task.
+  return proposed.every((value) => typeof value === 'string' && value.trim() === value &&
+    label.test(value) && inRequest(input,value) &&
+    /(?:^|\.)(?:csv|tsv|md|markdown|txt|json|jsonl|docx|xlsx|pdf|pptx|word|excel)$|(?:报告|周报|月报|文档|清单|对账单|纪要|公告|名单|说明书)$/iu.test(value));
+}
+
+function requestsExportFeature(input: string): boolean {
+  const targets = /(?:新增|增加|添加|实现|开发|接入|支持|加上|加|做)\s*((?:[a-z0-9]+)(?:\s*(?:和|与|及|、|以及|&)\s*[a-z0-9]+)*)\s*(?:格式的?|的)?导出/iu.exec(input);
+  if (!targets) return false;
+  const formats = targets[1].split(/\s*(?:和|与|及|、|以及|&)\s*/u).map(fold);
+  return formats.length <= 12 && new Set(formats).size === formats.length &&
+    formats.every(name => Object.hasOwn(extensions,name));
+}
+
 export function matchesRequestedFormat(name: string, path: string) {
-  const key = fold(name).replace(/(?:格式|导出|文件|报表|文档|版本)+$/u,'');
+  const key = formatKey(name);
   const allowed = Object.hasOwn(extensions,key) ? extensions[key] : undefined;
   return !allowed || allowed.some((suffix) => path.toLowerCase().endsWith(suffix));
+}
+
+/** Implementations and regression fixtures can accompany a requested format.
+ * They must never satisfy that format by themselves or revive an excluded one. */
+export function deliverySupportFile(path:string, excluded:string[], request:string) {
+  if (excluded.some((item) => Object.hasOwn(extensions,formatKey(item)) && matchesRequestedFormat(item,path)))
+    return false;
+  if (/\.(?:[cm]?[jt]sx?|vue|svelte|html?|css|scss|less|swift|m|mm|py|rb|java|kt|cs|rs|go|c|cc|cpp|h|hpp|php|sql|sh|dart|scala|lua|r)$/iu.test(path) ||
+      /(?:^|\/)(?:package(?:-lock)?\.json|tsconfig\.json|Cargo\.toml|pyproject\.toml|go\.mod|pom\.xml|Makefile)$/u.test(path)) return true;
+  // A file produced to demonstrate backward compatibility (for example an
+  // existing CSV export) is evidence, not an additional requested deliverable.
+  return Object.keys(extensions).some((format) => matchesRequestedFormat(format,path) &&
+    new RegExp('(?:保留|兼容|维持|保持)(?:(?:既有|原有|原来|现有|之前)的?)?'+format+'(?![a-z0-9])','u').test(fold(request)));
 }
 
 /** An explicit future instruction or an inquiry does not create a new delivery run. */

@@ -3,6 +3,7 @@ import type { Bridge } from './shared';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
+  projectCandidate: (request) => invoke('projectCandidate', request),
   personalCollaboration: (request) => invoke('personalCollaboration', request),
   localDesk: (request) => invoke('localDesk', request),
   projectFollowup: (request) => invoke('projectFollowup', request),

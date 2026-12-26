@@ -229,7 +229,11 @@ export class ShellJobs {
       onJobStart: (snapshot) => { read = snapshot; },
     });
     const committedRequest = this.host.currentRequestId(id);
+    // A job launched under a read-only instruction cannot inherit a later grant.
+    const publishAtLaunch = !!scope.projectExecution &&
+      this.host.extension.canPublishProject?.(this.host.catalog.get(id),true) !== false;
     const validProject = (changed = false, paths?: readonly string[]) => this.scope(id) === scope &&
+      (!changed || publishAtLaunch) &&
       (!this.host.extension.coordinated?.(this.host.catalog.get(id)) ||
         (!!committedRequest && this.host.currentRequestId(id) === committedRequest)) &&
       this.host.extension.canPublishProject?.(this.host.catalog.get(id),changed,paths) !== false &&

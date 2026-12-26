@@ -203,7 +203,7 @@ const [desktop, worker, provider, renderer, html, pdfText] = await Promise.all([
     ...runtime,
     format: 'esm',
     packages: 'external', // PDF.js stays installed as a runtime package for the text helper.
-    entryPoints: { 'pdf-text': 'src/pi/pdf-text-worker.ts' },
+    entryPoints: { 'pdf-text': 'src/pi/pdf-text-worker.ts', 'delivery-pdf-worker': 'src/pi/delivery-pdf-worker.mjs' },
     outExtension: { '.js': '.mjs' },
   }),
 ]);

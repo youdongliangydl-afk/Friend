@@ -291,6 +291,43 @@ test('自动修复依赖相同的 Git HEAD、索引和磁盘内容，暂存和�
 
 const realShellUnavailable = process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec');
 
+test('npm 复验只接收已获持续权限且与原构建失败精确匹配的命令', async (t) => {
+  const commands: string[] = [];
+  const h = setup(t, {
+    snapshot: captureProjectVerification,
+    async run(options) {
+      assert.equal(options.cwd, '.');
+      assert.equal(options.timeoutMs, 4_000);
+      assert.equal(options.current(), true);
+      commands.push(options.command);
+      return { status: 'unavailable' };
+    },
+  });
+  writeFileSync(join(h.workspace, 'package.json'), JSON.stringify({ scripts: { build: 'node ./build.mjs' } }));
+  writeFileSync(join(h.workspace, 'build.mjs'), 'console.log("fixture");\n');
+  h.grant();
+  const cases = [
+    { permission: 'auto' as const, approved: 'npm run build' },
+    { permission: 'allPermissions' as const },
+    { permission: 'allPermissions' as const, approved: 'npm run check' },
+    { permission: 'allPermissions' as const, approved: 'npm run build', expectedVerification: 'unavailable' },
+  ];
+  for (const [index, scenario] of cases.entries()) {
+    h.write('const attempts: number = "3";\n');
+    const source = h.create('npm-source-' + index, { permission: scenario.permission });
+    const receipt = h.receipt('npm-build-' + index, { timeoutMs: 4_000 });
+    if (scenario.approved) h.triggerWithPolicy(source, receipt, scenario.approved);
+    else h.trigger(source, receipt);
+    await h.service.advance();
+    await h.finish();
+    const result = h.view().cases.find((item) => item.sourceId === source.id);
+    assert.equal(result?.status, 'applied');
+    assert.equal(result?.isolatedVerification?.status, scenario.expectedVerification);
+    assert.equal(result?.verificationId, undefined);
+  }
+  assert.deepEqual(commands, ['npm run build']);
+});
+
 test('原命令的持续执行权限和对应策略记录同时存在时才复验', { skip: realShellUnavailable }, async (t) => {
   let runs = 0;
   const h = setup(t, {

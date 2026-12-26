@@ -1,4 +1,4 @@
-import type { DeliveryProgress, SyncState } from '../delivery-journal';
+import type { DeliveryExecutionState, DeliveryProgress, SyncState } from '../delivery-journal';
 import type { PersonalBoardActivity, PersonalBoardReportFile } from '../personal-board-contract';
 import { formatDeskTime } from './local-desk-model';
 
@@ -11,6 +11,17 @@ const receipt: Record<SyncState, string> = {
   unknown: '结果待核对',
   failed: '投递失败',
   suspended: '已暂停',
+};
+
+const executionLabels: Record<DeliveryExecutionState, string> = {
+  running: '执行中',
+  waiting: '等待继续',
+  review: '待核验',
+  'awaiting-delivery': '等待开发提交',
+  done: '',
+  failed: '执行失败',
+  interrupted: '已中断',
+  stopped: '已停止',
 };
 
 type OpenFile = (sourceId: string, path: string, version: string, name: string) => void;
@@ -58,14 +69,20 @@ export function DeliveryProgressView({ delivery, onOpenFile }: {
       {delivery.version > 1 && change && <p className="pi-progress-source">最新要求　{change.text}</p>}
       <SavedFiles label="阶段成果" files={delivery.partial} onOpen={onOpenFile} />
       <SavedFiles label="保留副本" files={delivery.preserved} onOpen={onOpenFile} />
-      <ol className="pi-progress-roles" aria-label="分工同步状态">
-        {delivery.roles.map(({ role, state, plan, issue }) => (
-          <li key={role} data-receipt={state}>
-            <span className="pi-progress-role">{role === 'check' ? '独立测试' : '开发'}</span>
-            <span className="pi-progress-state">{receipt[state]}</span>
-            {(issue || plan) && <span className="pi-progress-plan">{issue || plan}</span>}
-          </li>
-        ))}
+      <ol className="pi-progress-roles" aria-label="分工执行状态">
+        {delivery.roles.map(({ role, state, plan, issue, execution }) => {
+          const executionLabel = execution && executionLabels[execution.state];
+          const detail = execution?.reason || issue || plan;
+          return (
+            <li key={role} data-receipt={state} data-execution={execution?.state}>
+              <span className="pi-progress-role">{role === 'check' ? '独立测试' : '开发'}</span>
+              <span className="pi-progress-state">
+                <span>{receipt[state]}</span>{executionLabel && <span> · {executionLabel}</span>}
+              </span>
+              {detail && <span className="pi-progress-plan">{detail}</span>}
+            </li>
+          );
+        })}
       </ol>
       {facts && <p className="pi-progress-facts">{facts.join(' · ')}</p>}
       {delivery.issues.map((problem, index) =>

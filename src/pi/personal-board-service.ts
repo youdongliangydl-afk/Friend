@@ -47,6 +47,7 @@ const OPS = {
   decisions: ['op', 'ownerId'],
   resolveDecision: ['op', 'ownerId', 'decisionId', 'token', 'response'],
   checkDecision: ['op', 'ownerId', 'decisionId', 'token'],
+  revealDecisionProject: ['op', 'ownerId', 'decisionId', 'token'],
   savedFile: ['op','ownerId','itemId','sessionId','path','version'],
   reportFile: ['op', 'ownerId', 'itemId', 'reportId', 'sessionId', 'path', 'version'],
 } as const;
@@ -80,7 +81,7 @@ function parse(raw: unknown): PersonalBoardRequest {
   if (!validId(record.ownerId)) return invalid();
   if (Object.hasOwn(record, 'itemId') && !validId(record.itemId)) return invalid();
   if (Object.hasOwn(record, 'sessionId') && !validId(record.sessionId)) return invalid();
-  if (op === 'resolveDecision' || op === 'checkDecision') {
+  if (op === 'resolveDecision' || op === 'checkDecision' || op === 'revealDecisionProject') {
     if (!validId(record.decisionId) || !validId(record.token)) return invalid();
     if (op === 'resolveDecision') {
       return { op, ownerId: record.ownerId, decisionId: record.decisionId, token: record.token,
@@ -139,6 +140,7 @@ function dedupeTasks(raw: readonly Task[] | undefined): Map<string, Task> {
 }
 
 function bucketOf(task: Task, row: ProgressRow): PersonalBoardPhase {
+  if (task.deliveryScoped && task.needsVerification) return 'active';
   if (CLOSED_LABELS.has(row.statusLabel)) return 'closed';
   if (task.status === 'failed' || task.status === 'stopped' || task.status === 'cancelled') return 'closed';
   if (task.status === 'done' && row.statusLabel === '已完成') return 'done';
@@ -274,7 +276,7 @@ export class PersonalBoardService {
   handle(request: Extract<PersonalBoardRequest, { op: 'reportFile' | 'savedFile' }>): PersonalBoardReportFileResult;
   handle(request: Extract<PersonalBoardRequest, { op: 'openWork' }>): WorkExecutionLink;
   handle<R extends Extract<PersonalBoardRequest, { op: 'decisionCount' | 'decisions' }>>(request: R): PersonalBoardResultFor<R>;
-  handle<R extends Extract<PersonalBoardRequest, { op: 'resolveDecision' | 'checkDecision' }>>(request: R): Promise<PersonalBoardResultFor<R>>;
+  handle<R extends Extract<PersonalBoardRequest, { op: 'resolveDecision' | 'checkDecision' | 'revealDecisionProject' }>>(request: R): Promise<PersonalBoardResultFor<R>>;
   handle(raw: unknown): PersonalBoardResult | Promise<PersonalBoardResult>;
   handle(raw: unknown): PersonalBoardResult | Promise<PersonalBoardResult> {
     const request = parse(raw);
@@ -287,6 +289,7 @@ export class PersonalBoardService {
         case 'decisions': return { decisions: this.decisions.pending(ownerId) };
         case 'resolveDecision': return this.decisions.resolve(ownerId, request.decisionId, request.token, request.response);
         case 'checkDecision': return this.decisions.check(ownerId, request.decisionId, request.token);
+        case 'revealDecisionProject': return this.decisions.revealProject(ownerId, request.decisionId, request.token);
       }
     }
     const snapshot = this.host.snapshot();
@@ -335,6 +338,7 @@ export class PersonalBoardService {
       case 'decisionCount': return { count: 0 };
       case 'decisions': return { decisions: [] };
       case 'resolveDecision':
+      case 'revealDecisionProject':
       case 'checkDecision': throw Error('此决定入口暂不可用。');
       case 'savedFile':
       case 'reportFile': {
@@ -660,16 +664,33 @@ export class PersonalBoardService {
       }
       const deliveries = [...distinct.values()];
       const current = deliveries[0];
-      if (state.phase === 'active' && current) state.statusLabel = current.label;
+      if (state.phase === 'active' && current && !current.verified && deliveries.length === 1 &&
+          !stateEntries.some((entry) => entry.bucket === 'active' && entry.group === 'attention') &&
+          !group.cancelled.length && group.executions.every(({ value }) =>
+            tasks.get(value.taskId)?.deliveryProgress?.id === current.id)) {
+        state.statusLabel = current.label;
+      }
       if (state.phase === 'done' && deliveries.some((delivery) => !delivery.verified)) {
         state.phase = 'active';
-        state.statusLabel = current?.label ?? '待核验';
+        state.statusLabel = deliveries.find((delivery) => !delivery.verified)?.label ?? '待核验';
       }
+      // The original title remains searchable. Describe the current scope
+      // only when this row represents exactly one fully visible delivery.
+      const scopeSummary = current && deliveries.length === 1 && !group.cancelled.length &&
+        (current.excluded.length || current.priority.length || current.version > 1) &&
+        group.executions.every(({value})=>tasks.get(value.taskId)?.deliveryProgress?.id === current.id) ?
+        [
+          '第 ' + current.version + ' 版',
+          (state.phase === 'done' && current.verified ? '已交付 ' : '本版范围 ') + current.required.join('、'),
+          current.excluded.length ? '本版不含 ' + current.excluded.join('、') : '',
+          current.priority.length ? '优先交付 ' + current.priority.join('、') : '',
+        ].filter(Boolean).join(' · ') : undefined;
       const built: BuiltMatter = {
         deliveries,
         item: {
           id: group.id,
           title: group.title,
+          ...(scopeSummary && { scopeSummary }),
           phase: state.phase,
           statusLabel: state.statusLabel,
           owner: state.owner,

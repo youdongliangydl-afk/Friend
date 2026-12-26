@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
-  chmodSync, chownSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync,
+  accessSync, chmodSync, chownSync, constants, copyFileSync, linkSync, lstatSync, mkdirSync, mkdtempSync,
   readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync,
   type BigIntStats,
 } from 'node:fs';
 import { lstat, open, readdir, readlink, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createTwoFilesPatch } from 'diff';
-import { withFileCommitLock } from './files';
+import { WorkspaceFiles, withFileCommitLock } from './files';
 import { runShell, SHELL_TIMEOUT_MS } from './shell';
 
 export interface ProjectExecution {
@@ -24,6 +24,8 @@ export interface ProjectSandbox {
   readonly linkedGit?: LinkedGit;
   /** A verification draft has no live source overlays or Git access. */
   readonly snapshotOnly?: true;
+  /** A vetted npm build may use the private, offline npm runtime. */
+  readonly npmBuild?: true;
 }
 
 export interface LinkedGit {
@@ -46,6 +48,8 @@ export interface ProjectChangeReceipt {
   changes: ProjectPathChange[];
   totalChanges: number;
   recovery?: string;
+  /** Exact finalized recovery journal, needed by the manual candidate review. */
+  recoveryRecord?: string;
   reason?: string;
 }
 
@@ -281,14 +285,55 @@ export interface ProjectVerificationBaseline {
   editedVersion(path: string, beforeHash: string, afterHash: string): string | undefined;
 }
 
-export async function captureProjectVerification(root: string, signal: AbortSignal): Promise<ProjectVerificationBaseline> {
+type BuildCoordinates = { command: string; cwd: string };
+
+function npmBuildScript(command: string): 'build' | 'check' | undefined {
+  if (command === 'npm run build') return 'build';
+  if (command === 'npm run check') return 'check';
+}
+
+/** npm may replay a single local JavaScript entry point with no alternate shell or lifecycle hooks. */
+async function npmBuildEntry(root: string, tree: Tree, build: BuildCoordinates, scriptName: 'build' | 'check') {
+  const directory = resolve(root, build.cwd);
+  if (isAbsolute(build.cwd) || !childOf(root, directory)) return;
+  const paths = [...tree.entries.keys()].map((path) => path.toLowerCase());
+  if (paths.some((path) => basename(path) === '.npmrc')) return;
+  // An enclosing package can silently change npm's workspace and script selection.
+  for (let parent = directory; parent !== root;) {
+    parent = dirname(parent);
+    if (paths.includes(join(relative(root, parent), 'package.json').toLowerCase())) return;
+  }
+  const manifestPath = join(relative(root, directory), 'package.json');
+  const manifestFile = tree.entries.get(manifestPath);
+  if (manifestFile?.kind !== 'file') return;
+  const manifest = JSON.parse((await readRegular(join(root, manifestPath), manifestFile.stat)).toString());
+  if (!manifest || typeof manifest !== 'object' || manifest.workspaces !== undefined ||
+      ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies', 'bundleDependencies', 'bundledDependencies']
+        .some((name) => manifest[name] != null && (typeof manifest[name] !== 'object' || Object.keys(manifest[name]).length > 0))) return;
+  const scripts = manifest.scripts;
+  if (!scripts || typeof scripts !== 'object' || Object.hasOwn(scripts, 'pre' + scriptName) ||
+      Object.hasOwn(scripts, 'post' + scriptName)) return;
+  const script: unknown = scripts[scriptName];
+  if (typeof script !== 'string') return;
+  const match = /^node (?:\.\/)?((?:\w[\w.-]*\/)*\w[\w.-]*\.[cm]?js)$/.exec(script);
+  if (!match || match[0] !== script) return;
+  const entry = join(relative(root, directory), match[1]!);
+  if (tree.entries.get(entry)?.kind === 'file') return { entry, manifestPath };
+}
+
+export async function captureProjectVerification(
+  root: string, signal: AbortSignal, build?: BuildCoordinates,
+): Promise<ProjectVerificationBaseline> {
   const baseline = await scan(root, signal, { snapshotOnly: true });
+  const scriptName = build && npmBuildScript(build.command);
+  const npm = build && scriptName ? await npmBuildEntry(root, baseline, build, scriptName) : undefined;
+  if (scriptName && !npm) throw Error('npm 构建配置不适合隔离复验。');
   signal.throwIfAborted();
   if (!stillCurrent(root, baseline)) throw Error('构建输入已变化。');
   return {
     editedVersion(path, beforeHash, afterHash) {
       const original = baseline.entries.get(path);
-      if (original?.kind === 'file' && original.value === beforeHash)
+      if (path !== npm?.entry && path !== npm?.manifestPath && original?.kind === 'file' && original.value === beforeHash)
         return treeVersion(baseline.entries, { path, hash: afterHash });
     },
   };
@@ -304,7 +349,7 @@ export interface ProjectVerificationResult {
 }
 
 export function supportsIsolatedBuild(command: string): boolean {
-  return command === 'make build';
+  return command === 'make build' || !!npmBuildScript(command);
 }
 
 /** A read-only verification of the source project. This path has no publication callback. */
@@ -333,12 +378,19 @@ export async function verifyProjectBuild(options: {
     const initial = await scan(workspace, signal, { draft, snapshotOnly: true });
     if (!current() || initial.version !== version || !stillCurrent(workspace, initial))
       return { status: 'stale' };
+    const scriptName = npmBuildScript(command);
+    if (scriptName) {
+      const npm = await npmBuildEntry(workspace, initial, options, scriptName);
+      if (!current() || !stillCurrent(workspace, initial)) return { status: 'stale' };
+      if (!npm) return { status: 'unavailable' };
+    }
     const result = await runShell({
-      root: draft, projectSandbox: { source: workspace, draft, scratch, snapshotOnly: true }, command,
+      root: draft, projectSandbox: { source: workspace, draft, scratch, snapshotOnly: true, ...(scriptName && { npmBuild: true as const }) }, command,
       cwd: options.cwd, signal, timeoutMs: Math.min(options.timeoutMs ?? SHELL_TIMEOUT_MS, SHELL_TIMEOUT_MS),
     });
     if ('blocked' in result) return { status: 'unavailable' };
     if (result.exitCode === null && !result.termination && !result.signal) return { status: 'unavailable' };
+    if (scriptName && (result.exitCode === 126 || result.exitCode === 127)) return { status: 'unavailable' };
     retained = true;
     const receipt: ProjectVerificationResult = {
       status: 'stale', version: initial.version, durationMs: result.durationMs,
@@ -370,8 +422,10 @@ function privateDirectory(path: string) {
 
 function saveJournal(operation: string, state: Record<string, unknown>) {
   const temp = join(operation, 'journal.next');
-  writeFileSync(temp, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600, flush: true });
+  const content = JSON.stringify(state, null, 2) + '\n';
+  writeFileSync(temp, content, { flag: 'wx', mode: 0o600, flush: true });
   renameSync(temp, join(operation, 'journal.json'));
+  return digest(content);
 }
 
 function textPatch(path: string, before: Buffer, after: Buffer, creating: boolean): string | undefined {
@@ -386,7 +440,7 @@ function textPatch(path: string, before: Buffer, after: Buffer, creating: boolea
   }
 }
 
-function checkOriginal(root: string, baseline: Tree, path: string): bigint {
+function checkOriginal(root: string, baseline: Tree, path: string): string {
   let parent = root;
   let expected: BigIntStats | undefined = baseline.root;
   const parts = path.split(sep).slice(0, -1);
@@ -400,7 +454,7 @@ function checkOriginal(root: string, baseline: Tree, path: string): bigint {
   const stat = lstatSync(parent, { bigint: true });
   if (!stat.isDirectory() || (expected && identity(stat) !== identity(expected)) || realpathSync.native(parent) !== parent)
     throw Error('目标目录已变化');
-  return stat.ino;
+  return identity(stat);
 }
 
 function createDirectory(root: string, path: string, baseline: Tree, mode: number) {
@@ -410,7 +464,7 @@ function createDirectory(root: string, path: string, baseline: Tree, mode: numbe
   const expected = checkOriginal(root, baseline, path);
   process.chdir(parent);
   try {
-    if (realpathSync.native('.') !== parent || lstatSync('.', { bigint: true }).ino !== expected)
+    if (realpathSync.native('.') !== parent || identity(lstatSync('.', { bigint: true })) !== expected)
       throw Error('目标目录在集成前发生变化');
     mkdirSync(file, { mode });
     chmodSync(file, mode);
@@ -419,7 +473,8 @@ function createDirectory(root: string, path: string, baseline: Tree, mode: numbe
   }
 }
 
-function publishFile(root: string, path: string, before: Entry | undefined, after: Entry, draft: string, operation: string, baseline: Tree) {
+function publishFile(root: string, path: string, before: Entry | undefined, after: Entry, draft: string, operation: string, baseline: Tree,
+  assertAuthorized?: () => void) {
   const target = join(root, path);
   const parent = dirname(target);
   const currentDirectory = process.cwd();
@@ -432,11 +487,12 @@ function publishFile(root: string, path: string, before: Entry | undefined, afte
   if (digest(bytes) !== after.value || realpathSync.native(staged) !== staged)
     throw Error('隔离文件在集成前发生变化');
   mkdirSync(dirname(displaced), { recursive: true, mode: 0o700 });
-  withFileCommitLock(target, () => {
+  return withFileCommitLock(target, () => {
     process.chdir(parent);
     try {
-      if (realpathSync.native('.') !== parent || lstatSync('.', { bigint: true }).ino !== expectedParent)
+      if (realpathSync.native('.') !== parent || identity(lstatSync('.', { bigint: true })) !== expectedParent)
         throw Error('目标目录在集成前发生变化');
+      assertAuthorized?.();
       if (before) {
         const original = lstatSync(file, { bigint: true });
         if (!original.isFile() || original.nlink !== 1n || (original.mode & 0o7000n) ||
@@ -445,7 +501,8 @@ function publishFile(root: string, path: string, before: Entry | undefined, afte
         // Moving the original keeps the actual inode, including a concurrent editor’s open writes.
         renameSync(file, displaced);
         try {
-          if (!sameData(original, lstatSync(displaced, { bigint: true })) || digest(readFileSync(displaced)) !== before.value)
+          const displacedStat = lstatSync(displaced, { bigint: true });
+          if (!sameData(original, displacedStat) || digest(readFileSync(displaced)) !== before.value)
             throw Error('原文件在集成时发生并发修改');
           if (process.platform === 'darwin') {
             execFileSync('/usr/bin/ditto', ['--noclone', '--rsrc', '--acl', '--extattr', '--qtn', displaced, replacement],
@@ -453,13 +510,14 @@ function publishFile(root: string, path: string, before: Entry | undefined, afte
           } else {
             copyFileSync(displaced, replacement, constants.COPYFILE_EXCL);
           }
-          writeFileSync(replacement, bytes);
+          writeFileSync(replacement, bytes, { flush: true });
           const prepared = lstatSync(replacement, { bigint: true });
           if (prepared.uid !== original.uid || prepared.gid !== original.gid)
             chownSync(replacement, Number(original.uid), Number(original.gid));
           chmodSync(replacement, after.mode);
-          if (!sameData(original, lstatSync(displaced, { bigint: true })))
+          if (stamp(displacedStat) !== stamp(lstatSync(displaced, { bigint: true })))
             throw Error('原文件在集成时发生并发修改');
+          assertAuthorized?.();
           // Never clobber a user-created replacement, including one published during the comparison.
           linkSync(replacement, file);
         } catch (error) {
@@ -470,10 +528,12 @@ function publishFile(root: string, path: string, before: Entry | undefined, afte
           throw error;
         }
       } else {
-        writeFileSync(replacement, bytes, { flag: 'wx', mode: after.mode });
+        writeFileSync(replacement, bytes, { flag: 'wx', mode: after.mode, flush: true });
         chmodSync(replacement, after.mode);
+        assertAuthorized?.();
         linkSync(replacement, file);
       }
+      return identity(lstatSync(replacement, { bigint: true }));
     } finally {
       process.chdir(currentDirectory);
       rmSync(replacement, { force: true });
@@ -538,7 +598,7 @@ export async function executeProject<T>(
   const draft = join(operation, 'draft');
   const base = join(operation, 'base');
   const scratch = join(operation, 'temp');
-  const journal = { workspace: root, startedAt: Date.now() };
+  const journal = { workspace: root, startedAt: Date.now(), workspaceIdentity: undefined as string | undefined };
   saveJournal(operation, { ...journal, status: 'staging' });
   mkdirSync(draft, { mode: 0o700 });
   mkdirSync(base, { mode: 0o700 });
@@ -550,6 +610,7 @@ export async function executeProject<T>(
     rmSync(operation, { force: true, recursive: true });
     throw error;
   }
+  journal.workspaceIdentity = identity(baseline.root);
   saveJournal(operation, { ...journal, status: 'running', beforeVersion: baseline.version });
   const project = { source: root, draft, scratch };
   const result = await run(project);
@@ -657,7 +718,8 @@ export async function executeProject<T>(
     rmSync(operation, { force: true, recursive: true });
     delete change.recovery;
   } else {
-    saveJournal(operation, { ...journal, ...change, applied });
+    const recoveryRecord = saveJournal(operation, { ...journal, ...change, applied });
+    if (change.status === 'conflict' || change.status === 'retained') change.recoveryRecord = recoveryRecord;
     // The journal and original inodes are sufficient after verified publication.
     if (change.status === 'integrated') {
       rmSync(draft, { force: true, recursive: true });
@@ -698,4 +760,160 @@ export async function projectRecovery(execution: ProjectExecution, root: string,
     } catch { /* No authoritative journal for this entry. */ }
   }
   return journals.sort((a, b) => Number(b.startedAt) - Number(a.startedAt)).slice(0, 8);
+}
+
+export const projectCandidateTextLimit = 128 * 1024;
+const candidateHash = /^[0-9a-f]{64}$/u;
+
+function candidatePath(path: string) {
+  if (typeof path !== 'string' || path.length > 512 || /[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(path) ||
+      /^[a-z]:/iu.test(path) || path.split('/').some((part) => !part || part !== part.trim() ||
+        part.startsWith('.') || part.startsWith('~') || overlay(part)))
+    throw Error('仅支持项目内明确的普通文件路径。');
+  return path;
+}
+
+function candidateSnapshot(root: string, path: string) {
+  const absolute = join(root, path);
+  const stat = lstatSync(absolute, { bigint: true, throwIfNoEntry: false });
+  if (!stat) return;
+  const file = new WorkspaceFiles(root, { canonicalRoot: true }).readVersionedSnapshot(path, projectCandidateTextLimit);
+  if (file.path.normalize('NFC') !== path.normalize('NFC') || file.bytes.includes(0) ||
+      stamp(stat) !== stamp(lstatSync(absolute, { bigint: true })))
+    throw Error('不是可安全核对的 UTF-8 文本文件。');
+  return { stat, bytes: file.bytes, sha256: file.hash,
+    text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) };
+}
+
+function candidateDirectories(workspace: string, path: string) {
+  const root = lstatSync(workspace, { bigint: true });
+  const entries = new Map<string, Entry>();
+  if (!root.isDirectory() || realpathSync.native(workspace) !== workspace) throw Error('项目目录已变化。');
+  const parts = path.split('/').slice(0, -1);
+  let parent = workspace;
+  for (const part of parts) {
+    parent = join(parent, part);
+    const stat = lstatSync(parent, { bigint: true, throwIfNoEntry: false });
+    if (!stat?.isDirectory() || realpathSync.native(parent) !== parent) throw Error('目标文件需要已有且可安全访问的项目目录。');
+    entries.set(relative(workspace, parent), { kind: 'dir', value: '', mode: Number(stat.mode & 0o777n), stat });
+  }
+  return { root, entries };
+}
+
+/** Sources are the exact bytes from a finalized recovery journal and a trusted session receipt. */
+export function loadRetainedProjectCandidate(execution: ProjectExecution, workspace: string, receipt: ProjectChangeReceipt, path: string) {
+  candidatePath(path);
+  const recovery = receipt.recovery;
+  if (!isAbsolute(workspace) || typeof recovery !== 'string' ||
+      !['conflict','retained'].includes(receipt.status) ||
+      !receipt.recoveryRecord || !candidateHash.test(receipt.recoveryRecord) ||
+      dirname(recovery) !== execution.recoveryRoot || !/^change-[A-Za-z0-9_-]+$/u.test(basename(recovery)))
+    throw Error('此回执没有可核对的保留候选。');
+  const recoveryStat = lstatSync(recovery, { bigint: true });
+  if (!recoveryStat.isDirectory() || realpathSync.native(recovery) !== recovery ||
+      process.getuid === undefined || recoveryStat.uid !== BigInt(process.getuid()) || (recoveryStat.mode & 0o077n))
+    throw Error('恢复记录目录不可用。');
+  const summary = new WorkspaceFiles(recovery, { canonicalRoot: true }).readText('journal.json', 2_000_000);
+  if (summary.hash !== receipt.recoveryRecord) throw Error('恢复日志与会话回执不同，无法核对候选。');
+  const record = JSON.parse(summary.content) as ProjectChangeReceipt & { workspace?: string; workspaceIdentity?: string };
+  if (record?.workspace !== workspace || !record.workspaceIdentity || record.recovery !== recovery ||
+      record.status !== receipt.status || record.beforeVersion !== receipt.beforeVersion || !candidateHash.test(record.beforeVersion) ||
+      record.totalChanges !== receipt.totalChanges || !Array.isArray(record.changes) || !Array.isArray(receipt.changes))
+    throw Error('恢复记录属于其他项目、版本或执行。');
+  const matches = receipt.changes.filter((item) => item.path === path);
+  const recorded = record.changes.filter((item) => item.path === path);
+  const item = matches[0];
+  if (matches.length !== 1 || recorded.length !== 1 || !item.after || !candidateHash.test(item.after) ||
+      (item.before !== null && !candidateHash.test(item.before)) || item.before === item.after ||
+      recorded[0].before !== item.before || recorded[0].after !== item.after)
+    throw Error('这份文件没有本次真实文本改动的回执。');
+
+  const original = candidateSnapshot(join(recovery, 'base'), path);
+  const candidate = candidateSnapshot(join(recovery, 'draft'), path);
+  if ((original?.sha256 ?? null) !== item.before || !candidate || candidate.sha256 !== item.after)
+    throw Error('原始文件或保留候选已发生变化。');
+  const { root, entries } = candidateDirectories(workspace, path);
+  if (identity(root) !== record.workspaceIdentity) throw Error('项目已更换，无法使用旧候选。');
+  const current = candidateSnapshot(workspace, path);
+  const baseline: Tree = { root, entries, metadata: new Map(), version: receipt.beforeVersion };
+  const parent = entries.get(dirname(path))?.stat ?? root;
+  const revision = digest(JSON.stringify([workspace, recovery, identity(recoveryStat), summary.hash, path,
+    identity(root), [...entries.values()].map(({ stat }) => identity(stat)),
+    current ? [stamp(current.stat), current.sha256] : stamp(parent)]));
+  return { workspace, recovery, revision, path, original, current, candidate, baseline };
+}
+
+/** Publish just one explicitly confirmed file. The original recovery record remains immutable. */
+export function publishRetainedProjectFile(
+  selected: ReturnType<typeof loadRetainedProjectCandidate>, action: 'merge' | 'save-copy', path: string, text: string,
+  assertAuthorized: () => void,
+) {
+  const { workspace, baseline, recovery, current } = selected;
+  const bytes = Buffer.from(text, 'utf8');
+  const sha256 = digest(bytes);
+  const target = join(workspace, candidatePath(path));
+  if (action === 'merge' ? path !== selected.path : path === selected.path || dirname(path) !== dirname(selected.path))
+    throw Error('副本必须是同一目录下的新文件。');
+  if (bytes.length > projectCandidateTextLimit) throw Error('合并结果超出安全文本大小。');
+  const old = action === 'merge' ? current : undefined;
+  return withFileCommitLock(join(workspace, '.friend-project-integration'), () => {
+    assertAuthorized();
+    checkOriginal(workspace, baseline, path);
+    const live = candidateSnapshot(workspace, selected.path);
+    if (live?.sha256 !== current?.sha256 || (live && current && stamp(live.stat) !== stamp(current.stat)))
+      throw Error('当前文件已变化，请重新对照。');
+    const expectedParent = baseline.entries.get(dirname(path))?.stat ?? baseline.root;
+    if (!current && stamp(lstatSync(dirname(target), { bigint: true })) !== stamp(expectedParent))
+      throw Error('当前目录已变化，请重新对照。');
+    if (action === 'save-copy' && lstatSync(target, { throwIfNoEntry: false }))
+      throw Error('目标文件已存在，请选择新文件名。');
+    if (old) {
+      if ((old.stat.mode & 0o7000n) || process.getuid === undefined || old.stat.uid !== BigInt(process.getuid()))
+        throw Error('当前文件权限无法安全保留。');
+      accessSync(target, constants.W_OK);
+      if (process.platform === 'darwin') {
+        const flags = Number(execFileSync('/usr/bin/stat', ['-f', '%f', target], { encoding: 'ascii', timeout: 5000 }).trim());
+        if (!Number.isSafeInteger(flags) || (flags & ~0x00008001) !== 0)
+          throw Error('当前文件含无法安全保留的系统标志。');
+      }
+    }
+    const resolution = join(recovery, 'review-' + digest(JSON.stringify([selected.revision, path, action])));
+    try { mkdirSync(resolution, { mode: 0o700 }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw Error('这项确认已使用或执行结果待核对，请核实项目文件，勿重复写入。');
+      throw Error('无法建立恢复记录，尚未写入项目。请重新对照后再试。');
+    }
+    const draft = join(resolution, 'draft');
+    const staged = join(draft, path);
+    const mode = old ? Number(old.stat.mode & 0o777n) : 0o600;
+    const record = { workspace, action, sourcePath: selected.path, path, before: old?.sha256 ?? null, after: sha256 };
+    let started = false;
+    try {
+      mkdirSync(dirname(staged), { recursive: true, mode: 0o700 });
+      writeFileSync(staged, bytes, { flag: 'wx', mode: 0o600, flush: true });
+      if (old) writeFileSync(join(resolution, 'current'), old.bytes, { flag: 'wx', mode: 0o600, flush: true });
+      const before: Entry | undefined = old && { kind: 'file', stat: old.stat, value: old.sha256, mode };
+      const resultIdentity = publishFile(workspace, path, before, { kind: 'file', mode, value: sha256,
+        stat: lstatSync(staged, { bigint: true }) }, draft, resolution, baseline, () => {
+        // publishFile checks authority under the target lock before moving or linking anything.
+        assertAuthorized();
+        if (!started) {
+          saveJournal(resolution, { ...record, status: 'applying' });
+          started = true;
+        }
+      });
+      const written = candidateSnapshot(workspace, path);
+      if (!written || written.sha256 !== sha256 || identity(written.stat) !== resultIdentity)
+        throw Error('文件回读不一致。');
+    } catch {
+      if (started) throw Error('写入结果未确认，已保留恢复记录。请核实项目文件，勿重复写入。');
+      // Only this call's uncommitted draft can be discarded. Existing confirmations stay intact.
+      try { rmSync(resolution, { recursive: true, force: true }); }
+      catch { throw Error('尚未写入项目，暂存记录未能清理。请核实恢复记录。'); }
+      throw Error('写入前的准备或授权核对未完成，尚未写入项目。请重新对照后再试。');
+    }
+    try { saveJournal(resolution, { ...record, status: 'applied' }); }
+    catch { throw Error('文件已写入并回读，但最终记录未保存。请核实项目文件，勿重复写入。'); }
+    return { path, sha256, action };
+  }, 'project');
 }

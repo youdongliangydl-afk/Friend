@@ -93,6 +93,12 @@
   border-radius: 8px;
   background: var(--pi-paper);
 }
+.pi-board-input-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .pi-board-decision-form,
 .pi-board-decision-form fieldset {
   display: grid;
@@ -520,6 +526,7 @@
   color: light-dark(#246e49, #a9d8b9);
 }
 .pi-progress-issue,
+.pi-progress-roles :is([data-execution="failed"], [data-execution="interrupted"], [data-execution="stopped"]) .pi-progress-state,
 .pi-progress-roles :is([data-receipt="suspended"], [data-receipt="failed"], [data-receipt="unknown"]) .pi-progress-state {
   color: var(--pi-warning);
 }
@@ -634,6 +641,15 @@
 }
 .pi-board-group .pi-board-row-meta {
   flex-basis: 100%;
+}
+.pi-board-row-scope {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--pi-ink);
+  font-size: 13px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 .pi-board-list .pi-board-group h3,
 .pi-project-watch h3 {

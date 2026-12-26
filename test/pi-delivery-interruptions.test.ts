@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
 import { PiHost } from '../src/pi/host';
 import { Coordinator } from '../src/pi/coordinator';
@@ -11,15 +12,25 @@ import type { DesktopActions } from '../src/pi/desktop-actions';
 import type { StoredSession } from '../src/pi/catalog';
 import type { Action, Message } from '../src/pi/shared';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
-import type { DeliveryWorkflow } from '../src/pi/delivery-workflow';
+import { DeliveryWorkflow } from '../src/pi/delivery-workflow';
 import type { Assignment } from '../src/pi/manager';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
+import { localFileAssignment, locateProjectInputs, requestedSourceFiles, unavailableSources } from '../src/pi/project-inputs';
+import { orderedHandoff } from '../src/pi/project-dependencies';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
-import { archiveDeliveryVersion, captureDeliveryVersion, recordDeliveryCheck } from '../src/pi/delivery-evidence';
+import { archiveDeliveryVersion, captureDeliveryVersion, integratedDocuments, readArchivedDelivery, recordDeliveryCheck } from '../src/pi/delivery-evidence';
+import { createPiTools } from '../src/pi/tools';
 
 type Send = Extract<Action, { type: 'send' }>;
 type Input = Extract<ToWorker, { type: 'send' }>;
 type Created = { taskId: string; sessionId: string; verification: { taskId: string; sessionId: string } };
+
+function assertPair(result:unknown):asserts result is Created {
+  const handle=(item:unknown)=>!!item && typeof item==='object' &&
+    'taskId' in item && typeof item.taskId==='string' && 'sessionId' in item && typeof item.sessionId==='string';
+  assert.ok(result && typeof result==='object' && handle(result) &&
+    'verification' in result && handle(result.verification),'A paired delivery is required');
+}
 
 function fixture(t: TestContext) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'friend-r1-audit-')));
@@ -100,7 +111,9 @@ function fixture(t: TestContext) {
     const entryId = randomUUID();
     receive(id, {
       type: 'message', message: {
-        id: entryId, entryId, role: 'user', text: cmd.text, at: Date.now(), taskOrigin: cmd.taskOrigin,
+        id: entryId, entryId, role: 'user', text: cmd.text.slice(0,cmd.materialIndex?.length), at: Date.now(), taskOrigin: cmd.taskOrigin,
+        ...(cmd.materialIndex && {materials:cmd.materialIndex.files.map(({name,start,size})=>
+          ({name,text:cmd.text.slice(start,start+size)}))}),
         ...(cmd.personalTurn && { personalTurn: { requestId: cmd.id, kind: cmd.personalTurn } }),
       },
     });
@@ -118,11 +131,11 @@ function fixture(t: TestContext) {
   const create = () => call('task_create', {
     title: '报表导出', goal: '实现报表导出', deliverables: ['PDF', 'Excel'],
   }).then((result) => {
-    assert.ok('verification' in result && result.verification, 'A paired delivery is required');
-    return result as Created;
+    assertPair(result);
+    return result;
   });
-  async function paired() {
-    const requestId = request();
+  async function paired(text?: string) {
+    const requestId = text ? send(owner.id, text) : request();
     consume(owner.id, requestId);
     const selected = await create();
     finish(owner.id);
@@ -181,8 +194,656 @@ function fixture(t: TestContext) {
     return { docs, check };
   }
   return { base, workspace, call, host, manager, owner, workflow, records, request, create, paired, adopt, tool, input, send, consume, finish,
-    receive, addTool, artifact, inspect, approve, reject, reports, reviewWake, ordinaryPair };
+    receive, runner, addTool, artifact, inspect, approve, reject, reports, reviewWake, ordinaryPair };
 }
+
+test('a paired Work policy denial identifies the missing adoption without impersonating user refusal', async t=>{
+  const f=fixture(t);
+  const {builder}=await f.paired();
+  const id=builder.sessionId, runner=f.runner(id);
+  runner.tools.push('delivery_progress');
+  const approval=()=>{
+    const token=randomUUID();
+    f.receive(id,{type:'request',request:{id:token,kind:'approval',risk:'execute',title:'运行检查',
+      tool:'run_shell',detail:'node --test',revision:runner.revision}});
+    const response=runner.outgoing.findLast(m=>m.type==='answer'&&m.id===token);
+    assert.ok(response?.type==='answer');
+    return response;
+  };
+  const denial=approval();
+  assert.equal(denial.value,false);
+  assert.equal(denial.outcome,'rejected');
+  assert.match(denial.error??'',/delivery_progress.*adopt/);
+  assert.doesNotMatch(denial.error??'',/用户拒绝/);
+  assert.equal(f.host.pending(id).length,0);
+  assert.match(f.tool(builder,{op:'status'}).next??'',/op=adopt/);
+  assert.equal(f.workflow.canAct(builder,'execute','run_shell'),false);
+  f.adopt(builder);
+  assert.equal(approval().value,true);
+  assert.equal(f.host.pending(id).length,0);
+});
+
+const weekly='请在报表助手项目里把 本周订单.csv 里的所有订单金额按天汇总写到 本周汇总.md。只按这个文件，不要猜。';
+const byDefault = '把 本周订单.csv 里的所有订单金额按天汇总写到 本周汇总.md。';
+const weeklyArgs = {title:'订单核算',goal:byDefault,outputPaths:['本周汇总.md']};
+
+test('ambiguous output punctuation is rejected before launch, then an explicit path is used as supplied',async t=>{
+  const f=fixture(t);
+  const instruction='帮我在报表助手选两场会，把选择结果和价格写进《日程.md》，安排好告诉我。';
+  const request=f.send(f.owner.id,instruction);
+  f.consume(f.owner.id,request);
+  await assert.rejects(f.call('task_create',{title:'选择会议',goal:instruction,outputPaths:['《日程.md》']}), /外层标点/);
+  assert.equal(f.records.size,0);
+  const result=await f.call('task_create',{title:'选择会议',goal:instruction,outputPaths:['日程.md']});
+  assert.ok('taskId' in result && typeof result.taskId==='string');
+  const task=f.records.get(result.taskId)!;
+  assert.deepEqual(task.runOutputPaths,['日程.md']);
+  assert.ok(f.input(task.sessionId).context?.includes('日程.md'));
+});
+
+test('a project chat-only delegation fences direct edits and shell publication until a real new Work instruction',async t=>{
+  const f=fixture(t);
+  const prompt='请在报表助手核对章节点，被删的列名字，回在这儿。';
+  const request=f.send(f.owner.id,prompt);
+  f.consume(f.owner.id,request);
+  await assert.rejects(f.call('task_create',{title:'核对',goal:'把核对结果写到新文件。',outputPaths:['额外输出.md']}),/只要求对话答复/);
+  assert.equal(f.records.size,0);
+  const result=await f.call('task_create',{title:'核对',goal:'核对后返回结果。'});
+  assert.ok('taskId' in result && typeof result.taskId==='string');
+  const task=f.records.get(result.taskId)!,s=f.host.catalog.get(task.sessionId);
+  f.finish(f.owner.id);
+  f.consume(s.id);
+  assert.equal(task.replyOnly,true);
+  assert.equal(task.runOutputPaths,undefined);
+  const edit={id:'request',kind:'approval' as const,title:'编辑',detail:'write',risk:'write' as const,tool:'write'};
+  assert.equal(f.manager.authorize(s,edit),false);
+  assert.equal(f.manager.canPublishProject(s,true,['extra.txt']),false);
+  assert.equal(f.manager.canPublishProject(s,false),true);
+  const follow=f.send(s.id,'现在把结果写到《结果.md》。');
+  assert.equal(task.replyOnly,true);
+  f.consume(s.id,follow);
+  assert.equal(task.replyOnly,undefined);
+  assert.equal(f.manager.canPublishProject(s,true,['结果.md']),true);
+});
+
+test('Personal can request exact sums during inspection, with one ordinary review and no second turn',async t=>{
+  const f=fixture(t);
+  const request=f.send(f.owner.id,'请在报表助手中核算记录，直接回复结果。');
+  f.consume(f.owner.id,request);
+  const result=await f.call('task_create',{title:'核算',goal:'核算记录后直接回复'});
+  assert.ok('taskId' in result && typeof result.taskId==='string');
+  const task=f.records.get(result.taskId)!;
+  f.finish(f.owner.id);
+  f.consume(task.sessionId);
+  f.finish(task.sessionId,'三项为 42、45、25 分钟。');
+  f.reviewWake();
+  const inspect=async()=>await f.call('task_inspect',{taskId:task.id,sums:[[42,45,25],[240,-120,-112]]}) as {
+    sumsChecked?:{total:string}[]};
+  const data=await inspect();
+  assert.deepEqual(data.sumsChecked?.map(entry=>entry.total),['112','8']);
+  const review=(summary:string)=>f.call('task_review',{taskId:task.id,runId:task.current,verdict:'done',summary});
+  await review('合计 112 分钟。');
+  f.finish(f.owner.id);
+  assert.equal(task.status,'done');
+  assert.equal(task.runs.length,1);
+  assert.equal(f.reports().length,1);
+  assert.match(f.reports()[0].text,/112/);
+});
+
+test('command output is not a delivery without an integrated last write and a declared or verified document',()=>{
+  const path='结果.md', after='a'.repeat(64);
+  const entry:Message={id:'cmd',at:1,role:'tool',callId:'id',text:'ok',tool:'run_shell',exitCode:0,
+    projectChange:{status:'integrated',beforeVersion:'f'.repeat(64),integratedVersion:'e'.repeat(64),
+      totalChanges:1,changes:[{path,before:null,after}]}};
+  assert.deepEqual(integratedDocuments([entry],[path]),[{path,sha256:after,projectWrite:'cmd'}]);
+  assert.deepEqual(integratedDocuments([entry]),[]);
+  for (const change of [{exitCode:1},{error:true},{running:true},{priorWorkspace:true},{tool:'read'},
+    {outcome:'unknown'},{callId:undefined},{projectChange:{...entry.projectChange!,status:'retained' as const}}])
+    assert.deepEqual(integratedDocuments([{...entry,...change}],[path]),[]);
+  for(const other of ['.secret.md','../scope.md','build.sh','node_modules/x.md','dir/.git/key.json']){
+    assert.deepEqual(integratedDocuments([{...entry,projectChange:{...entry.projectChange!,
+      changes:[{path:other,before:null,after}]}}],[other]),[]);
+  }
+  assert.deepEqual(integratedDocuments([entry,{...entry,id:'write',tool:'write',applied:true,file:path,projectChange:undefined}],[path]),[]);
+});
+
+for(const variant of ['declared','verified','drift','altered','unclaimed'] as const)
+  test('integrated project document from a real isolated shell · '+variant,{skip:process.platform!=='darwin'},async t=>{
+    const f=fixture(t);
+    const path='result.md', contents='amount = 120\n';
+    const source='整理资料，生成 result.md。';
+    f.consume(f.owner.id,f.send(f.owner.id,source));
+    const result=await f.call('task_create',{title:'整理资料',goal:source,
+      ...(!['verified','unclaimed'].includes(variant)&&{outputPaths:[path]})});
+    assert.ok('taskId' in result && typeof result.taskId==='string');
+    const task=f.records.get(result.taskId)!;
+    f.finish(f.owner.id);
+    f.consume(task.sessionId);
+    const tools=createPiTools({workspace:f.workspace,projectExecution:{recoveryRoot:join(f.base,'recovery')},authorize:async()=>true});
+    const shell=tools.find(a=>a.name==='run_shell')!;
+    const actual=await shell.execute(randomUUID(),{command:"printf 'amount = 120\\n' > result.md"},undefined,undefined,undefined as never);
+    assert.ok(!actual.isError);
+    const projectChange=(actual.details as {projectChange:Message['projectChange']}).projectChange;
+    assert.equal(projectChange?.status,'integrated');
+    f.addTool(task,{tool:'run_shell',outcome:'ok',exitCode:0,projectChange});
+    if(variant==='verified'){
+      const verified=await tools.find(a=>a.name==='verify_deliverable')!.execute(randomUUID(),{path},undefined,undefined,undefined as never);
+      const text=verified.content.find(a=>a.type==='text');
+      assert.ok(!verified.isError&&text?.type==='text');
+      f.addTool(task,{tool:'verify_deliverable',text:text.text});
+    }
+    if(variant==='drift')writeFileSync(join(f.workspace,path),'user edit');
+    f.finish(task.sessionId,'完成');
+    f.reviewWake();
+    await f.inspect(task);
+    if(variant==='drift'||variant==='unclaimed'){
+      assert.equal(task.files.length,0);
+      if(variant==='drift')await assert.rejects(f.approve(task),/集成/);
+      return;
+    }
+    const [file]=task.files;
+    assert.ok(file?.version?.startsWith('delivery-'));
+    assert.equal(file.runId,task.current);
+    const inspect=await f.call('task_inspect',{taskId:task.id,version:file.version}) as {archivedFile?:{preview?:{text:string}}};
+    assert.equal(inspect.archivedFile?.preview?.text,contents);
+    if(variant==='altered'){
+      writeFileSync(join(f.workspace,path),'changed after review');
+      await assert.rejects(f.approve(task),/交付证据已变化/);
+      await f.inspect(task);
+      await assert.rejects(f.approve(task),/终端写入/);
+      return;
+    }
+    await f.approve(task);
+    f.finish(f.owner.id);
+    assert.equal(f.reports().length,1);
+    assert.equal(f.reports()[0].personalDelivery?.items[0].files[0]?.version,file.version);
+    writeFileSync(join(f.workspace,path),'unrelated later edit');
+    assert.equal(readArchivedDelivery(f.host.catalog.db,task.sessionId,file.version!)?.bytes.toString(),contents);
+    assert.equal(readArchivedDelivery(f.host.catalog.db,f.owner.id,file.version!),undefined);
+  });
+
+test('a document with misplaced development fields must be corrected before a single no-terminal dispatch',async(t)=>{
+  const f=fixture(t);
+  const source='整理记录并保存为周报.md，只用本地文件工具，不用终端。';
+  f.consume(f.owner.id,f.send(f.owner.id,source));
+  await assert.rejects(f.call('task_create',{title:'周报',goal:source,outputPaths:['周报.md'],noTerminal:true,
+    deliverables:['周报.md'],verificationGoal:'核对内容'}), /outputPaths/);
+  assert.equal(f.records.size,0);
+  const result=await f.call('task_create',{title:'周报',goal:source,outputPaths:['周报.md'],noTerminal:true});
+  assert.ok('taskId' in result && typeof result.taskId==='string' && !('verification' in result));
+  const task=f.records.get(result.taskId)!;
+  assert.equal(f.records.size,1);
+  assert.equal(task.deliveryId,undefined);
+  assert.equal(task.noTerminal,true);
+  assert.deepEqual(task.outputPaths,['周报.md']);
+});
+
+test('two concurrent tool calls using the same explicitly selected default admit only one decision and one run',async(t)=>{
+  const f=fixture(t);
+  const service=new PersonalDecisionService(id=>id===f.owner.id);
+  f.manager.setDecisionService(service);
+  f.consume(f.owner.id,f.send(f.owner.id,byDefault));
+  const [one,two]=await Promise.all([f.call('task_create',weeklyArgs),f.call('task_create',weeklyArgs)]);
+  assert.ok('taskId' in one && 'taskId' in two);
+  assert.equal(one.taskId,two.taskId);
+  const [card]=service.pending(f.owner.id);
+  assert.equal(service.pending(f.owner.id).length,1);
+  assert.equal(f.records.size,1);
+  writeFileSync(join(f.workspace,'本周订单.csv'),'date,amount\n2026-12-11,20\n');
+  await service.resolve(f.owner.id,card.id,card.token,{kind:'choice',choiceId:'ready'});
+  assert.equal(f.records.size,1);
+  assert.equal([...f.records.values()][0].runs.length,1);
+  assert.equal(service.pending(f.owner.id).length,0);
+});
+
+test('a single authorized nested file is handed off to Work without interrupting, and an explicit path stays literal',async(t)=>{
+  const f=fixture(t);
+  const service=new PersonalDecisionService(id=>id===f.owner.id);
+  f.manager.setDecisionService(service);
+  mkdirSync(join(f.workspace,'归档'));
+  writeFileSync(join(f.workspace,'归档/本周订单.csv'),'data');
+  f.consume(f.owner.id,f.send(f.owner.id,byDefault));
+  await f.call('task_create',weeklyArgs);
+  const [task]=f.records.values();
+  assert.deepEqual(task.sourceFiles,['归档/本周订单.csv']);
+  assert.match(f.input(task.sessionId).context??'',/归档\/本周订单\.csv/);
+  assert.equal(task.runs.length,1);
+  assert.equal(service.pending(f.owner.id).length,0);
+  const explicit='把《本周/本周订单.csv》里的所有订单金额相加。';
+  assert.deepEqual(requestedSourceFiles(explicit,explicit),['本周/本周订单.csv']);
+  assert.deepEqual(unavailableSources(f.workspace,['本周/本周订单.csv']),['本周/本周订单.csv']);
+});
+
+test('lookup ignores links, metadata, vendor folders, and never invents a path for two possible inputs',async(t)=>{
+  const f=fixture(t);
+  const locate=()=>locateProjectInputs(f.workspace,['orders.csv'],()=>{},new AbortController().signal);
+  const out=join(f.base,'outside');
+  mkdirSync(out);
+  writeFileSync(join(out,'orders.csv'),'not authorized');
+  symlinkSync(out,join(f.workspace,'symlink'),'dir');
+  mkdirSync(join(f.workspace,'links'));
+  linkSync(join(out,'orders.csv'),join(f.workspace,'links/orders.csv'));
+  for(const folder of ['.git','node_modules','.private']){
+    mkdirSync(join(f.workspace,folder));
+    writeFileSync(join(f.workspace,folder,'orders.csv'),'ignore');
+  }
+  assert.deepEqual(await locate(),['orders.csv']);
+  assert.equal(unavailableSources(f.workspace,['symlink/orders.csv','links/orders.csv']).length,2);
+  for(const folder of ['Jan','Feb']){
+    mkdirSync(join(f.workspace,folder));
+    writeFileSync(join(f.workspace,folder,'orders.csv'),'ordinary');
+  }
+  assert.deepEqual(await locate(),[]);
+  writeFileSync(join(f.workspace,'orders.csv'),'root input');
+  assert.deepEqual(await locate(),['orders.csv']);
+});
+
+test('a grant removed during asynchronous source lookup cannot launch an assignment',async(t)=>{
+  const f=fixture(t);
+  f.manager.setDecisionService(new PersonalDecisionService(id=>id===f.owner.id));
+  f.consume(f.owner.id,f.send(f.owner.id,byDefault));
+  const pending=f.call('task_create',weeklyArgs);
+  f.manager.setProjectAccess({candidates:()=>[],permitted:()=>false});
+  await assert.rejects(pending,/授权|目录/);
+  assert.equal(f.records.size,0);
+});
+
+test('a reference to an existing list in the selected project needs no extension or paste',async(t)=>{
+  const f=fixture(t);
+  const input='报表助手需要选购耗材。请按清单挑三种不同编号，算出最佳方案。';
+  f.consume(f.owner.id,f.send(f.owner.id,input));
+  assert.match(f.manager.questionRedirect(f.owner)??'',/task_create/);
+  assert.equal(localFileAssignment('报表助手要核对收支。请按上月退款流水明细算净额。',f.workspace),true);
+  assert.equal(localFileAssignment('请根据当前项目的年度原始数据计算总额。',f.workspace),true);
+  assert.equal(localFileAssignment('根据季度台账算一下，先问我用哪个月份的数据。',f.workspace),false);
+  for (const unrelated of ['按清单挑三种','报表助手请按附件里的清单挑三种','报表助手请按下方清单挑三种',
+    '报表助手请按清单发送给飞书同事','报表助手如何按清单填报？','报表助手想创建清单']) {
+    assert.equal(localFileAssignment(unrelated,f.workspace),false,unrelated);
+  }
+});
+
+test('a chosen folder grounds oral descriptions even without project or source names, not status questions',async t=>{
+  const f=fixture(t);
+  for(const assignment of [
+    '帮我把现场登记簿做好。名单按确认变更更新，存一份 Markdown 在这个目录。',
+    '打样和装订各选一个时段。按档期说明，把最便宜的方案写进《送印安排.md》。',
+    '看下本月排期里的海报哪些能发，哪些还卡着。直接在这里回我就行，不用新建或修改文件。',
+    '参考这期登记记录，帮我找出重复记录，直接回复。',
+  ]){
+    assert.equal(localFileAssignment(assignment,f.workspace),true,assignment);
+    f.consume(f.owner.id,f.send(f.owner.id,assignment));
+    assert.match(f.input(f.owner.id).context??'',/projectFileRoute/);
+    assert.match(f.manager.questionRedirect(f.owner)??'',/task_create/);
+    f.finish(f.owner.id);
+  }
+  for(const excluded of ['看下任务列表里的进度，直接回复，不要启动任务。','帮我从邮件里找一份报名表，直接回复。',
+    '请问怎么在这个目录保存资料？','把附件里的记录整理一下，先问我。','本次无需派工，看看上次的进度。']) {
+    assert.equal(localFileAssignment(excluded,f.workspace),false,excluded);
+  }
+});
+
+test('the Personal dispatch turn cannot cancel its own still-active worker, but a new user instruction can',async t=>{
+  const f=fixture(t);
+  const request=f.send(f.owner.id,'请在报表助手里核算记录，直接答复。');
+  f.consume(f.owner.id,request);
+  const result=await f.call('task_create',{title:'复算',goal:'核算后直接答复'});
+  assert.ok('taskId' in result && typeof result.taskId==='string');
+  const task=f.records.get(result.taskId)!;
+  f.consume(task.sessionId);
+  for (const op of ['stop','cancel']) {
+    await assert.rejects(f.call('task_control',{taskId:task.id,op}),/未中止/);
+    assert.equal(task.status,'running');
+    assert.equal(f.reports().length,0);
+  }
+  f.finish(f.owner.id);
+  const next=f.send(f.owner.id,'请停止刚才那个任务。');
+  f.consume(f.owner.id,next);
+  await f.call('task_control',{taskId:task.id,op:'stop'});
+  assert.ok(f.runner(task.sessionId).outgoing.some(c=>c.type==='abort') || task.status!=='running');
+});
+
+test('a priority repair lists the missing files, preserves both formats and cannot be launched twice',async t=>{
+  const f=fixture(t);
+  const request=f.send(f.owner.id,'请给报表助手加 PDF 和 Excel 导出，按说明完成两种格式的样例文件和自动化回归，写好后一起告诉我。');
+  f.consume(f.owner.id,request);
+  const first=await f.call('task_create',{title:'两个导出格式',goal:'实现 PDF 和 Excel 导出',
+    deliverables:['PDF','Excel'],verificationGoal:'独立复验两个格式及自动化回归'});
+  assertPair(first);
+  const builder=f.records.get(first.taskId)!;
+  const checker=f.records.get(first.verification.taskId)!;
+  f.finish(f.owner.id);
+  f.consume(builder.sessionId);f.consume(checker.sessionId);
+  const edit=f.send(builder.sessionId,'先把 PDF 做出来。');
+  f.consume(builder.sessionId,edit);
+  f.consume(checker.sessionId);
+  const row=f.workflow.row(builder)!;
+  assert.deepEqual(row.required,['PDF','Excel']);
+  assert.equal(row.requiresProjectTests,true);
+  f.adopt(builder,['PDF','Excel'],2);f.adopt(checker,['PDF','Excel'],2);
+  f.artifact(builder,'report.pdf',reportPdf());
+  const partial=f.tool(builder,{op:'submit',version:2,files:[{path:'report.pdf',items:['PDF']}]});
+  assert.deepEqual(partial.missingFormats,['Excel']);
+  f.finish(builder.sessionId);f.finish(checker.sessionId);
+  await f.workflow.inspect(builder);
+  assert.match(row.issues.join(' '),/Excel.*顺序/);
+  f.workflow.repair(builder,'本版只交 PDF。');
+  assert.match(f.input(builder.sessionId).text,/仍须交付 PDF、Excel/);
+  assert.match(f.input(builder.sessionId).context??'',/重新用 op=adopt/);
+  assert.throws(()=>f.workflow.repair(checker,'重新核对'),/在途|未解决/);
+  assert.equal(row.repairs,1);
+});
+
+test('a priority change retains each explicitly bound deliverable and rejects a stale submission',async t=>{
+  const f=fixture(t);
+  const request=f.send(f.owner.id,'请给报表助手加 PDF 和 Excel 导出，按说明完成两种格式的样例文件和自动化回归，写好后一起告诉我。');
+  f.consume(f.owner.id,request);
+  const first=await f.call('task_create',{title:'两个导出格式',goal:'实现 PDF 和 Excel 导出',deliverables:['PDF','Excel']});
+  assertPair(first);
+  const builder=f.records.get(first.taskId)!;
+  const checker=f.records.get(first.verification.taskId)!;
+  f.finish(f.owner.id);
+  f.consume(builder.sessionId);f.consume(checker.sessionId);
+  const edit=f.send(builder.sessionId,'先把 PDF 做出来。');
+  f.consume(builder.sessionId,edit);
+  const row=f.workflow.row(builder)!;
+  assert.equal(row.version,2);
+  assert.deepEqual(row.required,['PDF','Excel']);
+  assert.deepEqual(row.priority,['PDF']);
+  assert.deepEqual(row.excluded,[]);
+  assert.equal(row.requiresProjectTests,true);
+  f.adopt(builder,['PDF','Excel'],2);
+  assert.throws(()=>f.tool(builder,{op:'submit',files:[]}),/缺少必填的 version/);
+  assert.throws(()=>f.tool(builder,{op:'submit',files:[],version:1}),/本版已变化/);
+  const requestAgain={id:'scope-again',kind:'question' as const,tool:'ask_user',title:'PDF 已完成，继续做 Excel 还是先只交 PDF？',detail:''};
+  const session=f.host.catalog.get(builder.sessionId);
+  assert.equal(f.manager.questionRedirect(session,requestAgain),undefined);
+  assert.equal(f.manager.questionRedirect(session,{...requestAgain,title:'PDF 和 Excel 的共用模块有冲突，是否继续修改？'}),undefined);
+});
+
+for (const reason of ['inspection','effect','unknown','stopped','auth','revoked'] as const) {
+  test('a transient Personal review failure is bounded to the original read-only inspection · '+reason,async(t)=>{
+    const f=fixture(t);
+    const {docs,check}=await f.ordinaryPair();
+    f.finish(docs.sessionId);
+    f.finish(check.sessionId);
+    f.reviewWake();
+    f.receive(f.owner.id,{type:'message',message:{
+      role:'tool',id:randomUUID(),callId:randomUUID(),at:Date.now(),text:'receipt',
+      tool:reason==='effect'?'task_continue':'task_inspect',
+      ...(reason==='unknown'&&{outcome:'unknown' as const}),
+    }});
+    if(reason==='revoked')f.manager.setProjectAccess({candidates:()=>[],permitted:()=>false});
+    f.receive(f.owner.id,{type:'settled',aborted:reason==='stopped',error:reason==='auth'?'401 Unauthorized':'Connection timed out.'});
+    assert.equal(f.reports().length,0);
+    for(const task of [docs,check]){
+      assert.equal(task.runs.length,1);
+      assert.equal(task.wake?.attempts,reason==='inspection'?1:undefined);
+    }
+    if(reason==='inspection'){
+      f.reviewWake();
+      f.receive(f.owner.id,{type:'settled',aborted:false,error:'502 status code (no body)'});
+      assert.ok(!docs.wake&&!check.wake);
+      assert.equal(docs.runs.length,1);
+      assert.equal(check.runs.length,1);
+      assert.equal(f.reports().length,0);
+    }
+  });
+}
+test('explicit development and verification roles use the same pair for repeated tool calls',async(t)=>{
+  const f=fixture(t);
+  const prompt='给报表助手加 PDF 导出，按项目说明生成 report.pdf，保留原有 CSV，并跑测试。做好告诉我。';
+  const request=f.send(f.owner.id,prompt);
+  f.consume(f.owner.id,request);
+  const args={title:'报表助手导出',goal:'实现 PDF 导出并跑测试',deliverables:['PDF'],verificationGoal:'独立核验本次项目改动'};
+  const first:unknown=await f.call('task_create',args);
+  assertPair(first);
+  const duplicate:unknown=await f.call('task_create',args);
+  assertPair(duplicate);
+  assert.equal(duplicate.taskId,first.taskId);
+  assert.equal(duplicate.verification.taskId,first.verification.taskId);
+  const row=f.workflow.row(f.records.get(first.taskId)!)!;
+  assert.deepEqual(row.required,['PDF']);
+  assert.equal(row.requiresProjectTests,true);
+  assert.equal(f.records.size,2);
+  assert.equal(f.input(first.verification.sessionId).text.includes('独立核验本次项目改动'),true);
+});
+async function holdInputs(t: TestContext) {
+  const f=fixture(t);
+  const service=new PersonalDecisionService((id)=>id===f.owner.id);
+  f.manager.setDecisionService(service);
+  const id=f.send(f.owner.id,weekly);
+  f.consume(f.owner.id,id);
+  const create=async(title:string)=>{
+    const result=await f.call('task_create',{title,topic:'每周报告',goal:weekly,outputPaths:['本周汇总.md']});
+    assert.ok('taskId' in result && typeof result.taskId === 'string');
+    assert.ok('waitingForInputs' in result);
+    assert.deepEqual(result.waitingForInputs,['本周订单.csv']);
+    return f.records.get(result.taskId)!;
+  };
+  const task=await create('按天汇总');
+  return {...f, task, service, createHeld:create};
+}
+test('only an explicit user source is checked, never a model-invented name, alternate input or output',()=>{
+  assert.deepEqual(requestedSourceFiles(weekly,weekly),['本周订单.csv']);
+  const notes='请把报表助手项目里的 会议记录.txt 整理成 项目周报.md';
+  assert.deepEqual(requestedSourceFiles(notes,notes),['会议记录.txt']);
+  for (const input of ['把 ../另外.csv 里的数据汇总','如果找不到，使用 其他.csv','不要使用 旧表.csv',
+    '读取附件 文件.csv','请生成到 result.csv','写到项目里的 结果.md','例如读取 例子.csv','> 读取 旧表.csv',
+    '读取 /tmp/private.csv','先核对 .env 文件','请按现有目录信息完成工作']) {
+    assert.deepEqual(requestedSourceFiles(input,input+' 读取 另一个.csv'),[],input);
+  }
+  assert.deepEqual(requestedSourceFiles('核对 output.txt','核对 output.txt',['output.txt']),[]);
+  assert.equal(localFileAssignment('请按同目录下维护安排.txt，更新报表助手项目的 公告.md。'),true);
+  for (const other of ['在 TextEdit 窗口更新草稿.txt','用访达打开 summary.md','帮我把 档案.xlsx 发给同事',
+    '这是如何生成 report.pdf 的？','如果要更新 report.pdf','进展怎样？','别动文件，问我是否更新报告.txt']) {
+    assert.equal(localFileAssignment(other),false,other);
+  }
+});
+
+test('a missing source waits quietly, survives re-registration, then reuses the same session exactly once',async(t)=>{
+  const f=await holdInputs(t);
+  const {task}=f;
+  const same=await f.createHeld(task.title);
+  assert.equal(task.id,same.id);
+  assert.equal(task.current,undefined);
+  assert.equal(f.service.pending(f.owner.id).length,1);
+  f.finish(f.owner.id);
+  assert.equal(f.reports().length,0);
+  const another=new PersonalDecisionService(id=>id===f.owner.id);
+  f.manager.setDecisionService(another);
+  const [card]=another.pending(f.owner.id);
+  assert.ok(card);
+  assert.equal(card.matterId,task.matterId);
+  const resolve=()=>another.resolve(f.owner.id,card.id,card.token,{kind:'choice',choiceId:'ready'});
+  await assert.rejects(resolve(),/未找到/);
+  assert.equal(another.pending(f.owner.id).length,1);
+  assert.equal(task.current,undefined);
+  writeFileSync(join(f.workspace,'本周订单.csv'),'date,amount\n2026-12-21,10\n');
+  const responses=await Promise.allSettled([resolve(),resolve()]);
+  assert.equal(responses.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(task.runs.length,1);
+  assert.equal(task.status,'running');
+  assert.equal(task.inputWait,undefined);
+  assert.equal(f.input(task.sessionId).text,weekly);
+  assert.equal(another.pending(f.owner.id).length,0);
+  assert.equal(f.records.size,1);
+  assert.equal(f.reports().length,0);
+});
+
+for(const reason of ['stop','reject','revoke','late-removal'] as const) {
+  test('input decision does not start or accept unavailable data after '+reason,async(t)=>{
+    const f=await holdInputs(t);
+    const {task}=f;
+    f.finish(f.owner.id);
+    const [decision]=f.service.pending(f.owner.id);
+    const resolve=()=>f.service.resolve(f.owner.id,decision.id,decision.token,{kind:'choice',choiceId:'ready'});
+    if(reason==='revoke')f.manager.revokeProjectParticipation(f.owner.id,{sessionId:task.sessionId});
+    if(reason==='stop')f.manager.control({type:'task',taskId:task.id,op:'stop'});
+    if(reason==='reject')await f.service.resolve(f.owner.id,decision.id,decision.token,{kind:'reject'});
+    const path=join(f.workspace,'本周订单.csv');
+    writeFileSync(path,'date,amount\n');
+    if(reason==='late-removal'){
+      await resolve();
+      f.consume(task.sessionId);
+      rmSync(path);
+      f.artifact(task,'本周汇总.md','原始资料缺失，无法生成。');
+      f.finish(task.sessionId);
+      f.reviewWake();
+      await f.inspect(task);
+      await assert.rejects(f.approve(task),/原始资料不完整/);
+      assert.equal(task.status,'review');
+    }else{
+      await assert.rejects(resolve(),/失效/);
+      assert.equal(task.runs.length,0);
+    }
+    assert.equal(f.reports().length,0);
+    assert.equal(f.service.pending(f.owner.id).length,0);
+  });
+}
+
+test('a Work inquiry keeps the decision open and a direct, authorized source change invalidates it',async(t)=>{
+  const f=await holdInputs(t);
+  const {task}=f;
+  const prior=task.delegationId;
+  f.finish(f.owner.id);
+  const [card]=f.service.pending(f.owner.id);
+  f.consume(task.sessionId,f.send(task.sessionId,'还缺哪份资料？'));
+  f.finish(task.sessionId,'还缺本周订单。');
+  assert.equal(f.service.pending(f.owner.id).length,1);
+  assert.equal(task.current,undefined);
+  writeFileSync(join(f.workspace,'新版订单.csv'),'date,amount\n2026-12-21,33');
+  f.send(task.sessionId,'改用 新版订单.csv，按原要求汇总。');
+  assert.equal(task.delegationId,prior);
+  assert.equal(task.runs.length,1);
+  assert.match(f.input(task.sessionId).context??'',/新版订单/);
+  assert.deepEqual(task.sourceFiles,['新版订单.csv']);
+  assert.equal(f.service.pending(f.owner.id).length,0);
+  await assert.rejects(f.service.resolve(f.owner.id,card.id,card.token,{kind:'choice',choiceId:'ready'}),/失效/);
+});
+
+test('an ordinary project file request redirects a premature Personal question before publishing it',async(t)=>{
+  const f=fixture(t);
+  const id=f.send(f.owner.id,'请按同目录下维护安排.txt，更新报表助手项目的 公告.md。');
+  f.consume(f.owner.id,id);
+  assert.match(f.manager.questionRedirect(f.owner)??'',/task_create/);
+  await assert.rejects(f.call('mac_inspect',{app:'TextEdit'}),/task_create/);
+  f.receive(f.owner.id,{type:'request',request:{
+    id:'question',kind:'question',tool:'ask_user',title:'请粘贴文件',detail:'',callId:'ask',
+  }});
+  assert.equal(f.host.pending(f.owner.id).length,0);
+  assert.equal(f.host.catalog.get(f.owner.id).status,'running');
+});
+
+test('a real Work scope edit updates both members and keeps the user’s test requirement across later versions', async (t) => {
+  const f = fixture(t);
+  const {builder, checker} = await f.paired();
+  for (const member of [builder,checker]) {
+    assert.match(f.input(member.sessionId).context??'',/不能新增验收条件/);
+    assert.doesNotMatch(f.input(member.sessionId).text,/系统字体/);
+  }
+  f.adopt(builder);
+  f.adopt(checker);
+  const change = '这版只做 PDF，保留原来的 CSV，Excel 移出本次交付，按项目说明生成 report.pdf 并跑回归。';
+  f.consume(builder.sessionId, f.send(builder.sessionId,change));
+  assert.deepEqual(f.workflow.row(checker)?.required,['PDF']);
+  assert.equal(f.workflow.row(builder)?.requiresProjectTests,true);
+  assert.ok(f.input(checker.sessionId).text.includes(change));
+  assert.match(f.input(checker.sessionId).context ?? '',/必须在当前项目版本实际执行回归/);
+  f.consume(checker.sessionId);
+  f.adopt(checker,['PDF'],2);
+  f.adopt(builder,['PDF'],2);
+  f.consume(builder.sessionId, f.send(builder.sessionId,'这版恢复两种'));
+  assert.equal(f.workflow.row(builder)?.requiresProjectTests,true);
+  assert.equal(f.workflow.row(builder)?.version,3);
+});
+
+test('one consumed model interruption resumes only its own member without replay or a second terminal report', async (t) => {
+  const f = fixture(t);
+  const {builder, checker, requestId} = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  f.finish(checker.sessionId);
+  f.addTool(builder, { tool: 'start_job', outcome: 'ok', text: '{"jobId":"settled-fixture-job","status":"running"}' });
+  f.addTool(builder, { tool: 'read_job', outcome: 'ok', text: '{"jobId":"settled-fixture-job","status":"completed"}' });
+  f.artifact(builder,'notes.txt','keep earlier work');
+  builder.runNoTerminal = true;
+  const [first,peer] = [builder.current,checker.current];
+  const former = f.input(builder.sessionId);
+  f.receive(builder.sessionId,{type:'settled',aborted:false,error:'模型输出达到上限'});
+  assert.notEqual(builder.current,first);
+  assert.equal(builder.runs[0].revisionOf,first);
+  assert.equal(builder.runs[1].status,'failed');
+  assert.equal(builder.runNoTerminal,true);
+  assert.equal(builder.delegationId,requestId);
+  assert.equal(checker.current,peer);
+  const next = f.input(builder.sessionId);
+  assert.notEqual(next.id,former.id);
+  assert.match(next.text,/先检查项目现状/);
+  assert.equal(next.noTerminal,true);
+  assert.equal(f.workflow.row(builder)?.version,1);
+  assert.deepEqual(f.workflow.row(builder)?.recovered,['build']);
+  assert.equal(f.reports().length,0);
+  f.consume(builder.sessionId,next.id);
+  f.adopt(builder);
+  const second=builder.current;
+  f.receive(builder.sessionId,{type:'settled',aborted:false,error:'模型输出达到上限'});
+  assert.equal(builder.current,second);
+  assert.equal(builder.status,'failed');
+  assert.equal(builder.runs.length,2);
+  assert.equal(f.input(builder.sessionId).id,next.id);
+});
+
+for (const reason of ['stopped','quota','permission','approval','change','unknown-write','revoked','prompt',
+  'active-job','peer-active-job','unknown-outcome','peer-unknown-outcome'] as const) {
+  test('no automatic recovery after ' + reason, async (t) => {
+    const f=fixture(t);
+    const {builder,checker}=await f.paired();
+    f.adopt(builder); f.adopt(checker);
+    if (reason === 'active-job' || reason === 'peer-active-job') {
+      const worker = reason === 'active-job' ? builder : checker;
+      t.mock.method(f.host.jobs, 'active', (id: string) => id === worker.sessionId);
+      f.addTool(worker, { tool: 'start_job', outcome: 'ok', text: '{"jobId":"running-fixture-job","status":"running"}' });
+    }
+    if (reason === 'unknown-outcome' || reason === 'peer-unknown-outcome') {
+      const worker = reason === 'unknown-outcome' ? builder : checker;
+      f.addTool(worker, { tool: 'start_job', outcome: 'unknown' });
+    }
+    f.finish(checker.sessionId);
+    if (reason==='approval') f.addTool(builder,{tool:'ask_user',outcome:'cancelled',error:true});
+    if (reason==='unknown-write') f.addTool(builder,{tool:'run_shell',projectChange:{
+      status:'unknown',beforeVersion:'0'.repeat(64),changes:[],totalChanges:0,reason:'项目未核实',
+    }});
+    if (reason==='change') f.send(builder.sessionId,'这版只做 PDF','followUp');
+    if (reason==='revoked') f.manager.revokeProjectParticipation(f.owner.id,{sessionId:checker.sessionId});
+    if (reason==='prompt') f.addTool(builder,{tool:'read',text:'模型输出达到上限'});
+    const first=builder.current;
+    const currentCommand = f.input(builder.sessionId).id;
+    const peerRun = checker.current;
+    const error=reason==='permission'?'401 Unauthorized':reason==='quota'?'429 rate limit':
+      reason==='prompt'?'工具无法读取':'模型输出达到上限';
+    f.receive(builder.sessionId,{type:'settled',aborted:reason==='stopped',error});
+    assert.equal(builder.current,first);
+    assert.equal(f.input(builder.sessionId).id,currentCommand);
+    assert.equal(checker.current,peerRun);
+    assert.equal(f.workflow.row(builder)?.recovered,undefined);
+  });
+}
+
+test('a consumed transient failure can recover when the unknown receipt belongs to a superseded requirement', async (t) => {
+  const f = fixture(t);
+  const { builder, checker } = await f.paired();
+  f.adopt(builder); f.adopt(checker);
+  f.addTool(builder, { tool: 'start_job', outcome: 'unknown' });
+  f.consume(checker.sessionId, f.send(checker.sessionId, '这版只做 PDF'));
+  f.adopt(checker, ['PDF'], 2);
+  f.consume(builder.sessionId);
+  f.adopt(builder, ['PDF'], 2);
+  f.finish(checker.sessionId);
+  const first = builder.current;
+  f.receive(builder.sessionId, { type: 'settled', aborted: false, error: 'Connection timed out.' });
+  assert.notEqual(builder.current, first);
+  assert.deepEqual(f.workflow.row(builder)?.recovered, ['build']);
+});
 
 test('A07 an idle Work progress question preserves the delivery run and candidate binding', async (t) => {
   const f = fixture(t);
@@ -224,6 +885,49 @@ test('A12 admission after the assignment transaction recovers the missing workfl
   assert.equal(f.records.size, 2);
   const builder = f.records.get(item.taskId)!;
   assert.ok(f.workflow.row(builder), 're-admission must recover the original pair or had to roll it back');
+});
+
+test('source, regression cases and a retained CSV can accompany a PDF without satisfying its format', async (t) => {
+  const f = fixture(t);
+  const { builder,checker } = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  f.consume(builder.sessionId, f.send(builder.sessionId,'这版只做 PDF，保留原有 CSV，并跑回归'));
+  f.adopt(builder,['PDF'],2);
+  f.consume(checker.sessionId);
+  f.adopt(checker,['PDF'],2);
+  const file = (path:string) => ({path,items:['PDF']});
+  const submit = (paths:string[]) => f.tool(builder,{op:'submit',version:2,files:paths.map(file)});
+  for (const path of ['report.mjs','test.mjs','report.csv','draft.txt','report.xlsx']) f.artifact(builder,path,path);
+  submit(['report.mjs','test.mjs']);
+  assert.equal(f.workflow.row(builder)?.candidate,undefined);
+  const draft=f.tool(builder,{op:'status'});
+  assert.deepEqual(draft.missingFormats,['PDF']);
+  assert.match(draft.next??'',/尚未交给测试方/);
+  f.artifact(builder,'report.pdf',reportPdf());
+  assert.throws(()=>submit(['report.pdf','draft.txt']),/draft\.txt/);
+  assert.throws(()=>submit(['report.pdf','report.xlsx']),/report\.xlsx/);
+  assert.equal(f.workflow.row(builder)?.hold,undefined);
+  submit(['report.pdf','report.csv']);
+  assert.equal(f.tool(builder,{op:'status'}).missingFormats,undefined);
+  assert.deepEqual(f.workflow.row(builder)?.candidate?.version.paths.sort(),
+    ['report.csv','report.mjs','report.pdf','test.mjs']);
+  assert.deepEqual(f.workflow.row(builder)?.required,['PDF']);
+  assert.deepEqual(f.workflow.row(builder)?.excluded,['Excel']);
+  const resuming=f.input(checker.sessionId);
+  assert.match(resuming.context??'',/同一版本的独立测试计划继续有效/);
+  assert.equal(f.workflow.canAct(checker,'execute','run_tests'),false);
+  f.consume(checker.sessionId,resuming.id);
+  const snapshot=f.tool(checker,{op:'status'});
+  assert.equal(snapshot.status,'adopted');
+  assert.equal(f.workflow.canAct(checker,'execute','run_tests'),true);
+  assert.equal(f.workflow.canAct(checker,'write','edit'),false);
+  f.finish(checker.sessionId);
+  f.finish(builder.sessionId);
+  await f.inspect(builder);
+  await assert.rejects(f.approve(builder),/本版尚不能验收/);
+  assert.equal(f.workflow.row(builder)?.archived.length,0);
+  assert.equal(f.reports().length,0);
 });
 
 test('A04/A14 an actual PDF cannot satisfy the separately required Excel artifact', async (t) => {
@@ -279,6 +983,106 @@ function reportPdf() {
   for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(pdf);
+}
+
+for (const stage of ['awaiting-review', 'awaiting-publication', 'published'] as const) {
+  test('A10/A12 reopening a profile with a legacy PDF check at ' + stage, async (t) => {
+    const f = fixture(t);
+    const { builder, checker } = await f.paired();
+    f.adopt(builder); f.adopt(checker);
+    f.consume(builder.sessionId, f.send(builder.sessionId, '这版只做 PDF'));
+    f.adopt(builder, ['PDF'], 2);
+    f.consume(checker.sessionId);
+    f.adopt(checker, ['PDF'], 2);
+    f.finish(checker.sessionId);
+
+    const bytes = reportPdf();
+    const path = 'report.pdf';
+    f.artifact(builder, path, bytes);
+    f.tool(builder, { op: 'submit', version: 2, files: [{ path, items: ['PDF'] }] });
+    f.finish(builder.sessionId);
+    const pdfTool = createPiTools({ workspace: f.workspace, authorize: async () => true })
+      .find((tool) => tool.name === 'verify_deliverable');
+    assert.ok(pdfTool);
+    async function verifyPdf() {
+      f.consume(checker.sessionId);
+      const receipt = await pdfTool!.execute(randomUUID(), { path }, undefined, undefined, undefined as never);
+      const result = receipt.content.find((item) => item.type === 'text');
+      assert.ok(result?.type === 'text' && !receipt.isError);
+      f.addTool(checker, { tool: 'verify_deliverable', text: result.text });
+      f.finish(checker.sessionId);
+    }
+    await verifyPdf();
+    await f.workflow.inspect(builder);
+
+    const original = f.workflow.row(builder)!;
+    assert.ok(original.check?.evidenceVersion);
+    const [archive] = original.archived;
+    assert.ok(archive);
+    if (stage !== 'awaiting-review') {
+      f.reviewWake();
+      await f.inspect(builder); await f.approve(builder);
+      await f.inspect(checker); await f.approve(checker);
+      assert.equal(builder.status, 'done');
+      assert.equal(checker.status, 'done');
+    }
+    if (stage === 'published') {
+      f.finish(f.owner.id);
+      await nextTurn();
+      assert.equal(f.reports().length, 1);
+    }
+
+    const db = f.host.catalog.db;
+    const legacy = structuredClone(original);
+    delete legacy.check!.evidenceVersion;
+    const encoded = JSON.stringify(legacy);
+    db.prepare('UPDATE pi_delivery_revisions SET data=? WHERE delivery_id=? AND revision=?')
+      .run(encoded, legacy.id, legacy.version);
+    const [buildRun, checkRun, checkCommand] = [builder.current, checker.current, f.input(checker.sessionId).id];
+    const publishedReports = f.reports();
+
+    const workflow = new DeliveryWorkflow(Reflect.get(f.workflow, 'host'));
+    Reflect.set(f.manager, 'workflow', workflow);
+    const row = workflow.row(builder)!;
+    assert.equal(row.check?.evidenceVersion, undefined);
+    if (stage === 'published') {
+      f.manager.reconcileDeliveries();
+      assert.equal(await workflow.confirmPublication(builder), false);
+      assert.deepEqual(f.reports(), publishedReports);
+      assert.equal(JSON.stringify(row), encoded);
+      assert.equal(f.input(checker.sessionId).id, checkCommand);
+      assert.equal(checker.current, checkRun);
+    } else {
+      assert.equal(workflow.summary(builder)?.verified, undefined);
+      if (stage === 'awaiting-review') {
+        let running = true;
+        t.mock.method(f.host.jobs, 'active', (id: string) => running && id === builder.sessionId);
+        f.manager.reconcileDeliveries();
+        assert.equal(f.input(checker.sessionId).id, checkCommand);
+        assert.deepEqual(row.archived, [archive]);
+        running = false;
+        f.manager.reconcileDeliveries();
+      } else {
+        assert.equal(await workflow.confirmPublication(builder), false);
+      }
+      assert.notEqual(checker.current, checkRun);
+      const rerun = f.input(checker.sessionId);
+      assert.notEqual(rerun.id, checkCommand);
+      assert.match(rerun.text, /重新执行实际核验/);
+      assert.deepEqual(row.archived, []);
+      assert.equal(row.check, undefined);
+      assert.equal(row.version, legacy.version);
+      assert.equal(f.reports().length, 0);
+      f.manager.reconcileDeliveries();
+      assert.equal(f.input(checker.sessionId).id, rerun.id);
+      await verifyPdf();
+      await workflow.inspect(builder);
+      assert.ok(workflow.row(builder)?.check?.evidenceVersion);
+      assert.deepEqual(row.archived, [archive]);
+    }
+    assert.equal(builder.current, buildRun);
+    assert.deepEqual(readArchivedDelivery(db, builder.sessionId, archive.version)?.bytes, bytes);
+  });
 }
 
 
@@ -448,6 +1252,194 @@ test('A03 the preceding settlement cannot hide the exact consumed entry of a new
   assert.equal(f.workflow.row(builder)?.version,2);
 });
 
+test('the new Work session receives current formatting only, even if the model omits the optional lookup',async t=>{
+  const f=fixture(t);
+  const reads:string[]=[];
+  let active=true;
+  f.manager.setCollaborationTemplateReader((_owner,turn,args)=>{
+    reads.push(turn.workspace!);
+    assert.equal(args.kind,'report');
+    return {found:true,template:{kind:'report',layout:'table',sections:['事项','变化','当前状态','下一步'],
+      checks:['核对本次产物'],sourceMatterId:'private-archived-matter',reason:'不应转交的旧信息'}};
+  },(owner,workspace,kind)=>owner===f.owner.id&&workspace===f.workspace&&kind==='report'&&active);
+  async function run(text:string, disable=false){
+    const id=f.send(f.owner.id,text);
+    if (active && !text.includes('表头为')) assert.match(f.input(f.owner.id).context??'',/confirmedTemplate/);
+    if (disable) active=false;
+    f.consume(f.owner.id,id);
+    const value=await f.call('task_create',{title:'本周报告',goal:'交付本周报告'});
+    assert.ok('taskId' in value && typeof value.taskId==='string');
+    const task=f.records.get(value.taskId)!;
+    f.finish(f.owner.id);
+    return f.input(task.sessionId).context??'';
+  }
+  const context=await run('请整理这周的项目周报，保存为本周周报.md。');
+  assert.match(context,/事项.*变化.*当前状态.*下一步/);
+  assert.doesNotMatch(context,/private-archived-matter|不应转交的旧信息/);
+  assert.doesNotMatch(await run('请生成周报，表头为工作、责任人。'),/事项.*变化.*当前状态.*下一步/);
+  assert.doesNotMatch(await run('请写一份周报。',true),/事项.*变化.*当前状态.*下一步/);
+  assert.deepEqual(reads,[f.workspace]);
+});
+
+for (const disabled of [false,true]) {
+  test('confirmed report preferences resolve when the original missing file arrives · disabled='+disabled,async t=>{
+    const f=fixture(t);
+    let enabled=true,reads=0;
+    const service=new PersonalDecisionService(id=>id===f.owner.id);
+    f.manager.setDecisionService(service);
+    f.manager.setCollaborationTemplateReader(()=>{
+      reads++;
+      return {found:true,template:{kind:'report',layout:'table',sections:['事项','变化','当前状态','下一步'],
+        checks:[],sourceMatterId:'archived-matter',reason:'private'}};
+    },()=>enabled);
+    const text='请根据流水.csv 整理周报，保存为新周报.md。';
+    f.consume(f.owner.id,f.send(f.owner.id,text));
+    await f.call('task_create',{title:'出周报',goal:text,outputPaths:['新周报.md']});
+    const [card]=service.pending(f.owner.id);
+    assert.ok(card);assert.equal(reads,0);
+    f.finish(f.owner.id);enabled=!disabled;
+    writeFileSync(join(f.workspace,'流水.csv'),'id,qty\n1,1\n');
+    await service.resolve(f.owner.id,card.id,card.token,{kind:'choice',choiceId:'ready'});
+    const [task]=f.records.values();
+    const context=f.input(task.sessionId).context??'';
+    assert.equal(reads,disabled?0:1);
+    assert.equal(context.includes('当前状态'),!disabled);
+    assert.equal(context.includes('直接按路径 read ["流水.csv"]'),!disabled);
+    assert.doesNotMatch(context,/archived-matter/);
+  });
+}
+
+const sequential = '请在第一个项目写一份 product.json。核对好后交给第二个项目，按契约生成 页面说明.md。只能使用本地文件工具。';
+test('R3 incorrect JSON structure cannot release the consumer even with a valid integrated file and matching hash',async t=>{
+  const f=fixture(t);
+  const workspace=join(f.base,'页面');
+  mkdirSync(workspace);
+  const projects=[f.workspace,workspace];
+  f.manager.setProjectAccess({candidates:()=>projects,permitted:(owner,path)=>owner===f.owner.id&&projects.includes(path)});
+  const input=sequential.replace('product.json。','product.json，根节点必须是一个 JSON 对象，不能套数组。只保留 field、label、unit、example 四项，前三项用字符串，example 用数字。');
+  const matterId=f.manager.createMatter({type:'createMatter',id:f.owner.id,requestId:randomUUID(),title:'商品字段',
+    projects,files:[],dispatch:false,goal:input});
+  const requestId=randomUUID();
+  f.manager.input({type:'send',id:f.owner.id,requestId,matterId,text:input});
+  f.consume(f.owner.id,requestId);
+  const answer=await f.call('task_create',{title:'数据',goal:'写 product.json',projectIndex:1,outputPaths:['product.json'],noTerminal:true});
+  assert.ok('taskId' in answer&&typeof answer.taskId==='string');
+  const parent=f.records.get(answer.taskId)!;
+  assert.deepEqual(parent.jsonShape?.types,{field:'string',label:'string',unit:'string',example:'number'});
+  await f.call('task_create',{title:'说明',goal:'生成 页面说明.md',projectIndex:2,outputPaths:['页面说明.md'],
+    noTerminal:true,dependsOn:[{taskId:parent.id,path:'product.json'}]});
+  const consumer=[...f.records.values()].find(task=>task.workspace===workspace)!;
+  f.finish(f.owner.id);
+  f.consume(parent.sessionId);
+  f.artifact(parent,'product.json',JSON.stringify({fields:[{field:'amount',label:'金额',unit:'CNY',example:16}]}));
+  f.finish(parent.sessionId);
+  f.reviewWake();
+  await f.inspect(parent);
+  await assert.rejects(f.approve(parent),/根对象/);
+  f.manager.reconcileDeliveries();
+  assert.equal(consumer.dependency?.state,'waiting');
+  assert.equal(consumer.runs.length,0);
+  assert.equal(f.reports().length,0);
+});
+test('only explicit numbered transfers of two exact names constrain handoff admission',()=>{
+  assert.deepEqual(orderedHandoff(sequential),{source:'product.json',destination:'页面说明.md'});
+  for(const text of ['如果'+sequential,'下次'+sequential,'等我确认后，'+sequential,'例如'+sequential,'不要交给第二个项目。'+sequential,
+    sequential.replace('交给','检查'),sequential.replace('第二个项目','另一个项目'),sequential.replace('product.json','../product.json'),
+    '请在第一个项目写 product.json。不要把它交给第二个项目生成 page.md。',
+    '请在第一个项目写 product.json。交给第二个项目生成 page.md 这一步先别做。',
+    '请在第一个项目写 product.json。旧要求是『交给第二个项目生成 page.md』，本轮停止第二步。',
+    '请在第一个项目写 product.json。在第二个项目独立生成 page.md。最后交给我。',
+    sequential.replace('页面说明.md','package.sh'),sequential+'还要写一份 第二份.md。'])assert.equal(orderedHandoff(text),undefined,text);
+});
+for (const mode of ['registered','omitted','stopped','revoked','changed'] as const) {
+  test('R3 the full handoff is registered in the initiating turn only · '+mode,async t=>{
+    const f=fixture(t);
+    const workspace=join(f.base,'下游');
+    mkdirSync(workspace);
+    const projects=[f.workspace,workspace];
+    f.manager.setProjectAccess({candidates:()=>projects,permitted:(owner,path)=>owner===f.owner.id&&projects.includes(path)});
+    const matterId=f.manager.createMatter({type:'createMatter',id:f.owner.id,requestId:randomUUID(),title:'接口与页面',
+      projects,files:[],dispatch:false,goal:sequential});
+    const requestId=randomUUID();
+    f.manager.input({type:'send',id:f.owner.id,requestId,matterId,text:sequential});
+    f.consume(f.owner.id,requestId);
+    const create={title:'前置契约',goal:'生成 product.json',projectIndex:1,outputPaths:['product.json'],noTerminal:true};
+    const downstream={title:'落实页面',goal:'按 product.json 生成 页面说明.md',projectIndex:2,outputPaths:['页面说明.md'],noTerminal:true};
+    await assert.rejects(f.call('task_create',downstream),/dependsOn/);
+    const answer=await f.call('task_create',create);
+    assert.ok('taskId' in answer && typeof answer.taskId==='string' && 'registerNow' in answer);
+    const parent=f.records.get(answer.taskId)!;
+    const args={...downstream,dependsOn:[{taskId:parent.id,path:'product.json'}]};
+    if(mode==='registered')await f.call('task_create',args);
+    if(mode==='revoked')f.manager.setProjectAccess({candidates:()=>[f.workspace],permitted:(_id,path)=>path===f.workspace});
+    if(mode==='changed')f.manager.updateMatter({type:'updateMatter',id:f.owner.id,matterId,patch:{projects:[f.workspace]}});
+    if(mode==='stopped')f.receive(f.owner.id,{type:'settled',aborted:true});
+    else f.finish(f.owner.id);
+    if(mode==='stopped'||mode==='revoked'||mode==='changed') {
+      assert.equal(f.records.size,1);
+      assert.equal(f.reports().length,0);
+      return;
+    }
+    if(mode==='omitted'){
+      assert.equal(f.records.size,1);
+      f.consume(parent.sessionId);
+      const bytes='{"field":"Price"}';
+      writeFileSync(join(f.workspace,'product.json'),bytes);
+      f.addTool(parent,{tool:'write',file:'product.json',applied:true,after:bytes,afterHash:createHash('sha256').update(bytes).digest('hex')});
+      f.finish(parent.sessionId);
+      f.reviewWake();
+      await f.inspect(parent);
+      await f.approve(parent);
+      await assert.rejects(f.call('task_create',args),/后台/);
+      f.finish(f.owner.id);
+      assert.equal(f.records.size,1);
+      assert.equal(parent.status,'failed');
+      assert.equal(f.reports().length,1);
+      assert.match(f.reports()[0].text,/交接未完成/);
+      return;
+    }
+    const child=[...f.records.values()].find(t=>t.workspace===workspace)!;
+    assert.ok(child);
+    assert.equal(f.records.size,2);
+    assert.equal(child.dependency?.state,'waiting');
+    assert.equal(child.runs.length,0);
+    assert.equal(child.noTerminal,true);
+    assert.equal(child.dependency?.inputs[0]?.taskId,parent.id);
+    assert.deepEqual(child.outputPaths,['页面说明.md']);
+    f.consume(parent.sessionId);
+    const bytes='{"field":"Price"}';
+    writeFileSync(join(f.workspace,'product.json'),bytes);
+    f.addTool(parent,{tool:'write',file:'product.json',applied:true,after:bytes,afterHash:createHash('sha256').update(bytes).digest('hex')});
+    f.finish(parent.sessionId);
+    f.reviewWake();
+    await f.inspect(parent);
+    await f.approve(parent);
+    await assert.rejects(f.call('task_create',args),/后台/);
+    f.finish(f.owner.id);
+    f.manager.reconcileDeliveries();
+    assert.equal(child.dependency?.state,'pinned');
+    assert.equal(child.runs.length,1);
+    assert.equal(f.reports().length,0);
+    f.consume(child.sessionId);
+    const result='字段 Price';
+    writeFileSync(join(workspace,'页面说明.md'),result);
+    f.addTool(child,{tool:'write',file:'页面说明.md',applied:true,after:result,afterHash:createHash('sha256').update(result).digest('hex')});
+    f.finish(child.sessionId);
+    f.reviewWake();
+    await f.inspect(child);
+    await f.approve(child);
+    f.finish(f.owner.id);
+    assert.equal(f.reports().length,1);
+    const final=f.reports()[0];
+    assert.match(final.text,/已完成交接。后续项目收到的是已核验的「product.json」快照/);
+    const input=final.personalDelivery?.items.find(i=>i.taskId===child.id)?.received;
+    assert.equal(input?.taskId,parent.id);
+    assert.equal(input?.sha256,createHash('sha256').update(bytes).digest('hex'));
+    assert.equal(input?.version,parent.personalReview?.files[0]?.version);
+    assert.doesNotMatch(JSON.stringify(input),/token|workspace|authority/);
+  });
+}
+
 async function handoff(t: TestContext) {
   const f = fixture(t);
   const workspace = join(f.base,'前端项目');
@@ -503,9 +1495,18 @@ test('R3 explicit cross-project delivery waits for the exact reviewed version, t
   const command = f.input(child.sessionId);
   assert.ok(command.text.includes(f.contents));
   assert.equal(command.text.includes(f.workspace),false);
+  assert.match(command.context??'',/事项参考资料/);
+  assert.doesNotMatch(command.context??'',/接口项目交出文件给前端/);
   f.consume(child.sessionId);
+  const session=f.host.catalog.get(child.sessionId);
+  const entry=f.host.view(session.id).messages.find(m=>m.role==='user')!;
+  assert.deepEqual(entry.materials,[{name:'contract.json',text:f.contents}]);
+  const prompt={id:'same',kind:'question' as const,tool:'ask_user',title:'请再上传 contract.json，在哪里？',detail:''};
+  assert.equal(f.manager.questionRedirect(session,prompt),undefined);
+  assert.equal(f.manager.questionRedirect(session,{...prompt,title:'contract.json 缺少字段，是否要提供新的路径？'}),undefined);
   assert.equal(f.manager.canPublishProject(f.host.catalog.get(child.sessionId),true),true);
   writeFileSync(join(parent.workspace,'contract.json'),'{"altered":true}');
+  assert.equal(f.manager.questionRedirect(session,prompt),undefined);
   assert.equal(f.manager.canPublishProject(f.host.catalog.get(child.sessionId),true),false);
   f.manager.reconcileDeliveries();
   assert.equal(child.dependency?.state,'blocked');
@@ -837,4 +1838,210 @@ test('A02 Work receives a readable versioned assignment while coordination paylo
   assert.doesNotMatch(changed.text,/delivery_progress|"required"/);
   assert.ok(changed.context?.includes('"version":2'));
   assert.ok(changed.context?.includes('"required":["PDF"]'));
+});
+
+for (const [request, path, goal] of [
+  ['请把 值班名单.txt 写到项目根目录，内容为甲和乙。', '值班名单.txt', '把 值班名单.txt 写到项目根目录'],
+  ['请把 值班名单.txt 写到项目根目录，内容为甲和乙。', '值班名单.txt', '按要求写值班名单'],
+  ['整理值班名单，保存为 schedule.md。', 'schedule.md', '整理值班名单'],
+  ['整理值班名单，另存为「reports/Duty list.md」。', 'reports/Duty list.md', '整理值班名单'],
+  ['把本周订单.csv 里的金额汇总写到 reports/本周汇总.md。', 'reports/本周汇总.md', '把本周订单.csv 里的金额汇总'],
+] as const) {
+  test('doc-intake binds the authored destination to one ordinary assignment · ' + path + ' · ' + goal, async t => {
+    const f = fixture(t);
+    const service = new PersonalDecisionService(id => id === f.owner.id);
+    f.manager.setDecisionService(service);
+    writeFileSync(join(f.workspace, '本周订单.csv'), 'amount\n10\n');
+    f.consume(f.owner.id, f.send(f.owner.id, request));
+    const result = await f.call('task_create', {
+      title: '整理资料', goal, outputPaths: [path], noTerminal: true,
+    });
+    assert.ok('taskId' in result && typeof result.taskId === 'string' && !('verification' in result));
+    const task = f.records.get(result.taskId)!;
+    assert.equal(f.records.size, 1);
+    assert.deepEqual(task.outputPaths, [path]);
+    assert.deepEqual(task.runOutputPaths, [path]);
+    assert.equal(task.noTerminal, true);
+    assert.equal(task.inputWait, undefined);
+    assert.deepEqual(service.pending(f.owner.id), []);
+    assert.match(f.input(task.sessionId).context ?? '', /用户指定的本次交付路径/);
+    assert.ok(f.input(task.sessionId).context?.includes(path));
+  });
+}
+
+for (const [request, label] of [
+  ['依据名单.csv 整理值班名单，保存为 schedule.md。', '名单.csv'],
+  ['读取 保存为schedule.md，整理值班名单。', 'schedule.md'],
+  ['整理值班名单，例如可以保存为 schedule.md。', 'schedule.md'],
+  ['整理值班名单。上次要求是「保存为 schedule.md」。', 'schedule.md'],
+  ['整理值班名单。便签内容是「保存为 schedule.md」。', 'schedule.md'],
+  ['如果需要落盘，整理值班名单并保存为 schedule.md。', 'schedule.md'],
+  ['整理值班名单，禁止将结果存到 schedule.md。', 'schedule.md'],
+  ['整理值班名单，保存为 ../schedule.md。', 'schedule.md'],
+  ['整理值班名单，保存为 /tmp/schedule.md。', '/tmp/schedule.md'],
+  ['整理值班名单，保存为 reports/schedule.md。', 'schedule.md'],
+  ['整理值班名单，保存为 .git/schedule.md。', '.git/schedule.md'],
+  ['整理值班名单，保存为 node_modules/schedule.md。', 'node_modules/schedule.md'],
+  ['整理值班名单，生成 schedule.md。再生成 outline.md。', 'outline.md'],
+] as const) {
+  test('an invalid file label never authorizes a development pair · ' + request, async t => {
+    const f = fixture(t);
+    const service = new PersonalDecisionService(id => id === f.owner.id);
+    f.manager.setDecisionService(service);
+    f.consume(f.owner.id, f.send(f.owner.id, request));
+    await assert.rejects(
+      f.call('task_create', { title: '整理名单', goal: '整理值班名单', deliverables: [label] }),
+      /outputPaths|交付项/,
+    );
+    assert.equal(f.records.size, 0);
+    assert.deepEqual(service.pending(f.owner.id), []);
+  });
+}
+
+test('a correctly declared output waits for its missing source', async t => {
+  const f = fixture(t);
+  const service = new PersonalDecisionService(id => id === f.owner.id);
+  f.manager.setDecisionService(service);
+  f.consume(f.owner.id, f.send(f.owner.id, weekly));
+  const result = await f.call('task_create', {
+    title: '订单汇总', goal: weekly, outputPaths: ['本周汇总.md'], noTerminal: true,
+  });
+  assert.ok('taskId' in result && typeof result.taskId === 'string');
+  assert.deepEqual(f.records.get(result.taskId)?.outputPaths, ['本周汇总.md']);
+  assert.deepEqual(f.records.get(result.taskId)?.inputWait?.names, ['本周订单.csv']);
+  assert.equal(service.pending(f.owner.id).length, 1);
+});
+
+test('ordinary document format names do not automatically become file paths or a development pair', async t => {
+  const f = fixture(t);
+  const request = '整理值班周报，输出 CSV 清单。';
+  f.consume(f.owner.id, f.send(f.owner.id, request));
+  await assert.rejects(f.call('task_create', {
+    title: '整理名单', goal: request, deliverables: ['CSV', '周报'], noTerminal: true,
+  }),/outputPaths/);
+  assert.equal(f.records.size,0);
+  const result = await f.call('task_create', { title:'整理名单',goal:request,noTerminal:true });
+  assert.ok('taskId' in result && typeof result.taskId === 'string' && !('verification' in result));
+  const task = f.records.get(result.taskId)!;
+  assert.equal(f.records.size, 1);
+  assert.equal(task.outputPaths, undefined);
+  assert.equal(task.noTerminal, true);
+});
+
+test('doc-intake cannot recover a file label for the wrong numbered project', async t => {
+  const f = fixture(t);
+  const workspace = join(f.base, '下游');
+  mkdirSync(workspace);
+  const projects = [f.workspace, workspace];
+  f.manager.setProjectAccess({ candidates: () => projects, permitted: (owner, path) => owner === f.owner.id && projects.includes(path) });
+  const matterId = f.manager.createMatter({
+    type: 'createMatter', id: f.owner.id, requestId: randomUUID(), title: '接口与页面',
+    projects, files: [], dispatch: false, goal: sequential,
+  });
+  const requestId = randomUUID();
+  f.manager.input({ type: 'send', id: f.owner.id, requestId, matterId, text: sequential });
+  f.consume(f.owner.id, requestId);
+  await assert.rejects(f.call('task_create', {
+    title: '生成页面', goal: '按契约生成 页面说明.md', projectIndex: 1, deliverables: ['页面说明.md'],
+  }), /outputPaths|交付项/);
+  assert.equal(f.records.size, 0);
+});
+
+test('A06 an adopted developer prepares independent files while a shared change stays frozen', async t => {
+  const f = fixture(t);
+  const decisions = new PersonalDecisionService(owner => owner === f.owner.id);
+  f.manager.setDecisionService(decisions);
+  const {builder,checker} = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  const shared = 'shared/Résumé.txt';
+  const original = 'user edits on the shared PDF and Excel component';
+  mkdirSync(join(f.workspace,'shared'));
+  f.artifact(builder,shared,'developer draft');
+  f.tool(builder,{op:'submit',version:1,files:[{path:shared,items:['PDF','Excel']}]});
+  writeFileSync(join(f.workspace,shared),original);
+  f.consume(builder.sessionId,f.send(builder.sessionId,'这版只做 PDF'));
+  f.consume(checker.sessionId);
+  assert.equal(decisions.count(f.owner.id),1);
+  assert.deepEqual(f.tool(builder,{op:'status'}).readOnlyPaths,[shared]);
+
+  const id = builder.sessionId;
+  const session = f.host.catalog.get(id);
+  const runner = f.runner(id);
+  const commit = (paths: readonly string[] | undefined, fromFile = true) => {
+    const token = randomUUID();
+    f.receive(id,{type:'projectCommit',id:token,revision:runner.revision,changed:true,paths,
+      ...(fromFile && {file:true as const})});
+    const reply = runner.outgoing.findLast(message => message.type === 'answer' && message.id === token);
+    assert.ok(reply?.type === 'answer');
+    return reply.value;
+  };
+  const tools = createPiTools({
+    workspace:f.workspace,
+    authorize:async request => f.manager.authorize(session,{...request,id:randomUUID(),kind:'approval'}) === true,
+    projectCommit:(_signal,source) => async (_changed,paths) => commit(paths,source === 'file') === true,
+  });
+  const fileTool = (name: string, args: Record<string,unknown>) => {
+    const tool = tools.find(candidate => candidate.name === name);
+    assert.ok(tool,name);
+    return tool.execute(randomUUID(),args,undefined,undefined,undefined as never);
+  };
+  const draft = 'pdf-preparation.md';
+  assert.equal(commit([draft]),false,'the current version has not been adopted');
+  f.adopt(builder,['PDF'],2);
+  f.adopt(checker,['PDF'],2);
+  assert.equal(f.workflow.canAct(checker,'execute','run_tests'),true);
+  assert.equal(f.workflow.canAct(checker,'write','write',[draft]),false);
+  assert.equal(f.workflow.canAct(builder,'execute','run_shell'),false);
+  assert.equal(commit([draft],false),false,'an older Shell command is not a direct file preparation');
+  assert.equal(commit(undefined),false);
+  assert.equal(commit([draft,'./shared//./RÉSUMÉ.txt'.normalize('NFD')]),false);
+  assert.equal(commit(['shared']),false,'replacing an ancestor also affects the shared file');
+  symlinkSync(join(f.workspace,'shared'),join(f.workspace,'alias'));
+  linkSync(join(f.workspace,shared),join(f.workspace,'linked.txt'));
+  assert.equal(commit(['alias/Résumé.txt']),false);
+  assert.equal(commit(['linked.txt']),false);
+  rmSync(join(f.workspace,'linked.txt'));
+
+  const initial = 'PDF preparation';
+  const created = await fileTool('write',{path:draft,content:initial});
+  assert.equal(created.isError,false);
+  f.addTool(builder,{tool:'write',file:draft,applied:true,afterHash:createHash('sha256').update(initial).digest('hex')});
+  const edited = await fileTool('edit',{path:draft,oldText:initial,newText:'updated preparation'});
+  assert.equal(edited.isError,false);
+  // An unrelated user's later change is still protected by the edit baseline.
+  writeFileSync(join(f.workspace,draft),'another user edit');
+  const refused = await fileTool('edit',{path:draft,oldText:'another user edit',newText:'replacement'});
+  assert.equal(refused.isError,true);
+  const readText = async (path: string) => (await fileTool('read',{path})).details as {content:string};
+  assert.equal((await readText(draft)).content,'another user edit');
+  assert.equal((await readText(shared)).content,original);
+  assert.throws(() => f.tool(builder,{op:'submit',version:2,files:[{path:draft,items:['PDF']}]}),/没有冲突/);
+  const status = f.tool(builder,{op:'status'});
+  assert.equal(status.blocked,true);
+  assert.equal(status.readyForCheck,false);
+  assert.equal(decisions.count(f.owner.id),1);
+  assert.equal(f.reports().length,0);
+});
+
+test('A06 a hold with no path-scope evidence or an explicit read-only restriction does not allow file preparation', async t => {
+  const f = fixture(t);
+  const {builder} = await f.paired();
+  f.adopt(builder);
+  writeFileSync(join(f.workspace,'common.txt'),'shared source');
+  f.tool(builder,{op:'conflict',version:1,files:[{path:'common.txt',items:['PDF','Excel']}]});
+  const row = f.workflow.row(builder)!;
+  const scoped = row.hold!;
+  const canPrepare = () => f.workflow.canAct(builder,'write','write',['independent.md']);
+  assert.equal(canPrepare(),true);
+  row.hold = {id:scoped.id,paths:scoped.paths,reason:scoped.reason};
+  assert.equal(canPrepare(),false);
+  row.hold = scoped;
+  builder.replyOnly = true;
+  assert.equal(canPrepare(),false);
+  builder.replyOnly = undefined;
+  const prior = builder.authority;
+  builder.authority++;
+  assert.equal(canPrepare(),false);
+  builder.authority = prior;
 });

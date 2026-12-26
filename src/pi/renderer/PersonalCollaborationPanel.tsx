@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   collaborationKinds,
   collaborationLayouts,
+  collaborationSectionLimits,
+  isCollaborationSections,
   type CollaborationKind,
   type CollaborationLayout,
   type CollaborationRequest,
@@ -16,7 +18,7 @@ type Props = {
   ownerId: string;
   onOpenMatter(itemId: string): void;
 };
-type Format = Pick<CollaborationTemplate, 'layout' | 'verify'>;
+type Format = Pick<CollaborationTemplate, 'layout' | 'verify' | 'sections'>;
 const defaultFormat: Format = { layout: 'summary-first', verify: true };
 
 function TemplateForm({
@@ -36,9 +38,18 @@ function TemplateForm({
 }) {
   const [layout, setLayout] = useState(format.layout);
   const [verify, setVerify] = useState(format.verify);
+  const [sectionText, setSectionText] = useState(format.sections?.join('\n') ?? '');
+  const [sectionError, setSectionError] = useState(false);
+  const sectionHelp = useId();
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!busy && !disabled) save({ layout, verify });
+    if (busy || disabled) return;
+    const sections = sectionText.split('\n').map((label) => label.trim()).filter(Boolean);
+    if (sections.length && !isCollaborationSections(sections)) {
+      setSectionError(true);
+      return;
+    }
+    save({ layout, verify, ...(sections.length && { sections }) });
   };
   return (
     <form className="pi-collaboration-form" onSubmit={submit}>
@@ -49,6 +60,18 @@ function TemplateForm({
           {Object.entries(collaborationLayouts).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>
+      <label>
+        自定义栏目
+        <textarea rows={4} value={sectionText} disabled={busy} aria-describedby={sectionHelp} aria-invalid={sectionError}
+          onChange={(event) => {
+            setSectionText(event.target.value);
+            setSectionError(false);
+          }} />
+      </label>
+      <p className="pi-board-hint" id={sectionHelp}>
+        每行一个中英文标题，最多 {collaborationSectionLimits.count} 个，每个最多 {collaborationSectionLimits.characters} 个字符。留空使用默认栏目。
+      </p>
+      {sectionError && <p className="pi-board-error" role="alert">请检查栏目名，填写互不重复的简短标题。</p>}
       <label className="pi-collaboration-check">
         <input type="checkbox" checked={verify} onChange={(event) => setVerify(event.target.checked)} />
         复用核验步骤
@@ -170,6 +193,7 @@ function CollaborationContent({ ownerId, onOpenMatter }: Props) {
               {view.templates.map((template) => (
                 <div key={template.id} className="pi-collaboration-card">
                   <strong>{collaborationKinds[template.kind]} · {collaborationLayouts[template.layout]} · {template.enabled ? '已启用' : '已停用'}</strong>
+                  {template.sections && <p className="pi-board-hint">栏目顺序 {template.sections.join(' → ')}</p>}
                   <div className="pi-collaboration-source">{template.source.workspace}</div>
                   <div>{template.source.executionTitle} · {template.source.role}{template.source.deliveryVersion !== undefined && ' · 交付第 ' + template.source.deliveryVersion + ' 版'}{template.source.at !== undefined && ' · ' + formatDeskTime(template.source.at)}</div>
                   <div className="pi-board-toolbar">

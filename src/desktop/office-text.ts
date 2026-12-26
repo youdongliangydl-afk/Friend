@@ -566,7 +566,7 @@ function resolveWorkbookTarget(files: Unzipped, target: string): string | undefi
   return undefined;
 }
 
-function xlsxExtraction(bytes: Uint8Array) {
+function xlsxExtraction(bytes: Uint8Array, preview = false) {
   const files = readZip(
     bytes,
     (name) =>
@@ -602,10 +602,16 @@ function xlsxExtraction(bytes: Uint8Array) {
   }
   if (!ordered.length) throw new Error('Excel 文档没有可提取的工作表');
   let hasText = false;
+  let previewRows: string | undefined;
   const sheets = ordered.map(({ name, path, hidden }) => {
     const xml = readXml(files, path) ?? '';
     const rows = worksheetRows(xml, shared, dateFormats, date1904);
     if (rows.length) hasText = true;
+    if (preview && !hidden && previewRows===undefined) {
+      const head=rows.slice(0,12).join('\n');
+      previewRows='首个非隐藏工作表的非空行节选（文本与公式缓存，未重算）' +
+        (rows.length>12 || head.length>1200 ? '，已截断' : '') + '\n' + head.slice(0,1200);
+    }
     return `--- 工作表：${name}${hidden ? '（隐藏）' : ''} ---\n${rows.join('\n')}`;
   });
   const charts = chartSections(files, /^xl\/charts\/chart\d+\.xml$/);
@@ -614,6 +620,7 @@ function xlsxExtraction(bytes: Uint8Array) {
   return {
     text: normalize([...sheets, ...charts].join('\n\n')),
     label: `Excel 文本 · ${ordered.length} 个工作表`,
+    ...(preview && { previewRows:previewRows ?? '没有非隐藏工作表可预览。' }),
   };
 }
 
@@ -721,9 +728,9 @@ function pptxExtraction(bytes: Uint8Array) {
   };
 }
 
-export function extractOfficeText(extension: string, bytes: Uint8Array) {
+export function extractOfficeText(extension: string, bytes: Uint8Array, previewRows = false) {
   if (extension === '.docx') return docxExtraction(bytes);
-  if (extension === '.xlsx') return xlsxExtraction(bytes);
+  if (extension === '.xlsx') return xlsxExtraction(bytes,previewRows);
   if (extension === '.pptx') return pptxExtraction(bytes);
   throw new Error('不支持的 Office 文档');
 }

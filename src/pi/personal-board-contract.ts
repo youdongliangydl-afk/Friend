@@ -22,6 +22,7 @@ export interface PersonalDecision {
   allowSupplement?: boolean;
   state: 'pending' | 'submitting' | 'uncertain';
   canCheck: boolean;
+  canRevealProject?: boolean;
 }
 
 export interface PersonalDecisionResult {
@@ -38,6 +39,8 @@ export interface PersonalBoardItem {
   owner: string;
   updated: number;
   executionCount: number;
+  /** A narrowed or prioritized delivery may differ from the original matter title. */
+  scopeSummary?: string;
 }
 
 export interface PersonalExecution {
@@ -139,6 +142,7 @@ export type PersonalBoardRequest =
   | { op: 'decisions'; ownerId: string }
   | { op: 'resolveDecision'; ownerId: string; decisionId: string; token: string; response: PersonalDecisionResponse }
   | { op: 'checkDecision'; ownerId: string; decisionId: string; token: string }
+  | { op: 'revealDecisionProject'; ownerId: string; decisionId: string; token: string }
   | ({ op: 'savedFile'; ownerId: string; itemId: string } & PersonalBoardReportFile)
   | ({ op: 'reportFile'; ownerId: string; itemId: string; reportId: string } & PersonalBoardReportFile);
 
@@ -152,6 +156,7 @@ export interface PersonalBoardResultMap {
   decisions: { decisions: PersonalDecision[] };
   resolveDecision: PersonalDecisionResult;
   checkDecision: PersonalDecisionResult;
+  revealDecisionProject: PersonalDecisionResult;
   savedFile: PersonalBoardReportFileResult;
   reportFile: PersonalBoardReportFileResult;
 }

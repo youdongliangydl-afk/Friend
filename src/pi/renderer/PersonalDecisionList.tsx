@@ -3,7 +3,8 @@ import type { PersonalDecision, PersonalDecisionResponse, PersonalDecisionResult
 import { errorText, personalTasksApi } from './personal-bridge';
 import { useDecisionRead } from './personal-decision-feed';
 
-type Submit = (decision: PersonalDecision, response?: PersonalDecisionResponse) => Promise<PersonalDecisionResult>;
+type Action = PersonalDecisionResponse | 'revealProject';
+type Submit = (decision: PersonalDecision, response?: Action) => Promise<PersonalDecisionResult>;
 
 function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit: Submit }) {
   const [selection, setSelection] = useState<PersonalDecisionResponse>();
@@ -13,7 +14,7 @@ function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit
   const inFlight = useRef(false);
   const busy = submitting || decision.state === 'submitting';
 
-  async function send(response?: PersonalDecisionResponse) {
+  async function send(response?: Action) {
     if (inFlight.current || busy) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -49,6 +50,16 @@ function DecisionCard({ decision, submit }: { decision: PersonalDecision; submit
           {decision.canCheck && <button type="button" className="pi-button" disabled={busy} onClick={() => void send()}>
             核对结果
           </button>}
+        </div>
+      ) : decision.canRevealProject && decision.choices.length===1 && decision.choices[0].id==='ready' ? (
+        <div className="pi-board-input-actions">
+          <button type="button" className="pi-button" disabled={busy} onClick={()=>void send('revealProject')}>
+            在访达中显示项目
+          </button>
+          <button type="button" className="pi-button pi-primary" disabled={busy}
+            onClick={()=>void send({kind:'choice',choiceId:'ready'})}>{decision.choices[0].label}</button>
+          {decision.allowReject && <button type="button" className="pi-button" disabled={busy}
+            onClick={()=>void send({kind:'reject'})}>停止等待</button>}
         </div>
       ) : (
         <form onSubmit={submitSelection} className="pi-board-decision-form">
@@ -107,10 +118,11 @@ export function DecisionCards({ decisions, submit }: { decisions: PersonalDecisi
 
 export function PersonalDecisionList({ ownerId }: { ownerId: string }) {
   const { result, reload, error } = useDecisionRead('decisions', ownerId);
-  async function submit(decision: PersonalDecision, response?: PersonalDecisionResponse) {
+  async function submit(decision: PersonalDecision, response?: Action) {
     const api = personalTasksApi();
     if (!api) throw Error('个人事项的决定入口暂不可用。');
     const request = { ownerId, decisionId: decision.id, token: decision.token };
+    if (response === 'revealProject') return api({op:'revealDecisionProject',...request});
     try {
       return response ? await api({ op: 'resolveDecision', ...request, response })
         : await api({ op: 'checkDecision', ...request });

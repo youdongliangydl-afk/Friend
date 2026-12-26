@@ -1,7 +1,10 @@
 import { assertWorkMode, builtinMode, fullToolMode, modeRemoteAllowed, modeToolChoices } from './mode-types';
 import { compactCheckpointEvidence, compactReadEvidence } from './read-evidence';
 import { GoalProgress } from './goal-progress';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import type { ImageContent } from '@earendil-works/pi-ai';
 import type {
   AgentSession,
   AgentSessionEvent,
@@ -16,6 +19,7 @@ import type { FromWorker, ToWorker } from './wire';
 import type { Pending } from './shared';
 import { isSkillName, isSkillRef } from '../core/skills';
 import { McpManager } from '../mcp/manager';
+import { assistantMcpHint } from './tool-mcp';
 import { ToolFailure, waitForHost } from './tool-execution';
 import { createPiTools, permittedInPlan } from './tools';
 import { createWidgetVerifier, widgetModelCheck } from './widget-review';
@@ -29,6 +33,10 @@ import { AssistantToolLoopGuard, assistantToolLoopExtension } from './round-budg
 import { contextImageMediaUsage } from './image-budget';
 
 type Send = Extract<ToWorker, { type: 'send' }>;
+type UserMessage = Extract<SessionMessageEntry['message'], { role: 'user' }>;
+type InputDispatch = { method: 'prompt' | Send['mode']; input?: Send };
+type InputBinding = Pick<Send, 'mode' | 'text' | 'recall'> & { input: Send };
+type TaskContext = { entryId: string; message: UserMessage; facts: string };
 type QueueEdit = Extract<ToWorker, { type: 'queueEdit' }>;
 type Answer = Extract<ToWorker, { type: 'answer' }>;
 type Emit = (event: FromWorker) => void;
@@ -75,6 +83,8 @@ export class PiEngine {
   private readonly mcp?: McpManager;
   private readonly pending = new Map<string, (answer?: Answer) => void>();
   private readonly inputs: Send[] = [];
+  private readonly inputDispatch = new AsyncLocalStorage<InputDispatch>();
+  private readonly inputsByMessage = new WeakMap<UserMessage, InputBinding>();
   private queuedIds = new Set<string>();
   private queueTail: Promise<void> = Promise.resolve();
   private approvalRevision = 0;
@@ -93,7 +103,7 @@ export class PiEngine {
   };
   private userEntryId?: string;
   private spawnedThisTurn = new Set<string>();
-  private taskContext?: { message: SessionMessageEntry['message']; facts: string };
+  private taskContext?: TaskContext;
   private templateInput?: SessionMessageEntry['message'];
   private buffered = '';
   private lastPreview = 0;
@@ -145,11 +155,17 @@ export class PiEngine {
       !this.disabledTools.has(codemodeName) &&
       this.workMode === 'normal' &&
       !workspaceIncludesSessionData(init.workspace, init.dataDir);
-    const base = mode
+    const servers = (this.projectInstructions ? (init.mcpServers ?? []) : []).filter(
+      (s) => s.source === 'global',
+    );
+    const plugins = init.kind === 'assistant' && !this.disabledTools.has('tool_search') &&
+      !this.disabledTools.has('mcp_call') && assistantMcpHint(servers);
+    const instructions = mode
       ? ['当前 Agent 模式：' + mode.name + '。遵守会话权限，以实际启用的工具为准。', mode.prompt, init.system]
           .filter(Boolean)
           .join('\n')
       : init.system;
+    const base = plugins ? [instructions, plugins].filter(Boolean).join('\n') : instructions;
     this.system = () => {
       if (this.workMode === 'normal') return base;
       const guidance =
@@ -163,9 +179,6 @@ export class PiEngine {
     };
     this.secrets = sessionSecrets(init);
     this.compression = init.compression;
-    const servers = (this.projectInstructions ? (init.mcpServers ?? []) : []).filter(
-      (s) => s.source === 'global',
-    );
     const mcp = (this.mcp = servers.length ? new McpManager(servers) : undefined);
     const skills = (this.projectInstructions ? (init.skills ?? []) : []).filter(
       (s) => s.enabled && isSkillName(s.name) && isSkillRef(s) && s.instructions?.trim(),
@@ -287,6 +300,7 @@ export class PiEngine {
         execute: async (callId, args, signal) => {
           if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('工具参数无效');
           try {
+            const revision = this.approvalRevision;
             const value = await this.waitForAnswer(
               {
                 type: 'remote',
@@ -294,7 +308,7 @@ export class PiEngine {
                 callId,
                 name,
                 args: { ...args },
-                revision: this.approvalRevision,
+                revision,
               },
               signal,
             );
@@ -492,6 +506,7 @@ export class PiEngine {
   }
   private bind(session: AgentSession) {
     this.session = session;
+    this.bindInputSources(session.agent);
     if (
       this.workMode === 'plan' ||
       this.noTerminal ||
@@ -504,7 +519,7 @@ export class PiEngine {
     // for requests belonging to that entry (including tools and retries), outside the transcript.
     const transform = session.agent.transformContext;
     session.agent.transformContext = async (messages, signal) => {
-      const current = this.taskContext;
+      const current = this.aborting ? undefined : this.taskContext;
       // The marker persists for provenance. Project the untrusted receipt only on this request.
       // Reproject from stable Pi entry timestamps, not the time of a retry or worker restart.
       // Refresh the local clock only when its hour changes, outside the visible transcript.
@@ -540,16 +555,16 @@ export class PiEngine {
         ];
       });
       if (current) {
-        const index = projected.indexOf(current.message);
-        if (index < 0) throw new Error('任务引用对应的消息已不在本次请求中');
-        projected.splice(index, 0, {
-          role: 'custom',
-          customType: 'friend_task_facts',
-          content: current.facts,
-          display: false,
-          details: {},
-          timestamp: current.message.timestamp,
-        });
+        const index = this.taskFactIndex(projected, current);
+        if (index >= 0)
+          projected.splice(index, 0, {
+            role: 'custom',
+            customType: 'friend_task_facts',
+            content: current.facts,
+            display: false,
+            details: {},
+            timestamp: current.message.timestamp,
+          });
       }
       const effective = transform ? await transform(projected, signal) : projected;
       if (this.sessionCreated === undefined) return effective;
@@ -607,29 +622,85 @@ export class PiEngine {
       this.templateInput = message;
       this.delivery?.begin(entry.id);
       this.taskContext = undefined;
-      const index = this.inputIndex(message);
-      if (index >= 0) {
-        const [input] = this.inputs.splice(index, 1);
+      const input = this.inputFor(message);
+      this.inputsByMessage.delete(message);
+      if (input) {
+        this.inputs.splice(this.inputs.indexOf(input), 1);
         this.queuedIds.delete(input.id);
         this.applyToolScope(input);
         // A queued follow-up can have arrived before a steer. Never roll the version back.
         this.approvalRevision = Math.max(this.approvalRevision, input.revision ?? 0);
-        if (input.context || input.recall)
-          this.taskContext = { message, facts: [input.context, input.recall].filter(Boolean).join('\n\n') };
+        if (input.context || input.recall) {
+          this.taskContext = {
+            entryId: entry.id,
+            message,
+            facts: [input.context, input.recall].filter(Boolean).join('\n\n'),
+          };
+        }
         this.emit({ type: 'ack', id: input.id, entryId: entry.id, status: 'consumed' });
       }
       if (!this.aborting) this.advisor?.beginUser(entry.id);
     });
   }
 
-  private inputIndex(message: Extract<SessionMessageEntry['message'], { role: 'user' }>) {
-    const text =
-      typeof message.content === 'string'
-        ? message.content
-        : (message.content.find((part) => part.type === 'text')?.text ?? '');
-    return this.inputs.findIndex(
-      (input) => input.text === text || (input.images?.length && text.startsWith(input.text + '\n\n')),
+  private bindInputSources(agent: AgentSession['agent']) {
+    // Pi can select a queued follow-up before compaction, then accept a same-text steer
+    // while compacting. Bind at the SDK handoff, before either message can be consumed.
+    const record = (method: InputDispatch['method'], message?: AgentMessage) => {
+      const dispatch = this.inputDispatch.getStore();
+      if (message?.role !== 'user' || dispatch?.method !== method || !dispatch.input) return;
+      const input = dispatch.input;
+      this.inputsByMessage.set(message, { input, mode: input.mode, text: input.text, recall: input.recall });
+      dispatch.input = undefined;
+    };
+    const prompt = agent.prompt.bind(agent);
+    agent.prompt = (input: AgentMessage | AgentMessage[] | string, images?: ImageContent[]) => {
+      if (typeof input === 'string') return prompt(input, images);
+      record('prompt', Array.isArray(input) ? input.find((message) => message.role === 'user') : input);
+      return prompt(input);
+    };
+    for (const mode of ['steer', 'followUp'] as const) {
+      const enqueue = agent[mode].bind(agent);
+      agent[mode] = (message) => {
+        record(mode, message);
+        enqueue(message);
+      };
+    }
+  }
+
+  private inputFor(message: UserMessage) {
+    const binding = this.inputsByMessage.get(message);
+    if (!binding || !this.inputs.includes(binding.input)) return;
+    const { input, mode, text, recall } = binding;
+    // A queue edit can change the input after Pi selected this older message for delivery.
+    if (mode === input.mode && text === input.text && recall === input.recall) return input;
+  }
+
+  private taskFactIndex(messages: AgentMessage[], current: TaskContext) {
+    // A continuation can outlive its original message in Pi's retained window. Use the
+    // canonical branch to prove that this still is the latest consumed user entry.
+    const branch = this.session.sessionManager.getBranch();
+    const source = branch.findLastIndex((entry) => entry.type === 'message' && entry.message.role === 'user');
+    if (branch[source]?.id !== current.entryId) return -1;
+    if (branch.slice(source + 1).some((entry) => entry.type === 'context_edit' && entry.targetId === current.entryId))
+      return -1;
+    const index = messages.indexOf(current.message);
+    if (index >= 0) return index;
+
+    // Only Pi's current compaction boundary can replace the original anchor. Inserting
+    // after its summary keeps retained assistant/tool result pairs contiguous.
+    const boundary = branch.findLastIndex((entry) => entry.type === 'compaction');
+    const compaction = branch[boundary];
+    if (compaction?.type !== 'compaction') return -1;
+    const firstKept = branch.findIndex((entry) => entry.id === compaction.firstKeptEntryId);
+    if (firstKept <= source || firstKept >= boundary) return -1;
+    const summary = messages.findIndex(
+      (message) => message.role === 'compactionSummary' &&
+        message.timestamp === Date.parse(compaction.timestamp) &&
+        message.summary === compaction.summary &&
+        message.tokensBefore === compaction.tokensBefore,
     );
+    return summary < 0 ? -1 : summary + 1;
   }
 
   private redact(value: string) {
@@ -746,7 +817,7 @@ export class PiEngine {
       // Pi persists this same message immediately after its public event. The provider
       // receives the unmodified content, while forks keep a compact attachment index.
       if (message.role === 'user') {
-        const input = this.inputs[this.inputIndex(message)];
+        const input = this.inputFor(message);
         if (!input?.internal) this.loopGuard?.reset();
         // Do not copy transient context, credentials or the input itself into trace metadata.
         if (input) {
@@ -859,7 +930,6 @@ export class PiEngine {
     if (this.busy || this.aborting || (!input.text.trim() && !input.images?.length)) {
       return this.emit({ type: 'ack', id: input.id, status: 'rejected', error: '当前不能提交该消息' });
     }
-    const images = input.images?.map((image) => ({ ...image, type: 'image' as const }));
     if (this.running) {
       return this.queueLock(async () => {
         if (this.busy || this.aborting || !this.running || this.settled) {
@@ -871,7 +941,7 @@ export class PiEngine {
         this.delivery?.cancel();
         if (input.mode === 'steer') this.advisor?.pauseForCorrection();
         try {
-          const queued = this.session[input.mode](input.text, images);
+          const queued = this.queueInput(input);
           if (input.mode === 'steer')
             this.steeringQueued = Promise.all([this.steeringQueued, queued.catch(() => undefined)]).then(
               () => {},
@@ -890,8 +960,10 @@ export class PiEngine {
         }
       });
     }
-    if (!input.childReport) this.inputs.push({ ...input, mode: 'steer' });
-    return this.run(input);
+    if (input.childReport) return this.run(input);
+    const initial = { ...input, mode: 'steer' as const };
+    this.inputs.push(initial);
+    return this.run(initial);
   }
 
   private queuedEntries() {
@@ -921,12 +993,18 @@ export class PiEngine {
     this.queuedIds = new Set(present.map((entry) => entry.id));
   }
 
+  private queueInput(entry: Pick<Send, 'mode' | 'text' | 'images'>) {
+    const images = entry.images?.map((image) => ({ ...image, type: 'image' as const }));
+    const enqueue = () => this.session[entry.mode](entry.text, images);
+    const input = this.inputs.find((waiting) => waiting === entry);
+    return input ? this.inputDispatch.run({ method: entry.mode, input }, enqueue) : enqueue();
+  }
+
   // Enqueue every entry synchronously in one tick so the native steering/follow-up order is exact.
   private async enqueueQueue(entries: readonly Pick<Send, 'mode' | 'text' | 'images'>[]) {
     const pending = entries.map((entry) => {
       try {
-        const images = entry.images?.map((image) => ({ ...image, type: 'image' as const }));
-        return Promise.resolve(this.session[entry.mode](entry.text, images));
+        return Promise.resolve(this.queueInput(entry));
       } catch (error) {
         return Promise.reject(error);
       }
@@ -1133,7 +1211,8 @@ export class PiEngine {
         this.userEntryId = last.id;
         this.delivery?.begin(last.id);
         this.approvalRevision = input.revision;
-        if (input.context) this.taskContext = { message: last.message, facts: input.context };
+        if (input.context && last.message.role === 'user')
+          this.taskContext = { entryId: last.id, message: last.message, facts: input.context };
         this.advisor?.beginUser(last.id);
         await this.session.sendCustomMessage(
           {
@@ -1147,13 +1226,15 @@ export class PiEngine {
       } else {
         const images = input.images?.map((image) => ({ ...image, type: 'image' as const }));
         // prompt() spans all agent_end events, including retries and automatic compactions.
-        await this.session.prompt(input.text, {
-          images,
-          expandPromptTemplates: false,
-          preflightResult: (status) => {
-            if (status === 'started') this.emit({ type: 'ack', id: input.id, status: 'sent' });
-          },
-        });
+        await this.inputDispatch.run({ method: 'prompt', input }, () =>
+          this.session.prompt(input.text, {
+            images,
+            expandPromptTemplates: false,
+            preflightResult: (status) => {
+              if (status === 'started') this.emit({ type: 'ack', id: input.id, status: 'sent' });
+            },
+          }),
+        );
       }
       if (!this.settled) this.failure = 'Pi 未完成本轮会话';
     } catch (error) {

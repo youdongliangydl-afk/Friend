@@ -57,6 +57,7 @@ const scenarios = [
   ['personal-decisions','personal-decisions'],
   ['project-followup','project-followup'],
   ['project-handoff','project-handoff'],
+  ['project-candidate','project-candidate'],
   ['mac-delivery','mac-delivery'],
   ['personal-collaboration','personal-collaboration'],
 ];

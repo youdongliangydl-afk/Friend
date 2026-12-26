@@ -28,6 +28,8 @@ export interface PersonalDecisionRegistration {
   resolve: (response: PersonalDecisionResponse) => void | 'uncertain' | Promise<void | 'uncertain'>;
   /** Check what happened after a possible commit, with no replay. */
   reconcile?: () => Resolution | Promise<Resolution>;
+  /** Resolves the authorized destination in the main process. IPC cannot supply a path. */
+  revealProject?: () => void;
 }
 
 interface DecisionEntry {
@@ -106,6 +108,7 @@ export class PersonalDecisionService {
         choices: choices.map(({ id, label, detail }) => ({ id, label, detail })),
         allowReject: allowReject === true, allowSupplement: allowSupplement === true,
         state: registration.initialState ?? 'pending', canCheck: !!registration.reconcile,
+        ...(registration.revealProject && {canRevealProject:true}),
       },
     });
     this.changed(registration.ownerId);
@@ -170,6 +173,14 @@ export class PersonalDecisionService {
     const reconcile = entry.registration.reconcile;
     if (entry.view.state !== 'uncertain' || !reconcile) throw Error('此决定没有待核对的提交。');
     return this.commit(entry, reconcile);
+  }
+
+  async revealProject(ownerId: string, id: string, token: string): Promise<PersonalDecisionResult> {
+    const entry = this.lookup(ownerId,id,token);
+    if (entry.view.state !== 'pending' || !entry.registration.revealProject)
+      throw Error('此项没有可打开的项目目录。');
+    entry.registration.revealProject();
+    return {status:'pending'};
   }
 
   private async commit(entry: DecisionEntry, apply: () => Resolution | Promise<Resolution>): Promise<PersonalDecisionResult> {

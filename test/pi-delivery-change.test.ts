@@ -1,9 +1,33 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classifyDeliveryChange, contractItems, planRevision } from '../src/pi/delivery-change';
+import { classifyDeliveryChange, contractItems, documentAssignment, planRevision } from '../src/pi/delivery-change';
 
 const original = ['PDF', 'Excel'];
+test('ordinary document work is recognized for validation of development-only arguments', () => {
+  assert.equal(documentAssignment('读原件写一份 contract.json 再交给另一个项目撰写 page.md',['contract.json']),true);
+  assert.equal(documentAssignment('把名单写到签到.txt',['签到.txt']),true);
+  assert.equal(documentAssignment('汇总预付货款做个 CSV 对账',['CSV']),true);
+  assert.equal(documentAssignment('整理这周的项目周报，保存为本周周报.md',['本周周报.md']),true);
+  for (const text of ['写一个 CSV 导出程序','给工具增加 CSV 导出，写好后告诉我','生成 CSV 并跑回归',
+    '写一份 CSV 并让同事独立复核','只检查 CSV','整理本周周报','实现 CSV 导入和分析'])
+    assert.equal(documentAssignment(text,['CSV']),false,text);
+  assert.equal(documentAssignment('生成 CSV 对账单',['CSV','../data']),false);
+});
 const intent = (text: string, items = original, active = items) => classifyDeliveryChange(text, items, active);
+
+test('Work combines a narrower format with preservation and regression constraints without widening scope', () => {
+  const text = '这版只做 PDF，保留原来的 CSV，Excel 移出本次交付，按项目说明生成 report.pdf 并跑回归。';
+  assert.deepEqual(intent(text), {kind:'scope',items:['PDF']});
+  assert.deepEqual(intent(text,['PDF 导出','Excel 格式']), {kind:'scope',items:['PDF 导出']});
+  assert.deepEqual(intent('只做 Excel，生成交付.xlsx，再运行一轮测试'), {kind:'scope',items:['Excel']});
+  assert.deepEqual(intent('先做 PDF',['PDF 导出','Excel']), {kind:'priority',items:['PDF 导出']});
+  assert.equal(intent('只做 PDF',['PDF 导出','PDF 版本','Excel']),undefined);
+  for (const clause of ['生成 ../report.pdf','生成 book.xlsx','保留原有 Excel','兼做 CSV',
+    'Excel 移出本次交付并删文件','按要求输出 a.pdf 并部署','并跑回归吗','不做了','Excel 移出下次交付',
+    '生成图表.png','把现有 PDF 上传','保留原来的 CSV，除非 Excel 已经做好了','跑测试就行吗']) {
+    assert.equal(intent('这版只做 PDF，'+clause),undefined,clause);
+  }
+});
 
 test('A03/A04/A05/A09 · use a grounded target and the whole authored instruction', () => {
   for (const text of ['这版只做 PDF', '本次只交付 PDF。', '只保留PDF导出', '请把范围改成只做 PDF', 'Only deliver PDF this release.'])
@@ -49,6 +73,13 @@ test('A04/A05 · priority preserves every check, scope changes only the current 
 
 test('A01/A07 · deliverables are concrete names grounded in this request, not tools or instructions', () => {
   assert.deepEqual(contractItems(['PDF','Excel'], '做 PDF 和 Excel 导出'), original);
+  const request = '给工具箱加 PDF 和 Excel 导出，另附两种格式的样例文件、自动化回归报告和操作说明。';
+  const group = ['操作说明', 'PDF 和 Excel 导出'];
+  assert.deepEqual(contractItems(group, request), group);
+  const named = ['Excel', '两种格式的样例文件', 'PDF', '自动化回归报告'];
+  assert.deepEqual(contractItems(named, request), named);
+  assert.throws(() => contractItems(['PDF 导出', 'Excel 导出'], request), /交付项/);
+  assert.throws(() => contractItems(['PDF 和 Excel 导出', '../操作说明'], request), /交付项/);
   assert.deepEqual(contractItems(undefined, '做 PDF 和 Excel 导出'), undefined);
   assert.deepEqual(contractItems(['C++','Word 2.0'],'做C++和Word 2.0'),['C++','Word 2.0']);
   assert.throws(()=>contractItems(['DOC'],'做 DOCX'),/交付项/);

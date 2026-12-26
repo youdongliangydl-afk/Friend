@@ -94,7 +94,7 @@ export class Coordinator {
         return this.agents.call(s, name, args, signal);
       },
       managed: (s) => this.manager.managed(s),
-      canPublishProject: (s,changed,paths) => this.manager.canPublishProject(s,changed,paths),
+      canPublishProject: (s,changed,paths,fromFile) => this.manager.canPublishProject(s,changed,paths,fromFile),
       coordinated: (s) => this.manager.coordinated(s),
       protectProject: (s) => s.kind !== 'assistant' && s.temporary === false && this.manager.managed(s),
       // A scheduled run already has its own durable recovery and retry controls.
@@ -108,6 +108,7 @@ export class Coordinator {
         this.manager.managed(s) || !!this.schedule.describe(s.taskId ?? 'chat:' + s.id)?.activeRun,
       terminalBlocked: (s) => this.manager.terminalBlocked(s),
       authorize: (s, r) => this.manager.authorize(s, r),
+      questionRedirect: (s,question) => this.manager.questionRedirect(s,question),
       event: (s, type, detail) => {
         if (type === 'settled') {
           const request = host.currentRequestId(s.id);

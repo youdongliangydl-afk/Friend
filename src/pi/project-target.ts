@@ -139,6 +139,23 @@ export class ProjectRequests {
 
 const normalizeName = (name: string) => name.normalize('NFC').toLowerCase();
 const unquote = (value: string) => value.trim().replace(/^[「『《“"'`]|[」』》”"'`]$/gu, '').trim();
+const documentName = /\.(?:md|txt|csv|tsv|xlsx?|docx?|pptx?|pdf|jsonl?|xml|html?|png|jpe?g|webp|[cm]?[jt]sx?|py|css|swift|go|rs|yaml|yml)$/iu;
+export const projectQuoteIsProse = (value:string) =>
+  !isAbsolute(value) && (/[，,。？！\n\r；;!?]/u.test(value) || documentName.test(unquote(value)));
+
+/** A book-title quote can identify an existing document without its
+ * extension. An explicit project classifier or known directory still wins. */
+export function quotedDocumentEdit(input:string, title?:string) {
+  if (!input || input.length>12000) return false;
+  for (const match of input.matchAll(/(?:编辑|检查|核对|修改|读取|查看|更新|把|将|在)\s*《([^《》\n]{1,100})》\s*(?:里|中|内|的)/gu)) {
+    if (title && match[1]!==unquote(title)) continue;
+    const rest=input.slice(match.index!+match[0].length,match.index!+match[0].length+120).split(/[。！？\n]/u)[0];
+    if (!/(?:项目|目录|仓库|代码库|功能|模块|文件夹)/u.test(rest) &&
+        /(?:存回|原文件|原文|原稿|其[余他]行|其[余他]段|(?:第|这|那)[一二三四五六七八九十0-9]*[段行列页]|栏位|段落|小节)/u.test(rest))
+      return true;
+  }
+  return false;
+}
 
 export const projectInputDigest = (input: string) => createHash('sha256').update(input.trim()).digest('hex');
 
@@ -160,47 +177,140 @@ const codeAction = '增加|新增|添加|加上|加|接入|开发|实现|修复|
 const actionObject = '(?=[\\sA-Za-z0-9「『《“"\'`/，：:]|导出|登录|功能|按钮|测试|代码|界面|首页|分页|文档|搜索|样式|报表|配置|一下|一个|一项|一份|付费|错误|崩溃|故障|问题|构建|部署|依赖|回归|$)';
 const namedDelivery = new RegExp(`(?:^|[，,、：:\\s])(?:请\\s*)?(?:给|为)\\s*([^，,。；！？\\n]+?)\\s*(${codeAction})${actionObject}`, 'u');
 const namedPossessive = /(?:^|[，,、：:\s])(?:请\s*)?(?:给|为|把|将|修复|修改|完善|更新|检查|重构)\s*([^，,。；！？\n]+?)的(?:导出|代码|界面|首页|测试|按钮|登录|文档|构建|功能|配置|页面|报表)/u;
-const namedLocation = /(?:^|[，,、：:\s])(?:请\s*)?(?:在|到|切到|切换到|使用|选用)\s*([^，,。；！？\n]+?)(项目(?:里|中|内)?|目录(?:里|中|内)?|代码库(?:里|中|内)?|仓库(?:里|中|内)?|里|中|内)(?:\s|[，,：:]|(?=[\p{Script=Han}])|$)/u;
-const namedEnglish = /(?:^|[\s,])(?:in|inside|within|for|use|using|into)\s+(?:the\s+)?(?:project|repo(?:sitory)?|workspace)\s+(?:(["'`][^"'`\n]+["'`])|([^\s,;.!?]+))/iu;
-const namedAbsolute = /(?:^|[，,：:\s])(?:请\s*)?(?:在|到|用|使用|给|为|in|within|under|into|use)\s*(?:([「『《“"'`]\/[^」』》”"'`\n]+[」』》”"'`])|(\/[^\s，,。：:；;！？!?]*))(?=\s|[，,。：:；;！？!?]|$)/iu;
+const namedLocation = /(?:^|[，,、：:\s])(?:请\s*)?(?:在|到|切到|切换到|使用|选用)\s*([^，,。；！？\n]+?)(项目(?:里|中|内)?|目录(?:里|中|内)?|代码库(?:里|中|内)?|仓库(?:里|中|内)?|里|中|内)(?![里中内]|\s*(?:以及|和|与|或|、))(?:\s|[，,：:]|(?=[\p{Script=Han}])|$)/u;
+// “把 A 项目里的文件…” names the container. A bare “把文件里的内容…” does not.
+const objectLocation = /(?:^|[，,、：:\s])(?:请\s*)?(?:把|将|更新|修改|编辑|检查|核对|整理|读取|处理|分析|查看)\s*([^，,。；！？\n]+?)\s*(?:项目|目录|代码库|仓库)(?:里|中|内)?的/u;
+const namedEnglish = /(?:^|[\s,])(?:in|inside|within|for|use|using|into)\s+(?:the\s+)?(?:project|repo(?:sitory)?|workspace)\s+/giu;
+const namedAbsolute = /(?:^|[，,：:\s])(?:请\s*)?(?:在|到|用|使用|给|为|in|within|under|into|use)\s*(?:([「『《“"'`]\/[^」』》”"'`\n]+[」』》”"'`])|(\/[^\s，,。：:；;！？!?]*))(?=\s|[，,。：:；;！？!?]|$)/giu;
 const explicitName = /(?:^|[，,、：:\s])(?:目标项目|项目(?:名称|目录)?|代码库|仓库)\s*[：:]\s*([^，,。；！？\n]+)/u;
-const quotedTarget = /(?:^|[，,、：:\s])(?:请\s*)?(?:给|为|在|到|把|将|使用)\s*([「『《“"'`][^」』》”"'`\n]+[」』》”"'`])(?:\s*(?:的|项目|里|中|内|加|增加|添加|改|做|修|开发|实现|，|,|$))/u;
-const oldOrConditional = /^(?:[\s>]|[-*]\s)*(?:例如|比如|假如|假设|如果|若是|旧要求|上次(?:说|提过)|此前(?:说|提过)|引用|不要|不在|别在|先不|只参考|只读|仅查看|仅查询|忽略|for example|if\b|previously\b)/iu;
+const quotedTarget = /(?:^|[，,、：:\s])(?:请\s*)?(?:给|为|在|到|切到|切换到|把|将|使用|选用|更新|修改|编辑|检查|核对|整理|读取|处理|分析|查看)\s*([「『《“"'`][^」』》”"'`\n]+[」』》”"'`])(?=\s*(?:的|项目|目录|仓库|代码库|里|中|内|加|增加|添加|改|做|修|开发|实现|测试|，|,|$))/u;
+const oldOrConditional = /^(?:[\s>]|[-*]\s)*(?:例如|比如|假如|假设|如果|若是|旧要求|上次(?:说|提过)|此前(?:说|提过)|引用|for example|if\b|previously\b)/iu;
 const question = /(?:做到哪|进展如何|什么进度|情况如何|是哪个|有哪些|做得怎样|怎么做|如何做|是否可以|要不要|why\b|what is\b|how (?:can|do|would)\b)/iu;
 const conversationalLead = /^(?:(?:本轮|这次|这一版|这一轮|麻烦(?:你|帮我)?|能(?:不能|否)?帮我|可以帮我|想请你|我想|我希望|我需要|请你|请帮(?:我|忙)|帮我|替我|帮忙|请)[，,\s]*)+/u;
+const referenceLead = /^(?:不要|不在|别在|先不|忽略|只读|仅查看|仅查询|(?:先|也|另)?(?:只|仅)?\s*(?:参考|参照|借鉴)|(?:(?:please|and|then|just|only)\s+)*(?:consult(?:ing)?|refer(?:ring)? to|do not|don't)\b)/iu;
+const referenceOnly = /(?:(?:只|仅)\s*(?:(?:用作|作为|当作|供|作)\s*)?|(?:用作|作为|当作|供)\s*)(?:参考|对照)/u;
+const englishReference = /^\s*(?:(?:is|are)\s+)?(?:(?:only|just)\s+)?(?:as\s+(?:a\s+)?|for\s+)reference\b/iu;
+const quotation = /「[^」\n]*」|『[^』\n]*』|《[^》\n]*》|“[^”\n]*”|"[^"\n]*"|(?<![\p{L}\p{N}])'[^'\n]*'|`[^`\n]*`/gu;
+const englishName = new RegExp(`^(?:${quotation.source}|[^\\s,;!?]+)`, 'u');
+const quoteMask = '\uFFFC';
+const sentenceBoundary = '[。！？；;\\r\\n]|[.!?](?=\\s|$)';
+const clauseBoundary = '[，,]|(?:并且?|然后(?:再)?|接着(?:再)?|同时|后(?:再)?|再)(?=\\s*(?:在|到|切到|给|为|把|将|更新|使用|参考|参照|借鉴))' +
+  '|(?<=[里中内])(?=\\s*(?:把|将))' +
+  '|\\s+(?=(?:consulting|referring\\s+to)\\s+)';
 
-/** Recognize authored target phrases. Quotes around directory names are meaningful; quoted work orders and fenced data are not. */
-export function authoredProjectTarget(input: string, candidates: readonly { path: string }[]): string | undefined {
-  const names = [...new Set(candidates.map(({ path }) => basename(path)))].sort((a, b) => b.length - a.length);
+function splitOutsideQuotes(value: string, boundary: string): string[] {
+  const separators = new RegExp(`${quotation.source}|(${boundary})`, 'giu');
+  const parts: string[] = [];
+  let start = 0;
+  for (const match of value.matchAll(separators)) {
+    if (match[1] === undefined) continue;
+    parts.push(value.slice(start, match.index));
+    start = match.index + match[0].length;
+  }
+  parts.push(value.slice(start));
+  return parts;
+}
+
+/** Return each active authored project name or path, preserving ambiguity across clauses. */
+export function authoredProjectTargets(input: string, candidates: readonly { path: string }[]): string[] {
+  const names = new Set(candidates.map(({ path }) => basename(path)));
+  const known = [...names].sort((left, right) => right.length - left.length).map((name) => {
+    const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+    const english = new RegExp(`^${literal}(?=\\s|$)`, 'iu');
+    const action = new RegExp(`(?:^|[，,、：:\\s])(?:请\\s*)?(?:(?:给|为|在)\\s*)?(${literal})(?:项目)?(?:里|中|内)?\\s*(?:${codeAction})${actionObject}`, 'iu');
+    const container = new RegExp(
+      `(?:^|[，,、：:\\s])(?:请\\s*)?(?:(?:在|到|切到|切换到|使用|选用|更新|修改|编辑|检查|核对|整理|读取|处理|分析|查看|把|将)\\s*)?(${literal})\\s*` +
+      '(?:(?:项目|仓库|代码库|目录)(?:里|中|内)?|里|中|内)(?:的|[\\s，,]|(?=读取|核对|检查|修改|更新|导出|处理|生成|整理)|$)',
+      'iu',
+    );
+    return { english, action, container };
+  });
   const authored = input.replace(/```[\s\S]*?(?:```|$)/gu, '').replace(/^\s*>.*$/gmu, '');
-  for (const sentence of authored.split(/[。！？；\n]/u)) {
-    if (oldOrConditional.test(sentence) || question.test(sentence)) continue;
-    const part = sentence.trim().replace(conversationalLead, '');
-    if (!part) continue;
-    const quoted = quotedTarget.exec(part)?.[1];
-    const absolute = namedAbsolute.exec(part);
-    const english = namedEnglish.exec(part);
-    const explicit = quoted ?? absolute?.[1] ?? absolute?.[2] ?? english?.[1] ?? english?.[2] ?? explicitName.exec(part)?.[1];
-    if (explicit) return projectName(explicit);
-    // Try exact known names with a grammatical suffix before splitting an unknown target at a verb.
-    for (const name of names) {
-      const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-      const beforeAction = new RegExp(`(?:^|[，,、：:\\s])(?:请\\s*)?(?:(?:给|为|在)\\s*)?(${literal})(?:项目)?(?:里|中|内)?\\s*(?:${codeAction})${actionObject}`, 'iu');
-      const named = beforeAction.exec(part)?.[1];
-      if (named) return named;
-    }
-    const possessive = namedPossessive.exec(part)?.[1];
-    const at = namedLocation.exec(part);
-    const location = at && (at[2].length > 1 || matchingProjects(at[1], candidates).length || /(?:助手|平台|服务|系统|项目|应用)$/u.test(at[1])) ? at[1] : undefined;
-    const delivery = namedDelivery.exec(part);
-    const target = possessive ?? location ?? delivery?.[1];
-    if (target) {
+  const targets = new Map<string, string>();
+  const add = (value?: string) => {
+    const name = value && projectName(value);
+    if (!name) return;
+    const key = isAbsolute(name) ? name : normalizeName(name);
+    if (!targets.has(key)) targets.set(key, name);
+  };
+  const fileObject = (value: string) => {
+    const name = unquote(value);
+    return !isAbsolute(name) && documentName.test(name) && !matchingProjects(name, candidates).length;
+  };
+  const knownEnglishName = (value: string) => known.find(({ english }) => english.test(value))?.english.exec(value)?.[0];
+
+  for (const sentence of splitOutsideQuotes(authored, sentenceBoundary)) {
+    if (oldOrConditional.test(sentence) || question.test(sentence.replace(quotation, ''))) continue;
+    for (const clause of splitOutsideQuotes(sentence, clauseBoundary)) {
+      const part = clause.trim().replace(conversationalLead, '');
+      const prose = part.replace(quotation, '');
+      if (!part || oldOrConditional.test(prose) || referenceLead.test(prose) || referenceOnly.test(prose)) continue;
+
+      // Mask quoted interiors when looking for commands and keep their offsets
+      // so the explicit-name rules can recover the original wording.
+      const unquoted = part.replace(quotation, (quoted) => quoteMask.repeat(quoted.length));
+      const quoted = quotedTarget.exec(part);
+      const qualifier = quoted && part.slice(quoted.index + quoted[0].length).trimStart();
+      const quote = quoted && unquoted[quoted.index] !== quoteMask &&
+        (/^(?:项目|目录|仓库|代码库)/u.test(qualifier ?? '') || matchingProjects(unquote(quoted[1]), candidates).length ||
+          (!projectQuoteIsProse(unquote(quoted[1])) &&
+            !(quoted[1].startsWith('《') && quotedDocumentEdit(sentence,quoted[1])))) ? quoted[1] : undefined;
+      const absolute = [...part.matchAll(namedAbsolute)].filter((match) => unquoted[match.index] !== quoteMask);
+      const label = explicitName.exec(part);
+      const english = [...unquoted.matchAll(namedEnglish)];
+      if (quote || absolute.length || label || english.length) {
+        add(quote);
+        for (const match of absolute) add(match[1] ?? match[2]);
+        if (label && unquoted[label.index] !== quoteMask) add(label[1]);
+        for (const match of english) {
+          const rest = part.slice(match.index + match[0].length);
+          const name = knownEnglishName(rest) ?? englishName.exec(rest)?.[0];
+          if (!name) continue;
+          const after = rest.slice(name.length);
+          if (englishReference.test(after)) continue;
+          add(name);
+          const next = /^\s+(?:and|or)\s+/iu.exec(after);
+          if (next) add(knownEnglishName(after.slice(next[0].length)));
+        }
+        continue;
+      }
+
+      const at = namedLocation.exec(unquoted);
+      const coordinated = at?.[1].trim().split(/\s*(?:以及|和|与|或|、)\s*/u);
+      if (at && coordinated && coordinated.length > 1 && !at[1].includes(quoteMask) && !matchingProjects(at[1].trim(), candidates).length) {
+        for (const name of coordinated) {
+          const withoutPosition = name.replace(/[里中内]$/u, '').trim();
+          const simple = withoutPosition.replace(/\s*(?:项目|目录|代码库|仓库)$/u, '').trim();
+          const literal = [...new Set([name, withoutPosition, simple])].filter((alias) => matchingProjects(alias, candidates).length);
+          for (const alias of literal.length ? literal : [simple]) add(alias);
+        }
+        continue;
+      }
+      // Resolve literal names before inferring a name from a generic classifier. Each
+      // plausible literal is retained when the classifier is also part of a name.
+      const matches = known.flatMap(({ action, container }) => [action.exec(unquoted), container.exec(unquoted)])
+        .filter((match) => match !== null).sort((left, right) => left.index - right.index);
+      if (matches.length) {
+        for (const match of matches) add(match[1]);
+        continue;
+      }
+      const object = objectLocation.exec(unquoted)?.[1];
+      const possessive = object ?? namedPossessive.exec(unquoted)?.[1];
+      const location = at && (at[2].length > 1 || matchingProjects(at[1], candidates).length || /(?:助手|平台|服务|系统|项目|应用)$/u.test(at[1])) ? at[1] : undefined;
+      const delivery = namedDelivery.exec(unquoted);
+      const target = possessive ?? location ?? delivery?.[1];
+      if (!target || target.includes(quoteMask) || (!object && (!at || at[2].length === 1) && fileObject(target))) continue;
       const name = projectName(target);
       if (name && (possessive || location || delivery?.[2] !== '做' || matchingProjects(name, candidates).length)) {
         const qualified = name.replace(/[ \t]*(?:这个|那个)?项目$/u, '').trim();
-        return !matchingProjects(name, candidates).length && matchingProjects(qualified, candidates).length ? qualified : name;
+        add(!matchingProjects(name, candidates).length && matchingProjects(qualified, candidates).length ? qualified : name);
       }
     }
   }
-  return undefined;
+  return [...targets.values()];
+}
+
+export function authoredProjectTarget(input: string, candidates: readonly { path: string }[]): string | undefined {
+  const targets = authoredProjectTargets(input, candidates);
+  return targets.length === 1 ? targets[0] : undefined;
 }

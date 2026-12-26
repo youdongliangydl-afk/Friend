@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ProjectCandidateReview } from '../src/pi/project-candidate-contract';
+
+const styles = registerHooks({
+  load(url, context, next) {
+    if (url.endsWith('/project-candidate-dialog.css')) return { format: 'module', source: '', shortCircuit: true };
+    return next(url, context);
+  },
+});
+const { default: ProjectCandidateDialog, ProjectCandidateComparison, projectCandidateApplyRequest } =
+  await import('../src/pi/renderer/ProjectCandidateDialog').finally(() => styles.deregister());
+
+const target = { sessionId: 'work-session', messageId: 'file-receipt', path: 'reports/summary.html' };
+const reviewedFile = {
+  path: target.path,
+  revision: 'reviewed-revision',
+  original: null,
+  current: { text: '', sha256: 'a'.repeat(64) },
+  candidate: { text: '<script>candidate()</script>', sha256: 'b'.repeat(64) },
+};
+const review = {
+  ...reviewedFile,
+  state: 'mergeable',
+  merged: '<p>Merged file</p>',
+} satisfies ProjectCandidateReview;
+const conflict = { ...reviewedFile, state: 'conflict', reason: 'overlap' } satisfies ProjectCandidateReview;
+
+test('opening the candidate dialog presents a named read-only loading state', () => {
+  const html = renderToStaticMarkup(createElement(ProjectCandidateDialog, { ...target, onClose: () => {} }));
+  assert.match(html, /<dialog[^>]*aria-modal="true"[^>]*aria-labelledby=/);
+  assert.match(html, /reports\/summary\.html/);
+  assert.match(html, /正在读取文件对照/);
+  assert.doesNotMatch(html, /确认合并|确认保存副本/);
+});
+
+test('comparison distinguishes current content, preserved candidate, and a missing baseline as plain text', () => {
+  const html = renderToStaticMarkup(createElement(ProjectCandidateComparison, { review: conflict }));
+  assert.match(html, /检测到冲突/);
+  assert.match(html, /当前项目文件[\s\S]*空文件[\s\S]*保留候选[\s\S]*&lt;script&gt;candidate\(\)&lt;\/script&gt;/);
+  assert.match(html, /改动前的版本[\s\S]*文件不存在/);
+  assert.doesNotMatch(html, /<script[\s>]|<iframe[\s>]/i);
+});
+
+test('merge is bound to the reviewed session, file receipt, path, and revision', () => {
+  const expected = { ...target, op: 'apply', revision: review.revision, action: 'merge' };
+  assert.deepEqual(projectCandidateApplyRequest(target, review, 'merge'), expected);
+  assert.deepEqual(projectCandidateApplyRequest(target, { ...review, merged: '' }, 'merge'), expected);
+  assert.equal(projectCandidateApplyRequest(target, conflict, 'merge'), undefined);
+  const missingPreview = { ...review, merged: undefined } as unknown as ProjectCandidateReview;
+  assert.equal(projectCandidateApplyRequest(target, missingPreview, 'merge'), undefined);
+  assert.equal(projectCandidateApplyRequest(target, { ...review, revision: '' }, 'merge'), undefined);
+  assert.equal(projectCandidateApplyRequest(target, { ...review, path: 'reports/other.html' }, 'merge'), undefined);
+});
+
+test('conflicting candidate can only be copied to a new name in the original directory', () => {
+  assert.deepEqual(projectCandidateApplyRequest(target, conflict, 'save-copy', '候选副本.html'), {
+    ...target, op: 'apply', revision: review.revision, action: 'save-copy', destination: 'reports/候选副本.html',
+  });
+  for (const name of ['', '  ', '.', '..', 'summary.html', 'SUMMARY.HTML', '../copy.html', '/copy.html', 'sub\\copy.html']) {
+    assert.equal(projectCandidateApplyRequest(target, conflict, 'save-copy', name), undefined, name);
+  }
+  assert.equal(projectCandidateApplyRequest(target, { ...reviewedFile, state: 'unchanged' }, 'save-copy', 'copy.html'), undefined);
+  const rootTarget = { ...target, path: 'summary.html' };
+  assert.deepEqual(projectCandidateApplyRequest(rootTarget, { ...conflict, path: rootTarget.path }, 'save-copy', 'copy.html'), {
+    ...rootTarget, op: 'apply', revision: review.revision, action: 'save-copy', destination: 'copy.html',
+  });
+});

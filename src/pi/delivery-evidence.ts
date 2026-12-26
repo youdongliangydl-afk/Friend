@@ -1,18 +1,23 @@
 import { createHash } from 'node:crypto';
-import { basename, extname, isAbsolute } from 'node:path';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { stripVTControlCharacters } from 'node:util';
 import { extractOfficeText } from '../desktop/office-text';
 import { projectVersion } from '../tools/project-integration';
 import { WorkspaceFiles } from '../tools/files';
+import { shellSegments } from '../tools/shell';
+import { inquiryOnly } from './delivery-change';
 import { DELIVERY_DOCUMENT_LIMIT, deliveryDocumentBytesAllowed, isArchivedDeliveryVersion } from './delivery-document';
 import { inspectPdfDelivery, previewPdfDelivery, type PdfDeliveryCheck, type PdfDeliveryFacts } from './delivery-pdf';
 import { safeReadTargetPath, type Message, type Task } from './shared';
 import { parseVerification } from './verification-receipt';
+import { documentProblem, type JsonShape } from './document-format';
 
 export interface DeliveryScope {
   deliveryId: string;
   version: number;
   requirement: string;
+  requiresProjectTests?: boolean;
 }
 
 export interface DeliveryActor {
@@ -45,6 +50,8 @@ export interface DeliveryVersion {
 type TestReceipt = { id: string; tool: 'run_tests' | 'run_shell' | 'verify_deliverable'; path?: string };
 
 export interface IndependentDeliveryCheck {
+  /** Absent in checks persisted before the current test and PDF verification rules. */
+  evidenceVersion?: number;
   projectVersion?: string;
   scope: DeliveryScope;
   checker: DeliveryActor;
@@ -56,6 +63,49 @@ export interface IndependentDeliveryCheck {
 
 const maxPaths = 32;
 const maxSnapshotBytes = 64 * 1024 * 1024;
+const currentEvidenceVersion = 1;
+const missingProjectTest = '本版要求运行项目测试，缺少当前项目版本的独立测试回执。';
+const changedProjectTest = '项目或测试代码与复验版本不同，需在最新版本重测。';
+const failedProjectTest = '项目测试失败，需修正后对本版重新运行测试。';
+
+const chineseTests = String.raw`(?:(?:(?:[Nn]ode|[Pp]ython|[Gg]o|[Jj]ava)\s*)?(?:(?:回归|单元|集成|自动化|端到端)?测试(?:用例|套件)?|(?:自动化)?回归(?:用例|测试)?|单测)|node\s+--test|npm\s+test|pytest)`;
+const testName = String.raw`(?:(?:当前|现有|已有|原有|项目(?:自带|内置)?|全部|所有|完整|相关)(?:的)?\s*)*${chineseTests}`;
+const testVerb = String.raw`(?:跑|运行|执行|重跑)\s*(?:(?:完|一(?:下|遍|次|轮|个))\s*)?`;
+const chineseTestAction = String.raw`(?:${testVerb}${testName}|把\s*${testName}\s*(?:都\s*)?${testVerb})`;
+const chineseTestLead = String.raw`(?:^|并且?|同时|然后|接着|顺便|(?<!不)再|(?:修完|改完|做完|完成)(?:了)?(?:以后|之后|后)?|(?:修改|修复|生成|导出)(?:以后|之后|后))\s*(?:(?:这(?:一)?[版次轮]|本[版次轮]|当前版本|请|麻烦|记得|务必|帮我|帮忙|先|再|也|还要)\s*)*`;
+const chineseTestEnd = String.raw`(?=\s*(?:$|确保|确认|验证|通过后|完成后|后再))`;
+const chineseSkipTests = new RegExp(String.raw`${chineseTestLead}(?:(?:不再|不用|无需|不必|不需要|不要|不|别)\s*${chineseTestAction}|(?:跳过|省略|取消)\s*${testName})${chineseTestEnd}`, 'u');
+const chineseRunTests = new RegExp(`${chineseTestLead}${chineseTestAction}${chineseTestEnd}`, 'u');
+const englishTestName = String.raw`(?:(?:the|all|existing|current|project|unit|regression|integration|automated)\s+)*(?:tests?|test\s+suite)`;
+const englishTestEnd = String.raw`(?=\s*(?:$|to\b|before\b|after\b))`;
+const englishTestLead = String.raw`(?:^|\b(?:and|then|also)\s+)(?:please\s+)?`;
+const englishSkipTests = new RegExp(String.raw`${englishTestLead}(?:(?:do not|don't|no need to)\s+run|skip|omit)\s+${englishTestName}${englishTestEnd}`, 'iu');
+const englishRunTests = new RegExp(String.raw`${englishTestLead}(?:run|execute|rerun)\s+${englishTestName}${englishTestEnd}`, 'iu');
+
+/** Select a test obligation only from an explicit instruction in the user's current request. */
+export function projectTestRequirement(input: string): boolean | undefined {
+  const text = input.normalize('NFKC').replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, ' ');
+  let requirement: boolean | undefined;
+  for (const part of text.match(/[^,、;。.!?！\n]+[?!]?/gu) ?? []) {
+    const clause = part.trim();
+    if (inquiryOnly(clause)) continue;
+    if (chineseSkipTests.test(clause) || englishSkipTests.test(clause)) requirement = false;
+    else if (chineseRunTests.test(clause) || englishRunTests.test(clause) ||
+      /^(?:请|麻烦|同时|并且?|还要)?(?:按(?:项目)?说明)?完成(?:[^不别勿跳过取消省略?？]{1,48}(?:和|及|与))?(?:自动化回归|回归测试|自动化测试)$/u.test(clause)) requirement = true;
+  }
+  return requirement;
+}
+
+function requiresProjectTests(scope: DeliveryScope) {
+  return scope.requiresProjectTests ?? (projectTestRequirement(scope.requirement) === true);
+}
+
+export function outdatedDeliveryCheck(
+  scope: DeliveryScope, version: DeliveryVersion, check: IndependentDeliveryCheck | undefined,
+) {
+  return !!check && check.evidenceVersion !== currentEvidenceVersion &&
+    (requiresProjectTests(scope) || version.files.some(({ path }) => extname(path).toLowerCase() === '.pdf'));
+}
 
 function sha256(value: Buffer | string) {
   return createHash('sha256').update(value).digest('hex');
@@ -137,6 +187,8 @@ export function reviewDeliveryVersion(
   files: Task['files'],
   messages: readonly Message[],
   requiredPaths: readonly string[] = [],
+  db?: DatabaseSync,
+  shape?:JsonShape,
 ) {
   const key = (path: string) => (path.startsWith('./') ? path.slice(2) : path).normalize('NFC');
   const required = new Set(requiredPaths.map(key));
@@ -144,7 +196,7 @@ export function reviewDeliveryVersion(
   const selected = files.flatMap((file) => {
     const receipt = file.version ? applied.get(file.version) : undefined;
     const relevant =
-      required.has(key(file.path)) ||
+      required.has(key(file.path)) || isArchivedDeliveryVersion(file.version) ||
       ((receipt?.tool === 'write' || receipt?.tool === 'edit') && !!(receipt.hash || receipt.afterHash));
     return relevant ? [{ file, receipt }] : [];
   });
@@ -153,11 +205,40 @@ export function reviewDeliveryVersion(
   for (const { file, receipt } of selected) {
     const snapshot = version.files.find((candidate) => key(candidate.path) === key(file.path));
     if (!snapshot) continue;
+    if (isArchivedDeliveryVersion(file.version)) {
+      const saved=db && readArchivedDelivery(db,file.sessionId,file.version);
+      if (!file.snapshotAvailable || !saved || saved.path!==file.path || saved.sha256!==snapshot.sha256) {
+        version.problems.push({path:file.path,reason:'实际文件与本次终端写入的项目快照不同。'});
+        continue;
+      }
+      const problem=documentProblem(file.path,saved.bytes,shape);
+      if (problem) version.problems.push({path:file.path,reason:problem});
+      const write=messages.findLastIndex(m=>m.id===file.projectWrite && isCurrentToolMessage(m) &&
+        isSuccess(m) && m.tool==='run_shell' && m.exitCode===0 && m.projectChange?.status==='integrated' &&
+        m.projectChange.changes.some(c=>c.path===file.path && c.after===saved.sha256));
+      const ext=extname(file.path).slice(1).toLowerCase();
+      const binary=ext==='pdf' || ext==='xlsx';
+      if (write<0) {
+        version.problems.push({path:file.path,reason:'本版缺少原始项目集成回执。'});
+        continue;
+      }
+      const last=messages.slice(write+1).findLast(m=>isCurrentToolMessage(m) && m.tool==='verify_deliverable' &&
+        key(m.file??m.targetPath??parseVerification(m)?.path??'')===key(file.path));
+      const check=last && parseVerification(last);
+      if ((binary || last) && (!check?.verified || check.sha256!==saved.sha256 ||
+          key(check.path)!==key(file.path) || (binary && check.format!==ext)))
+        version.problems.push({path:file.path,reason:'本次输出尚无有效的内容核验。请对同一版文件运行 verify_deliverable，核对失败原因，不要重新生成正确文件。'});
+      continue;
+    }
     if (!file.snapshotAvailable || !receipt || typeof receipt.after !== 'string' ||
       sha256(receipt.after) !== snapshot.sha256 ||
       (receipt.afterHash !== undefined && receipt.afterHash !== snapshot.sha256) ||
       (receipt.hash !== undefined && receipt.hash !== snapshot.sha256))
       version.problems.push({ path: file.path, reason: '实际交付文件与已应用的写入回执不同。' });
+    else {
+      const problem=documentProblem(file.path,Buffer.from(receipt.after),shape);
+      if (problem) version.problems.push({path:file.path,reason:problem});
+    }
   }
   return version;
 }
@@ -172,13 +253,111 @@ function isSuccess(message: Message) {
     (message.outcome === undefined || ['ok', 'passed', 'completed'].includes(message.outcome));
 }
 
+/** Capture only documents actually published by this run. Reading an
+ * existing file, an exit code, a proposed patch or an earlier hash alone
+ * cannot establish delivery. Never index incidental build files. */
+export function integratedDocuments(messages:readonly Message[], requiredPaths:readonly string[] = []) {
+  const key=(path:string)=>path.normalize('NFC').replace(/^\.\//u,'');
+  const required=new Set(requiredPaths.map(key));
+  const changed=new Map<string,{path:string;sha256:string;projectWrite:string}>();
+  const verified=new Map<string,string>();
+  for (const m of messages) {
+    if (!isCurrentToolMessage(m) || !isSuccess(m)) continue;
+    if (m.applied && m.file) changed.delete(key(m.file));
+    if (m.tool==='verify_deliverable') {
+      const check=parseVerification(m);
+      if (check?.verified && check.sha256 && changed.get(key(check.path))?.sha256===check.sha256)
+        verified.set(key(check.path),check.sha256);
+    }
+    const delta=m.projectChange;
+    if (m.tool!=='run_shell' || m.exitCode!==0 || delta?.status!=='integrated' ||
+        !/^[a-f0-9]{64}$/u.test(delta.integratedVersion??'') || delta.beforeVersion===delta.integratedVersion ||
+        delta.totalChanges!==delta.changes.length) continue;
+    for (const {path,before,after} of delta.changes) {
+      if (!safeReadTargetPath(path) || path.includes('\\') ||
+          path.split('/').some(p=>p.startsWith('.') || p==='node_modules') ||
+          !/\.(?:txt|text|md|markdown|csv|tsv|json|jsonl|xlsx|pdf)$/iu.test(path)) continue;
+      if (!after || !/^[a-f0-9]{64}$/u.test(after)) {changed.delete(key(path));continue;}
+      if (before!==after) changed.set(key(path),{path,sha256:after,projectWrite:m.id});
+    }
+  }
+  return [...changed.values()].filter(({path,sha256})=>required.size ? required.has(key(path)) : verified.get(key(path))===sha256);
+}
+
+/** Called within the catalog transaction. The archive rechecks identity
+ * and bytes before saving. No shell command is rerun to obtain a snapshot. */
+export function archiveIntegratedDocuments(
+  db:DatabaseSync, workspace:string, actor:DeliveryActor,
+  documents:ReturnType<typeof integratedDocuments>,
+) {
+  const version=captureDeliveryVersion(workspace,documents.map(d=>d.path));
+  if (!documents.length || version.problems.length || documents.length!==version.files.length ||
+      !documents.every(d=>version.files.some(f=>f.path===d.path && f.sha256===d.sha256)))
+    throw Error('项目中的实际文件与终端集成回执不符。');
+  return archiveDeliveryVersion(db,{deliveryId:actor.taskId,version:1,requirement:'本轮项目写入'},actor,version)
+    .map(file=>({...file,projectWrite:documents.find(d=>d.path===file.path)!.projectWrite}));
+}
+
 // Shell execution alone can run arbitrary work. Only an explicitly selected test command
 // or a recognizable test runner is considered, and its real tool exit must be successful.
+const nonExecutingTestOption = /(?:^|\s)['"]?(?:-h|--help|--version|--list(?:Tests|-tests)?|--collect-?only|--co|--test-name-pattern|--dry-run|--if-present)(?=['"]?(?:\s|=|$))/iu;
+const packageTestCommand = /^(?:npm|pnpm|yarn)\s+(?:run\s+)?test(?:\s|$)/u;
+
 function isTestCommand(command: string, selected: readonly string[]) {
-  if (/(?:^|\s)(?:-h|--help|--version|--listTests|--collect-only|--test-name-pattern|--dry-run)(?:\s|=|$)/i.test(command)) return false;
+  if (nonExecutingTestOption.test(command)) return false;
   if (selected.includes(command)) return true;
   if (/[\r\n;&|><`$]/.test(command)) return false;
-  return /^\s*(?:npm\s+(?:run\s+)?test(?:\s|$)|pnpm\s+(?:run\s+)?test(?:\s|$)|node\s+--test(?:\s|$)|pytest(?:\s|$)|python3?\s+-m\s+(?:pytest|unittest)(?:\s|$))/u.test(command);
+  const normalized = command.trim();
+  return packageTestCommand.test(normalized) ||
+    /^(?:node\s+--test|pytest|python3?\s+-m\s+(?:pytest|unittest))(?:\s|$)/u.test(normalized);
+}
+
+function toolReport(message: Message): Record<string, unknown> | undefined {
+  try {
+    const parsed = JSON.parse(message.text);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+  } catch { /* The caller treats a missing report as unverified. */ }
+}
+
+function testOutputState(output: string): 'failed' | 'empty' | undefined {
+  const text = stripVTControlCharacters(output);
+  // Read the runner's summary rather than matching words in a test name or console log.
+  const node = [...text.matchAll(/^([#ℹ])[ \t]+tests[ \t]+(\d+)[ \t]*\r?\n(?:\1[ \t]+suites[ \t]+\d+[ \t]*\r?\n)?\1[ \t]+pass[ \t]+(\d+)(?:[ \t]*\r?\n\1[ \t]+fail[ \t]+(\d+))?/gmu)];
+  const jest = /^(?:Test Suites|Tests):[^\r\n]*\b[1-9]\d*[ \t]+failed(?=[ \t]*(?:,|$))/mu;
+  const pytest = /^[ \t=]*(?:\d+ \w+, )*[1-9]\d* failed(?:, [^\r\n]+)? in \d+(?:\.\d+)?s[ \t=]*$/mu;
+  const unittest = /^FAILED \((?:failures|errors)=[1-9]\d*\b/mu;
+  if (node.some((summary) => Number(summary[4]) > 0) || jest.test(text) || pytest.test(text) || unittest.test(text))
+    return 'failed';
+  if (node.length) return node.every((summary) => summary[2] === '0' || summary[3] === '0') ? 'empty' : undefined;
+  if (/^[ \t]*(?:no tests? (?:(?:were )?(?:found|run|collected|executed)|ran)|(?:ran|running|collected|executed)[ \t]+0[ \t]+(?:tests?|items?)|0 tests? (?:passed|run|collected))\b|^[ \t]*[#ℹ]?[ \t]*(?:tests?|passes|pass|passed)[ \t]*[:=]?[ \t]*0[ \t]*$|^[ \t]*未(?:发现|运行|执行)测试/imu.test(text))
+    return 'empty';
+}
+
+function reportOnlyCommand(command: string) {
+  return shellSegments(command).every((part) => /^(?:[:#]|true(?:\s|$)|exit\s+0(?:\s|$)|(?:echo|printf)(?:\s|$))/u.test(part));
+}
+
+function packageScriptRanTests(workspace: string, message: Message, report?: Record<string, unknown>) {
+  try {
+    const { content, hash } = new WorkspaceFiles(workspace, { canonicalRoot: true })
+      .readText(join(message.tool === 'run_tests' ? '.' : message.cwd ?? '.', 'package.json'));
+    const script = JSON.parse(content.replace(/^\uFEFF/, ''))?.scripts?.test;
+    return typeof script === 'string' && !!script.trim() && !reportOnlyCommand(script) &&
+      !nonExecutingTestOption.test(script) && (report?.manifestHash === undefined || report.manifestHash === hash);
+  } catch {
+    return false;
+  }
+}
+
+function projectTestMatches(message: Message, version: string) {
+  const change = message.projectChange;
+  return change?.status === 'unchanged' && change.beforeVersion === version && change.integratedVersion === version &&
+    change.totalChanges === 0 && Array.isArray(change.changes) && change.changes.length === 0 &&
+    (message.tool !== 'run_tests' || message.projectTestVersion === version);
+}
+
+function isTestReceipt(receipt: TestReceipt) {
+  return receipt.tool === 'run_tests' || receipt.tool === 'run_shell';
 }
 
 function checkReceipts(
@@ -186,6 +365,7 @@ function checkReceipts(
   version: DeliveryVersion,
   shellCommands: readonly string[],
   after: number,
+  requireTests: boolean,
 ) {
   const attempts = new Map<string, { receipt?: TestReceipt; problem?: DeliveryProblem }>();
   for (const m of messages) {
@@ -196,40 +376,28 @@ function checkReceipts(
         problem: { path: m.file, reason: '独立检查会话修改了待核验的文件，需要由另一次检查验收。' },
       });
     }
-    if (m.tool === 'run_tests') {
-      try {
-        const result = JSON.parse(m.text);
-        if (result?.status === 'failed' && (result.exitCode !== 0 || result.signal)) {
-          attempts.set(m.tool,{problem:{reason:'项目测试失败，需修正后对本版重新运行测试。'}});
-          continue;
-        }
-      } catch { /* The full receipt check below rejects malformed results. */ }
-    }
     if (m.tool === 'run_tests' || (m.tool === 'run_shell' && m.command && isTestCommand(m.command, shellCommands))) {
-      if (/\b(?:no tests? (?:found|ran|collected)|(?:tests?|passed)\s*[:=]?\s*0\b|0 tests? (?:passed|run|collected))|未发现测试|未运行测试/i.test(m.text) ||
-          (m.projectChange && (m.projectChange.status !== 'unchanged' || !m.projectChange.integratedVersion ||
-          (m.tool === 'run_tests' && m.projectTestVersion !== m.projectChange.integratedVersion)))) {
-        attempts.set('invalid:' + m.id,{problem:{reason:'测试未运行或未绑定当前集成版本。'}});
-        continue;
+      const key = m.tool === 'run_tests' ? m.tool : JSON.stringify([m.tool, m.command]);
+      const report = toolReport(m);
+      const completeExit = report?.exitCode === 0 && report.signal === null && typeof report.output === 'string';
+      const passed = isSuccess(m) && (m.tool === 'run_tests'
+        ? completeExit && report?.status === 'passed'
+        : m.exitCode === 0 && !m.termination && (!m.cwd || m.cwd === '.' || safeReadTargetPath(m.cwd)) &&
+          (!requireTests || (completeExit && report?.command === m.command && report.cwd === (m.cwd ?? '.'))));
+      const output = typeof report?.output === 'string' ? report.output : m.text;
+      const outputState = testOutputState(output);
+      const boundVersion = m.projectChange?.integratedVersion;
+      const testScript = m.tool === 'run_tests' || packageTestCommand.test(m.command?.trim() ?? '');
+      if (report?.status === 'failed' || outputState === 'failed') {
+        attempts.set(key, { problem: { reason: failedProjectTest } });
+      } else if (!passed) {
+        attempts.set(key, { problem: { reason: '独立测试失败或结果待核实。' } });
+      } else if (outputState === 'empty' || (requireTests && (testScript ? !packageScriptRanTests(version.workspace, m, report)
+        : reportOnlyCommand(m.command!))) || (m.projectChange && (!boundVersion || !projectTestMatches(m, boundVersion)))) {
+        attempts.set(key, { problem: { reason: '测试未运行或未绑定当前集成版本。' } });
+      } else {
+        attempts.set(key, { receipt: { id: m.id, tool: m.tool } });
       }
-    }
-    if (m.tool === 'run_tests') {
-      let passed = false;
-      try {
-        const result = JSON.parse(m.text);
-        passed = isSuccess(m) && result.status === 'passed' && result.exitCode === 0 && result.signal === null;
-      } catch {
-        // Invalid receipts never establish a pass.
-      }
-      attempts.set(m.tool, passed
-        ? { receipt: { id: m.id, tool: m.tool } }
-        : { problem: { reason: '项目测试失败或结果待核实。' } });
-    } else if (m.tool === 'run_shell' && m.command && isTestCommand(m.command, shellCommands)) {
-      const passed = isSuccess(m) && m.exitCode === 0 && !m.termination &&
-        (!m.cwd || m.cwd === '.' || safeReadTargetPath(m.cwd));
-      attempts.set(JSON.stringify([m.tool, m.command]), passed
-        ? { receipt: { id: m.id, tool: m.tool } }
-        : { problem: { reason: '独立测试命令失败或结果待核实。' } });
     } else if (m.tool === 'verify_deliverable') {
       const report = parseVerification(m);
       const path = report?.path ?? m.file ?? m.targetPath;
@@ -243,7 +411,9 @@ function checkReceipts(
   const receipts = [...attempts.values()].flatMap((attempt) => attempt.receipt ? [attempt.receipt] : []);
   const problems = [...attempts.values()].flatMap((attempt) => attempt.problem ? [attempt.problem] : []);
   const coversEveryFile = version.files.every((file) => receipts.some((receipt) => receipt.path === file.path));
-  if (!receipts.length || (!receipts.some((receipt) => receipt.tool !== 'verify_deliverable') && !coversEveryFile))
+  if (requireTests && !receipts.some(isTestReceipt))
+    problems.push({ reason: missingProjectTest });
+  else if (!receipts.length || (!receipts.some(isTestReceipt) && !coversEveryFile))
     problems.push({ reason: '当前版本缺少覆盖交付文件的独立测试或文件核验回执。' });
   return { receipts, problems };
 }
@@ -264,10 +434,12 @@ export async function recordDeliveryCheck({
   const problems = difference(before, version);
   const pdfs: IndependentDeliveryCheck['pdfs'] = [];
   const result: IndependentDeliveryCheck = {
-    scope: { ...scope }, checker: { ...checker }, version, receipts: [] as TestReceipt[], pdfs, problems,
+    evidenceVersion: currentEvidenceVersion,
+    scope: { ...scope }, checker: { ...checker }, version, receipts: [], pdfs, problems,
   };
   if (problems.length) return result;
-  const receipts = checkReceipts(messages, version, shellCommands, before.capturedAt);
+  const requireTests = requiresProjectTests(scope);
+  const receipts = checkReceipts(messages, version, shellCommands, before.capturedAt, requireTests);
   result.receipts = receipts.receipts;
   problems.push(...receipts.problems);
   for (const file of version.files) {
@@ -285,14 +457,13 @@ export async function recordDeliveryCheck({
       problems.push({ path: file.path, reason: '无法打开或检查实际交付文件。' });
     }
   }
-  const ids = new Set(result.receipts.map((receipt) => receipt.id));
-  const tests = messages.filter((m) => ids.has(m.id) && ['run_tests','run_shell'].includes(m.tool ?? ''));
-  if (tests.length && (requireProjectVersion || tests.some((m) => m.projectTestVersion || m.projectChange))) {
+  const ids = new Set(result.receipts.filter(isTestReceipt).map((receipt) => receipt.id));
+  const tests = messages.filter((m) => ids.has(m.id));
+  if (tests.length && (requireTests || requireProjectVersion || tests.some((m) => m.projectTestVersion || m.projectChange))) {
     // The delivered bytes may still be identical after the source or regression tests change.
     const live = await projectVersion(version.workspace).catch(() => undefined);
-    if (!live || tests.some((m) => m.projectChange?.status !== 'unchanged' ||
-        m.projectChange.integratedVersion !== live || (m.tool === 'run_tests' && m.projectTestVersion !== live)))
-      problems.push({ reason: '项目或测试代码与复验版本不同，需在最新版本重测。' });
+    if (!live || tests.some((m) => !projectTestMatches(m, live)))
+      problems.push({ reason: changedProjectTest });
     else result.projectVersion = live;
   }
   problems.push(...difference(version, captureDeliveryVersion(version.workspace, version.paths)));
@@ -311,9 +482,11 @@ export function assessJointDelivery({
   const current = captureDeliveryVersion(expected.workspace, expected.paths);
   const problems = difference(expected, current);
   if (!check || check.scope.deliveryId !== scope.deliveryId || check.scope.version !== scope.version ||
-    check.scope.requirement !== scope.requirement) {
+    check.scope.requirement !== scope.requirement || requiresProjectTests(check.scope) !== requiresProjectTests(scope)) {
     problems.push({ reason: '当前要求版本缺少独立检查。' });
   } else {
+    if (outdatedDeliveryCheck(scope, expected, check))
+      problems.push({ reason: '独立回执使用旧版校验规则，需要重新执行当前核验。' });
     if (!check.checker.taskId || !check.checker.sessionId || !check.checker.runId ||
       check.checker.sessionId === producer.sessionId || check.checker.taskId === producer.taskId ||
       check.checker.runId === producer.runId)
@@ -327,6 +500,11 @@ export function assessJointDelivery({
     if (!check.receipts.length && !check.problems.length)
       problems.push({ reason: '独立检查缺少工具回执。' });
     problems.push(...check.problems);
+    if (requiresProjectTests(scope)) {
+      const reason = !check.receipts.some(isTestReceipt) ? missingProjectTest :
+        !/^[a-f0-9]{64}$/.test(check.projectVersion ?? '') ? changedProjectTest : undefined;
+      if (reason && !problems.some((item) => item.reason === reason)) problems.push({ reason });
+    }
   }
   return { ok: problems.length === 0, current, problems };
 }
@@ -405,10 +583,10 @@ export async function previewArchivedDelivery(
   if (extension === '.pdf') return previewPdfDelivery(bytes,pdfPage);
   if (pdfPage !== undefined) throw Error('仅归档 PDF 支持按页查看。');
   const kind = extension === '.xlsx' ? 'xlsx' as const : 'text' as const;
-  if (kind==='text' && !['.txt','.text','.md','.markdown','.csv','.json'].includes(extension)) return;
+  if (kind==='text' && !['.txt','.text','.md','.markdown','.csv','.tsv','.json','.jsonl'].includes(extension)) return;
   const text = kind==='xlsx' ? extractOfficeText('.xlsx',bytes).text :
     new TextDecoder('utf-8',{fatal:true}).decode(bytes);
-  if (text.includes('\\0')) throw Error('归档文件无法作为文本预览。');
+  if (text.includes('\0')) throw Error('归档文件无法作为文本预览。');
   return { kind, text:text.slice(0,12000), textTruncated:text.length>12000 };
 }
 

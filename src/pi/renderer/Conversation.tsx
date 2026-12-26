@@ -4,6 +4,7 @@ import { Elapsed, LivePlan } from './LiveRun';
 import { AdvisorNotes } from './AdvisorNotes';
 import { toolName, toolStatus, toolFailed, duration } from './progress';
 import { FileDelta } from './Changes';
+import ProjectCandidateDialog from './ProjectCandidateDialog';
 import {
   Fragment,
   createContext,
@@ -38,6 +39,9 @@ import {
   isPriorWorkspaceMessage,
 } from './workbench-diff-model';
 import { MessageQuoteCard } from './MessageQuoteCard';
+import { PersonalDeliveryReceipt } from './PersonalDeliveryReceipt';
+import type { PersonalDeliveryPresentation } from './personal-delivery-report';
+import type { ReceiptCard } from './assistant-desk';
 import { FeedbackButtons, ReactionBadges, ReactionPicker } from './MessageReactions';
 import { QuestionCountdown } from './QuestionCountdown';
 import { Icon } from '../../renderer/Icons';
@@ -574,8 +578,12 @@ function ToolOutput({ message }: { message: Message }) {
   );
 }
 function ProjectChangeReview({ message }: { message: Message }) {
+  const { id: sessionId } = useContext(DeliverySession);
+  const [selected,setSelected] = useState<string>();
   const change = message.projectChange;
   if (!change) return null;
+  const reviewable = !!sessionId && !!change.recoveryRecord &&
+    (change.status === 'conflict' || change.status === 'retained');
   const label = {
     unchanged: '集成版本已核对',
     integrated: '已集成并回读',
@@ -607,8 +615,17 @@ function ProjectChangeReview({ message }: { message: Message }) {
               <code title={item.after ?? undefined}>{item.after?.slice(0, 12) || '无'}</code>
             </div>
           )}
+          {reviewable && item.after && (
+            <button type="button" className="pi-candidate-open" onClick={() => setSelected(item.path)}>
+              对照候选
+            </button>
+          )}
         </details>
       ))}
+      {reviewable && selected && (
+        <ProjectCandidateDialog key={selected} sessionId={sessionId} messageId={message.id}
+          path={selected} onClose={() => setSelected(undefined)} />
+      )}
       {change.recovery && (
         <div className="pi-trace-copy-row">
           <small>恢复目录</small>
@@ -1051,6 +1068,7 @@ function ChatMessage({
   openUrl,
   allowSideFork,
   renderMention,
+  delivery,
   retry,
   retryWithoutImages,
   retryWithoutReadImage,
@@ -1062,6 +1080,7 @@ function ChatMessage({
   plainTextInput?: boolean;
   allowSideFork?: boolean;
   renderMention?: (message: Message, part: string) => ReactNode;
+  delivery?: PersonalDeliveryPresentation;
   retry?: () => Promise<void>;
   retryWithoutImages?: () => Promise<void>;
   retryWithoutReadImage?: () => Promise<void>;
@@ -1160,6 +1179,12 @@ function ChatMessage({
       ? sel.toString()
       : message.text;
   }
+  const markdownLinks = {
+    renderText: renderMention ? (part: string) => renderMention(message, part) : undefined,
+    onOpenUrl: openUrl,
+    // Local links in a previous directory's answer must not resolve in the current workspace.
+    onOpenFile: priorWorkspace ? undefined : (path: string) => openFile(path, message.id),
+  };
   return (
     <article
       className={
@@ -1292,13 +1317,8 @@ function ChatMessage({
             <pre>{message.text}</pre>
           </details>
         ) : message.role === 'assistant' ? (
-          <Markdown
-            text={message.text}
-            renderText={renderMention ? (part) => renderMention(message, part) : undefined}
-            onOpenUrl={openUrl}
-            // Local links in a previous directory's answer must not resolve in the current workspace.
-            {...(priorWorkspace ? {} : { onOpenFile: (path: string) => openFile(path, message.id) })}
-          />
+          delivery ? <PersonalDeliveryReceipt delivery={delivery} {...markdownLinks} /> :
+            <Markdown text={message.text} {...markdownLinks} />
         ) : (
           <>
             {message.materials?.map((material, i) => (
@@ -1846,6 +1866,7 @@ export function Conversation({
   plainTextInput,
   expandTools,
   view,
+  personalMainChat,
   onQuote,
   onFork,
   onRewind,
@@ -1861,6 +1882,7 @@ export function Conversation({
   renderReference,
   renderMention,
   renderRelated,
+  reportReceipts,
   allowSideFork,
   sessions = [],
   onSelectSession,
@@ -1870,6 +1892,7 @@ export function Conversation({
   onDraft?: (text: string) => void;
   expandTools?: boolean;
   view: View;
+  personalMainChat?: boolean;
   plainTextInput?: boolean;
   onQuote: (message: Message, text: string) => void;
   onFork?: (message: Message, side: boolean) => void;
@@ -1885,6 +1908,7 @@ export function Conversation({
   renderExtra?: (message: Message) => ReactNode;
   renderRelated?: (message: Message) => ReactNode;
   renderMention?: (message: Message, part: string) => ReactNode;
+  reportReceipts?: ReadonlyMap<string, ReceiptCard[]>;
   allowSideFork?: boolean;
   renderReference?: (ref: NonNullable<Message['taskReference']>) => ReactNode;
   sessions?: Session[];
@@ -2155,7 +2179,15 @@ export function Conversation({
     const node = outer?.querySelector('#msg-' + CSS.escape(id));
     if (outer && node) jumpTo(outer, node);
   }
-  const empty = !view.messages.length && !view.delta && !isBusy(view) && !view.compaction;
+  // A compaction record can outlast its turn. Personal's trace records automatic
+  // compactions, and its chat shows the result of an explicit compression command.
+  const compaction = personalMainChat && view.compaction?.reason !== 'manual' ? undefined : view.compaction;
+  const showQuota = !!session.quota && (personalMainChat || !view.hidePersonalActivity);
+  const terminal = session.status === 'failed' || session.status === 'interrupted';
+  const showSessionError = !!session.error && !session.quota &&
+    (!view.hidePersonalActivity || (personalMainChat && terminal)) &&
+    !(session.status === 'failed' && newest?.role === 'assistant' && newest.error);
+  const empty = !view.messages.length && !view.delta && !isBusy(view) && !compaction && !showQuota && !showSessionError;
   return (
     <DeliverySession.Provider value={{
       onTrace,
@@ -2231,7 +2263,9 @@ export function Conversation({
                   />
                 ) : group.kind === 'turn-end' ? (
                   turnSummary(group.turnId)
-                ) : (
+                ) : group.message.role === 'assistant' && reportReceipts &&
+                    group.message.personalDelivery?.id === group.message.id &&
+                    !reportReceipts.has(group.message.id) ? null : (
                   <Fragment key={view.session.id + ':' + group.message.id}>
                     {renderRelated?.(group.message)}
                     <ChatMessage
@@ -2242,6 +2276,7 @@ export function Conversation({
                         group.message.taskReference && renderReference?.(group.message.taskReference)
                       }
                       message={group.message}
+                      delivery={reportReceipts?.get(group.message.id)?.[0]?.presentation}
                       reactionMode={
                         !session.archived &&
                         group.message.role === 'assistant' &&
@@ -2285,7 +2320,7 @@ export function Conversation({
                   </Fragment>
                 ),
               )}
-              {view.compaction && <CompactionCard compaction={view.compaction} />}
+              {compaction && <CompactionCard compaction={compaction} />}
               {submitting && (
                 <article className="pi-message pi-message-user pi-submitting" aria-label="正在发送的消息">
                   {submitting.replyTo && <MessageQuoteCard quote={submitting.replyTo} />}
@@ -2325,18 +2360,12 @@ export function Conversation({
                   …{!!since && <Elapsed since={since} />}
                 </div>
               )}
-              {session.quota && !view.hidePersonalActivity && <QuotaStatus session={session} act={act} />}
-              {!view.hidePersonalActivity && !session.quota &&
-                view.session.error &&
-                !(
-                  view.session.status === 'failed' &&
-                  view.messages.at(-1)?.error &&
-                  view.messages.at(-1)?.role === 'assistant'
-                ) && (
-                  <div className="pi-conversation-error" role="status">
-                    {view.session.error}
-                  </div>
-                )}
+              {showQuota && <QuotaStatus session={session} act={act} />}
+              {showSessionError && (
+                <div className="pi-conversation-error" role="status">
+                  {session.error}
+                </div>
+              )}
             </div>
           )}
         </div>

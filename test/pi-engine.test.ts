@@ -102,10 +102,17 @@ async function fixture(t: TestContext) {
     server.close();
     rmSync(home, { recursive: true, force: true });
   });
-  function start(options: Partial<Init> = {}) {
+  function start(options: Partial<Init> = {}, workerCwd?: string) {
     const bundle = process.env.FRIEND_PI_TEST_BUNDLE === '1';
+    const entry = new URL(bundle ? '../dist-pi/worker.mjs' : '../src/pi/worker.ts', import.meta.url);
+    const worker = workerCwd ? join(home, 'worker-cwd.mjs') : entry;
+    if (workerCwd) {
+      // Let the process load its usual hooks, then start the worker in a workspace without
+      // tooling dependencies, as can happen while approved file creation pins the CWD.
+      writeFileSync(worker, `process.chdir(${JSON.stringify(workerCwd)}); await import(${JSON.stringify(entry.href)});\n`);
+    }
     const child = fork(
-      new URL(bundle ? '../dist-pi/worker.mjs' : '../src/pi/worker.ts', import.meta.url),
+      worker,
       [],
       {
         execArgv: bundle ? [] : ['--import', 'tsx'],
@@ -128,13 +135,19 @@ async function fixture(t: TestContext) {
       ...options,
     });
     let cursor = 0;
-    async function wait<K extends FromWorker['type']>(type: K) {
+    async function wait<K extends FromWorker['type']>(type: K, requestId?: string) {
       const signal = AbortSignal.timeout(15000);
+      // A request-scoped result can have arrived while another event was awaited.
+      let index = requestId === undefined ? cursor : 0;
       while (true) {
-        while (cursor < events.length) {
-          const event = events[cursor++];
-          if (event.type === type) return event as Extract<FromWorker, { type: K }>;
+        while (index < events.length) {
+          const event = events[index++];
+          if (requestId === undefined) cursor = index;
+          const matches = requestId === undefined || ('id' in event && event.id === requestId);
+          if (matches && event.type === type) return event as Extract<FromWorker, { type: K }>;
           if (event.type === 'fatal') throw new Error(event.error);
+          if (requestId !== undefined && matches && type === 'forked' && event.type === 'ack' && event.status === 'rejected')
+            throw new Error(event.error);
         }
         if (child.exitCode !== null) throw new Error('worker exited before ' + type);
         await once(child, 'message', { signal });
@@ -477,7 +490,7 @@ test('Pi manual compaction keeps the complete transcript and full fork, missing 
 
 test('Pi snapshot forks the committed prefix during an approval and the original session consumes steering', async (t) => {
   const { start, workspace, dataDir, actions, home } = await fixture(t);
-  const w = start();
+  const w = start({}, workspace);
   const ready = await w.wait('ready');
   actions.push({ name: 'write', args: { path: 'confirmed.txt', content: 'approved' } }, 'finished');
   w.prompt('write it');
@@ -488,7 +501,7 @@ test('Pi snapshot forks the committed prefix during an approval and the original
   w.prompt('steer while writing', 'update');
   w.send({ type: 'answer', id: request.id, value: true });
   assert.ok(!(await w.wait('settled')).error);
-  const branch = w.events.find((e) => e.type === 'forked') ?? (await w.wait('forked'));
+  const branch = await w.wait('forked', 'branch');
   assert.deepEqual(readHistory(branch.file, targetDir, workspace), [first]);
   const history = readHistory(ready.file, dataDir, workspace);
   const receipt = history.find((m) => m.role === 'tool' && m.tool === 'write');
