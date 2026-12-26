@@ -8,6 +8,8 @@
 
 ## 主分支复验
 
+[RC31 终报展示与重启](rc31-client.md) · [客户端证据](acceptance/rc31-client.json) · [工程验收](acceptance/rc31-engineering.json)
+
 [RC30 五条专项与两条故障回归](rc30-client.md) · [回读证据](acceptance/rc30-client.json) · [工程复验](acceptance/rc30-engineering.json)
 
 [RC29 同题 30 项](rc29-client.md) · [逐题核对](acceptance/rc29-client.json) · [工程验收](acceptance/rc29-engineering.json)

@@ -1,0 +1,85 @@
+{
+  "sourceSha256": "44bf09073fd715647bcd887fd1559ffefc265a8d91aa33effd252ca1f44d03ee",
+  "commit": "cedc3034c93a386f930efc53ff2034519b8f70a7",
+  "purpose": "signed follow-up for failure display and ordinary delivery only",
+  "live": [
+    {
+      "id": "inventory",
+      "direct": true,
+      "returnedModel": null,
+      "userMessages": 1,
+      "observedMidInterruptions": 0,
+      "durableSuccessReports": 1,
+      "seconds": 21.222,
+      "independentlyVerified": {
+        "in": 75,
+        "out": 21,
+        "balance": 54
+      },
+      "resultSha256": "5e5780cf0c03b661bee4c42336d6fc49fbec01052f7614b46bc4c4b03ede4fec"
+    },
+    {
+      "id": "v4",
+      "completeResponses": 14,
+      "lengthStops": 0,
+      "returnedModel": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "traceSha256": "677035383c7def116345d2103176398e384f55145a721200c6f8a1632171e1ad",
+      "userMessages": 1,
+      "observedMidInterruptions": 0,
+      "durableSuccessReports": 1,
+      "repeatRequestsOnRestart": 0,
+      "seconds": 27.72,
+      "summarySha256": "daa94a21b5004e3185fba12527c7b0604b2983a8080b2fd94bf3b6390117408c",
+      "originalAlerts": [],
+      "artifactSha256": {
+        "取货须知.md": "85c2d351e7358663c2d5ad7a50e0d53d50ec936f4adc00d66d5dd97e11ba9135"
+      },
+      "writeTool": "edit",
+      "onlyTwoRequestedLinesChanged": true,
+      "unchangedCompanion": true,
+      "exactReopenedPreview": true,
+      "previewSha256": "d039319e8aac22d58bca6e024087b7c033f80baea84f743039c7b4d188b247f4"
+    },
+    {
+      "id": "temporary",
+      "completeResponses": 2,
+      "lengthStops": 0,
+      "returnedModel": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "traceSha256": "07290415857a6296c8cd0c03f7ad3abdd8589bfa16e6e5d2b81d291e78c88acd",
+      "intentionalQuestion": true,
+      "userMessages": 1,
+      "requestedDecisions": 1,
+      "expected": 5,
+      "answered": 5,
+      "answerText": "5桌",
+      "answers": 1,
+      "restarts": 2,
+      "replays": 0,
+      "summarySha256": "0bdebbd0b302eb6d0e4ae7a1293258c7e7fdd16b3c2c83f05325e3aef980a074"
+    }
+  ],
+  "controlled": [
+    {
+      "case": "failure-receipt",
+      "model": "local fixture",
+      "signed": true,
+      "requests": 17,
+      "scriptSha256": "25c047e72dddaab3ddf993ebe0589dba957ced470f7f05ca864fe232ae76410b",
+      "summarySha256": "b86c6082989b9db2d466e01863e8344c7a1d848caa2552b387262b4afbee7220",
+      "checks": [
+        "two faults injected before any candidate and after review inspection",
+        "one incomplete report",
+        "draft unchanged",
+        "no command, user decision or worker replay"
+      ],
+      "plainTextDisclosure": true,
+      "collapsedAfterRestart": true,
+      "priorControlSha256": "a94038fc1d93f6c54d63fa64490489c42d414813fe9b4b0a9de94d10d9dffb31",
+      "newRequestsOnRestart": 0
+    }
+  ]
+}
