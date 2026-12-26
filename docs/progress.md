@@ -2,9 +2,9 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**2026-12-26 · [修复版 RC25 工程验收](acceptance/rc25-engineering.json) 已通过，正在跑真实委托对照。** [首轮 RC24](rc24-client.md) 的 26 道普通委托中有 21 道安静交付且重启可核对，17 道同时通过严格内容检查。4 道新题中通过 3 道。已保留超时、误验和多问，不保证全部委托无人值守成功。
+**2026-12-26 · [RC25 真实客户端对照](rc25-client.md) 已完成。** 普通 26 题有 21 道一次安静完成，严格通过 16 道。独立 4 题复测全部通过。两轮各有 20/30 道同时满足零打扰和全部结果要求。仍不能保证所有委托无人值守成功。冲突文件的 Personal 详情入口正在补齐。
 
-[R1–R5 对照](r1-r5-main.md) · [RC24 逐题摘要](acceptance/rc24-client.json)
+[产品计划与缺口](r1-r5-main.md) · [RC24 首轮](rc24-client.md) · [RC25 工程验收](acceptance/rc25-engineering.json) · [逐题结果](acceptance/rc25-client.json) · [专项对照](acceptance/rc24-25-controls.json)
 
 ## RC23 历史对照
 
@@ -43,6 +43,7 @@
 | RC24 · 真实客户端 | 主分支普通 26 题和新增 4 题分列，逐题复核模型、工具、产物、重启与最终交付。 | [全部结果和失败归因](rc24-client.md) |
 | R3 · 只读复核后交接 | 分别记录原文件生成轮与本次验收轮。限定同一委托、同一会话中可追溯且本轮核验过的快照。 | 262 项相关检查通过，进入修复版统一验收 |
 | RC25 · 集成验收 | 主分支 8580d95 核对 479 个构建输入与 403 个测试文件，开发版和签名版逐项复验。 | [1,790 项单测、54 项运行时、3 项候选配置及两端各 27 组桌面全部通过](acceptance/rc25-engineering.json) |
+| RC25 · 第二轮真实客户端 | 同题复测和专项证据全部核对，保留模型误用和文件内容错误。 | [26 题严格通过 16 题，独立 4 题复测均通过](rc25-client.md) |
 
 ## 退出客户端后继续原任务
 

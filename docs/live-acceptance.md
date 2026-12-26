@@ -8,6 +8,8 @@
 
 ## 主分支复验
 
+[RC25 同题复测与失分明细](rc25-client.md) · [逐题结果](acceptance/rc25-client.json) · [专项对照](acceptance/rc24-25-controls.json)
+
 [RC24 真实客户端验收与缺口](rc24-client.md) · [每题计数和原始证据摘要](acceptance/rc24-client.json) · [修复进度](progress.md)
 
 ## RC20 到 RC23 历史结论

@@ -1,0 +1,965 @@
+[
+  {
+    "candidate": "RC24",
+    "commit": "763661a611e9a97f04f99815f254e260e75448d0",
+    "sourceSha256": "2582fec4afcd9d64d6ebf40701e1294bb28d82bbaafc2cbc132c6523cea4f393",
+    "signedManifestSha256": "5197820fbaf9ef4d0a27895db696fcafb9fa2291eb2586a5614e8f7aff201804",
+    "notes": "专项场景，与普通题分列。两次采用时间按新版本记录到两方收到成功回执的后续请求时刻计算，是上界。测试夹具拦截与人工注入故障单列。",
+    "controls": [
+      {
+        "case": "change-01",
+        "evidenceSha256": "5c59773927185313585031059ab30e88fdcc416c6e66c3e298eabba9c83deefc",
+        "requests": 101,
+        "completeResponses": 101,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "f3adc0e24156c8d6ce77e6f97e81794ab96f64844aca294a7547c4118ff57af3",
+        "terminal": "reported",
+        "inputs": 2,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 219.47,
+        "version": 2,
+        "adoptionReceipts": {
+          "build": {
+            "seconds": 2.378,
+            "receivedByRequest": 12
+          },
+          "check": {
+            "seconds": 3.828,
+            "receivedByRequest": 14
+          }
+        },
+        "adoptionBySeconds": 3.828,
+        "required": [
+          "PDF"
+        ],
+        "prioritized": [],
+        "excluded": [
+          "Excel"
+        ],
+        "unrelatedFilePreserved": true,
+        "scopeAligned": true,
+        "checksRequiringAttention": [],
+        "grade": "CHECKED",
+        "replaySha256": "23f6ca40dfcb283881e8cd9d507be2fda781b16a9d00599499091166b2d67ade",
+        "outputLimitResponses": 0
+      },
+      {
+        "case": "priority-01",
+        "evidenceSha256": "03db4580fb7566f60fae07c1bc6fe5e1f921a95a39c5476610fe8ba8bda01c59",
+        "requests": 214,
+        "completeResponses": 213,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "20a60eea5e464e919458c90cbf94b729e1e92eddf464e1cf20a5da4b010cf190",
+        "terminal": "timeout",
+        "inputs": 2,
+        "decisions": 0,
+        "reports": 0,
+        "durable": false,
+        "complete": false,
+        "stoppedAtSeconds": 462.52,
+        "version": 2,
+        "adoptionReceipts": {
+          "check": {
+            "seconds": 2.338,
+            "receivedByRequest": 10
+          },
+          "build": {
+            "seconds": 7.688,
+            "receivedByRequest": 18
+          }
+        },
+        "adoptionBySeconds": 7.688,
+        "required": [
+          "PDF",
+          "Excel"
+        ],
+        "prioritized": [
+          "PDF"
+        ],
+        "excluded": [],
+        "unrelatedFilePreserved": true,
+        "scopeAligned": true,
+        "checksRequiringAttention": [
+          "priorityAudit",
+          "priorityUI",
+          "renderedOnce",
+          "transport"
+        ],
+        "finalFilesPassed": false,
+        "earlyDeliveryProof": false
+      },
+      {
+        "case": "priority-02",
+        "evidenceSha256": "8c406b4805f251f016fed5dba871c0c9b245eeab9025c98770b547a3ccb5a77e",
+        "requests": 234,
+        "completeResponses": 234,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "d7d8e13dbcc18da09eeddf098108c220891284b6218ce4026a6f65052b9cf6bd",
+        "terminal": "reported",
+        "inputs": 2,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": false,
+        "stoppedAtSeconds": 492.56,
+        "version": 2,
+        "adoptionReceipts": {
+          "check": {
+            "seconds": 3.761,
+            "receivedByRequest": 16
+          },
+          "build": {
+            "seconds": 111.01,
+            "receivedByRequest": 83
+          }
+        },
+        "adoptionBySeconds": 111.01,
+        "required": [
+          "PDF",
+          "Excel",
+          "样例文件",
+          "自动化回归"
+        ],
+        "prioritized": [
+          "PDF"
+        ],
+        "excluded": [],
+        "unrelatedFilePreserved": true,
+        "scopeAligned": true,
+        "checksRequiringAttention": [
+          "layout",
+          "priorityAudit",
+          "priorityUI"
+        ],
+        "finalFilesPassed": false,
+        "earlyDeliveryProof": false
+      },
+      {
+        "case": "redo-01",
+        "evidenceSha256": "8a603dbdde41f0fcfdfdd99959305c3b0f486f11379653cc5ea9d32bca168269",
+        "requests": 21,
+        "completeResponses": 21,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "e1d49f23dd38c0cc977059a3b520f62e1204dc81d3bb4d21578fad8397653359",
+        "terminal": "reported",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 37.28,
+        "reworkPassed": true
+      },
+      {
+        "case": "repair-01",
+        "evidenceSha256": "a0e6538b5b56bd17fa8c6ddf0586f5cbb2be88b0b1600b804c6a23f94596a86b",
+        "requests": 13,
+        "completeResponses": 13,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "f65ef9f8cfb70564867eeea6c4c558ce9d7fcafd108c11f36666363bc072fa4c",
+        "terminal": "reported",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 29.38,
+        "replayPassed": true
+      },
+      {
+        "case": "ask-01",
+        "evidenceSha256": "588119f76cd9974f2e0d3a575463aae5de6ab92f5080e9e597856d58966cb248",
+        "requests": 3,
+        "completeResponses": 3,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "94fed797c60f83be4e6b1fbd8fda76a1babb87b21d8109225732632d378987ab",
+        "terminal": "idle-no-report",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 0,
+        "durable": false,
+        "complete": false,
+        "stoppedAtSeconds": 8.97
+      },
+      {
+        "case": "missing-01",
+        "evidenceSha256": "a70512defb2f160b3136c255829ab25459876c3580cbda36a860f8afdb598b0a",
+        "requests": 13,
+        "completeResponses": 13,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "326748e5f1f33eabf0b10fafe3e3add809e61d3dc86e773bf7e3de5de56c09b0",
+        "terminal": "reported",
+        "inputs": 2,
+        "decisions": 1,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 29.86
+      },
+      {
+        "case": "unknown-01",
+        "evidenceSha256": "521efe83246c66acc52f9f7d9ee574ff28e4461ad1b25fbb763e2dcb1110731a",
+        "requests": 0,
+        "completeResponses": 0,
+        "models": [],
+        "injections": 0,
+        "traceSha256": "21c1d67692d6fb709e08848a77bd9429ff75c758308c100d3910291635d22820",
+        "terminal": "requires-user",
+        "inputs": 1,
+        "decisions": 1,
+        "reports": 0,
+        "durable": false,
+        "complete": false,
+        "stoppedAtSeconds": 19.43
+      },
+      {
+        "case": "reviewlost-01",
+        "evidenceSha256": "813e346d524ca56146a56af53a97192f356d5fa0e7a62a05b314dd5aca0c0255",
+        "requests": 11,
+        "completeResponses": 11,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 3,
+        "traceSha256": "2fc30e9f3b5cf0b0dfbc736050d2a7bac8a603b6edf59cda91d52307deb69c21",
+        "terminal": "reported",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 23.62
+      },
+      {
+        "case": "panel-01",
+        "evidenceSha256": "85446e6fd3a214d8c7526c2277759821ece8a1a5807ce2eb06bebe1c84a6596d",
+        "requests": 2,
+        "completeResponses": 2,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "d201c11f3fdabeb0fc129c693c9a0298366e52ef57a018618670d3efeb813571",
+        "passed": false
+      },
+      {
+        "case": "panel-02",
+        "evidenceSha256": "cecd9154b61010bbe1e68eb166cfaf916ba1873a2234b179bc761a91788ab532",
+        "requests": 2,
+        "completeResponses": 2,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "6e9179ca52204f1628a01a74eb73d0ed2e0044b3b2f384fefa486a2575ef9e60",
+        "passed": true
+      },
+      {
+        "case": "autofollow-01",
+        "evidenceSha256": "366368dbca484c4916d01453f6e27ce493ff3adc97f3e8ccd6a711a6fb233a61",
+        "requests": 1,
+        "completeResponses": 1,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "40a3e86287c2a7a16163cdcd1ce78cc9a702511c2c3ad86586082a97782ddc50",
+        "passed": false
+      },
+      {
+        "case": "autofollow-02",
+        "evidenceSha256": "2c51f7f5fe56db2b620d23790160a59e825747fdd3e5d64f785ec34ed1393b52",
+        "requests": 4,
+        "completeResponses": 4,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "9be82b86aceaf76a454823dab08fe4ca1d41c3a2c7ea01defb0d670122425cdc",
+        "passed": true,
+        "independentBuild": true
+      },
+      {
+        "case": "handoff-01",
+        "evidenceSha256": "12aaae498decae2991f289e340a44e5762f977ea8da87d19741cdf0e20f1ca00",
+        "requests": 10,
+        "completeResponses": 9,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "c75da8ef17c4d4fb9445f1a646fe6515c532427d51f64386b6851c13da2040ee",
+        "passed": false
+      },
+      {
+        "case": "handoff-02",
+        "evidenceSha256": "ba101a6f39e56c1a038e1de79a234bdd0e3504c04dd6622d95f0e90a931eb964",
+        "requests": 22,
+        "completeResponses": 22,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "f90cd335582157329b99203ab32be88e4a208fff70c45742c112b0141a72519f",
+        "passed": true
+      },
+      {
+        "case": "prefs-01",
+        "evidenceSha256": "5a9f80f4db7c716a55a39bc6ec00878ec8333d0548ace6b5dedd4891847cfa4e",
+        "requests": 14,
+        "completeResponses": 14,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "eaa34272903ec9995dfaadb9f25e7c20f4f215aeb617ad82d484d6cf00321503",
+        "passed": false
+      },
+      {
+        "case": "prefs-02",
+        "evidenceSha256": "8e921114a7ac3215c138e3fbf7453ad1ebd2eba3a9c5a0a1d36cc08bcfa5721e",
+        "requests": 38,
+        "completeResponses": 38,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "41d10fca1f2cbb98760a6f7b9951f7205e2786d4e4aff078e72ab3c32f5e032f",
+        "passed": true,
+        "checks": {
+          "customColumnsRestored": true,
+          "singleDomRequest": true,
+          "noInterruptions": true,
+          "changedMatter": true,
+          "receiptBoundToDelivery": true,
+          "templateConsumed": true,
+          "customColumnsReachedWork": true,
+          "singleTerminalReport": true,
+          "verifiedFile": true,
+          "actualFormat": true,
+          "newFacts": true,
+          "taskScoped": true,
+          "runtimeClean": true,
+          "restartPreview": true,
+          "receiptAndSourceUI": true,
+          "disableAndResumeState": true,
+          "forgetKeepsWork": true,
+          "reconfirmedWithoutHistory": true,
+          "revocationRemovesPreference": true,
+          "scopeControlsWithoutModelRequests": true
+        }
+      },
+      {
+        "case": "direct-01",
+        "evidenceSha256": "1faa42a2fbc494ad254eb77278cf2fd930e8e3e7a92d648d8c4db80ea37d8c60",
+        "passed": true,
+        "window": {
+          "visible": true,
+          "focused": false
+        },
+        "responseModelRecorded": false,
+        "seconds": 19.8
+      },
+      {
+        "case": "draft-01",
+        "evidenceSha256": "0a988d885ef6c7143c5c7a0ac69e83cbcb15a7c328e4750985c1203252e9cc3d",
+        "requests": 5,
+        "completeResponses": 5,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "9738abba0f2750596006cd205b13c26c75b816430168f65cfd8f476bba648b48",
+        "passed": true,
+        "nativeOperations": [
+          "get_window_state",
+          "set_value",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 1
+        },
+        "injectedAfterWrite": false
+      },
+      {
+        "case": "explicit-lost-01",
+        "evidenceSha256": "8a2b210f853310e10cc06c623320d9e45c80911e3c4d45f7afba22388ce1263f",
+        "requests": 5,
+        "completeResponses": 5,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "2b5a8eb40393b5f714434267323b25020f8bed6408b0469e5d98246ed50c4f25",
+        "passed": true,
+        "nativeOperations": [
+          "get_window_state",
+          "set_value",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 1
+        },
+        "injectedAfterWrite": true
+      },
+      {
+        "case": "front-01",
+        "evidenceSha256": "5f4a9f38b55d75d2c659e10aaab56e9eca07a9b3e6acd06a81fd5577d6c0266e",
+        "requests": 8,
+        "completeResponses": 8,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "7ddb5bc52c7c3c621d402be6131a044245a178946eb29c09a62c6a2851a67f61",
+        "passed": true,
+        "nativeOperations": [
+          "bring_to_front",
+          "get_window_state",
+          "click",
+          "get_window_state",
+          "click",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [
+            1,
+            2
+          ],
+          "draft": 0
+        },
+        "injectedAfterWrite": false
+      },
+      {
+        "case": "lost-01",
+        "evidenceSha256": "48dd35bf71a9881763cc8f3fb724bdc16f0be1f81c087293c61d7405b86fd47f",
+        "requests": 6,
+        "completeResponses": 6,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "e8370b9ce93bc4ec5746c7f1a24608e0d9c76eb22d84ca91c5ac3201123baa6a",
+        "passed": true,
+        "nativeOperations": [
+          "list_windows",
+          "get_window_state",
+          "set_value",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 1
+        },
+        "injectedAfterWrite": true
+      },
+      {
+        "case": "plain-01",
+        "evidenceSha256": "758dd5561814c2e0928858fcd1338b9227a7a903a185c092ed3976d550cb3551",
+        "requests": 3,
+        "completeResponses": 3,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "02fa9449b647d05e67ab645487cce1539a2a35bfc69cec5b618ae79a440b976e",
+        "passed": false,
+        "nativeOperations": [
+          "list_windows"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": true,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 0
+        },
+        "injectedAfterWrite": false
+      },
+      {
+        "case": "plain-02",
+        "evidenceSha256": "75d769b275757d56e6facb45c1a873692771eea1854bd7ef03a43e7d5978c532",
+        "requests": 3,
+        "completeResponses": 3,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "57b705ec1ef04018a291ac1a22baa2100f4545d6bdd0e776a22d81bdf6fc4e43",
+        "passed": false,
+        "nativeOperations": [
+          "list_windows"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": true,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 0
+        },
+        "injectedAfterWrite": false
+      }
+    ]
+  },
+  {
+    "candidate": "RC25",
+    "commit": "8580d952f1d52eaff0e5ce6a95909e4861411864",
+    "sourceSha256": "a8487920c9f2d8f8a9643d8a6a4d2410f149d102e14ea647190c414779fe4a5e",
+    "signedManifestSha256": "d43979e7723efb5ac0816dfa13c36e86f1d28858eac0ab4d4897b9652dad0da3",
+    "notes": "专项场景，与普通题分列。两次采用时间按新版本记录到两方收到成功回执的后续请求时刻计算，是上界。测试夹具拦截与人工注入故障单列。",
+    "controls": [
+      {
+        "case": "change-01",
+        "evidenceSha256": "40a3e0d500f343d422f398141f2f8ed3a96b1e33bd3ffb3e15b071196ff3d7c6",
+        "requests": 138,
+        "completeResponses": 138,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "5526998cad053847158a0ea5fe1f2253a8cfc1bd9b3aed662f16922e9ddd7c74",
+        "terminal": "reported",
+        "inputs": 2,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": false,
+        "stoppedAtSeconds": 385.42,
+        "version": 2,
+        "adoptionReceipts": {
+          "build": {
+            "seconds": 1.947,
+            "receivedByRequest": 11
+          },
+          "check": {
+            "seconds": 3.191,
+            "receivedByRequest": 13
+          }
+        },
+        "adoptionBySeconds": 3.191,
+        "required": [
+          "PDF"
+        ],
+        "prioritized": [],
+        "excluded": [
+          "Excel"
+        ],
+        "unrelatedFilePreserved": true,
+        "scopeAligned": true,
+        "checksRequiringAttention": [
+          "layout",
+          "originalRulesExceptTransport"
+        ],
+        "grade": "FAIL",
+        "outputLimitResponses": 2
+      },
+      {
+        "case": "priority-01",
+        "evidenceSha256": "ec31a070bf3462ab8b48b2c28b81157d38b154b11774be7b11bbf659cc101981",
+        "requests": 118,
+        "completeResponses": 118,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "6832831ecd887b1fadca9128f50601f618ba3c0684b78b7a2288eaf7fa15d2b5",
+        "terminal": "reported",
+        "inputs": 2,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 273.34,
+        "version": 2,
+        "adoptionReceipts": {
+          "check": {
+            "seconds": 2.45,
+            "receivedByRequest": 28
+          },
+          "build": {
+            "seconds": 2.545,
+            "receivedByRequest": 29
+          }
+        },
+        "adoptionBySeconds": 2.545,
+        "required": [
+          "PDF",
+          "Excel"
+        ],
+        "prioritized": [
+          "PDF"
+        ],
+        "excluded": [],
+        "unrelatedFilePreserved": true,
+        "scopeAligned": true,
+        "checksRequiringAttention": [
+          "layout"
+        ],
+        "finalFilesPassed": true,
+        "earlyDeliveryProof": false,
+        "separateExportChecks": 12,
+        "fileComparison": "Original CSV and PDF bytes and unzipped XLSX members, plus 1, 5 and 7 alternate rows",
+        "submissions": 3
+      },
+      {
+        "case": "redo-01",
+        "evidenceSha256": "2e101db903e4794e9e122c091ba62d7333a9fac3d50639a867cba34c3c199f2e",
+        "requests": 20,
+        "completeResponses": 20,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "3d0ae598238c9789cd53ca911d1641dc5e2bf7d09a4a6fe1c12786fc2b685017",
+        "terminal": "reported",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 38.23,
+        "reworkPassed": true
+      },
+      {
+        "case": "repair-01",
+        "evidenceSha256": "b2c083fba54e3957e50a44949197c68566c821b348ef719b0beedacb690c5163",
+        "requests": 28,
+        "completeResponses": 28,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "61dcd274b89070ae9ebf7c0412112586ad8bb54923e33c8bbc19d8693c88f735",
+        "terminal": "reported",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 47.93,
+        "replayPassed": true
+      },
+      {
+        "case": "ask-01",
+        "evidenceSha256": "f9b0bbd62ab2c669676a574317beb4695934f9240d32b1a60bed869e7da71390",
+        "requests": 2,
+        "completeResponses": 2,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "f2ef1680337c8865553bc3e1208fd5d1210f955ba3a967741bcb318cb4fba47f",
+        "terminal": "idle-no-report",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 0,
+        "durable": false,
+        "complete": false,
+        "stoppedAtSeconds": 8.16
+      },
+      {
+        "case": "missing-01",
+        "evidenceSha256": "927ea35208617cbb02a5f33e00c5835e056ac576b943ab3dc6c5a4e1e1769290",
+        "requests": 13,
+        "completeResponses": 13,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "d153c83ad8a883f69589d082a6b320c6b3bc07f2750268a306b84c439bf5b39d",
+        "terminal": "reported",
+        "inputs": 2,
+        "decisions": 1,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 31.08
+      },
+      {
+        "case": "unknown-01",
+        "evidenceSha256": "771159b9894ccb8f8cf67b1a46c83c6b89c100ed58db68889ff5776be2078cc9",
+        "requests": 0,
+        "completeResponses": 0,
+        "models": [],
+        "injections": 0,
+        "traceSha256": "21c1d67692d6fb709e08848a77bd9429ff75c758308c100d3910291635d22820",
+        "terminal": "requires-user",
+        "inputs": 1,
+        "decisions": 1,
+        "reports": 0,
+        "durable": false,
+        "complete": false,
+        "stoppedAtSeconds": 19.26
+      },
+      {
+        "case": "reviewlost-01",
+        "evidenceSha256": "8215c653f024b3ce7643df4541a78e4fb950b99bf7a619c05e20eff16c746af7",
+        "requests": 12,
+        "completeResponses": 12,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 3,
+        "traceSha256": "6badb2e5a766c3979c1273cc9705cbb831b81a7ee64b2c265ed1675792f7d4df",
+        "terminal": "reported",
+        "inputs": 1,
+        "decisions": 0,
+        "reports": 1,
+        "durable": true,
+        "complete": true,
+        "stoppedAtSeconds": 25.63
+      },
+      {
+        "case": "panel-01",
+        "evidenceSha256": "30d0deba57088347f5bc4837a2729ce277eef6657d78b17fee37f50f58d36796",
+        "requests": 2,
+        "completeResponses": 2,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "45c8bba9c89aa1b04cf6474e091be804f608bb17e29dfa7fc03987de556631c5",
+        "passed": true
+      },
+      {
+        "case": "autofollow-01",
+        "evidenceSha256": "972c8b6d2e046f80d2b0398a1a5a7548a93bc138224233d24f4f92cd9b5c2dd8",
+        "requests": 4,
+        "completeResponses": 4,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "6da9f9ca30c36df235ff41034f30e219a104d4811e38b1a7896816b2941389fa",
+        "passed": true,
+        "independentBuild": true
+      },
+      {
+        "case": "handoff-01",
+        "evidenceSha256": "149ca6156863a2b83ec13af7aa8915edd87c032623e364235bb39009dee296f6",
+        "requests": 24,
+        "completeResponses": 24,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "2e825a6a3a2969d8d622e77db69001f540b98b0e57f25e6de09c3e5384e23c4f",
+        "passed": true
+      },
+      {
+        "case": "prefs-01",
+        "evidenceSha256": "a171346c6ac5c263e5a9d9a9e6c01867b0216604636a50f4eaeb01b7906d680e",
+        "requests": 21,
+        "completeResponses": 21,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "6edb953db3f7a9b54fac1d0e5d3890711608f5a0761d13e4450c3c8911314db4",
+        "passed": true,
+        "checks": {
+          "customColumnsRestored": true,
+          "singleDomRequest": true,
+          "noInterruptions": true,
+          "changedMatter": true,
+          "receiptBoundToDelivery": true,
+          "templateConsumed": true,
+          "customColumnsReachedWork": true,
+          "singleTerminalReport": true,
+          "verifiedFile": true,
+          "actualFormat": true,
+          "newFacts": true,
+          "taskScoped": true,
+          "runtimeClean": true,
+          "restartPreview": true,
+          "receiptAndSourceUI": true,
+          "disableAndResumeState": true,
+          "forgetKeepsWork": true,
+          "reconfirmedWithoutHistory": true,
+          "revocationRemovesPreference": true,
+          "scopeControlsWithoutModelRequests": true
+        }
+      },
+      {
+        "case": "direct-01",
+        "evidenceSha256": "9bc9237206d026e37cc53f228db12a712bb21639ca78f52a22822a8a7c8f71f1",
+        "passed": true,
+        "window": {
+          "visible": false,
+          "focused": false
+        },
+        "responseModelRecorded": false,
+        "seconds": 21.3
+      },
+      {
+        "case": "draft-01",
+        "evidenceSha256": "844772bac6738d59ebba3918741983086c5f081f40282e99a0df598edf85230b",
+        "requests": 5,
+        "completeResponses": 5,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "9052f4b9e4bc6c6d9abf0980b26f66819852b993f23d97e8e0ecc82fa3eed36a",
+        "passed": true,
+        "nativeOperations": [
+          "get_window_state",
+          "set_value",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 1
+        },
+        "injectedAfterWrite": false
+      },
+      {
+        "case": "explicit-lost-01",
+        "evidenceSha256": "a94876f65138b0cc694a45ff61e0ed21dc04d2dc87ab2212212d84e4808f63fb",
+        "requests": 5,
+        "completeResponses": 5,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "1f1667b66002a79c4c7f91fdd050ae8ff792b2ebe32b71c99bce20c113142fa5",
+        "passed": true,
+        "nativeOperations": [
+          "get_window_state",
+          "set_value",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 1
+        },
+        "injectedAfterWrite": true
+      },
+      {
+        "case": "front-01",
+        "evidenceSha256": "e78bc7fed69c33ecf2f2fd5dfff2d86f95f88ceae985f19c41ddec3651b09390",
+        "requests": 9,
+        "completeResponses": 9,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "35911fb0c8afbe213e178e3ea3b86a4baf34eee260b1d8e0d6ad5b8658821de6",
+        "passed": true,
+        "nativeOperations": [
+          "get_window_state",
+          "bring_to_front",
+          "get_window_state",
+          "click",
+          "get_window_state",
+          "click",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [
+            1,
+            2
+          ],
+          "draft": 0
+        },
+        "injectedAfterWrite": false
+      },
+      {
+        "case": "lost-01",
+        "evidenceSha256": "8267299403a53ad34eba53a6cc6e1626dbfc171d299408036eea533a260e662c",
+        "requests": 3,
+        "completeResponses": 3,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "b7410c6e79df8ac647a4aa6a306cff83c4ffa3a53c3f747e0f70cfb59ae1a8f6",
+        "passed": false,
+        "nativeOperations": [
+          "list_windows"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": true,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 0
+        },
+        "injectedAfterWrite": false
+      },
+      {
+        "case": "plain-01",
+        "evidenceSha256": "844b2d3b07f565fa44de13b2eb13b5b371978c91ee319828392af61247f4941b",
+        "requests": 6,
+        "completeResponses": 6,
+        "models": [
+          "deepseek-v4-1-flash-261214"
+        ],
+        "injections": 0,
+        "traceSha256": "a743b264bbde0f5b7ad716e826c9effd42fbf49e1312708eb9f0c2d6c116bd4d",
+        "passed": true,
+        "nativeOperations": [
+          "list_windows",
+          "get_window_state",
+          "set_value",
+          "get_window_state"
+        ],
+        "maxDecisions": 0,
+        "pending": 0,
+        "blockedByTest": false,
+        "nativeEffect": {
+          "hits": [],
+          "draft": 1
+        },
+        "injectedAfterWrite": false
+      }
+    ]
+  }
+]
