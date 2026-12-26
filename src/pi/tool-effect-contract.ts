@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { normalize } from 'node:path';
+import type { ProjectChangeReceipt } from '../tools/project-integration';
 import type { FileEffectProof } from '../tools/files';
 import type { PiToolReceipt } from './tool-types';
 
@@ -30,6 +31,9 @@ export type EffectReceipt = {
   digest: string;
   notApplied?: true;
   isolatedUnpublished?: true;
+  projectHold?: ProjectChangeReceipt;
+  /** A completed root build may be diagnosed independently. Never a retry grant. */
+  finishedBuild?: string;
   integrated?: true;
 };
 
@@ -89,7 +93,7 @@ export function effectReceipt(receipt: PiToolReceipt): EffectReceipt | undefined
   if (typeof operationId !== 'string' || receipt.replayed) return;
   const change =
     tool === 'run_tests' || tool === 'run_shell'
-      ? (receipt.projectChange as { status?: string; totalChanges?: number } | undefined)
+      ? (receipt.projectChange as ProjectChangeReceipt | undefined)
       : undefined;
   return {
     operationId,
@@ -97,6 +101,28 @@ export function effectReceipt(receipt: PiToolReceipt): EffectReceipt | undefined
     callId,
     status,
     digest: effectDigest(receipt),
+    ...(tool === 'run_shell' &&
+      status === 'error' &&
+      !change &&
+      !receipt.termination &&
+      !receipt.signal &&
+      receipt.cwd === '.' &&
+      Number.isSafeInteger(receipt.exitCode) &&
+      Number(receipt.exitCode) > 0 &&
+      typeof receipt.command === 'string' &&
+      receipt.command.length < 32 && { finishedBuild: receipt.command }),
+    ...(status === 'conflict' &&
+      change?.status === 'conflict' && {
+        projectHold: {
+          ...change,
+          changes: change.changes.map(({ path, before, after, afterIdentity }) => ({
+            path,
+            before,
+            after,
+            afterIdentity,
+          })),
+        },
+      }),
     ...(change?.status === 'integrated' && { integrated: true as const }),
     ...(change?.status === 'retained' && change.totalChanges === 0 && { isolatedUnpublished: true as const }),
     ...((tool === 'write' || tool === 'edit') && receipt.applied === false && { notApplied: true as const }),

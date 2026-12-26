@@ -71,7 +71,7 @@ export interface ToolFactory {
     name: string,
     description: string,
     schema: T,
-    execute: (callId: string, input: Static<T>, signal: AbortSignal, staged?: StagedEffect) => Promise<Outcome>,
+    execute: (callId: string, input: Static<T>, signal: AbortSignal, staged?: StagedEffect, operationId?: string) => Promise<Outcome>,
   ): void;
 }
 
@@ -117,7 +117,7 @@ export function toolFactory(
             } else throw new ToolFailure('工具执行意图未获确认。', 'rejected');
           }
           signal.throwIfAborted();
-          const result = replay ?? await execute(callId, input, signal, staged);
+          const result = replay ?? await execute(callId, input, signal, staged, operationId);
           receipt = { ...result.details, tool: name, callId, status: 'ok' };
           message = result.message;
           usage = result.usage;

@@ -219,3 +219,115 @@ test('a positive isolated nonpublication receipt is distinct from an arbitrary c
     }
   }
 });
+
+for (const fault of ['none', 'other-operation', 'damaged', 'revoked', 'ordinary'] as const) {
+  test('A06 an isolated project conflict needs an exact unpublished journal / ' + fault, async (t) => {
+    const f = fixture(t);
+    const { writeFileSync, readFileSync } = await import('node:fs');
+    const { effectReceipt } = await import('../src/pi/tool-effect-contract');
+    const { executeProject } = await import('../src/tools/project-integration');
+    const scope = { ...f.scope, isolatedProject: fault !== 'ordinary' };
+    const spec = effectSpec('run_shell', 'test-call', { command: 'test' });
+    const claim = f.effects.reserve(scope, spec);
+    assert.equal(claim.kind, 'reserved');
+    const { operationId } = claim;
+    f.catalog.record(
+      f.sid,
+      { ...f.req, id: randomUUID(), tool: spec.tool, risk: 'execute', callId: spec.callId },
+      'user',
+      true,
+      { scope, operationId },
+    );
+    const original = join(scope.workspace, 'shared.txt');
+    writeFileSync(original, 'old');
+    const execution = {
+      recoveryRoot: join(f.catalog.root, 'project-recovery', scope.sid),
+      effectOperation: fault === 'other-operation' ? effectDigest('elsewhere') : operationId,
+    };
+    const { change } = await executeProject(
+      execution,
+      scope.workspace,
+      new AbortController().signal,
+      async (project) => {
+        writeFileSync(join(project.draft, 'shared.txt'), 'candidate');
+        return true;
+      },
+      () => true,
+      () => false,
+    );
+    assert.equal(change.status, 'conflict');
+    assert.ok(change.recoveryRecord);
+    if (fault === 'damaged') writeFileSync(join(change.recovery!, 'journal.json'), '{}');
+    if (fault === 'revoked') scope.current = () => false;
+    const receipt = effectReceipt({
+      operationId,
+      tool: spec.tool,
+      callId: spec.callId,
+      status: 'conflict',
+      projectChange: change,
+    })!;
+    assert.equal(f.effects.finish(scope, receipt, fault !== 'revoked').kind, 'recorded');
+    for (let n = 0; n < 3; n++) {
+      if (n) f.reopen();
+      assert.equal(readFileSync(original, 'utf8'), 'old');
+      assert.equal(readFileSync(join(change.recovery!, 'draft', 'shared.txt'), 'utf8'), 'candidate');
+      assert.equal(f.catalog.unresolved(scope.sid).length, fault === 'none' ? 0 : 1);
+      const duplicate = f.effects.reserve(scope, { ...spec, callId: 'again-' + n });
+      assert.equal(duplicate.kind, 'blocked');
+      if (fault === 'none') assert.equal(duplicate.status, 'conflict');
+    }
+  });
+}
+
+test('A06 only an ended recognized build can coexist with a separate repair, never with a command retry', async (t) => {
+  const { effectReceipt } = await import('../src/pi/tool-effect-contract');
+  for (const variant of ['exit', 'timed-out', 'arbitrary', 'changed', 'revoked', 'no-exit', 'wrong-cwd']) {
+    const f = fixture(t);
+    const command = variant === 'arbitrary' ? 'make build; echo done' : 'make build';
+    const raw = variant === 'changed' ? 'other' : command;
+    const approvalId = randomUUID();
+    const spec = effectSpec('run_shell', 'first', { command: raw });
+    const claim = f.effects.reserve(f.scope, spec);
+    assert.equal(claim.kind, 'reserved');
+    f.catalog.record(
+      f.sid,
+      { ...f.req, id: approvalId, tool: spec.tool, risk: 'execute', callId: spec.callId },
+      'user',
+      true,
+      { scope: f.scope, operationId: claim.operationId },
+    );
+    const receipt = effectReceipt({
+      tool: spec.tool,
+      callId: spec.callId,
+      operationId: claim.operationId,
+      status: 'error',
+      command,
+      cwd: variant === 'wrong-cwd' ? 'subdir' : '.',
+      exitCode: variant === 'no-exit' ? null : 2,
+      termination: variant === 'timed-out' ? 'timeout' : undefined,
+    })!;
+    f.effects.finish(f.scope, receipt);
+    const session = f.catalog.get(f.sid);
+    if (variant === 'revoked') session.effectEpoch = 1;
+    assert.equal(f.effects.completedBuild(session, claim.operationId), variant === 'exit', variant);
+    assert.equal(f.catalog.unresolved(f.sid).length, 1, variant);
+    assert.equal(f.effects.reserve(f.scope, { ...spec, callId: 'retry' }).kind, 'blocked', variant);
+    const version = effectDigest('verified build');
+    assert.equal(f.effects.verifiedBuild(session, randomUUID(), spec.callId, version, 'candidate'), false);
+    assert.equal(f.effects.verifiedBuild(session, approvalId, 'wrong', version, 'candidate'), false);
+    assert.equal(
+      f.effects.verifiedBuild(session, approvalId, spec.callId, version, 'candidate'),
+      variant === 'exit',
+    );
+    assert.equal(f.effects.verifiedBuild(session, approvalId, spec.callId, version, 'candidate'), false);
+    assert.equal(f.effects.reserve(f.scope, { ...spec, callId: 'same-business' }).kind, 'blocked');
+    if (variant === 'exit') {
+      f.reopen();
+      assert.equal(f.catalog.unresolved(f.sid).length, 0);
+      assert.equal(
+        f.effects.reserve({ ...f.scope, intent: effectDigest('new user turn') }, spec).kind,
+        'reserved',
+      );
+    }
+  }
+});

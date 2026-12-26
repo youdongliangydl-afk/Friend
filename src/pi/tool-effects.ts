@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync, type BigIntStats } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { confirmedProjectHold, supportsIsolatedBuild } from '../tools/project-integration';
 import { WorkspaceFiles, type FileEffectProof } from '../tools/files';
 import type { PiCatalog, StoredSession } from './catalog';
 import {
@@ -85,6 +86,7 @@ type Row = {
   proof: string | null;
   after_version: string | null;
   receipt: string | null;
+  reported: string | null;
 };
 
 type Decision = EffectReply | { kind: 'observe'; row: Row };
@@ -317,6 +319,12 @@ export class ToolEffects {
 
   private observe(scope: Pick<EffectScope, 'workspace' | 'current'>, row: Row): EffectReply {
     const { workspace } = scope;
+    if (row.state === 'done' && row.reported === 'conflict')
+      return {
+        kind: 'blocked',
+        status: 'conflict',
+        error: '该操作的候选已保留，未写入原项目。请核对现有候选，勿再次执行。',
+      };
     if (!isFile(row.tool))
       return row.state === 'done' && row.receipt
         ? { kind: 'observed', operationId: row.operation_id }
@@ -399,6 +407,22 @@ export class ToolEffects {
   }
 
   finish(scope: EffectScope, receipt: EffectReceipt, current = true): EffectReply {
+    const held =
+      current &&
+      receipt.status === 'conflict' &&
+      !!scope.isolatedProject &&
+      (receipt.tool === 'run_shell' || receipt.tool === 'run_tests') &&
+      receipt.projectHold &&
+      !this.db.isTransaction &&
+      confirmedProjectHold(
+        {
+          recoveryRoot: join(realpathSync.native(this.catalog.root), 'project-recovery', scope.sid),
+          effectOperation: receipt.operationId,
+        },
+        scope.workspace,
+        receipt.projectHold,
+      ) &&
+      scope.current();
     const decision = this.atomic<Decision>(() => {
       const row = this.row(scope.sid, receipt.operationId);
       if (
@@ -422,9 +446,20 @@ export class ToolEffects {
       if (current && isFile(row.tool) && !denied) return { kind: 'observe', row };
       const state = denied
         ? 'declined'
-        : current && !isFile(row.tool) && receipt.status === 'ok'
+        : current && !isFile(row.tool) && (receipt.status === 'ok' || held)
           ? 'done'
           : 'unknown';
+      // A real build exit is evidence of quiescence, not of an absent
+      // side effect. Keep the UNKNOWN replay barrier and user verification.
+      const failedBuild =
+        current &&
+        !scope.isolatedProject &&
+        row.tool === 'run_shell' &&
+        row.approval &&
+        receipt.status === 'error' &&
+        receipt.finishedBuild &&
+        supportsIsolatedBuild(receipt.finishedBuild) &&
+        row.target === effectDigest(['shell', '.', receipt.finishedBuild]);
       this.db
         .prepare(
           'UPDATE pi_tool_effects SET state=?,receipt=?,reported=?,integrated=? WHERE operation_id=? AND state=?',
@@ -432,7 +467,7 @@ export class ToolEffects {
         .run(
           state,
           receipt.digest,
-          receipt.status,
+          failedBuild ? 'build_error' : receipt.status,
           Number(!!scope.isolatedProject && !!receipt.integrated),
           receipt.operationId,
           row.state,
@@ -511,12 +546,61 @@ export class ToolEffects {
       );
   }
 
+  /** Only ProjectFollowup may check or repair its separately authorized clean
+   * source while a completed build is unresolved. This never releases the
+   * operation, starts an unconfirmed command, or grants review authority. */
+  completedBuild(s: StoredSession, id: string) {
+    const row = this.row(s.id, id);
+    if (
+      s.taskId ||
+      s.kind !== 'chat' ||
+      s.parentId ||
+      s.archived ||
+      s.status !== 'idle' ||
+      this.catalog.sessions.get(s.id) !== s ||
+      row?.state !== 'unknown' ||
+      row.tool !== 'run_shell' ||
+      row.reported !== 'build_error' ||
+      !row.receipt ||
+      !row.approval
+    )
+      return false;
+    try {
+      return row.authority === toolAuthorityDigest(s);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Mark only the failed build whose pre-edit snapshot and exact replacement
+   * have been verified by ProjectFollowup's isolated, authorized runner. An
+   * old attempt stays blocked. A later explicit user instruction is distinct. */
+  verifiedBuild(s: StoredSession, approvalId: string, callId: string, version: string, retainedId: string) {
+    if (!hex.test(version) || !retainedId) return false;
+    const match = this.db
+      .prepare(
+        `SELECT operation_id FROM pi_tool_effects
+      WHERE sid=? AND approval=? AND origin=? AND state='unknown' AND reported='build_error'`,
+      )
+      .get(s.id, approvalId, callId);
+    if (!match || !this.completedBuild(s, String(match.operation_id))) return false;
+    const proof = effectDigest(['project_verification', approvalId, callId, version, retainedId]);
+    return (
+      this.db
+        .prepare(
+          `UPDATE pi_tool_effects SET state='verified',after_version=?,proof=?
+      WHERE sid=? AND operation_id=? AND approval=? AND origin=? AND state='unknown' AND reported='build_error'`,
+        )
+        .run(version, proof, s.id, match.operation_id, approvalId, callId).changes === 1
+    );
+  }
+
   requiresInterruption(sid: string) {
     return !!this.db
       .prepare(
         `SELECT 1 FROM external_calls WHERE sid=?
       UNION ALL SELECT 1 FROM pi_tool_effects WHERE sid=? AND state='unknown'
-      AND (reported IS NULL OR reported NOT IN ('error','conflict') OR tool NOT IN ('run_shell','run_tests','start_job')) LIMIT 1`,
+      AND (reported IS NULL OR reported NOT IN ('error','conflict','build_error') OR tool NOT IN ('run_shell','run_tests','start_job')) LIMIT 1`,
       )
       .get(sid, sid);
   }

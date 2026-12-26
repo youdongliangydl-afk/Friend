@@ -1,0 +1,79 @@
+{
+  "candidate": "rc32",
+  "commit": "80df4933e28752d54124c1c1675ae02fa53ab4c4",
+  "exactSource": "b3ea27c102bb0124c4d6a128a7303110597f492c7e32f4fd6e602e3e590f2679",
+  "manifestSha256": "c35b3c3b1a845f83b46cca1cfc54249c529b462e3a08ef211a631d79ba26a56d",
+  "sourceFiles": 491,
+  "testFiles": 420,
+  "lockSha256": "761d6214df87ea77e4ebc1a5dc1f59ff5173d8cd1cee419c2d968ed352720f75",
+  "engineering": {
+    "units": {
+      "tests": 2051,
+      "pass": 2051,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "4bd4f9faeaa4e0c3f713684081c23975edcb71032a8e376075db59bbb18e3764"
+    },
+    "bundle": {
+      "tests": 63,
+      "pass": 63,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "b30f804c54d1f32e28bddbb2641bf395623f28a50ab41f7540907bf9ccda6e9f"
+    },
+    "package-test": {
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "e96911153efcb336815d33ddd74366ef731e30ea2bfc1ab19238ae2d6c85c923"
+    },
+    "dev": {
+      "tests": 35,
+      "passed": 31,
+      "failed": [
+        "joint-delivery-conflict",
+        "delivery-edit",
+        "project-followup",
+        "project-candidate"
+      ],
+      "sha256": "1c3d5483ccbf817f44cbeb1c681d7947f72eb00927e9515affb93c825561dd11"
+    },
+    "signed": {
+      "tests": 35,
+      "passed": 31,
+      "failed": [
+        "joint-delivery-conflict",
+        "delivery-edit",
+        "project-followup",
+        "project-candidate"
+      ],
+      "sha256": "584cb4f5829544cedda6ed98a7f3882c3722b207ec1b2d047f97acf8b6edfc2b"
+    }
+  },
+  "direct": {
+    "reportSha256": "dc3296349c770ab3c0e1575f80790d58fb7def900d8371aeee7fe408edfa8196",
+    "verifiedSameReportAfterRestart": true,
+    "inputs": 1,
+    "decisions": 0,
+    "pending": 0,
+    "elapsedMs": 23787,
+    "outputSha256": "7175568171e805d0f1f7a0e750355010c83b8119289b396bc21bea0f7aa9cc78",
+    "inputSha256": "ea89be679f4ab2e5464a1dfe16ae90bc71387b10a344d51b69871057adf290bb",
+    "providerResponseModel": null,
+    "workRuns": 1,
+    "recordSha256": "e0676d3fd22d3c036fb99b3d563ea3e2b1a65f23ff9f4f9670cbd97a978d6778"
+  },
+  "additionalBundle": {
+    "tests": 28,
+    "pass": 28,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "13805c7f2f22442edcaeccc109fb06e44f1e5db3bea9f028fa08fa68a0b81a88"
+  },
+  "accepted": false
+}

@@ -14,6 +14,8 @@ import { runShell, SHELL_TIMEOUT_MS } from './shell';
 export interface ProjectExecution {
   /** Private, persistent application storage owned by this exact session. */
   recoveryRoot: string;
+  /** Host-issued operation binding for validating a local conflict receipt. */
+  effectOperation?: string;
 }
 
 export interface ProjectSandbox {
@@ -649,7 +651,8 @@ export async function executeProject<T>(
   const draft = join(operation, 'draft');
   const base = join(operation, 'base');
   const scratch = join(operation, 'temp');
-  const journal = { workspace: root, startedAt: Date.now(), workspaceIdentity: undefined as string | undefined };
+  const journal = { workspace: root, startedAt: Date.now(), workspaceIdentity: undefined as string | undefined,
+    ...(execution.effectOperation && { effectOperation: execution.effectOperation }) };
   saveJournal(operation, { ...journal, status: 'staging' });
   mkdirSync(draft, { mode: 0o700 });
   mkdirSync(base, { mode: 0o700 });
@@ -892,6 +895,22 @@ function retainedRecord(execution: ProjectExecution, workspace: string, receipt:
     throw Error('项目已更换，无法使用旧候选。');
   checkWorktree(record.worktree);
   return { record, recovery, recoveryStat, summary };
+}
+
+/** A finalized conflict is conclusive only for this one isolated publication.
+ * It does not authorize repeating the command, integrating the candidate or
+ * assuming that a crash, cancellation or nonzero exit had no effect. */
+export function confirmedProjectHold(
+  execution: ProjectExecution, workspace: string, receipt: ProjectChangeReceipt,
+) {
+  if (!execution.effectOperation || !candidateHash.test(execution.effectOperation) ||
+      receipt.status !== 'conflict' || receipt.integratedVersion !== undefined) return false;
+  try {
+    const { record } = retainedRecord(execution, workspace, receipt);
+    const binding = record as typeof record & { effectOperation?: string; applied?: string[] };
+    return binding.effectOperation === execution.effectOperation &&
+      Array.isArray(binding.applied) && binding.applied.length === 0;
+  } catch { return false; }
 }
 
 /** Metadata only. The host must supply a trusted execution receipt. retainedRecord

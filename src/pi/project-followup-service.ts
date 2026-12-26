@@ -75,6 +75,7 @@ type Host = {
   decide(decision: FollowupDecision): void;
   verification?: {
     snapshot: typeof captureProjectVerification;
+    verified?(source: StoredSession, approval: string, callId: string, version: string, retained: string): void;
     run(input: Omit<Parameters<typeof verifyProjectBuild>[0], 'recoveryRoot'>): Promise<ProjectVerificationResult>;
   };
 };
@@ -862,6 +863,9 @@ export class ProjectFollowupService {
       };
       live.verificationId = attempt.id;
       this.save(live, result.status === 'verified' ? 'verified' : 'verification-failed');
+      const source = this.current(live);
+      if (source && result.status === 'verified' && live.verificationApproval === proof.approvalId)
+        runner.verified?.(source, proof.approvalId, live.failure.callId, version, result.retainedId);
     } else {
       live.isolatedVerification = { ...attempt, status: result.status === 'stale' ? 'stale' : 'unavailable' };
       this.save(live, 'applied', '隔离复验未取得当前版本的有效回执，待在原项目复验。');

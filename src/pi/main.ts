@@ -988,7 +988,8 @@ function register() {
         if (
           active(candidate) || switching.has(candidate.id) || desktop.busy(candidate.id) ||
           host.jobs.active(candidate.id) || terminals.hasSession(candidate.id) ||
-          host.catalog.queue(candidate.id).length || host.catalog.unresolved(candidate.id).length ||
+          host.catalog.queue(candidate.id).length ||
+          host.catalog.unresolved(candidate.id).some(call => !host.catalog.effects.completedBuild(candidate, call.id)) ||
           coordinator.schedule.describe(candidate.taskId ?? 'chat:' + candidate.id)?.activeRun
         ) return false;
       }
@@ -1011,6 +1012,7 @@ function register() {
     decide: (decision) => projectFollowupDecisionPublisher?.(decision),
     verification: {
       snapshot: captureProjectVerification,
+      verified: (...args) => { host.catalog.effects.verifiedBuild(...args); },
       run: (options) => verifyProjectBuild({ ...options, recoveryRoot: join(root, 'project-verification') }),
     },
   });

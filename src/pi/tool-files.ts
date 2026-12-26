@@ -264,7 +264,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       },
       strict,
     ),
-    async (id, { command, cwd, timeoutMs }, signal) => {
+    async (id, { command, cwd, timeoutMs }, signal, _stage, operationId) => {
       const startedAt = Date.now();
       const canCommit = options.projectCommit?.(signal);
       const review = reviewShell(files.root, command, cwd, timeoutMs);
@@ -290,7 +290,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         ...(timeoutMs !== undefined && { timeoutMs }),
       });
       const integrated = options.projectExecution && await executeProject(
-        options.projectExecution, files.root, signal, dispatch,
+        { ...options.projectExecution, effectOperation: operationId }, files.root, signal, dispatch,
         (result) => !('blocked' in result) && result.exitCode === 0, canCommit,
       );
       const result = integrated ? integrated.result : await dispatch();
@@ -318,7 +318,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     'run_tests',
     'Run the current project package.json scripts.test after the user approves the exact script. No arguments.',
     params({}, strict),
-    async (id, _input, signal) => {
+    async (id, _input, signal, _stage, operationId) => {
       const canCommit = options.projectCommit?.(signal);
       const proposal = testRunner.propose({ id, name: 'run_tests' });
       const blocked = shellRisk(proposal.script);
@@ -338,7 +338,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       );
       const dispatch = (sandbox?: ProjectSandbox) => testRunner.execute(proposal, signal, options.isolatedShell, sandbox);
       const integrated = options.projectExecution && await executeProject(
-        options.projectExecution, files.root, signal, dispatch, (result) => result.status === 'passed', canCommit,
+        { ...options.projectExecution, effectOperation: operationId }, files.root, signal, dispatch, (result) => result.status === 'passed', canCommit,
       );
       const result = integrated ? integrated.result : await dispatch();
       const projectTestVersion = integrated && integrated.change.status === 'unchanged' ? integrated.change.integratedVersion : undefined;
