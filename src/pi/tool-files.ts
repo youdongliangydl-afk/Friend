@@ -12,6 +12,7 @@ import {
 import { rasterMime } from '../desktop/media';
 import { WorkspaceFiles } from '../tools/files';
 import { ProjectTestRunner } from '../tools/project-test';
+import { executeProject, projectChangeSummary, projectRecovery, type ProjectSandbox } from '../tools/project-integration';
 import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS, shellRisk } from '../tools/shell';
 import { authorize, params, path, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
 import { safeReadTargetPath } from './shared';
@@ -239,6 +240,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
 
   async function write(call: FileWriteCall, tool: string, signal: AbortSignal) {
     checkedPath(call.path);
+    const canCommit = options.projectCommit?.(signal,'file');
     const proposal = await files.propose(call, signal);
     const detail = {
       file: proposal.path,
@@ -269,6 +271,8 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       throw error;
     }
     try {
+      if (canCommit && !await canCommit(true,[proposal.path]))
+        throw new FileWriteNotApplied('交付版本或托管权限已变化，旧文件提案未提交。','conflict');
       const result = await files.execute(proposal, signal);
       return {
         message: JSON.stringify({ status: 'applied', path: proposal.path, sha256: result.hash }),
@@ -311,27 +315,34 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     ),
     async (id, { command, cwd, timeoutMs }, signal) => {
       const startedAt = Date.now();
+      const canCommit = options.projectCommit?.(signal);
       const review = reviewShell(files.root, command, cwd, timeoutMs);
       await authorize(
         options,
         {
           callId: id,
           tool: 'run_shell',
-          title: '执行终端命令',
+          title: options.projectExecution ? '在项目副本中执行终端命令' : '执行终端命令',
           detail: command,
           target: review.directory,
           risk: 'execute',
         },
         signal,
       );
-      const result = await runShell({
-        isolated:options.isolatedShell,
-        root: files.root,
+      const dispatch = (projectSandbox?: ProjectSandbox) => runShell({
+        isolated: options.isolatedShell,
+        projectSandbox,
+        root: projectSandbox?.draft ?? files.root,
         command,
         cwd: review.verifiedCwd(),
         signal,
         ...(timeoutMs !== undefined && { timeoutMs }),
       });
+      const integrated = options.projectExecution && await executeProject(
+        options.projectExecution, files.root, signal, dispatch,
+        (result) => !('blocked' in result) && result.exitCode === 0, canCommit,
+      );
+      const result = integrated ? integrated.result : await dispatch();
       const recorded = {
         ...result,
         command,
@@ -339,12 +350,15 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         timeoutMs: timeoutMs ?? SHELL_TIMEOUT_MS,
         startedAt,
         durationMs: Date.now() - startedAt,
+        ...(integrated && { projectChange: integrated.change, summary: projectChangeSummary(integrated.change) }),
       };
       const message = JSON.stringify(recorded);
       if ('blocked' in result) throw new ToolFailure(result.error, 'rejected', { ...recorded });
       if (signal.aborted) throw new ToolFailure(message, 'cancelled', { ...recorded });
       if (result.exitCode !== 0)
         throw new ToolFailure(message, result.exitCode === null ? 'unknown' : 'error', { ...recorded });
+      if (integrated && ['conflict', 'unknown'].includes(integrated.change.status))
+        throw new ToolFailure(message, integrated.change.status === 'conflict' ? 'conflict' : 'unknown', recorded);
       return { message, details: { ...recorded } };
     },
   );
@@ -354,6 +368,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
     'Run the current project package.json scripts.test after the user approves the exact script. No arguments.',
     params({}, strict),
     async (id, _input, signal) => {
+      const canCommit = options.projectCommit?.(signal);
       const proposal = testRunner.propose({ id, name: 'run_tests' });
       const blocked = shellRisk(proposal.script);
       if (blocked) throw new ToolFailure(blocked.error, 'rejected', { ...blocked });
@@ -362,7 +377,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         {
           callId: id,
           tool: 'run_tests',
-          title: '运行项目测试',
+          title: options.projectExecution ? '复核当前项目集成版本' : '运行项目测试',
           target: proposal.workspace,
           detail: proposal.script,
           risk: 'execute',
@@ -370,16 +385,37 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         },
         signal,
       );
-      const result = await testRunner.execute(proposal, signal, options.isolatedShell);
-      const details = { ...result, testStatus: result.status, manifestHash: proposal.manifestHash };
-      const message = JSON.stringify(result);
+      const dispatch = (sandbox?: ProjectSandbox) => testRunner.execute(proposal, signal, options.isolatedShell, sandbox);
+      const integrated = options.projectExecution && await executeProject(
+        options.projectExecution, files.root, signal, dispatch, (result) => result.status === 'passed', canCommit,
+      );
+      const result = integrated ? integrated.result : await dispatch();
+      const projectTestVersion = integrated && integrated.change.status === 'unchanged' ? integrated.change.integratedVersion : undefined;
+      const details = {
+        ...result, testStatus: result.status, manifestHash: proposal.manifestHash,
+        ...(integrated && { projectChange: integrated.change, summary: projectChangeSummary(integrated.change) }),
+        ...(projectTestVersion && { projectTestVersion }),
+      };
+      const message = JSON.stringify(options.projectExecution ? details : result);
       if (result.status !== 'passed')
         throw new ToolFailure(
           message,
           result.status === 'cancelled' ? 'cancelled' : result.status === 'unknown' ? 'unknown' : 'error',
           details,
         );
+      if (integrated && !projectTestVersion)
+        throw new ToolFailure(message, integrated.change.status === 'unknown' ? 'unknown' : 'conflict', details);
       return { message, details };
+    },
+  );
+
+  if (options.projectExecution && !options.readFiles && !options.readOnly) add(
+    'project_changes',
+    'Review the recorded changes and recovery locations for this session’s interrupted or conflicting shell operations.',
+    params({}, strict),
+    async (_id, _input, signal) => {
+      const changes = await projectRecovery(options.projectExecution!, files.root, signal);
+      return { message: JSON.stringify(changes) };
     },
   );
 

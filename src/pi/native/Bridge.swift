@@ -31,10 +31,13 @@ final class FriendBridge {
         var pid:pid_t=0
         var len=socklen_t(MemoryLayout<pid_t>.size)
         let bundle=Bundle.main.bundleURL
+        let suffix = ".computer-use"
+        guard let helperID = Bundle.main.bundleIdentifier, helperID.hasSuffix(suffix) else {return nil}
+        let hostID = String(helperID.dropLast(suffix.count))
         var hostURL=bundle
         for _ in 0..<5 {hostURL.deleteLastPathComponent()}
         guard ok==0,getsockopt(fd,SOL_LOCAL,LOCAL_PEERPID,&pid,&len)==0,
-              let host=NSRunningApplication(processIdentifier:pid),host.bundleIdentifier=="dev.friend.desktop.pi",
+              let host=NSRunningApplication(processIdentifier:pid),host.bundleIdentifier==hostID,
               host.bundleURL?.resolvingSymlinksInPath().path==hostURL.resolvingSymlinksInPath().path,
               let cert=leaf(hostURL),leaf(bundle)==cert else {return nil}
         signal(SIGPIPE,SIG_IGN)

@@ -1,0 +1,28 @@
+.pi-role-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pi-role-picker select {
+  max-width: 180px;
+  padding: 2px 6px;
+  border: 1px solid var(--pi-line);
+  border-radius: 6px;
+  background: var(--pi-paper);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+.pi-role-notice {
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-role-notice.is-error {
+  color: var(--pi-danger);
+}
+@media (max-width: 720px) {
+  .pi-role-picker select {
+    max-width: 120px;
+  }
+}

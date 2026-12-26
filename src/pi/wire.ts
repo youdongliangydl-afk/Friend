@@ -1,3 +1,4 @@
+import type { ProjectExecution } from '../tools/project-integration';
 import type { InstalledSkill } from '../core/skills';
 import type { McpServerConfig } from '../mcp/types';
 import type { OpenAIConfig } from './model-config';
@@ -36,7 +37,9 @@ export type ToWorker =
       /** Stable clock anchor for replaying ordinary conversations. */
       sessionCreated?: number;
       readFiles?: string[];
+      projectDiagnosis?: true;
       isolatedShell?:boolean;
+      projectExecution?: ProjectExecution;
       generativeUI?: boolean;
       widgetCheck?: boolean;
       /** Optional dedicated academic retrieval tool. Defaults to enabled for existing sessions. */
@@ -61,6 +64,7 @@ export type ToWorker =
       /** Host-generated background input (e.g. task events); it does not start a new user turn. */
       internal?: true;
       childReport?: true;
+      personalTurn?: import('./personal-delivery').PersonalTurnKind;
       taskReference?: Message['taskReference'];
       replyTo?: Message['replyTo'];
       taskOrigin?: Message['taskOrigin'];
@@ -95,6 +99,7 @@ export type ToWorker =
       error?: string;
       outcome?: 'superseded' | 'rejected';
       confirmedBy?: 'user' | 'manager';
+      acknowledge?: true;
     };
 
 export type FromWorker =
@@ -128,6 +133,7 @@ export type FromWorker =
     }
   | { type: 'queueEdited'; id: string; ok: boolean; error?: string }
   | { type: 'request'; request: Pending }
+  | { type: 'projectCommit'; id: string; revision: number; changed: boolean; file?: true; paths?: readonly string[] }
   | {
       type: 'remote';
       id: string;

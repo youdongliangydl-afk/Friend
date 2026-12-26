@@ -1,7 +1,8 @@
 import { registerCardScheme, installCardSandbox, guardCardNavigation, testCard, standaloneCard } from './widget-sandbox';
+import { desktopSnapshot } from './desktop-visibility';
 import { widgetVector } from './widget-vector';
 import { widgetPNG } from './widget-png';
-import { profileDirectory, priorProduct } from './profile-location';
+import { computerUseBundleName, productName, profileDirectory, priorProduct } from './profile-location';
 import { recentChats } from './secretary-sources';
 import { DoroVoiceService, nativeWindow } from './doro-native';
 import { install } from 'undici';
@@ -17,8 +18,8 @@ import {
   session,
   type IpcMainInvokeEvent,
 } from 'electron';
-import { join, isAbsolute, relative } from 'node:path';
-import { mkdirSync, realpathSync, lstatSync, statSync, readdirSync, rmdirSync, writeFileSync } from 'node:fs';
+import { basename, join, isAbsolute, relative } from 'node:path';
+import { mkdirSync, mkdtempSync, realpathSync, lstatSync, statSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { PiHost, textError } from './host';
@@ -39,6 +40,15 @@ import { registerCaptures } from './capture-desktop';
 import { SuggestionService } from './suggestion-service';
 import { PiTerminals } from './terminal';
 import { Coordinator } from './coordinator';
+import { LocalDeskService } from './local-desk-service';
+import { LocalReviewStore } from './local-review-store';
+import { PersonalBoardService } from './personal-board-service';
+import { PersonalDecisionService } from './personal-decision-service';
+import { ProjectFollowupService, type FollowupDecision } from './project-followup-service';
+import { trackedFileIsClean } from './project-followup-git';
+import { captureProjectVerification, verifyProjectBuild } from '../tools/project-integration';
+import { PersonalCollaborationService } from './personal-collaboration-service';
+import { collaborationProjection, installCollaborationSourceRetirement } from './personal-collaboration-projection';
 import { DesktopActions } from './desktop-actions';
 import { createInteractivePiBrowser } from './interactive-browser';
 import { installVoiceAssets, voiceAssetsReady } from './voice-assets';
@@ -51,8 +61,10 @@ import type { McpServerStatus } from '../mcp/types';
 import {
   deliveryDocumentBytesAllowed,
   isDeliveryDocumentPath,
+  isArchivedDeliveryVersion,
   deliveryReceiptComplete,
 } from './delivery-document';
+import { openableArchivedDelivery, readArchivedDelivery } from './delivery-evidence';
 
 // Isolated Computer Use runs must not bring the test client to the user's desktop.
 const hiddenTest =
@@ -81,12 +93,15 @@ const requested = profileDirectory(support, process.env.FRIEND_PI_DATA_DIR || pr
 // Set the public app name before menus, windows and the tray are created. No key is exported.
 if (process.platform === 'darwin' && requested === join(support, priorProduct)) {
   app.setName(priorProduct);
-  app.once('will-finish-launching', () => app.setName('Friend'));
+  app.once('will-finish-launching', () => app.setName(productName));
 }
-app.once('ready', () => app.setName('Friend'));
+app.once('ready', () => app.setName(productName));
 if (!isAbsolute(requested)) throw Error('FRIEND_PI_DATA_DIR 必须是绝对目录');
 mkdirSync(requested, { recursive: true, mode: 0o700 });
 const root = realpathSync.native(requested);
+if (productName !== 'Friend' && basename(root) !== productName) {
+  throw Error('候选版数据目录必须保留独立应用名');
+}
 app.setPath('userData', root);
 app.setPath('sessionData', join(root, 'chromium'));
 const entry = join(__dirname, 'index.html');
@@ -100,7 +115,7 @@ let suggestions: SuggestionService;
 const terminals = new PiTerminals(
   (id) => {
     const s = host.catalog.get(id);
-    if (s.kind === 'assistant' || s.archived || realpathSync.native(s.workspace) !== s.workspace)
+    if (s.kind === 'assistant' || s.archived || s.projectDiagnosis || realpathSync.native(s.workspace) !== s.workspace)
       throw Error('请在有效的普通会话中打开终端');
     return s.workspace;
   },
@@ -116,6 +131,8 @@ let closing = false,
   desktop: DesktopActions,
   coordinator: Coordinator;
 let rendererRegistered = false;
+let projectFollowup: ProjectFollowupService | undefined;
+let projectFollowupDecisionPublisher: ((decision: FollowupDecision) => void) | undefined;
 let setupFailed = false;
 let quitWait: { finished: Promise<void>; finish: () => void } | undefined;
 let startupQuitNotice = false;
@@ -137,7 +154,7 @@ function refreshPresence() {
     waiting = 0;
   if (menuBar || keepAwake) {
     for (const s of host.catalog.sessions.values()) {
-      if (s.archived) continue;
+      if (s.archived || s.projectDiagnosis) continue;
       if (s.status === 'waiting') waiting++;
       else if (active(s)) running++;
     }
@@ -161,8 +178,14 @@ function changed(id?: string) {
   if (id && !closing && suggestions && host.catalog.sessions.has(id) && active(host.catalog.get(id)))
     suggestions.clear(id);
   if (!closing && presence && !presenceTimer) presenceTimer = setTimeout(refreshPresence, 180);
+  if (!closing) projectFollowup?.wake();
   if (!closing && win && !win.isDestroyed() && !win.webContents.isDestroyed())
     win.webContents.send('pi:changed', id);
+}
+
+function invalidateProjectFollowup() {
+  try { projectFollowup?.invalidate(); }
+  catch { /* A follow-up storage error cannot prevent an ordinary desktop action. */ }
 }
 
 function finishQuitWait() {
@@ -349,8 +372,11 @@ async function act(
   a: Action,
 ): Promise<{ id?: string; message?: string; models?: string[]; text?: string; mcp?: McpServerStatus[] }> {
   if (!a || typeof a !== 'object') throw Error('无效的操作');
-  if ('id' in a && typeof a.id === 'string' && a.type !== 'agentProfile' && host.catalog.sessions.has(a.id))
-    coordinator.assertSessionEnabled(host.catalog.get(a.id));
+  if ('id' in a && typeof a.id === 'string' && a.type !== 'agentProfile' && host.catalog.sessions.has(a.id)) {
+    const session = host.catalog.get(a.id);
+    if (session.projectDiagnosis) throw Error('请在主动跟进记录中管理只读排查。');
+    coordinator.assertSessionEnabled(session);
+  }
   if (
     [
       'adopt',
@@ -388,15 +414,22 @@ async function act(
       } else if (path && !projects.has(path) && !host.catalog.list().some((s) => s.workspace === path))
         throw Error('请在系统窗口中选择工作区');
       else if (!path && workspace && isAbsolute(workspace)) path = workspace;
-      return {
-        id: host.create({
-          workspace: path ? projectAllowed(path) : undefined,
-          title: typeof a.title === 'string' ? a.title : undefined,
-          agent,
-          profileId: agent?.profileId,
-        }).id,
-      };
+      const session = host.create({
+        workspace: path ? projectAllowed(path) : undefined,
+        title: typeof a.title === 'string' ? a.title : undefined,
+        agent,
+        profileId: agent?.profileId,
+      });
+      if (a.fromWork === true) {
+        try { projectFollowup?.enroll(session); }
+        catch { /* Keep the ordinary Work session usable. */ }
+      }
+      return { id: session.id };
     }
+    case 'sessionRole':
+      if (closing || quitWait || switching.has(a.id)) throw Error('请等待当前操作结束后再更换主 Agent。');
+      await coordinator.setSessionRole(a.id, a.agentId);
+      return {};
     case 'thinking':
       await host.setThinking(a.id, a.profileId, a.choice);
       return {};
@@ -507,6 +540,8 @@ async function act(
         path = projectAllowed(result.filePaths[0]);
       }
       if (!valid()) throw Error('助理状态已变化，请重新选择项目。');
+      if (owner.delegationRoot && owner.delegationRoot !== path)
+        coordinator.manager.revokeProjectSelection(owner.id,owner.delegationRoot);
       owner.delegationRoot = path;
       host.catalog.save(owner);
       host.changed(owner.id);
@@ -518,7 +553,10 @@ async function act(
     case 'chatSchedule':
       return coordinator.chats.act(a);
     case 'reset': {
-      const id = await coordinator.reset(a.assistantId);
+      const pendingReset = coordinator.reset(a.assistantId);
+      invalidateProjectFollowup();
+      const id = await pendingReset;
+      invalidateProjectFollowup();
       host.curation?.forget(a.assistantId);
       doroVoice.cancel();
       captures.forget(a.assistantId);
@@ -541,6 +579,10 @@ async function act(
       coordinator.goal(a);
       return {};
     case 'stop':
+      if (coordinator.manager.id === a.id) coordinator.manager.revokeProjectSelection(a.id);
+      coordinator.manager.stopMacRequest(a.id);
+      try { projectFollowup?.pause(a.id); }
+      catch { /* The explicit stop remains effective for the source session. */ }
       host.stop(a.id);
       return {};
     case 'handoff':
@@ -674,6 +716,7 @@ async function act(
       return {};
     case 'dequeue':
       host.dequeue(a.id, a.requestId);
+      coordinator.manager.kick();
       return {};
     case 'queueEdit':
       await host.queueEdit(a.id, a.requestId, a.op, a.text);
@@ -681,6 +724,7 @@ async function act(
     case 'verified':
       host.catalog.verified(a.id, a.requestId);
       host.changed(a.id);
+      coordinator.manager.kick();
       return {};
     case 'toggleSessionFlag': {
       // Key presses can arrive before the previous snapshot renders. Resolve the
@@ -691,6 +735,7 @@ async function act(
     }
     case 'update':
       await host.update(a.id, a.patch);
+      if (a.patch.archived || 'permission' in a.patch || 'workMode' in a.patch) invalidateProjectFollowup();
       if (a.patch.archived || 'profileId' in a.patch) host.curation?.forget(a.id);
       if (a.patch.archived) {
         interactive.close(a.id);
@@ -748,6 +793,7 @@ async function act(
         if (patch.autoResumeQuota === false) coordinator.quota.disable();
         if ('assistantEnabled' in patch) {
           coordinator.assistantPreferenceChanged();
+          invalidateProjectFollowup();
           if (coordinator.manager.id) suggestions.clear(coordinator.manager.id);
         }
         if (Object.hasOwn(patch, 'questionMode')) host.questionPreferencesChanged();
@@ -869,16 +915,200 @@ function register() {
       if (a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
         throw Error('请在当前助理中操作。');
       if (!app.isPackaged) throw Error('请使用已安装的客户端管理授权。');
-      shell.showItemInFolder(join(__dirname, 'Friend Computer Use.app'));
+      shell.showItemInFolder(join(__dirname, computerUseBundleName));
       return coordinator.manager.mac.settings({ ownerId: a.ownerId, action: 'read' });
     }
     if (a.action === 'halt' || (a.action === 'save' && a.patch?.control === 'off')) {
       coordinator.manager.secretary.cancel();
-      if(a.action === 'halt')doroVoice.cancel();
+      if (a.action === 'halt') {
+        coordinator.manager.stopMacDeliveries(a.ownerId);
+        doroVoice.cancel();
+      }
     }
     const result = await coordinator.manager.mac.settings(a);
     return { ...result, voiceReady: await voiceAssetsReady() };
   });
+  const reviewStore = new LocalReviewStore(root);
+  const personalDecisions = new PersonalDecisionService((ownerId) => {
+    if (closing || !coordinator.assistantEnabled || coordinator.manager.id !== ownerId) return false;
+    const owners = [...host.catalog.sessions.values()].filter(
+      (session) => session.kind === 'assistant' && !session.archived && !session.isChild && !session.parentId,
+    );
+    return owners.length === 1 && owners[0].id === ownerId;
+  }, () => changed());
+  coordinator.manager.setDecisionService(personalDecisions, (ownerId, sessionId) =>
+    reviewStore.scope(ownerId).excluded.includes(sessionId),
+  );
+  projectFollowupDecisionPublisher = (decision) => { personalDecisions.publish(decision); };
+  projectFollowup = new ProjectFollowupService(host.catalog.db, {
+    owner: () => {
+      const owner = coordinator.manager.id;
+      const session = owner && host.catalog.sessions.get(owner);
+      return !closing && !quitWait && coordinator.assistantEnabled && session && !session.archived &&
+        session.kind === 'assistant' ? owner : undefined;
+    },
+    session: (id) => switching.has(id) ? undefined : host.catalog.sessions.get(id),
+    sessions: () => host.catalog.sessions.values(),
+    excluded: (owner, id) => {
+      try { return reviewStore.scope(owner).excluded.includes(id); }
+      catch { return true; }
+    },
+    identity: (workspace) => {
+      if (workspace === root || workspace.startsWith(root + '/') || workspace === '/' || projectAllowed(workspace) !== workspace)
+        throw Error('请选择一个明确的本机项目。');
+      const { dev, ino } = directoryIdentity(workspace);
+      return dev + ':' + ino;
+    },
+    canEdit: (s) => !s.readFiles && !s.disabledTools?.includes('edit'),
+    readyToEdit: (s) => {
+      for (const candidate of host.catalog.sessions.values()) {
+        if (candidate.projectDiagnosis || candidate.archived) continue;
+        if (candidate.workspace !== s.workspace && !candidate.workspace.startsWith(s.workspace + '/') &&
+          !s.workspace.startsWith(candidate.workspace + '/')) continue;
+        if (
+          active(candidate) || switching.has(candidate.id) || desktop.busy(candidate.id) ||
+          host.jobs.active(candidate.id) || terminals.hasSession(candidate.id) ||
+          host.catalog.queue(candidate.id).length || host.catalog.unresolved(candidate.id).length ||
+          coordinator.schedule.describe(candidate.taskId ?? 'chat:' + candidate.id)?.activeRun
+        ) return false;
+      }
+      return true;
+    },
+    clean: trackedFileIsClean,
+    open: (source, readFiles) => host.create({
+      kind: 'task',
+      workspace: source.workspace,
+      profileId: source.profileId,
+      title: '构建排查 · ' + source.title,
+      projectDiagnosis: { readFiles },
+    }).id,
+    launch: (id, requestId, text) => {
+      host.send({ type: 'send', id, requestId, text, mode: 'followUp' }, undefined, true);
+    },
+    stop: (id) => host.stop(id),
+    messages: (id) => host.view(id).messages,
+    changed: () => changed(),
+    decide: (decision) => projectFollowupDecisionPublisher?.(decision),
+    verification: {
+      snapshot: captureProjectVerification,
+      run: (options) => verifyProjectBuild({ ...options, recoveryRoot: join(root, 'project-verification') }),
+    },
+  });
+  const previousEvent = host.extension.event;
+  host.extension.event = (session, event, detail) => {
+    if (!session.projectDiagnosis) previousEvent?.(session, event, detail);
+    try {
+      const current = host.catalog.sessions.get(session.id);
+      if (!current || closing) return;
+      if (event === 'settled') projectFollowup?.settled(current);
+      if (event === 'started') invalidateProjectFollowup();
+      // An automatic chat schedule or internal follow-up cannot turn into a new project incident.
+      if (!detail || coordinator.schedule.describe('chat:' + current.id)?.activeRun) return;
+      const request = host.currentRequestId(current.id);
+      if (!request || host.catalog.internal(request, current.id)) return;
+      if (event === 'message' && 'role' in detail && detail.role === 'tool') {
+        projectFollowup?.message(current, detail, request);
+      } else if (event === 'answer' && 'kind' in detail && detail.kind === 'approval' && detail.tool === 'run_shell') {
+        const proof = host.catalog.db.prepare('SELECT actor,approved FROM decisions WHERE id=? AND sid=?').get(detail.id, current.id);
+        if (proof?.actor === 'policy' && proof.approved === 1) projectFollowup?.buildApproved(current, request, detail);
+      }
+    } catch {
+      // Project follow-up is optional and cannot affect the source session's event processing.
+    }
+  };
+  coordinator.manager.setProjectAccess({
+    candidates: (owner) => projectFollowup?.authorizedProjects(owner) ?? [],
+    permitted: (owner,path) => {
+      try {
+        return !closing && coordinator.assistantEnabled && owner === coordinator.manager.id &&
+          path !== '/' && !path.startsWith(root + '/') && projectAllowed(path) === path;
+      } catch { return false; }
+    },
+  });
+  coordinator.manager.setProjectDecisionService(personalDecisions);
+  coordinator.manager.setMacDeliveryDecisions(personalDecisions);
+  projectFollowup.wake();
+  const personalBoard = new PersonalBoardService(reviewStore, {
+    snapshot: () => coordinator.snapshot(),
+    enabled: () => !closing && coordinator.assistantEnabled,
+    messages: (sessionId) => host.view(sessionId).messages,
+    checkWorkProject: (task) => task.workspace !== root && !task.workspace.startsWith(root + '/') &&
+      coordinator.manager.projectParticipationCurrent(task.id),
+    reports: (owner) => coordinator.manager.personalFeedback(host.catalog.get(owner))?.reports ?? [],
+    archiveText: (id,version,path) => {
+      const archived = readArchivedDelivery(host.catalog.db,id,version);
+      if (!archived || archived.path !== path) throw Error('未找到对应交付归档。');
+      if (/\.(pdf|png|jpe?g|gif|bmp|webp|xlsx)$/i.test(path)) return;
+      const text = new TextDecoder('utf-8',{fatal:true}).decode(archived.bytes);
+      if (text.includes('\0')) throw Error('该文件不支持文字预览。');
+      return { text:text.slice(0,48000), truncated:text.length > 48000 };
+    },
+    activities: (owner,itemId) => {
+      const operation = {
+        preparing:'正在核对窗口', active:'正在使用前台', waiting:'已让出前台，等待空闲',
+        blocked:'前台操作已暂停', released:'已释放前台',
+      };
+      const issue = { permission: '需要系统授权', locked:'屏幕已锁定', changed:'目标窗口已变化',
+        expired:'超过前台监测时限', unavailable:'当前无法控制此窗口', stopped:'已明确停止', restarted:'应用已重启，需先核实结果' };
+      const status = {draft:'本地草稿', review:'等待核对模拟投递', sent:'模拟收件箱已回执',
+        unknown:'模拟投递结果待核对',cancelled:'本地代办已取消'};
+      return [
+        ...coordinator.manager.macForegroundViews(owner,itemId).map((a) => ({
+          at:a.at, state:a.state, label:operation[a.state], detail:a.issue && issue[a.issue],
+        })),
+        ...coordinator.manager.macDeliveryViews(owner,itemId).map((a) => ({
+          at:a.updated, state:a.state, label:a.state === 'draft' && a.reportId ? '本地草稿已保存' : status[a.state],
+          detail:a.subject, reportId:a.reportId,
+        })),
+      ].sort((a,b) => b.at - a.at);
+    },
+  },personalDecisions);
+  const collaboration = new PersonalCollaborationService(host.catalog, {
+    project: (ownerId) => {
+      const { items } = personalBoard.handle({ op: 'list', ownerId });
+      return collaborationProjection(coordinator.snapshot(), items, reviewStore.scope(ownerId), (path) => {
+        try {
+          const { dev, ino } = directoryIdentity(path);
+          return JSON.stringify([dev, ino]);
+        } catch {
+          return undefined;
+        }
+      }, (taskId) => coordinator.manager.projectParticipationCurrent(taskId));
+    },
+    changed: () => changed(),
+  });
+  installCollaborationSourceRetirement(host.catalog.db);
+  coordinator.manager.setCollaborationTemplateReader((owner, turn, args) => collaboration.recall(owner, turn, args));
+  const localDesk = new LocalDeskService(reviewStore, {
+    snapshot: () => coordinator.snapshot(),
+    enabled: () => !closing && coordinator.assistantEnabled,
+    messages: (sessionId) => host.view(sessionId).messages,
+    changed: () => {
+      invalidateProjectFollowup();
+      const owner = coordinator.manager.id;
+      if (owner) personalDecisions.refresh(owner);
+      changed();
+    },
+    beforeScopeChange: (owner, source) => collaboration.revokeScope(owner, source),
+    revokeWorkParticipation: (owner, scope) => coordinator.manager.revokeProjectParticipation(owner, scope),
+    checkProject: (workspace) => {
+      if (workspace === root || workspace.startsWith(root + '/') || workspace === '/')
+        throw Error('只能观察明确选择的本机项目。');
+      directoryIdentity(workspace);
+    },
+  });
+  coordinator.manager.setObservedStatusReader((owner, offset) => localDesk.observedStatuses(owner, offset));
+  on('localDesk', (request: unknown) => localDesk.handle(request));
+  on('projectFollowup', (request: unknown) => {
+    const state = projectFollowup!.handle(request);
+    const action = request as import('./project-followup-contract').ProjectFollowupRequest;
+    if (action.op === 'project' && !action.enabled) {
+      coordinator.manager.revokeProjectParticipation(action.ownerId,{workspace:action.workspace,source:'collaboration'});
+    }
+    return state;
+  });
+  on('personalTasks', (request: unknown) => personalBoard.handle(request));
+  on('personalCollaboration', (request: unknown) => collaboration.handle(request));
   on('spaceRecords', async (arg: unknown) => {
     if (closing) throw Error('应用正在退出');
     const result = await host.capabilities.spaceRecords(arg);
@@ -901,11 +1131,10 @@ function register() {
   });
   on('snapshot', (): Snapshot => {
     const state = coordinator.snapshot();
-    return {
-      ...state,
-      terminalTasks: host.terminalTasks(),
+    return desktopSnapshot({
+      ...state, workExecutions: personalBoard.workExecutions(state), terminalTasks: host.terminalTasks(),
       ...(quitWait && { quitWaiting: true as const }),
-    };
+    });
   });
   on('suggestions', (id: string, reply: string) => {
     if (!win?.isVisible() || win.isMinimized()) return;
@@ -916,9 +1145,29 @@ function register() {
   on('prepareSession', (id: string) => {
     if (closing || !win || win.isDestroyed() || !win.isVisible() || !win.isFocused() || win.isMinimized())
       return;
-    if (typeof id === 'string') host.prepareSession(id);
+    if (typeof id === 'string' && host.catalog.sessions.has(id)) host.prepareSession(userSession(id));
   });
-  on('act', act);
+  on('act', (action: Action) => {
+    if (action?.type === 'workExecution') {
+      personalBoard.assertWorkExecution(action.link?.sessionId, action.link);
+      const { ownerId, sessionId } = action.link;
+      if (action.op === 'exclude') {
+        localDesk.handle({ op: 'exclude', ownerId, sessionId, excluded: true });
+      } else if (action.op === 'revokeProject') {
+        const workspace = host.catalog.get(sessionId).workspace;
+        projectFollowup?.handle({op:'project',ownerId,workspace,enabled:false});
+        coordinator.manager.revokeProjectParticipation(ownerId, { workspace });
+      } else throw Error('当前版本不支持此操作');
+      return {};
+    }
+    if (action?.type === 'send' && action.workExecution !== undefined)
+      personalBoard.assertWorkExecution(action.id, action.workExecution);
+    if (action?.type === 'task' && action.workExecution !== undefined) {
+      personalBoard.assertWorkExecution(action.workExecution.sessionId, action.workExecution);
+      if (action.taskId !== action.workExecution.taskId) throw Error('任务关联已变化。');
+    }
+    return act(action);
+  });
   on('loginItem', (enabled?: boolean) => {
     if (process.platform !== 'darwin' || !app.isPackaged) return 'unsupported';
     if (enabled !== undefined) {
@@ -942,7 +1191,7 @@ function register() {
       win.webContents.send('pi:jobsChanged', id);
   };
   const jobSession = (id: string) => {
-    coordinator.assertSessionEnabled(host.catalog.get(id));
+    userSession(id);
     if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
     return id;
   };
@@ -950,7 +1199,7 @@ function register() {
   on('readJob', (id: string, jobId: string) => host.jobs.read(jobSession(id), jobId));
   on('stopJob', (id: string, jobId: string) => host.jobs.stop(jobSession(id), jobId));
   on('terminal', (id: string, op: string, input: string, cols: number, rows: number) => {
-    host.catalog.get(id);
+    if (op !== 'close') userSession(id);
     if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
     switch (op) {
       case 'start':
@@ -960,16 +1209,33 @@ function register() {
       case 'resize':
         return terminals.resize(id, cols, rows);
       case 'close':
-        return terminals.close(id);
+        return terminals.close(id).finally(() => projectFollowup?.wake());
       default:
         throw Error('终端操作无效');
     }
   });
-  on('rewind', (id: string, msg: string) => desktop.preview(id, msg));
-  on('retryCheckpoint', (id:string,entryId:string,paths:string[])=>host.retryCheckpoint(id,entryId,paths));
-  on('view', (id: string) => host.view(id));
-  on('trajectory', (id: string) => host.trajectory(id));
-  on('searchMessages', (query: string, ids: string[]) => searchMessages(query, ids, (id) => host.view(id)));
+  on('rewind', (id: string, msg: string) => desktop.preview(userSession(id), msg));
+  on('retryCheckpoint', (id:string,entryId:string,paths:string[])=>host.retryCheckpoint(userSession(id),entryId,paths));
+  // A stale window can retain a session id after its Work token has been revoked.
+  // Apply the same live owner and ancestor checks even to read-only entry points.
+  function userSession(id: string) {
+    let session = host.catalog.get(id);
+    const seen = new Set<string>();
+    for (;;) {
+      if (seen.has(session.id)) throw Error('无法核对会话归属。');
+      seen.add(session.id);
+      if (session.projectDiagnosis) throw Error('请在主动跟进记录中查看排查依据。');
+      coordinator.assertSessionEnabled(session);
+      if (!session.parentId || !host.catalog.sessions.has(session.parentId)) return id;
+      session = host.catalog.get(session.parentId);
+    }
+  }
+  on('view', (id: string, workExecution?: unknown) => {
+    if (workExecution !== undefined) personalBoard.assertWorkExecution(id, workExecution);
+    return host.view(userSession(id));
+  });
+  on('trajectory', (id: string) => host.trajectory(userSession(id)));
+  on('searchMessages', (query: string, ids: string[]) => searchMessages(query, ids, (id) => host.view(userSession(id))));
   const wallpapers = createWallpaperService(root, nativeImage, async () => {
     const result = await dialog.showOpenDialog(win!, {
       title: '选择壁纸',
@@ -982,8 +1248,7 @@ function register() {
   on('wallpaper', (...args: Parameters<typeof wallpapers.handle>) => wallpapers.handle(...args));
   let scanProject: { token: string; controller: AbortController } | undefined;
   on('searchProject', async (id: string, query: string, token: string) => {
-    const session = host.catalog.get(id);
-    coordinator.assertSessionEnabled(session);
+    const session = host.catalog.get(userSession(id));
     const directory = session.workspace;
     if (session.kind === 'assistant' || session.archived || projectAllowed(directory) !== directory)
       throw Error('请在有效的普通会话中搜索项目文件。');
@@ -994,7 +1259,7 @@ function register() {
     try {
       const result = await searchProject(directory, query, controller.signal);
       controller.signal.throwIfAborted();
-      if (host.catalog.get(id).workspace !== directory || realpathSync.native(directory) !== directory)
+      if (host.catalog.get(userSession(id)).workspace !== directory || realpathSync.native(directory) !== directory)
         throw Error('当前项目已变化，请重新查找。');
       return result;
     } finally {
@@ -1057,7 +1322,7 @@ function register() {
     }
   });
   const project = (id: string) => {
-    const s = host.catalog.get(id);
+    const s = host.catalog.get(userSession(id));
     return new WorkspaceFiles((s.kind === 'assistant' && s.delegationRoot) || s.workspace);
   };
   registerCaptures(on, captures, draftAttachments, () => win!, host, files, project);
@@ -1089,9 +1354,31 @@ function register() {
       throw Error('此会话有关联任务、未完成操作或状态已变化，无法在这里归档。');
     await act({ type: 'update', id, patch: { archived: true } });
   });
+  let deliveryTemp: string | undefined;
+  function materializeDeliveryArchive(id: string, version: string) {
+    personalBoard.assertCurrentArchive(id,version);
+    const archive = readArchivedDelivery(host.catalog.db, id, version);
+    if (!archive) throw Error('未找到对应会话的交付归档。');
+    const name = openableArchivedDelivery(archive);
+    if (!deliveryTemp) {
+      deliveryTemp = mkdtempSync(join(app.getPath('temp'), 'friend-delivery-'));
+      const directory = deliveryTemp;
+      app.once('will-quit', () => {
+        try { rmSync(directory, { recursive: true, force: true }); }
+        catch { /* Temporary open copies can be held by an external viewer. */ }
+      });
+    }
+    const path = join(mkdtempSync(join(deliveryTemp, 'version-')), name);
+    writeFileSync(path, archive.bytes, { flag: 'wx', mode: 0o600 });
+    return path;
+  }
   on('revealDelivery', (id: string, version: string) => {
+    if (isArchivedDeliveryVersion(version)) {
+      shell.showItemInFolder(materializeDeliveryArchive(id, version));
+      return;
+    }
     const receipt = host
-      .view(id)
+      .view(userSession(id))
       .messages.find((m) => m.id === version && m.role === 'tool' && !m.error && !m.running);
     if (!receipt?.file) throw Error('未找到对应的文件记录。');
     if (receipt.priorWorkspace) throw Error('该文件来自切换前的项目，无法在当前项目中定位。');
@@ -1103,8 +1390,13 @@ function register() {
   on('openDelivery', async (id: string, version: string) => {
     if (typeof id !== 'string' || !id || typeof version !== 'string' || !version)
       throw Error('无效的文件记录。');
+    if (isArchivedDeliveryVersion(version)) {
+      const error = await shell.openPath(materializeDeliveryArchive(id, version));
+      if (error) throw Error('无法使用默认应用打开此交付归档。');
+      return;
+    }
     const receipt = host
-      .view(id)
+      .view(userSession(id))
       .messages.find((m) => m.id === version && m.role === 'tool' && !m.error && !m.running);
     const file = receipt?.file;
     if (!receipt || !file) throw Error('未找到对应的文件记录。');
@@ -1174,7 +1466,7 @@ function register() {
     return browsing.get();
   });
   on('exportWidget', async (id: string, messageId: string, data: unknown, format: unknown = 'html') => {
-    const item = host.view(id).messages.find(m =>
+    const item = host.view(userSession(id)).messages.find(m =>
       m.id === messageId && m.role === 'tool' && m.tool === 'show_widget' && !m.error && !m.running);
     if (!item?.widget) throw Error('原交互卡片已不可用');
     let content: string | Buffer;
@@ -1203,7 +1495,7 @@ function register() {
     return { canceled: false };
   });
   on('exportSession', async (id: string) => {
-    const session = host.catalog.get(id);
+    const session = host.catalog.get(userSession(id));
     const view = host.view(id);
     const markdown = buildSessionMarkdown(session.title, view.messages);
     const result = await dialog.showSaveDialog(win!, {
@@ -1225,7 +1517,7 @@ function register() {
     return state;
   });
   on('browserFollow', async (id: string, url: string) => {
-    host.catalog.get(id);
+    userSession(id);
     if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
     const mode = browsing.get().preferences.linkMode;
     const target = parseWebUrl(url);
@@ -1236,11 +1528,11 @@ function register() {
     return mode;
   });
   on('browserFetch', (id: string, url: string) => {
-    host.catalog.get(id);
+    userSession(id);
     return browser.open(id, url);
   });
   on('browserOpen', (id: string, url: string) => {
-    host.catalog.get(id);
+    userSession(id);
     if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
     return interactive.open(id, url);
   });
@@ -1265,7 +1557,8 @@ async function setup() {
   coordinator = new Coordinator(host, desktop, Date.now, (s, event) => {
     if (closing) return;
     if (event === 'settled') {
-      suggestions.settled(s);
+      if (s.kind === 'assistant' && host.view(s.id).hidePersonalActivity) suggestions.clear(s.id);
+      else suggestions.settled(s);
       host.curation?.settled(s);
     }
   });
@@ -1311,6 +1604,7 @@ else {
       return;
     }
     closing = true;
+    projectFollowup?.close();
     suggestions?.clear();
     doroVoice.cancel();
     host.curation?.close();

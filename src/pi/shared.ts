@@ -1,3 +1,4 @@
+import type { ProjectChangeReceipt } from '../tools/project-integration';
 import type { TraceRow } from './trajectory-types';
 import type { AgentMode } from './mode-types';
 export type { AgentMode } from './mode-types';
@@ -36,9 +37,15 @@ export interface Message {
   widgetReview?: import('./widget').WidgetReviewResult;
   replyTo?: MessageQuote;
   taskReference?: TaskReference;
+  /** Internal metadata removed by the Personal transcript projection. */
+  personalTurn?: import('./personal-delivery').PersonalTurn;
+  personalDelivery?: import('./personal-delivery').PersonalDeliveryReport;
+  localDeliveryReport?: { id: string; matterId?: string };
   taskOrigin?: 'assistant' | 'scheduled' | 'retry' | 'folder' | 'calendar' | 'feishu' | 'wechat';
   id: string;
   role: 'user' | 'assistant' | 'tool';
+  /** Main Agent that handled this message; null means the default assistant at that time. */
+  agentName?: string | null;
   text: string;
   at: number;
   tool?: string;
@@ -71,6 +78,8 @@ export interface Message {
   entryId?: string;
   /** Recorded before this session switched projects; never valid in the current workspace. */
   priorWorkspace?: boolean;
+  projectChange?: ProjectChangeReceipt;
+  projectTestVersion?: string;
   /** Terminal command metadata from run_shell started and completed messages. */
   command?: string;
   cwd?: string;
@@ -159,6 +168,8 @@ export interface Session {
   agent?: AgentProfile;
   thinkingChoice?: string;
   isChild?: boolean;
+  /** Background, read-only project diagnosis, shown through its authorized follow-up record. */
+  projectDiagnosis?: true;
   managed?: boolean;
   id: string;
   kind: 'chat' | 'assistant' | 'task';
@@ -187,6 +198,10 @@ export interface Session {
   error?: string;
   taskId?: string;
   takeover?: boolean;
+  /** A former assignment root whose internal descendants remain private. */
+  detachedAssignment?: true;
+  /** Retained history of a withdrawn assignment after the assistant has been reset. */
+  privateAssignmentHistory?: true;
   parentId?: string;
   draft?: string;
   lastReplyId?: string;
@@ -246,6 +261,8 @@ export interface View {
   session: Session;
   messages: Message[];
   delta: string;
+  /** Personal buffers an active answer until the turn's actions determine whether it is shown. */
+  hidePersonalActivity?: true;
   widgetPreview?: Pick<import('./widget').WidgetSpec,'title'|'html'>;
   pending: Pending[];
   queue: QueueItem[];
@@ -345,10 +362,23 @@ export interface ToolActivity {
   failed: number;
 }
 export interface Task {
+  dependencyState?: 'waiting' | 'pinned' | 'blocked';
+  deliveryProgress?: import('./delivery-journal').DeliveryProgress;
+  /** A scoped delivery whose projection can be hidden or awaiting verification. */
+  deliveryScoped?: true;
+  /** Only a newly delegated project task can participate in Work. */
+  projectParticipation?: {
+    ownerId: string;
+    token: string;
+    directory: { dev: number; ino: number };
+    withdrawn?: true;
+  };
   executionDate?:string;
   createdTools?: { id: string; name: string; version: number; testCount: number }[];
   creatingTool?: boolean;
   id: string;
+  /** Manager's exact current run id; avoids inferring the current run from array order. */
+  currentRunId?: string;
   terminalRestriction?: 'task' | 'run';
   matterId: string;
   reviewInterrupted?: boolean;
@@ -426,6 +456,7 @@ export interface TerminalTaskSummary {
 }
 
 export interface Snapshot {
+  workExecutions?: import('./personal-board-contract').WorkExecutionLink[];
   doroBrief?: import('./doro-brief').BriefView;
   capabilities?: import('./capability-types').CapabilitySummary[];
   modes?: AgentMode[];
@@ -447,7 +478,8 @@ export type Action =
   | { type: 'waitQuestion'; id: string; requestId: string }
   | ChatScheduleAction
   | { type: 'cancelQuit' }
-  | { type: 'new'; workspace?: string; choose?: boolean; title?: string; agentId?: string }
+  | { type: 'new'; workspace?: string; choose?: boolean; title?: string; agentId?: string; fromWork?: true }
+  | { type: 'sessionRole'; id: string; agentId: string }
   | { type: 'agentProfile'; op: 'save'; agent: AgentProfile }
   | { type: 'agentProfile'; op: 'remove' | 'reset'; id: string }
   | { type: 'handoff'; id: string; op: 'prepare'; focus?: string }
@@ -486,6 +518,7 @@ export type Action =
   | { type: 'react'; id: string; messageId: string; emoji: string }
   | GoalAction
   | { type: 'adopt'; id: string; goal: string }
+  | { type: 'workExecution'; op: 'exclude' | 'revokeProject'; link: import('./personal-board-contract').WorkExecutionLink }
   | { type: 'assignmentProject'; id: string; clear?: boolean }
   | {
       type: 'assignmentModel';
@@ -503,6 +536,7 @@ export type Action =
       fileRef?: NonNullable<Extract<TaskReference, { kind: 'task' }>['file']>;
       matterId?: string;
       requestId?: string;
+      workExecution?: import('./personal-board-contract').WorkExecutionLink;
     }
   | { type: 'stop' | 'compact' | 'resume'; id: string }
   | { type: 'fork'; id: string; entryId?: string; side?: boolean }
@@ -536,6 +570,7 @@ export type Action =
       type: 'task';
       taskId: string;
       op: 'stop' | 'pause' | 'resume' | 'retry' | 'reviewAgain' | 'cancel' | 'takeover' | 'return';
+      workExecution?: import('./personal-board-contract').WorkExecutionLink;
     }
   | { type: 'reset'; assistantId: string }
   | (ModelOptions & {
@@ -633,6 +668,7 @@ export interface ShellJob {
   endedAt?: number;
   exitCode?: number | null;
   signal?: string | null;
+  projectChange?: ProjectChangeReceipt;
 }
 
 export interface ShellJobOutput extends ShellJob {
@@ -641,6 +677,14 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  personalCollaboration(
+    request: import('./personal-collaboration-contract').CollaborationRequest,
+  ): Promise<import('./personal-collaboration-contract').CollaborationView>;
+  localDesk(request: import('./local-desk-contract').LocalDeskRequest): Promise<import('./local-desk-contract').LocalDeskView>;
+  projectFollowup(request: import('./project-followup-contract').ProjectFollowupRequest): Promise<import('./project-followup-contract').ProjectFollowupView>;
+  personalTasks<R extends import('./personal-board-contract').PersonalBoardRequest>(
+    request: R,
+  ): Promise<import('./personal-board-contract').PersonalBoardResultMap[R['op']]>;
   chatWindows(arg: {ownerId:string; channel:'wechat'|'feishuWindow'}):Promise<string[]>;
   inboxChats(arg: { ownerId: string }): Promise<import('./secretary-types').InboxChats>;
   secretary(arg: import('./secretary-types').InboxRequest):Promise<import('./secretary-types').InboxView>;
@@ -698,7 +742,7 @@ export interface Bridge {
   terminalEvent(cb: (id: string, kind: 'data' | 'exit', data: string) => void): () => void;
   snapshot(): Promise<Snapshot>;
   retryCheckpoint(id:string, entryId:string, paths:string[]):Promise<string>;
-  view(id: string): Promise<View>;
+  view(id: string, workExecution?: import('./personal-board-contract').WorkExecutionLink): Promise<View>;
   trajectory(id: string): Promise<TraceRow[]>;
   /** Warm code for an existing session. Only the session id crosses the bridge. */
   prepareSession(id: string): Promise<void>;

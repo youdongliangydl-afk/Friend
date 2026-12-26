@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { launchComputer } from './computer-launch';
+import { launchComputer, splitWatchReply } from './computer-launch';
+import { computerUseBundleName } from './profile-location';
 import { join } from 'node:path';
 import type { VoiceAction } from './doro-mac-types';
 
@@ -19,6 +20,8 @@ function reply(
   signal: AbortSignal,
   limit: number,
   maxBytes = 256 * 1024,
+  onReady?: () => void,
+  cooperative = false,
 ) {
   return new Promise<Payload>((ok, fail) => {
     const parts: Buffer[] = [];
@@ -30,7 +33,13 @@ function reply(
       clearTimeout(timer);
       signal.removeEventListener('abort', abort);
       if (!result) {
-        child.kill('SIGKILL');
+        if (cooperative && child.exitCode === null) {
+          // Let native code release an already pressed button before terminating.
+          child.stdin.end();
+          const reap = setTimeout(() => child.kill('SIGKILL'), 1500);
+          reap.unref();
+          child.once('close', () => clearTimeout(reap));
+        } else child.kill('SIGKILL');
         fail(Error(reason || 'Mac 操作未完成，请检查应用和系统权限。'));
       } else ok(result);
     };
@@ -44,7 +53,12 @@ function reply(
     child.stdout.on('data', (chunk: Buffer) => {
       bytes += chunk.length;
       if (bytes > maxBytes) done(undefined, '窗口信息过长，请缩小范围。');
-      else parts.push(chunk);
+      else if (onReady) {
+        parts.push(chunk);
+        const data = Buffer.concat(parts).toString('utf8');
+        const rest = splitWatchReply(data, onReady);
+        if (rest !== data) parts.splice(0, parts.length, Buffer.from(rest));
+      } else parts.push(chunk);
     });
     child.once('close', (code) => {
       if (settled) return;
@@ -77,29 +91,43 @@ export function nativeWindow(
     | 'chatWindows'
     | 'focus'
     | 'input'
+    | 'watchInput'
+    | 'waitForIdle'
+    | 'startForeground'
+    | 'foregroundInput'
+    | 'inputAccess'
     | 'screenAccess'
     | 'screenshot',
   args: Payload,
   signal: AbortSignal,
+  onReady?: () => void,
 ) {
   signal.throwIfAborted();
-  const request = action === 'input' ? { ...args, action, inputAction: args.action } : { ...args, action };
+  const timeout = action === 'watchInput' || action === 'waitForIdle' ? 310000 :
+    ['access', 'inputAccess', 'screenAccess'].includes(action) ? 20000 : 12000;
+  const request = action === 'input' || action === 'foregroundInput' ? { ...args, action, inputAction: args.action } : { ...args, action };
   if (process.versions.electron && !process.defaultApp) {
     return launchComputer(
-      join(base, 'Friend Computer Use.app'),
+      join(base, computerUseBundleName),
       request,
       signal,
-      action === 'access' || action === 'screenAccess' ? 25000 : 15500,
+      timeout + 5000,
+      onReady,
     );
   }
+  const cooperative = action === 'foregroundInput' || action === 'startForeground';
   const child = helper('window', []);
   const result = reply(
     child,
     signal,
-    action === 'access' || action === 'screenAccess' ? 20000 : 12000,
+    timeout,
     action === 'screenshot' ? 2100000 : undefined,
+    onReady,
+    cooperative,
   );
-  child.stdin.end(JSON.stringify(request) + '\n');
+  const line = JSON.stringify(request) + '\n';
+  if (cooperative) child.stdin.write(line);
+  else child.stdin.end(line);
   return result;
 }
 

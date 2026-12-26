@@ -4,12 +4,22 @@ import { createServer, type Socket } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
+// The listen-only watcher emits one readiness line before its final JSON result.
+// Wait for the complete line, even when the transport fragments or batches writes.
+export function splitWatchReply(data: string, onReady: () => void) {
+  const ready = '{"ready":true}\n';
+  if (!data.startsWith(ready)) return data;
+  onReady();
+  return data.slice(ready.length);
+}
+
 // One short-lived LaunchServices instance per observation or action. No public port, role or action on argv.
 export async function launchComputer(
   bundle: string,
   request: Record<string, unknown>,
   signal: AbortSignal,
   timeout: number,
+  onReady?: () => void,
 ) {
   signal.throwIfAborted();
   const dir = await mkdtemp('/tmp/friend-cu-');
@@ -54,6 +64,8 @@ export async function launchComputer(
             authorized = claimed = true;
             data = '';
             client.write(JSON.stringify(request) + '\n');
+          } else if (onReady) {
+            data = splitWatchReply(data, onReady);
           }
         });
         client.on('error', () => {

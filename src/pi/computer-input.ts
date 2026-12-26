@@ -1,4 +1,5 @@
 export const mouseActions = ['click', 'doubleClick', 'rightClick', 'move', 'drag', 'scroll'];
+export const shortcuts = ['cmd+f', 'cmd+a', 'cmd+s', 'cmd+z', 'cmd+shift+z'];
 export const specialKeys = [
   'tab',
   'return',
@@ -65,7 +66,10 @@ export function validatePointer(raw: unknown, bounds: { width: number; height: n
   } else if (action === 'key') {
     fields.push('key');
     if (typeof args.key !== 'string' || !specialKeys.includes(args.key)) reject();
-  } else return reject();
+  } else if (action === 'shortcut') {
+    fields.push('key');
+    if (typeof args.key !== 'string' || !shortcuts.includes(args.key)) reject();
+  } else if (action !== 'bringToFront') return reject();
   if (Reflect.ownKeys(args).length !== fields.length || fields.some((k) => !Object.hasOwn(args, k)))
     return reject();
   return { ...args };

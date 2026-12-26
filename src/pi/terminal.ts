@@ -204,6 +204,10 @@ export class PiTerminals {
     this.active(id).pty.resize(cols, rows);
   }
 
+  hasSession(id: string): boolean {
+    return this.terminals.has(id);
+  }
+
   private active(id: string) {
     const terminal = this.terminals.get(id);
     if (!terminal || terminal.closing || terminal.exitCode !== undefined) throw new Error('终端已关闭');

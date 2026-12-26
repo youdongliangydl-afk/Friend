@@ -2,10 +2,12 @@ export type MacPolicy = {
   control: 'off' | 'read' | 'interact';
   mail: 'off' | 'read' | 'draft';
   visual: boolean;
+  foreground?: boolean;
 };
 
 export const LEGACY_MAC_POLICY_KEYS = ['calendar', 'watchCalendar'] as const;
-const POLICY_KEYS = ['control', 'mail', 'visual'] as const;
+const REQUIRED_KEYS = ['control', 'mail', 'visual'] as const;
+const POLICY_KEYS = [...REQUIRED_KEYS, 'foreground'] as const;
 const STORED_POLICY_KEYS = [...POLICY_KEYS, ...LEGACY_MAC_POLICY_KEYS] as const;
 const CONTROL_VALUES: readonly string[] = ['off', 'read', 'interact'];
 const MAIL_VALUES: readonly string[] = ['off', 'read', 'draft'];
@@ -35,10 +37,11 @@ function assertPlainFields(
 }
 
 function readPolicyFields(source: Record<string, unknown>): MacPolicy {
-  for (const key of POLICY_KEYS) {
+  for (const key of REQUIRED_KEYS) {
     if (!hasOwn(source, key)) throw new Error('策略无效');
   }
   const { control, mail, visual } = source;
+  if (hasOwn(source, 'foreground') && typeof source.foreground !== 'boolean') throw Error('策略无效');
   if (typeof visual !== 'boolean') throw Error('策略无效');
   if (typeof control !== 'string' || !CONTROL_VALUES.includes(control)) throw new Error('策略无效');
   if (typeof mail !== 'string' || !MAIL_VALUES.includes(mail)) throw new Error('策略无效');
@@ -46,6 +49,7 @@ function readPolicyFields(source: Record<string, unknown>): MacPolicy {
     control: control as MacPolicy['control'],
     mail: mail as MacPolicy['mail'],
     visual,
+    ...(control === 'interact' && hasOwn(source, 'foreground') && source.foreground === true && { foreground: true }),
   };
 }
 
@@ -75,12 +79,19 @@ export function patchMacPolicy(previous: MacPolicy, patch: unknown): MacPolicy {
         if (typeof value !== 'string' || !MAIL_VALUES.includes(value)) throw new Error('策略无效');
         next.mail = value as MacPolicy['mail'];
         break;
+      case 'foreground':
+        if (typeof value !== 'boolean') throw new Error('策略无效');
+        if (value && next.control !== 'interact') throw Error('请先开启本机操作。');
+        if (value) next.foreground = true;
+        else delete next.foreground;
+        break;
       case 'visual':
         if (typeof value !== 'boolean') throw new Error('策略无效');
         next.visual = value;
         break;
     }
   }
+  if (next.control !== 'interact') delete next.foreground;
   return next;
 }
 

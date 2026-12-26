@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { agentModelAvailable, getAgentProfiles, type AgentProfile } from '../agent-profiles';
 import { thinkingChoices } from '../session-thinking';
-import type { Action, Settings } from '../shared';
+import type { Action, Session, Settings } from '../shared';
+import { roleSessions, sessionStatusLabel } from './session-role-model';
 import { Icon } from '../../renderer/Icons';
 import { aliasKey, choiceNames, modelProvider, modelReasoning, readAliases } from './profile-labels';
 import './agents-settings.css';
@@ -10,11 +11,21 @@ type Props = {
   settings: Settings;
   act: typeof window.friendPi.act;
   onStartAgent: (id: string) => void;
+  sessions: Session[];
+  onOpenSession: (id: string) => void;
   searchAnchor?: string;
   searchSerial?: number;
 };
 
-export function AgentsSettings({ settings, act, onStartAgent, searchAnchor, searchSerial }: Props) {
+export function AgentsSettings({
+  settings,
+  act,
+  onStartAgent,
+  sessions,
+  onOpenSession,
+  searchAnchor,
+  searchSerial,
+}: Props) {
   const agents = getAgentProfiles(settings);
   const [draft, setDraft] = useState<AgentProfile>(() => ({
     ...(agents.find((agent) => `agent-${agent.id}` === searchAnchor) ?? agents[0]),
@@ -33,6 +44,7 @@ export function AgentsSettings({ settings, act, onStartAgent, searchAnchor, sear
   const usable = agentModelAvailable(model) && (!draft.choice || choices.includes(draft.choice));
   const saveable = !!draft.name.trim() && !!draft.prompt.trim() && (!draft.profileId || usable);
   const ordered = [...agents].sort((left, right) => Number(right.pinned) - Number(left.pinned));
+  const bound = roleSessions(sessions, draft.id);
 
   function select(agent: AgentProfile) {
     setDraft({ ...agent });
@@ -131,7 +143,7 @@ export function AgentsSettings({ settings, act, onStartAgent, searchAnchor, sear
               </button>
               <button
                 className="pref-agent-icon"
-                title={`和 ${agent.name} 对话`}
+                title="发起新对话：每次新建一条独立会话"
                 aria-label={`和 ${agent.name} 对话`}
                 disabled={
                   busy ||
@@ -249,6 +261,48 @@ export function AgentsSettings({ settings, act, onStartAgent, searchAnchor, sear
             onChange={(event) => update({ prompt: event.target.value })}
           />
         </label>
+        <div className="pref-agent-sessions" aria-label="继续已有会话">
+          <h3>继续已有会话</h3>
+          {bound.main.length ? (
+            <ul className="pref-agent-session-list">
+              {bound.main.map((session) => (
+                <li key={session.id}>
+                  <button
+                    type="button"
+                    className="pref-agent-session"
+                    disabled={busy}
+                    title="回到这条会话，不会新建会话"
+                    onClick={() => onOpenSession(session.id)}
+                  >
+                    <span>{session.title}</span>
+                    <small>{sessionStatusLabel(session)}</small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="pi-settings-hint">这个角色还没有可继续的独立会话。</p>
+          )}
+          <p className="pi-settings-hint">
+            「发起新对话」每次都会新建一条独立会话；继续已有会话只会回到所选会话。
+          </p>
+          {bound.temporary.length > 0 && (
+            <>
+              <h3>临时分工</h3>
+              <ul className="pref-agent-session-list">
+                {bound.temporary.map((session) => (
+                  <li key={session.id}>
+                    <span className="pref-agent-session is-temporary">
+                      <span>{session.title}</span>
+                      <small>{sessionStatusLabel(session)}</small>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="pi-settings-hint">这些只是某一次分工的执行会话，角色不是它们的主 Agent。</p>
+            </>
+          )}
+        </div>
         <small className="pi-settings-hint">模板对新建会话生效。工具操作仍遵守当前会话的权限设置。</small>
         {notice && (
           <p
@@ -317,10 +371,12 @@ export function AgentsSettings({ settings, act, onStartAgent, searchAnchor, sear
             <button
               className="pi-button pi-primary"
               type="button"
+              aria-label="和他对话"
+              title="发起新对话：每次新建一条独立的角色主会话"
               disabled={busy || !saveable || !usable}
               onClick={() => void openDraft()}
             >
-              <Icon name="chat" size={16} /> 和他对话
+              <Icon name="chat" size={16} /> 发起新对话
             </button>
           </div>
         </div>

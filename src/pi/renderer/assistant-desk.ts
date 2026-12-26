@@ -38,6 +38,7 @@ export interface TaskFileRef {
 }
 
 export interface ReceiptCard {
+  deliveryVersion?: number;
   task: Task;
   files: TaskFile[];
   status: Task['status'];
@@ -54,6 +55,38 @@ export function reportCards(messages: Message[], tasks: Task[]) {
   const seen = new Set<string>();
   const index = new Map(tasks.map((t) => [t.id, t]));
   for (const m of messages) {
+    if (m.role === 'assistant' && m.personalDelivery?.id === m.id) {
+      const report = m.personalDelivery;
+      const items: ReceiptCard[] = [];
+      for (const receipt of report.items) {
+        const task = index.get(receipt.taskId);
+        const status = receipt.status ?? 'done';
+        if (
+          !task || task.matterId !== receipt.matterId || task.sessionId !== receipt.sessionId ||
+          !task.runs.some((run) =>
+            run.id === receipt.runId && run.status === status && run.sessionId === receipt.sessionId &&
+            run.delegationId === report.delegationId,
+          )
+        )
+          continue;
+        const files = receipt.files.filter((file) =>
+          !!file.version && task.files.some((local) =>
+            local.path === file.path && local.version === file.version && local.sessionId === file.sessionId &&
+            local.runId === file.runId && local.at === file.at,
+          ),
+        );
+        items.push({
+          task: { ...task, title: receipt.title },
+          runId: receipt.runId,
+          ...(receipt.delivery && {deliveryVersion:receipt.delivery.version}),
+          status,
+          files,
+          readSources: receipt.readSources,
+        });
+      }
+      if (items.length) cards.set(m.id, items);
+      continue;
+    }
     if (m.role === 'user') pending.clear();
     if (m.role === 'assistant' && !m.error && m.text && pending.size) {
       const items = [...pending.values()];
@@ -417,7 +450,12 @@ export function taskActivity(tasks: Task[], interrupted: Set<string>, quota?: Se
   };
 }
 
-// The chat footer and activity panel must describe the same tasks, even while the panel is closed.
+// Only the Personal entrance and its board count actionable decisions. The old
+// activity view groups failures and interrupted work as attention, not user decisions.
+export function personalChatProgress(feed: ReturnType<typeof taskActivity>) {
+  return [feed.buckets.running.length && feed.buckets.running.length + ' 项执行中',
+    feed.buckets.review.length && feed.buckets.review.length + ' 项待核验'].filter(Boolean).join(' · ');
+}
 export function assistantFeed(tasks: Task[], sessions: Session[]) {
   const interrupted = new Set(sessions.filter((s) => s.status === 'interrupted').map((s) => s.id));
   const quota = new Set(sessions.filter((s) => s.quota).map((s) => s.id));

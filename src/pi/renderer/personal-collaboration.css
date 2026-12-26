@@ -1,0 +1,65 @@
+.pi-collaboration {
+  min-width: 0;
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  background: var(--pi-paper);
+}
+.pi-collaboration > summary {
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pi-collaboration > summary .pi-board-count {
+  margin-inline-start: 8px;
+}
+.pi-collaboration-content,
+.pi-collaboration-card,
+.pi-collaboration-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 8px;
+}
+.pi-collaboration-content {
+  padding: 4px 10px 10px;
+}
+.pi-collaboration-card,
+.pi-collaboration-form {
+  border: 1px solid var(--pi-line);
+  border-radius: 6px;
+  padding: 8px;
+  font-size: 12px;
+}
+.pi-collaboration-source {
+  font-size: 12px;
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+}
+.pi-collaboration-form label {
+  display: grid;
+  gap: 4px;
+}
+.pi-collaboration-form label.pi-collaboration-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pi-collaboration-form select {
+  min-width: 0;
+  max-width: 100%;
+  color: inherit;
+  background: var(--pi-paper);
+  font: inherit;
+}
+
+.pi-collaboration-card,
+.pi-collaboration .pi-board-row {
+  overflow-wrap: anywhere;
+}
+.pi-collaboration .pi-button {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

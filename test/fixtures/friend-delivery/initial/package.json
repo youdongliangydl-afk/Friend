@@ -1,0 +1,8 @@
+{
+  "name": "friend-demo-reporter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test ./*.test.mjs"
+  }
+}

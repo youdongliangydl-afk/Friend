@@ -24,7 +24,7 @@ async function checkPrivate(path, directory = false) {
   }
 }
 
-async function prepareSigningIdentity() {
+async function prepareSigningIdentity(signingDirectory) {
   await mkdir(signingDirectory, { recursive: true, mode: 0o700 });
   await checkPrivate(signingDirectory, true);
   const directory = join(signingDirectory, 'identity');
@@ -111,7 +111,21 @@ async function prepareSigningIdentity() {
   return { identity, fingerprint, password };
 }
 
-export async function signBundle(bundle, computer = false) {
+export function signAdHoc(path, identifier, deep = false) {
+  execFileSync('/usr/bin/codesign', [
+    '--force', '--timestamp=none', '--sign', '-',
+    ...(identifier ? ['--identifier', identifier] : []),
+    ...(deep ? ['--deep'] : []),
+    path,
+  ], { stdio: 'inherit' });
+}
+
+export async function signBundle(bundle, {
+  computer = false,
+  identifier = computer ? bundleId + '.computer-use' : bundleId,
+  mode = 'local-certificate',
+  work,
+} = {}) {
   const pty = join(
     bundle,
     'Contents',
@@ -130,13 +144,19 @@ export async function signBundle(bundle, computer = false) {
     try {
       execFileSync('/usr/bin/codesign', ['--verify', '--strict', binary], { stdio: 'pipe' });
     } catch {
-      execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--timestamp=none', binary], {
-        stdio: 'inherit',
-      });
+      signAdHoc(binary);
     }
   }
-  const { identity, fingerprint, password } = await prepareSigningIdentity();
-  const scratch = await mkdtemp(join(tmpdir(), 'friend-signing-'));
+  if (mode === 'ad-hoc') {
+    signAdHoc(bundle, undefined, true);
+    execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+      `=identifier "${identifier}"`, bundle], { stdio: 'inherit' });
+    return;
+  }
+  if (mode !== 'local-certificate') throw new Error('Unknown Friend signing mode.');
+  const { identity, fingerprint, password } =
+    await prepareSigningIdentity(work ? join(work, 'signing-identity') : signingDirectory);
+  const scratch = await mkdtemp(join(work ?? tmpdir(), 'friend-signing-'));
   try {
     const helper = join(scratch, 'package-keychain');
     execFileSync(
@@ -152,7 +172,7 @@ export async function signBundle(bundle, computer = false) {
         '-o',
         helper,
       ],
-      { stdio: 'inherit' },
+      { stdio: 'inherit', ...(work && { env: { ...process.env, TMPDIR: scratch } }) },
     );
     const secret = await readFile(password);
     try {
@@ -163,7 +183,7 @@ export async function signBundle(bundle, computer = false) {
     } finally {
       secret.fill(0);
     }
-    const requirement = `=identifier "${computer ? bundleId + '.computer-use' : bundleId}" and certificate leaf = H"${fingerprint}"`;
+    const requirement = `=identifier "${identifier}" and certificate leaf = H"${fingerprint}"`;
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R', requirement, bundle], {
       stdio: 'inherit',
     });

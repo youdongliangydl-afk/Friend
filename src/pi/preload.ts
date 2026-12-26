@@ -3,6 +3,10 @@ import type { Bridge } from './shared';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
+  personalCollaboration: (request) => invoke('personalCollaboration', request),
+  localDesk: (request) => invoke('localDesk', request),
+  projectFollowup: (request) => invoke('projectFollowup', request),
+  personalTasks: (request) => invoke('personalTasks', request),
   chatWindows: (arg) => invoke('chatWindows', arg),
   inboxChats: (arg) => invoke('inboxChats', arg),
   secretary: (arg) => invoke('secretary', arg),
@@ -54,7 +58,7 @@ const api: Bridge = {
     return () => ipcRenderer.removeListener('pi:terminalEvent', listener);
   },
   snapshot: () => invoke('snapshot'),
-  view: (id) => invoke('view', id),
+  view: (id, workExecution) => invoke('view', id, workExecution),
   retryCheckpoint: (id, entryId, paths) => invoke('retryCheckpoint', id, entryId, paths),
   trajectory: (id) => invoke('trajectory', id),
   prepareSession: (id) => invoke('prepareSession', id),

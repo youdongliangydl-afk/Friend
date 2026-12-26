@@ -129,7 +129,7 @@ function checkCancellation(signal?: AbortSignal): void {
 }
 
 /** Serialize filesystem publication across the desktop process and its worker processes. */
-export function withFileCommitLock<T>(target: string, commit: () => T): T {
+export function withFileCommitLock<T>(target: string, commit: () => T, scope: 'file' | 'project' = 'file'): T {
   let database: DatabaseSync | undefined;
   try {
     const uid = process.getuid?.();
@@ -141,8 +141,8 @@ export function withFileCommitLock<T>(target: string, commit: () => T): T {
     if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o077)) throw new Error('文件提交锁目录无效');
     // The canonical path stays stable across rename. Fixed shards bound the number
     // of temporary lock files while allowing most unrelated targets to commit together.
-    const shard = sha256(Buffer.from(target)).slice(0, 3);
-    const filename = join(directory, `commit-${shard}.sqlite`);
+    const key = sha256(Buffer.from(target));
+    const filename = join(directory, scope === 'project' ? `project-${key}.sqlite` : `commit-${key.slice(0, 3)}.sqlite`);
     const existing = lstatSync(filename, { throwIfNoEntry: false });
     if (existing && (!existing.isFile() || existing.nlink !== 1 || existing.uid !== uid)) throw new Error('文件提交锁无效');
     database = new DatabaseSync(filename);
@@ -206,6 +206,16 @@ export class WorkspaceFiles implements ToolExecutor {
   readPreviewSnapshot(path: string, limit = 16 * 1024 * 1024): { bytes: Buffer; hash: string } {
     const { bytes, hash } = this.#readBytes(this.#inspect(path), limit);
     return { bytes, hash };
+  }
+
+  readVersionedSnapshot(path: string, limit = 16 * 1024 * 1024) {
+    const { path: canonicalPath, bytes, hash, stat, workspaceIdentity } = this.#readBytes(this.#inspect(path), limit);
+    return {
+      path: canonicalPath,
+      bytes,
+      hash,
+      identity: [workspaceIdentity, identity(stat), stat.ctimeNs, stat.mtimeNs].join(':'),
+    };
   }
 
   async list(path = '.', signal?: AbortSignal): Promise<string> {

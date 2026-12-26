@@ -1,0 +1,696 @@
+.pi-board {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.pi-board-toolbar,
+.pi-board-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pi-board-view-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.pi-board-view-title:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.pi-board-list,
+.pi-board-detail,
+.pi-board-thread {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.pi-board-group,
+.pi-board-block,
+.pi-board-snapshot {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.pi-board-group h3,
+.pi-board-block h3,
+.pi-board-snapshot h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pi-secondary);
+}
+.pi-board-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--pi-accent);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--pi-secondary);
+}
+.pi-board-rows {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pi-board-decisions {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.pi-board-decisions h2,
+.pi-board-decision h3,
+.pi-board-decision-status p,
+.pi-board-decision-error {
+  margin: 0;
+}
+.pi-board-decisions h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+.pi-board-decision h3 {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.pi-board-decision {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  border-inline-start: 3px solid var(--pi-warning);
+  border-radius: 8px;
+  background: var(--pi-paper);
+}
+.pi-board-decision-form,
+.pi-board-decision-form fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.pi-board-decision-form button,
+.pi-board-decision-status button {
+  justify-self: start;
+}
+.pi-board-decision-form textarea {
+  resize: vertical;
+}
+.pi-board-decision-option {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pi-board-decision-option small {
+  display: block;
+  margin-top: 2px;
+  color: var(--pi-secondary);
+  white-space: pre-wrap;
+}
+.pi-board-decision-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--pi-secondary);
+}
+.pi-board-decision-error {
+  color: var(--pi-danger);
+}
+.pi-board-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  background: var(--pi-paper);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pi-board-row:hover {
+  background: var(--pi-accent);
+}
+.pi-board-row:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+/* An execution row reads as a link: the chevron is decorative and hidden from assistive tech. */
+.pi-board-row.is-link {
+  position: relative;
+  padding-right: 28px;
+}
+.pi-board-row-go {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid var(--pi-muted);
+  border-right: 1.5px solid var(--pi-muted);
+  transform: translateY(-50%) rotate(45deg);
+}
+.pi-board-row-title {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+.pi-board-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-board-field-label {
+  margin-right: 4px;
+  color: var(--pi-muted);
+}
+/* The chip always carries its status text: colour never carries the state alone. */
+.pi-board-status {
+  justify-self: start;
+  padding: 0 6px;
+  border: 1px solid var(--pi-line);
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--pi-secondary);
+}
+.pi-board-status.tone-done {
+  border-color: light-dark(#e2eee6, #364c3d);
+  background: light-dark(#e2eee6, #364c3d);
+  color: light-dark(#246e49, #a9d8b9);
+}
+.pi-board-status.tone-failed,
+.pi-board-status.tone-cancelled,
+.pi-board-status.tone-stopped {
+  border-color: color-mix(in srgb, var(--pi-danger) 40%, var(--pi-line));
+  background: color-mix(in srgb, var(--pi-danger) 8%, var(--pi-paper));
+  color: var(--pi-danger);
+}
+.pi-board-status.tone-paused,
+.pi-board-status.tone-waiting {
+  border-color: color-mix(in srgb, var(--pi-warning) 40%, var(--pi-line));
+  background: var(--pi-amber);
+  color: var(--pi-warning);
+}
+.pi-board-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 12px;
+  margin: 0;
+}
+.pi-board-meta > div {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.pi-board-meta dt {
+  flex: none;
+  color: var(--pi-muted);
+}
+.pi-board-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.pi-board-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.pi-board-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0 0 10px;
+  font-size: 12px;
+}
+.pi-board-file-plain {
+  color: var(--pi-muted);
+}
+.pi-board-snapshot-text {
+  margin: 0;
+  padding: 8px;
+  max-height: 320px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--pi-surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.pi-board-messages {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pi-board-message {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  background: var(--pi-paper);
+}
+.pi-board-message.role-user {
+  background: var(--pi-surface);
+}
+.pi-board-message-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--pi-muted);
+}
+.pi-board-author {
+  font-weight: 600;
+  color: var(--pi-secondary);
+}
+.pi-board-message-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.pi-board-empty,
+.pi-board-hint,
+.pi-board-group-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--pi-muted);
+}
+.pi-board-group-empty {
+  font-size: 12px;
+}
+.pi-board-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--pi-warning);
+}
+.pi-board-notice {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--pi-warning);
+}
+@media (max-width: 720px) {
+  .pi-board {
+    padding: 10px;
+  }
+  .pi-board-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A delivery is one chronological record. Keep the current scope and proof together,
+   with prior versions available below it even as the live project changes. */
+.pi-board-detail {
+  container: delivery-board / inline-size;
+  box-sizing: border-box;
+  width: min(100%, 850px);
+  align-self: center;
+  gap: 18px;
+  padding-block-end: 24px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pi-board-detail .pi-board-view-title {
+  font-size: 22px;
+  letter-spacing: -.02em;
+}
+.pi-board-detail .pi-board-meta {
+  gap: 6px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  margin-block-start: -9px;
+  font-size: 13px;
+}
+.pi-board-detail .pi-board-meta dt {
+  color: var(--pi-secondary);
+}
+.pi-board-detail .pi-board-nav .pi-button,
+.pi-board-detail .pi-board-work-link {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.pi-board-detail .pi-board-nav .pi-button {
+  padding-inline: 0;
+  border-color: transparent;
+  color: var(--pi-secondary);
+}
+.pi-board-detail .pi-board-nav .pi-button::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 7px 1px 3px;
+  border-left: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.pi-delivery-progress {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  padding: 16px 18px 12px;
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.pi-progress-heading,
+.pi-progress-files,
+.pi-progress-activities li {
+  display: flex;
+  align-items: baseline;
+  gap: 5px 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.pi-progress-heading {
+  align-items: center;
+  margin-bottom: 2px;
+}
+.pi-progress-heading h3 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+.pi-progress-number {
+  border-radius: 5px;
+  padding: 2px 7px;
+  background: var(--pi-accent);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pi-delivery-progress :is(h3, p, ol),
+.pi-progress-activities {
+  margin: 0;
+}
+.pi-delivery-progress ol,
+.pi-progress-activities {
+  padding: 0;
+  list-style: none;
+}
+.pi-progress-source,
+.pi-progress-plan,
+.pi-progress-files,
+.pi-progress-activities,
+.pi-progress-history {
+  font-size: 13px;
+  color: var(--pi-secondary);
+}
+.pi-progress-activities time,
+.pi-progress-history time {
+  font-variant-numeric: tabular-nums;
+}
+.pi-progress-activities strong {
+  color: var(--pi-ink);
+  font-weight: 500;
+}
+.pi-progress-activities li {
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+.pi-progress-link {
+  font: inherit;
+  color: var(--pi-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--pi-muted);
+  text-underline-offset: 3px;
+  min-width: 0;
+  background: transparent;
+  padding: 0;
+  text-align: start;
+  border: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.pi-progress-link:hover {
+  color: var(--pi-brand);
+  text-decoration-color: currentColor;
+}
+.pi-progress-link:focus-visible,
+.pi-progress-history summary:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+.pi-delivery-progress .pi-progress-roles {
+  display: grid;
+  margin: 6px 0 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--pi-line);
+}
+.pi-progress-roles li {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: 6em 9em minmax(0, 1fr);
+  position: relative;
+  padding: 4px 0;
+  min-width: 0;
+}
+.pi-progress-role {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 500;
+}
+.pi-progress-role::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--pi-muted);
+  border-radius: 50%;
+  background: var(--pi-paper);
+  z-index: 1;
+}
+.pi-progress-roles li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  top: 15px;
+  left: 4px;
+  width: 1px;
+  height: 100%;
+  background: var(--pi-line);
+}
+.pi-progress-state,
+.pi-progress-facts,
+.pi-progress-issue {
+  font-size: 13px;
+}
+.pi-progress-state {
+  color: var(--pi-secondary);
+}
+.pi-progress-roles :is([data-receipt="adopted"], [data-receipt="verified"]) .pi-progress-role::before {
+  background: light-dark(#327858, #96d5af);
+  border-color: transparent;
+}
+.pi-progress-roles :is([data-receipt="adopted"], [data-receipt="verified"]) .pi-progress-state,
+.pi-progress-facts {
+  color: light-dark(#246e49, #a9d8b9);
+}
+.pi-progress-issue,
+.pi-progress-roles :is([data-receipt="suspended"], [data-receipt="failed"], [data-receipt="unknown"]) .pi-progress-state {
+  color: var(--pi-warning);
+}
+.pi-progress-history summary {
+  width: fit-content;
+  padding-block: 4px;
+  cursor: pointer;
+}
+.pi-progress-history li {
+  display: grid;
+  grid-template-columns: max-content max-content 1fr;
+  gap: 2px 12px;
+  padding: 4px 0;
+}
+.pi-board-execution,
+.pi-board-reports li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  border-radius: 9px;
+  padding-right: 12px;
+  min-width: 0;
+}
+.pi-board-execution .pi-board-row,
+.pi-board-reports .pi-board-row {
+  flex: 1 1 250px;
+  min-width: 0;
+  border: 0;
+  padding: 10px 26px 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  align-items: center;
+  border-radius: 8px;
+}
+.pi-board-execution .pi-board-row-meta,
+.pi-board-execution .pi-board-files {
+  flex-basis: 100%;
+}
+.pi-board-execution .pi-board-files {
+  padding: 0 0 8px 12px;
+}
+.pi-board-reports .pi-progress-link {
+  font-size: 13px;
+  margin-block: 6px;
+}
+.pi-board-detail .pi-board-snapshot {
+  border-left: 2px solid var(--pi-line);
+  padding-left: 12px;
+}
+@container delivery-board (width < 560px) {
+  .pi-delivery-progress {
+    padding: 12px;
+  }
+  .pi-progress-roles li {
+    grid-template-columns: 6em minmax(0, 1fr);
+  }
+  .pi-progress-plan,
+  .pi-progress-history li span:last-child {
+    grid-column: 1 / -1;
+    padding-inline-start: 19px;
+  }
+  .pi-board-execution,
+  .pi-board-reports li {
+    padding-right: 0;
+  }
+  .pi-board-execution .pi-board-work-link,
+  .pi-board-reports .pi-progress-link {
+    margin: 0 10px 8px;
+  }
+}
+
+
+.pi-board > :is(.pi-board-list, .pi-board-decisions, .pi-board-thread, .pi-aux) {
+  box-sizing: border-box;
+  align-self: center;
+  width: min(100%, 850px);
+}
+.pi-board-list {
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pi-board-list > .pi-board-view-title {
+  font-size: 22px;
+  letter-spacing: -.02em;
+}
+.pi-board-list > .pi-board-toolbar .pi-button {
+  font-size: 14px;
+  min-height: 34px;
+  line-height: 22px;
+  padding-block: 5px;
+}
+.pi-board-list .pi-board-group:has(.pi-board-group-empty) {
+  display: flex;
+  align-items: center;
+  border-block-end: 1px solid var(--pi-line);
+  padding-bottom: 8px;
+}
+.pi-board-list .pi-board-group-empty {
+  margin-inline-start: auto;
+}
+.pi-board-group .pi-board-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 12px;
+}
+.pi-board-group .pi-board-row-meta {
+  flex-basis: 100%;
+}
+.pi-board-list .pi-board-group h3,
+.pi-project-watch h3 {
+  color: var(--pi-secondary);
+  font-size: 13px;
+}
+.pi-project-watch {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+}
+.pi-project-grants > summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pi-ink);
+  padding: 8px 10px;
+}
+.pi-project-grants .pi-aux-workspace strong {
+  color: var(--pi-ink);
+}
+.pi-followup-history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-block: 1px solid var(--pi-line);
+}
+.pi-followup-history li + li {
+  border-block-start: 1px solid var(--pi-line);
+}
+.pi-followup-history summary {
+  padding: 9px 4px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.pi-followup-history summary code {
+  margin-left: 10px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.pi-followup-history summary:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pi-followup-detail {
+  padding: 0 16px 10px;
+  color: var(--pi-secondary);
+  line-height: 1.6;
+}
+.pi-followup-detail p {
+  margin: 0;
+}
+.pi-followup-detail code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--pi-ink);
+}

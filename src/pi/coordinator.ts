@@ -47,20 +47,26 @@ export class Coordinator {
     this.previousAssistantEnabled = this.assistantEnabled;
     this.chats = new ChatSchedules(host, this.schedule);
     host.extension = {
+      inputConsumed: (s, requestId, entryId, text, mode) => this.manager.inputConsumed(s,requestId,entryId,text,mode),
+      personalFeedback: (s) => this.manager.personalFeedback(s),
       creationGrant: (s) => this.manager.creationGrant(s),
       teamTasks: (s) => this.agents.teamTasks(s),
       invalidateReports: (id) => this.agents.reports.changed(id),
       stopChildren: (id) => this.agents.stopChildren(id),
       tools: (s) => [
-        ...desktop.tools(s),
-        ...this.agents.tools(s),
+        ...(this.manager.coordinated(s) ? [] : desktop.tools(s)),
+        ...(this.manager.coordinated(s) ? [] : this.agents.tools(s)),
         ...this.manager.tools(s),
-        ...(this.allowDesktop(s) ? macTools.filter((tool) => tool.name.startsWith('mac_')) : []),
+        ...(!this.manager.coordinated(s) && this.allowDesktop(s) ? macTools.filter((tool) => tool.name.startsWith('mac_')) : []),
         ...(s.kind === 'assistant' || this.agents.childIds().has(s.id) ? [] : remoteJobTools),
       ],
       system: (s) => this.manager.system(s),
+      personalDelivery: (s, messages, userText) => this.manager.projectMacDelivery(s.id, messages, userText),
       call: (s, name, args, signal, revision, callId) => {
         this.assertSessionEnabled(s);
+        if (name === 'delivery_progress') return Promise.resolve(this.manager.deliveryProgress(s, args, signal));
+        if (this.manager.coordinated(s) && !jobNames.has(name))
+          throw Error('此交付仅允许使用当前项目内的工具，不能转移授权或操作电脑。');
         if (s.kind === 'assistant') {
           if (name.startsWith('browser_')) {
             if (this.manager.id !== s.id || !this.host.currentRequestId(s.id))
@@ -88,6 +94,9 @@ export class Coordinator {
         return this.agents.call(s, name, args, signal);
       },
       managed: (s) => this.manager.managed(s),
+      canPublishProject: (s,changed,paths) => this.manager.canPublishProject(s,changed,paths),
+      coordinated: (s) => this.manager.coordinated(s),
+      protectProject: (s) => s.kind !== 'assistant' && s.temporary === false && this.manager.managed(s),
       // A scheduled run already has its own durable recovery and retry controls.
       quotaEligible: (s) =>
         !this.agents.reports.running(s.id) &&
@@ -147,6 +156,32 @@ export class Coordinator {
       current = this.host.catalog.get(current.parentId);
     }
     return false;
+  }
+  async setSessionRole(id: string, agentId: string) {
+    if (this.closing) throw Error('应用正在退出');
+    if (typeof id !== 'string' || !id) throw Error('会话标识无效');
+    if (typeof agentId !== 'string' || !agentId) throw Error('请选择角色');
+    const s = this.host.catalog.get(id);
+    this.assertSessionEnabled(s);
+    if (
+      s.kind !== 'chat' ||
+      s.parentId ||
+      s.taskId ||
+      s.takeover ||
+      s.isChild ||
+      s.managed ||
+      s.delegationRoot ||
+      s.archived ||
+      this.manager.managed(s)
+    )
+      throw Error('仅可为本人可编辑的普通会话更换主 Agent');
+    if (this.agents.activeChildren(id).length)
+      throw Error('请等待子任务结束后再更换主 Agent。');
+    if (this.agents.reports.running(id))
+      throw Error('子任务结果正在汇报，请稍后再更换主 Agent。');
+    if (this.schedule.describe(s.taskId ?? 'chat:' + id)?.activeRun)
+      throw Error('请等待定时任务结束后再更换主 Agent。');
+    await this.host.setSessionRole(id, agentId);
   }
   async agentMode(action: Extract<Action, { type: 'agentMode' }>) {
     if (this.closing) throw Error('应用正在退出');
@@ -315,6 +350,7 @@ export class Coordinator {
       else this.manager.due(run);
     }
     if (recovery) this.manager.kick();
+    this.manager.reconcileDeliveries();
     if (this.manager.id && this.assistantEnabled) {
       this.manager.mac.tick(this.manager.id);
       void this.manager.secretary.tick(this.manager.id).catch(() => {});

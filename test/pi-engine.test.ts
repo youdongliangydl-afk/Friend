@@ -286,6 +286,78 @@ test('Pi consumes duplicate queued messages in native order, handles ask, cancel
   assert.equal(existsSync(join(workspace, 'cancelled.txt')), false);
 });
 
+test('an acknowledged panel answer releases its exact worker question once', async (t) => {
+  const { start, actions, requests } = await fixture(t);
+  const w = start({ kind: 'task' });
+  await w.wait('ready');
+  actions.push({ name: 'ask_user', args: { question: 'pick', options: ['A', 'B'] } }, 'continued');
+  w.prompt('ask');
+  const { request } = await w.wait('request');
+  assert.equal(request.kind, 'question');
+  w.send({ type: 'answer', id: request.id, value: 'B', acknowledge: true });
+  w.send({ type: 'answer', id: request.id, value: 'A', acknowledge: true });
+  assert.deepEqual(await w.wait('ack'), { type: 'ack', id: request.id, status: 'sent' });
+  assert.equal((await w.wait('settled')).aborted, false);
+  assert.equal(w.events.filter((event) => event.type === 'ack' && event.id === request.id).length, 1);
+  const messages = requests.at(-1)!.body.messages as { role: string; content: string }[];
+  assert.equal(messages.findLast(({ role }) => role === 'tool')?.content, 'B');
+  w.send({ type: 'close' });
+  await once(w.child, 'exit');
+});
+
+test('managed host questions survive a queued future instruction, and a current Work correction retires the old wait', async (t) => {
+  const { home, workspace, config, actions, requests } = await fixture(t);
+  const { PiHost } = await import('../src/pi/host');
+  const worker = join(home, 'source-worker.mjs');
+  writeFileSync(worker,
+    `import { register } from ${JSON.stringify(import.meta.resolve('tsx/esm/api'))};\n` +
+    `register(); await import(${JSON.stringify(new URL('../src/pi/worker.ts', import.meta.url).href)});\n`,
+  );
+  const host = new PiHost(join(realpathSync.native(home), 'managed-question'), worker, {
+    get: () => ({
+      profiles: [{ id: 'fixture', active: true, locked: false, model: config.model, baseUrl: config.baseUrl }],
+      defaultMode: 'steer', permission: 'ask', webProvider: 'duckduckgo', webConfigured: true,
+    }),
+    web: () => ({ provider: 'duckduckgo' }),
+    model: () => config,
+  }, () => {});
+  t.after(() => host.close());
+  host.extension = { managed: (session) => session.kind === 'task' };
+  const session = host.create({ workspace: realpathSync.native(workspace), kind: 'task', taskId: 'task' });
+  async function waitUntil(predicate: () => boolean) {
+    for (let i = 0; i < 400; i++) {
+      if (predicate()) return;
+      if (session.status === 'interrupted' || session.status === 'failed') throw Error(session.error);
+      await delay(25);
+    }
+    assert.fail('timed out waiting for the isolated task');
+  }
+  const ask = { name: 'ask_user', args: { question: 'Which report format?', options: ['PDF', 'CSV'] } };
+  actions.push(ask, 'continue from answer', 'future instruction handled');
+  host.send({ type: 'send', id: session.id, text: 'Start the report' });
+  await waitUntil(() => host.pending(session.id).length === 1);
+  const first = host.pending(session.id)[0];
+  host.send({ type: 'send', id: session.id, mode: 'followUp', text: 'Next turn only' });
+  assert.equal(host.pending(session.id)[0].id, first.id);
+  assert.equal(await host.answerQuestionFromPanel(session.id, first.id, 'PDF'), 'resolved');
+  await waitUntil(() => session.status === 'idle');
+
+  actions.push(ask, 'revised report');
+  host.send({ type: 'send', id: session.id, text: 'Check the output format again' });
+  await waitUntil(() => host.pending(session.id).length === 1);
+  const second = host.pending(session.id)[0];
+  host.send({ type: 'send', id: session.id, mode: 'steer', text: 'Use CSV now' });
+  assert.equal(host.pending(session.id).length, 0);
+  await assert.rejects(host.answerQuestionFromPanel(session.id, second.id, 'PDF'), /失效/);
+  await waitUntil(() => session.status === 'idle');
+  assert.match(JSON.stringify(requests.at(-1)?.body.messages), /Use CSV now/);
+  const rows = host.catalog.db.prepare('SELECT actor, approved FROM decisions WHERE sid=? ORDER BY rowid').all(session.id);
+  assert.deepEqual(rows.map((row) => ({ ...row })), [
+    { actor: 'user', approved: 1 },
+    { actor: 'superseded', approved: 0 },
+  ]);
+});
+
 test('Pi retries before settling, redacts echoed credentials, scopes assistant tools and exits on IPC loss', async (t) => {
   const { start, actions, requests } = await fixture(t);
   const w = start({
@@ -2363,4 +2435,68 @@ test('a fabricated tool call from a child report cannot write, ask for approval 
   assert.ok(requests.every((r) => !r.body.tools?.length));
   assert.ok(!w.events.some((e) => e.type === 'remote' || e.type === 'request'));
   assert.equal(existsSync(join(workspace, 'forbidden.txt')), false);
+});
+
+test('Personal turn provenance survives real Pi persistence and distinguishes an authored task-event literal', async (t) => {
+  const { start, actions, dataDir, workspace } = await fixture(t);
+  const worker = start({ kind: 'assistant' });
+  const ready = await worker.wait('ready');
+  const eventText = '[Friend 任务事件] 核验';
+  actions.push('回答用户', '仅在原记录保留的协调回复');
+  worker.send({ type: 'send', id: 'authored-turn', text: eventText, mode: 'followUp', personalTurn: 'user' });
+  await worker.wait('settled');
+  worker.send({
+    type: 'send', id: 'managed-turn', text: eventText, mode: 'followUp', internal: true,
+    personalTurn: 'coordination',
+  });
+  await worker.wait('settled');
+  const users = readHistory(ready.file, dataDir, workspace).filter((message) => message.role === 'user');
+  assert.deepEqual(users.map((message) => message.text), [eventText, eventText]);
+  assert.deepEqual(users.map((message) => message.personalTurn), [
+    { requestId: 'authored-turn', kind: 'user' },
+    { requestId: 'managed-turn', kind: 'coordination' },
+  ]);
+  assert.match(readFileSync(ready.file, 'utf8'), /仅在原记录保留的协调回复/);
+});
+
+test('R5 template receipt is visible in its turn only while ordinary history and Pi storage are preserved', async (t) => {
+  const { start, actions, requests } = await fixture(t);
+  const remote = ['doro_task_template', 'task_test_receipt'].map((name) => ({
+    name, description: 'Isolated fixture', schema: { type: 'object' },
+  }));
+  const starting = { kind: 'assistant' as const, remote };
+  const w = start(starting);
+  const ready = await w.wait('ready');
+  actions.push({ name: 'doro_task_template', args: {} }, { name: 'task_test_receipt', args: {} }, 'First response');
+  w.prompt('First user message');
+  const templateCall = await w.wait('remote');
+  w.send({ type: 'answer', id: templateCall.id, value: { found: true, template: 'PRIVATE_FORMAT_RECEIPT' } });
+  const ordinaryCall = await w.wait('remote');
+  w.send({ type: 'answer', id: ordinaryCall.id, value: { result: 'ORDINARY_TOOL_RECEIPT' } });
+  assert.equal((await w.wait('settled')).error, undefined);
+  assert.match(JSON.stringify(requests.at(-1)?.body.messages), /PRIVATE_FORMAT_RECEIPT/);
+
+  actions.push({ name: 'doro_task_template', args: {} }, 'No current preference');
+  w.prompt('After revocation');
+  const next = await w.wait('remote');
+  w.send({ type: 'answer', id: next.id, value: { found: false } });
+  assert.equal((await w.wait('settled')).error, undefined);
+  const later = JSON.stringify(requests.at(-1)?.body.messages);
+  assert.doesNotMatch(later, /PRIVATE_FORMAT_RECEIPT/);
+  assert.match(later, /ORDINARY_TOOL_RECEIPT/);
+  assert.match(later, /First user message/);
+  assert.match(later, /First response/);
+  const stored = readFileSync(ready.file, 'utf8');
+  assert.match(stored, /PRIVATE_FORMAT_RECEIPT/);
+  assert.match(stored, /ORDINARY_TOOL_RECEIPT/);
+
+  w.send({ type: 'close' });
+  await once(w.child, 'exit');
+  const reopened = start({ ...starting, file: ready.file, piSessionId: ready.piSessionId });
+  await reopened.wait('ready');
+  reopened.prompt('After restart');
+  assert.equal((await reopened.wait('settled')).error, undefined);
+  const afterRestart = JSON.stringify(requests.at(-1)?.body.messages);
+  assert.doesNotMatch(afterRestart, /PRIVATE_FORMAT_RECEIPT/);
+  assert.match(afterRestart, /ORDINARY_TOOL_RECEIPT/);
 });

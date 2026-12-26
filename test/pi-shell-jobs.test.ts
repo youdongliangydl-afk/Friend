@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -330,4 +331,63 @@ test('host shutdown reaps the command group and never passes through private env
   coordinator.close();
   await host.close();
   await until(() => gone(pid));
+});
+
+const skipProject = process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec');
+
+test('a real managed background command retains a conflict and exposes it only to its originating session', { skip: skipProject }, async (t) => {
+  const { host, coordinator, chat, workspace, actions } = await fixture(t);
+  const file = join(workspace, 'shared.txt');
+  writeFileSync(file, 'initial user work');
+  actions.push({ name: 'start_job', args: { command: 'printf draft > shared.txt; printf staging; sleep 0.8' } }, 'managed job');
+  coordinator.manager.adopt(chat.id, 'Run a local staged command');
+  await until(() => {
+    const [job] = host.jobs.list(chat.id);
+    return !!job && host.jobs.read(chat.id, job.jobId).output === 'staging';
+  });
+  assert.equal(readFileSync(file, 'utf8'), 'initial user work');
+  writeFileSync(file, 'later user work');
+  const [running] = host.jobs.list(chat.id);
+  await until(() => host.jobs.read(chat.id, running.jobId).status === 'failed');
+  const result = host.jobs.read(chat.id, running.jobId);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.projectChange?.status, 'conflict');
+  assert.equal(readFileSync(file, 'utf8'), 'later user work');
+  assert.equal(readFileSync(join(result.projectChange!.recovery!, 'draft', 'shared.txt'), 'utf8'), 'draft');
+  const peer = host.create({ workspace });
+  assert.throws(() => host.jobs.read(peer.id, running.jobId), /当前会话/);
+});
+
+test('managed foreground shell revalidates authority through host and records the test of the integrated version', { skip: skipProject }, async (t) => {
+  const { host, coordinator, chat, workspace, actions, idle } = await fixture(t);
+  writeFileSync(join(workspace, 'package.json'), JSON.stringify({ scripts: { test: 'grep -x integrated result.txt' } }));
+  actions.push(
+    { name: 'run_shell', args: { command: 'printf integrated > result.txt' } },
+    { name: 'run_tests', args: {} },
+    'completed',
+  );
+  coordinator.manager.adopt(chat.id, 'Produce and verify an integrated artifact');
+  await idle();
+  const messages = host.view(chat.id).messages;
+  const shell = messages.find((message) => message.tool === 'run_shell');
+  const tested = messages.find((message) => message.tool === 'run_tests');
+  assert.equal(shell?.projectChange?.status, 'integrated', shell?.text);
+  assert.equal(shell?.error, false);
+  assert.equal(tested?.error, false, tested?.text);
+  assert.equal(tested?.projectTestVersion, shell?.projectChange?.integratedVersion);
+  assert.equal(readFileSync(join(workspace, 'result.txt'), 'utf8'), 'integrated');
+});
+
+test('taking over during a managed foreground shell keeps the staged candidate without applying the old permission', { skip: skipProject }, async (t) => {
+  const { host, coordinator, chat, workspace, actions, idle } = await fixture(t);
+  actions.push({ name: 'run_shell', args: { command: 'printf candidate > held.txt; sleep 0.7' } }, 'settled');
+  const taskId = coordinator.manager.adopt(chat.id, 'Prepare a guarded candidate');
+  const recovery = join(host.root, 'project-recovery', chat.id);
+  await until(() => existsSync(recovery) && readdirSync(recovery).some((name) => existsSync(join(recovery, name, 'draft', 'held.txt'))));
+  coordinator.manager.control({ type: 'task', taskId, op: 'takeover' });
+  await idle();
+  const shell = host.view(chat.id).messages.find((message) => message.tool === 'run_shell');
+  assert.equal(shell?.projectChange?.status, 'conflict', shell?.text);
+  assert.equal(existsSync(join(workspace, 'held.txt')), false);
+  assert.equal(readFileSync(join(shell!.projectChange!.recovery!, 'draft', 'held.txt'), 'utf8'), 'candidate');
 });

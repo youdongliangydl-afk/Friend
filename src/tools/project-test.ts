@@ -5,7 +5,8 @@ import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { MAX_PROJECT_TEST_OUTPUT_BYTES, type ProjectTestCall, type ProjectTestProposal, type ProjectTestResult } from '../contracts';
-import type { WorkspaceFiles } from './files';
+import { WorkspaceFiles } from './files';
+import type { ProjectSandbox } from './project-integration';
 
 const maxScriptBytes = 1024;
 const cleanupDelays = [0, 2, 5, 10, 20, 40, 80, 160, 320];
@@ -102,7 +103,7 @@ export class ProjectTestRunner {
     return { call: { ...call }, ...this.snapshot() };
   }
 
-  async execute(proposal: ProjectTestProposal, signal: AbortSignal, isolated=false): Promise<ProjectTestResult> {
+  async execute(proposal: ProjectTestProposal, signal: AbortSignal, isolated=false, project?: ProjectSandbox): Promise<ProjectTestResult> {
     if (signal.aborted) return notRun('测试已取消', 'cancelled');
     let current: ProjectTestProposal;
     try {
@@ -111,13 +112,20 @@ export class ProjectTestRunner {
       return notRun('无法重新核对已批准的测试脚本，请重新申请审批。');
     }
     if (!isDeepStrictEqual(current, proposal)) return notRun('工作区或 package.json 已变化，请重新申请审批。');
+    if (project) {
+      const staged = new ProjectTestRunner(new WorkspaceFiles(project.draft)).propose(proposal.call);
+      if (project.source !== current.workspace || staged.manifestHash !== current.manifestHash || staged.script !== current.script)
+        return notRun('测试副本与已批准的脚本版本不同。');
+    }
 
     // Execute exactly the reviewed script. npm would also run lifecycle hooks and load .npmrc.
     let child;
     try {
-      const executable = isolated ? isolatedShell(current.workspace, current.script) : {file:'/bin/sh',args:['-c','--',current.script]};
+      const workspace = project?.draft ?? current.workspace;
+      const sandboxed = isolated || project;
+      const executable = sandboxed ? isolatedShell(workspace, current.script, project) : { file: '/bin/sh', args: ['-c', '--', current.script] };
       child = spawn(executable.file, executable.args, {
-        cwd: current.workspace, env: isolated ? {PATH:'/usr/bin:/bin:/usr/sbin:/sbin', HOME:current.workspace, LANG:'en_US.UTF-8'} : testEnvironment(current.workspace),
+        cwd: workspace, env: sandboxed ? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: workspace, LANG: 'en_US.UTF-8' } : testEnvironment(workspace),
         detached: true, stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { Check } from 'typebox/value';
 import { runShell, type ShellResult } from '../tools/shell';
+import { executeProject, type ProjectExecution, type ProjectSandbox } from '../tools/project-integration';
 import type { Init } from './engine-session';
 import type { PiHost } from './host';
 import { jobTools } from './job-tools';
@@ -25,6 +26,7 @@ interface Job {
 interface Scope {
   workspace: string;
   isolated?:boolean;
+  projectExecution?: ProjectExecution;
   secrets: Set<string>;
   jobs: Map<string, Job>;
 }
@@ -62,7 +64,7 @@ export class ShellJobs {
 
   bind(init: Init) {
     if (init.kind === 'assistant') return;
-    this.scopes.set(init.id, { workspace: init.workspace, isolated:init.isolatedShell, secrets: sessionSecrets(init), jobs: new Map() });
+    this.scopes.set(init.id, { workspace: init.workspace, isolated: init.isolatedShell, projectExecution: init.projectExecution, secrets: sessionSecrets(init), jobs: new Map() });
   }
 
   addModel(id: string, config: OpenAIConfig) {
@@ -192,7 +194,7 @@ export class ShellJobs {
       {
         tool: name,
         callId,
-        title: `启动后台命令（最多 ${Math.ceil(timeoutMs / 1000)} 秒）`,
+        title: `${scope.projectExecution ? '在项目副本中启动后台命令' : '启动后台命令'}（最多 ${Math.ceil(timeoutMs / 1000)} 秒）`,
         target: review.directory,
         detail: command,
         risk: 'execute',
@@ -203,6 +205,8 @@ export class ShellJobs {
     if (!allowed) throw new ToolFailure('用户拒绝此次操作。', 'rejected');
     check();
     capacity();
+    if (this.host.extension.protectProject?.(this.host.catalog.get(id)) && !scope.projectExecution)
+      throw new ToolFailure('项目协作权限已变化，请重新打开会话后继续。', 'superseded');
     const directory = review.verifiedCwd();
     const info: ShellJob = {
       jobId: randomUUID(),
@@ -214,22 +218,37 @@ export class ShellJobs {
     };
     const abort = new AbortController();
     let read: Job['read'] | undefined;
-    const result = runShell({
-      root: scope.workspace,
-      isolated:scope.isolated,
+    const dispatch = (projectSandbox?: ProjectSandbox) => runShell({
+      root: projectSandbox?.draft ?? scope.workspace,
+      isolated: scope.isolated,
+      projectSandbox,
       command,
-      cwd: directory,
+      cwd: projectSandbox ? review.verifiedCwd() : directory,
       timeoutMs,
       signal: abort.signal,
-      onJobStart: (snapshot) => {
-        read = snapshot;
-      },
+      onJobStart: (snapshot) => { read = snapshot; },
     });
-    if (!read) {
+    const committedRequest = this.host.currentRequestId(id);
+    const validProject = (changed = false, paths?: readonly string[]) => this.scope(id) === scope &&
+      (!this.host.extension.coordinated?.(this.host.catalog.get(id)) ||
+        (!!committedRequest && this.host.currentRequestId(id) === committedRequest)) &&
+      this.host.extension.canPublishProject?.(this.host.catalog.get(id),changed,paths) !== false &&
+      this.host.extension.protectProject?.(this.host.catalog.get(id)) === true &&
+      !this.host.extension.terminalBlocked?.(this.host.catalog.get(id));
+    const result = scope.projectExecution
+      ? executeProject(scope.projectExecution, scope.workspace, abort.signal, (sandbox) => {
+          if (!validProject()) throw Error('托管项目已变化，后台命令未执行。');
+          return dispatch(sandbox);
+        }, (end) => !('blocked' in end) && end.exitCode === 0, validProject).then(({ result, change }) => {
+          info.projectChange = change;
+          return result;
+        })
+      : dispatch();
+    if (!scope.projectExecution && !read) {
       const failure = await result;
       throw new ToolFailure('blocked' in failure ? failure.error : '命令进程未能启动。');
     }
-    const job: Job = { info, abort, read, done: Promise.resolve() };
+    const job: Job = { info, abort, read: () => read?.() ?? { output: '', truncated: false }, done: Promise.resolve() };
     this.running++;
     if (scope.jobs.size >= historyLimit) {
       const oldest = Array.from(scope.jobs.values()).find((item) => item.info.status !== 'running');
@@ -247,12 +266,13 @@ export class ShellJobs {
             ? 'stopped'
             : end.termination === 'timeout'
               ? 'timeout'
-              : end.exitCode === 0
+              : end.exitCode === 0 && (!info.projectChange || ['integrated', 'unchanged'].includes(info.projectChange.status))
                 ? 'completed'
                 : 'failed';
       })
-      .catch(() => {
-        info.status = 'failed';
+      .catch((error: unknown) => {
+        info.status = abort.signal.aborted ? 'stopped' : 'failed';
+        job.read = () => ({ output: error instanceof Error ? error.message : '后台命令失败。', truncated: false });
       })
       .finally(() => {
         this.running--;

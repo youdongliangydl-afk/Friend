@@ -16,6 +16,7 @@ import type { StoredSession } from '../src/pi/catalog';
 import { PiHost } from '../src/pi/host';
 import { Manager } from '../src/pi/manager';
 import { PiSchedule } from '../src/pi/schedule';
+import { reportCards } from '../src/pi/renderer/assistant-desk';
 import type { Settings } from '../src/pi/shared';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
 
@@ -132,7 +133,7 @@ function fixture(t: TestContext) {
       receive(s, { type: 'ack', id: input.id, status: 'consumed', entryId: input.id });
     }
 
-    function finish(s: StoredSession, text: string) {
+    function appendMessage(s: StoredSession, id: string, message: Record<string, unknown>) {
       const dir = host.catalog.dir(s.id);
       mkdirSync(dir, { recursive: true });
       if (!s.piSessionId) s.piSessionId = 'pi-' + s.id;
@@ -145,32 +146,29 @@ function fixture(t: TestContext) {
             .split('\n')
             .filter(Boolean)
             .map((line) => JSON.parse(line))
-        : [];
-      if (!rows.length) {
-        rows.push({ type: 'session', version: 3, id: s.piSessionId, timestamp, cwd: s.workspace });
-        rows.push({
-          type: 'message',
-          id: 'input',
-          parentId: null,
-          timestamp,
-          message: { role: 'user', content: 'original', timestamp: clock },
-        });
-      }
+        : [{ type: 'session', version: 3, id: s.piSessionId, timestamp, cwd: s.workspace }];
       const parentId = rows.filter((row) => row.type === 'message').at(-1)?.id ?? null;
-      const id = 'reply-' + randomUUID();
-      rows.push({
-        type: 'message',
-        id,
-        parentId,
-        timestamp,
-        message: {
-          role: 'assistant',
-          content: [{ type: 'text', text }],
-          stopReason: 'stop',
-          timestamp: clock,
-        },
-      });
+      rows.push({ type: 'message', id, parentId, timestamp, message: { ...message, timestamp: clock } });
       writeFileSync(file, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+    }
+
+    function persistUser(s: StoredSession, input: Input) {
+      const kind = input.personalTurn;
+      appendMessage(s, input.id, {
+        role: 'user',
+        content: input.text,
+        ...(kind && { forestPersonalTurn: { requestId: input.id, kind } }),
+      });
+    }
+
+    function finish(s: StoredSession, text: string) {
+      if (!s.file) appendMessage(s, 'input', { role: 'user', content: 'original' });
+      const id = 'reply-' + randomUUID();
+      appendMessage(s, id, {
+        role: 'assistant',
+        content: [{ type: 'text', text }],
+        stopReason: 'stop',
+      });
       receive(s, {
         type: 'message',
         message: { role: 'assistant', text, id, entryId: id, at: clock, finalAnswer: true },
@@ -192,6 +190,25 @@ function fixture(t: TestContext) {
       return input;
     };
     const finishTask = (sessionId: string, text: string) => finish(session(sessionId), text);
+    function applyFile(sessionId: string, path: string, after: string) {
+      const s = session(sessionId);
+      const id = 'write-' + randomUUID();
+      const callId = 'call-' + id;
+      writeFileSync(join(s.workspace, path), after);
+      appendMessage(s, id, {
+        role: 'toolResult',
+        toolName: 'write',
+        toolCallId: callId,
+        isError: false,
+        content: [{ type: 'text', text: '写入成功' }],
+        details: { applied: true, file: path, after },
+      });
+      receive(s, {
+        type: 'message',
+        message: { role: 'tool', tool: 'write', id, entryId: id, at: clock, callId, text: '写入成功', file: path, after, applied: true },
+      });
+      return id;
+    }
     const settled = (sessionId: string) => receive(session(sessionId), { type: 'settled', aborted: false });
     const parseEvents = (input: Input) => JSON.parse(input.text.slice(EVENT_PREFIX.length)) as any[];
     const route = (options: { recovery?: 'startup' | 'resume' } = {}) => {
@@ -245,10 +262,12 @@ function fixture(t: TestContext) {
       task,
       call,
       started,
+      persistUser,
       finish,
       sendUser,
       startTask,
       finishTask,
+      applyFile,
       settled,
       pendingFor,
       pendingInput,
@@ -295,10 +314,23 @@ test('两条每日任务与临时任务并行执行，并各自作为独立批�
   f.finishTask(temp.sessionId, '临时任务完成');
   await f.wait();
 
-  const pending = f.pendingFor(f.assistant());
-  assert.equal(pending.length, 1);
-  const events = f.parseEvents(pending[0]);
-  assert.equal(events.length, 3);
+  const events = [];
+  for (const size of [2, 1]) {
+    const pending = f.pendingFor(f.assistant());
+    assert.equal(pending.length, 1);
+    const group = f.parseEvents(pending[0]);
+    assert.equal(group.length, size);
+    events.push(...group);
+    f.started(f.assistant(), pending[0]);
+    for (const event of group) {
+      const inspected = (await f.call(f.assistant(), 'task_inspect', { taskId: event.taskId })) as Snapshot;
+      if (event.taskId !== temp.taskId)
+        assert.equal(f.schedules.describe(event.taskId)?.activeRun?.id, event.runId);
+      await f.call(f.assistant(), 'task_review', { taskId: event.taskId, runId: inspected.runId, verdict: 'done', summary: '已核验' });
+    }
+    f.finish(f.assistant(), '本轮核验结束。');
+    await f.wait();
+  }
   const byTask = new Map(events.map((event) => [event.taskId, event]));
   for (const item of [A, B, temp]) {
     const event = byTask.get(item.taskId);
@@ -315,7 +347,6 @@ test('两条每日任务与临时任务并行执行，并各自作为独立批�
     const event = byTask.get(item.taskId);
     assert.equal(event.runId, run.id);
     assert.equal(event.delegationId, run.id);
-    assert.equal(f.schedules.describe(item.taskId)?.activeRun?.id, run.id);
   }
   assert.equal(new Set(events.map((event) => event.delegationId)).size, 3);
   assert.equal(f.schedules.next(A.taskId), day2Nine);
@@ -548,4 +579,166 @@ test('接管期间不唤醒、下一期计划记为错过；交还有新成果�
   assert.match(event.reason, /交还/);
   // Returning does not silently execute the missed occurrence.
   assert.equal(f.schedules.missHistory(task.taskId)[0].resolvedAt, undefined);
+});
+
+
+test('Personal quiet delegation keeps raw Pi evidence and publishes one completed batch across restarts', async (t) => {
+  const f = fixture(t);
+  const owner = f.assistant();
+  const instruction = '增加 PDF 导出，并回归测试';
+  const submitted = f.sendUser(instruction);
+  f.persistUser(owner, submitted);
+  const create = async (title: string, goal: string) =>
+    (await f.call(owner, 'task_create', { title, goal, topic: '报表导出' })) as Snapshot;
+  const dev = await create('开发', '实现 PDF 导出');
+  const qa = await create('测试', '回归 PDF 导出');
+  f.finish(owner, '已经接单，稍后汇报。');
+  assert.deepEqual(f.host.view(owner.id).messages.map((m) => m.text), [instruction]);
+  assert.match(readFileSync(owner.file!, 'utf8'), /已经接单/);
+
+  f.startTask(dev.sessionId);
+  f.finishTask(dev.sessionId, '新增 PDF 导出动作');
+  f.startTask(qa.sessionId);
+  await f.wait();
+  assert.equal(f.pendingFor(owner).length, 0);
+  assert.deepEqual(f.host.view(owner.id).messages.map((m) => m.text), [instruction]);
+
+  const query = f.sendUser('现在的进展如何？');
+  f.persistUser(owner, query);
+  f.finish(owner, 'PDF 已实现，回归仍在进行。');
+  assert.equal(f.host.view(owner.id).messages.at(-1)?.text, 'PDF 已实现，回归仍在进行。');
+
+  f.finishTask(qa.sessionId, '验证多页 PDF 无截断');
+  await f.wait();
+  const wake = f.pendingInput(owner);
+  f.persistUser(owner, wake);
+  f.started(owner, wake);
+  const accept = async (assignment: Snapshot, summary: string) => {
+    const inspected = (await f.call(owner, 'task_inspect', { taskId: assignment.taskId })) as Snapshot;
+    await f.call(owner, 'task_review', { taskId: assignment.taskId, runId: inspected.runId, verdict: 'done', summary });
+  };
+  await accept(dev, '已实现 PDF 导出，保留原有报表列。');
+  assert.equal(f.host.view(owner.id).messages.at(-1)?.text, 'PDF 已实现，回归仍在进行。');
+  await accept(qa, '三页 PDF 回归通过，页脚完整。');
+  f.host.catalog.record(qa.sessionId, {
+    id: 'uncertain-verification', kind: 'approval', title: '核对回执', detail: '尚缺返回结果',
+    callId: 'outstanding', target: 'fixture', tool: 'mcp_call', risk: 'external',
+  }, 'user', true);
+  await f.close();
+
+  const reopened = f.open();
+  reopened.manager.kick();
+  await reopened.wait();
+  assert.equal(reopened.host.view(owner.id).messages.some((m) => m.personalDelivery), false);
+  assert.equal(reopened.pendingFor(reopened.assistant()).length, 0);
+  reopened.host.catalog.verified(qa.sessionId, 'uncertain-verification');
+  reopened.manager.kick();
+  await reopened.wait();
+  const messages = reopened.host.view(owner.id).messages;
+  assert.deepEqual(messages.map((m) => m.role), ['user', 'user', 'assistant', 'assistant']);
+  const report = messages.at(-1)!;
+  assert.match(report.text, /已实现 PDF 导出/);
+  assert.match(report.text, /三页 PDF 回归通过/);
+  assert.equal(reopened.pendingFor(reopened.assistant()).length, 0);
+  await reopened.close();
+
+  const again = f.open();
+  again.manager.kick();
+  await again.wait();
+  assert.deepEqual(again.host.view(owner.id).messages.map((m) => m.id), messages.map((m) => m.id));
+});
+
+
+test('A14 a settled failed review survives a restart before publication and projects once after proof', async (t) => {
+  const f = fixture(t);
+  const owner = f.assistant();
+  const request = f.sendUser('生成本次回归报告');
+  f.persistUser(owner, request);
+  const assignment = (await f.call(owner, 'task_create', { title: '回归报告', goal: '测试 PDF' })) as Snapshot;
+  f.finish(owner, '已接单。');
+  f.startTask(assignment.sessionId);
+  f.finishTask(assignment.sessionId, '执行已结束，缺少测试数据。');
+  await f.wait();
+  const wake = f.pendingInput(owner);
+  f.persistUser(owner, wake);
+  f.started(owner, wake);
+  const inspected = (await f.call(owner, 'task_inspect', { taskId: assignment.taskId })) as Snapshot;
+  await f.call(owner, 'task_review', {
+    taskId: assignment.taskId, runId: inspected.runId, verdict: 'failed', summary: '缺少必要测试数据。',
+  });
+  f.host.catalog.record(assignment.sessionId, {
+    id: 'outstanding-review', kind: 'approval', title: '核对已提交操作', detail: '回执遗失',
+    callId: 'outstanding', target: 'fixture', tool: 'mcp_call', risk: 'external',
+  }, 'user', true);
+  f.finish(owner, '内部核验结束。');
+  assert.equal(f.task(assignment.taskId).status, 'failed');
+  assert.equal(f.host.view(owner.id).messages.some((m) => m.personalDelivery), false);
+  await f.close();
+
+  const resumed = f.open();
+  resumed.manager.reconcileDeliveries();
+  assert.equal(resumed.host.view(owner.id).messages.some((m) => m.personalDelivery), false);
+  resumed.host.catalog.verified(assignment.sessionId, 'outstanding-review');
+  resumed.manager.reconcileDeliveries();
+  const reports = resumed.host.view(owner.id).messages.filter((m) => m.personalDelivery);
+  assert.equal(reports.length, 1);
+  assert.match(reports[0].text, /本次交付未完成[\s\S]+必要测试数据/);
+  await resumed.close();
+
+  const again = f.open();
+  again.manager.reconcileDeliveries();
+  assert.deepEqual(again.host.view(owner.id).messages.filter((m) => m.personalDelivery).map((m) => m.id), [reports[0].id]);
+});
+
+
+test('Personal rework retains each task card and artifact snapshot on its reviewed run', async (t) => {
+  const f = fixture(t);
+  const owner = f.assistant();
+  const firstRequest = f.sendUser('生成说明文档');
+  f.persistUser(owner, firstRequest);
+  const delegated = (await f.call(owner, 'task_create', { title: '内容', goal: '编写说明文档' })) as Snapshot;
+  f.finish(owner, '将开始编写。');
+  f.startTask(delegated.sessionId);
+  const firstFile = f.applyFile(delegated.sessionId, 'report.md', '原版内容');
+  f.finishTask(delegated.sessionId, '已写第一版。');
+  await f.wait();
+  const firstWake = f.pendingInput(owner);
+  f.persistUser(owner, firstWake);
+  f.started(owner, firstWake);
+  const accept = async (summary: string) => {
+    const inspected = (await f.call(owner, 'task_inspect', { taskId: delegated.taskId })) as Snapshot;
+    await f.call(owner, 'task_review', { taskId: delegated.taskId, runId: inspected.runId, verdict: 'done', summary });
+  };
+  await accept('已核对原说明。');
+  f.finish(owner, '这个模型汇报不得另发一次。');
+  const first = f.host.view(owner.id).messages.at(-1)!;
+  assert.equal(first.personalDelivery?.items[0].files[0].version, firstFile);
+  assert.ok(first.personalDelivery);
+
+  f.setClock(day1 + 60_000);
+  const revision = f.sendUser('在原说明末尾加一段边界条件');
+  f.persistUser(owner, revision);
+  await f.call(owner, 'task_continue', { taskId: delegated.taskId, text: '补充边界条件' });
+  f.finish(owner, '已着手改稿。');
+  assert.deepEqual(f.host.view(owner.id).messages.filter((m) => m.role === 'assistant').map((m) => m.id), [first.id]);
+  f.startTask(delegated.sessionId);
+  const nextFile = f.applyFile(delegated.sessionId, 'report.md', '新版内容\n含边界条件');
+  f.finishTask(delegated.sessionId, '已补充边界条件。');
+  await f.wait();
+  const nextWake = f.pendingInput(owner);
+  f.persistUser(owner, nextWake);
+  f.started(owner, nextWake);
+  await accept('已核对新增边界条件。');
+  f.finish(owner, '又一段模型汇报。');
+
+  const chat = f.host.view(owner.id).messages;
+  const reports = chat.filter((m) => m.role === 'assistant');
+  assert.equal(reports.length, 2);
+  assert.equal(reports[0].id, first.id);
+  assert.equal(reports[0].personalDelivery?.delegationId, firstRequest.id);
+  assert.equal(reports[1].personalDelivery?.delegationId, revision.id);
+  const cards = reportCards(chat, f.manager.list());
+  assert.deepEqual(cards.get(reports[0].id)?.[0].files.map((file) => file.version), [firstFile]);
+  assert.deepEqual(cards.get(reports[1].id)?.[0].files.map((file) => file.version), [nextFile]);
+  assert.notEqual(cards.get(reports[0].id)?.[0].runId, cards.get(reports[1].id)?.[0].runId);
 });

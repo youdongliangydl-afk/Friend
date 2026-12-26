@@ -75,6 +75,7 @@ function fixture(t: TestContext, row: Task, current: string, messages: Message[]
     catalog,
     config: { desktop: () => ({ assistantEnabled: true }) },
     currentRequestId: () => undefined,
+    currentInput: () => undefined,
     pending: () => [],
     changed() {},
     view: () => ({ session: worker, messages, pending: [], tools: [] }),

@@ -94,6 +94,7 @@ export class PiEngine {
   private userEntryId?: string;
   private spawnedThisTurn = new Set<string>();
   private taskContext?: { message: SessionMessageEntry['message']; facts: string };
+  private templateInput?: SessionMessageEntry['message'];
   private buffered = '';
   private lastPreview = 0;
   private firstOutput?: { timestamp: number; elapsed: number };
@@ -128,7 +129,7 @@ export class PiEngine {
         ? (builtinMode(init.agentMode.id) ?? init.agentMode)
         : undefined;
     assertWorkMode(mode?.id, this.workMode);
-    this.projectInstructions = fullToolMode(mode?.id);
+    this.projectInstructions = !init.projectDiagnosis && fullToolMode(mode?.id);
     const scoped =
       mode && !this.projectInstructions
         ? (mode.tools ?? []).filter((name) => modeToolChoices[mode.base].includes(name))
@@ -202,6 +203,14 @@ export class PiEngine {
       standardBatch: init.sessionCreated !== undefined && mode?.id === 'standard' &&
         !init.readFiles && !this.disabledTools.has('read'),
       isolatedShell: init.isolatedShell,
+      projectExecution: init.projectExecution,
+      projectCommit: init.projectExecution && ((signal, source) => {
+        const revision = this.approvalRevision;
+        return async (changed,paths) => (await this.waitForAnswer({
+          type: 'projectCommit', id: randomUUID(), revision, changed, paths,
+          ...(source === 'file' && {file:true as const}),
+        }, signal)) === true;
+      }),
       web: init.web,
       generativeUI: init.generativeUI,
       widget: init.kind === 'chat' && init.sessionCreated !== undefined &&
@@ -255,7 +264,7 @@ export class PiEngine {
           },
           signal,
         );
-        if (typeof answer !== 'string') throw new Error('用户已取消回答');
+        if (typeof answer !== 'string') throw new ToolFailure('用户已取消回答', 'rejected');
         return answer;
       },
     });
@@ -289,7 +298,7 @@ export class PiEngine {
               },
               signal,
             );
-            if (name === 'mac_screenshot') {
+            if (name === 'mac_screenshot' && !(value as { result?: { resumedAfterIdle?: boolean } })?.result?.resumedAfterIdle) {
               const shot = (
                 value as { result?: { jpeg?: string; width?: number; height?: number; recognized?: string } }
               )?.result;
@@ -347,9 +356,11 @@ export class PiEngine {
                 },
               };
             }
+            const projectChange = ['read_job', 'stop_job'].includes(name) && value && typeof value === 'object' &&
+              'projectChange' in value ? value.projectChange : undefined;
             return {
               content: [{ type: 'text', text }],
-              details: name === 'ptc_checkpoint' && this.ptcRecovery ? {status:'ok'} : {}
+              details: projectChange ? { projectChange } : name === 'ptc_checkpoint' && this.ptcRecovery ? { status: 'ok' } : {},
             };
           } catch (error) {
             if (!(error instanceof ToolFailure)) throw error;
@@ -498,7 +509,17 @@ export class PiEngine {
       // Reproject from stable Pi entry timestamps, not the time of a retry or worker restart.
       // Refresh the local clock only when its hour changes, outside the visible transcript.
       let clock = this.sessionCreated;
-      const projected = messages.flatMap((m): typeof messages => {
+      const templateInput = this.templateInput ? messages.lastIndexOf(this.templateInput) : -1;
+      const projected = messages.flatMap((m, index): typeof messages => {
+        // Keep the real Pi receipt locally. Only this tool's old results are hidden from later model turns.
+        if (m.role === 'toolResult' && m.toolName === 'doro_task_template' &&
+            (templateInput < 0 || index < templateInput)) {
+          return [{
+            ...m,
+            content: [{ type: 'text', text: '历史范本查询。当前任务需要重新核对可用范本。' }],
+            details: {},
+          }];
+        }
         if (clock !== undefined && m.role === 'user' && changedHour(clock, m.timestamp)) {
           clock = m.timestamp;
           return [{
@@ -583,6 +604,7 @@ export class PiEngine {
       if (message.role !== 'user') return;
       this.spawnedThisTurn.clear();
       this.userEntryId = entry.id;
+      this.templateInput = message;
       this.delivery?.begin(entry.id);
       this.taskContext = undefined;
       const index = this.inputIndex(message);
@@ -656,7 +678,7 @@ export class PiEngine {
     );
   }
 
-  private waitForAnswer(event: Extract<FromWorker, { type: 'request' | 'remote' }>, signal?: AbortSignal) {
+  private waitForAnswer(event: Extract<FromWorker, { type: 'request' | 'remote' | 'projectCommit' }>, signal?: AbortSignal) {
     const id = event.type === 'request' ? event.request.id : event.id;
     return new Promise<unknown>((resolve, reject) => {
       const cancel = () => finish();
@@ -737,6 +759,8 @@ export class PiEngine {
           };
           if (Object.keys(flags).length) Object.assign(message, { forestTrace: flags });
         }
+        if (input?.personalTurn)
+          Object.assign(message, { forestPersonalTurn: { requestId: input.id, kind: input.personalTurn } });
         if (input?.taskReference) Object.assign(message, { forestTaskReference: input.taskReference });
         if (input?.replyTo) Object.assign(message, { forestReplyTo: input.replyTo });
         if (input?.taskOrigin) Object.assign(message, { forestTaskOrigin: input.taskOrigin });
@@ -1140,6 +1164,7 @@ export class PiEngine {
       const quota = this.quotaSignal();
       if (this.report) this.applyToolScope({});
       this.taskContext = undefined;
+      this.templateInput = undefined;
       await this.queueLock(async () => {
         this.session.clearQueue();
         this.queuedIds.clear();
@@ -1194,7 +1219,11 @@ export class PiEngine {
         await this.steeringQueued;
         await this.queueLock(async () => {});
       }
-      return this.pending.get(cmd.id)?.(cmd);
+      const accept = this.pending.get(cmd.id);
+      if (!accept) return;
+      accept(cmd);
+      if (cmd.acknowledge) this.emit({ type: 'ack', id: cmd.id, status: 'sent' });
+      return;
     }
     if (cmd.type === 'send') return this.submit(cmd);
     if (cmd.type === 'queueEdit') return this.handleQueueEdit(cmd);

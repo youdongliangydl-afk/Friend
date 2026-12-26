@@ -178,6 +178,7 @@ private struct WindowInfo {
     let element: AXUIElement
     let title: String
     let fingerprint: String
+    let number: CGWindowID?
 }
 
 private func isBlockedApp(bundleId: String, name: String, url: URL?) -> Bool {
@@ -265,11 +266,16 @@ private func isSecureElement(_ el: AXUIElement, role: String, subrole: String) -
     return false
 }
 
-private func windowFingerprint(_ win: AXUIElement, pid: pid_t, role: String, subrole: String, title: String, pos: CGPoint, size: CGSize) -> String {
+private func windowFingerprint(_ win: AXUIElement, pid: pid_t, number: CGWindowID?, role: String, subrole: String,
+                               title: String, pos: CGPoint, size: CGSize) -> String {
     var h = StableHash()
-    h.add("w2")
-    h.add(Int(windowNumber(pid: pid, frame: CGRect(origin: pos, size: size)) ?? 0))
+    h.add("w3")
+    h.add(Int(number ?? 0))
     h.add(Int(pid))
+    let app = NSRunningApplication(processIdentifier: pid)
+    h.add(app?.bundleIdentifier ?? "")
+    h.add(String(app?.launchDate?.timeIntervalSinceReferenceDate.bitPattern ?? 0))
+    h.add(axString(win, "AXDocument") ?? "")
     h.add(role)
     h.add(subrole)
     h.add(title)
@@ -322,8 +328,9 @@ private func validateWindow(_ win: AXUIElement, appPid: pid_t) throws -> WindowI
     }
     let pos = axPoint(win, attrPosition) ?? .zero
     let size = axSize(win, attrSize) ?? .zero
-    let fp = windowFingerprint(win, pid: appPid, role: role, subrole: subrole, title: title, pos: pos, size: size)
-    return WindowInfo(element: win, title: title, fingerprint: fp)
+    let number = windowNumber(pid: appPid, frame: CGRect(origin: pos, size: size))
+    let fp = windowFingerprint(win, pid: appPid, number: number, role: role, subrole: subrole, title: title, pos: pos, size: size)
+    return WindowInfo(element: win, title: title, fingerprint: fp, number: number)
 }
 
 private func focusedWindow(appPid: pid_t, requireNoSheet: Bool = true) throws -> WindowInfo {
@@ -394,8 +401,7 @@ private func safeCandidateWindows(appPid: pid_t, bundleId: String) -> [WindowInf
 
 // MARK: - 控件策略
 
-private func isPressAllowed(role: String, candidates: [String], identifier: String, bundleId: String) -> Bool {
-    _ = bundleId
+private func isPressAllowed(role: String, candidates: [String], identifier: String) -> Bool {
     guard pressableRoles.contains(role) else { return false }
     let meta = (candidates + [identifier]).joined(separator: " ").lowercased()
     let denied = [
@@ -404,6 +410,28 @@ private func isPressAllowed(role: String, candidates: [String], identifier: Stri
     ]
     if denied.contains(where: { meta.contains($0) }) { return false }
     return true
+}
+
+// A hit may land on a title or glyph inside a button. Verify the entire path
+// up to the selected window before allowing pointer or keyboard input.
+private func validateForegroundControl(_ element: AXUIElement, _ window: AXUIElement) throws {
+    var item = element
+    for _ in 0...maxDepth {
+        if CFEqual(item, window) { return }
+        guard let role = axString(item, attrRole) else { throw ForegroundError.changed }
+        let subrole = axString(item, attrSubrole) ?? ""
+        guard !isSheetLike(role, subrole), !isSecureElement(item, role: role, subrole: subrole)
+        else { throw fail("已屏蔽安全输入区域或对话框") }
+        if pressableRoles.contains(role) {
+            let labels = [attrTitle, attrDescription, attrValue].compactMap { axString(item, $0) }
+            guard isPressAllowed(role: role, candidates: labels, identifier: axString(item, attrIdentifier) ?? "")
+            else { throw fail("该位置的控件不允许操作") }
+        }
+        guard let parent = axCopy(item, kAXParentAttribute as String), CFGetTypeID(parent) == AXUIElementGetTypeID()
+        else { throw ForegroundError.changed }
+        item = axElement(parent)
+    }
+    throw ForegroundError.changed
 }
 
 // MARK: - 控件收集
@@ -471,7 +499,7 @@ private func makeRecordCore(_ el: AXUIElement, role: String, subrole: String, bu
         .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
 
-    let pressAllowed = isPressAllowed(role: role, candidates: candidates, identifier: identifier, bundleId: bundleId)
+    let pressAllowed = isPressAllowed(role: role, candidates: candidates, identifier: identifier)
     let canPress = pressAllowed && enabled && axActions(el).contains("AXPress")
 
     var canSet = false
@@ -616,15 +644,25 @@ private func optionalString(_ dict: [String: Any], _ key: String) throws -> Stri
 }
 
 private var bridge:FriendBridge?
+private var monitorStdin = false
 private func checkHost() throws {
     if let bridge=bridge,!bridge.connected {throw fail("已停止本次操作")}
+    if monitorStdin {
+        // In development the host leaves the one-shot request pipe open. EOF or
+        // extra input cancels the operation without killing the release handler.
+        var pipe = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        guard poll(&pipe, 1, 0) == 0 else { throw fail("已停止本次操作") }
+    }
 }
 private func parseRequest() throws -> Request {
     let data:Data
     if let bridge=bridge {
         guard let request=bridge.request() else {throw fail("未收到请求")}
         data=request
-    } else {data=FileHandle.standardInput.readDataToEndOfFile()}
+    } else {
+        guard let line = readLine() else { throw fail("缺少输入") }
+        data = Data(line.utf8)
+    }
     if data.isEmpty { throw fail("缺少输入") }
     if data.count > maxInputBytes { throw fail("输入过大") }
     let obj: Any
@@ -639,6 +677,7 @@ private func parseRequest() throws -> Request {
     guard let action = dict["action"] as? String, !action.isEmpty else {
         throw fail("缺少操作类型")
     }
+    monitorStdin = bridge == nil && (action == "foregroundInput" || action == "startForeground")
     var pid: pid_t?
     if let rawPid = dict["pid"], !(rawPid is NSNull) {
         guard CFGetTypeID(rawPid as AnyObject) != CFBooleanGetTypeID(),
@@ -719,6 +758,9 @@ private func handleInspect(_ req: Request) throws -> [String: Any] {
     }
     var result: [String: Any] = [
         "app": front.name,
+        "frontmost": NSWorkspace.shared.frontmostApplication?.processIdentifier == front.pid,
+        "foregroundIdentity": win.number != nil,
+        "virtualPointer": virtualPointerAvailable(),
         "edited": axBool(win.element,"AXEdited") ?? false,
         "bundleId": front.bundleId,
         "pid": Int(front.pid),
@@ -977,17 +1019,39 @@ private func handleSetText(_ req: Request) throws -> [String: Any] {
     throw fail("仅支持可验证的文本区域。")
 }
 
+private func foregroundTarget(_ req: Request) throws -> (TargetApp, WindowInfo) {
+    guard ForegroundSafety.available else { throw ForegroundError.permission }
+    guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
+    guard let pid = req.pid, let token = req.window, let bundleId = req.input["bundleId"] as? String,
+          let app = try? targetApp(expectedPid: pid), app.bundleId == bundleId,
+          let window = try? matchingWindow(appPid: pid, windowFp: token), window.number != nil
+    else { throw ForegroundError.changed }
+    return (app, window)
+}
+
 private func interact(_ req:Request) throws -> [String:Any] {
-    guard AXIsProcessTrusted(),let pid=req.pid, let token=req.window else {throw fail("缺少辅助功能权限或窗口标识")}
-    let front=try targetApp(expectedPid:pid)
-    let win=try resolveWindow(appPid:pid,windowFp:token)
+    let usesForeground = req.action == "startForeground" || req.action == "foregroundInput"
+    let front: TargetApp, win: WindowInfo
+    guard usesForeground || AXIsProcessTrusted(),let pid=req.pid, let token=req.window else {throw fail("缺少辅助功能权限或窗口标识")}
+    if usesForeground { (front, win) = try foregroundTarget(req) }
+    else {
+        front = try targetApp(expectedPid: pid)
+        win = try resolveWindow(appPid: pid, windowFp: token)
+    }
     guard let pos=axPoint(win.element,attrPosition),let size=axSize(win.element,attrSize) else {
         throw fail("窗口已变化，请重新观察")
     }
     let frame=CGRect(origin:pos,size:size)
+    let foreground = usesForeground
+        ? try ForegroundInput(req.input, checkHost: checkHost, validateControl: validateForegroundControl) : nil
     func validate() throws {
-        try ensureContext(expectedPid:pid,windowFp:token)
+        do { try ensureContext(expectedPid:pid,windowFp:token) }
+        catch {
+            if usesForeground { throw ForegroundError.changed }
+            throw error
+        }
         if req.action == "input" { try requireBackground(pid) }
+        if req.action == "foregroundInput" { try foreground?.verify(pid, win.element) }
         if let raw=axCopy(AXUIElementCreateApplication(pid),"AXFocusedUIElement") {
             let item=axElement(raw)
             if isSecureElement(item,role:axString(item,attrRole) ?? "",subrole:axString(item,attrSubrole) ?? "") {
@@ -1009,15 +1073,40 @@ private func interact(_ req:Request) throws -> [String:Any] {
         }
         throw fail("窗口截图需要 macOS 14 或更新系统")
     }
-    let route = try performComputerInput(req.input,pid:pid,window:win.element,frame:frame,validate:validate)
-    return ["ok":true, "route":route]
+    if req.action == "startForeground", let foreground {
+        try foreground.prepare(pid, win.element, afterIdle: req.input["afterIdle"] as? Bool == true, validate: validate)
+        try checkWindow()
+        try foreground.verify(pid, win.element)
+        return ["ok":true, "prepared":true]
+    }
+    do {
+        let route = try performComputerInput(req.input, pid:pid, window:win.element, frame:frame, foreground:foreground, validate:validate)
+        try foreground?.check()
+        return ["ok":true, "route":foreground == nil ? route : "foreground"]
+    } catch ComputerError.unavailable {
+        // Only the absent window-local event API proves no input was submitted.
+        return ["ok":false, "requiresForeground":true]
+    }
+}
+
+private func permissionStatus() -> [String: Any] {
+    var status: [String: Any] = [
+        "inputMonitoring": CGPreflightListenEventAccess(), "inputPosting": CGPreflightPostEventAccess(),
+        "virtualPointer": virtualPointerAvailable(), "accessibility": AXIsProcessTrusted(),
+        "screenCapture": CGPreflightScreenCaptureAccess(),
+    ]
+    if bridge != nil, let helperId = Bundle.main.bundleIdentifier {
+        // FriendBridge is initialized only after validating the enclosing signed peer.
+        status["authenticatedBridge"] = ["helperId": helperId]
+    }
+    return status
 }
 
 private func handle(_ req: Request) throws -> [String: Any] {
     try checkHost()
     switch req.action {
     case "status":
-        return ["virtualPointer":virtualPointerAvailable(),"accessibility": AXIsProcessTrusted(),"screenCapture":CGPreflightScreenCaptureAccess()]
+        return permissionStatus()
     case "chatWindows":
         guard let app=req.input["channel"] as? String, ["feishuWindow","wechat"].contains(app)
         else { throw fail("不支持的消息来源") }
@@ -1033,13 +1122,29 @@ private func handle(_ req: Request) throws -> [String: Any] {
     case "focus":
         guard let bundle=req.input["bundleId"] as? String else {throw fail("请选择应用")}
         return try selectComputerApp(bundleId:bundle, runningOnly:req.input["runningOnly"] as? Bool == true)
-    case "input","screenshot":
+    case "waitForIdle":
+        let idle = try ForegroundSafety.waitForIdle(checkHost: checkHost)
+        return ["idle":idle, "stillBusy": !idle]
+    case "watchInput":
+        let monitor = try ForegroundInput(req.input, checkHost: checkHost, validateControl: validateForegroundControl)
+        let (app, window) = try foregroundTarget(req)
+        try monitor.watch(app.pid, window.element, ready: { emit(["ready":true]) }) {
+            guard let current = try? targetApp(expectedPid: app.pid), current.bundleId == app.bundleId,
+                  let info = try? validateWindow(window.element, appPid: app.pid),
+                  info.fingerprint == window.fingerprint else { throw ForegroundError.changed }
+        }
+    case "inputAccess":
+        _ = CGRequestListenEventAccess()
+        return permissionStatus()
+    case "input","screenshot","startForeground","foregroundInput":
         return try interact(req)
     case "screenAccess":
-        return ["screenCapture": CGRequestScreenCaptureAccess(),"accessibility":AXIsProcessTrusted()]
+        _ = CGRequestScreenCaptureAccess()
+        return permissionStatus()
     case "access":
         let options: CFDictionary = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        return ["accessibility": AXIsProcessTrustedWithOptions(options),"screenCapture":CGPreflightScreenCaptureAccess()]
+        _ = AXIsProcessTrustedWithOptions(options)
+        return permissionStatus()
     case "inspect":
         guard AXIsProcessTrusted() else { throw fail("缺少辅助功能权限") }
         return try handleInspect(req)
@@ -1078,6 +1183,10 @@ struct AXBridge {
         do {
             let req = try parseRequest()
             response = try handle(req)
+        } catch ForegroundError.interrupted {
+            response = ["interrupted":true]
+        } catch let issue as ForegroundError {
+            response = ["foregroundBlocked": issue.reason]
         } catch let f as Failure {
             response = ["error": f.message]
         } catch {

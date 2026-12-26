@@ -177,13 +177,22 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
       : message.content
           .map((part) => (part.type === 'text' ? part.text : part.type === 'image' ? '[图片]' : ''))
           .join('');
-  const base: Pick<Message, 'id' | 'entryId' | 'at' | 'text' | 'taskReference' | 'taskOrigin'> = {
+  const base: Pick<Message, 'id' | 'entryId' | 'at' | 'text' | 'taskReference' | 'taskOrigin' | 'personalTurn'> = {
     id,
     entryId: id,
     at: message.timestamp,
     text,
   };
   if (message.role === 'user') {
+    const turn = (message as { forestPersonalTurn?: Message['personalTurn'] }).forestPersonalTurn;
+    if (
+      turn &&
+      (turn.kind === 'user' || turn.kind === 'coordination') &&
+      typeof turn.requestId === 'string' &&
+      turn.requestId.length > 0 &&
+      turn.requestId.length <= 180
+    )
+      base.personalTurn = { requestId: turn.requestId, kind: turn.kind };
     const origin = (message as { forestTaskOrigin?: unknown }).forestTaskOrigin;
     if (origin === 'assistant' || origin === 'scheduled' || origin === 'retry' || origin === 'folder' || origin === 'calendar' || origin === 'feishu' || origin === 'wechat')
       base.taskOrigin = origin;
@@ -273,6 +282,9 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     ...(failureTarget !== undefined && { targetPath: failureTarget }),
     before: extra.before,
     after: extra.after,
+    ...(['run_shell', 'run_tests', 'read_job', 'stop_job'].includes(message.toolName) && extra.projectChange && { projectChange: extra.projectChange }),
+    ...(message.toolName === 'run_tests' && !message.isError && typeof extra.projectTestVersion === 'string' &&
+      { projectTestVersion: extra.projectTestVersion }),
     ...(shell && typeof extra.command === 'string' && { command: extra.command }),
     ...(shell && typeof extra.cwd === 'string' && { cwd: extra.cwd }),
     ...(shell && typeof extra.timeoutMs === 'number' && { timeoutMs: extra.timeoutMs }),

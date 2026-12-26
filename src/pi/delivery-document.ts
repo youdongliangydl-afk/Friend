@@ -74,6 +74,10 @@ export function deliveryMessageOpenable(receipt: ReceiptLike): boolean {
   return deliveryReceiptComplete(receipt) && isDeliveryDocumentPath(receipt.file || '');
 }
 
+export function isArchivedDeliveryVersion(version: unknown): version is string {
+  return typeof version === 'string' && /^delivery-[a-f0-9]{64}$/.test(version);
+}
+
 /** Renderer-side gate for a task delivery file (matter thumbnail menu). */
 export function deliveryFileOpenable(file: {
   path: string;
@@ -84,7 +88,8 @@ export function deliveryFileOpenable(file: {
     !!file.version &&
     file.snapshotAvailable !== false &&
     typeof file.path === 'string' &&
-    isDeliveryDocumentPath(file.path)
+    (isDeliveryDocumentPath(file.path) ||
+      (isArchivedDeliveryVersion(file.version) && /\.xlsx$/i.test(file.path)))
   );
 }
 

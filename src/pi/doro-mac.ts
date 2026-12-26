@@ -1,3 +1,5 @@
+import { randomInt } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { DoroFolder } from './doro-folder';
 import { DoroTriggers, type TriggerHost } from './doro-triggers';
 import { ChatSignals, chatSources } from './doro-chat-signals';
@@ -15,7 +17,7 @@ import {
   restoreMacPolicy,
   LEGACY_MAC_POLICY_KEYS,
 } from './doro-mac-policy';
-import type { MacState, MacSettingAction } from './doro-mac-types';
+import { foregroundIssues, type ForegroundIssue, type MacForegroundActivity, type MacState, type MacSettingAction } from './doro-mac-types';
 import type { DoroBriefService } from './doro-brief';
 
 const appIds = {
@@ -46,11 +48,42 @@ type Control = {
   pid: unknown;
   window: unknown;
   targetId?: string;
+  frontmost?: boolean;
+  foregroundIdentity?: boolean;
   bounds?: { width: number; height: number };
   elements: { id: string; canPress?: boolean; canSet?: boolean }[];
 };
+type ForegroundTarget = {
+  request: string;
+  owner: string;
+  pid: number;
+  window: string;
+  bundleId: string;
+  controller: AbortController;
+  valid: () => boolean;
+  matterId?: string;
+  taskId?: string;
+};
+type ForegroundOrigin = Omit<ForegroundTarget, 'controller'>;
+const foregroundErrors: Record<ForegroundIssue, string> = {
+  permission: '缺少辅助功能或输入监控权限，本次前台操作已停止。',
+  locked: '当前桌面已锁定或不可用，本次前台操作已停止。',
+  changed: '前台窗口已变化，本次操作已停止。请核对结果，禁止重放。',
+  expired: '已超过前台操作时限。请核对操作结果。',
+  unavailable: '无法核实前台状态，本次操作已停止。',
+  stopped: '本次前台操作已停止。',
+  restarted: '应用曾退出，前台操作已停止。请核对操作结果。',
+};
+
+function foregroundIssue(result: Record<string, unknown>): ForegroundIssue | undefined {
+  const issue = result.foregroundBlocked;
+  return foregroundIssues.find(candidate => candidate === issue);
+}
+
 export class DoroMac {
   private busy?: AbortController;
+  private foreground?: ForegroundTarget & { marker: number };
+  private waiting?: ForegroundTarget & { resuming?: boolean };
   private target?: Control;
   // A selected process survives re-inspection, never an owner/request change.
   // An unresolved selection cannot silently redirect inspection to the user's app.
@@ -73,9 +106,16 @@ export class DoroMac {
     private ax = nativeWindow,
     private application = runMacApp,
     triggerHost?: TriggerHost,
+    private changed?: (owner: string) => void,
   ) {
     if (triggerHost) this.triggers = new DoroTriggers(db, triggerHost);
     this.db.exec('CREATE TABLE IF NOT EXISTS doro_mac(owner TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT');
+    this.db.exec(`CREATE TABLE IF NOT EXISTS mac_foreground_activity(
+      owner TEXT NOT NULL, requestId TEXT NOT NULL, matterId TEXT, taskId TEXT,
+      state TEXT NOT NULL, at INTEGER NOT NULL, issue TEXT, PRIMARY KEY(owner,requestId)
+    ) STRICT`);
+    this.db.prepare(`UPDATE mac_foreground_activity SET state='blocked', issue='restarted', at=?
+      WHERE state IN ('preparing','active','waiting')`).run(this.now());
     this.chats = new ChatSignals(db);
     this.folder = new DoroFolder(db);
     this.writes = new MacReceipts(db);
@@ -133,7 +173,208 @@ export class DoroMac {
     const s = this.get(owner);
     return !!s.sharedDesktop && !s.paused && s.policy.control === 'interact';
   }
-  releaseRequest(request: string) {
+  private noteForeground(session: ForegroundOrigin, state: MacForegroundActivity['state'], issue?: ForegroundIssue) {
+    this.db.prepare(`INSERT INTO mac_foreground_activity VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(owner,requestId) DO UPDATE SET state=excluded.state,at=excluded.at,issue=excluded.issue`)
+      .run(session.owner, session.request, session.matterId ?? null, session.taskId ?? null, state, this.now(), issue ?? null);
+    this.changed?.(session.owner);
+  }
+  private foregroundActivity(owner: string, request?: string): MacForegroundActivity | undefined {
+    const row = request
+      ? this.db.prepare('SELECT * FROM mac_foreground_activity WHERE owner=? AND requestId=?').get(owner, request)
+      : this.db.prepare('SELECT * FROM mac_foreground_activity WHERE owner=? ORDER BY at DESC,rowid DESC LIMIT 1').get(owner);
+    return row && this.activityView(row);
+  }
+  activities(owner: string, matterId: string) {
+    if (!this.allowed(owner)) return [];
+    return this.db.prepare(`SELECT * FROM mac_foreground_activity WHERE owner=? AND matterId=?
+      ORDER BY at DESC,rowid DESC LIMIT 20`).all(owner, matterId).map(row => this.activityView(row));
+  }
+  private activityView(row: Record<string, unknown>): MacForegroundActivity {
+    return {
+      requestId: String(row.requestId), state: row.state as MacForegroundActivity['state'], at: Number(row.at),
+      ...(typeof row.matterId === 'string' && { matterId: row.matterId }),
+      ...(typeof row.taskId === 'string' && { taskId: row.taskId }),
+      ...(typeof row.issue === 'string' && { issue: row.issue as ForegroundIssue }),
+    };
+  }
+  private endForeground(issue?: ForegroundIssue, record = true) {
+    const session = this.foreground;
+    this.foreground = undefined;
+    session?.controller.abort();
+    if (record && session) this.noteForeground(session, issue ? 'blocked' : 'released', issue);
+  }
+  private expireWhenInvalid(session: ForegroundTarget) {
+    // Host failures can invalidate a turn before its settled event is emitted.
+    const timer = setInterval(() => {
+      if (!session.valid() || !this.allowed(session.owner)) this.releaseRequest(session.request, 'stopped');
+    }, 500);
+    timer.unref();
+    session.controller.signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+  }
+  private clearWaiting(issue?: ForegroundIssue) {
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    waiting?.controller.abort();
+    if (waiting) this.noteForeground(waiting, issue ? 'blocked' : 'released', issue);
+  }
+  private yieldToUser() {
+    const session = this.foreground;
+    if (!session) return;
+    this.endForeground(undefined, false);
+    this.busy?.abort();
+    this.lease = undefined;
+    this.target = undefined;
+    if (!session.valid() || !this.allowed(session.owner)) {
+      this.noteForeground(session, 'blocked', 'stopped');
+      return;
+    }
+    this.waiting = { ...session, controller: new AbortController() };
+    this.noteForeground(session, 'waiting');
+    this.expireWhenInvalid(this.waiting);
+    this.put(session.owner, {
+      ...this.get(session.owner),
+      lastAction: { at: this.now(), label: '已让出前台，等待连续空闲 30 秒' },
+    });
+  }
+  private async resumeWhenIdle(signal: AbortSignal): Promise<Record<string, unknown>> {
+    const target = this.waiting;
+    if (!target || target.resuming) throw Error('正在等待电脑空闲。');
+    target.resuming = true;
+    const { controller, owner, request, valid, pid, window, bundleId } = target;
+    const watch = AbortSignal.any([signal, controller.signal]);
+    try {
+      // Do not hold the shared desktop lock while the user is active.
+      for (;;) {
+        const idle = await this.ax('waitForIdle', {}, watch);
+        watch.throwIfAborted();
+        if (!valid() || !this.allowed(owner) || this.waiting !== target)
+          throw Error('本次前台操作已停止。');
+        const issue = foregroundIssue(idle);
+        if (issue) {
+          this.clearWaiting(issue);
+          throw Error(foregroundErrors[issue]);
+        }
+        if (idle.idle === true) break;
+        if (idle.stillBusy !== true) throw Error('无法核实电脑空闲状态，已停止前台操作。');
+      }
+      // Let another Work session finish its observed step. Native preparation
+      // rechecks the full idle interval even if that step takes a while.
+      while (this.busy || (this.lease && this.lease.request !== request &&
+          this.lease.valid() && this.now() - this.lease.at < 45000))
+        await delay(100, undefined, { signal: watch });
+      watch.throwIfAborted();
+      const state = this.get(owner);
+      if (!valid() || !this.allowed(owner) || !state.policy.foreground || state.paused)
+        throw Error('当前不允许前台操作。');
+      this.busy = controller;
+      const snapshot = await this.ax('inspect', { pid, window, bundleId }, watch).catch(error => {
+        if (this.waiting === target && !watch.aborted) this.clearWaiting('changed');
+        throw error;
+      });
+      watch.throwIfAborted();
+      if (!valid() || !this.allowed(owner) || snapshot.pid !== pid ||
+          snapshot.window !== window || snapshot.bundleId !== bundleId || snapshot.foregroundIdentity === false) {
+        this.clearWaiting('changed');
+        throw Error('接管后窗口已变化，已停止操作。请核对结果，禁止重放。');
+      }
+      this.selection = { owner, request, pid, bundleId };
+      this.windows = new Set([window]);
+      this.target = undefined;
+      this.lease = undefined;
+      this.waiting = undefined;
+      const prepared = await this.prepareForeground(target, watch, true);
+      watch.throwIfAborted();
+      this.put(owner, { ...this.get(owner), lastAction: { at: this.now(), label: '电脑已空闲，已重新核对前台窗口' } });
+      return {
+        ...prepared, resumedAfterIdle: true,
+        next: '已恢复原窗口。上一步可能已部分完成，请先 mac_inspect 核对效果，只做未完成的步骤，禁止重放。',
+      };
+    } catch (error) {
+      if (this.waiting && this.waiting !== target && this.waiting.request === request && !signal.aborted) {
+        if (this.busy === controller) this.busy = undefined;
+        controller.abort();
+        return this.resumeWhenIdle(signal);
+      }
+      throw error;
+    } finally {
+      if (this.waiting === target) this.clearWaiting(watch.aborted ? 'stopped' : 'unavailable');
+      if (this.busy === controller) this.busy = undefined;
+      controller.abort();
+    }
+  }
+  private async prepareForeground(target: ForegroundOrigin, signal: AbortSignal, afterIdle = false) {
+    const { owner, request, pid, window, bundleId, valid, matterId, taskId } = target;
+    const controller = new AbortController();
+    const marker = randomInt(1, 2 ** 44);
+    const session = { owner, request, pid, window, bundleId, valid, matterId, taskId, marker, controller };
+    this.foreground = session;
+    this.noteForeground(session, 'preparing');
+    this.expireWhenInvalid(session);
+    let ready = false;
+    const cancel = () => controller.abort();
+    signal.addEventListener('abort', cancel, { once: true });
+    const timeout = setTimeout(cancel, 12000);
+    try {
+      // Keep observing between model calls. A late result from an old listener
+      // must never pause a newer request or restore a revoked grant.
+      await new Promise<void>((resolve, reject) => {
+        const stopped = (error: unknown, user: boolean, issue: ForegroundIssue) => {
+          if (!ready) reject(error);
+          if (this.foreground !== session || controller.signal.aborted) return;
+          if (user) return this.yieldToUser();
+          this.endForeground(issue);
+          if (ready) {
+            this.target = undefined;
+            this.busy?.abort();
+          }
+        };
+        this.ax('watchInput', { marker, pid, window, bundleId }, controller.signal, () => {
+          if (controller.signal.aborted || this.foreground !== session) return;
+          ready = true;
+          resolve();
+        }).then(
+          (result) => {
+            const issue = foregroundIssue(result) ?? 'unavailable';
+            stopped(Error(foregroundErrors[issue]), result.interrupted === true, issue);
+          },
+          (error) => stopped(error, false, 'unavailable'),
+        );
+      });
+      clearTimeout(timeout);
+      signal.throwIfAborted();
+      controller.signal.throwIfAborted();
+      if (!valid() || !this.allowed(owner)) throw Error('当前电脑操作已取消。');
+      const result = await this.ax(
+        'startForeground', { pid, window, bundleId, marker, ...(afterIdle && { afterIdle: true }) }, controller.signal,
+      );
+      if (result.interrupted === true && this.foreground === session) this.yieldToUser();
+      const issue = foregroundIssue(result);
+      if (issue) {
+        if (this.foreground === session) this.endForeground(issue);
+        throw Error(foregroundErrors[issue]);
+      }
+      if (result.ok !== true || result.prepared !== true) throw Error('未能确认前台窗口，未投递输入。');
+      controller.signal.throwIfAborted();
+      this.noteForeground(session, 'active');
+      return {
+        prepared: true, inputSent: false, verified: false,
+        next: '仅已准备前台窗口，未点击或输入。请重新 mac_inspect 核对窗口，再按新位置操作。',
+      };
+    } catch (error) {
+      if (this.foreground === session) this.endForeground(signal.aborted ? 'stopped' : 'unavailable');
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+  releaseRequest(request: string, issue?: ForegroundIssue) {
+    if (this.waiting?.request === request) this.clearWaiting(issue);
+    if (this.foreground?.request === request) {
+      this.endForeground(issue);
+      this.busy?.abort();
+    }
     if (this.lease?.request === request) this.lease = undefined;
     if (this.target?.request === request) this.target = undefined;
     if (this.selection?.request === request) {
@@ -141,7 +382,16 @@ export class DoroMac {
       this.windows.clear();
     }
   }
+  stopScope(owner: string, binding: { matterId: string; matterOnly?: boolean } | { taskId: string }) {
+    const session = this.foreground ?? this.waiting;
+    if (session?.owner !== owner) return;
+    const matches = 'taskId' in binding ? session.taskId === binding.taskId :
+      session.matterId === binding.matterId && (!binding.matterOnly || !session.taskId);
+    if (matches) this.releaseRequest(session.request, 'stopped');
+  }
   cancel() {
+    this.clearWaiting('stopped');
+    this.endForeground('stopped');
     this.lease = undefined;
     this.pendingArrival = undefined;
     this.revision++;
@@ -159,6 +409,7 @@ export class DoroMac {
     this.triggers?.clear(owner, 'folder');
     this.folder.disconnect(owner);
     this.db.prepare('DELETE FROM doro_mac WHERE owner=?').run(owner);
+    this.db.prepare('DELETE FROM mac_foreground_activity WHERE owner=?').run(owner);
   }
   private clearChats(owner: string) {
     for (const source of chatSources) {
@@ -193,6 +444,7 @@ export class DoroMac {
         'halt',
         'save',
         'screenAccess',
+        'inputAccess',
         'shareDesktop',
         'unshareDesktop',
         'disconnectFolder',
@@ -254,7 +506,7 @@ export class DoroMac {
       if (state.paused) this.cancelBrief();
     }
     const status = await this.ax(
-      a.action === 'screenAccess' ? 'screenAccess' : a.action === 'access' ? 'access' : 'status',
+      a.action === 'screenAccess' || a.action === 'access' || a.action === 'inputAccess' ? a.action : 'status',
       {},
       AbortSignal.timeout(20000),
     );
@@ -274,6 +526,8 @@ export class DoroMac {
       this.pollAt = 0;
     }
     const folder = this.folder.state(owner);
+    const foregroundActivity = this.foregroundActivity(owner);
+    const bridge = status.authenticatedBridge as { helperId?: unknown } | undefined;
     return {
       sharedDesktop: false,
       ...this.get(owner),
@@ -284,6 +538,12 @@ export class DoroMac {
       chatSignals: this.chatSignals(owner),
       virtualPointer: status.virtualPointer === true,
       accessibility: status.accessibility === true,
+      inputMonitoring: status.inputMonitoring === true,
+      ...(typeof status.inputPosting === 'boolean' && { inputPosting: status.inputPosting }),
+      ...(typeof bridge?.helperId === 'string' && bridge.helperId.endsWith('.computer-use') &&
+        { authenticatedBridge: { helperId: bridge.helperId } }),
+      foregroundActivity,
+      foregroundState: foregroundActivity?.state !== 'released' ? foregroundActivity?.state : undefined,
       screenCapture: 'screenCapture' in status && status.screenCapture === true,
     };
   }
@@ -351,13 +611,21 @@ export class DoroMac {
     signal: AbortSignal,
     valid: () => boolean,
     delegated = false,
+    binding?: { matterId?: string; taskId?: string },
   ) {
     if (!request || !this.allowed(owner) || !valid())
       throw Error(delegated ? '当前会话没有有效的本机操作授权。' : '电脑操作只接受当前个人助理主对话。');
     if (delegated && (!this.shared(owner) || !name.startsWith('mac_')))
       throw Error('本会话未获本机操作权限。');
-    if (this.busy) throw Error('请等待上一项电脑操作完成。');
+    if (this.waiting && !this.waiting.valid()) this.clearWaiting('stopped');
+    signal.throwIfAborted();
+    if (this.foreground && !this.foreground.valid()) this.endForeground('stopped');
+    if (this.foreground && (delegated || this.foreground.request !== request || this.foreground.owner !== owner))
+      throw Error('个人助理正在使用前台，请等待本次操作结束。');
     const state = this.get(owner);
+    const foregroundBlock = this.foregroundActivity(owner, request);
+    const canUseForeground = !delegated && state.policy.foreground === true && state.policy.control === 'interact' &&
+      foregroundBlock?.state !== 'blocked';
     const { app, bundleId, ...rest } = args;
     if (name === 'mac_inspect' && bundleId !== undefined) {
       if (app !== undefined) throw Error('请只指定一个目标应用。');
@@ -374,6 +642,17 @@ export class DoroMac {
       name === 'mac_input'
         ? args
         : checkMacAction(state.policy, state.paused, name, name === 'mac_inspect' ? rest : args);
+    const waiting = this.waiting;
+    if (waiting?.request === request && waiting.owner === owner && !delegated) {
+      const selected = typeof app === 'string' ? appIds[app as keyof typeof appIds] : bundleId;
+      const sameWindow = checked.window === undefined || checked.window === waiting.window;
+      if (name === 'mac_inspect' && (!selected || selected === waiting.bundleId) && sameWindow)
+        return this.resumeWhenIdle(signal);
+      if (['mac_input', 'mac_press', 'mac_insert', 'mac_screenshot'].includes(name) &&
+          checked.pid === waiting.pid && checked.window === waiting.window)
+        return this.resumeWhenIdle(signal);
+    }
+    if (this.busy) throw Error('请等待上一项电脑操作完成。');
     // Keep the inspect/action pair together across sessions, never queue a stale click.
     if (
       this.lease &&
@@ -390,7 +669,10 @@ export class DoroMac {
       if (!valid() || !this.allowed(owner)) throw Error('已取消当前电脑操作。');
     };
     if (this.selection?.owner !== owner || this.selection.request !== request) this.selection = undefined;
+    if (this.foreground && !['mac_inspect', 'mac_input', 'mac_press', 'mac_insert', 'mac_screenshot'].includes(name))
+      this.endForeground();
     const select = async (bundleId: string, runningOnly = false) => {
+      this.endForeground();
       this.windows.clear();
       this.selection = { owner, request, bundleId };
       const info = await this.ax('focus', runningOnly ? { bundleId, runningOnly } : { bundleId }, actionSignal);
@@ -448,16 +730,49 @@ export class DoroMac {
           if (checked.action === 'type' && typeof checked.text === 'string' && /[\r\n]/.test(checked.text))
             throw Error('键盘输入只支持单行。向文本编辑追加含换行的内容请使用 mac_insert，先核对已有文稿。');
           const input = validatePointer(checked, previous.bounds);
-          const applied = await this.ax('input', input, actionSignal);
-          if (applied.ok !== true) throw Error('操作未确认，请先重新观察窗口。');
-          receipt = {
-            ok: true,
-            route: applied.route,
-            verified: false,
-            next: '仅已投递，请重新观察窗口确认操作结果。',
+          const prepare = () => {
+            guard();
+            if (this.waiting) throw Error('正在等待电脑空闲，已让出前台。');
+            if (!canUseForeground || !this.selection?.pid || this.selection.pid !== input.pid)
+              throw Error(foregroundBlock?.issue ? foregroundErrors[foregroundBlock.issue] : '前台操作需要在个人助理中授权并明确选择目标应用。');
+            if (previous.foregroundIdentity === false) throw Error('无法唯一确认前台窗口，未投递输入。');
+            return this.prepareForeground({ owner, request, pid: this.selection.pid, window: String(input.window),
+              bundleId: this.selection.bundleId, valid, matterId: binding?.matterId, taskId: binding?.taskId }, actionSignal);
           };
+          const active = this.foreground;
+          if (active && (!canUseForeground || active.pid !== input.pid || active.window !== input.window))
+            throw Error('前台目标已变化，已停止操作。');
+          if (!active && (input.action === 'bringToFront' || input.action === 'shortcut' ||
+                          (canUseForeground && previous.frontmost))) {
+            receipt = await prepare();
+          } else {
+            if (input.action === 'bringToFront') throw Error('目标已在前台，请重新核对窗口。');
+            const applied = active
+              ? await this.ax('foregroundInput', { ...input, marker: active.marker, bundleId: active.bundleId }, actionSignal)
+              : await this.ax('input', input, actionSignal);
+            if (active && this.foreground === active && applied.interrupted === true) this.yieldToUser();
+            const issue = foregroundIssue(applied);
+            if (issue) {
+              if (active && this.foreground === active) this.endForeground(issue);
+              throw Error(foregroundErrors[issue]);
+            }
+            guard();
+            if (!active && applied.ok === false && applied.requiresForeground === true) {
+              // Native code confirms the background API was absent before any event was posted.
+              receipt = await prepare();
+            } else {
+              if (applied.ok !== true) throw Error('操作未确认，请先重新观察窗口，禁止重放。');
+              receipt = {
+                ok: true,
+                route: applied.route,
+                verified: false,
+                next: '仅已投递，请重新观察窗口确认操作结果。',
+              };
+            }
+          }
         }
       } else if (name === 'mac_cross_read') {
+        this.endForeground();
         this.windows.clear();
         this.selection = undefined;
         receipt = await crossRead(checked, this.ax, actionSignal, guard, state.policy.visual);
@@ -496,8 +811,15 @@ export class DoroMac {
         if (selection && Array.isArray(snapshot.windows))
           for (const item of snapshot.windows)
             if (typeof item?.window === 'string') this.windows.add(item.window);
+        if (this.foreground && (this.foreground.pid !== snapshot.pid || this.foreground.bundleId !== snapshot.bundleId ||
+            this.foreground.window !== snapshot.window || snapshot.frontmost !== true || snapshot.foregroundIdentity === false)) {
+          this.endForeground('changed');
+          throw Error('前台窗口已变化，已停止操作。请先核对结果，不要重放。');
+        }
         this.target = {
           request,
+          frontmost: snapshot.frontmost === true,
+          foregroundIdentity: typeof snapshot.foregroundIdentity === 'boolean' ? snapshot.foregroundIdentity : undefined,
           targetId: typeof snapshot.targetId === 'string' ? snapshot.targetId : undefined,
           at: this.now(),
           pid: snapshot.pid,
@@ -506,8 +828,11 @@ export class DoroMac {
           elements: snapshot.elements.map(({ id, canPress, canSet }) => ({ id, canPress, canSet })),
         };
         if (state.sharedDesktop) this.lease = { request, valid, at: this.now() };
-        receipt = snapshot;
+        receipt = canUseForeground && selection && snapshot.foregroundIdentity !== false
+          ? { ...snapshot, foregroundAvailable: true, inputMode: this.foreground ? 'foreground' : snapshot.frontmost ? 'needsForeground' : 'background' }
+          : snapshot;
       } else if (name === 'mac_press' || name === 'mac_insert') {
+        if (this.foreground) throw Error('前台窗口请用 mac_input 进行单步操作。');
         const field = previous?.elements.find((e) => e.id === checked.element);
         if (
           !previous ||
@@ -557,6 +882,19 @@ export class DoroMac {
       guard();
       this.put(owner, { ...state, lastAction: { at: this.now(), label: labels[name] } });
       return receipt;
+    } catch (error) {
+      if (job.signal.aborted && this.waiting?.request === request && !signal.aborted && valid() && !delegated) {
+        if (this.busy === job) this.busy = undefined;
+        return await this.resumeWhenIdle(signal);
+      }
+      if (this.foreground?.request === request && (name === 'mac_input' || actionSignal.aborted || !valid()))
+        this.endForeground(actionSignal.aborted || !valid() ? 'stopped' : 'unavailable');
+      if (this.foreground?.request === request && name === 'mac_inspect') this.endForeground('changed');
+      if (job.signal.aborted && this.allowed(owner) && this.get(owner).paused)
+        throw Error('电脑操作已暂停，请等待用户恢复。禁止重放上一步。');
+      const issue = this.foregroundActivity(owner, request)?.issue;
+      if (job.signal.aborted && issue && issue !== 'stopped') throw Error(foregroundErrors[issue]);
+      throw error;
     } finally {
       if (pendingWrite) {
         try {

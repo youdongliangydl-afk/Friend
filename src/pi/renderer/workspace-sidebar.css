@@ -408,3 +408,20 @@
     width: 21px;
   }
 }
+.pi-sidebar-two-lines {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+  text-align: left;
+  line-height: 1.25;
+}
+.pi-session-following,
+.pi-project-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--pi-secondary);
+}

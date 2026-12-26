@@ -498,11 +498,22 @@
 .pi-manager-chat .pi-message-body .markdown p {
   line-height: 1.7;
 }
-.pi-manager-chat .pi-composer-left .pi-assignment-project > span {
-  display: none;
-}
 .pi-manager-chat .pi-composer-left .pi-assignment-project {
-  padding-inline: 4px;
+  padding-inline: 7px;
+  gap: 5px;
+  color: var(--pi-secondary);
+}
+.pi-manager-chat .pi-composer-left .pi-assignment-project[data-selected] {
+  background: var(--pi-fill);
+  color: var(--pi-ink);
+}
+@container (max-width: 410px) {
+  .pi-manager-chat .pi-composer-left .pi-assignment-project > .pi-chevron {
+    display: none;
+  }
+  .pi-manager-chat .pi-composer-left .pi-assignment-project span:first-of-type {
+    max-width: 5em;
+  }
 }
 .pi-manager-chat .pi-composer-left {
   gap: 3px;

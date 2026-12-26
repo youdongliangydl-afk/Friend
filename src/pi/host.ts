@@ -27,8 +27,11 @@ import { assertMaterialBatch, ComposerMaterials } from '../desktop/composer-mate
 import { matterDirectory, uniqueMaterialName, type MatterMaterial } from './matter-store';
 import { PiCatalog, publicSession, active, type StoredSession } from './catalog';
 import { retryCheckpointArgs } from './ptc-retry';
-import { readHistoryView, readTranscript } from './engine-history';
+import { displayMessage, readHistoryView, readTranscript } from './engine-history';
+import { resolveAgentProfile, agentModelAvailable } from './agent-profiles';
+import { attributeAgentNames, copyRoleHistory, type RoleBoundary } from './session-role';
 import { TrajectoryReader } from './trajectory';
+import { personalConversation, type PersonalFeedback } from './personal-delivery';
 import { quotedBody, resolveQuote } from './message-quote';
 import { editBoundary, editedInput, withoutImages } from './edit-input';
 import type {
@@ -82,13 +85,22 @@ function branchName(workspace: string) {
 }
 type Send = Extract<Action, { type: 'send' }>;
 export interface HostExtension {
+  inputConsumed?(s: Session, requestId: string, entryId: string, text: string, mode: import('./shared').Mode): void;
+  personalFeedback?(s: Session): PersonalFeedback | undefined;
   unattended?(s: Session): boolean;
+  protectProject?(s: Session): boolean;
+  canPublishProject?(s: Session, changed: boolean, paths?: readonly string[]): boolean;
+  coordinated?(s: Session): boolean;
   creationGrant?(s: Session): import('./manager').CreationGrant | undefined;
   teamTasks?(s: Session): View['teamTasks'];
   stopChildren?(ownerId: string): void;
   invalidateReports?(id: string): void;
   tools?(s: Session): RemoteTool[];
   system?(s: Session): string;
+  personalDelivery?(s: Session, messages: Message[], userText: string | undefined): {
+    messages: Message[];
+    quiet: boolean;
+  };
   call?(
     s: Session,
     name: string,
@@ -110,6 +122,7 @@ export interface HostExtension {
   authorize?(s: Session, req: Pending): boolean | undefined;
 }
 interface Runner {
+  protectedProject?: string;
   projectInstructions?: ProjectInstructionsStatus;
   reloadingInstructions?: boolean;
   advisor?: {
@@ -149,6 +162,10 @@ interface Runner {
   resumingEntry?: string;
   userText?: string;
   userRequestId?: string;
+  /** Inputs posted to this exact worker which have not yet been consumed or rejected. */
+  pendingPersonalInputs?: Set<string>;
+  personalEntry?: string;
+  userEntryId?: string;
   submission?: View['submission'];
 }
 interface PreloadedWorker {
@@ -453,11 +470,24 @@ export class PiHost {
   ) {
     if (!this.closed) this.extension.event?.(publicSession(s), type, detail);
   }
+  updatePersonalLastReply(s: StoredSession) {
+    if (s.kind !== 'assistant' || !this.extension.personalFeedback?.(s)) return;
+    const lastReplyId = this.view(s.id).messages.findLast(
+      (message) => message.role === 'assistant' && !message.error && !!message.text,
+    )?.id;
+    if (lastReplyId !== s.lastReplyId) {
+      s.lastReplyId = lastReplyId;
+      this.save(s);
+    }
+  }
   currentInput(id: string) {
     return this.live.get(id)?.userText;
   }
   currentRequestId(id: string) {
     return this.live.get(id)?.userRequestId;
+  }
+  currentUserEntryId(id: string) {
+    return this.live.get(id)?.userEntryId;
   }
   pending(id: string): Pending[] {
     const runner = this.live.get(id);
@@ -552,6 +582,7 @@ export class PiHost {
   view(id: string): View {
     const s = this.catalog.get(id),
       runner = this.live.get(id);
+    const feedback = s.kind === 'assistant' ? this.extension.personalFeedback?.(s) : undefined;
     let messages: Message[] = [];
     let metrics = runner?.metrics;
     let compaction = runner?.context?.compaction;
@@ -575,7 +606,7 @@ export class PiHost {
           status: 'failed',
           error: '历史记录不完整或无法读取，已保护原始文件。',
         },
-        messages: [],
+        messages: feedback ? personalConversation([], feedback).messages : [],
         delta: '',
         pending: [],
         tools: [],
@@ -586,6 +617,9 @@ export class PiHost {
       const prior = new Set(s.priorEntryIds);
       messages = messages.map((m) => (prior.has(m.entryId ?? m.id) ? { ...m, priorWorkspace: true } : m));
     }
+    const personal = feedback && personalConversation(messages, feedback, active(s) ? runner?.personalEntry : undefined);
+    if (personal) messages = personal.messages;
+    const hidePersonalActivity = !!personal && (personal.quiet || active(s));
     if (s.kind === 'assistant' || s.kind === 'chat') {
       const events = this.catalog.eventIds(s.id);
       let backgroundStart: number | undefined;
@@ -599,6 +633,8 @@ export class PiHost {
         return [row];
       });
     }
+    messages = attributeAgentNames(messages, s.roleHistory, s.agent);
+    const delivery = s.kind === 'assistant' ? this.extension.personalDelivery?.(s, messages, runner?.userText) : undefined;
     const annotations = this.catalog.annotations(id);
     const live = runner?.advisor?.running;
     if (live) (annotations.reviews[live.entryId] ??= []).push(live.review);
@@ -611,14 +647,15 @@ export class PiHost {
         ...(s.parentId && this.extension.isDelegatedChild?.(s) && { isChild: true }),
         branch: s.temporary || !fullToolMode(s.agentMode) ? undefined : branchName(s.workspace),
       },
-      messages: messages.slice(),
-      delta: runner?.delta ?? '',
-      ...(runner?.widgetPreview && active(s) && { widgetPreview: runner.widgetPreview }),
+      messages: delivery?.messages ?? messages.slice(),
+      ...((hidePersonalActivity || delivery?.quiet) && { hidePersonalActivity: true }),
+      delta: (hidePersonalActivity || delivery?.quiet) ? '' : runner?.delta ?? '',
+      ...(!(hidePersonalActivity || delivery?.quiet) && runner?.widgetPreview && active(s) && { widgetPreview: runner.widgetPreview }),
       context: runner?.context,
       imageUsage: runner?.context?.images ?? (!active(s) && s.file ? s.imageUsage : undefined),
       metrics,
       ...(compaction && { compaction }),
-      pending: this.pending(id),
+      pending: personal?.background ? [] : this.pending(id),
       queue: this.catalog.queue(id),
       tools: runner?.tools ?? [],
       ...(this.sessionToolAllowlist.get(id)?.size
@@ -770,9 +807,10 @@ export class PiHost {
     if (config.model !== profile.model) throw Error('模型绑定不一致');
     const mode = this.catalog.modes.forSession(s);
     assertWorkMode(mode?.id, s.workMode);
-    const fullTools = fullToolMode(mode?.id);
+    const fullTools = !s.projectDiagnosis && fullToolMode(mode?.id);
     const plugins = fullTools ? this.pluginResources(s) : {};
     const signature = resourceSignature(plugins);
+    const protectProject = this.extension.protectProject?.(s) === true;
     const prefs = desktopPrefs(settings);
     const existing = this.live.get(s.id);
     if (existing) {
@@ -780,6 +818,10 @@ export class PiHost {
       if (existing.resourceSignature !== signature && !active(s)) {
         void this.release(s.id);
         throw Error('插件配置已变化，正在释放原会话，请稍后重试。');
+      }
+      if (protectProject && existing.protectedProject !== s.workspace && !active(s)) {
+        void this.release(s.id);
+        throw Error('项目协作权限已变化，请稍后继续。');
       }
       if (existing.academicSearch !== prefs.academicSearch) {
         existing.invalidated = true;
@@ -838,13 +880,17 @@ export class PiHost {
         interval: prefs.advisorMode === 'timer' ? prefs.advisorSeconds : prefs.advisorSteps,
         timeoutSeconds: prefs.advisorTimeoutSeconds,
       },
-      compression: this.extraModel(settings, prefs.compressionProfileId),
+      compression: s.projectDiagnosis ? undefined : this.extraModel(settings, prefs.compressionProfileId),
       earlyAutoCompaction: prefs.earlyAutoCompaction,
       agentMode: mode,
       allowTaskBatch: taskBatch,
       sessionCreated: ordinary ? s.created : undefined,
       readFiles: s.readFiles,
+      projectDiagnosis: s.projectDiagnosis,
       isolatedShell: this.extension.unattended?.(s) === true,
+      ...(protectProject && {
+        projectExecution: { recoveryRoot: join(realpathSync.native(this.root), 'project-recovery', s.id) },
+      }),
       disableSandbox: !(this.advisorAllowed(s) || taskBatch) || !ptcWorkspace(this.root, s.workspace),
       generativeUI: prefs.generativeUI,
       widgetCheck: !!this.checkWidget,
@@ -922,6 +968,7 @@ export class PiHost {
       projectInstructions: fullTools ? projectInstructionsStatus(s.workspace) : undefined,
       advisor: advisor && { model: advisor.model, mode: prefs.advisorMode },
       resourceSignature: signature,
+      ...(protectProject && { protectedProject: s.workspace }),
       scopedPlugins: s.kind !== 'assistant' && (s.kind === 'task' || !!s.parentId),
       child,
       ready: false,
@@ -1074,7 +1121,9 @@ export class PiHost {
           if (m.role === 'user' && !r.submission.recorded) r.submission.recorded = true;
           else r.submission = undefined;
         }
-        if (m.role === 'assistant' && !m.error && m.text) s.lastReplyId = m.id;
+        if (m.role === 'user') r.personalEntry = m.personalTurn ? m.id : undefined;
+        if (m.role === 'assistant' && !m.error && m.text && (s.kind !== 'assistant' || !this.extension.personalFeedback))
+          s.lastReplyId = m.id;
         this.catalog.receipt(s.id, m);
         if (m.role === 'assistant' || (m.role === 'tool' && m.running)) r.delta = '';
         const i = r.messages.findIndex(
@@ -1088,6 +1137,7 @@ export class PiHost {
       }
       case 'ack': {
         if (e.status === 'rejected' && r.submission?.id === e.id) r.submission = undefined;
+        if (e.status === 'rejected') r.pendingPersonalInputs?.delete(e.id);
         const control = r.callbacks.get(e.id);
         if (control && !control.session && !control.input && e.status === 'sent') {
           r.callbacks.delete(e.id);
@@ -1100,17 +1150,33 @@ export class PiHost {
         } else if (e.status === 'consumed') {
           if (s.kind !== 'assistant') r.userRequestId = e.id;
           if (s.kind === 'assistant') {
-            // Bind scheduling to the actual user text just consumed by Pi, excluding hidden events and attachment data.
-            const input = this.catalog.db
-              .prepare(
-                'SELECT payload FROM commands WHERE id=? AND sid=? AND state=? AND NOT EXISTS (SELECT 1 FROM assistant_events WHERE request_id=commands.id)',
-              )
-              .get(e.id, s.id, 'queued');
-            r.userText = input?.payload ? JSON.parse(String(input.payload)).text : undefined;
+            // A preceding background review may settle after host admission but before
+            // this worker starts the next prompt. Only the new, persisted Personal
+            // entry from that same worker may resolve this particular uncertainty.
+            const command = this.catalog.queueItem(e.id,s.id);
+            const posted = r.pendingPersonalInputs?.delete(e.id);
+            const latest = r.messages.at(-1);
+            const recovered = command?.status === 'uncertain' && posted && !r.stopping &&
+              s.status === 'running' && !!e.entryId && latest?.id === e.entryId &&
+              latest.role === 'user' && !latest.priorWorkspace && !latest.taskOrigin &&
+              latest.personalTurn?.kind === 'user' && latest.personalTurn.requestId === e.id &&
+              latest.text === command.text;
+            const input = (command?.status === 'queued' || recovered) &&
+              !this.catalog.internal(e.id,s.id) ? command : undefined;
+            r.userText = input?.text;
             r.userRequestId = input ? e.id : undefined;
+            r.userEntryId = input ? e.entryId : undefined;
+            if (command?.status === 'uncertain' && !input && !this.catalog.internal(e.id,s.id)) break;
           }
           const isBackground = this.curation && this.catalog.internal(e.id, s.id);
-          this.catalog.mark(e.id, s.id, 'consumed', e.entryId);
+          const authored = s.taskId && this.extension.inputConsumed ? this.catalog.queueItem(e.id,s.id) : undefined;
+          const committed = this.catalog.mark(e.id, s.id, 'consumed', e.entryId);
+          // A previous 'settled' can overtake an input sent at the very end of a turn.
+          // Only the original live worker's exact, persisted entry settles that uncertainty.
+          // A discarded command has no payload and cannot reach this path.
+          if (committed && e.entryId && authored && (authored.status === 'queued' ||
+              (authored.status === 'uncertain' && !r.stopping && this.extension.coordinated?.(s))))
+            this.extension.inputConsumed?.(publicSession(s), e.id, e.entryId, authored.text, authored.mode);
           if (this.curation) this.curation.consumed(s, isBackground ? undefined : e.entryId);
           if (control?.input) {
             r.callbacks.delete(e.id);
@@ -1141,6 +1207,11 @@ export class PiHost {
         if (this.superseded(s, r, req)) {
           r.pending.set(req.id, req);
           this.withdraw(s, r, req);
+          break;
+        }
+        if (req.risk === 'execute' && ['run_shell', 'run_tests'].includes(req.tool ?? '') &&
+            this.extension.protectProject?.(s) && r.protectedProject !== s.workspace) {
+          this.post(s, r, { type: 'answer', id: req.id, value: false, outcome: 'superseded' });
           break;
         }
         if (req.tool === 'mcp_call' && req.risk === 'external' && this.catalog.unresolved(s.id).length) {
@@ -1175,6 +1246,15 @@ export class PiHost {
         } else if (decision !== undefined) this.answer(s.id, req.id, decision, 'manager');
         else if (policy || trustedTool) this.answer(s.id, req.id, true, 'policy');
         else this.event(s, 'request', req);
+        break;
+      }
+      case 'projectCommit': {
+        const valid = !this.closed && !r.stopping && !s.archived && active(s) &&
+          r.protectedProject === s.workspace && this.extension.protectProject?.(s) === true &&
+          ((e.file === true && e.changed) || !this.extension.terminalBlocked?.(s)) &&
+          s.workMode !== 'plan' && r.revision === e.revision &&
+          this.extension.canPublishProject?.(s, e.changed !== false, e.paths) !== false;
+        this.post(s, r, { type: 'answer', id: e.id, value: valid });
         break;
       }
       case 'remote': {
@@ -1306,6 +1386,7 @@ export class PiHost {
                 'doro_inbox',
                 'doro_update_draft',
                 'doro_follow_up',
+                'delivery_progress',
                 'team_task_create',
                 'team_task_update',
               ].includes(e.name) &&
@@ -1366,6 +1447,7 @@ export class PiHost {
         r.widgetPreview = undefined;
         if (r.advisor) r.advisor.running = undefined;
         if (r.stopping) e.aborted = true;
+        if (e.aborted || e.error) r.pendingPersonalInputs?.clear();
         if (r.pending.size) pauseGoal(s, '执行结束时仍有待确认的操作。');
         this.clearQuestionTimers(r);
         r.pending.clear();
@@ -1386,6 +1468,7 @@ export class PiHost {
           e.quotaResetAt &&
           e.quotaResetAt > Date.now() &&
           !this.catalog.queue(s.id).length &&
+          !s.projectDiagnosis &&
           !this.extension.isDelegatedChild?.(s) &&
           this.extension.quotaEligible?.(s) !== false &&
           this.quotaEnabled
@@ -1416,6 +1499,8 @@ export class PiHost {
             this.post(s, r, { type: 'suggestTitle', text: first.text });
           } else r.titleCandidate = undefined;
         }
+        this.updatePersonalLastReply(s);
+        r.personalEntry = undefined;
         this.save(s, true);
         this.idle(s, r);
         this.event(s, 'settled');
@@ -1489,9 +1574,11 @@ export class PiHost {
     taskReference?: Message['taskReference'],
     matterMaterials?: readonly MatterMaterial[],
     taskOrigin?: Message['taskOrigin'],
+    personalCoordination = false,
   ) {
     this.ensureOpen();
     const s = this.catalog.get(input.id);
+    if (s.projectDiagnosis && !internal) throw Error('此会话仅运行原项目的只读排查。');
     if (this.editing.has(s.id)) throw Error('正在创建编辑分支，请稍后发送');
     if (this.live.get(s.id)?.reloadingInstructions) throw Error('正在重新读取项目说明，请稍候。');
     const text = string(input.text, 180000, '消息').trim();
@@ -1586,6 +1673,8 @@ export class PiHost {
         taskReference,
         taskOrigin,
         replyTo,
+        ...(s.kind === 'assistant' && this.extension.personalFeedback &&
+          (personalCoordination ? { personalTurn: 'coordination' as const } : !internal ? { personalTurn: 'user' as const } : {})),
       },
       internal,
       docs[0]?.name,
@@ -1709,7 +1798,7 @@ export class PiHost {
         s,
         { id, text, attachments, mode, status: 'queued', ...(input.replyTo && { replyTo: input.replyTo }) },
         internal,
-        input.childReport,
+        input.childReport || input.personalTurn === 'coordination',
       );
     } catch (err) {
       // The turn never reached the queue: roll the session back so it cannot stay "starting" forever.
@@ -1728,15 +1817,19 @@ export class PiHost {
     }
     if (freshUserTurn) r.submission = { id, at: s.updated, recorded: false };
     try {
-      const correcting = s.kind === 'chat' && !this.extension.managed?.(s) && !internal && mode === 'steer';
+      const managed = this.extension.managed?.(s);
+      const correcting = !internal && mode === 'steer' &&
+        ((!input.taskOrigin && ((s.kind === 'chat' && !managed) || (s.kind === 'task' && managed))) ||
+         (managed && this.extension.coordinated?.(s) === true));
       if (correcting) {
         r.revision++;
-        this.interruptAgentWaits(r);
+        if (!managed) this.interruptAgentWaits(r);
         this.clearQuestionTimers(r);
       }
       const noTerminal = this.extension.terminalBlocked?.(s);
       if (noTerminal) this.jobs.stopAll(s.id);
       // Queue the new input before releasing any waiting tool. The worker preserves Pi's queue order.
+      if (!internal && input.personalTurn === 'user') (r.pendingPersonalInputs ??= new Set()).add(id);
       this.post(s, r, {
         ...input,
         ...(internal && { internal: true as const }),
@@ -1782,7 +1875,7 @@ export class PiHost {
     if (!allowed.size) this.sessionToolAllowlist.delete(id);
     this.changed(id);
   }
-  answer(id: string, requestId: string, value: boolean | string, actor = 'user', alwaysAllowTool = false) {
+  answer(id: string, requestId: string, value: boolean | string, actor = 'user', alwaysAllowTool = false, acknowledge = false) {
     const s = this.catalog.get(id),
       r = this.live.get(id),
       req = r?.pending.get(requestId);
@@ -1795,13 +1888,41 @@ export class PiHost {
       if (!this.canAlwaysAllowTool(s, req))
         throw Error('只有普通会话的 write/edit 文件写入审批可以设置本会话始终允许。');
     }
-    this.resolveRequest(s, r, req, value, alwaysAllowTool ? 'policy' : actor);
+    this.resolveRequest(s, r, req, value, alwaysAllowTool ? 'policy' : actor, undefined, acknowledge);
     if (alwaysAllowTool) {
       const allowed = this.sessionToolAllowlist.get(id) ?? new Set<string>();
       allowed.add(req.tool!);
       this.sessionToolAllowlist.set(id, allowed);
       this.changed(id);
     }
+  }
+  /** A panel question is committed once and remains pending confirmation until its suspended worker receives it. */
+  async answerQuestionFromPanel(id: string, requestId: string, value: string | false): Promise<'resolved' | 'uncertain'> {
+    const session = this.catalog.get(id);
+    const runner = this.live.get(id);
+    const request = runner?.pending.get(requestId);
+    if (!runner || !request || request.kind !== 'question' || request.tool !== 'ask_user' || runner.stopping)
+      throw Error('该问题已处理或已失效。');
+    if (!runner.ready || !runner.child.connected) throw Error('原会话连接中断，回答尚未提交。');
+    type Delivery = 'resolved' | 'uncertain';
+    let complete!: (status: Delivery) => void;
+    const receipt = new Promise<Delivery>((resolve) => { complete = resolve; });
+    const finish = (status: 'resolved' | 'uncertain') => {
+      clearTimeout(timer);
+      runner.callbacks.delete(requestId);
+      complete(status);
+    };
+    const timer = setTimeout(() => finish('uncertain'), 5000);
+    timer.unref();
+    runner.callbacks.set(requestId, { resolve: () => finish('resolved'), reject: () => finish('uncertain') });
+    try {
+      this.answer(id, requestId, value, 'user', false, true);
+    } catch (error) {
+      finish('uncertain');
+      if (runner.pending.get(requestId) === request) throw error;
+      this.fail(session, runner, '回答已记录，是否已送达会话待核实。');
+    }
+    return receipt;
   }
   private questionEligible(s: StoredSession, r: Runner, request: Pending) {
     return (
@@ -1882,11 +2003,15 @@ export class PiHost {
     });
   }
   private superseded(s: StoredSession, r: Runner, req: Pending) {
-    return s.kind === 'chat' && req.kind === 'approval' && (req.revision ?? 0) !== r.revision;
+    return (req.revision ?? 0) !== r.revision && (
+      ((s.kind === 'chat' || this.extension.coordinated?.(s)) && req.kind === 'approval') ||
+      (s.kind === 'task' && req.kind === 'question' && req.tool === 'ask_user' && this.extension.managed?.(s))
+    );
   }
   private withdraw(s: StoredSession, r: Runner, req: Pending) {
     const failure = new ToolFailure(
-      '此审批已被用户的新指令替代，原操作未获批准。请根据纠偏指令重新拟定。',
+      req.kind === 'question' ? '任务收到用户对当前轮的新消息，旧问题已经失效。请结合新消息继续。'
+        : '此审批已被用户的新指令替代，原操作未获批准。请根据纠偏指令重新拟定。',
       'superseded',
     );
     this.resolveRequest(s, r, req, false, 'superseded', failure);
@@ -1898,6 +2023,7 @@ export class PiHost {
     value: boolean | string,
     actor: string,
     withdrawn?: ToolFailure,
+    acknowledge = false,
   ) {
     // A decision is committed once, before allowing execution. The stale response uses
     // its own request id and can neither approve nor replace a later proposal.
@@ -1925,6 +2051,7 @@ export class PiHost {
         error: withdrawn?.message,
         outcome: withdrawn ? 'superseded' : undefined,
         confirmedBy: value === true && (actor === 'user' || actor === 'manager') ? actor : undefined,
+        ...(acknowledge && { acknowledge: true as const }),
       });
     this.event(s, 'answer', req);
   }
@@ -1993,6 +2120,7 @@ export class PiHost {
     r.resumingEntry = scope.entryId;
     r.userRequestId = scope.userRequestId;
     r.userText = scope.userText;
+    r.userEntryId = s.kind === 'assistant' && scope.userRequestId ? scope.entryId : undefined;
     // Consume before IPC so a crash never results in an automatic replay.
     s.quota = s.quotaScope = undefined;
     s.error = undefined;
@@ -2057,6 +2185,7 @@ export class PiHost {
   }
   async fork(id: string, entryId?: string, side = false) {
     const s = this.catalog.get(id);
+    if (s.projectDiagnosis) throw Error('只读排查会话不能衍生执行会话。');
     if (this.editing.has(id)) throw Error('请等待编辑分支创建完成');
     if (!s.file) throw Error('还没有可以复制的历史');
     if (active(s)) {
@@ -2073,6 +2202,8 @@ export class PiHost {
       agent: s.agent,
     });
     this.inheritAgentMode(s, branch);
+    const forkRoles = copyRoleHistory(s.roleHistory);
+    if (forkRoles) branch.roleHistory = forkRoles;
     if (s.priorEntryIds?.length) branch.priorEntryIds = [...s.priorEntryIds];
     const token = randomUUID(),
       targetDir = this.catalog.dir(branch.id);
@@ -2499,6 +2630,8 @@ export class PiHost {
       agent: s.agent,
     });
     this.inheritAgentMode(s, branch);
+    const branchRoles = copyRoleHistory(s.roleHistory);
+    if (branchRoles) branch.roleHistory = branchRoles;
     if (s.priorEntryIds?.length) branch.priorEntryIds = [...s.priorEntryIds];
     this.editing.add(id);
     branch.advisorProfileId = s.advisorProfileId;
@@ -2719,6 +2852,115 @@ export class PiHost {
       r.reloadingInstructions = false;
       this.changed(s.id);
     }
+  }
+  private lastMessageEntryId(s: StoredSession): string | undefined {
+    if (!s.file) return undefined;
+    if (!s.piSessionId) throw Error('缺少原始会话标识');
+    const { branch } = readTranscript(
+      s.file,
+      this.catalog.dir(s.id),
+      this.transcriptWorkspace(s),
+      s.piSessionId,
+    );
+    const internal = this.catalog.eventIds(s.id);
+    let anchor: string | undefined;
+    for (const entry of branch) {
+      if (entry.type === 'message' && !internal.has(entry.id) && displayMessage(entry)) anchor = entry.id;
+    }
+    return anchor;
+  }
+  /** Change the main Agent of an idle ordinary root chat. Only takes effect on the next turn. */
+  async setSessionRole(id: string, agentId: string) {
+    this.ensureOpen();
+    if (typeof id !== 'string' || !id) throw Error('会话标识无效');
+    if (typeof agentId !== 'string' || !agentId) throw Error('请选择角色');
+    const s = this.catalog.get(id);
+    const runner = this.live.get(id);
+    if (
+      s.kind !== 'chat' ||
+      s.parentId ||
+      s.taskId ||
+      s.takeover ||
+      s.isChild ||
+      s.managed ||
+      s.delegationRoot ||
+      s.archived ||
+      this.extension.managed?.(s) ||
+      this.extension.isDelegatedChild?.(s)
+    )
+      throw Error('仅可为本人可编辑的普通会话更换主 Agent');
+    if (
+      s.status !== 'idle' ||
+      s.quota ||
+      s.goal?.status === 'active' ||
+      this.editing.has(id) ||
+      this.retiring.has(id) ||
+      this.handoffJobs.has(id) ||
+      this.jobs.active(id) ||
+      this.extension.quotaEligible?.(s) === false ||
+      this.catalog.queue(id).length ||
+      this.catalog.unresolved(id).length ||
+      (runner &&
+        (!runner.ready ||
+          runner.stopping ||
+          runner.compacting ||
+          runner.switching ||
+          runner.reloadingInstructions ||
+          runner.pending.size ||
+          runner.remotes.size ||
+          runner.callbacks.size ||
+          runner.outgoing.length))
+    )
+      throw Error('请在会话空闲、没有待处理操作或子任务时更换主 Agent');
+    const settings = this.config.get();
+    const agent = resolveAgentProfile(settings, agentId);
+    const profile = settings.profiles.find((p) => (agent.profileId ? p.id === agent.profileId : p.active));
+    if (!agentModelAvailable(profile) || profile.unlocking)
+      throw Error('Agent 的模型不可用，请配置、测试或解锁模型');
+    const choice = agent.choice;
+    const modelConfig = sessionMode(this.config.model(profile.id), choice);
+    if (modelConfig.model !== profile.model) throw Error('模型绑定不一致');
+    const sameRole =
+      !!s.agent &&
+      s.agent.id === agent.id &&
+      s.agent.name === agent.name &&
+      s.agent.prompt === agent.prompt &&
+      (s.agent.profileId ?? undefined) === (agent.profileId ?? undefined) &&
+      (s.agent.choice ?? undefined) === (agent.choice ?? undefined);
+    const sameModel =
+      s.profileId === profile.id &&
+      s.model === profile.model &&
+      (s.thinkingChoice || undefined) === (choice || undefined);
+    if (sameRole && sameModel) return;
+    const from = s.agent ? { id: s.agent.id, name: s.agent.name } : undefined;
+    const to = { id: agent.id, name: agent.name };
+    let boundary: RoleBoundary | undefined;
+    if (!from || from.id !== to.id || from.name !== to.name) {
+      const entryId = this.lastMessageEntryId(s);
+      boundary = { at: Date.now(), ...(entryId !== undefined && { entryId }), ...(from && { from }), to };
+    }
+    const before = {
+      agent: s.agent,
+      roleHistory: s.roleHistory,
+      profileId: s.profileId,
+      model: s.model,
+      thinkingChoice: s.thinkingChoice,
+    };
+    if (boundary) s.roleHistory = [...(s.roleHistory ?? []), boundary];
+    s.agent = { ...agent };
+    s.profileId = profile.id;
+    s.model = profile.model;
+    s.thinkingChoice = choice;
+    try {
+      this.save(s);
+    } catch (error) {
+      Object.assign(s, before);
+      throw error;
+    }
+    this.handoffPreviews.delete(s.id);
+    // The next turn must build a fresh worker so the new role's work instructions and
+    // model/thinking choice replace the cached system prompt and runtime configuration.
+    await this.release(s.id);
   }
   async setThinking(id: string, profileId: string, choice: string) {
     const session = this.catalog.get(id);

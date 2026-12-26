@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 
@@ -188,7 +188,9 @@ export async function fixture(reply, expectedModel = model, suggest = () => '{"s
 }
 
 /** Reopening always uses these same synthetic directories. No inherited environment or user profile. */
-export async function isolatedApp(endpoint, executablePath, { environmentModel = true, live = false, hidden = false } = {}) {
+export async function isolatedApp(endpoint, executablePath = process.env.FRIEND_TEST_CANDIDATE, {
+  environmentModel = true, live = false, hidden = false, profileName = 'data',
+} = {}) {
   if (
     live &&
     (!process.argv.includes('--live') ||
@@ -198,11 +200,14 @@ export async function isolatedApp(endpoint, executablePath, { environmentModel =
   )
     throw Error('请显式指定 --live 并提供独立测试模型的环境变量。');
   if (executablePath && !isAbsolute(executablePath)) throw new Error('已打包 App 路径必须为绝对路径');
+  if (executablePath && /^Friend-Pi-[a-z0-9-]+$/i.test(basename(executablePath)))
+    profileName = basename(executablePath);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9-]{0,79}$/.test(profileName)) throw new Error('测试资料目录名称无效');
   if (!existsSync(executablePath ?? devMain))
     throw new Error(`缺少 Pi 桌面构建：${executablePath ?? devMain}`);
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-pi-desktop-')));
   const home = join(root, 'home');
-  const data = join(root, 'data');
+  const data = join(root, profileName);
   const userData = join(root, 'chromium');
   const workspace = join(root, 'workspace');
   const xdgConfig = join(root, 'config');
@@ -267,6 +272,19 @@ export async function isolatedApp(endpoint, executablePath, { environmentModel =
     launchMarks.firstWindowAt = Date.now();
     const profile = await app.evaluate(({ app }) => app.getPath('userData'));
     assert.ok(within(root, profile), '桌面必须使用隔离 Chromium 配置：' + profile);
+    assert.equal(profile, data, 'Friend 必须使用指定的隔离资料目录');
+    if (executablePath) {
+      const identity=await app.evaluate(({app})=>({executable:app.getPath('exe'),packaged:app.isPackaged,name:app.getName()}));
+      assert.equal(realpathSync.native(identity.executable),realpathSync.native(executablePath));
+      if (profileName.startsWith('Friend-Pi-')) {
+        assert.equal(identity.packaged,true);
+        assert.equal(identity.name,profileName);
+        assert.equal(profile,data);
+      }
+      launchMarks.identity=identity;
+      if (process.env.FRIEND_TEST_CANDIDATE)
+        console.log(JSON.stringify({electronLaunch:identity,isolated:true}));
+    }
     launchMarks.profileCheckedAt = Date.now();
     page.setDefaultTimeout(12_000);
     return { app, page, launchMarks };

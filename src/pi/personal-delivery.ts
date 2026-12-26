@@ -1,0 +1,196 @@
+import { randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import type { DeliverySource } from './delivery';
+import { safeReadTargetPath, type Message, type Task } from './shared';
+
+export type PersonalTurnKind = 'user' | 'coordination';
+export type PersonalTurn = { requestId: string; kind: PersonalTurnKind };
+
+type PersonalDeliveryEffect = { path: string; kind: 'write' | 'remove' };
+
+export interface PersonalDeliveryItem {
+  taskId: string;
+  matterId: string;
+  sessionId: string;
+  runId: string;
+  title: string;
+  // Stored reports created before failed outcomes implicitly record a successful review.
+  status?: 'done' | 'failed';
+  summary: string;
+  effects?: PersonalDeliveryEffect[];
+  /** Frozen at publication. Changes to the task or a later rework cannot relabel this report. */
+  delivery?: {
+    id: string;
+    version: number;
+    role: 'build' | 'check';
+    required: string[];
+    excluded: string[];
+    priority: string[];
+    retained: number;
+    verified?: {files:number;tests:number;pages:number;footers:number[]};
+  };
+  files: Task['files'];
+  readSources: DeliverySource[];
+}
+
+export interface PersonalDeliveryReport {
+  id: string;
+  delegationId: string;
+  at: number;
+  items: PersonalDeliveryItem[];
+}
+
+export type PersonalDeliveryOutcome = 'done' | 'partial' | 'failed';
+
+export function personalDeliveryOutcome(report: PersonalDeliveryReport): PersonalDeliveryOutcome {
+  const failed = report.items.filter((item) => item.status === 'failed').length;
+  return failed === 0 ? 'done' : failed === report.items.length ? 'failed' : 'partial';
+}
+
+/** Summaries can't establish an effect. Use only confirmed tool writes or integrated changes. */
+export function confirmedDeliveryEffects(messages: readonly Message[]) {
+  const effects = new Map<string, PersonalDeliveryEffect>();
+  for (const message of messages) {
+    if (message.role !== 'tool' || message.running || message.error || message.priorWorkspace) continue;
+    if (message.applied && safeReadTargetPath(message.file))
+      effects.set(message.file, { path: message.file, kind: 'write' });
+    if (message.projectChange?.status === 'integrated') for (const change of message.projectChange.changes) {
+      if (safeReadTargetPath(change.path))
+        effects.set(change.path, { path: change.path, kind: change.after === null ? 'remove' : 'write' });
+    }
+  }
+  return [...effects.values()].slice(-16);
+}
+
+export interface PersonalFeedback {
+  quietRequests: ReadonlySet<string>;
+  reports: PersonalDeliveryReport[];
+}
+
+export class PersonalDeliveryStore {
+  constructor(private readonly db: DatabaseSync) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS pi_personal_quiet_turns(
+        owner TEXT NOT NULL, request TEXT NOT NULL, PRIMARY KEY(owner,request)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS pi_personal_delivery_reports(
+        owner TEXT NOT NULL, delegation TEXT NOT NULL, data TEXT NOT NULL,
+        PRIMARY KEY(owner,delegation)
+      ) STRICT;
+      CREATE TRIGGER IF NOT EXISTS clear_personal_delivery AFTER DELETE ON sessions BEGIN
+        DELETE FROM pi_personal_quiet_turns WHERE owner=OLD.id;
+        DELETE FROM pi_personal_delivery_reports WHERE owner=OLD.id;
+      END;
+    `);
+  }
+
+  quiet(owner: string, request: string) {
+    this.db.prepare('INSERT OR IGNORE INTO pi_personal_quiet_turns VALUES(?,?)').run(owner, request);
+  }
+
+  hasReport(owner: string, delegation: string) {
+    return !!this.db.prepare(
+      'SELECT 1 FROM pi_personal_delivery_reports WHERE owner=? AND delegation=?',
+    ).get(owner, delegation);
+  }
+
+  publish(owner: string, delegationId: string, at: number, items: PersonalDeliveryItem[]) {
+    const report: PersonalDeliveryReport = { id: 'delivery-report-' + randomUUID(), delegationId, at, items };
+    return this.db.prepare('INSERT OR IGNORE INTO pi_personal_delivery_reports VALUES(?,?,?)')
+      .run(owner, delegationId, JSON.stringify(report)).changes === 1;
+  }
+
+  reports(owner: string): PersonalDeliveryReport[] {
+    return this.db.prepare('SELECT data FROM pi_personal_delivery_reports WHERE owner=? ORDER BY rowid')
+      .all(owner).map((row) => JSON.parse(String(row.data)) as PersonalDeliveryReport);
+  }
+
+  feedback(owner: string): PersonalFeedback {
+    return {
+      quietRequests: new Set(this.db.prepare('SELECT request FROM pi_personal_quiet_turns WHERE owner=?')
+        .all(owner).map((row) => String(row.request))),
+      reports: this.reports(owner),
+    };
+  }
+}
+
+function pairSummary(report: PersonalDeliveryReport) {
+  const first = report.items.find((item) => item.delivery?.role === 'build');
+  const plan = first?.delivery;
+  if (!plan || report.items.length !== 2 || report.items.some((item) =>
+      item.delivery?.id !== plan.id || item.delivery.version !== plan.version)) return;
+  const outcome = personalDeliveryOutcome(report);
+  const names = plan.required.join('、');
+  const introduction = outcome === 'done'
+    ? '第 ' + plan.version + ' 版已交付 ' + names + '，独立核验通过。'
+    : outcome === 'failed' ? '本次交付未完成。' : '本次交付部分完成。';
+  const details = [...new Set(report.items.map((item) => item.summary.trim()).filter(Boolean))];
+  const facts = plan.verified;
+  const files = report.items.flatMap((item) => item.effects ?? []);
+  const effects = [...new Set(files.map((item) => (item.kind === 'remove' ? '已移除 ' : '已写入 ') + item.path))];
+  return [
+    introduction,
+    outcome === 'done' && plan.priority.length && '已优先交付 ' + plan.priority.join('、') + '，其余项目已一并核验。',
+    plan.excluded.length && '本次不交付 ' + plan.excluded.join('、') + '。' +
+      (plan.retained ? '任务面板保留了 ' + plan.retained + ' 份副本。' : ''),
+    details.join('\n'),
+    outcome === 'done' && facts && [
+      facts.files + ' 份文件',
+      facts.tests + ' 条独立核验记录',
+      facts.pages && 'PDF 共 ' + facts.pages + ' 页',
+      facts.footers.length && '第 ' + facts.footers.join('、') + ' 页页脚已核对',
+    ].filter(Boolean).join(' · '),
+    effects.length && '已确认的文件变动\n' + effects.join('\n'),
+  ].filter(Boolean).join('\n\n');
+}
+
+function reportMessage(report: PersonalDeliveryReport): Message {
+  const outcome = personalDeliveryOutcome(report);
+  const heading = {
+    done: '已完成并核对本次交付。',
+    partial: '本次交付部分完成。',
+    failed: '本次交付未完成。',
+  }[outcome];
+  const summaries = report.items.map((item) => {
+    if (item.status !== 'failed') return item.title + '\n\n' + item.summary;
+    const effects = item.effects ?? [];
+    const paths = effects.map(({ path, kind }) => '    ' + (kind === 'remove' ? '已移除 ' : '已写入 ') + path);
+    return [
+      item.title + ' · 未通过',
+      item.summary,
+      ...(paths.length ? ['已确认的文件变动', paths.join('\n')] : []),
+    ].join('\n\n');
+  });
+  return {
+    id: report.id,
+    at: report.at,
+    role: 'assistant',
+    text: pairSummary(report) ?? (heading + '\n\n' + summaries.join('\n\n')),
+    finalAnswer: true,
+    personalDelivery: report,
+  };
+}
+
+/** Pi turns remain intact on disk. The chat has its own view over those turns and the delivery receipts. */
+export function personalConversation(messages: Message[], feedback: PersonalFeedback, bufferedEntry?: string) {
+  const visible: Message[] = [];
+  let quiet = false;
+  let background = false;
+  let buffered = false;
+  for (const message of messages) {
+    if (message.role === 'user') {
+      const { personalTurn, ...user } = message;
+      background = personalTurn?.kind === 'coordination';
+      quiet = background || (!!personalTurn && feedback.quietRequests.has(personalTurn.requestId));
+      buffered = message.id === bufferedEntry;
+      if (!background) visible.push(personalTurn ? user : message);
+    } else if (!quiet && !buffered) visible.push(message);
+  }
+  for (const report of feedback.reports) {
+    const index = visible.findIndex((message) => message.at > report.at);
+    const row = reportMessage(report);
+    if (index < 0) visible.push(row);
+    else visible.splice(index, 0, row);
+  }
+  return { messages: visible, quiet, background };
+}

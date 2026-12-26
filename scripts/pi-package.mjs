@@ -1,8 +1,8 @@
 import { packager } from '@electron/packager';
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { packageIdentity, parsePackageOptions } from './pi-package-config.mjs';
 import {
   copyLicenses,
   copyRuntime,
@@ -11,23 +11,53 @@ import {
   sha256,
   verifySource,
 } from './pi-runtime.mjs';
-import { signBundle } from './pi-sign.mjs';
+import { signAdHoc, signBundle } from './pi-sign.mjs';
 
 if (process.platform !== 'darwin') throw new Error('Friend currently packages for macOS.');
 const root = resolve(import.meta.dirname, '..');
-const dist = join(root, 'dist-pi');
-const out = join(root, 'out-pi');
-const product = 'Friend';
-const bundleId = 'dev.friend.desktop.pi';
+const options = parsePackageOptions(process.argv.slice(2));
+const candidate = options.candidate !== undefined;
+const { productName: product, bundleId } = packageIdentity(options.candidate);
+const out = options.out ? resolve(options.out) : join(root, 'out-pi');
+const computerName = product + ' Computer Use';
+const computerId = bundleId + '.computer-use';
+const entry = computerName + '.app';
+const candidateDestination = join(out, `${product}-darwin-${process.arch}`);
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-const build = JSON.parse(await readFile(join(dist, 'build-info.json'), 'utf8'));
-await verifySource(root, build);
-const closure = await runtimeClosure(root, externalPackages(build));
-console.log(`Friend: packaging ${closure.size} runtime packages (source SHA-256 ${build.sourceSha256})`);
-const staging = await mkdtemp(join(tmpdir(), 'friend-pi-package-'));
+if (candidate) {
+  try {
+    await lstat(candidateDestination);
+    throw new Error('Candidate already exists: ' + candidateDestination);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+}
 await mkdir(out, { recursive: true });
-const output = await mkdtemp(join(out, '.candidate-'));
+const work = await mkdtemp(join(out, '.package-'));
+const staging = join(work, 'app-stage');
+const output = join(work, 'packager');
 try {
+  if (candidate) {
+    const temp = join(work, 'tmp');
+    await mkdir(temp);
+    execFileSync(process.execPath, [
+      join(root, 'scripts/pi-build.mjs'), '--candidate', options.candidate, '--work', work,
+    ], {
+      cwd: root,
+      env: { ...process.env, TMPDIR: temp, GIT_OPTIONAL_LOCKS: '0' },
+      stdio: 'inherit',
+    });
+    console.log(`${product}: candidate signing mode ${options.sign}`);
+  }
+  const signing = candidate ? { mode: options.sign, work } : {};
+  const dist = join(candidate ? work : root, 'dist-pi');
+  const build = JSON.parse(await readFile(join(dist, 'build-info.json'), 'utf8'));
+  if (build.productName !== product || (candidate && build.bundleId !== bundleId)) {
+    throw new Error('Pi build manifest does not match the requested package identity.');
+  }
+  await verifySource(root, build);
+  const closure = await runtimeClosure(root, externalPackages(build));
+  console.log(`${product}: packaging ${closure.size} runtime packages (source SHA-256 ${build.sourceSha256})`);
   for (const name of [
     'main.cjs',
     'preload.cjs',
@@ -35,6 +65,7 @@ try {
     'capability-worker.mjs',
     'voice-worker.mjs',
     'doro-window',
+    'Freefall-LICENSE.txt',
     'doro-voice',
     'doro-ocr',
     'openai-completions.mjs',
@@ -56,7 +87,6 @@ try {
     });
   }
   // LaunchServices gives computer control a distinct, stable permission identity.
-  const entry = 'Friend Computer Use.app';
   const distStage = join(staging, 'dist-pi'),
     app = join(distStage, entry),
     contents = join(app, 'Contents');
@@ -68,10 +98,10 @@ try {
     join(contents, 'Info.plist'),
     `<?xml version="1.0" encoding="UTF-8"?>
     <plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>dev.friend.desktop.pi.computer-use</string>
+    <key>CFBundleIdentifier</key><string>${computerId}</string>
     <key>CFBundleExecutable</key><string>FriendComputerUse</string>
-    <key>CFBundleName</key><string>Friend Computer Use</string>
-    <key>CFBundleDisplayName</key><string>Friend Computer Use</string>
+    <key>CFBundleName</key><string>${computerName}</string>
+    <key>CFBundleDisplayName</key><string>${computerName}</string>
     <key>CFBundleIconFile</key><string>ComputerUse.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -80,7 +110,7 @@ try {
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     </dict></plist>`,
   );
-  await signBundle(app, true);
+  await signBundle(app, { ...signing, computer: true, identifier: computerId });
   delete build.files['doro-window'];
   for (const file of [
     'MacOS/FriendComputerUse',
@@ -89,6 +119,16 @@ try {
     '_CodeSignature/CodeResources',
   ]) {
     build.files[entry + '/Contents/' + file] = sha256(await readFile(join(contents, file)));
+  }
+  if (candidate) {
+    build.signingMode = options.sign;
+    for (const name of ['doro-voice', 'doro-ocr']) {
+      const file = join(distStage, name);
+      const identifier = bundleId + '.' + name;
+      signAdHoc(file, identifier);
+      execFileSync('/usr/bin/codesign', ['--verify', '--strict', '-R', `=identifier "${identifier}"`, file]);
+      build.files[name] = sha256(await readFile(file));
+    }
   }
   build.runtimePackages = Object.fromEntries(
     [...closure].map(([location, info]) => [location, info.version]),
@@ -101,7 +141,7 @@ try {
     join(staging, 'package.json'),
     JSON.stringify(
       {
-        name: manifest.name,
+        name: candidate ? product.toLowerCase() : manifest.name,
         productName: product,
         version: manifest.version,
         main: 'dist-pi/main.cjs',
@@ -111,6 +151,18 @@ try {
       2,
     ),
   );
+  const electronVersion = manifest.devDependencies.electron;
+  if (candidate) {
+    // Reuse the npm-installed Electron without fetching or modifying the source distribution.
+    const electron = join(root, 'node_modules', 'electron', 'dist');
+    if ((await readFile(join(electron, 'version'), 'utf8')).trim() !== electronVersion) {
+      throw new Error('Installed Electron must match the version pinned in package.json.');
+    }
+    execFileSync('/usr/bin/zip', [
+      '-0qry', join(work, `electron-v${electronVersion}-darwin-${process.arch}.zip`),
+      'Electron.app', 'LICENSE', 'LICENSES.chromium.html', 'version',
+    ], { cwd: electron, stdio: 'inherit' });
+  }
   const bundles = await packager({
     dir: staging,
     out: output,
@@ -119,14 +171,16 @@ try {
     platform: 'darwin',
     arch: process.arch,
     appBundleId: bundleId,
-    electronVersion: manifest.devDependencies.electron,
+    electronVersion,
     appVersion: manifest.version,
     appCategoryType: 'public.app-category.developer-tools',
     icon: join(root, 'build/icon.icns'),
     asar: false,
     prune: false,
     overwrite: true,
+    ...(candidate ? { electronZipDir: work, tmpdir: work } : {}),
   });
+  if (bundles.length !== 1) throw new Error('Expected exactly one macOS package from Electron Packager.');
   for (const directory of bundles) {
     const path = join(directory, product + '.app');
     const resources = join(path, 'Contents', 'Resources', 'app');
@@ -150,16 +204,33 @@ try {
         description,
         join(path, 'Contents', 'Info.plist'),
       ]);
-    await signBundle(path);
+    await signBundle(path, { ...signing, identifier: bundleId });
     const computer = join(resources, 'dist-pi', entry);
-    execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', computer]);
+    execFileSync('/usr/bin/codesign', [
+      '--verify', '--deep', '--strict', '-R', `=identifier "${computerId}"`, computer,
+    ]);
     for (const [name, digest] of Object.entries(build.files)) {
       if (sha256(await readFile(join(resources, 'dist-pi', name))) !== digest)
         throw Error('签名后文件变化 ' + name);
     }
     const destination = join(out, basename(directory));
+    if (candidate) {
+      // Reserve the destination exclusively and make the verified app visible last.
+      await mkdir(destination, { mode: 0o700 });
+      try {
+        for (const name of await readdir(directory)) {
+          if (name !== basename(path)) await rename(join(directory, name), join(destination, name));
+        }
+        await rename(path, join(destination, basename(path)));
+      } catch (error) {
+        await rm(destination, { recursive: true, force: true });
+        throw error;
+      }
+      console.log(join(destination, product + '.app'));
+      continue;
+    }
     // Only replace a previous Pi package after the new candidate has passed signature verification.
-    const backup = join(output, 'previous');
+    const backup = join(work, 'previous');
     let replaced = false;
     try {
       try {
@@ -176,8 +247,5 @@ try {
     console.log(join(destination, product + '.app'));
   }
 } finally {
-  await Promise.all([
-    rm(staging, { recursive: true, force: true }),
-    rm(output, { recursive: true, force: true }),
-  ]);
+  await rm(work, { recursive: true, force: true });
 }

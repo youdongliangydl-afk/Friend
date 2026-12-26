@@ -1,0 +1,361 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { PiCatalog } from './catalog';
+import type { PersonalBoardItem } from './personal-board-contract';
+import {
+  collaborationKinds,
+  collaborationLayouts,
+  type CollaborationKind,
+  type CollaborationLayout,
+  type CollaborationRecall,
+  type CollaborationRequest,
+  type CollaborationSource,
+  type CollaborationTemplate,
+  type CollaborationView,
+} from './personal-collaboration-contract';
+
+type LiveSource = Omit<CollaborationSource, 'token'> & {
+  projectVersion: string;
+  deliveryId?: string;
+};
+type AuthorizedSource = LiveSource & { token: string };
+export interface CollaborationProjection {
+  items: readonly PersonalBoardItem[];
+  sources: readonly LiveSource[];
+  deliveryStates?: ReadonlyMap<string, unknown>;
+  /** Exact paths from the current read scope and their checked directory identities. */
+  projects: ReadonlyMap<string, string>;
+}
+interface CollaborationHost {
+  project(ownerId: string): CollaborationProjection;
+  changed(): void;
+  now?: () => number;
+}
+export interface CollaborationTurn {
+  requestId: string | undefined;
+  workspace?: string;
+  matterId?: string;
+}
+type Preference = {
+  id: string;
+  project: string;
+  project_version: string;
+  source_matter: string;
+  source_task: string;
+  source_session: string;
+  source_run: string;
+  delivery_stamp: string | null;
+  revision: number;
+  enabled: number;
+  kind: CollaborationKind;
+  layout: CollaborationLayout;
+  verify: number;
+  read_request: string | null;
+  read_matter: string | null;
+  read_at: number | null;
+};
+const fields = {
+  read: [],
+  markSeen: ['token'],
+  create: ['sourceTaskId', 'sourceRunId', 'sourceToken', 'kind', 'layout', 'verify'],
+  edit: ['id', 'revision', 'layout', 'verify'],
+  setEnabled: ['id', 'revision', 'enabled'],
+} as const;
+const sections: Record<CollaborationLayout, Record<CollaborationKind, string[]>> = {
+  'summary-first': {
+    report: ['结论', '进展', '风险与后续'],
+    research: ['结论', '主要依据', '限制与待核实项'],
+    testing: ['结果', '覆盖范围', '失败与缺口'],
+  },
+  chronological: {
+    report: ['时间与进展', '当前结论', '下一步'],
+    research: ['问题', '调查过程', '结果'],
+    testing: ['准备', '执行步骤', '测试结果'],
+  },
+  table: {
+    report: ['事项', '变化', '当前状态', '下一步'],
+    research: ['问题', '发现', '依据', '待核实项'],
+    testing: ['用例', '预期', '实际', '结论'],
+  },
+};
+const evidenceSteps = ['核对本次实际产物与当前要求', '检查证据版本并标出未核实项'];
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const idOk = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\s\x00-\x1f\x7f]/.test(value);
+const hasKey = <T extends object>(dict: T, key: unknown): key is keyof T =>
+  typeof key === 'string' && Object.hasOwn(dict, key);
+
+function requestOf(raw: unknown): CollaborationRequest {
+  const invalid = (): never => { throw Error('长期协作请求无效，请刷新后重试。'); };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return invalid();
+  const record = raw as Record<string, unknown>;
+  if (!hasKey(fields, record.op) || !idOk(record.ownerId)) return invalid();
+  const keys: string[] = ['op', 'ownerId', ...fields[record.op]];
+  if (Object.keys(record).length !== keys.length || keys.some((key) => !Object.hasOwn(record, key))) return invalid();
+  if ('token' in record && (typeof record.token !== 'string' || !/^[a-f0-9]{64}$/.test(record.token))) return invalid();
+  if ('sourceTaskId' in record && (
+    !idOk(record.sourceTaskId) || !idOk(record.sourceRunId) || !hasKey(collaborationKinds, record.kind) ||
+    typeof record.sourceToken !== 'string' || !/^[a-f0-9]{64}$/.test(record.sourceToken)
+  ))
+    return invalid();
+  if ('id' in record && (!idOk(record.id) || typeof record.revision !== 'number' || !Number.isSafeInteger(record.revision) || record.revision < 1))
+    return invalid();
+  if ('layout' in record && (!hasKey(collaborationLayouts, record.layout) || typeof record.verify !== 'boolean'))
+    return invalid();
+  if ('enabled' in record && typeof record.enabled !== 'boolean') return invalid();
+  return raw as CollaborationRequest;
+}
+
+function sourceKey(taskId: string, runId: string) {
+  return JSON.stringify([taskId, runId]);
+}
+
+function publicSource({ projectVersion: _, deliveryId: _delivery, ...source }: AuthorizedSource): CollaborationSource {
+  return source;
+}
+
+function deliveryStamp(source: LiveSource) {
+  return source.deliveryId ? digest([source.deliveryId, source.deliveryVersion]) : null;
+}
+
+function fingerprints(live: CollaborationProjection) {
+  return new Map(live.items.map(({ id, ...item }) => {
+    const delivery = live.deliveryStates?.get(id);
+    return [id, digest(delivery === undefined ? item : [item, delivery])];
+  }));
+}
+
+/** Local preferences and seen markers. Every access is rechecked against live source authority. */
+export class PersonalCollaborationService {
+  private readonly db;
+  private readonly now: () => number;
+
+  constructor(private readonly catalog: PiCatalog, private readonly host: CollaborationHost) {
+    this.db = catalog.db;
+    this.now = host.now ?? Date.now;
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS pi_collaboration_preferences(
+        owner TEXT NOT NULL,
+        id TEXT NOT NULL,
+        project TEXT NOT NULL,
+        project_version TEXT NOT NULL,
+        source_matter TEXT NOT NULL,
+        source_task TEXT NOT NULL,
+        source_session TEXT NOT NULL,
+        source_run TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        enabled INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        layout TEXT NOT NULL,
+        verify INTEGER NOT NULL,
+        read_request TEXT,
+        read_matter TEXT,
+        read_at INTEGER,
+        delivery_stamp TEXT,
+        PRIMARY KEY(owner,id),
+        UNIQUE(owner,project,kind)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS pi_collaboration_seen(
+        owner TEXT PRIMARY KEY,
+        version INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        items TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS pi_collaboration_source_generation(
+        kind TEXT NOT NULL,
+        id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY(kind,id)
+      ) STRICT;
+    `);
+    const columns = this.db.prepare('PRAGMA table_info(pi_collaboration_preferences)').all();
+    if (!columns.some((column) => column.name === 'delivery_stamp'))
+      this.db.exec('ALTER TABLE pi_collaboration_preferences ADD COLUMN delivery_stamp TEXT');
+  }
+
+  /** Must run before changing LocalReviewStore's authorization, including restoring scope. */
+  revokeScope(ownerId: string, scope: { workspace: string } | { sessionId: string }) {
+    const project = 'workspace' in scope;
+    const key = project ? scope.workspace : scope.sessionId;
+    this.catalog.atomic(() => {
+      const column = project ? 'project' : 'source_session';
+      this.db.prepare(`DELETE FROM pi_collaboration_preferences WHERE owner=? AND ${column}=?`).run(ownerId, key);
+      this.db.prepare(`
+        INSERT INTO pi_collaboration_source_generation VALUES(?,?,1)
+        ON CONFLICT(kind,id) DO UPDATE SET version=version+1
+      `).run(project ? 'project' : 'exclusion', JSON.stringify([ownerId, key]));
+    });
+  }
+
+  handle(raw: unknown): CollaborationView {
+    const request = requestOf(raw);
+    const live = this.host.project(request.ownerId);
+    const sources = this.bySource(request.ownerId, live);
+    // Retire a source observed missing even when the requested stale mutation then fails.
+    const existing = this.catalog.atomic(() => this.preferences(request.ownerId, sources));
+    const result = this.catalog.atomic(() => {
+      const before = this.view(request.ownerId, live, sources, existing);
+      if (request.op === 'read') return before;
+      if (request.op === 'markSeen') {
+        if (request.token !== before.token) throw Error('事项已变化，请刷新后再标记已查看。');
+        this.db.prepare(`
+          INSERT INTO pi_collaboration_seen VALUES(?,1,?,?)
+          ON CONFLICT(owner) DO UPDATE SET version=version+1, at=excluded.at, items=excluded.items
+        `).run(request.ownerId, this.now(), JSON.stringify([...fingerprints(live)]));
+      } else if (request.op === 'create') {
+        const source = sources.get(sourceKey(request.sourceTaskId, request.sourceRunId));
+        if (!source || source.token !== request.sourceToken)
+          throw Error('来源已变化，请重新选择可见且已完成的事项。');
+        if (existing.some((row) => row.project === source.workspace && row.kind === request.kind))
+          throw Error('该项目已有此类范本，请在原范本上修改。');
+        this.db.prepare(`
+          INSERT INTO pi_collaboration_preferences(
+            owner,id,project,project_version,source_matter,source_task,source_session,source_run,
+            revision,enabled,kind,layout,verify,delivery_stamp
+          ) VALUES(?,?,?,?,?,?,?,?,1,1,?,?,?,?)
+        `).run(
+          request.ownerId, randomUUID(), source.workspace, source.projectVersion, source.matterId,
+          source.taskId, source.sessionId, source.runId, request.kind, request.layout, Number(request.verify),
+          deliveryStamp(source),
+        );
+      } else {
+        const row = existing.find((preference) => preference.id === request.id);
+        if (!row || row.revision !== request.revision) throw Error('范本已变化，请刷新后重试。');
+        if (request.op === 'edit') {
+          this.db.prepare(`
+            UPDATE pi_collaboration_preferences SET layout=?,verify=?,revision=revision+1,
+              read_request=NULL,read_matter=NULL,read_at=NULL WHERE owner=? AND id=?
+          `).run(request.layout, Number(request.verify), request.ownerId, row.id);
+        } else {
+          this.db.prepare(`
+            UPDATE pi_collaboration_preferences SET enabled=?,revision=revision+1
+            WHERE owner=? AND id=?
+          `).run(Number(request.enabled), request.ownerId, row.id);
+        }
+      }
+      return this.view(request.ownerId, live, sources, this.preferences(request.ownerId, sources));
+    });
+    if (request.op !== 'read') this.host.changed();
+    return result;
+  }
+
+  recall(ownerId: string, turn: CollaborationTurn, raw: Record<string, unknown>): CollaborationRecall {
+    if (Object.keys(raw).length !== 1 || !hasKey(collaborationKinds, raw.kind))
+      throw Error('范本查询只接受当前任务类型。');
+    const kind = raw.kind;
+    const { workspace, requestId, matterId } = turn;
+    if (!workspace || !idOk(requestId)) return { found: false } as const;
+    const live = this.host.project(ownerId);
+    const outcome = this.catalog.atomic(() => {
+      const sources = this.bySource(ownerId, live);
+      const row = this.preferences(ownerId, sources).find(
+        (candidate) => candidate.enabled === 1 && candidate.project === workspace && candidate.kind === kind,
+      );
+      if (!row) return { changed: false, result: { found: false } as const };
+      const changed = row.read_request !== requestId;
+      if (changed) {
+        this.db.prepare(`
+          UPDATE pi_collaboration_preferences SET read_request=?,read_matter=?,read_at=?
+          WHERE owner=? AND id=?
+        `).run(requestId, matterId ?? null, this.now(), ownerId, row.id);
+      }
+      return {
+        changed,
+        result: {
+          found: true as const,
+          template: {
+            kind: row.kind,
+            layout: row.layout,
+            sections: sections[row.layout][row.kind],
+            checks: row.verify === 1 ? evidenceSteps : [],
+            sourceMatterId: row.source_matter,
+            reason: '用户为同一项目确认了此任务类型的格式偏好。',
+          },
+        },
+      };
+    });
+    if (outcome.changed) this.host.changed();
+    return outcome.result;
+  }
+
+  private bySource(ownerId: string, live: CollaborationProjection): Map<string, AuthorizedSource> {
+    const generation = this.db.prepare('SELECT version FROM pi_collaboration_source_generation WHERE kind=? AND id=?');
+    const cachedGeneration = new Map<string, number>();
+    const revision = (kind: string, id: string) => {
+      const key = JSON.stringify([kind, id]);
+      let value = cachedGeneration.get(key);
+      if (value === undefined) {
+        value = Number(generation.get(kind, id)?.version ?? 0);
+        cachedGeneration.set(key, value);
+      }
+      return value;
+    };
+    const eligible = new Map<string, AuthorizedSource>();
+    for (const source of live.sources) {
+      if (live.projects.get(source.workspace) !== source.projectVersion) continue;
+      const project = revision('project', JSON.stringify([ownerId, source.workspace]));
+      const excluded = revision('exclusion', JSON.stringify([ownerId, source.sessionId]));
+      const session = revision('session', source.sessionId);
+      const token = digest([
+        ownerId, project, source.taskId, source.runId, source.matterId,
+        source.sessionId, session, excluded, source.workspace, source.projectVersion, deliveryStamp(source),
+      ]);
+      eligible.set(sourceKey(source.taskId, source.runId), { ...source, token });
+    }
+    return eligible;
+  }
+
+  private preferences(ownerId: string, sources: ReadonlyMap<string, AuthorizedSource>): Preference[] {
+    const rows = this.db.prepare(
+      'SELECT * FROM pi_collaboration_preferences WHERE owner=? ORDER BY rowid DESC',
+    ).all(ownerId) as unknown as Preference[];
+    return rows.filter((row) => {
+      const source = sources.get(sourceKey(row.source_task, row.source_run));
+      if (source?.workspace === row.project && source.projectVersion === row.project_version &&
+          source.sessionId === row.source_session && source.matterId === row.source_matter &&
+          deliveryStamp(source) === row.delivery_stamp &&
+          hasKey(collaborationKinds, row.kind) && hasKey(collaborationLayouts, row.layout)) return true;
+      this.db.prepare('DELETE FROM pi_collaboration_preferences WHERE owner=? AND id=?').run(ownerId, row.id);
+      return false;
+    });
+  }
+
+  private view(
+    ownerId: string,
+    live: CollaborationProjection,
+    sources: ReadonlyMap<string, AuthorizedSource>,
+    preferences: readonly Preference[],
+  ): CollaborationView {
+    const seen = this.db.prepare('SELECT version,at,items FROM pi_collaboration_seen WHERE owner=?').get(ownerId);
+    const prior = seen ? new Map<string, string>(JSON.parse(String(seen.items))) : undefined;
+    const items = live.items;
+    const signatures = fingerprints(live);
+    const changes: CollaborationView['changes'] = [];
+    for (const { id, ...item } of items) {
+      if (prior && prior.get(id) !== signatures.get(id)) {
+        const { title, statusLabel } = item;
+        changes.push({ id, title, statusLabel, kind: prior.has(id) ? 'updated' : 'new' });
+      }
+    }
+    return {
+      lastSeen: seen ? Number(seen.at) : null,
+      token: digest([ownerId, seen?.version, [...signatures]]),
+      changes,
+      sources: [...sources.values()].slice(0, 80).map(publicSource),
+      templates: preferences.map((row): CollaborationTemplate => ({
+        id: row.id,
+        revision: row.revision,
+        kind: row.kind,
+        layout: row.layout,
+        verify: row.verify === 1,
+        enabled: row.enabled === 1,
+        source: publicSource(sources.get(sourceKey(row.source_task, row.source_run))!),
+        ...(row.read_at !== null && {
+          lastRead: {
+            at: row.read_at,
+            ...(row.read_matter && items.some((item) => item.id === row.read_matter) && { matterId: row.read_matter }),
+          },
+        }),
+      })),
+    };
+  }
+}

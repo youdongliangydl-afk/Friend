@@ -1,3 +1,4 @@
+import type { ProjectSandbox } from './project-integration';
 import { isolatedShell } from './mac-isolation';
 import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -10,6 +11,7 @@ export const SHELL_MAX_BYTES = 64 * 1024;
 
 export interface ShellRunOptions {
   isolated?: boolean;
+  projectSandbox?: ProjectSandbox;
   root: string;
   command: string;
   cwd?: string;
@@ -232,6 +234,7 @@ function killGroup(pid: number) {
 
 export async function runShell({
   isolated,
+  projectSandbox,
   root,
   command,
   cwd,
@@ -259,10 +262,11 @@ export async function runShell({
 
   let child: ChildProcessByStdio<null, Readable, Readable>;
   try {
-    const executable = isolated ? isolatedShell(root, command) : {file:'/bin/sh',args:['-c',command]};
+    const sandboxed = isolated || projectSandbox;
+    const executable = sandboxed ? isolatedShell(root, command, projectSandbox) : { file: '/bin/sh', args: ['-c', command] };
     child = spawn(executable.file, executable.args, {
       cwd: directory.path,
-      env: isolated ? {PATH:'/usr/bin:/bin:/usr/sbin:/sbin', HOME:root, LANG:'en_US.UTF-8'} : shellEnvironment(),
+      env: sandboxed ? { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: root, LANG: 'en_US.UTF-8' } : shellEnvironment(),
       detached: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -270,7 +274,7 @@ export async function runShell({
     return {
       exitCode: null,
       signal: null,
-      output: isolated ? '隔离环境未能启动，命令未执行。' : '命令进程未能启动。',
+      output: isolated || projectSandbox ? '隔离环境未能启动，命令未执行。' : '命令进程未能启动。',
       truncated: false,
       durationMs: Math.round(performance.now() - startedAt),
     };
@@ -319,7 +323,7 @@ export async function runShell({
   try {
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
-    if (onJobStart) {
+    if (onJobStart || projectSandbox) {
       // A shell can exit successfully after starting a child with redirected stdio.
       // Reap that group immediately, without ever targeting a recycled individual pid.
       child.once('exit', () => {
@@ -329,7 +333,7 @@ export async function runShell({
           /* group already gone */
         }
       });
-      onJobStart(read);
+      onJobStart?.(read);
     }
     const first = await new Promise<'closed' | 'timeout' | 'abort' | 'error'>((resolve) => {
       timer = setTimeout(() => resolve('timeout'), timeout);

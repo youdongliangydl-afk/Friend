@@ -80,3 +80,17 @@ test('relative time uses calendar days in local time across month and year bound
   assert.equal(cutoff('month', now), +new Date(2026, 11, 4));
   assert.equal(now.getHours(), 15);
 });
+
+import { projectPathHints, type Organization } from '../src/pi/renderer/sidebar-organization';
+
+test('A01 only visible homonyms show enough directory context, with no hidden name oracle', () => {
+  const org: Organization = {sections:[],pinned:[],projectSection:{},sessionSection:{},
+    projectNames:{'/private/报表助手':'报表助手','/shared/api':'统一别名','/shared/site':'统一别名'}};
+  const publicPath='/work/报表助手';
+  assert.equal(projectPathHints(org,[publicPath,'__forest-temporary__',publicPath]).size,0);
+  const roots=['/work/one/common/报表助手','/work/two/common/报表助手','/work/唯一名称','/shared/api','/shared/site'];
+  const hints=projectPathHints(org,roots);
+  assert.deepEqual([...hints.values()],['one/common','two/common','api','site']);
+  assert.equal(hints.has('/private/报表助手'),false);
+  assert.deepEqual([...projectPathHints(org,['/work/报表助手','/报表助手']).values()],['work','/']);
+});

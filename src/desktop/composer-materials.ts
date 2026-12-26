@@ -143,9 +143,9 @@ function fileMaterial(name: string, bytes: Buffer): FrozenMaterial {
 }
 
 // Apply the same filename and content restrictions to an immutable Pi delivery.
-export function deliveryMaterial(path: string, text: string): FrozenMaterial {
+export function deliveryMaterial(path: string, content: string | Buffer): FrozenMaterial {
   if (invalidName.test(path) || path.split(sep).some(sensitiveName)) throw new Error('这份文件不能作为对话附件');
-  const material = fileMaterial(basename(path), Buffer.from(text, 'utf8'));
+  const material = fileMaterial(basename(path), typeof content === 'string' ? Buffer.from(content, 'utf8') : content);
   assertMaterialBatch([material]);
   return material;
 }

@@ -23,6 +23,16 @@ export type WatchChange = { source: WatchSource } & (
   | { taskId: string; stamp: string }
   | { taskId: null }
 );
+export const foregroundIssues = ['permission', 'locked', 'changed', 'expired', 'unavailable', 'stopped', 'restarted'] as const;
+export type ForegroundIssue = typeof foregroundIssues[number];
+export interface MacForegroundActivity {
+  requestId: string;
+  matterId?: string;
+  taskId?: string;
+  state: 'preparing' | 'waiting' | 'active' | 'blocked' | 'released';
+  at: number;
+  issue?: ForegroundIssue;
+}
 export interface MacState {
   chatSignals?: Partial<Record<ChatSource, ChatSignal>>;
   triggers?: Partial<Record<WatchSource, WatchBinding>>;
@@ -33,6 +43,11 @@ export interface MacState {
   policy: MacPolicy;
   virtualPointer?: boolean;
   voiceReady?: boolean;
+  inputMonitoring?: boolean;
+  inputPosting?: boolean;
+  authenticatedBridge?: { helperId: string };
+  foregroundState?: Exclude<MacForegroundActivity['state'], 'released'>;
+  foregroundActivity?: MacForegroundActivity;
   accessibility: boolean;
   screenCapture: boolean;
   paused: boolean;
@@ -45,6 +60,7 @@ export interface MacSettingAction {
     | 'save'
     | 'halt'
     | 'access'
+    | 'inputAccess'
     | 'screenAccess'
     | 'reveal'
     | 'installVoice'

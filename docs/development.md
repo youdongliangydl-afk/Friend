@@ -86,6 +86,41 @@ npm run package
 
 在 `out-pi` 下打开当前架构对应的 `Friend.app`。构建脚本生成本机签名，应用没有经过 Apple 公证。修改 `build/icon.svg` 后，用 `node scripts/make-icon.mjs` 重新生成图标再打包。第三方依赖的许可随各自的软件包保留。
 
+## R1–R5 隔离验收
+
+[验收对照和复测方法](evolution-acceptance.md)记录了每个案例的通过条件、证据范围和本轮发现的问题。
+
+先在仓库根完成检查。`npm test` 会重新构建应用。需要限制并发时，显式执行 `npm run build` 和 `node --import tsx --test --test-concurrency=4 test/*.test.ts`。
+
+```sh
+npm run check
+npm test
+npm run test:bundle
+node --test test/pi-package-candidate.test.mjs
+node test/pi-evolution-desktop.mjs
+```
+
+[桌面套件](../test/pi-evolution-desktop.mjs)默认在 `output/evolution-时间戳/evolution/` 下保留 `suite.json`、分组日志、回执、截图和样例文件。设置 `FRIEND_PI_TEST_OUTPUT` 可指定一个新的证据根目录。脚本串行启动真实 Electron 和 Pi worker，使用临时项目、独立用户配置与本机回环模型，不请求真实模型或发布消息。验证版本归档时拦截系统打开动作并直接核对即将交给系统的文件字节。
+
+### 独立签名候选
+
+以下命令在 macOS 上生成自签验收副本。同一位置已有相同名称的候选时，打包会停止。每次使用新的标签，原客户端及其配置目录保持不变。
+
+```sh
+tag="r1-r5-$(date -u +%Y%m%d%H%M%S)"
+out="$PWD/output/candidates"
+node scripts/pi-package.mjs --candidate "$tag" --out "$out" --sign local-certificate
+app="$out/Friend-Pi-$tag-darwin-$(uname -m)/Friend-Pi-$tag.app"
+node test/pi-package-candidate-verify.mjs "$app" "$tag" local-certificate
+node test/pi-mac-bridge-package.mjs "$app"
+node test/pi-evolution-desktop.mjs "$app/Contents/MacOS/Friend-Pi-$tag"
+```
+
+- `pi-package-candidate-verify` 核对各层标识、证书、文件摘要和运行依赖。`ad-hoc` 模式可以验证完整性，电脑操作组件的签名身份检查需要带证书的版本。
+- `pi-mac-bridge-package` 只读验证本机桥接和系统权限预检，不弹系统授权、不发送键鼠输入。实际让出前台和空闲恢复需要在专用测试环境另验。
+- `pi-evolution-desktop` 会同时核验源码摘要、包内文件和启动的进程路径。候选包保留独立资料目录。签名、运行通过、真人操作验收和发布授权分别记录。
+- 开发流程与回退边界见[产品演进](product-evolution.md)第 6–8 节。保留旧证据，不能把重跑前后的不同代码版本相加当作一次通过。
+
 ## 数据与升级
 
 - 新安装默认使用 `~/Library/Application Support/Friend`。已有 Forest Pi 资料且新目录没有已用配置时，Friend 继续使用旧目录，以保留绝对路径和历史记录。

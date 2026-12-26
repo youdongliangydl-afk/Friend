@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Task } from '../src/pi/shared';
 import {
+  personalChatProgress,
   taskActivity,
   taskPriority,
   groupTasksByMatter,
@@ -85,4 +86,10 @@ test('task name finds its parent matter even when the task has already completed
     groups.filter((matter) => matterMatchesSearch(matter, '明细核验')).map(({ id }) => id),
     ['a'],
   );
+});
+
+test('Personal chat never labels interrupted work or failed reviews as user decisions',()=>{
+  const population = [task('build','failed',1),task('check','failed',2),task('approval','waiting',3)];
+  assert.equal(personalChatProgress(taskActivity(population,new Set())), '');
+  assert.equal(personalChatProgress(taskActivity([...population,task('repair','running',4)],new Set())), '1 项执行中');
 });

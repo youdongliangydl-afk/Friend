@@ -50,7 +50,7 @@ import './matter-tiles.css';
 import { BunnyMenu, DeliveryMenu } from './BunnyMenu';
 import { matterLiveProgress, matterTaskState } from './matter-task-status';
 import './bunny-cards.css';
-import { deliveryFileOpenable } from '../delivery-document';
+import { deliveryFileOpenable, isArchivedDeliveryVersion } from '../delivery-document';
 
 const statuses: Record<Task['status'], string> = {
   running: '执行中',
@@ -285,8 +285,9 @@ function FileContent({
 }) {
   const historicalWithoutSnapshot = !file.version && (!versions[0] || fileKey(file) !== fileKey(versions[0]));
   const unavailableSnapshot = !!file.version && file.snapshotAvailable === false;
+  const archived = isArchivedDeliveryVersion(file.version);
   const mode =
-    historicalWithoutSnapshot || unavailableSnapshot ? 'skip' : file.version ? 'snapshot' : 'current';
+    historicalWithoutSnapshot || unavailableSnapshot || archived ? 'skip' : file.version ? 'snapshot' : 'current';
   const result = useDeliveryText(file, mode);
   const [actionError, setActionError] = useState('');
   // Only the applied response for this particular version can establish a delivery's metrics.
@@ -308,7 +309,7 @@ function FileContent({
     try {
       await window.friendPi.openDelivery(file.sessionId, file.version);
     } catch {
-      setActionError('当前文件已变更或无法打开。仍可复制或引用此版本。');
+      setActionError(archived ? '无法打开此交付归档。' : '当前文件已变更或无法打开。仍可复制或引用此版本。');
     }
   }
   return (
@@ -328,7 +329,21 @@ function FileContent({
           </button>
         )}
       </div>
-      {historicalWithoutSnapshot || unavailableSnapshot ? (
+      {archived ? (
+        <>
+          {deliveryFileOpenable(file) && (
+            <button className="pi-button" onClick={() => void openWithDefault()}>
+              打开此版本
+            </button>
+          )}
+          {onQuote && (
+            <button className="pi-button" onClick={() => onQuote(file)}>
+              引用此版本
+            </button>
+          )}
+          {actionError && <p className="pia-error" role="alert">{actionError}</p>}
+        </>
+      ) : historicalWithoutSnapshot || unavailableSnapshot ? (
         <p className="pia-error" role="alert">
           {unavailableSnapshot ? '此版本没有可预览的文件快照。' : '此历史记录没有保存文件快照。'}
         </p>
@@ -538,7 +553,8 @@ function Delivery({
   const [latest] = versions;
   const result = useDeliveryText(
     latest,
-    latest.version && latest.snapshotAvailable !== false ? 'snapshot' : 'skip',
+    latest.version && !isArchivedDeliveryVersion(latest.version) && latest.snapshotAvailable !== false
+      ? 'snapshot' : 'skip',
   );
   const title = taskDeliveries(task).length === 1 ? task.title : nameOf(latest.path);
   const versionIndex = versions.findIndex((file) => fileKey(file) === fileKey(latest));
@@ -616,6 +632,7 @@ const matterTileTextTypes =
   /\.(md|markdown|txt|csv|tsv|json|yaml|yml|xml|html|css|log|rst|sql|py|js|jsx|ts|tsx|sh)$/i;
 
 function matterTilePreview(file: TaskFile): Promise<string[]> | undefined {
+  if (isArchivedDeliveryVersion(file.version)) return;
   const key = fileKey(file);
   const cached = matterTilePreviews.get(key);
   if (cached) return Promise.resolve(cached);
@@ -3971,7 +3988,7 @@ export function ReportLinks({
   }, []);
   return (
     <div ref={root} className="pia-report-links" aria-label="本次核对结果">
-      {items.map(({ task, files, status, differences, readSources }) => (
+      {items.map(({ task, files, status, differences, readSources, deliveryVersion }) => (
         <div
           className={'pia-report-item' + ((differences?.length ?? 0) > 0 ? ' pia-report-difference' : '')}
           key={task.id}
@@ -4028,7 +4045,7 @@ export function ReportLinks({
           {files.map((file) => {
             const versions = taskFileVersions(task, file.path);
             const index = versions.findIndex((version) => fileKey(version) === fileKey(file));
-            const v = index >= 0 ? versions.length - index : undefined;
+            const v = deliveryVersion ?? (index >= 0 ? versions.length - index : undefined);
             const hasSnapshot = file.version && file.snapshotAvailable !== false;
             return (
               <div key={fileKey(file)} className="pia-bunny-report-file">
@@ -4048,7 +4065,7 @@ export function ReportLinks({
                   <Icon name="file" size={16} />
                   <span>{nameOf(file.path)}</span>
                   <small title="文件快照统计，包含空格与标点，不计末尾换行">
-                    {fileExtension(file.path)} · {v !== undefined ? 'v' + v : '交付版本'}
+                    {fileExtension(file.path)} · {deliveryVersion ? '交付第 ' + deliveryVersion + ' 版' : v !== undefined ? 'v' + v : '交付版本'}
                     {hasSnapshot && file.characters !== undefined && ' · ' + file.characters + ' 字符'}
                     {hasSnapshot && file.lines !== undefined && ' · ' + file.lines + ' 行'}
                     {file.snapshotAvailable === false && ' · 无快照'}

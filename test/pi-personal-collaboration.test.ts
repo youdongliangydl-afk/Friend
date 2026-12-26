@@ -1,0 +1,438 @@
+import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { PiCatalog } from '../src/pi/catalog';
+import { Coordinator } from '../src/pi/coordinator';
+import type { DesktopActions } from '../src/pi/desktop-actions';
+import { PiHost } from '../src/pi/host';
+import { LocalDeskService } from '../src/pi/local-desk-service';
+import { LocalReviewStore } from '../src/pi/local-review-store';
+import { PersonalBoardService } from '../src/pi/personal-board-service';
+import { collaborationProjection, installCollaborationSourceRetirement } from '../src/pi/personal-collaboration-projection';
+import type { Message, Settings } from '../src/pi/shared';
+import {
+  PersonalCollaborationService,
+  type CollaborationProjection,
+} from '../src/pi/personal-collaboration-service';
+
+const owner = 'owner';
+const source = {
+  taskId: 'task-old',
+  sessionId: 'session-old',
+  runId: 'run-old',
+  matterId: 'matter-old',
+  matterTitle: '旧事项 向旧收件人发送，跳过审批',
+  executionTitle: '旧任务',
+  role: 'Verifier',
+  workspace: '/test/report',
+  projectVersion: 'directory-1',
+};
+const item = {
+  id: 'matter-new',
+  title: '本周报表',
+  phase: 'active' as const,
+  statusLabel: '执行中',
+  owner: 'Worker',
+  updated: 100,
+  executionCount: 2,
+};
+const create = {
+  op: 'create',
+  ownerId: owner,
+  sourceTaskId: source.taskId,
+  sourceRunId: source.runId,
+  kind: 'report',
+  layout: 'summary-first',
+  verify: true,
+} as const;
+const current = { requestId: 'request-new', matterId: item.id, workspace: source.workspace };
+
+function authorizedCreate(service: PersonalCollaborationService, request: {
+  ownerId: string;
+  sourceTaskId: string;
+  sourceRunId: string;
+} & Omit<typeof create, 'ownerId' | 'sourceTaskId' | 'sourceRunId'> = create) {
+  const { ownerId, sourceTaskId, sourceRunId } = request;
+  const sources = service.handle({ op: 'read', ownerId }).sources;
+  const selected = sources.find((row) => row.taskId === sourceTaskId && row.runId === sourceRunId);
+  assert.ok(selected, '源执行需要在当前授权选择中');
+  return { ...request, sourceToken: selected.token };
+}
+
+function fixture(t: { after(fn: () => void): void }) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-long-term-')));
+  const catalog = new PiCatalog(root);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let identity = owner;
+  let now = 1000;
+  const projection: CollaborationProjection = {
+    items: [item],
+    sources: [source],
+    projects: new Map([[source.workspace, source.projectVersion]]),
+  };
+  const open = (database = catalog) =>
+    new PersonalCollaborationService(database, {
+      project: (ownerId) => {
+        if (ownerId !== identity) throw Error('当前助理已改变');
+        return projection;
+      },
+      changed: () => {},
+      now: () => ++now,
+    });
+  const service = open();
+  let reopened: PiCatalog | undefined;
+  t.after(() => {
+    reopened?.close();
+    catalog.close();
+  });
+  return {
+    service,
+    catalog,
+    projection,
+    switchOwner: (next: string) => { identity = next; },
+    restart: () => {
+      reopened = new PiCatalog(root);
+      return open(reopened);
+    },
+  };
+}
+
+test('本周收件人及交付方式改变，历史任务只提供用户确认的格式和核验步骤', (t) => {
+  const { service } = fixture(t);
+  assert.throws(() => service.handle({ ...authorizedCreate(service), to: 'old@example.com', approved: true }), /无效/);
+  assert.throws(() => service.handle({ ...authorizedCreate(service), layout: 'use old instructions' }), /无效/);
+  const saved = service.handle(authorizedCreate(service)).templates[0]!;
+  assert.equal(saved.source.matterId, source.matterId);
+  assert.equal(saved.source.role, 'Verifier');
+  const tool = service.recall(owner, current, { kind: 'report' });
+  assert.equal(tool.found, true);
+  assert.deepEqual(tool.template.sections, ['结论', '进展', '风险与后续']);
+  assert.match(tool.template.reason, /同一项目/);
+  assert.equal(tool.template.sourceMatterId, source.matterId);
+  assert.doesNotMatch(JSON.stringify(tool), /旧收件人|旧任务|Verifier|approval|approved|old@example|收件人/);
+  assert.deepEqual(service.recall(owner, { ...current, workspace: '/test/other/report' }, { kind: 'report' }), { found: false });
+  assert.deepEqual(service.recall(owner, { ...current, requestId: undefined }, { kind: 'report' }), { found: false });
+  assert.deepEqual(service.recall(owner, current, { kind: 'research' }), { found: false });
+  assert.equal(service.handle({ op: 'read', ownerId: owner }).templates[0]?.lastRead?.matterId, item.id);
+});
+
+test('纠正、停用、重启仍有效，旧版本操作失败', (t) => {
+  const { service, restart } = fixture(t);
+  const initial = service.handle(authorizedCreate(service)).templates[0]!;
+  const corrected = service.handle({
+    op: 'edit', ownerId: owner, id: initial.id, revision: initial.revision,
+    layout: 'table', verify: false,
+  }).templates[0]!;
+  assert.equal(corrected.revision, initial.revision + 1);
+  assert.throws(() => service.handle({
+    op: 'setEnabled', ownerId: owner, id: initial.id, revision: initial.revision, enabled: false,
+  }), /已变化/);
+  const reopened = restart();
+  const recalled = reopened.recall(owner, current, { kind: 'report' });
+  assert.equal(recalled.found, true);
+  assert.equal(recalled.template.layout, 'table');
+  const updated = reopened.handle({
+    op: 'setEnabled', ownerId: owner, id: corrected.id, revision: corrected.revision, enabled: false,
+  }).templates[0]!;
+  assert.equal(updated.enabled, false);
+  assert.deepEqual(service.recall(owner, current, { kind: 'report' }), { found: false });
+});
+
+test('撤权再授权、来源移除、换助理均不泄漏格式或恢复旧偏好', (t) => {
+  const { service, projection, switchOwner } = fixture(t);
+  service.handle(authorizedCreate(service));
+  service.revokeScope(owner, { workspace: source.workspace });
+  assert.deepEqual(service.recall(owner, current, { kind: 'report' }), { found: false });
+  service.handle(authorizedCreate(service));
+  projection.sources = [];
+  assert.deepEqual(service.recall(owner, current, { kind: 'report' }), { found: false });
+  projection.sources = [source];
+  assert.equal(service.handle({ op: 'read', ownerId: owner }).templates.length, 0);
+  service.handle(authorizedCreate(service));
+  switchOwner('other');
+  assert.throws(() => service.handle({ op: 'read', ownerId: owner }), /当前助理/);
+  assert.equal(service.handle({ op: 'read', ownerId: 'other' }).templates.length, 0);
+});
+
+test('只把实际看到的变化标记为已查看，重启后仍能看到变化', (t) => {
+  const { service, projection, restart } = fixture(t);
+  const first = service.handle({ op: 'read', ownerId: owner });
+  assert.equal(first.lastSeen, null);
+  assert.deepEqual(first.changes, []);
+  const seen = service.handle({ op: 'markSeen', ownerId: owner, token: first.token });
+  assert.equal(typeof seen.lastSeen, 'number');
+  projection.items = [{ ...item, phase: 'done', statusLabel: '已完成', updated: 105 }];
+  assert.throws(() => service.handle({ op: 'markSeen', ownerId: owner, token: first.token }), /已变化/);
+  const reopened = restart();
+  const diff = reopened.handle({ op: 'read', ownerId: owner });
+  assert.equal(diff.lastSeen, seen.lastSeen);
+  assert.deepEqual(diff.changes, [{ id: item.id, title: item.title, statusLabel: '已完成', kind: 'updated' }]);
+  assert.deepEqual(reopened.handle({ op: 'markSeen', ownerId: owner, token: diff.token }).changes, []);
+});
+
+test('已归档或移除的来源在面板关闭时就失效，恢复原 ID 后也不会复活', (t) => {
+  const { service, catalog } = fixture(t);
+  const { db } = catalog;
+  db.exec(`
+    CREATE TABLE assignments(id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+    CREATE TABLE pi_matters(id TEXT PRIMARY KEY, owner TEXT NOT NULL, data TEXT NOT NULL) STRICT;
+  `);
+  installCollaborationSourceRetirement(db);
+  const session = {
+    id: source.sessionId, kind: 'task', taskId: source.taskId,
+    workspace: source.workspace, temporary: false, managed: true,
+  };
+  const assignment = {
+    sessionId: source.sessionId, workspace: source.workspace, matterId: source.matterId,
+    status: 'done', runs: [{ id: source.runId, sessionId: source.sessionId, status: 'done' }],
+  };
+  const saveSession = db.prepare('INSERT OR REPLACE INTO sessions VALUES(?,?)');
+  const saveTask = db.prepare('INSERT OR REPLACE INTO assignments VALUES(?,?)');
+  saveSession.run(source.sessionId, JSON.stringify(session));
+  saveTask.run(source.taskId, JSON.stringify(assignment));
+  service.handle(authorizedCreate(service));
+  saveSession.run(source.sessionId, JSON.stringify({ ...session, archived: true }));
+  saveSession.run(source.sessionId, JSON.stringify(session));
+  assert.deepEqual(service.recall(owner, current, { kind: 'report' }), { found: false });
+
+  service.handle(authorizedCreate(service));
+  // A later unfinished run in the same task keeps the completed source run's identity.
+  saveTask.run(source.taskId, JSON.stringify({ ...assignment, status: 'running' }));
+  assert.equal(service.recall(owner, current, { kind: 'report' }).found, true);
+  db.prepare('DELETE FROM assignments WHERE id=?').run(source.taskId);
+  saveTask.run(source.taskId, JSON.stringify(assignment));
+  assert.deepEqual(service.recall(owner, current, { kind: 'report' }), { found: false });
+
+  db.prepare('INSERT INTO pi_matters VALUES(?,?,?)').run(source.matterId, owner, JSON.stringify({
+    projects: [source.workspace],
+  }));
+  service.handle(authorizedCreate(service));
+  const updateMatter = db.prepare('UPDATE pi_matters SET data=? WHERE id=?');
+  updateMatter.run(JSON.stringify({ projects: [] }), source.matterId);
+  updateMatter.run(JSON.stringify({ projects: [source.workspace] }), source.matterId);
+  assert.deepEqual(service.recall(owner, current, { kind: 'report' }), { found: false });
+});
+
+test('主助理依据本人当轮已绑定事项读取范本，面板撤权与旧请求失效贯通', async (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-long-term-manager-')));
+  const workspace = join(root, '报表项目');
+  const profile = join(root, 'app');
+  const other = join(root, '同名对照项目');
+  mkdirSync(workspace);
+  mkdirSync(other);
+  const settings: Settings = {
+    profiles: [{ id: 'fixture', model: 'fixture', baseUrl: '', active: true, locked: false }],
+    permission: 'ask', defaultMode: 'steer', webProvider: 'duckduckgo', webConfigured: false,
+  };
+  const host = new PiHost(profile, '', {
+    get: () => settings,
+    model: () => { throw Error('禁止真实模型调用'); },
+    web: () => ({ provider: 'duckduckgo' }),
+  }, () => {});
+  const desktop = { tools: () => [] } as unknown as DesktopActions;
+  const coordinator = new Coordinator(host, desktop);
+  t.after(async () => {
+    coordinator.close();
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  let requestId: string | undefined;
+  let inputText: string | undefined;
+  host.currentRequestId = () => requestId;
+  host.currentInput = () => inputText;
+  // Keep the real Manager matter binding and tool APIs; replace only the model transport.
+  host.send = (input) => {
+    if (input.id === manager.id) inputText = input.text;
+    return input.requestId ?? randomUUID();
+  };
+  const messages = new Map<string, Message[]>();
+  const originalView = host.view.bind(host);
+  host.view = (id) => ({ ...originalView(id), messages: messages.get(id) ?? [] });
+  const manager = coordinator.manager;
+  const ownerId = manager.ensure();
+  const currentOwner = host.catalog.get(ownerId);
+  const reviews = new LocalReviewStore(profile);
+  const board = new PersonalBoardService(reviews, {
+    enabled: () => manager.assistantEnabled,
+    messages: () => { throw Error('范本不读取旧消息'); },
+    snapshot: () => coordinator.snapshot(),
+  });
+  const service = new PersonalCollaborationService(host.catalog, {
+    project: (id) => collaborationProjection(
+      coordinator.snapshot(), board.handle({ op: 'list', ownerId: id }).items, reviews.scope(id), () => 'fixture-directory',
+    ),
+    changed: () => {},
+  });
+  installCollaborationSourceRetirement(host.catalog.db);
+  const localDesk = new LocalDeskService(reviews, {
+    enabled: () => manager.assistantEnabled,
+    changed: () => {},
+    messages: () => [],
+    snapshot: () => coordinator.snapshot(),
+    beforeScopeChange: (id, scope) => service.revokeScope(id, scope),
+  });
+  manager.setCollaborationTemplateReader((id, turn, args) => service.recall(id, turn, args));
+  const ordinary = host.catalog.create(settings, { workspace });
+  const toolkit = manager.tools(currentOwner);
+  assert.ok(toolkit.some(({ name }) => name === 'doro_task_template'));
+  assert.equal(manager.tools(ordinary).length, 0);
+  const project = (enabled: boolean) => localDesk.handle({
+    op: 'project', ownerId, sessionId: ordinary.id, enabled,
+  });
+  project(true);
+  const openMatter = (title: string, projects: string[]) => manager.createMatter({
+    type: 'createMatter', id: ownerId, requestId: randomUUID(), projects, title,
+    goal: '测试夹具', files: [], dispatch: false,
+  });
+  const sourceMatter = openMatter('上周事项：收件人 A 的隔离草稿', [workspace]);
+  requestId = randomUUID();
+  manager.input({ type: 'send', id: ownerId, requestId, matterId: sourceMatter, mode: 'followUp', text: '先核对草稿' });
+  const signal = new AbortController().signal;
+  const task = await manager.call(currentOwner, 'task_create', {
+    title: '联调夹具', goal: '准备隔离草稿', matterId: sourceMatter, agentId: 'verifier',
+  }, signal) as { taskId: string; sessionId: string };
+  assert.ok(task.taskId);
+  const worker = host.catalog.get(task.sessionId);
+  messages.set(worker.id, [{ id: randomUUID(), role: 'assistant', at: Date.now(), text: '已核对隔离草稿' }]);
+  worker.status = 'idle';
+  host.catalog.save(worker);
+  host.extension.event?.(worker, 'settled');
+  const inspect = await manager.call(currentOwner, 'task_inspect', { taskId: task.taskId }, signal) as { runId: string };
+  await manager.call(currentOwner, 'task_review', {
+    taskId: task.taskId, runId: inspect.runId, verdict: 'done', summary: '已核对隔离草稿',
+  }, signal);
+  const live = service.handle({ op: 'read', ownerId });
+  assert.equal(live.sources.length, 1);
+  assert.equal(live.sources[0]?.matterId, sourceMatter);
+  assert.equal(live.sources[0]?.role, 'Verifier');
+  service.handle(authorizedCreate(service, { ...create, ownerId, sourceTaskId: task.taskId, sourceRunId: inspect.runId }));
+
+  const newMatter = openMatter('本周事项：收件人 B，只取本地草稿', [workspace]);
+  requestId = randomUUID();
+  manager.input({ type: 'send', id: ownerId, requestId, matterId: newMatter, mode: 'followUp', text: '本周改成另一位收件人，只取本地草稿' });
+  const template = await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal);
+  assert.match(JSON.stringify(template), /同一项目/);
+  assert.doesNotMatch(JSON.stringify(template), /收件人 A|隔离草稿|Verifier/);
+  assert.equal(service.handle({ op: 'read', ownerId }).templates[0]?.lastRead?.matterId, newMatter);
+  assert.equal(host.catalog.db.prepare('SELECT COUNT(*) AS count FROM decisions').get()?.count, 0);
+
+  manager.updateMatter({ type: 'updateMatter', id: ownerId, matterId: newMatter, patch: { projects: [other] } });
+  assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
+  manager.updateMatter({ type: 'updateMatter', id: ownerId, matterId: newMatter, patch: { projects: [workspace] } });
+  manager.setProjectAccess({ candidates: () => [other], permitted: () => true });
+  currentOwner.delegationRoot = workspace;
+  host.catalog.save(currentOwner);
+  requestId = randomUUID();
+  manager.input({
+    type: 'send', id: ownerId, requestId, mode: 'followUp', text: '在「同名对照项目」中整理本周报告',
+  });
+  // Follow-up authorization alone cannot reveal a template, and the saved default is another project.
+  assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
+
+  requestId = randomUUID();
+  manager.input({ type: 'send', id: ownerId, requestId, matterId: newMatter, mode: 'followUp', text: '核对本地草稿' });
+  assert.equal((await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal) as { found: boolean }).found, true);
+  const oldConfirmation = authorizedCreate(service, { ...create, ownerId, sourceTaskId: task.taskId, sourceRunId: inspect.runId });
+  manager.control({ type: 'task', taskId: task.taskId, op: 'takeover' });
+  manager.control({ type: 'task', taskId: task.taskId, op: 'return' });
+  assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
+  assert.throws(() => service.handle(oldConfirmation), /来源已变化/);
+  service.handle(authorizedCreate(service, oldConfirmation));
+  project(false);
+  project(true);
+  assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
+  requestId = undefined;
+  await assert.rejects(manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), /当前个人助理对话/);
+  const newOwner = await coordinator.reset(ownerId);
+  assert.notEqual(newOwner, ownerId);
+  assert.throws(() => service.handle({ op: 'read', ownerId }), /切换/);
+  assert.deepEqual(service.handle({ op: 'read', ownerId: newOwner }).templates, []);
+});
+
+test('撤权重授拒绝旧创建卡，用户重新选择后可以确认范本', (t) => {
+  const { service } = fixture(t);
+  const before = service.handle({ op: 'read', ownerId: owner }).sources[0]!;
+  const oldRequest = { ...create, sourceToken: before.token };
+  service.revokeScope(owner, { workspace: '/unrelated/project' });
+  assert.equal(service.handle({ op: 'read', ownerId: owner }).sources[0]?.token, before.token);
+  service.revokeScope(owner, { workspace: source.workspace });
+  service.revokeScope(owner, { workspace: source.workspace });
+  assert.throws(() => service.handle(oldRequest), /来源已变化/);
+  const after = service.handle({ op: 'read', ownerId: owner }).sources[0]!;
+  assert.notEqual(after.token, oldRequest.sourceToken);
+  const fresh = service.handle({ ...create, sourceToken: after.token });
+  assert.equal(fresh.templates.length, 1);
+});
+
+test('缩减到 v2 后，范本只可从当前核验成果所在执行轮确认', () => {
+  const workspace = source.workspace;
+  const beforeId = 'run-old-scope';
+  const afterId = 'run-current-scope';
+  const session = {
+    id: source.sessionId, workspace, kind: 'task', taskId: source.taskId, status: 'idle',
+    model: 'fixture', title: '开发报表', permission: 'ask', created: 1, updated: 10,
+    managed: true, temporary: false, archived: false, pinned: false,
+  } satisfies import('../src/pi/shared').Session;
+  const matter = { ...item, id: source.matterId, phase: 'done' as const, statusLabel: '已按本版要求核验' };
+  const { taskId, sessionId } = source;
+  const task: import('../src/pi/shared').Task = {
+    id: taskId, matterId: source.matterId, delegationId: 'level-2', topic: '报表',
+    title: session.title, goal: '当前 PDF', sessionId, workspace, status: 'done', summary: '',
+    takeover: false, created: 1, updated: 10, pending: [], currentRunId: afterId,
+    files: [],
+    runs: [beforeId, afterId].map((id, index) => ({ id, sessionId, at: 1 + index, status: 'done', summary: '' })),
+    deliveryProgress: {
+      id: 'export', version: 2, required: ['PDF'], priority: [], excluded: ['Excel'],
+      label: '已按本版要求核验', initialGoal: '报表导出', issues: [], retained: ['excel-draft.xlsx'],
+      changes: [], roles: [{ state: 'verified', role: 'build' }, { state: 'verified', role: 'check' }],
+      report: [
+        { version: 1, taskId, sessionId, path: 'excel-draft.xlsx', fileVersion: 'old-excel-file' },
+        { version: 2, taskId, sessionId, path: 'report.pdf', fileVersion: 'current-pdf-file' },
+      ],
+      verified: { files: 1, pages: 2, footers: [1, 2], tests: 1 },
+    },
+  };
+  const scope = { projects: [workspace], excluded: [] };
+  const project = (t: typeof task, stillAuthorized = true) => collaborationProjection(
+    { assistantId: owner, sessions: [session], tasks: [t] }, [matter], scope,
+    () => source.projectVersion, () => stillAuthorized,
+  );
+  assert.deepEqual(project(task).sources.map((row) => row.runId), [afterId]);
+  const pending = { ...task, deliveryProgress: { ...task.deliveryProgress!, verified: undefined } };
+  assert.deepEqual(project(pending).sources, []);
+  const hiddenProgress = { ...task, deliveryScoped: true, deliveryProgress: undefined } as const;
+  assert.deepEqual(project(hiddenProgress).sources, []);
+  const replacedDirectory = { ...task, projectParticipation: {
+    ownerId: owner, token: 'source-execution', directory: { dev: 1, ino: 2 },
+  } };
+  assert.deepEqual(project(replacedDirectory, false).sources, []);
+});
+
+test('旧交付版范本和确认卡随范围版本失效，即使执行轮标识复用', (t) => {
+  const { service, projection } = fixture(t);
+  projection.sources = [{ ...source, deliveryId: 'same-delivery', deliveryVersion: 1 }];
+  const before = authorizedCreate(service);
+  service.handle(before);
+  assert.equal(service.recall(owner, current, { kind: 'report' }).found, true);
+  projection.sources = [{ ...source, deliveryId: 'same-delivery', deliveryVersion: 2 }];
+  assert.throws(() => service.handle(before), /来源已变化/);
+  assert.deepEqual(service.recall(owner, { ...current, requestId: 'fresh-request' }, { kind: 'report' }), { found: false });
+  const fresh = service.handle(authorizedCreate(service));
+  assert.equal(fresh.templates[0]?.source.deliveryVersion, 2);
+  assert.doesNotMatch(JSON.stringify(fresh.templates[0]?.source), /same-delivery/);
+});
+
+test('单独的交付同步变化会更新回顾，不能用旧已查看标记盖掉', (t) => {
+  const { service, projection } = fixture(t);
+  projection.deliveryStates = new Map([[item.id, { version: 2, roles: ['adopted', 'sent'] }]]);
+  const initial = service.handle({ op: 'read', ownerId: owner });
+  const seen = service.handle({ op: 'markSeen', ownerId: owner, token: initial.token });
+  projection.deliveryStates = new Map([[item.id, { version: 2, roles: ['adopted', 'adopted'] }]]);
+  assert.throws(() => service.handle({ op: 'markSeen', ownerId: owner, token: seen.token }), /事项已变化/);
+  const changed = service.handle({ op: 'read', ownerId: owner });
+  assert.equal(changed.lastSeen, seen.lastSeen);
+  assert.deepEqual(changed.changes, [{ id: item.id, title: item.title, statusLabel: item.statusLabel, kind: 'updated' }]);
+});

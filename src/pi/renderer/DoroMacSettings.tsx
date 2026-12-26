@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   ChatSignal,
   ChatSource,
+  ForegroundIssue,
   MacPolicy,
   MacSettingAction,
   MacState,
@@ -17,6 +18,7 @@ type MacAction =
   | 'halt'
   | 'access'
   | 'screenAccess'
+  | 'inputAccess'
   | 'reveal'
   | 'installVoice'
   | 'shareDesktop'
@@ -53,6 +55,26 @@ const mailChoices: Choice<'mail'>[] = [
   { value: 'read', label: '读取' },
   { value: 'draft', label: '拟草稿' },
 ];
+const foregroundIssueLabels: Record<ForegroundIssue, string> = {
+  permission: '前台已停止 · 系统权限不足',
+  locked: '前台已停止 · 桌面已锁定或不可用',
+  changed: '前台已停止 · 目标窗口已变化',
+  expired: '前台已停止 · 操作超时',
+  unavailable: '前台已停止 · 状态无法核实',
+  stopped: '前台已停止',
+  restarted: '上次前台操作随应用退出而停止',
+};
+
+function macStateLabel(state: MacState) {
+  if (state.paused) return '电脑操作已暂停';
+  switch (state.foregroundState) {
+    case 'preparing': return '正在核对前台窗口';
+    case 'waiting': return '已让出前台，等待空闲';
+    case 'active': return '正在使用前台';
+    case 'blocked': return foregroundIssueLabels[state.foregroundActivity?.issue ?? 'unavailable'];
+    default: return '设置实时生效';
+  }
+}
 
 function Icon({ name, size = 20 }: { name: 'pause' | 'play' | 'shield' | 'refresh'; size?: number }) {
   return (
@@ -337,6 +359,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
   const policy = state?.policy;
   const save = (patch: Partial<MacPolicy>) => void run('save', patch);
   const accessNeeded = state !== null && !state.accessibility && policy?.control !== 'off';
+  const inputAccessNeeded = state?.inputMonitoring === false && policy?.foreground && !accessNeeded;
   const screenAccessNeeded = state !== null && !state.screenCapture && policy?.visual === true;
   const folderTrigger = state?.triggers?.folder;
   const retryReady =
@@ -367,23 +390,25 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
         {state && (
           <span className={`doro-mac-state${state.paused ? ' is-paused' : ''}`}>
             <i aria-hidden="true" />
-            {state.paused ? '电脑操作已暂停' : '设置实时生效'}
+            {macStateLabel(state)}
           </span>
         )}
       </header>
       <p className="doro-mac-intro">
-        {state?.virtualPointer === false
-          ? '当前环境只支持后台窗口控件，不支持虚拟鼠标。你切回目标应用时，个人助理会暂停操作。'
-          : 'Friend Computer Use 使用虚拟鼠标操作后台窗口。你切回目标应用时，个人助理会暂停操作。'}
+        {policy?.foreground
+          ? '个人助理优先在后台操作。需要前台时会切换到目标窗口，你一动键鼠就会让出前台，后台任务继续。'
+          : state?.virtualPointer === false
+            ? '当前环境支持后台窗口控件。需要鼠标时，可授权个人助理使用前台。'
+            : '个人助理使用虚拟鼠标操作后台窗口。你切回目标应用时，个人助理会停止后台操作。'}
       </p>
 
-      {state && (accessNeeded || screenAccessNeeded) && (
+      {state && (accessNeeded || screenAccessNeeded || inputAccessNeeded) && (
         <button className="pi-button" type="button" onClick={() => void run('read')} disabled={busy}>
           <Icon name="refresh" size={15} />
           刷新权限
         </button>
       )}
-      {state && (accessNeeded || screenAccessNeeded) && (
+      {state && (accessNeeded || screenAccessNeeded || inputAccessNeeded) && (
         <button className="pi-button" type="button" onClick={() => void run('reveal')} disabled={busy}>
           在访达中显示授权应用
         </button>
@@ -427,6 +452,29 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
                   onClick={() => void run('access')}
                 >
                   {activePending?.action === 'access' ? '正在请求…' : '请求权限'}
+                </button>
+              </div>
+            )}
+            <Row
+              title="需要时自动使用前台"
+              description="同时开启窗口操作。仅限个人助理主对话。接管后连续空闲 30 秒，助理会核对窗口再继续。只检测键鼠活动，不记录按键内容。"
+            >
+              <Switch
+                label="需要时自动使用前台"
+                checked={policy.foreground === true}
+                disabled={busy}
+                onChange={() => save(policy.foreground ? { foreground: false } : { control: 'interact', foreground: true })}
+              />
+            </Row>
+            {inputAccessNeeded && (
+              <div className="doro-mac-access">
+                <Icon name="shield" size={20} />
+                <div>
+                  <strong>需要 macOS 输入监控权限</strong>
+                  <p>请在「输入监控」中允许 Friend Computer Use 检测你何时接管。未授权时只使用后台。</p>
+                </div>
+                <button type="button" className="pi-button" disabled={busy} onClick={() => void run('inputAccess')}>
+                  {activePending?.action === 'inputAccess' ? '正在请求…' : '请求权限'}
                 </button>
               </div>
             )}

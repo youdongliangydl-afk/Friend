@@ -1,0 +1,6 @@
+[
+  {"id":"A101","product":"Paper","count":12,"price":5},
+  {"id":"A102","product":"Notebook","count":4,"price":16},
+  {"id":"A103","product":"Envelope","count":15,"price":2},
+  {"id":"A104","product":"Folder","count":9,"price":6}
+]

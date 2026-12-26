@@ -1,9 +1,11 @@
 import { FriendMark } from './FriendMark';
 import './doro-welcome.css';
 
-const examples = [
+const examples: { label: string; draft: string; ariaLabel?: string }[] = [
   {
     label: '查看任务进展',
+    // This entry navigates to the standalone task board, so it never fills the composer.
+    ariaLabel: '查看任务进展',
     draft:
       '请查询并汇总当前任务的进展，包括需要我处理、进行中、接下来和已完成的事项。只读查询，不要新建或修改任务。',
   },
@@ -54,14 +56,14 @@ export function DoroWelcome({
         )}
       </div>
       <div className="doro-welcome__examples" aria-label="试试这样开始">
-        {examples.map(({ label, draft }) => (
+        {examples.map(({ label, draft, ariaLabel }) => (
           <button
             className="doro-welcome__example"
             type="button"
             key={label}
             disabled={!onDraft}
             onClick={() => onDraft?.(draft)}
-            aria-label={`${label}，填入输入框`}
+            aria-label={ariaLabel ?? `${label}，填入输入框`}
           >
             <span>{label}</span>
             <svg

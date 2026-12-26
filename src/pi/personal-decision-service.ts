@@ -1,0 +1,194 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  PersonalDecision,
+  PersonalDecisionChoice,
+  PersonalDecisionResponse,
+  PersonalDecisionResult,
+} from './personal-board-contract';
+
+export type { PersonalDecisionResponse } from './personal-board-contract';
+
+type Resolution = PersonalDecisionResult['status'];
+
+export interface PersonalDecisionRegistration {
+  ownerId: string;
+  /** The same domain question and version must use the same key, regardless of who is blocked. */
+  key: string;
+  matterId?: string;
+  title: string;
+  detail: string;
+  choices: readonly PersonalDecisionChoice[];
+  allowReject?: boolean;
+  allowSupplement?: boolean;
+  /** A durable domain may restore a possible commit for readback only. */
+  initialState?: 'uncertain';
+  /** Re-evaluates the live request, target, version and authorization. False invalidates this key. */
+  current: () => boolean;
+  /** Domain commits with current authorization. Throw only when safe to retry. */
+  resolve: (response: PersonalDecisionResponse) => void | 'uncertain' | Promise<void | 'uncertain'>;
+  /** Check what happened after a possible commit, with no replay. */
+  reconcile?: () => Resolution | Promise<Resolution>;
+}
+
+interface DecisionEntry {
+  index: string;
+  registration: PersonalDecisionRegistration;
+  view: PersonalDecision;
+}
+
+function decisionKey(value: unknown): value is string {
+  return typeof value === 'string' && !!value.trim() && value.length <= 256 && !/[\s\x00-\x1f\x7f]/.test(value);
+}
+
+function description(value: unknown, length: number, optional = false): value is string {
+  return typeof value === 'string' && (optional || !!value.trim()) && value.length <= length && !value.includes('\0');
+}
+
+function registrationValid(registration: PersonalDecisionRegistration): boolean {
+  const { key, matterId, title, detail, choices, allowReject, allowSupplement } = registration;
+  return !!key && key.length <= 2048 && !key.includes('\0') &&
+    (matterId === undefined || decisionKey(matterId)) && description(title, 800) &&
+    description(detail, 8000, true) && choices.length <= 64 &&
+    (registration.initialState === 'uncertain' || choices.length > 0 || allowReject === true || allowSupplement === true) &&
+    new Set(choices.map((choice) => choice.id)).size === choices.length &&
+    choices.every((choice) => decisionKey(choice.id) && description(choice.label, 500) &&
+      (choice.detail === undefined || description(choice.detail, 2000, true)));
+}
+
+export function parseDecisionResponse(raw: unknown): PersonalDecisionResponse {
+  const invalid = () => { throw Error('决定选项无效，请刷新后重试。'); };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Object.hasOwn(raw, 'kind')) return invalid();
+  const value = raw as Record<string, unknown>;
+  const count = Object.keys(value).length;
+  if (value.kind === 'choice' && count === 2 && Object.hasOwn(value, 'choiceId') && decisionKey(value.choiceId))
+    return { kind: 'choice', choiceId: value.choiceId };
+  if (value.kind === 'reject' && count === 1) return { kind: 'reject' };
+  if (value.kind === 'supplement' && count === 2 && Object.hasOwn(value, 'text') && description(value.text, 4000))
+    return { kind: 'supplement', text: value.text.trim() };
+  return invalid();
+}
+
+/** Process-wide arbitration for renderer windows. Durable domains restore pending registrations from their own facts. */
+export class PersonalDecisionService {
+  private readonly entries = new Map<string, DecisionEntry>();
+  private readonly keys = new Map<string, string | null>();
+
+  constructor(
+    private readonly isOwner: (ownerId: string) => boolean,
+    private readonly changed: (ownerId: string) => void = () => {},
+  ) {}
+
+  private assertOwner(ownerId: string) {
+    if (!this.isOwner(ownerId)) throw Error('助理已切换或关闭，请重新打开个人事项。');
+  }
+
+  publish(registration: PersonalDecisionRegistration): Pick<PersonalDecision, 'id' | 'token'> | undefined {
+    if (!this.isOwner(registration.ownerId)) return;
+    if (!registrationValid(registration)) throw Error('待处理决定缺少有效的问题或选项。');
+    const index = JSON.stringify([registration.ownerId, registration.key]);
+    const existing = this.keys.get(index);
+    if (existing === null) return;
+    if (existing) {
+      const entry = this.entries.get(existing)!;
+      if (this.current(entry)) return { id: existing, token: entry.view.token };
+      return;
+    }
+    if (!registration.current()) return;
+    const id = randomUUID();
+    const token = randomUUID();
+    const { matterId, title, detail, choices, allowReject, allowSupplement } = registration;
+    this.keys.set(index, id);
+    this.entries.set(id, {
+      index,
+      registration: { ...registration },
+      view: {
+        id, token, matterId, title, detail,
+        choices: choices.map(({ id, label, detail }) => ({ id, label, detail })),
+        allowReject: allowReject === true, allowSupplement: allowSupplement === true,
+        state: registration.initialState ?? 'pending', canCheck: !!registration.reconcile,
+      },
+    });
+    this.changed(registration.ownerId);
+    return { id, token };
+  }
+
+  private close(entry: DecisionEntry) {
+    this.entries.delete(entry.view.id);
+    this.keys.set(entry.index, null);
+  }
+
+  private current(entry: DecisionEntry): boolean {
+    try {
+      if (entry.registration.current()) return true;
+    } catch {
+      // A temporarily unreadable scope must fail closed without discarding the source request.
+      return false;
+    }
+    this.close(entry);
+    return false;
+  }
+
+  private visible(ownerId: string): DecisionEntry[] {
+    this.assertOwner(ownerId);
+    return [...this.entries.values()].filter((entry) => entry.registration.ownerId === ownerId && this.current(entry));
+  }
+
+  /** Revoke stale bindings immediately when their source authorization changes. */
+  refresh(ownerId: string) {
+    if (this.isOwner(ownerId)) this.visible(ownerId);
+  }
+
+  count(ownerId: string): number {
+    return this.visible(ownerId).filter(({ view }) => view.state !== 'uncertain' || view.canCheck).length;
+  }
+
+  pending(ownerId: string): PersonalDecision[] {
+    return this.visible(ownerId).map(({ view }) => ({ ...view, choices: view.choices.map((choice) => ({ ...choice })) }));
+  }
+
+  private lookup(ownerId: string, id: string, token: string) {
+    this.assertOwner(ownerId);
+    const found = this.entries.get(id);
+    if (!found || found.registration.ownerId !== ownerId || found.view.token !== token || !this.current(found))
+      throw Error('此决定已处理或已失效，请刷新后重试。');
+    return found;
+  }
+
+  async resolve(ownerId: string, id: string, token: string, raw: PersonalDecisionResponse): Promise<PersonalDecisionResult> {
+    const entry = this.lookup(ownerId, id, token);
+    const response = parseDecisionResponse(raw);
+    const { view } = entry;
+    if (view.state !== 'pending') throw Error('此决定已在处理或等待核对。');
+    const allowed = response.kind === 'choice' ? view.choices.some((choice) => choice.id === response.choiceId)
+      : response.kind === 'reject' ? view.allowReject : view.allowSupplement;
+    if (!allowed) throw Error('此决定没有这个选项，请刷新后重试。');
+    return this.commit(entry, async () => (await entry.registration.resolve(response)) === 'uncertain' ? 'uncertain' : 'resolved');
+  }
+
+  async check(ownerId: string, id: string, token: string): Promise<PersonalDecisionResult> {
+    const entry = this.lookup(ownerId, id, token);
+    const reconcile = entry.registration.reconcile;
+    if (entry.view.state !== 'uncertain' || !reconcile) throw Error('此决定没有待核对的提交。');
+    return this.commit(entry, reconcile);
+  }
+
+  private async commit(entry: DecisionEntry, apply: () => Resolution | Promise<Resolution>): Promise<PersonalDecisionResult> {
+    const owner = entry.registration.ownerId;
+    const previous = entry.view.state;
+    entry.view.state = 'submitting';
+    this.changed(owner);
+    let status: Resolution;
+    try {
+      status = await apply();
+    } catch (error) {
+      entry.view.state = previous;
+      this.changed(owner);
+      throw error;
+    }
+    if (status === 'resolved') this.close(entry);
+    else entry.view.state = status;
+    this.changed(owner);
+    this.assertOwner(owner);
+    return { status };
+  }
+}

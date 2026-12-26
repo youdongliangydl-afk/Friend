@@ -3,7 +3,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import ScreenCaptureKit
 
-private enum ComputerError: LocalizedError {
+enum ComputerError: LocalizedError {
     case invalid, changed, capture, unavailable
     var errorDescription: String? {
         switch self {
@@ -65,26 +65,33 @@ func windowNumber(pid: pid_t, frame: CGRect) -> CGWindowID? {
 }
 
 func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, frame:CGRect,
-                          validate: () throws -> Void) throws -> String {
+                          foreground: ForegroundInput? = nil, validate: () throws -> Void) throws -> String {
     guard let action=input["inputAction"] as? String, !IsSecureEventInputEnabled(),
           let source=CGEventSource(stateID:.privateState) else {throw ComputerError.invalid}
+    if foreground != nil { source.localEventsSuppressionInterval = 0 }
     func point(_ x:String,_ y:String) throws -> CGPoint {
         guard let dx=input[x] as? Int,let dy=input[y] as? Int,
               dx>=0,dy>=0,CGFloat(dx)<frame.width,CGFloat(dy)<frame.height else {throw ComputerError.invalid}
         return CGPoint(x:frame.minX+CGFloat(dx),y:frame.minY+CGFloat(dy))
     }
-    func sendKey(_ key:Int, _ units:[UniChar]) throws {
+    func sendKey(_ key:Int, _ units:[UniChar], _ flags: CGEventFlags = []) throws {
         guard let down=CGEvent(keyboardEventSource:source,virtualKey:CGKeyCode(key),keyDown:true),
               let up=CGEvent(keyboardEventSource:source,virtualKey:CGKeyCode(key),keyDown:false) else {throw ComputerError.invalid}
         if !units.isEmpty {
             units.withUnsafeBufferPointer { b in down.keyboardSetUnicodeString(stringLength:b.count,unicodeString:b.baseAddress) }
         }
-        down.flags=[];up.flags=[]
+        down.flags = flags
+        up.flags = flags
+        if let foreground {
+            down.setIntegerValueField(.eventSourceUserData, value: foreground.marker)
+            up.setIntegerValueField(.eventSourceUserData, value: foreground.marker)
+            try foreground.verify(pid, window)
+        }
         down.postToPid(pid)
         if units.isEmpty { usleep(16000) }
         up.postToPid(pid)
     }
-    if action=="key" || action=="type" {
+    if action=="key" || action=="type" || action=="shortcut" {
         let app=AXUIElementCreateApplication(pid)
         func focusedTarget() throws -> AXUIElement {
             var value:CFTypeRef?
@@ -103,7 +110,13 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
             guard CFEqual(current,expected) else {throw ComputerError.changed}
         }
         let active=try focusedTarget()
-        if action=="key" {
+        try foreground?.validateControl(active, window)
+        if action == "shortcut" {
+            guard foreground != nil, let key = input["key"] as? String else { throw ComputerError.invalid }
+            let (code, flags) = try ForegroundInput.shortcut(key)
+            try verifyFocus(active)
+            try sendKey(code, [], flags)
+        } else if action=="key" {
             guard let key=input["key"] as? String,let code=special[key] else {throw ComputerError.invalid}
             try verifyFocus(active)
             try sendKey(code,[])
@@ -136,7 +149,7 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
     let start=try point("x","y")
     let end=action=="drag" ? try point("toX","toY") : start
     // Preserve AX control presses even when the window-local event SPI is unavailable.
-    if action == "click" {
+    if action == "click" && foreground == nil {
         try validate()
         let endpoint = try hit(start,window:window,pid:pid)
         if try pressAtPoint(endpoint, window: window, pid: pid, validate: {
@@ -148,9 +161,14 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
     }
     // A PID alone does not identify a canvas in a covered window. The window-local
     // setter is an optional macOS SPI. Do not post if it is unavailable.
-    guard let writer = windowLocationWriter() else { throw ComputerError.unavailable }
-    guard let target = windowNumber(pid: pid, frame: frame) else { throw ComputerError.changed }
+    let writer = foreground == nil ? windowLocationWriter() : nil
+    let target = foreground == nil ? windowNumber(pid: pid, frame: frame) : nil
     func deliver(_ event: CGEvent) throws {
+        if let foreground {
+            return try foreground.mouse(event, pid: pid, window: window, validate: validate)
+        }
+        guard let writer else { throw ComputerError.unavailable }
+        guard let target else { throw ComputerError.changed }
         let (setPoint, destination) = writer
         let location = event.location
         setPoint(event, location.x - frame.minX, location.y - frame.minY)
@@ -161,7 +179,7 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(target))
         event.postToPid(pid)
     }
-    if action != "click" {
+    if action != "click" || foreground != nil {
         try validate()
         _ = try hit(start,window:window,pid:pid)
     }
@@ -171,7 +189,7 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
         guard let e=CGEvent(mouseEventSource:source,mouseType:event,mouseCursorPosition:p,mouseButton:button) else {throw ComputerError.invalid}
         e.flags=[]
         e.setIntegerValueField(.mouseEventClickState,value:count)
-        e.setIntegerValueField(.mouseEventSubtype, value: 3)
+        if foreground == nil { e.setIntegerValueField(.mouseEventSubtype, value: 3) }
         try deliver(e)
     }
     try mouse(.mouseMoved,start)
@@ -189,20 +207,41 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
         try validate()
         try hit(start,window:window,pid:pid)
         let up:CGEventType=button == .right ? .rightMouseUp : .leftMouseUp
+        // Prepare the release before posting down. A cancellation or focus change
+        // during a drag may only release to the original PID, never a new target.
+        guard let release = CGEvent(mouseEventSource:source,mouseType:up,mouseCursorPosition:start,mouseButton:button)
+        else { throw ComputerError.invalid }
+        release.flags = []
+        release.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+        if let foreground { release.setIntegerValueField(.eventSourceUserData, value: foreground.marker) }
         try mouse(button == .right ? .rightMouseDown : .leftMouseDown,start,Int64(i))
-        usleep(28000)
         var position=start
-        defer {try? mouse(up,position,Int64(i));usleep(30000)}
+        var released = false
+        defer {
+            if !released {
+                if foreground != nil {
+                    release.location = position
+                    release.postToPid(pid)
+                } else {
+                    try? mouse(up, position, Int64(i))
+                }
+            }
+        }
+        usleep(28000)
         if action=="drag" {
             for step in 1...12 {
                 try validate()
                 let ratio=CGFloat(step)/12
-                position=CGPoint(x:start.x+(end.x-start.x)*ratio,y:start.y+(end.y-start.y)*ratio)
-                try hit(position,window:window,pid:pid)
-                try mouse(.leftMouseDragged,position)
+                let next=CGPoint(x:start.x+(end.x-start.x)*ratio,y:start.y+(end.y-start.y)*ratio)
+                try hit(next,window:window,pid:pid)
+                try mouse(.leftMouseDragged,next)
+                position = next
                 usleep(13000)
             }
         }
+        try mouse(up, position, Int64(i))
+        released = true
+        usleep(30000)
     }
     return "virtual-event"
 }

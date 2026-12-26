@@ -910,6 +910,8 @@ export function SettingsPanel({
                 settings={settings}
                 act={act}
                 onStartAgent={onStartAgent}
+                sessions={sessions}
+                onOpenSession={onOpenSession}
                 searchAnchor={destination?.anchor}
                 searchSerial={destination?.serial}
               />

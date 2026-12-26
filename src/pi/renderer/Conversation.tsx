@@ -23,6 +23,7 @@ import { CheckpointSummary } from './CheckpointSummary';
 import { VerificationSummary } from './VerificationSummary';
 import './verification-summary.css';
 import './message-editor.css';
+import './message-author.css';
 import './file-cards.css';
 import './stream-follow.css';
 import { UserText } from './UserText';
@@ -76,6 +77,16 @@ export function formatTime(at: number) {
     ? ''
     : new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
 }
+/**
+ * Attribution of one reply, from the persisted message field only. A later main-agent
+ * change never relabels history, and a missing field never borrows the session's role.
+ */
+function messageAuthor(message: Message): string | undefined {
+  if (message.role !== 'assistant') return undefined;
+  const agentName = message.agentName;
+  if (typeof agentName === 'string' && agentName.trim()) return agentName.trim();
+  return agentName === null ? '默认助理' : undefined;
+}
 export function nameOf(path: string) {
   return path.replace(/\/$/, '').split(/[\\/]/).filter(Boolean).pop() || path;
 }
@@ -98,7 +109,9 @@ export function SessionStatus({ view }: { view: View; settings?: Settings }) {
   const waiting = view.session.quota;
   const label = waiting
     ? { waiting: '等待额度恢复', confirm: '待确认继续', blocked: '自动继续已暂停' }[waiting.state]
-    : statusNames[status];
+    : status === 'waiting' && view.session.kind !== 'assistant' && isManagedSession(view.session)
+      ? '等待处理'
+      : statusNames[status];
   return (
     <span className={'pi-session-status ' + status} title={view.session.error || label}>
       <span
@@ -560,6 +573,52 @@ function ToolOutput({ message }: { message: Message }) {
     </div>
   );
 }
+function ProjectChangeReview({ message }: { message: Message }) {
+  const change = message.projectChange;
+  if (!change) return null;
+  const label = {
+    unchanged: '集成版本已核对',
+    integrated: '已集成并回读',
+    conflict: '存在项目改动冲突',
+    retained: '候选改动已保留',
+    unknown: '集成结果待核对',
+  }[change.status];
+  return (
+    <section className="pi-trace-field" aria-label="项目改动对照">
+      <div className="pi-trace-field-head">
+        <strong>{label}</strong>
+        {!!change.totalChanges && <small>{change.totalChanges} 项改动</small>}
+      </div>
+      {change.reason && <p>{change.reason}</p>}
+      {message.projectTestVersion && (
+        <div className="pi-trace-copy-row">
+          <small>通过测试的集成版本</small>
+          <code title={message.projectTestVersion}>{message.projectTestVersion.slice(0, 12)}</code>
+          <CopyButton compact text={message.projectTestVersion} label="复制测试版本" />
+        </div>
+      )}
+      {change.changes.map((item) => (
+        <details key={item.path}>
+          <summary>{item.before === null ? '新增' : item.after === null ? '删除' : '修改'} · {item.path}</summary>
+          {item.patch ? <pre className="pi-tool-output">{item.patch}</pre> : (
+            <div className="pi-trace-copy-row">
+              <code title={item.before ?? undefined}>{item.before?.slice(0, 12) || '无'}</code>
+              <span>→</span>
+              <code title={item.after ?? undefined}>{item.after?.slice(0, 12) || '无'}</code>
+            </div>
+          )}
+        </details>
+      ))}
+      {change.recovery && (
+        <div className="pi-trace-copy-row">
+          <small>恢复目录</small>
+          <span className="pi-trace-copy-value" title={change.recovery}>{change.recovery}</span>
+          <CopyButton compact text={change.recovery} label="复制恢复目录" />
+        </div>
+      )}
+    </section>
+  );
+}
 function CheckpointReceipt({message}:{message:Message}) {
   const {id,canRetryCheckpoint}=useContext(DeliverySession);
   const [retry,setRetry]=useState<{text:string;at:number}>();
@@ -757,6 +816,7 @@ function ToolMessage({
               <FileDelta before={message.before} after={message.after} />
             )}
             {message.tool === 'verify_deliverable' && <VerificationSummary message={message} />}
+            {!priorWorkspace && <ProjectChangeReview message={message} />}
             {message.tool === 'ptc_checkpoint' ? (
               <CheckpointReceipt key={message.id} message={message}/>
             ) : <ToolOutput message={message} />}
@@ -1113,6 +1173,11 @@ function ChatMessage({
       id={'msg-' + message.id}
       data-message-id={message.id}
     >
+      {messageAuthor(message) && (
+        <div className="pi-message-author" title={'本条回复由 ' + messageAuthor(message) + ' 作出'}>
+          {messageAuthor(message)}
+        </div>
+      )}
       {message.role === 'assistant' && message.error && (
         <div className="pi-message-error">回复失败 · {formatTime(message.at)}</div>
       )}
@@ -1764,7 +1829,13 @@ function managerActivity(messages: Message[]) {
   if (last?.role === 'tool' && last.running) return '正在' + toolName(last.tool);
   if (last?.role === 'tool' && !last.error) {
     if (last.tool === 'task_inspect' || last.tool === 'task_review') return '正在核对任务结果';
-    if (last.tool === 'task_create' || last.tool === 'task_continue') return '已派发，正在跟进';
+    if (last.tool === 'task_create' || last.tool === 'task_continue') {
+      try {
+        const receipt = JSON.parse(last.text);
+        if (receipt.status === 'waitingForProject') return '等待选择项目';
+        if (receipt.taskId && receipt.sessionId && receipt.runId) return '已派发，正在跟进';
+      } catch { /* A partial receipt does not confirm dispatch. */ }
+    }
   }
   return '正在处理';
 }
@@ -2239,7 +2310,7 @@ export function Conversation({
                 </article>
               )}
               {view.widgetPreview && <WidgetPreview {...view.widgetPreview} />}
-              {isBusy(view) && !view.widgetPreview && !traceUnderway && !view.delta && !view.pending.length && (
+              {isBusy(view) && !view.hidePersonalActivity && !view.widgetPreview && !traceUnderway && !view.delta && !view.pending.length && (
                 <div className="pi-thinking" role="status">
                   <span className="pi-status-dot is-running" />
                   {view.session.status === 'starting'
@@ -2254,8 +2325,8 @@ export function Conversation({
                   …{!!since && <Elapsed since={since} />}
                 </div>
               )}
-              {session.quota && <QuotaStatus session={session} act={act} />}
-              {!session.quota &&
+              {session.quota && !view.hidePersonalActivity && <QuotaStatus session={session} act={act} />}
+              {!view.hidePersonalActivity && !session.quota &&
                 view.session.error &&
                 !(
                   view.session.status === 'failed' &&
@@ -2514,6 +2585,7 @@ function ApprovalCard({
   );
 }
 export function PendingRequests({ view, act }: { view: View; act: Act }) {
+  if (view.session.kind !== 'assistant' && isManagedSession(view.session)) return null;
   const pending = isManagedSession(view.session)
     ? view.pending.filter((request) => request.kind === 'question')
     : view.pending;

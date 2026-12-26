@@ -304,3 +304,32 @@ export function projectName(state: Organization, project: string): string {
   const clean = project.replace(/[\\/]+$/, '');
   return clean.split(/[\\/]/).pop() || project;
 }
+
+/** Only compare already visible sidebar rows. Never use the saved project list to
+ * make a private, revoked or filtered-out project discoverable by its name. */
+export function projectPathHints(state: Organization, visible: readonly string[]) {
+  const groups = new Map<string,string[]>();
+  const hints = new Map<string,string>();
+  for (const path of new Set(visible)) {
+    if (!isProjectKey(path)) continue;
+    const name = projectName(state,path).normalize('NFC').toLowerCase();
+    const set = groups.get(name) ?? [];
+    set.push(path);
+    groups.set(name,set);
+  }
+  for (const paths of groups.values()) {
+    if (paths.length < 2) continue;
+    const parts = paths.map((path)=>path.split(/[\\/]/).filter(Boolean));
+    // Differing leaf names are useful when the user assigned two equal aliases.
+    if (new Set(parts.map((parts)=>parts.at(-1))).size === 1)
+      for (const row of parts) row.pop();
+    const maxDepth = parts.reduce((max,row)=>Math.max(max,row.length),1);
+    for (let depth=1; depth<=maxDepth+1; depth++) {
+      const labels = parts.map((row)=>row.length<depth ? '/'+row.join('/') : row.slice(-depth).join('/'));
+      if (new Set(labels).size !== paths.length) continue;
+      paths.forEach((path,i)=>hints.set(path,labels[i]));
+      break;
+    }
+  }
+  return hints;
+}

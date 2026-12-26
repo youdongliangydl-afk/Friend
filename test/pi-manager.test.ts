@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
 import { active, publicSession } from '../src/pi/catalog';
@@ -11,6 +11,7 @@ import { taskRunLabel } from '../src/pi/renderer/assistant-desk';
 import type { WatchSource } from '../src/pi/doro-mac-types';
 import type { DesktopActions } from '../src/pi/desktop-actions';
 import { PiHost } from '../src/pi/host';
+import { PersonalDecisionService } from '../src/pi/personal-decision-service';
 import type { Action, Message, Pending, Session, Settings } from '../src/pi/shared';
 import { createPiTools } from '../src/pi/tools';
 
@@ -29,6 +30,7 @@ function fixture(t: TestContext) {
     webConfigured: false,
   };
   const sends: Send[] = [];
+  const origins = new Map<string, Message['taskOrigin']>();
   const contexts = new Map<string, string>();
   let userRequestId: string | undefined;
   const stops: string[] = [];
@@ -107,11 +109,12 @@ function fixture(t: TestContext) {
       delta: '',
       tools: [],
     });
-    host.send = (input, context, internal) => {
+    host.send = (input, context, internal, _reference, _materials, origin) => {
       const s = host.catalog.get(input.id);
       const id = input.requestId ?? randomUUID();
       if (host.catalog.has(id, s.id)) return id;
       sends.push({ ...input, requestId: id });
+      origins.set(id, origin);
       if (context) contexts.set(id, context);
       if (internal) userRequestId = undefined;
       if (!active(s)) s.status = 'starting';
@@ -215,6 +218,7 @@ function fixture(t: TestContext) {
     },
     settings,
     sends,
+    origins,
     contexts,
     userTurn(id?: string) {
       userRequestId = id;
@@ -246,6 +250,116 @@ function fixture(t: TestContext) {
     },
   };
 }
+
+function writeDelivery(f: ReturnType<typeof fixture>, taskId: string, file: string, after: string) {
+  const task = f.task(taskId);
+  const absolute = join(task.workspace, file);
+  mkdirSync(dirname(absolute), { recursive: true });
+  writeFileSync(absolute, after);
+  const hash = createHash('sha256').update(after).digest('hex');
+  return f.message(task.sessionId, 'tool', '已保存', { tool: 'write', applied: true, file, after, afterHash: hash, hash });
+}
+
+test('direct Work input uses the original project task at all three execution points', async (t) => {
+  const h = fixture(t);
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'friend-work-admission-')));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const owner = h.host.catalog.get(h.manager.ensure());
+  owner.delegationRoot = project;
+  h.host.catalog.save(owner);
+
+  for (const timing of ['running', 'idle', 'review'] as const) {
+    h.userTurn(randomUUID());
+    const assignment = await h.create({ title: `work-${timing}` });
+    if (timing !== 'running') h.settle(assignment.sessionId, 'idle', 'PDF 和 Excel 的旧版结果');
+    if (timing === 'idle') await h.review(assignment.taskId);
+    const initial = h.task(assignment.taskId);
+    const initialSession = h.host.catalog.get(assignment.sessionId);
+    const binding = initial.projectParticipation!;
+    assert.equal(binding.ownerId, owner.id);
+    assert.equal(h.manager.projectParticipationCurrent(initial.id), true);
+    assert.equal(initial.status, timing === 'idle' ? 'done' : timing);
+    const originalTaskCount = h.coordinator.snapshot().tasks.length;
+    const requestId = randomUUID();
+    const revise: Send = {
+      type: 'send', id: assignment.sessionId, text: '这版只做 PDF', mode: 'steer', requestId,
+      workExecution: { ownerId: owner.id, sessionId: initial.sessionId, taskId: initial.id, token: binding.token },
+    };
+    h.manager.input(revise);
+    h.manager.input(revise);
+
+    const revised = h.task(assignment.taskId);
+    assert.equal(h.coordinator.snapshot().tasks.length, originalTaskCount);
+    assert.strictEqual(h.host.catalog.get(assignment.sessionId), initialSession);
+    assert.equal(revised.takeover, false);
+    assert.equal(revised.matterId, initial.matterId);
+    assert.equal(revised.projectParticipation?.token, binding.token);
+    assert.equal(revised.status, 'running');
+    if (timing === 'running') assert.equal(revised.currentRunId, initial.currentRunId);
+    else assert.notEqual(revised.currentRunId, initial.currentRunId);
+    assert.equal(h.sends.filter((sent) => sent.requestId === requestId).length, 1);
+    assert.equal(h.sends.find((sent) => sent.requestId === requestId)?.mode, 'steer');
+    assert.equal(h.origins.get(requestId), undefined);
+  }
+});
+
+test('project execution takeover and revocation invalidate only their live authority and survive restart', async (t) => {
+  const h = fixture(t);
+  const project = realpathSync(mkdtempSync(join(tmpdir(), 'friend-work-revoke-')));
+  const other = realpathSync(mkdtempSync(join(tmpdir(), 'friend-unrelated-project-')));
+  for (const path of [project, other]) t.after(() => rmSync(path, { recursive: true, force: true }));
+  const owner = h.host.catalog.get(h.manager.ensure());
+  const assign = async (workspace: string, title: string) => {
+    owner.delegationRoot = workspace;
+    h.host.catalog.save(owner);
+    h.userTurn(randomUUID());
+    const result = await h.create({ title });
+    const task = h.task(result.taskId);
+    return { ownerId: owner.id, sessionId: task.sessionId, taskId: task.id, token: task.projectParticipation!.token };
+  };
+  const development = await assign(project, '开发');
+  const validation = await assign(project, '测试');
+  const login = await assign(other, '登录页');
+  const abandoned = await assign(other, '放弃的分工');
+  const send = (link: typeof development) => h.manager.input({
+    type: 'send', id: link.sessionId, text: '只做 PDF', requestId: randomUUID(), workExecution: link,
+  });
+
+  h.manager.control({ type: 'task', op: 'cancel', taskId: abandoned.taskId, workExecution: abandoned });
+  assert.equal(h.host.catalog.get(abandoned.sessionId).taskId, undefined);
+  assert.equal(h.task(abandoned.taskId).status, 'cancelled');
+  assert.throws(() => send(abandoned), /入口已失效/);
+
+  h.manager.control({ type: 'task', op: 'takeover', taskId: development.taskId, workExecution: development });
+  assert.throws(() => send(development), /入口已失效/);
+  assert.deepEqual(h.stops, [abandoned.sessionId]);
+  h.manager.control({ type: 'task', op: 'return', taskId: development.taskId });
+  assert.throws(() => send(development), /入口已失效/);
+  h.manager.revokeProjectParticipation(owner.id, { sessionId: development.sessionId });
+  assert.equal(h.task(development.taskId).projectParticipation?.withdrawn, true);
+  assert.equal(h.task(development.taskId).status, 'stopped');
+  assert.equal(h.manager.projectParticipationCurrent(validation.taskId), true);
+  assert.equal(h.manager.projectParticipationCurrent(login.taskId), true);
+  assert.deepEqual(h.stops, [abandoned.sessionId, development.sessionId]);
+
+  h.manager.revokeProjectParticipation(owner.id, { workspace: project });
+  h.manager.revokeProjectParticipation(owner.id, { workspace: project });
+  assert.deepEqual(h.stops, [abandoned.sessionId, development.sessionId, validation.sessionId]);
+  assert.equal(h.task(login.taskId).status, 'running');
+  const listed = await h.call('task_list') as { tasks: { taskId: string }[] };
+  assert.deepEqual(listed.tasks.map((task) => task.taskId), [abandoned.taskId, login.taskId]);
+
+  await h.restart();
+  assert.equal(h.manager.projectParticipationCurrent(development.taskId), false);
+  assert.equal(h.manager.projectParticipationCurrent(validation.taskId), false);
+  assert.equal(h.task(development.taskId).status, 'stopped');
+  assert.throws(() => send(validation), /协作权限已撤回/);
+  const successor = await h.manager.reset(owner.id);
+  assert.notEqual(successor, owner.id);
+  assert.equal(h.host.catalog.get(development.sessionId).privateAssignmentHistory, true);
+  assert.equal(h.host.catalog.get(login.sessionId).privateAssignmentHistory, undefined);
+  assert.throws(() => send(development), /协作权限已撤回/);
+});
 
 function command(id = randomUUID(), detail = 'npm test'): Pending {
   return {
@@ -887,6 +1001,104 @@ test('same pending business question can be answered once by either user or assi
   assert.equal(f.task(a.taskId).pending.length, 0);
 });
 
+test('a business question stays silent until the manager finds that only the user can decide', async (t) => {
+  const f = fixture(t),
+    task = await f.create();
+  const owner = f.manager.id!;
+  const decisions = new PersonalDecisionService((id) => id === f.manager.id);
+  f.manager.setDecisionService(decisions);
+  f.host.answerQuestionFromPanel = async (id, requestId, value) => {
+    f.host.answer(id, requestId, value, 'user');
+    return 'resolved';
+  };
+  const answerable = { ...question(), tool: 'ask_user' };
+  f.request(task.sessionId, answerable);
+  assert.equal(decisions.count(owner), 0);
+  await f.call('task_answer', { taskId: task.taskId, requestId: answerable.id, answer: 'A' });
+  assert.equal(decisions.count(owner), 0);
+  const req = { ...question(), tool: 'ask_user' };
+  f.request(task.sessionId, req);
+  const call = { taskId: task.taskId, requestId: req.id, reason: 'missingUserFact', detail: '需要本人提供报告口径。' };
+  await f.call('task_request', call);
+  await f.call('task_request', call);
+  const [card] = decisions.pending(owner);
+  assert.equal(decisions.count(owner), 1);
+  assert.equal(card.title, req.title);
+  await assert.rejects(f.call('task_answer', { taskId: task.taskId, requestId: req.id, answer: 'A' }), /本人/);
+  f.manager.input({ type: 'send', id: task.sessionId, mode: 'followUp', text: '下一轮再核对附件。' });
+  assert.equal(decisions.pending(owner)[0].token, card.token);
+  const sends = f.sends.length;
+  await decisions.resolve(owner, card.id, card.token, { kind: 'supplement', text: '用发布版口径' });
+  assert.equal(f.sends.length, sends, 'answering the existing request resumes the suspended tool');
+  assert.equal(f.task(task.taskId).status, 'running');
+  assert.equal(decisions.count(owner), 0);
+  const receipt = f.host.catalog.db.prepare('SELECT actor,approved FROM decisions WHERE id=?').get(req.id);
+  assert.deepEqual({ ...receipt }, { actor: 'user', approved: 1 });
+});
+
+test('work response, version change, or exclusion invalidates the old panel request', async (t) => {
+  const f = fixture(t), task = await f.create();
+  const owner = f.manager.id!;
+  const decisions = new PersonalDecisionService((id) => id === f.manager.id);
+  let excluded = false;
+  f.manager.setDecisionService(decisions, () => excluded);
+  const offer = async () => {
+    const req = { ...question(), tool: 'ask_user' };
+    f.request(task.sessionId, req);
+    await f.call('task_request', { taskId: task.taskId, requestId: req.id, reason: 'scopeConflict', detail: '选择范围。' });
+    return { req, card: decisions.pending(owner).at(-1)! };
+  };
+  const first = await offer();
+  f.manager.answer({ type: 'answer', id: task.sessionId, requestId: first.req.id, value: 'A' });
+  await assert.rejects(decisions.resolve(owner, first.card.id, first.card.token, { kind: 'reject' }), /失效/);
+  const second = await offer();
+  f.manager.input({ type: 'send', id: task.sessionId, mode: 'steer', text: '用新要求作答。' });
+  await assert.rejects(decisions.resolve(owner, second.card.id, second.card.token, { kind: 'reject' }), /失效/);
+  await assert.rejects(f.call('task_request', {
+    taskId: task.taskId, requestId: second.req.id, reason: 'scopeConflict', detail: '过期。',
+  }), /变化|失效/);
+  const third = await offer();
+  excluded = true;
+  await assert.rejects(decisions.resolve(owner, third.card.id, third.card.token, { kind: 'reject' }), /失效/);
+  assert.equal(decisions.count(owner), 0);
+  excluded = false;
+  assert.equal(decisions.count(owner), 0);
+  assert.equal(f.host.catalog.db.prepare('SELECT COUNT(*) AS count FROM decisions').get()?.count, 1);
+});
+
+test('an unacknowledged panel response survives restart for readback of that exact worker request only', async (t) => {
+  const f = fixture(t), task = await f.create();
+  const owner = f.manager.id!;
+  const decisions = new PersonalDecisionService((id) => id === f.manager.id);
+  f.manager.setDecisionService(decisions);
+  f.host.answerQuestionFromPanel = async (id, requestId, value) => {
+    f.host.answer(id, requestId, value, 'user');
+    return 'uncertain';
+  };
+  const req = { ...question(), tool: 'ask_user', callId: 'fixture-answer-delivery' };
+  f.request(task.sessionId, req);
+  await f.call('task_request', { taskId: task.taskId, requestId: req.id, reason: 'missingUserFact', detail: '选择口径。' });
+  const [original] = decisions.pending(owner);
+  assert.deepEqual(await decisions.resolve(owner, original.id, original.token, { kind: 'supplement', text: '发布版' }), {
+    status: 'uncertain',
+  });
+  await f.restart();
+  const restored = new PersonalDecisionService((id) => id === f.manager.id);
+  f.manager.setDecisionService(restored);
+  const [card] = restored.pending(owner);
+  assert.ok(card, 'a recorded but unacknowledged response needs a visible readback after restart');
+  assert.equal(card.state, 'uncertain');
+  assert.notEqual(card.token, original.token);
+  await assert.rejects(restored.resolve(owner, card.id, card.token, { kind: 'reject' }), /核对/);
+  assert.deepEqual(await restored.check(owner, card.id, card.token), { status: 'uncertain' });
+  f.message(task.sessionId, 'tool', '发布版', { tool: 'ask_user', callId: 'unrelated' });
+  assert.deepEqual(await restored.check(owner, card.id, card.token), { status: 'uncertain' });
+  f.message(task.sessionId, 'tool', '发布版', { tool: 'ask_user', callId: req.callId });
+  assert.deepEqual(await restored.check(owner, card.id, card.token), { status: 'resolved' });
+  assert.equal(restored.count(owner), 0);
+  assert.equal(f.host.catalog.db.prepare('SELECT COUNT(*) AS count FROM decisions').get()?.count, 1);
+});
+
 test('returning a task invalidates the prior manager authority to answer a still-pending business question', async (t) => {
   const f = fixture(t),
     a = await f.create();
@@ -1135,6 +1347,59 @@ test('review is current-run bound; actual execution failure wakes the manager wi
   assert.match(wake.text, /工作执行失败/);
   assert.match(wake.text, new RegExp(f.task(a.taskId).runs[0].id));
   assert.doesNotMatch(wake.text, /需独立核对结果并验收/);
+});
+
+test('review rejects substituted disk bytes and keeps earlier reviewed files as historical evidence', async (t) => {
+  const f = fixture(t);
+  f.host.currentInput = () => '交付 reports/report.md';
+  const { taskId, sessionId } = await f.create({ outputPaths: ['reports/report.md'] });
+  const workspace = f.task(taskId).workspace;
+  const path = 'reports/report.md';
+  const absolute = join(workspace, path);
+  mkdirSync(join(workspace, 'reports'), { recursive: true });
+  const write = (after: string) => {
+    writeFileSync(absolute, after);
+    const hash = createHash('sha256').update(after).digest('hex');
+    return f.message(sessionId, 'tool', '已保存', {
+      tool: 'write', applied: true, file: path, after, afterHash: hash, hash,
+    });
+  };
+  const prior = write('footer: draft');
+  f.settle(sessionId, 'idle', '原始输出');
+  const first = await f.call('task_inspect', { taskId }) as { runId: string };
+  const decision = { taskId, runId: first.runId, verdict: 'done', summary: '已核对当前交付' };
+  // Same size and line count, different bytes. The session's tool receipt has not changed.
+  writeFileSync(absolute, 'footer: wrong');
+  await assert.rejects(f.call('task_review', decision), /交付证据已变化/);
+  await assert.rejects(f.review(taskId), /实际交付/);
+  assert.equal(f.task(taskId).status, 'review');
+
+  await f.call('task_continue', { taskId, text: '修复原交付' });
+  const initial = write('footer: fixed');
+  f.settle(sessionId, 'idle', '已修复');
+  const current = await f.call('task_inspect', { taskId }) as { runId: string };
+  await f.restart();
+  await f.call('task_review', { ...decision, runId: current.runId });
+
+  f.userTurn('fix-footer');
+  await f.call('task_continue', { taskId, text: '重新修复第二页页脚' });
+  const revised = write('footer: latest');
+  f.settle(sessionId, 'idle', '已修订');
+  const inspection = await f.call('task_inspect', { taskId }) as { runId: string };
+  const outside = join(workspace, 'outside.md');
+  writeFileSync(outside, 'footer: latest');
+  rmSync(absolute);
+  symlinkSync('../outside.md', absolute);
+  await assert.rejects(f.call('task_review', { ...decision, runId: inspection.runId }), /交付证据已变化/);
+  await assert.rejects(f.review(taskId), /实际交付/);
+  assert.equal(f.task(taskId).status, 'review');
+  rmSync(absolute);
+  await assert.rejects(f.review(taskId), /实际交付/);
+  const historical = await f.call('task_inspect', { taskId, version: initial.id }) as { file?: string };
+  assert.equal(historical.file, 'footer: fixed');
+  assert.equal(f.task(taskId).runs.find((run) => run.id === current.runId)?.status, 'done');
+  assert.equal(f.task(taskId).files.find((file) => file.version === revised.id)?.runId, inspection.runId);
+  assert.ok(f.task(taskId).files.some((file) => file.version === prior.id));
 });
 
 test('a successful run wakes the manager for evidence-backed acceptance exactly once', async (t) => {
@@ -1640,8 +1905,7 @@ test('model-declared output paths stay bound to the current execution and its re
   f.userTurn('run-now');
   await f.call('task_run_once', { taskId });
   assert.match(f.contexts.get(f.sends.at(-1)!.requestId!)!, /reports\/plan\.md/);
-  const write = (file: string) =>
-    f.message(sessionId, 'tool', '已保存', { tool: 'write', applied: true, file, after: '校验' });
+  const write = (file: string) => writeDelivery(f, taskId, file, '校验');
   write('reports/20261223-plan.md');
   write('notes.md');
   f.settle(sessionId, 'idle', '已经交付');
@@ -1691,8 +1955,7 @@ test('same user turn keeps declared output paths, noTerminal and revision chain 
   await f.call('task_run_once', { taskId, noTerminal: true });
   assert.equal(f.task(taskId).terminalRestriction, 'run');
   const first = f.task(taskId).runs[0].id;
-  const write = (file: string) =>
-    f.message(sessionId, 'tool', '已保存', { tool: 'write', applied: true, file, after: '校验' });
+  const write = (file: string) => writeDelivery(f, taskId, file, '校验');
   type Inspect = { missingOutputPaths?: string[]; outputPaths?: string[] };
   const inspect = async () => (await f.call('task_inspect', { taskId })) as Inspect;
   write('reports/sub/é.md');
@@ -2052,12 +2315,7 @@ test('a direct user read-only follow-up inspects its own request without inherit
   const { taskId, sessionId } = a;
   const goal = f.task(taskId).goal;
   f.message(sessionId, 'user', goal, { taskOrigin: 'assistant' });
-  f.message(sessionId, 'tool', '已保存', {
-    tool: 'write',
-    applied: true,
-    file: 'reports/report.md',
-    after: '首轮报告内容',
-  });
+  writeDelivery(f, taskId, 'reports/report.md', '首轮报告内容');
   f.settle(sessionId, 'idle', '已按指定路径交付。');
   const first = await inspectCurrent(f, taskId);
   assert.deepEqual(first.missingOutputPaths, []);
@@ -2097,12 +2355,7 @@ test('a genuinely unmet direct user follow-up still fails only through an explic
   f.userTurn('initial-delivery');
   const a = await f.create({ outputPaths: ['reports/report.md'] });
   const { taskId, sessionId } = a;
-  f.message(sessionId, 'tool', '已保存', {
-    tool: 'write',
-    applied: true,
-    file: 'reports/report.md',
-    after: '首轮报告内容',
-  });
+  writeDelivery(f, taskId, 'reports/report.md', '首轮报告内容');
   f.settle(sessionId, 'idle', '已按指定路径交付。');
   await f.review(taskId);
   assert.equal(f.task(taskId).status, 'done');
@@ -2312,12 +2565,7 @@ test('a direct user read-only follow-up stays the current request through task_c
   const goal = f.task(taskId).goal;
   const next = f.task(taskId).next;
   f.message(sessionId, 'user', goal, { taskOrigin: 'assistant' });
-  f.message(sessionId, 'tool', '已保存', {
-    tool: 'write',
-    applied: true,
-    file: 'reports/report.md',
-    after: '首轮报告内容',
-  });
+  writeDelivery(f, taskId, 'reports/report.md', '首轮报告内容');
   f.settle(sessionId, 'idle', '已按指定路径交付。');
   const first = await inspectCurrent(f, taskId);
   assert.deepEqual(first.missingOutputPaths, []);
@@ -2440,12 +2688,7 @@ test('a direct user read-only follow-up stays the current request through task_c
   const scheduledSend = f.sends.filter((send) => send.id === sessionId).at(-1)!;
   assert.ok(scheduledSend.text.includes(goal));
   const scheduledMessage = f.message(sessionId, 'user', scheduledSend.text, { taskOrigin: 'scheduled' });
-  f.message(sessionId, 'tool', '已保存', {
-    tool: 'write',
-    applied: true,
-    file: 'reports/report.md',
-    after: '本期报告内容',
-  });
+  writeDelivery(f, taskId, 'reports/report.md', '本期报告内容');
   f.message(sessionId, 'assistant', '本期报告已生成。');
   f.settle(sessionId, 'idle', '本期已完成。');
   const scheduledInspect = await inspectCurrent(f, taskId);

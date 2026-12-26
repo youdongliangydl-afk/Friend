@@ -8,6 +8,7 @@ import {
   fileVersionLabel,
   draftDelivery,
   assistantFeed,
+  personalChatProgress,
   resolveDraftDelivery,
   taskFileVersions,
   reportCards,
@@ -24,9 +25,10 @@ import { isQuote, quoteMessage } from '../message-quote';
 import type { MessageQuote } from '../shared';
 import { matchShortcut, shortcutLabel, type ShortcutId } from '../shortcuts';
 import { applyAppearance } from './Appearance';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Action, MatterRecord, Message, Mode, Session, Snapshot, Task, View } from '../shared';
+import type { WorkExecutionLink } from '../personal-board-contract';
 import { type Act, Conversation, isBusy, nameOf } from './Conversation';
 import type { TreeState } from './ProjectTree';
 import { NewMatter } from './NewMatter';
@@ -35,7 +37,7 @@ import { ProjectDialog } from './ProjectDialog';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { Composer } from './Composer';
 import { BrowserLinkContext } from './FilePreview';
-import { clearAssistantDesk, AssistantPanel, AssistantAlerts, ReportLinks } from './AssistantPanel';
+import { clearAssistantDesk, AssistantPanel, ReportLinks } from './AssistantPanel';
 import { WorkspaceSidebar, manualUnreadMark } from './WorkspaceSidebar';
 import ChatSchedule from './ChatSchedule';
 import { TerminalPanel } from './Terminal';
@@ -76,6 +78,28 @@ import {
   workspaceKey,
 } from './workspace-cache';
 import { reportedFile } from './reported-file';
+import { PersonalTaskBoard } from './PersonalTaskBoard';
+import { usePendingDecisionCount } from './personal-decision-feed';
+import { SessionRolePicker } from './SessionRolePicker';
+import { ProductModeSwitch } from './ProductModeSwitch';
+import {
+  boardItemId,
+  boardMountKey,
+  enterableWorkSessions,
+  isTaskProgressEntry,
+  nextBoardRequest,
+  parseSavedProductMode,
+  personalEntryLabels,
+  productModeKey,
+  resolveInitialMode,
+  resolveWorkSession,
+  scopeSnapshot,
+  scopeWorkView,
+  selectionAllowed,
+  type BoardEntry,
+  type PersonalPage,
+  type ProductMode,
+} from './product-workspace-mode';
 import './app.css';
 import './app-chat.css';
 import './ordinary-shell.css';
@@ -561,6 +585,7 @@ function AdoptDialog({
         <p>
           助理将读取原会话和交付内容，并在此工作区自动批准已启用的工具操作，包括文件写入、命令及外部工具。你可以随时接管。
         </p>
+        <p>确认后这个会话交给个人助理，界面会切到 Personal 的任务面板；原会话留在当前项目。</p>
         {(warning || failure) && (
           <div className="pi-danger" role="alert">
             {warning || failure}
@@ -602,7 +627,27 @@ function visibleSnapshot(source: Snapshot): Snapshot {
 }
 function App() {
   useWallpaper();
-  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [rawSnapshot, setSnapshot] = useState<Snapshot>();
+  const pendingDecisions = usePendingDecisionCount(rawSnapshot?.assistantId);
+  const savedMode = useRef(parseSavedProductMode(savedRecord(productModeKey, null)));
+  const [mode, setMode] = useState<ProductMode>(savedMode.current.mode ?? 'work');
+  const [personalPage, setPersonalPage] = useState<PersonalPage>(savedMode.current.page ?? 'chat');
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const personalPageRef = useRef(personalPage);
+  personalPageRef.current = personalPage;
+  const lastWorkSession = useRef<string | undefined>(savedMode.current.workSession);
+  const modeToken = useRef(0);
+  const assistantEntry = useRef<Promise<string | undefined> | undefined>(undefined);
+  const workScope = useMemo(() => scopeSnapshot(rawSnapshot, 'work'), [rawSnapshot]);
+  const personalScope = useMemo(() => scopeSnapshot(rawSnapshot, 'personal'), [rawSnapshot]);
+  const workIds = useMemo(
+    () => new Set((workScope?.sessions ?? []).map((session) => session.id)),
+    [workScope],
+  );
+  const snapshot = mode === 'work' ? workScope : personalScope;
+  const rawSnapshotRef = useRef(rawSnapshot);
+  rawSnapshotRef.current = rawSnapshot;
   useLayoutEffect(() => {
     if (!snapshot) return;
     const prefs = desktopPrefs(snapshot.settings);
@@ -683,9 +728,23 @@ function App() {
   const [displayedThread, setDisplayedThread] = useState<string>();
   const [maximized, setMaximized] = useState(false);
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
+  // The old assistant desk is never mounted by a task entry: only an explicit
+  // choice mounts it, and closing the panel or leaving Personal drops it again.
+  const [legacyDesk, setLegacyDesk] = useState(false);
+  const [boardEntry, setBoardEntry] = useState<BoardEntry>();
+  // A new epoch remounts the panel, so a manual re-selection returns to the list
+  // even when the board is already mounted on a detail or a thread view.
+  const [boardEpoch, setBoardEpoch] = useState(0);
+  const boardRequest = useRef<number | undefined>(undefined);
+  const boardReturn = useRef<{ ownerId: string; sessionId: string; entry: Omit<BoardEntry, 'request'> } | undefined>(undefined);
   useEffect(() => {
     if (workbenchOpen) setCapSession(undefined);
   }, [workbenchOpen]);
+  useEffect(() => {
+    if (workbenchOpen && mode === 'personal') return;
+    setLegacyDesk(false);
+    setDisplayedThread(undefined);
+  }, [workbenchOpen, mode]);
   useLayoutEffect(() => {
     if (selectedId && !invalidSessions.current.has(selectedId))
       panelVisibility.current.set(selectedId, workbenchOpen);
@@ -774,14 +833,20 @@ function App() {
       clearTimeout(workbenchSave.current);
     };
   }, []);
-  const deck = (selectedId && decks[selectedId]) || emptyDeck;
+  const storedDeck = (selectedId && decks[selectedId]) || emptyDeck;
+  const deck = mode === 'work'
+    ? { ...storedDeck, tabs: storedDeck.tabs.filter((tab) => workIds.has(tab.sessionId)) }
+    : storedDeck;
   const activeTab = currentTab(deck, selectedId ?? '');
-  const sideId = activeTab.type !== 'work' ? activeTab.sessionId : undefined;
+  // A tab never surfaces a session the current mode does not show.
+  const tabVisible = mode !== 'work' || workIds.has(activeTab.sessionId);
+  const sideId = activeTab.type !== 'work' && tabVisible ? activeTab.sessionId : undefined;
   const fileSelection = activeTab.selection;
-  const workbenchSessionId = activeTab.type === 'work' && fileSelection ? activeTab.sessionId : undefined;
+  const workbenchSessionId =
+    activeTab.type === 'work' && fileSelection && tabVisible ? activeTab.sessionId : undefined;
   const secondarySession =
     sideId ||
-    (selectedId === snapshot?.assistantId && workbenchOpen && !workbenchSessionId
+    (selectedId === snapshot?.assistantId && legacyDesk && workbenchOpen && !workbenchSessionId
       ? displayedThread
       : undefined);
   function visit(tab: WorkspaceTab, replace = false) {
@@ -871,6 +936,7 @@ function App() {
   const matterSubmit = useRef<{ key: string; requestId: string } | undefined>(undefined);
   const [locateMatter, setLocateMatter] = useState<{ id: string; version: number }>();
   const [fileLocation, setFileLocation] = useState<{ id: string; version: string }>();
+  const [reportLocation, setReportLocation] = useState<{ owner: string; id: string; modeToken: number }>();
   const [adopting, setAdopting] = useState(false);
   const [scheduleId, setScheduleId] = useState<string>();
   const [scheduleDirectory, setScheduleDirectory] = useState(false);
@@ -888,7 +954,50 @@ function App() {
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const draftValues = useRef<Record<string, string>>({ ...drafts });
   sideRef.current = secondarySession;
-  const select = useCallback((id: string, keepSettings = false) => {
+  const knownIds = useMemo(
+    () => new Set((rawSnapshot?.sessions ?? []).map((session) => session.id)),
+    [rawSnapshot],
+  );
+  const policy = useRef({
+    mode: 'work' as ProductMode,
+    workIds: new Set<string>(),
+    knownIds: new Set<string>(),
+    assistantId: undefined as string | undefined,
+  });
+  policy.current = { mode, workIds, knownIds, assistantId: rawSnapshot?.assistantId };
+  const canSelect = useCallback((id: string) => {
+    const current = policy.current;
+    return selectionAllowed({
+      mode: current.mode,
+      id,
+      known: current.knownIds.has(id),
+      workIds: current.workIds,
+      assistantId: current.assistantId,
+    });
+  }, []);
+  const select = useCallback((id: string, keepSettings = false, force = false) => {
+    const current = policy.current;
+    // A known session of the other mode is never selected, so no link, history
+    // step or board thread can move the shell across modes.
+    if (
+      !force &&
+      !selectionAllowed({
+        mode: current.mode,
+        id,
+        known: current.knownIds.has(id),
+        workIds: current.workIds,
+        assistantId: current.assistantId,
+      })
+    )
+      return;
+    if (current.mode === 'work' && current.workIds.has(id)) {
+      lastWorkSession.current = id;
+      saveRecord(productModeKey, {
+        mode: current.mode,
+        page: personalPageRef.current,
+        workSession: id,
+      });
+    }
     if (!moving.current && selectedRef.current && selectedRef.current !== id) {
       prior.current = [...prior.current.slice(-59), selectedRef.current];
       later.current = [];
@@ -917,10 +1026,16 @@ function App() {
   }, []);
   const refreshView = useCallback(async (id: string) => {
     if (invalidSessions.current.has(id)) return;
+    const source = rawSnapshotRef.current;
+    const inWork = modeRef.current === 'work';
+    const work = inWork ? scopeSnapshot(source, 'work') : undefined;
+    if (inWork && source?.sessions.some((session) => session.id === id) &&
+      !work?.sessions.some((session) => session.id === id)) return;
+    const workExecution = work?.workExecutions?.find((link) => link.sessionId === id);
     const seq = (viewSequences.current[id] || 0) + 1;
     viewSequences.current[id] = seq;
     try {
-      const data = await bridge.view(id);
+      const data = await bridge.view(id, workExecution);
       if (!invalidSessions.current.has(id) && viewSequences.current[id] === seq)
         setViews((old) => ({ ...old, [id]: data }));
     } catch (e) {
@@ -943,7 +1058,18 @@ function App() {
       pruneTurnMarks(localStorage, source.sessions);
       const result = visibleSnapshot(source);
       const paused = result !== source;
+      rawSnapshotRef.current = result;
       setSnapshot(result);
+      if (!initialized.current) {
+        const initial = resolveInitialMode({
+          saved: savedMode.current.mode,
+          startupView: desktopPrefs(result.settings).startupView,
+          assistantEnabled: desktopPrefs(result.settings).assistantEnabled,
+        });
+        modeRef.current = initial;
+        setMode(initial);
+      }
+      const scoped = scopeSnapshot(result, modeRef.current) ?? result;
       let id = selectedRef.current;
       if (!initialized.current) {
         const enabled = desktopPrefs(result.settings).restoreWorkbench;
@@ -971,11 +1097,12 @@ function App() {
           saveRecord('friend:panes', legacy);
         }
       }
-      if (!resettingAssistant.current && (!id || !result.sessions.some((s) => s.id === id))) {
+      if (!resettingAssistant.current && (!id || !scoped.sessions.some((s) => s.id === id))) {
         id =
-          result.sessions.find((s) => !s.archived && s.kind === 'chat')?.id ||
-          result.sessions.find((s) => !s.archived)?.id;
-        if (!id && paused && initialized.current) {
+          modeRef.current === 'personal'
+            ? result.assistantId
+            : resolveWorkSession(scoped.sessions, { last: lastWorkSession.current });
+        if (!id && modeRef.current === 'work' && paused && initialized.current) {
           const created = await bridge.act({ type: 'new' });
           id = created.id;
         }
@@ -983,8 +1110,6 @@ function App() {
       }
       if (!initialized.current) {
         initialized.current = true;
-        if (result.sessions.some((session) => session.id === id && session.kind === 'assistant'))
-          setWorkbenchOpen(dockAssistantOnEntry());
         const existingIds = new Set(source.sessions.map((s) => s.id));
         function existingOnly<T>(record: Record<string, T>) {
           return Object.fromEntries(Object.entries(record).filter(([key]) => existingIds.has(key)));
@@ -1012,16 +1137,22 @@ function App() {
         if (!result.settings.profiles.length || (defaultProfile?.locked && !defaultProfile.unlockOnStart))
           setConnectionOpen(true);
         const landing = desktopPrefs(result.settings).startupView;
-        const startAssistant = landing === 'assistant' && !paused;
-        if (startAssistant || landing === 'new' || (!id && result.sessions.length === 0)) {
-          const created = startAssistant
-            ? result.assistantId
-              ? { id: result.assistantId }
-              : await bridge.act({ type: 'assistant' })
-            : await bridge.act({ type: 'new' });
+        if (modeRef.current === 'personal') {
+          // The single assistant is used or initialised once. Nothing is sent and
+          // no task or project operation is started.
+          const created = result.assistantId
+            ? { id: result.assistantId }
+            : await bridge.act({ type: 'assistant' });
+          if (created.id) {
+            select(created.id, false, true);
+            setAssistantNav(true);
+            void refreshView(created.id);
+            void refresh();
+          }
+        } else if (landing === 'new' || (!id && scoped.sessions.length === 0)) {
+          const created = await bridge.act({ type: 'new' });
           if (created.id) {
             select(created.id);
-            if (startAssistant) setWorkbenchOpen(dockAssistantOnEntry());
             void refreshView(created.id);
             void refresh();
           }
@@ -1037,6 +1168,8 @@ function App() {
   useEffect(() => {
     void refresh();
     const stopNotification = bridge.openSession((id) => {
+      // Tray entries stay inside the current mode instead of moving the shell.
+      if (!canSelect(id)) return;
       select(id);
       void refresh();
     });
@@ -1186,7 +1319,9 @@ function App() {
   );
   async function create(workspace?: string, choose = false, agentId?: string) {
     try {
-      const result = await act({ type: 'new', workspace, choose, agentId });
+      // Ordinary sessions belong to Work, so an explicit create also leaves Personal.
+      if (modeRef.current !== 'work') enterWork();
+      const result = await act({ type: 'new', workspace, choose, agentId, fromWork: true });
       if (result.id) {
         select(result.id);
         void refreshView(result.id);
@@ -1212,6 +1347,132 @@ function App() {
       }
     } catch {}
   }
+  function persistMode() {
+    saveRecord(productModeKey, {
+      mode: modeRef.current,
+      page: personalPageRef.current,
+      workSession: lastWorkSession.current,
+    });
+  }
+
+  /** Work returns to the requested or last visible session, preserving its existing drafts. */
+  function enterWork(sessionId?: string) {
+    modeToken.current++;
+    modeRef.current = 'work';
+    setMode('work');
+    setAssistantNav(undefined);
+    // The mounted board drops its old view and only an explicit jump can restore it later.
+    resetBoard();
+    const target = resolveWorkSession(scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions ?? [], {
+      requested: sessionId,
+      last: lastWorkSession.current,
+    });
+    lastWorkSession.current = target;
+    persistMode();
+    if (target) select(target, false, true);
+    else {
+      // No ordinary session exists yet. Drop the assistant selection instead of
+      // rendering it inside Work; the Work empty state offers the real entries.
+      selectedRef.current = '';
+      setSelectedId(undefined);
+      rememberSelection(undefined);
+      setWorkbenchOpen(false);
+      setTerminalState('closed');
+      setFinder(undefined);
+      setFileSpot(undefined);
+    }
+  }
+
+  /** Reuses the controlled assistant action once; repeated entries never create a session. */
+  async function ensureAssistant(): Promise<string | undefined> {
+    if (!desktopPrefs(rawSnapshotRef.current?.settings).assistantEnabled) return undefined;
+    const existing = rawSnapshotRef.current?.assistantId;
+    if (existing) return existing;
+    if (!assistantEntry.current)
+      assistantEntry.current = (async () => {
+        try {
+          return (await act({ type: 'assistant' })).id;
+        } catch {
+          return undefined;
+        } finally {
+          assistantEntry.current = undefined;
+        }
+      })();
+    return assistantEntry.current;
+  }
+
+  async function enterPersonal(page: PersonalPage = personalPageRef.current, entry?: BoardEntry) {
+    if (!desktopPrefs(rawSnapshotRef.current?.settings).assistantEnabled) {
+      setSessionNotice('个人助理已在设置中停用');
+      return;
+    }
+    const token = ++modeToken.current;
+    boardReturn.current = undefined;
+    modeRef.current = 'personal';
+    setMode('personal');
+    personalPageRef.current = page;
+    setPersonalPage(page);
+    persistMode();
+    // Only an explicit deep link survives a shell-level entry; everything else
+    // remounts the board on its list, and a newer navigation always wins.
+    if (entry) setBoardEntry(entry);
+    else resetBoard();
+    const id = await ensureAssistant();
+    // A newer switch wins, so a late answer never moves the shell or the selection.
+    if (token !== modeToken.current || modeRef.current !== 'personal') return;
+    if (!id) {
+      enterWork();
+      return;
+    }
+    select(id, false, true);
+    setAssistantNav(true);
+    void refreshView(id);
+  }
+
+  async function openWorkFromBoard(
+    link: WorkExecutionLink,
+    entry: Omit<BoardEntry, 'request'>,
+    current: () => boolean,
+  ) {
+    const navigation = modeToken.current;
+    const alive = () => current() && navigation === modeToken.current && modeRef.current === 'personal' &&
+      personalPageRef.current === 'board' && rawSnapshotRef.current?.assistantId === link.ownerId;
+    if (!alive()) return;
+    const canOpen = (source: Snapshot | undefined) => scopeSnapshot(source, 'work')?.workExecutions?.some(
+      (execution) => execution.sessionId === link.sessionId && execution.taskId === link.taskId &&
+        execution.ownerId === link.ownerId && execution.token === link.token,
+    );
+    if (!canOpen(rawSnapshotRef.current)) {
+      const previous = rawSnapshotRef.current;
+      const fresh = visibleSnapshot(await bridge.snapshot());
+      if (!alive()) return;
+      if (rawSnapshotRef.current === previous && canOpen(fresh)) {
+        rawSnapshotRef.current = fresh;
+        setSnapshot(fresh);
+      }
+    }
+    const opened = await bridge.view(link.sessionId, link);
+    if (!alive()) return;
+    if (!canOpen(rawSnapshotRef.current) || opened.session.id !== link.sessionId ||
+      opened.session.taskId !== link.taskId || opened.session.takeover)
+      throw Error('执行会话的入口已失效，请刷新任务详情。');
+    viewSequences.current[link.sessionId] = (viewSequences.current[link.sessionId] || 0) + 1;
+    setViews((before) => ({ ...before, [link.sessionId]: opened }));
+    boardReturn.current = { ownerId: link.ownerId, sessionId: link.sessionId, entry };
+    enterWork(link.sessionId);
+  }
+
+  function returnToPersonal() {
+    const destination = boardReturn.current;
+    if (destination && destination.ownerId === rawSnapshotRef.current?.assistantId)
+      return openBoardEntry(destination.entry);
+    return enterPersonal();
+  }
+
+  useEffect(() => {
+    if (mode === 'personal' && !prefs.assistantEnabled) enterWork();
+  }, [mode, prefs.assistantEnabled]);
+
   function quoteTask(task: Task, file?: TaskFile) {
     const assistantId = snapshot?.assistantId;
     if (!assistantId) return;
@@ -1276,6 +1537,8 @@ function App() {
         return Object.fromEntries(Object.entries(record).filter(([key]) => !stale.has(key)));
       }
       clearAssistantDesk();
+      // A new owner starts the board from its list, without the previous deep link.
+      resetBoard();
       setDisplayedThread(undefined);
       setInspectThreadId(undefined);
       for (const id of stale) {
@@ -1416,7 +1679,7 @@ function App() {
       cancelled = true;
     };
   }, [attachments, restoredAttachments]);
-  async function send(id: string, text: string, mode: Mode, paths: string[]) {
+  async function send(id: string, text: string, mode: Mode, paths: string[], workExecution?: WorkExecutionLink) {
     const replyTo = quotesLive.current[id];
     const original = draftValues.current[id],
       cachedTask = taskRefsLive.current[id];
@@ -1447,6 +1710,7 @@ function App() {
       fileRef: delivery?.file,
       matterId: isMatter ? reference?.slice('matter:'.length) : undefined,
       requestId: crypto.randomUUID(),
+      ...(workExecution && { workExecution }),
     });
     if (invalidSessions.current.has(id)) return;
     if (taskRefsLive.current[id] === reference && reference) updateTaskRef(id);
@@ -1560,9 +1824,9 @@ function App() {
         if (document.querySelector('dialog[open],.pi-modal-backdrop')) return;
         setConnectionOpen(false);
         if (target === 'settings') openSettings();
-        else void assistant();
+        else void enterPersonal('chat');
       }),
-    [snapshot?.assistantId, prefs.assistantEnabled, act],
+    [prefs.assistantEnabled],
   );
   function leaveSettings() {
     // A docked inspector becomes an overlay in a compact window. Preserve intentional drawer navigation.
@@ -1609,14 +1873,13 @@ function App() {
       moving.current = true;
       select(id);
       moving.current = false;
-      if (id === snapshot?.assistantId) setWorkbenchOpen(dockAssistantOnEntry());
       break;
     }
   }
   function navigateAction(action: ShortcutId | 'schedule', session?: Session) {
     if (action === 'newTask') void create();
     else if (action === 'project') void create(undefined, true);
-    else if (action === 'assistant') void assistant();
+    else if (action === 'assistant') void enterPersonal('chat');
     else if (action === 'search' || action === 'conversationSearch')
       openSessionSearch(action === 'search' ? 'all' : 'chat');
     else if (action === 'back' || action === 'forward') historyStep(action === 'back');
@@ -1636,9 +1899,13 @@ function App() {
       openSettings(action === 'shortcuts' ? 'keys' : undefined);
     else if (action === 'find') doFind();
     else if (action === 'leftPanel') {
-      if (session?.kind === 'assistant') setAssistantNav(!assistantNav);
+      if (modeRef.current === 'personal') setAssistantNav(!assistantNav);
       else setSidebarHidden((x) => !x);
-    } else if (action === 'rightPanel') setWorkbenchOpen((x) => !x);
+    } else if (action === 'rightPanel') {
+      // Personal has one task entry: the standalone board.
+      if (modeRef.current === 'personal') void openBoardEntry();
+      else setWorkbenchOpen((x) => !x);
+    }
     else if (session && session.kind !== 'assistant') {
       if (action === 'sideChat' && session.kind === 'chat' && !session.isChild && !session.archived)
         void fork(session.id, undefined, true);
@@ -1669,9 +1936,16 @@ function App() {
       );
     if (item.type === 'setting') openSettings(item.target);
     if (item.type === 'session') {
-      if (!snapshot?.sessions.some((s) => s.id === item.id)) return;
-      if (selectedId !== item.id) select(item.id);
-      if (item.id === snapshot.assistantId) setWorkbenchOpen(dockAssistantOnEntry());
+      const target = snapshot?.sessions.find((s) => s.id === item.id);
+      if (!target) return;
+      if (target.kind === 'assistant') {
+        void enterPersonal('chat');
+        return;
+      }
+      if (selectedId !== item.id) {
+        if (!canSelect(item.id)) return;
+        select(item.id);
+      }
       if (item.messageId && item.term) {
         if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
         setMaximized(false);
@@ -1684,16 +1958,9 @@ function App() {
       } else setFinder(undefined);
     }
     if (item.type === 'matter' && snapshot?.assistantId) {
-      select(snapshot.assistantId);
-      setDecks((before) => ({
-        ...before,
-        [snapshot.assistantId!]: visitTab(
-          before[snapshot.assistantId!] ?? emptyDeck,
-          workTab(snapshot.assistantId!),
-        ),
-      }));
-      setWorkbenchOpen(true);
-      setLocateMatter({ id: item.id, version: Date.now() });
+      // The standalone board owns matter navigation in Personal, by this matter's own id.
+      const known = snapshot.matters?.some((matter) => matter.id === item.id);
+      void openBoardEntry(known ? { itemId: item.id } : undefined);
     }
   }
   const locationView = selectedId ? views[selectedId] : undefined;
@@ -1707,6 +1974,23 @@ function App() {
     });
     return () => cancelAnimationFrame(frame);
   }, [fileLocation, locationView, selectedId]);
+  useEffect(() => {
+    if (
+      !reportLocation || reportLocation.modeToken !== modeToken.current ||
+      mode !== 'personal' || personalPage !== 'chat' || reportLocation.owner !== selectedId ||
+      !locationView?.messages.some((message) =>
+        message.id === reportLocation.id &&
+        (message.personalDelivery?.id === reportLocation.id || message.localDeliveryReport?.id === reportLocation.id),
+      )
+    )
+      return;
+    const frame = requestAnimationFrame(() => {
+      if (modeToken.current !== reportLocation.modeToken || selectedRef.current !== reportLocation.owner) return;
+      locate(reportLocation.id);
+      setReportLocation(undefined);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [locationView, mode, personalPage, reportLocation, selectedId]);
   function locate(messageId: string) {
     const target = document.getElementById('msg-' + messageId);
     if (!target) return;
@@ -1904,8 +2188,10 @@ function App() {
       onClose={leaveSettings}
     />
   );
-  const view = selectedId ? views[selectedId] : undefined,
-    sideView = sideId ? views[sideId] : undefined;
+  const loadedView = selectedId && (mode !== 'work' || workIds.has(selectedId)) ? views[selectedId] : undefined;
+  const loadedSideView = sideId ? views[sideId] : undefined;
+  const view = mode === 'work' ? scopeWorkView(loadedView) : loadedView;
+  const sideView = mode === 'work' ? scopeWorkView(loadedSideView) : loadedSideView;
   const selected = snapshot.sessions.find((x) => x.id === selectedId);
   const panels =
     selected?.kind === 'chat' &&
@@ -1918,7 +2204,24 @@ function App() {
   const showingCapability = !!selectedId && capSession === selectedId && panels.length > 0 && !workbenchOpen;
   const viewingChild = activeTab.type === 'child' && !!sideView;
   const assistantPage = selected?.kind === 'assistant';
-  const collapsed = assistantPage ? !assistantNav : sidebarHidden;
+  const personalMode = mode === 'personal';
+  const boardPage = personalMode && personalPage === 'board';
+  const ownerId = rawSnapshot?.assistantId;
+  // Archived sessions cannot be entered, so they never count as something to open.
+  const workEmpty = mode === 'work' && enterableWorkSessions(workScope?.sessions ?? []).length === 0;
+  const collapsed = personalMode ? !assistantNav : sidebarHidden;
+  // Exactly one instance is mounted: the sidebar row while it is visible, the
+  // title bar while it is collapsed.
+  const modeSwitch = (
+    <ProductModeSwitch
+      mode={mode}
+      personalDisabled={!prefs.assistantEnabled}
+      personalHint="个人助理已在设置中停用"
+      pendingDecisions={pendingDecisions}
+      onOpenDecisions={() => void enterPersonal('board')}
+      onChange={(next) => (next === 'work' ? enterWork() : void returnToPersonal())}
+    />
+  );
   const reports = assistantPage && view ? reportCards(view.messages, snapshot.tasks) : undefined;
   const linkedTasks = assistantPage && view ? relatedTasks(view.messages, snapshot.tasks) : undefined;
   function reportFor(task: Task) {
@@ -1931,6 +2234,7 @@ function App() {
     );
   }
   const feed = assistantPage ? assistantFeed(snapshot.tasks, snapshot.sessions) : undefined;
+  const progressLabel = feed && personalChatProgress(feed);
   function inspectTask(task: Task | undefined, file?: TaskFile, activity = false) {
     setInspectThreadId(undefined);
     setLocateMatter(undefined);
@@ -1940,14 +2244,45 @@ function App() {
     setAssistantInspection((v) => ({ version: v.version + 1, activity }));
     setWorkbenchOpen(true);
   }
-  function inspectThread(task: Task) {
-    inspectTask(undefined);
-    setInspectThreadId(task.id);
-    setFocusVersions((existing) => ({ ...existing, [task.sessionId]: (existing[task.sessionId] ?? 0) + 1 }));
+  /**
+   * Task, thread and matter references open the standalone board. Only a definite
+   * item id is handed over and the board re-validates it, so an entry can never
+   * open an unrelated session; anything unknown falls back to the board list.
+   * A plain open carries no deep link at all, so leaving and re-entering the board
+   * never jumps back to an old detail.
+   */
+  function openBoardEntry(target?: Omit<BoardEntry, 'request'>) {
+    if (!target) return enterPersonal('board');
+    boardRequest.current = nextBoardRequest(boardRequest.current);
+    return enterPersonal('board', { ...target, request: boardRequest.current });
   }
-  function inspectMatter(id: string) {
-    inspectTask(undefined);
-    setLocateMatter({ id, version: performance.now() });
+  /** Any shell-level entry into Personal starts the board from its list. */
+  function resetBoard() {
+    setBoardEntry(undefined);
+    setBoardEpoch((epoch) => epoch + 1);
+  }
+  /** Only a session the shell still sees is definite; anything else opens the item alone. */
+  function definiteSessionId(sessionId: string | undefined) {
+    return sessionId && snapshot?.sessions.some((session) => session.id === sessionId) ? sessionId : undefined;
+  }
+  /** A report or task reference opens the item itself; only an explicit file carries its session and version. */
+  function openTaskEntry(
+    task: Task | undefined,
+    file?: { sessionId?: string; path?: string; version?: string },
+    reportId?: string,
+  ) {
+    if (!task) return void openBoardEntry();
+    if (!file) return void openBoardEntry({ itemId: boardItemId(task) });
+    return void openBoardEntry({
+      itemId: boardItemId(task),
+      sessionId: definiteSessionId(file.sessionId),
+      version: file.version,
+      ...(reportId && { reportId, path: file.path }),
+    });
+  }
+  /** 「打开任务对话」is the only entry that may go straight to an execution session. */
+  function openThreadEntry(task: Task) {
+    return void openBoardEntry({ itemId: boardItemId(task), sessionId: definiteSessionId(task.sessionId) });
   }
   function inspectSession(id: string) {
     const item = snapshot!.sessions.find((s) => s.id === id);
@@ -1955,6 +2290,7 @@ function App() {
     visit(chatTab(id, true));
   }
   const selectedTask = snapshot.tasks.find((task) => task.id === selected?.taskId);
+  const selectedWorkExecution = workScope?.workExecutions?.find((execution) => execution.sessionId === selected?.id);
   const selectedSchedule = snapshot.chatSchedules?.find((schedule) => schedule.sessionId === selected?.id);
   const scheduleSession = snapshot.sessions.find((s) => s.id === scheduleId);
   const sessionProjects = [
@@ -1991,6 +2327,9 @@ function App() {
   function renderChat(current: View, side = false, embeddedTask?: Task) {
     const id = current.session.id,
       assistantChat = current.session.kind === 'assistant';
+    const workExecution = mode === 'work'
+      ? workScope?.workExecutions?.find((link) => link.sessionId === id)
+      : undefined;
     const ref = taskRefs[id];
     const selectedMatter = ref?.startsWith('matter:');
     const reference = snapshot!.tasks.find((t) => t.id === ref || 'matter:' + t.matterId === ref);
@@ -2077,15 +2416,17 @@ function App() {
           if (!ref) return;
           if (deliveryRef) {
             if (draftDeliveryLive && draftDeliveryTask && draftDeliveryFile)
-              inspectTask(draftDeliveryTask, draftDeliveryFile);
+              openTaskEntry(draftDeliveryTask, draftDeliveryFile);
             return;
           }
           if (selectedMatter) {
-            if (matterGroups.has(ref)) inspectMatter(ref.slice('matter:'.length));
-            return;
+            // A matter with a record opens its own item; anything unknown shows the list.
+            const matterId = ref.slice('matter:'.length);
+            if (matterGroups.has(ref) || snapshot!.matters?.some((matter) => matter.id === matterId))
+              return void openBoardEntry({ itemId: matterId });
+            return void openBoardEntry();
           }
-          if (reference && snapshot!.sessions.some((s) => s.id === reference.sessionId))
-            inspectThread(reference);
+          if (reference) openThreadEntry(reference);
         }
       : undefined;
     return (
@@ -2108,6 +2449,11 @@ function App() {
             current.session.archived
               ? undefined
               : (text) => {
+                  // Viewing progress opens the standalone board; it never sends a message.
+                  if (assistantChat && isTaskProgressEntry(text)) {
+                    void openBoardEntry();
+                    return;
+                  }
                   appendDraft(id, text, current.session.draft);
                 }
           }
@@ -2159,7 +2505,7 @@ function App() {
                 }
               : undefined
           }
-          onFork={!assistantChat ? (message, asSide) => void fork(id, message.entryId, asSide) : undefined}
+          onFork={!assistantChat && !workExecution ? (message, asSide) => void fork(id, message.entryId, asSide) : undefined}
           allowSideFork={!embeddedTask}
           onOpenChanges={
             assistantChat
@@ -2177,14 +2523,21 @@ function App() {
           onOpenFile={(path, messageId) => {
             const file = reportedFile(current, snapshot!.tasks, path, messageId);
             if (!file) {
-              if (assistantChat) inspectTask(undefined);
+              // An assistant delivery that cannot be located falls back to the board list.
+              if (assistantChat) openBoardEntry();
               setError('无法唯一定位这份交付，请在对应事项的「资料」中打开。');
               return;
             }
-            if (assistantChat || embeddedTask) {
+            if (assistantChat) {
+              // The board re-validates the item and this exact version; no match stays on the list.
+              const task = snapshot!.tasks.find((t) => t.sessionId === file.sessionId);
+              openTaskEntry(task, file);
+              return;
+            }
+            if (embeddedTask) {
               const task = snapshot!.tasks.find((t) => t.sessionId === file.sessionId);
               const matched = task?.files.find((f) => f.version === file.version && f.path === file.path);
-              if (assistantChat || matched) {
+              if (matched) {
                 inspectTask(task, matched);
                 return;
               }
@@ -2199,7 +2552,7 @@ function App() {
           renderMention={
             assistantChat
               ? (message, text) =>
-                  renderTaskMention(text, linkedTasks?.get(message.id), inspectThread, quoteTask)
+                  renderTaskMention(text, linkedTasks?.get(message.id), openThreadEntry, quoteTask)
               : undefined
           }
           renderRelated={
@@ -2207,7 +2560,7 @@ function App() {
               ? (message) => {
                   const tasks = linkedTasks?.get(message.id);
                   return tasks?.length ? (
-                    <RelatedTasks tasks={tasks} open={inspectThread} quote={quoteTask} />
+                    <RelatedTasks tasks={tasks} open={openThreadEntry} quote={quoteTask} />
                   ) : null;
                 }
               : undefined
@@ -2234,8 +2587,8 @@ function App() {
                         !task && !(ref.kind === 'matter' && snapshot!.matters?.some((m) => m.id === ref.id))
                       }
                       onClick={() => {
-                        if (ref.kind === 'matter') inspectMatter(ref.id);
-                        else inspectTask(task, file);
+                        if (ref.kind === 'matter') void openBoardEntry({ itemId: ref.id });
+                        else openTaskEntry(task, file);
                       }}
                     >
                       <Icon name="reply" size={14} />
@@ -2262,7 +2615,7 @@ function App() {
                     items && (
                       <ReportLinks
                         items={items}
-                        inspect={inspectTask}
+                        inspect={(task, file) => openTaskEntry(task, file, message.personalDelivery?.id)}
                         onQuoteTask={quoteTask}
                         openSource={(url) => void followLink(id, url).catch((e) => setError(messageError(e)))}
                       />
@@ -2278,7 +2631,6 @@ function App() {
             <h1>今天想完成什么？</h1>
           </div>
         )}
-        {assistantChat && <AssistantAlerts snapshot={snapshot!} act={act} onSelectSession={select} />}
         {!traceOpen && canPickAction && currentMode && !empty && (
           <ModeActions
             sessionId={id}
@@ -2324,11 +2676,11 @@ function App() {
             side={side}
             view={current}
             tracking={
-              assistantChat && feed?.activeSummary
+              assistantChat && progressLabel
                 ? {
-                    label: feed.activeSummary,
-                    attention: !!feed.buckets.attention.length,
-                    open: () => inspectTask(undefined, undefined, true),
+                    label: progressLabel,
+                    attention: false,
+                    open: () => void openBoardEntry(),
                   }
                 : undefined
             }
@@ -2347,9 +2699,6 @@ function App() {
                   ? a
                   : { ...a, [id]: typeof update === 'function' ? update(a[id] ?? []) : update },
               )
-            }
-            onAdopt={
-              prefs.assistantEnabled && ordinary && !selected?.isChild ? () => setAdopting(true) : undefined
             }
             onCommand={
               ordinary && !selected?.isChild && !current.session.managed
@@ -2404,7 +2753,7 @@ function App() {
                 setAttachments((a) => ({ ...a, [id]: [...new Set([...(a[id] || []), ...paths])] }));
             }}
             focusVersion={!side && finder?.id === id ? 0 : focusVersions[id] || 0}
-            onSend={(text, mode, paths) => send(id, text, mode, paths)}
+            onSend={(text, mode, paths) => send(id, text, mode, paths, workExecution)}
           />
         )}
         {!traceOpen && empty && canPickAction && currentMode && (
@@ -2465,11 +2814,12 @@ function App() {
   // Only the persistent workspace occupies the window title row. The summary
   // card and narrow-screen drawer stay below it.
   const docked =
+    !boardPage &&
     workbenchOpen &&
     view &&
     !error &&
     !maximized &&
-    (assistantPage ? !workbenchSessionId : deck.tabs.length > 0);
+    (assistantPage && legacyDesk ? !workbenchSessionId : deck.tabs.length > 0);
   const sizeKey = assistantPage ? 'assistant' : 'ordinary';
   const ownerSize = ordinaryOwner(selected) ? selected.id : undefined;
   const storedWidth = ownerSize ? workspaceWidths[ownerSize] : sizes[sizeKey];
@@ -2536,15 +2886,18 @@ function App() {
           act={act}
           select={select}
           onNew={(workspace, choose) => void create(workspace, choose)}
-          onAssistant={() => void assistant()}
-          onResetAssistant={() => setResetOpen(true)}
+          mode={mode}
+          personalPage={personalPage}
+          modeSwitch={collapsed ? undefined : modeSwitch}
+          onMainChat={() => void enterPersonal('chat')}
+          onTaskBoard={() => void openBoardEntry()}
           onResources={() => openSettings('Skill')}
           onStartAgent={(agentId) => void create(undefined, false, agentId)}
           onSchedules={() => setScheduleDirectory(true)}
           onSchedule={(session) => setScheduleId(session.id)}
           onSettings={openSettings}
           onSearch={() => openSessionSearch()}
-          onCollapse={() => (assistantPage ? setAssistantNav(false) : setSidebarHidden(true))}
+          onCollapse={() => (personalMode ? setAssistantNav(false) : setSidebarHidden(true))}
           onRename={setRename}
           onFork={(s) => void fork(s.id)}
           onCopy={copySession}
@@ -2558,12 +2911,13 @@ function App() {
           style={{ '--pane-width': ratio + '%' } as React.CSSProperties}
         >
           <header className="pi-titlebar">
+            {collapsed && modeSwitch}
             {collapsed && (
               <button
                 className="pi-icon-button"
                 aria-label="展开侧栏"
                 title="展开侧栏"
-                onClick={() => (assistantPage ? setAssistantNav(true) : setSidebarHidden(false))}
+                onClick={() => (personalMode ? setAssistantNav(true) : setSidebarHidden(false))}
               >
                 <Icon name="sidebar" />
               </button>
@@ -2608,7 +2962,7 @@ function App() {
                 !selected.archived &&
                 snapshot.modes && (
                   <ModePicker
-                    key={selected.id}
+                    key={'mode:' + selected.id}
                     modes={snapshot.modes}
                     current={selected.agentMode ?? 'standard'}
                     disabled={
@@ -2620,13 +2974,14 @@ function App() {
                     }}
                   />
                 )}
-              {selected?.agent && (
-                <span
-                  className="pi-role-label"
-                  title={'当前会话使用创建时的 ' + selected.agent.name + ' 提示词'}
-                >
-                  {selected.agent.name}
-                </span>
+              {selected && (
+                <SessionRolePicker
+                  key={'role:' + selected.id}
+                  session={selected}
+                  view={view}
+                  settings={snapshot.settings}
+                  act={act}
+                />
               )}
             </span>
             <div className="pi-spacer" />
@@ -2647,7 +3002,7 @@ function App() {
                   <Icon name="skills" size={17} />
                 </button>
               )}
-              {workbenchOpen && (
+              {!boardPage && workbenchOpen && (
                 <button
                   aria-label={maximized ? '还原工作台' : '放大工作台'}
                   className="pi-icon-button pi-fit-panel"
@@ -2684,17 +3039,24 @@ function App() {
                       type: 'task',
                       taskId: selected.taskId!,
                       op: (selectedTask?.takeover ?? selected.takeover) ? 'return' : 'takeover',
+                      ...(selectedWorkExecution && { workExecution: selectedWorkExecution }),
                     }).catch(() => {})
                   }
                 >
                   {selectedTask?.status === 'cancelled'
                     ? '事项已取消'
                     : (selectedTask?.takeover ?? selected.takeover)
-                      ? '你已接管 · 交还助理'
+                      ? '你已接管 · 交还个人助理'
                       : '助理托管 · 我来接管'}
                 </button>
               )}
-              {prefs.assistantEnabled && selected?.taskId && (
+              {mode === 'work' && selected && boardReturn.current?.sessionId === selected.id &&
+                boardReturn.current.ownerId === ownerId && (
+                  <button className="pi-button" onClick={() => void returnToPersonal()}>
+                    返回任务面板
+                  </button>
+                )}
+              {mode !== 'work' && prefs.assistantEnabled && selected?.taskId && (
                 <button
                   className="pi-button pi-assistant-link"
                   title="去助理查看此事项"
@@ -2703,7 +3065,7 @@ function App() {
                   去助理查看
                 </button>
               )}
-              {view && !view.session.quota && view.session.status === 'interrupted' && (
+              {view && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' && (
                 <button
                   className="pi-button"
                   onClick={() => void act({ type: 'resume', id: view.session.id }).catch(() => {})}
@@ -2741,6 +3103,29 @@ function App() {
                   </button>
                   {sessionMenuOpen && (
                     <div className="pi-popover pi-session-actions-menu">
+                      {mode === 'work' && selectedWorkExecution && (
+                        <>
+                          <button onClick={() => {
+                            setSessionMenuOpen(false);
+                            void act({ type: 'task', op: 'cancel', taskId: selectedWorkExecution.taskId,
+                              workExecution: selectedWorkExecution }).catch(() => {});
+                          }}>
+                            取消此项委托
+                          </button>
+                          <button onClick={() => {
+                            setSessionMenuOpen(false);
+                            void act({ type: 'workExecution', op: 'exclude', link: selectedWorkExecution }).catch(() => {});
+                          }}>
+                            排除本会话
+                          </button>
+                          <button onClick={() => {
+                            setSessionMenuOpen(false);
+                            void act({ type: 'workExecution', op: 'revokeProject', link: selectedWorkExecution }).catch(() => {});
+                          }}>
+                            撤回本项目协作权限
+                          </button>
+                        </>
+                      )}
                       {selected && selected.kind !== 'assistant' && (
                         <button
                           onClick={() => {
@@ -2784,13 +3169,14 @@ function App() {
                         !selected.archived && (
                           <button
                             disabled={isBusy(view)}
+                            title="把这一个会话交给个人助理跟进，确认后界面会切入 Personal"
                             onClick={() => {
                               setSessionMenuOpen(false);
                               setAdopting(true);
                             }}
                           >
                             <Icon name="smart" size={16} />
-                            交给助理跟进
+                            交给个人助理跟进
                           </button>
                         )}
                       {selected?.kind === 'chat' && !selected.taskId && (
@@ -2806,7 +3192,7 @@ function App() {
                           {selectedSchedule?.enabled && <Icon name="check" size={14} />}
                         </button>
                       )}
-                      {view.session.kind !== 'assistant' && (
+                      {view.session.kind !== 'assistant' && !selectedWorkExecution && (
                         <button
                           onClick={() => {
                             void fork(view.session.id);
@@ -2831,10 +3217,35 @@ function App() {
                         selected.id === snapshot?.assistantId &&
                         !selected.isChild &&
                         !selected.taskId && (
-                          <button onClick={() => void copySession(selected, 'export')}>
-                            <Icon name="file" size={16} />
-                            导出会话为 Markdown…
-                          </button>
+                          <>
+                            <button onClick={() => void copySession(selected, 'export')}>
+                              <Icon name="file" size={16} />
+                              导出会话为 Markdown…
+                            </button>
+                            <button
+                              onClick={() => {
+                                setSessionMenuOpen(false);
+                                // Only this choice mounts the old desk; a task entry never does.
+                                if (legacyDesk && workbenchOpen) setWorkbenchOpen(false);
+                                else {
+                                  setLegacyDesk(true);
+                                  setWorkbenchOpen(true);
+                                }
+                              }}
+                            >
+                              <Icon name="workbench" size={16} />
+                              助理工作台（高级功能）
+                            </button>
+                            <button
+                              onClick={() => {
+                                setSessionMenuOpen(false);
+                                setResetOpen(true);
+                              }}
+                            >
+                              <Icon name="archive" size={16} />
+                              初始化助理
+                            </button>
+                          </>
                         )}
                       {selected && selected.kind !== 'assistant' && (
                         <>
@@ -2896,21 +3307,31 @@ function App() {
                   )}
                 </div>
               )}
-              <button
-                className="pi-icon-button pi-workbench-toggle"
-                aria-label={assistantPage ? '我的事项' : workbenchOpen ? '关闭工作台' : '工作台'}
-                title={
-                  (assistantPage ? '我的事项' : workbenchOpen ? '关闭工作台' : '工作台') +
-                  keyHint('rightPanel')
-                }
-                aria-pressed={workbenchOpen}
-                onClick={() => {
-                  if (assistantPage && workbenchSessionId) inspectTask(undefined);
-                  else setWorkbenchOpen((x) => !x);
-                }}
-              >
-                <Icon name="workbench" />
-              </button>
+              {!boardPage &&
+                (personalMode ? (
+                  // The sidebar already owns this entry, so the title bar only
+                  // replaces it while the sidebar is collapsed.
+                  collapsed ? (
+                    <button
+                      className="pi-icon-button pi-workbench-toggle"
+                      aria-label={personalEntryLabels.board}
+                      title={personalEntryLabels.board + keyHint('rightPanel')}
+                      onClick={() => void openBoardEntry()}
+                    >
+                      <Icon name="workbench" />
+                    </button>
+                  ) : null
+                ) : (
+                  <button
+                    className="pi-icon-button pi-workbench-toggle"
+                    aria-label={workbenchOpen ? '关闭工作台' : '工作台'}
+                    title={(workbenchOpen ? '关闭工作台' : '工作台') + keyHint('rightPanel')}
+                    aria-pressed={workbenchOpen}
+                    onClick={() => setWorkbenchOpen((x) => !x)}
+                  >
+                    <Icon name="workbench" />
+                  </button>
+                ))}
             </div>
           </header>
           <QuotaInbox
@@ -2948,6 +3369,32 @@ function App() {
               </button>
             </div>
           )}
+          {boardPage ? (
+            <div className="pi-personal-board-page">
+              {ownerId ? (
+                <PersonalTaskBoard
+                  key={boardMountKey(ownerId, boardEpoch)}
+                  ownerId={ownerId}
+                  entry={boardEntry}
+                  onOpenWork={openWorkFromBoard}
+                  onNewMatter={() => {
+                    matterSubmit.current = undefined;
+                    setNewMatter(true);
+                  }}
+                  onMainChat={() => void enterPersonal('chat')}
+                  onOpenReport={async (id) => {
+                    const opening = enterPersonal('chat');
+                    const token = modeToken.current;
+                    await opening;
+                    if (modeToken.current === token && selectedRef.current === ownerId)
+                      setReportLocation({ owner: ownerId, id, modeToken: token });
+                  }}
+                />
+              ) : (
+                <div className="pi-loading">正在载入任务面板…</div>
+              )}
+            </div>
+          ) : (
           <div className={'pi-main-layout' + (maximized && workbenchOpen ? ' is-maximized' : '')}>
             {view ? (
               renderChat(view)
@@ -2955,11 +3402,26 @@ function App() {
               <div className="pi-empty">
                 <div>
                   <FriendMark size={54} />
-                  <h1>{error ? '暂时未能载入会话' : '正在载入会话…'}</h1>
+                  <h1>
+                    {error ? '暂时未能载入会话' : workEmpty ? '还没有普通会话' : '正在载入会话…'}
+                  </h1>
                   {error && !selected && (
                     <button className="pi-primary" onClick={() => void create()}>
                       重试创建
                     </button>
+                  )}
+                  {!error && workEmpty && (
+                    <div className="pi-empty-actions">
+                      <button className="pi-primary" onClick={() => void create()}>
+                        新建会话
+                      </button>
+                      <button className="pi-button" onClick={() => void create(undefined, true)}>
+                        打开项目
+                      </button>
+                    </div>
+                  )}
+                  {!error && workEmpty && (workScope?.sessions.length ?? 0) > 0 && (
+                    <p className="pi-empty-hint">已归档的会话可在左侧「查看归档」中恢复。</p>
                   )}
                 </div>
               </div>
@@ -2980,14 +3442,14 @@ function App() {
                 }}
               />
             )}
-            {workbenchOpen && view && (
+            {!boardPage && workbenchOpen && view && (
               <button
                 className="pi-workbench-shade"
                 aria-label="收起工作台抽屉"
                 onClick={() => setWorkbenchOpen(false)}
               />
             )}
-            {view && (workbenchOpen || assistantPage) && (
+            {!boardPage && view && workbenchOpen && (
               <aside className="pi-right-panel" hidden={!workbenchOpen}>
                 {docked && (
                   <div
@@ -3074,11 +3536,15 @@ function App() {
                     {sideView && renderChat(sideView, true)}
                   </>
                 ) : null}
-                {assistantPage && feed && (
+                {assistantPage && legacyDesk && feed && (
                   <div className="pi-assistant-desk-slot" hidden={!!workbenchSessionId}>
                     <AssistantPanel
                       key={view.session.id}
                       onDraft={(text) => {
+                        if (isTaskProgressEntry(text)) {
+                          void openBoardEntry();
+                          return;
+                        }
                         setTraceSession(undefined);
                         appendDraft(view.session.id, text, view.session.draft);
                       }}
@@ -3152,7 +3618,7 @@ function App() {
                   </div>
                 )}
                 {!sideId &&
-                  (!assistantPage || workbenchSessionId) &&
+                  (!assistantPage || workbenchSessionId || !legacyDesk) &&
                   (workbenchSessionId && !views[workbenchSessionId] ? (
                     <div className="pi-loading">正在载入工作台…</div>
                   ) : (
@@ -3197,8 +3663,9 @@ function App() {
               </aside>
             )}
           </div>
+          )}
         </main>
-        {newMatter && assistantPage && view && (
+        {newMatter && personalMode && view && view.session.kind === 'assistant' && (
           <NewMatter
             project={view.session.delegationRoot}
             record={editingMatter}
@@ -3236,7 +3703,10 @@ function App() {
               matterSubmit.current = undefined;
               await refresh();
               if (selectedRef.current !== view.session.id) return;
-              if (result.id) inspectMatter(result.id);
+              // The standalone board owns its own navigation.
+              if (personalPageRef.current === 'board') return;
+              // The new matter has a record now, so the board opens that very item.
+              if (result.id) void openBoardEntry({ itemId: result.id });
               if (form.dispatch && window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
               setMaximized(false);
             }}
@@ -3249,10 +3719,11 @@ function App() {
             scheduled={!!selectedSchedule}
             onCancel={() => setAdopting(false)}
             submit={async (goal) => {
-              const result = await bridge.act({ type: 'adopt', id: view.session.id, goal });
+              await bridge.act({ type: 'adopt', id: view.session.id, goal });
               setAdopting(false);
               await refresh();
-              await assistant(result.id);
+              // The session now belongs to the assistant, so the shell moves to Personal.
+              await openBoardEntry();
             }}
           />
         )}

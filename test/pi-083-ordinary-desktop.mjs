@@ -62,20 +62,35 @@ try {
  await page.getByRole('button',{name:'新建会话',exact:true}).first().click();
  const entry=await eventually(async()=>(await sessions()).find(s=>s.kind==='chat'&&!ids.has(s.id)),'new');
  assert(entry.workspace.startsWith(client.root+'/'));
+ // The host can commit the new session before React switches the visible editor.
+ const activeSession=page.locator('[data-visible-session="'+entry.id+'"]').filter({visible:true}).first();
+ await activeSession.waitFor();
+ info.sessionSelected=entry.id;
  const view=()=>page.evaluate(id=>window.friendPi.view(id),entry.id);
  await page.evaluate(id=>window.friendPi.act({type:'agentMode',op:'switch',id,mode:'standard'}),entry.id);
  await eventually(async()=>(await view()).session.agentMode==='standard','standard');
  writeFileSync(join(entry.workspace,'进展.txt'),'导航和搜索已优化，快速上手文档完成。弱网消息恢复、大文件预览两项待复核。');
  writeFileSync(join(entry.workspace,'验收表.txt'),'已通过 17 项');
  writeFileSync(join(entry.workspace,'日志.txt'),src);
- const field=page.getByRole('textbox',{name:'输入消息',exact:true}).first();
+ const field=page.getByRole('textbox',{name:'输入消息',exact:true}).filter({visible:true}).first();
  async function ask(input,expected) {
-   await field.fill(input);await field.press('Enter');
+   await activeSession.waitFor();
+   await field.fill(input);
+   assert.equal(await field.inputValue(),input);
+   await field.press('Enter');
+   await eventually(async()=>!(await field.inputValue()),'消息未提交');
+   assert.ok(await eventually(async()=> (await view()).messages.some((m)=>m.role==='user'&&m.text===input),
+     '主会话没有收到这次输入'));
    await eventually(async()=>{
      if(server.errors.length) throw Error(server.errors.join(',').slice(0,500));
      const v=await view();
      return v.session.status==='idle' && v.messages.at(-1)?.text?.includes(expected);
-   },expected,35000);
+   },expected,35000).catch(async(error)=>{
+     const current=await view();
+     info.failure={requests:server.requests.length,status:current.session.status,error:current.session.error,
+       transcript:current.messages.map(({role,tool,text})=>[role,tool,text.slice(0,140)])};
+     throw error;
+   });
  }
  await ask('请核对本周的项目进展，并整理一份给团队看的简报。','先复测');
  await page.getByText('本周项目简报',{exact:true}).first().waitFor();

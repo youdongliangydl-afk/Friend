@@ -15,6 +15,8 @@ import {
 } from 'node:fs/promises';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { packageIdentity } from './pi-package-config.mjs';
 import {
   sha256,
   sourceInputs,
@@ -25,6 +27,12 @@ import {
 
 const root = resolve(import.meta.dirname, '..');
 const dist = join(root, 'dist-pi');
+const { values: { candidate, work } } = parseArgs({
+  options: { candidate: { type: 'string' }, work: { type: 'string' } },
+});
+if ((candidate === undefined) !== (work === undefined)) throw new Error('--candidate and --work are required together.');
+const { productName, bundleId } = packageIdentity(candidate);
+const buildDestination = work ? resolve(work, 'dist-pi') : dist;
 const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 
 const SDK_PACKAGE = '@earendil-works/pi-coding-agent';
@@ -127,13 +135,18 @@ const shared = {
   write: false,
   outdir: dist,
 };
-const runtime = { ...shared, platform: 'node', target: 'node24' };
+const runtime = {
+  ...shared,
+  platform: 'node',
+  target: 'node24',
+  define: { __FRIEND_PRODUCT_NAME__: JSON.stringify(productName) },
+};
 const [desktop, worker, provider, renderer, html, pdfText] = await Promise.all([
   build({
     ...runtime,
     format: 'cjs',
-    define: { 'import.meta.url': 'undefined' },
-    external: ['electron', 'node-pty', '@earendil-works/pi-ai'],
+    define: { ...runtime.define, 'import.meta.url': 'undefined' },
+    external: ['electron', 'node-pty', '@earendil-works/pi-ai', 'pdfjs-dist'],
     entryPoints: { main: 'src/pi/main.ts', preload: 'src/pi/preload.ts' },
     outExtension: { '.js': '.cjs' },
     // Log only during isolated startup timing in the Electron main process, never in preload.
@@ -346,6 +359,7 @@ try {
 const lockSha256 = sources['package-lock.json'];
 // Native bridges ship with the signed app. They never invoke a compiler at runtime.
 if (process.platform === 'darwin') {
+  outputs.set('Freefall-LICENSE.txt', await readFile(join(root, 'src/pi/native/Freefall/LICENSE.txt')));
   const nativeTemp = await mkdtemp(join(tmpdir(), 'friend-native-'));
   try {
     for (const target of ['Window', 'Voice','Ocr']) {
@@ -355,10 +369,10 @@ if (process.platform === 'darwin') {
       await writeFile(
         plist,
         '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict>' +
-          '<key>CFBundleIdentifier</key><string>dev.friend.desktop.pi.' +
+          '<key>CFBundleIdentifier</key><string>' + bundleId + '.' +
           name +
           '</string>' +
-          '<key>CFBundleName</key><string>Friend</string>' +
+          '<key>CFBundleName</key><string>' + productName + '</string>' +
           '<key>NSMicrophoneUsageDescription</key><string>在你开始语音输入后采集麦克风声音。</string>' +
           '</dict></plist>',
       );
@@ -369,6 +383,7 @@ if (process.platform === 'darwin') {
           (process.arch === 'arm64' ? 'arm64' : 'x86_64') + '-apple-macosx14.0',
           '-swift-version',
           '5',
+          ...(work ? ['-module-cache-path', join(nativeTemp, 'modules')] : []),
           '-parse-as-library',
           join(root, 'src/pi/native', target + '.swift'),
           ...(target !== 'Voice' ? [join(root,'src/pi/native/Recognize.swift')] : []),
@@ -378,6 +393,9 @@ if (process.platform === 'darwin') {
                 join(root, 'src/pi/native/Messenger.swift'),
                 join(root, 'src/pi/native/Computer.swift'),
                 join(root, 'src/pi/native/Bridge.swift'),
+                join(root, 'src/pi/native/Foreground.swift'),
+                join(root, 'src/pi/native/Freefall/InputTap.swift'),
+                join(root, 'src/pi/native/Freefall/Keys.swift'),
               ]
             : []),
           '-Xlinker',
@@ -401,7 +419,8 @@ if (process.platform === 'darwin') {
 }
 const files = Object.fromEntries([...outputs].map(([name, bytes]) => [name, sha256(bytes)]));
 const manifest = {
-  productName: 'Friend',
+  productName,
+  ...(candidate !== undefined ? { bundleId } : {}),
   commit,
   dirty,
   esbuildVersion,
@@ -415,9 +434,9 @@ const manifest = {
 
 // Keep the existing build usable until all new bundles have been compiled.
 // The package step verifies every hash against the manifest published last.
-await mkdir(dist, { recursive: true });
+await mkdir(buildDestination, { recursive: true });
 async function publish(name, bytes) {
-  const destination = join(dist, name);
+  const destination = join(buildDestination, name);
   const temp = destination + '.tmp-' + process.pid;
   await mkdir(dirname(destination), { recursive: true });
   try {

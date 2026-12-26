@@ -1881,6 +1881,9 @@ export function Composer({
                 <button
                   className="pi-compact-button pi-assignment-project"
                   aria-label="委派项目"
+                  aria-expanded={picker === 'project'}
+                  aria-description={session.delegationRoot || '每项任务使用独立临时项目'}
+                  data-selected={session.delegationRoot ? '' : undefined}
                   disabled={busy}
                   title={session.delegationRoot || '为每个新任务分别建立临时工作区'}
                   onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}

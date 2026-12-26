@@ -1,3 +1,4 @@
+import { shortcuts } from './computer-input';
 import type { RemoteTool } from './wire';
 const str = (description: string, maxLength = 120) => ({
   type: 'string',
@@ -39,12 +40,12 @@ export const macTools: RemoteTool[] = [
   ),
   entry(
     'mac_input',
-    'One virtual pointer or keyboard action on the latest inspected background window. Stop if the user takes over or background input fails. Use logical points relative to its top left, not screen pixels. Mouse actions require x,y. Scroll dy is positive downward. Drag ends at toX,toY. Type plain single-line text at the current caret. Reinspect after each step and verify before continuing. No secrets or system dialogs.',
+    'One action on the latest inspected window. Prefer background controls. Only if foregroundAvailable and background is unsuitable, use bringToFront, then inspect again. A prepared window has not received the requested input. Use shortcut only with a listed cmd combination. Human input yields the foreground. On resumedAfterIdle, inspect again, verify the outcome and never replay an uncertain action. Use logical points relative to its top left, not screen pixels. Mouse actions require x,y. Scroll dy is positive downward. Drag ends at toX,toY. Type plain single-line text at the current caret. Reinspect after each step and verify before continuing. No secrets or system dialogs.',
     {
       ...target,
       action: {
         type: 'string',
-        enum: ['click', 'doubleClick', 'rightClick', 'move', 'drag', 'scroll', 'type', 'key'],
+        enum: ['click', 'doubleClick', 'rightClick', 'move', 'drag', 'scroll', 'type', 'key', 'bringToFront', 'shortcut'],
       },
       x: point,
       y: point,
@@ -68,6 +69,7 @@ export const macTools: RemoteTool[] = [
           'end',
           'pageUp',
           'pageDown',
+          ...shortcuts,
         ],
       },
     },
@@ -139,3 +141,22 @@ export const macTools: RemoteTool[] = [
   ),
 ];
 export const macToolNames = new Set(macTools.map((t) => t.name));
+
+export const localDeliveryTools: RemoteTool[] = [
+  entry('local_delivery_draft',
+    'Save an app-owned draft only when the current user explicitly requests a local draft or simulation. Use only their exact .invalid recipient. Returns the exact draft and version. Never use this to claim a real send.', {
+      recipient: str('Exact .invalid address supplied by the current user', 254),
+      subject: str('Subject to preview', 200),
+      body: str('Complete body to preview', 4000),
+    }),
+  entry('local_delivery_review',
+    'Put this exact local draft and version in the task panel for the user to approve simulated delivery. Do not ask again in chat. A queued review is not a sent result.', {
+      draftId: str('Exact draft id returned by local_delivery_draft', 36),
+      version: str('Exact version returned by local_delivery_draft', 64),
+    }),
+  entry('local_delivery_status',
+    'Verify a previously observed local draft id and its simulated inbox receipt. An unknown result must never be resent. The local simulation never sends real mail.', {
+      draftId: str('Exact previously observed draft id', 36),
+    }),
+];
+export const localDeliveryToolNames = new Set(localDeliveryTools.map(t => t.name));

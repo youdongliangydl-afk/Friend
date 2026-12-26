@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, realpathSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Session, QueueItem, Pending, Settings, Message, AdvisorReview } from './shared';
+import type { RoleBoundary } from './session-role';
 
 export interface QuotaProcessingBinding {
   wakeId: string;
@@ -32,6 +33,8 @@ export interface StoredSession extends Session {
   piSessionId?: string;
   transcriptCwd?: string;
   priorEntryIds?: string[];
+  /** Main Agent change boundaries; stripped from public snapshots and never written into the transcript. */
+  roleHistory?: RoleBoundary[];
 }
 export function publicSession({
   goalLedger,
@@ -43,6 +46,7 @@ export function publicSession({
   quotaScope,
   imageUsage,
   contextPercent,
+  roleHistory,
   ...summary
 }: StoredSession): Session {
   return summary;
@@ -69,6 +73,9 @@ export class PiCatalog {
       CREATE TABLE IF NOT EXISTS commands(id TEXT PRIMARY KEY, sid TEXT NOT NULL, created INTEGER NOT NULL,
         state TEXT NOT NULL, payload TEXT) STRICT;
       CREATE INDEX IF NOT EXISTS commands_session ON commands(sid,created);
+      CREATE TABLE IF NOT EXISTS pi_input_receipts(
+        request_id TEXT PRIMARY KEY, sid TEXT NOT NULL, entry_id TEXT NOT NULL, mode TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS decisions(id TEXT PRIMARY KEY, sid TEXT NOT NULL, at INTEGER NOT NULL,
         actor TEXT NOT NULL, tool TEXT, approved INTEGER NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS external_calls(
@@ -147,6 +154,7 @@ export class PiCatalog {
       parentId?: string;
       profileId?: string;
       agent?: Session['agent'];
+      projectDiagnosis?: { readFiles: string[] };
     } = {},
   ) {
     const id = randomUUID();
@@ -179,6 +187,13 @@ export class PiCatalog {
       status: 'idle',
       taskId: options.taskId,
       parentId: options.parentId,
+      ...(options.projectDiagnosis && {
+        projectDiagnosis: true as const,
+        isChild: true as const,
+        permission: 'ask' as const,
+        readFiles: [...options.projectDiagnosis.readFiles],
+        disabledTools: options.projectDiagnosis.readFiles.length ? [] : ['read'],
+      }),
     };
     if (!s.parentId && !s.taskId && s.kind === 'chat')
       applyMode(s, this.modes.get(this.modes.defaultId), this.root);
@@ -276,10 +291,21 @@ export class PiCatalog {
     }
   }
   mark(id: string, sid: string, state: 'consumed' | 'uncertain' | 'discarded', entryId?: string) {
-    if (entryId && state === 'consumed')
-      this.db
-        .prepare('UPDATE assistant_events SET entry_id=? WHERE request_id=? AND sid=? AND entry_id IS NULL')
-        .run(entryId, id, sid);
+    if (entryId && state === 'consumed') {
+      // The transcript entry and its queue receipt are one fact. This also closes the crash
+      // window before the delivery journal observes the consumed callback.
+      const commit = () => {
+        const command = this.queueItem(id,sid);
+        if (!this.mark(id,sid,state)) return false;
+        this.db.prepare('UPDATE assistant_events SET entry_id=? WHERE request_id=? AND sid=? AND entry_id IS NULL')
+          .run(entryId,id,sid);
+        if (command && this.sessions.get(sid)?.taskId)
+          this.db.prepare('INSERT OR IGNORE INTO pi_input_receipts VALUES(?,?,?,?)')
+            .run(id,sid,entryId,command.mode);
+        return true;
+      };
+      return this.db.isTransaction ? commit() : this.atomic(commit);
+    }
     const r = this.db
       .prepare(
         "UPDATE commands SET state=?,payload=CASE WHEN ?='uncertain' THEN payload ELSE NULL END WHERE id=? AND sid=? AND (payload IS NOT NULL OR state='queued')",
@@ -331,12 +357,15 @@ export class PiCatalog {
     this.db.prepare('DELETE FROM message_annotations WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM assistant_events WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM external_calls WHERE sid=?').run(id);
+    this.db.prepare('DELETE FROM pi_input_receipts WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM commands WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM decisions WHERE sid=?').run(id);
     if (this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ptc_checkpoints'").get())
       this.db.prepare('DELETE FROM ptc_checkpoints WHERE sid=?').run(id);
     this.db.prepare('DELETE FROM sessions WHERE id=?').run(id);
     this.sessions.delete(id);
+    if (this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='verified_delivery_files'").get())
+      this.db.prepare('DELETE FROM verified_delivery_files WHERE session_id=?').run(id);
   }
   close() {
     this.db.close();

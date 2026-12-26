@@ -1,0 +1,6 @@
+.pi-message-author {
+  margin: 0 0 2px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--pi-muted);
+}
