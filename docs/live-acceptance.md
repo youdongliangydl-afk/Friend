@@ -8,6 +8,10 @@
 
 ## 主分支复验
 
+[RC30 五条专项与两条故障回归](rc30-client.md) · [回读证据](acceptance/rc30-client.json) · [工程复验](acceptance/rc30-engineering.json)
+
+[RC29 同题 30 项](rc29-client.md) · [逐题核对](acceptance/rc29-client.json) · [工程验收](acceptance/rc29-engineering.json)
+
 [RC27 托管及冲突复验](rc27-client.md) · [逐次记录](acceptance/rc26-27-controls.json) · 本机四版截图与原件（本机记录）
 
 [RC25 同题复测与失分明细](rc25-client.md) · [逐题结果](acceptance/rc25-client.json) · [专项对照](acceptance/rc24-25-controls.json)

@@ -1,0 +1,222 @@
+{
+  "sourceSha256": "105770655e64c100c5eb0133e71bad3ebda52a419bcfa1b9c2cd149fc52eeafc",
+  "commit": "98616714d841052cd2aa61df7390e6a649f55709",
+  "purpose": "targeted signed controls only, not 30-case results",
+  "live": [
+    {
+      "id": "inventory",
+      "direct": true,
+      "returnedModel": null,
+      "userMessages": 1,
+      "observedMidInterruptions": 0,
+      "durableSuccessReports": 1,
+      "seconds": 21.782,
+      "independentlyVerified": {
+        "in": 86,
+        "out": 20,
+        "balance": 66
+      },
+      "resultSha256": "04268efcb039e05afd2033a00cc14ae86ad2190982db142fe8f20f686d4b3471"
+    },
+    {
+      "id": "v4",
+      "completeResponses": 13,
+      "lengthStops": 0,
+      "returnedModel": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "traceSha256": "f1e237842229e3ebb29ad31578ad6b0bfa0d268582f223887f88abd9c4115ec8",
+      "userMessages": 1,
+      "observedMidInterruptions": 0,
+      "durableSuccessReports": 1,
+      "repeatRequestsOnRestart": 0,
+      "seconds": 28.53,
+      "summarySha256": "b84f6cace90f86c1b5e34c1196d29062ffe6f40268be87d91cfd082d107d1511",
+      "originalAlerts": [],
+      "artifactSha256": {
+        "取货须知.md": "85c2d351e7358663c2d5ad7a50e0d53d50ec936f4adc00d66d5dd97e11ba9135"
+      },
+      "writeTool": "edit",
+      "onlyTwoRequestedLinesChanged": true,
+      "unchangedCompanion": true,
+      "exactReopenedPreview": true,
+      "previewSha256": "4bd09250083437e01dafa3db4b42ef0cf879c7c133b4fa08b2708a675c45867b"
+    },
+    {
+      "id": "priority",
+      "completeResponses": 95,
+      "lengthStops": 1,
+      "returnedModel": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "traceSha256": "932a5701869942742ffce042093b8b529731e6819443f3cbb983d2ca8b894b72",
+      "userMessages": 2,
+      "observedMidInterruptions": 0,
+      "durableSuccessReports": 1,
+      "repeatRequestsOnRestart": 0,
+      "seconds": 185.1,
+      "summarySha256": "0623a17ce92ce9bb0477c6ff0a05523cc5bb5fc6eceeecdd3972549c2317b147",
+      "originalAlerts": [
+        "layout"
+      ],
+      "artifactSha256": {
+        "report.mjs": "954b569e0b4d7095023eda46ae4639d05d4d1a42fc66c25785f4f2c5c4fb4d9a",
+        "report.pdf": "01420e5dfef49f828a995dc9406aff47f20bd20804ef291ac3380ac2ea034b7b",
+        "report.test.mjs": "23d6dda1d008c7e9d83c48f768cf6def7ce9bbac79a99ddc5e164eefe057d32c",
+        "report.xlsx": "aa932a390330e02a5d2e8b67d742ab9f7f6e7888628e4ed6d6ee961498b54735"
+      },
+      "version": 2,
+      "roles": 2,
+      "required": [
+        "PDF",
+        "Excel"
+      ],
+      "priority": [
+        "PDF"
+      ],
+      "excluded": [],
+      "originalViewportCheck": false,
+      "originalLayoutSha256": "5b38c1edb4318c0a4116be23cbf605c555e7058d86f098bd78dc6b9f54df93c0",
+      "protectedInputsIdentical": true,
+      "prioritySubmissions": [
+        {
+          "response": 72,
+          "files": [
+            "report.mjs",
+            "report.pdf",
+            "report.test.mjs"
+          ],
+          "ready": false
+        },
+        {
+          "response": 80,
+          "files": [
+            "report.mjs",
+            "report.pdf",
+            "report.test.mjs",
+            "report.xlsx"
+          ],
+          "ready": true
+        }
+      ],
+      "secondsBetweenResponses": 25.492,
+      "priorityArtifactTracked": true,
+      "firstStageOpenedLive": false,
+      "fieldValidationReturns": 42,
+      "independentReadbackSha256": "e1e13a5e5a510355eb14a46ba24e77fe18301f0c588119d8bcf7a6c5e3cd6687",
+      "xlsPdfAndCsvChecked": true,
+      "priorityUi": {
+        "reason": "obsolete label in capture script, stopped before additional viewport checks",
+        "source": "captured scope, roles, primary paths and versions",
+        "matchesProof": true,
+        "componentReplay": "current renderer and packaged stylesheet, headless Chrome, not a second signed run",
+        "replaySha256": "335fbb1fd9ba2f755cbcef24ce98f8641c6e00401aea1b265ebc8021c4da315e",
+        "views": [
+          [
+            1270,
+            870,
+            "light"
+          ],
+          [
+            865,
+            735,
+            "dark"
+          ],
+          [
+            875,
+            705,
+            "light"
+          ]
+        ],
+        "negativeControls": 8
+      }
+    },
+    {
+      "id": "change",
+      "completeResponses": 60,
+      "lengthStops": 0,
+      "returnedModel": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "traceSha256": "0f23e778413d49b02e90700bfd81d8ceed0e4902fc4af2be6fd5e5da41cafa07",
+      "userMessages": 2,
+      "observedMidInterruptions": 0,
+      "durableSuccessReports": 1,
+      "repeatRequestsOnRestart": 0,
+      "seconds": 113.88,
+      "summarySha256": "0598a9a75fe0ae5e650388db8e418a0b8542f1499d188e7dfa7fd52103425afa",
+      "originalAlerts": [],
+      "artifactSha256": {
+        "report.mjs": "3951ed1fa4544588b5ca3cb6ff245cdc270c69e058649953295b1b0dcdb9d2a4",
+        "report.pdf": "3a3568c730f8a4722c8fbc0cdfc986ddebfc8b7ce24fc9c0230ac6e11d5c18fd"
+      },
+      "version": 2,
+      "roles": 2,
+      "required": [
+        "PDF"
+      ],
+      "priority": [],
+      "excluded": [
+        "Excel"
+      ],
+      "originalViewportCheck": true,
+      "originalLayoutSha256": "ddd948e97680f9a5c96edda0c017a76a78978a5188500e3809ffb734714b415d",
+      "protectedInputsIdentical": true,
+      "renderedPages": [
+        "075ece7a7d56aa9da3c816b6f3be7f62656391bd46e0b0ddafb182aaab9b4c23",
+        "71b3c434004ae1dc53fb9d5749abf8061999236f855ed3727f501265189b54df"
+      ],
+      "independentRegression": 2,
+      "independentPdfRebuildMatched": true,
+      "independentExcelDisabled": true
+    },
+    {
+      "id": "temporary",
+      "completeResponses": 2,
+      "lengthStops": 0,
+      "returnedModel": [
+        "deepseek-v4-1-flash-261214"
+      ],
+      "traceSha256": "5e000506f8618b18f8d4640bcf5997032d2f19e68b133915e562cc35765054db",
+      "intentionalQuestion": true,
+      "userMessages": 1,
+      "requestedDecisions": 1,
+      "expected": 5,
+      "answered": 5,
+      "answers": 1,
+      "restarts": 2,
+      "replays": 0,
+      "summarySha256": "285b6e8a726a69dbaf320f54f2fce82566335f39a78198e32c2df4687b828b5b"
+    }
+  ],
+  "controlled": [
+    {
+      "case": "no-candidate",
+      "model": "local fixture",
+      "signed": true,
+      "requests": 17,
+      "scriptSha256": "1ecb4c1a2a39d5475226e4bc20ded852b4e9b76a5d564685f67d54f4acbe37a1",
+      "summarySha256": "a94038fc1d93f6c54d63fa64490489c42d414813fe9b4b0a9de94d10d9dffb31",
+      "checks": [
+        "two faults injected before any candidate and after review inspection",
+        "one incomplete report",
+        "draft unchanged",
+        "no command, user decision or worker replay"
+      ]
+    },
+    {
+      "case": "managed-edit",
+      "model": "local fixture",
+      "signed": true,
+      "requests": 8,
+      "scriptSha256": "dcdf772256fc42b8dc5551d2aea91e35d8768dc62348df9965974430448b271a",
+      "summarySha256": "b264cdc1886cb94f6b95b2529426d86d55e506f928177372b574fdc944ac615e",
+      "checks": [
+        "run_shell scoped original, no extra output declaration",
+        "three previews matched delivered bytes",
+        "user edits preserved after restart",
+        "no request replay"
+      ]
+    }
+  ]
+}
