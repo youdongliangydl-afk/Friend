@@ -23,7 +23,7 @@ import type {
   WorkExecutionLink,
 } from './personal-board-contract';
 import type { MatterRecord, Message, Session, Snapshot, Task } from './shared';
-import { personalDeliveryOutcome, type PersonalDeliveryReport } from './personal-delivery';
+import { personalDeliveryOutcome, receivedDeliverySnapshot, type PersonalDeliveryReport } from './personal-delivery';
 
 type BoardSnapshot = Pick<Snapshot, 'sessions' | 'tasks' | 'matters' | 'assistantId'>;
 type BoardScope = { projects: readonly string[]; excluded: readonly string[] };
@@ -464,9 +464,9 @@ export class PersonalBoardService {
         return pins.flatMap(pin => {
           const source = items.find(entry => entry.taskId === pin.taskId && entry.runId === pin.runId &&
             entry.status !== 'failed' && entry.sessionId !== consumer.sessionId);
-          if (!source || !/^[a-f0-9]{64}$/u.test(pin.sha256)) return [];
-          const file = files.find(entry => entry.sessionId === source.sessionId && entry.version === pin.version &&
-            entry.path.normalize('NFC').replace(/^\.\//u,'') === pin.path);
+          const snapshot = source && receivedDeliverySnapshot(source,pin);
+          const file = snapshot && files.find(entry => entry.sessionId === snapshot.sessionId &&
+            entry.version === snapshot.version && entry.path === snapshot.path);
           return file ? [{ ...file,consumerId:consumer.taskId }] : [];
         });
       });

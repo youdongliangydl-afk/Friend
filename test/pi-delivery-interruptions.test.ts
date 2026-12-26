@@ -1698,6 +1698,88 @@ async function handoff(t: TestContext) {
   return {...f,parent,child,createTask:create,options,publish,contents,count};
 }
 
+async function readOnlyHandoffRevision(t: TestContext) {
+  const f = await handoff(t);
+  f.finish(f.owner.id);
+  f.consume(f.parent.sessionId);
+  f.artifact(f.parent, 'contract.json', f.contents);
+  const [original] = f.parent.files;
+  f.finish(f.parent.sessionId, '已生成接口契约。');
+  f.reviewWake();
+  await f.inspect(f.parent);
+  await f.call('task_continue', { taskId: f.parent.id, text: '只读核对已有契约，复核字段。' });
+  f.finish(f.owner.id);
+  assert.equal(f.parent.runs[0].revisionOf, original.runId);
+  assert.notEqual(f.parent.current, original.runId);
+  f.consume(f.parent.sessionId);
+  f.addTool(f.parent, { tool: 'read', file: 'contract.json', text: f.contents });
+  f.finish(f.parent.sessionId, '已复核原文件，内容保持原样。');
+  f.reviewWake();
+  await f.inspect(f.parent);
+  f.manager.reconcileDeliveries();
+  assert.equal(f.count(), 0);
+  assert.equal(f.child.dependency?.state, 'waiting');
+  return { ...f, original };
+}
+
+test('R3 a read-only revision can accept the original file and release the same handoff', async (t) => {
+  const f = await readOnlyHandoffRevision(t);
+  const { original } = f;
+  await f.approve(f.parent);
+  assert.equal(f.parent.status, 'done');
+  assert.equal(f.parent.personalReview?.runId, f.parent.current);
+  assert.deepEqual(f.parent.personalReview?.files, [original]);
+  assert.deepEqual(f.parent.files, [original]);
+  f.finish(f.owner.id);
+  f.manager.reconcileDeliveries();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.child.dependency?.state, 'pinned');
+  assert.equal(f.count(), 1);
+  assert.equal(f.child.dependency.pins?.[0]?.runId, f.parent.current);
+  assert.equal(f.child.dependency.pins?.[0]?.fileRunId, original.runId);
+  assert.equal(f.child.dependency.pins?.[0]?.version, original.version);
+  assert.ok(f.input(f.child.sessionId).text.includes(f.contents));
+  const command = f.consume(f.child.sessionId);
+  assert.deepEqual(f.host.view(f.child.sessionId).messages.find((entry) => entry.id === command.entryId)?.materials,
+    [{ name: 'contract.json', text: f.contents }]);
+  f.artifact(f.child, 'page.md', '核对过的接口字段。');
+  f.finish(f.child.sessionId, '已根据收到的接口编写页面说明。');
+  f.reviewWake();
+  await f.inspect(f.child);
+  await f.approve(f.child);
+  f.finish(f.owner.id);
+  assert.equal(f.reports().length, 1);
+  const [report] = f.reports();
+  assert.match(report.text, /后续项目收到的是已核验的「contract.json」快照/);
+  assert.deepEqual(report.personalDelivery?.items.find(({ taskId }) => taskId === f.child.id)?.received, {
+    taskId: f.parent.id, runId: f.parent.current, fileRunId: original.runId,
+    version: original.version, path: 'contract.json', sha256: createHash('sha256').update(f.contents).digest('hex'),
+  });
+});
+
+for (const variant of ['unrelated run', 'different delegation', 'new file', 'different bytes', 'revoked'] as const) {
+  test('R3 a read-only revision cannot release an unbound snapshot · ' + variant, async (t) => {
+    const f = await readOnlyHandoffRevision(t);
+    await f.approve(f.parent);
+    const path = join(f.parent.workspace, 'contract.json');
+    if (variant === 'unrelated run') f.parent.runs[0].revisionOf = undefined;
+    else if (variant === 'different delegation') f.parent.runs[1].delegationId = randomUUID();
+    else if (variant === 'new file') {
+      const replacement = join(f.parent.workspace, 'replacement.json');
+      writeFileSync(replacement, f.contents);
+      renameSync(replacement, path);
+    } else if (variant === 'different bytes') writeFileSync(path, '{"different":true}');
+    else f.manager.revokeProjectParticipation(f.owner.id, { sessionId: f.parent.sessionId });
+    f.finish(f.owner.id);
+    f.manager.reconcileDeliveries();
+    f.manager.reconcileDeliveries();
+    assert.equal(f.child.dependency?.state, 'blocked');
+    assert.equal(f.count(), 0);
+    assert.equal(f.child.runs.length, 0);
+    assert.equal(f.reports().length, 0);
+  });
+}
+
 test('R3 explicit cross-project delivery waits for the exact reviewed version, transfers one frozen input and launches once', async (t) => {
   const f = await handoff(t);
   const {parent,child,options} = f;

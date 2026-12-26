@@ -7,7 +7,7 @@ import { PersonalBoardService } from '../src/pi/personal-board-service';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
 import { LocalReviewStore } from '../src/pi/local-review-store';
 import type { PersonalBoardActivity, PersonalBoardDetailResult, PersonalBoardResult } from '../src/pi/personal-board-contract';
-import type { PersonalDeliveryReport } from '../src/pi/personal-delivery';
+import type { PersonalDeliveryReport, ReceivedDeliveryFile } from '../src/pi/personal-delivery';
 import type { MatterRecord, Message, Session, Task } from '../src/pi/shared';
 
 const WS = '/fixtures/friend-work';
@@ -718,15 +718,19 @@ test('交接记录只投影当前可见的同一事项、同一执行和同一�
   const sources=['left','right'].map((taskId,i)=>{
     const sid='s-'+taskId;
     const runId='run-'+taskId;
-    const file={sessionId:sid,runId,path:'input'+i+'.csv',version:'v'+i,at:10,snapshotAvailable:true};
+    const origin=i===0 ? 'original-left' : runId;
+    const file={sessionId:sid,runId:origin,path:'input'+i+'.csv',version:'v'+i,at:10,snapshotAvailable:true};
     const worker=h.dispatch({id:taskId,sessionId:sid,status:'done',currentRunId:runId,files:[file],
-      runs:[run(runId,sid,'done',{delegationId:'d'})]});
+      runs:origin===runId ? [run(runId,sid,'done',{delegationId:'d'})] : [
+        run(runId,sid,'done',{delegationId:'d',revisionOf:origin}),run(origin,sid,'revised',{delegationId:'d'}),
+      ]});
     return {taskId,sessionId:sid,runId,matterId:worker.matterId,title:worker.title,files:[file],summary:'已核对',readSources:[]};
   });
   const consumer=h.dispatch({id:'consumer',sessionId:'s-final',currentRunId:'final',status:'done',
     runs:[run('final','s-final','done',{delegationId:'d'})]});
-  const inputs=sources.map(({taskId,runId,files:[file]})=>({
+  const inputs: ReceivedDeliveryFile[]=sources.map(({taskId,runId,files:[file]})=>({
     taskId,runId,path:file.path,version:file.version,sha256:'a'.repeat(64),
+    ...(file.runId!==runId && {fileRunId:file.runId}),
   }));
   h.reports.push({id:'batch',at:30,delegationId:'d',items:[...sources,{
     taskId:consumer.id,matterId:consumer.matterId,title:consumer.title,sessionId:consumer.sessionId,runId:'final',
@@ -737,6 +741,9 @@ test('交接记录只投影当前可见的同一事项、同一执行和同一�
   const expected=sources.map(({sessionId,files:[file]})=>({consumerId:'consumer',sessionId,path:file.path,version:file.version}));
   assert.deepEqual(transfers(),expected);
   assert.deepEqual(h.reads(),[]);
+  inputs[0].fileRunId=inputs[0].runId;
+  assert.deepEqual(transfers(),[expected[1]]);
+  inputs[0].fileRunId='original-left';
   inputs[1].version='different';
   assert.deepEqual(transfers(),[expected[0]]);
   inputs[0].runId='another';

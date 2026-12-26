@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { sep } from 'node:path';
 import { deliveryMaterial } from '../desktop/composer-materials';
+import { runDeliveryFiles, type DeliveryFile } from './delivery';
 import { isArchivedDeliveryVersion } from './delivery-document';
 import { captureDeliveryVersion, compareDeliveryVersions, restoredHandoffMatches, type DeliveryVersion } from './delivery-evidence';
 import type { Assignment } from './manager';
@@ -20,7 +21,9 @@ interface ProjectInput {
 }
 interface InputReceipt {
   taskId: string;
+  /** The current review, with a separate origin when it accepted an earlier snapshot. */
   runId: string;
+  fileRunId?: string;
   authority: number;
   version: string;
   sha256: string;
@@ -72,6 +75,18 @@ interface Access {
 const incompatible = '前置成果不属于这次交办的其他已选项目，或没有指定正确的交付文件。';
 const changed = '前置成果或项目授权已变化，请重新核对后再交办。';
 const normalize = (value: string) => value.replace(/^\.\//u,'').normalize('NFC');
+
+function isReviewedAncestor(task: Assignment, file: DeliveryFile) {
+  if (task.deliveryId || !file.runId) return false;
+  const runs = task.runs.filter((run) => run.sessionId === task.sessionId && run.delegationId === task.delegationId &&
+    (run.id === task.current ? run.status === 'done' : run.status === 'revised'));
+  if (!runs.some((run) => run.id === file.runId) || !runs.some((run) => run.id === task.current)) return false;
+  const matching = runDeliveryFiles({ sessionId: task.sessionId, files: task.files, runs }, task.current)
+    .filter((local) => normalize(local.path) === normalize(file.path));
+  const [local] = matching;
+  return matching.length === 1 && local.snapshotAvailable === true && local.path === file.path &&
+    local.runId === file.runId && local.version === file.version && local.at === file.at;
+}
 
 /** A narrow, ordered two-project contract. Bind only two literal artifacts
  * from the user's own directions, never facts inferred from a project file. */
@@ -254,13 +269,14 @@ export class ProjectDependencies {
   private freeze(task: Assignment, input: ProjectInput, expected = effectiveHandoffVersion(task)) {
     const receipt = task.personalReview;
     const original = task.acceptedVersion;
-    if (!receipt || !original || !task.current || receipt.runId !== task.current ||
+    if (!receipt || receipt.status === 'failed' || !original || !task.current || receipt.runId !== task.current ||
         receipt.authority !== task.authority || receipt.delegationId !== task.delegationId ||
-        receipt.sessionId !== task.sessionId || receipt.taskId !== task.id || receipt.matterId !== task.matterId)
+        receipt.sessionId !== task.sessionId || receipt.taskId !== task.id || receipt.matterId !== task.matterId ||
+        !task.outputPaths?.includes(input.path))
       throw Error(changed);
     const file = receipt.files.find((f) => f.snapshotAvailable && f.sessionId === task.sessionId &&
-      f.runId === task.current && normalize(f.path) === input.path);
-    if (!file?.version) throw Error(changed);
+      normalize(f.path) === input.path);
+    if (!file?.version || (file.runId !== task.current && !isReviewedAncestor(task, file))) throw Error(changed);
     const live = captureDeliveryVersion(task.workspace,original.paths);
     const checked = live.files.find((f) => normalize(f.path) === input.path);
     if (!expected || !checked || !compareDeliveryVersions(expected,live)) throw Error(changed);
@@ -279,7 +295,8 @@ export class ProjectDependencies {
     if (createHash('sha256').update(bytes).digest('hex') !== checked.sha256) throw Error(changed);
     const material = deliveryMaterial(input.path,bytes);
     const pin: InputReceipt = { taskId:task.id, runId:task.current, authority:task.authority,
-      version:file.version, sha256:checked.sha256, sourceVersion:expected.key };
+      version:file.version, sha256:checked.sha256, sourceVersion:expected.key,
+      ...(file.runId !== task.current && { fileRunId: file.runId }) };
     return { pin, material:{ sourceName:material.name, material } satisfies MatterMaterial };
   }
 

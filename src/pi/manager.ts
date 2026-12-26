@@ -1241,6 +1241,7 @@ export class Manager implements HostExtension {
       if (!pins?.length || pins.length !== inputs.length || pins.some((pin,i) => pin.taskId !== inputs[i].taskId)) return;
       const receipts = pins.map((pin,i) => ({
         taskId:pin.taskId, runId:pin.runId, version:pin.version, path:inputs[i].path, sha256:pin.sha256,
+        ...(pin.fileRunId && { fileRunId:pin.fileRunId }),
       }));
       if (receipts.length === 1) item.received = receipts[0];
       else item.receivedInputs = receipts;

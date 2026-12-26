@@ -11,7 +11,9 @@ type PersonalDeliveryEffect = { path: string; kind: 'write' | 'remove' };
 
 export interface ReceivedDeliveryFile {
   taskId: string;
+  /** The source review. Older receipts and direct deliveries use this for both identities. */
   runId: string;
+  fileRunId?: string;
   path: string;
   version: string;
   sha256: string;
@@ -202,6 +204,14 @@ function pairSummary(report: PersonalDeliveryReport) {
   ].filter(Boolean).join('\n\n');
 }
 
+export function receivedDeliverySnapshot(source: PersonalDeliveryItem, pin: ReceivedDeliveryFile) {
+  if (source.taskId !== pin.taskId || source.runId !== pin.runId || !safeReadTargetPath(pin.path) ||
+      !/^[a-f0-9]{64}$/u.test(pin.sha256)) return;
+  return source.files.find((file) => file.snapshotAvailable === true && file.sessionId === source.sessionId &&
+    file.runId === (pin.fileRunId ?? pin.runId) && file.version === pin.version &&
+    file.path.normalize('NFC').replace(/^\.\//u,'') === pin.path);
+}
+
 function transferSummary(report: PersonalDeliveryReport) {
   if (personalDeliveryOutcome(report)!=='done' || report.items.some(item=>item.delivery)) return;
   if (report.items.length!==2 || report.items.some(item=>item.receivedInputs)) {
@@ -211,10 +221,8 @@ function transferSummary(report: PersonalDeliveryReport) {
       if (!pins.length) continue;
       for (const pin of pins) {
         const source=report.items.find(i=>i.taskId===pin.taskId);
-        if (!source || source.sessionId===item.sessionId || source.runId!==pin.runId ||
-            source.matterId!==item.matterId || !safeReadTargetPath(pin.path) || !/^[a-f0-9]{64}$/u.test(pin.sha256) ||
-            !source.files.some(f=>f.snapshotAvailable && f.sessionId===source.sessionId && f.runId===source.runId &&
-              f.version===pin.version && f.path.normalize('NFC').replace(/^\.\//u,'')===pin.path)) return;
+        if (!source || source.sessionId===item.sessionId || source.matterId!==item.matterId ||
+            !receivedDeliverySnapshot(source,pin)) return;
       }
       handoffs.push('「'+item.title+'」收到已核验的 '+pins.map(pin=>'「'+pin.path+'」').join('、')+'。');
     }
@@ -225,10 +233,7 @@ function transferSummary(report: PersonalDeliveryReport) {
   const pin=consumer?.received;
   const source=report.items.find(item=>item.taskId===pin?.taskId);
   if (!pin || !consumer || !source || source.received || source.sessionId===consumer.sessionId ||
-      consumer.matterId!==source.matterId || pin.runId!==source.runId || !safeReadTargetPath(pin.path) ||
-      !/^[a-f0-9]{64}$/u.test(pin.sha256) || !source.files.some(file=>file.snapshotAvailable &&
-        file.sessionId===source.sessionId && file.version===pin.version && file.runId===pin.runId &&
-        file.path.normalize('NFC').replace(/^\.\//u,'')===pin.path)) return;
+      consumer.matterId!==source.matterId || !receivedDeliverySnapshot(source,pin)) return;
   return [
     '两个项目已完成交接。后续项目收到的是已核验的「' + pin.path + '」快照。',
     consumer.summary,
