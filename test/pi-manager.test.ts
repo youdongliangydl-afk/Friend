@@ -30,6 +30,7 @@ function fixture(t: TestContext) {
     webConfigured: false,
   };
   const sends: Send[] = [];
+  const recoveryReviewSends = new Set<string>();
   const origins = new Map<string, Message['taskOrigin']>();
   const contexts = new Map<string, string>();
   let userRequestId: string | undefined;
@@ -62,14 +63,15 @@ function fixture(t: TestContext) {
     event(id, 'message', m);
     return m;
   }
-  function settle(id: string, status: Session['status'] = 'idle', reply?: string, consumed = true) {
+  function settle(id: string, status: Session['status'] = 'idle', reply?: string, consumed = true,
+    error = status === 'failed' ? 'fixture execution failed' : undefined) {
     const s = host.catalog.get(id);
     if (reply !== undefined) message(id, 'assistant', reply);
     if (consumed) for (const item of host.catalog.queue(id)) host.catalog.mark(item.id, id, 'consumed');
     host.catalog.interrupted(id);
     pending(id).splice(0);
     s.status = status;
-    s.error = status === 'failed' ? 'fixture execution failed' : undefined;
+    s.error = error;
     host.catalog.save(s);
     event(id, 'settled');
   }
@@ -109,11 +111,12 @@ function fixture(t: TestContext) {
       delta: '',
       tools: [],
     });
-    host.send = (input, context, internal, _reference, _materials, origin) => {
+    host.send = (input, context, internal, _reference, _materials, origin, coordination, recoveryReview) => {
       const s = host.catalog.get(input.id);
       const id = input.requestId ?? randomUUID();
       if (host.catalog.has(id, s.id)) return id;
       sends.push({ ...input, requestId: id });
+      if (recoveryReview) recoveryReviewSends.add(id);
       origins.set(id, origin);
       if (context) contexts.set(id, context);
       if (internal) userRequestId = undefined;
@@ -128,6 +131,7 @@ function fixture(t: TestContext) {
           attachments: [],
         },
         internal,
+        coordination,
       );
       return id;
     };
@@ -218,6 +222,7 @@ function fixture(t: TestContext) {
     },
     settings,
     sends,
+    recoveryReviewSends,
     origins,
     contexts,
     userTurn(id?: string) {
@@ -1430,6 +1435,198 @@ test('a successful run wakes the manager for evidence-backed acceptance exactly 
   await delay(220);
   assert.equal(f.task(a.taskId).status, 'done');
   assert.equal(f.sends.filter((send) => send.id === owner).length, 1);
+});
+
+async function personalReviewFixture(t: TestContext) {
+  const f = fixture(t);
+  const owner = f.manager.ensure();
+  const requestId = randomUUID();
+  f.host.catalog.admit(f.host.catalog.get(owner), {
+    id:requestId, text:'核对本轮报告', mode:'steer', status:'queued', attachments:[],
+  });
+  f.host.catalog.mark(requestId,owner,'consumed');
+  f.userTurn(requestId);
+  const task = await f.create();
+  f.userTurn();
+  const work = f.sends.find(send => send.id === task.sessionId)!;
+  const entry = f.message(task.sessionId,'user',work.text,{taskOrigin:'assistant'});
+  f.host.catalog.mark(work.requestId!,task.sessionId,'consumed',entry.id);
+  const decisions = new PersonalDecisionService(id => id === f.manager.id);
+  f.manager.setDecisionService(decisions);
+  const reports = () => f.manager.personalFeedback(publicSession(f.host.catalog.get(owner)))!.reports;
+  return {f,owner,task,decisions,reports};
+}
+
+test('two proven review transport failures create one durable panel decision and resume only the same inspection', async (t) => {
+  const {f,owner,task,decisions,reports} = await personalReviewFixture(t);
+  f.host.readOnlyReview = (id,request) => f.host.catalog.internal(request,id);
+  f.settle(task.sessionId,'idle','本轮真实结果');
+  await f.waitForSend(owner);
+  f.settle(owner,'failed',undefined,true,'Connection error.');
+  assert.equal(decisions.count(owner),0);
+  const second = await f.waitForSend(owner,2);
+  assert.ok(f.recoveryReviewSends.has(second.requestId!));
+  f.settle(owner,'failed',undefined,true,'fetch failed');
+  const [old] = decisions.pending(owner);
+  assert.ok(old);
+  assert.equal(decisions.count(owner),1);
+  assert.equal(f.host.catalog.get(owner).error, undefined);
+  assert.equal(f.task(task.taskId).status,'review');
+  assert.deepEqual(reports(),[]);
+  const run = f.task(task.taskId).runs[0].id;
+
+  await f.restart();
+  const restored = new PersonalDecisionService(id => id === f.manager.id);
+  f.manager.setDecisionService(restored);
+  const [card] = restored.pending(owner);
+  assert.ok(card);
+  assert.notEqual(card.token,old.token);
+  await assert.rejects(restored.resolve(owner,old.id,old.token,{kind:'choice',choiceId:'inspect'}),/失效/);
+  await restored.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'inspect'});
+  await assert.rejects(restored.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'inspect'}),/失效/);
+  const resumed = await f.waitForSend(owner,3);
+  assert.ok(f.recoveryReviewSends.has(resumed.requestId!));
+  await assert.rejects(f.call('task_continue',{taskId:task.taskId,text:'重做'}),/仅限核验/);
+  await assert.rejects(f.call('task_create',{title:'另派',goal:'重做'}),/仅限核验/);
+  await assert.rejects(f.call('task_review',{taskId:task.taskId,runId:run,verdict:'done',summary:'未核对'}),/task_inspect/);
+  await f.review(task.taskId);
+  f.settle(owner,'idle');
+  assert.equal(f.sends.filter(send => send.id === task.sessionId).length,1);
+  assert.equal(f.task(task.taskId).runs[0].id,run);
+  assert.equal(f.task(task.taskId).status,'done');
+  assert.equal(restored.count(owner),0);
+  assert.equal(reports().length,1);
+  assert.equal(reports()[0].items[0].runId,run);
+});
+
+test('transport during the final check offers preserve-and-finish without treating provisional review as a terminal result', async (t) => {
+  const {f,owner,task,decisions,reports} = await personalReviewFixture(t);
+  f.host.readOnlyReview = (_owner,_request,includeVerdict) => includeVerdict === true;
+  writeDelivery(f,task.taskId,'report.md','已生成的草案');
+  f.settle(task.sessionId,'idle','草案待核对');
+  await f.waitForSend(owner);
+  await f.review(task.taskId,'failed');
+  f.settle(owner,'failed',undefined,true,'502 Bad Gateway');
+  const [card] = decisions.pending(owner);
+  assert.ok(card);
+  assert.equal(f.task(task.taskId).status,'review');
+  assert.deepEqual(reports(),[]);
+  await decisions.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'finish'});
+  await delay(220);
+  assert.equal(f.task(task.taskId).status,'failed');
+  assert.equal(decisions.count(owner),0);
+  assert.equal(reports().length,1);
+  assert.match(reports()[0].items[0].summary,/尚未通过验收/);
+  assert.deepEqual(reports()[0].items[0].effects,[{path:'report.md',kind:'write'}]);
+  assert.deepEqual(reports()[0].items[0].files,[]);
+  assert.equal(f.sends.length,2);
+  f.manager.kick();
+  await delay(220);
+  assert.equal(reports().length,1);
+});
+
+test('an unaccepted review admission creates a durable blocker and an earlier Work outcome remains available', async (t) => {
+  const {f,owner,task,decisions,reports} = await personalReviewFixture(t);
+  const send = f.host.send.bind(f.host);
+  f.host.send = (...args: Parameters<PiHost['send']>) => {
+    if (args[0].id === owner) throw Error('请先解锁模型');
+    return send(...args);
+  };
+  f.settle(task.sessionId,'idle','待核对交付');
+  await delay(220);
+  const [card] = decisions.pending(owner);
+  assert.ok(card);
+  assert.match(card.detail,/模型.*设置/);
+  assert.equal(f.sends.length,1);
+  assert.deepEqual(reports(),[]);
+  f.host.send = send;
+  await decisions.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'inspect'});
+  const dispatched = await f.waitForSend(owner);
+  f.settle(owner,'interrupted',undefined,true,'助理会话未接收本次核验请求。');
+  // A late negative receipt from this already settled command cannot create another card.
+  f.host.extension.coordinationRejected?.(publicSession(f.host.catalog.get(owner)),dispatched.requestId!);
+  assert.equal(decisions.count(owner),1);
+  assert.equal(f.task(task.taskId).status,'review');
+  assert.equal(f.sends.filter(s => s.id === task.sessionId).length,1);
+});
+
+test('the worker’s negative receipt is bound to the dispatched review and a Work correction invalidates its card', async (t) => {
+  const {f,owner,task,decisions} = await personalReviewFixture(t);
+  f.settle(task.sessionId,'idle','旧版本交付');
+  const dispatch = await f.waitForSend(owner);
+  const session = f.host.catalog.get(owner);
+  session.status = 'interrupted';
+  session.error = '助理会话未接收本次核验请求。';
+  f.host.catalog.save(session);
+  f.host.extension.coordinationRejected?.(publicSession(session),randomUUID());
+  assert.equal(decisions.count(owner),0);
+  f.host.extension.coordinationRejected?.(publicSession(session),dispatch.requestId!);
+  const [card] = decisions.pending(owner);
+  assert.ok(card);
+  assert.match(card.detail,/接收核验|会话连接/);
+  f.manager.input({ type:'send', id:task.sessionId, text:'请按新的口径检查' });
+  await assert.rejects(decisions.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'finish'}),/失效/);
+  assert.equal(decisions.count(owner),0);
+  assert.equal(f.task(task.taskId).status,'running');
+});
+
+test('a newly uncertain Work result prevents queued read-only verification and an excluded task invalidates its card', async (t) => {
+  const {f,owner,task,decisions,reports} = await personalReviewFixture(t);
+  let excluded = false;
+  f.manager.setDecisionService(decisions,(_owner,session) => excluded && session === task.sessionId);
+  f.settle(task.sessionId,'idle','等待核验的交付');
+  const first = await f.waitForSend(owner);
+  f.host.extension.coordinationRejected?.(publicSession(f.host.catalog.get(owner)),first.requestId!);
+  // The real host settles a rejected coordination that never started.
+  f.settle(owner,'idle');
+  const [card] = decisions.pending(owner);
+  assert.ok(card);
+  await decisions.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'inspect'});
+  f.message(task.sessionId,'tool','写入回执不明',{tool:'edit',outcome:'unknown'});
+  await delay(220);
+  const [restored] = decisions.pending(owner);
+  assert.ok(restored);
+  assert.notEqual(restored.token,card.token);
+  await assert.rejects(decisions.resolve(owner,restored.id,restored.token,{kind:'choice',choiceId:'finish'}),/待核实/);
+  assert.deepEqual(reports(),[]);
+  assert.equal(f.sends.filter(s => s.id === owner).length,1);
+  excluded = true;
+  assert.equal(decisions.count(owner),0);
+  await assert.rejects(decisions.resolve(owner,restored.id,restored.token,{kind:'choice',choiceId:'inspect'}),/失效/);
+  assert.equal(f.task(task.taskId).status,'review');
+});
+
+test('real Work failure keeps its terminal receipt after a separate Personal connection failure', async (t) => {
+  const {f,owner,task,decisions,reports} = await personalReviewFixture(t);
+  f.host.readOnlyReview = () => true;
+  f.settle(task.sessionId,'failed');
+  await f.waitForSend(owner);
+  f.settle(owner,'failed',undefined,true,'Connection error.');
+  assert.equal(decisions.count(owner),0);
+  assert.equal(reports().length,1);
+  assert.match(reports()[0].items[0].summary,/fixture execution failed/);
+  assert.equal(reports()[0].items[0].status,'failed');
+});
+
+test('no automatic repeat or infrastructure decision for model omissions, manual stop, or unknown Work effects', async (t) => {
+  for (const kind of ['omission','user-stop','unknown'] as const) {
+    const {f,owner,task,decisions,reports} = await personalReviewFixture(t);
+    f.host.readOnlyReview = () => true;
+    if (kind === 'unknown') f.message(task.sessionId,'tool','尚不可核实',{tool:'run_shell',outcome:'unknown'});
+    f.settle(task.sessionId,'idle','候选等待核验');
+    await f.waitForSend(owner);
+    if (kind === 'omission') f.settle(owner,'idle','没有提交核验');
+    else if (kind === 'user-stop') f.settle(owner,'interrupted',undefined,true,'已停止');
+    else f.settle(owner,'failed',undefined,true,'ECONNRESET');
+    await delay(220);
+    assert.equal(decisions.count(owner),0,kind);
+    assert.deepEqual(reports(),[],kind);
+    assert.equal(f.sends.filter(s => s.id === owner).length,1,kind);
+    assert.equal(f.sends.filter(s => s.id === task.sessionId).length,1,kind);
+    if (kind === 'unknown') assert.throws(
+      () => f.manager.control({ type:'task', taskId:task.taskId, op:'reviewAgain' }), /待确认/,
+    );
+  }
 });
 
 test('an unfinished background wake cannot answer questions after a newer wake replaces it in the same run', async (t) => {

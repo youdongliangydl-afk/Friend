@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
@@ -16,6 +16,8 @@ import { deliveryEditText, type DeliveryEdit } from '../src/pi/delivery-change';
 import { DeliveryWorkflow } from '../src/pi/delivery-workflow';
 import type { Assignment } from '../src/pi/manager';
 import { PersonalDecisionService } from '../src/pi/personal-decision-service';
+import { PersonalBoardService } from '../src/pi/personal-board-service';
+import { LocalReviewStore } from '../src/pi/local-review-store';
 import { localFileAssignment, locateProjectInputs, requestedSourceFiles, unavailableSources } from '../src/pi/project-inputs';
 import { orderedHandoff } from '../src/pi/project-dependencies';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
@@ -308,7 +310,7 @@ test('command output is not a delivery without an integrated last write and a de
   assert.deepEqual(integratedDocuments([entry,{...entry,id:'write',tool:'write',applied:true,file:path,projectChange:undefined}],[path]),[]);
 });
 
-for(const variant of ['declared','verified','drift','altered','unclaimed'] as const)
+for(const variant of ['declared','verified','drift','altered','unclaimed','late edit'] as const)
   test('integrated project document from a real isolated shell · '+variant,{skip:process.platform!=='darwin'},async t=>{
     const f=fixture(t);
     const path='result.md', contents='amount = 120\n';
@@ -355,10 +357,15 @@ for(const variant of ['declared','verified','drift','altered','unclaimed'] as co
       return;
     }
     await f.approve(task);
+    if (variant==='late edit') writeFileSync(join(f.workspace,path),'user edit before publication');
     f.finish(f.owner.id);
     assert.equal(f.reports().length,1);
     assert.equal(f.reports()[0].personalDelivery?.items[0].files[0]?.version,file.version);
-    writeFileSync(join(f.workspace,path),'unrelated later edit');
+    if (variant==='late edit') {
+      assert.match(f.reports()[0].text,/^本次交付未完成[\s\S]+当前版本待核对/);
+      assert.equal(task.status,'failed');
+      assert.equal(readFileSync(join(f.workspace,path),'utf8'),'user edit before publication');
+    } else writeFileSync(join(f.workspace,path),'unrelated later edit');
     assert.equal(readArchivedDelivery(f.host.catalog.db,task.sessionId,file.version!)?.bytes.toString(),contents);
     assert.equal(readArchivedDelivery(f.host.catalog.db,f.owner.id,file.version!),undefined);
   });
@@ -1256,6 +1263,79 @@ test('A10/A11 exact PDF readback uses archived bytes, then rechecks authority af
   await assert.rejects(pending,/变化/);
   await assert.rejects(f.call('task_inspect',request));
 });
+
+for (const variant of ['unchanged', 'replaced', 'same bytes', 'removed', 'legacy receipt'] as const) {
+  test('A10 an ordinary batch reports the live file version · ' + variant, async (t) => {
+    const f = fixture(t);
+    const { docs, check } = await f.ordinaryPair();
+    const fileName = 'guide.md';
+    const path = join(f.workspace, fileName);
+    const original = '经核验的说明';
+    const replacement = '用户稍后编辑的说明';
+    f.artifact(docs, fileName, original);
+    f.artifact(check, 'verification.md', '同批独立工作成果');
+    f.finish(docs.sessionId);
+    f.finish(check.sessionId);
+    f.reviewWake();
+    await f.inspect(docs);
+    await f.approve(docs);
+    const reviewed = docs.personalReview?.files[0];
+    assert.ok(reviewed?.version && docs.acceptedVersion);
+    assert.equal(docs.status, 'done');
+    assert.equal(check.status, 'review');
+    assert.equal(f.reports().length, 0);
+
+    if (variant === 'replaced' || variant === 'same bytes') {
+      const temporary = join(f.workspace, 'replacement.md');
+      writeFileSync(temporary, variant === 'replaced' ? replacement : original);
+      renameSync(temporary, path);
+    } else if (variant === 'removed') {
+      rmSync(path);
+    } else if (variant === 'legacy receipt') {
+      docs.acceptedVersion = undefined;
+    }
+    await f.inspect(check);
+    await f.approve(check);
+    assert.equal(f.reports().length, 0);
+    const ids = [f.owner.id, docs.sessionId, check.sessionId];
+    const sends = () => ids.map((id) => f.runner(id).outgoing.filter((cmd) => cmd.type === 'send').length);
+    const initialSends = sends();
+    f.finish(f.owner.id, '内部协调结束。');
+    f.manager.reconcileDeliveries();
+    f.manager.reconcileDeliveries();
+    assert.deepEqual(sends(), initialSends);
+    assert.equal(f.host.pending(f.owner.id).length, 0);
+    const reports = f.reports();
+    assert.equal(reports.length, 1);
+    const [message] = reports;
+    const unchanged = variant === 'unchanged';
+    assert.match(message.text, unchanged ? /^已完成并核对/ : /^本次交付部分完成/);
+    if (!unchanged) {
+      assert.match(message.text, /当前版本待核对/);
+      assert.equal(docs.acceptedVersion, undefined);
+    }
+    assert.equal(docs.status, unchanged ? 'done' : 'failed');
+    assert.equal(docs.runs[0].status, docs.status);
+    assert.equal(check.status, 'done');
+    assert.deepEqual(message.personalDelivery?.items.map((item) => [item.status ?? 'done', item.files[0].path]), [
+      [docs.status, fileName], ['done', 'verification.md'],
+    ]);
+    assert.equal(message.personalDelivery?.items[0].files[0].version, reviewed.version);
+
+    const board = new PersonalBoardService(new LocalReviewStore(f.base), {
+      enabled: () => true,
+      snapshot: () => ({ assistantId: f.owner.id, sessions: f.host.catalog.list(), tasks: f.manager.list(), matters: [] }),
+      messages: (sessionId) => f.host.view(sessionId).messages,
+      reports: () => f.manager.personalFeedback(f.owner)?.reports ?? [],
+    });
+    const preview = board.handle({ op: 'reportFile', ownerId: f.owner.id, itemId: docs.matterId, reportId: message.id,
+      sessionId: docs.sessionId, path: fileName, version: reviewed.version });
+    assert.deepEqual(preview, { kind: 'text', text: original, truncated: false,
+      sessionId: docs.sessionId, path: fileName, version: reviewed.version });
+    if (variant === 'removed') assert.equal(existsSync(path), false);
+    else assert.equal(readFileSync(path, 'utf8'), variant === 'replaced' ? replacement : original);
+  });
+}
 
 test('A10 printing node test help is not independent verification of a real file', async (t) => {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'friend-audit-test-help-')));

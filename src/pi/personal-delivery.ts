@@ -51,6 +51,7 @@ export interface PersonalDeliveryItem {
     retained: number;
     verified?: {files:number;tests:number;pages:number;footers:number[]};
   };
+  /** On a failed publication these are only earlier file snapshots, never current acceptance. */
   files: Task['files'];
   readSources: DeliverySource[];
 }

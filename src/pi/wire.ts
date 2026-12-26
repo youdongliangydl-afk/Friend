@@ -65,6 +65,8 @@ export type ToWorker =
       internal?: true;
       childReport?: true;
       personalTurn?: import('./personal-delivery').PersonalTurnKind;
+      /** Host-approved inspection of the existing task only. */
+      recoveryReview?: true;
       taskReference?: Message['taskReference'];
       replyTo?: Message['replyTo'];
       taskOrigin?: Message['taskOrigin'];

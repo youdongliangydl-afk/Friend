@@ -4089,7 +4089,12 @@ export function ReportLinks({
                 <ReportSources card={card} openSource={openSource} />
               </details>
             ) : null}
-            {fileRows(card, files)}
+            {status === 'failed' && files.length > 0 ? (
+              <details className="pia-delivery-disclosure">
+                <summary>此前的文件快照 · {files.length} 份</summary>
+                {fileRows(card, files)}
+              </details>
+            ) : fileRows(card, files)}
           </div>
         );
       })}

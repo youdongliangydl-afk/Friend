@@ -48,6 +48,7 @@ export class Coordinator {
     this.chats = new ChatSchedules(host, this.schedule);
     host.extension = {
       inputConsumed: (s, requestId, entryId, text, mode) => this.manager.inputConsumed(s,requestId,entryId,text,mode),
+      coordinationRejected: (s, requestId) => this.manager.coordinationRejected(s,requestId),
       personalFeedback: (s) => this.manager.personalFeedback(s),
       creationGrant: (s) => this.manager.creationGrant(s),
       teamTasks: (s) => this.agents.teamTasks(s),

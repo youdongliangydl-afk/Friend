@@ -59,6 +59,7 @@ import { TextMemoryController, canRemember, rememberTool } from './text-memory-c
 import { reactionChoices } from './reactions';
 import type { AdvisorReview } from './shared';
 import { isHttp413Error } from './renderer/error-retry';
+import { recoveryReviewTools } from './review-interruption';
 
 export interface Config {
   get(): Settings;
@@ -86,6 +87,7 @@ function branchName(workspace: string) {
 type Send = Extract<Action, { type: 'send' }>;
 export interface HostExtension {
   inputConsumed?(s: Session, requestId: string, entryId: string, text: string, mode: import('./shared').Mode): void;
+  coordinationRejected?(s: Session, requestId: string): void;
   personalFeedback?(s: Session): PersonalFeedback | undefined;
   unattended?(s: Session): boolean;
   protectProject?(s: Session): boolean;
@@ -164,6 +166,8 @@ interface Runner {
   resumingEntry?: string;
   userText?: string;
   userRequestId?: string;
+  coordinationRequest?: string;
+  recoveryReview?: true;
   /** Inputs posted to this exact worker which have not yet been consumed or rejected. */
   pendingPersonalInputs?: Set<string>;
   personalEntry?: string;
@@ -253,6 +257,7 @@ export class PiHost {
   private readonly handoffJobs = new Map<string, Worker>();
   private readonly handoffPreviews = new Map<string, { token: string; fingerprint: string }>();
   private readonly approvals = new Map<string, (decision: boolean | ToolFailure) => void>();
+  private readonly disconnectedCoordination = new Map<string, string>();
   private readonly sessionToolAllowlist = new Map<string, Set<string>>();
   private readonly dirty = new Set<string>();
   private preloadCandidate?: StoredSession;
@@ -525,7 +530,7 @@ export class PiHost {
   }
   /** A failed background inspection may be scheduled once more. Use the raw
    * runner and its actual consumed entry, never the filtered Personal view. */
-  readOnlyReview(id: string, requestId: string) {
+  readOnlyReview(id: string, requestId: string, allowVerdict = false, receiptMissing = false) {
     const runner = this.live.get(id);
     if (!runner?.ready || runner.stopping || runner.pending.size || runner.remotes.size ||
         this.catalog.get(id).kind !== 'assistant' || this.catalog.queue(id).length ||
@@ -535,8 +540,14 @@ export class PiHost {
     return !!entry && entry.personalTurn?.kind === 'coordination' &&
       entry.personalTurn.requestId === requestId && this.catalog.internal(requestId,id) &&
       this.catalog.eventIds(id).has(entry.id) &&
-      runner.messages.slice(index+1).every(m => !m.running && m.outcome !== 'unknown' &&
-        (m.role === 'assistant' || (m.role === 'tool' && ['task_inspect','task_list'].includes(m.tool ?? ''))));
+      runner.messages.slice(index+1).every(m => m.outcome !== 'unknown' &&
+        (!m.running || (receiptMissing && m.role === 'tool' &&
+          (m.tool === 'task_inspect' || m.tool === 'task_review'))) &&
+        (m.role === 'assistant' || (m.role === 'tool' && (m.tool === 'task_inspect' || m.tool === 'task_list' ||
+          (allowVerdict && m.tool === 'task_review')))));
+  }
+  coordinationDisconnected(id: string, requestId: string) {
+    return this.disconnectedCoordination.get(id) === requestId;
   }
   pending(id: string): Pending[] {
     const runner = this.live.get(id);
@@ -1065,13 +1076,22 @@ export class PiHost {
   private fail(s: StoredSession, r: Runner, error: string) {
     if (this.live.get(s.id) !== r) return;
     const running = active(s);
+    const coordination = r.coordinationRequest;
+    if (running && coordination && !r.stopping &&
+        ['Pi 会话启动超时', '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。',
+          '请求传输中断，结果待核实', '工具回执传输失败', '会话连接已关闭',
+          '会话事件处理失败。会话连接已关闭'].includes(error) &&
+        (r.recoveryReview || r.outgoing.some(cmd => cmd.type === 'send' && cmd.id === coordination) ||
+          this.readOnlyReview(s.id, coordination, true, error === '工具回执传输失败')))
+      this.disconnectedCoordination.set(s.id,coordination);
     void this.release(s.id);
     if (running) {
       s.status = 'interrupted';
       s.error = error;
       this.catalog.interrupted(s.id);
       this.save(s, true);
-      this.event(s, 'settled');
+      try { this.event(s, 'settled'); }
+      finally { this.disconnectedCoordination.delete(s.id); }
     }
   }
   private idle(s: StoredSession, r: Runner) {
@@ -1132,7 +1152,12 @@ export class PiHost {
         s.file = e.file;
         s.piSessionId = e.piSessionId;
         this.save(s);
-        for (const cmd of r.outgoing.splice(0)) this.post(s, r, cmd);
+        // Keep a command in the buffer until post succeeds so a closed pipe can
+        // distinguish an unposted coordination from a missing execution receipt.
+        while (r.outgoing.length) {
+          this.post(s, r, r.outgoing[0]);
+          r.outgoing.shift();
+        }
         break;
       }
       case 'suggestedTitle':
@@ -1215,6 +1240,7 @@ export class PiHost {
             r.userText = input?.text;
             r.userRequestId = input ? e.id : undefined;
             r.userEntryId = input ? e.entryId : undefined;
+            if (input) { r.coordinationRequest = undefined; r.recoveryReview = undefined; }
             if (command?.status === 'uncertain' && !input && !this.catalog.internal(e.id,s.id)) break;
           }
           const isBackground = this.curation && this.catalog.internal(e.id, s.id);
@@ -1239,6 +1265,17 @@ export class PiHost {
             r.callbacks.delete(e.id);
             control.reject(Error(s.error));
           }
+          if (r.coordinationRequest === e.id && !r.stopping && this.catalog.internal(e.id,s.id) &&
+              !this.catalog.db.prepare('SELECT entry_id FROM assistant_events WHERE sid=? AND request_id=?')
+                .get(s.id,e.id)?.entry_id) {
+            if (!r.modelStartedAt && !r.pending.size && !r.remotes.size && !this.catalog.queue(s.id).length) {
+              s.status = 'interrupted';
+              s.error = '助理会话未接收本次核验请求。';
+              this.save(s, true);
+              this.idle(s,r);
+            }
+            this.extension.coordinationRejected?.(publicSession(s),e.id);
+          }
         }
         this.changed(s.id);
         break;
@@ -1253,6 +1290,12 @@ export class PiHost {
       }
       case 'request': {
         const req = e.request;
+        if (r.recoveryReview) {
+          const local = this.approvals.get(req.id);
+          if (local) local(false);
+          else this.post(s,r,{ type:'answer', id:req.id, value:false, outcome:'rejected' });
+          break;
+        }
         if (this.superseded(s, r, req)) {
           r.pending.set(req.id, req);
           this.withdraw(s, r, req);
@@ -1334,6 +1377,7 @@ export class PiHost {
             control.signal.throwIfAborted();
             const mode = this.catalog.modes.forSession(s);
             if (
+              (r.recoveryReview && !recoveryReviewTools.has(e.name)) ||
               !r.tools.includes(e.name) ||
               !modeRemoteAllowed(mode?.id, e.name) ||
               (s.workMode === 'plan' && e.name !== 'show_widget') ||
@@ -1527,6 +1571,7 @@ export class PiHost {
         this.catalog.interrupted(s.id);
         if (
           s.status === 'failed' &&
+          !r.recoveryReview &&
           s.workMode !== 'goal' &&
           e.entryId &&
           e.quotaResetAt &&
@@ -1567,7 +1612,8 @@ export class PiHost {
         r.personalEntry = undefined;
         this.save(s, true);
         this.idle(s, r);
-        this.event(s, 'settled');
+        try { this.event(s, 'settled'); }
+        finally { r.coordinationRequest = undefined; r.recoveryReview = undefined; }
         break;
       case 'retry':
         r.delta = '';
@@ -1639,9 +1685,12 @@ export class PiHost {
     matterMaterials?: readonly MatterMaterial[],
     taskOrigin?: Message['taskOrigin'],
     personalCoordination = false,
+    recoveryReview = false,
   ) {
     this.ensureOpen();
     const s = this.catalog.get(input.id);
+    if (recoveryReview && (s.kind !== 'assistant' || !internal || !personalCoordination || active(s)))
+      throw Error('仅可从空闲的个人助理会话续核。');
     if (s.projectDiagnosis && !internal) throw Error('此会话仅运行原项目的只读排查。');
     if (this.editing.has(s.id)) throw Error('正在创建编辑分支，请稍后发送');
     if (this.live.get(s.id)?.reloadingInstructions) throw Error('正在重新读取项目说明，请稍候。');
@@ -1737,6 +1786,7 @@ export class PiHost {
         taskReference,
         taskOrigin,
         replyTo,
+        ...(recoveryReview && { recoveryReview: true as const }),
         ...(s.kind === 'assistant' && this.extension.personalFeedback &&
           (personalCoordination ? { personalTurn: 'coordination' as const } : !internal ? { personalTurn: 'user' as const } : {})),
       },
@@ -1882,6 +1932,10 @@ export class PiHost {
     if (freshUserTurn) r.submission = { id, at: s.updated, recorded: false };
     try {
       const managed = this.extension.managed?.(s);
+      if (internal && input.personalTurn === 'coordination') {
+        r.coordinationRequest = id;
+        r.recoveryReview = input.recoveryReview;
+      }
       const correcting = !internal && mode === 'steer' &&
         ((!input.taskOrigin && ((s.kind === 'chat' && !managed) || (s.kind === 'task' && managed))) ||
          (managed && this.extension.coordinated?.(s) === true));

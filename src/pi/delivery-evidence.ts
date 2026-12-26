@@ -171,6 +171,22 @@ export function compareDeliveryVersions(expected: DeliveryVersion, current: Deli
     expected.key === current.key;
 }
 
+const outputPathKey = (path: string) => path.replace(/^\.\//u, '').normalize('NFC');
+
+/** Check the recorded file identity and bytes again at publication, using only reviewed paths. */
+export function ordinaryPublicationProblem(workspace: string, files: Task['files'], accepted?: DeliveryVersion) {
+  if (!files.length) return;
+  const reviewedPaths = new Set(accepted?.files.map((file) => outputPathKey(file.path)));
+  if (!accepted || accepted.workspace !== workspace || reviewedPaths.size !== files.length ||
+      files.some((file) => !reviewedPaths.has(outputPathKey(file.path))))
+    return '缺少能与当前交付文件对应的验收版本记录，当前版本待核对。已有快照仍可查看。';
+  const current = captureDeliveryVersion(workspace, accepted.paths);
+  if (compareDeliveryVersions(accepted, current)) return;
+  return current.problems.length
+    ? '汇报前未能复读全部验收文件，当前版本待核对。此前的核验快照已保留。'
+    : '文件在核验后、汇报前已变化，当前版本待核对。此前的核验快照已保留。';
+}
+
 function difference(expected: DeliveryVersion, current: DeliveryVersion): DeliveryProblem[] {
   if (compareDeliveryVersions(expected, current)) return [];
   if (current.problems.length) return current.problems;
@@ -190,14 +206,15 @@ export function reviewDeliveryVersion(
   db?: DatabaseSync,
   shape?:JsonShape,
 ) {
-  const key = (path: string) => (path.startsWith('./') ? path.slice(2) : path).normalize('NFC');
+  const key = outputPathKey;
   const required = new Set(requiredPaths.map(key));
   const applied = new Map(messages.map((message) => [message.id, message]));
   const selected = files.flatMap((file) => {
     const receipt = file.version ? applied.get(file.version) : undefined;
     const relevant =
       required.has(key(file.path)) || isArchivedDeliveryVersion(file.version) ||
-      ((receipt?.tool === 'write' || receipt?.tool === 'edit') && !!(receipt.hash || receipt.afterHash));
+      ((receipt?.tool === 'write' || receipt?.tool === 'edit') &&
+        ((!receipt.truncated && typeof receipt.after === 'string') || !!(receipt.hash || receipt.afterHash)));
     return relevant ? [{ file, receipt }] : [];
   });
   if (!selected.length) return;

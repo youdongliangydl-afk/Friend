@@ -23,6 +23,7 @@ import { assistantMcpHint } from './tool-mcp';
 import { ToolFailure, waitForHost } from './tool-execution';
 import { createPiTools, permittedInPlan } from './tools';
 import { createWidgetVerifier, widgetModelCheck } from './widget-review';
+import { recoveryReviewTools } from './review-interruption';
 import { DeliveryReview } from './completion-review';
 import { AdvisorRuntime } from './advisor-runtime';
 import { codemodeName, workspaceIncludesSessionData } from './codemode';
@@ -98,6 +99,7 @@ export class PiEngine {
   private failure?: string;
   private quotaResetAt?: number;
   private autoCompacted = false;
+  private recoveryReview = false;
   private captureQuota = (at?: number) => {
     this.quotaResetAt = at;
   };
@@ -397,6 +399,7 @@ export class PiEngine {
       const execute = tool.execute;
       tool.execute = (...args) => {
         if (this.report) throw new Error('子任务汇报期间无法使用工具');
+        if (this.recoveryReview && !recoveryReviewTools.has(tool.name)) throw new Error('本轮权限仅限核验已有交付。');
         if (this.workMode === 'plan' && !this.planNames.has(tool.name))
           throw new Error('计划尚未确认，此工具不可用');
         if (this.noTerminal && commandTools.has(tool.name)) throw new Error('本次委托禁用终端命令。');
@@ -484,11 +487,12 @@ export class PiEngine {
       .map((tool) => tool.name)
       .filter(
         (name) =>
+          (!this.recoveryReview || recoveryReviewTools.has(name)) &&
           (this.workMode !== 'plan' || this.planNames.has(name)) &&
           (this.supportsImages || name !== 'read_image') &&
           (!this.noTerminal || !commandTools.has(name)),
       );
-    if (this.sandboxEnabled && !(this.delegatedBatch && this.noTerminal) && this.workMode === 'normal')
+    if (!this.recoveryReview && this.sandboxEnabled && !(this.delegatedBatch && this.noTerminal) && this.workMode === 'normal')
       names.push(codemodeName);
     return names;
   }
@@ -497,10 +501,11 @@ export class PiEngine {
     return this.tools.filter((tool) => tool !== this.advisor?.tool);
   }
   // Preserve the SDK's request queue. Only the input being consumed may change the tool list.
-  private applyToolScope(input: Pick<Send, 'noTerminal'>, report?: Send) {
-    if (this.noTerminal === !!input.noTerminal && this.report === report) return;
+  private applyToolScope(input: Pick<Send, 'noTerminal'> & { recoveryReview?: true }, report?: Send) {
+    if (this.noTerminal === !!input.noTerminal && this.recoveryReview === !!input.recoveryReview && this.report === report) return;
     this.report = report;
     this.noTerminal = !!input.noTerminal;
+    this.recoveryReview = !!input.recoveryReview;
     this.session.setActiveToolsByName(this.activeTools());
     this.emit({ type: 'tools', tools: this.session.getActiveToolNames() });
   }
@@ -1243,7 +1248,7 @@ export class PiEngine {
       this.advisor?.finish();
       this.approvedPlanCall = undefined;
       const quota = this.quotaSignal();
-      if (this.report) this.applyToolScope({});
+      if (this.report || this.recoveryReview) this.applyToolScope({});
       this.taskContext = undefined;
       this.templateInput = undefined;
       await this.queueLock(async () => {

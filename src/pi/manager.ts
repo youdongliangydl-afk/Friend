@@ -7,7 +7,7 @@ import {
 } from './delivery';
 import { orderedHandoff, ProjectDependencies, type DependencyTicket } from './project-dependencies';
 import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
-import { archiveIntegratedDocuments, integratedDocuments, previewArchivedDelivery, readArchivedDelivery, reviewDeliveryVersion, type DeliveryVersion } from './delivery-evidence';
+import { archiveIntegratedDocuments, integratedDocuments, ordinaryPublicationProblem, previewArchivedDelivery, readArchivedDelivery, reviewDeliveryVersion, type DeliveryVersion } from './delivery-evidence';
 import { isArchivedDeliveryVersion } from './delivery-document';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
@@ -36,6 +36,10 @@ import { PiHost, textError, type HostExtension } from './host';
 import { managerInstructionsFor, managementTools } from './management-tools';
 import type { ObservedProjectPage } from './local-desk-contract';
 import type { PersonalDecisionService } from './personal-decision-service';
+import {
+  recoveryReviewTools, reviewAdmissionFailure, reviewInterruptionText, wasReviewTransportFailure,
+  type ReviewInterruptionCause,
+} from './review-interruption';
 import { MatterStore, matterDirectory, type MatterMaterial, type MatterScope } from './matter-store';
 import {
   authoredProjectTargets,
@@ -93,7 +97,11 @@ function projectSelection(names: string[], candidates: ProjectCandidate[], scope
 }
 type Send = Extract<Action, { type: 'send' }>;
 type EventType = Parameters<NonNullable<HostExtension['event']>>[1];
-type Wake = { id: string; runId: string; reason: string; attempts: number };
+type Wake = { id: string; runId: string; reason: string; attempts: number; recoveryReview?: true };
+type ReviewInterruption = {
+  id: string; ownerId: string; requestId: string; runId: string; delegationId: string; authority: number;
+  cause: ReviewInterruptionCause;
+};
 type QuestionBinding = {
   ownerId: string;
   sessionId: string;
@@ -172,6 +180,7 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   scheduledRun?: string;
   revisions: number;
   wake?: Wake;
+  reviewInterruption?: ReviewInterruption;
   startEntry?: string;
   userRequestEntry?: string;
   authority: number;
@@ -397,6 +406,7 @@ export class Manager implements HostExtension {
   // null is an unbound marker that fails closed until this background turn settles.
   private processing = new Map<string, QuotaProcessingBinding | null>();
   private reviewRequestId?: string;
+  private recoveryReviewRequestId?: string;
   private readonly authorityAtRead = new WeakMap<Pending, number>();
   private readonly questionAtRequest = new WeakMap<Pending, { runId: string; authority: number }>();
   private readonly panelQuestions = new WeakSet<Pending>();
@@ -430,6 +440,7 @@ export class Manager implements HostExtension {
     this.projectAccess = access;
     this.restoreSourceWaits();
     this.restoreHandoffDecisions();
+    this.restoreReviewInterruptions();
   }
   setProjectDecisionService(decisions: ProjectDecisionPublisher) {
     this.projectDecisions = decisions;
@@ -468,6 +479,7 @@ export class Manager implements HostExtension {
     this.restoreQuestionDeliveries(decisions);
     this.restoreSourceWaits();
     this.restoreHandoffDecisions();
+    this.restoreReviewInterruptions();
   }
   private capabilityEvidence?: (grant: CreationGrant) => CapabilityEvidence[];
   setCapabilityEvidence(read: (grant: CreationGrant) => CapabilityEvidence[]) {
@@ -633,6 +645,12 @@ export class Manager implements HostExtension {
         this.db.prepare('UPDATE assignments SET data=? WHERE id=?').run(JSON.stringify(t),t.id);
       }
       this.records.set(t.id, t);
+      if (t.reviewInterruption && t.status === 'review') {
+        // A read-only wake has no recoverable admission payload. Require a new panel decision after restart.
+        t.wake = t.checked = t.checkedScope = t.checkedDelivery = undefined;
+        if (t.pendingRejection) t.pendingRejection = t.personalReview = undefined;
+        this.save(t);
+      }
       if (t.pendingRejection) {
         // A crash during a temporary rejection cannot decide whether its repair was abandoned.
         this.settleRejection(t, false);
@@ -1250,6 +1268,17 @@ export class Manager implements HostExtension {
   private publicationIdentity(batch: Assignment[]) {
     return JSON.stringify(batch.map((t) => [t.id,t.sessionId,t.matterId,t.delegationId,t.authority,t.current,t.status]));
   }
+  private finalizeOrdinaryDelivery(task: Assignment, receipt: PersonalDeliveryItem): PersonalDeliveryItem {
+    if (task.deliveryId || receipt.status === 'failed') return receipt;
+    const summary = ordinaryPublicationProblem(task.workspace, receipt.files, task.acceptedVersion);
+    if (!summary) return receipt;
+    const failure = { ...receipt, status: 'failed' as const, summary, readSources: [], received: undefined };
+    task.personalReview = { ...failure, delegationId: task.delegationId, authority: task.authority };
+    task.acceptedVersion = undefined;
+    task.wake = undefined;
+    this.status(task, 'failed', summary);
+    return failure;
+  }
   private publishCurrentBatch(owner: StoredSession, task: Assignment, batch: Assignment[]) {
     const delegation = task.delegationId;
     // The first project finishing is not evidence of a complete handoff.
@@ -1272,7 +1301,10 @@ export class Manager implements HostExtension {
       }
     }
     if (!verified.length) return;
-    if (this.personalDeliveries.publish(owner.id, delegation, this.now(), verified, unstarted)) {
+    // The batch may have waited since an ordinary work item passed review. Recheck
+    // only after the publication gates and without yielding before storing the report.
+    const current = verified.map(receipt => this.finalizeOrdinaryDelivery(this.records.get(receipt.taskId)!, receipt));
+    if (this.personalDeliveries.publish(owner.id, delegation, this.now(), current, unstarted)) {
       this.host.updatePersonalLastReply(owner);
       this.host.changed(owner.id);
     }
@@ -1390,6 +1422,7 @@ export class Manager implements HostExtension {
   }
   private status(t: Assignment, status: Task['status'], summary: string) {
     t.pendingRejection = undefined;
+    if (status !== 'review') t.reviewInterruption = undefined;
     t.status = status;
     if (status === 'failed' || status === 'stopped') this.mac.triggers?.revoke(t.id);
     if (t.creationRun && status !== 'running' && status !== 'waiting') t.creationRun = undefined;
@@ -1412,6 +1445,93 @@ export class Manager implements HostExtension {
       this.host.catalog.unresolved(t.sessionId).length > 0 ||
       this.host.catalog.queue(t.sessionId).some((item) => item.status === 'uncertain')
     );
+  }
+  private ordinaryReviewCurrent(ownerId: string, t: Assignment) {
+    const owner = this.host.catalog.sessions.get(ownerId);
+    const work = this.host.catalog.sessions.get(t.sessionId);
+    return !this.closed && !this.resetting && this.assistantEnabled && ownerId === this.managerId &&
+      owner?.kind === 'assistant' && !owner.archived && this.records.get(t.id) === t && t.status === 'review' &&
+      !!t.current && t.personalDelivery === true && !t.deliveryId && !t.dependency && !t.nextProject &&
+      !t.creator && !t.takeover && !t.localInquiry && !t.questionDeliveries?.length &&
+      !this.privateProjectAssignment(t) && this.projectParticipationCurrent(t.id) &&
+      (!t.projectParticipation || this.projectAccess?.permitted(ownerId,t.workspace) === true) &&
+      !this.decisionTargetExcluded?.(ownerId,t.sessionId) && work?.kind === 'task' && !work.archived &&
+      !work.isChild && !work.takeover && work.taskId === t.id && work.workspace === t.workspace &&
+      t.runs.some(run => run.id === t.current && run.sessionId === t.sessionId &&
+        run.delegationId === t.delegationId && run.status === 'review');
+  }
+  private safeOrdinaryReview(ownerId: string, t: Assignment) {
+    if (!this.ordinaryReviewCurrent(ownerId,t) || this.host.catalog.get(t.sessionId).status !== 'idle' ||
+        this.host.catalog.get(t.sessionId).quota || this.uncertain(t) || this.host.pending(t.sessionId).length ||
+        this.host.catalog.queue(t.sessionId).length || this.host.jobs?.active(t.sessionId) ||
+        this.agents?.activeChildren(t.sessionId).length || this.host.catalog.unresolved(ownerId).length ||
+        this.macDeliveryEvidence(t.id).length) return;
+    const messages = this.host.view(t.sessionId).messages;
+    const current = this.currentMessages(t,messages);
+    if (current.some(m => m.running || m.outcome === 'unknown' || m.projectChange?.status === 'unknown' || m.priorWorkspace) ||
+        !this.hasConsumedWorkInput(t,current)) return;
+    return messages;
+  }
+  private currentReviewInterruption(t: Assignment, block: ReviewInterruption) {
+    return t.reviewInterruption === block && t.current === block.runId && t.authority === block.authority &&
+      t.delegationId === block.delegationId && this.ordinaryReviewCurrent(block.ownerId,t);
+  }
+  private suspendReview(ownerId: string, t: Assignment, cause: ReviewInterruptionCause, requestId: string, retry = false) {
+    if (!this.safeOrdinaryReview(ownerId,t) || !t.current) return false;
+    t.reviewInterruption = { id:randomUUID(), ownerId, requestId, runId:t.current,
+      delegationId:t.delegationId, authority:t.authority, cause };
+    t.checked = t.checkedScope = t.checkedDelivery = undefined;
+    if (t.pendingRejection) t.pendingRejection = t.personalReview = undefined;
+    if (retry && t.wake) t.wake.recoveryReview = true;
+    else t.wake = undefined;
+    this.save(t);
+    if (!t.wake) this.publishReviewInterruption(t);
+    return true;
+  }
+  private restoreReviewInterruptions() {
+    for (const t of this.records.values()) this.publishReviewInterruption(t);
+  }
+  private publishReviewInterruption(t: Assignment) {
+    const block = t.reviewInterruption;
+    if (!block || !this.decisionService) return;
+    const current = () => !t.wake && this.currentReviewInterruption(t,block);
+    this.decisionService.publish({
+      ownerId:block.ownerId, matterId:t.matterId, key:'review-interruption:' + block.id,
+      title:'交付核验中断 · ' + t.title.slice(0,80),
+      detail:reviewInterruptionText[block.cause] + ' 工作成果与执行记录已保留。你可以继续核对现有成果，或结束这次交付。',
+      choices:[
+        { id:'inspect', label:'继续只读核验', detail:'查看本轮成果和回执并提交核验结果。' },
+        { id:'finish', label:'保留结果并结束', detail:'保留已有工作，把本轮记为未完成验收。' },
+      ],
+      current,
+      resolve: (answer) => {
+        if (!current() || answer.kind !== 'choice') throw Error('核验事项已失效。');
+        const owner = this.host.catalog.get(block.ownerId);
+        const messages = this.safeOrdinaryReview(owner.id,t);
+        if (!messages || this.host.catalog.queue(owner.id).length || this.host.pending(owner.id).length ||
+            (answer.choiceId === 'inspect' && (unavailable(owner) || owner.quota || this.processing.size)))
+          throw Error('当前会话有正在进行或待核实的操作，请稍后核对。');
+        if (answer.choiceId === 'inspect') this.resumeBlockedReview(t,block);
+        else if (answer.choiceId === 'finish') {
+          const summary = reviewInterruptionText[block.cause] + ' 已按你的选择保留工作记录并结束，本次成果尚未通过验收。';
+          this.finishSchedule(t,'failed');
+          t.personalReview = this.failedDelivery(t,summary,messages);
+          this.status(t,'failed',summary);
+          this.kick();
+        }
+      },
+    });
+  }
+  private resumeBlockedReview(t: Assignment, block: ReviewInterruption) {
+    const owner = this.host.catalog.get(block.ownerId);
+    if (t.wake || !this.currentReviewInterruption(t,block) || !this.safeOrdinaryReview(block.ownerId,t) ||
+        unavailable(owner) || owner.quota || this.processing.size || this.host.catalog.queue(owner.id).length ||
+        this.host.pending(owner.id).length)
+      throw Error('当前没有可恢复的核验。');
+    t.checked = t.checkedScope = t.checkedDelivery = undefined;
+    t.wake = { id:randomUUID(), runId:block.runId, reason:'用户选择继续核验本次已有成果。', attempts:1, recoveryReview:true };
+    this.save(t);
+    this.kick();
   }
   private backgroundBound(t: Assignment) {
     const bound = this.processing.get(t.id);
@@ -1442,6 +1562,7 @@ export class Manager implements HostExtension {
     t.checkedDelivery = undefined;
     t.checkedScope = undefined;
     t.personalReview = undefined;
+    t.reviewInterruption = undefined;
     t.numericRecheck = undefined;
     t.integratedOutputIssue = undefined;
     t.wake = undefined;
@@ -2690,6 +2811,10 @@ export class Manager implements HostExtension {
     const boundary = entryId ? current.findIndex((message) => message.id === entryId) : -1;
     return boundary < 0 ? [] : current.slice(boundary);
   }
+  private hasConsumedWorkInput(t: Assignment, messages: Message[]) {
+    const consumed = this.db.prepare('SELECT 1 FROM pi_input_receipts WHERE sid=? AND entry_id=?');
+    return messages.some(message => message.role === 'user' && !!consumed.get(t.sessionId,message.id));
+  }
   private failedDelivery(t: Assignment, summary: string, messages: Message[]): Assignment['personalReview'] {
     if (!t.current) return;
     return {
@@ -3273,6 +3398,17 @@ export class Manager implements HostExtension {
     this.assertAssistantEnabled();
     signal.throwIfAborted();
     if (s.kind !== 'assistant' || s.id !== this.managerId) throw Error('不允许从此会话管理委托');
+    if (this.recoveryReviewRequestId && !this.host.currentRequestId(s.id)) {
+      if (!recoveryReviewTools.has(name)) throw Error('本轮权限仅限核验已有交付。');
+      const task = this.lookup(args.taskId);
+      const messages = this.safeOrdinaryReview(s.id,task);
+      if (!messages || !task.reviewInterruption || !this.currentReviewInterruption(task,task.reviewInterruption) ||
+          !this.backgroundBound(task) || this.host.catalog.queue(s.id).length)
+        throw Error('原任务、待核验执行或当前授权已变化。');
+      if (name === 'task_inspect' && args.version !== undefined &&
+          !this.deliveryFiles(task,messages).some(file => file.version === args.version))
+        throw Error('本轮只能读取当前交付的文件版本。');
+    }
     if (localDeliveryToolNames.has(name)) {
       const request = this.host.currentRequestId(s.id);
       if (!request || this.host.stopping(s.id)) throw Error('请由本人在当前个人助理对话中发起本地代办。');
@@ -4084,7 +4220,12 @@ export class Manager implements HostExtension {
         break;
       }
       case 'reviewAgain': {
-        if (!this.facts(t).reviewInterrupted || !t.current || active(s) || this.uncertain(t)) {
+        if (t.reviewInterruption) {
+          this.resumeBlockedReview(t,t.reviewInterruption);
+          break;
+        }
+        if (!this.facts(t).reviewInterrupted || !t.current || active(s) || this.uncertain(t) ||
+            (this.managerId && this.ordinaryReviewCurrent(this.managerId,t) && !this.safeOrdinaryReview(this.managerId,t))) {
           throw Error('当前没有可恢复的核验，或执行结果仍待确认。');
         }
         // Only resume the manager's review. Do not re-run the worker or shift the schedule.
@@ -4278,6 +4419,70 @@ export class Manager implements HostExtension {
     }
     this.save(t);
   }
+  coordinationRejected(s: Session, requestId: string) {
+    if (s.id === this.managerId && this.reviewRequestId === requestId) this.finishBackgroundReview(s,'receipt');
+  }
+  private clearRoutedReviewError(s: Session) {
+    const owner = this.host.catalog.get(s.id);
+    if (!s.error || owner.status !== s.status || owner.error !== s.error || unavailable(owner) || owner.quota ||
+        this.host.pending(s.id).length || this.host.catalog.queue(s.id).length || this.host.catalog.unresolved(s.id).length) return;
+    // The wake ended and its failure is now recorded on the review. Idle refers to the Personal process.
+    owner.status = 'idle';
+    owner.error = undefined;
+    this.host.catalog.save(owner);
+    this.host.changed(owner.id);
+  }
+  private finishBackgroundReview(s: Session, rejected?: 'receipt') {
+    const reviewRequest = this.reviewRequestId;
+    this.reviewRequestId = this.recoveryReviewRequestId = undefined;
+    const transport = !!reviewRequest && s.status === 'failed' && wasReviewTransportFailure(s.error);
+    const cause = rejected ?? (reviewRequest && this.host.coordinationDisconnected(s.id,reviewRequest) ? 'receipt' :
+      transport && this.host.readOnlyReview(s.id,reviewRequest!,true) ? 'transport' : undefined);
+    const retry = cause === 'transport' && this.host.readOnlyReview(s.id,reviewRequest!);
+    let handled = 0;
+    for (const [id, bound] of this.processing) {
+      const t = this.records.get(id);
+      if (!t || !bound || bound.runId !== (t.current ?? '') || bound.authority !== t.authority) continue;
+      const currentWake = t.wake?.id === bound.wakeId;
+      const prior = t.reviewInterruption;
+      const known = cause ?? (prior && this.currentReviewInterruption(t,prior) && !t.pendingRejection ? prior.cause : undefined);
+      const evidenceRequest = cause ? reviewRequest : prior?.requestId;
+      if (known && (currentWake || t.pendingRejection !== undefined || t.numericRecheck === t.current) &&
+          evidenceRequest && this.suspendReview(s.id,t,known,evidenceRequest,
+            !!(retry && !prior && t.wake?.attempts === 1 && !t.pendingRejection &&
+              !this.decisionService?.pending(s.id).some(item => item.matterId === t.matterId)))) {
+        handled++;
+        continue;
+      }
+      this.settleRejection(t, s.status === 'idle');
+      if (!currentWake || !t.wake) continue;
+      if (retry && !this.ordinaryReviewCurrent(s.id,t) && t.wake.attempts === 1 && t.status === 'review' &&
+          t.personalDelivery && !t.personalReview &&
+          !t.takeover && !t.localInquiry && !this.privateProjectAssignment(t) && this.projectParticipationCurrent(t.id) &&
+          (!t.projectParticipation || !this.projectAccess || this.projectAccess.permitted(s.id,t.workspace)) &&
+          !this.decisionTargetExcluded?.(s.id,t.sessionId) && !this.uncertain(t) &&
+          !this.host.pending(t.sessionId).length && !this.host.catalog.queue(t.sessionId).length &&
+          !this.host.jobs?.active(t.sessionId) && !this.agents?.activeChildren(t.sessionId).length &&
+          !this.decisionService?.pending(s.id).some(item => item.matterId === t.matterId) &&
+          this.host.catalog.get(t.sessionId).status === 'idle') continue;
+      // A normal, unaccepted model response does not justify a second dispatch.
+      if (t.status !== 'review' || t.wake.attempts >= 2 || s.status !== 'idle' ||
+          (reviewRequest && this.ordinaryReviewCurrent(s.id,t))) {
+        t.wake = undefined;
+        this.save(t);
+        if (cause && t.status === 'failed' && t.personalReview?.status === 'failed') handled++;
+      }
+    }
+    if (cause && handled && handled === this.processing.size) this.clearRoutedReviewError(s);
+    this.processing.clear();
+    const owner = this.host.catalog.get(s.id);
+    if (owner.quotaScope?.processing) {
+      owner.quotaScope.processing = undefined;
+      this.host.catalog.save(owner);
+    }
+    if (!unavailable(owner) && this.assistantEnabled) this.publishPersonalReports(owner);
+    this.kick();
+  }
   event(s: Session, type: EventType, detail?: Message | Pending) {
     if (this.closed || this.resetting) return;
     if (s.id === this.managerId) {
@@ -4286,9 +4491,8 @@ export class Manager implements HostExtension {
         this.projectRequests.dismiss(s.id,detail.id);
       if (type === 'settled') {
         this.panelFacts = undefined;
-        const reviewRequest = this.reviewRequestId;
-        this.reviewRequestId = undefined;
         if (s.quota) {
+          this.reviewRequestId = this.recoveryReviewRequestId = undefined;
           const owner = this.host.catalog.get(s.id);
           if (owner.quotaScope) {
             owner.quotaScope.processing = [...this.processing];
@@ -4296,40 +4500,7 @@ export class Manager implements HostExtension {
           }
           return;
         }
-        // The SDK already retries the transport. If it still fails while
-        // inspecting a finished run, spend at most the existing second wake.
-        // No user input, Work command or tool effect is replayed.
-        const retryInspection = s.status === 'failed' && reviewRequest &&
-          /^(?:Connection (?:error|timed out)\.?|fetch failed|ECONNRESET|ETIMEDOUT|(?:502|503|504) (?:Bad Gateway|Service Unavailable|Gateway Timeout|status code \(no body\)))$/iu.test(s.error ?? '') &&
-          this.host.readOnlyReview(s.id,reviewRequest);
-        for (const [id, bound] of this.processing) {
-          const t = this.records.get(id);
-          if (!t || !bound || bound.runId !== (t.current ?? '') || bound.authority !== t.authority) continue;
-          this.settleRejection(t, s.status === 'idle');
-          if (!t.wake || t.wake.id !== bound.wakeId) continue;
-          if (retryInspection && t.status === 'review' && t.wake.attempts === 1 &&
-              t.personalDelivery && !t.personalReview && !t.takeover && !t.localInquiry &&
-              !this.privateProjectAssignment(t) && this.projectParticipationCurrent(t.id) &&
-              (!t.projectParticipation || !this.projectAccess || this.projectAccess.permitted(s.id,t.workspace)) &&
-              !this.decisionTargetExcluded?.(s.id,t.sessionId) && !this.uncertain(t) &&
-              !this.host.pending(t.sessionId).length && !this.host.catalog.queue(t.sessionId).length &&
-              !this.host.jobs?.active(t.sessionId) && !this.agents?.activeChildren(t.sessionId).length &&
-              !this.decisionService?.pending(s.id).some(item=>item.matterId===t.matterId) &&
-              this.host.catalog.get(t.sessionId).status === 'idle') continue;
-          if (t.status !== 'review' || t.wake.attempts >= 2 || s.status !== 'idle') {
-            if (s.status !== 'idle' && t.personalReview?.status === 'failed') t.personalReview = undefined;
-            t.wake = undefined;
-            this.save(t);
-          }
-        }
-        this.processing.clear();
-        const owner = this.host.catalog.get(s.id);
-        if (owner.quotaScope?.processing) {
-          owner.quotaScope.processing = undefined;
-          this.host.catalog.save(owner);
-        }
-        if (!unavailable(owner) && this.assistantEnabled) this.publishPersonalReports(owner);
-        this.kick();
+        this.finishBackgroundReview(s);
       }
       return;
     }
@@ -4400,9 +4571,7 @@ export class Manager implements HostExtension {
         // settled state confirms failure. A stopped runner may still have unfinished work.
         t.personalReview = undefined;
         if (t.personalDelivery && !interrupted) {
-          const consumed = this.db.prepare('SELECT 1 FROM pi_input_receipts WHERE sid=? AND entry_id=?');
-          const scoped = t.deliveryId ? this.failureMessages(t, view.messages) : current;
-          if (scoped.some((message) => message.role === 'user' && !!consumed.get(t.sessionId, message.id)))
+          if (this.hasConsumedWorkInput(t,t.deliveryId ? this.failureMessages(t,view.messages) : current))
             t.personalReview = this.failedDelivery(t, summary, view.messages);
         }
         this.finishSchedule(t, interrupted ? 'interrupted' : 'failed');
@@ -4633,6 +4802,16 @@ export class Manager implements HostExtension {
     if (s.quota || unavailable(s) || this.processing.size) return;
     this.advanceHandoffs();
     this.publishPersonalReports(s);
+    for (const t of this.records.values()) {
+      if (!t.wake?.recoveryReview) continue;
+      const block = t.reviewInterruption;
+      const current = block && this.currentReviewInterruption(t,block);
+      if (current && this.safeOrdinaryReview(s.id,t)) continue;
+      t.wake = undefined;
+      if (current) t.reviewInterruption = { ...block, id:randomUUID() };
+      this.save(t);
+      if (current) this.publishReviewInterruption(t);
+    }
     const eligible = [...this.records.values()].filter(
       (t) => !t.takeover && !this.privateProjectAssignment(t) && t.wake &&
         t.wake.attempts < 2 && t.wake.runId === (t.current ?? ''),
@@ -4642,6 +4821,7 @@ export class Manager implements HostExtension {
     // remain visible. Never split a ready batch at an arbitrary task-count limit.
     const ready = new Map<string, Assignment[]>();
     const candidates = eligible.filter((t) => {
+      if (t.wake?.recoveryReview) return !this.host.catalog.queue(s.id).length && !this.host.pending(s.id).length;
       const batch = this.batch(t);
       if (batch.some((other) => other.localInquiry)) return false;
       if (batch.every((other) => other.takeover || !['running', 'waiting'].includes(other.status))) {
@@ -4655,17 +4835,18 @@ export class Manager implements HostExtension {
     // A persisted background turn has one presentation policy even when several batches are ready.
     const quiet = (t: Assignment) => this.batch(t).some((member) => member.personalDelivery);
     const silentTurn = quiet(candidates[0]);
-    const due = candidates.filter((t) => quiet(t) === silentTurn);
+    const recoveryReview = !!candidates[0].wake?.recoveryReview;
+    const due = candidates.filter((t) => quiet(t) === silentTurn && !!t.wake?.recoveryReview === recoveryReview);
     const dueIds = new Set(due.map((t) => t.id));
     const clock = this.clock();
     const groups = new Set(due.map((t) => t.delegationId));
-    const peers = [...groups].flatMap((id) => ready.get(id) ?? []);
+    const peers = recoveryReview ? [] : [...groups].flatMap((id) => ready.get(id) ?? []);
     const events = [...new Set([...due, ...peers])].map((t) => ({
       ...this.tracking(t, clock.today, this.schedules.describe(t.id)),
       summary: shorten(t.summary, 650),
       eventKind: !dueIds.has(t.id) ? 'context' : t.status === 'review' ? 'review' : 'attention',
       reason: dueIds.has(t.id) ? t.wake!.reason : undefined,
-      batchReadyForReview: ready.has(t.delegationId),
+      batchReadyForReview: recoveryReview || ready.has(t.delegationId),
       delegationReady: this.batch(t).every((other) =>
         silentTurn ? !!this.deliveryMember(other, t.delegationId) : !inProgress.has(other.status) && !other.takeover,
       ),
@@ -4687,11 +4868,26 @@ export class Manager implements HostExtension {
         undefined,
         undefined,
         silentTurn,
+        recoveryReview,
       );
-    } catch {
+    } catch (error) {
+      const cause = reviewAdmissionFailure(textError(error));
+      if (silentTurn && cause) {
+        let handled = 0;
+        for (const t of due) {
+          if (t.personalReview?.status === 'failed' && t.status === 'failed') {
+            t.wake = undefined;
+            this.save(t);
+            handled++;
+          } else if (this.suspendReview(s.id,t,cause,requestId)) handled++;
+        }
+        if (cause === 'receipt' && handled === due.length) this.clearRoutedReviewError(s);
+        if (!unavailable(s)) this.publishPersonalReports(s);
+      }
       return;
-    } // A locked/missing model must be resolved by the user. No silent fallback.
+    }
     this.reviewRequestId = silentTurn ? requestId : undefined;
+    this.recoveryReviewRequestId = recoveryReview ? requestId : undefined;
     for (const t of due) {
       t.wake!.attempts++;
       this.processing.set(t.id, {
@@ -4718,12 +4914,14 @@ export class Manager implements HostExtension {
     if (!this.assistantEnabled) return;
     // Skip old automatic notifications after re-enabling. Their task and run evidence is retained.
     const pending = [...this.records.values()].filter((t) => t.wake && !this.processing.has(t.id));
-    if (!pending.length) return;
-    this.host.catalog.atomic(() => {
-      const save = this.db.prepare('UPDATE assignments SET data=? WHERE id=?');
-      for (const t of pending) save.run(JSON.stringify({ ...t, wake: undefined }), t.id);
-    });
-    for (const t of pending) t.wake = undefined;
+    if (pending.length) {
+      this.host.catalog.atomic(() => {
+        const save = this.db.prepare('UPDATE assignments SET data=? WHERE id=?');
+        for (const t of pending) save.run(JSON.stringify({ ...t, wake: undefined }), t.id);
+      });
+      for (const t of pending) t.wake = undefined;
+    }
+    this.restoreReviewInterruptions();
   }
   async recoverReset() {
     const row = this.db.prepare('SELECT id FROM pi_reset LIMIT 1').get();
