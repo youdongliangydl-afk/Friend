@@ -189,3 +189,40 @@
 }
 .pi-candidate-open:hover { background: var(--pi-hover); }
 .pi-candidate-open:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.pi-candidate-progress {
+  margin: 8px 0;
+  padding: 10px 12px;
+  background: var(--pi-surface);
+  border-radius: 9px;
+  color: var(--pi-ink);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.pi-candidate-progress > span,
+.pi-candidate-progress small {
+  display: block;
+  margin-top: 3px;
+  color: var(--pi-secondary);
+}
+.pi-candidate-progress ul {
+  margin: 8px 0;
+  padding: 0;
+  max-height: 280px;
+  overflow: auto;
+}
+.pi-candidate-progress li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--pi-line);
+}
+.pi-candidate-progress .pi-candidate-open {
+  margin: 0;
+  flex-shrink: 0;
+}
+.pi-candidate-progress p {
+  margin: 5px 0;
+}

@@ -295,3 +295,135 @@ test('IPC rebinds the actual Work receipt and consumes each matching preview at 
   assert.equal(readFileSync(join(f.workspace,'data/other.txt'),'utf8'),'candidate\n');
   assert.equal(existsSync(join(f.workspace,'data/third.txt')),false);
 });
+
+function inspection(f: Awaited<ReturnType<typeof retained>>) {
+  const session = { id: 'session-1', taskId: 'task', status: 'idle', kind: 'task',
+    workspace: f.workspace, temporary: false, updated: 1 };
+  const messages: import('../src/pi/shared').Message[] = [
+    { id: 'original', role: 'tool', tool: 'run_shell', text: '', at: 1, projectChange: f.binding.receipt },
+  ];
+  const host = {
+    root: f.directory, catalog: { sessions: new Map([[session.id, session]]), queue: () => [] },
+    pending: () => [], view: () => ({ messages }), changed: () => assert.fail('inspection must not publish'),
+  };
+  let grant: string | undefined = 'original';
+  const request = { op: 'inspect', messageId: 'original', sessionId: session.id };
+  const restart = () => new ProjectCandidateService(host as unknown as PiHost, () => grant);
+  async function inspect() {
+    const result = await restart().handle(request);
+    assert.ok('files' in result);
+    return result;
+  }
+  return { messages, inspect, restart, request, revoke() { grant = undefined; } };
+}
+
+test('restarting Work reconstructs copies and unresolved conflicts from the source receipt without granting write access', async t => {
+  const f = await retained(t, 'old', 'mine', 'theirs');
+  const h = inspection(f);
+  const before = await h.inspect();
+  assert.equal(before.kind, 'plain');
+  assert.deepEqual(before.files, [{ path, state: 'conflict', resolutions: [] }]);
+  assert.equal(before.testManifest, undefined);
+  assert.equal(before.test, 'missing');
+  const destination = 'data/other.txt';
+  const { revision } = reviewProjectCandidate(f.binding, path);
+  applyProjectCandidate(f.binding, { action: 'save-copy', path, revision, destination });
+  const after = await h.inspect();
+  assert.notEqual(after.version, before.version);
+  assert.equal(after.files[0].state, 'conflict');
+  assert.equal(after.files[0].resolutions[0].path, destination);
+  assert.equal(after.files[0].resolutions[0].state, 'matches');
+  assert.ok(!JSON.stringify(after).includes(f.recovery));
+  assert.ok(!JSON.stringify(after).includes('theirs'));
+  writeFileSync(join(f.workspace, destination), 'manual changes');
+  assert.equal((await h.inspect()).files[0].resolutions[0].state, 'changed');
+  const journal = join(reviewDirectory(f.recovery), 'journal.json');
+  const row = JSON.parse(readFileSync(journal, 'utf8'));
+  writeFileSync(journal, JSON.stringify({ ...row, status: 'applying' }));
+  const interrupted = await h.inspect();
+  assert.equal(interrupted.incomplete, true);
+  assert.equal(interrupted.files[0].resolutions[0].state, 'uncertain');
+  assert.equal(interrupted.test, 'unconfirmed');
+  assert.equal(readFileSync(f.file, 'utf8'), 'mine');
+  assert.equal(readFileSync(join(f.workspace, destination), 'utf8'), 'manual changes');
+});
+
+test('only a later unchanged run_tests receipt from this session matches the post-merge project version', async t => {
+  const f = await retained(t, 'a\nb\nc\n', 'mine\nb\nc\n', 'a\nb\ntheirs\n');
+  const manifest = JSON.stringify({ scripts: { test: 'printf hello > unexpected' } });
+  writeFileSync(join(f.workspace, 'package.json'), manifest);
+  const h = inspection(f);
+  const before = await h.inspect();
+  assert.equal(before.files[0].state, 'mergeable');
+  assert.equal(before.testManifest, sha256(manifest));
+  const recorded = (version: string, at: number) => ({
+    id: String(at), role: 'tool' as const, tool: 'run_tests', text: '', at, outcome: 'ok', projectTestVersion: version,
+    projectChange: { status: 'unchanged' as const, beforeVersion: version, integratedVersion: version, changes: [], totalChanges: 0 },
+  });
+  h.messages.push(recorded(before.version, 2));
+  const { revision } = reviewProjectCandidate(f.binding, path);
+  applyProjectCandidate(f.binding, { action: 'merge', path, revision });
+  const after = await h.inspect();
+  assert.equal(after.files[0].state, 'unchanged');
+  assert.equal(after.files[0].resolutions[0].state, 'matches');
+  assert.equal(after.test, 'stale');
+  h.messages.push(recorded(after.version, 3));
+  assert.equal((await h.inspect()).test, 'stale');
+  const at = Date.now() + 1000;
+  h.messages.push({ ...recorded(after.version, at), priorWorkspace: true });
+  assert.equal((await h.inspect()).test, 'stale');
+  h.messages.push(recorded(after.version, at + 1));
+  assert.equal((await h.inspect()).test, 'passed');
+  writeFileSync(join(f.workspace, 'elsewhere.txt'), 'another edit');
+  assert.equal((await h.inspect()).test, 'stale');
+  h.messages.push({ ...recorded(after.version, at + 2), outcome: 'error', error: true });
+  assert.equal((await h.inspect()).test, 'unconfirmed');
+  assert.equal(existsSync(join(f.workspace, 'unexpected')), false);
+});
+
+test('inspection rejects extra paths, revoked grants, another workspace and untrusted receipts', async t => {
+  const f = await retained(t, 'first', 'second', 'third');
+  const h = inspection(f);
+  assert.throws(() => h.restart().handle({ ...h.request, path: 'other.txt' }));
+  assert.throws(() => h.restart().handle({ ...h.request, command: 'test' }));
+  h.messages[0].priorWorkspace = true;
+  await assert.rejects(h.inspect());
+  h.messages[0].priorWorkspace = false;
+  const pending = h.inspect();
+  h.revoke();
+  await assert.rejects(pending, /授权/);
+  const live = inspection(f);
+  const old = f.binding.receipt.recoveryRecord;
+  f.binding.receipt.recoveryRecord = '1'.repeat(64);
+  await assert.rejects(live.inspect(), /恢复日志/);
+  f.binding.receipt.recoveryRecord = old;
+  const { revision } = reviewProjectCandidate(f.binding, path);
+  mkdirSync(join(f.workspace, '.git'));
+  await assert.rejects(live.inspect(), /工作树/);
+  assert.throws(() => applyProjectCandidate(f.binding, { action: 'save-copy', path, revision,
+    destination: 'data/copy.txt' }), /工作树/);
+  assert.equal(existsSync(join(f.workspace, 'data/copy.txt')), false);
+});
+
+test('automatic publication offers read-only version tracking and never reopens an applied receipt for writing', async t => {
+  const f = await retained(t, 'old', 'mine', 'candidate');
+  const integrated = await executeProject(f.binding.execution, f.workspace, new AbortController().signal,
+    async ({ draft }) => {
+      writeFileSync(join(draft, 'result.txt'), 'result');
+      return true;
+    }, ok => ok);
+  assert.equal(integrated.change.status, 'integrated');
+  f.binding.receipt = integrated.change;
+  const h = inspection(f);
+  const first = await h.inspect();
+  assert.equal(first.integratedVersion, integrated.change.integratedVersion);
+  assert.equal(first.version, first.integratedVersion);
+  assert.equal(first.files[0].state, 'published');
+  assert.throws(() => h.restart().handle({ ...h.request, op: 'review', path: 'result.txt' }));
+  assert.throws(() => reviewProjectCandidate(f.binding, 'result.txt'), /不可重写/);
+  writeFileSync(join(f.workspace, 'result.txt'), 'new user edit');
+  const next = await h.inspect();
+  assert.notEqual(next.version, next.integratedVersion);
+  assert.equal(next.files[0].state, 'changed');
+  assert.equal(readFileSync(join(f.workspace, 'result.txt'), 'utf8'), 'new user edit');
+});

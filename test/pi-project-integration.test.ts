@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test, { type TestContext } from 'node:test';
 import { createPiTools, type PiToolReceipt } from '../src/pi/tools';
+import { applyProjectCandidate, reviewProjectCandidate } from '../src/tools/project-candidate';
 import { executeProject, projectRecovery, projectVersion, type ProjectChangeReceipt } from '../src/tools/project-integration';
 import { runShell } from '../src/tools/shell';
 
@@ -179,6 +180,18 @@ test('a managed shell cannot replace staged or unstaged user Git edits, while cl
     assert.equal(readFileSync(join(workspace, path), 'utf8'), before);
     assert.equal(readFileSync(join(change(result).recovery!, 'draft', path), 'utf8'), 'candidate');
   }
+  const added = await coding.call('run_shell', { command: 'printf independent > new.txt' });
+  assert.equal(added.details.status, 'ok');
+  for (const path of ['staged.txt', 'unsaved.txt']) {
+    rmSync(join(workspace, path));
+    if (path === 'staged.txt') git('add', '-u', '--', path);
+    const priorIndex = readFileSync(join(workspace, '.git', 'index'));
+    const restored = await coding.call('run_shell', { command: `printf candidate > ${path}` });
+    assert.equal(restored.details.status, 'conflict');
+    assert.equal(existsSync(join(workspace, path)), false);
+    assert.equal(readFileSync(join(change(restored).recovery!, 'draft', path), 'utf8'), 'candidate');
+    assert.deepEqual(readFileSync(join(workspace, '.git', 'index')), priorIndex);
+  }
   const index = readFileSync(join(workspace, '.git', 'index'));
   const merged = await coding.call('run_shell', { command: 'git rev-parse --verify HEAD && printf candidate > clean.txt' });
   assert.equal(merged.details.status, 'ok', merged.content[0]?.type === 'text' ? merged.content[0].text : undefined);
@@ -206,6 +219,15 @@ test('linked Git worktree binds the actual branch and guards clean and modified 
   assert.equal(readFileSync(join(workspace, 'tracked.txt'), 'utf8'), 'baseline');
   const held = await controller.call('run_shell', { command: 'printf overwrite > tracked.txt' });
   assert.equal(held.details.status, 'conflict');
+  assert.equal(readFileSync(join(linked, 'tracked.txt'), 'utf8'), 'new');
+  const binding = { execution: controller.projectExecution!, workspace: linked, receipt: change(held), current: () => true };
+  const review = reviewProjectCandidate(binding, 'tracked.txt');
+  const restored = await projectRecovery(controller.projectExecution!, linked);
+  assert.ok(restored.every(row => !('worktree' in row)));
+  git(linked, 'switch', '-qc', 'worktree-third');
+  assert.equal(readFileSync(join(linked, 'tracked.txt'), 'utf8'), 'new');
+  assert.throws(() => reviewProjectCandidate(binding, 'tracked.txt'), /工作树/);
+  assert.throws(() => applyProjectCandidate(binding, { path: 'tracked.txt', revision: review.revision, action: 'merge' }), /工作树/);
   assert.equal(readFileSync(join(linked, 'tracked.txt'), 'utf8'), 'new');
   const external = join(workspace, '.git', 'worktrees', 'linked-worktree', 'HEAD');
   const readFromShell = await controller.call('run_shell', { command: `cat ${quote(external)}` });

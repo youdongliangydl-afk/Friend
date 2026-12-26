@@ -4,7 +4,7 @@ import './project-candidate-dialog.css';
 
 type CandidateTarget = { sessionId: string; messageId: string; path: string };
 type CandidateAction = ProjectCandidateResult['action'];
-type Props = CandidateTarget & { onClose: () => void };
+type Props = CandidateTarget & { onClose: (changed: boolean) => void };
 
 type Screen =
   | { phase: 'loading' }
@@ -55,7 +55,12 @@ export function ProjectCandidateComparison({ review }: { review: ProjectCandidat
     <>
       {review.state === 'conflict' && (
         <p className="pi-project-candidate-notice" data-conflict="true">
-          检测到冲突，可以将保留候选另存为副本。
+          检测到冲突。{{
+            overlap: '两边修改了同一位置或行尾。',
+            removed: '当前项目已删除原文件。',
+            'different-new-file': '项目与候选新增了同名文件。',
+            limit: '差异超出安全合并范围。',
+          }[review.reason]}可另存副本，在项目中手动处理后重新读取对照。
         </p>
       )}
       {review.state === 'unchanged' && <p className="pi-project-candidate-notice">此候选无需合并。</p>}
@@ -148,7 +153,7 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
   function close() {
     if (!active.current || writeState.current === 'pending') return;
     active.current = false;
-    onClose();
+    onClose(screen.phase === 'done' || (screen.phase === 'error' && screen.duringApply));
   }
 
   function returnToComparison() {
@@ -233,7 +238,8 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
             <p>
               SHA-256 <code>{screen.result.sha256}</code>
             </p>
-            <p>写入已核对，项目测试需要重新运行。</p>
+            {screen.result.action === 'save-copy' && <p>原文件未改动，冲突仍需单独核对。</p>}
+            <p>关闭后将核对剩余文件和当前版本。处理完改动后，请在本会话复验项目。</p>
           </div>
         )}
         {review && confirmation === null && <ProjectCandidateComparison review={review} />}

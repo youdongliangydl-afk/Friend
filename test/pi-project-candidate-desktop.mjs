@@ -81,6 +81,9 @@ async function expand(details) {
 try {
   client = await isolatedApp(model, process.env.FRIEND_TEST_CANDIDATE, { hidden: true });
   mkdirSync(join(client.workspace, 'reports'));
+  writeFileSync(join(client.workspace, 'package.json'), JSON.stringify({
+    scripts: { test: 'printf unexpected > test-was-executed.txt' },
+  }));
   for (const item of inputs) writeFileSync(join(client.workspace, item.path), item.original);
 
   const launched = await client.launch();
@@ -194,6 +197,42 @@ try {
   assert.equal(readFileSync(join(client.workspace, overlap.path), 'utf8'), overlap.user);
   await capture('03-独立改动合并回读');
   proof.checks.push('独立改动的合并预览与真实写入一致，原始保留候选可追溯');
+  await action('完成').click();
+  const progress = step.locator('section[aria-label="候选处理进度"]');
+  await progress.getByText('1 项待核对', { exact: true }).waitFor();
+  assert.match(await progress.textContent(), /冲突待处理[\s\S]*monthly-candidate\.txt[\s\S]*已包含候选改动/);
+  const version = await progress.locator('code[title]').first().getAttribute('title');
+  assert.match(version, /^[a-f0-9]{64}$/);
+  await client.closeWindow();
+  ({ page } = await client.launch());
+  page.on('pageerror', error => proof.errors.push(error.message));
+  await button('Work Agent').click();
+  await visible(page.locator(`[data-session-id="${sessionId}"] > button[aria-current]`)).click();
+  const restored = visible(page.locator(`[data-visible-session="${sessionId}"]`));
+  await restored.getByRole('button', { name: /定位保留候选/ }).click();
+  const recovered = restored.locator(card);
+  await recovered.getByRole('button', { name: '核对处理进度' }).click();
+  const summary = recovered.locator('section[aria-label="候选处理进度"]');
+  await summary.getByText('1 项待核对', { exact: true }).waitFor();
+  assert.equal(await summary.locator('code[title]').first().getAttribute('title'), version);
+  assert.equal(await summary.getByRole('button', { name: /继续审阅/ }).count(), 1);
+  await summary.getByRole('button', { name: '继续审阅 ' + overlap.path }).click();
+  const reopened = page.getByRole('dialog', { name: '审阅保留的文件改动' });
+  await reopened.getByText(/检测到冲突/).waitFor();
+  assert.equal(await reopened.locator('pre[aria-label="当前项目文件内容"]').textContent(), overlap.user);
+  await reopened.getByRole('button', { name: '关闭候选对照' }).click();
+  const editor = visible(page.getByRole('textbox', { name: '输入消息', exact: true }));
+  await editor.fill('原有草稿');
+  const requests = model.requests.length;
+  await summary.getByRole('button', { name: '将复验请求追加到草稿' }).click();
+  await waitFor(async () => (await editor.inputValue()).includes(version), 'version missing from verification draft');
+  assert.match(await editor.inputValue(), /^原有草稿\n[\s\S]*run_tests/);
+  assert.equal(model.requests.length, requests);
+  assert.equal(existsSync(join(client.workspace, 'test-was-executed.txt')), false);
+  assert.equal(readFileSync(join(client.workspace, overlap.path), 'utf8'), overlap.user);
+  assert.equal(readFileSync(join(client.workspace, disjoint.path), 'utf8'), disjoint.merged);
+  await capture('04-重启定位与复验草稿');
+  proof.checks.push('重启回到原记录，副本仍待核对，合并文件已包含改动。复验只追加草稿，不执行脚本');
   assert.deepEqual(model.errors, []);
   assert.deepEqual(proof.errors, []);
   proof.passed = true;

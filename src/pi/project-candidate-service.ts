@@ -1,11 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { applyProjectCandidate, reviewProjectCandidate } from '../tools/project-candidate';
+import { setImmediate } from 'node:timers/promises';
+import { WorkspaceFiles } from '../tools/files';
+import { ProjectTestRunner } from '../tools/project-test';
+import { shellRisk } from '../tools/shell';
+import { inspectProjectResolutions } from '../tools/project-integration';
+import { applyProjectCandidate, reviewProjectCandidate, type ProjectCandidateBinding } from '../tools/project-candidate';
 import { active } from './catalog';
 import type { PiHost } from './host';
-import type { ProjectCandidateRequest } from './project-candidate-contract';
-import { safeReadTargetPath, type Session } from './shared';
+import type { CandidateProgress, ProjectCandidateRequest } from './project-candidate-contract';
+import { safeReadTargetPath, type Message, type Session } from './shared';
 
 function validName(value: unknown): value is string {
   return safeReadTargetPath(value) && value.length <= 1024 && !value.includes('\\') &&
@@ -16,7 +21,12 @@ function request(raw: unknown): ProjectCandidateRequest {
     const r = raw as ProjectCandidateRequest;
     const id = (v: unknown) => typeof v === 'string' && !!v.trim() && v.length <= 256 && !/[/\\\x00-\x1f]/u.test(v);
     const count = Object.keys(r).length;
-    if (id(r.sessionId) && id(r.messageId) && validName(r.path)) {
+    if (id(r.sessionId) && id(r.messageId)) {
+      if (r.op === 'inspect') {
+        if (count === 3) return r;
+        throw Error('只能核对原执行记录。');
+      }
+      if (!validName(r.path)) throw Error('请选择项目中的文件。');
       if (r.op === 'review' && count === 4) return r;
       if (r.op === 'apply' && typeof r.revision === 'string' && /^[0-9a-f]{64}$/u.test(r.revision) &&
           ((r.action === 'merge' && count === 6) ||
@@ -25,6 +35,64 @@ function request(raw: unknown): ProjectCandidateRequest {
     }
   }
   throw Error('请选择当前执行记录中的一个文件。');
+}
+
+function publicError(error: unknown): never {
+  if (error instanceof Error && !('code' in error) && /^[\u4e00-\u9fff]/u.test(error.message) &&
+      !error.message.includes('/') && error.message.length < 180) throw error;
+  throw Error('暂时无法核对候选。请检查项目文件和原执行记录后重试。');
+}
+
+function latestTest(messages: Message[], source: Message, version: string, after: number): CandidateProgress['test'] {
+  const last = messages.slice(messages.indexOf(source) + 1).findLast(m =>
+    m.role === 'tool' && m.tool === 'run_tests' && !m.priorWorkspace);
+  if (!last) return 'missing';
+  if (last.running || last.error || last.outcome !== 'ok' || !last.projectTestVersion ||
+      last.projectChange?.status !== 'unchanged' || last.projectChange.totalChanges !== 0 ||
+      last.projectChange.changes.length !== 0 || last.projectChange.beforeVersion !== last.projectTestVersion ||
+      last.projectChange.integratedVersion !== last.projectTestVersion) return 'unconfirmed';
+  return last.projectTestVersion === version && last.at > after ? 'passed' : 'stale';
+}
+
+async function inspect(binding: ProjectCandidateBinding, messages: Message[], source: Message,
+  authorized: (paths: string[]) => boolean): Promise<CandidateProgress> {
+  const { execution, workspace, receipt, current } = binding;
+  const snapshot = await inspectProjectResolutions(execution, workspace, receipt, current);
+  const files: CandidateProgress['files'] = [];
+  let incomplete = snapshot.incomplete;
+  let latest = source.at;
+  for (const item of receipt.changes) {
+    // Let the host process revocations and UI events between bounded comparisons.
+    await setImmediate();
+    const path = item.path;
+    let state: CandidateProgress['files'][number]['state'] = 'unavailable';
+    if (receipt.status === 'integrated') {
+      state = snapshot.matchesPublished(item) ? 'published' : 'changed';
+    } else if (item.after && validName(path)) {
+      try { state = reviewProjectCandidate(binding, path).state; }
+      catch { /* Non-text, missing, oversized or changed recovery data require manual review. */ }
+    }
+    const resolutions = snapshot.resolutions.filter(row => row.sourcePath === path && authorized([path, row.path]));
+    for (const row of resolutions) {
+      if (!row.appliedAt) incomplete = true;
+      else latest = Math.max(latest, row.appliedAt);
+      // Adjacent edits can coalesce into one larger hunk when diffed a second
+      // time. A confirmed merge matching the live file is still accounted for.
+      if (state === 'conflict' && row.action === 'merge' && row.state === 'matches') state = 'published';
+    }
+    files.push({ path, state, resolutions });
+  }
+  let testManifest: string | undefined;
+  if (authorized(['package.json'])) {
+    try {
+      const proposal = new ProjectTestRunner(new WorkspaceFiles(workspace, { canonicalRoot: true })).snapshot();
+      if (!shellRisk(proposal.script)) testManifest = proposal.manifestHash;
+    } catch { /* Missing or unsupported scripts cannot be offered for retesting. */ }
+  }
+  snapshot.assertCurrent();
+  return { version: snapshot.version, integratedVersion: receipt.integratedVersion, kind: snapshot.kind, files, incomplete, testManifest,
+    omitted: Math.max(0, receipt.totalChanges - files.length),
+    test: incomplete ? 'unconfirmed' : latestTest(messages, source, snapshot.version, latest) };
 }
 
 /** The renderer supplies references only. Each confirmation is single use and scoped to a live Work task. */
@@ -38,7 +106,7 @@ export class ProjectCandidateService {
 
   handle(raw: unknown) {
     const r = request(raw);
-    const paths = r.op === 'apply' && r.action === 'save-copy' ? [r.path,r.destination] : [r.path];
+    const paths = r.op === 'inspect' ? [] : r.op === 'apply' && r.action === 'save-copy' ? [r.path,r.destination] : [r.path];
     const resolve = () => {
       const s = this.host.catalog.sessions.get(r.sessionId);
       if (!s || s.kind !== 'task' || !s.taskId || s.archived || s.takeover || s.temporary !== false ||
@@ -46,15 +114,19 @@ export class ProjectCandidateService {
           this.host.pending(s.id).length || this.host.catalog.queue(s.id).length) return;
       const grant = this.authority(s,paths);
       if (!grant) return;
-      const matches = this.host.view(s.id).messages.filter(m => m.id === r.messageId);
+      const messages = this.host.view(s.id).messages;
+      const matches = messages.filter(m => m.id === r.messageId);
       const m = matches[0];
       const receipt = m?.projectChange;
       if (matches.length !== 1 || m.role !== 'tool' || m.running || m.priorWorkspace ||
           !['run_shell','run_tests','read_job','stop_job'].includes(m.tool ?? '') ||
-          !receipt?.recoveryRecord || !['retained','conflict'].includes(receipt.status) ||
-          !receipt.changes.some(item => item.path === r.path && item.after)) return;
-      const key = JSON.stringify([s.id,s.taskId,s.workspace,s.updated,grant,m.id,receipt.recoveryRecord,r.path]);
-      return { key, receipt, workspace: s.workspace };
+          !receipt?.recoveryRecord || (!['retained','conflict'].includes(receipt.status) &&
+            !(r.op === 'inspect' && receipt.status === 'integrated' && receipt.integratedVersion)) ||
+          (r.op !== 'inspect' && !receipt.changes.some(item => item.path === r.path && item.after))) return;
+      if (r.op === 'inspect' && this.authority(s,receipt.changes.map(item => item.path)) !== grant) return;
+      const key = JSON.stringify([s.id,s.taskId,s.workspace,s.updated,grant,m.id,receipt.recoveryRecord,paths[0]]);
+      return { key, receipt, workspace: s.workspace, messages, source: m,
+        authorized: (targets: string[]) => this.authority(s,targets) === grant };
     };
     const bound = resolve();
     if (!bound) throw Error('执行会话仍在处理、授权已变化或候选已失效，请回到当前项目核对。');
@@ -63,6 +135,7 @@ export class ProjectCandidateService {
       workspace: bound.workspace, receipt: bound.receipt, current: () => resolve()?.key === bound.key,
     };
     try {
+      if (r.op === 'inspect') return inspect(binding, bound.messages, bound.source, bound.authorized).catch(publicError);
       if (r.op === 'review') {
         const review = reviewProjectCandidate(binding,r.path);
         const revision = randomBytes(32).toString('hex');
@@ -80,10 +153,7 @@ export class ProjectCandidateService {
       this.host.changed(r.sessionId);
       return result;
     } catch (error) {
-      // Never expose raw platform errors or private filesystem locations through IPC.
-      if (error instanceof Error && !('code' in error) && /^[\u4e00-\u9fff]/u.test(error.message) &&
-          !error.message.includes('/') && error.message.length < 180) throw error;
-      throw Error('暂时无法核对候选。请检查项目文件和原执行记录后重试。');
+      publicError(error);
     }
   }
 }

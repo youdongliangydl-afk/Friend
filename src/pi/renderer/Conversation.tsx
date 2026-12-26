@@ -5,6 +5,7 @@ import { AdvisorNotes } from './AdvisorNotes';
 import { toolName, toolStatus, toolFailed, duration } from './progress';
 import { FileDelta } from './Changes';
 import ProjectCandidateDialog from './ProjectCandidateDialog';
+import { ProjectCandidateProgress } from './ProjectCandidateProgress';
 import {
   Fragment,
   createContext,
@@ -69,6 +70,7 @@ const DeliverySession = createContext<{
   id: string;
   workspace: string;
   canRetryCheckpoint: boolean;
+  onDraft?: (request: string) => void;
   onTrace?: (id: string) => void;
 }>({ id: '', workspace: '', canRetryCheckpoint: false });
 export type Act = (
@@ -582,8 +584,9 @@ function ToolOutput({ message }: { message: Message }) {
   );
 }
 function ProjectChangeReview({ message }: { message: Message }) {
-  const { id: sessionId } = useContext(DeliverySession);
+  const { id: sessionId, onDraft } = useContext(DeliverySession);
   const [selected,setSelected] = useState<string>();
+  const [writes, setWrites] = useState(0);
   const change = message.projectChange;
   if (!change) return null;
   const reviewable = !!sessionId && !!change.recoveryRecord &&
@@ -602,6 +605,11 @@ function ProjectChangeReview({ message }: { message: Message }) {
         {!!change.totalChanges && <small>{change.totalChanges} 项改动</small>}
       </div>
       {change.reason && <p>{change.reason}</p>}
+      {(reviewable || (sessionId && change.status === 'integrated' && change.recoveryRecord)) && change.totalChanges > 0 && (
+        <ProjectCandidateProgress key={JSON.stringify([sessionId, message.id, change.recoveryRecord])}
+          sessionId={sessionId} messageId={message.id} writes={writes} open={setSelected}
+          onDraft={onDraft} />
+      )}
       {message.projectTestVersion && (
         <div className="pi-trace-copy-row">
           <small>通过测试的集成版本</small>
@@ -628,7 +636,10 @@ function ProjectChangeReview({ message }: { message: Message }) {
       ))}
       {reviewable && selected && (
         <ProjectCandidateDialog key={selected} sessionId={sessionId} messageId={message.id}
-          path={selected} onClose={() => setSelected(undefined)} />
+          path={selected} onClose={changed => {
+            setSelected(undefined);
+            if (changed) setWrites(n => n + 1);
+          }} />
       )}
       {change.recovery && (
         <div className="pi-trace-copy-row">
@@ -1781,6 +1792,20 @@ function ToolTrace({
           </details>
         </div>
       </details>
+      {view.session.kind === 'task' && messages.filter(m => !m.running && !m.priorWorkspace &&
+        m.projectChange?.recoveryRecord && m.projectChange.totalChanges > 0 &&
+        ['conflict', 'retained'].includes(m.projectChange.status)).map(m => (
+          <button type="button" key={m.id} className="pi-candidate-open" onClick={() => {
+            const steps = chronology.current?.closest('details');
+            const trace = steps?.closest('.pi-tool-trace-collapse');
+            if (trace instanceof HTMLDetailsElement) trace.open = true;
+            if (steps) steps.open = true;
+            jump(m.id);
+          }}>
+            定位保留候选 · {m.projectChange!.changes[0]?.path}
+            {m.projectChange!.totalChanges > 1 && ` 等 ${m.projectChange!.totalChanges} 项`}
+          </button>
+        ))}
       {messages
         .filter((m) => m.role === 'tool' && (m.tool === 'show_ui' || m.tool === 'show_widget') && !m.error && !m.running)
         .map((m) => m.tool === 'show_ui' ? (
@@ -2195,6 +2220,7 @@ export function Conversation({
   return (
     <DeliverySession.Provider value={{
       onTrace,
+      onDraft,
       id:session.id,
       workspace:session.workspace,
       canRetryCheckpoint:session.kind==='chat' && !session.managed && !session.takeover &&

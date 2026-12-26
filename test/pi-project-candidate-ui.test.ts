@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ProjectCandidateReview } from '../src/pi/project-candidate-contract';
+import type { CandidateProgress, ProjectCandidateReview } from '../src/pi/project-candidate-contract';
 
 const styles = registerHooks({
   load(url, context, next) {
@@ -11,6 +11,7 @@ const styles = registerHooks({
     return next(url, context);
   },
 });
+const { CandidateProgressSummary } = await import('../src/pi/renderer/ProjectCandidateProgress');
 const { default: ProjectCandidateDialog, ProjectCandidateComparison, projectCandidateApplyRequest } =
   await import('../src/pi/renderer/ProjectCandidateDialog').finally(() => styles.deregister());
 
@@ -68,4 +69,28 @@ test('conflicting candidate can only be copied to a new name in the original dir
   assert.deepEqual(projectCandidateApplyRequest(rootTarget, { ...conflict, path: rootTarget.path }, 'save-copy', 'copy.html'), {
     ...rootTarget, op: 'apply', revision: review.revision, action: 'save-copy', destination: 'copy.html',
   });
+});
+
+test('Work lists pending files first, keeps copies distinct and limits verification to this snapshot', () => {
+  const progress: CandidateProgress = {
+    kind: 'linked', version: 'b'.repeat(64), omitted: 2, incomplete: false, test: 'stale',
+    files: [
+      { path: 'done.txt', state: 'unchanged', resolutions: [] },
+      { path: 'next.txt', state: 'conflict', resolutions: [
+        { sourcePath: 'next.txt', path: 'copy.txt', action: 'save-copy', state: 'matches' },
+      ] },
+    ],
+  };
+  const render = (props: Partial<CandidateProgress>) => renderToStaticMarkup(createElement(CandidateProgressSummary, {
+    progress: { ...progress, ...props }, open: () => assert.fail(), onDraft: () => assert.fail(),
+  }));
+  const html = render({});
+  assert.match(html, /3 项待核对/);
+  assert.match(html, /Git 关联工作树/);
+  assert.match(html, /冲突待处理[\s\S]*copy\.txt[\s\S]*继续审阅 next\.txt[\s\S]*done\.txt/);
+  assert.match(html, /需要复验/);
+  assert.doesNotMatch(html, /追加到草稿|继续审阅 done/);
+  assert.match(render({ testManifest: 'c'.repeat(64) }), /将复验请求追加到草稿/);
+  assert.doesNotMatch(render({ testManifest: 'c'.repeat(64), incomplete: true }), /追加到草稿/);
+  assert.match(render({ test: 'passed' }), /项目测试通过[\s\S]*另存副本不会解决原文件冲突/);
 });
