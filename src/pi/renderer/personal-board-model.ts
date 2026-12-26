@@ -1,6 +1,7 @@
 import type { DeliveryProgress } from '../delivery-journal';
 import type {
   PersonalBoardActivity,
+  PersonalBoardDetailResult,
   PersonalBoardItem,
   PersonalBoardReportLink,
   PersonalBoardRequest,
@@ -44,6 +45,8 @@ export type BoardDetail = {
   executions: PersonalExecution[];
   reports?: PersonalBoardReportLink[];
   deliveries?: DeliveryProgress[];
+  currentWork?: PersonalBoardDetailResult['currentWork'];
+  closedDeliveryIds?: string[];
   activities?: PersonalBoardActivity[];
 };
 
@@ -231,6 +234,12 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
     : [];
   const deliveries = Array.isArray(record.deliveries) ?
     record.deliveries.filter((value): value is DeliveryProgress => progressRecord(value,seen)) : [];
+  const live = record.item.phase === 'active' && deliveries.length > 0;
+  const currentWork = live && Array.isArray(record.currentWork)
+    ? record.currentWork.flatMap(work => work && seen.has(work.sessionId) && typeof work.goal === 'string'
+      ? [{ sessionId: work.sessionId, goal: work.goal }] : []) : [];
+  const closedDeliveryIds = live && Array.isArray(record.closedDeliveryIds)
+    ? record.closedDeliveryIds.filter(id => deliveries.some(delivery => delivery.id === id)) : [];
   const validLocal = (local: PersonalBoardActivity['local']) => local === undefined || (!!local &&
     (local.intent === 'draft' || local.intent === 'simulate') &&
     (local.taskId === undefined || executions.some(execution => execution.taskId === local.taskId)) &&
@@ -245,6 +254,7 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
   return {
     detail: {
       item: record.item, goal: record.goal, summary: record.summary, executions,
+      ...(currentWork.length && { currentWork }), ...(closedDeliveryIds.length && { closedDeliveryIds }),
       ...(reports.length && { reports }), ...(deliveries.length && { deliveries }), ...(activities.length && { activities }),
     },
     dropped,
@@ -338,10 +348,12 @@ export function looksUnfinished(statusLabel: unknown): boolean {
 }
 
 export function groupOf(item: Pick<PersonalBoardItem, 'phase' | 'statusLabel'>): BoardGroup {
-  if (looksUnfinished(item.statusLabel)) return 'unfinished';
   const phase: unknown = item.phase;
-  if (phase === 'planning') return 'planning';
+  // A review can be interrupted while the matter still awaits a user's
+  // decision. Its attempt label must not turn an active matter into history.
   if (phase === 'active') return 'active';
+  if (looksUnfinished(item.statusLabel)) return 'unfinished';
+  if (phase === 'planning') return 'planning';
   if (phase === 'done') return 'done';
   // 'closed', and anything the board cannot place, never counts as completed.
   return 'unfinished';

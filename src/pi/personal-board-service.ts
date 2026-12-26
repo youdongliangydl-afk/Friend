@@ -20,6 +20,7 @@ import type {
   PersonalBoardThreadMessage,
   PersonalBoardThreadResult,
   PersonalExecution,
+  PersonalDecision,
   WorkExecutionLink,
 } from './personal-board-contract';
 import type { MatterRecord, Message, Session, Snapshot, Task } from './shared';
@@ -200,6 +201,41 @@ type BuiltBoard = {
   byId: Map<string, BuiltMatter>;
 };
 
+// An explicit follow-up may be a single assignment or a new pair with its own
+// version sequence. Do not infer which one is live from timestamps or numbers.
+function mixedProgress(matter: BuiltMatter, snapshot: BoardSnapshot, hasDecision: boolean) {
+  if (!matter.deliveries.length || !matter.executions.some(entry => entry.bucket === 'active')) return {};
+  const tasks = dedupeTasks(snapshot.tasks);
+  const closed = new Set(matter.deliveries.map(delivery => delivery.id));
+  const currentWork: NonNullable<PersonalBoardDetailResult['currentWork']> = [];
+  for (const { bucket, value } of matter.executions) {
+    const task = tasks.get(value.taskId);
+    if (!task || task.sessionId !== value.sessionId || task.matterId !== matter.item.id) return {};
+    const delivery = task.deliveryProgress;
+    if (delivery) {
+      const ended = (bucket === 'closed' && (task.status === 'failed' || task.status === 'stopped')) ||
+        (bucket === 'done' && delivery.verified);
+      if (!ended) closed.delete(delivery.id);
+    } else if (bucket === 'active' && !task.deliveryScoped) {
+      currentWork.push({ sessionId: value.sessionId, goal: task.goal });
+    }
+  }
+  // A decision may still hold a pair whose individual attempts both ended.
+  return {
+    ...(currentWork.length && { currentWork }),
+    ...(!hasDecision && closed.size && { closedDeliveryIds: [...closed] }),
+  };
+}
+
+function decisionStates(cards: readonly PersonalDecision[]) {
+  const states = new Map<string, PersonalDecision['state']>();
+  for (const card of cards) {
+    if (!card.matterId || (card.state === 'uncertain' && !card.canCheck)) continue;
+    if (!states.has(card.matterId) || card.state === 'pending') states.set(card.matterId, card.state);
+  }
+  return states;
+}
+
 function directDesktopState(activities: readonly PersonalBoardActivity[]) {
   // A newer receipt must not hide an older, independent decision in the same matter.
   const pending = activities.find(({ state, reportId, local }) =>
@@ -306,17 +342,20 @@ export class PersonalBoardService {
     const owner = this.currentOwner(snapshot);
     if (ownerId !== owner) throw Error('助理已切换，请重新打开个人事项。');
     const scope = this.store.scope(owner);
+    const decisions = request.op === 'list' || request.op === 'detail'
+      ? decisionStates(this.decisions?.pending(owner) ?? []) : undefined;
     switch (request.op) {
       case 'list':
-        return { items: this.buildBoard(snapshot, scope).items.map((entry) => entry.item) };
+        return { items: this.buildBoard(snapshot, scope, undefined, decisions).items.map((entry) => entry.item) };
       case 'detail': {
         const links = this.workLinks(snapshot, owner, scope);
-        const found = this.buildBoard(snapshot, scope, links).byId.get(request.itemId);
+        const found = this.buildBoard(snapshot, scope, links, decisions).byId.get(request.itemId);
         if (!found) throw Error('找不到对应事项，请刷新后重试。');
         const reports = this.reportLinks(owner, found, snapshot);
         const activities = this.host.activities?.(owner,found.item.id) ?? [];
         return {
           ...(found.deliveries.length && { deliveries: found.deliveries }),
+          ...mixedProgress(found, snapshot, !!decisions?.has(found.item.id)),
           ...(activities.length && { activities }),
           item: found.item,
           goal: found.goal,
@@ -511,6 +550,7 @@ export class PersonalBoardService {
     snapshot: BoardSnapshot,
     scope: BoardScope,
     workLinks?: ReadonlyMap<string, WorkExecutionLink>,
+    decisions?: ReadonlyMap<string, PersonalDecision['state']>,
   ): BuiltBoard {
     const sessions = dedupeSessions(snapshot.sessions);
     const tasks = dedupeTasks(snapshot.tasks);
@@ -723,6 +763,14 @@ export class PersonalBoardService {
         state.statusLabel = direct.statusLabel;
         state.owner = direct.owner;
         state.summary = direct.summary;
+      }
+      // Individual attempts can fail while a shared-file decision is still
+      // actionable. The matter itself has not ended. Leave all attempts intact.
+      const decision = decisions?.get(group.id);
+      if (decision && (state.phase === 'closed' || state.phase === 'done')) {
+        state.phase = 'active';
+        state.statusLabel = decision === 'pending' ? '待你处理' : decision === 'submitting' ? '正在提交决定' : '待核对';
+        state.summary = '请返回任务面板查看此事项的待办。';
       }
       // The original title remains searchable. Describe the current scope
       // only when this row represents exactly one fully visible delivery.

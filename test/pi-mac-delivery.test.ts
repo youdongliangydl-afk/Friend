@@ -49,6 +49,27 @@ test('explicit local and simulated requests require the literal .invalid address
   assert.equal(deliveryIntent('为 reader@friend.invalid 保存本地草稿，不要模拟投递。', content.recipient), 'draft');
 });
 
+test('looking up an existing draft or receipt does not authorize a new local request', () => {
+  for (const input of [
+    '请只核对模拟收件箱里 reader@friend.invalid 的收件回执。',
+    '请核对最后一次模拟投递给 reader@friend.invalid 的回执。',
+    '请确认 reader@friend.invalid 的模拟投递是否成功。',
+    '请回读 reader@friend.invalid 的本地草稿，别再模拟投递。',
+    'reader@friend.invalid 的模拟投递成功了吗？',
+    '帮我查看发给 reader@friend.invalid 的本地草稿。',
+    'Please check the mock inbox for reader@friend.invalid.',
+  ]) {
+    assert.equal(deliveryIntent(input, content.recipient), undefined, input);
+    assert.equal(deliveryIntent(input), undefined, input);
+  }
+  assert.equal(deliveryIntent('请只保存本地草稿给 reader@friend.invalid，主题是「模拟收件箱说明」。', content.recipient), 'draft');
+  assert.equal(deliveryIntent('查看模拟收件箱，再给 reader@friend.invalid 保存本地草稿。', content.recipient), 'draft');
+  assert.equal(deliveryIntent('请预览并交给模拟收件箱，地址 reader@friend.invalid。', content.recipient), 'simulate');
+  assert.equal(deliveryIntent('核对库存后模拟投递至 reader@friend.invalid。', content.recipient), 'simulate');
+  assert.equal(deliveryIntent('核对库存后给 reader@friend.invalid 写一份本地草稿。', content.recipient), 'draft');
+  assert.equal(deliveryIntent('给 check@friend.invalid 保存本地草稿。', 'check@friend.invalid'), 'draft');
+});
+
 test('exact owner, request and content version reach the approved simulated inbox once', () => {
   using db = new DatabaseSync(':memory:');
   const f = fixture(db);
@@ -237,6 +258,11 @@ test('real coordinator tool admission binds a Personal matter and closes the pan
       cards.set(card.key, card);
       return { id: card.key, token: 'one-time-panel-token' };
     } });
+    manager.input({ type: 'send', id: ownerId, matterId, requestId: 'receipt-inquiry',
+      text: '请只核对模拟收件箱里 ' + content.recipient + ' 的回执。' });
+    await assert.rejects(call('local_delivery_draft', content), /本次消息/);
+    assert.equal(manager.macDeliveryViews(ownerId, matterId).length, 0);
+    assert.equal(cards.size, 0);
     manager.input({ type: 'send', id: ownerId, matterId, requestId: 'first-matter-request',
       text: `请模拟投递到 ${content.recipient}` });
     await assert.rejects(call('local_delivery_draft', { ...content, recipient: 'other@friend.invalid' }), /本次消息/);
@@ -256,6 +282,12 @@ test('real coordinator tool admission binds a Personal matter and closes the pan
     const pending = await call('local_delivery_draft', content) as ReturnType<MacDelivery['prepare']>;
     await call('local_delivery_review', { draftId: pending.draftId, version: pending.version });
     const stale = [...cards.values()].at(-1)!;
+    assert.equal(stale.current(), true);
+    manager.input({ type: 'send', id: ownerId, matterId, requestId: 'read-existing',
+      text: '查询 ' + content.recipient + ' 的模拟投递状态。' });
+    const status = await call('local_delivery_status', { draftId: pending.draftId }) as ReturnType<MacDelivery['status']>;
+    assert.equal(status.state, 'review');
+    await assert.rejects(call('local_delivery_draft', content), /本次消息/);
     assert.equal(stale.current(), true);
     const nextOwner = await manager.reset(ownerId);
     assert.notEqual(nextOwner, ownerId);
@@ -395,6 +427,46 @@ test('missing receipt after confirmed delivery reopens only a check, closing pre
   const later = fixture(db);
   assert.equal(later.cards.size, 0);
   assert.equal(later.delivery.status(ownerId, { draftId: draft.draftId }).reason, 'unchecked');
+});
+
+test('a sent row without an original receipt time stays unverified after migration without creating a stale decision', () => {
+  using db = new DatabaseSync(':memory:');
+  const { ownerId, matterId } = binding;
+  const original = fixture(db);
+  const { draftId } = original.review();
+  const [approval] = original.cards.values();
+  approval.resolve(approve);
+  const report = original.delivery.status(ownerId, { draftId });
+  assert.ok(report.receipt);
+  db.exec('ALTER TABLE mac_delivery_drafts DROP COLUMN receiptAt');
+  db.prepare('UPDATE mac_simulated_inbox SET received=received+100 WHERE id=?').run(draftId);
+  const before = db.prepare('SELECT * FROM mac_simulated_inbox').get();
+  for (let restart = 0; restart < 2; restart++) {
+    const reopened = fixture(db);
+    reopened.delivery.refreshReceipts(ownerId);
+    const view = reopened.delivery.status(ownerId, { draftId });
+    assert.equal(view.state, 'unknown');
+    assert.equal(view.reason, 'unchecked');
+    assert.equal(view.receipt, undefined);
+    assert.equal(view.reportId, report.reportId);
+    const activity = localDeliveryActivity(reopened.delivery.views(ownerId, matterId)[0]);
+    assert.equal(activity.state, 'unchecked');
+    assert.match(activity.local!.note, /收件时间/);
+    const history = reopened.delivery.projectConversation(ownerId, []);
+    assert.deepEqual(history.map(m => m.id), [report.reportId]);
+    assert.match(history[0].text, /无法核实/);
+    assert.doesNotMatch(history[0].text, /已收到|未投递/);
+    assert.equal(reopened.cards.size, 0);
+    assert.equal(db.prepare('SELECT receiptAt FROM mac_delivery_drafts WHERE id=?').get(draftId)?.receiptAt, null);
+    assert.deepEqual(db.prepare('SELECT * FROM mac_simulated_inbox').get(), before);
+    assert.equal(reopened.count(), 1);
+  }
+  const after = fixture(db);
+  const retry = { ...binding, requestId: 'retry-after-migration' };
+  const next = after.delivery.prepare(retry, content, 'simulate');
+  assert.throws(() => after.delivery.review(retry, { draftId: next.draftId, version: next.version }), /相同内容/);
+  assert.equal(after.cards.size, 0);
+  assert.equal(after.count(), 1);
 });
 
 test('late exact task receipt is read once on restart and only wakes its own review', () => {

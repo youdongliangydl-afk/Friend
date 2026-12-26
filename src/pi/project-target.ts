@@ -68,6 +68,8 @@ export interface ProjectRequest {
   defaultPath?: string;
   matterProjects?: string[];
   revoked?: string[];
+  /** A panel reply narrowed the format for this request only. */
+  templateDeclined?: true;
   held?:
     | { kind: 'input'; input: Send; scope?: MatterScope; attachments?: MatterMaterial[]; creationDispatch: boolean }
     | { kind: 'tool'; calls: { name: string; args: Record<string, unknown> }[]; authored: string };

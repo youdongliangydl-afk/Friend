@@ -2665,6 +2665,45 @@ function restorePreDispatch(f: ReturnType<typeof fixture>) {
   return service;
 }
 
+for (const restored of [false, true]) {
+  for (const decline of [false, true]) {
+    test('format selection follows the panel reply · restored=' + restored + ' decline=' + decline, async t => {
+      const f = preDispatch(t, { text: '请整理项目周报，先问我出席人数。' });
+      const id = f.owner.id;
+      const service = restored ? restorePreDispatch(f) : f.service;
+      const [card] = service.pending(id);
+      const reads: string[] = [];
+      f.manager.setCollaborationTemplateReader((_owner, turn) => {
+        reads.push(turn.requestId!);
+        return { found: true, template: { kind: 'report', layout: 'table', sections: ['旧版栏目'],
+          checks: [], sourceMatterId: 'prior', reason: '已保存' } };
+      }, () => true);
+      const sent = service.resolve(id, card.id, card.token, decline
+        ? { kind: 'supplement', text: '二十人。本次不用旧范本，改用自然段。' }
+        : { kind: 'choice', choiceId: card.choices[1].id });
+      if (!restored) {
+        // A worker may ask for the template before its answer acknowledgement arrives.
+        if (decline) assert.deepEqual(await f.call('doro_task_template', { kind: 'report' }), { found: false });
+        f.receive(id, { type: 'ack', id: f.prompt.id, status: 'sent' });
+      }
+      assert.equal((await sent).status, 'resolved');
+      const active = restored ? f.consume(id) : f.original;
+      assert.equal(active.text, f.original.text);
+      if (restored) assert.equal(active.context?.includes('confirmedTemplate'), !decline);
+      const query = await f.call('doro_task_template', { kind: 'report' });
+      const result = await f.call('task_create', { title: '本周周报', goal: '核对后整理周报。' });
+      assert.ok('taskId' in result && typeof result.taskId === 'string');
+      const work = f.input(f.records.get(result.taskId)!.sessionId);
+      assert.equal(work.context?.includes('旧版栏目'), !decline);
+      assert.equal('found' in query && query.found, !decline);
+      assert.deepEqual(reads, decline ? [] : [active.id, active.id]);
+      f.finish(id);
+      const next = f.consume(id, f.send(id, '请整理下一期周报。'));
+      assert.match(next.context ?? '', /confirmedTemplate/);
+    });
+  }
+}
+
 test('a restored panel question continues once with the original authority and a separate reply',async t=>{
   const f=preDispatch(t);
   const id=f.owner.id;

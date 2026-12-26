@@ -172,6 +172,7 @@ export function BoardDetailView({
   const item = data?.item;
   const phaseLabel = item ? phaseRowLabel(item) : undefined;
   const executions = data ? sortExecutions(data.executions) : [];
+  const deliveryHistory = new Set(data?.closedDeliveryIds);
   const candidates = status === 'ready' && onOpenWork && CandidateActions
     ? executions.flatMap(run => run.workToken && run.candidates
       ? run.candidates.map(receipt => ({run, receipt})) : [])
@@ -226,8 +227,24 @@ export function BoardDetailView({
               <dd>{formatDeskTime(item.updated)}</dd>
             </div>
           </dl>
-          {data.deliveries?.length ? data.deliveries.map((delivery) =>
-            <DeliveryProgressView key={delivery.id} delivery={delivery} onOpenFile={onOpenFile} />) : (
+          {data.currentWork?.map(({ sessionId, goal }) => {
+            const run = executions.find(execution => execution.sessionId === sessionId);
+            return run && (
+              <section key={sessionId} className="pi-board-block" aria-label="当前分工">
+                <h3>{run.title} · {run.statusLabel}</h3>
+                <p className="pi-board-text">{goal}</p>
+              </section>
+            );
+          })}
+          {data.deliveries?.length ? <>
+            {data.deliveries.filter(delivery => !deliveryHistory.has(delivery.id)).map(delivery =>
+              <DeliveryProgressView key={delivery.id} delivery={delivery} onOpenFile={onOpenFile} />)}
+            {data.deliveries.filter(delivery => deliveryHistory.has(delivery.id)).map(delivery =>
+              <details key={delivery.id} className="pi-board-closed-delivery">
+                <summary>已结束的交付 · {delivery.required.join('、')} · 第 {delivery.version} 版 · {delivery.verified ? '核验通过' : '未完成验收'}</summary>
+                <DeliveryProgressView delivery={delivery} onOpenFile={onOpenFile} />
+              </details>)}
+          </> : (
             <>
               <section className="pi-board-block" aria-label="任务目标">
                 <h3>目标</h3>

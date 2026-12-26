@@ -8,13 +8,15 @@ type Scope = { projects: readonly string[]; excluded: readonly string[] };
 
 /** Source identities come from the owner-authorized board and the existing execution/run chain. */
 export function collaborationProjection(
-  snapshot: Pick<Snapshot, 'sessions' | 'tasks' | 'assistantId'>,
+  snapshot: Pick<Snapshot, 'sessions' | 'tasks' | 'assistantId' | 'matters'>,
   items: readonly PersonalBoardItem[],
   scope: Scope,
   projectVersion: (path: string) => string | undefined,
   participationCurrent?: (taskId: string) => boolean,
 ): CollaborationProjection {
   const itemsById = new Map(items.map((item) => [item.id, item]));
+  const matterProjects = new Map(snapshot.matters
+    ?.filter(matter => !matter.inheritedProject).map(matter => [matter.id, matter.projects]));
   const sessions = new Map(snapshot.sessions.map((session) => [session.id, session]));
   const tasks = new Map(snapshot.tasks.map((task) => [task.id, task]));
   const allowed = new Set(scope.projects);
@@ -58,6 +60,9 @@ export function collaborationProjection(
       statusLabel: row.statusLabel, currentRunId: task.currentRunId,
       runs: task.runs.map(({ id, sessionId, delegationId }) => ({ id, sessionId, delegationId })),
     });
+    // A completed execution stays in the matter's history if its project is unlinked.
+    // Only currently linked projects may be selected as reusable sources.
+    if (matterProjects.get(item.id)?.includes(task.workspace) === false) continue;
     // Paired deliveries only admit the current independently verified revision.
     // Historical, retained or partially staged files cannot seed a preference for this version.
     if ((task.deliveryScoped || delivery) && (
@@ -91,6 +96,17 @@ export function collaborationProjection(
 
 /** Persist source retirement in the same commit that changes the source, even while the board is closed. */
 export function installCollaborationSourceRetirement(db: DatabaseSync) {
+  // Invalidate pending confirmations even when no preference had been saved. A first
+  // project edit on an auto-created matter may be an INSERT rather than an UPDATE.
+  const retireUnlinked = `
+    DELETE FROM pi_collaboration_preferences WHERE source_matter=NEW.id AND owner=NEW.owner
+      AND NOT EXISTS (SELECT 1 FROM json_each(NEW.data,'$.projects') WHERE value=project);
+    INSERT INTO pi_collaboration_source_generation
+    SELECT 'session',json_extract(a.data,'$.sessionId'),1 FROM assignments AS a
+    WHERE json_extract(a.data,'$.matterId')=NEW.id AND json_type(a.data,'$.sessionId')='text'
+      AND NOT EXISTS (SELECT 1 FROM json_each(NEW.data,'$.projects') WHERE value=json_extract(a.data,'$.workspace'))
+    ON CONFLICT(kind,id) DO UPDATE SET version=version+1;
+  `;
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS pi_collaboration_target_removed AFTER DELETE ON sessions
     BEGIN
@@ -179,11 +195,14 @@ export function installCollaborationSourceRetirement(db: DatabaseSync) {
     BEGIN
       DELETE FROM pi_collaboration_preferences WHERE source_matter=OLD.id AND owner=OLD.owner;
     END;
-    CREATE TRIGGER IF NOT EXISTS pi_collaboration_matter_changed AFTER UPDATE OF data ON pi_matters
-    WHEN json_extract(OLD.data,'$.projects') IS NOT json_extract(NEW.data,'$.projects')
-    BEGIN
-      DELETE FROM pi_collaboration_preferences WHERE source_matter=NEW.id AND owner=NEW.owner
-      AND NOT EXISTS (SELECT 1 FROM json_each(NEW.data,'$.projects') WHERE value=project);
-    END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_selection_matter_changed AFTER UPDATE OF data ON pi_matters
+    WHEN json_extract(NEW.data,'$.inheritedProject') IS NOT 1 AND
+      (json_extract(OLD.data,'$.inheritedProject') = 1 OR
+       json_extract(OLD.data,'$.projects') IS NOT json_extract(NEW.data,'$.projects'))
+    BEGIN ${retireUnlinked} END;
+    CREATE TRIGGER IF NOT EXISTS pi_collaboration_selection_matter_created AFTER INSERT ON pi_matters
+    WHEN json_extract(NEW.data,'$.legacy') = 1 AND json_extract(NEW.data,'$.inheritedProject') IS NOT 1
+    BEGIN ${retireUnlinked} END;
+    DROP TRIGGER IF EXISTS pi_collaboration_matter_changed;
   `);
 }

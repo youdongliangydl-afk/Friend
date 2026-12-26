@@ -144,7 +144,7 @@ export function DeliveryActivities({ activities, executions, onOpenReport }: {
             </div>}
             {reportId && onOpenReport && (
               <button type="button" className="pi-progress-link" onClick={() => onOpenReport(reportId)}>
-                查看回执
+                {state === 'sent' && local?.receipt ? '查看回执' : state === 'draft' ? '查看草稿' : '查看处理结果'}
               </button>
             )}
           </li>)}

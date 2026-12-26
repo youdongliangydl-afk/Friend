@@ -808,6 +808,29 @@ test('local details show the associated execution, escaped draft and independent
   assert.doesNotMatch(html, /隐藏正文|查看回执/);
 });
 
+test('local report links distinguish saved drafts, closed outcomes and verified receipts', () => {
+  const render = (state: 'draft' | 'unchecked' | 'cancelled' | 'sent') => {
+    const data = parseDetail(detail({ activities: [{
+      state, at: 102, label: '本地记录', reportId: 'local-delivery-record', local: {
+        intent: state === 'draft' ? 'draft' : 'simulate', recipient: 'reader@friend.invalid',
+        body: '演练内容', version: 'a'.repeat(64), note: '仅限本机',
+        ...(state === 'sent' && { receipt: { id: 'receipt-1', received: 101 } }),
+      },
+    }] }))?.detail;
+    return renderToStaticMarkup(createElement(BoardDetailView, {
+      status: 'ready', refreshing: false, dropped: 0, message: '', data,
+      onBack: () => {}, onOpenThread: () => {}, onOpenFile: () => {}, onOpenReport: () => {},
+      onCloseSnapshot: () => {}, onRetry: () => {},
+    }));
+  };
+  assert.match(render('sent'), /查看回执<\/button>/);
+  for (const state of ['draft', 'cancelled', 'unchecked'] as const) {
+    const html = render(state);
+    assert.doesNotMatch(html, /查看回执/);
+    assert.match(html, state === 'draft' ? /查看草稿<\/button>/ : /查看处理结果<\/button>/);
+  }
+});
+
 test('uncertain local simulation offers readback or ending the wait, never another approval', () => {
   const card: PersonalDecision = {
     id: 'decision', token: 'private-token', title: '本地投递', detail: '预览', choices: [],

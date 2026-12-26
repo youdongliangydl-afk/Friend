@@ -29,7 +29,6 @@ type Reference = MatterRecord['references'][number] & {
 interface StoredMatter extends Omit<MatterRecord, 'references'> {
   references: Reference[];
   legacy?: boolean;
-  inheritedProject?: boolean;
 }
 /** Exact inputs visible to a referenced user turn or an assignment at creation time. */
 export interface MatterScope {
@@ -88,6 +87,7 @@ function publicMatter(matter: StoredMatter): MatterRecord {
     projects,
     created,
     updated,
+    ...(matter.inheritedProject && { inheritedProject: true }),
     ...(pinned !== undefined && { pinned }),
     ...(status !== undefined && { status }),
     references: matter.references.map(({ name, bytes, at }) => ({

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { inquiryOnly } from './delivery-change';
 import type { PersonalBoardActivity } from './personal-board-contract';
 import type { Message } from './shared';
 
@@ -34,6 +35,7 @@ export type MacDeliveryView = Envelope & {
   state: Exclude<DeliveryState, 'sending'>;
   intent: DeliveryIntent;
   reason?: EndReason;
+  missingReceiptTime?: true;
   updated: number;
   simulated: true;
   externalSent: false;
@@ -75,15 +77,18 @@ const endLabels: Record<EndReason, string> = {
   unchecked: '已结束核对，模拟投递结果不明',
 };
 
+const missingReceiptNote = '未单独保存原收件时间，无法核实模拟收件结果。同一内容不会重发。';
+
 export function localDeliveryActivity(view: MacDeliveryView): PersonalBoardActivity {
   const { state, reason, subject, recipient, body, version, receipt, taskId, reportId, updated } = view;
   const saved = view.intent === 'draft';
-  const label = reason ? endLabels[reason] : {
+  const label = view.missingReceiptTime ? '原模拟收件回执无法核实' : reason ? endLabels[reason] : {
     draft: saved ? '本地草稿已保存' : '已保存草稿，尚未提交审核',
     review: '等待核对模拟投递', sent: '模拟收件箱已回执',
     unknown: '模拟投递结果待核对', cancelled: '本地代办已取消',
   }[state];
-  const note = reason === 'duplicate' ? '本次未投递。请核对此前相同内容的记录。'
+  const note = view.missingReceiptTime ? missingReceiptNote
+    : reason === 'duplicate' ? '本次未投递。请核对此前相同内容的记录。'
     : reason === 'unchecked' ? '未能核实收件，已停止等待。同一内容不会重发。'
     : state === 'unknown' && reason === 'expired' ? '原要求或授权已变化，无法核实收件。不会重发。'
     : state === 'unknown' ? '尚未核实收件。可在「待我处理」核对结果或结束等待，不会重发。'
@@ -116,22 +121,29 @@ function envelope(args: Record<string, unknown>): Envelope {
 
 export function deliveryIntent(input: string | undefined, recipient?: unknown): DeliveryIntent | undefined {
   const authored = input?.replace(/```[\s\S]*?(?:```|$)/gu, '').replace(/^\s*>.*$/gmu, '');
-  const addresses = authored?.match(/[a-z\d._+\-]+@[a-z\d.\-]+/gi) ?? [];
+  const addressPattern = /[a-z\d._+\-]+@[a-z\d.\-]+/gi;
+  const addresses = authored?.match(addressPattern) ?? [];
   if (!authored || !addresses.some(address => {
     const normalized = address.replace(/\.$/, '').toLowerCase();
     return normalized.endsWith('.invalid') && (recipient === undefined ||
       typeof recipient === 'string' && normalized === recipient.toLowerCase());
   })) return;
-  const parts = authored.split(/[。！？；，,;\n]/u);
+  // Preserve the question mark for inquiryOnly. A lookup may mention both
+  // a local action and its recipient without requesting another draft.
+  const parts = authored.replace(addressPattern, ' ').split(/[。！；，,;\n]|(?<=[?？])/u);
   const intent = (marker: RegExp) => {
     let requested = false;
     for (const part of parts) {
       const match = marker.exec(part);
-      if (!match || /^\s*(?:引用|示例|例如|比如|上次(?:说|提过)|if\b|for example\b)/iu.test(part)) continue;
+      if (!match || /^\s*(?:引用|示例|例如|比如|上次(?:说|提过)|(?:主题|正文|内容|原文)\s*(?:是|为|[:：])|if\b|for example\b)/iu.test(part)) continue;
       const prefix = part.slice(0, match.index);
-      if (/(?:不要|不用|不必|禁止|取消|停止|无需|不再|do not\b|don['’]t\b|never\b|without\b)\s*(?:再|进行|直接|执行|做|提交|使用|保存|use|send|save|prepare)?\s*$/iu.test(prefix))
+      if (/(?:不要|别|不用|不必|禁止|取消|停止|无需|不再|do not\b|don['’]t\b|never\b|without\b)\s*(?:再|进行|直接|执行|做|提交|使用|保存|use|send|save|prepare)?\s*$/iu.test(prefix))
         return false;
-      if (!/(?:如何|怎么|为什么|是什么|how (?:can|do|would)\b|what is\b)/iu.test(prefix)) requested = true;
+      if (inquiryOnly(part) || /(?:请问|是否|如何|怎么|为什么|是什么|how (?:can|do|would)\b|what is\b)/iu.test(prefix) ||
+          /^\s*(?:的)?(?:回执|是否|状态|结果|收件记录)/u.test(part.slice(match.index + match[0].length))) continue;
+      const lookup = /(?:核对|核实|复核|查[看询收阅]|查一下|只查|检查|回读|读取|\b(?:check|verify|read|show|review|look up|status of)\b)/iu;
+      if (lookup.test(prefix) && !/(?:后|并|再|接着|\bthen\b)\s*(?:[为给向]\s*)?(?:写|保存|创建|准备|交给|发送到|save|send to)?\s*(?:一份|a)?\s*$/iu.test(prefix)) continue;
+      requested = true;
     }
     return requested;
   };
@@ -147,11 +159,11 @@ function draftReference(args: Record<string, unknown>, versioned: boolean) {
   return { id: args.draftId, version: args.version };
 }
 
-const missingReceipt = `state='sent' AND NOT EXISTS (
+const missingReceipt = `state='sent' AND receiptAt IS NOT NULL AND NOT EXISTS (
   SELECT 1 FROM mac_simulated_inbox AS inbox WHERE inbox.id=mac_delivery_drafts.id
     AND inbox.ownerId=mac_delivery_drafts.ownerId AND inbox.version=mac_delivery_drafts.version
     AND inbox.content=mac_delivery_drafts.content
-    AND (mac_delivery_drafts.receiptAt IS NULL OR inbox.received=mac_delivery_drafts.receiptAt)
+    AND inbox.received=mac_delivery_drafts.receiptAt
 )`;
 
 /** Writes only Friend's local data. The simulation's inbox is an independent read-back of the send. */
@@ -264,6 +276,8 @@ export class MacDelivery {
   }
 
   private matchingMessage(draft: Draft) {
+    // Only the first read-back of an in-flight operation may establish a time.
+    if (draft.state === 'sent' && draft.receiptAt === null) return;
     const receipt = this.db.prepare(`SELECT id,received FROM mac_simulated_inbox
       WHERE ownerId=? AND id=? AND version=? AND content=?`).get(draft.ownerId, draft.id, draft.version, draft.content) as
       unknown as InboxReceipt | undefined;
@@ -271,19 +285,24 @@ export class MacDelivery {
   }
 
   private view(draft: Draft): MacDeliveryView {
+    // A legacy send without a separately stored time can never be reconciled
+    // by refreshing the inbox. Keep the original report, without an impossible action.
+    const missingReceiptTime = draft.state === 'sent' && draft.receiptAt === null;
     const receipt = draft.state === 'sent' && !this.receiptChecks.has(draft.id)
       ? this.matchingMessage(draft) : undefined;
     const expired = draft.intent === 'simulate' && ['draft', 'review'].includes(draft.state) && !this.current(draft);
     const lost = draft.state === 'sent' && !receipt;
-    if (lost && !this.receiptChecks.has(draft.id)) this.refreshReceipts(draft.ownerId);
+    if (lost && !missingReceiptTime && !this.receiptChecks.has(draft.id)) this.refreshReceipts(draft.ownerId);
     const state = expired ? 'cancelled' : draft.state === 'sending' || lost ? 'unknown' : draft.state;
-    const reason = draft.reason ?? (expired || (state === 'unknown' && !this.current(draft)) ? 'expired' : undefined);
+    const reason = missingReceiptTime ? 'unchecked' : draft.reason ??
+      (expired || (state === 'unknown' && !this.current(draft)) ? 'expired' : undefined);
     return {
       ...(JSON.parse(draft.content) as Envelope),
       draftId: draft.id, version: draft.version, requestId: draft.requestId,
       ...(draft.matterId && { matterId: draft.matterId }),
       ...(draft.taskId && { taskId: draft.taskId }),
       state, intent: draft.intent, ...(reason && { reason }),
+      ...(missingReceiptTime && { missingReceiptTime: true }),
       updated: draft.updated, simulated: true, externalSent: false,
       ...((!draft.taskId || draft.standalone) && (receipt || draft.state === 'cancelled' || reason === 'unchecked' ||
           (draft.intent === 'draft' && draft.state === 'draft')) && {
@@ -395,7 +414,7 @@ export class MacDelivery {
       const text = view.receipt
         ? `模拟收件箱已收到草稿，已核对收件记录。\n\n${indent(view.subject)}\n${indent(view.recipient)}\n${indent('回执 ' + view.receipt.id)}`
         : view.reason === 'unchecked'
-          ? `已结束核对，模拟收件结果仍不明。不会重发。\n\n${indent(view.subject)}`
+          ? `${view.missingReceiptTime ? missingReceiptNote : '已结束核对，模拟收件结果仍不明。不会重发。'}\n\n${indent(view.subject)}`
           : view.state === 'cancelled'
             ? `${view.reason ? endLabels[view.reason] : '模拟投递已取消'}，本次未投递。草稿保留在本地。\n\n${indent(view.subject)}`
             : `已保存本地草稿。\n\n${indent(view.subject)}\n${indent(view.recipient)}\n\n${indent(view.body)}`;

@@ -10,6 +10,7 @@ import { DeliveryWorkflow } from '../src/pi/delivery-workflow';
 import type { PiHost } from '../src/pi/host';
 import { LocalReviewStore } from '../src/pi/local-review-store';
 import type { Assignment } from '../src/pi/manager';
+import { PersonalDecisionService } from '../src/pi/personal-decision-service';
 import { PersonalBoardService } from '../src/pi/personal-board-service';
 import { groupOf, parseDetail } from '../src/pi/renderer/personal-board-model';
 import { BoardDetailView, BoardListView } from '../src/pi/renderer/personal-board-views';
@@ -70,19 +71,20 @@ function fixture(t: TestContext) {
     runId: build.current!, at: 3, sha256: 'b'.repeat(64), size: 1, snapshotAvailable: true as const,
   };
   row.retained.push(draft);
+  const decisions = new PersonalDecisionService(id => id === owner);
   const board = new PersonalBoardService(store, {
     enabled: () => true,
     snapshot: () => ({
       assistantId: owner,
       sessions: [...sessions.values()],
       tasks: [...tasks.values()].map((task) => ({
-        ...task, pending: [], deliveryScoped: true, currentRunId: task.current,
+        ...task, pending: [], deliveryScoped: task.deliveryId ? true : undefined, currentRunId: task.current,
         deliveryProgress: workflow.summary(task),
       })),
       matters: [],
     }),
     messages: () => assert.fail('status must not read a sibling transcript'),
-  });
+  }, decisions);
   const list = () => board.handle({ op: 'list', ownerId: owner }).items;
   const detail = () => board.handle({ op: 'detail', ownerId: owner, itemId: build.matterId });
   const render = () => {
@@ -94,7 +96,13 @@ function fixture(t: TestContext) {
       onBack: ignore, onOpenThread: ignore, onOpenFile: ignore, onCloseSnapshot: ignore, onRetry: ignore,
     }));
   };
-  return { board, build, check, developer, tester, draft, hidden, owner, row, sessions, store, workflow, list, detail, render };
+  const nextTask = (id: string, goal: string, deliveryId?: string) => {
+    const task = { ...assignment(id), delegationId: 'next', title: '后续' + id, deliveryId, goal, updated: 8 };
+    tasks.set(task.id, task);
+    sessions.set(task.sessionId, { ...session(task.sessionId, id), status: 'running' });
+    return task;
+  };
+  return { nextTask, decisions, board, build, check, developer, tester, draft, hidden, owner, row, sessions, store, workflow, list, detail, render };
 }
 
 test('a failed developer and a tester preparing to receive files report the actual phase', (t) => {
@@ -132,6 +140,9 @@ test('interruption stays visible until a different, matching repair run starts',
   f.check.reviewInterrupted = true;
 
   assert.equal(f.list()[0]?.statusLabel, '核验中断');
+  assert.equal(f.list()[0]?.phase, 'active');
+  assert.equal(groupOf(f.list()[0]!), 'active');
+  assert.doesNotMatch(f.render(), /已结束 · 未完成/);
   assert.equal(f.detail().deliveries?.[0]?.roles[0]?.execution?.state, 'interrupted');
   assert.match(f.render(), /上次执行已中断，现场已保留/);
 
@@ -232,4 +243,85 @@ test('Work exposes only current paired choices and hides a private, mismatched o
   assert.match(render(true),/返工说明/);
   tasks[1].deliveryProgress!.version++;
   assert.equal(workDeliveryPlan(tasks,links,links[0]),undefined);
+});
+
+test('an actionable shared-file decision keeps its exact matter open even if both roles failed', (t) => {
+  const f = fixture(t);
+  f.build.status = f.check.status = 'failed';
+  f.row.hold = { id: 'hold', reason: '等待确认', paths: ['shared.ts'] };
+  f.workflow.bind(f.decisions);
+  assert.equal(f.decisions.count(f.owner), 1);
+  assert.equal(f.list()[0]!.phase, 'active');
+  assert.equal(f.detail().item.statusLabel, '待你处理');
+  assert.doesNotMatch(f.render(), /已结束 · 未完成/);
+  assert.match(f.render(), /执行失败/); // The actual worker failures remain available.
+  assert.equal(f.decisions.count(f.owner), 1);
+
+  f.row.hold = undefined;
+  f.decisions.publish({
+    ownerId: f.owner, matterId: 'unrelated', key: 'another', title: '无关决定', detail: '无关详情',
+    choices: [{ id: 'yes', label: '同意' }], current: () => true, resolve() {},
+  });
+  assert.equal(f.list()[0]!.phase, 'closed');
+  assert.equal(f.detail().item.statusLabel, '执行失败');
+  assert.doesNotMatch(f.render(), /无关决定|无关详情/);
+});
+
+test('an ordinary follow-up in the same matter remains visible above an earlier failed delivery', (t) => {
+  const f = fixture(t);
+  f.build.status = f.check.status = 'failed';
+  f.build.summary = '上一轮未交齐';
+  const current = f.nextTask('补做', '单独补齐 <Excel> 并核验');
+  f.build.updated = 99; // A late update must not select the old delivery as current.
+  assert.equal(f.list()[0]!.phase, 'active');
+  const html = f.render();
+  assert.match(html, /单独补齐 &lt;Excel&gt; 并核验[\s\S]*已结束的交付[\s\S]*上一轮未交齐/);
+  assert.match(html, /查看保留副本：保留的草稿.pdf/);
+  assert.equal(f.detail().executions.length, 3);
+  assert.equal(f.decisions.count(f.owner), 0);
+  current.projectParticipation!.withdrawn = true;
+  assert.deepEqual(f.list(), []);
+  assert.throws(() => f.detail(), /找不到对应事项/);
+});
+
+test('two independent plans in one matter display the live plan before the closed one regardless of revision number', (t) => {
+  const f = fixture(t);
+  f.build.status = f.check.status = 'failed';
+  f.row.version = 2;
+  f.build.summary = '首轮已结束';
+  f.check.updated = 22;
+  const nextBuild = f.nextTask('新版', '另存修订版', 'new-delivery');
+  const nextCheck = f.nextTask('核对', '检查修订版', 'new-delivery');
+  f.workflow.register('new-delivery', f.owner, 'next', 'another', '另存修订版', ['修订文件'], nextBuild, nextCheck);
+  const row = f.workflow.row(nextBuild)!;
+  for (const member of row.members) {
+    member.runId = member.role === 'build' ? nextBuild.current : nextCheck.current;
+    member.state = 'adopted';
+  }
+  assert.equal(f.list()[0]!.phase, 'active');
+  assert.match(f.render(), /本版交付 修订文件[\s\S]*已结束的交付[\s\S]*首轮已结束/);
+  assert.equal(f.detail().executions.length, 4);
+  assert.equal(f.detail().deliveries!.length, 2);
+  f.build.status = 'running';
+  f.sessions.get(f.build.sessionId)!.status = 'running';
+  assert.doesNotMatch(f.render(), /已结束的交付/);
+});
+
+test('mixed progress ignores foreign references and does not persist after the last assignment ends', t => {
+  const f = fixture(t);
+  f.build.status = f.check.status = 'failed';
+  const task = f.nextTask('补交', '只核对报表');
+  const detail = f.detail();
+  const invalid = parseDetail({
+    ...detail,
+    currentWork: [{ sessionId: 'private-session', goal: '不可见的分工' }],
+    closedDeliveryIds: ['not-a-delivery'],
+  });
+  assert.equal(invalid?.detail.currentWork, undefined);
+  assert.equal(invalid?.detail.closedDeliveryIds, undefined);
+  task.status = 'failed';
+  f.sessions.get(task.sessionId)!.status = 'failed';
+  assert.equal(groupOf(f.list()[0]!), 'unfinished');
+  assert.equal(f.detail().currentWork, undefined);
+  assert.equal(f.detail().closedDeliveryIds, undefined);
 });

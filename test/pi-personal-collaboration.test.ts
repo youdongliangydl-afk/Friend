@@ -283,7 +283,7 @@ test('只把实际看到的变化标记为已查看，重启后仍能看到变�
 });
 
 test('已归档或移除的来源在面板关闭时就失效，恢复原 ID 后也不会复活', (t) => {
-  const { service, catalog } = fixture(t);
+  const { service, catalog, restart } = fixture(t);
   const { db } = catalog;
   db.exec(`
     CREATE TABLE assignments(id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
@@ -318,11 +318,26 @@ test('已归档或移除的来源在面板关闭时就失效，恢复原 ID 后�
   db.prepare('INSERT INTO pi_matters VALUES(?,?,?)').run(source.matterId, owner, JSON.stringify({
     projects: [source.workspace],
   }));
-  service.handle(authorizedCreate(service));
+  const pending = authorizedCreate(service);
+  service.handle(pending);
   const updateMatter = db.prepare('UPDATE pi_matters SET data=? WHERE id=?');
   updateMatter.run(JSON.stringify({ projects: [] }), source.matterId);
   updateMatter.run(JSON.stringify({ projects: [source.workspace] }), source.matterId);
   assert.deepEqual(service.recall(owner, current, { kind: 'report' }), { found: false });
+  const reopened = restart();
+  assert.throws(() => reopened.handle(pending), /来源已变化/, '恢复原目录也不能复用移除项目之前的确认卡');
+  assert.equal(reopened.handle(authorizedCreate(reopened)).templates.length, 1);
+
+  // A directly delegated assignment may predate its first explicit matter edit.
+  db.prepare('DELETE FROM pi_matters WHERE id=?').run(source.matterId);
+  const legacyCard = authorizedCreate(reopened);
+  reopened.handle(legacyCard);
+  db.prepare('INSERT INTO pi_matters VALUES(?,?,?)').run(source.matterId, owner, JSON.stringify({
+    legacy: true, inheritedProject: false, projects: [],
+  }));
+  updateMatter.run(JSON.stringify({ projects: [source.workspace] }), source.matterId);
+  assert.deepEqual(reopened.recall(owner, current, { kind: 'report' }), { found: false });
+  assert.throws(() => reopened.handle(legacyCard), /来源已变化/);
 });
 
 test('主助理依据本人当轮已绑定事项读取范本，面板撤权与旧请求失效贯通', async (t) => {
@@ -486,7 +501,20 @@ test('主助理依据本人当轮已绑定事项读取范本，面板撤权与�
   assert.equal(uses()[0].runId, coordinator.snapshot().tasks.find(t => t.sessionId === launched.sessionId)?.currentRunId);
   assert.doesNotMatch(JSON.stringify(uses()), /收件人 A|上周事项|Verifier/);
 
-  const oldConfirmation = authorizedCreate(service, { ...create, ownerId, sourceTaskId: task.taskId, sourceRunId: inspect.runId });
+  const selection = { ...create, ownerId, sourceTaskId: task.taskId, sourceRunId: inspect.runId };
+  const stale = authorizedCreate(service, selection);
+  manager.updateMatter({ type: 'updateMatter', id: ownerId, matterId: sourceMatter, patch: { projects: [workspace, other] } });
+  assert.equal(authorizedCreate(service, selection).sourceToken, stale.sourceToken, '保留的项目不受其他目录变动影响');
+  assert.equal(uses().length, 1);
+  manager.updateMatter({ type: 'updateMatter', id: ownerId, matterId: sourceMatter, patch: { projects: [other] } });
+  const removed = service.handle({ op: 'read', ownerId });
+  assert.deepEqual(removed.templates, []);
+  assert.equal(removed.sources.some(row => row.taskId === task.taskId), false, '取消关联的项目不能继续被选为范本来源');
+  assert.throws(() => service.handle(stale), /来源已变化/);
+  manager.updateMatter({ type: 'updateMatter', id: ownerId, matterId: sourceMatter, patch: { projects: [workspace] } });
+  assert.throws(() => service.handle(stale), /来源已变化/);
+  const oldConfirmation = authorizedCreate(service, selection);
+  service.handle(oldConfirmation);
   manager.control({ type: 'task', taskId: task.taskId, op: 'takeover' });
   manager.control({ type: 'task', taskId: task.taskId, op: 'return' });
   assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
@@ -553,6 +581,16 @@ test('缩减到 v2 后，范本只可从当前核验成果所在执行轮确认'
     () => source.projectVersion, () => stillAuthorized,
   );
   assert.deepEqual(project(task).sources.map((row) => row.runId), [afterId]);
+  // Pinning an old matter materializes its then-current paths, while its future tasks
+  // still follow the user's default workspace until the project list is edited.
+  const legacy = { id: matter.id, title: matter.title, projects: ['/test/previous'], goal: '', references: [],
+    created: 1, updated: 2, pinned: true, inheritedProject: true };
+  const sources = (inheritedProject: boolean) => collaborationProjection(
+    { assistantId: owner, sessions: [session], tasks: [task], matters: [{ ...legacy, inheritedProject }] },
+    [matter], scope, () => source.projectVersion,
+  ).sources.map(row => row.runId);
+  assert.deepEqual(sources(true), [afterId]);
+  assert.deepEqual(sources(false), []);
   assert.doesNotMatch(JSON.stringify(project(task).deliveryStates?.get(matter.id)), /old-excel-file|excel-draft|报表导出/);
   const pending = { ...task, deliveryProgress: { ...task.deliveryProgress!, verified: undefined } };
   assert.deepEqual(project(pending).sources, []);

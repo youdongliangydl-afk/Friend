@@ -560,6 +560,7 @@ test('marking a legacy matter preserves default workspace behaviour until its pr
   });
   assert.equal(f.record(first.matterId).id, first.matterId);
   assert.equal(f.record(first.matterId).pinned, true);
+  assert.equal(f.record(first.matterId).inheritedProject, true);
   const inherited = await f.taskCreate({ matterId: first.matterId });
   assert.equal(f.task(inherited.taskId).workspace, f.p2);
   await assert.rejects(f.taskCreate({ matterId: first.matterId, projectIndex: 1 }), /项目编号/);
@@ -575,6 +576,7 @@ test('marking a legacy matter preserves default workspace behaviour until its pr
   assert.equal(f.task(inherited.taskId).workspace, f.p2);
   await f.restart();
   assert.deepEqual(f.record(first.matterId).projects, [f.p3]);
+  assert.equal(f.record(first.matterId).inheritedProject, undefined);
 });
 
 test('real Pi assistant and delegated worker consume frozen matter materials and additional attachment deduplication stays local to the requested turn', async (t) => {

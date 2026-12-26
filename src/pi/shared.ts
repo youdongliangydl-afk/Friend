@@ -437,6 +437,8 @@ export interface Task {
   }[];
 }
 export interface MatterRecord {
+  /** A materialized legacy matter still follows the current default project until explicitly edited. */
+  inheritedProject?: boolean;
   pinned?: boolean;
   status?: 'todo' | 'doing' | 'done';
   id: string;

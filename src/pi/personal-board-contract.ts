@@ -124,6 +124,10 @@ export interface PersonalBoardActivity {
 }
 
 export interface PersonalBoardDetailResult {
+  /** Live standalone assignments alongside joint delivery records in this matter. */
+  currentWork?: { sessionId: string; goal: string }[];
+  /** Terminal delivery groups when other assignments are still in progress. */
+  closedDeliveryIds?: string[];
   deliveries?: import('./delivery-journal').DeliveryProgress[];
   activities?: PersonalBoardActivity[];
   item: PersonalBoardItem;

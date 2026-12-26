@@ -759,6 +759,7 @@
   color: var(--pi-secondary);
 }
 
+.pi-board-closed-delivery,
 .pi-board-candidates {
   min-width: 0;
   padding: 0 14px;
@@ -767,11 +768,13 @@
   background: var(--pi-paper);
   overflow-wrap: anywhere;
 }
+.pi-board-closed-delivery > summary,
 .pi-board-candidates > summary {
   padding-block: 11px;
   font-weight: 600;
   cursor: pointer;
 }
+.pi-board-closed-delivery > summary:focus-visible,
 .pi-board-candidates > summary:focus-visible {
   outline: 2px solid var(--pi-brand);
   outline-offset: 2px;

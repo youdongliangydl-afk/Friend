@@ -442,7 +442,7 @@ export class Manager implements HostExtension {
   }
   private matchingTemplate(owner:Session, project:ProjectRequest, input:string) {
     const kind = requestedTemplateKind(input);
-    if (!kind || !this.templateAvailable || !this.readCollaborationTemplate ||
+    if (!kind || project.templateDeclined || !this.templateAvailable || !this.readCollaborationTemplate ||
         project.inputDigest !== projectInputDigest(input) || project.ownerId !== owner.id) return;
     const projects = project.matterProjects;
     const path = project.selected?.path ?? (projects === undefined ? project.defaultPath : projects.length===1 ? projects[0] : undefined);
@@ -1639,7 +1639,7 @@ export class Manager implements HostExtension {
         this.host.catalog.internal(requestId,owner) || !this.templateAvailable(owner,t.workspace,kind)) return;
     const project=this.projectRequests.get(owner,requestId);
     const candidate=project?.candidates.find(c=>c.path===t.workspace);
-    if (project?.status!=='ready'||project.revoked?.includes(t.workspace)||!candidate ||
+    if (project?.status!=='ready'||project.templateDeclined||project.revoked?.includes(t.workspace)||!candidate ||
         !this.projectCandidateCurrent(this.host.catalog.get(owner),candidate,project.matterProjects)) return;
     const recalled=this.readCollaborationTemplate(owner,{
       requestId, workspace:t.workspace, matterId:t.matterId,
@@ -3356,13 +3356,15 @@ export class Manager implements HostExtension {
         const previous = this.projectRequests.resumed(ownerId).get(q.requestId) ?? q.entryId;
         // The reply is context only. The worker sees exactly the original user text
         // as authority, and resolution cannot grant access to a different directory.
+        const replies = [...(q.previous ?? []),{question:q.title,answer}];
         const resumed: ProjectRequest = {
           ownerId, requestId:q.followupId, status:'ready', inputDigest:projectInputDigest(original),
           candidates:[q.target], selected:q.target, target:q.target.path,
+          ...(this.projectRequests.get(ownerId,q.requestId)?.templateDeclined ||
+            replies.some(reply => declinesTemplate(reply.answer)) ? {templateDeclined:true} : {}),
           ...(matterId && {matterId,matterProjects:[q.target.path]}),
         };
         this.projectRequests.linkResumption(ownerId,q.followupId,previous);
-        const replies = [...(q.previous ?? []),{question:q.title,answer}];
         this.panelFacts = {ownerId,requestId:q.followupId,replies};
         try {
           this.submitInput({id:ownerId,type:'send',requestId:q.followupId,mode:'steer',text:original,matterId},
@@ -3440,7 +3442,14 @@ export class Manager implements HostExtension {
         try {
           if (checkpoint?.questionId === question.id)
             this.projectRequests.suspend(ownerId,{...checkpoint,receipt:{answerHash:sent.answerHash}});
-          if (await this.host.answerQuestionFromPanel(ownerId,question.id,value) === 'uncertain') return 'uncertain';
+          const acknowledgement = this.host.answerQuestionFromPanel(ownerId,question.id,value);
+          // The host records the answer synchronously before posting it. Apply a refusal
+          // before the worker's next tool call, even if its acknowledgement is delayed.
+          if (value !== false && declinesTemplate(value) && this.questionDecisionRecorded(sent)) {
+            const active = this.projectRequests.get(ownerId,requestId);
+            if (active?.status === 'ready') this.projectRequests.put({...active,templateDeclined:true});
+          }
+          if (await acknowledgement === 'uncertain') return 'uncertain';
           this.projectRequests.dismiss(ownerId,question.id);
         } catch (error) {
           if (this.questionDecisionRecorded(sent) || !unanswered()) return 'uncertain';
@@ -3577,7 +3586,7 @@ export class Manager implements HostExtension {
       if (!this.readCollaborationTemplate || !requestId || this.host.stopping(s.id))
         throw Error('请在当前个人助理对话中读取办事范本。');
       const { project, authored } = projectAuthority;
-      if (!project || project.requestId !== requestId || !authored || declinesTemplate(authored) ||
+      if (!project || project.requestId !== requestId || !authored || project.templateDeclined || declinesTemplate(authored) ||
           project.inputDigest !== projectInputDigest(authored)) {
         return { found: false as const };
       }
