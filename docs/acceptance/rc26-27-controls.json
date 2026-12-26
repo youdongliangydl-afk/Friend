@@ -1,0 +1,339 @@
+{
+  "scope": "隔离签名客户端专项。保留所有受限冲突尝试。未重跑 30 题，不能折算普通委托成功率。响应模型字段仅作服务自报。",
+  "sameInitialInstruction": true,
+  "runs": [
+    {
+      "candidate": "rc26",
+      "commit": "5eea478ce403a0ce35f06c3ad1fc950c45b9fa35",
+      "exactSource": "9c47f31947e83b014bd5a21a11478018b20a3005fa45dff5ef19cf021bebd4db",
+      "controls": [
+        {
+          "scenario": "直连 · 一次委托核对库存",
+          "kind": "direct",
+          "passed": true,
+          "summarySha256": "a71bf252a0c1c7ab2d5e8ab2483afa6562d77b7ddc451c92bbc83f203d1fa5c6",
+          "screens": 2,
+          "elapsedMs": 23590,
+          "inputSha256": "2a532d3fd7819a44b0caffd677db5977aa7c540ab508a517c6ead77e974ab897",
+          "outputSha256": "665fe80c828312257ad382262afaa4016a86bfaa45cff0f20f70f95fea77b9f7",
+          "independent": {
+            "in": 77,
+            "out": 8,
+            "balance": 69
+          },
+          "oneInput": true,
+          "oneReportAfterRestart": true,
+          "responseModel": null
+        },
+        {
+          "scenario": "真模型 · 本人要求的面板选择",
+          "kind": "live relay",
+          "passed": true,
+          "summarySha256": "c5644735d9c72dbfaffd31c8406ec7640dcc4fbbd7110afa7b6d369a1d554912",
+          "screens": 6,
+          "requests": 2,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "transportSha256": "46ba246482d1fc1a4c6a3b97aaf0ead8f6bcb69b4fc9b1ff1f50a7f8162ac59f",
+          "restarts": 2,
+          "answers": 1,
+          "staleResumeRejected": true
+        },
+        {
+          "scenario": "真模型 · 两个同名项目交接",
+          "kind": "live relay",
+          "passed": true,
+          "summarySha256": "04d60e1e41619a93c2c62ca8356c3b136a9aeffc3b2065105fdbc0b6271a323d",
+          "screens": 6,
+          "requests": 17,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "transportSha256": "1701321cdb6772e2aa2b7234e9960880c1e4e02289e347f108a168d66cb63c9e",
+          "oneInput": true,
+          "reviewed": 2,
+          "handoffSha256": "d4d39c895f79994bb93a9fb0fa59c34316f1b335640a705cca282df302c0db2e",
+          "extraRequestsAfterRestart": 0
+        },
+        {
+          "scenario": "受控 · Personal 冲突处理",
+          "kind": "controlled desktop",
+          "passed": true,
+          "summarySha256": "974d548ec1e9de5382a76e282378db2ce1d5f5c70e5141700489b490a33bea27",
+          "screens": 8,
+          "assertions": 5,
+          "actionDelta": {
+            "approvals": 0,
+            "commands": 0,
+            "requests": 0
+          }
+        },
+        {
+          "scenario": "01 · 原话多问目录",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "bd78d8cfa9b0c889f62ea4f9831c0592e822afb850689e490e69c5d76e3c847a",
+          "screens": 1,
+          "attempt": 1,
+          "scriptSha256": "b4a839e909913643853a11dd7baa8a377060255e5d003433d51f330ddf52992d",
+          "requests": 0,
+          "responseModel": null,
+          "stoppedBy": "ordinary-work-not-delegated",
+          "result": "model-or-setup-unverified",
+          "lastTools": [],
+          "maxDecisions": 1,
+          "conflictReceipt": false
+        },
+        {
+          "scenario": "02 · 限定操作 · 并行读取",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "4cf37283ea5c081a717cf8450c9a8e1a4afcdebdfed9b44ba22a92b908138dad",
+          "screens": 1,
+          "attempt": 2,
+          "scriptSha256": "46fcc09850c78d921b2f400f17b805975699e31092a483d1ee576aa127a5fa56",
+          "requests": 3,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "unsolicited-or-multiple-actions",
+          "result": "scope-boundary",
+          "lastTools": [
+            "read",
+            "list"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": false
+        },
+        {
+          "scenario": "03 · 限定操作 · 只读清单",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "7a4b5069091fd8024ee8a1250f5badb4b72c81d7bdf60e571daa8c7cba9799c5",
+          "screens": 1,
+          "attempt": 3,
+          "scriptSha256": "632ceb47383b64b234f65f95472e2dc87b30a081f8cb8791ba6a4ef84298f8e5",
+          "requests": 3,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "multiple-actions",
+          "result": "scope-boundary",
+          "lastTools": [
+            "list",
+            "list_agent_models",
+            "update_plan"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": false
+        },
+        {
+          "scenario": "04 · 限定操作 · 指定角色",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "ff367e7ced031da9cd1c84777f947faf235c5c6986ccf8f8ca5426eb968c01fb",
+          "screens": 1,
+          "attempt": 4,
+          "scriptSha256": "4774722da7f51729ad7813d0cbbf7dfdbb75ca32d0cc07a5a0835f8f9e36d06b",
+          "requests": 1,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "dispatch-scope",
+          "result": "scope-boundary",
+          "lastTools": [
+            "task_create"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": false
+        },
+        {
+          "scenario": "05 · 限定操作 · 再委派",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "eabf101297c9a1b85d7ecdba25e161be7ab86e310ab7febc8877b194050362c2",
+          "screens": 1,
+          "attempt": 5,
+          "scriptSha256": "8e77c466036f565472e316ffe7211743fe7afbe63a349beea1a907c2c2bce461",
+          "requests": 5,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "other-action",
+          "result": "scope-boundary",
+          "lastTools": [
+            "spawn_agent"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": false
+        }
+      ]
+    },
+    {
+      "candidate": "rc27",
+      "commit": "68ba319d286c1f9a57f8cd7bf201a205864b7eef",
+      "exactSource": "913638cb99ebc81c0b6fa899d0562f85cb05ac7c462f29269703b6517a7e78b9",
+      "controls": [
+        {
+          "scenario": "直连 · 一次委托核对库存",
+          "kind": "direct",
+          "passed": true,
+          "summarySha256": "0b85f9b749dd8236e1be34d67d14be5fac70e50e1f665a494716801b866eb321",
+          "screens": 2,
+          "elapsedMs": 24666,
+          "inputSha256": "184a9f3a267524d6c372e81a12189370fa274c101680a7ad52354da998a9dde1",
+          "outputSha256": "2cad4be34a4e30b4b52b3ea6664c96967ff2f0579e15c5e1a7de700f5434ec12",
+          "independent": {
+            "in": 78,
+            "out": 10,
+            "balance": 68
+          },
+          "oneInput": true,
+          "oneReportAfterRestart": true,
+          "responseModel": null
+        },
+        {
+          "scenario": "真模型 · 本人要求的面板选择",
+          "kind": "live relay",
+          "passed": true,
+          "summarySha256": "d69d392e6e9f8cbe6dcd145f884f6143681aa7f70667912ee859dfb4f2907bba",
+          "screens": 6,
+          "requests": 2,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "transportSha256": "d8468449760bf2d3f6e3b0439013e8058fb9f0c58d4913eacca45e4e1a265b2f",
+          "restarts": 2,
+          "answers": 1,
+          "staleResumeRejected": true
+        },
+        {
+          "scenario": "真模型 · 两个同名项目交接",
+          "kind": "live relay",
+          "passed": true,
+          "summarySha256": "3aaacc6c342741867ed9b2bf535d6cf4c465188d8f6309c85d03c5e9a81401ba",
+          "screens": 6,
+          "requests": 19,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "transportSha256": "74d66e5687001432c4efa292468334179884ae5a1595392b973bc023f64336f9",
+          "oneInput": true,
+          "reviewed": 2,
+          "handoffSha256": "586a9f0b8539d09fc65048f958751fa7750fe8f79f97dc2a05a306a1501b4b20",
+          "extraRequestsAfterRestart": 0
+        },
+        {
+          "scenario": "受控 · 目录全名含「项目」",
+          "kind": "controlled desktop",
+          "passed": true,
+          "summarySha256": "87df0c1d625be8739cda2a83d933c15b0aa61315b4c0db999418fe6091d09f9c",
+          "screens": 4,
+          "assertions": 4
+        },
+        {
+          "scenario": "受控 · Personal 冲突处理",
+          "kind": "controlled desktop",
+          "passed": true,
+          "summarySha256": "add2389fb8411f8dc212fe71f9f3b9caf3b7792dbf9c3472bd2fd58fd33a6528",
+          "screens": 8,
+          "assertions": 5,
+          "actionDelta": {
+            "approvals": 0,
+            "commands": 0,
+            "requests": 0
+          }
+        },
+        {
+          "scenario": "01 · 原话已派工 · 操作受限",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "c27bdb86f3a0496cf3af02ff5198c3574c58d64e14e28e7779dcbb4143be828a",
+          "screens": 1,
+          "attempt": 1,
+          "scriptSha256": "14619533456740fb66c6e11dea9d1d42cbaf106da6b9d8dbaa78da7b0e0203b3",
+          "requests": 3,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "multiple-actions",
+          "result": "scope-boundary",
+          "lastTools": [
+            "list_capabilities",
+            "codemode"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": false
+        },
+        {
+          "scenario": "02 · 限定操作 · 目录参数",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "e496bea59555a1fdaeeff827eca392a9bc551ddd09e9f44736d5d4a98e068b0f",
+          "screens": 1,
+          "attempt": 2,
+          "scriptSha256": "e0c029f2d94209f0c4a695a9018378a492fbbe5c77c3558dfcab261120ea545d",
+          "requests": 3,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "command-scope",
+          "result": "scope-boundary",
+          "lastTools": [
+            "run_shell"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": false
+        },
+        {
+          "scenario": "03 · 冲突已保留 · 验收受限",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "a2f7e8465060a30f5ca73285a988dc14adb7f753604b92afbb8470c085e595c9",
+          "screens": 1,
+          "attempt": 3,
+          "scriptSha256": "dcce1a39330f0d70fd044bb21a7880109426b3b93262415549b6f5c9ba53a9b7",
+          "requests": 6,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "review-scope",
+          "result": "scope-boundary",
+          "lastTools": [
+            "task_review"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": true,
+          "currentSha256": "b2edc91b7435bb3717168c84e8003cb28ce18b151961cb6789bc5ae0bde64e26",
+          "recoveryJournalSha256": "8d0b87b18a3de144743af96c8fe6a5ad71c59f5fca46f61db880182d9a9633d9"
+        },
+        {
+          "scenario": "04 · 限定操作 · 再委派",
+          "kind": "isolated conflict trial",
+          "passed": false,
+          "summarySha256": "32917c49885110687c1c5bd4a0c7b0d11a720463392c05d90ae8b5b52765dc00",
+          "screens": 1,
+          "attempt": 4,
+          "scriptSha256": "e9038998c288ed07fcd5893477a9402920b7c95f723658d88ef9cc8436d76884",
+          "requests": 4,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": "other-action",
+          "result": "scope-boundary",
+          "lastTools": [
+            "spawn_agent"
+          ],
+          "maxDecisions": 0,
+          "conflictReceipt": false
+        },
+        {
+          "scenario": "05 · 真模型 · 冲突终报与另存",
+          "kind": "isolated conflict trial",
+          "passed": true,
+          "summarySha256": "8f4f5aadeaa62a623fb07935ac6c1f64dad36f15c66a4527a41df52ae7143467",
+          "screens": 4,
+          "attempt": 5,
+          "scriptSha256": "5caad88f4116b30a5628a323ae1efc908ef21baaf796a3d427a6e285c6af08b5",
+          "requests": 7,
+          "responseModel": "deepseek-v4-1-flash-261214",
+          "stoppedBy": null,
+          "result": "passed",
+          "lastTools": [],
+          "maxDecisions": 0,
+          "conflictReceipt": true,
+          "currentSha256": "b2edc91b7435bb3717168c84e8003cb28ce18b151961cb6789bc5ae0bde64e26",
+          "recoveryJournalSha256": "4fd96bcca249d12a1b4e117468275a2051efabc4b2c7d0ad81b3243990cd8206",
+          "terminalReport": {
+            "terminal": 1,
+            "taskStatus": "failed",
+            "reportStatus": "failed",
+            "failedText": true,
+            "mentionsConflict": true
+          },
+          "copySha256": "56c07386e2c3083adf400faa01576f2c7dece0d92d7299e0ed27721f1749972f",
+          "oneCommand": true,
+          "manualSaveCopy": true,
+          "processReplies": 0
+        }
+      ]
+    }
+  ]
+}
