@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from 'react';
+import type { ComponentType, ReactNode, Ref } from 'react';
 import type { PersonalBoardItem } from '../personal-board-contract';
 import { DeliveryActivities, DeliveryProgressView } from './DeliveryProgressView';
 import { formatDeskTime, textOrUnknown } from './local-desk-model';
@@ -144,6 +144,7 @@ export type BoardDetailViewProps = {
   onOpenThread: (sessionId: string) => void;
   onOpenWork?: (sessionId: string, token: string) => void;
   onOpenReport?: (id: string) => void;
+  candidateActions?: ComponentType<{ sessionId: string; messageId: string }>;
   onOpenFile: (sourceId: string, path: string, version: string, name: string) => void;
   onCloseSnapshot: () => void;
   onRetry: () => void;
@@ -162,6 +163,7 @@ export function BoardDetailView({
   onOpenThread,
   onOpenWork,
   onOpenReport,
+  candidateActions: CandidateActions,
   onOpenFile,
   onCloseSnapshot,
   onRetry,
@@ -170,6 +172,11 @@ export function BoardDetailView({
   const item = data?.item;
   const phaseLabel = item ? phaseRowLabel(item) : undefined;
   const executions = data ? sortExecutions(data.executions) : [];
+  const candidates = status === 'ready' && onOpenWork && CandidateActions
+    ? executions.flatMap(run => run.workToken && run.candidates
+      ? run.candidates.map(receipt => ({run, receipt})) : [])
+      .sort((left,right) => right.receipt.at - left.receipt.at).slice(0,8)
+    : [];
   return (
     <section className="pi-board-detail" aria-label="任务详情">
       <div className="pi-board-nav">
@@ -278,6 +285,28 @@ export function BoardDetailView({
                 })}
               </ul>
             </section>
+          )}
+          {CandidateActions && candidates.length > 0 && (
+            <details key={item.id} className="pi-board-candidates">
+              <summary>保留的项目改动</summary>
+              <p>按分工选择回执，核对候选与当前项目的差异。写回后仍需复验，原交付记录不变。</p>
+              <ol>
+                {candidates.map(({run, receipt}, index) => {
+                  const label = '回执 ' + (index + 1) + ' · ' + run.title;
+                  return (
+                    <li key={JSON.stringify([run.taskId,run.sessionId,run.workToken,receipt.messageId,receipt.at])}>
+                      <div className="pi-board-candidate" role="group" aria-label={label}>
+                        <div>
+                          <strong>{label}</strong>
+                          <span>{formatDeskTime(receipt.at)} · {receipt.state === 'conflict' ? '写回冲突' : '已保留候选'} · {receipt.count} 项改动</span>
+                        </div>
+                        <CandidateActions sessionId={run.sessionId} messageId={receipt.messageId} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            </details>
           )}
           <section className="pi-board-block" aria-label="执行会话">
             <h3>

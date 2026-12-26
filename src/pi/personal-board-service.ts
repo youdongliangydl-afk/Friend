@@ -32,6 +32,7 @@ export type PersonalBoardHost = {
   snapshot(): BoardSnapshot;
   messages(id: string): readonly Message[];
   checkWorkProject?(task: Task): boolean;
+  candidates?(link: WorkExecutionLink, matterId: string, runId: string): PersonalExecution['candidates'];
   activities?(owner: string, itemId: string): PersonalBoardActivity[];
   refreshReceipts?(owner: string): void;
   archiveText?(sessionId: string, version: string, path: string): { text: string; truncated: boolean } | undefined;
@@ -320,7 +321,23 @@ export class PersonalBoardService {
           item: found.item,
           goal: found.goal,
           summary: found.summary,
-          executions: found.executions.map((entry) => entry.value),
+          executions: found.executions.map(({ value }) => {
+            const link = links.get(value.sessionId);
+            if (!this.host.candidates || !link || link.taskId !== value.taskId || link.token !== value.workToken)
+              return value;
+            const tasks = snapshot.tasks.filter(t => t.id === link.taskId || t.sessionId === link.sessionId);
+            const task = tasks[0];
+            if (tasks.length !== 1 || task.matterId !== found.item.id || !task.currentRunId ||
+                task.pending.length || task.needsVerification || task.reviewInterrupted || task.terminalRestriction ||
+                !['review', 'done', 'failed', 'stopped'].includes(task.status)) return value;
+            try {
+              const candidates = this.host.candidates(link, found.item.id, task.currentRunId);
+              return candidates?.length ? { ...value, candidates } : value;
+            } catch {
+              // Missing or revoked Work evidence cannot make the rest of this detail unreadable.
+              return value;
+            }
+          }),
           ...(reports.length && { reports }),
         };
       }

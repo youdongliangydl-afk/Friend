@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -821,4 +822,72 @@ test('uncertain local simulation offers readback or ending the wait, never anoth
   assert.match(html, /不会重发/);
   assert.doesNotMatch(html, /提交决定|拒绝|private-token/);
   assert.doesNotMatch(render({ ...card, canStopChecking: false }), /结束等待/);
+});
+
+test('Personal candidate references require a Work link and an unambiguous, supported receipt', () => {
+  const valid = {messageId:'receipt-1',state:'retained',count:4,at:100};
+  const parse = (candidates: unknown, workToken: unknown = 'grant') =>
+    parseDetail({...detail(),executions:[{...execution({sessionId:'source'}),workToken,candidates}]})!.detail.executions[0];
+  assert.deepEqual(parse([{...valid, path:'/private/restore',body:'hidden',sessionId:'another'}]).candidates,[valid]);
+  for (const candidates of [null,{},[],[null,1,'invalid'],[valid,{...valid,count:2}],
+    ...[{messageId:''},{messageId:'../untrusted'},{messageId:'a\\b'}, {state:'integrated'}, {state:'unknown'},
+      {count:0},{count:1.2},{at:Infinity},{at:0},{at:Number.MAX_SAFE_INTEGER}].map(change=>[{...valid,...change}])]) {
+    const run = parse(candidates);
+    assert.equal(run.sessionId,'source');
+    assert.equal(run.candidates,undefined);
+  }
+  for (const token of ['',null,'bad token',{}]) assert.equal(parse([valid],token).candidates,undefined);
+  const many = Array.from({length:10},(_,i) => ({...valid,messageId:'m'+i,at:i+1}));
+  assert.deepEqual(parse(many).candidates?.map(c=>c.at),[10,9,8,7,6,5,4,3]);
+});
+
+test('Personal detail offers a collapsed, optional project review, independent of reports and decisions', async () => {
+  const styles = registerHooks({
+    load(url,context,next) {
+      return url.endsWith('.css') ? {format:'module',source:'',shortCircuit:true} : next(url,context);
+    },
+  });
+  const { PersonalCandidateActions } = await import('../src/pi/renderer/PersonalTaskBoard')
+    .finally(() => styles.deregister());
+  const receipt = {messageId:'private-message',state:'conflict',count:2,at:1700000000000};
+  const source = {
+    ...execution({sessionId:'private-source',title:'准备 <PDF>',statusLabel:'执行失败'}),workToken:'private-grant',
+    candidates:[{...receipt,recovery:'/private/restore',text:'hidden source'}],
+  };
+  const check = {
+    ...execution({sessionId:'private-check',title:'独立复核',statusLabel:'已停止'}),workToken:'private-other',
+    candidates:[{...receipt,state:'retained',at:receipt.at+1,count:3}],
+  };
+  const selected: string[][] = [];
+  const render = (executions: unknown[], allowWork = true) => {
+    const data = parseDetail({...detail(), executions})!.detail;
+    return renderToStaticMarkup(createElement(BoardDetailView,{
+      status:'ready',refreshing:false,dropped:0,message:'',data,
+      onBack:()=>{},onOpenThread:()=>{},onOpenFile:()=>{},onCloseSnapshot:()=>{},onRetry:()=>{},
+      onOpenWork:allowWork ? () => {} : undefined,
+      candidateActions:({sessionId,messageId}) => {
+        selected.push([sessionId,messageId]);
+        return createElement(PersonalCandidateActions,{sessionId,messageId});
+      },
+    }));
+  };
+  const html = render([source,check]);
+  assert.match(html,/<details class="pi-board-candidates"><summary>保留的项目改动<\/summary>/);
+  assert.match(html,/回执 1 · 独立复核[\s\S]*已保留候选 · 3 项改动[\s\S]*回执 2 · 准备 &lt;PDF&gt;[\s\S]*写回冲突 · 2 项改动/);
+  assert.match(html,/写回后仍需复验，原交付记录不变/);
+  assert.equal((html.match(/核对处理进度/g) ?? []).length,2);
+  assert.deepEqual(selected,[['private-check','private-message'],['private-source','private-message']]);
+  assert.doesNotMatch(html,/private-|hidden source|\/private\/|待我处理|确认合并|确认保存副本|<dialog|刷新核对|继续审阅|复验请求追加|交付汇报|可见成果/);
+  selected.length=0;
+  for (const empty of [render([source],false),render([{...source,workToken:undefined}]),
+    render([{...source,candidates:[]}]),render([{...source,candidates:[{...receipt,state:'integrated'}]}])]) {
+    assert.doesNotMatch(empty,/保留的项目改动|核对处理进度/);
+    assert.match(empty,/查看执行会话/);
+  }
+  assert.deepEqual(selected,[]);
+  const many = Array.from({length:8},(_,i)=>({...receipt,messageId:'old-'+i,at:receipt.at-i}));
+  render([{...source,candidates:many},check]);
+  assert.equal(selected.length,8);
+  assert.deepEqual(selected[0],['private-check','private-message']);
+  assert.deepEqual(selected.at(-1),['private-source','old-6']);
 });

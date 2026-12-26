@@ -5,13 +5,15 @@ import { setImmediate } from 'node:timers/promises';
 import { WorkspaceFiles } from '../tools/files';
 import { ProjectTestRunner } from '../tools/project-test';
 import { shellRisk } from '../tools/shell';
-import { inspectProjectResolutions } from '../tools/project-integration';
+import { inspectProjectResolutions, retainedProjectChangeInTurn, type ProjectChangeReceipt } from '../tools/project-integration';
 import { applyProjectCandidate, reviewProjectCandidate, type ProjectCandidateBinding } from '../tools/project-candidate';
 import { active } from './catalog';
+import type { PersonalExecution, WorkExecutionLink } from './personal-board-contract';
 import type { PiHost } from './host';
 import type { CandidateProgress, ProjectCandidateRequest } from './project-candidate-contract';
 import { safeReadTargetPath, type Message, type Session } from './shared';
 
+const validId = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 256 && !/[/\\\x00-\x1f]/u.test(v);
 function validName(value: unknown): value is string {
   return safeReadTargetPath(value) && value.length <= 1024 && !value.includes('\\') &&
     value.split('/').every(part => part && part !== '.');
@@ -19,9 +21,8 @@ function validName(value: unknown): value is string {
 function request(raw: unknown): ProjectCandidateRequest {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     const r = raw as ProjectCandidateRequest;
-    const id = (v: unknown) => typeof v === 'string' && !!v.trim() && v.length <= 256 && !/[/\\\x00-\x1f]/u.test(v);
     const count = Object.keys(r).length;
-    if (id(r.sessionId) && id(r.messageId)) {
+    if (validId(r.sessionId) && validId(r.messageId)) {
       if (r.op === 'inspect') {
         if (count === 3) return r;
         throw Error('只能核对原执行记录。');
@@ -95,6 +96,15 @@ async function inspect(binding: ProjectCandidateBinding, messages: Message[], so
     test: incomplete ? 'unconfirmed' : latestTest(messages, source, snapshot.version, latest) };
 }
 
+function candidateReceipt(m: Message, inspect: boolean) {
+  const receipt = m.projectChange;
+  if (m.role !== 'tool' || m.running || m.priorWorkspace ||
+      !['run_shell','run_tests','read_job','stop_job'].includes(m.tool ?? '') ||
+      !receipt?.recoveryRecord || (!['retained','conflict'].includes(receipt.status) &&
+        !(inspect && receipt.status === 'integrated' && receipt.integratedVersion))) return;
+  return receipt;
+}
+
 /** The renderer supplies references only. Each confirmation is single use and scoped to a live Work task. */
 export class ProjectCandidateService {
   private readonly previews = new Map<string, { key: string; revision: string; merge: boolean }>();
@@ -104,26 +114,76 @@ export class ProjectCandidateService {
     private readonly authority: (session: Session, paths: readonly string[]) => string | undefined,
   ) {}
 
+  private authorizedSession(sessionId: string, paths: readonly string[]) {
+    const s = this.host.catalog.sessions.get(sessionId);
+    if (!s || s.kind !== 'task' || !s.taskId || s.archived || s.takeover || s.temporary !== false ||
+        s.parentId || s.workMode === 'plan' || s.readFiles || active(s) ||
+        this.host.pending(s.id).length || this.host.catalog.queue(s.id).length) return;
+    const grant = this.authority(s,paths);
+    if (!grant) return;
+    return { s, grant };
+  }
+
+  private pathsAuthorized(session: Session, receipt: ProjectChangeReceipt, grant: string) {
+    return this.authority(session, receipt.changes.map(item => item.path)) === grant;
+  }
+
+  /** Host-only detail projection. No renderer-supplied message, path or recovery location. */
+  forExecution(link: WorkExecutionLink,
+    scope: (messages: Message[]) => { since: number; messages: Message[] } | undefined,
+  ): NonNullable<PersonalExecution['candidates']> {
+    const gate = validId(link.sessionId) && this.authorizedSession(link.sessionId, []);
+    if (!gate || gate.s.taskId !== link.taskId) return [];
+    const { s, grant } = gate;
+    const messages = this.host.view(s.id).messages;
+    if (!messages.some(m => m.projectChange?.recoveryRecord &&
+        (m.projectChange.status === 'conflict' || m.projectChange.status === 'retained'))) return [];
+    const current = scope(messages);
+    if (!current || !Number.isSafeInteger(current.since) || current.since <= 0) return [];
+    const ids = new Set<string>(), duplicates = new Set<string>();
+    const included = new Set(current.messages);
+    const seen = new Set<string>();
+    for (const message of messages) {
+      if (ids.has(message.id)) duplicates.add(message.id);
+      ids.add(message.id);
+      const record = message.projectChange?.recoveryRecord;
+      if (record && !included.has(message)) seen.add(record);
+    }
+    const result: NonNullable<PersonalExecution['candidates']> = [];
+    const execution = { recoveryRoot: join(realpathSync.native(this.host.root), 'project-recovery', s.id) };
+    const recent = current.messages.filter(m => m.projectChange?.recoveryRecord).reverse().sort((a, b) => b.at - a.at);
+    for (const m of recent) {
+      const receipt = candidateReceipt(m, true);
+      if (!ids.has(m.id) || !receipt?.recoveryRecord || seen.has(receipt.recoveryRecord) ||
+          (receipt.status !== 'conflict' && receipt.status !== 'retained') ||
+          !validId(m.id) || m.entryId !== m.id || !m.callId || duplicates.has(m.id) ||
+          !Number.isSafeInteger(m.at) || m.at < current.since || m.outcome === 'unknown' ||
+          !Array.isArray(receipt.changes) || !receipt.changes.every(item => validName(item?.path))) continue;
+      seen.add(receipt.recoveryRecord);
+      try {
+        if (!this.pathsAuthorized(s, receipt, grant) || !retainedProjectChangeInTurn(execution, s.workspace, receipt, current.since, m.at))
+          continue;
+      } catch { continue; } // Missing, stale or inaccessible recovery data.
+      result.push({ messageId: m.id, state: receipt.status, count: receipt.totalChanges, at: m.at });
+      if (result.length === 8) break;
+    }
+    return result;
+  }
+
   handle(raw: unknown) {
     const r = request(raw);
     const paths = r.op === 'inspect' ? [] : r.op === 'apply' && r.action === 'save-copy' ? [r.path,r.destination] : [r.path];
     const resolve = () => {
-      const s = this.host.catalog.sessions.get(r.sessionId);
-      if (!s || s.kind !== 'task' || !s.taskId || s.archived || s.takeover || s.temporary !== false ||
-          s.parentId || s.workMode === 'plan' || s.readFiles || active(s) ||
-          this.host.pending(s.id).length || this.host.catalog.queue(s.id).length) return;
-      const grant = this.authority(s,paths);
-      if (!grant) return;
+      const gate = this.authorizedSession(r.sessionId, paths);
+      if (!gate) return;
+      const { s, grant } = gate;
       const messages = this.host.view(s.id).messages;
       const matches = messages.filter(m => m.id === r.messageId);
+      if (matches.length !== 1) return;
       const m = matches[0];
-      const receipt = m?.projectChange;
-      if (matches.length !== 1 || m.role !== 'tool' || m.running || m.priorWorkspace ||
-          !['run_shell','run_tests','read_job','stop_job'].includes(m.tool ?? '') ||
-          !receipt?.recoveryRecord || (!['retained','conflict'].includes(receipt.status) &&
-            !(r.op === 'inspect' && receipt.status === 'integrated' && receipt.integratedVersion)) ||
-          (r.op !== 'inspect' && !receipt.changes.some(item => item.path === r.path && item.after))) return;
-      if (r.op === 'inspect' && this.authority(s,receipt.changes.map(item => item.path)) !== grant) return;
+      const receipt = candidateReceipt(m, r.op === 'inspect');
+      if (!receipt || (r.op !== 'inspect' && !receipt.changes.some(item => item.path === r.path && item.after))) return;
+      if (r.op === 'inspect' && !this.pathsAuthorized(s, receipt, grant)) return;
       const key = JSON.stringify([s.id,s.taskId,s.workspace,s.updated,grant,m.id,receipt.recoveryRecord,paths[0]]);
       return { key, receipt, workspace: s.workspace, messages, source: m,
         authorized: (targets: string[]) => this.authority(s,targets) === grant };

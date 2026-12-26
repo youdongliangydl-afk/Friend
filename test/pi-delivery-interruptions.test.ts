@@ -198,6 +198,7 @@ function fixture(t: TestContext) {
     return { docs, check };
   }
   return { base, workspace, call, host, manager, owner, workflow, records, request, create, paired, adopt, tool, input, send, consume, finish,
+    coordinatorSnapshot: () => coordinator.snapshot(),
     receive, runner, addTool, artifact, inspect, approve, reject, reports, reviewWake, ordinaryPair };
 }
 
@@ -3463,4 +3464,126 @@ test('recovering a matter question cannot substitute another conversation refere
   assert.equal(card.allowSupplement,false);
   await assert.rejects(service.resolve(id,card.id,card.token,{kind:'supplement',text:'十人'}));
   assert.equal(f.input(id).id,original.id);
+});
+
+for (const origin of ['builder', 'checker']) test(
+  'Personal candidate detail binds a failed narrowed delivery without replay · change in ' + origin, async t => {
+  const f = fixture(t);
+  const { ProjectCandidateService } = await import('../src/pi/project-candidate-service');
+  const { executeProject } = await import('../src/tools/project-integration');
+  const { builder, checker } = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  const store = new LocalReviewStore(f.host.root);
+  const requests: string[] = [];
+  const candidates = new ProjectCandidateService(f.host, (session, paths): string | undefined => {
+    if (!board.workExecutions().some(link => link.sessionId === session.id && link.taskId === session.taskId)) return;
+    return f.manager.candidateAuthority(session, paths);
+  });
+  const board: PersonalBoardService = new PersonalBoardService(store, {
+    snapshot: () => f.coordinatorSnapshot(),
+    enabled: () => f.manager.assistantEnabled,
+    messages: () => assert.fail('no thread read'),
+    checkWorkProject: task => f.manager.projectParticipationCurrent(task.id),
+    candidates: (link, matter, run) => {
+      requests.push(link.taskId);
+      return candidates.forExecution(link, messages => f.manager.candidateMessages(link, matter, run, messages));
+    },
+  });
+  const ownerId = f.owner.id, itemId = builder.matterId;
+  const detail = () => board.handle({ op:'detail', ownerId, itemId });
+  const projected = () => detail().executions.find(item => item.taskId === builder.id)?.candidates;
+  const addConflict = async (task: Assignment) => {
+    const recoveryRoot = join(f.host.root, 'project-recovery', task.sessionId);
+    const { change } = await executeProject({ recoveryRoot }, f.workspace, new AbortController().signal, async ({ draft }) => {
+      rmSync(join(draft, 'existing.txt'));
+      rmSync(join(draft, 'kept.txt'));
+      writeFileSync(join(draft, 'proposal.txt'), 'PRIVATE CANDIDATE');
+      return true;
+    }, result => result);
+    assert.equal(change.status, 'conflict');
+    const id = randomUUID(), at = Date.now();
+    f.addTool(task, { id, entryId: id, tool:'run_shell', at, projectChange:change, error:true, outcome:'conflict' });
+    return { id, at, change };
+  };
+  writeFileSync(join(f.workspace, 'existing.txt'), 'unchanged');
+  writeFileSync(join(f.workspace, 'kept.txt'), 'unchanged');
+  writeFileSync(join(f.workspace, 'proposal.txt'), 'base');
+  await addConflict(builder);
+  const [sender, peer] = origin === 'builder' ? [builder, checker] : [checker, builder];
+  f.consume(sender.sessionId, f.send(sender.sessionId, '这版只做 PDF'));
+  f.adopt(sender, ['PDF'], 2);
+  f.consume(peer.sessionId);
+  f.adopt(peer, ['PDF'], 2);
+  const current = await addConflict(builder);
+  await addConflict(checker);
+  assert.equal(projected(), undefined);
+  assert.deepEqual(requests, []);
+  f.finish(builder.sessionId);
+  f.finish(checker.sessionId);
+  f.reviewWake();
+  await f.reject(builder, '未集成候选。');
+  await f.reject(checker, '没有可验证的交付。');
+  f.finish(f.owner.id);
+  f.manager.reconcileDeliveries();
+  assert.equal(builder.status, 'failed');
+  assert.equal(f.workflow.row(builder)?.members.find(m => m.taskId === builder.id)?.state, 'adopted');
+  const original = structuredClone(f.reports());
+  assert.equal(original.length, 1);
+  const commands = () => f.host.catalog.db.prepare('SELECT COUNT(*) AS n FROM commands').get()?.n;
+  const before = commands();
+  assert.equal(board.handle({ op:'decisionCount', ownerId }).count, 0);
+  board.handle({ op:'list', ownerId });
+  board.workExecutions();
+  assert.throws(() => board.handle({ op:'detail', ownerId:'other', itemId }));
+  assert.throws(() => board.handle({ op:'detail', ownerId, itemId:'elsewhere' }));
+  assert.deepEqual(requests, []);
+  const expected = [{ messageId: current.id, state:'conflict', count:3, at:current.at }];
+  assert.deepEqual(projected(), expected);
+  assert.equal(detail().executions.find(item => item.taskId === checker.id)?.candidates, undefined);
+  assert.doesNotMatch(JSON.stringify(projected()), /PRIVATE|existing|proposal|project-recovery|journal|workspace/);
+  const progress = await candidates.handle({ op:'inspect', sessionId:builder.sessionId, messageId:current.id });
+  assert.ok('files' in progress && progress.files.length === 3);
+  assert.equal(readFileSync(join(f.workspace, 'existing.txt'),'utf8'), 'unchanged');
+  assert.equal(readFileSync(join(f.workspace, 'kept.txt'),'utf8'), 'unchanged');
+  assert.equal(readFileSync(join(f.workspace, 'proposal.txt'),'utf8'), 'base');
+  const request = { sessionId:builder.sessionId, messageId:current.id, path:'proposal.txt' };
+  const preview = candidates.handle({ ...request, op:'review' });
+  assert.ok('revision' in preview && preview.state === 'mergeable');
+  const confirmation = { ...request, op:'apply', action:'save-copy', destination:'copy.txt', revision:preview.revision };
+  candidates.handle(confirmation);
+  assert.throws(() => candidates.handle(confirmation), /已失效/);
+  assert.equal(readFileSync(join(f.workspace, 'copy.txt'),'utf8'), 'PRIVATE CANDIDATE');
+  assert.equal(readFileSync(join(f.workspace, 'proposal.txt'),'utf8'), 'base');
+  assert.equal(builder.status, 'failed');
+  assert.equal(board.handle({ op:'decisionCount', ownerId }).count, 0);
+  assert.equal(commands(), before);
+  assert.deepEqual(f.reports(), original);
+  const member = f.workflow.row(builder)!.members.find(m => m.taskId === builder.id)!;
+  const entry = member.entryId;
+  const link = board.workExecutions().find(item => item.taskId === builder.id)!;
+  const messages = f.host.view(builder.sessionId).messages;
+  const scope = (patch: Partial<typeof link>, id=itemId, run=builder.current!) =>
+    f.manager.candidateMessages({ ...link, ...patch }, id, run, messages);
+  assert.equal(scope({ token:'old' }), undefined);
+  assert.equal(scope({ ownerId:'other' }), undefined);
+  assert.equal(scope({}, 'other-matter'), undefined);
+  assert.equal(scope({}, itemId, 'earlier-run'), undefined);
+  const previous = member.commandId;
+  member.commandId = 'unconfirmed';
+  assert.equal(projected(), undefined);
+  member.commandId = previous;
+  member.entryId = randomUUID();
+  assert.equal(projected(), undefined);
+  member.entryId = entry;
+  builder.runNoTerminal = true;
+  assert.equal(projected(), undefined);
+  builder.runNoTerminal = undefined;
+  builder.replyOnly = true;
+  assert.equal(projected(), undefined);
+  builder.replyOnly = undefined;
+  assert.deepEqual(projected(), expected);
+  store.exclude(ownerId, builder.sessionId, true);
+  assert.throws(detail);
+  assert.throws(() => candidates.handle({ op:'inspect', sessionId:builder.sessionId, messageId:current.id }));
 });

@@ -35,6 +35,7 @@ import { active, type QuotaProcessingBinding, type StoredSession } from './catal
 import { PiHost, textError, type HostExtension } from './host';
 import { managerInstructionsFor, managementTools } from './management-tools';
 import type { ObservedProjectPage } from './local-desk-contract';
+import type { WorkExecutionLink } from './personal-board-contract';
 import type { PersonalDecisionService } from './personal-decision-service';
 import {
   recoveryReviewTools, reviewAdmissionFailure, reviewInterruptionText, wasReviewTransportFailure,
@@ -4179,6 +4180,43 @@ export class Manager implements HostExtension {
   }
   coordinated(s: Session) {
     return !!s.taskId && !!this.records.get(s.taskId)?.deliveryId && !s.takeover;
+  }
+  /** Personal only lists the last committed instruction in this settled execution.
+   * A Work link alone cannot attribute an earlier command to the current delegation. */
+  candidateMessages(link: WorkExecutionLink, matterId: string, runId: string, messages: Message[]) {
+    const t = this.records.get(link.taskId);
+    const s = this.host.catalog.sessions.get(link.sessionId);
+    if (!s || !t || link.ownerId !== this.id || t.matterId !== matterId || t.current !== runId ||
+        t.sessionId !== s.id || s.taskId !== t.id || s.workspace !== t.workspace ||
+        t.projectParticipation?.ownerId !== link.ownerId || t.projectParticipation.token !== link.token ||
+        !['review','done','failed','stopped'].includes(t.status) || !['idle','failed'].includes(s.status) ||
+        this.terminalBlocked(s) || this.uncertain(t) || s.quota || t.reviewInterruption ||
+        !this.projectAccess?.permitted(link.ownerId,t.workspace) || this.decisionTargetExcluded?.(link.ownerId,s.id) ||
+        t.settledEvidence !== JSON.stringify([runId, s.status, messages.at(-1)?.id, false]) ||
+        (t.startEntry ? messages.filter(m => m.id === t.startEntry).length !== 1 : t.runs.length !== 1)) return;
+    const runs = t.runs.filter(run => run.id === runId);
+    const run = runs[0];
+    if (runs.length !== 1 || run.sessionId !== s.id || run.status !== t.status ||
+        !run.delegationId || run.delegationId !== t.delegationId) return;
+    const current = this.currentMessages(t, messages);
+    const start = current.findLastIndex(m => m.role === 'user');
+    const input = current[start];
+    if (!input || input.entryId !== input.id || !input.id || input.at < run.at ||
+        messages.filter(m => m.id === input.id).length !== 1 ||
+        current.some(m => m.running || m.priorWorkspace || m.outcome === 'unknown' || m.projectChange?.status === 'unknown')) return;
+    const receipts = this.db.prepare(`
+      SELECT r.request_id FROM pi_input_receipts r
+      JOIN commands c ON c.id=r.request_id AND c.sid=r.sid AND c.state='consumed'
+      WHERE r.sid=? AND r.entry_id=?
+    `).all(s.id, input.id);
+    if (receipts.length !== 1) return;
+    if (t.deliveryId) {
+      const row = this.workflow.row(t);
+      const member = row?.members.find(m => m.taskId === t.id);
+      if (!row || row.delegationId !== t.delegationId || !member || member.role !== 'build' || member.state !== 'adopted' ||
+          member.runId !== runId || member.entryId !== input.id || member.commandId !== receipts[0].request_id) return;
+    }
+    return { since: input.at, messages: current.slice(start + 1) };
   }
   /** The user explicitly chooses a retained file. This grants no new worker command or review. */
   candidateAuthority(s: Session, paths: readonly string[]): string | undefined {

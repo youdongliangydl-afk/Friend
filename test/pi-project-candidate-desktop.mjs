@@ -1,9 +1,10 @@
 // Local SSE fixture supplies model replies. The application runs the managed shell,
-// retains its real conflicting candidate, and handles both confirmed writes.
+// retains its real candidate, then reviews it from Work and Personal across a restart.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { deferred, eventually, fixture, isolatedApp, lastUser, repo, tool, toolNames, toolText } from './pi-desktop-fixture.mjs';
 
 const output = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo, 'output', 'playwright'), 'project-candidate');
@@ -36,7 +37,27 @@ const model = await fixture((body) => {
   const prompt = lastUser(body);
   const last = body.messages.at(-1);
   if (toolNames(body).includes('task_create')) {
-    if (prompt.includes('[Friend 任务事件]')) return '此执行的保留候选需要本人对照。';
+    const marker = '[Friend 任务事件]';
+    if (prompt.includes(marker)) {
+      // An abandoned review is not a settled, openable result. Record the real
+      // conflict as a failed delivery before the user reviews it in either UI.
+      const events = JSON.parse(prompt.slice(prompt.indexOf(marker) + marker.length).trim());
+      const review = events.find(event => event.eventKind === 'review');
+      if (!review) return '已核对当前状态。';
+      if (last.role !== 'tool') return tool('task_inspect', { taskId: review.taskId }, 'inspect_conflict');
+      const inspected = JSON.parse(toolText(body).at(-1));
+      if (last.tool_call_id === 'inspect_conflict') {
+        assert.equal(inspected.status, 'review');
+        assert.equal(inspected.taskId, review.taskId);
+        assert.ok(inspected.runId);
+        return tool('task_review', {
+          taskId: review.taskId, runId: inspected.runId, verdict: 'failed', summary: completion,
+        }, 'reject_conflict');
+      }
+      assert.equal(last.tool_call_id, 'reject_conflict');
+      assert.equal(inspected.status, 'failed');
+      return '此执行的保留候选需要本人对照。';
+    }
     assert.ok(prompt.includes(matter) || prompt.includes(goal), 'unexpected assistant request');
     if (last.role !== 'tool') {
       return tool('task_create', { title, goal, projectIndex: 1, agentMode: 'standard' }, 'create_candidate_work');
@@ -78,6 +99,179 @@ async function expand(details) {
   if (!await details.evaluate((element) => element.open)) await details.locator(':scope > summary').click();
 }
 
+// Compare persisted approvals and commands, including ones that settled
+// between snapshots, without reading message bodies or approving any action.
+function recordedActions(owner, sessionId) {
+  const db = new DatabaseSync(join(client.data, 'friend-pi.sqlite'), { readOnly: true });
+  try {
+    const rows = sql => db.prepare(sql).all(owner, sessionId);
+    return {
+      approvals: rows('SELECT id, sid, actor, tool, approved FROM decisions WHERE sid IN (?, ?) ORDER BY id'),
+      commands: rows('SELECT id, sid, state FROM commands WHERE sid IN (?, ?) ORDER BY id'),
+    };
+  } finally {
+    db.close();
+  }
+}
+
+// Use the same receipt from Work. The board reads through its real IPC.
+async function checkPersonalCandidate({ owner, projectId, assignment, receipt, recovery, workVersion }) {
+  const { sessionId, matterId: itemId } = assignment;
+  const board = (request) => page.evaluate(arg => window.friendPi.personalTasks(arg), { ownerId: owner, ...request });
+  const candidate = (request) => page.evaluate(arg => window.friendPi.projectCandidate(arg), request);
+  const destination = 'reports/monthly-personal.txt';
+  const file = path => join(client.workspace, path);
+  const unchanged = [overlap.path, disjoint.path, copyPath].map(path => {
+    const { dev, ino, mtimeNs } = statSync(file(path), { bigint: true });
+    return { path, dev, ino, mtimeNs };
+  });
+  const checkFiles = (saved) => {
+    for (const { path, dev, ino, mtimeNs } of unchanged) {
+      const stat = statSync(file(path), { bigint: true });
+      assert.deepEqual([stat.dev, stat.ino, stat.mtimeNs], [dev, ino, mtimeNs], 'unexpected rewrite of ' + path);
+    }
+    assert.equal(existsSync(file('monthly-personal.txt')), false);
+    assert.equal(readFileSync(file(overlap.path), 'utf8'), overlap.user);
+    assert.equal(readFileSync(file(disjoint.path), 'utf8'), disjoint.merged);
+    assert.equal(readFileSync(file(copyPath), 'utf8'), overlap.candidate);
+    assert.equal(existsSync(file(destination)), saved);
+    if (saved) assert.equal(readFileSync(file(destination), 'utf8'), overlap.candidate);
+    assert.equal(existsSync(file('test-was-executed.txt')), false);
+    assert.equal(sha(readFileSync(join(recovery, 'journal.json'))), receipt.projectChange.recoveryRecord);
+    for (const item of inputs) assert.equal(readFileSync(join(recovery, 'draft', item.path), 'utf8'), item.candidate);
+  };
+  async function readState() {
+    const [detail, decisions, work, personal, state] = await Promise.all([
+      board({ op: 'detail', itemId }), board({ op: 'decisionCount' }), view(sessionId), view(owner), snapshot(),
+    ]);
+    const execution = detail.executions.find(row => row.taskId === assignment.id && row.sessionId === sessionId);
+    assert.ok(execution?.workToken, 'candidate must be associated with an openable Work execution');
+    const source = work.messages.find(m => m.id === receipt.id);
+    assert.equal(source?.projectChange?.recoveryRecord, receipt.projectChange.recoveryRecord);
+    assert.deepEqual(execution.candidates, [{
+      messageId: source.id, state: 'conflict', count: 2, at: source.at,
+    }], 'detail should contain only the source reference, status, count and time');
+    const detailText = JSON.stringify(detail);
+    assert.ok(!detailText.includes(recovery), 'absolute recovery path leaked into task detail');
+    for (const item of inputs) {
+      assert.ok(!detailText.includes(item.candidate.trim().split('\n').at(-1)), 'candidate text leaked into detail');
+    }
+    const task = state.tasks.find(row => row.id === assignment.id);
+    assert.equal(task.sessionId, sessionId);
+    assert.equal(work.session.status, 'idle');
+    assert.deepEqual(work.pending, []);
+    assert.deepEqual(work.queue, []);
+    const messages = v => v.messages.map(m => [m.id, m.role, m.tool, sha(m.text)]);
+    return {
+      ...recordedActions(owner, sessionId),
+      decisions: decisions.count, requests: model.requests.length, permission: work.session.permission,
+      taskCount: state.tasks.length, status: task.status, runId: task.currentRunId,
+      runs: task.runs.map(run => [run.id, run.status]), reports: detail.reports ?? [],
+      work: messages(work), personal: messages(personal), title: detail.item.title, executionTitle: execution.title,
+    };
+  }
+
+  checkFiles(false);
+  const before = await readState();
+  assert.equal(before.decisions, 0);
+  assert.ok(before.commands.some(row => row.sid === sessionId && row.state === 'consumed'));
+  assert.equal(before.status, 'failed');
+  assert.deepEqual(before.reports.map(r => [r.id, r.outcome]), [[proof.receipt.reportId, 'failed']]);
+  assert.equal(before.runId, proof.receipt.failedRunId);
+  assert.ok(before.personal.some(([id, , , digest]) => id === proof.receipt.reportId && digest === proof.receipt.reportTextSha256),
+    'the failed report should survive Work review and restart');
+  await assert.rejects(() => candidate({ op: 'inspect', sessionId: projectId, messageId: receipt.id }),
+    /授权|失效/u, 'a different session in the same directory must not open this receipt');
+  await assert.rejects(() => candidate({ op: 'inspect', sessionId, messageId: receipt.id, path: overlap.path }),
+    /原执行记录|文件/u, 'inspection must derive its paths from the original receipt');
+  page.on('dialog', dialog => {
+    proof.errors.push('Unexpected dialog during Personal review: ' + dialog.type());
+    void dialog.dismiss().catch(error => proof.errors.push(String(error)));
+  });
+  await button('Personal Agent').click();
+  await button('任务面板').click();
+  const detail = page.getByRole('region', { name: '任务详情', exact: true });
+  const trigger = detail.locator('summary').filter({ hasText: /^保留的项目改动$/u });
+  const progress = detail.locator('section[aria-label="候选处理进度"]');
+  async function openDetail() {
+    await button('查看任务详情：' + before.title).click();
+    await trigger.waitFor();
+    assert.equal(await trigger.evaluate(el => el.closest('details').open), false);
+    assert.equal(await progress.count(), 0, 'no comparison should be mounted before expansion');
+    assert.ok(!(await detail.textContent()).includes(recovery));
+    await trigger.click();
+    const reference = detail.getByRole('group', { name: '回执 1 · ' + before.executionTitle, exact: true });
+    await reference.getByText(/写回冲突 · 2 项改动/u).waitFor();
+    assert.equal(await progress.count(), 0);
+    await reference.getByRole('button', { name: '核对处理进度', exact: true }).click();
+    await progress.getByText('1 项待核对', { exact: true }).waitFor();
+    assert.equal(await progress.getByRole('button', { name: /追加到草稿/u }).count(), 0);
+    assert.match(await progress.textContent(), /选择「在 Work 打开」进行复验/);
+    assert.doesNotMatch(await progress.textContent(), /在本会话用 run_tests/);
+    assert.equal(await progress.getByRole('button', { name: /继续审阅/u }).count(), 1);
+    assert.ok((await progress.textContent()).includes(copyPath));
+    return progress.locator('code[title]').first().getAttribute('title');
+  }
+  assert.equal(await openDetail(), workVersion);
+  assert.deepEqual(await readState(), before);
+  await progress.scrollIntoViewIfNeeded();
+  await capture('05-Personal候选进度');
+  await progress.getByRole('button', { name: '继续审阅 ' + overlap.path, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '审阅保留的文件改动', exact: true });
+  const action = name => dialog.getByRole('button', { name, exact: true });
+  async function checkReview() {
+    await dialog.getByText(/检测到冲突/u).waitFor();
+    assert.equal(await dialog.locator('pre[aria-label="当前项目文件内容"]').textContent(), overlap.user);
+    assert.equal(await dialog.locator('pre[aria-label="保留候选内容"]').textContent(), overlap.candidate);
+    assert.equal(await action('预览合并…').count(), 0);
+    checkFiles(false);
+  }
+  await checkReview();
+  await capture('06-Personal冲突对照');
+  await action('另存副本…').click();
+  const name = dialog.getByRole('textbox', { name: '副本文件名', exact: true });
+  await name.fill('../monthly-personal.txt');
+  assert.ok(await action('确认保存副本').isDisabled());
+  await name.fill('monthly-candidate.txt');
+  await action('确认保存副本').click();
+  const error = dialog.getByRole('alert');
+  await error.filter({ hasText: /已存在/u }).waitFor();
+  assert.ok(!(await error.textContent()).includes(recovery));
+  checkFiles(false);
+  await capture('06b-Personal同名保护');
+  await action('重新读取对照').click();
+  await checkReview();
+  await action('另存副本…').click();
+  await name.fill('monthly-personal.txt');
+  checkFiles(false);
+  assert.deepEqual(await readState(), before);
+  await action('确认保存副本').click();
+  await dialog.getByText('副本已保存并回读', { exact: true }).waitFor();
+  await dialog.getByText(sha(overlap.candidate), { exact: true }).waitFor();
+  checkFiles(true);
+  await action('完成').click();
+  await dialog.waitFor({ state: 'detached' });
+  await progress.getByText(destination, { exact: true }).waitFor();
+  const updated = await progress.locator('code[title]').first().getAttribute('title');
+  assert.match(updated, /^[a-f0-9]{64}$/u);
+  assert.notEqual(updated, workVersion);
+  await detail.getByRole('button', { name: '返回任务面板', exact: true }).click();
+  await detail.waitFor({ state: 'detached' });
+  assert.equal(await openDetail(), updated);
+  await progress.getByText(destination, { exact: true }).waitFor();
+  await progress.scrollIntoViewIfNeeded();
+  await capture('07-Personal另存后复读');
+  checkFiles(true);
+  const after = await readState();
+  assert.deepEqual(after, before, 'review must not dispatch, change approvals, resolve decisions or replace history');
+  proof.personal = { itemId, sessionId, messageId: receipt.id, workVersion, updated, destination,
+    sha256: sha(readFileSync(file(destination))), requests: after.requests, decisions: after.decisions,
+    runId: after.runId, reports: after.reports.length, approvals: after.approvals.length, commands: after.commands.length,
+    actionDelta: { approvals: after.approvals.length - before.approvals.length,
+      commands: after.commands.length - before.commands.length, requests: after.requests - before.requests } };
+  proof.checks.push('Personal 仅按原回执展示候选。拒绝错会话、跨目录及同名覆盖，刷新后确认另存。关闭重读后原冲突仍在，原件、已有副本、合并、决定、会话与执行轮保持不变');
+}
+
 try {
   client = await isolatedApp(model, process.env.FRIEND_TEST_CANDIDATE, { hidden: true });
   mkdirSync(join(client.workspace, 'reports'));
@@ -108,6 +302,14 @@ try {
     'authorized project delegation is missing');
   assert.equal(assignment.workspace, client.workspace);
   const sessionId = assignment.sessionId;
+  // The fixture still holds the worker tool response. An active execution
+  // cannot offer a receipt or a write, even though the task is already listed.
+  const activeExecution = await waitFor(async () => {
+    const detail = await page.evaluate(arg => window.friendPi.personalTasks(arg),
+      { op: 'detail', ownerId: owner, itemId: assignment.matterId });
+    return detail.executions.find(row => row.sessionId === sessionId);
+  }, 'running execution was not listed in the original matter');
+  assert.equal(Object.hasOwn(activeExecution, 'candidates'), false);
   const recoveryRoot = join(client.data, 'project-recovery', sessionId);
   const recoveryPromise = waitFor(() => {
     if (!existsSync(recoveryRoot)) return;
@@ -138,7 +340,21 @@ try {
     assert.equal(readFileSync(join(client.workspace, item.path), 'utf8'), item.user);
     assert.equal(readFileSync(join(recovery, 'draft', item.path), 'utf8'), item.candidate);
   }
-  proof.receipt = { sessionId, messageId: receipt.id, recoveryRecord: receipt.projectChange.recoveryRecord };
+  const failedMessage = await waitFor(async () => {
+    const current = (await snapshot()).tasks.find(row => row.id === assignment.id);
+    if (current?.status !== 'failed') return;
+    const reports = (await view(owner)).messages.filter(m => m.personalDelivery);
+    assert.ok(reports.length <= 1);
+    return reports[0];
+  }, 'conflict did not settle with a failed delivery report');
+  const failed = failedMessage.personalDelivery;
+  assert.equal(failedMessage.id, failed.id);
+  assert.match(failedMessage.text, /本次交付未完成/u);
+  assert.equal(failed.items.length, 1);
+  assert.equal(failed.items[0].taskId, assignment.id);
+  assert.equal(failed.items[0].status, 'failed');
+  proof.receipt = { sessionId, messageId: receipt.id, recoveryRecord: receipt.projectChange.recoveryRecord,
+    reportId: failed.id, reportTextSha256: sha(failedMessage.text), failedRunId: failed.items[0].runId };
   proof.checks.push('真实受管命令保留两份候选，原项目保留并发用户写入');
 
   await button('Work Agent').click();
@@ -233,6 +449,7 @@ try {
   assert.equal(readFileSync(join(client.workspace, disjoint.path), 'utf8'), disjoint.merged);
   await capture('04-重启定位与复验草稿');
   proof.checks.push('重启回到原记录，副本仍待核对，合并文件已包含改动。复验只追加草稿，不执行脚本');
+  await checkPersonalCandidate({ owner, projectId: project.id, assignment, receipt, recovery, workVersion: version });
   assert.deepEqual(model.errors, []);
   assert.deepEqual(proof.errors, []);
   proof.passed = true;

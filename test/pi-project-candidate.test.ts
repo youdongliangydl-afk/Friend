@@ -427,3 +427,108 @@ test('automatic publication offers read-only version tracking and never reopens 
   assert.equal(next.files[0].state, 'changed');
   assert.equal(readFileSync(join(f.workspace, 'result.txt'), 'utf8'), 'new user edit');
 });
+
+test('Personal projects eight newest distinct retained journals only after the Work inspect gate', async t => {
+  const f = await retained(t, 'base', 'base', 'SECRET');
+  const s = { id:'session-1', taskId:'task', kind:'task', workspace:f.workspace, status:'idle', temporary:false };
+  const session = { ...s };
+  const messages: import('../src/pi/shared').Message[] = [];
+  let allowed = true, pending = false, queued = false, restricted = false, views = 0;
+  const host = {
+    root:f.directory, catalog:{ sessions:new Map([[s.id,session]]), queue:() => queued ? [{}] : [] },
+    pending:() => pending ? [{}] : [], view:() => { views++; return { messages }; },
+    changed:() => assert.fail('detail must not publish'),
+  };
+  const service = new ProjectCandidateService(host as unknown as PiHost, (_session, paths) =>
+    allowed && !(restricted && paths.includes(path)) ? 'current' : undefined);
+  const link = { sessionId:s.id, taskId:s.taskId, ownerId:'owner', token:'live' };
+  const read = (since = 1) => service.forExecution(link, entries => ({ since, messages:entries }));
+  const append = (receipt: typeof f.binding.receipt) => {
+    const id = 'record-' + messages.length;
+    messages.push({ id, entryId:id, callId:id, at:Date.now() + messages.length, role:'tool', tool:'run_shell',
+      outcome:'error', error:true, text:'SECRET', projectChange:receipt });
+  };
+  append(f.binding.receipt);
+  allowed = false;
+  assert.deepEqual(read(), []);
+  allowed = true;
+  pending = true;
+  assert.deepEqual(read(), []);
+  pending = false;
+  queued = true;
+  assert.deepEqual(read(), []);
+  queued = false;
+  for (const patch of [{ workMode:'plan' }, { readFiles:[path] }, { takeover:true }, { archived:true },
+    { status:'running' }, { temporary:true }, { parentId:'other' }]) {
+    Object.assign(session,patch);
+    assert.deepEqual(read(), []);
+    for (const key of Object.keys(patch)) Reflect.deleteProperty(session,key);
+    Object.assign(session,{ status:'idle', temporary:false });
+  }
+  assert.equal(views,0);
+  restricted = true;
+  assert.deepEqual(read(), []);
+  assert.throws(() => service.handle({ op:'inspect', sessionId:s.id, messageId:messages[0].id }));
+  restricted = false;
+  assert.deepEqual(read(), [{ messageId:'record-0', state:'retained', count:1, at:messages[0].at }]);
+  for (let n=1; n<10; n++) {
+    const result = await executeProject(f.binding.execution, f.workspace, new AbortController().signal, async ({ draft }) => {
+      writeFileSync(join(draft, path), 'SECRET' + n);
+      return false;
+    }, () => false);
+    append(result.change);
+  }
+  const newest = messages.at(-1)!;
+  messages.reverse();
+  const result = read();
+  assert.deepEqual(result.map(item => item.messageId), messages.slice(0,8).map(message => message.id));
+  assert.doesNotMatch(JSON.stringify(result), /SECRET|notes|project-recovery|journal/);
+  messages.push({ ...newest, id:'repeated', entryId:'repeated', tool:'read_job', at:newest.at+1 });
+  assert.deepEqual(read().map(row => row.messageId), ['repeated', ...messages.slice(1,8).map(row => row.id)]);
+  assert.equal(service.forExecution(link, entries => ({ since:1, messages:entries.slice(-1) })).length, 0,
+    'a read_job cannot reattribute an earlier execution to the current turn');
+});
+
+test('Personal hides stale and ambiguous Work receipts before any file comparison', async t => {
+  const f = await retained(t, 'base', 'user', 'candidate');
+  const status = inspection(f);
+  const link = { sessionId:'session-1', taskId:'task', ownerId:'owner', token:'live' };
+  const item = status.messages[0];
+  item.at = Date.now() + 100;
+  item.entryId = item.id;
+  item.callId = 'shell';
+  const service = status.restart();
+  const read = (since = 1) => service.forExecution(link, messages => ({ since, messages }));
+  assert.equal(read().length, 1);
+  const journal = join(f.recovery,'journal.json');
+  const saved = readFileSync(journal);
+  const record = JSON.parse(saved.toString());
+  assert.deepEqual(read(record.startedAt + 1), []);
+  const original = { ...item };
+  for (const patch of [{ entryId:undefined }, { callId:undefined }, { priorWorkspace:true }, { running:true },
+    { outcome:'unknown' }, { at:record.startedAt - 1 }, { tool:'other' }, { role:'assistant' },
+    { projectChange:{ ...item.projectChange, status:'unknown' } },
+    { projectChange:{ ...item.projectChange, status:'integrated', integratedVersion:'old' } },
+    { projectChange:{ ...item.projectChange, totalChanges:2 } },
+    { projectChange:{ ...item.projectChange, recoveryRecord:'0'.repeat(64) } },
+    { projectChange:{ ...item.projectChange, recovery:join(f.directory,'another-session','change-fake') } },
+  ]) {
+    Object.assign(item,patch);
+    assert.deepEqual(read(), []);
+    for (const key of Object.keys(patch)) Reflect.deleteProperty(item, key);
+    Object.assign(item, original);
+  }
+  status.messages.push({ ...item });
+  assert.deepEqual(read(), []);
+  status.messages.pop();
+  assert.equal(read().length, 1);
+  writeFileSync(journal, JSON.stringify({ ...record, worktree:{ kind:'plain', marks:[[join(f.directory,'elsewhere'),null]] } }));
+  assert.deepEqual(read(), []);
+  writeFileSync(journal, saved);
+  mkdirSync(join(f.workspace,'.git'));
+  assert.deepEqual(read(), []);
+  rmSync(join(f.workspace,'.git'), { recursive:true });
+  renameSync(f.workspace, f.workspace + '-original');
+  mkdirSync(f.workspace);
+  assert.deepEqual(read(), []);
+});

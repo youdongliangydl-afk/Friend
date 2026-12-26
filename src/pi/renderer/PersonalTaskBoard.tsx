@@ -3,6 +3,8 @@ import type { WorkExecutionLink } from '../personal-board-contract';
 import { LocalDeskAux } from './LocalDeskAux';
 import { PersonalDecisionList } from './PersonalDecisionList';
 import type { PersonalDecisionFeed } from './personal-decision-feed';
+import ProjectCandidateDialog from './ProjectCandidateDialog';
+import { ProjectCandidateProgress } from './ProjectCandidateProgress';
 import { ProjectFollowupSettings } from './ProjectFollowupSettings';
 import { PersonalCollaborationPanel } from './PersonalCollaborationPanel';
 import { holdPreview, personalMutationRequest } from './local-desk-model';
@@ -32,6 +34,23 @@ import {
 } from './personal-board-views';
 import { errorText, localDeskApi, onHostChanged, personalTasksApi } from './personal-bridge';
 import './personal-task-board.css';
+
+// Only the explicit progress button requests inspection. Re-read this exact
+// receipt after a write or an uncertain write, without starting another run.
+export function PersonalCandidateActions({ sessionId, messageId }: { sessionId: string; messageId: string }) {
+  const [path, setPath] = useState<string>();
+  const [writes, setWrites] = useState(0);
+  return (
+    <>
+      <ProjectCandidateProgress sessionId={sessionId} messageId={messageId} writes={writes} open={setPath} />
+      {path && <ProjectCandidateDialog sessionId={sessionId} messageId={messageId} path={path}
+        onClose={changed => {
+          setPath(undefined);
+          if (changed) setWrites(n => n + 1);
+        }} />}
+    </>
+  );
+}
 
 type Props = {
   ownerId: string;
@@ -385,6 +404,11 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
+    // Let the native dialog cancel a confirmation or close before board navigation.
+    if (event.target instanceof Element && event.target.closest('dialog[open]')) {
+      event.stopPropagation();
+      return;
+    }
     if (state.view === 'thread') {
       event.stopPropagation();
       backToDetail();
@@ -448,6 +472,7 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
           onOpenThread={openThread}
           onOpenWork={(sessionId, token) => void openWork(sessionId, token)}
           onOpenReport={onOpenReport}
+          candidateActions={PersonalCandidateActions}
           onOpenFile={(sourceId, path, version, name) => {
             const detail = state.detail.data;
             const report = detail?.reports?.find((item) =>

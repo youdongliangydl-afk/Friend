@@ -872,7 +872,7 @@ function retainedRecord(execution: ProjectExecution, workspace: string, receipt:
     throw Error('恢复记录目录不可用。');
   const summary = new WorkspaceFiles(recovery, { canonicalRoot: true }).readText('journal.json', 2_000_000);
   if (summary.hash !== receipt.recoveryRecord) throw Error('恢复日志与会话回执不同，无法核对候选。');
-  const record = JSON.parse(summary.content) as ProjectChangeReceipt & { workspace?: string; workspaceIdentity?: string; worktree?: WorktreeGuard };
+  const record = JSON.parse(summary.content) as ProjectChangeReceipt & { workspace?: string; workspaceIdentity?: string; worktree?: WorktreeGuard; startedAt?: number };
   if (record?.workspace !== workspace || !record.workspaceIdentity || record.recovery !== recovery ||
       record.status !== receipt.status || record.beforeVersion !== receipt.beforeVersion || !candidateHash.test(record.beforeVersion) ||
       record.integratedVersion !== receipt.integratedVersion || record.totalChanges !== receipt.totalChanges ||
@@ -885,6 +885,21 @@ function retainedRecord(execution: ProjectExecution, workspace: string, receipt:
     throw Error('项目已更换，无法使用旧候选。');
   checkWorktree(record.worktree);
   return { record, recovery, recoveryStat, summary };
+}
+
+/** Metadata only. The host must supply a trusted execution receipt. retainedRecord
+ * authenticates the journal against that receipt before reading any Git marks.
+ * Neither project traversal nor reading candidate file contents is needed here. */
+export function retainedProjectChangeInTurn(
+  execution: ProjectExecution, workspace: string, receipt: ProjectChangeReceipt, since: number, at: number,
+) {
+  if ((receipt.status !== 'conflict' && receipt.status !== 'retained') || receipt.integratedVersion !== undefined ||
+      !Number.isSafeInteger(receipt.totalChanges) || receipt.totalChanges <= 0 ||
+      !Array.isArray(receipt.changes) || receipt.changes.length !== Math.min(reviewChanges, receipt.totalChanges))
+    return false;
+  const { record } = retainedRecord(execution, workspace, receipt);
+  return typeof record.startedAt === 'number' && Number.isSafeInteger(record.startedAt) &&
+    since <= record.startedAt && record.startedAt <= at;
 }
 
 export function loadRetainedProjectCandidate(execution: ProjectExecution, workspace: string, receipt: ProjectChangeReceipt, path: string) {

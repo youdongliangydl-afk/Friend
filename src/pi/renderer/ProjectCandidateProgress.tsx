@@ -11,8 +11,8 @@ const stateLabel = {
   unavailable: '请核对原始差异和恢复目录',
 };
 const testLabel = {
-  missing: '本会话尚无后续项目测试回执。',
-  passed: '本会话最近的项目测试通过，版本与本次核对一致。',
+  missing: '这项分工还没有后续测试记录。',
+  passed: '这项分工最近的项目测试通过，版本与本次核对一致。',
   stale: '测试回执早于最后写入或版本已变化，需要复验。',
   unconfirmed: '暂无可确认通过的同版测试，请核对执行记录。',
 };
@@ -45,7 +45,7 @@ export function CandidateProgressSummary({ progress, open, onDraft }: Actions & 
               <code>{file.path}</code> · {stateLabel[file.state]}
               {file.resolutions.map((row, index) => (
                 <small key={index}>
-                  {row.action === 'save-copy' ? <>副本 <code>{row.path}</code></> : '合并结果'}
+                  {row.action === 'save-copy' ? <>副本 <code>{row.path}</code> </> : '合并结果'}
                   {row.state === 'matches' ? '与写入记录一致' : row.state === 'changed' ? '已变化或缺失' : '待核实，勿重复写入'}
                 </small>
               ))}
@@ -60,7 +60,9 @@ export function CandidateProgressSummary({ progress, open, onDraft }: Actions & 
       <p>{testLabel[test]}{!progress.integratedVersion && unresolved > 0 && ' 测试结果只对应当前项目，另存副本不会解决原文件冲突。'}</p>
       {test !== 'passed' && !incomplete && (progress.testManifest ? (
         <div>
-          <p>处理完改动后，请核实 package.json 的测试脚本，在本会话用 run_tests 复验，再刷新核对。</p>
+          <p>{onDraft
+            ? '处理完改动后，请核实 package.json 的测试脚本，在本会话用 run_tests 复验，再刷新核对。'
+            : '处理完改动后，在下方找到对应分工，选择「在 Work 打开」进行复验，再回到这里刷新核对。'}</p>
           {onDraft && <button type="button" className="pi-candidate-open" onClick={() => onDraft(request)}>
             将复验请求追加到草稿
           </button>}

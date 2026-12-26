@@ -1037,7 +1037,9 @@ function register() {
   coordinator.manager.setProjectDecisionService(personalDecisions);
   coordinator.manager.setMacDeliveryDecisions(personalDecisions);
   projectFollowup.wake();
-  const personalBoard = new PersonalBoardService(reviewStore, {
+  const personalBoard: PersonalBoardService = new PersonalBoardService(reviewStore, {
+    candidates: (link, matterId, runId) => candidates.forExecution(link, messages =>
+      coordinator.manager.candidateMessages(link, matterId, runId, messages)),
     refreshReceipts: owner => coordinator.manager.refreshMacDeliveryReceipts(owner),
     snapshot: () => coordinator.snapshot(),
     enabled: () => !closing && coordinator.assistantEnabled,

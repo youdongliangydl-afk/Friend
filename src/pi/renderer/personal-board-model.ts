@@ -170,6 +170,27 @@ function progressRecord(raw: unknown, visible: Set<string>): raw is DeliveryProg
       proof.tests > 0 && proof.files > 0 && proof.pages >= 0 && Array.isArray(proof.footers) && proof.footers.every(Number.isSafeInteger)));
 }
 
+// Keep only receipt references. Never accept file contents, recovery paths or
+// another session's routing information from candidate metadata.
+function candidateReferences(value: unknown): PersonalExecution['candidates'] {
+  if (!Array.isArray(value)) return;
+  const refs: NonNullable<PersonalExecution['candidates']> = [];
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const { messageId, state, count, at } = entry;
+    if (!usableId(messageId) || /[/\\]/u.test(messageId) ||
+        (state !== 'conflict' && state !== 'retained') ||
+        !Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(at) || at < 1 || at > 8.64e15) continue;
+    if (seen.has(messageId)) ambiguous.add(messageId);
+    seen.add(messageId);
+    refs.push({ messageId, state, count, at });
+  }
+  const valid = refs.filter(ref => !ambiguous.has(ref.messageId)).sort((a,b) => b.at - a.at).slice(0,8);
+  return valid.length ? valid : undefined;
+}
+
 export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: number } | undefined {
   if (!answer || typeof answer !== 'object') return undefined;
   const record = answer as Record<string, unknown>;
@@ -186,7 +207,10 @@ export function parseDetail(answer: unknown): { detail: BoardDetail; dropped: nu
       continue;
     }
     seen.add(raw.sessionId);
-    executions.push({ ...raw, workToken: usableId(raw.workToken) ? raw.workToken : undefined });
+    const { candidates: references, ...run } = raw;
+    const workToken = usableId(run.workToken) ? run.workToken : undefined;
+    const candidates = workToken && !/[/\\]/u.test(run.sessionId) ? candidateReferences(references) : undefined;
+    executions.push({ ...run, workToken, ...(candidates && { candidates }) });
   }
   const reports = Array.isArray(record.reports)
     ? record.reports.filter((raw): raw is PersonalBoardReportLink =>

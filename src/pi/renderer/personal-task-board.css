@@ -758,3 +758,64 @@
   flex: 1 1 65%;
   color: var(--pi-secondary);
 }
+
+.pi-board-candidates {
+  min-width: 0;
+  padding: 0 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  background: var(--pi-paper);
+  overflow-wrap: anywhere;
+}
+.pi-board-candidates > summary {
+  padding-block: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pi-board-candidates > summary:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.pi-board-candidates > p,
+.pi-board-candidate > div:first-child span {
+  display: block;
+  margin: 0 0 8px;
+  color: var(--pi-secondary);
+  font-size: 13px;
+}
+.pi-board-candidates > ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pi-board-candidate {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding-block: 12px;
+  border-top: 1px solid var(--pi-line);
+}
+.pi-board-candidate > div:first-child span {
+  margin: 3px 0 0;
+}
+.pi-board-candidate > .pi-candidate-open {
+  margin: 0;
+  justify-self: start;
+}
+.pi-board-candidate > :is(.pi-candidate-progress, p) {
+  grid-column: 1 / -1;
+  min-width: 0;
+  margin: 0;
+}
+.pi-board-candidate > p[role="alert"] {
+  color: var(--pi-warning);
+}
+@container delivery-board (width < 480px) {
+  .pi-board-candidate {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pi-board-candidate .pi-candidate-progress li {
+    flex-wrap: wrap;
+  }
+}

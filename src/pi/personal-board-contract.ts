@@ -45,6 +45,7 @@ export interface PersonalBoardItem {
 }
 
 export interface PersonalExecution {
+  candidates?: Array<{ messageId: string; state: 'conflict' | 'retained'; count: number; at: number }>;
   dependencyState?: 'waiting' | 'pinned' | 'blocked';
   sessionId: string;
   taskId: string;
