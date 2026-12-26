@@ -20,6 +20,7 @@ import {
 } from './delivery-journal';
 import type { PiHost } from './host';
 import type { Assignment } from './manager';
+import { taskResultSummary } from './personal-failure';
 import type { PersonalDecisionService } from './personal-decision-service';
 import { safeReadTargetPath, type Message, type Mode, type Session } from './shared';
 import type { RemoteTool } from './wire';
@@ -95,6 +96,28 @@ function outstandingItems(row: DeliveryRevision) {
   return (row.revisionOf?.items ?? row.required).filter(item=>!row.staged.some(file=>
     file.items.includes(item) && matchesRequestedFormat(item,file.path)));
 }
+function stagedItems(row: DeliveryRevision, path: string) {
+  const file = row.staged.find((entry) => entry.path === path);
+  if (!file) return [];
+  const priority = priorityOutputItems(row.priority, file);
+  return file.items.filter((item) => row.priority.includes(item)
+    ? priority.includes(item) : matchesRequestedFormat(item, path));
+}
+
+/** A new instruction can retire the current submission. Keep already accessible
+ * snapshots as copies, not as inputs that the next submission must overwrite. */
+function resetSubmission(row: DeliveryRevision) {
+  for (const archive of row.partial ?? []) {
+    const items = stagedItems(row, archive.path);
+    if (items.length && !row.retained.some((file) => file.version === archive.version))
+      row.retained.push({ ...archive, items });
+  }
+  row.partial = undefined;
+  row.staged = [];
+  if (row.priorityStage) row.priorityStage.files = [];
+  row.candidate = row.check = undefined;
+}
+
 function recordPriorityStage(row: DeliveryRevision, submitted: ScopedFile[]) {
   const stage = row.priorityStage;
   if (!stage || stage.otherSubmitted) return;
@@ -129,6 +152,7 @@ function matchingPriorityStage<T extends Pick<ArchivedDeliveryFile, 'path' | 'sh
   for (const { path, items } of expected) {
     const final = current.find((file) => file.path === path);
     const prior = stage.files.find((file) => file.path === path && file.sha256 === final?.sha256 &&
+      (!file.identity || row.candidate?.version.files.some((v) => v.path === path && v.identity === file.identity)) &&
       items.every((item) => file.items.includes(item)));
     if (!final || !prior) return;
     matched.push({ prior, final, items });
@@ -194,6 +218,19 @@ function scopedPath(workspace: string, path: string) {
     if (missing.length ? !stat.isDirectory() : !stat.isDirectory() && !stat.isFile()) return;
     return { keys:[pathKey(path),pathKey(resolved)], identity:missing.length ? undefined : `${stat.dev}:${stat.ino}` };
   } catch { /* An unresolved path cannot establish that a write is independent. */ }
+}
+
+function independentPaths(workspace: string, paths: readonly string[] | undefined, locked: readonly string[]) {
+  if (!locked.length) return true;
+  if (!Array.isArray(paths) || !paths.length) return false;
+  const forbidden = locked.map(path => scopedPath(workspace,path));
+  if (forbidden.some(path => !path)) return false;
+  return paths.every(path => {
+    const proposed = scopedPath(workspace,path);
+    return proposed && forbidden.every(frozen => frozen &&
+      (!proposed.identity || proposed.identity !== frozen.identity) &&
+      proposed.keys.every(key => frozen.keys.every(other => !pathsOverlap(key,other))));
+  });
 }
 
 /**
@@ -491,10 +528,7 @@ export class DeliveryWorkflow {
         member.state = 'received';
         member.runId = t.current;
         member.plan = undefined;
-        if (!row.archived.length && member.role === 'build') {
-          row.candidate = row.check = undefined;
-          row.staged = [];
-        }
+        if (!row.archived.length && member.role === 'build') resetSubmission(row);
       }
       this.save(row);
       return;
@@ -619,7 +653,7 @@ export class DeliveryWorkflow {
     const next: DeliveryRevision = {
       id:row.id, owner:row.owner, matter:row.matter, original:row.original, members,
       version:row.version+1, delegationId: source.requestId, updated: source.at,
-      source, ...plan, lockedPaths:row.lockedPaths, initialGoal:row.initialGoal, requirement: describePlan(plan) + (change.kind === 'rework' ? ' ' + source.text : ''),
+      source, ...plan, lockedPaths:row.lockedPaths, separateFrom:row.separateFrom, initialGoal:row.initialGoal, requirement: describePlan(plan) + (change.kind === 'rework' ? ' ' + source.text : ''),
       requiresProjectTests: projectTestRequirement(source.text) ?? scope(row).requiresProjectTests,
       archived: [], retained: [...row.retained], staged: [], issues: [], repairs: 0,
     };
@@ -698,9 +732,10 @@ export class DeliveryWorkflow {
         if (!resolution) throw Error('请选择有效处理方式。');
         row.resolution = resolution;
         row.lockedPaths = [...new Set([...(row.lockedPaths ?? []),...hold.paths])];
+        if (answer.kind === 'choice' && answer.choiceId === 'isolate')
+          row.separateFrom = [...new Set([...(row.separateFrom ?? []), ...hold.paths])];
         row.hold = undefined;
-        row.candidate = row.check = undefined;
-        row.staged = [];
+        resetSubmission(row);
         for (const member of row.members) {
           const t = this.host.task(member.taskId)!;
           t.authority++;
@@ -731,17 +766,7 @@ export class DeliveryWorkflow {
     const row = this.row(t);
     if (!row) return false;
     if (row.hold && !isPathScoped(row.hold)) return false;
-    const locked = frozenPaths(row);
-    if (!locked.length) return true;
-    if (!Array.isArray(paths) || paths.length === 0) return false;
-    const forbidden = locked.map(path => scopedPath(t.workspace,path));
-    if (forbidden.some(path => !path)) return false;
-    return paths.every(path => {
-      const proposed = scopedPath(t.workspace,path);
-      return proposed && forbidden.every(frozen => frozen &&
-        (!proposed.identity || proposed.identity !== frozen.identity) &&
-        proposed.keys.every(key => frozen.keys.every(other => !pathsOverlap(key,other))));
-    });
+    return independentPaths(t.workspace, paths, frozenPaths(row));
   }
   /** A managed edit to a pre-existing file must preserve the user's uncommitted work.
    * A prior write by THIS exact task is distinguishable from a later edit by the user. */
@@ -829,6 +854,12 @@ export class DeliveryWorkflow {
       throw Error('仅已采用本版要求且没有冲突的开发分工可以提交成果。');
     const files = parseFiles(raw, row.required);
     const unchanged = row.revisionOf?.unchanged ?? [];
+    if (row.separateFrom?.length) {
+      const outputs = files.filter(file => !unchanged.some(old => old.path === file.path) &&
+        file.items.some(item => matchesRequestedFormat(item, file.path))).map(file => file.path);
+      if (outputs.length && !independentPaths(t.workspace, outputs, row.separateFrom))
+        throw Error('本人已要求另存独立版本，请保留原件并提交新的成果路径。');
+    }
     if (row.revisionOf && files.some(file => {
       const pinned = unchanged.find(old => old.path === file.path);
       return pinned ? !sameItems(pinned.items,file.items) :
@@ -872,10 +903,19 @@ export class DeliveryWorkflow {
     if (unchanged.some(old => !stagedVersion.files.some(file =>
         file.path === old.path && file.sha256 === old.sha256 && file.identity === old.identity)))
       throw Error('未退回的成果已变化，请先核对原版。');
-    if (stagedVersion.problems.length || row.partial?.some((old) =>
-        !replaced.has(old.path) && !files.some((file) => file.path === old.path) &&
-        !stagedVersion.files.some((file) => file.path === old.path && file.sha256 === old.sha256)))
-      throw Error('阶段成果已变更，须按当前版本重新提交。');
+    if (stagedVersion.problems.length) throw Error('阶段成果已变更，须按当前版本重新提交。');
+    // A supplemental submission must not rotate the link to a file that has
+    // already been handed out, or silently carry forward a replacement.
+    const snapshots = new Map<string, NonNullable<DeliveryRevision['partial']>[number]>();
+    for (const prior of row.partial ?? []) {
+      if (!row.staged.length || replaced.has(prior.path)) continue;
+      const current = stagedVersion.files.find((file) => file.path === prior.path);
+      if (current && prior.sessionId === t.sessionId &&
+          prior.identity === current.identity && prior.sha256 === current.sha256)
+        snapshots.set(prior.path, prior);
+      else if (!files.some((file) => file.path === prior.path))
+        throw Error('阶段成果已变更，须按当前版本重新提交。');
+    }
     if (!ready) {
       const before = {
         partial: row.partial, staged: row.staged, updated: row.updated,
@@ -883,7 +923,14 @@ export class DeliveryWorkflow {
       };
       try {
         this.host.pi.catalog.atomic(() => {
-          row.partial = archiveDeliveryVersion(this.host.pi.catalog.db, scope(row), actor(t), stagedVersion);
+          const pending = stagedVersion.files.filter((file) => !snapshots.has(file.path));
+          if (pending.length) {
+            const added = archiveDeliveryVersion(this.host.pi.catalog.db, scope(row), actor(t),
+              stagedVersion, pending.map((file) => file.path));
+            for (const file of added)
+              snapshots.set(file.path, { ...file, identity: pending.find((v) => v.path === file.path)!.identity });
+          }
+          row.partial = stagedVersion.files.map((file) => snapshots.get(file.path)!);
           row.staged = staged;
           recordPriorityStage(row, files);
           this.save(row);
@@ -1242,7 +1289,12 @@ export class DeliveryWorkflow {
     row.issues = [];
     row.check = undefined;
     row.archived = [];
-    if (!isCheck) { row.candidate = undefined; row.staged = []; }
+    if (!isCheck) {
+      row.candidate = undefined;
+      // An incomplete submission still belongs to this same requirement.
+      // Keep its archive and manifest together. A full candidate needs a new submission.
+      if (!row.partial?.length) row.staged = [];
+    }
     this.save(row);
     this.flush(row);
   }
@@ -1262,7 +1314,7 @@ export class DeliveryWorkflow {
 
       const session = this.host.pi.catalog.sessions.get(task.sessionId);
       if (task.status === 'failed' || task.status === 'stopped') {
-        const reason = ownerText(task.summary.trim()) || undefined;
+        const reason = ownerText(taskResultSummary(task).trim()) || undefined;
         const state = task.status === 'failed' ? 'failed' : session?.status === 'interrupted' ? 'interrupted' : 'stopped';
         return { ...sync, execution: { state, reason } };
       }
@@ -1290,12 +1342,7 @@ export class DeliveryWorkflow {
     const partial = stage?.map(({ prior, items }) => ({
       path: prior.path, sessionId: prior.sessionId, version: prior.version, items,
     })) ?? row.partial?.flatMap(({ path, sessionId, version }) => {
-      const file = row.staged.find((entry) => entry.path === path);
-      if (!file) return [];
-      const priorityItems = priorityOutputItems(row.priority, file);
-      const items = file.items.filter((item) => row.priority.includes(item)
-        ? priorityItems.includes(item)
-        : matchesRequestedFormat(item, path));
+      const items = stagedItems(row,path);
       return items.length ? [{ path, sessionId, version, items }] : [];
     });
     return {

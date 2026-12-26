@@ -51,7 +51,9 @@ export function priorityOutputItems(priority: readonly string[], file: ScopedFil
       (!matchesRequestedFormat(item, '') && matchesRequestedFormat(item, file.path))));
 }
 
-type StageFile = ArchivedDeliveryFile & { items: string[] };
+/** Early archives predate the file identity binding. They remain readable but
+ * must be submitted again before they can be carried into a new candidate. */
+type StageFile = ArchivedDeliveryFile & { identity?: string };
 
 export interface PriorityDeliveryProof {
   deliveryId: string;
@@ -107,10 +109,12 @@ export interface DeliveryRevision extends DeliveryPlan {
   resolution?: string;
   /** A decision to preserve existing work is not a grant to overwrite its source files. */
   lockedPaths?: string[];
+  /** A separate copy must not be submitted at the protected original's path. */
+  separateFrom?: string[];
   archived: ArchivedDeliveryFile[];
-  partial?: ArchivedDeliveryFile[];
+  partial?: StageFile[];
   /** Present only when observation started with this requirement version. */
-  priorityStage?: { otherSubmitted: boolean; files: StageFile[] };
+  priorityStage?: { otherSubmitted: boolean; files: (StageFile & { items: string[] })[] };
   retained: (ArchivedDeliveryFile & { items?: string[] })[];
   staged: ScopedFile[];
   revisionOf?: {

@@ -3,7 +3,7 @@ import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MessageChannel, Worker as WorkerThread } from 'node:worker_threads';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import type { TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
+import type { PDFOperatorList, TextContent, TextItem } from 'pdfjs-dist/types/src/display/api';
 import {
   PDF_VERIFICATION_MAX_FOOTERS,
   PDF_VERIFICATION_MAX_PAGES,
@@ -58,6 +58,7 @@ type PdfReadContext = {
   checkBudget: () => void;
   audit: () => Promise<PdfDiagnostic>;
   disableAnnotations: number;
+  ops: typeof import('pdfjs-dist/legacy/build/pdf.mjs').OPS;
 };
 
 function checkPdfEnvelope(bytes: Buffer): void {
@@ -81,7 +82,7 @@ async function withPdf<T>(
 ) {
   signal?.throwIfAborted();
   checkPdfEnvelope(bytes);
-  const { AnnotationMode, getDocument, PDFWorker, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const { AnnotationMode, getDocument, OPS, PDFWorker, VerbosityLevel } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   signal?.throwIfAborted();
   const resources = dirname(nodeRequire.resolve('pdfjs-dist/package.json'));
   const limit = new PdfVerificationLimit('PDF 解析超过时间预算。');
@@ -138,7 +139,7 @@ async function withPdf<T>(
         if (diagnostic.repaired) throw Error('PDF 页面树或交叉引用异常，解析时触发了结构修复。');
         if (!Number.isSafeInteger(document.numPages) || document.numPages < 1)
           throw Error('PDF 没有可解析页。');
-        return await read(document, { checkBudget, audit, disableAnnotations: AnnotationMode.DISABLE });
+        return await read(document, { checkBudget, audit, disableAnnotations: AnnotationMode.DISABLE, ops: OPS });
       } finally {
         await task.destroy().catch(() => {});
       }
@@ -188,10 +189,39 @@ function bottomLine(
   };
 }
 
+// Inspect only known drawing failures. A searchable text layer over a scan
+// can be deliberately invisible, so do not infer a blank page from it.
+function textDrawingIssue({ fnArray, argsArray }: PDFOperatorList, ops: PdfReadContext['ops']) {
+  const stack: boolean[] = [];
+  let hidden = false;
+  let hiddenText = false;
+  let otherPaint = false;
+  for (const [i, op] of fnArray.entries()) {
+    // The pinned PDF.js ErrorFont emits no glyphs even with stopAtErrors.
+    if (op === ops.setFont && argsArray[i]?.[0] === 'g_font_error')
+      return '引用了无效的字体资源，部分文字可能无法绘制。';
+    if (op === ops.save) stack.push(hidden);
+    else if (op === ops.restore) hidden = stack.pop() ?? false;
+    else if (op === ops.setTextRenderingMode) {
+      const mode = argsArray[i][0];
+      hidden = mode === 3 || mode === 7; // Neither paint nor stroke, or clip only.
+    } else if (op === ops.showText && argsArray[i][0]?.length) {
+      if (hidden) hiddenText = true;
+      else otherPaint = true;
+    } else if (op === ops.constructPath || op === ops.rawFillPath || op === ops.shadingFill ||
+        op === ops.paintFormXObjectBegin || op === ops.paintXObject ||
+        (op >= ops.stroke && op <= ops.closeEOFillStroke) ||
+        (op >= ops.paintImageMaskXObject && op <= ops.paintSolidColorImageMask)) {
+      otherPaint = true;
+    }
+  }
+  if (hiddenText && !otherPaint) return '只有不可见的文字绘制指令。请检查文字渲染模式。';
+}
+
 async function readPage(
   document: PDFDocumentProxy,
   number: number,
-  { checkBudget, audit, disableAnnotations }: PdfReadContext,
+  { checkBudget, audit, disableAnnotations, ops }: PdfReadContext,
   seen: Set<string>,
 ) {
   checkBudget();
@@ -267,6 +297,7 @@ async function readPage(
     const result = text.join('').trim();
     return {
       text: result,
+      drawingIssue: textDrawingIssue(operators, ops),
       bottomLines: [...lines.values()].sort((a, b) => a.baselineFromBottom - b.baselineFromBottom),
       repeatedOrigins: collisions.size >= 2,
     };
@@ -331,7 +362,8 @@ export function verifyPdfDelivery(
     for (let page = 1; page <= Math.min(pageCount, PDF_VERIFICATION_MAX_PAGES); page++) {
       context.checkBudget();
       try {
-        const { text, bottomLines, repeatedOrigins } = await readPage(document, page, context, seen);
+        const { text, bottomLines, repeatedOrigins, drawingIssue } = await readPage(document, page, context, seen);
+        if (drawingIssue) throw new PdfPageSyntaxError(drawingIssue);
         const normalizedText = normalizeWhitespace(text);
         const previewText = receiptText(text);
         const preview = pdfReceiptExcerpt(previewText);

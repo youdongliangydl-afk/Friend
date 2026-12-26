@@ -364,6 +364,7 @@ export function createWidgetVerifier(deps: Dependencies): WidgetVerifier {
         ...(verified && { fitted: verified }),
         review: {
           status: visual?.status === 'limited' ? ('limited' as const) : status,
+          ...(model && { readoutStatus: status }),
           attempts,
           model,
           samples: samples.length,
@@ -450,10 +451,10 @@ export function createWidgetVerifier(deps: Dependencies): WidgetVerifier {
     if (!samples.some((s) => s.text))
       return finish('limited', [
         samples.length
-          ? '没有取得可复核的画面文字，数值和图形尚未核对。'
-          : '桌面画面不可用，尚未核对实际运行结果。',
+          ? '试运行未取得可复核的文字，无法核对读数。'
+          : '未取得运行读数，无法核对交互效果。',
       ]);
-    if (!question.trim()) return finish('limited', ['未取得本轮问题，仅完成沙箱试运行。']);
+    if (!question.trim()) return finish('limited', ['未取得本轮问题，无法对照读数。']);
     // Bound all auxiliary input independently of the main chat's context.
     const markup = (verified ?? widget).html.replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '');
     const source =
@@ -573,7 +574,7 @@ export function createWidgetVerifier(deps: Dependencies): WidgetVerifier {
     }
     signal.throwIfAborted();
     if (conflict && !verdict) reject(conflict);
-    if (!verdict) return finish('limited', ['已试运行，未取得有画面依据的模型复核结果。']);
+    if (!verdict) return finish('limited', ['未取得与试运行读数对应的有效复核结论。']);
     if (verdict.verdict === 'fix') reject(verdict.checks.join('；'));
     if (conflict)
       return finish(

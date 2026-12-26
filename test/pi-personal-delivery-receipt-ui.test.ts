@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../src/pi/personal-delivery';
 import type { Message, Task } from '../src/pi/shared';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
-import { PersonalDeliveryReceipt, PersonalDeliveryTaskLinks } from '../src/pi/renderer/PersonalDeliveryReceipt';
+import { personalConversation } from '../src/pi/personal-delivery';
+import { PersonalDeliveryReceipt, PersonalDeliveryTaskLinks, ReviewNotes } from '../src/pi/renderer/PersonalDeliveryReceipt';
 import type { DeliveryProgress } from '../src/pi/delivery-journal';
 import { DeliveryProgressView } from '../src/pi/renderer/DeliveryProgressView';
 import { personalDeliveryFile } from '../src/pi/renderer/personal-delivery-report';
@@ -43,6 +44,31 @@ function fixture() {
     text: `第 2 版已交付 PDF。\n\n${build.summary}\n${check.summary}`, personalDelivery: report };
   return { message, report, tasks, build, check };
 }
+
+test('failed report notes from an earlier version stay traceable without overriding the verdict', () => {
+  const { report, build, check } = fixture();
+  build.status = 'failed';
+  build.effects = [{ kind: 'write', path: 'report.pdf' }];
+  build.summary = '可以交付。<a href="/wrong">未经确认的链接</a>';
+  check.status = 'failed';
+  check.failureEvidence = 'system';
+  check.summary = '当前版本待核对。';
+  const saved = JSON.stringify(report);
+  const reopen = () => personalConversation([], {
+    quietRequests: new Set(), reports: [JSON.parse(saved)],
+  }).messages[0];
+  const message = reopen();
+  assert.match(message.text, /本次交付未完成[\s\S]+当前版本待核对[\s\S]+已写入 report.pdf/);
+  assert.doesNotMatch(message.text, /可以交付|未经确认/);
+  assert.equal(message.personalDelivery?.items[1].summary, build.summary);
+  assert.equal(JSON.stringify(message.personalDelivery), saved);
+  const note = renderToStaticMarkup(createElement(ReviewNotes, { report: message.personalDelivery! }));
+  assert.match(note, /查看原始说明（验收未通过）/);
+  assert.match(note, /可以交付。&lt;a/);
+  assert.doesNotMatch(note, /<a | open=|当前版本待核对/);
+  assert.deepEqual(reopen(), message);
+  assert.equal(JSON.stringify(report), saved);
+});
 
 test('a published pair keeps its frozen scope, direct answer, hard limitations, links, and PDF snapshot', () => {
   const { message, tasks, build, check } = fixture();

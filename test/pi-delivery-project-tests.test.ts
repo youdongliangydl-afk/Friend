@@ -98,6 +98,7 @@ test('only a completed independent test of the current project can satisfy the e
   assert.equal(accepted.projectVersion, current);
   assert.deepEqual(accepted.problems, []);
   assert.equal(assess(JSON.parse(JSON.stringify(accepted))).ok, true);
+  assert.equal(assess({ ...accepted, evidenceVersion: 1 }).ok, true, 'non-PDF test evidence remains current');
 
   const ignored = [
     { ...result, at: before.capturedAt - 1 },
@@ -174,6 +175,7 @@ test('a legacy PDF receipt cannot stand in for the current parser without a proj
   const assessPdf = (check: IndependentDeliveryCheck) =>
     assessJointDelivery({ scope: pdfScope, producer, expected, expectedChecker: checker, check });
   assert.equal(assessPdf(legacy).ok, false);
+  assert.equal(assessPdf({ ...legacy, evidenceVersion: 1 }).ok, false);
   const fresh = await recordDeliveryCheck({ scope: pdfScope, checker, before: expected, messages: [] });
   assert.equal(assessPdf(fresh).ok, false);
   assert.ok(fresh.problems.some((problem) => problem.path === path && /无法打开或检查/.test(problem.reason)));

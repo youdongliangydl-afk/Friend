@@ -40,7 +40,7 @@ import {
   isPriorWorkspaceMessage,
 } from './workbench-diff-model';
 import { MessageQuoteCard } from './MessageQuoteCard';
-import { PersonalDeliveryReceipt } from './PersonalDeliveryReceipt';
+import { PersonalDeliveryReceipt, ReviewNotes } from './PersonalDeliveryReceipt';
 import type { PersonalDeliveryPresentation } from './personal-delivery-report';
 import type { ReceiptCard } from './assistant-desk';
 import { FeedbackButtons, ReactionBadges, ReactionPicker } from './MessageReactions';
@@ -1333,8 +1333,12 @@ function ChatMessage({
             <pre>{message.text}</pre>
           </details>
         ) : message.role === 'assistant' ? (
-          delivery ? <PersonalDeliveryReceipt delivery={delivery} {...markdownLinks} /> :
-            <Markdown text={message.text} {...markdownLinks} />
+          delivery ? <PersonalDeliveryReceipt delivery={delivery} {...markdownLinks} /> : (
+            <>
+              <Markdown text={message.text} {...markdownLinks} />
+              {message.personalDelivery?.id === message.id && <ReviewNotes report={message.personalDelivery} />}
+            </>
+          )
         ) : (
           <>
             {message.materials?.map((material, i) => (

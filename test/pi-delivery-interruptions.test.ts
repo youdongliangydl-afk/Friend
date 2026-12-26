@@ -1022,7 +1022,7 @@ async function priorityFixture(t: TestContext) {
   return { ...f, builder, checker, submit };
 }
 
-for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'restart', 'legacy'] as const) {
+for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'same-bytes', 'restart', 'legacy', 'repair'] as const) {
   test('A04 the final result distinguishes priority submission from the request · ' + order, async (t) => {
     const f = await priorityFixture(t);
     const { builder, checker, submit } = f;
@@ -1039,7 +1039,7 @@ for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'r
       assert.deepEqual(workflow.summary(builder)?.partial?.map(({ items }) => items), [['CSV']]);
     }
     f.artifact(builder, pdf.path, bytes);
-    if (order === 'priority-first' || order === 'replaced' || order === 'restart' || order === 'legacy') {
+    if (order !== 'other-first' && order !== 'together') {
       submit(pdf);
       const draft = workflow.summary(builder);
       assert.deepEqual(draft?.priority, ['PDF']);
@@ -1053,7 +1053,19 @@ for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'r
     }
     assert.equal(f.reports().length, 0);
     assert.equal(f.host.view(f.owner.id).messages.some((message) => message.role === 'assistant'), false);
-    if (order === 'restart' || order === 'legacy') {
+    if (order === 'repair') {
+      f.finish(builder.sessionId);
+      await workflow.inspect(builder);
+      workflow.repair(builder, '补交另一格式。');
+      assert.deepEqual(workflow.summary(builder)?.outstanding, ['CSV']);
+      assert.equal(workflow.summary(builder)?.partial?.[0].version, priorityArchive);
+      f.consume(builder.sessionId);
+      f.adopt(builder, ['PDF', 'CSV'], 2);
+      const status = f.tool(builder, { op: 'status' });
+      assert.deepEqual(status.submitted, ['report.pdf']);
+      assert.deepEqual(status.missingFormats, ['CSV']);
+    }
+    if (order === 'restart' || order === 'legacy' || order === 'repair') {
       if (order === 'legacy') {
         const row = { ...workflow.row(builder)!, priorityStage: undefined };
         f.host.catalog.db.prepare('UPDATE pi_delivery_revisions SET data=? WHERE delivery_id=? AND revision=?')
@@ -1065,9 +1077,13 @@ for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'r
     }
     if (order === 'replaced')
       f.artifact(builder, pdf.path, Buffer.concat([bytes, Buffer.from('\n')]));
+    if (order === 'same-bytes') {
+      renameSync(join(f.workspace,pdf.path), join(f.workspace,'original.pdf'));
+      f.artifact(builder, pdf.path, bytes);
+    }
     if (order !== 'other-first')
       f.artifact(builder, csv.path, 'day,total\n1,2\n');
-    if (order === 'priority-first' || order === 'restart' || order === 'legacy') submit(csv);
+    if (order === 'priority-first' || order === 'restart' || order === 'legacy' || order === 'repair') submit(csv);
     else if (order === 'other-first') submit(pdf);
     else submit(pdf, csv);
     f.finish(builder.sessionId);
@@ -1100,7 +1116,7 @@ for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'r
     const build = report.personalDelivery?.items.find((item) => item.taskId === builder.id);
     assert.ok(build);
     const proof = build.delivery?.priorityProof;
-    if (order === 'priority-first' || order === 'restart') {
+    if (order === 'priority-first' || order === 'restart' || order === 'repair') {
       assert.match(report.text, /已优先交付 PDF/);
       const [file] = proof?.files ?? [];
       assert.equal(file?.path, pdf.path);
@@ -1116,6 +1132,99 @@ for (const order of ['priority-first', 'together', 'other-first', 'replaced', 'r
     }
   });
 }
+
+for (const change of ['support', 'repair', 'rescope', 'withdraw'] as const) {
+  test('A04 stage links follow the current requirement and project access · ' + change, async t => {
+    const f = await priorityFixture(t);
+    const { builder, submit, workflow } = f;
+    const board = new PersonalBoardService(new LocalReviewStore(f.base), {
+      enabled: () => f.manager.assistantEnabled, snapshot: f.coordinatorSnapshot,
+      messages: sessionId => f.host.view(sessionId).messages,
+      checkWorkProject: task => f.manager.projectParticipationCurrent(task.id),
+    });
+    const ownerId = f.owner.id, itemId = builder.matterId;
+    const detail = () => board.handle({ op: 'detail', ownerId, itemId });
+    f.artifact(builder, 'report.pdf', reportPdf());
+    submit({ path: 'report.pdf', items: ['PDF'] });
+    const [stage] = detail().deliveries?.[0].partial ?? [];
+    assert.ok(stage);
+    const { sessionId, path, version } = stage;
+    const saved = () => board.handle({ op: 'savedFile', ownerId, itemId, sessionId, path, version });
+    assert.equal(saved().kind, 'archive');
+    board.assertCurrentArchive(sessionId, version);
+    if (change === 'support') {
+      f.artifact(builder, 'report.mjs', 'export const total = 2;\n');
+      submit({ path: 'report.mjs', items: ['PDF','CSV'] });
+    } else if (change === 'repair') {
+      f.finish(builder.sessionId);
+      await workflow.inspect(builder);
+      workflow.repair(builder, '补交另一格式。');
+    } else if (change === 'rescope') {
+      f.consume(builder.sessionId, f.send(builder.sessionId, '先交付 CSV'));
+    } else {
+      f.manager.setProjectAccess({ candidates: () => [], permitted: () => false });
+    }
+    assert.equal(f.reports().length, 0);
+    if (change === 'rescope' || change === 'withdraw') {
+      assert.throws(saved);
+      assert.throws(() => board.assertCurrentArchive(sessionId, version));
+    } else {
+      assert.equal(detail().item.phase, 'active');
+      assert.equal(saved().version, version);
+      board.assertCurrentArchive(sessionId, version);
+      assert.deepEqual(readArchivedDelivery(f.host.catalog.db, sessionId, version)?.bytes, reportPdf());
+    }
+  });
+}
+
+test('A04/A10 a later format cannot silently adopt a replaced stage, even with identical bytes', async t => {
+  const { builder, submit, workflow, artifact, workspace } = await priorityFixture(t);
+  artifact(builder, 'report.pdf', reportPdf());
+  submit({ path: 'report.pdf', items: ['PDF'] });
+  const first = workflow.summary(builder)?.partial?.[0];
+  assert.ok(first);
+  renameSync(join(workspace,'report.pdf'), join(workspace,'old.pdf'));
+  writeFileSync(join(workspace,'report.pdf'), reportPdf());
+  artifact(builder, 'report.csv', 'day,total\n1,2\n');
+  assert.throws(() => submit({ path: 'report.csv', items: ['CSV'] }), /阶段成果已变更/);
+  assert.equal(workflow.row(builder)?.candidate, undefined);
+  assert.deepEqual(workflow.summary(builder)?.partial, [first]);
+});
+
+test('A04/A06 a saved priority file cannot prevent submitting a separate copy after a conflict', async t => {
+  const f = await priorityFixture(t);
+  const { builder, submit, workflow, owner } = f;
+  const decisions = new PersonalDecisionService(id => id === owner.id);
+  f.manager.setDecisionService(decisions);
+  const first = { path: 'report.pdf', items: ['PDF'] };
+  f.artifact(builder, first.path, reportPdf());
+  submit(first);
+  const version = workflow.summary(builder)?.partial?.[0].version;
+  assert.ok(version);
+  f.tool(builder,{ op:'conflict', version:2, files:[first] });
+  f.finish(builder.sessionId);
+  const [decision] = decisions.pending(owner.id);
+  await decisions.resolve(owner.id, decision.id, decision.token, { kind:'choice', choiceId:'isolate' });
+  f.consume(builder.sessionId);
+  f.adopt(builder, ['PDF', 'CSV'], 2);
+  assert.equal(workflow.canPublishPaths(builder,[first.path]),false);
+  const verify = createPiTools({ workspace: f.workspace, authorize: async () => true })
+    .find((tool) => tool.name === 'verify_deliverable')!;
+  const result = await verify.execute(randomUUID(), { path: first.path }, new AbortController().signal, undefined, undefined as never);
+  const receipt = result.content.find((item) => item.type === 'text');
+  assert.ok(receipt?.type === 'text' && !result.isError);
+  f.addTool(builder, { tool: 'verify_deliverable', text: receipt.text });
+  assert.throws(() => submit(first), /独立版本/);
+  f.artifact(builder,'copy.pdf',reportPdf());
+  f.artifact(builder,'report.csv','day,total\n1,2\n');
+  submit({path:'copy.pdf', items:['PDF']}, {path:'report.csv', items:['CSV']});
+  assert.deepEqual(workflow.row(builder)?.candidate?.version.paths, ['copy.pdf', 'report.csv']);
+  assert.deepEqual(readFileSync(join(f.workspace, first.path)),reportPdf());
+  assert.equal(workflow.summary(builder)?.partial,undefined);
+  assert.equal(workflow.summary(builder)?.preserved?.[0].version,version);
+  assert.deepEqual(readArchivedDelivery(f.host.catalog.db,builder.sessionId,version)?.bytes,reportPdf());
+  assert.equal(f.reports().length,0);
+});
 
 test('A04 a support file or an earlier requirement does not stand in for a priority output', async (t) => {
   const f = await priorityFixture(t);
@@ -1138,8 +1247,9 @@ test('A04 a support file or an earlier requirement does not stand in for a prior
   assert.equal(f.reports().length, 0);
 });
 
-for (const stage of ['awaiting-review', 'awaiting-publication', 'published'] as const) {
-  test('A10/A12 reopening a profile with a legacy PDF check at ' + stage, async (t) => {
+for (const stage of ['awaiting-review', 'awaiting-publication', 'published'] as const)
+for (const priorVersion of [undefined, 1]) {
+  test('A10/A12 reopening a profile with a legacy PDF check at ' + stage + ' (v' + (priorVersion ?? 0) + ')', async (t) => {
     const f = fixture(t);
     const { builder, checker } = await f.paired();
     f.adopt(builder); f.adopt(checker);
@@ -1187,7 +1297,8 @@ for (const stage of ['awaiting-review', 'awaiting-publication', 'published'] as 
 
     const db = f.host.catalog.db;
     const legacy = structuredClone(original);
-    delete legacy.check!.evidenceVersion;
+    if (priorVersion === undefined) delete legacy.check!.evidenceVersion;
+    else legacy.check!.evidenceVersion = priorVersion;
     const encoded = JSON.stringify(legacy);
     db.prepare('UPDATE pi_delivery_revisions SET data=? WHERE delivery_id=? AND revision=?')
       .run(encoded, legacy.id, legacy.version);
@@ -1197,7 +1308,7 @@ for (const stage of ['awaiting-review', 'awaiting-publication', 'published'] as 
     const workflow = new DeliveryWorkflow(Reflect.get(f.workflow, 'host'));
     Reflect.set(f.manager, 'workflow', workflow);
     const row = workflow.row(builder)!;
-    assert.equal(row.check?.evidenceVersion, undefined);
+    assert.equal(row.check?.evidenceVersion, priorVersion);
     if (stage === 'published') {
       f.manager.reconcileDeliveries();
       assert.equal(await workflow.confirmPublication(builder), false);
@@ -1840,6 +1951,88 @@ for (const action of ['change','revoke','stop','remove-project']) {
 }
 
 
+
+test('A14 the task board and a reloaded report agree on a rejected draft without rewriting its history', async t => {
+  const f = fixture(t);
+  const goal = '请在报表助手项目把核对结果写到核对.md。';
+  f.consume(f.owner.id, f.send(f.owner.id, goal));
+  const created = await f.call('task_create', { title: '核对结果', goal, outputPaths: ['核对.md'] });
+  assert.ok('taskId' in created && typeof created.taskId === 'string');
+  const task = f.records.get(created.taskId)!;
+  f.finish(f.owner.id);
+  f.consume(task.sessionId);
+  f.artifact(task, '核对.md', 'draft');
+  f.finish(task.sessionId);
+  f.reviewWake();
+  const note = '全部通过。';
+  await f.reject(task, note);
+  f.finish(f.owner.id);
+  const board = new PersonalBoardService(new LocalReviewStore(f.base), {
+    enabled: () => true,
+    snapshot: () => ({ assistantId: f.owner.id, sessions: f.host.catalog.list(), tasks: f.manager.list(), matters: [] }),
+    messages: id => f.host.view(id).messages,
+    reports: () => f.manager.personalFeedback(f.owner)?.reports ?? [],
+  });
+  const load = () => board.handle({ op: 'detail', ownerId: f.owner.id, itemId: task.matterId });
+  const detail = load();
+  assert.ok(detail && 'summary' in detail);
+  assert.match(detail.summary, /未通过/);
+  assert.doesNotMatch(detail.summary, /全部通过/);
+  assert.equal(detail.item.phase, 'closed');
+  assert.equal(detail.reports?.length, 1);
+  assert.equal(detail.reports?.[0].outcome, 'failed');
+  assert.equal(detail.reports?.[0].id, f.reports()[0].id);
+  f.manager.reconcileDeliveries();
+  assert.deepEqual(load(), detail);
+  assert.equal(task.summary, note);
+  assert.equal(f.reports()[0].personalDelivery?.items[0].summary, note);
+  assert.equal(readFileSync(join(f.workspace, '核对.md'), 'utf8'), 'draft');
+});
+
+test('A14 a failed verdict with a confirmed write separates the review note from the reported result', async (t) => {
+  const f = fixture(t);
+  const { docs, check } = await f.ordinaryPair();
+  const note = '本文档可以验收。';
+  f.artifact(docs, 'guide.md', 'draft');
+  f.finish(docs.sessionId);
+  f.finish(check.sessionId);
+  f.reviewWake();
+  await f.reject(docs, note);
+  await f.inspect(check);
+  await f.approve(check);
+  f.finish(f.owner.id);
+  const [report] = f.reports();
+  assert.equal(f.reports().length, 1);
+  assert.match(report.text, /部分完成[\s\S]+未通过[\s\S]+已写入 guide.md/);
+  assert.doesNotMatch(report.text, /本文档可以验收/);
+  const item = report.personalDelivery?.items.find(item => item.taskId === docs.id);
+  assert.equal(item?.status, 'failed');
+  assert.equal(item?.summary, note);
+  const task = f.manager.list().find(task => task.id === docs.id)!;
+  assert.equal(task.status, 'failed');
+  assert.match(task.summary, /未通过/);
+  assert.doesNotMatch(task.summary, /本文档可以验收/);
+  assert.equal(task.runs.find(run => run.id === task.currentRunId)?.summary,task.summary);
+  assert.equal(f.reports()[0].id, report.id);
+});
+
+test('A14 a failed review reports the confirmed write-back conflict even if the note omits it', async (t) => {
+  const f = fixture(t);
+  const { docs, check } = await f.ordinaryPair();
+  f.addTool(docs, { tool: 'run_shell', error: true, outcome: 'conflict', exitCode: 0,
+    projectChange: { status: 'conflict', beforeVersion: 'before', changes: [], totalChanges: 1 } });
+  f.finish(docs.sessionId);
+  f.finish(check.sessionId);
+  f.reviewWake();
+  await f.reject(docs, '命令返回零。');
+  await f.reject(check, '缺少必要的回归数据。');
+  f.finish(f.owner.id);
+  const [report] = f.reports();
+  assert.match(report.text, /本次交付未完成[\s\S]+写回冲突/);
+  assert.match(report.text, /缺少必要的回归数据/);
+  assert.doesNotMatch(report.text, /命令返回零|已写入/);
+  assert.match(f.manager.list().find(task => task.id === docs.id)!.summary, /写回冲突/);
+});
 
 test('A14 a known partial outcome is one report with separate reviewed and failed cards', async (t) => {
   const f = fixture(t);

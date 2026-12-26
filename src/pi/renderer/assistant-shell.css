@@ -331,6 +331,18 @@
   background: var(--pi-fill);
   color: var(--pi-ink);
 }
+.pia-delivery-note {
+  margin-block-start: 8px;
+}
+.pia-delivery-note > p {
+  margin: 6px 0 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--pi-line);
+  color: var(--pi-secondary);
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .pia-delivery-evidence > .markdown,
 .pia-delivery-evidence > .pia-source-receipt {
   margin-top: 6px;

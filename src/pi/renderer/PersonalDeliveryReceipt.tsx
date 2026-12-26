@@ -2,6 +2,8 @@ import { Icon } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
 import type { ComponentProps } from 'react';
 import type { Task } from '../shared';
+import type { PersonalDeliveryReport } from '../personal-delivery';
+import { reviewPresentation } from '../personal-failure';
 import type { ReceiptCard } from './assistant-desk';
 import type { PersonalDeliveryPresentation } from './personal-delivery-report';
 
@@ -25,6 +27,19 @@ export function ReportSources({ card, openSource }: {
           </small>
         )}
       </button>
+    );
+  });
+}
+
+export function ReviewNotes({ report }: { report: PersonalDeliveryReport }) {
+  return report.items.map(item => {
+    const { note } = reviewPresentation(item);
+    if (!note?.trim()) return null;
+    return (
+      <details className="pia-delivery-disclosure pia-delivery-note" key={item.taskId}>
+        <summary>{report.items.length > 1 ? item.title + ' · ' : ''}查看原始说明（验收未通过）</summary>
+        <p>{note}</p>
+      </details>
     );
   });
 }

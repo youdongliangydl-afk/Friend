@@ -69,6 +69,7 @@ import {
 import { sessionMode } from './session-thinking';
 import { thinkingMode } from './model-config';
 import { deliveryMaterial } from '../desktop/composer-materials';
+import { taskResultSummary } from './personal-failure';
 import { confirmedDeliveryEffects, PersonalDeliveryStore, type PersonalDeliveryItem, type UnstartedHandoff } from './personal-delivery';
 import { declinesTemplate, requestedTemplateKind, type CollaborationKind } from './personal-collaboration-contract';
 
@@ -1024,6 +1025,7 @@ export class Manager implements HostExtension {
     });
   }
   private facts(t: Assignment): Task {
+    const summary = taskResultSummary(t);
     const rule = this.schedules.describe(t.id);
     const pending = this.host.pending(t.sessionId);
     return {
@@ -1057,13 +1059,14 @@ export class Manager implements HostExtension {
       sessionId: t.sessionId,
       workspace: t.workspace,
       status: t.status,
-      summary: t.summary,
+      summary,
       created: t.created,
       updated: t.updated,
       takeover: t.takeover,
       pending,
       files: t.deliveryId ? t.files.filter((f) => isArchivedDeliveryVersion(f.version)) : t.files,
-      runs: t.runs,
+      runs: summary === t.summary ? t.runs : t.runs.map(run =>
+        run.id === t.current && run.status === 'failed' ? { ...run, summary } : run),
       schedule: rule?.description,
       paused: rule?.paused,
       next: rule?.nextRunAt,
@@ -1297,7 +1300,7 @@ export class Manager implements HostExtension {
     if (task.deliveryId || receipt.status === 'failed') return receipt;
     const summary = ordinaryPublicationProblem(task.workspace, receipt.files, effectiveHandoffVersion(task));
     if (!summary) return receipt;
-    const failure = { ...receipt, status: 'failed' as const, summary, readSources: [], received: undefined };
+    const failure = { ...receipt, status: 'failed' as const, failureEvidence: 'system' as const, summary, readSources: [], received: undefined };
     task.personalReview = { ...failure, delegationId: task.delegationId, authority: task.authority };
     task.acceptedVersion = undefined;
     task.wake = undefined;
@@ -2872,8 +2875,12 @@ export class Manager implements HostExtension {
     const consumed = this.db.prepare('SELECT 1 FROM pi_input_receipts WHERE sid=? AND entry_id=?');
     return messages.some(message => message.role === 'user' && !!consumed.get(t.sessionId,message.id));
   }
-  private failedDelivery(t: Assignment, summary: string, messages: Message[]): Assignment['personalReview'] {
+  private failedDelivery(t: Assignment, summary: string, messages: Message[],
+    evidence: PersonalDeliveryItem['failureEvidence'] = 'system'): Assignment['personalReview'] {
     if (!t.current) return;
+    const current = this.failureMessages(t, messages);
+    const latestChange = current.findLast(message =>
+      message.role === 'tool' && !message.running && !message.priorWorkspace && message.projectChange)?.projectChange;
     return {
       taskId: t.id,
       matterId: t.matterId,
@@ -2883,7 +2890,8 @@ export class Manager implements HostExtension {
       summary,
       status: 'failed',
       files: [],
-      effects: confirmedDeliveryEffects(this.failureMessages(t, messages)),
+      failureEvidence: evidence !== 'system' && latestChange?.status === 'conflict' ? 'conflict' : evidence,
+      effects: confirmedDeliveryEffects(current),
       readSources: [],
       delegationId: t.delegationId,
       authority: t.authority,
@@ -3918,6 +3926,11 @@ export class Manager implements HostExtension {
           };
         }
       }
+      // Bind the unchecked explanation and the machine-observed facts to
+      // the same inspected run, including a provisional review rejection.
+      const rejected = args.verdict === 'failed' ? this.failedDelivery(t, summary, messages,
+        missingOutputs(t, deliveryFiles).length ? 'missing' : deliveryVersion?.problems.length ? 'invalid' : 'review',
+      ) : undefined;
       // Pi may reject a draft and immediately send a correction in the same review turn.
       // Keep the original schedule claim and run limits until that turn settles.
       const bound = this.processing.get(t.id);
@@ -3931,7 +3944,7 @@ export class Manager implements HostExtension {
         bound.authority === t.authority
       ) {
         t.pendingRejection = summary;
-        t.personalReview = this.failedDelivery(t, summary, messages);
+        t.personalReview = rejected;
         t.wake = undefined;
         this.save(t);
         return { ...this.snapshot(t), deliveryFiles };
@@ -3951,7 +3964,7 @@ export class Manager implements HostExtension {
         readSources,
         delegationId: t.delegationId,
         authority: t.authority,
-      } : this.failedDelivery(t, summary, messages);
+      } : rejected;
       const verdict = args.verdict;
       this.host.catalog.atomic(() => {
         t.acceptedVersion = verdict === 'done' ? deliveryVersion ?? this.workflow.row(t)?.candidate?.version : undefined;

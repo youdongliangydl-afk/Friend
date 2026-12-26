@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { inspectPdfDelivery } from '../src/pi/delivery-pdf';
+import { inspectPdfDelivery, previewPdfDelivery } from '../src/pi/delivery-pdf';
 import type { Message } from '../src/pi/shared';
 import { createPiTools, type PiToolsOptions } from '../src/pi/tools';
 import { parseVerification, PDF_VERIFICATION_MAX_PAGES } from '../src/pi/verification-receipt';
@@ -184,6 +184,53 @@ test('a PDF page without readable text remains unverified and cannot pass indepe
   const inspected = await inspectPdfDelivery(bytes, { pageCount: 2 }, '交付双页报告');
   assert.equal(inspected.pageCount, 2);
   assert.match(inspected.failures.join(' '), /第 2 页无可抽取文本/u);
+});
+
+test('an unresolved body font cannot pass PDF checks using just the surviving header and footer', async (t) => {
+  const root = workspace(t);
+  const path = 'partial.pdf';
+  const first = { body: '(Opening) Tj' };
+  const second = { body: '(Report) Tj /F2 10 Tf 0 -20 Td (Missing body) Tj', footer: 'Page 2' };
+  const bytes = pdf([first, second]);
+  const expected = { pageCount: 2, footers: [{ page: 2, text: 'Page 2' }] };
+  writeFileSync(join(root, path), bytes);
+  const bad = await verify(root, { path, pdf: expected, requiredText: 'Report' });
+  assert.equal(bad.receipt?.verified, false);
+  assert.equal(bad.content?.pdf?.pages[0].status, 'text');
+  assert.equal(bad.content?.pdf?.pages[1].status, 'failed');
+  assert.match(bad.content?.error ?? '', /第 2 页.*字体/u);
+  assert.match((await inspectPdfDelivery(bytes, expected, '')).failures.join(' '), /第 2 页.*字体/u);
+  writeFileSync(join(root, path), pdf([first, { ...second, body: second.body.replace('/F2', '/F1') }]));
+  const fixed = await verify(root, { path, pdf: expected, requiredText: 'Missing body' });
+  assert.equal(fixed.receipt?.verified, true, fixed.message.text);
+});
+
+test('a text-only PDF page must paint text, including across graphics-state changes', async (t) => {
+  const root = workspace(t);
+  const path = 'hidden.pdf';
+  for (const mode of [3, 7]) {
+    const bytes = pdf([{ body: mode + ' Tr (Extractable) Tj' }]);
+    writeFileSync(join(root, path), bytes);
+    const hidden = await verify(root, { path, requiredText: 'Extractable' });
+    assert.equal(hidden.receipt?.verified, false);
+    assert.match(hidden.content?.error ?? '', /第 1 页.*不可见/u);
+    assert.match((await inspectPdfDelivery(bytes, undefined, '')).failures.join(' '), /第 1 页.*不可见/u);
+    assert.equal((await previewPdfDelivery(bytes)).pages[0].text, 'Extractable');
+  }
+  const restored = { drawing: 'q BT /F1 10 Tf 3 Tr 20 300 Td (Hidden) Tj ET Q', body: '(Visible) Tj' };
+  writeFileSync(join(root, path), pdf([restored]));
+  const valid = await verify(root, { path, requiredText: 'Visible' });
+  assert.equal(valid.receipt?.verified, true, valid.message.text);
+});
+
+test('an image with an invisible search layer is not mistaken for a text-only page', async (t) => {
+  const root = workspace(t);
+  const path = 'searchable.pdf';
+  const image = 'q 200 0 0 200 20 100 cm BI /W 1 /H 1 /BPC 8 /CS /RGB /F /AHx ID 6688aa> EI Q';
+  writeFileSync(join(root, path), pdf([{ drawing: image, body: '3 Tr (Search layer) Tj' }]));
+  const valid = await verify(root, { path, requiredText: 'Search layer' });
+  assert.equal(valid.receipt?.verified, true, valid.message.text);
+  assert.match(valid.content?.detail ?? '', /视觉呈现需另行验收/);
 });
 
 test('verify_deliverable rejects malformed PDF tails, broken middle page references and repeated page references', async (t) => {

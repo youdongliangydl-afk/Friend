@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { DeliverySource } from './delivery';
+import { reviewPresentation } from './personal-failure';
 import { provesPriority, type PriorityDeliveryProof } from './delivery-journal';
 import { safeReadTargetPath, type Message, type QueueItem, type Task } from './shared';
 
@@ -36,7 +37,10 @@ export interface PersonalDeliveryItem {
   title: string;
   // Stored reports created before failed outcomes implicitly record a successful review.
   status?: 'done' | 'failed';
+  /** The reviewer's original words. Never infer a verdict from them. */
   summary: string;
+  /** Host evidence at the failed review. Absent on older receipts. */
+  failureEvidence?: 'system' | 'review' | 'conflict' | 'missing' | 'invalid';
   effects?: PersonalDeliveryEffect[];
   /** Only file provenance, never project paths, approvals or input contents. */
   received?: ReceivedDeliveryFile;
@@ -180,7 +184,9 @@ function pairSummary(report: PersonalDeliveryReport) {
   const introduction = outcome === 'done'
     ? '第 ' + plan.version + ' 版已交付 ' + names + '，独立核验通过。'
     : outcome === 'failed' ? '本次交付未完成。' : '本次交付部分完成。';
-  const details = [...new Set(report.items.map((item) => item.summary.trim()).filter(Boolean))];
+  const details = [...new Set(report.items.map((item) =>
+    (outcome === 'done' ? '' : item.title + (item.status === 'failed' ? ' · 未通过' : ' · 已通过') + '\n\n') +
+      reviewPresentation(item, true).summary.trim()).filter(Boolean))];
   const facts = plan.verified;
   const priorityDelivered = outcome === 'done' && facts &&
     provesPriority(plan.priorityProof, plan, report.delegationId, first);
@@ -193,7 +199,7 @@ function pairSummary(report: PersonalDeliveryReport) {
       : '本版优先要求为 ' + plan.priority.join('、') + '。'),
     plan.excluded.length && '本次不交付 ' + plan.excluded.join('、') + '。' +
       (plan.retained ? '任务面板保留了 ' + plan.retained + ' 份副本。' : ''),
-    details.join('\n'),
+    details.join(outcome === 'done' ? '\n' : '\n\n'),
     outcome === 'done' && facts && [
       facts.files + ' 份文件',
       facts.tests + ' 条独立核验记录',
@@ -255,7 +261,7 @@ function reportMessage(report: PersonalDeliveryReport): Message {
     const paths = effects.map(({ path, kind }) => '    ' + (kind === 'remove' ? '已移除 ' : '已写入 ') + path);
     return [
       item.title + ' · 未通过',
-      item.summary,
+      reviewPresentation(item, true).summary,
       ...(paths.length ? ['已确认的文件变动', paths.join('\n')] : []),
     ].join('\n\n');
   });

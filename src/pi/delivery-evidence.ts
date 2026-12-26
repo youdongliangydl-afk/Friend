@@ -63,7 +63,8 @@ export interface IndependentDeliveryCheck {
 
 const maxPaths = 32;
 const maxSnapshotBytes = 64 * 1024 * 1024;
-const currentEvidenceVersion = 1;
+const standardEvidenceVersion = 1;
+const pdfEvidenceVersion = 2;
 const missingProjectTest = '本版要求运行项目测试，缺少当前项目版本的独立测试回执。';
 const changedProjectTest = '项目或测试代码与复验版本不同，需在最新版本重测。';
 const failedProjectTest = '项目测试失败，需修正后对本版重新运行测试。';
@@ -100,11 +101,19 @@ function requiresProjectTests(scope: DeliveryScope) {
   return scope.requiresProjectTests ?? (projectTestRequirement(scope.requirement) === true);
 }
 
+// Only PDF-bearing deliveries need a fresh check of font and drawing operators.
+function evidenceVersionFor(version: DeliveryVersion) {
+  return version.files.some(({ path }) => extname(path).toLowerCase() === '.pdf')
+    ? pdfEvidenceVersion : standardEvidenceVersion;
+}
+
 export function outdatedDeliveryCheck(
   scope: DeliveryScope, version: DeliveryVersion, check: IndependentDeliveryCheck | undefined,
 ) {
-  return !!check && check.evidenceVersion !== currentEvidenceVersion &&
-    (requiresProjectTests(scope) || version.files.some(({ path }) => extname(path).toLowerCase() === '.pdf'));
+  if (!check) return false;
+  const rule = evidenceVersionFor(version);
+  return check.evidenceVersion !== rule &&
+    (rule === pdfEvidenceVersion || requiresProjectTests(scope));
 }
 
 function sha256(value: Buffer | string) {
@@ -467,7 +476,7 @@ export async function recordDeliveryCheck({
   const problems = difference(before, version);
   const pdfs: IndependentDeliveryCheck['pdfs'] = [];
   const result: IndependentDeliveryCheck = {
-    evidenceVersion: currentEvidenceVersion,
+    evidenceVersion: evidenceVersionFor(version),
     scope: { ...scope }, checker: { ...checker }, version, receipts: [], pdfs, problems,
   };
   if (problems.length) return result;

@@ -164,7 +164,10 @@ export function widgetProbe(raw: unknown): WidgetProbe {
 
 export type WidgetReviewResult = {
   visual?: WidgetVisual;
+  /** Overall result. A limited visual review may downgrade a successful readout review. */
   status: 'checked' | 'limited';
+  /** Older records only stored the overall status and whether a readout verdict was obtained. */
+  readoutStatus?: 'checked' | 'limited';
   samples: number;
   attempts: number;
   model: boolean;
@@ -188,7 +191,7 @@ export function widgetSamples(raw: unknown): WidgetSample[] {
 
 export function widgetReviewResult(raw: unknown): WidgetReviewResult | undefined {
   if (!raw || typeof raw !== 'object') return;
-  const { status, samples, attempts, model, findings } = raw as WidgetReviewResult;
+  const { status, samples, attempts, model, findings, readoutStatus } = raw as WidgetReviewResult;
   if (
     (status !== 'checked' && status !== 'limited') ||
     !Number.isInteger(samples) ||
@@ -218,5 +221,27 @@ export function widgetReviewResult(raw: unknown): WidgetReviewResult | undefined
     (v.status !== 'layout' || v.frames === 0)
       ? { status: v.status, widths: v.widths, frames: v.frames, findings: labels(v.findings) }
       : undefined;
-  return { status, samples, attempts, model, findings, ...(visual && { visual }) };
+  const readout = model && samples > 0 && (readoutStatus === 'limited' ||
+    (readoutStatus === 'checked' && (status === 'checked' || visual?.status === 'limited')))
+    ? readoutStatus : undefined;
+  return {
+    status: visual?.status === 'limited' || readout === 'limited' ? 'limited' : status,
+    samples, attempts, model, findings,
+    ...(readout && { readoutStatus: readout }),
+    ...(visual && { visual }),
+  };
+}
+
+// The agent and the card must describe the same evidence. A valid visual
+// receipt says nothing about the independent review of sampled values.
+export function widgetReviewSummary(review: WidgetReviewResult) {
+  const run = review.samples ? `试运行 ${review.samples} 组` : '未取得试运行样本';
+  const readings = !review.model || !review.samples ? '读数未核实'
+    : (review.readoutStatus ?? review.status) === 'checked' ? '读数已核对'
+    : '读数待确认';
+  const visual = review.visual?.status === 'checked' ? `${review.visual.frames} 张画面抽查通过`
+    : review.visual?.status === 'limited' ? '画面待确认'
+    : review.visual?.status === 'layout' ? '画面仅检查布局'
+    : '无画面复核记录';
+  return [run, readings, visual].join(' · ');
 }
