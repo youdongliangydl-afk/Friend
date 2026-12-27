@@ -51,6 +51,8 @@ export interface PersonalDeliveryItem {
   inputSources?: import('./delivery-view').DeliverySourceRef[];
   /** Host evidence at the failed review. Absent on older receipts. */
   failureEvidence?: 'system' | 'review' | 'conflict' | 'missing' | 'invalid';
+  /** A user-declined edit, checked against this run's host and approval records. */
+  cancelledOverwrite?: string;
   effects?: PersonalDeliveryEffect[];
   /** Only file provenance, never project paths, approvals or input contents. */
   received?: ReceivedDeliveryFile;

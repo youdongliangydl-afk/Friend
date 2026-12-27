@@ -75,6 +75,15 @@ export function personalReportMessage(message: Message, cards?: readonly Receipt
   }
   for (const step of report.unstarted ?? [])
     gaps.add(step.reason === 'failed' ? '前面的结果未通过核对，后续部分尚未开始。' : '原版本已变化，后续部分已停止。');
+  // A single, verified refusal explains why this requested edit has no
+  // output. It says nothing about the file's current contents or other work.
+  const only = report.items.length === 1 ? report.items[0] : undefined;
+  if (!report.unstarted?.length && only?.status === 'failed' && only.failureEvidence === 'missing' &&
+      !only.files.length && only.effects?.length === 0 && safeReadTargetPath(only.cancelledOverwrite)) {
+    const name = only.cancelledOverwrite.split(/[\\/]/).at(-1)!;
+    const target = /^[\p{L}\p{N} ._-]+$/u.test(name) ? '「' + name + '」' : '原文件';
+    return { ...message, text: '已取消对' + target + '的覆盖。这次修改没有写入。' };
+  }
   const pair = cards[0]?.presentation;
   const title = completed < report.items.length || report.unstarted?.length
     ? completed ? '本次交付部分完成。' : '本次交付未完成。'

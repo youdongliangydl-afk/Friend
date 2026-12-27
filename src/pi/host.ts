@@ -170,7 +170,9 @@ interface Runner {
   scopedPlugins: boolean;
   context?: View['context'];
   metrics?: View['metrics'];
-  child: ChildProcess;
+  child?: ChildProcess;
+  /** A role change admits input immediately but never shares the old Pi session writer. */
+  predecessor?: Promise<void>;
   ready: boolean;
   inputReceipts?: true;
   inputWorkspace: Pick<BigIntStats, 'dev' | 'ino'>;
@@ -541,7 +543,7 @@ export class PiHost {
     return this.live.get(id)?.userText;
   }
   waitWorker(id: string) {
-    return this.live.get(id)?.child.pid;
+    return this.live.get(id)?.child?.pid;
   }
   currentRequestId(id: string) {
     return this.live.get(id)?.userRequestId;
@@ -1021,13 +1023,17 @@ export class PiHost {
       scopedResources(resources, s.kind === 'assistant' ? 'assistant' : 'ordinary')
     );
   }
+  private managedExecution(s: StoredSession) {
+    // Resolve delegated child membership before its first input is admitted.
+    return s.kind !== 'assistant' && !s.takeover && this.extension.managed?.(s, true) === true;
+  }
   private open(s: StoredSession): Runner {
     this.ensureOpen();
     this.preloadCandidate = undefined;
     // Prioritize the real request, including work that starts in the background.
     if (this.preloaded && this.preloaded.id !== s.id) void this.discardPreloaded();
     if (s.archived) throw Error('请先恢复归档会话');
-    if (this.retiring.has(s.id)) throw Error('会话正在释放，请稍后重试');
+    if (this.retiring.has(s.id) && !this.live.get(s.id)?.predecessor) throw Error('会话正在释放，请稍后重试');
     const settings = this.config.get();
     const profile = settings.profiles.find((p) => (s.profileId ? p.id === s.profileId : p.active));
     if (!profile || profile.locked) throw Error(profile ? '请先解锁模型' : '请先在设置中配置或重新选择模型');
@@ -1041,18 +1047,19 @@ export class PiHost {
     const signature = resourceSignature(plugins);
     const protectProject = this.extension.protectProject?.(s) === true;
     const prefs = desktopPrefs(settings);
-    // Only the main assistant and user-facing sessions can display inline UI.
-    // Resolve child membership before its first input has been admitted.
-    const managedExecution = s.kind !== 'assistant' && !s.takeover && this.extension.managed?.(s, true) === true;
+    const managedExecution = this.managedExecution(s);
     const generativeUI = !managedExecution && prefs.generativeUI;
-    const existing = this.live.get(s.id);
+    let existing = this.live.get(s.id);
+    let predecessor: Promise<void> | undefined;
+    if (existing && existing.managedExecution !== managedExecution) {
+      // Never move pending work between scopes. Once idle, reserve a fresh
+      // runner and use the normal durable input queue during process shutdown.
+      if (this.pluginBusy(s.id) || existing.pending.size || existing.remotes.size || this.jobs.active(s.id))
+        throw Error('原会话仍在执行，请先结束当前操作。');
+      predecessor = this.release(s.id);
+      existing = undefined;
+    }
     if (existing) {
-      // A cached worker may outlive its delegation. Never admit a new turn to a stale scoped worker.
-      if (existing.managedExecution !== managedExecution) {
-        existing.invalidated = true;
-        if (!active(s)) void this.release(s.id);
-        throw Error('托管状态已切换，请待原会话释放后继续。');
-      }
       if (existing.resourceSignature !== signature && !active(s)) {
         void this.release(s.id);
         throw Error('插件配置已变化，正在释放原会话，请稍后重试。');
@@ -1203,7 +1210,7 @@ export class PiHost {
         .filter(Boolean)
         .join('\n'),
     };
-    const child = this.takePreloaded(s, identity);
+    const child = predecessor ? undefined : this.takePreloaded(s, identity);
     const fail = () =>
       this.fail(s, runner, '会话进程意外中断。请先核对最后一次操作，未确认的消息不会自动重发。');
     const runner: Runner = {
@@ -1213,7 +1220,7 @@ export class PiHost {
       resourceSignature: signature,
       ...(protectProject && { protectedProject: s.workspace }),
       scopedPlugins: s.kind !== 'assistant' && (s.kind === 'task' || !!s.parentId),
-      child,
+      child, predecessor,
       ready: false,
       delta: '',
       messages: [],
@@ -1230,22 +1237,44 @@ export class PiHost {
       boot: setTimeout(() => this.fail(s, runner, 'Pi 会话启动超时'), 30000),
     };
     runner.effects = new RunnerEffects(this, s, runner, identity);
-    this.jobs.bind(init);
     this.live.set(s.id, runner);
-    child.once('error', fail);
-    child.once('exit', fail);
-    child.once('disconnect', fail);
-    child.on('message', (evt: FromWorker) => {
-      if (this.live.get(s.id) !== runner) return;
-      try {
-        this.receive(s, runner, evt);
-      } catch (err) {
-        this.fail(s, runner, '会话事件处理失败。' + textError(err));
-      }
-    });
     s.profileId = profile.id;
     s.model = config.model;
-    this.post(s, runner, init);
+    const start = (worker: ChildProcess) => {
+      runner.child = worker;
+      runner.predecessor = undefined;
+      this.jobs.bind(init);
+      worker.once('error', fail);
+      worker.once('exit', fail);
+      worker.once('disconnect', fail);
+      worker.on('message', (evt: FromWorker) => {
+        if (this.live.get(s.id) !== runner) return;
+        try {
+          this.receive(s, runner, evt);
+        } catch (err) {
+          this.fail(s, runner, '会话事件处理失败。' + textError(err));
+        }
+      });
+      this.post(s, runner, init);
+    };
+    if (child) start(child);
+    else if (predecessor) {
+      const epoch = s.effectEpoch;
+      void predecessor.then(() => {
+        if (this.closed || this.live.get(s.id) !== runner) return;
+        const current = statSync(s.workspace, {bigint:true});
+        const selected = this.config.get().profiles.find(p => p.id === profile.id);
+        if (runner.invalidated || runner.stopping || this.catalog.sessions.get(s.id) !== s ||
+            s.archived || s.effectEpoch !== epoch || s.workspace !== init.workspace ||
+            current.dev !== identity.dev || current.ino !== identity.ino || realpathSync.native(s.workspace) !== s.workspace ||
+            s.profileId !== profile.id || s.model !== config.model || !selected || selected.locked ||
+            selected.model !== config.model || this.managedExecution(s) !== managedExecution ||
+            (this.extension.protectProject?.(s) === true) !== protectProject ||
+            (fullTools && resourceSignature(this.pluginResources(s)) !== signature))
+          throw Error('原会话释放期间权限、模型或工作目录已变化。');
+        start(this.spawnWorker(s));
+      }).catch(error => this.fail(s, runner, textError(error)));
+    }
     return runner;
   }
   private bindReviewUsage(s: StoredSession, requestId: string) {
@@ -1261,7 +1290,7 @@ export class PiHost {
       r.outgoing.push(cmd);
       return;
     }
-    if (!r.child.connected) throw Error('会话连接已关闭');
+    if (!r.child?.connected) throw Error('会话连接已关闭');
     const timed = cmd.type === 'quotaResume' ? this.extension.clockDispatch?.(s.id)
       : cmd.type === 'send' && !cmd.internal && this.extension.clockDispatch?.(s.id, cmd.id);
     if (timed) {
@@ -1345,9 +1374,11 @@ export class PiHost {
     }
   }
 
-  private async projectCommit(s: StoredSession, r: Runner, e: Extract<FromWorker, {type:'projectCommit'}>,
-    signal: AbortSignal) {
-    const permitted = () => !signal.aborted && !this.closed && !r.stopping && !s.archived &&
+  // A permission check or conflict is a synchronous response. Only an actual
+  // owner decision needs a cancellable wait on the original runner.
+  private projectCommit(s: StoredSession, r: Runner, e: Extract<FromWorker, {type:'projectCommit'}>):
+    boolean | ((signal: AbortSignal) => Promise<boolean>) {
+    const permitted = () => !this.closed && !r.stopping && !s.archived &&
       active(s) && this.live.get(s.id) === r && r.protectedProject === s.workspace &&
       this.extension.protectProject?.(s) === true &&
       ((e.file === true && e.changed) || !this.extension.terminalBlocked?.(s)) &&
@@ -1361,20 +1392,23 @@ export class PiHost {
     const existing = paths.filter(path => existsSync(join(s.workspace,path)));
     if (!existing.length) return !review?.replacements.length;
     if (!review || review.replacements.length !== existing.length ||
-        !existing.every((path,i)=>review.replacements[i]?.path === path)) return false;
+        !existing.every((path,i)=>review.replacements[i]?.path === path) ||
+        !r.effects?.publicationCurrent(review.operationId)) return false;
     // The command has already run in a private draft. Only the approved,
     // unchanged candidate may pass the existing atomic publication barrier.
-    for (const { path, before, after } of review.replacements) {
-      if (!permitted() || !r.effects?.publicationCurrent(review.operationId)) return false;
-      const other = paths.filter(name => name !== path);
-      const approved = await this.confirm(s.id, {
-        tool:'project_publish', callId:review.operationId, risk:'write', target:join(s.workspace,path),
-        title:'修改 ' + path + (other.length ? ' · 同批写入 ' + other.join('、') : ''),
-        detail:'仅在本批全部修改获准后写回，取消将保留全部原件。', before, after,
-      }, signal, e.revision);
-      if (!approved) return false;
-    }
-    return permitted() && r.effects?.publicationCurrent(review.operationId) === true;
+    return async signal => {
+      for (const { path, before, after } of review.replacements) {
+        if (signal.aborted || !permitted() || !r.effects?.publicationCurrent(review.operationId)) return false;
+        const other = paths.filter(name => name !== path);
+        const approved = await this.confirm(s.id, {
+          tool:'project_publish', callId:review.operationId, risk:'write', target:join(s.workspace,path),
+          title:'修改 ' + path + (other.length ? ' · 同批写入 ' + other.join('、') : ''),
+          detail:'仅在本批全部修改获准后写回，取消将保留全部原件。', before, after,
+        }, signal, e.revision);
+        if (!approved) return false;
+      }
+      return !signal.aborted && permitted() && r.effects?.publicationCurrent(review.operationId) === true;
+    };
   }
 
   private receive(s: StoredSession, r: Runner, e: FromWorker) {
@@ -1696,9 +1730,16 @@ export class PiHost {
         break;
       }
       case 'projectCommit': {
+        let decision;
+        try { decision = this.projectCommit(s, r, e); }
+        catch { decision = false; }
+        if (typeof decision === 'boolean') {
+          this.post(s, r, { type: 'answer', id: e.id, value: decision });
+          break;
+        }
         const control = new AbortController();
         r.remotes.set(e.id, control);
-        void this.projectCommit(s, r, e, control.signal).catch(() => false).then(value => {
+        void decision(control.signal).catch(() => false).then(value => {
           if (r.remotes.delete(e.id) && this.live.get(s.id) === r)
             this.post(s, r, { type: 'answer', id: e.id, value });
         }).catch(() => this.fail(s, r, '项目写回确认传输失败'));
@@ -2456,7 +2497,7 @@ export class PiHost {
     const request = runner?.pending.get(requestId);
     if (!runner || !request || request.kind !== 'question' || request.tool !== 'ask_user' || runner.stopping)
       throw Error('该问题已处理或已失效。');
-    if (!runner.ready || !runner.child.connected) throw Error('原会话连接中断，回答尚未提交。');
+    if (!runner.ready || !runner.child?.connected) throw Error('原会话连接中断，回答尚未提交。');
     type Delivery = 'resolved' | 'uncertain';
     let complete!: (status: Delivery) => void;
     const receipt = new Promise<Delivery>((resolve) => { complete = resolve; });
@@ -3804,6 +3845,7 @@ export class PiHost {
     r.callbacks.clear();
     const done = new Promise<void>((resolve) => {
       const child = r.child;
+      if (!child) return resolve();
       if (child.exitCode !== null || child.signalCode !== null) {
         resolve();
         return;
@@ -3818,7 +3860,7 @@ export class PiHost {
       if (child.connected) child.send({ type: 'close' }, () => {});
       else child.kill();
     });
-    const disposed = Promise.all([done, jobsClosed]).then(() => {});
+    const disposed = Promise.all([done, jobsClosed, r.predecessor]).then(() => {});
     this.disposed.add(disposed);
     await disposed;
     this.disposed.delete(disposed);

@@ -482,7 +482,8 @@ test('edits and status labels affect future cited assignments, never an admitted
     patch: {
       title: 'After',
       goal: 'Updated goal',
-      projects: [f.p2],
+      // Move the new default to the front without withdrawing the old grant.
+      projects: [f.p2, f.p1],
       files: [oldSource, newSource],
       pinned: true,
       status: 'done',
@@ -543,6 +544,65 @@ test('edits and status labels affect future cited assignments, never an admitted
   assert.equal(readFileSync(oldSource, 'utf8'), 'first material');
   assert.equal(readFileSync(newSource, 'utf8'), 'second material');
 });
+
+test('withdrawing a cited project blocks the old turn and its schedule before either can be dispatched', async t => {
+  const f = fixture(t);
+  f.mockAdmissions();
+  const source = join(f.p1, 'original.txt');
+  writeFileSync(source, 'keep this original');
+  const matterId = f.manager.createMatter(f.action({ projects: [f.p1], files: [source] }));
+  const requestId = randomUUID();
+  f.manager.input({ type: 'send', id: f.owner.id, matterId, requestId, text: '每 5 分钟执行一次' });
+  f.consume(requestId);
+  const scheduled = await f.taskCreate({ schedule: interval, scheduleQuote: '每 5 分钟' });
+  const { taskId } = scheduled;
+  const before = f.task(taskId);
+  const count = f.admitted.length;
+  const update = (projects: string[]) => f.manager.updateMatter({
+    type: 'updateMatter', id: f.owner.id, matterId, patch: { projects, title: '新计划', status: 'done' },
+  });
+  update([f.p2]);
+  await assert.rejects(f.taskCreate(), /项目授权已撤回/);
+  assert.equal(f.manager.list().length, 1);
+  assert.equal(f.manager.desktopAssignmentReadable(taskId, scheduled.sessionId), false);
+  const blocked = async () => {
+    await assert.rejects(f.call('task_run_once', { taskId }), /项目授权|找不到|没有对应/);
+    assert.equal(f.coordinator.schedule.describe(taskId)?.activeRun, undefined);
+    assert.equal(f.task(taskId).delegationId, before.delegationId);
+    assert.equal(f.task(taskId).next, before.next);
+    assert.equal(f.task(taskId).workspace, f.p1);
+    assert.equal(f.task(taskId).status, 'scheduled');
+    assert.equal(f.admitted.length, count);
+    assert.equal(readFileSync(source, 'utf8'), 'keep this original');
+    assert.deepEqual(readdirSync(f.p2), []);
+  };
+  await blocked();
+  update([f.p2, f.p1]);
+  await assert.rejects(f.taskCreate(), /项目授权已撤回/);
+  await f.restart();
+  await blocked();
+});
+
+test('a fresh citation can use a replacement project, but an older admitted request never switches to it', async t => {
+  const f = fixture(t);
+  f.mockAdmissions();
+  const matterId = f.manager.createMatter(f.action({ projects: [f.p1] }));
+  const cite = () => {
+    const requestId = randomUUID();
+    f.manager.input({ type: 'send', id: f.owner.id, requestId, matterId, text: '处理当前项目' });
+    f.consume(requestId);
+  };
+  cite();
+  f.manager.updateMatter({ type: 'updateMatter', id: f.owner.id, matterId, patch: { projects: [f.p2] } });
+  await assert.rejects(f.taskCreate(), /项目授权已撤回/);
+  assert.equal(f.manager.list().length, 0);
+  assert.equal(f.admitted.length, 1);
+  cite();
+  const task = await f.taskCreate();
+  assert.equal(f.task(task.taskId).workspace, f.p2);
+  assert.equal(f.admitted.filter(({ input }) => input.id === task.sessionId).length, 1);
+});
+
 
 test('marking a legacy matter preserves default workspace behaviour until its projects are explicitly edited', async (t) => {
   const f = fixture(t);

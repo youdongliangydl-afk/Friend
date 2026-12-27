@@ -314,12 +314,17 @@ test('project execution takeover and revocation invalidate only their live autho
   const other = realpathSync(mkdtempSync(join(tmpdir(), 'friend-unrelated-project-')));
   for (const path of [project, other]) t.after(() => rmSync(path, { recursive: true, force: true }));
   const owner = h.host.catalog.get(h.manager.ensure());
+  // Both projects are live simultaneously. Changing a single default would
+  // revoke the first project's authority before the takeover under test.
+  const matters = new Map([project, other].map(workspace => [workspace, h.manager.createMatter({
+    type: 'createMatter', id: owner.id, requestId: randomUUID(), title: workspace === project ? '应用' : '登录',
+    goal: '', projects: [workspace], files: [], dispatch: false,
+  })]));
   const assign = async (workspace: string, title: string) => {
-    owner.delegationRoot = workspace;
-    h.host.catalog.save(owner);
     h.userTurn(randomUUID());
-    const result = await h.create({ title });
+    const result = await h.create({ title, matterId: matters.get(workspace), projectIndex: 1 });
     const task = h.task(result.taskId);
+    assert.equal(task.workspace, workspace);
     return { ownerId: owner.id, sessionId: task.sessionId, taskId: task.id, token: task.projectParticipation!.token };
   };
   const development = await assign(project, '开发');
@@ -1444,7 +1449,10 @@ async function personalReviewFixture(t: TestContext) {
   f.host.catalog.admit(f.host.catalog.get(owner), {
     id:requestId, text:'核对本轮报告', mode:'steer', status:'queued', attachments:[],
   });
-  f.host.catalog.mark(requestId,owner,'consumed');
+  const original = f.message(owner, 'user', '核对本轮报告');
+  f.host.catalog.mark(requestId, owner, 'consumed', original.id);
+  f.host.currentUserEntryId = id => id === owner && f.host.currentRequestId(owner) === requestId ? original.id : undefined;
+  f.host.currentInput = id => id === owner && f.host.currentRequestId(owner) === requestId ? original.text : undefined;
   f.userTurn(requestId);
   const task = await f.create();
   f.userTurn();
@@ -2261,11 +2269,19 @@ test('assignment defaults bind once per new Pi session and survive restart witho
 test('the model can run a scheduled assignment once without creating another task, changing project, or shifting the next occurrence', async (t) => {
   const f = fixture(t);
   const owner = f.host.catalog.get(f.manager.ensure());
-  const project = f.host.create();
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'friend-scheduled-project-')));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const project = f.host.create({ workspace });
   owner.delegationRoot = project.workspace;
-  const a = await f.create({ schedule: interval });
+  f.host.catalog.save(owner);
+  // The schedule keeps its independent matter grant when the default is removed.
+  const matterId = f.manager.createMatter({ type: 'createMatter', id: owner.id, requestId: randomUUID(),
+    title: '每周记录', goal: '', projects: [project.workspace], files: [], dispatch: false });
+  const a = await f.create({ schedule: interval, matterId, projectIndex: 1 });
   const next = f.task(a.taskId).next;
+  f.manager.revokeProjectSelection(owner.id, project.workspace, 'default');
   owner.delegationRoot = undefined;
+  f.host.catalog.save(owner);
   assert.equal(f.task(a.taskId).workspace, project.workspace);
   await f.call('task_run_once', { taskId: a.taskId });
   assert.equal(f.manager.list().length, 1);
@@ -2281,6 +2297,35 @@ test('the model can run a scheduled assignment once without creating another tas
     /解锁/,
   );
 });
+
+test('a default-only schedule cannot use an old grant or create a manual run after removal and re-grant', async t => {
+  const f = fixture(t);
+  const owner = f.host.catalog.get(f.manager.ensure());
+  const project = f.host.create();
+  owner.delegationRoot = project.workspace;
+  f.host.catalog.save(owner);
+  const a = await f.create({ schedule: interval });
+  const next = f.task(a.taskId).next;
+  const blocked = async () => {
+    const session = f.host.catalog.get(a.sessionId);
+    await assert.rejects(f.call('task_run_once', { taskId: a.taskId }), /项目授权/);
+    assert.equal(f.manager.authorize(session, command()), false);
+    assert.equal(f.manager.canPublishProject(session, true, ['new.txt']), false);
+    assert.equal(f.schedule.describe(a.taskId)?.activeRun, undefined);
+    assert.equal(f.task(a.taskId).next, next);
+    assert.equal(f.task(a.taskId).runs.length, 0);
+    assert.equal(f.sends.length, 0);
+  };
+  f.manager.revokeProjectSelection(owner.id, project.workspace, 'default');
+  owner.delegationRoot = undefined;
+  f.host.catalog.save(owner);
+  await blocked();
+  owner.delegationRoot = project.workspace;
+  f.host.catalog.save(owner);
+  await f.restart();
+  await blocked();
+});
+
 
 test('immediate assignments cannot smuggle a schedule and scheduled tasks need a current user instruction', async (t) => {
   const f = fixture(t);

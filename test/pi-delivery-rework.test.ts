@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { PiCatalog } from '../src/pi/catalog';
+import { PersonalDeliveryStore } from '../src/pi/personal-delivery';
 import { activeRework, parseRework, prepareRework, verifyReworkFile } from '../src/pi/delivery-rework';
 import { captureDeliveryVersion } from '../src/pi/delivery-evidence';
 import type { DeliveryDocument, DeliveryReworkInput } from '../src/pi/delivery-view-contract';
@@ -20,7 +21,7 @@ const body = '开头🎧\r\n第二节\n末尾  ';
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
 // Real assignment/receipt/report stores, with the transport stopped at Work admission.
-async function setup(ctx: TestContext, kind: 'body' | 'file' = 'file') {
+async function setup(ctx: TestContext, kind: 'body' | 'file' = 'file', grantDefault = true) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'friend-rework-')));
   const workspace = join(root, 'project');
   mkdirSync(workspace);
@@ -32,6 +33,9 @@ async function setup(ctx: TestContext, kind: 'body' | 'file' = 'file') {
     created:1, updated:1, permission:'ask', pinned:false, archived:false,
   };
   const worker: Session = { ...owner, id:'worker', kind:'task', taskId:'task', temporary:false };
+  // The persisted assignment explicitly names the default permission source.
+  // Only the assistant owns this selection. Project discovery is a separate grant.
+  if (grantDefault) owner.delegationRoot = workspace;
   catalog.save(owner);
   catalog.save(worker);
   const initial: Assignment = {
@@ -95,7 +99,8 @@ async function setup(ctx: TestContext, kind: 'body' | 'file' = 'file') {
   };
   finish(kind === 'body' ? body : csv, kind === 'body' ? undefined : path);
   await accept();
-  const first = records()[0];
+  // The negative case represents an old on-disk receipt with no current grant.
+  const first = grantDefault ? records()[0] : new PersonalDeliveryStore(catalog.db).reports(owner.id)[0];
   const item = first.items[0];
   const ref = {reportId:first.id,taskId:item.taskId,runId:item.runId};
   const start = body.indexOf('第二节');
@@ -104,7 +109,14 @@ async function setup(ctx: TestContext, kind: 'body' | 'file' = 'file') {
     : {kind:'row',version:item.files[0].version!,row:2} };
   return { get manager(){return manager;}, worker, file, path, input, ref, task, records, outgoing, finish, accept,
     restart(){close();catalog = new PiCatalog(profile); manager = open();},
-    revoke(){permitted = false;} };
+    revoke(){permitted = false;},
+    changeDefault(path?: string) {
+      const current = catalog.get(owner.id);
+      if (current.delegationRoot && current.delegationRoot !== path)
+        manager.revokeProjectSelection(current.id, current.delegationRoot, 'default');
+      current.delegationRoot = path;
+      catalog.save(current);
+    } };
 }
 
 test('selected row revises a fresh copy in the same matter once, with historical views after restart', async ctx=>{
@@ -284,4 +296,30 @@ test('takeover and return cannot reuse the permission frozen when the copy was r
   f.task().projectParticipation!.token = randomUUID();
   assert.equal(f.manager.canPublishProject(f.worker,true,[output]),false);
   assert.equal(f.manager.authorize(f.worker,{kind:'approval',id:'shell',title:'',detail:'',risk:'execute',tool:'run_shell'}),false);
+});
+
+test('a same-path project candidate without the original default grant cannot start rework', async ctx => {
+  const f = await setup(ctx, 'file', false);
+  assert.equal(f.manager.projectParticipationCurrent(f.task().id), true);
+  assert.equal(f.manager.workProjectReadable(f.task().id), false);
+  await assert.rejects(f.manager.reworkDelivery(f.input), /已变化|重新选择/);
+  assert.deepEqual(f.outgoing, []);
+  assert.deepEqual(f.records(), []);
+  assert.equal(readFileSync(f.file(f.path), 'utf8'), csv);
+});
+
+test('removing the original default after a rework request denies the copy even after re-grant', async ctx => {
+  const f = await setup(ctx);
+  await f.manager.reworkDelivery(f.input);
+  const output = activeRework(f.task())!.file!.output;
+  assert.equal(f.manager.canPublishProject(f.worker, true, [output]), true);
+  const path = f.worker.workspace;
+  f.changeDefault();
+  f.changeDefault(path);
+  assert.equal(f.manager.canPublishProject(f.worker, true, [output]), false);
+  assert.equal(f.manager.authorize(f.worker, { id:'new', kind:'approval', title:'', detail:'',
+    tool:'write', risk:'write', target:f.file(output) }), false);
+  assert.equal(f.manager.toolAuthority(f.worker), false);
+  assert.equal(readFileSync(f.file(f.path), 'utf8'), csv);
+  assert.equal(f.outgoing.length, 1);
 });

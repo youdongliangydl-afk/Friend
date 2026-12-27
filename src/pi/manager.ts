@@ -89,6 +89,7 @@ import { thinkingMode } from './model-config';
 import { deliveryMaterial } from '../desktop/composer-materials';
 import { rejectedJointVersion } from './joint-delivery-result';
 import { taskResultSummary } from './personal-failure';
+import { confirmedCancelledOverwrite } from './delivery-cancellation';
 import { confirmedDeliveryEffects, PersonalDeliveryStore, type PersonalDeliveryItem, type UnstartedHandoff } from './personal-delivery';
 import { retainedBodyRun, reviewedDeliveryBody, storedDeliveryBody, workBodyCandidate } from './personal-delivery-body';
 import { declinesTemplate, requestedTemplateKind, type CollaborationKind } from './personal-collaboration-contract';
@@ -271,6 +272,8 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   matterScope?: MatterScope;
   /** A temporary worker belongs to its creator. This never grants project participation. */
   temporaryOrigin?: { ownerId: string; directory: ProjectCertificate };
+  /** A direct Pi input can bind an owner-visible receipt, never a project or tool grant. */
+  directPersonalEntry?: string;
   projectCertificate?: ProjectCertificate;
   projectSource?: ProjectCandidate['source'];
   /** Losing one source is permanent for this assignment, even if the path is granted again. */
@@ -574,8 +577,10 @@ export class Manager implements HostExtension {
     this.projectRequests.cancel(owner, path, undefined, source, matterId);
     this.dropRevokedMaterials(owner, path);
     for (const task of this.records.values()) {
-      if (task.sourceRetired || task.projectParticipation?.ownerId !== owner || task.workspace !== path ||
-          task.projectSource !== source || (matterId !== undefined && task.matterId !== matterId)) continue;
+      if (task.sourceRetired || task.workspace !== path || task.projectSource !== source ||
+          (matterId !== undefined && task.matterId !== matterId)) continue;
+      if (task.projectParticipation ? task.projectParticipation.ownerId !== owner :
+          owner !== this.managerId || !this.scheduledProject(task)) continue;
       // Do not turn a source change into a task cancellation or detach a user-owned chat.
       task.sourceRetired = true;
       task.authority++;
@@ -688,7 +693,7 @@ export class Manager implements HostExtension {
     this.personalDeliveries = new PersonalDeliveryStore(this.db);
     this.dependencies = new ProjectDependencies({
       task:(id) => this.records.get(id),
-      allowed:(t) => !!this.managerId && t.projectSource === 'matter' &&
+      allowed:(t) => !!this.managerId && !t.sourceRetired && t.projectSource === 'matter' &&
         this.projectParticipationCurrent(t.id) && !this.decisionTargetExcluded?.(this.managerId,t.sessionId) &&
         !!this.matters.get(this.managerId,t.matterId)?.projects.includes(t.workspace) &&
         (!this.projectAccess || this.projectAccess.permitted(this.managerId,t.workspace)),
@@ -897,13 +902,36 @@ export class Manager implements HostExtension {
     const links = resumed ?? this.projectRequests.resumed(s.id);
     return links.size > 0 && this.host.catalog.queue(s.id).some(item => links.has(item.id));
   }
+  private receivedOwnerEntry(owner: string, request: string): string | undefined {
+    const rows = this.db.prepare(`SELECT h.entry_id FROM commands c JOIN pi_input_handoffs h
+      ON h.sid=c.sid AND h.request_id=c.id WHERE c.id=? AND c.sid=? AND c.state='consumed'
+      AND h.phase='received' AND h.entry_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM assistant_events WHERE sid=c.sid AND request_id=c.id)`)
+      .all(request, owner);
+    return rows.length === 1 && typeof rows[0].entry_id === 'string' ? rows[0].entry_id : undefined;
+  }
+  /** Direct host sends have no project selection. Only the original owner's published
+   * report can use the entry bound at creation. A missing project row is never proof. */
+  private directReportReadable(owner: string, delegation: string, item: PersonalDeliveryItem): boolean {
+    const task = this.records.get(item.taskId);
+    if (!task?.directPersonalEntry || !task.creationDelegationId || !task.personalDelivery ||
+        task.matterId !== item.matterId || task.sessionId !== item.sessionId || this.id !== owner ||
+        !task.temporaryOrigin || task.projectParticipation || task.projectSource || task.projectCertificate ||
+        task.creator || task.adopted || task.takeover || this.schedules.describe(task.id) ||
+        task.runs.filter(r => r.id === item.runId && r.sessionId === item.sessionId &&
+          r.status === (item.status ?? 'done') && r.delegationId === delegation).length !== 1) return false;
+    return this.sourceCurrent(task, task.directPersonalEntry) &&
+      !!this.receivedOwnerEntry(owner, delegation);
+  }
   personalFeedback(s: Session) {
     if (s.kind === 'assistant' && s.id === this.managerId && !s.archived && !this.closed && !this.resetting) {
       const current = this.personalDeliveries.feedback(s.id);
       current.resumedRequests = this.projectRequests.resumed(s.id);
       if (this.hasPanelContinuation(s,current.resumedRequests)) current.panelContinuation = true;
-      current.reports = current.reports.filter(report => [...report.items, ...(report.unstarted ?? [])]
-        .every(({taskId, sessionId}) => this.desktopAssignmentReadable(taskId, sessionId)));
+      current.reports = current.reports.filter(report =>
+        report.items.every(item => this.desktopAssignmentReadable(item.taskId, item.sessionId) ||
+          this.directReportReadable(s.id, report.delegationId, item)) &&
+        (report.unstarted ?? []).every(({taskId, sessionId}) => this.desktopAssignmentReadable(taskId, sessionId)));
       for (const report of current.reports) for (const item of report.items) {
         if (!item.body) continue;
         const task = this.records.get(item.taskId);
@@ -1019,7 +1047,7 @@ export class Manager implements HostExtension {
     if (!owner || !this.canSchedule || !work || work.kind !== 'task' || work.taskId !== t.id || work.archived ||
         work.privateAssignmentHistory || work.takeover || work.isChild || work.workspace !== t.workspace ||
         t.takeover || !t.personalDelivery || this.decisionTargetExcluded?.(owner,t.sessionId) ||
-        !this.projectParticipationCurrent(t.id)) return false;
+        !this.sourceCurrent(t)) return false;
     const job = activeRework(t);
     if (job && job.grant !== this.reworkGrant(t)) return false;
     if (t.matterScope && JSON.stringify(this.matters.scope(owner,t.matterId)) !== JSON.stringify(t.matterScope))
@@ -1032,7 +1060,7 @@ export class Manager implements HostExtension {
   private canReworkDelivery(ref: DeliveryRef): boolean {
     const owner = this.id && this.host.catalog.sessions.get(this.id);
     const t = this.records.get(ref.taskId);
-    if (!owner || owner.archived || owner.kind !== 'assistant' || !t || t.current !== ref.runId) return false;
+    if (!owner || owner.archived || owner.kind !== 'assistant' || !t || t.directPersonalEntry || t.current !== ref.runId) return false;
     const report = this.personalFeedback(owner)?.reports.find(r => r.id === ref.reportId);
     const item = report?.items.find(i => i.taskId === ref.taskId && i.runId === ref.runId);
     if (!report || !item || report.delegationId !== t.delegationId || item.status === 'failed' ||
@@ -1711,12 +1739,18 @@ export class Manager implements HostExtension {
       return false;
     }
   }
+  // A scheduled project is bound to its own source and directory, without a
+  // Work participation token. Ordinary schedules and chats have no such grant.
+  private scheduledProject(task: Assignment): boolean {
+    return !task.projectParticipation && !!task.projectSource && !!task.projectCertificate &&
+      !task.creator && !task.adopted && !!this.schedules.describe(task.id);
+  }
   /** The directory binding establishes physical identity. Separately verify the
    * original grant, without falling back to another grant for the same path. */
-  private sourceCurrent(task: Assignment): boolean {
+  private sourceCurrent(task: Assignment, reportEntry?: string): boolean {
     try {
-      if (task.sourceRetired || !this.projectParticipationCurrent(task.id)) return false;
-      if (!task.projectParticipation && !task.temporaryOrigin) return true;
+      if (task.directPersonalEntry !== reportEntry || task.sourceRetired || !this.projectParticipationCurrent(task.id)) return false;
+      if (!task.projectParticipation && !task.temporaryOrigin && !this.scheduledProject(task)) return true;
       const owner = this.managerId && this.host.catalog.sessions.get(this.managerId);
       const work = this.host.catalog.sessions.get(task.sessionId);
       if (!owner || owner.kind !== 'assistant' || owner.archived || !this.assistantEnabled ||
@@ -1727,14 +1761,17 @@ export class Manager implements HostExtension {
       if (request && (request.status === 'cancelled' || request.revoked?.includes(task.workspace))) return false;
       if (work.temporary) {
         const origin = task.temporaryOrigin;
-        return !!origin && origin.ownerId === owner.id && !task.projectParticipation &&
-          origin.directory.path === task.workspace && task.workspace === join(this.host.root,'workspaces',work.id) &&
-          projectDirectoryCurrent(origin.directory) && !!request && request.ownerId === owner.id &&
+        if (!origin || origin.ownerId !== owner.id || task.projectParticipation ||
+            origin.directory.path !== task.workspace || task.workspace !== join(this.host.root,'workspaces',work.id) ||
+            !projectDirectoryCurrent(origin.directory)) return false;
+        if (reportEntry) return !request && !!task.creationDelegationId &&
+          this.receivedOwnerEntry(owner.id, task.creationDelegationId) === reportEntry;
+        return !!request && request.ownerId === owner.id &&
           !this.host.catalog.internal(request.requestId,owner.id) &&
           !!this.db.prepare("SELECT 1 FROM commands WHERE id=? AND sid=? AND state='consumed'")
             .get(request.requestId,owner.id);
       }
-      if (!task.projectParticipation || !task.projectSource ||
+      if ((!task.projectParticipation && !task.projectCertificate) || !task.projectSource ||
           !['matter','default','collaboration'].includes(task.projectSource)) return false;
       const certificate = task.projectCertificate || (request && request.candidates.find(c =>
         c.path === task.workspace && c.source === task.projectSource));
@@ -1758,14 +1795,14 @@ export class Manager implements HostExtension {
       if (!owner || !this.assistantEnabled || !t || !s || t.sessionId !== s.id || s.taskId !== taskId ||
           s.kind !== 'task' || s.archived || s.isChild || s.parentId || s.privateAssignmentHistory ||
           s.detachedAssignment || s.projectDiagnosis || s.delegationRoot || t.workspace !== s.workspace ||
-          t.takeover || s.takeover || t.status === 'cancelled' || t.sourceRetired ||
+          t.takeover || s.takeover || t.status === 'cancelled' || t.sourceRetired || t.directPersonalEntry ||
           this.decisionTargetExcluded?.(owner, sessionId)) return false;
-      if (t.temporaryOrigin || (t.projectParticipation && t.creationDelegationId)) return this.sourceCurrent(t);
-      // Legacy receipts without a creation request retain their existing read-only checks.
+      if (t.temporaryOrigin || this.scheduledProject(t) || (t.projectParticipation && (t.creationDelegationId || t.projectSource)))
+        return this.sourceCurrent(t);
+      // Legacy receipts lacking both creation request and source retain read-only checks.
       // They never become evidence for a new Work project grant.
       return !t.projectParticipation || (this.projectParticipationCurrent(t.id) &&
-        (!this.projectAccess || this.projectAccess.permitted(owner,t.workspace)) &&
-        (t.projectSource !== 'matter' || !!this.matters.get(owner,t.matterId)?.projects.includes(t.workspace)));
+        (!this.projectAccess || this.projectAccess.permitted(owner,t.workspace)));
     } catch {
       return false;
     }
@@ -2149,7 +2186,8 @@ export class Manager implements HostExtension {
       if (activeRework(t) && !this.reworkAccess(t)) throw Error('返工授权已变化，请核对后重新提交。');
       if (this.privateProjectAssignment(t)) throw Error('当前会话的协作权限已撤回。');
       if (!this.projectParticipationCurrent(t.id)) throw Error('项目目录已变化，请重新确认。');
-      if (t.sourceRetired || (t.projectParticipation && t.creationDelegationId && !this.sourceCurrent(t)))
+      if (t.sourceRetired || ((this.scheduledProject(t) || (t.projectParticipation && t.creationDelegationId)) &&
+          !this.sourceCurrent(t)))
         throw Error('原任务的项目授权已变化，请重新交办。');
     }
     const { run, revisionOf, preparedMaterials, noTerminal, origin } = options;
@@ -3367,8 +3405,11 @@ export class Manager implements HostExtension {
     const next = this.schedules.next(id);
     const temporaryDirectory = !workspace && s.temporary && currentRequest && !creator && !args.schedule
       ? projectCertificate(s.workspace) : undefined;
+    const directEntry = temporaryDirectory && currentRequest && !project && !approved && !binding &&
+      this.receivedOwnerEntry(owner.id, currentRequest);
     const t: Assignment = {
       ...(temporaryDirectory && {temporaryOrigin:{ownerId:owner.id,directory:temporaryDirectory}}),
+      ...(directEntry && directEntry === this.host.currentUserEntryId(owner.id) && {directPersonalEntry:directEntry}),
       id,
       matterId,
       delegationId,
@@ -3607,6 +3648,7 @@ export class Manager implements HostExtension {
       files: [],
       failureEvidence: evidence !== 'system' && latestChange?.status === 'conflict' ? 'conflict' : evidence,
       effects: confirmedDeliveryEffects(current),
+      ...(evidence === 'missing' && { cancelledOverwrite: confirmedCancelledOverwrite(this.host.catalog, t, current) }),
       readSources: [],
       delegationId: t.delegationId,
       authority: t.authority,
@@ -4569,6 +4611,7 @@ export class Manager implements HostExtension {
     const t = this.lookup(args.taskId);
     if (this.privateProjectAssignment(t)) throw Error('没有对应的助理任务。请重新读取任务列表。');
     if (t.dependency && ['task_continue','task_run_once','task_reschedule'].includes(name)) this.dependencies.require(t);
+    if (t.sourceRetired && name !== 'task_control') throw Error('原任务的项目授权已变化，请重新交办。');
     if (name === 'task_review' && args.verdict === 'done' && t.dependency) {
       this.dependencies.require(t);
       for (const source of this.dependencies.collect(t)?.sources ?? []) {
@@ -5078,7 +5121,11 @@ export class Manager implements HostExtension {
           !this.workflow.canAct(task,req.risk,req.tool,safeReadTargetPath(path) ? [path] : undefined))
         return false;
     }
-    if (req.kind === 'approval' && !owner?.takeover && task && !this.sourceCurrent(task)) return false;
+    // Unbound tasks relinquish automatic decisions during reset. A bound or
+    // retired source must still fail closed, including while a worker drains.
+    if (req.kind === 'approval' && !owner?.takeover && task &&
+        (task.projectParticipation || task.temporaryOrigin || this.scheduledProject(task) || task.sourceRetired) &&
+        !this.sourceCurrent(task)) return false;
     if (req.kind === 'approval' && req.tool === 'edit' && req.risk === 'write' && task?.deliveryId &&
         !owner?.takeover && !this.workflow.checkEdit(task,req.target,req.before)) return false;
     if (req.kind === 'approval' && req.risk === 'execute' && this.terminalBlocked(s)) return false;
@@ -5288,6 +5335,10 @@ export class Manager implements HostExtension {
     if (work) this.assertWorkBinding(work, s.id, s.taskId);
     if (t.status === 'cancelled') throw Error('任务已取消');
     if (t.projectParticipation?.withdrawn && a.op !== 'cancel') throw Error('当前会话的协作权限已撤回。');
+    if (t.dependency && (a.op === 'retry' || a.op === 'resume')) this.dependencies.require(t);
+    if (!t.takeover && ['retry','resume','takeover','reviewAgain'].includes(a.op) &&
+        (t.sourceRetired || (this.scheduledProject(t) && !this.sourceCurrent(t))))
+      throw Error('原任务的项目授权已变化，请重新交办。');
     if (this.conflictBlocked(t) && ['reviewAgain','retry','resume'].includes(a.op))
       throw Error('请先在 Personal 面板确认共用文件的处理方式。');
     if (t.inputWait && (a.op === 'retry' || a.op === 'resume'))
@@ -5296,7 +5347,6 @@ export class Manager implements HostExtension {
       t.inputWait = undefined;
       this.status(t,'stopped','已停止等待补充资料。');
     }
-    if (t.dependency && (a.op === 'retry' || a.op === 'resume')) this.dependencies.require(t);
     if (t.dependency && (a.op === 'stop' || a.op === 'cancel' || a.op === 'takeover') && !t.current) {
       t.dependency.state = 'blocked';
       t.dependency.interruption = undefined;
@@ -5521,7 +5571,8 @@ export class Manager implements HostExtension {
       this.schedules.describe(run.taskId)?.activeRun?.id !== run.id
     )
       return;
-    if (!this.assistantEnabled || !t || t.creator || this.privateProjectAssignment(t) || this.busy(t.id)) {
+    if (!this.assistantEnabled || !t || t.creator || this.privateProjectAssignment(t) || this.busy(t.id) ||
+        t.sourceRetired || (this.scheduledProject(t) && !this.sourceCurrent(t))) {
       this.schedules.finish(run.id, 'interrupted');
       return;
     }
