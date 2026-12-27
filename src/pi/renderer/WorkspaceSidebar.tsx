@@ -943,7 +943,10 @@ export function WorkspaceSidebar({
           onClick={() => onNew()}
         >
           <Icon name="plus" size={16} />
-          <span className="pi-label">新建任务</span>
+          <span className="pi-label">新建会话</span>
+        </button>
+        <button className="pi-nav-button work-find" onClick={onSearch} title={hint('搜索会话','search')}>
+          <Icon name="search" size={16}/><span className="pi-label">搜索项目与会话</span>
         </button>
         {getAgentProfiles(snapshot.settings)
           .filter((item) => item.pinned)

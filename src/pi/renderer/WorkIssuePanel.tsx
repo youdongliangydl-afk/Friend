@@ -1,0 +1,165 @@
+import { useId, useMemo, useState } from 'react';
+import { Icon } from '../../renderer/Icons';
+import type { Message, View } from '../shared';
+import { checkEvidence, workChecks } from './work-issue-model';
+import './work-issue-panel.css';
+
+interface Props {
+  view: View;
+  onLocate: (path: string, line?: number) => void;
+  onContinue: (text: string) => void;
+  onTrace: (message: Message) => void;
+}
+type Evidence = ReturnType<typeof checkEvidence>;
+
+function Comparison({ expected, actual }: NonNullable<Evidence['comparison']>) {
+  const total = Math.max(expected.value, actual.value);
+  const scaled = total > 0 && expected.value >= 0 && actual.value >= 0;
+  return (
+    <div className="wi-values" role="group" aria-label="检查数值对照">
+      {[expected, actual].map(({ value, unit, operator }, index) => (
+        <div key={index}>
+          <span>{index ? '实测' : '期望'}</span>
+          {scaled && <span aria-hidden="true" className="wi-track">
+            <i style={{ width: value / total * 100 + '%' }} />
+          </span>}
+          <b>{operator}{value}{unit}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Region({ width, height, x, y, w, h }: NonNullable<Evidence['region']>) {
+  const marker = useId();
+  return (
+    <figure className="wi-region">
+      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        <rect width={width} height={height} fill="var(--pi-surface)" stroke="var(--pi-muted)" vectorEffect="non-scaling-stroke" />
+        <rect x={x} y={y} width={w} height={h} fill={`url(#${marker})`} stroke="var(--wi-danger)" vectorEffect="non-scaling-stroke" />
+        <defs>
+          <pattern id={marker} patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(35)">
+            <rect width="12" height="12" fill="var(--wi-danger)" opacity=".12" />
+            <rect width="5" height="12" fill="var(--wi-danger)" opacity=".32" />
+          </pattern>
+        </defs>
+      </svg>
+      <figcaption>
+        <b>回执中的位置</b>
+        <span>视口 {width} × {height}</span>
+        <span>左上角 ({x}, {y})</span>
+        <span>区域 {w} × {h}</span>
+        <small>按测试坐标绘制。当前页面可能已变化。</small>
+      </figcaption>
+    </figure>
+  );
+}
+
+const captions = {
+  pending: ['等待确认', '请回到对话查看本次操作需要的确认。'],
+  running: ['正在运行', '结束后可在此查看本次结果。'],
+  failed: ['检查未完成', ''],
+  timeout: ['运行超时', '未取得完整结果。请先核对执行进度和已发生的改动。'],
+  cancelled: ['已取消', '本次没有可确认的通过结果。'],
+  unknown: ['结果待核实', '回执不足或状态不一致。请先查看原记录。'],
+  notStarted: ['未开始', '请在原记录里核对原因，检查不会自动重试。'],
+  passed: ['本次项目测试通过', '仅代表当时运行的项目测试。修改文件后需要重新验证。'],
+  exited: ['命令已正常退出', '退出码为 0。具体检查了哪些内容，请查看原记录。'],
+};
+
+function label(m: Message) {
+  const time = new Date(m.at);
+  const clock = Number.isNaN(time.getTime()) ? '' : time.toLocaleString('zh-CN', {
+    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  });
+  return [m.tool === 'run_tests' ? '项目测试' : '终端命令', clock].filter(Boolean).join(' · ');
+}
+
+// Only an explicit click can place a request in the composer. Never copy a command,
+// an exception, stack text, or an inferred user instruction into a model request.
+function requestFor(row: Message, evidence: Evidence) {
+  const where = evidence.locations.find(l => !l.test) ?? evidence.locations[0];
+  const place = where ? `，涉及「${where.path}」${where.line ? '第 ' + where.line + ' 行附近' : ''}` : '';
+  return `请先核实本会话这次检查（${label(row)}）的失败原因${place}。按我最新确认的范围修复仍存在的问题，并在原权限内复验。请说明改动和未验证的部分。`;
+}
+
+function Check({ view, onLocate, onContinue, onTrace, row, latest }: Props & { row: Message; latest: boolean }) {
+  const evidence = useMemo(() => checkEvidence(view, row), [view.messages, view.pending, view.session.workspace, row]);
+  const { status, locations, code, comparison, region, exit, problem, changed, user, truncated } = evidence;
+  const [caption, note] = captions[status];
+  const failed = status === 'failed';
+  const test = row.tool === 'run_tests';
+  const needsReview = latest && !!view.unresolved?.length;
+  const canContinue = latest && !changed && failed && !needsReview;
+  return (
+    <div className="wi-detail" data-issue-status={status}>
+      <div className="wi-head">
+        <span className="wi-symbol"><Icon name={status === 'passed' ? 'check' : problem ? 'goal' : 'terminal'} size={17} /></span>
+        <h3>{failed ? (test ? '项目测试异常' : '命令执行失败') : caption}</h3>
+        {problem && Number.isSafeInteger(exit) && <small>退出码 {exit}</small>}
+      </div>
+      {note && <p>{note}</p>}
+      {needsReview && <p className="wi-history">会话中仍有待核实的操作。请先查看原始记录，再回到对话核实实际结果。</p>}
+      {(!latest || changed) && <p className="wi-history">历史记录 · 之后有新的操作，请以最新版本和对应回执为准。</p>}
+      {region && <Region {...region} />}
+      {comparison && <Comparison {...comparison} />}
+      {problem && !region && !comparison && <p>{locations.length
+        ? '可按回执位置检查当前文件。没有可用的视口坐标。'
+        : '未找到可定位的项目文件或测量值，请先查看原始输出。'}</p>}
+      {code && <p>诊断编号　<code>{code}</code></p>}
+      {truncated && <p>输出已截断，部分诊断可能没有显示。</p>}
+      {!!locations.length && <section className="wi-related" aria-label="关联位置">
+        <h4>关联位置</h4>
+        {locations.map(({ path, line, test: spec }) =>
+          <button key={JSON.stringify([path, line])} type="button" data-issue-action="locate"
+            onClick={() => onLocate(path, line)}
+            title="打开当前项目文件，行号来自当时的回执">
+            <Icon name={spec ? 'plan' : 'source'} size={15} />
+            <span>{spec ? '测试' : '文件'}</span>
+            <code>{path}{line && ':' + line}</code>
+            <Icon name="forward" size={15} />
+          </button>,
+        )}
+      </section>}
+      {problem && user && <section className="wi-request">
+        <h4>检查前的用户留言</h4>
+        <blockquote>{user}{user.length === 300 && '…'}</blockquote>
+        {evidence.newerRequest && <small>之后还有用户留言，请核对最新要求。</small>}
+      </section>}
+      <div className="wi-actions">
+        <button type="button" data-issue-action="trace" onClick={() => onTrace(row)}>
+          <Icon name="history" size={15} />查看原始记录
+        </button>
+        {canContinue && <button type="button" data-issue-action="continue" title="将修复要求加入草稿，确认后再发送"
+          onClick={() => onContinue(requestFor(row, evidence))}>
+          <Icon name="compose" size={15} />继续修复
+        </button>}
+      </div>
+      {canContinue && <small className="wi-note">继续修复只会补充对话草稿。</small>}
+    </div>
+  );
+}
+
+export function WorkIssuePanel(props: Props) {
+  const { view } = props;
+  const [selected, select] = useState<string>();
+  const rows = useMemo(() => workChecks(view), [view.messages, view.session]);
+  const key = (m: Message) => JSON.stringify([view.session.id, m.id]);
+  const row = rows.find(m => key(m) === selected) ?? rows[0];
+  return (
+    <section className="work-issue" data-work-issue="" aria-label="项目检查">
+      {row ? <>
+        <div className="wi-bar">
+          {rows.length > 1 ? <select aria-label="切换检查记录" value={key(row)} onChange={e => select(e.target.value)}>
+            {rows.map((m, i) => <option key={key(m)} value={key(m)}>{!i && '最近 · '}{label(m)}{m.running ? ' · 进行中' : m.error ? ' · 异常' : ''}</option>)}
+          </select> : <span>{label(row)}</span>}
+        </div>
+        <Check {...props} row={row} latest={row === rows[0]} />
+      </> : <div className="wi-empty">
+        <Icon name="terminal" size={24} />
+        <h3>还没有检查记录</h3>
+        <p>在项目对话里请助理运行测试或检查命令。获准执行后，这里会显示当前项目的回执。</p>
+      </div>}
+    </section>
+  );
+}
