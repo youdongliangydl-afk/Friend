@@ -271,7 +271,7 @@ export type BoardDetailViewProps = {
   onBack: () => void;
   onOpenThread: (sessionId: string) => void;
   onOpenWork?: (sessionId: string, token: string) => void;
-  onOpenReport?: (id: string) => void;
+  onOpenReport?: (id: string, version?: number) => void;
   candidateActions?: ComponentType<{ sessionId: string; messageId: string }>;
   onOpenFile: (sourceId: string, path: string, version: string, name: string) => void;
   onCloseSnapshot: () => void;
@@ -395,7 +395,7 @@ export function BoardDetailView({
                       file.path === entry.path && file.version === entry.fileVersion))?.version;
                   return (
                     <li key={report.id}>
-                      <button type="button" className="pi-board-row is-link" onClick={() => onOpenReport(report.id)}>
+                      <button type="button" className="pi-board-row is-link" onClick={() => onOpenReport(report.id, version)}>
                         <span className="pi-board-row-title">
                           查看交付汇报{version ? ' · 第 ' + version + ' 版' : ''}
                           {report.outcome === 'partial' ? ' · 部分完成' : report.outcome === 'failed' ? ' · 未完成' : ''}

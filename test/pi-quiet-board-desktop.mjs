@@ -1,6 +1,6 @@
 // Local SSE and chooser only. Actual Electron views, IPC, worker tools, journals and SQLite.
 // FRIEND_PI_TEST_OUTPUT=/new/slot [FRIEND_TEST_CANDIDATE=/.../Friend-Pi-...] \
-//   node test/pi-quiet-board-desktop.mjs [--conflict | --lost-receipt | --revoke]
+//   node test/pi-quiet-board-desktop.mjs [--attachment | --picker | --conflict | --lost-receipt | --revoke]
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -10,8 +10,32 @@ import { sha256, verifySource } from '../scripts/pi-runtime.mjs';
 import { deferred, eventually, fixture, isolatedApp, lastUser, repo, tool, toolNames, toolText, userTexts } from './pi-desktop-fixture.mjs';
 
 const flag = process.argv[2];
-assert.ok(process.argv.length <= 3 && [undefined, '--conflict', '--lost-receipt', '--revoke'].includes(flag));
-const conflict = !!flag;
+assert.ok(process.argv.length <= 3 && [undefined, '--picker', '--attachment', '--conflict', '--lost-receipt', '--revoke'].includes(flag));
+const picker = flag === '--picker';
+const attachment = flag === '--attachment' || picker;
+const conflict = !!flag && !attachment;
+const followup = '刚才的统计对应哪个事项？只回复事项名称，不要创建任务。';
+async function electronFileDrop(target, paths) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.setInterceptDrags', { enabled: true });
+  try {
+    await target.scrollIntoViewIfNeeded();
+    const box = await target.boundingBox();
+    assert.ok(box, '文件拖放目标不可见');
+    const event = {
+      x: box.x + box.width / 2,
+      y: box.y + box.height / 2,
+      data: { items: [], files: paths, dragOperationsMask: 1 },
+    };
+    for (const type of ['dragEnter', 'dragOver', 'drop'])
+      await cdp.send('Input.dispatchDragEvent', { type, ...event });
+  } finally {
+    await cdp.send('Input.setInterceptDrags', { enabled: false }).catch(() => {});
+    await cdp.detach();
+  }
+}
+
+
 const scenario = 'quiet-' + (flag?.slice(2) ?? 'board');
 const out = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo, 'output', 'playwright'), scenario);
 mkdirSync(dirname(out), { recursive: true, mode: 0o700 });
@@ -85,6 +109,13 @@ function reply(body, index) {
     proof.actions.push({ boot: proof.launches.length, name, args, id });
     return { ...tool(name, args, id), hold };
   };
+  if (attachment && input.includes(followup)) {
+    const context = userTexts(body).findLast(t => t.startsWith('Friend 当前记录。'));
+    const binding = JSON.parse(context.slice(context.indexOf('{')));
+    assert.equal(binding.selectedMatter.matterId, itemId);
+    proof.followup = { matterId:binding.selectedMatter.matterId, input:followup };
+    return title;
+  }
   if (input.includes(marker)) {
     assert.ok(mayReview, '决定前不应启动核验');
     const events = JSON.parse(input.slice(input.indexOf(marker) + marker.length).trim());
@@ -471,11 +502,43 @@ async function checkProjects() {
   assert.equal((await expectCount(1))[0].token, restored.token);
   assert.ok(ledger().tasks.every(t => !t.runs.length));
   assert.deepEqual(readdirSync(project), []);
-  writeFileSync(join(project, 'orders.csv'), orders, { flag: 'wx' });
-  const source = fileState('orders.csv');
-  mayRun = mayReview = true;
-  await ready.dblclick();
-  await receipt(/资料齐全/);
+  let source;
+  if (attachment) {
+    stage = '主会话拖放补件';
+    await button('主对话').click();
+    await page.locator('.pa-status-supplement').waitFor();
+    if (!picker) await editor().fill(followup);
+    await page.locator('.pa-matter__open').filter({ hasText:title }).click();
+    await page.locator('.pi-task-reference').filter({ hasText:title }).waitFor();
+    assert.equal(await editor().inputValue(), picker ? '' : followup);
+    await capture('quoted-before-drop');
+    const external = join(client.root, 'orders.csv');
+    writeFileSync(external,orders,{ flag:'wx' });
+    if (picker) {
+      await app.evaluate(({dialog}, path) => {
+        dialog.showOpenDialog = async () => ({filePaths:[path],canceled:false});
+      }, external);
+      await button('从对话补件').click();
+    } else await electronFileDrop(editor(),[external]);
+    await page.locator('.pa-supply').filter({hasText:'发送后补到'}).waitFor();
+    assert.deepEqual(readdirSync(project),[]);
+    await capture('drop-before-send');
+    mayRun = mayReview = true;
+    await button('发送').click();
+    await until(async () => existsSync(join(project,'orders.csv')), '未在原项目补件');
+    source = fileState('orders.csv');
+    assert.equal(readFileSync(external,'utf8'), orders);
+    assert.equal(source.sha256,sha256(orders));
+    assert.equal(await editor().inputValue(),picker ? '' : followup);
+    await capture('drop-sent');
+    await button('任务面板').click();
+  } else {
+    writeFileSync(join(project, 'orders.csv'), orders, { flag: 'wx' });
+    source = fileState('orders.csv');
+    mayRun = mayReview = true;
+    await ready.dblclick();
+    await receipt(/资料齐全/);
+  }
   await expectCount(0);
   await oldTicket(restored, 'ready');
   await reportOnce();
@@ -483,7 +546,40 @@ async function checkProjects() {
   assert.deepEqual(readdirSync(project).sort(), ['count.txt', 'orders.csv', 'total.txt']);
   for (const step of steps) assert.equal(readFileSync(join(project, step.path), 'utf8'), step.content);
   assert.deepEqual(readdirSync(projects[0]), []);
-  proof.checks.push('缺件未补时不启动。补齐后双击只续做原分工各一次，实际读取同一份资料，未选目录仍为空');
+  if (attachment) {
+    stage = '引用进入模型输入';
+    await editor().fill(followup);
+    await page.locator('.pa-matter__open').filter({hasText:title}).click();
+    await page.locator('.pi-task-reference').filter({hasText:title}).waitFor();
+    assert.equal(await editor().inputValue(),followup);
+    await capture('report-quoted');
+    const history = page.locator('.pa-report');
+    assert.equal(await history.count(), 1);
+    const reportId = (await view(owner)).messages.find(m => m.personalDelivery).id;
+    assert.equal(await history.getAttribute('data-report-id'), reportId);
+    await history.click();
+    await page.locator('.pi-report-location').waitFor();
+    assert.equal(await editor().inputValue(),followup);
+    await button('退出汇报定位').click();
+    await button('移除事项引用').click();
+    await button('返回事项').click();
+    await page.locator('.pa-matter__open').filter({hasText:other}).click();
+    await page.locator('.pi-task-reference').filter({hasText:other}).waitFor();
+    await button('返回事项').click();
+    await page.locator('.pa-matter__open').filter({hasText:title}).click();
+    await page.locator('.pi-task-reference').filter({hasText:title}).waitFor();
+    assert.equal(await editor().inputValue(),followup);
+    await button('发送').click();
+    await until(async () => proof.followup && (await view(owner)).session.status === 'idle','模型输入缺少正确引用');
+    const message = (await view(owner)).messages.findLast(m => m.role === 'user');
+    assert.equal(message.taskReference?.kind,'matter');
+    assert.equal(message.taskReference.id,itemId);
+    assert.ok(message.text.includes(followup));
+    await page.locator('.pi-task-reference').waitFor({state:'hidden'});
+    await capture('quote-sent');
+    assert.equal(ledger().tasks.length,2);
+    proof.checks.push((picker ? '选择附件且不输入文字' : '拖放附件并保留草稿') + '，原两项只执行一次，再发时引用进入模型输入和用户记录');
+  } else proof.checks.push('缺件未补时不启动。补齐后双击只续做原分工各一次，实际读取同一份资料，未选目录仍为空');
 }
 
 // Drop exactly the final save-copy journal write in the isolated process, after the

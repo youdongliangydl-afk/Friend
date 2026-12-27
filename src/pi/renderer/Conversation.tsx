@@ -1936,6 +1936,8 @@ export function Conversation({
   renderMention,
   renderRelated,
   reportReceipts,
+  reportJump,
+  onReportMissing,
   allowSideFork,
   sessions = [],
   onSelectSession,
@@ -1962,6 +1964,8 @@ export function Conversation({
   renderRelated?: (message: Message) => ReactNode;
   renderMention?: (message: Message, part: string) => ReactNode;
   reportReceipts?: ReadonlyMap<string, ReceiptCard[]>;
+  reportJump?: { owner: string; id: string };
+  onReportMissing?: () => void;
   allowSideFork?: boolean;
   renderReference?: (ref: NonNullable<Message['taskReference']>) => ReactNode;
   sessions?: Session[];
@@ -2228,6 +2232,29 @@ export function Conversation({
       : 0;
     syncPosition(outer);
   }
+  const lastReportJump = useRef<typeof reportJump>(undefined);
+  useLayoutEffect(() => {
+    const outer = scroll.current;
+    if (!outer || !reportJump || !personalMainChat || reportJump.owner !== view.session.id ||
+        lastReportJump.current === reportJump) return;
+    const { id } = reportJump;
+    const message = view.messages.find((m) => m.id === id &&
+      (m.personalDelivery?.id === id || m.localDeliveryReport?.id === id || (m.role === 'assistant' && reportReceipts?.has(id))));
+    const node = message && outer.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]');
+    if (!node || !node.getClientRects().length) {
+      onReportMissing?.();
+      return;
+    }
+    lastReportJump.current = reportJump;
+    // Use the same synchronous reader anchor as the turn rail. A smooth outer
+    // scroll can race the initial resize observer and bring us back to the end.
+    jumpTo(outer, node);
+    node.animate?.([
+      { outline: '2px solid #2988e3', outlineOffset: '4px' },
+      { outline: '2px solid #2988e3', outlineOffset: '4px', offset: 0.75 },
+      { outline: '2px solid transparent', outlineOffset: '4px' },
+    ], { duration: 2200 });
+  }, [reportJump, personalMainChat, view.session.id, view.messages, reportReceipts, onReportMissing]);
   function jumpToQuestion(id: string) {
     const outer = scroll.current;
     const node = outer?.querySelector('#msg-' + CSS.escape(id));

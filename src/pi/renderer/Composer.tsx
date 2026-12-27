@@ -81,6 +81,8 @@ type Props = {
   onSelectSession?: (id:string)=>void;
   onNewProject?: (workspace?: string) => void;
   tracking?: { label: string; attention: boolean; open: () => void };
+  personalStatus?: React.ReactNode;
+  supplyingFiles?: boolean;
   taskReference?: {
     id: string;
     title: string;
@@ -123,6 +125,8 @@ export function Composer({
   onSelectSession,
   onNewProject,
   tracking,
+  personalStatus,
+  supplyingFiles,
   taskReference,
   onClearTaskReference,
   onLocateTaskReference,
@@ -189,6 +193,12 @@ export function Composer({
   const queueComposing = useRef(false);
   const queueEditButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = isBusy(view) || view.reloadingInstructions === true;
+  const hasContent = !!draft.trim() || attachments.length > 0;
+  const showStop = busy && !hasContent;
+  const stopCurrent = () => {
+    setPicker(undefined);
+    void act({ type: 'stop', id: session.id }).catch((e) => setError(String(e)));
+  };
   const instructionsDisabled =
     busy || view.pending.length > 0 || view.queue.length > 0 || !!view.unresolved?.length;
   const instructionsState = projectInstructionsState(view.projectInstructions);
@@ -432,7 +442,7 @@ export function Composer({
       window.removeEventListener('blur', cancel);
     };
   }, [prepareEligible, session.id, currentProfile?.id]);
-  const needsVision = currentProfile?.supportsImages === false && attachments.some(isPicture);
+  const needsVision = !supplyingFiles && currentProfile?.supportsImages === false && attachments.some(isPicture);
   const canChooseAdvisor =
     session.kind === 'chat' && !session.isChild && !session.managed && prefs.advisorEnabled;
   const delegateSelected = draft.includes(delegateInstruction);
@@ -1184,6 +1194,7 @@ export function Composer({
   }
   return (
     <div className="pi-compose-wrap" ref={composeRoot}>
+      {personalStatus}
       {excerpt && (
         <ConversationExcerpt
           sourceId={excerpt.sourceId}
@@ -2158,15 +2169,19 @@ export function Composer({
             {busy && (
               <div className="pi-picker-anchor">
                 <button
-                  className="pi-compact-button"
+                  className="pi-icon-button"
                   title="运行中发送方式"
+                  aria-label="运行选项"
+                  aria-expanded={picker === 'mode'}
                   onClick={() => setPicker((p) => (p === 'mode' ? undefined : 'mode'))}
                 >
-                  <span>{modeName(settings.defaultMode)}</span>
-                  <span className="pi-chevron">⌄</span>
+                  <Icon name="rounds" size={17} />
                 </button>
                 {picker === 'mode' && (
                   <div className="pi-popover pi-compose-popover right">
+                    {hasContent && (
+                      <button type="button" onClick={stopCurrent}>停止当前执行，保留草稿</button>
+                    )}
                     <div className="pi-picker-title">运行中发送方式</div>
                     {(['steer', 'followUp'] as const).map((m) => (
                       <button key={m} onClick={() => void selectMode(m)}>
@@ -2177,16 +2192,6 @@ export function Composer({
                   </div>
                 )}
               </div>
-            )}
-            {busy && (
-              <button
-                className="pi-stop-button"
-                title="终止当前执行"
-                aria-label="终止当前执行"
-                onClick={() => void act({ type: 'stop', id: session.id }).catch((e) => setError(String(e)))}
-              >
-                <span />
-              </button>
             )}
             {session.kind === 'assistant' && !session.archived && (
               <DoroVoice
@@ -2208,35 +2213,54 @@ export function Composer({
                 }}
               />
             )}
-            <button
-              className="pi-send-button"
-              title={busy ? modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
-              aria-label={busy ? modeName(settings.defaultMode) : '发送'}
-              disabled={
-                dictating || submitting ||
-                !!processing ||
-                needsVision ||
-                currentProfile?.unlocking ||
-                !!draftNotice?.restoring || !!draftNotice?.missing ||
-                !!restoredAttachments.length ||
-                (!draft.trim() && !attachments.length)
-              }
-              onClick={() => void send()}
-            >
-              <svg
-                width="18"
-                height="18"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth="2.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
+            {showStop ? (
+              <button
+                type="button"
+                key="stop"
+                className="pi-stop-button"
+                title="终止当前执行"
+                aria-label="终止当前执行"
+                disabled={submitting}
+                onClick={(event) => {
+                  // Do not treat the second click of a double-click on Send as Stop.
+                  if (event.detail < 2) stopCurrent();
+                }}
               >
-                <path d="M12 19V5m-7 7 7-7 7 7" />
-              </svg>
-            </button>
+                <span />
+              </button>
+            ) : (
+              <button
+                type="button"
+                key="send"
+                className="pi-send-button"
+                title={busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
+                aria-label="发送"
+                disabled={
+                  dictating || submitting ||
+                  !!processing ||
+                  needsVision ||
+                  currentProfile?.unlocking ||
+                  !!draftNotice?.restoring || !!draftNotice?.missing ||
+                  !!restoredAttachments.length ||
+                  !hasContent
+                }
+                onClick={() => void send()}
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 19V5m-7 7 7-7 7 7" />
+                </svg>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -2265,13 +2289,8 @@ export function Composer({
         <span className="pi-footer-shortcut">
           {session.kind === 'assistant' && !session.archived && '按住 ⌥ 空格录音 · '}
           {busy
-            ? keyLabel +
-              ' · ' +
-              modeName(settings.defaultMode) +
-              '　⌥ ' +
-              keyLabel +
-              ' · ' +
-              modeName(settings.defaultMode === 'steer' ? 'followUp' : 'steer')
+            ? keyLabel + ' 发送 · ⌥ ' + keyLabel +
+              (settings.defaultMode === 'steer' ? ' 排到下一轮' : ' 本轮优先')
             : keyLabel +
               ' 发送 · ' +
               (settings.desktop?.sendKey === 'modEnter' ? 'Enter' : 'Shift Enter') +

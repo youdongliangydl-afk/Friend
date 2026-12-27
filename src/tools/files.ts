@@ -273,6 +273,55 @@ export class WorkspaceFiles implements ToolExecutor {
     return { path: current.path, content, hash: current.hash, size: current.bytes.length };
   }
 
+  /** Publish a user-selected batch into missing slots only. Never replace existing project content. */
+  createInputs(entries: { path: string; bytes: Buffer }[], check: () => void): void {
+    check();
+    const pending = entries.flatMap(({ path, bytes }) => {
+      const target = this.#locate(path, true);
+      if (!target.stat) return [{ target, bytes }];
+      if (!this.readPreviewBytes(path, bytes.length).equals(bytes))
+        throw Error('项目中已有不同内容的同名文件，请先核对。');
+      return [];
+    });
+    const staged: { target: TargetPath; file: StagedFile; created?: boolean }[] = [];
+    const unused = (target: TargetPath) => {
+      const current = this.#locate(target.path, true);
+      if (!sameLocation(target, current) || current.stat) throw Error('项目目录或文件已变化，请重新核对。');
+    };
+    try {
+      for (const { target, bytes } of pending) {
+        const file = this.#withPinnedParent(target, () => {
+          unused(target);
+          return this.#prepareStage(mkdtempSync('.friend-input-'), bytes);
+        });
+        staged.push({ target, file });
+      }
+      for (const entry of staged) {
+        check();
+        this.#publish(entry.target, entry.file, undefined, 'create', () => unused(entry.target));
+        entry.created = true;
+        this.#discardStage(entry.target, entry.file);
+      }
+      check();
+      for (const { path, bytes } of entries)
+        if (!this.readPreviewBytes(path, bytes.length).equals(bytes)) throw Error('补件内容已变化，请重新核对。');
+    } catch (error) {
+      // Roll back only unchanged objects created by this attempt.
+      for (const { target, file, created } of staged) if (created) {
+        try {
+          withFileCommitLock(target.absolute, () => this.#withPinnedParent(target, () => {
+            const name = basename(target.absolute);
+            const stat = lstatSync(name, { bigint: true, throwIfNoEntry: false });
+            if (stat?.isFile() && stat.nlink === 1n && stagedIdentity(stat) === stagedIdentity(file.stat)) unlinkSync(name);
+          }));
+        } catch { /* A moved or changed path is no longer ours to remove. */ }
+      }
+      throw error;
+    } finally {
+      for (const { target, file } of staged) this.#discardStage(target, file);
+    }
+  }
+
   readPreviewBytes(path: string, limit = 16 * 1024 * 1024): Buffer {
     return this.#readBytes(this.#inspect(path), limit).bytes;
   }

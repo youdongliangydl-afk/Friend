@@ -1615,3 +1615,28 @@
   font-size: 12px;
   line-height: 1.55;
 }
+
+.pi-report-location {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 15px;
+  border-bottom: 1px solid var(--pi-line);
+  background: var(--pi-fill);
+  font-size: 13px;
+}
+.pi-report-location span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.pi-report-location button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  padding: 4px 6px;
+  color: var(--pi-ink);
+}

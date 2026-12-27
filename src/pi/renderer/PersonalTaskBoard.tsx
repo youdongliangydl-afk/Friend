@@ -59,7 +59,7 @@ type Props = {
   onMainChat: () => void;
   onOpenWork: (link: WorkExecutionLink, from: Omit<BoardEntry, 'request'>, current: () => boolean) => Promise<void>;
   onOpenSource?: (sessionId: string, workspace: string) => void;
-  onOpenReport?: (id: string) => void;
+  onOpenReport?: (id: string, itemId: string, title: string, version?: number) => void;
   /** A task reference or report to open; each request number is consumed once. */
   entry?: BoardEntry;
 };
@@ -505,7 +505,10 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
           onBack={backToList}
           onOpenThread={openThread}
           onOpenWork={(sessionId, token) => void openWork(sessionId, token)}
-          onOpenReport={onOpenReport}
+          onOpenReport={onOpenReport && ((id, version) => {
+            const item = state.detail.data?.item;
+            if (item) onOpenReport(id, item.id, item.title, version);
+          })}
           candidateActions={PersonalCandidateActions}
           onOpenFile={(sourceId, path, version, name) => {
             const detail = state.detail.data;

@@ -83,11 +83,11 @@ try {
   // 2. 将运行中发送方式切到下一轮（followUp），连续排队两条纯文本。
   const modeButton = page.getByTitle('运行中发送方式');
   await modeButton.waitFor();
-  if (!(await modeButton.innerText()).includes('下一轮')) {
+  if ((await page.evaluate(async () => (await window.friendPi.snapshot()).settings.defaultMode)) !== 'followUp') {
     await modeButton.click();
     const popover = page.locator('.pi-compose-popover').filter({ hasText: '运行中发送方式' });
     await popover.getByRole('button', { name: /下一轮/ }).click();
-    await eventually(async () => (await modeButton.innerText()).includes('下一轮'), '未能切换到下一轮');
+    await eventually(async () => (await page.evaluate(async () => (await window.friendPi.snapshot()).settings.defaultMode)) === 'followUp', '未能切换到下一轮');
   }
   assert.match(await input.getAttribute('placeholder'), /下一轮/);
   const enqueue = async (text) => {

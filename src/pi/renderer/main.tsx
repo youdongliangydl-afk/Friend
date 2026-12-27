@@ -16,6 +16,7 @@ import {
   reportCards,
   groupTasksByMatter,
   matterLabel,
+  matterRecord,
   type TaskFileRef,
   type TaskFile,
 } from './assistant-desk';
@@ -114,6 +115,10 @@ import '../../renderer/markdown-code.css';
 import './friend-brand.css';
 import { DeliveryReader, DeliveryBodies, deliveryNumbers } from './DeliveryReader';
 import './delivery-reader.css';
+import { MatterRail } from './MatterRail';
+import { PersonalStatusStrip } from './PersonalStatusStrip';
+import { usePersonalSupply } from './usePersonalSupply';
+import './personal-rail.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -727,7 +732,15 @@ function App() {
   const prefs = desktopPrefs(snapshot?.settings);
   const ownerId = rawSnapshot?.assistantId;
   const boardPage = mode === 'personal' && personalPage === 'board';
-  const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, boardPage);
+  const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, mode === 'personal');
+  const [railOpen,setRailOpen] = useState(dockAssistantOnEntry);
+  const [railWide,setRailWide] = useState(false);
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 950px)');
+    const onResize = () => { if (narrow.matches) setRailOpen(false); };
+    narrow.addEventListener('change',onResize);
+    return () => narrow.removeEventListener('change',onResize);
+  }, []);
   const [assistantNavOverride, setAssistantNav] = useState<boolean>();
   const assistantNav = assistantNavOverride ?? !prefs.collapseOnAssistant;
   useLayoutEffect(() => setAssistantNav(undefined), [prefs.collapseOnAssistant]);
@@ -949,12 +962,16 @@ function App() {
   }
   const taskRefsLive = useRef<Record<string, string>>({ ...taskRefs });
   const [resetOpen, setResetOpen] = useState(false);
+  const supply = usePersonalSupply(ownerId, decisionFeed, ownerId ? attachments[ownerId] ?? [] : [],
+    ownerId ? taskRefs[ownerId] : undefined, !!ownerId && !!drafts[ownerId]?.trim(), !!ownerId && !!quotes[ownerId]);
   const [newMatter, setNewMatter] = useState<boolean | MatterRecord>(false);
   const editingMatter = typeof newMatter === 'object' ? newMatter : undefined;
   const matterSubmit = useRef<{ key: string; requestId: string } | undefined>(undefined);
   const [locateMatter, setLocateMatter] = useState<{ id: string; version: number }>();
   const [fileLocation, setFileLocation] = useState<{ id: string; version: string }>();
-  const [reportLocation, setReportLocation] = useState<{ owner: string; id: string; modeToken: number }>();
+  const [reportLocation, setReportLocation] = useState<{
+    owner: string; id: string; modeToken: number; itemId: string; title: string; version?: number;
+  }>();
   const [adopting, setAdopting] = useState(false);
   const [scheduleId, setScheduleId] = useState<string>();
   const [scheduleDirectory, setScheduleDirectory] = useState(false);
@@ -2063,23 +2080,11 @@ function App() {
     });
     return () => cancelAnimationFrame(frame);
   }, [fileLocation, locationView, selectedId]);
-  useEffect(() => {
-    if (
-      !reportLocation || reportLocation.modeToken !== modeToken.current ||
-      mode !== 'personal' || personalPage !== 'chat' || reportLocation.owner !== selectedId ||
-      !locationView?.messages.some((message) =>
-        message.id === reportLocation.id &&
-        (message.personalDelivery?.id === reportLocation.id || message.localDeliveryReport?.id === reportLocation.id),
-      )
-    )
-      return;
-    const frame = requestAnimationFrame(() => {
-      if (modeToken.current !== reportLocation.modeToken || selectedRef.current !== reportLocation.owner) return;
-      locate(reportLocation.id);
-      setReportLocation(undefined);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [locationView, mode, personalPage, reportLocation, selectedId]);
+  // The conversation owns its scroll position. A board link must never scroll a
+  // hidden trace, another session, or a stale report with a similar title.
+  const activeReport = reportLocation && reportLocation.modeToken === modeToken.current &&
+    mode === 'personal' && personalPage === 'chat' &&
+    reportLocation.owner === ownerId && selectedId === ownerId ? reportLocation : undefined;
   function locate(messageId: string) {
     const target = document.getElementById('msg-' + messageId);
     if (!target) return;
@@ -2300,6 +2305,10 @@ function App() {
   const viewingChild = activeTab.type === 'child' && !!sideView;
   const assistantPage = selected?.kind === 'assistant';
   const personalMode = mode === 'personal';
+  const canShowRail = personalMode && !boardPage && assistantPage && !!ownerId && view?.session.id === ownerId &&
+    !workbenchOpen && !showingCapability;
+  const showRail = canShowRail && railOpen;
+  const railGroups = personalMode && assistantPage ? groupTasksByMatter(snapshot.tasks, snapshot.matters) : [];
   // Archived sessions cannot be entered, so they never count as something to open.
   const workEmpty = mode === 'work' && enterableWorkSessions(workScope?.sessions ?? []).length === 0;
   const collapsed = personalMode ? !assistantNav : sidebarHidden;
@@ -2424,12 +2433,13 @@ function App() {
       ? workScope?.workExecutions?.find((link) => link.sessionId === id)
       : undefined;
     const workPlan = workExecution && workDeliveryPlan(rawSnapshot?.tasks ?? [], workScope?.workExecutions ?? [], workExecution);
+    const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
     const ref = taskRefs[id];
     const selectedMatter = ref?.startsWith('matter:');
     const reference = snapshot!.tasks.find((t) => t.id === ref || 'matter:' + t.matterId === ref);
     const matterGroups = new Map(
       assistantChat
-        ? groupTasksByMatter(snapshot!.tasks, snapshot!.matters).map((group) => [group.key, group])
+        ? railGroups.map((group) => [group.key, group])
         : [],
     );
     const group = selectedMatter ? matterGroups.get(ref) : undefined;
@@ -2539,6 +2549,15 @@ function App() {
       >
         {!side && <ChatTabs trace={traceOpen} onChange={(v) => setTraceSession(v ? { id } : undefined)} />}
         {traceOpen && <TraceView key={id} sessionId={id} initialMessage={traceSession?.messageId} />}
+        {!side && !traceOpen && activeReport && activeReport.owner === id && (
+          <div className="pi-report-location" role="status">
+            <button type="button" onClick={() => void openBoardEntry({ itemId: activeReport.itemId })}>
+              <Icon name="back" size={14} />返回原事项
+            </button>
+            <span>{activeReport.title} · {activeReport.version ? '第 ' + activeReport.version + ' 版' : '交付汇报'}</span>
+            <button type="button" aria-label="退出汇报定位" onClick={() => setReportLocation(undefined)}>×</button>
+          </div>
+        )}
         <DeliveryReader reports={personalMode && assistantChat && !side && !traceOpen && id === ownerId ? reports : undefined}
           readOnly={!!current.session.archived}>
         <Conversation
@@ -2561,6 +2580,11 @@ function App() {
           view={current}
           personalMainChat={personalMode && assistantChat && !side && id === ownerId}
           reportReceipts={assistantChat ? reports : undefined}
+          reportJump={!side && !traceOpen && activeReport?.owner === id ? activeReport : undefined}
+          onReportMissing={() => {
+            setReportLocation(undefined);
+            setError('未能定位这份汇报，请返回原事项检查历史版本。');
+          }}
           onQuote={(message, text) => quote(current, message, text)}
           onEdit={
             ordinary && !selected?.isChild && !current.session.archived
@@ -2791,8 +2815,24 @@ function App() {
             }
             side={side}
             view={current}
+            supplyingFiles={mainPersonal && supply.blocked}
+            personalStatus={mainPersonal && !traceOpen && <>
+              <PersonalStatusStrip ownerId={id} reference={ref} feed={decisionFeed} progress={progressLabel}
+                onPick={async decision => {
+                  try {
+                    const paths = await bridge.pickFiles(id);
+                    if (!paths.length || rawSnapshotRef.current?.assistantId !== id || modeRef.current !== 'personal') return;
+                    const files = mergeDraftPaths(attachmentProject(current.session), [...(attachments[id] ?? []), ...paths]);
+                    if (files.length > 8) return setSessionNotice('一次最多补 8 份文件，也可以直接放进项目目录。');
+                    if (decision.matterId) quoteMatter(decision.matterId);
+                    supply.bind(id, files, decision);
+                    setAttachments(a => ({ ...a, [id]:mergeDraftPaths(attachmentProject(current.session), [...(a[id] ?? []), ...paths]) }));
+                  } catch (error) { setSessionNotice(String(error)); }
+                }} />
+              {supply.hint}
+            </>}
             tracking={
-              assistantChat && progressLabel
+              !mainPersonal && assistantChat && progressLabel
                 ? {
                     label: progressLabel,
                     attention: false,
@@ -2872,7 +2912,15 @@ function App() {
                 setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), ...paths]) }));
             }}
             focusVersion={!side && finder?.id === id ? 0 : focusVersions[id] || 0}
-            onSend={(text, mode, paths, waitSummary) => send(id, text, mode, paths, workExecution, waitSummary)}
+            onSend={async (text, mode, paths, waitSummary) => {
+              if (!mainPersonal || !supply.blocked) return send(id, text, mode, paths, workExecution, waitSummary);
+              if (taskRefsLive.current[id] !== ref) throw Error('事项已变化，请重新核对补件目标。');
+              const message = await supply.submit();
+              if (invalidSessions.current.has(id)) return;
+              setAttachments(a => ({ ...a, [id]:(a[id] ?? []).filter(path => !paths.includes(path)) }));
+              if (!text && !draftValues.current[id]?.trim() && ref && taskRefsLive.current[id] === ref) updateTaskRef(id);
+              setSessionNotice(message);
+            }}
           />
         )}
         {!traceOpen && empty && canPickAction && currentMode && (
@@ -3426,6 +3474,9 @@ function App() {
                   )}
                 </div>
               )}
+              {canShowRail && <button className="pi-icon-button" title={railOpen ? '隐藏我的事项' : '显示我的事项'}
+                aria-label={railOpen ? '隐藏我的事项' : '显示我的事项'} aria-pressed={railOpen}
+                onClick={() => setRailOpen(v => !v)}><Icon name="sidebar" /></button>}
               {!boardPage &&
                 (personalMode ? (
                   // The sidebar already owns this entry, so the title bar only
@@ -3510,12 +3561,16 @@ function App() {
                     setNewMatter(true);
                   }}
                   onMainChat={() => void enterPersonal('chat')}
-                  onOpenReport={async (id) => {
+                  onOpenReport={async (id, itemId, title, version) => {
                     const opening = enterPersonal('chat');
                     const token = modeToken.current;
                     await opening;
-                    if (modeToken.current === token && selectedRef.current === ownerId)
-                      setReportLocation({ owner: ownerId, id, modeToken: token });
+                    if (modeToken.current === token && selectedRef.current === ownerId) {
+                      setTraceSession(undefined);
+                      setMaximized(false);
+                      if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+                      setReportLocation({ owner: ownerId, id, itemId, title, version, modeToken: token });
+                    }
                   }}
                 />
               ) : (
@@ -3523,7 +3578,7 @@ function App() {
               )}
             </div>
           ) : (
-          <div className={'pi-main-layout' + (maximized && workbenchOpen ? ' is-maximized' : '')}>
+          <div className={'pi-main-layout' + (showRail ? ' has-personal-rail' + (railWide ? ' pa-wide' : '') : '') + (maximized && workbenchOpen ? ' is-maximized' : '')}>
             {view ? (
               renderChat(view)
             ) : (
@@ -3554,6 +3609,26 @@ function App() {
                 </div>
               </div>
             )}
+            {showRail && ownerId && <MatterRail key={ownerId} groups={railGroups} projects={matterProjects}
+              reports={reports} reference={taskRefs[ownerId]} expanded={railWide}
+              missing={new Map((decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : [])
+                .filter(d => d.matterId && d.kind === 'missing').map(d => [d.matterId!, d.paths?.join('、') ?? d.title]))}
+              onQuote={group => {
+                setTraceSession(undefined);
+                if (group.key.startsWith('task:')) quoteTask(group.tasks[0]);
+                else quoteMatter(group.id);
+                if (!dockAssistantOnEntry()) setRailOpen(false);
+              }}
+              onOpenReport={(id,group,version) => {
+                setTraceSession(undefined);
+                setReportLocation({owner:ownerId,id,itemId:group.id,title:matterLabel(group),version,modeToken:modeToken.current});
+                if (!dockAssistantOnEntry()) setRailOpen(false);
+              }}
+              onEdit={group => { matterSubmit.current = undefined; setNewMatter(matterRecord(group, matterProjects)); }}
+              onNew={() => { matterSubmit.current = undefined; setNewMatter(true); }}
+              onOpenTask={openThreadEntry} onFile={openTaskEntry}
+              onSettings={() => openSettings('model')} onExpand={() => setRailWide(v => !v)}
+              onClose={() => setRailOpen(false)} />}
             {view && showingCapability && (
               <CapabilityDock
                 key={view.session.id}

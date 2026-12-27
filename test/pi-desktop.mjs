@@ -596,7 +596,7 @@ try {
     assert.ok(
       (await view(a.id)).queue.some((item) => item.text === prompts.next && item.mode === 'followUp'),
     );
-    await send(prompts.steer, '即时纠偏');
+    await send(prompts.steer);
     await page.locator('.pi-queued-item').filter({ hasText: prompts.steer }).waitFor();
     await capture('09-queued-and-steer');
     assert.equal(

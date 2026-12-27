@@ -13,6 +13,7 @@ import {
 } from './delivery';
 import { effectiveHandoffVersion, explicitIndexedHandoff, orderedHandoff, ProjectDependencies, type DependencyTicket, type HandoffConfirmation } from './project-dependencies';
 import { requireIntegratedEdit } from '../tools/project-integration';
+import { supplyInputs } from './supply-files';
 import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, mentionedReadReceipts, namedDocumentEdit, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
 import { archiveIntegratedDocuments, integratedDocuments, ordinaryPublicationProblem, previewArchivedDelivery, readArchivedDelivery, reviewDeliveryVersion, type DeliveryVersion } from './delivery-evidence';
 import { isArchivedDeliveryVersion } from './delivery-document';
@@ -3327,10 +3328,10 @@ export class Manager implements HostExtension {
       t.current && !t.inputWait && !t.dependency && !t.deliveryId && eligible(t) &&
       active(this.host.catalog.get(t.sessionId)) && !this.uncertain(t));
     service.publish({
-      ownerId, key:'project-inputs:'+wait.key,
+      ownerId, key:'project-inputs:'+wait.key, allowInputFiles:true,
       matterIds:() => [...new Set(waiting().map(t => t.matterId))],
       title:'补齐项目资料 · '+wait.names.join('、').slice(0,600),
-      detail:'请把'+(wait.names.length===1?'这份文件':'这些文件')+'放进「'+basename(workspace)+
+      detail:'可在主对话发送同名文件，或把'+(wait.names.length===1?'这份文件':'这些文件')+'放进「'+basename(workspace)+
         (wait.names.some(path=>path.includes('/'))?'」项目中对应的位置，再继续原任务。':'」项目根目录，再继续原任务。')+
         (wait.names.join('、').length>600 ? '\n'+wait.names.join('、') : ''),
       binding: () => JSON.stringify(waiting().map(t => [
@@ -3339,7 +3340,7 @@ export class Manager implements HostExtension {
         t.sourceFiles, t.outputPaths, t.replyOnly, t.noTerminal,
       ])),
       impact: () => ({
-        kind:'missing', paths:wait.names,
+        kind:'missing', paths:wait.names, inputProject:workspace,
         blockedSteps:waiting().map(t => ({
           title:t.title,
           statusLabel:t.replyOnly ? '等待资料，随后只读核对' :
@@ -3362,6 +3363,13 @@ export class Manager implements HostExtension {
         if (tasks.some(t=>this.uncertain(t) || this.host.catalog.queue(t.sessionId).length ||
             active(this.host.catalog.get(t.sessionId)))) throw Error('会话仍有待处理消息，请先核对再确认。');
         if (response.kind === 'choice' && response.choiceId === 'ready') {
+          if (response.attachments) {
+            supplyInputs(workspace, wait.names, response.attachments,
+              path => this.host.selectionCurrent?.(ownerId,path) === true, () => {
+                const latest = waiting();
+                return latest.length === tasks.length && tasks.every(t => latest.includes(t));
+              });
+          }
           const missing = unavailableSources(workspace,[...new Set(tasks.flatMap((t)=>t.sourceFiles ?? []))]);
           if (missing.length) throw Error('仍未找到可用的原始文件，请检查后再继续。'+missing.join('、'));
         } else if (response.kind !== 'reject') throw Error('请确认已补齐，或停止等待。');

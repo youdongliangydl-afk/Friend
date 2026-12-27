@@ -1,3 +1,4 @@
+import { validDraftAttachmentPath } from './draft-attachments';
 import { randomUUID } from 'node:crypto';
 import type {
   PersonalDecision,
@@ -12,6 +13,7 @@ export type { PersonalDecisionResponse, PersonalDecisionImpact } from './persona
 type Resolution = PersonalDecisionResult['status'];
 
 export interface PersonalDecisionRegistration {
+  allowInputFiles?: true;
   ownerId: string;
   /** The same domain question and version must use the same key, regardless of who is blocked. */
   key: string;
@@ -78,6 +80,13 @@ export function parseDecisionResponse(raw: unknown): PersonalDecisionResponse {
   const count = Object.keys(value).length;
   if (value.kind === 'choice' && count === 2 && Object.hasOwn(value, 'choiceId') && decisionKey(value.choiceId))
     return { kind: 'choice', choiceId: value.choiceId };
+  if (value.kind === 'choice' && count === 3 && Object.hasOwn(value,'choiceId') && value.choiceId === 'ready' &&
+      Object.hasOwn(value,'attachments') && Array.isArray(value.attachments) &&
+      value.attachments.length > 0 && value.attachments.length <= 8) {
+    const paths = Array.from(value.attachments);
+    if (paths.every(validDraftAttachmentPath) && new Set(paths).size === paths.length)
+      return { kind:'choice', choiceId:'ready', attachments:paths };
+  }
   if (value.kind === 'reject' && count === 1) return { kind: 'reject' };
   if (value.kind === 'supplement' && count === 2 && Object.hasOwn(value, 'text') && description(value.text, 4000))
     return { kind: 'supplement', text: value.text.trim() };
@@ -216,6 +225,8 @@ export class PersonalDecisionService {
     if (view.state !== 'pending') throw Error('此决定已在处理或等待核对。');
     const allowed = response.kind === 'choice' ? view.choices.some((choice) => choice.id === response.choiceId)
       : response.kind === 'reject' ? view.allowReject : view.allowSupplement;
+    if (response.kind === 'choice' && response.attachments && !entry.registration.allowInputFiles)
+      throw Error('此决定不接受附件。');
     if (!allowed) throw Error('此决定没有这个选项，请刷新后重试。');
     const result = await this.commit(entry, async () =>
       (await entry.registration.resolve(response)) === 'uncertain' ? 'uncertain' : 'resolved');

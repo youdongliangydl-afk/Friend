@@ -25,7 +25,7 @@ const service = await fixture(async (body, index) => {
     ? '你最希望和谁交流？你最认同哪个观点？还有什么分歧？'
     : '每位参与者都可以选一个最想交流的观点。';
 });
-const client = await isolatedApp(service, exe);
+const client = await isolatedApp(service, exe, { hidden:true });
 try {
   const { page } = await client.launch();
   page.on('pageerror', (e) => proof.errors.push(e.message));
@@ -62,8 +62,28 @@ try {
   assert.equal(await primary.count(), 1);
   await shot('02-await');
   proof.checks.push('首次输入只显示一次，真实 Pi 接收后展示等待和计时');
+  const stop = chat.locator('.pi-stop-button');
+  const send = chat.locator('.pi-send-button');
+  const oneAction = async (action) => {
+    await action.waitFor();
+    assert.equal(await chat.locator('.pi-send-button, .pi-stop-button').count(),1);
+    assert.doesNotMatch(await chat.locator('.pi-composer-bar').innerText(),/即时纠偏/);
+    return action.boundingBox();
+  };
+  const box = await oneAction(stop);
+  await input.fill('   ');
+  await oneAction(stop);
   await input.fill(next);
-  await input.press('Enter');
+  assert.deepEqual(await oneAction(send),box);
+  await shot('02-send');
+  await input.fill('');
+  assert.deepEqual(await oneAction(stop),box);
+  await input.fill(next);
+  await send.click();
+  await oneAction(stop);
+  proof.controls = {box, stable:true, whiteSpace:'stop', text:'send', cleared:'stop'};
+  proof.checks.push('运行中空白停止，有字同位发送，清空恢复停止');
+
   await chat.locator('.pi-queued-item').filter({ hasText: next }).waitFor();
   const waiting = await state();
   assert.equal(waiting.submission?.id, pending.submission.id);

@@ -68,6 +68,9 @@ const model = await fixture((body,index) => {
       const next = tasks[calls.filter(m => m.tool_call_id.startsWith('accept_')).length];
       return next ? call('inspect','task_inspect',{taskId:next}) : quiet;
     }
+    if (input.includes('生成长历史以验证汇报定位')) {
+      return Array.from({length:60}, (_,i) => '后续消息第 '+(i+1)+' 行，和报表交付无关。').join('\n\n');
+    }
     assert.ok(input.includes(original),'不应有第二次 Personal 交办');
     if (!key) return call('create','task_create',{title:'开发报表导出',topic:'报表导出',
       projectQuote:project,goal:'在已选项目生成两份报表。',agentMode:'standard',deliverables:items,
@@ -568,6 +571,55 @@ try {
     facts.restarted = {commands:commands.length,requests,reportCount:detail.reports.length};
   });
   assert.deepEqual([...model.errors,...facts.errors],[]);
+  await scene('U62 · 重启后从长历史末尾返回两版汇报，保留未发送草稿', async () => {
+    await button('主对话').click();
+    await editor().fill('生成长历史以验证汇报定位，只回复文本。');
+    await editor().press('Enter');
+    await until(async () => (await view(owner)).messages.at(-1)?.text?.includes('后续消息第 60 行') &&
+      (await view(owner)).session.status === 'idle', '长历史未就绪');
+    const draftText = '未发送的草稿，不能替换';
+    await editor().fill(draftText);
+    const requestsBefore = model.requests.length;
+    const area = page.locator('.pi-manager-chat .pi-chat-scroll').first();
+    const bounds = id => area.evaluate((box,id) => {
+      const target=box.querySelector('[data-message-id="' + CSS.escape(id) + '"]');
+      if (!target) return null;
+      const {top,bottom}=target.getBoundingClientRect(), scroll=box.getBoundingClientRect();
+      return {top:top-scroll.top, bottom:bottom-scroll.top, height:scroll.height, fromEnd:box.scrollHeight-box.clientHeight-box.scrollTop};
+    },id);
+    const target = facts.reports[0].id;
+    await until(async () => (await bounds(target))?.bottom < 0, '首版应处于当前屏幕上方');
+    facts.beforeJump = await bounds(target);
+    await capture('u62-before');
+    await button('任务面板').click();
+    await button('查看任务详情：报表导出').click();
+    await reportButton(4).scrollIntoViewIfNeeded();
+    await capture('u62-choices');
+    facts.jumps=[];
+    for (const v of [4,5,4]) {
+      const report = facts.reports.find(r=>r.version===v);
+      await reportButton(v).click();
+      await button('返回原事项').waitFor();
+      await until(async () => {
+        const r=await bounds(report.id);
+        return r && r.top>=-1 && r.top<r.height/2 && r.fromEnd>r.height;
+      }, '目标汇报没有进入视口 v'+v);
+      const title = await page.locator('.pi-report-location').innerText();
+      assert.match(title,new RegExp('第 '+v+' 版'));
+      const name = 'u62-v'+v+'-'+facts.jumps.length+'.png';
+      await page.screenshot({path:join(output,name),scale:'css',animations:'allow'});
+      facts.screens.push(name);
+      // Wait past the visual highlight, including post-mount resize / observer work.
+      await page.waitForTimeout(2300);
+      const r=await bounds(report.id);
+      assert.ok(r && r.top>=-1 && r.top<r.height/2 && r.fromEnd>r.height,JSON.stringify(r));
+      assert.equal(await editor().inputValue(),draftText);
+      facts.jumps.push({version:v,id:report.id,...r});
+      await button('返回原事项').click();
+      await reportButton(v).waitFor();
+    }
+    assert.equal(model.requests.length,requestsBefore);
+  });
   facts.passed = true;
 } catch (error) {
   facts.stage = stage;

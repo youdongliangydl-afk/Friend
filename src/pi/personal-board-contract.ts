@@ -1,7 +1,7 @@
 /** Public, owner-scoped projection of personal matters, assignments and decisions. */
 
 export type PersonalDecisionResponse =
-  | { kind: 'choice'; choiceId: string }
+  | { kind: 'choice'; choiceId: string; attachments?: string[] }
   | { kind: 'reject' }
   | { kind: 'supplement'; text: string };
 
@@ -23,6 +23,7 @@ export interface PersonalDecisionImpact {
   blockedSteps: PersonalDecisionStep[];
   independentSteps?: PersonalDecisionStep[];
   paths?: string[];
+  inputProject?: string;
   version?: number;
   rejectEffect?: string;
   supplementEffect?: string;
