@@ -127,6 +127,7 @@ import { htmlChanges, htmlPath, workProject } from './work-preview-model';
 import { safeReadTargetPath } from '../shared';
 import './work-studio.css';
 import './work-polish.css';
+import './work-focus.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the

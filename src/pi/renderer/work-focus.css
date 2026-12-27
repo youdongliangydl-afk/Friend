@@ -1,0 +1,181 @@
+.pi-content[data-work-studio] {
+  .wf-warning {
+    color: var(--pi-warning);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .pi-composer-footer:has(.wf-usage) {
+    flex-wrap: wrap;
+    overflow: visible;
+    font-size: 12px;
+  }
+  :is(.wf-usage, .wf-usage-open button, .wf-file-actions button, .wf-detail-toggle) {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 6px;
+    min-height: 26px;
+    font-size: 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--pi-secondary);
+    background: transparent;
+    &:hover,
+    &[aria-pressed='true'],
+    &[aria-expanded='true'] {
+      background: var(--work-tint);
+      color: var(--pi-brand);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--pi-brand);
+    }
+  }
+  .wf-usage {
+    margin-inline-start: auto;
+  }
+  .wf-usage-open {
+    flex: 1 0 100%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    white-space: normal;
+    padding: 10px;
+    background: var(--pi-surface);
+    border: 1px solid var(--pi-line);
+    border-radius: 10px;
+    max-height: 20vh;
+    overflow: auto;
+  }
+  .wf-readings {
+    flex: 1 1 340px;
+    min-width: 0;
+  }
+  .wf-readings:empty::after {
+    content: '暂无运行数据';
+  }
+  .wf-numbers {
+    display: flex;
+    gap: 9px 18px;
+    flex-wrap: wrap;
+    font-variant-numeric: tabular-nums;
+    color: var(--pi-secondary);
+  }
+  .wf-numbers b {
+    display: block;
+    margin-top: 3px;
+    font-weight: 550;
+    color: var(--pi-ink);
+  }
+  .work-review[data-work-change] {
+    border: 1px solid var(--pi-line);
+    border-radius: 12px;
+    background: var(--pi-paper);
+    margin: 10px 0 20px;
+    .wf-change-head,
+    .wf-file-actions {
+      display: flex;
+      align-items: center;
+      padding: 5px 10px;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .pi-delivery-wrap {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+    .pi-file-card {
+      margin: 0;
+      padding: 4px 45px 4px 0;
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+      &:hover {
+        background: var(--work-tint);
+      }
+      > span:nth-child(2) {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      strong {
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .pi-preview-link {
+        display: none;
+      }
+    }
+    .work-snippet {
+      border-radius: 0;
+      border-width: 1px 0;
+    }
+    .work-snippet code {
+      font:
+        12px/1.6 ui-monospace,
+        monospace;
+      overflow: auto;
+      text-overflow: clip;
+    }
+    .wf-file-actions {
+      border-bottom: 1px solid var(--pi-line);
+    }
+    .work-review-actions {
+      margin: 0;
+      padding: 8px;
+      align-items: center;
+    }
+    .wf-file {
+      margin-left: auto;
+      order: 1;
+      background: transparent;
+    }
+    .wf-warning {
+      padding: 6px 12px;
+    }
+  }
+}
+@media (max-width: 950px) {
+  .pi-app[data-workspace-mode='work'] .pi-content[data-work-studio] {
+    .pi-right-panel:has(> .work-page[data-slim]:not([data-tools])) > .work-dock {
+      display: none;
+    }
+    .work-page[data-slim] {
+      .work-preview-bar {
+        min-height: 48px;
+        flex: none;
+        gap: 8px;
+      }
+      .work-preview-bar > .wf-tools {
+        flex: none;
+        min-width: 0;
+        white-space: nowrap;
+        font: inherit;
+        font-size: 13px;
+        background: var(--work-tint);
+        color: var(--pi-brand);
+        padding-inline: 10px;
+      }
+      .work-preview-bar > :nth-child(2) {
+        flex: 1;
+        min-width: 40px;
+        font:
+          12px/1.4 ui-monospace,
+          monospace;
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+      .work-frames {
+        padding-block: 8px 9px;
+      }
+      .work-frame {
+        gap: 6px;
+      }
+      .wf-tools small {
+        margin-left: 4px;
+      }
+    }
+  }
+}

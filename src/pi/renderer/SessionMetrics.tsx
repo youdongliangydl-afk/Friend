@@ -125,10 +125,12 @@ export function MetricsInline({
   view,
   showUsage = true,
   showContext = true,
+  detail = false,
 }: {
   view: View;
   showUsage?: boolean;
   showContext?: boolean;
+  detail?: boolean;
 }) {
   const metrics: MetricsStats | undefined = view.metrics;
   const rounds = nonNegative(metrics?.rounds);
@@ -151,9 +153,7 @@ export function MetricsInline({
   const cacheHint = cumulativeCache
     ? [
         `本会话累计命中输入 ${cumulativeCache.read} / ${cumulativeCache.input} tokens（含缓存写入，不含输出）`,
-        latestCacheHit !== undefined
-          ? `最近一次模型请求命中率 ${percentText(latestCacheHit, 2)}`
-          : undefined,
+        latestCacheHit !== undefined ? `最近一次模型请求命中率 ${percentText(latestCacheHit, 2)}` : undefined,
       ]
         .filter(isText)
         .join('；')
@@ -180,6 +180,37 @@ export function MetricsInline({
 
   if (gaugeText === undefined && usageTotal === undefined && context === undefined) return null;
 
+  if (detail) {
+    return (
+      <div className="wf-numbers">
+        {showUsage && gaugeCounts.length > 0 && (
+          <div>
+            轮次与步骤<b>{gaugeCounts.join(' · ')}</b>
+          </div>
+        )}
+        {showUsage && rate !== undefined && (
+          <div>
+            生成速度<b>{speedText(rate)} tok/s</b>
+          </div>
+        )}
+        {showUsage && total !== undefined && (
+          <div>
+            累计用量<b>{compactTokens(total)} tok</b>
+          </div>
+        )}
+        {showUsage && cacheHit !== undefined && (
+          <div title={cacheHint}>
+            缓存命中<b>{percentText(cacheHit)}</b>
+          </div>
+        )}
+        {context !== undefined && (
+          <div>
+            上下文占用<b>{percentText(context)}</b>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <span className="pi-metrics-inline">
       {gaugeText !== undefined && (

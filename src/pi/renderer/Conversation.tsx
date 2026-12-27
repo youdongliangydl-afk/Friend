@@ -32,6 +32,7 @@ import './message-author.css';
 import './file-cards.css';
 import './stream-follow.css';
 import { UserText } from './UserText';
+import { focusReceipt } from './work-focus-model';
 import { WorkReview, type ReviewActions } from './WorkTools';
 import { TurnFileSummary } from './TurnFileSummary';
 import { TurnRail } from './TurnRail';
@@ -1676,6 +1677,7 @@ function timeline(messages: Message[], awaitingRetry: boolean): TimelineGroup[] 
   return groups;
 }
 function ToolTrace({
+  grouped,
   recovered,
   onQuote,
   onDraft,
@@ -1690,6 +1692,7 @@ function ToolTrace({
   onSelectSession,
   sessions,
 }: {
+  grouped?: ReadonlySet<Message>;
   recovered?: ReadonlySet<Message>;
   onDraft?: (text: string) => void;
   onQuote: (message: Message, selection: string) => void;
@@ -1796,7 +1799,7 @@ function ToolTrace({
             {headline.stop && !active && <span> · {toolStatus(headline.stop)}</span>}
             {headline.failures > 0 && <span className="pi-tool-error-count"> · {headline.failures} 项失败</span>}
           </span>
-          {ordinary && summaryDetail && <span className="pi-trace-brief" title={summaryDetail.slice(0, 500)}>
+          {ordinary && summaryDetail && (live || failures || !messages.some(m => grouped?.has(m))) && <span className="pi-trace-brief" title={summaryDetail.slice(0, 500)}>
             {summaryDetail.slice(0, 180)}
           </span>}
         </summary>
@@ -1912,7 +1915,7 @@ function ToolTrace({
       <Citations messages={messages} openUrl={openUrl} />
       {messages.map((message) => (
         <Fragment key={message.id}>
-          {(isAppliedFileChange(message) || isPriorFileSnapshot(message)) && (
+          {!grouped?.has(message) && (isAppliedFileChange(message) || isPriorFileSnapshot(message)) && (
             <Evidence message={message} openFile={openFile} openUrl={openUrl} />
           )}
           {(message.tool === 'show_chart' || message.tool === 'show_image') && (
@@ -2100,12 +2103,32 @@ export function Conversation({
   const summaries = useMemo(() => new Map(turns.map((turn) => [turn.id, turn])), [turns]);
   const fileReceipts = useMemo(() => turns.flatMap((turn) => turn.changes), [turns]);
   const lookupDiff = useSnapshotDiffs(fileReceipts);
+  const grouped = useMemo(() => {
+    const cards = new Set<Message>();
+    if (!workReview) return cards;
+    for (const turn of turns) {
+      const entry = focusReceipt(turn);
+      if (entry && (turn !== turns[0] || (!awaitingRetry && !isBusy(view)))) cards.add(entry);
+    }
+    return cards;
+  }, [turns, !!workReview, awaitingRetry, isBusy(view)]);
   function turnSummary(turnId: string) {
     const turn = summaries.get(turnId);
     if (!turn?.changes.length || (turn === turns[0] && isBusy(view))) return null;
     const user = view.messages.find(
       (message) => message.id === turnId && message.role === 'user' && message.entryId,
     );
+    const entry = turn.changes[0];
+    if (workReview && grouped.has(entry)) {
+      return <WorkReview key={view.session.id + ':focus:' + turnId} view={view} turn={turn}
+        lookup={lookupDiff} actions={workReview} latest={turn.id === lastUser?.id}
+        grouped={{
+          file: <Evidence message={entry} openFile={onOpenFile} openUrl={onOpenUrl} />,
+          openFile: () => onOpenFile(entry.file!, entry.id),
+          changes: onOpenChanges ? () => onOpenChanges(turnId) : undefined,
+          rewind: user && !isPriorWorkspaceMessage(user) && onRewind ? () => onRewind(user) : undefined,
+        }} />;
+    }
     return (
       <Fragment key={view.session.id + ':files:' + turnId}>
         <TurnFileSummary
@@ -2329,6 +2352,7 @@ export function Conversation({
               {groups.map((group) =>
                 group.kind === 'tools' ? (
                   <ToolTrace
+                    grouped={grouped}
                     recovered={recovered}
                     onQuote={onQuote}
                     onDraft={onDraft}

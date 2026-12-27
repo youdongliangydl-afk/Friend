@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
 import { checkEvidence, workChecks } from './work-issue-model';
@@ -136,30 +136,47 @@ export function WorkReview({
   turn,
   lookup,
   actions,
+  grouped,
+  latest = true,
 }: {
   view: View;
   turn: ChangeTurn;
   lookup: (m: Message) => DiffResult | undefined;
   actions: ReviewActions;
+  latest?: boolean;
+  grouped?: { file: ReactNode; openFile: () => void; changes?: () => void; rewind?: () => void };
 }) {
+  const [details, expand] = useState(false);
   const last = turn.changes.at(-1);
   if (!last || !isAppliedFileChange(last)) return null;
   const diff = last.truncated ? undefined : lookup(last);
   const excerpt = diff && 'parts' in diff ? diff.parts.filter((p) => p.added || p.removed).slice(0, 2) : [];
   const page = turn.changes.findLast((m) => htmlPath(m.file))?.file;
-  const run = workChecks(view)[0];
+  const run = latest ? workChecks(view)[0] : undefined;
   const check =
     run?.tool === 'run_tests' && view.messages.indexOf(run) > view.messages.indexOf(last)
       ? checkEvidence(view, run)
       : undefined;
 
   const comparison = check?.comparison;
-  if (!check && !page && !excerpt.length) return null;
+  if (!grouped && !check && !page && !excerpt.length) return null;
   return (
-    <section className="work-review" aria-label="最近一次修改与检查">
+    <section
+      className="work-review"
+      data-work-change={grouped ? turn.id : undefined}
+      aria-label={grouped ? '本轮文件与检查' : '最近一次修改与检查'}
+    >
+      {grouped && (
+        <header className="wf-change-head">
+          {grouped.file}
+          <button className="wf-detail-toggle" aria-expanded={details} onClick={() => expand(!details)}>
+            {details ? '收起详情' : '变更详情'} <span aria-hidden="true">{details ? '⌃' : '⌄'}</span>
+          </button>
+        </header>
+      )}
       {!!excerpt.length && (
         <div className="work-snippet">
-          <div title={last.file}>{last.file} · 最近改动节选</div>
+          {!grouped && <div title={last.file}>{last.file} · 最近改动节选</div>}
           {excerpt.map((part, i) => (
             <code key={i} data-added={part.added || undefined}>
               {part.added ? '+ ' : '− '}
@@ -168,7 +185,24 @@ export function WorkReview({
           ))}
         </div>
       )}
+      {grouped && check?.problem && (
+        <div className="wf-warning">
+          {check.status === 'timeout' ? '项目测试超时' : check.code || '项目测试未通过'}
+        </div>
+      )}
+      {grouped && details && (
+        <div className="wf-file-actions">
+          <button onClick={grouped.openFile}>打开文件</button>
+          {grouped.changes && <button onClick={grouped.changes}>查看完整变更</button>}
+          {grouped.rewind && <button onClick={grouped.rewind}>从此轮回退</button>}
+        </div>
+      )}
       <div className="work-review-actions">
+        {grouped && !details && (
+          <button className="wf-file" onClick={grouped.openFile}>
+            打开文件 ↗
+          </button>
+        )}
         {check &&
           (actions.active === 'checks' ? (
             <span data-check={check.status}>
@@ -188,7 +222,7 @@ export function WorkReview({
               ›
             </button>
           ))}
-        {page && actions.active !== 'render' && !check?.problem && (
+        {latest && page && actions.active !== 'render' && !check?.problem && (
           <button
             className="work-open-preview"
             onClick={() => actions.preview(page)}

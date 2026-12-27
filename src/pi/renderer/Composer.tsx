@@ -23,6 +23,7 @@ import { conversationChoices } from './conversation-excerpt';
 import { ConversationExcerpt } from './ConversationExcerpt';
 import type { MatterGroup } from './assistant-desk';
 import { type Act, isBusy, isManagedSession, nameOf, PendingRequests, SessionStatus } from './Conversation';
+import { WorkUsage } from './WorkUsage';
 import { MetricsInline } from './SessionMetrics';
 import { conversationImageMediaUsage, IMAGE_MEDIA_BUDGET_BYTES, imageMediaMiB } from '../image-budget';
 import { longPasteDecision } from '../long-paste';
@@ -2371,7 +2372,8 @@ export function Composer({
         ) : !personalMain || session.status !== 'idle' || session.quota ? (
           <SessionStatus view={view} />
         ) : null}
-        {!personalMain && (
+        {compactWork && !personalMain && <WorkUsage key={JSON.stringify([session.id,session.workspace])} view={view} showUsage={prefs.showUsage} showContext={prefs.showContext}/>}
+        {!personalMain && !compactWork && (
           <>
             <MetricsInline view={view} showUsage={prefs.showUsage} showContext={prefs.showContext} />
             <span className="pi-footer-shortcut">

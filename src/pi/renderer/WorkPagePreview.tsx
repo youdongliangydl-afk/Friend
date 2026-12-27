@@ -1,3 +1,4 @@
+import { checkEvidence, workChecks } from './work-issue-model';
 import { WorkMenu } from './WorkMenu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileResult, View } from '../shared';
@@ -81,6 +82,36 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
   const path = htmlPath(initial) ? initial : choices.keys().next().value || '';
   const receipt = choices.get(path);
   const { id, workspace } = view.session;
+  const [narrow, resize] = useState(() => window.matchMedia('(max-width: 950px)').matches);
+  const [expanded, expand] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const compact = narrow && !!path;
+  const lastTest = compact && workChecks(view).find((m) => m.tool === 'run_tests');
+  const warning = lastTest && checkEvidence(view, lastTest).problem;
+  useEffect(() => {
+    const width = window.matchMedia('(max-width: 950px)');
+    const onResize = () => {
+      resize(width.matches);
+      expand(false);
+    };
+    width.addEventListener('change', onResize);
+    return () => width.removeEventListener('change', onResize);
+  }, []);
+  useEffect(() => {
+    const button = trigger.current;
+    if (!expanded || !button) return;
+    const dock = button.closest('.pi-right-panel')?.querySelector<HTMLElement>('.work-dock');
+    dock?.querySelector('button')?.focus();
+    const close = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(':popover-open')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      expand(false);
+      button.focus();
+    };
+    document.addEventListener('keydown', close, true);
+    return () => document.removeEventListener('keydown', close, true);
+  }, [expanded]);
   const [mode, setMode] = useState<'fit' | 'phone' | 'both'>('both');
   const [startAtFirst, chooseFirst] = useState(false);
   const [refresh, reload] = useState(0);
@@ -117,7 +148,12 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
   const baseline = first && prior?.text ? chain.at(-1)?.before : prior?.text;
   const both = mode === 'both' && !!prior?.text;
   return (
-    <section className="work-page" aria-label="静态网页预览">
+    <section
+      className="work-page"
+      data-slim={compact || undefined}
+      data-tools={expanded || undefined}
+      aria-label="静态网页预览"
+    >
       {!path ? (
         <div className="work-page-empty">
           <Icon name="file" size={25} />
@@ -133,6 +169,26 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
       ) : (
         <>
           <div className="work-preview-bar">
+            {compact && (
+              <button
+                className="wf-tools"
+                ref={trigger}
+                aria-expanded={expanded}
+                aria-label="预览，切换工作台工具"
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    expand(true);
+                  }
+                }}
+                onClick={() => expand(!expanded)}
+              >
+                预览 <span aria-hidden="true">{expanded ? '⌃' : '⌄'}</span>
+                {(!!view.pending.length || warning) && (
+                  <small className="wf-warning">{view.pending.length ? '待确认' : '检查异常'}</small>
+                )}
+              </button>
+            )}
             {choices.size > 1 || (choices.size === 1 && !choices.has(path)) ? (
               <select
                 aria-label="预览文件"
@@ -167,10 +223,17 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
               </option>
               {prior?.text && chain.length > 0 && <option value="first">对照连续修改</option>}
             </select>
-            <button title="刷新预览" aria-label="重新读取预览" onClick={() => reload((n) => n + 1)}>
-              刷新
-            </button>
+            {!compact && (
+              <button title="刷新预览" aria-label="重新读取预览" onClick={() => reload((n) => n + 1)}>
+                刷新
+              </button>
+            )}
             <WorkMenu name="预览操作" label="操作">
+              {compact && (
+                <button aria-label="重新读取预览" onClick={() => reload((n) => n + 1)}>
+                  刷新预览
+                </button>
+              )}
               <button onClick={() => onSource(path)}>查看源码</button>
               <button
                 disabled={!disk}
