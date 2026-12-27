@@ -1,4 +1,5 @@
 import { modeLabels, type ProductMode } from './product-workspace-mode';
+import { Icon } from '../../renderer/Icons';
 import './product-workspace-mode.css';
 
 const order: ProductMode[] = ['work', 'personal'];
@@ -47,8 +48,12 @@ export function ProductModeSwitch({
               else if (mode !== value) onChange(value);
             }}
           >
+            <Icon name={value === 'personal' ? 'smart' : 'workbench'} size={16}/>
             {modeLabels[value]}
-            {decisionsLabel && <span className="pi-product-mode-count" aria-hidden="true">{decisionsLabel}</span>}
+            {decisionsLabel && <span className="pi-product-mode-count" aria-hidden="true">
+              <span className="pi-mode-decision-label">{decisionsLabel}</span>
+              <span className="pi-mode-decision-number">{decisionsUnavailable ? '!' : pendingDecisions}</span>
+            </span>}
           </button>
         );
       })}

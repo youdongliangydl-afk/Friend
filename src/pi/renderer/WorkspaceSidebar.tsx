@@ -47,6 +47,8 @@ type Props = {
   modeSwitch?: ReactNode;
   onMainChat: () => void;
   onTaskBoard: () => void;
+  onPersonalFiles?: () => void;
+  viewingFiles?: boolean;
   onResources: () => void;
   onStartAgent: (id: string) => void;
   onSchedules: () => void;
@@ -74,6 +76,8 @@ export function WorkspaceSidebar({
   modeSwitch,
   onMainChat,
   onTaskBoard,
+  onPersonalFiles,
+  viewingFiles,
   onResources,
   onStartAgent,
   onSchedules,
@@ -825,7 +829,7 @@ export function WorkspaceSidebar({
       </div>
     );
   }
-  // Personal replaces the project list with its two parallel entries.
+  // Personal replaces the project list with chat, tasks and the delivery index.
   if (mode === 'personal')
     return (
       <aside className="pi-sidebar pi-personal-sidebar" aria-label="个人助理导航">
@@ -847,12 +851,14 @@ export function WorkspaceSidebar({
             <Icon name="search" size={16} />
           </button>
         </div>
+        <div className="pa-brand"><FriendMark size={30} />Friend</div>
         {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
         <div className="pi-sidebar-main">
+          <div className="pa-workspace-label">工作空间</div>
           <button
             className="pi-nav-button pi-personal-entry"
             aria-label={personalEntryLabels.chat}
-            aria-current={personalPage === 'chat'}
+            aria-current={personalPage === 'chat' && !viewingFiles}
             onClick={onMainChat}
           >
             <Icon name="chat" size={16} />
@@ -867,6 +873,10 @@ export function WorkspaceSidebar({
             <Icon name="plan" size={16} />
             <span className="pi-label">{personalEntryLabels.board}</span>
           </button>
+          {onPersonalFiles && <button type="button" className="pi-nav-button pi-personal-entry" aria-label="交付文件"
+            aria-current={viewingFiles} onClick={onPersonalFiles}>
+            <Icon name="folder" size={16} /><span className="pi-label">交付文件</span>
+          </button>}
         </div>
         {notice && (
           <div className="pi-sidebar-notice" role="alert">
@@ -877,10 +887,6 @@ export function WorkspaceSidebar({
           </div>
         )}
         <div className="pi-sidebar-foot">
-          <span className="pi-sidebar-brand">
-            <FriendMark size={18} />
-            Friend
-          </span>
           <button
             className="pi-icon-button pi-sidebar-settings"
             aria-label="设置"
@@ -888,6 +894,7 @@ export function WorkspaceSidebar({
             onClick={() => onSettings()}
           >
             <Icon name="settings" size={16} />
+            <span className="pa-settings-label">设置与快捷键</span>
           </button>
         </div>
       </aside>

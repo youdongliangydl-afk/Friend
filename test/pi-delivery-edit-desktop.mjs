@@ -618,6 +618,29 @@ try {
       await button('返回原事项').click();
       await reportButton(v).waitFor();
     }
+    await button('主对话').click();
+    await page.locator('.pa-matter__open').filter({hasText:'报表导出'}).click();
+    const timeline=page.locator('.pa-history .pa-report');
+    assert.equal(await timeline.count(),2);
+    for (const version of [5,4]) {
+      const report=facts.reports.find(r=>r.version===version);
+      const item=timeline.filter({hasText:'第 '+version+' 版'});
+      assert.equal(await item.getAttribute('data-report-id'),report.id);
+      await item.click();
+      await until(async () => {
+        const r=await bounds(report.id);
+        return r && r.top>=-1 && r.top<r.height/2;
+      }, '右栏版本跳转失败 v'+version);
+      assert.equal(await item.getAttribute('aria-current'),'location');
+      assert.equal(await editor().inputValue(),draftText);
+      assert.equal(await page.locator('.pi-task-reference[data-following]').count(),1);
+      if(version===4){
+        await capture('timeline');
+        await page.emulateMedia({colorScheme:'dark'});
+        await page.waitForTimeout(320);
+        await capture('timeline-dark');
+      }
+    }
     assert.equal(model.requests.length,requestsBefore);
   });
   facts.passed = true;

@@ -10,7 +10,7 @@ import { DeliveryBodies, DeliveryPreviewButton, DeliveryReader, deliveryNumbers 
 import { DeliveryAudit } from '../src/pi/renderer/DeliveryAudit';
 import { DeliveryDocumentPage, fileTarget, positionFor } from '../src/pi/renderer/DeliveryDocumentPage';
 import {
-  bodyTarget, columnName, numericParts, priorDocument, resolveReceipt, savedOffset, sourceLocation, summaryRef,
+  bodyTarget, columnName, deliveryFigure, figureEntry, numericParts, priorDocument, resolveReceipt, savedOffset, sourceLocation, summaryRef,
 } from '../src/pi/renderer/delivery-reader';
 
 function fixture() {
@@ -261,4 +261,39 @@ test('a wrong total in the original is labelled with the original stated value',
     assert.match(markup, /原表填写值 <b>99<\/b>/);
     assert.doesNotMatch(markup, /交付 <b>99<\/b>/);
   }
+});
+
+test('Personal headline requires one unambiguous published text snapshot with a bounded archived input', () => {
+  const { message, card, file, entry } = fixture();
+  const report = message.personalDelivery!;
+  const item = report.items[0];
+  assert.equal(figureEntry(message, [card]), undefined);
+  delete item.body;
+  Object.assign(file, { path:'统计.txt', characters:2, lines:1 });
+  assert.deepEqual(figureEntry(message, [card]), { ...entry, file: { path:file.path, version:file.version } });
+  assert.equal(figureEntry({ ...message, id:'another' }, [card]), undefined);
+  assert.equal(figureEntry(message, [{...card,status:'failed'}]), undefined);
+  assert.equal(figureEntry(message, [{...card,files:[{...file,version:'new'}]}]), undefined);
+  assert.equal(figureEntry(message, [{...card,files:[{...file,snapshotAvailable:false}]}]), undefined);
+  report.items.push(item);
+  assert.equal(figureEntry(message, [card]), undefined);
+  report.items.pop();
+  item.inputSources = [{ path:'x.csv', version:'x', size:100, entries:['id'], sha256:'d'.repeat(64), identityHash:'live' }];
+  assert.equal(figureEntry(message, [card]), undefined);
+});
+
+test('Personal headline never extracts a number from prose, incomplete snapshots or other versions', () => {
+  const file = { path:'统计.txt',version:'v' };
+  const result: DeliveryDocument = { ...file, role:'result', complete:true, rows:[{ row:1,cells:['67'] }] };
+  const source: DeliveryDocument = { role:'source', path:'明细.csv',version:'a',
+    ...sourceRows('明细.csv', '物品,数量\n春茶,29\n花束,38\n') };
+  const read = (...documents: DeliveryDocument[]) => deliveryFigure({ documents },file);
+  assert.deepEqual(read(result,source),{value:'67',formula:'29 + 38 = 67'});
+  assert.equal(read(result,{...source,complete:false})?.formula,undefined);
+  assert.equal(read({...result,rows:[{row:1,cells:['-0.250']}]})?.value,'-0.250');
+  for (const cells of [['67 元'], ['2026-12-27'], ['009'], ['1.2.3'], [''], ['5','6'], ['7'.repeat(25)]])
+    assert.equal(read({...result,rows:[{row:1,cells}]}),undefined);
+  for (const doc of [{version:'v2'}, {path:'other.txt'}, {earlier:true}, {complete:false}, { rows:[] }])
+    assert.equal(read({...result,...doc}),undefined);
+  assert.equal(read(result,result),undefined);
 });

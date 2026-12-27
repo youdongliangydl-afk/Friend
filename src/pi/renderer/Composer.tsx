@@ -81,6 +81,7 @@ type Props = {
   onSelectSession?: (id:string)=>void;
   onNewProject?: (workspace?: string) => void;
   tracking?: { label: string; attention: boolean; open: () => void };
+  personalMain?: boolean;
   personalStatus?: React.ReactNode;
   taskReference?: {
     id: string;
@@ -125,6 +126,7 @@ export function Composer({
   onSelectSession,
   onNewProject,
   tracking,
+  personalMain,
   personalStatus,
   taskReference,
   onClearTaskReference,
@@ -1581,7 +1583,7 @@ export function Composer({
               kind === 'file' ? '定位引用文件 ' : kind === 'matter' ? '定位引用事项 ' : '定位引用任务 ';
             const removeLabel =
               kind === 'file' ? '移除文件引用' : kind === 'matter' ? '移除事项引用' : '移除任务引用';
-            const icon = kind === 'file' ? 'file' : kind === 'matter' ? 'goal' : 'rounds';
+            const icon = kind === 'file' ? 'file' : kind === 'matter' ? 'reply' : 'rounds';
             return (
               <div
                 className="pi-task-reference"
@@ -1600,8 +1602,9 @@ export function Composer({
                 >
                   <Icon name={icon} size={14} />
                   <span className="pi-reference-title" title={taskReference.title}>
-                    {prefix} · {taskReference.title}
+                    {taskReference.following ? taskReference.title : prefix + ' · ' + taskReference.title}
                   </span>
+                  {taskReference.following && <span className="pa-following">持续引用</span>}
                 </button>
                 {taskReference.meta && (
                   <small className="pi-reference-meta" title={taskReference.meta}>
@@ -1758,7 +1761,9 @@ export function Composer({
                 : dragging
                   ? '将文件放在此处'
                   : messageQuote || taskReference
-                    ? '回复…'
+                    ? taskReference?.following && !messageQuote
+                      ? '继续说说「' + taskReference.title + '」…'
+                      : '回复…'
                     : side && (session.kind === 'task' || session.taskId)
                       ? '补充给这个任务…'
                       : busy
@@ -2282,20 +2287,24 @@ export function Composer({
             </button>
             {!busy && <small>可以继续说</small>}
           </span>
-        ) : (
+        ) : !personalMain || session.status !== 'idle' || session.quota ? (
           <SessionStatus view={view} />
+        ) : null}
+        {!personalMain && (
+          <>
+            <MetricsInline view={view} showUsage={prefs.showUsage} showContext={prefs.showContext} />
+            <span className="pi-footer-shortcut">
+              {session.kind === 'assistant' && !session.archived && '按住 ⌥ 空格录音 · '}
+              {busy
+                ? keyLabel + ' 发送 · ⌥ ' + keyLabel +
+                  (settings.defaultMode === 'steer' ? ' 排到下一轮' : ' 本轮优先')
+                : keyLabel +
+                  ' 发送 · ' +
+                  (settings.desktop?.sendKey === 'modEnter' ? 'Enter' : 'Shift Enter') +
+                  ' 换行'}
+            </span>
+          </>
         )}
-        <MetricsInline view={view} showUsage={prefs.showUsage} showContext={prefs.showContext} />
-        <span className="pi-footer-shortcut">
-          {session.kind === 'assistant' && !session.archived && '按住 ⌥ 空格录音 · '}
-          {busy
-            ? keyLabel + ' 发送 · ⌥ ' + keyLabel +
-              (settings.defaultMode === 'steer' ? ' 排到下一轮' : ' 本轮优先')
-            : keyLabel +
-              ' 发送 · ' +
-              (settings.desktop?.sendKey === 'modEnter' ? 'Enter' : 'Shift Enter') +
-              ' 换行'}
-        </span>
       </div>
     </div>
   );

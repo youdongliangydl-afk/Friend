@@ -14,6 +14,10 @@ import {
 import type { MatterGroup, ReceiptCard, TaskFile } from './assistant-desk';
 
 type Props = {
+  tab: 'matters' | 'files';
+  setTab: (tab: 'matters' | 'files') => void;
+  activeReport?: string;
+  reportTimes: ReadonlyMap<string, number>;
   groups: MatterGroup[];
   reports?: ReadonlyMap<string, ReceiptCard[]>;
   reference?: string;
@@ -78,18 +82,30 @@ function FileRow({ delivery, onFile }: { delivery: Delivery; onFile: Props['onFi
 
 export function MatterRail(props: Props) {
   const {
-    groups, reports, reference, onQuote, onLeave, onOpenReport, projects, decisions, onNew, onEdit,
+    tab, setTab, activeReport, reportTimes, groups, reports, reference, onQuote, onLeave, onOpenReport, projects, decisions, onNew, onEdit,
     onOpenTask, onFile, onClose, onSettings, onExpand,
   } = props;
   const [search, setSearch] = useState(false);
   const [query, setQuery] = useState('');
-  const [tab, setTab] = useState<'matters' | 'files'>('matters');
   const [selectedKey, setSelectedKey] = useState<string>();
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const visible = useMemo(() => groups.filter(group => matterMatchesSearch(group, query)), [groups, query]);
-  const hasActivity = (group:MatterGroup) => group.tasks.some(isActive) || decisions.some(d => d.matterId === group.id);
-  const active = visible.filter(hasActivity);
-  const quiet = visible.filter(group => !hasActivity(group));
+  const needsReply = (group: MatterGroup) => decisions.find(d => d.matterId === group.id);
+  const waiting = visible.filter(needsReply);
+  const other = visible.filter(group => !needsReply(group));
+  const active = other.filter(group => group.tasks.some(isActive));
+  const quiet = other.filter(group => !group.tasks.some(isActive));
+  const matterStatus = (group: MatterGroup) => {
+    const ask = needsReply(group);
+    const status = currentTask(group)?.status;
+    return ask?.kind === 'missing' ? '待补件' : ask ? '等你答复' :
+      status === 'running' ? '进行中' : status === 'waiting' ? '等待中' :
+      status === 'review' ? '待核验' : status === 'done' ? '已完成' :
+      status === 'failed' ? '需查看' : status ? '近期更新' : '未开始';
+  };
+  useLayoutEffect(() => {
+    if (tab === 'files') setSelectedKey(undefined);
+  }, [tab]);
   const selected = tab === 'matters' ? groups.find((group) => group.key === selectedKey) : undefined;
 
   const detailKey = selected?.key;
@@ -114,36 +130,48 @@ export function MatterRail(props: Props) {
     });
     return result.reverse();
   };
-  const renderGroup = (group: MatterGroup) => {
+  const versions = selected ? history(selected) : [];
+  const latestTask = selected && currentTask(selected);
+const renderGroup = (group: MatterGroup) => {
     const task = currentTask(group);
     const record = matterRecord(group, projects);
-    const activeCount = group.tasks.filter(isActive).length;
-    const ask = decisions.find(d => d.matterId === group.id);
-    const isFolded = folded.has(group.key) !== !(activeCount || ask);
+    const ask = needsReply(group);
+    const isFolded = !folded.has(group.key);
     const need = ask?.kind === 'missing' && ask.paths?.join('、');
+    const status = matterStatus(group);
+    const summary = need ? `请补充 ${need}，可随留言一起发送。` : ask ? ask.title :
+      task ? taskSummary(task) : record.goal || '尚无任务记录';
     return (
       <section className="pa-matter" key={group.key} data-selected={reference === group.key || undefined}>
         <div className="pa-matter__head">
-          <button type="button" className="pa-matter__open" title={'引用事项 · ' + matterLabel(group)} onClick={() => open(group)}>
+          <button type="button" className="pa-matter__open" title={'引用事项 · ' + matterLabel(group) + ' · ' + formatDate(group.updated)}
+            aria-label={'引用事项 · ' + matterLabel(group)} onClick={() => open(group)}>
+            <Icon name="folder" size={16} />
             <span className="pa-matter__title">{matterLabel(group)}</span>
-            <small>· {group.tasks.length}</small>
+            <span className="pa-matter__status" data-status={status}>{status}</span>
           </button>
-          {!!group.tasks.length && <button type="button" className="pa-matter__fold" aria-label={isFolded ? '展开任务' : '折叠任务'}
-            aria-expanded={!isFolded} onClick={() => toggle(group.key)}><Icon name="forward" size={13}/></button>}
-          <span className="pa-matter__time">{need ? '待补件' : ask ? '等你答复' : activeCount ? activeCount + ' 进行中' : ''}　{formatDate(group.updated)}</span>
-          <button type="button" title="编辑事项" aria-label={'编辑事项 · ' + group.title} onClick={() => onEdit(group)}>···</button>
+          {!!group.tasks.length && <button type="button" className="pa-matter__fold"
+            aria-label={(isFolded ? '展开任务 · ' : '折叠任务 · ') + matterLabel(group)}
+            aria-expanded={!isFolded} onClick={() => toggle(group.key)}>
+            <Icon name="forward" size={13} />
+          </button>}
+
+          <button type="button" title="编辑事项" aria-label={'编辑事项 · ' + group.title}
+            onClick={() => onEdit(group)}>···</button>
         </div>
+        <button type="button" className="pa-matter__progress" onClick={() => open(group)}
+          aria-label={'查看事项进展 · ' + matterLabel(group)}>{summary}</button>
         {!isFolded && <div className="pa-matter__tasks">
-          <button type="button" className="pa-matter__progress" onClick={() => open(group)}>
-            {need ? '缺少 ' + need + '，等待你补齐。' : ask ? ask.title : task ? taskSummary(task) : record.goal || '暂无进展'}</button>
           {group.tasks.map((item) => (
             <div className="pa-task" key={item.id}>
-              <button type="button" className="pa-task__body" onClick={() => open(group)}>
-                <Icon name="folder" size={15} />
+              <button type="button" className="pa-task__body" onClick={() => open(group)}
+                aria-label={'引用任务 · ' + (item.title || item.topic)}>
+                <Icon name={item.status === 'done' ? 'check' : 'forward'} size={14} />
                 <span><span className="pa-task__title">{item.title || item.topic}</span>
-                  <small className="pa-task__summary">{need && item.status === 'waiting' ? '等你补件' : taskSummary(item)}</small></span>
+                  <small className="pa-task__summary">{formatDate(item.updated)}</small></span>
               </button>
-              <button type="button" aria-label={'查看执行记录 · ' + item.title} title="查看执行记录" onClick={() => onOpenTask(item)}><Icon name="forward" size={14} /></button>
+              <button type="button" aria-label={'查看执行记录 · ' + (item.title || item.topic)}
+                title="查看执行记录" onClick={() => onOpenTask(item)}><Icon name="forward" size={14} /></button>
             </div>
           ))}
         </div>}
@@ -165,16 +193,21 @@ export function MatterRail(props: Props) {
         </div>
       </header>
       {selected && record ? (
-        <div className="pa-rail__body pa-rail__body--detail">
+        <div className="pa-rail__body pa-rail__body--detail" key={selected.key}>
           <div className="pa-detail__bar">
             <button type="button" aria-label="返回事项" onClick={() => setSelectedKey(undefined)}><Icon name="back" /></button>
             <span>事项详情</span>
             <button type="button" aria-label="编辑事项" onClick={() => onEdit(selected)}><Icon name="compose" /></button>
           </div>
-          <h2 className="pa-detail__title">{matterLabel(selected)}</h2>
-          <button type="button" className="pa-quote" onClick={() => onQuote(selected)}>
-            <Icon name="reply" size={15}/>{reference === selected.key ? '主对话持续引用中' : '在主对话引用'}
-          </button>
+          <section className="pa-overview" data-linked={reference === selected.key || undefined}>
+            <div>
+              <h2 className="pa-detail__title">{matterLabel(selected)}</h2>
+              <span className="pa-matter__status" data-status={matterStatus(selected)}>{matterStatus(selected)}</span>
+            </div>
+            <button type="button" className="pa-quote" onClick={() => onQuote(selected)}>
+              <Icon name="reply" size={15}/>{reference === selected.key ? '主对话持续引用中' : '在主对话引用'}
+            </button>
+          </section>
           {decisions.filter(d => d.matterId === selected.id).map(d =>
             <section key={d.id} className="pa-question">
               <strong>{d.title}</strong>
@@ -183,9 +216,43 @@ export function MatterRail(props: Props) {
               {d.chatReply === 'project' && d.choices.map(c => <div key={c.id}>{c.detail}</div>)}
               {d.chatReply === 'answer' && d.choices.map(c => c.label).join(' · ')}
             </section>)}
-          {record.goal && <p className="pa-detail__goal">{record.goal}</p>}
-          <section className="pa-detail__section">
-            <h3>任务与资料</h3>
+          {latestTask?.summary && !needsReply(selected) && <section className="pa-detail__section">
+            <h3>当前进展</h3>
+            <p className="pa-detail__goal">{taskSummary(latestTask)}</p>
+          </section>}
+          {versions.length > 0 && <section className="pa-detail__section pa-history">
+            <h3>历史汇报 · {versions.length}</h3>
+            {versions.map(({ id, card }) => {
+              const at = reportTimes.get(id);
+              return (
+                <button type="button" className="pa-report" data-report-id={id} key={id}
+                  aria-current={activeReport === id ? 'location' : undefined}
+                  onClick={() => onOpenReport(id, selected, card.deliveryVersion)}>
+                  <span>
+                    {card.deliveryVersion !== undefined && <b>第 {card.deliveryVersion} 版　</b>}
+                    {card.task.title || card.task.topic}
+                    {at !== undefined && <small title={new Date(at).toLocaleString('zh-CN')}>{formatDate(at)}</small>}
+                  </span>
+                  <span className="pa-report__action">定位原汇报<Icon name="forward" size={13}/></span>
+                </button>
+              );
+            })}
+          </section>}
+          <details className="pa-detail__section pa-fold">
+            <summary>事项要求与授权</summary>
+            {record.goal && <p className="pa-detail__goal">{record.goal}</p>}
+            {record.projects.map(p => <div className="pa-reference" key={p} title={p}>
+              <Icon name="folder" size={15}/><span>{record.projects.some(q => q !== p && fileName(q) === fileName(p))
+                ? p.split('/').slice(-2).join(' / ') : fileName(p)}</span></div>)}
+            {record.references.map((file, index) => (
+              <div className="pa-reference" key={`${file.name}:${file.at ?? index}`}>
+                <Icon name="file" /><span>{file.name}</span><small>{file.bytes} B</small>
+              </div>
+            ))}
+            {!record.references.length && !record.projects.length && <p className="pa-empty">暂无授权资料</p>}
+          </details>
+          <details className="pa-detail__section pa-fold">
+            <summary>执行记录与文件 · {selected.tasks.length}</summary>
             {selected.tasks.map((task) => <article className="pa-detail__task" key={task.id}>
               <button type="button" className="pa-task" onClick={() => onOpenTask(task)}>
                 <span className="pa-task__title">{task.title || task.topic}</span>
@@ -197,30 +264,7 @@ export function MatterRail(props: Props) {
               })}
             </article>)}
             {!selected.tasks.length && <p className="pa-empty">暂无任务资料</p>}
-          </section>
-          <section className="pa-detail__section">
-            <h3>授权资料</h3>
-            {record.projects.map(p => <div className="pa-reference" key={p} title={p}>
-              <Icon name="folder" size={15}/><span>{record.projects.some(q => q !== p && fileName(q) === fileName(p))
-                ? p.split('/').slice(-2).join(' / ') : fileName(p)}</span></div>)}
-            {record.references.map((file, index) => (
-              <div className="pa-reference" key={`${file.name}:${file.at ?? index}`}>
-                <Icon name="file" /><span>{file.name}</span><small>{file.bytes} B</small>
-              </div>
-            ))}
-            {!record.references.length && !record.projects.length && <p className="pa-empty">暂无授权资料</p>}
-          </section>
-          <section className="pa-detail__section">
-            <h3>历史汇报</h3>
-            {history(selected).map(({ id, card }) => (
-              <button type="button" className="pa-report" data-report-id={id} key={id} onClick={() => onOpenReport(id, selected, card.deliveryVersion)}>
-                <span>{card.task.title || card.task.topic}</span>
-                <small>{card.deliveryVersion === undefined ? formatDate(card.task.updated) : `第 ${card.deliveryVersion} 版`}</small>
-                <span className="pa-report__action">定位原汇报</span>
-              </button>
-            ))}
-            {!history(selected).length && <p className="pa-empty">暂无历史汇报</p>}
-          </section>
+          </details>
         </div>
       ) : tab === 'files' ? (
         <div className="pa-rail__body">
@@ -236,8 +280,9 @@ export function MatterRail(props: Props) {
           <div className="pa-rail__title"><h2>我的事项</h2>
             <button type="button" aria-label="搜索事项" onClick={() => {setSearch(!search);setQuery('');}}><Icon name="search" size={16}/></button><button type="button" aria-label="新建事项" onClick={onNew}><Icon name="plus" /></button></div>
           {search && <label className="pa-search"><Icon name="search" /><input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索事项" aria-label="搜索事项" /></label>}
+          {waiting.length > 0 && <section className="pa-group"><h3>等你处理</h3>{waiting.map(renderGroup)}</section>}
           {active.length > 0 && <section className="pa-group"><h3>进行中</h3>{active.map(renderGroup)}</section>}
-          {quiet.length > 0 && <section className="pa-group"><h3>暂无动态</h3>{quiet.map(renderGroup)}</section>}
+          {quiet.length > 0 && <section className="pa-group"><h3>近期</h3>{quiet.map(renderGroup)}</section>}
           {!visible.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
             <div className="pa-empty"><Icon name="folder" size={28}/><h3>把一件事交给助理</h3>
               <p>在主对话说出你的需求，或先建一个事项。<br/>之后点事项名称，就能接着补充。</p>

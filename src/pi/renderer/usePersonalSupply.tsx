@@ -5,7 +5,12 @@ import { matchSupply } from '../personal-supply';
 
 type Intent = { owner: string; files: string; ticket: string };
 const ticket = (d: PersonalDecision) => d.id + '/' + d.token;
-const destination = (d: PersonalDecision) => d.inputProject?.split('/').slice(-2).join(' / ') || d.title;
+const destination = (d: PersonalDecision, pending: PersonalDecision[]) => {
+  const name = d.inputProject?.split('/').pop();
+  if (!name) return d.title;
+  return pending.some(other => other.inputProject !== d.inputProject && other.inputProject?.split('/').pop() === name)
+    ? d.inputProject : name;
+};
 
 // This only previews a match. Attachments and text are sent to the model,
 // which alone decides whether to supply files and resume the original task.
@@ -36,8 +41,8 @@ export function usePersonalSupply(owner: string | undefined, feed: PersonalDecis
 
   const hint = (blocked || !!decision) && <div className="pa-supply" role="status">
     {decision ? <span title={decision.inputProject}>
-      可能在补「{destination(decision)}」的 {decision.paths?.join('、')}
-      {hasText ? '，助理会结合留言处理' : '，可直接发送'}
+      可能在补「{destination(decision, pending)}」的 {decision.paths?.join('、')}
+      {hasText ? '，随留言发送' : '，可直接发送'}
     </span> : waiting ? <span>可以直接发消息，暂不自动补件</span> :
       <span>{candidates.length ? '有多个待补项目，可选一个或直接发消息' : partial ? '可继续聊天，还需核对补件 · ' + partial.paths?.join('、') :
         '补件条件有变化，本次只发消息'}</span>}

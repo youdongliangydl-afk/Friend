@@ -1,8 +1,5 @@
 .pi-assistant-page .pi-main-layout.has-personal-rail {
   container: pi-personal-layout / inline-size;
-  --pia-blue: #2f6fd0;
-  --pia-wash: #3478e5;
-  --pia-green: #247a52;
 }
 .pi-assistant-page .pi-main-layout.has-personal-rail .pi-chat-area {
   flex: 1 1 0;
@@ -24,7 +21,6 @@
   border-left: 1px solid var(--pi-line);
 }
 .pi-assistant-page .pi-main-layout.pa-wide .pa-rail { width:48%; max-width:720px; }
-.pi-assistant-page .pi-main-layout.has-personal-rail { --pia-wash:light-dark(#238fdf,#246db5); --pia-blue:light-dark(#186eb9,#96c9ff); }
 .pa-rail button, .pa-status-row button, .pa-supply button { cursor:pointer; display:flex; align-items:center; gap:6px; border-radius:8px; padding:6px; min-width:0; color:inherit; text-align:left; }
 .pa-rail button:hover, .pa-status-row button:hover { background:var(--pi-fill); }
 .pa-rail__header,.pa-rail__tabs,.pa-rail__actions,.pa-rail__title,.pa-matter__head,.pa-task,.pa-detail__bar,.pa-reference,.pa-search,.pa-status-row,.pa-supply { display:flex; align-items:center; gap:4px; }
@@ -45,8 +41,7 @@
 .pa-matter__head { gap:0; }
 .pa-matter__head button { padding:4px; }
 .pa-matter__open { font-size:15px; font-weight:600; }
-.pa-matter__time,.pa-rail small { color:var(--pi-secondary); font-size:12px; font-weight:400; }
-.pa-matter__time { margin-left:auto; font-size:11px; white-space:nowrap; }
+.pa-rail small { color:var(--pi-secondary); font-size:12px; font-weight:400; }
 .pa-matter__fold[aria-expanded=true] svg { transform:rotate(90deg); }
 .pa-rail .pa-matter__progress { display:block; color:var(--pi-secondary); padding:4px; width:100%; }
 .pa-matter__title,.pa-task__title,.pa-file__name,.pa-matter__progress,.pa-task__summary,.pa-reference span,.pa-status-summary,.pa-report span:first-child { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -93,8 +88,6 @@
 .pa-detail__section .pa-empty { margin:12px 0; text-align:left; }
 .pa-detail__section .pa-detail__hint { padding:3px 6px; color:var(--pi-warning); }
 .pa-rail__body--detail .pa-task__summary { white-space:normal; line-height:1.5; font-size:12px; color:var(--pi-secondary); overflow-wrap:anywhere; }
-.has-personal-rail .pi-manager-chat .pi-metrics-inline { flex-wrap:nowrap; overflow:hidden; min-width:0; }
-.has-personal-rail .pi-manager-chat .pi-metrics-gauge { flex:none; }
 .pa-status-row button { min-height:28px; }
 
 .pa-question { margin:12px 0; padding:10px 12px; border-radius:12px; background:var(--pi-amber); color:var(--pi-warning); overflow-wrap:anywhere; line-height:1.6; }

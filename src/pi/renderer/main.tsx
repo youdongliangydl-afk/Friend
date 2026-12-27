@@ -119,6 +119,9 @@ import { MatterRail } from './MatterRail';
 import { PersonalStatusStrip } from './PersonalStatusStrip';
 import { usePersonalSupply } from './usePersonalSupply';
 import './personal-rail.css';
+import { MatterGuide } from './MatterGuide';
+import { PersonalRunInfo } from './PersonalRunInfo';
+import './personal-air.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -735,6 +738,7 @@ function App() {
   const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, mode === 'personal');
   const [railOpen,setRailOpen] = useState(dockAssistantOnEntry);
   const [railWide,setRailWide] = useState(false);
+  const [railTab,setRailTab] = useState<'matters' | 'files'>('matters');
   // A rail selection lives only while its detail is visible. Never persist it
   // in the one-message draft cache or restore it on another launch.
   const [railLink, setRailLink] = useState<{ owner: string; key: string }>();
@@ -2245,6 +2249,8 @@ function App() {
   const selected = snapshot?.sessions.find((session) => session.id === selectedId);
   const personalMessages = mode === 'personal' && selected?.kind === 'assistant' ? views[selected.id]?.messages : undefined;
   const reportTasks = snapshot?.tasks;
+  const reportTimes = useMemo(() => new Map(personalMessages?.filter(m => m.personalDelivery)
+    .map(m => [m.id, m.at])), [personalMessages]);
   const reports = useMemo(
     () => personalMessages && reportTasks ? reportCards(personalMessages, reportTasks) : undefined,
     [personalMessages, reportTasks],
@@ -2561,7 +2567,7 @@ function App() {
           (traceOpen ? ' pi-showing-trace' : empty ? ' pi-start-chat' : '')
         }
       >
-        {!side && <ChatTabs trace={traceOpen} onChange={(v) => setTraceSession(v ? { id } : undefined)} />}
+        {!side && !mainPersonal && <ChatTabs trace={traceOpen} onChange={(v) => setTraceSession(v ? { id } : undefined)} />}
         {traceOpen && <TraceView key={id} sessionId={id} initialMessage={traceSession?.messageId} />}
         {!side && !traceOpen && activeReport && activeReport.owner === id && (
           <div className="pi-report-location" role="status">
@@ -2829,8 +2835,9 @@ function App() {
             }
             side={side}
             view={current}
+            personalMain={mainPersonal}
             personalStatus={mainPersonal && !traceOpen && <>
-              <PersonalStatusStrip ownerId={id} reference={ref} feed={decisionFeed} progress={progressLabel}
+              <PersonalStatusStrip ownerId={id} reference={ref} feed={decisionFeed} progress={progressLabel} supplying={supply.pendingSupply()?.decisionId}
                 onPick={async decision => {
                   try {
                     const paths = await bridge.pickFiles(id);
@@ -3062,8 +3069,15 @@ function App() {
           mode={mode}
           personalPage={personalPage}
           modeSwitch={collapsed ? undefined : modeSwitch}
-          onMainChat={() => void enterPersonal('chat')}
+          onMainChat={() => {setRailTab('matters'); void enterPersonal('chat');}}
           onTaskBoard={() => void openBoardEntry()}
+          onPersonalFiles={() => {
+            if (boardPage) void enterPersonal('chat');
+            setWorkbenchOpen(false);
+            setRailTab('files');
+            setRailOpen(true);
+          }}
+          viewingFiles={!!showRail && railTab === 'files'}
           onResources={() => openSettings('Skill')}
           onStartAgent={(agentId) => void create(undefined, false, agentId)}
           onSchedules={() => setScheduleDirectory(true)}
@@ -3159,6 +3173,11 @@ function App() {
             </span>
             <div className="pi-spacer" />
             <div className="pi-toolbar">
+              {personalMode && assistantPage && !boardPage && view && <>
+                <ChatTabs trace={traceSession?.id === view.session.id}
+                  onChange={v => setTraceSession(v ? { id:view.session.id } : undefined)} />
+                <PersonalRunInfo key={view.session.id} view={view} settings={snapshot.settings} />
+              </>}
               {!!panels.length && (
                 <button
                   type="button"
@@ -3615,7 +3634,10 @@ function App() {
                 </div>
               </div>
             )}
+            {showRail && ownerId && linkedMatter && <MatterGuide owner={ownerId} reference={linkedMatter} />}
             {showRail && ownerId && <MatterRail key={ownerId} groups={railGroups} projects={matterProjects}
+              tab={railTab} setTab={setRailTab} activeReport={activeReport?.id}
+              reportTimes={reportTimes}
               reports={reports} reference={taskRefs[ownerId] ?? linkedMatter} onLeave={leaveDetail} expanded={railWide}
               decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
               onQuote={group => {

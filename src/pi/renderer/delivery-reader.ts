@@ -1,5 +1,5 @@
 import type { DeliveryContent, DeliveryDocument, DeliveryRef, DeliveryReworkInput } from '../delivery-view-contract';
-import { numericTokens, type SourceHit } from '../delivery-source';
+import { traceDeliveryNumber, numericTokens, type SourceHit } from '../delivery-source';
 import type { Message } from '../shared';
 import type { PersonalDeliveryItem } from '../personal-delivery';
 import type { ReceiptCard } from './assistant-desk';
@@ -95,4 +95,37 @@ export function priorDocument(previous: DeliveryContent, doc: DeliveryDocument) 
   const matches = previous.documents.filter(d => d.role === doc.role &&
     (doc.previousVersion ? d.version === doc.previousVersion : d.path === doc.path));
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+// Only a single, published, bounded text snapshot may headline a delivery.
+// Never scrape numbers from prose or request a live source for this decoration.
+export function figureEntry(message: Message, cards?: ReceiptCard[]) {
+  const ref = summaryRef(message, cards);
+  const report = message.personalDelivery;
+  if (!ref || !report || report.items.length !== 1 || report.unstarted?.length || cards?.length !== 1) return;
+  const item = report.items[0];
+  const card = cards[0];
+  if (item.status === 'failed' || item.failureEvidence || item.body || item.previous || card.presentation ||
+      item.files.length !== 1 || card.files.length !== 1 || (item.inputSources?.length ?? 0) > 4 ||
+      item.inputSources?.some(pin => pin.identityHash || pin.previousRead || !(pin.size <= 65536))) return;
+  const file = card.files[0];
+  if (!file.version || file.path !== item.files[0].path || file.version !== item.files[0].version ||
+      !file.snapshotAvailable || !/\.txt$/i.test(file.path) || file.lines !== 1 ||
+      !file.characters || file.characters > 24) return;
+  return { ...ref, file: { path: file.path, version: file.version } };
+}
+
+export function deliveryFigure(content: DeliveryContent, file: DocumentRef) {
+  const results = content.documents.filter(d => d.role === 'result');
+  const doc = results[0];
+  if (results.length !== 1 || !doc.complete || doc.earlier || doc.version !== file.version ||
+      doc.path !== file.path || doc.rows.length !== 1 || doc.rows[0].cells.length !== 1) return;
+  const value = doc.rows[0].cells[0].trim();
+  if (value.length > 24 || !/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return;
+  // One matching total without result rows is only a possible explanation.
+  const trace = traceDeliveryNumber(value, content.documents, file);
+  const check = trace.checks.length === 1 && trace.checks[0];
+  const formula = check && check.kind === 'possible-total' && check.expression.length <= 64 &&
+    content.documents.length === 2 ? check.expression : undefined;
+  return { value, formula };
 }

@@ -1,3 +1,4 @@
+import { DeliveryFigure } from './DeliveryReader';
 import { DoroWelcome } from './DoroWelcome';
 import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
@@ -1220,6 +1221,7 @@ function ChatMessage({
       }
       id={'msg-' + message.id}
       data-message-id={message.id}
+      data-personal-delivery={message.personalDelivery?.id === message.id || undefined}
     >
       {messageAuthor(message) && (
         <div className="pi-message-author" title={'本条回复由 ' + messageAuthor(message) + ' 作出'}>
@@ -1334,6 +1336,7 @@ function ChatMessage({
         </span>
       )}
       <div className="pi-message-body" ref={body}>
+        {message.personalDelivery && !message.error && <DeliveryFigure message={message} />}
         {message.role === 'assistant' && message.error ? (
           <details className="pi-model-error">
             <summary>本次回复中断，查看错误详情</summary>

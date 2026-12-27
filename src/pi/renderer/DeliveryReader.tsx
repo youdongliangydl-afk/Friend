@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
 import { parseMarkdownBlocks } from '../../renderer/markdown-blocks';
@@ -7,11 +7,12 @@ import type { DeliveryRef } from '../delivery-view-contract';
 import type { Message } from '../shared';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
 import { LinkedNumbers } from './DeliveryNumbers';
-import { bodyTarget, hasSavedSources, resolveReceipt, summaryRef, type Body, type ReaderEntry } from './delivery-reader';
+import { deliveryFigure, figureEntry, bodyTarget, hasSavedSources, resolveReceipt, summaryRef, type Body, type ReaderEntry } from './delivery-reader';
 import { DeliveryPane } from './DeliveryPane';
 
 type Reports = ReadonlyMap<string, ReceiptCard[]>;
 type Reader = {
+  reports: Reports;
   active?: ReaderEntry;
   open: (entry: ReaderEntry, trigger: HTMLElement) => void;
 };
@@ -33,6 +34,7 @@ export function DeliveryReader({ reports, readOnly, children }: {
     if (active && !receipt) setActive(undefined);
   }, [active, receipt]);
   const reader = reports ? {
+    reports,
     active: active && { ...active, file: preview },
     open(entry: ReaderEntry, trigger: HTMLElement) {
       if (!resolveReceipt(entry, reports)) return;
@@ -53,6 +55,46 @@ export function DeliveryReader({ reports, readOnly, children }: {
           }} />
       )}
     </Reading.Provider>
+  );
+}
+
+export function DeliveryFigure({ message }: { message: Message }) {
+  const reader = useContext(Reading);
+  const entry = reader && figureEntry(message, reader.reports.get(message.id));
+  if (!entry) return null;
+  return <Figure key={JSON.stringify(entry)} entry={entry} reader={reader} />;
+}
+
+function Figure({ entry, reader }: {
+  entry: NonNullable<ReturnType<typeof figureEntry>>; reader: Reader;
+}) {
+  const { reportId, taskId, runId, file: { version, path } } = entry;
+  const anchor = useRef<HTMLDivElement>(null);
+  const [figure, setFigure] = useState<ReturnType<typeof deliveryFigure>>();
+  useEffect(() => {
+    let live = true;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.some(e => e.isIntersecting)) return;
+      observer.disconnect();
+      window.friendPi.deliveryView({ reportId, taskId, runId }).then(view => {
+        if (live) setFigure(deliveryFigure(view, { version, path }));
+      }).catch(() => { /* Original message and manual inspection remain available. */ });
+    });
+    if (anchor.current) observer.observe(anchor.current);
+    return () => { live = false; observer.disconnect(); };
+  }, [reportId, taskId, runId, version, path]);
+
+  return (
+    <div ref={anchor} className="pa-figure">
+      {figure && <button type="button" title={path + ' · 查看来源与核对明细'}
+        onClick={event => reader.open({ ...entry, number: figure.value }, event.currentTarget)}>
+        <strong>{figure.value}</strong>
+        <span>{path} · 交付值
+          {figure.formula && <small>原表同值算式　{figure.formula}</small>}
+        </span>
+        <span><Icon name="eye" size={15}/> 核对明细</span>
+      </button>}
+    </div>
   );
 }
 
