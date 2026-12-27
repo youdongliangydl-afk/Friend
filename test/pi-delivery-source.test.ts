@@ -348,3 +348,32 @@ test('dates, clock readings and order IDs are not split into links for unrelated
     ['12.50 元', '-9'],
   );
 });
+
+test('implicit totals preserve a unique numeric binding and reject ambiguity within or across files', () => {
+  const table = 'id,qty,amount\nA,2,6\nB,3,7';
+  const source = original(table);
+  const result = delivery(table);
+  for (const value of ['13', '13.00', '￥13']) {
+    const trace = traceDeliveryNumber(value, [source, result]);
+    assert.equal(trace.status, 'matched');
+    assert.deepEqual(trace.checks.filter(check => check.kind === 'implicit-total').map(check => check.actual), ['13']);
+  }
+  const ambiguous = delivery('id,qty,amount\nA,9,6\nB,4,7', '另一份.csv');
+  for (const docs of [[source, ambiguous], [source, result, ambiguous], [source, ambiguous, result]]) {
+    const trace = traceDeliveryNumber('13', docs);
+    assert.equal(trace.status, 'unknown');
+    assert.deepEqual(trace.checks, []);
+    assert.match(trace.reason, /多个|多列/);
+  }
+  const literal = delivery('id,qty,amount\nA,13,6\nB,3,7');
+  assert.ok(!traceDeliveryNumber('13', [source, literal]).checks.some(check => check.kind === 'implicit-total'));
+});
+
+test('source and result self-checks retain the side that supplied each stated total', () => {
+  const source = original('id,amount\nA,2\nB,3\ntotal,99');
+  const result = delivery('id,amount\nA,2\nB,3\ntotal,5');
+  const trace = traceDeliveryNumber('5', [source, result]);
+  assert.equal(trace.status, 'mismatch');
+  assert.equal(trace.checks.find(c => c.kind === 'source-total')?.actual, '99');
+  assert.equal(trace.checks.find(c => c.kind === 'result-total')?.actual, '5');
+});

@@ -22,6 +22,7 @@ export type DeliverySourceRef = {
   size: number;
   entries: string[];
   projection?: string;
+  previousRead?: { runId: string; grant: string };
   identityHash?: string;
   scope?: string;
 };
@@ -169,7 +170,8 @@ export function deliveryInputs(
         if (written.has(pin.path) || output.has(pin.path)) continue;
         const previous = nested.get(pin.path)?.pin;
         if (!previous && nested.size >= maxDocuments) continue;
-        if (previous && (pin.identityHash !== previous.identityHash || pin.sha256 !== previous.sha256))
+        if (previous && (pin.identityHash !== previous.identityHash ||
+            pin.sha256 !== previous.sha256 || pin.size !== previous.size))
           ambiguous.add(pin.path);
         nested.set(pin.path, { pin, id: m.id });
       }
@@ -179,15 +181,30 @@ export function deliveryInputs(
       const prev = groups.get(part.path);
       if (!prev || prev[0].sha256 !== part.sha256 || prev[0].projection !== part.projection)
         groups.set(part.path, [part]);
+      else if (prev[0].size !== part.size) ambiguous.add(part.path);
       else if (prev.length < maxChunks && !prev.some((p) => p.offset === part.offset && p.text === part.text))
         prev.push(part);
     }
   }
   const records: DeliverySourceRef[] = [];
+  let remaining = 8 * 1024 * 1024;
+  function addNested({ pin, id }: { pin: BatchSource; id: string }) {
+    if (!scope || records.length >= maxDocuments || pin.size > remaining) return false;
+    remaining -= pin.size;
+    records.push({ ...pin, scope, version: nestedVersion(pin, scope, id), entries: [id] });
+    return true;
+  }
   for (const [path, parts] of groups) {
     if (output.has(path) && !written.has(path)) continue;
     const { sha256, size, projection } = parts[0];
-    if (ambiguous.has(path) || (nested.has(path) && nested.get(path)?.pin.sha256 !== sha256)) continue;
+    const batch = nested.get(path);
+    if (ambiguous.has(path) || (batch && (batch.pin.sha256 !== sha256 || batch.pin.size !== size))) continue;
+    // Prefer an archived original. A sliced read of the same bytes may defer
+    // to a complete nested read, but contradictory or corrupted evidence cannot.
+    if (batch && !projection) {
+      const archive = assemble(parts);
+      if (!archive || (archive.partial && addNested(batch))) continue;
+    }
     const entries = parts.map((x) => x.entry);
     records.push({
       path,
@@ -198,14 +215,9 @@ export function deliveryInputs(
       ...(projection && { projection }),
     });
   }
-  let remaining = 8 * 1024 * 1024;
-  if (scope)
-    for (const [path, { pin, id }] of nested) {
-      if (records.length >= maxDocuments || groups.has(path) || ambiguous.has(path) || pin.size > remaining)
-        continue;
-      remaining -= pin.size;
-      records.push({ ...pin, scope, version: nestedVersion(pin, scope, id), entries: [id] });
-    }
+  for (const [path, batch] of nested) {
+    if (!groups.has(path) && !ambiguous.has(path)) addNested(batch);
+  }
   return records;
 }
 
@@ -232,15 +244,22 @@ export function sourceText(pin: DeliverySourceRef, entries: Map<string, Message 
       return;
     parts.push(piece);
   }
+  return assemble(parts)?.text;
+}
+
+function assemble(parts: Part[]): { text?: string; partial?: true } | undefined {
+  const pin = parts[0];
   let text = '';
-  for (const { offset, text: segment } of parts.sort((a, b) => a.offset - b.offset)) {
-    if (offset > text.length) return;
+  for (const { offset, text: segment } of [...parts].sort((a, b) => a.offset - b.offset)) {
+    if (offset > text.length) return { partial: true };
     const overlap = Math.min(text.length - offset, segment.length);
     if (text.slice(offset, offset + overlap) !== segment.slice(0, overlap)) return;
     text += segment.slice(overlap);
   }
-  if (pin.projection) return sha(text) === pin.projection ? text : undefined;
-  return Buffer.byteLength(text) === pin.size && sha(text) === pin.sha256 ? text : undefined;
+  if (pin.projection) return sha(text) === pin.projection ? { text } : undefined;
+  const bytes = Buffer.byteLength(text);
+  if (bytes < pin.size) return { partial: true };
+  return bytes === pin.size && sha(text) === pin.sha256 ? { text } : undefined;
 }
 export async function deliveryRows(
   path: string,
@@ -273,6 +292,7 @@ export type DeliveryBinding = {
   messages: Message[];
   stamp: string;
   canRework: boolean;
+  previousRead?: DeliverySourceRef['previousRead'];
   recheck?: { workspace: string; scope: string };
 };
 type Bound = (ref: DeliveryRef) => DeliveryBinding | undefined;
@@ -294,7 +314,9 @@ export async function loadDeliveryView(
     const stamp = JSON.stringify(item);
     const valid = () => {
       const now = bind(id);
-      return !!now && source.stamp === now.stamp && stamp === JSON.stringify(now.item);
+      return !!now && source.stamp === now.stamp && stamp === JSON.stringify(now.item) &&
+        source.previousRead?.runId === now.previousRead?.runId && source.previousRead?.grant === now.previousRead?.grant &&
+        source.recheck?.scope === now.recheck?.scope && source.recheck?.workspace === now.recheck?.workspace;
     };
     guards.push(valid);
     const documents: DeliveryDocument[] = [];
@@ -357,14 +379,20 @@ export async function loadDeliveryView(
     }
     for (const pin of (item.inputSources ?? []).slice(0, maxDocuments)) {
       if (!safeReadTargetPath(pin.path)) continue;
+      if (pin.previousRead && (!source.previousRead || pin.previousRead.runId !== source.previousRead.runId ||
+          pin.previousRead.grant !== source.previousRead.grant || pin.identityHash)) continue;
       let text: string | undefined;
       if (pin.identityHash) {
+        if (!pin.scope || source.recheck?.scope !== pin.scope) {
+          const reason = '来源的读取授权已失效，无法读取原文。';
+          issues.add(reason);
+          append({ role: 'source', path: pin.path, version: pin.version, rows: [], complete: false, reason });
+          continue;
+        }
         const msg = Array.isArray(pin.entries) && pin.entries.length === 1 && entries.get(pin.entries[0]);
         const anchored = { ...pin, identityHash: pin.identityHash };
         if (
           msg &&
-          pin.scope &&
-          source.recheck?.scope === pin.scope &&
           !pin.projection &&
           pin.version === nestedVersion(anchored, pin.scope, msg.id) &&
           Number.isSafeInteger(pin.size) &&
@@ -378,6 +406,7 @@ export async function loadDeliveryView(
       } else text = sourceText(pin, entries);
       const base = { role: 'source' as const, version: pin.version, path: pin.path, sha256: pin.sha256 };
       if (text === undefined) {
+        if (pin.previousRead) continue;
         append({
           ...base,
           rows: [],
@@ -395,7 +424,11 @@ export async function loadDeliveryView(
         result.complete = false;
         result.reason = '仅保留当时提取的文字，行号为提取顺序，不能据此确认原件版式或公式。';
       }
-      append({ ...base, ...result });
+      if (pin.previousRead) {
+        if (!result.complete) continue;
+        append({ ...base, rows:result.rows, earlier:true, complete:false,
+          reason:'前轮读取，仅供查看。补做时没有重新读取，不用这份记录核对本轮数字。' });
+      } else append({ ...base, ...result });
     }
     if ((item.inputSources?.length ?? 0) > maxDocuments || item.files.length > maxDocuments)
       issues.add('部分材料超出本次预览上限。');

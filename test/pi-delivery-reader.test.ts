@@ -193,13 +193,13 @@ test('formatted body renders Markdown as inert text and tables, preserving the r
   assert.doesNotMatch(html(), /data-body-format|<iframe/);
 });
 
-function focusedAudit(source: string, result: string, number: string, row: number, column: number) {
+function focusedAudit(source: string, result: string, number: string, row?: number, column?: number) {
   const documents: DeliveryDocument[] = [
     { ...sourceRows('原件.csv', source), path: '原件.csv', role: 'source', version: 'src' },
     { ...sourceRows('交付.csv', result), path: '交付.csv', role: 'result', version: 'out' },
   ];
   return renderToStaticMarkup(h(DeliveryAudit, {
-    documents, number, focus: { path: '交付.csv', version: 'out', row, column }, search() {}, locate() {},
+    documents, number, focus: row ? { path: '交付.csv', version: 'out', row, column } : undefined, search() {}, locate() {},
   }));
 }
 
@@ -238,4 +238,27 @@ test('comparison marks just the aligned cells that changed, without matching ins
   }));
   assert.equal(before('编号,状态\nA,待确认\nB,待确认').match(/data-cell-changed/g)?.length, 2);
   assert.doesNotMatch(before('编号,状态\nB,待确认'), /data-cell-changed/);
+});
+
+test('implicit total search leads with the unique amount sum instead of the first numeric column', () => {
+  const table = 'id,qty,amount\nA,2,6\nB,3,7';
+  const markup = focusedAudit(table, table, '13');
+  const first = markup.match(/<article class="fr-check".+?<\/article>/s)?.[0] ?? '';
+  assert.match(first, /amount列合计[\s\S]*6 \+ 7 = 13/);
+  assert.doesNotMatch(first, /2 \+ 3 = 5/);
+  assert.match(markup, /2 \+ 3 = 5/);
+  const both = 'id,qty,amount\nA,9,6\nB,4,7';
+  const ambiguous = focusedAudit(both, both, '13');
+  assert.doesNotMatch(ambiguous, /class="fr-check"|data-status="matched"/);
+  assert.match(ambiguous, /多个|多列/);
+});
+
+test('a wrong total in the original is labelled with the original stated value', () => {
+  const source = 'id,amount\nA,2\nB,3\ntotal,99';
+  for (const table of ['id,amount\nA,2\nB,3\ntotal,5', 'id,amount\nA,2\nB,3']) {
+    const markup = focusedAudit(source, table, '5');
+    assert.match(markup, /data-status="mismatch"/);
+    assert.match(markup, /原表填写值 <b>99<\/b>/);
+    assert.doesNotMatch(markup, /交付 <b>99<\/b>/);
+  }
 });

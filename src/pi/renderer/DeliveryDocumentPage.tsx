@@ -141,7 +141,7 @@ export function DeliveryDocumentPage({ doc, at, move, inspect, previous }: {
       {doc.reason && <p className="fr-warning">{doc.reason}</p>}
       <div className="fr-paper" ref={root}>
         <header>
-          <span>{doc.role === 'source' ? '来源快照' : '交付快照'}</span>
+          <span>{doc.earlier ? '前轮读取' : doc.role === 'source' ? '来源快照' : '交付快照'}</span>
           <span>{doc.pageCount ? '第 ' + at.page + ' 页 · 提取文字' : at.sheet || '按原始行号显示'}</span>
         </header>
         <div className="fr-table-scroll" tabIndex={0}>

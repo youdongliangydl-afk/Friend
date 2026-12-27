@@ -40,14 +40,16 @@ function BodyPage({ body, initial, select, previous }: {
   );
 }
 
-type PaneProps = { entry: ReaderEntry; card: ReceiptCard; readOnly: boolean; close: () => void };
+type PaneProps = { entry: ReaderEntry; card: ReceiptCard; readOnly: boolean; close: () => void;
+  onPreview: (file: ReaderEntry['file']) => void;
+};
 
-function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { view: DeliveryView }) {
+function ReaderContents({ entry, card, readOnly, close, view, onPreview }: PaneProps & { view: DeliveryView }) {
   const { body, documents, previous } = view;
   const file = entry.file;
   const first = file ? documents.findIndex(d => d.path === file.path && d.version === file.version && d.role === 'result') :
     body ? -1 : Math.max(0, documents.findIndex(d => d.role === 'result'));
-  const [at, move] = useState<Position>(() => documents[first] ? positionFor(documents[first], first) : { index: -1, page: 1 });
+  const [at, setPosition] = useState<Position>(() => documents[first] ? positionFor(documents[first], first) : { index: -1, page: 1 });
   const [number, setNumber] = useState(entry.number ?? '');
   const [focus, setFocus] = useState<SourceFocus>();
   const [audit, showAudit] = useState(!!entry.number);
@@ -55,6 +57,16 @@ function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { vi
   const [rework, setRework] = useState<Target>();
   const [sent, setSent] = useState(false);
   const doc = documents[at.index];
+  useLayoutEffect(() => {
+    onPreview(doc?.role === 'result' ? { path: doc.path, version: doc.version } : undefined);
+  }, [doc, onPreview]);
+  const move = (next: Position) => {
+    setPosition(next);
+    setFocus(undefined);
+    setNumber('');
+    showAudit(false);
+    select(undefined);
+  };
   const name = doc?.path ?? (body ? '交付正文' : card.task.title);
   const currentRun = card.task.currentRunId;
   const canEdit = !readOnly && !sent && view.canRework && card.task.status === 'done' &&
@@ -67,8 +79,6 @@ function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { vi
   };
   const changeFile = (index: number, hit?: SourceHit) => {
     move(index < 0 ? { index, page: 1 } : positionFor(documents[index], index, hit));
-    select(undefined);
-    showAudit(false);
   };
   const locate = (hit: SourceHit) => {
     const index = documents.findIndex(d => d.path === hit.path && d.version === hit.version);
@@ -91,7 +101,7 @@ function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { vi
           <select aria-label="查看交付及来源" value={at.index} onChange={e => changeFile(Number(e.target.value))}>
             {body && <option value={-1}>交付正文</option>}
             {documents.map((d, i) => (
-              <option key={i} value={i}>{d.role === 'source' ? '来源' : '交付'} · {d.path}</option>
+              <option key={i} value={i}>{d.earlier ? '前轮读取' : d.role === 'source' ? '来源' : '交付'} · {d.path}</option>
             ))}
           </select>
         </div>
@@ -99,7 +109,7 @@ function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { vi
       {!audit && doc && <DeliveryPageControls doc={doc} at={at} move={move} />}
       <div className="fr-page" key={JSON.stringify([audit, at.index, at.sheet, at.page, number])}>
         {view.limitation && <p className="fr-warning">{view.limitation}</p>}
-        {audit ? <DeliveryAudit documents={documents} number={number} focus={focus} search={inspect} locate={locate} /> :
+        {audit ? <DeliveryAudit documents={documents.filter(d => !d.earlier)} number={number} focus={focus} search={inspect} locate={locate} /> :
           doc ? <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous} /> :
             body ? <BodyPage body={body} initial={selection} select={select} previous={previous?.body} /> :
               <p className="fr-empty">本版没有可读取的正文或文件。</p>}
@@ -114,7 +124,7 @@ function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { vi
                   <Icon name="compose" size={15} /> 指定修改
                 </button>
               </>
-            ) : <span>{doc?.role === 'source' ? '来源快照只读' : doc && !doc.complete ?
+            ) : <span>{doc?.earlier ? '前轮读取 · 仅供查看' : doc?.role === 'source' ? '来源快照只读' : doc && !doc.complete ?
               '提取不完整，仅供查看' : '此版本只读'}</span>}
         </footer>
       )}

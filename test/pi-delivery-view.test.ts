@@ -292,3 +292,77 @@ test('nested input needs original trusted receipt, unchanged grant, object, and 
   writeFileSync(target, source);
   assert.deepEqual((await read(scope)).rows, []);
 });
+
+const grant = digest('authorised workspace');
+const nestedRead: Message = {
+  id: 'nested', entryId: 'nested', role: 'tool', tool: 'codemode', callId: 'parent', error: false,
+  at: 3, text: 'script output is not a receipt',
+  batchEvidence: {
+    callId: 'parent', tool: 'codemode',
+    files: [{ path: 'orders.csv', sha256: digest(source), size: Buffer.byteLength(source), identityHash: digest('object') }],
+  },
+};
+
+test('a partial direct read never shadows a complete nested read of the same version', () => {
+  const full = deliveryInputs([nestedRead], [], grant);
+  assert.equal(full.length, 1);
+  const start = input('start', 0, 5), tail = input('tail', 8);
+  for (const parts of [
+    [start, nestedRead], [nestedRead, start], [nestedRead, tail], [start, nestedRead, tail],
+    // A line-limited read can stop early without either pagination flag.
+    [{ ...start, text: JSON.stringify({ ...JSON.parse(start.text), truncated: undefined, nextOffset: undefined }) }, nestedRead],
+  ]) {
+    assert.deepEqual(deliveryInputs(parts, [], grant), full);
+  }
+  for (const parts of [[input('full')], [input('left', 0, 10), input('right', 8)]]) {
+    for (const mixed of [[nestedRead, ...parts], [...parts, nestedRead]]) {
+      const pins = deliveryInputs(mixed, [], grant);
+      assert.deepEqual(pins, deliveryInputs(parts, []));
+      assert.equal(sourceText(pins[0], receipt(mixed)), source);
+    }
+  }
+});
+
+test('conflicting byte counts or hashes never allow mixed receipts to point to disk', () => {
+  const partial = input('first', 0, 4);
+  const parsed = JSON.parse(partial.text);
+  for (const change of [{ size: parsed.size + 1 }, { sha256: digest('different bytes') }]) {
+    const altered = { ...partial, hash: change.sha256 ?? partial.hash, text: JSON.stringify({ ...parsed, ...change }) };
+    assert.deepEqual(deliveryInputs([altered, nestedRead], [], grant), []);
+  }
+  const corrupted = input('tampered');
+  corrupted.text = corrupted.text.replace('45', '99');
+  const [pin] = deliveryInputs([corrupted, nestedRead], [], grant);
+  assert.equal(pin?.identityHash, undefined);
+  if (pin) assert.equal(sourceText(pin, receipt([corrupted, nestedRead])), undefined);
+});
+
+test('a lapsed nested grant keeps a visible unavailable entry but no text or content digest', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const pinned = { ...item, inputSources: deliveryInputs([nestedRead], [], grant) };
+  const binding = { item: pinned, messages: [result, nestedRead], stamp: 'same', canRework: false };
+  for (const recheck of [undefined, { workspace: '/unused', scope: 'other-grant' }]) {
+    const view = await loadDeliveryView(db, ref, () => ({ ...binding, recheck }));
+    const unavailable = view.documents[1];
+    assert.equal(view.documents[0].complete, true);
+    assert.equal(unavailable.path, 'orders.csv');
+    assert.equal(unavailable.complete, false);
+    assert.deepEqual(unavailable.rows, []);
+    assert.equal(unavailable.sha256, undefined);
+    assert.match(unavailable.reason ?? '', /读取授权.*失效/);
+    assert.match(view.limitation ?? '', /无法读取/);
+    assert.doesNotMatch(JSON.stringify(view), new RegExp(digest(source)));
+  }
+});
+
+test('a changing nested grant stops a pending preview even if the report stamp stays the same', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  let calls = 0;
+  const pinned = { ...item, inputSources: deliveryInputs([nestedRead], [], grant) };
+  await assert.rejects(loadDeliveryView(db, ref, () => ({
+    item: pinned, messages: [result, nestedRead], stamp: 'same', canRework: false,
+    recheck: ++calls === 1 ? { workspace: '/unused', scope: grant } : undefined,
+  })), /不可查看/);
+});

@@ -38,16 +38,16 @@ function auditOrder(trace: DeliveryTrace, focus?: SourceFocus) {
   const output = new Set(checks.flatMap(check => check.results.map(cellKey)));
   const anchors = hits.map(cellKey).filter(key => output.has(key) && (!focus || cellKey(focus) === key));
   const selected = anchors.length === 1 ? anchors[0] : undefined;
+  const implicit = checks.find(check => check.kind === 'implicit-total');
   const footer = selected ? checks.find(c =>
-    c.results.length > 1 && cellKey(c.results.at(-1)!) === selected &&
-    !checks.some(row => row.results.length === 1 && cellKey(row.results[0]) === selected)) : undefined;
+    c.kind === 'result-total' && cellKey(c.results.at(-1)!) === selected) : undefined;
   const detailKeys = footer?.results.slice(0, -1).map(cellKey);
-  const sum = detailKeys && checks.findLast(check =>
+  const sum = detailKeys && checks.find(check => check.kind === 'column-total' &&
     check.results.length === detailKeys.length && check.results.every((cell, i) => cellKey(cell) === detailKeys[i]));
   const chosen = new Set(sum && footer ? detailKeys : selected ? [selected] : []);
-  const related = checks.filter(check => check !== sum && check.results.length === 1 &&
+  const related = checks.filter(check => check.kind === 'detail' &&
     chosen.has(cellKey(check.results[0])));
-  const main = related.length ? related : checks.filter(mismatch);
+  const main = implicit ? [implicit] : related.length ? related : checks.filter(mismatch);
   if (!main.length && checks.length) main.push(checks.find(c => c.results.length > 1) ?? checks[0]);
   const other = checks.filter(check => !main.includes(check) && (!sum || (check !== sum && check !== footer)));
   const differencesFirst = (a: SourceCheck, b: SourceCheck) => Number(mismatch(b)) - Number(mismatch(a));
@@ -77,12 +77,20 @@ function EvidenceRows({ hits, documents, locate, compact }: {
 
 function Check({ check, documents, locate }: { check: SourceCheck; documents: DeliveryDocument[]; locate: Locate }) {
   const compact = check.results.length === 1 && check.sources.length <= 2;
+  const actualLabel = {
+    'source-total': '原表填写值',
+    'result-total': '交付表填写值',
+    'column-total': '交付表复算',
+    'implicit-total': '交付表复算',
+    'possible-total': '交付明细',
+    detail: '交付',
+  }[check.kind];
   return (
     <article className="fr-check" data-check={check.status}>
       <header><strong>{check.label}</strong><span>{labels[check.status]}</span></header>
       <div className="fr-calculation">
         <span>依据 <b>{check.expression}</b></span>
-        <span>交付 <b>{check.actual}</b></span>
+        <span>{actualLabel} <b>{check.actual}</b></span>
       </div>
       <div className="fr-locations">
         <EvidenceRows hits={[...check.sources, ...check.results]} documents={documents} locate={locate} compact={compact} />

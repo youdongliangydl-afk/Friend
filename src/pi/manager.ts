@@ -1,4 +1,4 @@
-import { deliveryInputs, deliveryRows, loadDeliveryView } from './delivery-view';
+import { deliveryInputs, deliveryRows, loadDeliveryView, sourceText, type DeliverySourceRef } from './delivery-view';
 import { isDeepStrictEqual } from 'node:util';
 import { RunProgressStore } from './run-progress-store';
 import { ReviewRecovery } from './review-recovery';
@@ -212,6 +212,8 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   executionDate?: string;
   outputPaths?: string[];
   sourceFiles?: string[];
+  /** Pointers for browsing the previous inspection, never part of the new verdict. */
+  earlierReads?: DeliverySourceRef[];
   /** Effective options of an immediate, user-bound project task, for tool-call retries. */
   projectAdmission?: string;
   /** Exact held project call that admitted this assignment. Not proof of work or delivery. */
@@ -878,25 +880,57 @@ export class Manager implements HostExtension {
     if (body && body.version === version) return body;
   }
   // Only repeat a verified nested read under the same task, project and tool grant.
-  private deliverySourceScope(t: Assignment) {
+  private deliverySourceScope(t: Assignment, nested = true) {
     const owner = this.managerId;
     if (!owner || t.projectParticipation?.ownerId !== owner || !t.projectCertificate ||
         t.projectCertificate.path !== t.workspace || t.takeover || !this.projectParticipationCurrent(t.id)) return;
     const work = this.host.catalog.sessions.get(t.sessionId);
     if (!work || work.kind !== 'task' || work.taskId !== t.id || work.archived || work.isChild || work.temporary ||
         work.privateAssignmentHistory || work.readFiles || work.projectDiagnosis ||
-        work.disabledTools?.some(n => n === 'read' || n === 'codemode') || !this.managed(work) ||
-        this.terminalBlocked(work) || this.decisionTargetExcluded?.(owner,t.sessionId) ||
+        work.disabledTools?.some(n => n === 'read' || (nested && n === 'codemode')) || !this.managed(work) ||
+        (nested && this.terminalBlocked(work)) || this.decisionTargetExcluded?.(owner,t.sessionId) ||
         !projectDirectoryCurrent(t.projectCertificate) || this.projectAccess?.permitted(owner,t.workspace) !== true ||
         (t.projectSource === 'matter' && !this.matters.get(owner,t.matterId)?.projects.includes(t.workspace))) return;
     try {
-      if (this.host.catalog.modes.forSession(work)?.id !== 'ptc' || !ptcWorkspace(this.host.root,t.workspace)) return;
+      if (nested && (this.host.catalog.modes.forSession(work)?.id !== 'ptc' || !ptcWorkspace(this.host.root,t.workspace))) return;
       return {
         workspace:t.workspace,
         scope:answerFingerprint(JSON.stringify([owner, t.id, work.id, t.projectParticipation, t.projectCertificate,
           work.permission, work.effectEpoch, work.disabledTools, work.workMode])),
       };
     } catch { return; }
+  }
+  private earlierGrant(t: Assignment) {
+    if (!t.personalDelivery || !t.sourceFiles?.length || t.deliveryId || !t.delegationId || t.scheduledRun ||
+        t.creator || t.adopted || t.dependency || t.takeover || activeRework(t)) return;
+    const permitted = this.deliverySourceScope(t,false);
+    if (permitted) return answerFingerprint(JSON.stringify([permitted.scope,t.authority,t.delegationId,
+      t.matterId,t.sourceFiles,t.matterScope]));
+  }
+  private previousRead(t:Assignment, runId:string | undefined) {
+    const current=t.runs.find(run=>run.id===runId && run.sessionId===t.sessionId && run.delegationId===t.delegationId);
+    const prior=current?.revisionOf && t.runs.find(run=>run.id===current.revisionOf && run.status==='revised' &&
+      run.sessionId===t.sessionId && run.delegationId===t.delegationId);
+    const grant=prior && this.earlierGrant(t);
+    if (prior && grant) return {runId:prior.id,grant};
+  }
+  private receiptInputs(t:Assignment,current:Message[],files:PersonalDeliveryItem['files']) {
+    const pins=deliveryInputs(current,files,current.some(m=>m.batchEvidence) ? this.deliverySourceScope(t)?.scope : undefined);
+    const previous=t.earlierReads?.length && this.previousRead(t,t.current);
+    if (!previous) return pins;
+    const hidden = new Set([...pins, ...files].map(p=>p.path));
+    for(const m of current){
+      if (m.file) hidden.add(m.file);
+      for (const change of m.projectChange?.changes ?? []) hidden.add(change.path);
+      for (const file of m.batchEvidence?.files ?? []) hidden.add(file.path);
+    }
+    for (const pin of t.earlierReads ?? []) {
+      if (!hidden.has(pin.path) && t.sourceFiles?.includes(pin.path) && isDeepStrictEqual(pin.previousRead,previous)) {
+        pins.push(pin);
+        hidden.add(pin.path);
+      }
+    }
+    return pins;
   }
   deliveryView(request:unknown) {
     this.live();
@@ -917,9 +951,10 @@ export class Manager implements HostExtension {
             run.delegationId===report.delegationId && run.status==='done')) return;
       const messages = this.host.view(work.id).messages;
       const recheck = item.inputSources?.some(pin=>pin.identityHash) && work.id===task.sessionId ? this.deliverySourceScope(task) : undefined;
+      const previousRead = item.inputSources?.some(pin=>pin.previousRead) ? this.previousRead(task,item.runId) : undefined;
       return {
-        item, messages, recheck, canRework:this.canReworkDelivery(ref),
-        stamp:JSON.stringify([ownerId,report.delegationId,work.workspace,work.permission,task.authority,recheck?.scope,
+        item, messages, recheck, previousRead, canRework:this.canReworkDelivery(ref),
+        stamp:JSON.stringify([ownerId,report.delegationId,work.workspace,work.permission,task.authority,recheck?.scope,previousRead,
           messages.at(-1)?.entryId,task.current,task.delegationId]),
       };
     });
@@ -1905,6 +1940,22 @@ export class Manager implements HostExtension {
       const latest = this.latestUserEntry(t, messages);
       t.userRequestEntry = latest ?? t.userRequestEntry;
     } else t.userRequestEntry = undefined;
+    t.earlierReads=undefined;
+    if (revisionOf && previous?.status==='revised' && previous.id===revisionOf &&
+        previous.delegationId===t.delegationId && previous.sessionId===t.sessionId &&
+        (t.startEntry || t.runs.length===1)) {
+      const grant=this.earlierGrant(t);
+      if(grant) {
+        const prior=this.currentMessages(t,messages);
+        const touched=new Set(prior.flatMap(m=>m.applied && m.file ? [m.file] : []));
+        for(const m of prior)for(const file of m.projectChange?.changes ?? [])touched.add(file.path);
+        const entries = new Map<string, Message | null>();
+        for (const m of prior) entries.set(m.id,entries.has(m.id) ? null : m);
+        t.earlierReads=deliveryInputs(prior,[]).filter(pin=>t.sourceFiles?.includes(pin.path) &&
+          !pin.projection && !touched.has(pin.path) && pin.entries.every(id=>entries.get(id)?.tool==='read') &&
+          sourceText(pin,entries)!==undefined).map(pin=>({...pin,previousRead:{runId:revisionOf,grant}}));
+      }
+    }
     t.startEntry = messages.at(-1)?.id;
     t.runs.unshift({
       id: runId,
@@ -4506,7 +4557,7 @@ export class Manager implements HostExtension {
         title: t.title,
         summary,
         ...(body && { body }),
-        inputSources: deliveryInputs(current,deliveryFiles,current.some(m=>m.batchEvidence) ? this.deliverySourceScope(t)?.scope : undefined),
+        inputSources: this.receiptInputs(t,current,deliveryFiles),
         files: deliveryFiles,
         ...(rework?.previous.taskId === t.id && {previous:rework.previous,
           ...(rework.file && {previousFile:{version:rework.target.version, path:rework.file.output}})}),

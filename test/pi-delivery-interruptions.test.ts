@@ -25,6 +25,8 @@ import { orderedHandoff } from '../src/pi/project-dependencies';
 import { reportCards } from '../src/pi/renderer/assistant-desk';
 import { archiveDeliveryVersion, captureDeliveryVersion, restoredHandoffMatches, integratedDocuments, previewArchivedDelivery, readArchivedDelivery, recordDeliveryCheck } from '../src/pi/delivery-evidence';
 import { createPiTools } from '../src/pi/tools';
+import { readCoverage } from '../src/pi/read-evidence';
+import { traceDeliveryNumber } from '../src/pi/delivery-source';
 
 type Send = Extract<Action, { type: 'send' }>;
 type Input = Extract<ToWorker, { type: 'send' }>;
@@ -275,6 +277,126 @@ test('a project chat-only delegation fences direct edits and shell publication u
   assert.equal(task.replyOnly,undefined);
   assert.equal(f.manager.canPublishProject(s,true,['结果.md']),true);
 });
+
+async function priorReadRevision(t: TestContext, scenario: 'complete' | 'partial' | 'reread') {
+  const f = fixture(t);
+  f.manager.setDecisionService(new PersonalDecisionService(id => id === f.owner.id));
+  const path = '霁川物料.csv';
+  const original = '品名,金额\n雨布,61\n绳索,26\n';
+  writeFileSync(join(f.workspace, path), original);
+  const goal = '请在报表助手中读取《霁川物料.csv》，列明两项金额和合计，直接回复结果。';
+  const request = f.send(f.owner.id, goal);
+  f.consume(f.owner.id, request);
+  const created = await f.call('task_create', { title: '核对霁川物料', goal });
+  assert.ok('taskId' in created && typeof created.taskId === 'string');
+  const task = f.records.get(created.taskId)!;
+  const { sessionId, matterId, current: firstRun } = task;
+  assert.ok(firstRun && matterId && task.personalDelivery && task.projectParticipation?.ownerId === f.owner.id);
+  assert.equal(task.workspace, f.workspace);
+  assert.deepEqual(task.sourceFiles, [path]);
+  f.finish(f.owner.id);
+  f.consume(sessionId);
+  const reader = createPiTools({ workspace: f.workspace, readOnly: true, allowedTools: ['read'],
+    authorize: async () => assert.fail('ordinary authorized read should not ask') }).find(tool => tool.name === 'read')!;
+  const read = async (limit?: number) => {
+    const id = randomUUID(), callId = randomUUID();
+    const result = await reader.execute(callId, { path, ...(limit && { maxChars: limit }) },
+      undefined, undefined, undefined as never);
+    const text = result.content[0];
+    assert.ok(!result.isError && text.type === 'text');
+    const data = JSON.parse(text.text);
+    assert.equal(data.sha256, createHash('sha256').update(original).digest('hex'));
+    assert.equal(data.content, original.slice(0, limit));
+    const details = result.details as { file: string; hash: string; status: string };
+    assert.equal(details.status, 'ok');
+    f.addTool(task, { id, entryId: id, callId, tool: 'read', outcome: details.status,
+      file: details.file, hash: details.hash, text: text.text, truncated: data.truncated });
+    return id;
+  };
+  const firstRead = await read(scenario === 'partial' ? 12 : undefined);
+  f.finish(sessionId, '雨布 61。');
+  f.reviewWake();
+  await f.inspect(task);
+  await f.call('task_continue', { taskId: task.id, text: '请补齐另一项明细和合计。' });
+  f.finish(f.owner.id);
+  assert.equal(f.reports().length, 0);
+  assert.equal(task.runs.length, 2);
+  assert.equal(task.runs[1].status, 'revised');
+  assert.equal(task.runs[1].id, firstRun);
+  assert.equal(task.runs[0].revisionOf, firstRun);
+  assert.ok(task.runs.every(run => run.delegationId === request && run.sessionId === sessionId));
+  assert.notEqual(task.current, firstRun);
+  f.consume(sessionId);
+  const secondRead = scenario === 'reread' ? await read() : undefined;
+  f.finish(sessionId, '雨布 61，绳索 26，共计 87。');
+  f.reviewWake();
+  const inspect = await f.inspect(task) as { messages?: { tool?: string; version: string }[] };
+  assert.deepEqual(inspect.messages?.filter(m => m.tool === 'read').map(m => m.version),
+    secondRead ? [secondRead] : [], 'previous read must not appear as current review evidence');
+  await f.approve(task);
+  f.finish(f.owner.id);
+  assert.equal(task.status, 'done');
+  assert.equal(f.reports().length, 1);
+  const report = f.reports()[0].personalDelivery!;
+  const [item] = report.items;
+  assert.equal(report.delegationId, request);
+  assert.equal(item.matterId, matterId);
+  assert.equal(item.runId, task.current);
+  assert.equal(item.sessionId, sessionId);
+  assert.equal(item.body?.text, '雨布 61，绳索 26，共计 87。');
+  const work = f.host.view(sessionId).messages;
+  assert.deepEqual(work.filter(m => m.tool === 'read').map(m => m.id),
+    secondRead ? [firstRead, secondRead] : [firstRead]);
+  assert.deepEqual(readCoverage(work, item.body.messageId, [path])?.complete, secondRead ? [path] : []);
+  const ref = { reportId: report.id, taskId: task.id, runId: item.runId };
+  const view = await f.manager.deliveryView(ref);
+  t.diagnostic(JSON.stringify({ scenario, request, matterId, sessionId, firstRun, finalRun: item.runId,
+    firstRead, secondRead, reports: f.reports().length, sources: item.inputSources?.length, documents: view.documents.length }));
+  return { ...f, path, item, task, firstRun, firstRead, secondRead, ref, view };
+}
+
+test('prior read revision retains the complete named source for browsing only, under the current grant', async t => {
+  const f = await priorReadRevision(t, 'complete');
+  assert.equal(f.view.documents.length, 1, 'missing earlier Work source on the revised delivery');
+  const [doc] = f.view.documents;
+  const pin = f.item.inputSources![0];
+  assert.equal(pin.path, f.path);
+  assert.deepEqual(pin.entries, [f.firstRead]);
+  assert.ok('previousRead' in pin && pin.previousRead);
+  assert.equal(pin.previousRead.runId, f.firstRun);
+  assert.ok(pin.previousRead.grant);
+  assert.equal(doc.version, pin.version);
+  assert.equal(doc.role, 'source');
+  assert.equal(doc.complete, false);
+  assert.ok('earlier' in doc && doc.earlier === true);
+  assert.match(doc.reason ?? '', /前轮读取/);
+  assert.deepEqual(doc.rows.map(row => row.cells), [['品名', '金额'], ['雨布', '61'], ['绳索', '26']]);
+  assert.deepEqual(traceDeliveryNumber('87', f.view.documents).checks, []);
+  writeFileSync(join(f.workspace, f.path), '品名,金额\n现件,999\n');
+  const history = await f.manager.deliveryView(f.ref);
+  assert.deepEqual(history.documents[0].rows, doc.rows, 'do not substitute current disk contents');
+  f.manager.setProjectAccess({ candidates: () => [], permitted: () => false });
+  await assert.rejects(f.manager.deliveryView(f.ref), /不可查看/);
+  assert.equal(f.reports().length, 0);
+});
+
+test('prior read revision does not fill a partial previous receipt from the present file', async t => {
+  const f = await priorReadRevision(t, 'partial');
+  assert.equal(f.item.inputSources?.length ?? 0, 0);
+  assert.deepEqual(f.view.documents, []);
+});
+
+test('prior read revision prefers the current complete read over a previous identical version', async t => {
+  const f = await priorReadRevision(t, 'reread');
+  assert.equal(f.view.documents.length, 1);
+  const [doc] = f.view.documents;
+  assert.equal(doc.complete, true);
+  assert.ok(!('earlier' in doc) || !doc.earlier);
+  const pin = f.item.inputSources![0];
+  assert.deepEqual(pin.entries, [f.secondRead]);
+  assert.ok(!('previousRead' in pin) || !pin.previousRead);
+});
+
 
 test('Personal can request exact sums during inspection, with one ordinary review and no second turn',async t=>{
   const f=fixture(t);

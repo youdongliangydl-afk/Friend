@@ -23,6 +23,9 @@ export function DeliveryReader({ reports, readOnly, children }: {
   reports?: Reports; readOnly: boolean; children: ReactNode;
 }) {
   const [active, setActive] = useState<ReaderEntry>();
+  // Opening a receipt determines its authority. Navigating within that already-bound
+  // receipt changes only the highlight in the message list.
+  const [preview, setPreview] = useState<ReaderEntry['file']>();
   const sequence = useRef(0);
   const origin = useRef<HTMLElement>(null);
   const receipt = active && resolveReceipt(active, reports);
@@ -30,11 +33,12 @@ export function DeliveryReader({ reports, readOnly, children }: {
     if (active && !receipt) setActive(undefined);
   }, [active, receipt]);
   const reader = reports ? {
-    active,
+    active: active && { ...active, file: preview },
     open(entry: ReaderEntry, trigger: HTMLElement) {
       if (!resolveReceipt(entry, reports)) return;
       origin.current = trigger;
       sequence.current++;
+      setPreview(entry.file);
       setActive(entry);
     },
   } : undefined;
@@ -42,7 +46,7 @@ export function DeliveryReader({ reports, readOnly, children }: {
     <Reading.Provider value={reader}>
       {children}
       {active && receipt && (
-        <DeliveryPane key={sequence.current} entry={active} card={receipt} readOnly={readOnly}
+        <DeliveryPane key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly={readOnly}
           close={() => {
             setActive(undefined);
             requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));

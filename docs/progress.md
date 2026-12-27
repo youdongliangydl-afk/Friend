@@ -2,6 +2,8 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
+**[体验 A、B 二次修复](delivery-quiet.md#rc41-复测与核对页修复)**　签名版旧题安静交付 28/30，严格通过 19/30。新增切换反例查出旧数字误导。已修正切换、复算定位和补做来源，等待新候选确认。
+
 **[体验 A、B 首测后修复](delivery-quiet.md#rc40-首测与下一版修复)**　首轮旧题严格 15/30，新题严格 9/20。已改进批量来源、正文排版和数字核对，减少误问，限制项目命令读取系统应用目录。待新签名客户端复测。
 
 **[体验 B · 静默托管](delivery-quiet.md)**　用户在面板核对项目、资料和文件差异。旧操作需重新验证，丢回执先核对，额外的独立冲突单列。已集成 A、B，待统一验收。

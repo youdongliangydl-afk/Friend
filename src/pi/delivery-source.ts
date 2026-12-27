@@ -22,6 +22,8 @@ export type SourceFocus = Pick<SourceHit, 'path' | 'version'> &
   Partial<Pick<SourceHit, 'sheet' | 'page' | 'row' | 'column' | 'record'>>;
 
 export interface SourceCheck {
+  /** An implicit total binds the query to a computed column with no written footer. */
+  kind: 'detail' | 'source-total' | 'result-total' | 'column-total' | 'implicit-total' | 'possible-total';
   label: string;
   expected: string;
   actual: string;
@@ -313,6 +315,7 @@ function expectedValue(row: SourceRow, column: Column) {
 }
 
 function check(
+  kind: SourceCheck['kind'],
   label: string,
   expected: bigint,
   actual: bigint,
@@ -321,6 +324,7 @@ function check(
   results: SourceHit[],
 ): SourceCheck {
   return {
+    kind,
     label,
     expected: display(expected),
     actual: display(actual),
@@ -333,11 +337,6 @@ function check(
 
 function sumExpression(values: bigint[], sum: bigint) {
   return values.map(display).join(' + ') + ' = ' + display(sum);
-}
-
-interface Comparison {
-  checks: SourceCheck[];
-  relevant: boolean;
 }
 
 function moneyColumn(name: string, label: string) {
@@ -378,6 +377,7 @@ function possibleTotal(table: Table, value: bigint, currency: boolean): SourceCh
       (column.product ?? [column.source]).map((i) => hit(table.doc, row, i)),
     );
     candidate = {
+      kind: 'possible-total',
       label: '原表 · ' + label + '合计',
       expected: display(value),
       actual: '未逐行核对',
@@ -397,7 +397,7 @@ function compare(
   currency: boolean,
   anchors: number,
   focus?: SourceFocus,
-): Comparison | undefined {
+): SourceCheck[] | undefined {
   const key = commonKey(source, result);
   if (!key || source.rows.length !== result.rows.length || source.rows.length > limits.comparisons) return;
   const original = indexRows(source, key),
@@ -406,8 +406,7 @@ function compare(
   const columns = columnsFor(source, result, key);
   if (!columns.length || (original.size + 3) * columns.length > limits.comparisons) return;
   const checks: SourceCheck[] = [];
-  let bound = 0,
-    implicitTotals = 0;
+  let bound = 0;
   for (const column of columns) {
     const expected: bigint[] = [],
       actual: bigint[] = [];
@@ -432,7 +431,7 @@ function compare(
       const to = hit(result.doc, output, column.result);
       originals.push(...from);
       outputs.push(to);
-      checks.push(check(id + ' · ' + label, base.value, number, base.expression, from, [to]));
+      checks.push(check('detail', id + ' · ' + label, base.value, number, base.expression, from, [to]));
     }
     const sum = expected.reduce((total, n) => total + n, 0n);
     const reported = actual.reduce((total, n) => total + n, 0n);
@@ -445,6 +444,7 @@ function compare(
       if (stated === undefined) return;
       checks.push(
         check(
+          'source-total',
           '原表 · ' + label + '合计',
           sum,
           stated,
@@ -466,17 +466,17 @@ function compare(
       )
         bound++;
       checks.push(
-        check('交付表 · ' + label + '合计', reported, stated, resultFormula, originals, [
+        check('result-total', '交付表 · ' + label + '合计', reported, stated, resultFormula, originals, [
           ...outputs,
           hit(result.doc, total, column.result),
         ]),
       );
     }
-    if (!hasTotal && reported === value && result.names[column.result] !== 'price' && (!currency || monetary))
-      implicitTotals++;
-    if (hasTotal || result.names[column.result] !== 'price')
+    if (hasTotal || result.names[column.result] !== 'price') {
+      const implicit = !anchors && !hasTotal && reported === value && (!currency || monetary);
       checks.push(
         check(
+          implicit ? 'implicit-total' : 'column-total',
           label + '列合计',
           sum,
           reported,
@@ -485,10 +485,12 @@ function compare(
           outputs,
         ),
       );
+    }
   }
   // A literal in the report (including prose and IDs) must itself be a checked
   // value. An unrelated column that happens to sum to it is not evidence.
-  return { checks, relevant: anchors ? bound === anchors : implicitTotals === 1 };
+  if (anchors && bound !== anchors) return;
+  return checks;
 }
 
 function hitSize(item: SourceHit) {
@@ -574,22 +576,26 @@ export function traceDeliveryNumber(
     );
   if (sources.length !== 1 || referenced.size > 1) return located('有多个候选版本，请选定要核对的表格。');
   const candidates = referenced.size ? [...referenced] : results;
-  let comparison: Comparison | undefined;
+  let checks: SourceCheck[] | undefined;
   for (const doc of candidates) {
     const table = tableOf(doc);
     if (!table) continue;
     const pair = compare(sources[0], table, value, currency, anchors, focus);
-    if (!pair?.relevant) continue;
-    if (comparison) return located('多个表格有相同合计，无法判断数字来自哪一份。');
-    comparison = pair;
+    if (!pair) continue;
+    if (!anchors) {
+      const totals = pair.filter(check => check.kind === 'implicit-total');
+      if (totals.length > 1) return located('多列的合计相同，无法确定要核对哪一列。');
+      if (!totals.length) continue;
+    }
+    if (checks) return located('多个表格有相同合计，无法判断数字来自哪一份。');
+    checks = pair;
   }
-  if (!comparison)
+  if (!checks)
     return located(
       hits.length
         ? '仅找到相同数字。需要唯一行标识和完整、可比较的数值列才能复算。'
         : '没有找到对应的数字或可复算的列合计。',
     );
-  const { checks } = comparison;
   for (const entry of checks) {
     budget -= entry.expression.length + entry.label.length;
     for (const point of [...entry.sources, ...entry.results]) budget -= hitSize(point);

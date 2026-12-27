@@ -2,6 +2,7 @@ import type { SourceDocument } from './delivery-source';
 
 export type DeliveryRef = { reportId: string; taskId: string; runId: string };
 export type DeliveryDocument = SourceDocument & {
+  earlier?: boolean;
   sha256?: string;
   previousVersion?: string;
   pageCount?: number;
