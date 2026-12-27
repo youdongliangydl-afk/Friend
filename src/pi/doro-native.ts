@@ -199,6 +199,7 @@ export async function recognizeVoice(pcm: Buffer, signal: AbortSignal) {
   return result;
 }
 export class DoroVoiceService {
+  get active() { return !!this.live; }
   private live?: {
     owner: string;
     token: string;

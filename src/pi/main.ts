@@ -1,3 +1,6 @@
+import { WorkVoiceService } from './work-voice-service';
+import { readWorkVoiceReceipt, workVoiceBinding } from './work-voice-host';
+import { voicePrefix } from './personal-voice-contract';
 import { registerCardScheme, installCardSandbox, guardCardNavigation, testCard, standaloneCard } from './widget-sandbox';
 import { desktopSnapshot } from './desktop-visibility';
 import { pausePersonalMatter, personalPauseSnapshot } from './personal-pause';
@@ -136,12 +139,38 @@ const doroVoice = new DoroVoiceService();
 // decoder never cross IPC. File receipt and project grants are checked again
 // when a complete turn is submitted.
 let screenLocked=false;
-const calls = new PersonalVoiceService({
+function audioVisible() {
+  return !closing && !quitWait && !screenLocked && !!win && !win.isDestroyed() && !win.webContents.isDestroyed() &&
+    win.isVisible() && !win.isMinimized();
+}
+const workCalls:WorkVoiceService = new WorkVoiceService({
+  available:()=>audioVisible() && !!win?.isFocused() && !calls.active && !doroVoice.active,
+  current:(id,workspace)=>{
+    if (!audioVisible() || !coordinator || switching.has(id) || desktop.busy(id) ||
+        coordinator.schedule.describe('chat:'+id)?.activeRun || coordinator.agents.childIds().has(id)) return;
+    return workVoiceBinding(host,id,workspace);
+  },
+  device:emit=>new ContinuousAudio(emit),
+  send:(id,requestId,text,kind)=>{
+    const query=kind==='query';
+    host.send({type:'send',id,requestId,mode:query?'followUp':'steer',text:voicePrefix+text},
+      query ? '本轮为语音答疑，仅根据现有资料回答。不得修改要求、执行命令、写文件、控制电脑或使用外部服务。' :
+        '用户已核对本次语音调整。沿用原工作区和要求。修改、命令仍需本人逐次批准，不得扩大权限。');
+    suggestions.clear(id);
+  },
+  receipt:(id,request)=>readWorkVoiceReceipt(host,id,request),
+  emit:event=>{if(audioVisible())win!.webContents.send('pi:workVoiceEvent',event)},
+});
+const calls:PersonalVoiceService = new PersonalVoiceService({
   allowed: owner => !closing && !quitWait && !screenLocked && !!win && !win.isDestroyed() && !win.webContents.isDestroyed() &&
     win.isVisible() && !win.isMinimized() && !!coordinator && coordinator.assistantEnabled &&
     owner===coordinator.manager.id && host.catalog.sessions.get(owner)?.kind==='assistant' &&
     !host.catalog.get(owner).archived,
   startAllowed: () => !!win?.isFocused(),
+  takeOver:(owner,text)=>{
+    const mac=coordinator.manager.mac;
+    return 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner,text)===true;
+  },
   device: emit => {doroVoice.cancel();return new ContinuousAudio(emit)},
   messages: owner=>{
     const messages=host.view(owner).messages;
@@ -221,6 +250,7 @@ function openFromMenu(target: 'assistant' | 'settings') {
 }
 function changed(id?: string) {
   if(calls.active)calls.changed(id);
+  if(workCalls.active)workCalls.changed(id);
   if (id && !closing && suggestions && host.catalog.sessions.has(id) && active(host.catalog.get(id)))
     suggestions.clear(id);
   if (!closing && presence && !presenceTimer) presenceTimer = setTimeout(refreshPresence, 180);
@@ -325,7 +355,7 @@ function show() {
       if (isMainFrame && !isSameDocument)
         void terminals.closeAll().catch(() => console.error('终端关闭失败'));
     });
-    const releaseVoice=()=>{calls.close();doroVoice.cancel()};
+    const releaseVoice=()=>{workCalls.close();calls.close();doroVoice.cancel()};
     win.on('hide',releaseVoice);
     win.on('minimize',releaseVoice);
     win.webContents.on('render-process-gone',releaseVoice);
@@ -609,6 +639,7 @@ async function act(
     case 'chatSchedule':
       return coordinator.chats.act(a);
     case 'reset': {
+      workCalls.close();
       calls.close();
       const pendingReset = coordinator.reset(a.assistantId);
       invalidateProjectFollowup();
@@ -713,6 +744,7 @@ async function act(
       };
       if (host.pluginBusy(id)) throw Error('请在会话空闲时切换项目');
       switching.add(id);
+      workCalls.changed(id);
       let keep = false;
       try {
         validate();
@@ -948,9 +980,14 @@ function register() {
     if(closing||screenLocked||!win?.isFocused()||!coordinator.assistantEnabled)return;
     await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
   });
-  on('personalVoice', (a: import('./personal-voice-contract').VoiceActionRequest) => calls.command(a));
+  on('workVoice', (a:import('./work-voice-contract').WorkVoiceRequest) => workCalls.command(a));
+  on('personalVoice', (a: import('./personal-voice-contract').VoiceActionRequest) => {
+    if ((a?.op==='start'||a?.op==='resume') && (workCalls.active||doroVoice.active))
+      throw Error('请先结束已有语音输入。');
+    return calls.command(a);
+  });
   on('doroVoice', (a: import('./doro-mac-types').VoiceAction) =>
-    calls.active ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
+    calls.active || workCalls.active ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
       a,
       () =>
         !closing &&
@@ -1760,10 +1797,19 @@ async function setup() {
       host.curation?.settled(s);
     }
   });
-  powerMonitor.on('lock-screen',()=>{screenLocked=true;calls.close('锁屏已结束通话');doroVoice.cancel()});
+  const mac=coordinator.manager.mac;
+  if ('setFreefallPrivacyHandler' in mac && typeof mac.setFreefallPrivacyHandler==='function')
+    mac.setFreefallPrivacyHandler((ownerId:string)=>{
+      if (ownerId!==coordinator.manager.id) return false;
+      doroVoice.cancel();
+      workCalls.close();
+      return calls.privateStep(ownerId);
+    });
+  powerMonitor.on('lock-screen',()=>{screenLocked=true;workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
   powerMonitor.on('unlock-screen',()=>{screenLocked=false});
   powerMonitor.on('suspend', coordinator.suspend);
   powerMonitor.on('suspend', () => {
+    workCalls.close();
     calls.close();
     doroVoice.cancel();
     coordinator.manager.mac.cancel();
@@ -1797,6 +1843,7 @@ async function setup() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('before-quit', (event) => {
+    workCalls.close();
     calls.close();
     if (done || (!host && !settings)) return;
     event.preventDefault();
