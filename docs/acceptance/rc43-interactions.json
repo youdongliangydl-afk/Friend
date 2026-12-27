@@ -1,0 +1,52 @@
+{
+  "commit": "0d92a02248efcb69249c6bf648906722af32207d",
+  "sourceSha256": "06b1cdd25210912a6ed749b17480e190dd9090e01ad39012cecbf2414e9a3148",
+  "signedManifestSha256": "3b29d7473101f61e1cf88099ba312ae1175bfb84fdfcc813957333766c88d9a6",
+  "hidden": true,
+  "fixtureModel": true,
+  "liveModel": false,
+  "dev": {
+    "reader": {
+      "passed": 14,
+      "requests": 26,
+      "evidenceSha256": "f5d8b5aaf81a3e9554c4573f0bc17a83052b0dfa5703e820216e5e0b6aebd4f7"
+    },
+    "reader-switch": {
+      "passed": 6,
+      "requests": 11,
+      "evidenceSha256": "a1b3a5e5c30ca1867d04cf85ab6bdfcd09b18a01e01938705bcbbbb1e1607ea7"
+    },
+    "reader-sheet": {
+      "passed": 1,
+      "requests": 8,
+      "evidenceSha256": "c6de171c8b7e9b02240559323f636741444c658859095361f5d14a35d4b1f169"
+    },
+    "board": {
+      "passed": 4,
+      "requests": 29,
+      "evidenceSha256": "d7f9b1bfd81caa7f25038a5bbb5c9576184a251bb7a3b9583484e6cde1e06043"
+    }
+  },
+  "signed": {
+    "reader": {
+      "passed": 14,
+      "requests": 26,
+      "evidenceSha256": "91d80092504eb71355f7e623c1db637b19656be677c1092905eec50f4bad4063"
+    },
+    "reader-switch": {
+      "passed": 6,
+      "requests": 11,
+      "evidenceSha256": "0512df20c423034895320ece67780644b88c3871a6e39fa5a94a722a386f3e0c"
+    },
+    "reader-sheet": {
+      "passed": 1,
+      "requests": 8,
+      "evidenceSha256": "3331c089fcb06a2730447f7958bbc0768d3765f58b2c1a6194cdb6467ae9cc5f"
+    },
+    "board": {
+      "passed": 4,
+      "requests": 29,
+      "evidenceSha256": "6f004152d350699ffc12fd2414dabeb15f91ec600a0090dfa334fd51442d0cb3"
+    }
+  }
+}
