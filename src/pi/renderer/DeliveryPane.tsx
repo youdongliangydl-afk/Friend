@@ -118,33 +118,65 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
     changeFile(documents.indexOf(matches[0]), hit);
     if (matches[0].role === 'source') setBack({ at, number, focus });
   };
+  const tabs = (
+    <nav className="fr-tabs" aria-label="交付查看方式">
+      <button type="button" aria-pressed={!audit} onClick={() => showAudit(false)}>预览</button>
+      <button type="button" aria-pressed={audit} onClick={openAudit}>核对数字</button>
+      {back && !audit && <button type="button" data-return-to-audit onClick={() => {
+        setPosition(back.at);
+        inspect(back.number, back.focus);
+      }}><Icon name="back" size={13}/> 返回核对</button>}
+      <span>{withCall && doc?.role === 'source' ? doc.earlier ? '前轮读取 · 只读' : '来源只读'
+        : deliveryVersionLabel(card, doc?.role === 'result' ? doc : entry.file)}</span>
+    </nav>
+  );
+  const files = documents.length + (body ? 1 : 0) > 1 && (
+    <div className="fr-files">
+      <select aria-label="查看交付及来源" value={at.index} onChange={e => changeFile(Number(e.target.value))}>
+        {body && <option value={-1}>交付正文</option>}
+        {documents.map((d, i) => (
+          <option key={i} value={i}>{d.earlier ? '前轮读取' : d.role === 'source' ? '来源' : '交付'} · {d.path}</option>
+        ))}
+      </select>
+    </div>
+  );
+  const navigation = !audit && doc && <DeliveryPageControls doc={doc} at={at} move={move} />;
+  const chatReturn = returnToChat && (
+    <footer className="fr-footer fr-chat-return">
+      <span>{doc?.earlier ? '前轮读取，仅供查看。' : doc?.role === 'source' ? '来源只读。' :
+        '可在主对话追问，或明确要求另存新版。'}</span>
+      {askAboutFile && doc?.role === 'result' && !doc.earlier &&
+        <button type="button" data-ask-version onClick={() => askAboutFile({ path: doc.path, version: doc.version })}>
+          <Icon name="reply" size={14} />引用这版追问
+        </button>}
+      <button type="button" data-delivery-ask onClick={returnToChat}>
+        <Icon name="back" size={14} />回到主对话
+      </button>
+    </footer>
+  );
+  const closeButton = <button type="button" onClick={close} aria-label="关闭交付预览">×</button>;
   return (
     <>
-      <header className="fr-title">
-        <Icon name={doc ? 'file' : 'rounds'} size={19} />
-        <strong title={name}>{name}</strong>
-        <button type="button" onClick={close} aria-label="关闭交付预览">×</button>
-      </header>
-      <nav className="fr-tabs" aria-label="交付查看方式">
-        <button type="button" aria-pressed={!audit} onClick={() => showAudit(false)}>预览</button>
-        <button type="button" aria-pressed={audit} onClick={openAudit}>核对数字</button>
-        {back && !audit && <button type="button" data-return-to-audit onClick={() => {
-          setPosition(back.at);
-          inspect(back.number, back.focus);
-        }}><Icon name="back" size={13}/> 返回核对</button>}
-        <span>{deliveryVersionLabel(card, doc?.role === 'result' ? doc : entry.file)}</span>
-      </nav>
-      {documents.length + (body ? 1 : 0) > 1 && (
-        <div className="fr-files">
-          <select aria-label="查看交付及来源" value={at.index} onChange={e => changeFile(Number(e.target.value))}>
-            {body && <option value={-1}>交付正文</option>}
-            {documents.map((d, i) => (
-              <option key={i} value={i}>{d.earlier ? '前轮读取' : d.role === 'source' ? '来源' : '交付'} · {d.path}</option>
-            ))}
-          </select>
+      {withCall ? (
+        <div className="pv-doc-top">
+          <div className="pv-doc-title">
+            <Icon name={doc ? 'file' : 'rounds'} size={17} />
+            {files || <strong title={name}>{name}</strong>}
+            {navigation}
+            {closeButton}
+          </div>
+          <div className="pv-doc-options">{tabs}{chatReturn}</div>
         </div>
-      )}
-      {!audit && doc && <DeliveryPageControls doc={doc} at={at} move={move} />}
+      ) : <>
+        <header className="fr-title">
+          <Icon name={doc ? 'file' : 'rounds'} size={19} />
+          <strong title={name}>{name}</strong>
+          {closeButton}
+        </header>
+        {tabs}
+        {files}
+        {navigation}
+      </>}
       <div className="fr-page" key={JSON.stringify([audit, at.index, at.sheet, at.page, number])}>
         {withCall&&!audit&&doc?.pageCount&&image?.version===doc.version&&image?.page===at.page&&
           <img className="pv-pdf-page" src={image.data} alt={'简报第 '+at.page+' 页'}/>}
@@ -158,19 +190,8 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
             body ? <BodyPage body={body} initial={selection} select={select} previous={previous?.body} /> :
               <p className="fr-empty">本版没有可读取的正文或文件。</p>}
       </div>
-      {returnToChat ? (
-        <footer className="fr-footer fr-chat-return">
-          <span>{doc?.earlier ? '前轮读取，仅供查看。' : doc?.role === 'source' ? '来源只读。' :
-            '可在主对话追问，或明确要求另存新版。'}</span>
-          {askAboutFile && doc?.role === 'result' && !doc.earlier &&
-            <button type="button" data-ask-version onClick={() => askAboutFile({ path: doc.path, version: doc.version })}>
-              <Icon name="reply" size={14} />引用这版追问
-            </button>}
-          <button type="button" data-delivery-ask onClick={returnToChat}>
-            <Icon name="back" size={14} />回到主对话
-          </button>
-        </footer>
-      ) : !audit && (
+      {!withCall && chatReturn}
+      {!returnToChat && !audit && (
         <footer className="fr-footer">
           {sent ? <span role="status"><Icon name="check" size={16} />修改已提交。可在任务面板查看进度。</span> :
             canEdit ? (
@@ -245,7 +266,7 @@ export function DeliveryPane(props: PaneProps) {
     if (view || failed) props.onReady?.(!!view && !!node.current?.open);
   }, [view,failed,props.onReady]);
   return (
-    <dialog className="fr-reader" data-delivery-reader aria-label="交付预览与核对" ref={node}
+    <dialog className="fr-reader" data-voice-reader={props.voiceBar ? true : undefined} data-delivery-reader aria-label="交付预览与核对" ref={node}
       onCancel={e => { e.preventDefault(); if (e.target === e.currentTarget) close(); }}
       onKeyDown={e => {
         e.stopPropagation();

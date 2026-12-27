@@ -152,7 +152,11 @@ export function usePersonalVoice(opts:Options) {
       else{retryText(result);fail('原草稿和附件已保留，请先处理原稿。')}
     }
   }
-  return {state,active,manual,focus,setFocus,error,notice,retry,level,seconds,call,draft,
+  return {state,active,manual,focus,error,notice,retry,level,seconds,call,draft,
+    setFocus: (value: boolean) => {
+      if (value && reader) latest.current.reader.current?.close();
+      setFocus(value);
+    },
     start:()=>ack?void begin():setNotice(true),begin,
     dismiss:()=>{fail('');retryText('');setNotice(false);if(!active)set(undefined)},
     reader,setReader,settings:opts.settings};
@@ -232,22 +236,26 @@ export function VoiceBar({call,floating=false}:{call:CallModel;floating?:boolean
   if(!state||!active)return <div className="pv-note" role="status"><Glyph icon="muted"/><span>{error||state?.label} {state?.subtitle}</span>
     {state?.issue==='permission'&&<button type="button" onClick={()=>void window.friendPi.showMicrophonePrivacy()}>打开系统设置</button>}
     {state?.issue==='assets'&&<button type="button" onClick={call.settings}>打开设置</button>}{close}</div>;
+  const controls = (
+    <div className="pv-actions">
+      {speaking&&<button type="button" className="pv-icon" aria-label="只停播" title="只停播，不停止工作" onClick={()=>void call.call('interrupt')}><Glyph icon="pause"/></button>}
+      {!busy&&(muted?<button type="button" className="pv-resume" onClick={()=>void call.call('resume')}>恢复通话</button>:
+        <button type="button" className="pv-icon" aria-label="静音" title="静音并停止收音" onClick={()=>void call.call('mute')}><Glyph icon="mic"/></button>)}
+      <button type="button" className="pv-icon" aria-label={big?'收起专注':'专注模式'} title={big?'收起专注':'专注模式'} onClick={()=>call.setFocus(!big)}><Glyph icon={big?'compact':'expand'}/></button>
+      <button type="button" aria-label="结束通话" title="结束通话，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/></button>
+    </div>
+  );
   return <section className={'pv-bar'+(big?' pv-focus':'')+(floating?' pv-float':'')} data-voice={state.mode} aria-label="持续语音">
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
       <strong>{state.label}</strong><time>{timeLabel(call.seconds)}</time>
       {!big&&!floating&&state.mode==='transcribing'&&<small className="pv-wait">还没提交</small>}
-      <div className="pv-actions">
-        {speaking&&<button type="button" className="pv-icon" aria-label="只停播" title="只停播，不停止工作" onClick={()=>void call.call('interrupt')}><Glyph icon="pause"/></button>}
-        {!busy&&(muted?<button type="button" className="pv-resume" onClick={()=>void call.call('resume')}>恢复通话</button>:
-          <button type="button" className="pv-icon" aria-label="静音" title="静音并停止收音" onClick={()=>void call.call('mute')}><Glyph icon="mic"/></button>)}
-        {!floating&&<button type="button" className="pv-icon" aria-label={big?'收起专注':'专注模式'} title={big?'收起专注':'专注模式'} onClick={()=>call.setFocus(!big)}><Glyph icon={big?'compact':'expand'}/></button>}
-        <button type="button" aria-label="结束通话" title="结束通话，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/></button>
-      </div>
+      {!big && controls}
     </div>
     {big&&!busy&&!muted&&<Meter call={call} big/>}
     <div className="pv-caption" role="status">{error||state.subtitle||(speaking?'正在朗读…':muted?'麦克风已关。':'随时开口，或继续打字。')}</div>
     {big&&!muted&&!busy&&<small className="pv-interrupt-hint">随时可以插话</small>}
+    {big && controls}
     {(manual||call.retry)&&<div className="pv-check"><b>请在屏幕上核对 · 尚未执行</b><p>{manual||call.retry}</p>
       <small>转成草稿后，请核对对象与范围，再决定是否发送。口头同意不会提交。</small>
       <div><button type="button" onClick={()=>{call.dismiss();void call.call('discard')}}>取消操作</button>
