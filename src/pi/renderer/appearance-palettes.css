@@ -105,9 +105,6 @@
 :root[data-appearance-style] .pi-app .pv-bar.pv-focus {
   background: radial-gradient(ellipse at 50% 47%, var(--pi-accent), var(--pi-paper) 68%);
 }
-:root[data-appearance-style=neutral] :is(.pv-wave,.pv-large) { filter:grayscale(1); }
-:root[data-appearance-style=sand] :is(.pv-wave,.pv-large) { filter:grayscale(1) sepia(.75); }
-:root[data-appearance-style=jade] :is(.pv-wave,.pv-large) { filter:hue-rotate(-49deg); }
 :root[data-appearance-style] .pi-app .work-issue { --wi-danger: var(--pi-danger); }
 :root[data-appearance-style] .pi-app .work-review-actions .work-open-preview {
   background: var(--pi-action);

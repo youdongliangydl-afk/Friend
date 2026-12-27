@@ -164,6 +164,21 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
     const c=canvas.current;if(!c)return;
     const ctx=c.getContext('2d');if(!ctx)return;
     const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Match the active appearance without restarting speech. Keep the
+    // original two-tone wave for the blue preset only.
+    const colors=()=>{
+      const root=document.documentElement;
+      const style=root.dataset.appearanceStyle;
+      const brand=getComputedStyle(root).getPropertyValue('--pi-brand').trim();
+      const custom=style&&style!=='blue'&&brand&&CSS.supports('color',brand);
+      const gradient=ctx.createLinearGradient(0,0,c.width,0);
+      gradient.addColorStop(0,custom?brand:'#3876f8');
+      gradient.addColorStop(1,custom?brand:'#0cb6dd');
+      return gradient;
+    };
+    let color=colors();
+    const repaint=()=>{color=colors()};
+    window.addEventListener('friend:palette',repaint);
     let frame=0,prev=0,volume=0;
     function paint(t:number){
       if(!ctx||!c)return;
@@ -173,7 +188,6 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
       const phase=reduce?0:t/180;
       const amp=speaking?.74+.2*Math.sin(phase):Math.min(1,.09+Math.sqrt(call.level.current)*1.2);
       volume+=.34*(amp-volume);
-      const color=ctx.createLinearGradient(0,0,w,0);color.addColorStop(0,'#3876f8');color.addColorStop(1,'#0cb6dd');
       ctx.clearRect(0,0,w,h);ctx.strokeStyle=color;ctx.lineCap='round';
       for(let j=0;j<(big?13:16);j++){
         ctx.beginPath();
@@ -192,7 +206,7 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
         ctx.stroke();
       }
     }
-    frame=requestAnimationFrame(paint);return ()=>cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(paint);return ()=>{cancelAnimationFrame(frame);window.removeEventListener('friend:palette',repaint)};
   },[big,speaking,call.level]);
   return <canvas className={big?'pv-large':'pv-wave'} width={big?1000:160} height={big?300:64} ref={canvas} aria-hidden/>;
 }

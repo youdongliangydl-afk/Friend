@@ -668,6 +668,8 @@ function App() {
   const snapshot = mode === 'work' ? workScope : personalScope;
   const rawSnapshotRef = useRef(rawSnapshot);
   rawSnapshotRef.current = rawSnapshot;
+  // A fresh profile has no saved desktop keys. Snapshot readiness must also
+  // trigger the first palette application and system-theme subscription.
   useLayoutEffect(() => {
     if (!snapshot) return;
     const prefs = desktopPrefs(snapshot.settings);
@@ -677,7 +679,7 @@ function App() {
     const media = matchMedia('(prefers-color-scheme: dark)');
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
-  }, [snapshot?.settings.desktop]);
+  }, [!!snapshot, snapshot?.settings.desktop]);
   const [selectedId, setSelectedId] = useState<string | undefined>(savedSelection);
   const [capSession, setCapSession] = useState<string>();
   const [traceSession, setTraceSession] = useState<{id: string; messageId?: string}>();
