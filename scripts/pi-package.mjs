@@ -121,8 +121,10 @@ try {
   ]) {
     build.files[entry + '/Contents/' + file] = sha256(await readFile(join(contents, file)));
   }
+  // Both the release and isolated candidates need a verifiable identity.
+  build.bundleId = bundleId;
+  build.signingMode = signing.mode ?? 'local-certificate';
   if (candidate) {
-    build.signingMode = options.sign;
     for (const name of ['doro-voice', 'doro-ocr']) {
       const file = join(distStage, name);
       const identifier = bundleId + '.' + name;
@@ -153,7 +155,7 @@ try {
     ),
   );
   const electronVersion = manifest.devDependencies.electron;
-  if (candidate) {
+  {
     // Reuse the npm-installed Electron without fetching or modifying the source distribution.
     const electron = join(root, 'node_modules', 'electron', 'dist');
     if ((await readFile(join(electron, 'version'), 'utf8')).trim() !== electronVersion) {
@@ -179,7 +181,8 @@ try {
     asar: false,
     prune: false,
     overwrite: true,
-    ...(candidate ? { electronZipDir: work, tmpdir: work } : {}),
+    electronZipDir: work,
+    tmpdir: work,
   });
   if (bundles.length !== 1) throw new Error('Expected exactly one macOS package from Electron Packager.');
   for (const directory of bundles) {

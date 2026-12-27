@@ -385,7 +385,9 @@ if (process.platform === 'darwin') {
           '5',
           ...(work ? ['-module-cache-path', join(nativeTemp, 'modules')] : []),
           '-parse-as-library',
-          join(root, 'src/pi/native', target + '.swift'),
+          // Swift can embed source locations in runtime diagnostics.
+          // Use checkout-relative sources while keeping linker inputs absolute.
+          join('src/pi/native', target + '.swift'),
           ...(target !== 'Voice' ? [join(root,'src/pi/native/Recognize.swift')] : []),
           ...(target === 'Window'
             ? [
@@ -409,9 +411,11 @@ if (process.platform === 'darwin') {
           '-o',
           binary,
         ],
-        { stdio: 'inherit' },
+        { cwd: root, stdio: 'inherit' },
       );
-      outputs.set(name, await readFile(binary));
+      const native = await readFile(binary);
+      if (native.includes(Buffer.from(root + sep))) throw Error('Native build contains a local checkout path: ' + name);
+      outputs.set(name, native);
     }
   } finally {
     await rm(nativeTemp, { recursive: true, force: true });

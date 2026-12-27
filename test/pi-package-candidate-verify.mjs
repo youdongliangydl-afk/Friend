@@ -9,10 +9,12 @@ import { sha256 } from '../scripts/pi-runtime.mjs';
 
 const [path, tag, mode] = process.argv.slice(2);
 if (!path || !tag || !['ad-hoc', 'local-certificate'].includes(mode)) {
-  throw Error('Usage: node test/pi-package-candidate-verify.mjs <app> <candidate> <ad-hoc|local-certificate>');
+  throw Error('Usage: node test/pi-package-candidate-verify.mjs <app> <candidate|--release> <ad-hoc|local-certificate>');
 }
 const app = resolve(path);
-const { productName, bundleId } = packageIdentity(tag);
+const release = tag === '--release';
+if (release) assert.equal(mode, 'local-certificate');
+const { productName, bundleId } = packageIdentity(release ? undefined : tag);
 const plist = (bundle) =>
   JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(bundle, 'Contents', 'Info.plist')]));
 const verify = (file, id, isApp = false) =>
@@ -43,7 +45,7 @@ async function verifyApp(bundle, expectedName, expectedId) {
 
 const info = await verifyApp(app, productName, bundleId);
 assert.ok(info.NSMicrophoneUsageDescription && info.NSAppleEventsUsageDescription);
-rejectRequirement(app, 'identifier "dev.friend.desktop.pi"');
+if (!release) rejectRequirement(app, 'identifier "dev.friend.desktop.pi"');
 const frameworkDir = join(app, 'Contents', 'Frameworks');
 const electronHelpers = (await readdir(frameworkDir)).filter((name) => name.endsWith('.app'));
 assert.ok(electronHelpers.length >= 3);
@@ -67,7 +69,7 @@ const computerId = bundleId + '.computer-use';
 const computer = join(dist, computerName + '.app');
 const computerInfo = await verifyApp(computer, computerName, computerId);
 assert.equal(computerInfo.LSUIElement, true);
-rejectRequirement(computer, 'identifier "dev.friend.desktop.pi.computer-use"');
+if (!release) rejectRequirement(computer, 'identifier "dev.friend.desktop.pi.computer-use"');
 const manifestBytes = await readFile(join(dist, 'build-info.json'));
 const build = JSON.parse(manifestBytes);
 assert.equal(build.productName, productName);
@@ -77,6 +79,13 @@ assert.ok(Object.keys(build.runtimePackages).length > 0);
 const packageJson = JSON.parse(await readFile(join(packaged, 'package.json')));
 assert.equal(packageJson.productName, productName);
 assert.equal(packageJson.main, 'dist-pi/main.cjs');
+assert.equal(packageJson.version, info.CFBundleShortVersionString);
+assert.equal(computerInfo.CFBundleShortVersionString, packageJson.version);
+if (release) {
+  assert.equal(build.dirty, false);
+  assert.match(build.commit, /^[0-9a-f]{40}$/);
+  assert.equal(packageJson.version, JSON.parse(await readFile(new URL('../package.json', import.meta.url))).version);
+}
 assert.equal(sha256(await readFile(join(resources, info.CFBundleIconFile))), build.sources['build/icon.icns']);
 await access(join(packaged, 'licenses', 'Chromium.html'), constants.R_OK);
 for (const [name, hash] of Object.entries(build.files)) {
@@ -88,7 +97,9 @@ for (const name of ['doro-voice', 'doro-ocr']) {
   const id = bundleId + '.' + name;
   await access(file, constants.X_OK);
   assert.ok((await readFile(file)).includes(Buffer.from(`<string>${id}</string>`)));
-  verify(file, id);
+  // Release helpers preserve the compiler's ad-hoc identifier. Their
+  // embedded Info.plist carries the stable product-scoped identifier above.
+  verify(file, release ? name : id);
 }
 const pty = join(packaged, 'node_modules', 'node-pty', 'prebuilds', 'darwin-' + process.arch);
 await access(join(pty, 'spawn-helper'), constants.X_OK);

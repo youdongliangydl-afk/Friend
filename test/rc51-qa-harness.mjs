@@ -157,7 +157,15 @@ export async function run(name, reply, scenario) {
       assert.equal(realpathSync(binding.executable),realpathSync(exe));
       assert.equal(realpathSync(binding.application),realpathSync(resolve(dirname(exe),'../..')));
       assert.equal(basename(exe),build.productName);
-      assert.match(basename(exe),/^Friend-Pi-[a-z0-9-]+$/i);
+      if (basename(exe) === 'Friend') {
+        // Only the verified local staging tree, never the installed app.
+        assert.equal(build.bundleId, 'dev.friend.desktop.pi');
+        assert.equal(build.signingMode, 'local-certificate');
+        assert.equal(binding.commit,build.commit);
+        assert.equal(build.dirty,false);
+        assert.equal(realpathSync(exe),join(repo,'out-pi','Friend-darwin-'+process.arch,'Friend.app','Contents','MacOS','Friend'));
+        assert.equal(digest(exe),binding.executableSha256);
+      } else assert.match(basename(exe),/^Friend-Pi-[a-z0-9-]+$/i);
       execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',binding.application]);
       proof.build.signature='verified';
     }

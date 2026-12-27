@@ -86,6 +86,14 @@ npm run package
 
 在 `out-pi` 下打开当前架构对应的 `Friend.app`。构建脚本生成本机签名，应用没有经过 Apple 公证。修改 `build/icon.svg` 后，用 `node scripts/make-icon.mjs` 重新生成图标再打包。第三方依赖的许可随各自的软件包保留。
 
+准备正式发行时，在已提交且干净的独立工作树中构建，核对实际包名、版本、主程序与电脑操作助手的签名以及全部运行文件摘要。以下命令只验证打包目录，不安装或启动应用。
+
+```sh
+node test/pi-package-candidate-verify.mjs out-pi/Friend-darwin-arm64/Friend.app --release local-certificate
+```
+
+验证后可用 macOS 自带的 `ditto -c -k --sequesterRsrc --keepParent` 归档应用。将分发包解压到临时目录，复验签名和内容。仅对最终下载文件计算并公布 SHA-256。发布时保留现有标签和旧版资产。独立验收副本的标识和签名方法见下文。
+
 ## R1–R5 隔离验收
 
 [验收对照和复测方法](evolution-acceptance.md)记录了每个案例的通过条件、证据范围和本轮发现的问题。
