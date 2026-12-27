@@ -1,4 +1,5 @@
 import { validDraftAttachmentPath } from './draft-attachments';
+import { distinctSupplyNames } from './supply-files';
 import { randomUUID } from 'node:crypto';
 import type {
   PersonalDecision,
@@ -85,13 +86,22 @@ export function parseDecisionResponse(raw: unknown): PersonalDecisionResponse {
       Object.hasOwn(value,'attachments') && Array.isArray(value.attachments) &&
       value.attachments.length > 0 && value.attachments.length <= 8) {
     const paths = Array.from(value.attachments);
-    if (paths.every(validDraftAttachmentPath) && new Set(paths).size === paths.length)
+    if (paths.every(validDraftAttachmentPath) && distinctSupplyNames(paths))
       return { kind:'choice', choiceId:'ready', attachments:paths };
   }
   if (value.kind === 'reject' && count === 1) return { kind: 'reject' };
   if (value.kind === 'supplement' && count === 2 && Object.hasOwn(value, 'text') && description(value.text, 4000))
     return { kind: 'supplement', text: value.text.trim() };
   return invalid();
+}
+
+// A file grant must expire when a target moves, even when the same affected
+// tasks and project authorization are still current. No file contents are read.
+function decisionBinding(registration: PersonalDecisionRegistration) {
+  const binding = registration.binding?.();
+  if (!registration.allowInputFiles || !registration.impact) return binding;
+  const { kind, inputProject, paths } = registration.impact();
+  return JSON.stringify([binding, kind, inputProject, paths, registration.matterIds?.()]);
 }
 
 /** Process-wide arbitration for renderer windows. Durable domains restore pending registrations from their own facts. */
@@ -125,7 +135,7 @@ export class PersonalDecisionService {
     const id = randomUUID();
     const token = randomUUID();
     const { matterId, title, detail, choices, allowReject, allowSupplement } = registration;
-    const binding = registration.binding?.();
+    const binding = decisionBinding(registration);
     this.keys.set(index, id);
     this.entries.set(id, {
       index, binding,
@@ -153,8 +163,8 @@ export class PersonalDecisionService {
   private current(entry: DecisionEntry): boolean {
     try {
       if (entry.registration.current()) {
-        if (entry.view.state === 'pending' && entry.registration.binding) {
-          const binding = entry.registration.binding();
+        if (entry.view.state === 'pending' && (entry.registration.binding || entry.registration.allowInputFiles)) {
+          const binding = decisionBinding(entry.registration);
           if (binding !== entry.binding) {
             entry.binding = binding;
             entry.view.token = randomUUID();

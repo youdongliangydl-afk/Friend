@@ -727,6 +727,9 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  assistantWork<R extends import('./assistant-work-access').AssistantWorkRequest>(
+    request: R,
+  ): Promise<import('./assistant-work-access').AssistantWorkResultMap[R['op']]>;
   deliveryView(input: import('./delivery-view-contract').DeliveryRef): Promise<import('./delivery-view-contract').DeliveryView>;
   reworkDelivery(input: import('./delivery-view-contract').DeliveryReworkInput): Promise<void>;
   waitResult(input: import('./wait-view').WaitResultInput): Promise<import('./wait-view').WaitPeek>;

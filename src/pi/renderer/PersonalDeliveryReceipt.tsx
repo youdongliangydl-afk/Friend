@@ -1,12 +1,14 @@
 import { Icon } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
-import type { ComponentProps } from 'react';
+import { createContext, useContext, type ComponentProps } from 'react';
 import type { Task } from '../shared';
 import type { PersonalDeliveryReport } from '../personal-delivery';
 import { unacceptedSteps } from '../joint-delivery-result';
 import { reviewPresentation } from '../personal-failure';
 import type { ReceiptCard } from './assistant-desk';
 import type { PersonalDeliveryPresentation } from './personal-delivery-report';
+
+export const PersonalReceiptContext = createContext(false);
 
 export function ReportSources({ card, openSource }: {
   card: Pick<ReceiptCard, 'files' | 'readSources'>;
@@ -33,6 +35,9 @@ export function ReportSources({ card, openSource }: {
 }
 
 export function ReviewNotes({ report }: { report: PersonalDeliveryReport }) {
+  // The main conversation already shows the published outcome and confirmed
+  // changes. Diagnostic payloads and rejected execution notes are not results.
+  if (useContext(PersonalReceiptContext)) return null;
   const blocked = unacceptedSteps(report);
   return report.items.map(item => {
     const note = blocked.has(item) ? item.summary : reviewPresentation(item).note;
@@ -54,8 +59,10 @@ type MarkdownProps = Omit<ComponentProps<typeof Markdown>, 'text'>;
 export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & {
   delivery: PersonalDeliveryPresentation;
 }) {
+  const personal = useContext(PersonalReceiptContext);
   const { build, check, version, required, priority, priorityDelivered, excluded, retained, verified } = delivery;
   const { onOpenUrl } = links;
+  const hasSources = !!onOpenUrl && !!(build.readSources?.length || check.readSources?.length);
   const metrics = [
     `${verified.files} 份文件`,
     `${verified.tests} 条独立核验记录`,
@@ -66,13 +73,13 @@ export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & 
     <section className="markdown pia-delivery-receipt" data-delivery-version={version} aria-label={`第 ${version} 版交付结果`}>
       <div className="pia-delivery-receipt-heading">
         <strong>第 {version} 版交付</strong>
-        <span><Icon name="check" size={14} /> 独立核验通过</span>
+        <span><Icon name="check" size={14} /> {personal && delivery.limitations.length ? '已核对部分内容' : '独立核验通过'}</span>
       </div>
       <div className="pia-delivery-scope" data-delivery-scope>
         <span><b>交付范围</b> {required.join('、')}</span>
         {priority.length > 0 && <span><b>{priorityDelivered ? '已优先交付' : '优先要求'}</b> {priority.join('、')}</span>}
         {excluded.length > 0 && <span><b>本版不交付</b> {excluded.join('、')}</span>}
-        {retained > 0 && <span>任务面板保留 {retained} 份副本</span>}
+        {retained > 0 && <span>{personal ? '已保留' : '任务面板保留'} {retained} 份副本</span>}
       </div>
       {delivery.summary && <Markdown text={delivery.summary} {...links} />}
       {delivery.limitations.length > 0 && (
@@ -82,16 +89,19 @@ export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & 
         </div>
       )}
       <div className="pia-delivery-metrics" data-delivery-metrics>{metrics.join(' · ')}</div>
-      <details className="pia-delivery-disclosure pia-delivery-evidence" data-delivery-evidence>
-        <summary>独立核验原文与证据</summary>
-        <Markdown text={delivery.independentSummary} {...links} />
-        {onOpenUrl && [build, check].map((card) => card.readSources?.length ? (
-          <div className="pia-source-receipt" key={card.task.id}>
-            <strong>{card === build ? '实施方读取来源' : '独立核验读取来源'}</strong>
-            <ReportSources card={card} openSource={onOpenUrl} />
-          </div>
-        ) : null)}
-      </details>
+      {(!personal || hasSources) && (
+        <details className="pia-delivery-disclosure pia-delivery-evidence" data-delivery-evidence>
+          <summary>{personal ? '核对来源' : '独立核验原文与证据'}</summary>
+          {!personal && <Markdown text={delivery.independentSummary} {...links} />}
+          {onOpenUrl && [build, check].map((card) => card.readSources?.length ? (
+            <div className="pia-source-receipt" key={card.task.id}>
+              <strong>{personal ? (card === build ? '交付依据' : '核对依据') :
+                (card === build ? '实施方读取来源' : '独立核验读取来源')}</strong>
+              <ReportSources card={card} openSource={onOpenUrl} />
+            </div>
+          ) : null)}
+        </details>
+      )}
     </section>
   );
 }
@@ -100,6 +110,7 @@ export function PersonalDeliveryTaskLinks({ delivery, inspect }: {
   delivery: PersonalDeliveryPresentation;
   inspect: (task: Task) => void;
 }) {
+  if (useContext(PersonalReceiptContext)) return null;
   const links = [
     { role: 'build', title: '实施分工', card: delivery.build },
     { role: 'check', title: '独立核验分工', card: delivery.check },

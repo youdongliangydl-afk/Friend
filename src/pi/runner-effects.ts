@@ -110,6 +110,7 @@ export class RunnerEffects {
       intent,
       authority,
       isolatedProject: r.protectedProject === s.workspace,
+      personal: s.kind === 'assistant' || !!grant,
       current: () => this.scope(tool, tool === 'start_job')?.authority === authority,
     };
   }

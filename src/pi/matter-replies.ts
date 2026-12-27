@@ -1,12 +1,17 @@
 import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
 import type { PersonalDecision, PersonalDecisionResponse } from './personal-board-contract';
 import type { PersonalDecisionService } from './personal-decision-service';
+import { inquiryOnly } from './delivery-change';
+import { projectInputCandidates } from './project-inputs';
+import { projectInputDigest } from './project-target';
 import { supplyPairs } from './personal-supply';
 import type { Action } from './shared';
 
 type Send = Extract<Action, { type: 'send' }>;
-type Pending = Pick<PersonalDecision,'id'|'token'|'chatReply'|'choices'|'paths'>;
-type Grant = { owner:string; expires:number; pending:Pending[]; used:Set<number>; files?:{ index:number; paths:string[]; stamp:string; scope:string } };
+type Pending = Pick<PersonalDecision,'id'|'token'|'chatReply'|'choices'|'paths'|'inputProject'> &
+  { candidateStamp?: string };
+type Grant = { owner:string; digest:string; originalDirectory:boolean; expires:number; pending:Pending[]; used:Set<number>; files?:{ index:number; paths:string[]; stamp:string; scope:string } };
 
 function stamp(paths: string[]) {
   return paths.map(path => {
@@ -20,28 +25,59 @@ function stamp(paths: string[]) {
 // on its own snapshots. The model never supplies a file path or a decision token.
 export class MatterReplies {
   private readonly grants = new Map<string, Grant>();
+  // A clarification carries its exact decision into the next user turn,
+  // without turning the most recent task or a matching title into authority.
+  private clarification?: {owner:string; id:string; token:string; expires:number; choices:string[]; stamp:string};
 
-  prepare(input: Send, requestId: string, decisions: PersonalDecision[], selected: (path:string)=>boolean, scope:()=>string) {
-    const pending = decisions.filter(d => d.state === 'pending' && d.matterId === input.matterId &&
-      (!!input.matterId || (input.supply?.decisionId === d.id && d.token === input.supply.token))).slice(0,16);
-    if (!pending.length) return;
-    const grant: Grant = {owner:input.id, expires:Date.now() + 30*60_000,
-      pending:pending.map(({id,token,chatReply,choices,paths}) => ({id,token,chatReply,choices,paths})),used:new Set()};
-    const index = pending.findIndex(d => d.chatReply === 'files' && d.id === input.supply?.decisionId &&
-      d.token === input.supply.token && supplyPairs(d,input.attachments ?? []));
+  prepare(input: Send, requestId: string, decisions: PersonalDecision[], selected: (path:string)=>boolean,
+    scope:()=>string, topic?:(matterId:string)=>string | undefined) {
+    const prior = this.clarification;
+    this.clarification = undefined;
+    if (input.taskId || input.replyTo) return;
+    const available = decisions.filter(d => d.state === 'pending');
+    const originalDirectory = !input.supply && !input.attachments?.length;
+    const ticket = (d: PersonalDecision) => d.chatReply === 'files' && d.id === input.supply?.decisionId &&
+      d.token === input.supply.token;
+    // A composer match is a ticket for one missing set, not an implicit
+    // reference to every question on that matter. Never fall back from a
+    // stale ticket to a different decision with the same filename.
+    let pending = input.matterId ? available.filter(d => d.matterId === input.matterId) : available.filter(ticket);
+    const clarified = originalDirectory && prior?.owner === input.id && prior.expires > Date.now()
+      ? available.find(d => d.id === prior.id && d.token === prior.token && d.chatReply === 'files') : undefined;
+    if (!input.matterId && originalDirectory && input.text.trim()) {
+      const message = input.text.normalize('NFC');
+      const mentions = (name?:string) => !!name && name.trim().length > 1 && message.includes(name.normalize('NFC'));
+      const missing = available.filter(d => d.chatReply === 'files' && d.kind === 'missing' && d.matterId);
+      pending = missing.filter(d => d.matterId && mentions(topic?.(d.matterId)));
+      if (!pending.length) pending = missing.filter(d => d.paths?.some(mentions));
+      if (!pending.length && clarified) pending = [clarified];
+    }
+    if (!pending.length || (!input.matterId && pending.length !== 1)) return;
+    const picked = pending.find(ticket);
+    pending = pending.slice(0,16);
+    if (picked && !pending.includes(picked)) pending[pending.length-1] = picked;
+    if (clarified && pending.includes(clarified)) this.clarification = prior;
+    const grant: Grant = {owner:input.id, digest:projectInputDigest(input.text), originalDirectory,
+      expires:Date.now() + 30*60_000,
+      pending:pending.map(d => ({id:d.id,token:d.token,chatReply:d.chatReply,choices:d.choices,paths:d.paths,
+        inputProject:d.inputProject, candidateStamp:d === clarified ? prior?.stamp : undefined})),used:new Set()};
+    const index = pending.findIndex(d => ticket(d) && supplyPairs(d,input.attachments ?? []));
     const paths = input.attachments?.slice();
-    if (index >= 0 && paths?.length && paths.every(selected) && !input.replyTo && !input.taskId) {
+    if (index >= 0 && paths?.length && paths.every(selected)) {
       try { grant.files = {index, paths, stamp:stamp(paths),scope:scope()}; }
       catch { /* A failed match cannot block the ordinary message. */ }
     }
     return {
       context:{
-        pendingDecisions:pending.map((d,i) => ({index:i+1, title:d.title,detail:d.detail.slice(0,1200),
+        pendingDecisions:pending.map((d,i) => ({index:i+1, title:d.title,
+          ...(!input.matterId && d.matterId && {matterId:d.matterId,topic:topic?.(d.matterId)}),
+          ...(d.chatReply && {detail:d.detail.slice(0,1200)}),
           action:d.chatReply ?? 'panelOnly', files:d.paths,
+          ...(d === clarified && {sameNameCandidates:prior?.choices}),
           choices:d.chatReply === 'project' || d.chatReply === 'answer' ? d.choices.map(c => ({
             id:c.id,label:c.label,detail:c.detail,
           })) : undefined})),
-        ...(grant.files && {pendingSupply:{index:index+1,matterId:input.matterId,files:pending[index].paths}}),
+        ...(grant.files && {pendingSupply:{index:index+1,matterId:pending[index].matterId,files:pending[index].paths}}),
       },
       bind:() => {
         for (const [key,g] of this.grants) if (g.expires <= Date.now()) this.grants.delete(key);
@@ -62,9 +98,10 @@ export class MatterReplies {
   }
 
   async apply(service:PersonalDecisionService, owner:string, request:string, text:string,
-    tool:string, args:Record<string,unknown>) {
+    tool:string, args:Record<string,unknown>, signal = new AbortController().signal, current = () => true) {
     const grant = this.grants.get(request);
-    if (!grant || grant.owner !== owner || grant.expires <= Date.now())
+    if (!grant || grant.owner !== owner || grant.expires <= Date.now() || grant.digest !== projectInputDigest(text) ||
+        (tool !== 'task_reply' && tool !== 'task_supply_files'))
       throw Error('本轮没有可处理的事项答复。请核对当前引用。');
     const supply = tool === 'task_supply_files';
     const index = supply ? grant.files?.index : typeof args.index === 'number' ? args.index - 1 : undefined;
@@ -80,8 +117,41 @@ export class MatterReplies {
       const quote = typeof args.quote === 'string' ? args.quote.trim() : '';
       if (!quote || !text.includes(quote) || quote.length > 4000) throw Error('只能使用本轮用户留言原文。');
       if (row.chatReply === 'answer') response = {kind:'supplement',text:quote};
-      else if (row.chatReply === 'files' && !grant.files) response = {kind:'choice',choiceId:'ready'};
-      else if (row.chatReply === 'project') {
+      else if (row.chatReply === 'files' && grant.originalDirectory) {
+        const names = new Set(row.paths?.filter(path => !path.includes('/')).map(path => path.normalize('NFC')));
+        if (row.inputProject && names.size) {
+          const check = () => {
+            signal.throwIfAborted();
+            if (!current() || this.grants.get(request) !== grant || grant.expires <= Date.now() ||
+                !service.pending(owner).some(d => d.id === row.id && d.token === row.token && d.state === 'pending' &&
+                  d.inputProject === row.inputProject && JSON.stringify(d.paths) === JSON.stringify(row.paths)))
+              throw Error('待补资料或目录授权已变化，请重新核对。');
+          };
+          check();
+          const {found,complete} = await projectInputCandidates(row.inputProject,names,check,signal);
+          check();
+          const candidates = [...found.values()].filter(paths => paths.length > 1).flat().slice(0,16);
+          const originals = [...names].filter(name => found.get(name)?.some(p => p.normalize('NFC') === name));
+          let currentStamp:string;
+          try {
+            currentStamp = projectInputDigest(JSON.stringify([candidates,originals,
+              stamp(originals.map(name => join(row.inputProject!,name)))]));
+          } catch { throw Error('资料在核对时发生变化，请重新确认。'); }
+          const changed = row.candidateStamp !== undefined && row.candidateStamp !== currentStamp;
+          // Even after a choice we only release the original paths. No tool
+          // argument may redirect a read to a backup or another directory.
+          const original = !inquiryOnly(text) &&
+            !/(?:不|别|勿|莫|改用|或者|还是|暂缓|[?？]|\b(?:no|not|instead|either|or)\b)/iu.test(text) &&
+            /(?:原(?:来(?:的)?)?|项目根|根)目录|原(?:文件夹|位置)|\b(?:original|root) (?:folder|directory)\b/iu.test(quote);
+          if (changed || ((candidates.length || !complete || row.candidateStamp) && !original)) {
+            this.clarification = {owner,id:row.id,token:row.token,expires:grant.expires,choices:candidates,stamp:currentStamp};
+            return {status:'pending', candidates, complete, changed,
+              note:changed ? '候选资料已变化，尚未继续。请本人重新核对原目录中的文件。' :
+                '尚未继续。请本人确认是否使用原目录的文件。若要改用另一份，请直接发送所选附件。'};
+          }
+        }
+        response = {kind:'choice',choiceId:'ready'};
+      } else if (row.chatReply === 'project') {
         const chosen = row.choices.find(c => c.id === args.choiceId);
         const matches = row.choices.filter(c => c.detail && (quote.includes(c.detail) ||
           c.detail.split('/').filter(Boolean).some(part => quote.includes(part) &&
@@ -89,12 +159,15 @@ export class MatterReplies {
         if (!chosen || matches.length !== 1 || chosen !== matches[0])
           throw Error('需要本人明确给出唯一对应的项目目录，仍可继续对话。');
         response = {kind:'choice',choiceId:chosen.id};
-      } else throw Error('该操作需要本人在事项中确认。');
+      } else throw Error('请核对本轮资料，风险操作只能由本人在主对话中确认。');
     }
+    if (grant.used.has(index) || !current() || signal.aborted)
+      throw Error('本轮已处理或已失效，请勿重复提交。');
     grant.used.add(index);
     const result = await service.resolve(owner,row.id,row.token,response)
       .finally(() => { if (supply) grant.files = undefined; });
+    if (result.status === 'resolved' && this.clarification?.id === row.id) this.clarification = undefined;
     return {...result, ...(result.status === 'resolved' && row.chatReply === 'files' &&
-      { supplied:row.paths, note:'已核对资料齐全，原分工会按原要求继续。这不是工作完成回执。' })};
+      { supplied:row.paths, note:'资料已补齐。执行状态和最终结果以核对记录为准，不要重复启动。' })};
   }
 }

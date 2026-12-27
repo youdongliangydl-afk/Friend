@@ -153,57 +153,6 @@
 .pi-assistant-page .pi-task-reference[data-following] .pi-reference-meta { display:none; }
 .pi-assistant-page .pi-task-reference[data-following] .pi-reference-locate { flex:1; min-width:0; color:inherit; }
 .pi-assistant-page .pi-task-reference[data-following] .pi-reference-remove { margin-left:auto; }
-.pi-assistant-page .pa-status { background:none; border:0; border-radius:0; padding:0 2px; font-size:13px; }
-.pa-status .pa-status-toggle[aria-expanded] { font-weight:500; }
-.pa-status .pa-status-supplement { padding-inline:10px; background:var(--pi-amber); color:var(--pi-warning); }
-.pi-assistant-page .pa-supply { background:var(--pa-light); border-color:var(--pa-border); color:var(--pa-accent); }
-.pa-status-summary { text-align:left; }
-.pa-status-progress { flex-shrink:2; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-
-/* Matter navigation */
-.pi-assistant-page .pi-main-layout.has-personal-rail .pa-rail { background:var(--pa-panel); }
-.pa-rail .pa-rail__header { padding:12px 15px; min-height:60px; -webkit-app-region:drag; }
-.pa-rail__header button { -webkit-app-region:no-drag; }
-.pa-rail .pa-rail__tabs button { color:var(--pi-secondary); }
-.pa-rail .pa-rail__tabs button[aria-selected=true] { background:var(--pa-card); color:var(--pi-ink); box-shadow:0 0 0 1px var(--pa-edge),0 2px 3px #0b284509; }
-.pa-rail .pa-rail__body { padding:12px clamp(14px,5%,23px) 28px; }
-.pa-rail .pa-matter, .pa-overview, .pa-rail .pa-files .pa-file {
-  background:var(--pa-card); border:1px solid var(--pa-edge); border-radius:15px; padding:12px 10px;
-}
-.pa-matter:focus-within, .pa-matter:hover { border-color:var(--pa-border); box-shadow:var(--pa-shadow); }
-.pa-rail .pa-matter__open { flex:1; gap:8px; }
-.pa-rail .pa-matter__open > svg { flex:none; color:var(--pa-accent); }
-.pa-matter__status { margin-left:auto; font-size:12px; white-space:nowrap; font-weight:500; color:var(--pi-secondary); }
-.pa-matter__status::before { content:''; display:inline-block; vertical-align:2px; width:6px; height:6px; background:currentColor; border-radius:50%; margin-right:5px; }
-.pa-matter__status:is([data-status=待补件],[data-status=等你答复],[data-status=待核验]) { color:var(--pi-warning); }
-.pa-matter__status[data-status=进行中] { color:var(--pa-accent); }
-.pa-matter__status[data-status=已完成] { color:var(--pia-green); }
-.pa-matter__status[data-status=需查看] { color:var(--pi-danger); }
-.pa-rail .pa-matter__progress { padding:5px 5px 3px 28px; font-size:13px; }
-.pa-rail .pa-detail__bar { margin:0 0 14px; }
-.pa-rail .pa-overview { padding:16px; }
-.pa-overview > div { display:flex; gap:10px; align-items:center; }
-.pa-overview[data-linked] { background:var(--pa-light); border-color:var(--pa-border); }
-.pa-rail .pa-overview .pa-quote { color:var(--pa-accent); padding:4px 2px; margin:10px 0 -4px; background:transparent; font-size:13px; }
-.pa-rail .pa-overview .pa-quote:hover { text-decoration:underline; }
-.pa-rail .pa-detail__section { margin:18px 3px; }
-.pa-detail__section .pa-detail__goal { margin:6px 3px 16px; font-size:14px; }
-.pa-rail .pa-detail__section h3 { margin:0 3px 8px; font-size:12px; }
-.pa-rail .pa-fold { margin:0; padding:0 6px; border-top:1px solid var(--pa-edge); }
-.pa-fold summary { padding:14px 0; cursor:pointer; color:var(--pi-secondary); }
-.pa-fold summary:hover { color:var(--pi-ink); }
-.pa-rail .pa-history .pa-report { background:none; margin:0; border-radius:0; padding:9px 4px 9px 20px; position:relative; }
-.pa-history .pa-report::before { position:absolute; left:5px; top:0; bottom:0; border-left:1px solid var(--pa-border); content:''; }
-.pa-history .pa-report::after { position:absolute; left:2px; top:16px; content:''; width:7px; height:7px; border-radius:50%; background:var(--pi-muted); }
-.pa-rail .pa-history .pa-report:is(:hover,[aria-current]) { color:var(--pa-accent); background:var(--pa-light); }
-.pa-history .pa-report[aria-current]::after { background:var(--pa-accent); box-shadow:0 0 0 3px var(--pa-border); }
-.pa-history small { display:block; margin-top:3px; }
-.pa-history .pa-report__action { display:flex; align-items:center; font-size:12px; gap:2px; }
-@container pi-personal-layout (max-width:850px) {
-  .pa-rail .pa-rail__header { padding-inline:7px; }
-  .pa-rail .pa-rail__body { padding-inline:11px; }
-  .pa-rail .pa-matter { padding-inline:6px; }
-}
 
 /* A single reading order for a result and its source, including older versions. */
 .pi-assistant-page .pi-manager-chat .pi-message-assistant[data-personal-delivery] .pi-message-body {
@@ -216,7 +165,6 @@
 .pa-figure > p { margin:0 0 9px; color:var(--pi-secondary); font-size:13px; }
 .pa-original summary { width:fit-content; font-size:13px; cursor:pointer; color:var(--pa-accent); }
 .pa-original[open] summary { margin-bottom:12px; }
-.pa-rail .pa-completed { margin-top:12px; border-top:none; border-bottom:1px solid var(--pa-edge); }
 .pa-figure button > span:last-child { display:flex; align-items:center; gap:6px; margin-left:auto; color:var(--pa-accent); }
 .pa-figure button:hover > span:last-child { text-decoration:underline; }
 .pi-assistant-page .pi-manager-chat .pia-report-links { margin-top:6px; }
@@ -225,8 +173,7 @@
 .pi-assistant-page .pi-manager-chat .pia-bunny-report-file { background:var(--pa-low); border:1px solid var(--pa-edge); border-radius:12px; }
 @media (prefers-reduced-motion:no-preference) {
   .pa-rail button, .pi-personal-sidebar .pi-nav-button, .pa-matter, .pi-manager-chat .pi-composer { transition:border-color .16s, box-shadow .16s; }
-  .pa-matter__fold svg { transition:transform .17s ease; }
-  .pa-rail__body--detail, .pi-manager-chat .pi-attachments, .pa-supply, .pa-figure > button, .pi-run-info-popover:popover-open { animation:pa-appear .2s ease-out; }
+  .pa-rail__body--detail, .pa-status-content, .pi-manager-chat .pi-attachments, .pa-supply, .pa-figure > button, .pi-run-info-popover:popover-open { animation:pa-appear .2s ease-out; }
   .pa-overview[data-linked], .pi-manager-chat .pi-task-reference[data-following] { animation:pa-link 1.28s ease-out; }
 }
 @keyframes pa-appear { from { opacity:.25; } to { opacity:1; } }

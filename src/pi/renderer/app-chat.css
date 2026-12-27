@@ -3,6 +3,8 @@
   flex: 1;
   overflow: auto;
   scroll-behavior: auto;
+  /* Conversation restores an explicit message anchor when the column reflows. */
+  overflow-anchor: none;
   scrollbar-gutter: stable;
 }
 .pi-message-column {
@@ -1639,4 +1641,59 @@
   white-space: nowrap;
   padding: 4px 6px;
   color: var(--pi-ink);
+}
+
+/* The control stays inside the message viewport, clear of the composer and rail. */
+.pi-assistant-page .pi-manager-chat .pi-jump-latest {
+  background: var(--pa-card);
+  color: var(--pa-accent);
+  box-shadow: var(--pa-shadow);
+  border-color: var(--pa-border);
+}
+.pi-assistant-page .pi-manager-chat .pi-jump-latest.has-new {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 24px);
+  height: auto;
+  min-height: 34px;
+  white-space: normal;
+  padding: 6px 13px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 500;
+}
+.pi-assistant-page .pi-manager-chat .pi-jump-latest:hover {
+  background: var(--pa-light);
+}
+.pi-assistant-page .pi-manager-chat .pi-message-user .pi-sent-chip {
+  padding: 7px 10px;
+  gap: 7px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.pi-assistant-page .pi-manager-chat .pi-message-user .pi-sent-type {
+  font-size: 10px;
+  letter-spacing: .02em;
+}
+.pi-chat-materials:empty {
+  display: none;
+}
+.pi-approval-impact {
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+}
+.pi-approval-impact > strong {
+  color: var(--pi-warning);
+}
+.pi-approval-impact p:last-child {
+  margin-bottom: 0;
+}
+.pi-manager-chat .pi-pending-body > p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }

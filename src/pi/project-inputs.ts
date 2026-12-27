@@ -166,6 +166,28 @@ export function requestedSourceFiles(input: string, goal: string, outputs: reado
   return [...required].slice(0,8).sort();
 }
 
+// A compact Chinese verb can absorb the first character of a filename.
+// Repeating the same unsegmented phrase in a tool goal is not independent
+// evidence for a shorter suffix. Ask before creating a destination or a wait.
+export function ambiguousPersonalSource(input: string, goal: string, outputs: readonly string[]) {
+  const source = input.normalize('NFC');
+  const target = goal.normalize('NFC');
+  const literal = (text: string, name: string) => {
+    for (let at = text.indexOf(name); at >= 0; at = text.indexOf(name, at + name.length)) {
+      if ((!at || !/[\p{L}\p{N}_.\/-]/u.test(text[at-1])) &&
+          !/^[\w.\/-]/u.test(text.slice(at+name.length))) return true;
+    }
+    return false;
+  };
+  return requestedSourceFiles(source,source,outputs).some(name => {
+    if (!target.includes(name)) return false;
+    const marked = literal(source,name);
+    if (!marked && /^\p{Script=Han}/u.test(name) && !literal(target,name)) return true;
+    // An explicit different path ending in the same basename is not the source.
+    return !literal(target,name) && !requestedSourceFiles(target,target,outputs).includes(name);
+  });
+}
+
 /** Metadata only. Never follow a link or read bytes while displaying a decision. */
 export function unavailableSources(workspace: string, required: readonly string[]) {
   const files = new WorkspaceFiles(workspace,{canonicalRoot:true});
@@ -188,6 +210,18 @@ export async function locateProjectInputs(
 ): Promise<string[]> {
   const missing = new Set(unavailableSources(workspace, sources).filter(name => !name.includes('/')));
   if (!missing.size) return sources;
+  const {found,complete} = await projectInputCandidates(workspace, missing, check, signal);
+  return sources.flatMap((source) => {
+    if (!missing.has(source) || !unavailableSources(workspace,[source]).length) return [source];
+    const paths = found.get(source);
+    return !complete || (paths && paths.length !== 1) ? [] : paths ?? [source];
+  });
+}
+
+/** Bounded metadata scan under the original grant. Never choose by traversal order. */
+export async function projectInputCandidates(
+  workspace: string, names: ReadonlySet<string>, check: () => void, signal: AbortSignal,
+) {
   const found = new Map<string, string[]>();
   const queue = [''];
   let budget = 4096;
@@ -211,13 +245,9 @@ export async function locateProjectInputs(
       if (item.name.startsWith('.') || !safeReadTargetPath(item.path)) continue;
       if (item.kind === 'directory') { queue.push(item.path); continue; }
       const name = item.name.normalize('NFC');
-      if (missing.has(name) && !unavailableSources(workspace,[item.path]).length)
+      if (names.has(name) && !unavailableSources(workspace,[item.path]).length)
         found.set(name,[...(found.get(name) ?? []), item.path]);
     }
   }
-  return sources.flatMap((source) => {
-    if (!missing.has(source) || !unavailableSources(workspace,[source]).length) return [source];
-    const paths = found.get(source);
-    return !complete || (paths && paths.length !== 1) ? [] : paths ?? [source];
-  });
+  return {found,complete};
 }

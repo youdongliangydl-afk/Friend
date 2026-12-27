@@ -14,7 +14,15 @@ import { shortcutLabel, type ShortcutId } from '../shortcuts';
 import type { SearchHit, Session, Snapshot } from '../shared';
 import { loadOrganization, projectName as sidebarProjectName } from './sidebar-organization';
 import { sections, searchableFields, shortcutFields, type SettingsTarget } from './SettingsPanel';
+import type { PersonalDecision } from '../personal-board-contract';
+import type { ProductMode } from './product-workspace-mode';
+import type { AssistantWorkController } from './use-assistant-work';
+import { executionLocation, personalSearchItems, workSearch, type WorkLocation } from './assistant-work-model';
 import './global-search.css';
+
+// This filter value is not a filesystem key. Never pass it to an ordinary
+// project, session selection or message-search API.
+const assistantFilter = '\0friend:assistant-work';
 
 const tabs = [
   ['all', '全部'],
@@ -36,7 +44,7 @@ type Item = {
   meta?: string;
   path?: string;
   icon: IconName;
-  action: PaletteAction;
+  action: PaletteAction | {type: 'assistantWork'; location?: WorkLocation};
 };
 const formatter = new Intl.DateTimeFormat('zh-CN', {
   month: '2-digit',
@@ -53,7 +61,7 @@ const folderOf = (key: string) =>
     .replace(/[\\/]+$/, '')
     .split(/[\\/]/)
     .pop() || key;
-const isSpecialProject = (key: string) => key === 'temporary' || key === 'assistant';
+const isSpecialProject = (key: string) => key === 'temporary' || key === 'assistant' || key === assistantFilter;
 function Match({ text, term }: { text: string; term: string }) {
   if (!term) return text;
   const pattern = new RegExp('(' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'iu');
@@ -63,6 +71,9 @@ function Match({ text, term }: { text: string; term: string }) {
 }
 interface Props {
   snapshot: Snapshot;
+  assistantWork?: AssistantWorkController;
+  mode?: ProductMode;
+  decisions?: PersonalDecision[];
   start: SearchTab;
   current?: Session;
   canBack: boolean;
@@ -70,7 +81,23 @@ interface Props {
   onPick: (action: PaletteAction) => void;
   onClose: () => void;
 }
-export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBack, canForward }: Props) {
+export function GlobalSearch(props: Props) {
+  const mode = props.mode ?? (props.snapshot.assistantId ? 'personal' : 'work');
+  // No stale query, selection or completed scan crosses modes or identities.
+  return <SearchPalette {...props} mode={mode}
+    key={JSON.stringify([mode, props.snapshot.assistantId, props.assistantWork?.ownerId])} />;
+}
+
+function SearchPalette({ snapshot, mode, assistantWork, decisions, start, current, onPick, onClose, canBack, canForward }: Props) {
+  const personal = mode === 'personal';
+  const project = !personal && assistantWork?.enabled ? assistantWork : undefined;
+  function pick(action: Item['action']) {
+    if (action.type !== 'assistantWork') return onPick(action);
+    if (project) {
+      project.open(action.location);
+      onClose();
+    }
+  }
   const [tab, setTab] = useState<SearchTab>(start);
   const [filters, setFilters] = useState(false),
     [archived, setArchived] = useState(false),
@@ -102,19 +129,20 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
   const labelOf = (key: string) =>
     key === 'temporary'
       ? '临时会话'
-      : key === 'assistant'
+      : key === 'assistant' || key === assistantFilter
         ? '个人助理'
         : sidebarProjectName(organization, key);
   const [limit, setLimit] = useState(40);
   const sessions = useMemo(
     () =>
-      snapshot.sessions
+      (personal ? [] : snapshot.sessions)
         .filter((s) => (archived || !s.archived) && (!picked.length || picked.includes(projectOf(s))))
         .sort((a, b) => b.updated - a.updated),
-    [snapshot.sessions, archived, picked],
+    [personal, snapshot.sessions, archived, picked],
   );
   const projectMap = new Map<string, number>();
-  for (const s of snapshot.sessions)
+  if (project) projectMap.set(assistantFilter, project.index?.items.length ?? 0);
+  for (const s of personal ? [] : snapshot.sessions)
     if (archived || !s.archived) {
       const p = projectOf(s);
       projectMap.set(p, (projectMap.get(p) ?? 0) + 1);
@@ -151,11 +179,11 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
     (p) =>
       !projectNeedle || [labelOf(p), folderOf(p), p].some((v) => v.toLowerCase().includes(projectNeedle)),
   );
-  const source = tab === 'all' || tab === 'chat';
+  const source = !personal && (tab === 'all' || tab === 'chat');
   const hasProjectFilter = picked.length > 0;
   // The main process reads a short batch of ids. Each completed batch is available immediately,
   // and a newer keystroke cancels all further batches for the previous search.
-  const ids = source && term ? JSON.stringify(sessions.map((s) => s.id)) : '';
+  const ids = source && term && sessions.length ? JSON.stringify(sessions.map((s) => s.id)) : '';
   const key = JSON.stringify([term, ids, retry]);
   useEffect(() => {
     if (!ids) return;
@@ -196,11 +224,11 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
   useEffect(() => {
     setPicked((prev) => {
       const next = prev.filter((p) =>
-        snapshot.sessions.some((s) => (archived || !s.archived) && projectOf(s) === p),
+        p === assistantFilter ? !!project : snapshot.sessions.some((s) => (archived || !s.archived) && projectOf(s) === p),
       );
       return next.length === prev.length ? prev : next;
     });
-  }, [snapshot.sessions, archived]);
+  }, [snapshot.sessions, archived, !!project]);
   useLayoutEffect(() => {
     if (projectOpen) projectSearch.current?.focus();
   }, [projectOpen]);
@@ -235,11 +263,11 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
       meta: id === 'schedule' ? undefined : shortcutLabel(id, prefs),
     });
   }
-  if (tab === 'all' && !hasProjectFilter) {
+  if (!personal && tab === 'all' && !hasProjectFilter) {
     command('推荐', 'newTask', '新建任务', 'plus', '新建会话');
     command('推荐', 'project', '打开项目文件夹', 'folder', '打开目录');
     command('推荐', 'settings', '打开设置', 'settings', '偏好');
-    if (prefs.assistantEnabled) command('推荐', 'assistant', '个人助理', 'smart', '个人助理 事项');
+    if (prefs.assistantEnabled) command('推荐', 'assistant', '切换到个人助理', 'smart', '个人助理 事项');
     command('导航', 'schedule', '定时任务', 'schedule', '计划 日程');
     if (canBack) command('导航', 'back', '后退', 'back');
     if (canForward) command('导航', 'forward', '前进', 'forward');
@@ -248,7 +276,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
       command('导航', 'nextTask', '下一个任务', 'forward');
     }
     if (current) command('导航', 'find', '当前会话中查找', 'search', '搜索 消息');
-    if (current && current.kind !== 'assistant') {
+    if (!project?.target && current && current.kind !== 'assistant') {
       if (current.kind === 'chat' && !current.isChild && !current.archived)
         command('面板', 'sideChat', '新建侧边对话', 'chat', '分支');
       command('面板', 'openFile', '打开文件面板', 'file');
@@ -302,7 +330,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
       }
     }
   }
-  if (tab === 'plugin' || (tab === 'all' && term && !hasProjectFilter)) {
+  if (!personal && (tab === 'plugin' || (tab === 'all' && term && !hasProjectFilter))) {
     for (const name of snapshot.settings.resources?.skills ?? []) {
       const desc = snapshot.settings.pluginCatalog?.skills.find((v) => v.name === name)?.description;
       if (matches(name, desc, '技能 Skill'))
@@ -408,32 +436,47 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
         (a, b) =>
           Number(!matches(a.title)) - Number(!matches(b.title)) || Number(!a.detail) - Number(!b.detail),
       );
-    if (tab === 'all' && term) {
-      const associated = new Set(sessions.map((s) => taskBySession.get(s.id)?.matterId));
-      for (const m of snapshot.matters ?? []) {
-        if (
-          hasProjectFilter &&
-          !picked.includes('assistant') &&
-          !m.projects.some((project) => picked.includes(project)) &&
-          !associated.has(m.id)
-        )
-          continue;
-        if (matches(m.title, m.goal, ...m.references.map((r) => r.name)))
-          matters.push({
-            id: 'matter:' + m.id,
-            title: m.title,
-            group: '助理事项',
-            detail: m.goal,
-            icon: 'smart',
-            meta: '个人助理',
-            action: { type: 'matter', id: m.id },
-          });
+  }
+  if (personal) {
+    // Match only visible matter labels. No worker title, message, raw task
+    // summary, project name, or assignment ID participates in this result.
+    for (const { id, title, status } of personalSearchItems(snapshot, term, decisions)) {
+      matters.push({
+        id, group: '我的事项', title, icon: 'plan',
+        meta: status, action: { type: 'matter', id },
+      });
+    }
+  }
+  if (project && (!hasProjectFilter || picked.includes(assistantFilter))) {
+    const { index } = project;
+    if ((tab === 'all' || tab === 'project') && matches('个人助理')) {
+      projectsFound.unshift({
+        id: 'assistant-work', group: '项目', title: '个人助理', icon: 'folder',
+        meta: index ? index.items.length + ' 个事项 · 仅查看' : '仅查看',
+        action: { type: 'assistantWork' },
+      });
+    }
+    if (source && index) {
+      const recent = new Map(project.recents.map((entry, i) => [entry.sessionId, i]));
+      const links = workSearch(index, term);
+      if (!term) links.sort((a, b) =>
+        (recent.get(a.execution.sessionId) ?? recent.size) - (recent.get(b.execution.sessionId) ?? recent.size));
+      for (const { item, execution, file } of links) {
+        if (!term && !hasProjectFilter && !recent.has(execution.sessionId)) continue;
+        matters.push({
+          id: 'assistant-execution:' + execution.sessionId, group: '个人助理 · ' + (term || hasProjectFilter ? '执行会话' : '最近查看'),
+          title: item.title === execution.title ? item.title : item.title + ' · ' + execution.title,
+          icon: 'chat', detail: file, meta: execution.statusLabel + ' · ' + dateOf(execution.updated),
+          action: { type: 'assistantWork', location: executionLocation(item, execution) },
+        });
       }
     }
   }
-  const all = term
-    ? [...conversations, ...matters, ...projectsFound, ...actions, ...settings, ...plugins]
-    : [...actions, ...projectsFound, ...plugins, ...conversations];
+  const all = personal ? matters : term === '个人助理' && project
+    ? [...projectsFound, ...matters, ...conversations, ...actions, ...settings, ...plugins]
+    : term
+    ? [...matters, ...conversations, ...projectsFound, ...actions, ...settings, ...plugins]
+    : [...actions, ...projectsFound, ...matters, ...plugins, ...conversations];
   const visible = all.slice(0, limit);
   const index = Math.max(
     0,
@@ -464,7 +507,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
     setArchived(value);
     if (!value)
       setPicked((prev) =>
-        prev.filter((p) => snapshot.sessions.some((s) => !s.archived && projectOf(s) === p)),
+        prev.filter((p) => p === assistantFilter ? !!project : snapshot.sessions.some((s) => !s.archived && projectOf(s) === p)),
       );
   };
   const toggleProject = (p: string, on: boolean) => {
@@ -569,7 +612,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
           move(index + (e.key === 'ArrowDown' ? 1 : -1));
         } else if (e.key === 'Enter' && selected) {
           e.preventDefault();
-          onPick(selected.action);
+          pick(selected.action);
         }
       }}
     >
@@ -577,10 +620,10 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
         <Icon name="search" size={19} />
         <input
           ref={input}
-          aria-label="搜索会话"
+          aria-label={personal ? '搜索事项' : '搜索会话'}
           aria-controls="pg-list"
           aria-activedescendant={selected ? 'pg-' + index : undefined}
-          placeholder="搜索对话、插件、技能或执行命令"
+          placeholder={personal ? '搜索事项' : '搜索项目、对话、任务或执行命令'}
           autoComplete="off"
           maxLength={200}
           value={query}
@@ -601,7 +644,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
           <kbd>Esc</kbd>
         </button>
       </div>
-      <div className="pg-categories">
+      {!personal && <div className="pg-categories">
         <div role="tablist" aria-label="搜索分类">
           {tabs.map(([id, label]) => (
             <button role="tab" aria-selected={id === tab} key={id} onClick={() => changeTab(id)}>
@@ -621,8 +664,8 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
             <span>筛选{filterCount > 0 ? ' · ' + filterCount : ''}</span>
           </button>
         )}
-      </div>
-      {filters && (
+      </div>}
+      {!personal && filters && (
         <div className="pg-fields">
           <div className="pg-fields-row">
             <div className="pg-project-control">
@@ -727,7 +770,7 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
           )}
         </div>
       )}
-      {tab !== 'plugin' && (picked.length > 0 || archived) && (
+      {!personal && tab !== 'plugin' && (picked.length > 0 || archived) && (
         <div className="pg-active-filters" role="group" aria-label="当前筛选条件">
           {archived && (
             <span className="pg-chip" title="包含归档">
@@ -781,7 +824,8 @@ export function GlobalSearch({ snapshot, start, current, onPick, onClose, canBac
               className="pg-item"
               title={item.path}
               onMouseMove={() => setCursor(item.id)}
-              onClick={() => onPick(item.action)}
+              data-assistant-result={item.action.type === 'assistantWork' ? 'true' : undefined}
+              onClick={() => pick(item.action)}
             >
               <Icon name={item.icon} size={17} />
               <span className="pg-content">

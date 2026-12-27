@@ -45,6 +45,7 @@ import { LocalDeskService } from './local-desk-service';
 import { LocalReviewStore } from './local-review-store';
 import { localDeliveryActivity } from './mac-delivery';
 import { PersonalBoardService } from './personal-board-service';
+import { AssistantWorkAccess, assertAssignmentRead, ordinarySearchAllowed } from './assistant-work-access';
 import { PersonalDecisionService } from './personal-decision-service';
 import { ProjectFollowupService, type FollowupDecision } from './project-followup-service';
 import { ProjectCandidateService } from './project-candidate-service';
@@ -1050,6 +1051,14 @@ function register() {
   coordinator.manager.setProjectDecisionService(personalDecisions);
   coordinator.manager.setMacDeliveryDecisions(personalDecisions);
   projectFollowup.wake();
+  const archiveText = (id: string, version: string, path: string) => {
+    const archived = readArchivedDelivery(host.catalog.db, userSession(id), version);
+    if (!archived || archived.path !== path) throw Error('未找到对应交付归档。');
+    if (/\.(pdf|png|jpe?g|gif|bmp|webp|xlsx)$/i.test(path)) return;
+    const text = new TextDecoder('utf-8',{fatal:true}).decode(archived.bytes);
+    if (text.includes('\0')) throw Error('该文件不支持文字预览。');
+    return { text:text.slice(0,48000), truncated:text.length > 48000 };
+  };
   const personalBoard: PersonalBoardService = new PersonalBoardService(reviewStore, {
     candidates: (link, matterId, runId) => candidates.forExecution(link, messages =>
       coordinator.manager.candidateMessages(link, matterId, runId, messages)),
@@ -1059,18 +1068,11 @@ function register() {
     },
     snapshot: () => coordinator.snapshot(),
     enabled: () => !closing && coordinator.assistantEnabled,
-    messages: (sessionId) => host.view(sessionId).messages,
+    messages: (sessionId) => host.view(userSession(sessionId)).messages,
     checkWorkProject: (task) => task.workspace !== root && !task.workspace.startsWith(root + '/') &&
-      coordinator.manager.projectParticipationCurrent(task.id),
+      coordinator.manager.workProjectReadable(task.id),
     reports: (owner) => coordinator.manager.personalFeedback(host.catalog.get(owner))?.reports ?? [],
-    archiveText: (id,version,path) => {
-      const archived = readArchivedDelivery(host.catalog.db,id,version);
-      if (!archived || archived.path !== path) throw Error('未找到对应交付归档。');
-      if (/\.(pdf|png|jpe?g|gif|bmp|webp|xlsx)$/i.test(path)) return;
-      const text = new TextDecoder('utf-8',{fatal:true}).decode(archived.bytes);
-      if (text.includes('\0')) throw Error('该文件不支持文字预览。');
-      return { text:text.slice(0,48000), truncated:text.length > 48000 };
-    },
+    archiveText,
     activities: (owner,itemId) => {
       const operation = {
         preparing:'正在核对窗口', active:'正在使用前台', waiting:'已让出前台，等待空闲',
@@ -1156,6 +1158,26 @@ function register() {
     assertCurrentDesk();
     return coordinator.manager.reworkDelivery(request);
   });
+  const profileDirectoryIdentity = statSync(root, { bigint: true });
+  const assistantWork = new AssistantWorkAccess({
+    catalogScope: profileDirectoryIdentity.dev + ':' + profileDirectoryIdentity.ino,
+    snapshot: () => {
+      assertCurrentDesk();
+      const state = coordinator.snapshot();
+      return { ...state, workExecutions: personalBoard.workExecutions(state) };
+    },
+    readable: taskId => coordinator.manager.workProjectReadable(taskId),
+    temporaryMatters: ownerId => new Set(personalBoard.handle({ op: 'list', ownerId }).items
+      .filter(item => item.executionCount > 0).map(item => item.id)),
+    reports: owner => coordinator.manager.personalFeedback(host.catalog.get(owner))?.reports ?? [],
+    messages: id => host.view(userSession(id)).messages,
+    deliveryView: ref => coordinator.manager.deliveryView(ref),
+    archiveText: (id, version, path) => {
+      personalBoard.assertCurrentArchive(id, version);
+      return archiveText(id, version, path);
+    },
+  });
+  on('assistantWork', (request: unknown) => assistantWork.handle(request));
   on('personalTasks', (request: unknown) => personalBoard.handle(request));
   on('personalCollaboration', (request: unknown) => collaboration.handle(request));
   on('spaceRecords', async (arg: unknown) => {
@@ -1267,7 +1289,7 @@ function register() {
   on('retryCheckpoint', (id:string,entryId:string,paths:string[])=>host.retryCheckpoint(userSession(id),entryId,paths));
   // A stale window can retain a session id after its Work token has been revoked.
   // Apply the same live owner and ancestor checks even to read-only entry points.
-  function userSession(id: string) {
+  function userSession(id: string, purpose?: 'search') {
     let session = host.catalog.get(id);
     const seen = new Set<string>();
     for (;;) {
@@ -1275,6 +1297,9 @@ function register() {
       seen.add(session.id);
       if (session.projectDiagnosis) throw Error('请在主动跟进记录中查看排查依据。');
       coordinator.assertSessionEnabled(session);
+      if (purpose === 'search' && !ordinarySearchAllowed(session, session.id !== id))
+        throw Error('此会话不能通过普通搜索访问。');
+      assertAssignmentRead(session, coordinator.manager);
       if (!session.parentId || !host.catalog.sessions.has(session.parentId)) return id;
       session = host.catalog.get(session.parentId);
     }
@@ -1301,7 +1326,7 @@ function register() {
     return coordinator.agents.waits.peek(input);
   });
   on('trajectory', (id: string) => host.trajectory(userSession(id)));
-  on('searchMessages', (query: string, ids: string[]) => searchMessages(query, ids, (id) => host.view(userSession(id))));
+  on('searchMessages', (query: string, ids: string[]) => searchMessages(query, ids, (id) => host.view(userSession(id, 'search'))));
   const wallpapers = createWallpaperService(root, nativeImage, async () => {
     const result = await dialog.showOpenDialog(win!, {
       title: '选择壁纸',
@@ -1429,7 +1454,7 @@ function register() {
   let deliveryTemp: string | undefined;
   function materializeDeliveryArchive(id: string, version: string) {
     personalBoard.assertCurrentArchive(id,version);
-    const archive = readArchivedDelivery(host.catalog.db, id, version);
+    const archive = readArchivedDelivery(host.catalog.db, userSession(id), version);
     if (!archive) throw Error('未找到对应会话的交付归档。');
     const name = openableArchivedDelivery(archive);
     if (!deliveryTemp) {

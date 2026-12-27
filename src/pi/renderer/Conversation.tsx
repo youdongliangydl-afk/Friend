@@ -12,6 +12,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -42,8 +43,12 @@ import {
   isPriorWorkspaceMessage,
 } from './workbench-diff-model';
 import { MessageQuoteCard } from './MessageQuoteCard';
+import { quoteMessage, resolveQuote } from '../message-quote';
 import { PersonalDeliveryReceipt, ReviewNotes } from './PersonalDeliveryReceipt';
-import type { PersonalDeliveryPresentation } from './personal-delivery-report';
+import { personalReportMessage, type PersonalDeliveryPresentation } from './personal-delivery-report';
+import { ApprovalImpact, approvalLabels } from './ApprovalImpact';
+import { reconcileReading, unreadReplies, type ConversationReading, type ReadingChange } from './conversation-reading';
+export type { ConversationReading } from './conversation-reading';
 import type { ReceiptCard } from './assistant-desk';
 import { FeedbackButtons, ReactionBadges, ReactionPicker } from './MessageReactions';
 import { QuestionCountdown } from './QuestionCountdown';
@@ -72,6 +77,7 @@ const DeliverySession = createContext<{
   id: string;
   workspace: string;
   canRetryCheckpoint: boolean;
+  personal?: boolean;
   onDraft?: (request: string) => void;
   onTrace?: (id: string) => void;
 }>({ id: '', workspace: '', canRetryCheckpoint: false });
@@ -1080,6 +1086,7 @@ function SentMaterial({ material }: { material: NonNullable<Message['materials']
 }
 function ChatMessage({
   plainTextInput,
+  reportSource,
   reference,
   message,
   reactionMode,
@@ -1101,6 +1108,7 @@ function ChatMessage({
   reactionMode?: 'assistant' | 'feedback';
   reactions?: string[];
   reference?: ReactNode;
+  reportSource?: Message;
   plainTextInput?: boolean;
   allowSideFork?: boolean;
   renderMention?: (message: Message, part: string) => ReactNode;
@@ -1115,12 +1123,13 @@ function ChatMessage({
   openFile: (path: string, messageId?: string) => void;
   openUrl: (url: string) => void;
 }) {
-  const { id: sessionId } = useContext(DeliverySession);
+  const { id: sessionId, personal } = useContext(DeliverySession);
   const priorWorkspace = isPriorWorkspaceMessage(message);
   const body = useRef<HTMLDivElement>(null);
   const [reacting, setReacting] = useState(false);
   const reactionInFlight = useRef(false);
   const [reactionError, setReactionError] = useState('');
+  const [quoteError, setQuoteError] = useState('');
   const [retrying, setRetrying] = useState<'retry' | 'withoutImages' | 'withoutReadImage'>();
   const [confirming, setConfirming] = useState<'withoutImages' | 'withoutReadImage'>();
   const [retryError, setRetryError] = useState('');
@@ -1203,6 +1212,23 @@ function ChatMessage({
       ? sel.toString()
       : message.text;
   }
+  function requestQuote() {
+    const text = selectedOrText();
+    // A delivery can combine several public fragments. The host accepts only
+    // verifiable excerpts from one original message. Never substitute its raw
+    // text (which can contain internal titles) or disturb the draft on failure.
+    if (reportSource) {
+      try {
+        resolveQuote(quoteMessage(message, text), [reportSource]);
+      } catch {
+        setQuoteError('请选择汇报中的一段原文再引用。');
+        return;
+      }
+      setQuoteError('');
+    }
+    quote(message, text);
+  }
+  const author = personal && message.role === 'assistant' ? '个人助理' : messageAuthor(message);
   const markdownLinks = {
     renderText: renderMention ? (part: string) => renderMention(message, part) : undefined,
     onOpenUrl: openUrl,
@@ -1223,9 +1249,9 @@ function ChatMessage({
       data-message-id={message.id}
       data-personal-delivery={message.personalDelivery?.id === message.id || undefined}
     >
-      {messageAuthor(message) && (
-        <div className="pi-message-author" title={'本条回复由 ' + messageAuthor(message) + ' 作出'}>
-          {messageAuthor(message)}
+      {author && (
+        <div className="pi-message-author" title={'本条回复由 ' + author + ' 作出'}>
+          {author}
         </div>
       )}
       {message.role === 'assistant' && message.error && (
@@ -1425,6 +1451,7 @@ function ChatMessage({
           {reactionError}
         </small>
       )}
+      {quoteError && <small role="status">{quoteError}</small>}
       {!editing && (
         <div
           className={'pi-message-actions' + (reactionMode === 'assistant' ? '' : ' pi-message-toolbar')}
@@ -1446,7 +1473,7 @@ function ChatMessage({
                 <button
                   title="引用消息或选中的文本"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => quote(message, selectedOrText())}
+                  onClick={requestQuote}
                 >
                   <Icon name="reply" size={14} />
                   引用
@@ -1503,7 +1530,7 @@ function ChatMessage({
                   aria-label="引用"
                   title="引用"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => quote(message, selectedOrText())}
+                  onClick={requestQuote}
                 >
                   <Icon name="reply" size={15} />
                 </button>
@@ -1556,7 +1583,7 @@ function ChatMessage({
                   aria-label="引用"
                   title="引用"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => quote(message, selectedOrText())}
+                  onClick={requestQuote}
                 >
                   <Icon name="reply" size={15} />
                 </button>
@@ -1715,6 +1742,7 @@ function ToolTrace({
     syncAllOpen();
   };
   const ordinary = view.session.kind === 'chat';
+  const { personal } = useContext(DeliverySession);
   const pending = active && view.pending.find((item) => item.callId && item.callId === active.callId);
   const running = messages.filter((message) => message.running).length;
   const last = messages.at(-1);
@@ -1747,10 +1775,10 @@ function ToolTrace({
     ? (waiting ? toolName(active.tool) : '') + (target ? (waiting ? ' · ' : '') + target : '')
     : live && last ? '最近 · ' + toolName(last.tool) + ' ' + toolStatus(last)
     : messages.length === 1 && !failures ? toolName(last?.tool) : overview;
-  const children = onSelectSession ? delegatedReceipts(messages, view.session.id, sessions) : [];
+  const children = !personal && onSelectSession ? delegatedReceipts(messages, view.session.id, sessions) : [];
   return (
-    <section className="pi-tool-trace pi-execution-trace" data-ordinary={ordinary}>
-      <details className="pi-tool-trace-collapse" open={initiallyOpen}>
+    <section className={personal ? 'pi-chat-materials' : 'pi-tool-trace pi-execution-trace'} data-ordinary={ordinary}>
+      {!personal && <details className="pi-tool-trace-collapse" open={initiallyOpen}>
         <summary>
           <span className="pi-trace-heading">
             {(live || active) && (
@@ -1817,7 +1845,7 @@ function ToolTrace({
             </div>
           </details>
         </div>
-      </details>
+      </details>}
       {view.session.kind === 'task' && messages.filter(m => !m.running && !m.priorWorkspace &&
         m.projectChange?.recoveryRecord && m.projectChange.totalChanges > 0 &&
         ['conflict', 'retained'].includes(m.projectChange.status)).map(m => (
@@ -1839,7 +1867,7 @@ function ToolTrace({
         ) : m.widget ? (
           <LivingCard key={m.id} spec={m.widget} review={m.widgetReview} sessionId={view.session.id} messageId={m.id} onDraft={onDraft} onEdit={(selection) => onQuote(m, selection)} />
         ) : <p key={m.id}>{m.text}</p>)}
-      {live && <LivePlan messages={messages} />}
+      {!personal && live && <LivePlan messages={messages} />}
       {messages.some((m) => m.resultStatus === 'empty' && (m.searchAttempts?.length ?? 0) < 2) && (
         <small className="pi-net-notice">本轮有检索未命中结果</small>
       )}
@@ -1887,7 +1915,7 @@ function ToolTrace({
           )}
         </Fragment>
       ))}
-      {onSelectSession &&
+      {!personal && onSelectSession &&
         (view.session.kind === 'chat' ? (
           <DelegatedTaskGroup
             receipts={children}
@@ -1926,6 +1954,7 @@ export function Conversation({
   expandTools,
   view,
   personalMainChat,
+  readingMemory,
   onQuote,
   onFork,
   onRewind,
@@ -1954,6 +1983,7 @@ export function Conversation({
   expandTools?: boolean;
   view: View;
   personalMainChat?: boolean;
+  readingMemory?: { current: ConversationReading | undefined };
   plainTextInput?: boolean;
   onQuote: (message: Message, text: string) => void;
   onFork?: (message: Message, side: boolean) => void;
@@ -1979,17 +2009,13 @@ export function Conversation({
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const nearBottom = useRef(true);
-  const readingLatest = useRef(true);
   const lastJumpWasUp = useRef(false);
-  const activeSession = useRef(view.session.id);
-  const skipFollow = useRef<string | null>(null);
-  const hasNewContent = useRef(false);
-  const positions = useRef(
-    new Map<string, { top: number; latest: boolean; unread: boolean; anchor?: string; offset: number }>(),
-  );
+  const gesture = useRef(false);
+  const hidden = useRef(false);
+  const positions = useRef(new Map<string, ConversationReading>());
   const [scrolledAway, setScrolledAway] = useState(false);
   const [newContent, flagNew] = useState(false);
+  const [unread, setUnread] = useState(0);
   const [longAnswer, setLongAnswer] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
   const newest = view.messages.at(-1);
@@ -2049,7 +2075,12 @@ export function Conversation({
       ? lastUser
       : undefined;
   const awaitingRetry = !!session.quota || isBusy(view);
-  const groups = useMemo(() => timeline(view.messages, awaitingRetry), [view.messages, awaitingRetry]);
+  const groups = useMemo(() => timeline(view.messages, awaitingRetry).filter(group =>
+    !(group.kind === 'message' && group.message.role === 'assistant' && reportReceipts &&
+      group.message.personalDelivery?.id === group.message.id && !reportReceipts.has(group.message.id))),
+  [view.messages, awaitingRetry, reportReceipts]);
+  const replies = useMemo(() => groups.flatMap(group =>
+    group.kind === 'message' && group.message.role === 'assistant' ? [group.message] : []), [groups]);
   const recovered = useMemo(() => recoveredWaitSteps(view), [view]);
   const traceUnderway =
     view.session.status !== 'starting' &&
@@ -2096,153 +2127,86 @@ export function Conversation({
     const last = replies.item(replies.length - 1);
     setLongAnswer(!!last && last.offsetHeight > outer.clientHeight * 0.9);
   }
-  function flagContent(value: boolean) {
-    hasNewContent.current = value;
-    const saved = positions.current.get(activeSession.current);
-    if (saved) saved.unread = value;
-    flagNew(value);
+  function position() {
+    return readingMemory ? readingMemory.current : positions.current.get(session.id);
   }
-  function rememberPosition(outer: HTMLDivElement) {
-    const top = outer.getBoundingClientRect().top;
-    const anchor = readingLatest.current ? undefined : Array.from(outer.querySelectorAll<HTMLElement>('[data-message-id]')).find(
-      (node) => node.getBoundingClientRect().bottom > top,
-    );
-    if (positions.current.size >= 80 && !positions.current.has(activeSession.current)) {
-      const oldest=positions.current.keys().next().value;
-      if (oldest) positions.current.delete(oldest);
-    }
-    positions.current.set(activeSession.current, {
-      top: outer.scrollTop,
-      latest: readingLatest.current,
-      unread: hasNewContent.current,
-      anchor: anchor?.dataset.messageId ?? '',
-      offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
-    });
-  }
-  function restorePosition(
-    outer: HTMLDivElement,
-    position?: { top: number; anchor?: string; offset: number },
-  ) {
-    if (!position) {
-      outer.scrollTop = outer.scrollHeight;
+  function syncPosition(outer: HTMLDivElement, change: ReadingChange, saved = position()) {
+    if (outer !== scroll.current) return;
+    if (!outer.clientHeight) {
+      hidden.current = true;
       return;
     }
-    const anchor = position.anchor
-      ? outer.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(position.anchor)}"]`)
-      : null;
-    outer.scrollTop = anchor
-      ? outer.scrollTop + anchor.getBoundingClientRect().top - outer.getBoundingClientRect().top - position.offset
-      : position.top;
-  }
-  function syncPosition(outer: HTMLDivElement) {
-    if (!outer.clientHeight) return;
-    const remaining = outer.scrollHeight - outer.scrollTop - outer.clientHeight;
-    readingLatest.current = remaining < 3;
-    nearBottom.current = remaining < 16;
-    if (readingLatest.current) flagContent(false);
-    setScrolledAway(!nearBottom.current);
+    if (hidden.current && (change === 'layout' || change === 'scroll')) change = 'restore';
+    hidden.current = false;
+    const next = reconcileReading(outer, session.id, saved, change, replies.at(-1), gesture.current);
+    if (!next) return;
+    if (change !== 'layout' || saved?.top !== next.top) gesture.current = false;
+    if (readingMemory) readingMemory.current = next;
+    else {
+      const cache = positions.current;
+      if (cache.size >= 80 && !cache.has(session.id)) cache.delete(cache.keys().next().value!);
+      cache.set(session.id, next);
+    }
+    if (next.latest || change === 'restore') flagNew(false);
+    setUnread(unreadReplies(next, replies, !!view.delta));
+    setScrolledAway(!next.latest);
     measure(outer);
-    rememberPosition(outer);
   }
   useLayoutEffect(() => {
-    const previous = positions.current.get(activeSession.current);
-    if (previous) previous.unread = hasNewContent.current;
-    const saved = positions.current.get(view.session.id);
-    activeSession.current = view.session.id;
-    skipFollow.current = view.session.id;
-    readingLatest.current = saved?.latest ?? true;
-    nearBottom.current = readingLatest.current;
-    lastJumpWasUp.current = false;
-    flagContent(saved?.unread ?? false);
-    setScrolledAway(!!saved && !saved.latest);
-    const outer = scroll.current;
-    if (outer) {
-      restorePosition(outer, saved?.latest ? undefined : saved);
-      syncPosition(outer);
-    }
-  }, [view.session.id]);
+    gesture.current = lastJumpWasUp.current = false;
+    if (scroll.current) syncPosition(scroll.current, 'restore');
+  }, [session.id, readingMemory]);
+  useLayoutEffect(() => {
+    if (scroll.current) syncPosition(scroll.current, 'layout');
+  }, [groups, submitting?.id, view.delta, session.status]);
+  const onLayout = useEffectEvent((outer: HTMLDivElement, added = false) => {
+    syncPosition(outer, 'layout');
+    if (added && !position()?.latest) flagNew(true);
+  });
+  const onNavigate = useEffectEvent((outer: HTMLDivElement) => syncPosition(outer, 'navigate'));
   useLayoutEffect(() => {
     const outer = scroll.current;
     if (!outer) return;
-    if (skipFollow.current === view.session.id) {
-      skipFollow.current = null;
-      return;
-    }
-    if (newest?.role==='user' || submitting?.id) readingLatest.current=true;
-    if (!readingLatest.current) flagContent(true);
-    if (!outer.clientHeight) return;
-    if (readingLatest.current) outer.scrollTop = outer.scrollHeight;
-    syncPosition(outer);
-  }, [
-    newest?.id,
-    submitting?.id,
-    newest?.text,
-    newest?.running,
-    newest?.error,
-    view.delta,
-    view.session.status,
-    view.session.id,
-  ]);
-  useLayoutEffect(() => {
-    const outer = scroll.current;
-    if (!outer) return;
-    let wasHidden = !outer.clientHeight;
-
-    // Native details can shrink the conversation and receive the next stream
-    // update before the resize observer runs. Resume following only at the end.
-    const onDisclosure = (e: Event) => {
-      if (e.target instanceof HTMLDetailsElement && !e.target.open && outer.clientHeight &&
-          outer.scrollHeight - outer.clientHeight - outer.scrollTop < 3) syncPosition(outer);
-    };
-    outer.addEventListener('toggle', onDisclosure, true);
     const slot = column.current?.querySelector<HTMLElement>('.pi-next-step-slot');
     let slotHeight = slot?.clientHeight ?? 0;
     const resize = new ResizeObserver(() => {
-      if (!outer.clientHeight) {
-        wasHidden = true;
-        return;
-      }
-      // Follow only at the actual end; a nearby reader is still reading history.
       const height = slot?.clientHeight ?? 0;
-      const added = height > slotHeight;
-
+      onLayout(outer, !hidden.current && height > slotHeight);
       slotHeight = height;
-      if (outer.scrollHeight <= outer.clientHeight + 1) {
-        readingLatest.current = nearBottom.current = true;
-        setScrolledAway(false);
-        flagContent(false);
-      } else if (readingLatest.current) {
-        outer.scrollTop = outer.scrollHeight;
-      } else if (wasHidden) {
-        restorePosition(outer, positions.current.get(activeSession.current));
-      } else if (added) {
-        flagContent(true);
-        setScrolledAway(true);
-      }
-      wasHidden = false;
-      syncPosition(outer);
     });
     resize.observe(outer);
     if (column.current) resize.observe(column.current);
     if (slot) resize.observe(slot);
+    const navigate = () => onNavigate(outer);
+    const disclosure = (e: Event) => {
+      if (e.target instanceof HTMLDetailsElement && !e.target.open &&
+          outer.scrollHeight - outer.clientHeight - outer.scrollTop < 2) navigate();
+    };
+    outer.addEventListener('toggle', disclosure, true);
+    outer.addEventListener('pi-quote-located', navigate);
     return () => {
-      outer.removeEventListener('toggle', onDisclosure, true);
+      outer.removeEventListener('toggle', disclosure, true);
+      outer.removeEventListener('pi-quote-located', navigate);
       resize.disconnect();
     };
-  }, [view.session.id, !!view.messages.length, !!view.delta]);
+  }, [session.id, !!view.messages.length, !!view.delta, session.status]);
   function jumpTo(outer: HTMLDivElement, node?: Element) {
-    readingLatest.current = false;
-    nearBottom.current = false;
     outer.scrollTop = node
       ? outer.scrollTop + node.getBoundingClientRect().top - outer.getBoundingClientRect().top - 14
       : 0;
-    syncPosition(outer);
+    syncPosition(outer, 'navigate');
   }
+  const reportReturn = useRef<ConversationReading | undefined>(undefined);
   const lastReportJump = useRef<typeof reportJump>(undefined);
   useLayoutEffect(() => {
     const outer = scroll.current;
-    if (!outer || !reportJump || !personalMainChat || reportJump.owner !== view.session.id ||
-        lastReportJump.current === reportJump) return;
+    if (!reportJump) {
+      if (outer && personalMainChat && reportReturn.current?.sessionId === session.id)
+        syncPosition(outer, 'restore', reportReturn.current);
+      lastReportJump.current = reportReturn.current = undefined;
+      return;
+    }
+    if (!outer || !personalMainChat || reportJump.owner !== session.id || lastReportJump.current === reportJump) return;
     const { id } = reportJump;
     const message = view.messages.find((m) => m.id === id &&
       (m.personalDelivery?.id === id || m.localDeliveryReport?.id === id || (m.role === 'assistant' && reportReceipts?.has(id))));
@@ -2251,10 +2215,12 @@ export function Conversation({
       onReportMissing?.();
       return;
     }
+    reportReturn.current ??= position();
     lastReportJump.current = reportJump;
     // Use the same synchronous reader anchor as the turn rail. A smooth outer
     // scroll can race the initial resize observer and bring us back to the end.
     jumpTo(outer, node);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     node.animate?.([
       { outline: '2px solid #2988e3', outlineOffset: '4px' },
       { outline: '2px solid #2988e3', outlineOffset: '4px', offset: 0.75 },
@@ -2266,6 +2232,8 @@ export function Conversation({
     const node = outer?.querySelector('#msg-' + CSS.escape(id));
     if (outer && node) jumpTo(outer, node);
   }
+  const hasNews = scrolledAway && (unread > 0 || newContent);
+  const news = unread ? unread + ' 条新消息' : '有新内容';
   // A compaction record can outlast its turn. Personal's trace records automatic
   // compactions, and its chat shows the result of an explicit compression command.
   const compaction = personalMainChat && view.compaction?.reason !== 'manual' ? undefined : view.compaction;
@@ -2280,6 +2248,7 @@ export function Conversation({
       onTrace,
       onDraft,
       id:session.id,
+      personal: personalMainChat,
       workspace:session.workspace,
       canRetryCheckpoint:session.kind==='chat' && !session.managed && !session.takeover &&
         !session.archived && !session.taskId && !session.isChild && session.agentMode==='ptc' &&
@@ -2293,7 +2262,23 @@ export function Conversation({
           role="region"
           aria-label="会话消息"
           tabIndex={0}
-          onScroll={(e) => syncPosition(e.currentTarget)}
+          onWheel={(e) => {
+            const outer = e.currentTarget;
+            gesture.current = !e.ctrlKey && (e.deltaY < 0 ? outer.scrollTop > 0 :
+              e.deltaY > 0 && outer.scrollTop + outer.clientHeight < outer.scrollHeight);
+          }}
+          onTouchMove={() => { gesture.current = true; }}
+          onPointerDown={(e) => { if (e.target === e.currentTarget) gesture.current = true; }}
+          onPointerUp={() => { gesture.current = false; }}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && ['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', ' '].includes(e.key))
+              gesture.current = true;
+          }}
+          onScroll={(e) => syncPosition(e.currentTarget, 'scroll')}
+          onScrollEnd={() => { gesture.current = false; }}
+          onLoadCapture={(e) => {
+            if (e.target instanceof HTMLImageElement) syncPosition(e.currentTarget, 'layout');
+          }}
         >
           {empty ? (
             <div className="pi-empty pi-chat-empty">
@@ -2352,19 +2337,20 @@ export function Conversation({
                   />
                 ) : group.kind === 'turn-end' ? (
                   turnSummary(group.turnId)
-                ) : group.message.role === 'assistant' && reportReceipts &&
-                    group.message.personalDelivery?.id === group.message.id &&
-                    !reportReceipts.has(group.message.id) ? null : (
+                ) : (
                   <Fragment key={view.session.id + ':' + group.message.id}>
-                    {renderRelated?.(group.message)}
+                    {!personalMainChat && renderRelated?.(group.message)}
                     <ChatMessage
-                      plainTextInput={plainTextInput}
+                      plainTextInput={personalMainChat || plainTextInput}
                       renderMention={renderMention}
                       allowSideFork={allowSideFork}
                       reference={
                         group.message.taskReference && renderReference?.(group.message.taskReference)
                       }
-                      message={group.message}
+                      message={personalMainChat
+                        ? personalReportMessage(group.message, reportReceipts?.get(group.message.id))
+                        : group.message}
+                      reportSource={personalMainChat && group.message.personalDelivery ? group.message : undefined}
                       delivery={reportReceipts?.get(group.message.id)?.[0]?.presentation}
                       reactionMode={
                         !session.archived &&
@@ -2403,7 +2389,7 @@ export function Conversation({
                       openUrl={onOpenUrl}
                     />
                     {renderExtra?.(group.message)}
-                    {group.message.role === 'user' && (
+                    {!personalMainChat && group.message.role === 'user' && (
                       <AdvisorNotes reviews={view.reviews?.[group.message.id]} />
                     )}
                   </Fragment>
@@ -2443,7 +2429,7 @@ export function Conversation({
                       ? '正在发送消息'
                       : view.submission?.recorded
                         ? '正在等待模型回复'
-                        : view.session.kind === 'assistant'
+                        : view.session.kind === 'assistant' && !personalMainChat
                           ? managerActivity(view.messages)
                           : '正在处理'}
                   …{!!since && <Elapsed since={since} />}
@@ -2482,12 +2468,12 @@ export function Conversation({
               </nav>
             )}
         <span className="pi-stream-announcement" role="status" aria-live="polite" aria-atomic="true">
-          {scrolledAway && newContent ? '有新内容，可回到最新消息' : ''}
+          {hasNews ? news + '，可回到最新消息' : ''}
         </span>
         {(scrolledAway || longAnswer) && (
           <button
             type="button"
-            className={'pi-jump-latest' + (scrolledAway && newContent ? ' has-new' : '')}
+            className={'pi-jump-latest' + (hasNews ? ' has-new' : '')}
             aria-label={
               scrolledAway ? '回到最新消息' : '回到回答开头'
             }
@@ -2501,10 +2487,8 @@ export function Conversation({
               }
               lastJumpWasUp.current = !scrolledAway;
               if (scrolledAway) {
-                nearBottom.current = true;
-                readingLatest.current = true;
-                outer.scrollTop = outer.scrollHeight;
-                syncPosition(outer);
+                reportReturn.current = undefined;
+                syncPosition(outer, 'latest');
               } else {
                 const replies = outer.querySelectorAll('.pi-message-assistant');
                 const last = replies.item(replies.length - 1);
@@ -2512,7 +2496,7 @@ export function Conversation({
               }
             }}
           >
-            {scrolledAway ? (newContent ? '有新内容 ↓' : '↓') : '↑'}
+            {scrolledAway ? (hasNews ? news + ' · 回到最新 ↓' : '↓') : '↑'}
           </button>
         )}
       </div>
@@ -2566,18 +2550,24 @@ function ApprovalCard({
   act,
   replaced,
   allowAlways,
+  personal,
 }: {
+  personal: boolean;
   pending: Pending;
   sessionId: string;
   act: Act;
   replaced: boolean;
   allowAlways?: boolean;
 }) {
+  const labels = personal && pending.kind === 'approval' ? approvalLabels(pending) : undefined;
   const [expanded, setExpanded] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [reply, setReply] = useState('');
   const [error, setError] = useState('');
+  const responding = useRef(false);
   async function respond(value: boolean | string, alwaysAllowTool = false) {
+    if (responding.current) return;
+    responding.current = true;
     setSubmitting(true);
     setError('');
     try {
@@ -2589,6 +2579,7 @@ function ApprovalCard({
         ...(alwaysAllowTool ? { alwaysAllowTool: true } : {}),
       });
     } catch (e) {
+      responding.current = false;
       setError(e instanceof Error ? e.message : String(e));
       setSubmitting(false);
     }
@@ -2603,6 +2594,7 @@ function ApprovalCard({
       </button>
       {expanded && (
         <div className="pi-pending-body">
+          {personal && pending.kind === 'approval' && <ApprovalImpact pending={pending} />}
           <strong title={pending.target}>{pending.title}</strong>
           {pending.risk === 'write' && pending.after !== undefined ? (
             <>
@@ -2620,6 +2612,7 @@ function ApprovalCard({
           {(pending.before !== undefined || pending.after !== undefined) && (
             <details className="pi-pending-preview">
               <summary>完整内容与写入位置</summary>
+              {personal && pending.risk === 'write' && pending.detail && <p>{pending.detail}</p>}
               {pending.target && <code className="pi-pending-target">{pending.target}</code>}
               <div className="pi-code-diff">
                 {pending.before !== undefined && (
@@ -2641,14 +2634,14 @@ function ApprovalCard({
           {pending.kind === 'approval' ? (
             <div className="pi-pending-actions">
               <button className="pi-button" disabled={submitting} onClick={() => void respond(false)}>
-                拒绝
+                {labels?.cancel ?? '拒绝'}
               </button>
               <button
                 className="pi-button pi-primary"
                 disabled={submitting}
                 onClick={() => void respond(true)}
               >
-                {replaced ? '批准新稿' : '批准本次'}
+                {labels?.confirm ?? (replaced ? '批准新稿' : '批准本次')}
               </button>
               {allowAlways && (
                 <button
@@ -2704,9 +2697,7 @@ function ApprovalCard({
 }
 export function PendingRequests({ view, act }: { view: View; act: Act }) {
   if (view.session.kind !== 'assistant' && isManagedSession(view.session)) return null;
-  const pending = isManagedSession(view.session)
-    ? view.pending.filter((request) => request.kind === 'question')
-    : view.pending;
+  const pending = view.pending;
   const allowAlways = (request: Pending) =>
     !isManagedSession(view.session) &&
     view.session.kind === 'chat' &&
@@ -2720,8 +2711,9 @@ export function PendingRequests({ view, act }: { view: View; act: Act }) {
     <div className="pi-pending-list" aria-live="polite">
       {pending.map((request) => (
         <ApprovalCard
-          key={request.id}
+          key={JSON.stringify([view.session.id, request.id, request.revision])}
           pending={request}
+          personal={view.session.kind === 'assistant'}
           sessionId={view.session.id}
           act={act}
           allowAlways={allowAlways(request)}

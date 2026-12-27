@@ -1,10 +1,64 @@
 import { deliverySupportFile, matchesRequestedFormat } from '../delivery-change';
 import { provesPriority } from '../delivery-journal';
-import { safeReadTargetPath } from '../shared';
+import { safeReadTargetPath, type Message } from '../shared';
+import { unacceptedSteps } from '../joint-delivery-result';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../personal-delivery';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
 
 type Scope = NonNullable<PersonalDeliveryItem['delivery']>;
+
+function missingResult(item: PersonalDeliveryItem) {
+  switch (item.failureEvidence) {
+    case 'conflict': return '文件有冲突，暂时不能确认最终版本。';
+    case 'missing': return '缺少指定文件的交付记录。';
+    case 'invalid': return '文件版本核对未通过。';
+    case 'system': return '服务请求未完成，结果尚未确认。';
+    default: return '这部分结果未通过核对。';
+  }
+}
+
+/** Project the same words for reading, copying and quoting. The stored message
+ * also contains execution titles and raw failure notes, which stay in Work. */
+export function personalReportMessage(message: Message, cards?: readonly ReceiptCard[]): Message {
+  const report = message.personalDelivery;
+  if (!report || message.role !== 'assistant') return message;
+  const unavailable = () => ({ ...message, text: '暂时无法查看这份汇报。', personalDelivery: undefined });
+  if (report.id !== message.id || cards?.length !== report.items.length) return unavailable();
+  const blocked = unacceptedSteps(report);
+  const results = new Set<string>();
+  const gaps = new Set<string>();
+  const changes = new Set<string>();
+  let completed = 0;
+  for (const item of report.items) {
+    const accepted = !blocked.has(item) && item.status !== 'failed';
+    const found = cards.filter(c => c.task.id === item.taskId && c.runId === item.runId &&
+      c.task.sessionId === item.sessionId && c.task.matterId === item.matterId &&
+      c.status === (accepted ? 'done' : 'failed') &&
+      !(c.task.projectParticipation && (c.task.projectParticipation.withdrawn || c.task.takeover)));
+    if (found.length !== 1) return unavailable();
+    if (!accepted) {
+      if (!blocked.has(item)) gaps.add(missingResult(item));
+    } else {
+      completed++;
+      if (item.summary.trim()) results.add(item.summary.trim());
+      if (item.files.length !== found[0].files.length || found[0].files.some(file => !file.snapshotAvailable))
+        gaps.add('部分文件缺少可查看的本版快照。');
+    }
+    for (const effect of item.effects ?? []) {
+      if (safeReadTargetPath(effect.path))
+        changes.add((effect.kind === 'remove' ? '已移除 ' : '已写入 ') + effect.path);
+    }
+  }
+  for (const step of report.unstarted ?? [])
+    gaps.add(step.reason === 'failed' ? '前面的结果未通过核对，后续部分尚未开始。' : '原版本已变化，后续部分已停止。');
+  const pair = cards[0]?.presentation;
+  const title = completed < report.items.length || report.unstarted?.length
+    ? completed ? '本次交付部分完成。' : '本次交付未完成。'
+    : pair ? '第 ' + pair.version + ' 版交付 · ' + pair.required.join('、') : '';
+  const details = pair ? [pair.summary, ...pair.limitations] : [...results];
+  const text = [title, ...details, ...gaps, ...changes].filter(Boolean).join('\n\n');
+  return { ...message, text: text || (completed ? '本次交付已完成。' : '尚无可核对的结果。') };
+}
 
 export interface PersonalDeliveryPresentation {
   build: ReceiptCard;

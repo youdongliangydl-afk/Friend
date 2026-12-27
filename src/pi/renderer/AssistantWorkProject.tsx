@@ -1,0 +1,287 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Icon } from '../../renderer/Icons';
+import type { AssistantWorkExecution, AssistantWorkItem, AssistantWorkPreview } from '../assistant-work-access';
+import {
+  executionLocation, fileName, readWorkDetail, readWorkFile, readWorkThread, resolveWorkLocation, sameFile, type WorkDestination, type WorkFile, type WorkIndex,
+} from './assistant-work-model';
+import { useWorkRead, type AssistantWorkController } from './use-assistant-work';
+
+export { useAssistantWork, type AssistantWorkController } from './use-assistant-work';
+
+type ControllerProps = { controller: AssistantWorkController };
+const shortDate = new Intl.DateTimeFormat('zh-CN', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+const dateOf = (at: number) => Number.isFinite(new Date(at).valueOf()) ? shortDate.format(at) : '';
+const titleOf = (item: AssistantWorkItem, task: AssistantWorkExecution) =>
+  item.title === task.title ? item.title : item.title + ' · ' + task.title;
+
+// Kept outside the organizer and filesystem tree. Neither archive nor drag/drop
+// operations may receive an assistant project, task or directory by accident.
+export function AssistantWorkNav({ controller: c, recent }: ControllerProps & { recent?: boolean }) {
+  const { index, target } = c;
+  if (!c.enabled) return null;
+  if (recent) {
+    if (!index || !c.recents.length) return null;
+    return (
+      <section className="pi-assistant-work-nav" aria-label="最近查看">
+        <div className="pi-section-title">最近查看</div>
+        {c.recents.map((location) => {
+          const match = resolveWorkLocation(index, { ...index, location });
+          if (!match?.execution) return null;
+          const label = titleOf(match.item, match.execution);
+          return (
+            <button type="button" key={location.sessionId} data-assistant-recent={location.sessionId}
+              aria-current={target?.location?.sessionId === location.sessionId}
+              title={label} onClick={() => c.open(location)}>
+              <Icon name="history" size={15} /><span className="pi-label">{label}</span>
+            </button>
+          );
+        })}
+      </section>
+    );
+  }
+  return (
+    <section className="pi-assistant-work-nav" aria-label="助理项目">
+      <button type="button" data-assistant-project="" aria-label="个人助理" aria-current={!!target && !target.location}
+        aria-expanded={!!target} onClick={() => c.open()}>
+        <Icon name="folder" size={16} /><span className="pi-label">个人助理</span>
+        <Icon name="eye" size={14} />
+      </button>
+      {target && !!index?.items.length && (
+        <div className="pi-assistant-work-children">
+          {index.items.map((item) => (
+            <button type="button" key={item.id} title={item.title} aria-current={target.location?.itemId === item.id}
+              onClick={() => c.open(executionLocation(item, item.executions.length === 1 ? item.executions[0] : undefined))}>
+              <Icon name="chat" size={14} /><span className="pi-label">{item.title}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Message({ children, retry }: {children: ReactNode; retry?: () => void}) {
+  return (
+    <div role="status" className="pi-assistant-work-state">{children}
+      {retry && <button type="button" onClick={retry}>重新查看</button>}
+    </div>
+  );
+}
+
+function Status({ label }: {label: string}) {
+  return <span className="pi-assistant-work-status">{label}</span>;
+}
+
+function ItemList({ controller: c, index }: ControllerProps & { index: WorkIndex }) {
+  return (
+    <section className="pi-assistant-work-index" aria-label="个人助理项目">
+      <h1>个人助理</h1>
+      {!index.items.length ? <Message>暂时没有可查看的任务</Message> : (
+        <div className="pi-assistant-work-list">
+          {index.items.map((item) => {
+            const only = item.executions.length === 1 ? item.executions[0] : undefined;
+            return (
+              <button type="button" key={item.id} data-work-item={item.id}
+                onClick={() => c.open(executionLocation(item, only))}>
+                <Icon name="chat" size={19} />
+                <span className="pi-assistant-work-label">
+                  <strong>{only ? titleOf(item, only) : item.title}</strong>
+                  <small>{item.executions.length} 个执行会话　{dateOf(item.updated)}</small>
+                </span>
+                <Status label={item.statusLabel} />
+                <Icon name="forward" size={15} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PreviewBody({ data }: {data: AssistantWorkPreview}) {
+  const [limit, setLimit] = useState(100);
+  if (data.kind !== 'text') return <Message>该版本暂不支持预览</Message>;
+  const rows = data.rows;
+  return (
+    <>
+      {data.earlier && <p>来自当时读取的版本</p>}
+      {rows?.length ? (
+        <>
+          <div className="pi-assistant-work-table">
+            <table aria-label="原文件内容"><tbody>
+              {rows.slice(0, limit).map((row, i) => (
+                <tr key={i}>
+                  <th scope="row">{row.sheet || (row.page && '第 ' + row.page + ' 页')} {row.row}</th>
+                  {row.cells.map((value, j) => <td key={j}>{value}</td>)}
+                </tr>
+              ))}
+            </tbody></table>
+          </div>
+          {limit < rows.length &&
+            <button type="button" onClick={() => setLimit(limit + 100)}>显示更多行</button>}
+        </>
+      ) : data.text ? <pre>{data.text}</pre> : !data.reason && <p>该版本没有可显示的文字</p>}
+      {(data.truncated || data.reason) && <p>{data.reason || '仅显示部分内容'}</p>}
+    </>
+  );
+}
+
+type FileProps = {
+  index: WorkIndex; item: AssistantWorkItem; execution: AssistantWorkExecution;
+};
+function FilePreview({ index, item, execution, file, close }: FileProps & {file: WorkFile; close: () => void}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const read = useMemo(() => () => readWorkFile(window.friendPi, index, item, execution, file),
+    [index, item, execution, file]);
+  const preview = useWorkRead(read);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return (
+    <dialog ref={dialog} className="pi-assistant-work-preview" aria-label={fileName(file.path)}
+      onCancel={(e) => { e.preventDefault(); close(); }}>
+      <header>
+        <strong>{fileName(file.path)}</strong>
+        <button type="button" aria-label="关闭预览" onClick={close}>×</button>
+      </header>
+      {preview?.value ? <PreviewBody data={preview.value} />
+        : <Message>{preview?.error ? '暂时无法查看这个版本' : '正在打开这个版本…'}</Message>}
+    </dialog>
+  );
+}
+
+function TaskFiles({ index, item, execution }: FileProps) {
+  const [active, setActive] = useState<WorkFile>();
+  const file = active && execution.files.find((entry) => sameFile(entry, active) && entry.role === active.role);
+  return (
+    <aside className="pi-assistant-work-files" aria-label="任务文件">
+      <h2>任务文件</h2>
+      {execution.fileStatus ? <p>{execution.fileStatus}</p> : !execution.files.length && <p>暂无可查看的文件</p>}
+      {execution.files.map((f, i) => {
+        const label = fileName(f.path);
+        const duplicate = execution.files.some((other) => other !== f && fileName(other.path) === label);
+        return (
+          <button type="button" key={JSON.stringify([f.path, f.version, i])}
+            data-work-file={f.role ?? 'result'} title={f.path} onClick={() => setActive(f)}>
+            <Icon name="file" size={17} />
+            <span className="pi-assistant-work-label"><strong>{duplicate ? f.path : label}</strong>
+              <small>{f.role === 'source' ? '来源文件' : '结果文件'}</small></span>
+            <Icon name="forward" size={14} />
+          </button>
+        );
+      })}
+      {file && <FilePreview index={index} item={item} execution={execution} file={file} close={() => setActive(undefined)} />}
+    </aside>
+  );
+}
+
+const statusNames = new Map([
+  ['running', '进行中'], ['waiting', '等待中'], ['done', '已完成'], ['failed', '未完成'],
+  ['review', '待核对'], ['stopped', '已停止'], ['cancelled', '已取消'], ['missed', '已错过'],
+  ['paused', '已暂停'], ['scheduled', '已安排'],
+]);
+
+function Thread({ controller, index, item, execution }: FileProps & ControllerProps) {
+  const { visited, refresh } = controller;
+  const read = useMemo(() => () => readWorkThread(window.friendPi, index, item, execution),
+    [index, item, execution]);
+  const result = useWorkRead(read);
+  useEffect(() => {
+    if (result?.value) visited(executionLocation(item, execution));
+  }, [result, visited, item, execution]);
+  if (!result?.value) return result?.error
+    ? <Message retry={refresh}>暂时无法查看这件事</Message> : <Message>读取执行会话…</Message>;
+  const { messages, truncated } = result.value;
+  return (
+    <div className="pi-assistant-work-body">
+      <section className="pi-assistant-work-thread" aria-label="执行会话" tabIndex={0}>
+        <h1>{execution.title}</h1>
+        <div className="pi-assistant-work-line">
+          <Status label={execution.statusLabel} /><time>{dateOf(execution.updated)}</time>
+        </div>
+        {truncated && <p className="pi-assistant-work-note">仅显示最近可以查看的部分记录</p>}
+        {messages.map((message) => (
+          <article key={message.id}>
+            <Icon name={message.role === 'user' ? 'smart' : 'workbench'} />
+            <div><b>{message.role === 'user' ? '任务要求' : '执行记录'}</b>
+              <time>{dateOf(message.at)}</time>
+              <p>{message.text}</p>
+            </div>
+          </article>
+        ))}
+        {!messages.length && <p className="pi-assistant-work-note">暂时没有可查看的对话记录</p>}
+        {!!execution.runs.length &&
+          <details className="pi-assistant-work-runs">
+            <summary>执行轮次 · {execution.runs.length}</summary>
+            {execution.runs.map((run) => (
+              <div key={run.id}><time>{dateOf(run.at)}</time>
+                <b>{statusNames.get(run.status) || '执行记录'}</b>
+                {run.summary && <p>{run.summary}</p>}
+              </div>
+            ))}
+          </details>}
+      </section>
+      <TaskFiles index={index} item={item} execution={execution} />
+    </div>
+  );
+}
+
+function ItemDetail({ controller: c, index, target }: ControllerProps & { index: WorkIndex; target: WorkDestination }) {
+  const read = useMemo(() => () => readWorkDetail(window.friendPi, index, target),
+    [index, target]);
+  const data = useWorkRead(read);
+  if (!data?.value) return data?.error
+    ? <Message retry={c.refresh}>暂时无法查看这件事</Message> : <Message>读取任务…</Message>;
+  const { item, executions, current } = data.value;
+  return (
+    <>
+      <nav className="pi-assistant-work-picker" aria-label="执行会话列表">
+        {executions.map((execution) => (
+          <button type="button" key={execution.sessionId} data-work-execution={execution.sessionId}
+            aria-current={current?.sessionId === execution.sessionId}
+            onClick={() => c.open(executionLocation(item, execution))}>
+            <Icon name="chat" size={15} /><span>{execution.title}</span>
+            {!current && <small>{execution.statusLabel}</small>}
+          </button>
+        ))}
+      </nav>
+      {current && <Thread key={current.sessionId} index={index} item={item} execution={current} controller={c} />}
+    </>
+  );
+}
+
+type ProjectProps = ControllerProps & { modeSwitch?: ReactNode; onExpand?: () => void; onSearch: () => void };
+export function AssistantWorkProject({ controller: c, modeSwitch, onExpand, onSearch }: ProjectProps) {
+  const { target, index } = c;
+  if (!target) return null;
+  const selected = index && resolveWorkLocation(index, target);
+  return (
+    <main className="pi-content pi-assistant-work" aria-label="个人助理 · 仅查看">
+      <header className="pi-titlebar">
+        {modeSwitch}
+        {onExpand && <button type="button" className="pi-icon-button" aria-label="展开侧栏"
+          onClick={onExpand}><Icon name="sidebar" size={17} /></button>}
+        <button type="button" className="pi-assistant-work-crumb"
+          aria-label={target.location ? '返回个人助理项目' : '返回工作区'} onClick={() => target.location ? c.open() : c.close()}>
+          <Icon name="back" size={16} /><span>个人助理</span>
+        </button>
+        {selected && <span className="pi-title">{selected.item.title}</span>}
+        <span className="pi-spacer" />
+        <span className="pi-assistant-work-read"><Icon name="eye" size={15} />仅查看</span>
+        <button className="pi-icon-button" type="button" aria-label="搜索工作区" title="搜索工作区"
+          onClick={onSearch}><Icon name="search" size={17} /></button>
+        <button className="pi-icon-button" type="button" aria-label="关闭个人助理项目" title="返回工作区"
+          onClick={c.close}>×</button>
+      </header>
+      {!c.ownerId ? <Message>暂时没有可查看的任务</Message> : c.failed
+        ? <Message retry={c.refresh}>暂时无法查看这个项目</Message> : !index
+        ? <Message>读取个人助理项目…</Message> : target.location
+        ? <ItemDetail controller={c} index={index} target={target} /> : <ItemList controller={c} index={index} />}
+    </main>
+  );
+}

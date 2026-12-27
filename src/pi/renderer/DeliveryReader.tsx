@@ -1,27 +1,35 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
 import { parseMarkdownBlocks } from '../../renderer/markdown-blocks';
 import { splitMarkdownFences } from '../../renderer/markdown-code';
 import type { DeliveryRef } from '../delivery-view-contract';
-import type { Message } from '../shared';
+import { safeReadTargetPath, type Message, type Task } from '../shared';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
 import { LinkedNumbers } from './DeliveryNumbers';
-import { deliveryFigure, figureEntry, bodyTarget, hasSavedSources, resolveReceipt, summaryRef, type Body, type ReaderEntry } from './delivery-reader';
+import {
+  deliveryFigure, deliveryVersionLabel, figureEntry, bodyTarget, hasSavedSources, reportFileEntry, resolveReceipt,
+  summaryRef, type Body, type ReaderEntry, type Reports,
+} from './delivery-reader';
 import { DeliveryPane } from './DeliveryPane';
+import { PersonalReceiptContext, ReportSources } from './PersonalDeliveryReceipt';
 
-type Reports = ReadonlyMap<string, ReceiptCard[]>;
+export type DeliveryReaderHandle = {
+  onFile: (task: Task, file: TaskFile, reportId?: string) => boolean;
+  close: () => void;
+};
 type Reader = {
   reports: Reports;
   active?: ReaderEntry;
-  open: (entry: ReaderEntry, trigger: HTMLElement) => void;
+  open: (entry: ReaderEntry, trigger: HTMLElement | null) => void;
 };
 
 const Reading = createContext<Reader | undefined>(undefined);
 
 /** One reader per main chat, outside its scrolling message list. Dropping a receipt also drops its reader. */
-export function DeliveryReader({ reports, readOnly, children }: {
+export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk }: {
   reports?: Reports; readOnly: boolean; children: ReactNode;
+  readerRef?: Ref<DeliveryReaderHandle>; onAsk?: () => void;
 }) {
   const [active, setActive] = useState<ReaderEntry>();
   // Opening a receipt determines its authority. Navigating within that already-bound
@@ -29,14 +37,15 @@ export function DeliveryReader({ reports, readOnly, children }: {
   const [preview, setPreview] = useState<ReaderEntry['file']>();
   const sequence = useRef(0);
   const origin = useRef<HTMLElement>(null);
-  const receipt = active && resolveReceipt(active, reports);
+  const receipt = active && (!preview || resolveReceipt({ ...active, file: preview }, reports)) &&
+    resolveReceipt(active, reports);
   useLayoutEffect(() => {
     if (active && !receipt) setActive(undefined);
   }, [active, receipt]);
   const reader = reports ? {
     reports,
     active: active && { ...active, file: preview },
-    open(entry: ReaderEntry, trigger: HTMLElement) {
+    open(entry: ReaderEntry, trigger: HTMLElement | null) {
       if (!resolveReceipt(entry, reports)) return;
       origin.current = trigger;
       sequence.current++;
@@ -44,15 +53,34 @@ export function DeliveryReader({ reports, readOnly, children }: {
       setActive(entry);
     },
   } : undefined;
+  useImperativeHandle(readerRef, (): DeliveryReaderHandle => ({
+    onFile(task, file, reportId) {
+      const entry = reader && reportFileEntry(reader.reports, task, file, reportId);
+      if (!reader || !entry) {
+        setActive(undefined);
+        return false;
+      }
+      reader.open(entry, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      return true;
+    },
+    close: () => setActive(undefined),
+  }));
+  const close = (focusChat = false) => {
+    const opened = sequence.current;
+    const trigger = origin.current;
+    setActive(undefined);
+    requestAnimationFrame(() => {
+      if (opened !== sequence.current) return;
+      if (focusChat && onAsk) onAsk();
+      else if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    });
+  };
   return (
     <Reading.Provider value={reader}>
-      {children}
+      <PersonalReceiptContext.Provider value={!!reader}>{children}</PersonalReceiptContext.Provider>
       {active && receipt && (
-        <DeliveryPane key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly={readOnly}
-          close={() => {
-            setActive(undefined);
-            requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
-          }} />
+        <DeliveryPane key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly
+          close={() => close()} returnToChat={readOnly ? undefined : () => close(true)} />
       )}
     </Reading.Provider>
   );
@@ -95,7 +123,7 @@ function Figure({ entry, reader, children }: {
         <span>{path} · 交付值
           {figure.formula && <small title={figure.formula}>{figure.terms ?? figure.formula}</small>}
         </span>
-        <span><Icon name="eye" size={15}/> 核对明细</span>
+        <span><Icon name="eye" size={15}/> 核对数字</span>
       </button>}
       {figure?.formula ? <>
         <p>原表合计相同，未逐行核对。</p>
@@ -103,7 +131,10 @@ function Figure({ entry, reader, children }: {
           <summary>查看完整汇报</summary>
           {children}
         </details>
-      </> : children}
+      </> : <>
+        {figure && <p data-delivery-gap>只显示文件里的数字。现有资料不足以确认它的计算方式。</p>}
+        {children}
+      </>}
     </div>
   );
 }
@@ -114,8 +145,8 @@ export function DeliveryPreviewButton({ reportId, card, file }: {
   const reader = useContext(Reading);
   const { version, path } = file;
   const { runId, task, status } = card;
-  if (!reader || !reportId || status !== 'done' || !runId || !version || file.snapshotAvailable === false ||
-    !card.files.some(saved => saved.version === version && saved.path === path)) return null;
+  if (!reader || !reportId || status !== 'done' || !runId || !version ||
+      !reportFileEntry(reader.reports, task, file, reportId)) return null;
   const open = reader.active?.reportId === reportId && reader.active.taskId === task.id &&
     reader.active.file?.version === version && reader.active.file.path === path;
   return (
@@ -124,6 +155,73 @@ export function DeliveryPreviewButton({ reportId, card, file }: {
       onClick={e => reader.open({ reportId, taskId: task.id, runId, file: { path, version } }, e.currentTarget)}>
       <Icon name="eye" size={15} />{open ? '预览中' : '对照预览'}
     </button>
+  );
+}
+
+/** Report and rail clicks share a single immutable, permission-checked reader.
+ * There are no execution, task-quote, or live workspace links in this view. */
+export function PersonalReportFiles({ reportId, items, openSource }: {
+  reportId?: string; items: readonly ReceiptCard[]; openSource: (url: string) => void;
+}) {
+  const reader = useContext(Reading);
+  if (!reader || !items.length) return null;
+  if (!reportId) return items.some(c => c.files.length)
+    ? <p className="fr-file-gap">没有可定位的原汇报，暂时无法查看这版文件。</p> : null;
+  const cards = reader.reports.get(reportId);
+  if (!cards || cards.length !== items.length || !items.every(item => cards.includes(item)) ||
+      cards.some(({ task }) => task.projectParticipation && (task.projectParticipation.withdrawn || task.takeover))) return null;
+  const pair = cards[0].presentation;
+  function files(card: ReceiptCard, list: TaskFile[]) {
+    return list.map((file, i) => {
+      const entry = reader && reportFileEntry(reader.reports, card.task, file, reportId);
+      if (!entry?.file || !reader) return (
+        <p className="fr-file-gap" data-delivery-gap key={i}>
+          {safeReadTargetPath(file.path) ? file.path : '文件'} · 本版快照不可用
+        </p>
+      );
+      const { path, version } = entry.file;
+      const active = reader.active;
+      const open = !!active && active.reportId === entry.reportId && active.taskId === entry.taskId &&
+        active.runId === entry.runId && active.file?.version === version && active.file.path === path;
+      const meta = [deliveryVersionLabel(card, entry.file),
+        file.lines !== undefined && file.lines + ' 行',
+        file.characters !== undefined && file.characters + ' 字符'].filter(Boolean).join(' · ');
+      return (
+        <button type="button" className="fr-result-file" key={i} title={path + ' · ' + meta}
+          aria-label={'对照预览 ' + path} aria-expanded={open}
+          data-delivery-preview data-file-version={version} data-file-path={path}
+          onClick={e => reader.open(entry, e.currentTarget)}>
+          <Icon name="file" size={19} />
+          <span><strong>{path}</strong><small>{meta}</small></span>
+          <span>{open ? '预览中' : '查看文件'}<Icon name="forward" size={13}/></span>
+        </button>
+      );
+    });
+  }
+  const visible = pair ? [pair.build] : cards.filter(card => card.status === 'done' &&
+    (card.files.length || card.readSources?.length || card.differences?.length));
+  if (!visible.length) return null;
+  return (
+    <div className="pia-report-links fr-results" aria-label="本次交付文件">
+      {visible.map(card => (
+        <div className="pia-report-item" key={card.task.id} data-delivery-files={card.deliveryVersion}>
+          {card.differences?.map((difference, i) => (
+            <p className="fr-file-gap" key={i} data-delivery-gap>
+              {difference.path} · {difference.metric === 'lines' ? '行数' : '字符数'}有差异，汇报为 {difference.reported}，文件为 {difference.actual}。
+            </p>
+          ))}
+          {files(card, pair?.files ?? card.files)}
+          {!!pair?.supportFiles.length && <details className="pia-delivery-disclosure" data-delivery-support>
+            <summary>相关文件 · {pair.supportFiles.length} 份</summary>
+            {files(card, pair.supportFiles)}
+          </details>}
+          {!pair && !!card.readSources?.length && <details className="pia-source-receipt">
+            <summary><Icon name="globe" size={14}/>参考来源 · {card.readSources.length}</summary>
+            <ReportSources card={card} openSource={openSource} />
+          </details>}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -228,11 +326,11 @@ function PublishedBody({ body, title, entry, repeated }: {
       ))}
       <footer>
         <span>{selection ? '已选中 ' + Array.from(selection.text).length + ' 个字符' :
-          formatted ? '按原文复制与修改' : '交付原文'}</span>
+          formatted ? '按原文复制' : '交付原文'}</span>
         <button type="button" data-preview-body onClick={e => reader.open({
           ...entry, bodyVersion: body.version, selection,
         }, e.currentTarget)}>
-          <Icon name="compose" size={15} />{selection ? '修改选段' : '预览与指定修改'}
+          <Icon name="eye" size={15} />{selection ? '查看选段' : '查看正文与来源'}
         </button>
       </footer>
       {copy === 'failed' && <p role="alert">复制失败。请确认仍有权查看本版正文，并检查剪贴板访问权限。</p>}
@@ -244,21 +342,20 @@ export function DeliveryBodies({ message, cards }: { message: Message; cards: Re
   const reader = useContext(Reading);
   const report = message.personalDelivery;
   if (!reader || !report || report.id !== message.id) return null;
-  return report.items.map(item => {
-    const card = cards.find(card =>
-      card.task.id === item.taskId && card.runId === item.runId && card.status === 'done');
-    if (!card) return null;
-    const body = item.body;
+  return report.items.map((item, index) => {
     const entry = { reportId: report.id, taskId: item.taskId, runId: item.runId };
+    const card = resolveReceipt(entry, reader.reports);
+    if (!card || !cards.includes(card) || card.task.sessionId !== item.sessionId || item.status === 'failed') return null;
+    const body = item.body;
     if (!body?.version || !body.text) {
-      if (!hasSavedSources(item) || card.files.some(f => f.version && f.snapshotAvailable !== false)) return null;
+      if (!hasSavedSources(item) || card.files.some(f => f.version && f.snapshotAvailable)) return null;
       return <button type="button" key={item.taskId} data-preview-sources className="fr-source-button"
         onClick={e => reader.open(entry, e.currentTarget)}>
-        <Icon name="eye" size={15} />查看来源{report.items.length > 1 && ' · ' + item.title}
+        <Icon name="eye" size={15} />查看来源{report.items.length > 1 && ' · 第 ' + (index + 1) + ' 项'}
       </button>;
     }
     return <PublishedBody key={JSON.stringify([item.taskId, item.runId, body.version])}
-      title={report.items.length > 1 ? item.title + ' · 正文' : '交付正文'}
+      title={report.items.length > 1 ? '交付正文 · 第 ' + (index + 1) + ' 项' : '交付正文'}
       body={body} entry={entry}
       repeated={body.text.trim() === item.summary.trim()} />;
   });

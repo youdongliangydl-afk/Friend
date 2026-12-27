@@ -1,0 +1,479 @@
+/* GlobalSearch is a sibling of the shell. Let it inherit the same Work
+   palette without setting anything on :root, settings, or Personal. */
+.pi-app[data-workspace-mode='work'],
+.pi-global-search:has(~ .pi-app[data-workspace-mode='work']) {
+  color: var(--pi-ink);
+  --work-card: var(--pi-paper);
+  --work-panel: var(--pi-sidebar);
+  --work-edge: var(--pi-line);
+  --work-tint: var(--pi-accent);
+  --work-action: var(--pi-brand);
+  --work-on-action: var(--pi-paper);
+  --work-bubble: var(--work-tint);
+  --work-on-bubble: var(--pi-ink);
+  --work-lift: 0 4px 22px light-dark(#17386512, #04091240);
+
+  @supports (color: contrast-color(red)) {
+    --work-on-action: contrast-color(var(--work-action));
+  }
+
+  :root:not([data-appearance-custom-palette='true']) & {
+    --pi-paper: light-dark(#fff, #101925);
+    --pi-sidebar: light-dark(#f8fafd, #131f2d);
+    --pi-surface: light-dark(#f0f4fa, #1b2a3e);
+    --pi-fill: light-dark(#ebf0f7, #23344a);
+    --pi-ink: light-dark(#1c293e, #e2ebf8);
+    --pi-secondary: light-dark(#516581, #a4b6cf);
+    --pi-warning: light-dark(#994d0a, #fac58e);
+    --pi-amber: light-dark(#fff6e8, #382d24);
+    --work-card: light-dark(#fff, #1b2a3e);
+    --work-panel: light-dark(#f9fbff, #121e2d);
+    --pi-accent: color-mix(in srgb, var(--pi-brand) 10%, var(--pi-paper));
+    --pi-accent-hover: color-mix(in srgb, var(--pi-brand) 18%, var(--pi-paper));
+
+    :root:not([data-appearance-custom-contrast='true']) & {
+      --pi-muted: light-dark(#5e708b, #98adca);
+      --pi-line: light-dark(#dee6f1, #28394f);
+    }
+
+    :root:not([data-appearance-custom-accent='true'], [data-appearance-accent]:not([data-appearance-accent='neutral'])) & {
+      --pi-brand: light-dark(#245dcd, #9cc4ff);
+      --pi-accent: light-dark(#edf4ff, #1c3453);
+      --pi-accent-hover: light-dark(#deebff, #294869);
+      :root:not([data-appearance-custom-contrast='true']) & {
+        --work-edge: light-dark(#c9dbff, #355378);
+      }
+      --work-action: light-dark(#2e6bea, #275bb2);
+      --work-on-action: #fff;
+      --work-bubble: var(--work-action);
+      --work-on-bubble: var(--work-on-action);
+    }
+  }
+}
+
+.pi-app[data-workspace-mode='work'] {
+  /* Keep Wallpaper's image, opacity layer and user-defined position. */
+  background-color: var(--pi-paper);
+
+  .pi-titlebar .pi-title {
+    font-size: 1.1rem;
+    font-weight: 600;
+  }
+  .pi-titlebar .mp-trigger {
+    color: var(--pi-brand);
+    background: var(--work-tint);
+    height: 30px;
+  }
+  .pi-titlebar .mp-trigger :is(.mp-icon, .mp-caret) {
+    color: inherit;
+  }
+  .pi-titlebar .pi-role-picker select {
+    min-width: 0;
+    height: 30px;
+    background-color: var(--pi-surface);
+    border-color: transparent;
+    color: var(--pi-secondary);
+  }
+  :is(.pi-role-picker select, .pwb-version select, .friend-tabs button, .pi-session-row > button):focus-visible {
+    outline: 2px solid var(--pi-brand);
+    outline-offset: -2px;
+  }
+  .pi-chat-tabs {
+    background: transparent;
+    gap: 3px;
+    align-items: center;
+    border: 0;
+    padding-inline: clamp(12px, 3%, 34px);
+  }
+  .pi-toolbar .pi-chat-tabs {
+    order: 3;
+    padding-inline: 0;
+  }
+  .pi-chat-tabs button {
+    min-height: 30px;
+    padding: 4px 9px;
+    border-radius: 8px;
+  }
+  .pi-chat-tabs button[aria-selected='true'] {
+    background: var(--work-tint);
+    color: var(--pi-brand);
+  }
+  .pi-chat-tabs button[aria-selected='true']::after {
+    content: none;
+  }
+  .pi-titlebar .pi-session-actions {
+    order: 4;
+  }
+  .pi-titlebar .pi-session-actions-menu {
+    left: auto;
+    right: 0;
+  }
+
+  .pi-start-welcome {
+    margin-bottom: clamp(14px, 3vh, 26px);
+  }
+  .pi-start-welcome > .pi-brand-mark {
+    width: 44px;
+    height: 44px;
+  }
+  .pi-start-chat .pi-composer:not(.is-dragging)::before {
+    content: '';
+    position: absolute;
+    inset: -1px 26% auto;
+    height: 2px;
+    border-radius: 2px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--pi-brand), transparent);
+    opacity: 0.45;
+  }
+  .pi-start-welcome h1 {
+    letter-spacing: -0.025em;
+    font-weight: 620;
+    margin-top: 18px;
+  }
+  .pi-examples {
+    gap: 10px;
+  }
+  .pi-examples button {
+    border-radius: 11px;
+    min-height: 38px;
+    padding-inline: 15px;
+    background-color: var(--work-card);
+  }
+  .pi-examples .ui-icon {
+    color: var(--pi-brand);
+  }
+  .pi-empty-actions button {
+    min-height: 38px;
+    border-radius: 10px;
+    padding-inline: 16px;
+  }
+  .pi-empty-actions .pi-primary {
+    background: var(--work-action);
+    color: var(--work-on-action);
+  }
+
+  /* Only the primary ordinary session owns these bubbles and input.
+     Preserve the separate tool, error and edit surfaces. */
+  .pi-ordinary-chat {
+    .pi-message-column :is(.pi-message-user, .pi-message-assistant) {
+      margin-bottom: 9px;
+    }
+    .pi-message-actions {
+      margin-top: 2px;
+    }
+    .pi-message-author {
+      margin: 0 0 6px;
+      color: var(--pi-secondary);
+      font-size: 12px;
+    }
+    .pi-message-user:not(.is-editing, .is-error) > .pi-message-body {
+      padding: 11px 16px;
+      border-radius: 18px 18px 5px 18px;
+      background: var(--work-bubble);
+      color: var(--work-on-bubble);
+    }
+    .pi-message-user :is(.pi-sent-chip, .pi-file-card) {
+      color: var(--pi-ink);
+      background-color: var(--work-card);
+    }
+    .pi-user-text .markdown :is(a, blockquote) {
+      color: inherit;
+    }
+    .pi-user-text .markdown :not(pre) > code {
+      background: rgb(0 0 0 / 13%);
+      color: inherit;
+    }
+    .pi-user-text .markdown :is(th, pre, .table-scroll) {
+      background-color: var(--pi-paper);
+      color: var(--pi-ink);
+    }
+    .pi-message-assistant:not(.is-error) > .pi-message-body {
+      width: fit-content;
+      max-width: 100%;
+      padding: 12px 16px;
+      border-radius: 17px 17px 17px 5px;
+      background-color: var(--pi-surface);
+    }
+    .pi-message-assistant .markdown .table-scroll {
+      background: var(--work-card);
+      border-radius: 11px;
+    }
+    .pi-message-assistant .markdown th {
+      color: var(--pi-secondary);
+      background-color: var(--work-panel);
+    }
+    .pi-file-card {
+      background-color: var(--work-card);
+    }
+    .pi-file-card > .pi-file-mark {
+      background: var(--work-tint);
+      color: var(--pi-brand);
+    }
+
+    .pi-composer:not(.is-dragging) {
+      background-color: var(--work-card);
+      border-color: var(--work-edge);
+      border-radius: 20px;
+      box-shadow: var(--work-lift);
+    }
+    .pi-composer:not(.is-dragging):focus-within {
+      border-color: var(--pi-brand);
+      box-shadow: 0 0 0 3px var(--work-tint), var(--work-lift);
+    }
+    .pi-composer-left > .pi-picker-anchor:first-child > .pi-icon-button {
+      background-color: var(--pi-surface);
+      border-radius: 50%;
+    }
+    .pi-project-button {
+      background-color: var(--pi-surface);
+      color: var(--pi-ink);
+      border-radius: 8px;
+    }
+    .pi-send-button {
+      color: var(--work-on-action);
+      background-color: var(--work-action);
+    }
+    .pi-send-button:disabled {
+      opacity: 0.48;
+    }
+    .pi-stop-button {
+      color: var(--pi-ink);
+      background-color: var(--pi-fill);
+    }
+  }
+
+  /* Existing workspace tabs, tree and versioned preview share one reading surface. */
+  .pi-right-panel:has(.friend-tabs-head),
+  .pi-workbench:not(.pwb-compact) {
+    background-color: var(--work-panel);
+  }
+  .pi-workbench.pwb-compact,
+  .pwb-card,
+  .pwb-list {
+    border: 1px solid var(--pi-line);
+    border-radius: 14px;
+    background-color: var(--work-card);
+    box-shadow: 0 2px 6px light-dark(#17386508, #04091223);
+  }
+  .pwb-list {
+    padding: 4px;
+  }
+  .friend-tabs > div.chosen:not([data-drop]) {
+    background-color: var(--work-card);
+    box-shadow: 0 0 0 1px var(--pi-line), 0 2px 4px light-dark(#1738650a, #04091233);
+  }
+  .friend-tabs > div.chosen > button:first-child,
+  .pwb-file-icon,
+  .pwb-show-diff,
+  .pwb-overview-heading .pwb-overview-open {
+    color: var(--pi-brand);
+  }
+  .pwb-tree [aria-current='page'],
+  .pwb-tabs button[aria-pressed='true'],
+  .file-reading-tools button[aria-pressed='true'] {
+    color: var(--pi-brand);
+    background-color: var(--work-tint);
+    font-weight: 600;
+  }
+  .pwb-document .file-reading-tools {
+    background-color: var(--work-panel);
+  }
+  .pwb-version select {
+    border: 1px solid var(--pi-line);
+    color: var(--pi-ink);
+    background-color: var(--work-card);
+    font-variant-numeric: tabular-nums;
+  }
+  .pwb-document :is(.file-reading, .file-source) {
+    background-color: var(--work-card);
+    font-variant-numeric: tabular-nums;
+  }
+  .pi-main-layout:not(.is-maximized) .pwb-document :is(.file-reading, .file-source) {
+    margin: 10px clamp(8px, 3%, 16px);
+    padding: 14px;
+    border: 1px solid var(--pi-line);
+    border-radius: 14px;
+    box-shadow: 0 2px 6px light-dark(#17386508, #04091223);
+  }
+  .pwb-document .markdown th {
+    color: var(--pi-secondary);
+    background-color: var(--work-panel);
+  }
+  .pwb-path, .pwb-section-title {
+    font-size: 12px;
+    color: var(--pi-secondary);
+  }
+  .pwb-chevron {
+    color: var(--pi-muted);
+  }
+  .pwb-error {
+    color: var(--pi-danger);
+  }
+}
+
+/* Only the docked panel shares the 62px window row. The small drawer
+   and maximized workspace still live below the draggable title bar. */
+@media (min-width: 951px) {
+  .pi-app[data-workspace-mode='work'] {
+    --work-head: 62px;
+    &:not(.pi-sidebar-hidden) {
+      grid-template-columns: clamp(192px, 15.4vw, 250px) minmax(0, 1fr);
+    }
+    &:not(.pi-sidebar-hidden) .pi-content > .pi-titlebar {
+      padding-left: clamp(22px, 2.3vw, 36px);
+    }
+    .pi-content > .pi-titlebar, .pi-content.has-desk .friend-tabs-head {
+      height: var(--work-head);
+    }
+    .pi-content.has-desk .pi-right-panel {
+      margin-top: calc(-1 * var(--work-head));
+    }
+    .pi-content.has-desk :is(.pi-fit-panel, .pi-workbench-toggle, .pwb-close) {
+      top: calc((var(--work-head) - 32px) / 2);
+    }
+  }
+}
+
+/* At the minimum window width the mode switch and the project selectors
+   cannot all fit on one line when the sidebar is collapsed. */
+@media (max-width: 820px) {
+  .pi-app[data-workspace-mode='work'].pi-sidebar-hidden .pi-content:not(.pi-assistant-work) > .pi-titlebar {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 8px 4px;
+    row-gap: 8px;
+    .pi-title-project {
+      order: 6;
+      flex: 1 0 100%;
+      margin-left: -66px;
+    }
+    .pi-mode-decision-number {
+      display: inline;
+    }
+    .pi-mode-decision-label {
+      display: none;
+    }
+  }
+}
+
+@media (max-height: 620px) {
+  .pi-app[data-workspace-mode='work'] .pi-start-chat {
+    padding-bottom: 18px;
+    .pi-start-welcome {
+      margin-bottom: 10px;
+    }
+    .pi-start-welcome > .pi-brand-mark {
+      width: 36px;
+      height: 36px;
+    }
+    .pi-start-welcome h1 {
+      margin-top: 6px;
+      font-size: 20px;
+    }
+    .pi-composer textarea {
+      min-height: 64px;
+    }
+  }
+}
+
+.pi-global-search:has(~ .pi-app[data-workspace-mode='work']) {
+  .pg-query:focus-within > .ui-icon,
+  .pg-item[aria-selected='true'] > .ui-icon {
+    color: var(--pi-brand);
+  }
+  .pg-categories [aria-selected='true'],
+  .pg-item[aria-selected='true'] {
+    background-color: var(--work-tint);
+    color: var(--pi-brand);
+  }
+  .pg-item mark {
+    background-color: var(--pi-amber);
+    color: var(--pi-warning);
+  }
+}
+
+@media (hover: hover) {
+  .pi-app[data-workspace-mode='work'] {
+    :is(.pi-examples button, .pi-project-button, .pi-file-card, .pwb-row, .pi-chat-tabs button,
+        .pi-composer-left > .pi-picker-anchor:first-child > .pi-icon-button):hover:not(:disabled) {
+      background-color: var(--work-tint);
+      border-color: var(--work-edge);
+      color: var(--pi-brand);
+    }
+    :is(.pi-ordinary-chat .pi-send-button, .pi-empty-actions .pi-primary):hover:not(:disabled) {
+      background-color: color-mix(in srgb, var(--work-action) 87%, #000);
+      color: var(--work-on-action);
+    }
+  }
+}
+
+/* Show actions that would otherwise be available only on hover. */
+@media (hover: none), (pointer: coarse) {
+  .pi-app[data-workspace-mode='work'] {
+    .pi-sidebar .pi-sidebar-main .pi-session-list .pi-session-row > .pi-session-menu-trigger,
+    .pi-message-actions {
+      opacity: 1;
+    }
+    .pi-message-actions {
+      flex-wrap: wrap;
+    }
+    .pi-sidebar .pi-session-menu-trigger,
+    .pi-message-actions button,
+    .pi-chat-tabs button,
+    .file-reading-tools button,
+    .pi-ordinary-chat :is(.pi-icon-button, .pi-compact-button, .pi-send-button, .pi-stop-button) {
+      min-height: 38px;
+      min-width: 36px;
+    }
+    .pi-sidebar .pi-session-row > button:first-child, .pwb-row {
+      min-height: 42px;
+    }
+    .friend-tabs > div:not(.chosen) > button + button {
+      position: static;
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .friend-tabs > div > button + button {
+      height: 31px;
+      width: 30px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pi-app[data-workspace-mode='work'] {
+    .pi-start-chat > .pi-start-welcome,
+    .pi-main-layout > .pi-right-panel:not([hidden]) {
+      animation: work-arrive 170ms ease-out;
+    }
+    .pi-sidebar .pi-session-row.is-active::before,
+    .pi-start-chat .pi-composer:not(.is-dragging)::before {
+      animation: work-select 160ms ease-out;
+    }
+    :is(.pi-examples button, .pi-nav-button, .pi-session-row, .pi-file-card, .pwb-row,
+        .pi-ordinary-chat .pi-composer, .pi-send-button, .pi-stop-button) {
+      transition: background-color 140ms, border-color 140ms, box-shadow 140ms;
+    }
+  }
+}
+
+@keyframes work-arrive {
+  from { opacity: 0.45; }
+}
+@keyframes work-select {
+  from { transform: scale(0.45); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-app[data-workspace-mode='work'] {
+    .pi-status-dot.is-running, .pi-start-welcome, .pi-right-panel, .pi-session-row.is-active::before {
+      animation: none;
+    }
+    /* The base reduced-motion rule sets a short duration on every
+       element. Avoid even a one-frame transition between color schemes. */
+    &, & *, & *::before, & *::after {
+      transition-property: none;
+    }
+  }
+}

@@ -341,16 +341,18 @@ export class DeliveryWorkflow {
       row.lockedPaths?.length && '以下原文件只读。' + JSON.stringify(row.lockedPaths),
       row.resolution && '本次决定不能扩大权限。' + JSON.stringify(row.resolution),
     ].filter(Boolean).join('\n');
+    const personal = row.source.sessionId === row.owner && row.source.mode !== 'panel';
+    const revision = personal ? row.source.personalBrief : row.source.text;
     const text = [
       '第 ' + row.version + ' 版 · ' + (check ? member.candidateKey ? '独立复验' : '独立测试' : '开发'),
       goal,
       describePlan(row),
-      (row.source.kind === 'scope' || row.source.kind === 'priority') && '本版用户要求　' + row.source.text,
+      !personal && (row.source.kind === 'scope' || row.source.kind === 'priority') && '本版用户要求　' + row.source.text,
       member.candidateKey && '开发已提交成果，请按本版范围复验。',
       row.hold && '共用改动待确认，先保留原文件。',
       row.lockedPaths?.length && '保留原文件　' + row.lockedPaths.join('、'),
       row.resolution && '处理决定　' + row.resolution,
-      row.source.kind === 'rework' && '返工要求　' + row.source.text,
+      row.source.kind === 'rework' && revision && '返工要求　' + revision,
       member.correction,
     ].filter(Boolean).join('\n');
     return {text,context};
@@ -578,7 +580,7 @@ export class DeliveryWorkflow {
       at: this.host.now(), order, text: direct.edit ? text : ownerText(text)}, t);
   }
   /** A Personal rework has to name an existing task and have a *new* live user turn. */
-  rework(t: Assignment, requestId: string, entryId: string, text: string) {
+  rework(t: Assignment, requestId: string, entryId: string, text: string, personalBrief?: string) {
     const row = this.row(t);
     const pi = this.host.pi;
     if (!row || !this.editable(row) || !entryId || !text.trim() || this.journal.seen(row.id,requestId) ||
@@ -592,7 +594,8 @@ export class DeliveryWorkflow {
       throw Error('未确认当前版本返工要求。普通追问仅查看交付记录。');
     this.revise(row, change ?? { kind:'rework', items:[...row.required] },
       { requestId, sessionId:row.owner, entryId, mode:'steer', at:this.host.now(),
-        kind:change?.kind ?? 'rework', order:this.journal.order(requestId), text:ownerText(text) });
+        kind:change?.kind ?? 'rework', order:this.journal.order(requestId), text:ownerText(text),
+        ...(personalBrief && {personalBrief}) });
   }
   /** A direct Personal panel action uses the archived file association, never
    * a model-chosen item list or a guessed format. No fake chat turn is recorded. */

@@ -229,7 +229,26 @@ export function DecisionCards({ decisions, submit, visible = true, refreshing = 
   );
 }
 
-export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail }: RelatedMatters & { ownerId: string; feed: PersonalDecisionFeed }) {
+// The composer offers one decision at a time. Only the affected files,
+// consequences and choices belong here, never the other assignments.
+function conversationDecision(d: PersonalDecision): PersonalDecision {
+  const publicFields = { ...d, blockedSteps: undefined, independentSteps: undefined, inputProject: undefined };
+  if (d.kind === 'project') return {
+    ...publicFields, title: '选择文件夹',
+    detail: d.choices.length ? '请核对本次要使用的文件夹。' : '当前没有可选的文件夹，请先核对原来的位置。',
+    rejectEffect: '取消本次选择，其他事项不受影响。',
+  };
+  if (d.kind === 'missing') return {
+    ...publicFields, title: '补充资料',
+    detail: '可以随消息附上文件，也可以放回原目录后继续。',
+    rejectEffect: '结束本次等待，保留已有文件。',
+  };
+  return publicFields;
+}
+
+export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail, selectedId, onResolved }: RelatedMatters & {
+  ownerId: string; feed: PersonalDecisionFeed; selectedId?: string; onResolved?: (receipt: string) => void;
+}) {
   async function submit(decision: PersonalDecision, response?: Action) {
     const current = feed.status === 'ready' && !feed.refreshing &&
       feed.decisions?.find(item => ticketKey(item) === ticketKey(decision));
@@ -241,14 +260,23 @@ export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail }: Rel
     const request = { ownerId, decisionId: decision.id, token: decision.token };
     try {
       if (response === 'revealProject') return await api({ op: 'revealDecisionProject', ...request });
-      if (response === 'stopChecking') return await api({ op: 'stopDecisionCheck', ...request });
-      return response ? await api({ op: 'resolveDecision', ...request, response })
+      const result = response === 'stopChecking' ? await api({ op: 'stopDecisionCheck', ...request })
+        : response ? await api({ op: 'resolveDecision', ...request, response })
         : await api({ op: 'checkDecision', ...request });
+      if (selectedId && result.status === 'resolved') {
+        const message = decision.kind === 'project' && response && response !== 'stopChecking'
+          ? response.kind === 'reject' ? '已取消这次选择。' : '已收到你的选择。'
+          : decisionFeedback(result, response);
+        onResolved?.(message);
+        return { ...result, message };
+      }
+      return result;
     } finally {
       feed.reload();
     }
   }
-  const decisions = feed.status === 'ready' ? feed.decisions : feed.status === 'unavailable' ? feed.retainedDecisions : undefined;
+  const all = feed.status === 'ready' ? feed.decisions : feed.status === 'unavailable' ? feed.retainedDecisions : undefined;
+  const decisions = selectedId ? all?.filter(d => d.id === selectedId).map(conversationDecision) : all;
   return (
     <>
       {feed.status === 'unavailable' ? (
@@ -259,7 +287,7 @@ export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail }: Rel
           </button></div>
         </section>
       ) : !decisions && <p className="pi-board-hint">正在读取待处理决定…</p>}
-      <DecisionCards key={ownerId} decisions={decisions ?? []} submit={submit} visible={feed.status === 'ready'}
+      <DecisionCards key={JSON.stringify([ownerId, selectedId])} decisions={decisions ?? []} submit={submit} visible={feed.status === 'ready'}
         items={items} onOpenDetail={onOpenDetail} refreshing={feed.status === 'ready' && feed.refreshing === true} />
     </>
   );

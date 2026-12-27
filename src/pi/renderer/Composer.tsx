@@ -10,7 +10,8 @@ import { CaptureButton, DraftChip, isPicture } from './Capture';
 import type { CaptureRegion } from '../capture-cache';
 import type { MessageQuote, QueueItem, ProjectInstructionsStatus } from '../shared';
 import { desktopPrefs, sendShortcut } from '../preferences';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { listenForChatDrops, personalMentions } from './chat-input';
 import type { KeyboardEvent, DragEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Mode, Permission, Session, Settings, View } from '../shared';
@@ -161,6 +162,7 @@ export function Composer({
   sessionIdRef.current = view.session.id;
   const [dictating, setDictating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const sending = useRef(false);
   const [waitGrant, setWaitGrant] = useState<{ scope: string }>();
   const claimedGrant = useRef<typeof waitGrant>(undefined);
   const [excerpt, setExcerpt] = useState<{
@@ -318,6 +320,7 @@ export function Composer({
     workMode !== 'plan' &&
     (view.tools.includes('spawn_agent') || (!view.tools.length && !session.parentId));
   const mentionOpen = mention !== undefined;
+  const mattersOnly = personalMain && !mention?.filesOnly;
   const mentionId = 'pi-mention-' + (side ? 'side-' : '') + session.id;
   const mentionDir = mention
     ? mention.search.includes('/')
@@ -325,9 +328,10 @@ export function Composer({
       : undefined
     : undefined;
   const mentionPaths = mention && listing && listing.dir === mentionDir ? listing.paths : [];
-  const mentionLoading = !!mention && (!listing || listing.dir !== mentionDir || listing.loading);
+  const mentionLoading = !mattersOnly && !!mention && (!listing || listing.dir !== mentionDir || listing.loading);
   const mentionOptionsList = useMemo(() => {
     if (!mention) return [];
+    if (mattersOnly) return personalMentions(groups ?? [], mention.search);
     const list = mentionOptions({
       query: mention.search,
       paths: mentionPaths,
@@ -359,7 +363,7 @@ export function Composer({
     // Keep the local-file action last, after the referenceable conversations.
     const local = list.findIndex((option) => option.kind === 'local');
     return local < 0 ? [...list, ...extra] : [...list.slice(0, local), ...extra, ...list.slice(local)];
-  }, [mention, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, conversations]);
+  }, [mention, mattersOnly, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, conversations]);
   const mentionActive = mentionOptionsList.length ? mentionIndex % mentionOptionsList.length : 0;
   // Assistant references are listed before files and stay stable while files load.
   const assistantMentionReady =
@@ -702,16 +706,21 @@ export function Composer({
     setPicker(undefined);
     setSlashOpen(false);
   }, [focusVersion]);
-  useEffect(() => {
+  // A temporary zero-height editor would grow the scroller and clamp its
+  // scrollTop, even if the final editor height is unchanged. Reserve the old
+  // footprint only during measurement, before the browser paints this commit.
+  useLayoutEffect(() => {
     const el = textarea.current;
-    if (el) {
-      el.style.height = '0px';
-      el.style.height =
-        Math.min(176, Math.max(session.kind === 'assistant' ? 32 : 64, el.scrollHeight)) + 'px';
-    }
-  }, [draft]);
+    const wrapper = el?.parentElement;
+    if (!el || !wrapper) return;
+    const previous = wrapper.style.minHeight;
+    wrapper.style.minHeight = wrapper.getBoundingClientRect().height + 'px';
+    el.style.height = '0px';
+    el.style.height = Math.min(176, Math.max(session.kind === 'assistant' ? 32 : 64, el.scrollHeight)) + 'px';
+    wrapper.style.minHeight = previous;
+  }, [draft, session.kind, preview]);
   useEffect(() => {
-    if (!mentionOpen) return;
+    if (!mentionOpen || mattersOnly) return;
     let valid = true;
     const dir = mentionDir;
     setListing({ dir, paths: [], loading: true });
@@ -729,7 +738,7 @@ export function Composer({
     return () => {
       valid = false;
     };
-  }, [session.id, fileProject, mentionOpen, mentionDir]);
+  }, [session.id, fileProject, mentionOpen, mentionDir, mattersOnly]);
   useEffect(() => {
     if (!mentionOpen) return;
     function close(event: MouseEvent) {
@@ -814,6 +823,12 @@ export function Composer({
       setError(String(e));
     }
   }
+  const dropInChat = useEffectEvent((files: File[]) => paste(files));
+  useEffect(() => {
+    if (!personalMain) return;
+    const shell = composeRoot.current?.parentElement?.querySelector<HTMLElement>(':scope > .pi-scroll-shell');
+    if (shell) return listenForChatDrops(shell, setDragging, dropInChat);
+  }, [personalMain, session.id]);
   function dropped(e: DragEvent) {
     e.preventDefault();
     setDragging(false);
@@ -949,7 +964,7 @@ export function Composer({
       if (selectedCommand) selectCommand(selectedCommand, true);
       return;
     }
-    if (dictating || submitting || processing || needsVision || draftNotice?.restoring ||
+    if (dictating || sending.current || submitting || processing || needsVision || draftNotice?.restoring ||
         draftNotice?.missing || (!draft.trim() && !attachments.length)) return;
     if (currentProfile?.unlocking) return;
     if (restoredAttachments.length) {
@@ -965,6 +980,7 @@ export function Composer({
       if (claimedGrant.current === waitGrant) return;
       claimedGrant.current = waitGrant;
     }
+    sending.current = true;
     setError('');
     setSubmitting(true);
     setPicker(undefined);
@@ -980,8 +996,10 @@ export function Composer({
       if (claimedGrant.current === waitGrant) claimedGrant.current = undefined;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      sending.current = false;
       setSubmitting(false);
-      textarea.current?.focus();
+      if (!personalMain || document.activeElement === document.body || composeRoot.current?.contains(document.activeElement))
+        textarea.current?.focus({ preventScroll: true });
     }
   }
   function keydown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -1479,7 +1497,7 @@ export function Composer({
       {draftNotice?.message && (
         <div className="pi-draft-status" data-draft-status role="status">
           {draftNotice.message}
-          {session.kind === 'assistant' && !draftNotice.restoring && ' 如需引用事项或任务，请重新选择。'}
+          {session.kind === 'assistant' && !draftNotice.restoring && ' 如需引用事项，请重新选择。'}
         </div>
       )}
       {error && (
@@ -1577,7 +1595,7 @@ export function Composer({
         )}
         {taskReference &&
           (() => {
-            const kind = taskReference.file ? 'file' : taskReference.matter ? 'matter' : 'task';
+            const kind = taskReference.file ? 'file' : personalMain || taskReference.matter ? 'matter' : 'task';
             const prefix = taskReference.following ? '持续引用' : kind === 'file' ? '引用文件' : kind === 'matter' ? '引用整个事项' : '引用任务';
             const locateLabel =
               kind === 'file' ? '定位引用文件 ' : kind === 'matter' ? '定位引用事项 ' : '定位引用任务 ';
@@ -1594,9 +1612,9 @@ export function Composer({
                 <button
                   type="button"
                   className="pi-reference-locate"
-                  title={taskReference.following ? '后续消息都将引用「' + taskReference.title + '」，退出详情或点 × 解除' : taskReference.title}
+                  title={taskReference.following ? '后续消息都将引用「' + taskReference.title + '」，点 × 解除' : taskReference.title}
                   aria-label={locateLabel + taskReference.title}
-                  aria-description={taskReference.meta}
+                  aria-description={personalMain ? '在右侧查看事项，不改变草稿' : taskReference.meta}
                   disabled={taskReference.invalid}
                   onClick={onLocateTaskReference}
                 >
@@ -1606,7 +1624,7 @@ export function Composer({
                   </span>
                   {taskReference.following && <span className="pa-following">持续引用</span>}
                 </button>
-                {taskReference.meta && (
+                {!personalMain && taskReference.meta && (
                   <small className="pi-reference-meta" title={taskReference.meta}>
                     {taskReference.meta}
                   </small>
@@ -1766,7 +1784,7 @@ export function Composer({
                       : '回复…'
                     : side && (session.kind === 'task' || session.taskId)
                       ? '补充给这个任务…'
-                      : busy
+                      : busy && !personalMain
                         ? settings.defaultMode === 'followUp'
                           ? '补充下一轮要求，当前任务完成后发送…'
                           : '补充要求，调整当前任务…'
@@ -1899,7 +1917,7 @@ export function Composer({
                         }}
                       >
                         <Icon name="goal" size={16} />
-                        引用事项或任务
+                        {personalMain ? '引用事项' : '引用事项或任务'}
                       </button>
                       <div className="pi-picker-title pi-picker-divider">项目说明</div>
                       <button
@@ -2011,21 +2029,21 @@ export function Composer({
               <div className="pi-picker-anchor">
                 <button
                   className="pi-compact-button pi-assignment-project"
-                  aria-label="委派项目"
+                  aria-label="默认项目"
                   aria-expanded={picker === 'project'}
-                  aria-description={session.delegationRoot || '每项任务使用独立临时项目'}
+                  aria-description={session.delegationRoot || '每个新事项使用独立的临时文件夹'}
                   data-selected={session.delegationRoot ? '' : undefined}
                   disabled={busy}
-                  title={session.delegationRoot || '为每个新任务分别建立临时工作区'}
+                  title={session.delegationRoot || '设置新事项的默认文件夹'}
                   onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}
                 >
                   <Icon name="folder" size={16} />
-                  <span>{session.delegationRoot ? nameOf(session.delegationRoot) : '临时项目'}</span>
+                  <span>{session.delegationRoot ? nameOf(session.delegationRoot) : '临时文件夹'}</span>
                   <span className="pi-chevron">⌄</span>
                 </button>
                 {picker === 'project' && (
                   <div className="pi-popover pi-compose-popover">
-                    <div className="pi-picker-title">用于新委派的会话，已有任务不变</div>
+                    <div className="pi-picker-title">新事项的默认文件夹，已有事项不变</div>
                     <button
                       onClick={() => {
                         setPicker(undefined);
@@ -2044,7 +2062,7 @@ export function Composer({
                         );
                       }}
                     >
-                      每项任务使用独立临时项目{!session.delegationRoot && <Icon name="check" size={14} />}
+                      使用临时文件夹{!session.delegationRoot && <Icon name="check" size={14} />}
                     </button>
                   </div>
                 )}

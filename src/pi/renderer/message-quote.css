@@ -73,3 +73,25 @@
 .pi-quote-missing summary {
   cursor: pointer;
 }
+.pi-assistant-page .pi-manager-chat .pi-message-user .pi-quoted-task {
+  min-height: 22px;
+  align-items: center;
+  max-width: 80%;
+  margin: 0 3px 3px 0;
+  padding: 0 2px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+.pi-assistant-page .pi-manager-chat .pi-quoted-task > svg {
+  flex: none;
+}
+.pi-assistant-page .pi-manager-chat .pi-quoted-task:not(:disabled):is(:hover, :focus-visible) {
+  color: var(--pa-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.pi-assistant-page .pi-manager-chat :is(.pi-quoted-task, .pi-quote-jump, .pi-quote-remove, .pi-jump-latest):focus-visible {
+  outline: 2px solid var(--pa-accent);
+  outline-offset: 3px;
+}

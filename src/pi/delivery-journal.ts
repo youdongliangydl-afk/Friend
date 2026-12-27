@@ -35,6 +35,8 @@ export interface DeliverySource {
   mode: Mode | 'panel';
   at: number;
   kind: DeliveryChange['kind'] | 'initial' | 'decision';
+  /** The authenticated Personal source stays separate from the brief sent to Work. */
+  personalBrief?: string;
   text: string;
   order?: number;
 }

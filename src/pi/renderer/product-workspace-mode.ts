@@ -67,7 +67,8 @@ function hideDescendants(sessions: Session[], hidden: Set<string>) {
 
 export function workHiddenSessionIds(sessions: Session[], executionIds: ReadonlySet<string> = new Set()): Set<string> {
   const hidden = new Set(sessions
-    .filter((session) => isAssistantOwnedSession(session) && !executionIds.has(session.id))
+    .filter((session) => session.privateAssignmentHistory || session.projectDiagnosis ||
+      (isAssistantOwnedSession(session) && !executionIds.has(session.id)))
     .map((session) => session.id));
   const assignmentParents = new Set(sessions
     .filter((session) => session.taskId || session.detachedAssignment)
@@ -110,6 +111,7 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
   const executionIds = new Set(source.sessions.filter((session) => {
     const link = links.get(session.id);
     return link && session.kind === 'task' && session.taskId === link.taskId &&
+      !session.privateAssignmentHistory && !session.projectDiagnosis &&
       !session.takeover && !session.archived && !session.temporary && !session.isChild &&
       !session.parentId && !session.delegationRoot;
   }).map((session) => session.id));
@@ -138,6 +140,60 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
     workExecutions: source.workExecutions?.filter((link) => executionIds.has(link.sessionId)),
     terminalTasks,
     chatSchedules,
+  };
+}
+
+/**
+ * The product shell never uses a legacy participation token to show an
+ * editable assignment. Work reads those through the authorized project bridge.
+ * Personal only navigates the assistant itself. Preserve the task facts for
+ * its matter summaries and version-bound reports.
+ */
+export function scopeProductSnapshot(source: Snapshot | undefined, mode: ProductMode): Snapshot | undefined {
+  if (!source) return;
+  if (mode === 'work') {
+    const ordinary = scopeSnapshot(source.workExecutions?.length
+      ? { ...source, workExecutions: undefined } : source, 'work')!;
+    // A stale or partially migrated row may have lost its managed flag.
+    // A recorded assignment remains read-only unless the root was taken back.
+    const assigned = new Set(source.workExecutions?.map((link) => link.sessionId));
+    for (const task of source.tasks) {
+      assigned.add(task.sessionId);
+      for (const run of task.runs ?? []) assigned.add(run.sessionId);
+    }
+    const hidden = new Set(ordinary.sessions.filter((s) =>
+      assigned.has(s.id) && !isUserOwnedTakeover(s) && !s.detachedAssignment).map((s) => s.id));
+    if (!hidden.size) return ordinary;
+    hideDescendants(ordinary.sessions, hidden);
+    return {
+      ...ordinary,
+      sessions: ordinary.sessions.filter((s) => !hidden.has(s.id)),
+      terminalTasks: ordinary.terminalTasks?.filter((t) => !hidden.has(t.sessionId)),
+      chatSchedules: ordinary.chatSchedules?.filter((s) => !hidden.has(s.sessionId)),
+    };
+  }
+  const scoped = scopeSnapshot(source, 'personal')!;
+  const sessions = scoped.sessions.filter((s) =>
+    s.kind === 'assistant' && s.id === scoped.assistantId && !s.privateAssignmentHistory &&
+    !s.archived && !s.isChild && !s.parentId);
+  if (sessions.length !== 1) {
+    return { ...scoped, assistantId: undefined, doroBrief: undefined, workExecutions: undefined,
+      sessions: [], tasks: [], matters: [], terminalTasks: [], chatSchedules: [] };
+  }
+  const privateIds = new Set(scoped.sessions.filter((s) => s.privateAssignmentHistory || s.projectDiagnosis)
+    .map((s) => s.id));
+  const tasks = scoped.tasks.filter((task) => !task.takeover && !privateIds.has(task.sessionId));
+  const blocked = new Set(scoped.tasks.filter((t) => t.takeover || privateIds.has(t.sessionId))
+    .map((t) => t.matterId));
+  for (const task of tasks) blocked.delete(task.matterId);
+  return {
+    ...scoped,
+    sessions,
+    tasks,
+    matters: scoped.matters?.filter((matter) => !blocked.has(matter.id)),
+    workExecutions: undefined,
+    terminalTasks: [],
+    chatSchedules: [],
   };
 }
 

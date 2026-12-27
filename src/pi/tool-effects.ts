@@ -7,6 +7,7 @@ import { WorkspaceFiles, type FileEffectProof } from '../tools/files';
 import type { PiCatalog, StoredSession } from './catalog';
 import {
   effectDigest,
+  effectSpec,
   type EffectReceipt,
   type EffectReply,
   type EffectSpec,
@@ -39,6 +40,7 @@ export type EffectScope = {
   intent: string;
   authority: string;
   isolatedProject?: boolean;
+  personal?: boolean;
   current: () => boolean;
 };
 
@@ -140,11 +142,24 @@ export class ToolEffects {
       .run(sid ?? null, sid ?? null);
   }
 
+  // A cancellation belongs to the original user intent, not a model call ID.
+  // Check at both reservation and admission: parallel proposals can already
+  // have been reserved when the user declines the first one.
+  private cancelled(scope: EffectScope, tool: string, target: string) {
+    if (!scope.personal || !(isFile(tool) || tool === 'mcp_call' || isShell(tool))) return false;
+    return !!this.db.prepare(`SELECT 1 FROM pi_tool_effects e JOIN decisions d ON d.id=e.approval AND d.sid=e.sid
+      WHERE e.sid=? AND e.intent=? AND e.state='declined' AND d.actor='user' AND d.approved=0 AND
+        (e.target=? OR (e.tool='mcp_call' AND ?='mcp_call') OR ?=1) LIMIT 1`)
+      .get(scope.sid, scope.intent, target, tool, Number(isShell(tool)));
+  }
+
   reserve(scope: EffectScope, spec: EffectSpec, opaque = false): EffectReply {
     const { sid, intent, authority } = scope;
     const { tool, callId, signature, target } = spec;
     if (!callId || callId.length > 512 || !hex.test(signature) || !hex.test(target)) return conflict();
     const decision = this.atomic<Decision>(() => {
+      if (this.cancelled(scope, tool, target))
+        return { kind: 'blocked', status: 'rejected', error: '本人已取消本轮操作，请保留原件，不要重试或改用其他工具。' };
       const prior = this.db
         .prepare(
           `SELECT e.* FROM pi_tool_attempts a
@@ -244,6 +259,21 @@ export class ToolEffects {
   // Called inside the existing decision transaction before the worker gets
   // permission. File publication has a second barrier for the staged object.
   approve(scope: EffectScope, operationId: string, request: Pending) {
+    const original = scope.personal && this.row(scope.sid, operationId);
+    if (original && this.cancelled(scope, original.tool, original.target))
+      throw Error('本人已取消这次操作，其他提案也已失效。');
+    if (scope.personal && request.tool === 'mcp_call') {
+      const separator = request.target?.indexOf('/') ?? -1;
+      const server = request.target?.slice(0, separator);
+      const tool = request.target?.slice(separator + 1);
+      if (request.risk !== 'external' || separator < 1 || !tool || !request.callId)
+        throw Error('外部操作的目标不完整。');
+      // The preview and the worker's original reservation must describe the
+      // same arguments. Store no message text or recipient in the effect ledger.
+      const spec = effectSpec(request.tool, request.callId, { server, tool, arguments: JSON.parse(request.detail) });
+      if (!original || original.signature !== spec.signature || original.target !== spec.target)
+        throw Error('外部操作的目标或内容已变化，请重新确认。');
+    }
     const expected =
       request.tool &&
       isFile(request.tool) &&

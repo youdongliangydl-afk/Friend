@@ -1,8 +1,8 @@
 import type { DeliveryContent, DeliveryDocument, DeliveryRef, DeliveryReworkInput } from '../delivery-view-contract';
 import { traceDeliveryNumber, numericTokens, type SourceHit } from '../delivery-source';
-import type { Message } from '../shared';
+import { safeReadTargetPath, type Message, type Task } from '../shared';
 import type { PersonalDeliveryItem } from '../personal-delivery';
-import type { ReceiptCard } from './assistant-desk';
+import type { ReceiptCard, TaskFile } from './assistant-desk';
 
 export type EvidenceRow = SourceHit & { columns: number[] };
 export type Body = NonNullable<DeliveryContent['body']>;
@@ -15,15 +15,55 @@ export type ReaderEntry = DeliveryRef & {
   selection?: Extract<Target, { kind: 'body' }>;
 };
 
-export function resolveReceipt(entry: ReaderEntry, reports?: ReadonlyMap<string, ReceiptCard[]>) {
-  const card = reports?.get(entry.reportId)?.find(({ task, runId, status }) =>
+export type Reports = ReadonlyMap<string, ReceiptCard[]>;
+
+export function resolveReceipt(entry: ReaderEntry, reports?: Reports) {
+  const cards = reports?.get(entry.reportId)?.filter(({ task, runId, status }) =>
     task.id === entry.taskId && runId === entry.runId && status === 'done' &&
     !(task.projectParticipation && (task.projectParticipation.withdrawn || task.takeover)),
   );
+  if (cards?.length !== 1) return;
+  const card = cards[0];
   const file = entry.file;
-  if (file && !card?.files.some(saved => saved.version === file.version && saved.path === file.path &&
-    saved.snapshotAvailable !== false)) return;
+  if (file && (!file.version || !safeReadTargetPath(file.path) || card.files.filter(saved =>
+    saved.version === file.version && saved.path === file.path && saved.sessionId === card.task.sessionId &&
+    saved.snapshotAvailable === true).length !== 1)) return;
   return card;
+}
+
+/** The rail has a snapshot, a message link also has a report. Neither may
+ * fall through to another report, a same-name file, or the current workspace. */
+export function reportFileEntry(reports: Reports, task: Task, file: TaskFile, reportId?: string): ReaderEntry | undefined {
+  if (!task.id || !file.version || !file.snapshotAvailable || file.sessionId !== task.sessionId ||
+      !safeReadTargetPath(file.path) || (task.projectParticipation && (task.projectParticipation.withdrawn || task.takeover))) return;
+  let match: ReaderEntry | undefined;
+  const entries = reportId === undefined ? reports : [[reportId, reports.get(reportId) ?? []] as const];
+  for (const [id, cards] of entries) {
+    for (const card of cards) {
+      if (!card.runId || card.task.id !== task.id || card.task.sessionId !== file.sessionId ||
+          card.task.matterId !== task.matterId || !card.files.some(saved =>
+            saved.version === file.version && saved.path === file.path && saved.at === file.at &&
+            saved.runId === file.runId && saved.sessionId === file.sessionId)) continue;
+      const entry = { reportId: id, taskId: task.id, runId: card.runId, file: { path: file.path, version: file.version } };
+      if (resolveReceipt(entry, reports) !== card) continue;
+      if (match) return;
+      match = entry;
+    }
+  }
+  return match;
+}
+
+/** Only an explicit delivery version or a uniquely identified file revision
+ * has an ordinal. A renamed revision must not be relabelled v1 by its new name. */
+export function deliveryVersionLabel(card: ReceiptCard, file?: DocumentRef) {
+  if (card.deliveryVersion) return '第 ' + card.deliveryVersion + ' 版';
+  if (!file) return '本次交付';
+  const versions = card.task.files?.filter(f => f.sessionId === card.task.sessionId && f.path === file.path);
+  const matches = versions?.filter(f => f.version === file.version);
+  if (!versions || matches?.length !== 1 || versions.length < 2) return '交付快照';
+  const saved = matches[0];
+  if (versions.some(other => other !== saved && other.at === saved.at)) return '交付快照';
+  return '文件第 ' + (1 + versions.filter(f => f.at < saved.at).length) + ' 版';
 }
 
 export function hasSavedSources(item: PersonalDeliveryItem) {
@@ -36,9 +76,10 @@ export function summaryRef(message: Message, cards?: ReceiptCard[]): DeliveryRef
   const report = message.personalDelivery;
   if (!report || report.id !== message.id || !cards?.length) return;
   const card = cards[0].presentation?.build ?? (report.items.length === 1 ? cards[0] : undefined);
-  if (!card?.runId || card.status !== 'done') return;
-  const item = report.items.find(i => i.taskId === card.task.id && i.runId === card.runId);
-  if (!item || (!item.body && !hasSavedSources(item) && !card.files.some(f => f.version && f.snapshotAvailable !== false))) return;
+  if (!card?.runId || card.status !== 'done' ||
+      (card.task.projectParticipation && (card.task.projectParticipation.withdrawn || card.task.takeover))) return;
+  const item = report.items.find(i => i.taskId === card.task.id && i.runId === card.runId && i.sessionId === card.task.sessionId);
+  if (!item || item.status === 'failed' || (!item.body && !hasSavedSources(item) && !card.files.some(f => f.version && f.snapshotAvailable))) return;
   return { reportId: report.id, taskId: item.taskId, runId: item.runId };
 }
 
@@ -110,24 +151,32 @@ export function figureEntry(message: Message, cards?: ReceiptCard[]) {
       item.files.length !== 1 || card.files.length !== 1 || (item.inputSources?.length ?? 0) > 4 ||
       item.inputSources?.some(pin => pin.identityHash || pin.previousRead || !(pin.size <= 65536))) return;
   const file = card.files[0];
-  if (!file.version || file.path !== item.files[0].path || file.version !== item.files[0].version ||
+  if (!file.version || !safeReadTargetPath(file.path) || file.sessionId !== item.sessionId ||
+      file.path !== item.files[0].path || file.version !== item.files[0].version ||
       !file.snapshotAvailable || !/\.txt$/i.test(file.path) || file.lines !== 1 ||
       !file.characters || file.characters > 24) return;
   return { ...ref, file: { path: file.path, version: file.version } };
 }
 
+export function singleResultValue(doc?: DeliveryDocument) {
+  if (!doc || doc.role !== 'result' || !doc.complete || doc.earlier ||
+      doc.rows.length !== 1 || doc.rows[0].cells.length !== 1) return;
+  const value = doc.rows[0].cells[0].trim();
+  if (value.length > 24 || !/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return;
+  return value;
+}
+
 export function deliveryFigure(content: DeliveryContent, file: DocumentRef) {
   const results = content.documents.filter(d => d.role === 'result');
   const doc = results[0];
-  if (results.length !== 1 || !doc.complete || doc.earlier || doc.version !== file.version ||
-      doc.path !== file.path || doc.rows.length !== 1 || doc.rows[0].cells.length !== 1) return;
-  const value = doc.rows[0].cells[0].trim();
-  if (value.length > 24 || !/^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return;
+  if (results.length !== 1 || doc.version !== file.version || doc.path !== file.path) return;
+  const value = singleResultValue(doc);
+  if (!value) return;
   // One matching total without result rows is only a possible explanation.
   const trace = traceDeliveryNumber(value, content.documents, file);
   const check = trace.checks.length === 1 && trace.checks[0];
   const formula = check && check.kind === 'possible-total' && check.expression.length <= 64 &&
-    content.documents.length === 2 ? check.expression : undefined;
+    content.documents.length === 2 && !content.documents.some(d => d.earlier) ? check.expression : undefined;
   // Include labels only for a short, complete two-column source. Keep arithmetic
   // from the existing tracer and never guess a unit or infer what a column means.
   const terms = formula && check && check.sources.length >= 2 && check.sources.length <= 3 &&

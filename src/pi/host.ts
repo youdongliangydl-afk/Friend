@@ -1,7 +1,8 @@
 import { readDraft, restoreDraft, saveDraft } from './draft-restore';
 import { ReviewUsage, type ReviewUsageBinding } from './review-usage';
 import { RunnerEffects } from './runner-effects';
-import type { EffectReply, ToolAuthority } from './tool-effect-contract';
+import { approvalImpact } from './approval-safety';
+import { effectDigest, type EffectReply, type ToolAuthority } from './tool-effect-contract';
 import { validatePanel } from './capability-panel';
 import { CapabilityStore } from './capability-store';
 import { capabilityInput, capabilityLoadout, creationGuidance, isCapabilityTool } from './capability-access';
@@ -64,6 +65,7 @@ import { desktopPrefs, type DesktopPreferences } from './preferences';
 import { TextMemoryBook } from './text-memory-book';
 import { TextMemoryController, canRemember, rememberTool } from './text-memory-controller';
 import { reactionChoices } from './reactions';
+import { safeReadTargetPath } from './shared';
 import type { AdvisorReview } from './shared';
 import { isHttp413Error } from './renderer/error-retry';
 import { recoveryReviewTools } from './review-interruption';
@@ -283,6 +285,9 @@ export class PiHost {
   selectionCurrent?: (sid: string, path: string) => boolean;
   private readonly live = new Map<string, Runner>();
   private readonly panelOnlyQuestions = new WeakSet<Pending>();
+  // An approval stays on the original runner. Personal receives only the operation
+  // preview, never a session capability, workload or an execution link.
+  private readonly personalApprovals = new WeakMap<Pending, { owner: string; binding: string; expired?: true }>();
   private readonly disposed = new Set<Promise<void>>();
   private readonly retiring = new Set<string>();
   private readonly editing = new Set<string>();
@@ -598,6 +603,64 @@ export class PiHost {
     const runner = this.live.get(id);
     return runner ? [...runner.pending.values()] : [];
   }
+  private approvalBinding(s: StoredSession, r: Runner, req: Pending) {
+    if (!r.userRequestId || r.stopping || r.invalidated || s.archived || !active(s) ||
+        !this.extension.managed?.(s) || this.extension.authorize?.(s, req) !== true ||
+        this.superseded(s, r, req) || !req.target || !req.callId) return;
+    // Verify the live Pi claim as well as the manager policy before revealing
+    // the proposal. A project swap must invalidate even a byte-identical file.
+    try {
+      if (!r.effects?.approval(req, true) && req.risk !== 'delete') return;
+    } catch { return; }
+    const grant = this.extension.toolAuthority?.(s);
+    if (grant === false) return;
+    let owner = s.id;
+    if (s.kind === 'assistant') {
+      if (this.catalog.internal(r.userRequestId, s.id)) return;
+    } else {
+      const link = this.extension.reviewUsageBinding?.(s, r.userRequestId);
+      if (!grant || !s.taskId || s.takeover || !link || link.role !== 'work' ||
+          link.taskId !== s.taskId || grant.taskId !== s.taskId || link.runId !== grant.runId ||
+          !link.delegationId || link.delegationId !== grant.delegationId) return;
+      owner = link.owner;
+    }
+    const assistant = this.catalog.sessions.get(owner);
+    if (!assistant || assistant.kind !== 'assistant' || assistant.archived || !this.extension.managed?.(assistant)) return;
+    return { owner, binding: effectDigest([owner, assistant.effectEpoch, s.id, s.workspace, s.effectEpoch,
+      s.permission, r.userRequestId, r.revision, grant, req]) };
+  }
+
+  private *ownerApprovals(owner: string, requestId?: string) {
+    for (const [id, runner] of this.live) {
+      for (const req of runner.pending.values()) {
+        if (requestId && req.id !== requestId) continue;
+        const ticket = this.personalApprovals.get(req);
+        if (!ticket || ticket.owner !== owner) continue;
+        const session = this.catalog.sessions.get(id);
+        if (!session) continue;
+        if (!ticket.expired && this.approvalBinding(session, runner, req)?.binding === ticket.binding)
+          yield { session, runner, req };
+        else {
+          ticket.expired = true;
+          // Read-only views never resolve a request. An attempted reply to a
+          // stale card releases its worker without granting or replaying it.
+          if (requestId && !runner.stopping) this.withdraw(session, runner, req);
+        }
+      }
+    }
+  }
+
+  private visibleRequests(s: StoredSession, background = false) {
+    const pending = background ? [] : this.pending(s.id).filter(req =>
+      !this.panelOnlyQuestions.has(req) && !this.personalApprovals.has(req));
+    if (s.kind === 'assistant') {
+      for (const { req } of this.ownerApprovals(s.id)) {
+        const { id, kind, title, detail, tool, target, risk, before, after } = req;
+        pending.push({ id, kind, title, detail, tool, target, risk, before, after });
+      }
+    }
+    return pending;
+  }
   /** Running terminal commands across every live session, for the global overview. */
   terminalTasks(): TerminalTaskSummary[] {
     const out: TerminalTaskSummary[] = [];
@@ -761,7 +824,7 @@ export class PiHost {
       imageUsage: runner?.context?.images ?? (!active(s) && s.file ? s.imageUsage : undefined),
       metrics,
       ...(compaction && { compaction }),
-      pending: personal?.background ? [] : this.pending(id).filter(req => !this.panelOnlyQuestions.has(req)),
+      pending: this.visibleRequests(s, personal?.background),
       queue: personalQuestionQueue(this.catalog.queue(id), feedback),
       tools: runner?.tools ?? [],
       ...(this.sessionToolAllowlist.get(id)?.size
@@ -1493,6 +1556,16 @@ export class PiHost {
           req.risk !== 'plan' &&
           (s.permission === 'allPermissions' || (s.permission === 'auto' && req.risk === 'write'));
         const decision = this.extension.authorize?.(s, req);
+        if (approvalImpact(req) && (s.kind === 'assistant' || this.extension.managed?.(s))) {
+          const ticket = decision === true && this.approvalBinding(s, r, req);
+          if (!ticket) this.answer(s.id, req.id, false, 'manager');
+          else {
+            this.personalApprovals.set(req, ticket);
+            this.changed(ticket.owner);
+            this.event(s, 'request', req);
+          }
+          break;
+        }
         const trustedTool = this.sessionToolAllowed(s, req);
         const action = goalActionKey(s, req);
         if (action && s.goalLedger?.approvals.includes(action) && decision !== false) {
@@ -1516,7 +1589,12 @@ export class PiHost {
         break;
       }
       case 'projectCommit': {
-        const valid = !this.closed && !r.stopping && !s.archived && active(s) &&
+        // Shell changes have no per-file preview to approve. Preserve the isolated
+        // candidate for conflict review instead of silently replacing an original.
+        const replacing = e.changed && !e.file && !!r.userRequestId &&
+          !!this.extension.reviewUsageBinding?.(s, r.userRequestId) &&
+          (!e.paths?.length || e.paths.some(path => !safeReadTargetPath(path) || existsSync(join(s.workspace, path))));
+        const valid = !replacing && !this.closed && !r.stopping && !s.archived && active(s) &&
           r.protectedProject === s.workspace && this.extension.protectProject?.(s) === true &&
           ((e.file === true && e.changed) || !this.extension.terminalBlocked?.(s)) &&
           s.workMode !== 'plan' && r.revision === e.revision &&
@@ -2168,7 +2246,8 @@ export class PiHost {
         r.recoveryReview = input.recoveryReview;
       }
       const correcting = !internal && mode === 'steer' &&
-        ((!input.taskOrigin && ((s.kind === 'chat' && !managed) || (s.kind === 'task' && managed))) ||
+        ((!input.taskOrigin && ((s.kind === 'chat' && !managed) || (s.kind === 'task' && managed) ||
+          (s.kind === 'assistant' && [...r.pending.values()].some(req => this.personalApprovals.has(req))))) ||
          (managed && this.extension.coordinated?.(s) === true));
       if (correcting) {
         r.revision++;
@@ -2229,6 +2308,27 @@ export class PiHost {
     const s = this.catalog.get(id),
       r = this.live.get(id),
       req = r?.pending.get(requestId);
+    if (s.kind === 'assistant' && actor === 'user' && typeof value === 'boolean' &&
+        !alwaysAllowTool && !acknowledge && requestId && (!req || this.personalApprovals.has(req))) {
+      const [pending, collision] = this.ownerApprovals(id, requestId);
+      if (!pending || collision) throw Error('本次操作的对象、内容或授权已变化，请重新核对。');
+      const {session, runner, req: proposal} = pending;
+      this.resolveRequest(session, runner, proposal, value, 'user');
+      if (!value) {
+        for (const other of runner.pending.values()) {
+          if (this.personalApprovals.has(other) && (other.target === proposal.target ||
+              (other.tool === 'mcp_call' && proposal.tool === 'mcp_call')))
+            this.withdraw(session, runner, other);
+        }
+      }
+      return;
+    }
+    if (r && req && (this.personalApprovals.has(req) ||
+        (value === true && approvalImpact(req) && this.extension.managed?.(s)))) {
+      // Returning control to the manager cannot inherit a former Work approval.
+      if (actor === 'manager' && !this.personalApprovals.has(req)) return this.withdraw(s, r, req);
+      throw Error('请在个人助理主对话中核对并确认本次操作。');
+    }
     if (!r || !req || r.stopping || this.superseded(s, r, req)) throw Error('该请求已处理或已失效');
     if (this.panelOnlyQuestions.has(req) && !acknowledge) throw Error('请在任务面板处理此问题。');
     if (req.kind === 'approval' && typeof value !== 'boolean') throw Error('请求需要明确批准或拒绝');
@@ -2361,7 +2461,7 @@ export class PiHost {
   }
   private superseded(s: StoredSession, r: Runner, req: Pending) {
     return (req.revision ?? 0) !== r.revision && (
-      ((s.kind === 'chat' || this.extension.coordinated?.(s)) && req.kind === 'approval') ||
+      ((s.kind === 'chat' || !!approvalImpact(req) || this.extension.coordinated?.(s)) && req.kind === 'approval') ||
       (s.kind === 'task' && req.kind === 'question' && req.tool === 'ask_user' && this.extension.managed?.(s))
     );
   }
@@ -2393,6 +2493,8 @@ export class PiHost {
     }
     if (value === false && !withdrawn) pauseGoal(s, '操作未获批准或问题被取消，已停止自动继续。');
     this.clearQuestionTimer(r, req.id);
+    const ticket = this.personalApprovals.get(req);
+    if (ticket) this.changed(ticket.owner);
     r.pending.delete(req.id);
     if (!r.pending.size && s.status === 'waiting') s.status = 'running';
     this.save(s, true);

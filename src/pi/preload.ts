@@ -13,6 +13,7 @@ const api: Bridge = {
   deliveryView: (request) => invoke('deliveryView',request),
   reworkDelivery: (request) => invoke('reworkDelivery',request),
   personalTasks: (request) => invoke('personalTasks', request),
+  assistantWork: (request) => invoke('assistantWork', request),
   chatWindows: (arg) => invoke('chatWindows', arg),
   inboxChats: (arg) => invoke('inboxChats', arg),
   secretary: (arg) => invoke('secretary', arg),

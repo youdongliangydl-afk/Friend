@@ -91,7 +91,7 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
   );
   add(
     'mcp_call',
-    'Invoke a configured MCP tool selected from discovery, using its exact server, tool name, and input schema. Non-read-only operations require the user to approve the exact arguments.',
+    'Invoke a configured MCP tool selected from discovery, using its exact server, tool name, and input schema. For external changes, verify the exact destination first. Never guess between names. A one-time approval is bound to the arguments. After cancellation do not retry. Report a send only with explicit evidence and delivery only with a matching receipt.',
     params(
       {
         server: text(32),
@@ -100,7 +100,10 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
       },
       strict,
     ),
-    async (id, input, signal) => {
+    async (id, supplied, signal) => {
+      // Bind discovery, confirmation and dispatch to one payload, even if the
+      // caller reuses its argument object while the confirmation is on screen.
+      const input = structuredClone(supplied);
       if (!isMcpName(input.server) || Buffer.byteLength(JSON.stringify(input.arguments)) > MAX_MCP_ARGUMENT_BYTES)
         throw new ToolFailure('MCP 调用参数无效。');
       const found = (await catalog()).find((tool) => tool.server === input.server && tool.tool === input.tool);
@@ -125,6 +128,9 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
           signal,
         );
         const current = (await catalog()).find((tool) => key(tool) === key(descriptor));
+        if (input.server !== supplied.server || input.tool !== supplied.tool ||
+            JSON.stringify(input.arguments) !== JSON.stringify(supplied.arguments))
+          throw new ToolFailure('操作对象或内容已变化，请重新确认。', 'conflict');
         if (!current || JSON.stringify(current) !== JSON.stringify(descriptor))
           throw new ToolFailure('已审批的 MCP 工具定义发生变化。', 'conflict');
       }
@@ -150,7 +156,11 @@ export function addMcpTools(add: ToolFactory, options: PiToolsOptions): void {
         sources,
       };
       if (response.isError) throw new ToolFailure(JSON.stringify(result), guarded ? 'unknown' : 'error', result);
-      return { message: JSON.stringify(result), details: result };
+      // A successful transport response alone proves neither send nor delivery.
+      const message = guarded && !descriptor.readOnly
+        ? { ...result, verification: '仅确认工具已返回。外发时按实际发送回执说明是否已发，缺少对应收件回执时说明送达未确认。结果不明只核对，不重发。' }
+        : result;
+      return { message: JSON.stringify(message), details: result };
     },
   );
 }

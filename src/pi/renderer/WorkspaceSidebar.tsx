@@ -1,3 +1,4 @@
+import { AssistantWorkNav, type AssistantWorkController } from './AssistantWorkProject';
 import { FriendMark } from './FriendMark';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
@@ -31,6 +32,7 @@ import {
   type SidebarView,
 } from './sidebar-view';
 import './workspace-sidebar.css';
+import './assistant-work-project.css';
 
 // Shared convention with main.tsx for manual unread marks stored in friend:seen-replies.
 export const manualUnreadMark = (replyId: string) => '\u0000unread:' + replyId;
@@ -47,6 +49,9 @@ type Props = {
   modeSwitch?: ReactNode;
   onMainChat: () => void;
   onTaskBoard: () => void;
+  assistantWork?: AssistantWorkController;
+  onPersonalHistory?: () => void;
+  viewingHistory?: boolean;
   onPersonalFiles?: () => void;
   viewingFiles?: boolean;
   onResources: () => void;
@@ -76,6 +81,9 @@ export function WorkspaceSidebar({
   modeSwitch,
   onMainChat,
   onTaskBoard,
+  assistantWork,
+  onPersonalHistory,
+  viewingHistory,
   onPersonalFiles,
   viewingFiles,
   onResources,
@@ -844,8 +852,8 @@ export function WorkspaceSidebar({
           </button>
           <button
             className="pi-icon-button"
-            aria-label="搜索会话"
-            title={hint('搜索会话', 'search')}
+            aria-label="搜索事项"
+            title={hint('搜索事项', 'search')}
             onClick={onSearch}
           >
             <Icon name="search" size={16} />
@@ -858,7 +866,7 @@ export function WorkspaceSidebar({
           <button
             className="pi-nav-button pi-personal-entry"
             aria-label={personalEntryLabels.chat}
-            aria-current={personalPage === 'chat' && !viewingFiles}
+            aria-current={personalPage === 'chat' && !viewingFiles && !viewingHistory}
             onClick={onMainChat}
           >
             <Icon name="chat" size={16} />
@@ -866,17 +874,23 @@ export function WorkspaceSidebar({
           </button>
           <button
             className="pi-nav-button pi-personal-entry"
-            aria-label={personalEntryLabels.board}
+            aria-label="我的事项"
             aria-current={personalPage === 'board'}
             onClick={onTaskBoard}
           >
             <Icon name="plan" size={16} />
-            <span className="pi-label">{personalEntryLabels.board}</span>
+            <span className="pi-label">我的事项</span>
           </button>
           {onPersonalFiles && <button type="button" className="pi-nav-button pi-personal-entry" aria-label="交付文件"
             aria-current={viewingFiles} onClick={onPersonalFiles}>
             <Icon name="folder" size={16} /><span className="pi-label">交付文件</span>
           </button>}
+          {onPersonalHistory && (
+            <button type="button" className="pi-nav-button pi-personal-entry" aria-label="历史汇报"
+              aria-current={viewingHistory} onClick={onPersonalHistory}>
+              <Icon name="history" size={16} /><span className="pi-label">历史汇报</span>
+            </button>
+          )}
         </div>
         {notice && (
           <div className="pi-sidebar-notice" role="alert">
@@ -919,6 +933,7 @@ export function WorkspaceSidebar({
           <Icon name="search" size={16} />
         </button>
       </div>
+      <div className="pa-brand"><FriendMark size={30} />Friend</div>
       {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
       <div className="pi-sidebar-main">
         <button
@@ -994,7 +1009,8 @@ export function WorkspaceSidebar({
             <span aria-hidden="true">{sessions.length}　×</span>
           </button>
         )}
-        {sessions.length === 0 && (
+        {browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} />}
+        {sessions.length === 0 && (!browsing || !assistantWork?.enabled || filtered) && (
           <p className="pi-project-empty">
             {archived ? '暂无归档会话' : filtered ? '没有符合筛选条件的会话' : '暂无会话'}
           </p>
@@ -1050,6 +1066,7 @@ export function WorkspaceSidebar({
               .map((row) => renderProject(row))}
           </>
         )}
+        {browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} recent />}
       </div>
       {organizer.dialogs}
       {notice && (
@@ -1061,10 +1078,6 @@ export function WorkspaceSidebar({
         </div>
       )}
       <div className="pi-sidebar-foot">
-        <span className="pi-sidebar-brand">
-          <FriendMark size={18} />
-          Friend
-        </span>
         <button
           className="pi-icon-button pi-sidebar-settings"
           aria-label="设置"

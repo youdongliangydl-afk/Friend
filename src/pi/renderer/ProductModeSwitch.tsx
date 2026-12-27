@@ -44,8 +44,9 @@ export function ProductModeSwitch({
             disabled={disabled}
             title={disabled && personalHint ? personalHint : decisionsLabel ?? modeLabels[value]}
             onClick={() => {
-              if (decisionsLabel && onOpenDecisions) onOpenDecisions();
-              else if (mode !== value) onChange(value);
+              // Returning to Personal restores the conversation, even with pending items.
+              if (mode !== value) onChange(value);
+              else if (decisionsLabel && onOpenDecisions) onOpenDecisions();
             }}
           >
             <Icon name={value === 'personal' ? 'smart' : 'workbench'} size={16}/>

@@ -4,7 +4,7 @@ import type { MessageQuote } from '../shared';
 import './message-quote.css';
 
 export function MessageQuoteCard({ quote, onRemove }: { quote: MessageQuote; onRemove?: () => void }) {
-  const [missing, setMissing] = useState(false);
+  const [missing, setMissing] = useState<string>();
   const label = quote.widget ? [quote.text, quote.widget.selection].filter(Boolean).join(' · ') : quote.text;
   const summary = label.replace(/\s+/gu, ' ').trim();
   const title = (quote.role === 'user' ? '你' : 'Friend') + ' · ' + summary;
@@ -17,17 +17,24 @@ export function MessageQuoteCard({ quote, onRemove }: { quote: MessageQuote; onR
         CSS.escape(quote.id) +
         '"]',
     );
-    setMissing(!target);
+    setMissing(target ? undefined : quote.id);
     if (!target) return;
     let ancestor = target.closest('details');
     while (ancestor) {
       ancestor.open = true;
       ancestor = ancestor.parentElement?.closest('details') ?? null;
     }
-    target.scrollIntoView({
-      block: 'center',
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-    });
+    const viewport = target.closest<HTMLElement>('.pi-chat-scroll');
+    if (!viewport || !target.getClientRects().length) {
+      setMissing(quote.id);
+      return;
+    }
+    // Move only this conversation. Capture the new reader anchor synchronously,
+    // before a pending resize or stream update has a chance to follow the tail.
+    const rect = target.getBoundingClientRect();
+    viewport.scrollTop += rect.top - viewport.getBoundingClientRect().top -
+      Math.max(14, (viewport.clientHeight - rect.height) / 2);
+    viewport.dispatchEvent(new Event('pi-quote-located'));
     target.classList.add('pi-message-highlight');
     setTimeout(() => target.classList.remove('pi-message-highlight'), 1650);
   }
@@ -36,6 +43,7 @@ export function MessageQuoteCard({ quote, onRemove }: { quote: MessageQuote; onR
       <div className="pi-quote-line">
         <button
           type="button"
+          onMouseDown={(e) => e.preventDefault()}
           onClick={(e) => locate(e.currentTarget)}
           className="pi-quote-jump"
           aria-label={'定位到被引用的消息：' + summary.slice(0, 50)}
@@ -60,7 +68,7 @@ export function MessageQuoteCard({ quote, onRemove }: { quote: MessageQuote; onR
           </button>
         )}
       </div>
-      {missing && (
+      {missing === quote.id && (
         <details className="pi-quote-missing">
           <summary>原消息已不可定位，查看引用内容</summary>
           {quote.text}
