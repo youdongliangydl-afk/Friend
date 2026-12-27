@@ -23,6 +23,10 @@ import { conversationChoices } from './conversation-excerpt';
 import { ConversationExcerpt } from './ConversationExcerpt';
 import type { MatterGroup } from './assistant-desk';
 import { type Act, isBusy, isManagedSession, nameOf, PendingRequests, SessionStatus } from './Conversation';
+import { WorkSpeech, WorkDeliveryWarnings } from './WorkSpeech';
+import type { FreefallActivity } from '../doro-mac-types';
+import type { WorkCall } from './useWorkCall';
+import { WorkUsage } from './WorkUsage';
 import { MetricsInline } from './SessionMetrics';
 import { conversationImageMediaUsage, IMAGE_MEDIA_BUDGET_BYTES, imageMediaMiB } from '../image-budget';
 import { longPasteDecision } from '../long-paste';
@@ -65,6 +69,8 @@ const permissionNames: Record<Permission, string> = {
   allPermissions: '完全授权',
 };
 type Props = {
+  personalOperation?: FreefallActivity['phase'];
+  workCall?: WorkCall;
   compactWork?: boolean;
   workRoot?: boolean;
   allowSuggestions?: boolean;
@@ -114,6 +120,8 @@ type Props = {
   onSend: (text: string, mode: Mode, attachments: string[], waitSummary?: true) => Promise<void>;
 };
 export function Composer({
+  personalOperation,
+  workCall,
   compactWork,
   workRoot = false,
   allowSuggestions = false,
@@ -206,7 +214,10 @@ export function Composer({
   const queueComposing = useRef(false);
   const queueEditButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = isBusy(view) || view.reloadingInstructions === true;
-  const hasContent = !!draft.trim() || attachments.length > 0;
+  const review = workCall?.review;
+  const hasContent = review ? !!review.text.trim() : !!draft.trim() || attachments.length > 0;
+  const voiceAvailable=workCall && !workCall.call && !workCall.consent && !queueEditing && !processing && !submitting;
+  const confirmVoice=()=>{if(review && hasContent && !processing && !submitting && !currentProfile?.unlocking)void workCall?.resolve(true)};
   const availableGroups = useMemo(() => unavailableMatterIds?.length
     ? (groups ?? []).filter(group => !unavailableMatterIds.includes(group.id)) : groups ?? [],
   [groups, unavailableMatterIds]);
@@ -1487,6 +1498,8 @@ export function Composer({
                 >
                   <span className="pi-queue-mode">
                     {item.status === 'uncertain' ? '待核对' : modeName(item.mode)}
+                    {item.status==='queued' && workCall?.receipt?.requestId===item.id &&
+                      workCall.receipt.status==='queued' && ' · 已排队'}
                   </span>
                   {editing ? (
                     <>
@@ -1661,6 +1674,9 @@ export function Composer({
         }}
         onDrop={dropped}
       >
+        {workCall && <WorkDeliveryWarnings model={workCall} />}
+        {workCall && <WorkSpeech model={workCall} context="chat"
+          hasDraft={!!draft.trim() || !!attachments.length || !!messageQuote} />}
         {waitSelected && (
           <button
             type="button"
@@ -1865,12 +1881,25 @@ export function Composer({
             </button>
           </div>
         )}
-        {preview && showPreview && (
+        {!review && preview && showPreview && (
           <div className="pi-draft-preview" aria-label="消息预览">
             <UserText text={draft} />
           </div>
         )}
-        <div className="pi-compose-input" hidden={preview && showPreview}>
+        {workCall && review && <div className="pi-compose-input wf-adjust">
+          <textarea key={review.turnId} aria-label="核对语音调整" autoFocus value={review.text}
+            maxLength={5000} disabled={workCall.posting} rows={2}
+            onChange={event=>workCall.edit(event.target.value)}
+            onKeyDown={event=>{
+              if (event.nativeEvent.isComposing) return;
+              if(event.key==='Escape'){event.preventDefault();void workCall.resolve(false)}
+              if(event.key==='Enter' && !event.shiftKey &&
+                (settings.desktop?.sendKey!=='modEnter'||event.metaKey||event.ctrlKey)){
+                event.preventDefault(); confirmVoice();
+              }
+            }} />
+        </div>}
+        <div className="pi-compose-input" hidden={!!review || (preview && showPreview)}>
           <textarea
             ref={textarea}
             className={suggestion.sentence ? 'has-suggestion' : undefined}
@@ -1967,6 +1996,9 @@ export function Composer({
           )}
         </div>
         {compactWork && extraTools && <div className="work-extra-tools" role="group" aria-label="项目、截图与模型">
+          {voiceAvailable && <button className="pi-compact-button wf-voice-start" onClick={()=>{
+            setExtraTools(false);workCall.ask('conversation');
+          }}>语音通话</button>}
           {captureControl}
           {projectControl}
           {modelControl}
@@ -2244,7 +2276,7 @@ export function Composer({
             )}
             {compactWork ? (
               <button type="button" className="pi-compact-button work-options" aria-label="更多输入选项" aria-expanded={extraTools}
-                title="切换模型、选择项目或截图" onClick={() => { setPicker(undefined); setExtraTools(!extraTools); }}>更多</button>
+                title={workCall?"语音通话、切换模型、选择项目或截图":"切换模型、选择项目或截图"} onClick={() => { setPicker(undefined); setExtraTools(!extraTools); }}>更多</button>
             ) : modelControl}
             {busy && (
               <div className="pi-picker-anchor">
@@ -2263,6 +2295,9 @@ export function Composer({
                     {hasContent && (
                       <button type="button" onClick={stopCurrent}>停止当前执行，保留草稿</button>
                     )}
+                    {voiceAvailable && <button onClick={()=>{
+                      setPicker(undefined);workCall.ask('steer');
+                    }}>口述一次调整</button>}
                     <div className="pi-picker-title">运行中发送方式</div>
                     {(['steer', 'followUp'] as const).map((m) => (
                       <button key={m} onClick={() => void selectMode(m)}>
@@ -2315,9 +2350,10 @@ export function Composer({
                 type="button"
                 key="send"
                 className="pi-send-button"
-                title={busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
+                title={review ? '发送本次调整 · ' + keyLabel : busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
                 aria-label="发送"
                 disabled={
+                  review ? !hasContent || workCall?.posting || submitting || !!processing || currentProfile?.unlocking :
                   replyMode === 'unavailable' || dictating || submitting ||
                   !!processing ||
                   needsVision ||
@@ -2326,7 +2362,7 @@ export function Composer({
                   !!restoredAttachments.length ||
                   !hasContent
                 }
-                onClick={() => void send()}
+                onClick={() => review ? confirmVoice() : void send()}
               >
                 <svg
                   width="18"
@@ -2368,10 +2404,18 @@ export function Composer({
             </button>
             {!busy && <small>可以继续说</small>}
           </span>
+        ) : personalMain && personalOperation && personalOperation !== 'active' &&
+          session.status === 'running' && !session.quota && !session.error &&
+          !view.pending.length && !view.unresolved?.length ? (
+          <span className="pi-session-status running" role="status">
+            <span className="pi-status-dot is-running" />
+            助理仍在处理
+          </span>
         ) : !personalMain || session.status !== 'idle' || session.quota ? (
           <SessionStatus view={view} />
         ) : null}
-        {!personalMain && (
+        {compactWork && !personalMain && <WorkUsage key={JSON.stringify([session.id,session.workspace])} view={view} showUsage={prefs.showUsage} showContext={prefs.showContext}/>}
+        {!personalMain && !compactWork && (
           <>
             <MetricsInline view={view} showUsage={prefs.showUsage} showContext={prefs.showContext} />
             <span className="pi-footer-shortcut">

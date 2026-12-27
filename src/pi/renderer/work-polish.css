@@ -159,7 +159,7 @@
   .work-review-actions:empty {
     display: none;
   }
-  .work-review:has(.work-review-actions:empty):not(:has(.work-snippet)) {
+  .work-review:not([data-work-change]):has(.work-review-actions:empty):not(:has(.work-snippet)) {
     display: none;
   }
   .work-page {
