@@ -106,6 +106,7 @@ export function figureEntry(message: Message, cards?: ReceiptCard[]) {
   const item = report.items[0];
   const card = cards[0];
   if (item.status === 'failed' || item.failureEvidence || item.body || item.previous || card.presentation ||
+      card.differences?.length || item.received || item.receivedInputs?.length || item.delivery ||
       item.files.length !== 1 || card.files.length !== 1 || (item.inputSources?.length ?? 0) > 4 ||
       item.inputSources?.some(pin => pin.identityHash || pin.previousRead || !(pin.size <= 65536))) return;
   const file = card.files[0];
@@ -127,5 +128,11 @@ export function deliveryFigure(content: DeliveryContent, file: DocumentRef) {
   const check = trace.checks.length === 1 && trace.checks[0];
   const formula = check && check.kind === 'possible-total' && check.expression.length <= 64 &&
     content.documents.length === 2 ? check.expression : undefined;
-  return { value, formula };
+  // Include labels only for a short, complete two-column source. Keep arithmetic
+  // from the existing tracer and never guess a unit or infer what a column means.
+  const terms = formula && check && check.sources.length >= 2 && check.sources.length <= 3 &&
+    check.sources.every(hit => hit.cells.length === 2 && hit.column === 2 &&
+      /^[\p{L}\p{N} -]{1,12}$/u.test(hit.cells[0]) && /^[+-]?\d+(?:\.\d+)?$/.test(hit.cells[1]))
+    ? check.sources.map(hit => hit.cells[0] + ' ' + hit.cells[1]).join(' ＋ ') : undefined;
+  return { value, formula, terms };
 }

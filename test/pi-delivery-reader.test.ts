@@ -273,6 +273,9 @@ test('Personal headline requires one unambiguous published text snapshot with a 
   assert.deepEqual(figureEntry(message, [card]), { ...entry, file: { path:file.path, version:file.version } });
   assert.equal(figureEntry({ ...message, id:'another' }, [card]), undefined);
   assert.equal(figureEntry(message, [{...card,status:'failed'}]), undefined);
+  assert.equal(figureEntry(message, [{...card,differences:[{
+    ...file, taskId:entry.taskId, claim:'2 行', metric:'lines', reported:2, actual:1,
+  }]}]), undefined);
   assert.equal(figureEntry(message, [{...card,files:[{...file,version:'new'}]}]), undefined);
   assert.equal(figureEntry(message, [{...card,files:[{...file,snapshotAvailable:false}]}]), undefined);
   report.items.push(item);
@@ -288,7 +291,7 @@ test('Personal headline never extracts a number from prose, incomplete snapshots
   const source: DeliveryDocument = { role:'source', path:'明细.csv',version:'a',
     ...sourceRows('明细.csv', '物品,数量\n春茶,29\n花束,38\n') };
   const read = (...documents: DeliveryDocument[]) => deliveryFigure({ documents },file);
-  assert.deepEqual(read(result,source),{value:'67',formula:'29 + 38 = 67'});
+  assert.deepEqual(read(result,source),{value:'67',formula:'29 + 38 = 67',terms:'春茶 29 ＋ 花束 38'});
   assert.equal(read(result,{...source,complete:false})?.formula,undefined);
   assert.equal(read({...result,rows:[{row:1,cells:['-0.250']}]})?.value,'-0.250');
   for (const cells of [['67 元'], ['2026-12-27'], ['009'], ['1.2.3'], [''], ['5','6'], ['7'.repeat(25)]])

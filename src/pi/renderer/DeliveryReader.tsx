@@ -58,15 +58,15 @@ export function DeliveryReader({ reports, readOnly, children }: {
   );
 }
 
-export function DeliveryFigure({ message }: { message: Message }) {
+export function DeliveryFigure({ message, children }: { message: Message; children: ReactNode }) {
   const reader = useContext(Reading);
   const entry = reader && figureEntry(message, reader.reports.get(message.id));
-  if (!entry) return null;
-  return <Figure key={JSON.stringify(entry)} entry={entry} reader={reader} />;
+  if (!entry) return children;
+  return <Figure key={JSON.stringify(entry)} entry={entry} reader={reader}>{children}</Figure>;
 }
 
-function Figure({ entry, reader }: {
-  entry: NonNullable<ReturnType<typeof figureEntry>>; reader: Reader;
+function Figure({ entry, reader, children }: {
+  entry: NonNullable<ReturnType<typeof figureEntry>>; reader: Reader; children: ReactNode;
 }) {
   const { reportId, taskId, runId, file: { version, path } } = entry;
   const anchor = useRef<HTMLDivElement>(null);
@@ -77,7 +77,10 @@ function Figure({ entry, reader }: {
       if (!entries.some(e => e.isIntersecting)) return;
       observer.disconnect();
       window.friendPi.deliveryView({ reportId, taskId, runId }).then(view => {
-        if (live) setFigure(deliveryFigure(view, { version, path }));
+        if (!live || view.limitation || anchor.current?.contains(document.activeElement)) return;
+        const selection = document.getSelection();
+        if (selection && !selection.isCollapsed && anchor.current?.contains(selection.anchorNode)) return;
+        setFigure(deliveryFigure(view, { version, path }));
       }).catch(() => { /* Original message and manual inspection remain available. */ });
     });
     if (anchor.current) observer.observe(anchor.current);
@@ -90,10 +93,17 @@ function Figure({ entry, reader }: {
         onClick={event => reader.open({ ...entry, number: figure.value }, event.currentTarget)}>
         <strong>{figure.value}</strong>
         <span>{path} · 交付值
-          {figure.formula && <small>原表同值算式　{figure.formula}</small>}
+          {figure.formula && <small title={figure.formula}>{figure.terms ?? figure.formula}</small>}
         </span>
         <span><Icon name="eye" size={15}/> 核对明细</span>
       </button>}
+      {figure?.formula ? <>
+        <p>原表合计相同，未逐行核对。</p>
+        <details className="pa-original">
+          <summary>查看完整汇报</summary>
+          {children}
+        </details>
+      </> : children}
     </div>
   );
 }

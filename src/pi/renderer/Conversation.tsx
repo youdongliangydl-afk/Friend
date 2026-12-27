@@ -1336,7 +1336,6 @@ function ChatMessage({
         </span>
       )}
       <div className="pi-message-body" ref={body}>
-        {message.personalDelivery && !message.error && <DeliveryFigure message={message} />}
         {message.role === 'assistant' && message.error ? (
           <details className="pi-model-error">
             <summary>本次回复中断，查看错误详情</summary>
@@ -1345,7 +1344,11 @@ function ChatMessage({
         ) : message.role === 'assistant' ? (
           delivery ? <PersonalDeliveryReceipt delivery={delivery} {...markdownLinks} /> : (
             <>
-              <Markdown text={message.text} {...markdownLinks} />
+              {message.personalDelivery ? (
+                <DeliveryFigure message={message}>
+                  <Markdown text={message.text} {...markdownLinks} />
+                </DeliveryFigure>
+              ) : <Markdown text={message.text} {...markdownLinks} />}
               {message.personalDelivery?.id === message.id && <ReviewNotes report={message.personalDelivery} />}
             </>
           )

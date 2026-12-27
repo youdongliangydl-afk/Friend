@@ -209,18 +209,24 @@
 .pi-assistant-page .pi-manager-chat .pi-message-assistant[data-personal-delivery] .pi-message-body {
   width:100%; max-width:100%; border-radius:0; border-block:1px solid var(--pa-border); background:none; padding:16px 4px;
 }
-.pa-figure button { width:100%; display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; text-align:left; padding:0 0 14px; }
-.pa-figure strong { color:var(--pa-accent); font:500 48px/1.05 Georgia,serif; font-variant-numeric:lining-nums tabular-nums; overflow-wrap:anywhere; }
-.pa-figure span { font-size:13px; overflow-wrap:anywhere; color:var(--pi-secondary); }
-.pa-figure small { display:block; margin-top:4px; font-size:13px; color:var(--pi-ink); font-variant-numeric:tabular-nums; }
-.pa-figure span:last-child { display:flex; align-items:center; gap:6px; margin-left:auto; color:var(--pa-accent); }
-.pa-figure button:hover span:last-child { text-decoration:underline; }
+.pa-figure > button { width:100%; display:flex; flex-wrap:wrap; gap:12px 20px; align-items:center; text-align:left; padding:0 0 14px; }
+.pa-figure button > strong { color:var(--pa-accent); font:500 48px/1.05 Georgia,serif; font-variant-numeric:lining-nums tabular-nums; overflow-wrap:anywhere; }
+.pa-figure button > span { font-size:13px; overflow-wrap:anywhere; color:var(--pi-secondary); }
+.pa-figure button > span > small { display:block; margin-top:4px; font-size:13px; color:var(--pi-ink); font-variant-numeric:tabular-nums; }
+.pa-figure > p { margin:0 0 9px; color:var(--pi-secondary); font-size:13px; }
+.pa-original summary { width:fit-content; font-size:13px; cursor:pointer; color:var(--pa-accent); }
+.pa-original[open] summary { margin-bottom:12px; }
+.pa-rail .pa-completed { margin-top:12px; border-top:none; border-bottom:1px solid var(--pa-edge); }
+.pa-figure button > span:last-child { display:flex; align-items:center; gap:6px; margin-left:auto; color:var(--pa-accent); }
+.pa-figure button:hover > span:last-child { text-decoration:underline; }
 .pi-assistant-page .pi-manager-chat .pia-report-links { margin-top:6px; }
+.pi-assistant-page .pi-manager-chat .pia-report-links .pia-report-item { width:100%; }
+.pi-assistant-page .pi-manager-chat .pia-report-item:not(.pia-report-difference) .pia-report-task { font-size:13px; }
 .pi-assistant-page .pi-manager-chat .pia-bunny-report-file { background:var(--pa-low); border:1px solid var(--pa-edge); border-radius:12px; }
 @media (prefers-reduced-motion:no-preference) {
   .pa-rail button, .pi-personal-sidebar .pi-nav-button, .pa-matter, .pi-manager-chat .pi-composer { transition:border-color .16s, box-shadow .16s; }
   .pa-matter__fold svg { transition:transform .17s ease; }
-  .pa-rail__body--detail, .pi-manager-chat .pi-attachments, .pa-supply, .pa-figure button, .pi-run-info-popover:popover-open { animation:pa-appear .2s ease-out; }
+  .pa-rail__body--detail, .pi-manager-chat .pi-attachments, .pa-supply, .pa-figure > button, .pi-run-info-popover:popover-open { animation:pa-appear .2s ease-out; }
   .pa-overview[data-linked], .pi-manager-chat .pi-task-reference[data-following] { animation:pa-link 1.28s ease-out; }
 }
 @keyframes pa-appear { from { opacity:.25; } to { opacity:1; } }

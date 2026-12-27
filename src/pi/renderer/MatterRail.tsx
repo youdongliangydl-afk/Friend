@@ -216,10 +216,19 @@ const renderGroup = (group: MatterGroup) => {
               {d.chatReply === 'project' && d.choices.map(c => <div key={c.id}>{c.detail}</div>)}
               {d.chatReply === 'answer' && d.choices.map(c => c.label).join(' · ')}
             </section>)}
-          {latestTask?.summary && !needsReply(selected) && <section className="pa-detail__section">
-            <h3>当前进展</h3>
-            <p className="pa-detail__goal">{taskSummary(latestTask)}</p>
-          </section>}
+          {latestTask?.summary && !needsReply(selected) && (
+            latestTask.status === 'done' && versions.length ? (
+              <details className="pa-detail__section pa-fold pa-completed">
+                <summary>交付说明</summary>
+                <p className="pa-detail__goal">{taskSummary(latestTask)}</p>
+              </details>
+            ) : (
+              <section className="pa-detail__section">
+                <h3>当前进展</h3>
+                <p className="pa-detail__goal">{taskSummary(latestTask)}</p>
+              </section>
+            )
+          )}
           {versions.length > 0 && <section className="pa-detail__section pa-history">
             <h3>历史汇报 · {versions.length}</h3>
             {versions.map(({ id, card }) => {
