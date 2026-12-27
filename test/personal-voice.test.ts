@@ -178,3 +178,16 @@ test('07 only the named stop clause selects a target, including overlapping titl
   assert.ok(voiceStopsTask('只停掉访谈提纲，别的继续。','访谈提纲'));
   assert.ok(!voiceStopsTask('不要取消访谈提纲，照常进行。','访谈提纲'));
 });
+
+test('06 changing context before the pane is visible invalidates any deferred edit',async()=>{
+  const t=await create();
+  await t.service.command({...t.keys,op:'context',reference:{taskId:'original'}});
+  t.say('回到简报，修改第二页，原文件保留。');await pause();
+  const nav=t.signals.filter(e=>e.type==='navigate').at(-1);
+  assert.ok(nav?.ticket);
+  assert.equal(t.sent.length,0);
+  await t.service.command({...t.keys,op:'context',reference:{taskId:'different'}});
+  await t.service.command({...t.keys,op:'navigated',ticket:nav.ticket,result:'opened'});
+  assert.equal(t.sent.length,0);
+  t.service.close();
+});

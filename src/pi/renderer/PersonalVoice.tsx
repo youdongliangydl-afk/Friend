@@ -106,10 +106,12 @@ export function usePersonalVoice(opts:Options) {
     };
   },[opts.owner]);
   const active=!!state&&state.ownerId===opts.owner&&state.mode!=='ended'&&state.mode!=='error';
+  // Opening the requested reader changes the scope but must not invalidate
+  // its own pending ticket. The reader cancels replaced or closed entries.
+  useLayoutEffect(()=>{pendingNav.current=''},[opts.scopeKey]);
   useLayoutEffect(()=>{
     const keys=current.current;
     if(!keys)return;
-    pendingNav.current='';
     try{void window.friendPi.personalVoice({...keys,op:'context',reference:getScope.current()}).catch(()=>{if(current.current===keys)void call('close')})}
     catch{void call('close')}
   },[opts.scopeKey,reader]);

@@ -49,10 +49,16 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, 
   // receipt changes only the highlight in the message list.
   const [preview, setPreview] = useState<ReaderEntry['file']>();
   const sequence = useRef(0);
+  // A receipt may become unavailable between discovery and the actual pane
+  // read. Only the pane for this exact request may release a waiting edit.
+  const opening = useRef<{entry:ReaderEntry;complete:(visible:boolean)=>void} | undefined>(undefined);
+  useLayoutEffect(()=>()=>opening.current?.complete(false),[]);
   const origin = useRef<HTMLElement>(null);
   const receipt = active && (!preview || resolveReceipt({ ...active, file: preview }, reports)) &&
     resolveReceipt(active, reports);
   useLayoutEffect(() => {
+    const waiting=opening.current;
+    if(waiting && (waiting.entry!==active || !receipt)) waiting.complete(false);
     if (active && !receipt) setActive(undefined);
   }, [active, receipt]);
   const reader = reports ? {
@@ -85,8 +91,20 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, 
         const entry=await voiceDocument(target,reader.reports,reference,pin,request=>window.friendPi.deliveryView(request));
         if(typeof entry==='string')return entry;
         if(!valid()||prior!==sequence.current||!resolveReceipt(entry,liveReports.current))return 'missing';
+        opening.current?.complete(false);
         reader.open(entry,document.activeElement instanceof HTMLElement?document.activeElement:null);
-        return 'opened';
+        const expected=sequence.current;
+        return new Promise<'opened'|'missing'>(resolve=>{
+          const timer=window.setTimeout(()=>complete(false),25_000);
+          const complete=(visible:boolean)=>{
+            window.clearTimeout(timer);
+            if(opening.current?.entry!==entry){resolve('missing');return}
+            opening.current=undefined;
+            resolve(visible && valid() && sequence.current===expected &&
+              resolveReceipt(entry,liveReports.current)?'opened':'missing');
+          };
+          opening.current={entry,complete};
+        });
       }catch{return 'missing'}
     },
     close: () => {sequence.current++;setActive(undefined)},
@@ -106,6 +124,7 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, 
       <PersonalReceiptContext.Provider value={!!reader}>{children}</PersonalReceiptContext.Provider>
       {active && receipt && (
         <DeliveryPane voiceBar={voiceBar} key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly
+          onReady={visible=>{if(opening.current?.entry===active)opening.current.complete(visible)}}
           askAboutFile={readOnly || !onAskVersion ? undefined : file => {
             const card = resolveReceipt({ ...active, file }, reports);
             const exact = card?.files.find(saved => saved.path === file.path && saved.version === file.version &&

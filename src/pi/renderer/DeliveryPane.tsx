@@ -42,7 +42,7 @@ function BodyPage({ body, initial, select, previous }: {
   );
 }
 
-type PaneProps = { voiceBar?:React.ReactNode; entry: ReaderEntry; card: ReceiptCard; readOnly: boolean; close: () => void;
+type PaneProps = { voiceBar?:React.ReactNode; onReady?:(visible:boolean)=>void; entry: ReaderEntry; card: ReceiptCard; readOnly: boolean; close: () => void;
   onPreview: (file: ReaderEntry['file']) => void;
   returnToChat?: () => void;
   askAboutFile?: (file: NonNullable<ReaderEntry['file']>) => void;
@@ -65,10 +65,13 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
   const [rework, setRework] = useState<Target>();
   const [sent, setSent] = useState(false);
   const doc = documents[at.index];
-  const [image,setImage]=useState<{version:string;page:number;data:string}>();
+  const [fetched,setImage]=useState<{version:string;page:number;data:string}>();
+  const initial = doc?.pageImage;
+  const image = initial?.page===at.page && doc?.version && initial.data.startsWith('data:image/png;base64,')
+    ? {...initial,version:doc.version} : fetched;
   const withCall=!!voiceBar;
   useEffect(()=>{
-    if(!withCall||!doc?.pageCount||doc.role!=='result'||!doc.version||audit)return;
+    if(!withCall||!doc?.pageCount||doc.role!=='result'||!doc.version||audit||initial?.page===at.page)return;
     let active=true;
     const {reportId,runId,taskId}=entry;
     const page=at.page,version=doc.version;
@@ -78,7 +81,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
         setImage({version,page,data:result.pageImage.data});
     }).catch(()=>{ /* The existing verified text reader remains available. */ });
     return ()=>{active=false};
-  },[withCall,doc,at.page,entry,audit]);
+  },[withCall,doc,at.page,entry,audit,initial]);
   useLayoutEffect(() => {
     onPreview(doc?.role === 'result' ? { path: doc.path, version: doc.version } : undefined);
   }, [doc, onPreview]);
@@ -214,7 +217,11 @@ export function DeliveryPane(props: PaneProps) {
   useEffect(() => {
     let live = true;
     setFailed(false);
-    window.friendPi.deliveryView({ reportId, taskId, runId }).then(result => {
+    // A spoken edit cannot start before the original preview has arrived.
+    // Fetch its first bitmap under the same version check as the text.
+    const preview = props.voiceBar && entry.file && /\.pdf$/iu.test(entry.file.path)
+      ? {version:entry.file.version,page:entry.page??1} : undefined;
+    window.friendPi.deliveryView({ reportId, taskId, runId, ...(preview&&{preview}) }).then(result => {
       const file = entry.file;
       const source = entry.source;
       const segment = entry.selection;
@@ -234,6 +241,9 @@ export function DeliveryPane(props: PaneProps) {
     }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [reportId, taskId, runId, attempt]);
+  useLayoutEffect(() => {
+    if (view || failed) props.onReady?.(!!view && !!node.current?.open);
+  }, [view,failed,props.onReady]);
   return (
     <dialog className="fr-reader" data-delivery-reader aria-label="交付预览与核对" ref={node}
       onCancel={e => { e.preventDefault(); if (e.target === e.currentTarget) close(); }}

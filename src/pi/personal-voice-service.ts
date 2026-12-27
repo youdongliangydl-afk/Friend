@@ -116,7 +116,9 @@ export class PersonalVoiceService {
         if(this.host.verify&&!this.host.verify(s.ownerId,next)){this.close('引用已失效');return {}}
         if(JSON.stringify(next)!==JSON.stringify(s.reference)){
           if(s.utteranceRef||s.buffer){this.close('引用已变化，已停止收音');return {}}
-          s.reference=next;s.awaiting=s.navigation=s.afterOpen=undefined;s.reportRequests.clear();
+          // A newly opened viewer may report its own scope before the UI
+          // acknowledges it. A context switch can never carry over an edit.
+          s.reference=next;s.awaiting=s.afterOpen=undefined;s.reportRequests.clear();
           s.device?.stopSpeaking();
         }
         break;
