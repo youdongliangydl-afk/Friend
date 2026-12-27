@@ -62,6 +62,9 @@ export interface ProjectRequest {
   ownerId: string;
   requestId: string;
   inputDigest: string;
+  /** A chat message can discuss an earlier decision without superseding it. */
+  conversation?: true;
+  chatQuestion?: Pick<import('./shared').Pending, 'id' | 'title' | 'detail' | 'options'>;
   status: 'ready' | 'pending' | 'committing' | 'cancelled';
   target?: string;
   matterId?: string;
@@ -151,18 +154,24 @@ export class ProjectRequests {
     this.db.prepare('DELETE FROM pi_project_requests WHERE id=? AND owner=?').run(id, owner);
   }
 
+  chatQuestions(owner: string): ProjectRequest[] {
+    return this.db.prepare("SELECT data FROM pi_project_requests WHERE owner=? AND status='ready' AND json_extract(data,'$.chatQuestion') IS NOT NULL")
+      .all(owner).map(row => JSON.parse(String(row.data)) as ProjectRequest);
+  }
+
   pending(owner: string): ProjectRequest[] {
     return this.db.prepare("SELECT data FROM pi_project_requests WHERE owner=? AND status IN ('pending','committing')")
       .all(owner).map((row) => JSON.parse(String(row.data)) as ProjectRequest);
   }
 
   latest(owner: string, id: string): boolean {
-    // Only different explicit matter bindings are independent. An unscoped
-    // input on either side still invalidates the earlier selection or question.
+    // Ordinary chat is independent of a pending choice, including in the same matter.
     return !!this.db.prepare(`SELECT 1 FROM pi_project_requests AS original
       WHERE original.owner=? AND original.id=? AND NOT EXISTS (
         SELECT 1 FROM pi_project_requests AS later
         WHERE later.owner=original.owner AND later.rowid>original.rowid
+          AND NOT (original.status IN ('pending','committing') AND
+                   COALESCE(json_extract(later.data,'$.conversation'),0)=1)
           AND COALESCE(json_extract(later.data,'$.matterId')=json_extract(original.data,'$.matterId'), 1)
       )`).get(owner,id);
   }
@@ -173,7 +182,7 @@ export class ProjectRequests {
           .all(owner).map((row) => JSON.parse(String(row.data)) as ProjectRequest)
       : this.pending(owner);
     for (const request of requests) {
-      if (!path && replacement && (request.requestId === replacement.requestId ||
+      if (!path && replacement && (replacement.conversation || request.requestId === replacement.requestId ||
           (request.matterId && replacement.matterId && request.matterId !== replacement.matterId))) continue;
       if (path) {
         if (source && !request.candidates.some((entry) => entry.path === path && entry.source === source)) continue;

@@ -1,0 +1,89 @@
+// Isolated Electron, local model fixture. No task calls are authorized by this case.
+import assert from 'node:assert/strict';
+import { mkdirSync,writeFileSync } from 'node:fs';
+import { resolve,join } from 'node:path';
+import { fixture,isolatedApp,repo,tool,userTexts,lastUser,toolText,eventually } from './pi-desktop-fixture.mjs';
+const out=resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo,'output/playwright'), 'matter-reply');
+mkdirSync(out,{recursive:true});
+const title='聚会筹备', question='这次按几人准备？', answer='按 20 人，另有两位候补。';
+const aside='先聊别的，给我推荐一个周末活动。';
+const proof={passed:false,errors:[],observations:[]};
+let id,stage=0;
+const endpoint=await fixture(body=>{
+  const text=lastUser(body);
+  const context=userTexts(body).findLast(x=>x.startsWith('Friend 当前记录。'));
+  const record=context&&JSON.parse(context.slice(context.indexOf('{')));
+  if(stage===0) {
+    assert.equal(record.selectedMatter.matterId,id);
+    stage=1;
+    return tool('ask_user',{question,options:['10 人','20 人']},'party_question');
+  }
+  if(stage===1) {stage=2;return '人数可以稍后告诉我。';}
+  if(stage===2) {
+    assert.equal(text,aside);
+    assert.equal(record.selectedMatter,undefined);
+    stage=3;
+    return '可以去徒步。';
+  }
+  if(stage===3) {
+    assert.equal(text,answer);
+    assert.equal(record.selectedMatter.matterId,id);
+    const row=record.pendingDecisions.find(d=>d.title===question);
+    assert.equal(row.action,'answer');
+    stage=4;
+    return tool('task_reply',{index:row.index,quote:answer},'party_reply');
+  }
+  assert.equal(stage,4);
+  assert.equal(JSON.parse(toolText(body).at(-1)).status,'resolved');
+  stage=5;
+  return '按 20 人准备，另记两位候补。';
+});
+const client=await isolatedApp(endpoint, process.env.FRIEND_TEST_CANDIDATE,{hidden:true});
+let page,owner;
+const button=name=>page.getByRole('button',{name,exact:true}).filter({visible:true}).first();
+const editor=()=>page.getByRole('textbox',{name:'输入消息',exact:true}).first();
+const snap=()=>page.evaluate(()=>window.friendPi.snapshot());
+const decisions=()=>page.evaluate(async ownerId=>(await window.friendPi.personalTasks({op:'decisions',ownerId})).decisions,owner);
+const shot=label=>page.screenshot({path:join(out,label+'.png'),scale:'css'});
+async function launch(){
+  const win=await client.launch();page=win.page;page.setDefaultTimeout(9000);
+  await page.setViewportSize({width:1320,height:820});
+  page.on('pageerror',e=>proof.errors.push(e.message));
+  await button(/^Personal Agent/).click();await button('主对话').click();
+  await editor().waitFor();owner=(await snap()).assistantId;
+}
+async function send(msg,reply,count){
+  await editor().fill(msg);
+  await button('发送').click();
+  await page.getByText(reply,{exact:true}).first().waitFor();
+  await eventually(async()=>await page.evaluate(async id=>(await window.friendPi.view(id)).session.status==='idle',owner),'主会话未回到空闲');
+  const pending=await decisions();
+  assert.equal(pending.length,count);
+  assert.equal((await snap()).tasks.length,0);
+  assert.equal(await editor().inputValue(),'');
+  proof.observations.push({msg,reply,pending:count});
+  await shot(String(stage));
+}
+try{
+  await launch();
+  await page.locator('.pa-rail').getByRole('button',{name:'新建事项'}).click();
+  const dialog=page.getByRole('dialog',{name:'新建事项'});
+  await dialog.getByLabel('事项名称').fill(title);
+  await dialog.getByRole('button',{name:'新建事项',exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  id=(await snap()).matters.find(m=>m.title===title).id;
+  await page.locator('.pi-task-reference').filter({hasText:title}).waitFor();
+  await page.locator('.pa-matter__open').first().click();
+  await send('请先问我参与人数，等我回复后再讨论安排。','人数可以稍后告诉我。',1);
+  await send(aside,'可以去徒步。',1);
+  await client.closeWindow();await launch();
+  assert.equal((await decisions())[0].title,question);
+  await page.locator('.pa-matter__open').first().click();
+  await send(answer,'按 20 人准备，另记两位候补。',0);
+  assert.equal(stage,5);assert.deepEqual(endpoint.errors,[]);assert.deepEqual(proof.errors,[]);
+  proof.passed=true;
+}catch(e){proof.errors.push(String(e.stack).slice(0,500),...endpoint.errors);await shot('diagnostic').catch(()=>{});process.exitCode=1}
+finally{
+  await client.close();await endpoint.close();
+  writeFileSync(join(out,'result.json'),JSON.stringify(proof,null,2));console.log(JSON.stringify(proof));
+}

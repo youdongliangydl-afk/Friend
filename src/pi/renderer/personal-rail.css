@@ -96,3 +96,7 @@
 .has-personal-rail .pi-manager-chat .pi-metrics-inline { flex-wrap:nowrap; overflow:hidden; min-width:0; }
 .has-personal-rail .pi-manager-chat .pi-metrics-gauge { flex:none; }
 .pa-status-row button { min-height:28px; }
+
+.pa-question { margin:12px 0; padding:10px 12px; border-radius:12px; background:var(--pi-amber); color:var(--pi-warning); overflow-wrap:anywhere; line-height:1.6; }
+.pa-question p { margin:3px 0; }
+.pa-question div { color:var(--pi-secondary); font-size:12px; }

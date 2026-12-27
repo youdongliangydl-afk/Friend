@@ -24,6 +24,7 @@ export interface PersonalDecisionImpact {
   independentSteps?: PersonalDecisionStep[];
   paths?: string[];
   inputProject?: string;
+  chatReply?: 'answer' | 'project' | 'files';
   version?: number;
   rejectEffect?: string;
   supplementEffect?: string;

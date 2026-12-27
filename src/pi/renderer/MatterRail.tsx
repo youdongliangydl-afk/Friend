@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { PersonalDecision } from '../personal-board-contract';
 import type { Task } from '../shared';
 import { Icon } from '../../renderer/Icons';
 import { FriendMark } from './FriendMark';
@@ -20,7 +21,7 @@ type Props = {
   onOpenReport: (id: string, group: MatterGroup, version?: number) => void;
   expanded: boolean;
   projects: string[];
-  missing: Map<string, string>;
+  decisions: PersonalDecision[];
   onNew: () => void;
   onEdit: (group: MatterGroup) => void;
   onOpenTask: (task: Task) => void;
@@ -76,7 +77,7 @@ function FileRow({ delivery, onFile }: { delivery: Delivery; onFile: Props['onFi
 
 export function MatterRail(props: Props) {
   const {
-    groups, reports, reference, onQuote, onOpenReport, projects, missing, onNew, onEdit,
+    groups, reports, reference, onQuote, onOpenReport, projects, decisions, onNew, onEdit,
     onOpenTask, onFile, onClose, onSettings, onExpand,
   } = props;
   const [search, setSearch] = useState(false);
@@ -85,8 +86,9 @@ export function MatterRail(props: Props) {
   const [selectedKey, setSelectedKey] = useState<string>();
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   const visible = useMemo(() => groups.filter(group => matterMatchesSearch(group, query)), [groups, query]);
-  const active = useMemo(() => visible.filter((group) => group.tasks.some(isActive)), [visible]);
-  const quiet = useMemo(() => visible.filter((group) => !group.tasks.some(isActive)), [visible]);
+  const hasActivity = (group:MatterGroup) => group.tasks.some(isActive) || decisions.some(d => d.matterId === group.id);
+  const active = visible.filter(hasActivity);
+  const quiet = visible.filter(group => !hasActivity(group));
   const selected = tab === 'matters' ? groups.find((group) => group.key === selectedKey) : undefined;
 
   const record = selected && matterRecord(selected, projects);
@@ -111,8 +113,9 @@ export function MatterRail(props: Props) {
     const task = currentTask(group);
     const record = matterRecord(group, projects);
     const activeCount = group.tasks.filter(isActive).length;
-    const isFolded = folded.has(group.key) !== !activeCount;
-    const need = missing.get(group.id);
+    const ask = decisions.find(d => d.matterId === group.id);
+    const isFolded = folded.has(group.key) !== !(activeCount || ask);
+    const need = ask?.kind === 'missing' && ask.paths?.join('、');
     return (
       <section className="pa-matter" key={group.key} data-selected={reference === group.key || undefined}>
         <div className="pa-matter__head">
@@ -122,12 +125,12 @@ export function MatterRail(props: Props) {
           </button>
           {!!group.tasks.length && <button type="button" className="pa-matter__fold" aria-label={isFolded ? '展开任务' : '折叠任务'}
             aria-expanded={!isFolded} onClick={() => toggle(group.key)}><Icon name="forward" size={13}/></button>}
-          <span className="pa-matter__time">{need ? '待补件' : activeCount ? activeCount + ' 进行中' : ''}　{formatDate(group.updated)}</span>
+          <span className="pa-matter__time">{need ? '待补件' : ask ? '等你答复' : activeCount ? activeCount + ' 进行中' : ''}　{formatDate(group.updated)}</span>
           <button type="button" title="编辑事项" aria-label={'编辑事项 · ' + group.title} onClick={() => onEdit(group)}>···</button>
         </div>
         {!isFolded && <div className="pa-matter__tasks">
           <button type="button" className="pa-matter__progress" onClick={() => open(group)}>
-            {need ? '缺少 ' + need + '，等待你补齐。' : task ? taskSummary(task) : record.goal || '暂无进展'}</button>
+            {need ? '缺少 ' + need + '，等待你补齐。' : ask ? ask.title : task ? taskSummary(task) : record.goal || '暂无进展'}</button>
           {group.tasks.map((item) => (
             <div className="pa-task" key={item.id}>
               <button type="button" className="pa-task__body" onClick={() => open(group)}>
@@ -165,6 +168,14 @@ export function MatterRail(props: Props) {
           </div>
           <h2 className="pa-detail__title">{matterLabel(selected)}</h2>
           <button type="button" className="pa-quote" onClick={() => onQuote(selected)}><Icon name="reply" size={15}/>{reference === selected.key ? '已引用到主对话' : '在主对话引用'}</button>
+          {decisions.filter(d => d.matterId === selected.id).map(d =>
+            <section key={d.id} className="pa-question">
+              <strong>{d.title}</strong>
+              <p>{d.chatReply === 'files' ? '把文件拖进主对话，或放入原目录后告诉我。' :
+                d.chatReply ? '在主对话里直接回复，或继续聊别的。' : '可在主对话讨论，确认操作请展开待办。'}</p>
+              {d.chatReply === 'project' && d.choices.map(c => <div key={c.id}>{c.detail}</div>)}
+              {d.chatReply === 'answer' && d.choices.map(c => c.label).join(' · ')}
+            </section>)}
           {record.goal && <p className="pa-detail__goal">{record.goal}</p>}
           <section className="pa-detail__section">
             <h3>任务与资料</h3>
@@ -179,7 +190,6 @@ export function MatterRail(props: Props) {
               })}
             </article>)}
             {!selected.tasks.length && <p className="pa-empty">暂无任务资料</p>}
-            {missing.has(selected.id) && <p className="pa-detail__hint">把 {missing.get(selected.id)} 拖进主对话发送，或在原目录补齐。</p>}
           </section>
           <section className="pa-detail__section">
             <h3>授权资料</h3>

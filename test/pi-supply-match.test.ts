@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   matchSupply,
   supplyPairs,
-} from '../src/pi/renderer/personal-supply';
+} from '../src/pi/personal-supply';
 
 type PersonalDecision = Parameters<typeof matchSupply>[0][number];
 

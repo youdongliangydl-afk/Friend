@@ -98,8 +98,10 @@ function parse(raw: unknown): PersonalBoardRequest {
   if (op === 'resolveDecision' || op === 'checkDecision' || op === 'stopDecisionCheck' || op === 'revealDecisionProject') {
     if (!validId(record.decisionId) || !validId(record.token)) return invalid();
     if (op === 'resolveDecision') {
-      return { op, ownerId: record.ownerId, decisionId: record.decisionId, token: record.token,
-        response: parseDecisionResponse(record.response) };
+      const response = parseDecisionResponse(record.response);
+      // File delivery requires the active Personal message grant, never a board IPC payload.
+      if (response.kind === 'choice' && response.attachments) return invalid();
+      return { op, ownerId: record.ownerId, decisionId: record.decisionId, token: record.token, response };
     }
   }
   if (Object.hasOwn(record, 'token') && !validId(record.token)) return invalid();

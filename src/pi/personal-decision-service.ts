@@ -13,6 +13,7 @@ export type { PersonalDecisionResponse, PersonalDecisionImpact } from './persona
 type Resolution = PersonalDecisionResult['status'];
 
 export interface PersonalDecisionRegistration {
+  chatReply?: PersonalDecision['chatReply'];
   allowInputFiles?: true;
   ownerId: string;
   /** The same domain question and version must use the same key, regardless of who is blocked. */
@@ -28,7 +29,7 @@ export interface PersonalDecisionRegistration {
   matterIds?: () => string[];
   /** Internal identity of the effective targets. Never pass it to the renderer. */
   binding?: () => string;
-  /** Compute only when the owner opens the panel, after validating access. */
+  /** Project only after validating access for the active owner. */
   impact?: () => PersonalDecisionImpact;
   /** Acknowledges this decision only, never later execution or verification. */
   receipt?: (response: PersonalDecisionResponse) => string;
@@ -132,6 +133,7 @@ export class PersonalDecisionService {
       view: {
         id, token, matterId, title, detail,
         choices: choices.map(({ id, label, detail, effect }) => ({ id, label, detail, ...(effect && { effect }) })),
+        ...(registration.chatReply && { chatReply:registration.chatReply }),
         allowReject: allowReject === true, allowSupplement: allowSupplement === true,
         state: registration.initialState ?? 'pending', canCheck: !!registration.reconcile,
         ...(registration.revealProject && {canRevealProject:true}),

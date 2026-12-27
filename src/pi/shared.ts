@@ -577,6 +577,8 @@ export type Action =
       mode?: Mode;
       attachments?: string[];
       attachmentProject?: string;
+      personalChat?: true;
+      supply?: { decisionId: string; token: string };
       taskId?: string;
       fileRef?: NonNullable<Extract<TaskReference, { kind: 'task' }>['file']>;
       matterId?: string;

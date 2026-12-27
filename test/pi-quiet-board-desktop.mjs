@@ -14,6 +14,10 @@ assert.ok(process.argv.length <= 3 && [undefined, '--picker', '--attachment', '-
 const picker = flag === '--picker';
 const attachment = flag === '--attachment' || picker;
 const conflict = !!flag && !attachment;
+const pickProject = '请用乙文件夹中的报表助手，继续原事项。';
+const supplyText = '帮我补齐这份文件，顺便告诉我表格里有几笔订单。';
+const declineText = '先不要补件，只告诉我表头有哪些。';
+const unrelated = '先聊别的，给我一个周末活动的建议。';
 const followup = '刚才的统计对应哪个事项？只回复事项名称，不要创建任务。';
 async function electronFileDrop(target, paths) {
   const cdp = await page.context().newCDPSession(page);
@@ -109,6 +113,31 @@ function reply(body, index) {
     proof.actions.push({ boot: proof.launches.length, name, args, id });
     return { ...tool(name, args, id), hold };
   };
+  if (attachment && input.includes(pickProject)) {
+    const context = userTexts(body).findLast(t => t.startsWith('Friend 当前记录。'));
+    const data = JSON.parse(context.slice(context.indexOf('{')));
+    assert.equal(data.selectedMatter.matterId,itemId);
+    const row = data.pendingDecisions.find(d => d.action === 'project');
+    assert.ok(row);
+    if (!previous) return call('task_reply',{index:row.index,choiceId:row.choices.find(c=>c.detail===project).id,quote:pickProject});
+    assert.equal(result().status,'resolved');
+    return '已确定本次项目目录。';
+  }
+  if (attachment && input.includes(unrelated)) return '试试去公园散步。';
+  if (attachment && input.includes('orders.csv') && input.includes('A1,40') && tools.includes('task_supply_files')) {
+    const context = userTexts(body).findLast(t => t.startsWith('Friend 当前记录。'));
+    const binding = JSON.parse(context.slice(context.indexOf('{')));
+    assert.equal(binding.selectedMatter.matterId, itemId);
+    assert.equal(binding.pendingSupply.matterId, itemId);
+    assert.equal(binding.pendingDecisions[0].action, 'files');
+    if (input.includes(declineText)) return '表头是 id 和 amount，尚未补件。';
+    if (!picker) assert.ok(input.includes(supplyText));
+    if (!previous) return call('task_supply_files',{});
+    assert.match(previous,/^task_supply_files_/);
+    assert.equal(result().status,'resolved');
+    assert.deepEqual(result().supplied,['orders.csv']);
+    return '已补齐 orders.csv，原来的两项工作会继续。文件里有 2 笔订单。';
+  }
   if (attachment && input.includes(followup)) {
     const context = userTexts(body).findLast(t => t.startsWith('Friend 当前记录。'));
     const binding = JSON.parse(context.slice(context.indexOf('{')));
@@ -365,7 +394,7 @@ async function quietOutsidePanel(card, n) {
   await editor().waitFor();
   assert.equal(await rows().count(), 0);
   assert.equal(await visible(page.getByText(card.title, { exact: true })).count(), 0);
-  assert.equal(await visible(page.locator('.pi-message-assistant')).count(), 0, '决定前出现了额外聊天回复');
+  assert.equal(await visible(page.locator('.pi-message-assistant')).count(), attachment && !picker ? 1 : 0, '决定前出现了额外聊天回复');
   await capture('personal-quiet');
   await button('任务面板').click();
   await expectCount(n);
@@ -383,7 +412,7 @@ async function reportOnce() {
   const report = await until(async () => {
     const personal = await view(owner);
     if (personal.session.status !== 'idle') return;
-    const answers = personal.messages.filter(m => m.role === 'assistant' && m.text?.trim());
+    const answers = personal.messages.filter(m => m.role === 'assistant' && m.text?.trim() && (!attachment || m.personalDelivery));
     assert.ok(answers.length <= 1, 'Personal 出现额外过程回复');
     return answers[0]?.personalDelivery && answers[0];
   }, '未生成唯一终报');
@@ -419,7 +448,7 @@ async function reportOnce() {
     assert.equal(proof.actions.filter(a => a.name === name).length, created.size, '工具调用次数 ' + name);
   const show = async () => {
     await button('主对话').click();
-    const entry = visible(page.locator('.pi-message-assistant'));
+    const entry = visible(page.locator(attachment ? '.pi-message-assistant[data-message-id="' + report.id + '"]' : '.pi-message-assistant'));
     await entry.first().waitFor();
     assert.equal(await entry.count(), 1);
     assert.equal(await entry.getAttribute('data-message-id'), report.id);
@@ -464,9 +493,19 @@ async function checkProjects() {
   await oldTicket(pair.find(c => c.matterId === rejectedId), '1');
   assert.equal(endpoint.requests.length, 0);
   const row = rows().filter({ hasText: title });
-  await row.locator('label').filter({ hasText: project }).getByRole('radio').check();
-  await button('提交决定', row).click();
-  await receipt(/目录/);
+  if (attachment && !picker) {
+    await button('主对话').click();
+    await page.locator('.pa-matter__open').filter({hasText:title}).click();
+    await editor().fill(pickProject);
+    await button('发送').click();
+    await until(async()=>proof.actions.some(a=>a.name==='task_reply') && (await cards()).every(d=>d.kind!=='project'),
+      '主对话未能确认目录');
+    await capture('project-reply');
+  } else {
+    await row.locator('label').filter({ hasText: project }).getByRole('radio').check();
+    await button('提交决定', row).click();
+    await receipt(/目录/);
+  }
   await oldTicket(selected, '1');
   proof.checks.push('两个独立事项显示两个选择，取消其一不派工，另一项仅绑定所选同名目录');
 
@@ -507,10 +546,14 @@ async function checkProjects() {
     stage = '主会话拖放补件';
     await button('主对话').click();
     await page.locator('.pa-status-supplement').waitFor();
-    if (!picker) await editor().fill(followup);
+    await editor().fill(unrelated);
+    await button('发送').click();
+    await page.getByText('试试去公园散步。',{exact:true}).first().waitFor();
+    assert.equal((await cards())[0].token,restored.token);
+    if (!picker) await editor().fill(declineText);
     await page.locator('.pa-matter__open').filter({ hasText:title }).click();
     await page.locator('.pi-task-reference').filter({ hasText:title }).waitFor();
-    assert.equal(await editor().inputValue(), picker ? '' : followup);
+    assert.equal(await editor().inputValue(), picker ? '' : declineText);
     await capture('quoted-before-drop');
     const external = join(client.root, 'orders.csv');
     writeFileSync(external,orders,{ flag:'wx' });
@@ -520,7 +563,19 @@ async function checkProjects() {
       }, external);
       await button('从对话补件').click();
     } else await electronFileDrop(editor(),[external]);
-    await page.locator('.pa-supply').filter({hasText:'发送后补到'}).waitFor();
+    await page.locator('.pa-supply').filter({hasText:'可能在补'}).waitFor();
+    if (!picker) {
+      await button('发送').click();
+      await page.getByText('表头是 id 和 amount，尚未补件。',{exact:true}).first().waitFor();
+      assert.equal((await cards())[0].token,restored.token);
+      assert.deepEqual(readdirSync(project),[]);
+      assert.ok(ledger().tasks.every(t=>!t.runs.length));
+      await capture('chat-no-supply');
+      await page.locator('.pa-quote').click();
+      await editor().fill(supplyText);
+      await electronFileDrop(editor(),[external]);
+      await page.locator('.pa-supply').filter({hasText:'可能在补'}).waitFor();
+    }
     assert.deepEqual(readdirSync(project),[]);
     await capture('drop-before-send');
     mayRun = mayReview = true;
@@ -529,7 +584,9 @@ async function checkProjects() {
     source = fileState('orders.csv');
     assert.equal(readFileSync(external,'utf8'), orders);
     assert.equal(source.sha256,sha256(orders));
-    assert.equal(await editor().inputValue(),picker ? '' : followup);
+    await page.getByText('已补齐 orders.csv，原来的两项工作会继续。文件里有 2 笔订单。',{exact:true}).first().waitFor();
+    assert.equal(await editor().inputValue(),'');
+    assert.equal(proof.actions.filter(a=>a.name==='task_supply_files').length,1);
     await capture('drop-sent');
     await button('任务面板').click();
   } else {
@@ -578,7 +635,7 @@ async function checkProjects() {
     await page.locator('.pi-task-reference').waitFor({state:'hidden'});
     await capture('quote-sent');
     assert.equal(ledger().tasks.length,2);
-    proof.checks.push((picker ? '选择附件且不输入文字' : '拖放附件并保留草稿') + '，原两项只执行一次，再发时引用进入模型输入和用户记录');
+    proof.checks.push((picker ? '选择附件且不输入文字' : '拖放附件并同步发送留言') + '，原两项只执行一次，再发时引用进入模型输入和用户记录');
   } else proof.checks.push('缺件未补时不启动。补齐后双击只续做原分工各一次，实际读取同一份资料，未选目录仍为空');
 }
 

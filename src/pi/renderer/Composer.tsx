@@ -82,7 +82,6 @@ type Props = {
   onNewProject?: (workspace?: string) => void;
   tracking?: { label: string; attention: boolean; open: () => void };
   personalStatus?: React.ReactNode;
-  supplyingFiles?: boolean;
   taskReference?: {
     id: string;
     title: string;
@@ -126,7 +125,6 @@ export function Composer({
   onNewProject,
   tracking,
   personalStatus,
-  supplyingFiles,
   taskReference,
   onClearTaskReference,
   onLocateTaskReference,
@@ -442,7 +440,7 @@ export function Composer({
       window.removeEventListener('blur', cancel);
     };
   }, [prepareEligible, session.id, currentProfile?.id]);
-  const needsVision = !supplyingFiles && currentProfile?.supportsImages === false && attachments.some(isPicture);
+  const needsVision = currentProfile?.supportsImages === false && attachments.some(isPicture);
   const canChooseAdvisor =
     session.kind === 'chat' && !session.isChild && !session.managed && prefs.advisorEnabled;
   const delegateSelected = draft.includes(delegateInstruction);

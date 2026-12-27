@@ -1791,6 +1791,8 @@ function App() {
       cachedTask = taskRefsLive.current[id];
     // If the reference expired, the manager must reject it instead of sending an unscoped request.
     const reference = id === snapshot?.assistantId ? cachedTask : undefined;
+    const hint = id === ownerId && modeRef.current === 'personal' && paths.length && cachedTask === taskRefs[id]
+      ? supply.pendingSupply() : undefined;
     const isMatter = reference?.startsWith('matter:');
     const delivery = resolveDraftDelivery(reference, snapshot?.tasks ?? []);
     if (reference?.startsWith('delivery:') && !delivery) throw Error('交付快照已失效，请移除后重新引用。');
@@ -1815,7 +1817,9 @@ function App() {
       replyTo,
       taskId: isMatter ? undefined : (delivery?.taskId ?? reference),
       fileRef: delivery?.file,
-      matterId: isMatter ? reference?.slice('matter:'.length) : undefined,
+      matterId: isMatter ? reference?.slice('matter:'.length) : !reference ? hint?.matterId : undefined,
+      ...(id === ownerId && modeRef.current === 'personal' && {personalChat:true as const}),
+      ...(hint && {supply:{decisionId:hint.decisionId,token:hint.token}}),
       requestId: crypto.randomUUID(),
       ...(workExecution && { workExecution }),
       ...(waitSummary && { waitSummary }),
@@ -2815,7 +2819,6 @@ function App() {
             }
             side={side}
             view={current}
-            supplyingFiles={mainPersonal && supply.blocked}
             personalStatus={mainPersonal && !traceOpen && <>
               <PersonalStatusStrip ownerId={id} reference={ref} feed={decisionFeed} progress={progressLabel}
                 onPick={async decision => {
@@ -2912,15 +2915,7 @@ function App() {
                 setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), ...paths]) }));
             }}
             focusVersion={!side && finder?.id === id ? 0 : focusVersions[id] || 0}
-            onSend={async (text, mode, paths, waitSummary) => {
-              if (!mainPersonal || !supply.blocked) return send(id, text, mode, paths, workExecution, waitSummary);
-              if (taskRefsLive.current[id] !== ref) throw Error('事项已变化，请重新核对补件目标。');
-              const message = await supply.submit();
-              if (invalidSessions.current.has(id)) return;
-              setAttachments(a => ({ ...a, [id]:(a[id] ?? []).filter(path => !paths.includes(path)) }));
-              if (!text && !draftValues.current[id]?.trim() && ref && taskRefsLive.current[id] === ref) updateTaskRef(id);
-              setSessionNotice(message);
-            }}
+            onSend={(text, mode, paths, waitSummary) => send(id, text, mode, paths, workExecution, waitSummary)}
           />
         )}
         {!traceOpen && empty && canPickAction && currentMode && (
@@ -3611,8 +3606,7 @@ function App() {
             )}
             {showRail && ownerId && <MatterRail key={ownerId} groups={railGroups} projects={matterProjects}
               reports={reports} reference={taskRefs[ownerId]} expanded={railWide}
-              missing={new Map((decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : [])
-                .filter(d => d.matterId && d.kind === 'missing').map(d => [d.matterId!, d.paths?.join('、') ?? d.title]))}
+              decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
               onQuote={group => {
                 setTraceSession(undefined);
                 if (group.key.startsWith('task:')) quoteTask(group.tasks[0]);
@@ -3908,8 +3902,10 @@ function App() {
               if (selectedRef.current !== view.session.id) return;
               // The standalone board owns its own navigation.
               if (personalPageRef.current === 'board') return;
-              // The new matter has a record now, so the board opens that very item.
-              if (result.id) void openBoardEntry({ itemId: result.id });
+              // Creating or editing in the side rail must not replace the conversation.
+              if (result.id && showRail) {
+                if (!form.dispatch) quoteMatter(result.id);
+              } else if (result.id) void openBoardEntry({ itemId: result.id });
               if (form.dispatch && window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
               setMaximized(false);
             }}

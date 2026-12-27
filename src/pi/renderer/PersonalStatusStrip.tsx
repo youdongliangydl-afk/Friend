@@ -30,7 +30,7 @@ export function PersonalStatusStrip({
       ? feed.count ?? 0
       : decisions ? countPendingDecisions(decisions) : 0;
   const missing = decisions?.filter(d => d.state === 'pending' && d.kind === 'missing');
-  const primary = missing?.find(d => d.matterId && reference === 'matter:' + d.matterId) ??
+  const primary = decisions?.find(d => d.matterId && reference === 'matter:' + d.matterId) ??
     missing?.[0] ?? decisions?.[0];
   const note = progress?.trim();
   const hasWork = pendingCount > 0 || !!decisions?.length || feed.status === 'unavailable';

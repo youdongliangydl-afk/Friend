@@ -82,6 +82,8 @@ const toolNames: Record<string, string> = {
   task_inspect: '核对事项进度',
   task_continue: '补充事项要求',
   task_review: '验收事项',
+  task_supply_files: '补齐项目资料',
+  task_reply: '答复事项',
   task_answer: '处理事项请求',
   task_control: '调整事项状态',
   task_schedule: '设置事项日程',

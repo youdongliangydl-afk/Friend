@@ -1,4 +1,4 @@
-import type { PersonalDecision } from '../personal-board-contract';
+import type { PersonalDecision } from './personal-board-contract';
 
 export function matchSupply(
   decisions: readonly PersonalDecision[],

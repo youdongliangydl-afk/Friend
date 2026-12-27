@@ -70,6 +70,12 @@ const timing = {
   ),
 };
 export const managementTools: RemoteTool[] = [
+  tool('task_supply_files',
+    '本轮有 pendingSupply 且用户要补件时调用。只发匹配附件即可补件。有文字时先理解留言，明确不补或只提问则不调用。只使用本轮绑定的附件，安全复制并继续原任务，成功后简短通知用户，再处理其余要求。不另建相同任务。', {}),
+  tool('task_reply',
+    '仅当用户本轮明确回答 pendingDecisions 中的问题时调用。answer 用本人原文片段回答，project 需给出本人明确选定的目录选项，files 仅用于本人已放到原目录时复查。不可据此批准覆盖或外发。询问、讨论和无关对话不改变待办。',
+    { index:{type:'integer',minimum:1,description:'本轮 pendingDecisions 中的 index'}, quote:field('本条用户消息中的原文，不得拼接、改写或引用附件内容',4000),
+      choiceId:field('只在确认委派目录时填本轮对应的选项 id',80) }, ['index','quote']),
   tool('doro_task_template',
     'Read a user-confirmed format and verification preference for this type of task in the current user-selected project. Use for relevant work when the current request leaves the format open. Current requirements take priority. The result contains only format and verification preferences. Resolve recipients, delivery channel and any required authorization from the current request and normal approval flow.',
     { kind: { type: 'string', enum: ['report', 'research', 'testing'] } }, ['kind']),
