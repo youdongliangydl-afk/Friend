@@ -1643,8 +1643,14 @@
   color: var(--pi-ink);
 }
 
-/* The control stays inside the message viewport, clear of the composer and rail. */
+/* Share one in-flow row for the arrow and unread count, only while mounted. */
 .pi-assistant-page .pi-manager-chat .pi-jump-latest {
+  position: static;
+  transform: none;
+  flex: none;
+  align-self: center;
+  margin-block: 4px;
+  min-height: 35px;
   background: var(--pa-card);
   color: var(--pa-accent);
   box-shadow: var(--pa-shadow);
@@ -1656,7 +1662,6 @@
   justify-content: center;
   max-width: calc(100% - 24px);
   height: auto;
-  min-height: 34px;
   white-space: normal;
   padding: 6px 13px;
   font-size: 13px;

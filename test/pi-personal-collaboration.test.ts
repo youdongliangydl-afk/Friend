@@ -8,6 +8,7 @@ import { PiCatalog } from '../src/pi/catalog';
 import { Coordinator } from '../src/pi/coordinator';
 import type { DeliveryProgress } from '../src/pi/delivery-journal';
 import type { DesktopActions } from '../src/pi/desktop-actions';
+import { desktopSnapshot } from '../src/pi/desktop-visibility';
 import { PiHost } from '../src/pi/host';
 import { LocalDeskService } from '../src/pi/local-desk-service';
 import { LocalReviewStore } from '../src/pi/local-review-store';
@@ -384,14 +385,18 @@ test('主助理依据本人当轮已绑定事项读取范本，面板撤权与�
   const ownerId = manager.ensure();
   const currentOwner = host.catalog.get(ownerId);
   const reviews = new LocalReviewStore(profile);
+  const canReadAssignment = (taskId: string, sessionId: string) => manager.desktopAssignmentReadable(taskId, sessionId);
+  const visible = () => desktopSnapshot(coordinator.snapshot(), canReadAssignment);
   const board = new PersonalBoardService(reviews, {
+    canReadAssignment,
     enabled: () => manager.assistantEnabled,
     messages: () => { throw Error('范本不读取旧消息'); },
     snapshot: () => coordinator.snapshot(),
   });
   const service = new PersonalCollaborationService(host.catalog, {
     project: (id) => collaborationProjection(
-      coordinator.snapshot(), board.handle({ op: 'list', ownerId: id }).items, reviews.scope(id), () => 'fixture-directory',
+      visible(), board.handle({ op: 'list', ownerId: id }).items, reviews.scope(id), () => 'fixture-directory',
+      taskId => manager.projectParticipationCurrent(taskId),
     ),
     changed: () => {},
   });
@@ -400,7 +405,7 @@ test('主助理依据本人当轮已绑定事项读取范本，面板撤权与�
     enabled: () => manager.assistantEnabled,
     changed: () => {},
     messages: () => [],
-    snapshot: () => coordinator.snapshot(),
+    snapshot: visible,
     beforeScopeChange: (id, scope) => service.revokeScope(id, scope),
   });
   manager.setCollaborationTemplateReader(
@@ -420,22 +425,26 @@ test('主助理依据本人当轮已绑定事项读取范本，面板撤权与�
     goal: '测试夹具', files: [], dispatch: false,
   });
   const sourceMatter = openMatter('上周事项：收件人 A 的隔离草稿', [workspace]);
-  requestId = randomUUID();
-  manager.input({ type: 'send', id: ownerId, requestId, matterId: sourceMatter, mode: 'followUp', text: '先核对草稿' });
   const signal = new AbortController().signal;
-  const task = await manager.call(currentOwner, 'task_create', {
-    title: '联调夹具', goal: '准备隔离草稿', matterId: sourceMatter, agentId: 'verifier',
-  }, signal) as { taskId: string; sessionId: string };
-  assert.ok(task.taskId);
-  const worker = host.catalog.get(task.sessionId);
-  messages.set(worker.id, [{ id: randomUUID(), role: 'assistant', at: Date.now(), text: '已核对隔离草稿' }]);
-  worker.status = 'idle';
-  host.catalog.save(worker);
-  host.extension.event?.(worker, 'settled');
-  const inspect = await manager.call(currentOwner, 'task_inspect', { taskId: task.taskId }, signal) as { runId: string };
-  await manager.call(currentOwner, 'task_review', {
-    taskId: task.taskId, runId: inspect.runId, verdict: 'done', summary: '已核对隔离草稿',
-  }, signal);
+  const completeSource = async (matterId: string) => {
+    requestId = randomUUID();
+    manager.input({ type: 'send', id: ownerId, requestId, matterId, mode: 'followUp', text: '先核对草稿' });
+    const task = await manager.call(currentOwner, 'task_create', {
+      title: '联调夹具', goal: '准备隔离草稿', matterId, agentId: 'verifier',
+    }, signal) as { taskId: string; sessionId: string };
+    assert.ok(task.taskId);
+    const worker = host.catalog.get(task.sessionId);
+    messages.set(worker.id, [{ id: randomUUID(), role: 'assistant', at: Date.now(), text: '已核对隔离草稿' }]);
+    worker.status = 'idle';
+    host.catalog.save(worker);
+    host.extension.event?.(worker, 'settled');
+    const inspect = await manager.call(currentOwner, 'task_inspect', { taskId: task.taskId }, signal) as { runId: string };
+    await manager.call(currentOwner, 'task_review', {
+      taskId: task.taskId, runId: inspect.runId, verdict: 'done', summary: '已核对隔离草稿',
+    }, signal);
+    return { task, inspect };
+  };
+  const { task, inspect } = await completeSource(sourceMatter);
   const live = service.handle({ op: 'read', ownerId });
   assert.equal(live.sources.length, 1);
   assert.equal(live.sources[0]?.matterId, sourceMatter);
@@ -513,14 +522,58 @@ test('主助理依据本人当轮已绑定事项读取范本，面板撤权与�
   assert.throws(() => service.handle(stale), /来源已变化/);
   manager.updateMatter({ type: 'updateMatter', id: ownerId, matterId: sourceMatter, patch: { projects: [workspace] } });
   assert.throws(() => service.handle(stale), /来源已变化/);
-  const oldConfirmation = authorizedCreate(service, selection);
-  service.handle(oldConfirmation);
-  manager.control({ type: 'task', taskId: task.taskId, op: 'takeover' });
-  manager.control({ type: 'task', taskId: task.taskId, op: 'return' });
+  await t.test('同目录重授不能接管旧任务，原执行、令牌、范本和派发不变', () => {
+    const unchanged = () => ({
+      task: host.catalog.db.prepare('SELECT data FROM assignments WHERE id=?').get(task.taskId)?.data,
+      session: host.catalog.db.prepare('SELECT data FROM sessions WHERE id=?').get(task.sessionId)?.data,
+      dispatch: host.catalog.db.prepare('SELECT COUNT(*) AS n FROM pi_collaboration_dispatch').get()?.n,
+      commands: [...commands],
+    });
+    const before = unchanged();
+    assert.ok(before.task && before.session);
+    assert.equal(canReadAssignment(task.taskId, task.sessionId), false);
+    assert.throws(() => manager.control({ type: 'task', taskId: task.taskId, op: 'takeover' }), /项目授权已变化/);
+    assert.equal(host.catalog.get(task.sessionId).takeover, false);
+    assert.deepEqual(unchanged(), before);
+    const after = service.handle({ op: 'read', ownerId });
+    assert.deepEqual(after.templates, []);
+    assert.equal(after.sources.some(row => row.taskId === task.taskId), false);
+    assert.throws(() => service.handle(stale), /来源已变化/);
+  });
+
+  // The renewed grant belongs to a new assignment. Only its reviewed run can
+  // supply a fresh template selection and exercise the takeover/return cycle.
+  const active = await completeSource(openMatter('重新授权的报表事项', [workspace]));
+  const activeId = active.task.taskId;
+  assert.notEqual(activeId, task.taskId);
+  const oldConfirmation = authorizedCreate(service, {
+    ...create, ownerId, sourceTaskId: activeId, sourceRunId: active.inspect.runId,
+  });
+  assert.notEqual(oldConfirmation.sourceToken, stale.sourceToken);
+  assert.equal(service.handle(oldConfirmation).templates[0]?.source.taskId, activeId);
+  requestId = randomUUID();
+  manager.input({ type: 'send', id: ownerId, requestId, matterId: newMatter, mode: 'followUp', text: '核对本地草稿' });
+  const recall = () => manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal);
+  assert.equal((await recall() as { found: boolean }).found, true);
+  const token = () => manager.list().find(row => row.id === activeId)?.projectParticipation?.token;
+  const initial = token();
+  assert.ok(initial);
+  manager.control({ type: 'task', taskId: activeId, op: 'takeover' });
+  const taken = token();
+  assert.ok(taken && taken !== initial);
+  assert.equal(host.catalog.get(active.task.sessionId).takeover, true);
+  assert.equal(canReadAssignment(activeId, active.task.sessionId), false);
+  manager.control({ type: 'task', taskId: activeId, op: 'return' });
+  assert.ok(token() && token() !== taken && token() !== initial);
+  assert.equal(host.catalog.get(active.task.sessionId).takeover, false);
+  assert.equal(canReadAssignment(activeId, active.task.sessionId), true);
   assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
   assert.throws(() => service.handle(oldConfirmation), /来源已变化/);
   assert.equal(host.catalog.db.prepare('SELECT COUNT(*) AS n FROM pi_collaboration_dispatch').get()?.n, 0);
-  service.handle(authorizedCreate(service, oldConfirmation));
+  const reselected = authorizedCreate(service, oldConfirmation);
+  assert.notEqual(reselected.sourceToken, oldConfirmation.sourceToken);
+  assert.equal(service.handle(reselected).templates[0]?.source.runId, active.inspect.runId);
+  assert.equal((await recall() as { found: boolean }).found, true);
   project(false);
   project(true);
   assert.deepEqual(await manager.call(currentOwner, 'doro_task_template', { kind: 'report' }, signal), { found: false });
