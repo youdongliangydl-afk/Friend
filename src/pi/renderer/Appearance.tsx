@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   appearanceValues,
+  customColors,
+  editColors,
   desktopDefaults,
   exportAppearance,
   importAppearance,
@@ -9,8 +11,12 @@ import {
   type DesktopPreferences,
 } from '../preferences';
 import './appearance.css';
+import { PaletteSettings } from './PaletteSettings';
+import { customDefaults, paletteFor } from './appearance-palettes';
+import './appearance-palettes.css';
 import { Wallpaper } from './Wallpaper';
 
+let lastPalette: string | undefined;
 export function applyAppearance(prefs: DesktopPreferences): void {
   const root = document.documentElement;
   if (prefs.theme === 'system') root.removeAttribute('data-theme');
@@ -26,22 +32,27 @@ export function applyAppearance(prefs: DesktopPreferences): void {
   root.dataset.appearanceCustomWidth = String(prefs.widthPosition > 0 && prefs.widthPosition < 100);
   root.style.setProperty('--appearance-width', `${1550 + prefs.widthPosition * 5}px`);
   root.style.setProperty('--appearance-width-padding', `${Math.max(12, 60 - prefs.widthPosition * 0.48)}px`);
-  const set = (name: string, value: string) => {
-    if (value) root.style.setProperty(name, value);
-    else root.style.removeProperty(name);
-  };
-  set('--pi-brand', prefs.accentColor);
-  set('--pi-paper', prefs.backgroundColor);
-  const dark =
-    prefs.theme === 'dark' ||
-    (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-  set('--pi-ink', readableInk(prefs, dark));
-  root.dataset.appearanceCustomPalette = String(Boolean(prefs.foregroundColor || prefs.backgroundColor));
+  const dark = prefs.theme === 'dark' || (prefs.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  const style = dark ? prefs.darkPalette : prefs.lightPalette;
+  const p = paletteFor(prefs, dark, style);
+  const custom = style === 'custom' ? customColors(prefs, dark) : undefined;
+  const stamp = JSON.stringify([style, dark, p]);
+  const changed = stamp !== lastPalette;
+  if (changed) {
+    lastPalette = stamp;
+    for (const [key, color] of Object.entries(p)) root.style.setProperty('--pi-' + key, color);
+    root.style.setProperty('--pi-accent-hover', p.hover);
+    root.style.setProperty('--pi-blue', p.surface);
+    root.dataset.appearanceStyle = style;
+    root.dataset.appearancePeriod = dark ? 'dark' : 'light';
+    window.dispatchEvent(new Event('friend:palette'));
+  }
+  root.dataset.appearanceCustomPalette = String(Boolean(custom?.foregroundColor || custom?.backgroundColor));
   root.dataset.appearanceCustomContrast = String(prefs.contrast !== 50);
   root.style.setProperty('--appearance-contrast', `${30 + prefs.contrast * 0.5}%`);
   root.style.setProperty('--appearance-divider', `${4 + prefs.contrast * 0.25}%`);
-  root.dataset.appearanceAccent = prefs.accent;
-  root.dataset.appearanceCustomAccent = String(Boolean(prefs.accentColor));
+  root.dataset.appearanceAccent = custom?.accent ?? 'neutral';
+  root.dataset.appearanceCustomAccent = String(Boolean(custom?.accentColor));
   root.style.setProperty('--appearance-size', `${prefs.fontSize}px`);
   root.style.setProperty('--appearance-message-size', `${prefs.fontSize + 1}px`);
   root.style.setProperty('--appearance-code-size', `${prefs.codeSize}px`);
@@ -157,13 +168,6 @@ function ColorRow({
   );
 }
 
-const accents = {
-  neutral: ['#393939', '#DEDEDE'],
-  forest: ['#326E55', '#8ACBA9'],
-  blue: ['#3568A7', '#96BDF0'],
-  violet: ['#7253A5', '#C2A7ED'],
-};
-
 const uiSizes = [
   [13, '小号'],
   [14, '标准'],
@@ -199,56 +203,23 @@ export function Appearance({
   const file = useRef<HTMLInputElement>(null);
   const width =
     prefs.widthPosition || (prefs.chatWidth === 'full' ? 100 : prefs.chatWidth === 'wide' ? 50 : 0);
-  const colors: { key: ColorKey; name: string; fallback: string }[] = [
-    { key: 'accentColor', name: '强调色', fallback: accents[prefs.accent][dark ? 1 : 0] },
-    { key: 'foregroundColor', name: '前景色', fallback: dark ? '#F2F2F2' : '#191919' },
-    { key: 'backgroundColor', name: '背景色', fallback: dark ? '#202020' : '#FFFFFF' },
+  const [editDark, setEditDark] = useState<boolean>();
+  const colorSection = useRef<HTMLDivElement>(null);
+  const night = editDark ?? dark;
+  const current = customColors(prefs, night);
+  const fallback = customDefaults(prefs, night);
+  const colors: { key: ColorKey; name: string }[] = [
+    { key: 'accentColor', name: '强调色' },
+    { key: 'foregroundColor', name: '前景色' },
+    { key: 'backgroundColor', name: '背景色' },
   ];
   return (
     <div className="appearance-settings">
-      <div className="appearance-heading">主题</div>
-      <div className="appearance-theme-row">
-        <div className="appearance-copy">
-          <span>明暗模式</span>
-          <small>控制浅色、深色或跟随系统，适用于所有主题</small>
-        </div>
-        <div className="appearance-themes" role="group" aria-label="主题模式" data-pref-anchor="主题模式">
-          {(
-            [
-              ['light', '浅色模式'],
-              ['dark', '深色模式'],
-              ['system', '跟随系统'],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              type="button"
-              key={value}
-              className="appearance-theme"
-              aria-pressed={prefs.theme === value}
-              disabled={disabled}
-              onClick={() => change({ theme: value })}
-            >
-              <span className={`appearance-preview appearance-preview-${value}`} aria-hidden="true">
-                <span className="appearance-preview-sidebar">
-                  <i />
-                  <i />
-                  <i />
-                </span>
-                <span className="appearance-preview-main">
-                  <i />
-                  <i />
-                  <i />
-                  <b />
-                </span>
-              </span>
-              <span className="appearance-theme-label">
-                <span className="appearance-radio" />
-                {label}
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
+      <PaletteSettings prefs={prefs} change={change} dark={dark} disabled={disabled}
+        customize={value => {
+          setEditDark(value);
+          colorSection.current?.scrollIntoView({ block: 'start' });
+        }} />
       <Wallpaper disabled={disabled} />
       <div className="appearance-heading appearance-row-heading">页面偏好</div>
       <div className="appearance-rows">
@@ -412,23 +383,30 @@ export function Appearance({
           </span>
         </label>
       </div>
-      <div className="appearance-heading appearance-row-heading">页面配色</div>
-      {readableInk(prefs, dark) !== prefs.foregroundColor && (
+      <div ref={colorSection} className="appearance-heading appearance-row-heading palette-heading">
+        <div className="appearance-copy">
+          <span>自定义配色</span>
+          <small>编辑后启用对应时段的配色，切换风格仍会保留。</small>
+        </div>
+        <div className="palette-segments" role="group" aria-label="编辑自定义配色">
+          {[false, true].map(d => <button type="button" key={String(d)} aria-pressed={night === d}
+            onClick={() => setEditDark(d)} disabled={disabled}>{d ? '夜间' : '日间'}</button>)}
+        </div>
+      </div>
+      {readableInk(current, night) !== current.foregroundColor && (
         <p className="appearance-warning" role="status">
           前景色与背景色过于接近，已临时调整文字颜色。更改配色后会自动恢复。
         </p>
       )}
       <div className="appearance-rows">
-        {colors.map(({ key, name, fallback }) => (
+        {colors.map(({ key, name }) => (
           <ColorRow
             key={key}
             name={name}
-            value={prefs[key]}
-            resetValue={fallback}
+            value={current[key]}
+            resetValue={fallback[key]}
             disabled={disabled}
-            update={(value) =>
-              change(key === 'accentColor' ? { accentColor: value, accent: 'neutral' } : { [key]: value })
-            }
+            update={(value) => change(editColors(prefs, night, key, value))}
           />
         ))}
         <label className="appearance-row" data-pref-anchor="页面对比度">

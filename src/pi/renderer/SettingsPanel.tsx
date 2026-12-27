@@ -129,6 +129,7 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '新会话显示示例' },
   { section: '通用', label: 'Friend', terms: '关于 版本' },
   { section: '外观', label: '主题模式', terms: '明暗 浅色 深色 系统' },
+  { section: '外观', label: '配色风格', terms: '日间 夜间 纸白 石墨 燕麦 暖灰 薄荷 松绿 清透蓝 深海蓝 自定义 恢复推荐配色' },
   { section: '外观', label: 'UI 字号' },
   { section: '外观', label: 'UI 字体', terms: '正文字体 系统字体 Avenir Charter 衬线 跟随主题' },
   {

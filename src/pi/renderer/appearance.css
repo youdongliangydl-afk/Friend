@@ -5,107 +5,6 @@
   font-weight: 600;
   margin-bottom: 12px;
 }
-.appearance-themes {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-.appearance-theme {
-  display: block;
-  padding: 0;
-  min-width: 0;
-  text-align: left;
-}
-.appearance-theme:hover:not(:disabled) {
-  background: transparent;
-}
-.appearance-preview {
-  display: flex;
-  width: 100%;
-  height: 78px;
-  overflow: hidden;
-  border: 1px solid var(--pi-line);
-  border-radius: 7px;
-  background: #fff;
-}
-.appearance-theme[aria-pressed='true'] .appearance-preview {
-  outline: 2px solid var(--pi-brand);
-  outline-offset: 1px;
-}
-.appearance-preview-sidebar {
-  width: 27%;
-  padding: 9px 5px;
-  background: #efefef;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.appearance-preview-sidebar i {
-  height: 3px;
-  border-radius: 4px;
-  background: #c8c8c8;
-}
-.appearance-preview-main {
-  flex: 1;
-  padding: 12px 8px 7px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-}
-.appearance-preview-main i {
-  width: 75%;
-  height: 3px;
-  border-radius: 3px;
-  background: #d7d7d7;
-}
-.appearance-preview-main i:nth-child(2) {
-  width: 55%;
-}
-.appearance-preview-main i:nth-child(3) {
-  width: 65%;
-}
-.appearance-preview-main b {
-  width: 100%;
-  height: 13px;
-  margin-top: auto;
-  border: 1px solid #e3e3e3;
-  border-radius: 4px;
-}
-.appearance-preview-dark {
-  background: #262626;
-  border-color: #555;
-}
-.appearance-preview-dark .appearance-preview-sidebar {
-  background: #1b1b1b;
-}
-.appearance-preview-dark i {
-  background: #656565;
-}
-.appearance-preview-dark b {
-  border-color: #555;
-}
-.appearance-preview-system {
-  background: linear-gradient(110deg, #fff 50%, #262626 50%);
-}
-.appearance-theme-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 9px;
-  white-space: nowrap;
-  font-size: 12px;
-}
-.appearance-radio {
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  border: 1px solid var(--pi-muted);
-  flex: none;
-}
-.appearance-theme[aria-pressed='true'] .appearance-radio {
-  border: 4px solid var(--pi-brand);
-}
 .appearance-rows {
   margin-top: 22px;
   border-top: 1px solid var(--pi-line);
@@ -232,28 +131,6 @@
   font-weight: 550;
   margin-left: 16px;
 }
-.appearance-themes {
-  padding: 16px;
-  background: var(--pref-group-surface);
-  border-radius: 16px;
-  gap: 14px;
-}
-.appearance-preview {
-  height: auto;
-  aspect-ratio: 1.75;
-  border-radius: 9px;
-}
-.appearance-theme-label {
-  justify-content: center;
-  font-size: 13px;
-  margin-top: 12px;
-}
-.appearance-theme[aria-pressed='true'] .appearance-preview {
-  outline-color: light-dark(#147ee5, #2681d9);
-}
-.appearance-theme[aria-pressed='true'] .appearance-radio {
-  border-color: light-dark(#147ee5, #2681d9);
-}
 .appearance-row-heading {
   margin-top: 28px;
 }
@@ -272,14 +149,6 @@
   border-top: 1px solid var(--pref-divider);
 }
 @media (max-width: 600px) {
-  .appearance-themes {
-    padding: 12px;
-    gap: 8px;
-  }
-  .appearance-theme-label {
-    font-size: 11px;
-    white-space: normal;
-  }
   .appearance-rows {
     padding-inline: 12px;
   }
@@ -437,14 +306,6 @@
   padding-inline: 12px;
 }
 
-.appearance-theme-row {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 16px;
-  background: var(--pref-group-surface);
-  border-radius: 16px;
-}
 .appearance-copy {
   display: flex;
   flex-direction: column;
@@ -455,15 +316,6 @@
   color: var(--pi-muted);
   font-size: 12px;
   line-height: 1.4;
-}
-.appearance-theme-row > .appearance-copy {
-  flex: 1;
-}
-.appearance-theme-row .appearance-themes {
-  flex: 0 1 330px;
-  width: 55%;
-  padding: 0;
-  gap: 10px;
 }
 .appearance-font-controls {
   display: flex;
@@ -517,16 +369,6 @@
   line-height: 1.4;
 }
 @media (max-width: 700px) {
-  .appearance-theme-row {
-    flex-wrap: wrap;
-  }
-  .appearance-theme-row > .appearance-copy {
-    flex-basis: 100%;
-  }
-  .appearance-theme-row .appearance-themes {
-    flex: 1 1 100%;
-    width: 100%;
-  }
   .appearance-font-row {
     flex-direction: column;
     align-items: stretch;

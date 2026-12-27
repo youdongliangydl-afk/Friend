@@ -12,7 +12,7 @@
   --matter-guide-color: light-dark(#6091f8, #81adfa);
   color: var(--pi-ink);
 }
-:root:not([data-appearance-custom-palette=true]) .pi-app.pi-assistant-page {
+:root:not([data-appearance-style],[data-appearance-custom-palette=true]) .pi-app.pi-assistant-page {
   --pi-paper: light-dark(#fff, #101925);
   --pi-sidebar: light-dark(#f8fafd, #131f2d);
   --pi-surface: var(--pa-low);
@@ -24,7 +24,7 @@
   --pi-accent-hover: var(--pa-border);
   background: var(--pi-paper);
 }
-:root:not([data-appearance-custom-palette=true],[data-appearance-custom-contrast=true]) .pi-app.pi-assistant-page {
+:root:not([data-appearance-style],[data-appearance-custom-palette=true],[data-appearance-custom-contrast=true]) .pi-app.pi-assistant-page {
   --pi-secondary: light-dark(#596c86, #a4b6cf);
   --pi-muted: light-dark(#657892, #94a9c5);
   --pi-line: var(--pa-edge);
