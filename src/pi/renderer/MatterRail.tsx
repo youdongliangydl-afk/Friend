@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import type { PersonalDecision } from '../personal-board-contract';
 import type { Task } from '../shared';
 import { Icon } from '../../renderer/Icons';
@@ -18,6 +18,7 @@ type Props = {
   reports?: ReadonlyMap<string, ReceiptCard[]>;
   reference?: string;
   onQuote: (group: MatterGroup) => void;
+  onLeave: (key: string) => void;
   onOpenReport: (id: string, group: MatterGroup, version?: number) => void;
   expanded: boolean;
   projects: string[];
@@ -77,7 +78,7 @@ function FileRow({ delivery, onFile }: { delivery: Delivery; onFile: Props['onFi
 
 export function MatterRail(props: Props) {
   const {
-    groups, reports, reference, onQuote, onOpenReport, projects, decisions, onNew, onEdit,
+    groups, reports, reference, onQuote, onLeave, onOpenReport, projects, decisions, onNew, onEdit,
     onOpenTask, onFile, onClose, onSettings, onExpand,
   } = props;
   const [search, setSearch] = useState(false);
@@ -91,6 +92,10 @@ export function MatterRail(props: Props) {
   const quiet = visible.filter(group => !hasActivity(group));
   const selected = tab === 'matters' ? groups.find((group) => group.key === selectedKey) : undefined;
 
+  const detailKey = selected?.key;
+  useLayoutEffect(() => {
+    if (detailKey) return () => onLeave(detailKey);
+  }, [detailKey, onLeave]);
   const record = selected && matterRecord(selected, projects);
   const open = (group: MatterGroup) => {
     setSelectedKey(group.key);
@@ -151,7 +156,7 @@ export function MatterRail(props: Props) {
       <header className="pa-rail__header">
         <div className="pa-rail__tabs" role="tablist" aria-label="助理工作台">
           <button type="button" role="tab" aria-selected={tab === 'matters'} onClick={() => {setSelectedKey(undefined);setTab('matters');}}><FriendMark size={16}/>助理工作台</button>
-          <button type="button" role="tab" aria-selected={tab === 'files'} onClick={() => setTab('files')}>文件</button>
+          <button type="button" role="tab" aria-selected={tab === 'files'} onClick={() => {setSelectedKey(undefined);setTab('files');}}>文件</button>
         </div>
         <div className="pa-rail__actions">
           <button type="button" aria-label="助理设置" title="设置" onClick={onSettings}><Icon name="settings" /></button>
@@ -167,7 +172,9 @@ export function MatterRail(props: Props) {
             <button type="button" aria-label="编辑事项" onClick={() => onEdit(selected)}><Icon name="compose" /></button>
           </div>
           <h2 className="pa-detail__title">{matterLabel(selected)}</h2>
-          <button type="button" className="pa-quote" onClick={() => onQuote(selected)}><Icon name="reply" size={15}/>{reference === selected.key ? '已引用到主对话' : '在主对话引用'}</button>
+          <button type="button" className="pa-quote" onClick={() => onQuote(selected)}>
+            <Icon name="reply" size={15}/>{reference === selected.key ? '主对话持续引用中' : '在主对话引用'}
+          </button>
           {decisions.filter(d => d.matterId === selected.id).map(d =>
             <section key={d.id} className="pa-question">
               <strong>{d.title}</strong>

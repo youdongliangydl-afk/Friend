@@ -571,7 +571,7 @@ async function checkProjects() {
       assert.deepEqual(readdirSync(project),[]);
       assert.ok(ledger().tasks.every(t=>!t.runs.length));
       await capture('chat-no-supply');
-      await page.locator('.pa-quote').click();
+      await page.locator('.pi-task-reference[data-following]').filter({hasText:title}).waitFor();
       await editor().fill(supplyText);
       await electronFileDrop(editor(),[external]);
       await page.locator('.pa-supply').filter({hasText:'可能在补'}).waitFor();
@@ -632,8 +632,10 @@ async function checkProjects() {
     assert.equal(message.taskReference?.kind,'matter');
     assert.equal(message.taskReference.id,itemId);
     assert.ok(message.text.includes(followup));
-    await page.locator('.pi-task-reference').waitFor({state:'hidden'});
+    await page.locator('.pi-task-reference[data-following]').filter({hasText:title}).waitFor();
     await capture('quote-sent');
+    await button('返回事项').click();
+    await page.locator('.pi-task-reference').waitFor({state:'hidden'});
     assert.equal(ledger().tasks.length,2);
     proof.checks.push((picker ? '选择附件且不输入文字' : '拖放附件并同步发送留言') + '，原两项只执行一次，再发时引用进入模型输入和用户记录');
   } else proof.checks.push('缺件未补时不启动。补齐后双击只续做原分工各一次，实际读取同一份资料，未选目录仍为空');

@@ -86,6 +86,7 @@ type Props = {
     id: string;
     title: string;
     matter?: boolean;
+    following?: boolean;
     file?: boolean;
     meta?: string;
     invalid?: boolean;
@@ -1575,7 +1576,7 @@ export function Composer({
         {taskReference &&
           (() => {
             const kind = taskReference.file ? 'file' : taskReference.matter ? 'matter' : 'task';
-            const prefix = kind === 'file' ? '引用文件' : kind === 'matter' ? '引用整个事项' : '引用任务';
+            const prefix = taskReference.following ? '持续引用' : kind === 'file' ? '引用文件' : kind === 'matter' ? '引用整个事项' : '引用任务';
             const locateLabel =
               kind === 'file' ? '定位引用文件 ' : kind === 'matter' ? '定位引用事项 ' : '定位引用任务 ';
             const removeLabel =
@@ -1585,12 +1586,13 @@ export function Composer({
               <div
                 className="pi-task-reference"
                 data-kind={kind}
+                data-following={taskReference.following || undefined}
                 data-invalid={taskReference.invalid || undefined}
               >
                 <button
                   type="button"
                   className="pi-reference-locate"
-                  title={taskReference.title}
+                  title={taskReference.following ? '后续消息都将引用「' + taskReference.title + '」，退出详情或点 × 解除' : taskReference.title}
                   aria-label={locateLabel + taskReference.title}
                   aria-description={taskReference.meta}
                   disabled={taskReference.invalid}

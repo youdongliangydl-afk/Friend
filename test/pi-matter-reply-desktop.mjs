@@ -6,6 +6,8 @@ import { fixture,isolatedApp,repo,tool,userTexts,lastUser,toolText,eventually } 
 const out=resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo,'output/playwright'), 'matter-reply');
 mkdirSync(out,{recursive:true});
 const title='聚会筹备', question='这次按几人准备？', answer='按 20 人，另有两位候补。';
+const secondTitle='周末放映', draft='先记下这条没有发出的草稿';
+const another='再确认一下，刚刚说的人数是多少？';
 const aside='先聊别的，给我推荐一个周末活动。';
 const proof={passed:false,errors:[],observations:[]};
 let id,stage=0;
@@ -32,6 +34,11 @@ const endpoint=await fixture(body=>{
     assert.equal(row.action,'answer');
     stage=4;
     return tool('task_reply',{index:row.index,quote:answer},'party_reply');
+  }
+  if (stage===5) {
+    assert.equal(text,another);
+    assert.equal(record.selectedMatter.matterId,id);
+    stage=6;return '20 人，另有两位候补。';
   }
   assert.equal(stage,4);
   assert.equal(JSON.parse(toolText(body).at(-1)).status,'resolved');
@@ -67,20 +74,72 @@ async function send(msg,reply,count){
 try{
   await launch();
   await page.locator('.pa-rail').getByRole('button',{name:'新建事项'}).click();
-  const dialog=page.getByRole('dialog',{name:'新建事项'});
-  await dialog.getByLabel('事项名称').fill(title);
-  await dialog.getByRole('button',{name:'新建事项',exact:true}).click();
-  await dialog.waitFor({state:'hidden'});
+  const dialog=()=>page.getByRole('dialog',{name:'新建事项'});
+  await dialog().getByLabel('事项名称').fill(title);
+  await dialog().getByRole('button',{name:'新建事项',exact:true}).click();
+  await dialog().waitFor({state:'hidden'});
   id=(await snap()).matters.find(m=>m.title===title).id;
   await page.locator('.pi-task-reference').filter({hasText:title}).waitFor();
   await page.locator('.pa-matter__open').first().click();
   await send('请先问我参与人数，等我回复后再讨论安排。','人数可以稍后告诉我。',1);
+  const chip=()=>page.locator('.pi-task-reference[data-following]');
+  const clear=async()=>page.locator('.pi-task-reference').waitFor({state:'hidden'});
+  const open=async label=>{
+    await page.locator('.pa-matter__open').filter({hasText:label}).click();
+    await chip().filter({hasText:label}).waitFor();
+    assert.equal(await page.locator('.pi-task-reference').count(),1);
+  };
+  const back=async()=>{await button('返回事项').click();await clear();};
+  await chip().waitFor();
+  await button('移除事项引用').click();
+  await clear();
   await send(aside,'可以去徒步。',1);
+  await clear();
+  await page.locator('.pa-detail__title').waitFor();
+  await page.locator('.pa-quote').click();
+  await chip().waitFor();
   await client.closeWindow();await launch();
   assert.equal((await decisions())[0].title,question);
-  await page.locator('.pa-matter__open').first().click();
+  await clear();
+  const requests=endpoint.requests.length;
+  await page.locator('.pa-rail').getByRole('button',{name:'新建事项'}).click();
+  await dialog().getByLabel('事项名称').fill(secondTitle);
+  await dialog().getByRole('button',{name:'新建事项',exact:true}).click();
+  await dialog().waitFor({state:'hidden'});
+  await button('移除事项引用').click();
+  await editor().fill(draft);
+  await open(title);
+  await back();
+  await open(secondTitle);
+  await page.getByRole('tab',{name:'文件',exact:true}).click();
+  await clear();
+  await page.getByRole('tab',{name:'助理工作台',exact:true}).click();
+  await open(title);
+  await button('收起助理工作台').click();
+  await clear();
+  assert.equal(await editor().inputValue(),draft);
+  await button('显示我的事项').click();
+  await open(secondTitle);
+  await button('Work Agent').click();
+  await button(/^Personal Agent/).click();
+  await button('主对话').click();
+  await clear();
+  assert.equal(await editor().inputValue(),draft);
+  assert.equal(endpoint.requests.length, requests);
+  await editor().fill('');
+  await shot('list');
+  await open(title);
+  await shot('linked');
   await send(answer,'按 20 人准备，另记两位候补。',0);
-  assert.equal(stage,5);assert.deepEqual(endpoint.errors,[]);assert.deepEqual(proof.errors,[]);
+  await chip().waitFor();
+  await send(another,'20 人，另有两位候补。',0);
+  await chip().waitFor();
+  const messages=await page.evaluate(async id=>(await window.friendPi.view(id)).messages.filter(m=>m.role==='user').slice(-2),owner);
+  assert.deepEqual(messages.map(m=>m.taskReference?.id),[id,id]);
+  proof.linked=messages.map(m=>({id:m.id,matter:m.taskReference.id}));
+  await back();
+  await shot('unlinked');
+  assert.equal(stage,6);assert.deepEqual(endpoint.errors,[]);assert.deepEqual(proof.errors,[]);
   proof.passed=true;
 }catch(e){proof.errors.push(String(e.stack).slice(0,500),...endpoint.errors);await shot('diagnostic').catch(()=>{});process.exitCode=1}
 finally{

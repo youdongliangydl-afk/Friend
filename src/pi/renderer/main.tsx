@@ -735,6 +735,14 @@ function App() {
   const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, mode === 'personal');
   const [railOpen,setRailOpen] = useState(dockAssistantOnEntry);
   const [railWide,setRailWide] = useState(false);
+  // A rail selection lives only while its detail is visible. Never persist it
+  // in the one-message draft cache or restore it on another launch.
+  const [railLink, setRailLink] = useState<{ owner: string; key: string }>();
+  const leaveDetail = useCallback((key: string) => {
+    setRailLink(link => link?.key === key ? undefined : link);
+  }, []);
+  const linkedMatter = railLink && railLink.owner === ownerId && mode === 'personal' &&
+    !boardPage && railOpen && selectedId === ownerId ? railLink.key : undefined;
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 950px)');
     const onResize = () => { if (narrow.matches) setRailOpen(false); };
@@ -963,7 +971,7 @@ function App() {
   const taskRefsLive = useRef<Record<string, string>>({ ...taskRefs });
   const [resetOpen, setResetOpen] = useState(false);
   const supply = usePersonalSupply(ownerId, decisionFeed, ownerId ? attachments[ownerId] ?? [] : [],
-    ownerId ? taskRefs[ownerId] : undefined, !!ownerId && !!drafts[ownerId]?.trim(), !!ownerId && !!quotes[ownerId]);
+    ownerId ? taskRefs[ownerId] ?? linkedMatter : undefined, !!ownerId && !!drafts[ownerId]?.trim(), !!ownerId && !!quotes[ownerId]);
   const [newMatter, setNewMatter] = useState<boolean | MatterRecord>(false);
   const editingMatter = typeof newMatter === 'object' ? newMatter : undefined;
   const matterSubmit = useRef<{ key: string; requestId: string } | undefined>(undefined);
@@ -1574,6 +1582,7 @@ function App() {
     setFocusVersions((v) => ({ ...v, [id]: (v[id] || 0) + 1 }));
   }
   function updateTaskRef(id: string, taskId?: string) {
+    setRailLink(link => link?.owner === id ? undefined : link);
     const refs = { ...taskRefsLive.current };
     if (taskId) refs[id] = taskId;
     else delete refs[id];
@@ -1790,7 +1799,7 @@ function App() {
     const original = draftValues.current[id],
       cachedTask = taskRefsLive.current[id];
     // If the reference expired, the manager must reject it instead of sending an unscoped request.
-    const reference = id === snapshot?.assistantId ? cachedTask : undefined;
+    const reference = id === snapshot?.assistantId ? cachedTask ?? linkedMatter : undefined;
     const hint = id === ownerId && modeRef.current === 'personal' && paths.length && cachedTask === taskRefs[id]
       ? supply.pendingSupply() : undefined;
     const isMatter = reference?.startsWith('matter:');
@@ -1825,7 +1834,7 @@ function App() {
       ...(waitSummary && { waitSummary }),
     });
     if (invalidSessions.current.has(id)) return;
-    if (taskRefsLive.current[id] === reference && reference) updateTaskRef(id);
+    if (cachedTask && taskRefsLive.current[id] === cachedTask) updateTaskRef(id);
     if (replyTo && quotesLive.current[id] === replyTo) setQuote(id);
     if (draftValues.current[id] === original) {
       const buffer = draftBuffers.current.get(id);
@@ -2438,7 +2447,8 @@ function App() {
       : undefined;
     const workPlan = workExecution && workDeliveryPlan(rawSnapshot?.tasks ?? [], workScope?.workExecutions ?? [], workExecution);
     const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
-    const ref = taskRefs[id];
+    const following = mainPersonal && !taskRefs[id] ? linkedMatter : undefined;
+    const ref = taskRefs[id] ?? following;
     const selectedMatter = ref?.startsWith('matter:');
     const reference = snapshot!.tasks.find((t) => t.id === ref || 'matter:' + t.matterId === ref);
     const matterGroups = new Map(
@@ -2827,7 +2837,7 @@ function App() {
                     if (!paths.length || rawSnapshotRef.current?.assistantId !== id || modeRef.current !== 'personal') return;
                     const files = mergeDraftPaths(attachmentProject(current.session), [...(attachments[id] ?? []), ...paths]);
                     if (files.length > 8) return setSessionNotice('一次最多补 8 份文件，也可以直接放进项目目录。');
-                    if (decision.matterId) quoteMatter(decision.matterId);
+                    if (decision.matterId && following !== 'matter:' + decision.matterId) quoteMatter(decision.matterId);
                     supply.bind(id, files, decision);
                     setAttachments(a => ({ ...a, [id]:mergeDraftPaths(attachmentProject(current.session), [...(a[id] ?? []), ...paths]) }));
                   } catch (error) { setSessionNotice(String(error)); }
@@ -2885,6 +2895,7 @@ function App() {
                 ? {
                     id: ref,
                     matter: selectedMatter,
+                    following: !!following,
                     file: deliveryRef,
                     title: referenceTitle,
                     meta: referenceMeta,
@@ -3605,13 +3616,19 @@ function App() {
               </div>
             )}
             {showRail && ownerId && <MatterRail key={ownerId} groups={railGroups} projects={matterProjects}
-              reports={reports} reference={taskRefs[ownerId]} expanded={railWide}
+              reports={reports} reference={taskRefs[ownerId] ?? linkedMatter} onLeave={leaveDetail} expanded={railWide}
               decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
               onQuote={group => {
                 setTraceSession(undefined);
+                const docked = dockAssistantOnEntry();
                 if (group.key.startsWith('task:')) quoteTask(group.tasks[0]);
-                else quoteMatter(group.id);
-                if (!dockAssistantOnEntry()) setRailOpen(false);
+                else if (!docked) quoteMatter(group.id);
+                else {
+                  updateTaskRef(ownerId);
+                  setRailLink({owner:ownerId, key:group.key});
+                  setFocusVersions(v => ({...v,[ownerId]:(v[ownerId] || 0) + 1}));
+                }
+                if (!docked) setRailOpen(false);
               }}
               onOpenReport={(id,group,version) => {
                 setTraceSession(undefined);
