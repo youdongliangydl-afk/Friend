@@ -3,6 +3,34 @@ import { spawn } from 'node:child_process';
 import { createServer, type Socket } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Duplex } from 'node:stream';
+
+export class ComputerStopUnknown extends Error {
+  constructor() { super('已收回许可，尚未确认原生操作停止。请核对目标窗口，勿重复操作。'); }
+}
+
+// Send EOF to FriendBridge.connected immediately. Its peer can no longer
+// authorize events, but must finish releasing held buttons before closing.
+export function stopComputerInput(peer: Duplex, limit = 2000) {
+  return new Promise<boolean>(resolve => {
+    const finish = (ok: boolean) => {
+      clearTimeout(timeout);
+      peer.off('end', ended);
+      peer.off('close', closed);
+      peer.off('error', failed);
+      resolve(ok);
+    };
+    const ended = () => finish(true);
+    const failed = () => finish(false);
+    const closed = () => finish(peer.readableEnded);
+    const timeout = setTimeout(failed, limit);
+    if (peer.readableEnded || peer.destroyed) return closed();
+    peer.once('end', ended);
+    peer.once('close', closed);
+    peer.once('error', failed);
+    try { peer.end(); } catch { failed(); }
+  });
+}
 
 // The listen-only watcher emits one readiness line before its final JSON result.
 // Wait for the complete line, even when the transport fragments or batches writes.
@@ -30,13 +58,21 @@ export async function launchComputer(
   try {
     return await new Promise<Record<string, unknown>>((resolve, reject) => {
       let claimed = false;
-      const cancel = () => reject(Error('本次电脑操作已取消。'));
+      let inputPeer: Socket | undefined, stopping = false;
+      const cancelled = () => Error('本次电脑操作已取消。');
+      const cancel = () => {
+        if (!inputPeer) return reject(cancelled());
+        if (stopping) return;
+        stopping = true;
+        clearTimeout(timer);
+        void stopComputerInput(inputPeer).then(ok => reject(ok ? cancelled() : new ComputerStopUnknown()));
+      };
       const timer = setTimeout(() => reject(Error('Friend Computer Use 响应超时，请核对窗口。')), timeout);
       const cleanup = () => {
         clearTimeout(timer);
         signal.removeEventListener('abort', cancel);
       };
-      const fail = () => reject(Error('无法连接 Friend Computer Use，请重新启动 Friend。'));
+      const fail = () => { if (!stopping) reject(Error('无法连接 Friend Computer Use，请重新启动 Friend。')); };
       server.once('close', cleanup);
       server.once('error', fail);
       signal.addEventListener('abort', cancel, { once: true });
@@ -62,6 +98,8 @@ export async function launchComputer(
               return;
             }
             authorized = claimed = true;
+            if (['foregroundInput', 'startForeground', 'setText', 'press', 'focus'].includes(String(request.action)))
+              inputPeer = client;
             data = '';
             client.write(JSON.stringify(request) + '\n');
           } else if (onReady) {
@@ -73,7 +111,7 @@ export async function launchComputer(
         });
         client.on('close', () => {
           clients.delete(client);
-          if (!authorized) return;
+          if (!authorized || stopping) return;
           try {
             const value = JSON.parse(data);
             if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
