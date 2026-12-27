@@ -6,6 +6,19 @@ import './terminal.css';
 import type { DesktopPreferences } from '../preferences';
 
 type State = 'starting' | 'ready' | 'exited' | 'error';
+
+// xterm paints its own canvas. Change the color table in place, leaving
+// the live shell, selection and scrollback alone.
+function terminalTheme() {
+  const root = document.documentElement.style;
+  const color = (name: string, fallback: string) => root.getPropertyValue('--pi-' + name) || fallback;
+  return {
+    background: color('surface', '#252525'), foreground: color('ink', '#e8e8e8'),
+    cursor: color('brand', '#d0d0d0'), selectionBackground: color('edge', '#525252'),
+    red: color('danger', '#ff999c'), green: color('success', '#88d9b0'),
+    yellow: color('warning', '#ffd08b'), blue: color('info', '#a9c7ff'),
+  };
+}
 export interface TerminalPanelProps {
   shortcut: string;
   codeFont: DesktopPreferences['codeFont'];
@@ -69,17 +82,15 @@ export function TerminalPanel({
       fontFamily: codeFontStack(codeFont),
       fontSize: 12,
       scrollback: 3000,
-      theme: {
-        background: '#252525',
-        foreground: '#e8e8e8',
-        cursor: '#d0d0d0',
-        selectionBackground: '#525252',
-      },
+      theme: terminalTheme(),
+      minimumContrastRatio: 4.5,
     });
     instance.current = terminal;
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(host);
+    const repaint = () => { terminal.options.theme = terminalTheme(); };
+    window.addEventListener('friend:palette', repaint);
 
     function fail(error: unknown) {
       if (disposed || exited) return;
@@ -142,6 +153,7 @@ export function TerminalPanel({
 
     return () => {
       disposed = true;
+      window.removeEventListener('friend:palette', repaint);
       refit.current = undefined;
       observer.disconnect();
       input.dispose();

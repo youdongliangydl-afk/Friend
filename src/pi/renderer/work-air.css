@@ -17,7 +17,7 @@
     --work-on-action: contrast-color(var(--work-action));
   }
 
-  :root:not([data-appearance-custom-palette='true']) & {
+  :root:not([data-appearance-style], [data-appearance-custom-palette='true']) & {
     --pi-paper: light-dark(#fff, #101925);
     --pi-sidebar: light-dark(#f8fafd, #131f2d);
     --pi-surface: light-dark(#f0f4fa, #1b2a3e);

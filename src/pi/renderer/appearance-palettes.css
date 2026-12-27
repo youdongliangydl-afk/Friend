@@ -1,0 +1,265 @@
+/* Shared color roles. Geometry and interaction stay with the existing shells.
+   The built-in blue fallback also covers isolated legacy views without prefs. */
+:root[data-appearance-style] {
+  --glass-edge: var(--pi-line);
+  --shell-line: var(--pi-line);
+  --surface-sunken: var(--pi-surface);
+  --surface-hover: var(--pi-fill);
+  --glass-3-tint: var(--pi-card);
+  --ink: var(--pi-ink);
+  --info-ink: var(--pi-info);
+  --ok-ink: var(--pi-success);
+  --warn-ink: var(--pi-warning);
+  --err-ink: var(--pi-danger);
+  --caramel: var(--pi-warning);
+  --color-lift: 0 5px 22px light-dark(#0000000a, #0000002b);
+  accent-color: var(--pi-brand);
+}
+:root[data-appearance-style] .pi-app.pi-assistant-page {
+  --pa-card: var(--pi-card);
+  --pa-panel: var(--pi-panel);
+  --pa-low: var(--pi-surface);
+  --pa-border: var(--pi-edge);
+  --pa-edge: var(--pi-line);
+  --pa-light: var(--pi-accent);
+  --pa-accent: var(--pi-brand);
+  --pa-send: var(--pi-action);
+  --pa-shadow: var(--color-lift);
+  --matter-guide-color: var(--pi-brand);
+  background-color: var(--pi-paper);
+}
+:root[data-appearance-style]:not([data-wallpaper='true']) .pi-app > .pi-sidebar {
+  background-color: var(--pi-sidebar);
+}
+:root[data-appearance-style] .pi-app[data-workspace-mode='work'],
+:root[data-appearance-style] .pi-global-search:has(~ .pi-app[data-workspace-mode='work']) {
+  --work-card: var(--pi-card);
+  --work-panel: var(--pi-panel);
+  --work-edge: var(--pi-edge);
+  --work-tint: var(--pi-accent);
+  --work-action: var(--pi-action);
+  --work-on-action: var(--pi-onAction);
+  --work-bubble: var(--pi-bubble);
+  --work-on-bubble: var(--pi-onBubble);
+  --work-lift: var(--color-lift);
+}
+:root[data-appearance-style] .pi-app .pi-manager-chat .pi-message-user .pi-message-body {
+  color: var(--pi-onBubble);
+  background: var(--pi-bubble);
+}
+:root[data-appearance-style] .pi-app .pi-manager-chat .pi-composer {
+  border-color: var(--pi-edge);
+}
+:root[data-appearance-style] .pi-app .pi-manager-chat .pi-composer:focus-within {
+  border-color: color-mix(in srgb, var(--pi-brand) 48%, var(--pi-edge));
+}
+:root[data-appearance-style] .pi-app .pi-manager-chat .pi-send-button:not(.is-stop),
+:root[data-appearance-style] .pi-app .pa-answer-options button[data-operation=confirm] {
+  color: var(--pi-onAction);
+  background-color: var(--pi-action);
+}
+:root[data-appearance-style] .pi-app .pi-manager-chat .fr-page { background-color: var(--pi-surface); }
+:root[data-appearance-style] .pi-app .fr-reader[open]:has(.pv-float) .fr-page { background-color: var(--pi-surface); }
+:root[data-appearance-style] .pi-manager-chat { --fr-green: var(--pi-success); }
+:root[data-appearance-style] .pi-app .pa-matter__status[data-status=已完成] { color: var(--pi-success); }
+:root[data-appearance-style] :is(.pi-app, .pi-preferences) ::selection {
+  background: color-mix(in srgb, var(--pi-brand) 24%, transparent);
+}
+:root[data-appearance-style] .pi-app :is(.pi-menu, .pi-popover, .pi-compose-popover, .pi-session-menu) {
+  background-color: var(--pi-card);
+  border-color: var(--pi-line);
+}
+:root[data-appearance-style] .pi-preferences {
+  --pref-group-surface: var(--pi-surface);
+  --pref-field-surface: var(--pi-fill);
+  --pref-divider: var(--pi-line);
+}
+:root[data-appearance-style] .pref-nav { background-color: var(--pi-sidebar); }
+:root[data-appearance-style] .pref-nav button[aria-current=page] {
+  background-color: var(--pi-accent);
+  color: var(--pi-brand);
+}
+:root[data-appearance-style] .pref-result mark { color: var(--pi-brand); }
+
+/* These rules also apply when the optional speech controls or Work check
+   pane are loaded after the base shell. They never change their visibility. */
+:root[data-appearance-style] .pi-app :is(.pv-bar, .pv-note, .pv-notice) {
+  --v-blue: var(--pi-brand);
+  --v-edge: var(--pi-edge);
+  --v-paper: var(--pi-card);
+}
+:root[data-appearance-style] .pi-app :is(.pv-bar:not([data-voice=muted],[data-voice=offline],[data-voice=reconnect]), .pv-notice) {
+  background: linear-gradient(105deg, var(--pi-accent), var(--pi-panel));
+  box-shadow: var(--color-lift);
+}
+:root[data-appearance-style] .pi-app :is(.pv-dial, .pv-primary, .pv-actions .pv-resume) {
+  color: var(--pi-onAction);
+  background: var(--pi-action);
+}
+:root[data-appearance-style] .pi-app :is(.pv-dial, .pv-primary, .pv-actions .pv-resume):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--pi-action) 92%, var(--pi-onAction));
+}
+:root[data-appearance-style] .pi-app :is(.pv-bar button,.pv-dial,.pv-notice button):focus-visible {
+  outline-color: var(--pi-brand);
+}
+:root[data-appearance-style] .pi-app .pv-bar.pv-focus {
+  background: radial-gradient(ellipse at 50% 47%, var(--pi-accent), var(--pi-paper) 68%);
+}
+:root[data-appearance-style=neutral] :is(.pv-wave,.pv-large) { filter:grayscale(1); }
+:root[data-appearance-style=sand] :is(.pv-wave,.pv-large) { filter:grayscale(1) sepia(.75); }
+:root[data-appearance-style=jade] :is(.pv-wave,.pv-large) { filter:hue-rotate(-49deg); }
+:root[data-appearance-style] .pi-app .work-issue { --wi-danger: var(--pi-danger); }
+:root[data-appearance-style] .pi-app .work-review-actions .work-open-preview {
+  background: var(--pi-action);
+  color: var(--pi-onAction);
+}
+:root[data-appearance-style] .pi-app .wi-detail[data-issue-status=passed] .wi-symbol {
+  color: var(--pi-success);
+  background-color: color-mix(in srgb, var(--pi-success) 11%, var(--pi-paper));
+}
+
+/* A pair of independently selected miniature windows, drawn from the
+   same palette values as the desktop. */
+.palette-settings { container: palettes / inline-size; }
+.palette-mode, .palette-heading, .palette-name, .palette-segments {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.palette-mode, .palette-heading { justify-content: space-between; }
+.palette-mode, .palette-selector {
+  padding: 17px 18px;
+  background: var(--pref-group-surface);
+  border-radius: 16px;
+}
+.palette-mode { margin-bottom: 16px; flex-wrap: wrap; }
+.palette-heading { margin-bottom: 16px; }
+.palette-heading.appearance-heading { padding-right: 16px; scroll-margin-top: 16px; }
+.palette-heading > button {
+  color: var(--pi-brand);
+  flex: none;
+  font-size: 13px;
+  font-weight: 500;
+}
+.palette-settings .appearance-copy > span { font-weight: 600; }
+.palette-segments {
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--pi-accent);
+}
+.palette-segments button {
+  flex: 1 0 auto;
+  border-radius: 8px;
+  justify-content: center;
+  padding: 6px 15px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--pi-secondary);
+}
+.palette-segments button[aria-pressed=true] {
+  background: var(--pi-card);
+  color: var(--pi-ink);
+  font-weight: 550;
+  box-shadow: 0 1px 4px #0001;
+}
+.palette-group { display:grid; grid-template-columns: 2.4em minmax(0,1fr); align-items:center; gap: 12px; }
+.palette-group + .palette-group { margin-top: 16px; }
+.palette-period { font-size: 13px; color: var(--pi-secondary); align-self: start; padding-top: 24px; }
+.palette-options {
+  display: grid;
+  gap: clamp(9px, 2.4cqw, 18px);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.palette-options .palette-choice {
+  display: grid;
+  padding: 0;
+  gap: 8px;
+  min-width: 0;
+  color: var(--pi-ink);
+  text-align: center;
+  background: transparent;
+}
+.palette-name { justify-content:center; gap: 3px; font-size: 13px; font-weight: 450; }
+.palette-choice[aria-pressed=true] .palette-name { color: var(--pi-brand); font-weight: 650; }
+.palette-sample {
+  display: flex;
+  position: relative;
+  overflow: hidden;
+  border-radius: 9px;
+  width: 100%;
+  aspect-ratio: 1.62;
+  border: 1px solid color-mix(in srgb, var(--sample-edge), var(--pi-ink) 15%);
+  background: var(--sample-paper);
+  pointer-events: none;
+}
+.palette-choice[aria-pressed=true] .palette-sample {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.palette-options .palette-choice:hover:not(:disabled) { background: transparent; }
+.palette-sample-rail {
+  width: 26%;
+  background: var(--sample-rail);
+  padding: 11% 4% 0;
+  border-right: 1px solid var(--sample-edge);
+}
+.palette-sample-rail i, .palette-sample-chat > b {
+  display:block;
+  height: 3px;
+  margin-bottom:4px;
+  border-radius:4px;
+  background:var(--sample-ink);
+  opacity:.24;
+}
+.palette-sample-rail i:first-child { background:var(--sample-action); opacity:.75; }
+.palette-sample-rail i:last-child { width:66%; }
+.palette-sample-chat { position:relative; width:74%; padding: 8% 8% 0; }
+.palette-sample-chat > i {
+  display:block;
+  width:65%;
+  margin:0 0 7% auto;
+  height:19%;
+  background:var(--sample-bubble);
+  border-radius:6px 6px 1px 6px;
+}
+.palette-sample-chat > b { width:76%; margin-bottom:6%; height:5%; min-height:2px; }
+.palette-sample-chat > b + b { width:49%; }
+.palette-sample-chat > span {
+  position:absolute; inset:auto 9% 10%; height:22%;
+  border:1px solid var(--sample-edge); border-radius:5px;
+  background:var(--sample-card);
+}
+.palette-sample-chat > span::after {
+  content:''; position:absolute; right:5%; top:19%; height:62%; aspect-ratio:1;
+  border-radius:50%; background:var(--sample-action);
+}
+.palette-swatch { display:flex; align-items:center; justify-content:center; width:100%; }
+.palette-swatch i {
+  width:24%; aspect-ratio:1; background:var(--sample-ink); border-radius:50%;
+  border:1px solid var(--sample-edge);
+}
+.palette-swatch i + i { margin-left:-6%; background:var(--sample-accent); }
+.palette-swatch i:last-child { background:var(--sample-action); }
+@container palettes (max-width: 540px) {
+  .palette-group { grid-template-columns:minmax(0,1fr); gap:7px; }
+  .palette-period { padding-top:0; }
+  .palette-mode, .palette-selector { padding:12px; }
+  .palette-heading { flex-wrap:wrap; gap:4px; }
+  .palette-segments button { padding-inline: 10px; }
+  .palette-name { font-size:12px; }
+}
+@container palettes (max-width: 365px) {
+  .palette-options { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .palette-sample { transition: transform .16s ease, box-shadow .16s ease; }
+  .palette-choice:hover:not(:disabled) .palette-sample { transform: translateY(-2px); box-shadow:var(--color-lift); }
+  .palette-mode, .palette-selector, .palette-segments, .pref-nav, .pref-scroll, .pref-nav button {
+    transition: background-color .18s ease;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  /* The general app rule keeps a 1 ms transition for other components. */
+  .palette-settings, .palette-settings * { transition: none !important; }
+}

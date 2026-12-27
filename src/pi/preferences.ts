@@ -16,6 +16,8 @@ const choices = {
   menuBar: [false, true],
   keepAwake: [false, true],
   theme: ['system', 'light', 'dark'],
+  lightPalette: ['neutral', 'sand', 'jade', 'blue', 'custom'],
+  darkPalette: ['neutral', 'sand', 'jade', 'blue', 'custom'],
   fontSize: [14, 13, 15, 16],
   bodyFont: ['system', 'native', 'avenir', 'charter', 'serif', 'sans'],
   codeSize: [13, 12, 14, 15, 16],
@@ -58,7 +60,15 @@ const modelDefaults = {
   compressionProfileId: '',
   modelProxy: '',
 };
+export type CustomColors = {
+  foregroundColor: string;
+  backgroundColor: string;
+  accentColor: string;
+  accent: (typeof choices.accent)[number];
+};
 const appearanceDefaults = {
+  lightColors: null as CustomColors | null,
+  darkColors: null as CustomColors | null,
   widthPosition: 0,
   accentColor: '',
   foregroundColor: '',
@@ -85,6 +95,10 @@ export const validAppearanceColor = (value: unknown): value is string =>
   typeof value === 'string' && (value === '' || /^#[0-9a-f]{6}$/i.test(value));
 const appearanceKeys = [
   'theme',
+  'lightPalette',
+  'darkPalette',
+  'lightColors',
+  'darkColors',
   'fontSize',
   'bodyFont',
   'codeFont',
@@ -105,15 +119,15 @@ export function appearanceValues(prefs: DesktopPreferences): Partial<DesktopPref
 export function exportAppearance(prefs: DesktopPreferences): string {
   return JSON.stringify({ version: 1, appearance: appearanceValues(prefs) }, null, 2);
 }
-// Preserve a user's palette when switching light/dark themes. Correct only the rendered text.
-export function readableInk(prefs: DesktopPreferences, dark: boolean) {
-  const luminance = (color: string) => {
-    const [r, g, b] = [1, 3, 5].map((i) => {
-      const c = parseInt(color.slice(i, i + 2), 16) / 255;
-      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-    });
-    return r * 0.2126 + g * 0.7152 + b * 0.0722;
-  };
+export function luminance(color: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const c = parseInt(color.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return r * 0.2126 + g * 0.7152 + b * 0.0722;
+}
+// Preserve the owner's color values, correcting only the rendered text.
+export function readableInk(prefs: Pick<DesktopPreferences, 'backgroundColor' | 'foregroundColor'>, dark: boolean) {
   const paper = luminance(prefs.backgroundColor || (dark ? '#202020' : '#ffffff'));
   const ink = luminance(prefs.foregroundColor || (dark ? '#f2f2f2' : '#191919'));
   if ((Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05) < 3)
@@ -135,7 +149,34 @@ export function importAppearance(text: string): Partial<DesktopPreferences> {
   ) {
     throw Error('主题格式无效');
   }
-  return desktopPatch(value.appearance);
+  const patch = desktopPatch(value.appearance);
+  // An imported v1 color scheme predates the two slots. Do not let a current
+  // preset mask an imported palette or import unrelated desktop settings.
+  if (!patch.lightPalette && !patch.darkPalette &&
+      ['accent', ...colorKeys].some(key => Object.hasOwn(patch, key))) {
+    const style = hasCustomColors(patch) ? 'custom' : 'blue';
+    return { ...patch, lightPalette: style, darkPalette: style, lightColors: null, darkColors: null };
+  }
+  return patch;
+}
+function hasCustomColors(prefs: Partial<DesktopPreferences>) {
+  return !!(prefs.accentColor || prefs.foregroundColor || prefs.backgroundColor ||
+    (prefs.accent && prefs.accent !== 'neutral'));
+}
+
+export function customColors(prefs: DesktopPreferences, dark: boolean): CustomColors {
+  const { accent, foregroundColor, backgroundColor, accentColor } = prefs;
+  return (dark ? prefs.darkColors : prefs.lightColors) ?? { accent, foregroundColor, backgroundColor, accentColor };
+}
+
+export function editColors(prefs: DesktopPreferences, dark: boolean, field: keyof Omit<CustomColors, 'accent'>, value: string): Partial<DesktopPreferences> {
+  const light = customColors(prefs, false), night = customColors(prefs, true);
+  const next = { ...(dark ? night : light), [field]: value };
+  if (field === 'accentColor') next.accent = 'neutral';
+  // Keep the last edited colors in the legacy fields, and snapshot the
+  // opposite slot before any of those fields are changed.
+  return { ...next, lightColors: dark ? light : next, darkColors: dark ? next : night,
+    lightPalette: dark ? prefs.lightPalette : 'custom', darkPalette: dark ? 'custom' : prefs.darkPalette };
 }
 export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('桌面偏好无效');
@@ -172,6 +213,14 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
       continue;
     }
     if (key === 'shortcuts' && validateShortcutBindings(value)) continue;
+    if (key === 'lightColors' || key === 'darkColors') {
+      if (value === null) continue;
+      if (typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 4 ||
+        !Object.hasOwn(value, 'accent') || !choices.accent.includes(value.accent) ||
+        !colorKeys.every(k => Object.hasOwn(value, k) && validAppearanceColor(value[k])))
+        throw Error('自定义配色无效');
+      continue;
+    }
     if (colorKeys.includes(key) && validAppearanceColor(value)) continue;
     if (
       (key === 'widthPosition' || key === 'contrast') &&
@@ -212,6 +261,12 @@ export function desktopPrefs(settings?: { desktop?: Partial<DesktopPreferences> 
     if (!outdatedDesktopKeys.has(key)) (desktop as Record<string, unknown>)[key] = value;
   }
   if (legacyRestriction && desktop.questionMode === 'auto') desktop.questionMode = 'ask';
+  // A saved custom scheme remains active until the owner chooses another
+  // style for that time of day. Reading a profile never rewrites its file.
+  if (hasCustomColors(desktop)) {
+    desktop.lightPalette ??= 'custom';
+    desktop.darkPalette ??= 'custom';
+  }
   return {
     ...desktopDefaults,
     ...desktop,

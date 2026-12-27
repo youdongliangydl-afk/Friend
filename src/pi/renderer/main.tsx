@@ -673,7 +673,7 @@ function App() {
     const prefs = desktopPrefs(snapshot.settings);
     const sync = () => applyAppearance(prefs);
     sync();
-    if (prefs.theme !== 'system' || (!prefs.foregroundColor && !prefs.backgroundColor)) return;
+    if (prefs.theme !== 'system') return;
     const media = matchMedia('(prefers-color-scheme: dark)');
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
