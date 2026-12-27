@@ -118,6 +118,12 @@ import { PersonalProjectAccess } from './PersonalProjectAccess';
 import './personal-rail.css';
 import './personal-air.css';
 import './personal-evolution.css';
+import { WorkTools, WorkOutput } from './WorkTools';
+import { WorkPagePreview } from './WorkPagePreview';
+import { WorkIssuePanel } from './WorkIssuePanel';
+import { htmlPath, workProject } from './work-preview-model';
+import { safeReadTargetPath } from '../shared';
+import './work-studio.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -2275,6 +2281,36 @@ function App() {
     selected.kind === 'assistant' && selected.id === ownerId) ? views[selected.id] : undefined;
   const loadedSideView = sideId ? views[sideId] : undefined;
   const view = mode === 'work' ? scopeWorkView(loadedView) : loadedView;
+  const workStudio = mode === 'work' && !!view && !!selected && view.session.id === selected.id &&
+    view.session.workspace === selected.workspace && workProject(view.session) && workProject(selected) &&
+    workIds.has(selected.id) && !inAssistantProject;
+  const currentTool = workStudio && workbenchSessionId === selectedId ? fileSelection : undefined;
+  function showWorkTool(tab: 'files'|'changes'|'render'|'checks') {
+    if (!workStudio || !view) return;
+    const page = currentTool?.tab === 'files' && !currentTool.messageId &&
+      htmlPath(currentTool.path) ? currentTool.path : undefined;
+    visit(workTab(view.session.id, tab === 'render' && page ? { tab, previewPath: page } : { tab }));
+  }
+  function returnToWorkChat(id: string) {
+    setMaximized(false);
+    if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+    setTraceSession(previous => previous?.id === id ? undefined : previous);
+  }
+  function continueWork(text: string) {
+    if (!workStudio || !view || selectedRef.current !== view.session.id || modeRef.current !== 'work' ||
+        inAssistantProjectRef.current || !policy.current.workIds.has(view.session.id)) return;
+    returnToWorkChat(view.session.id);
+    appendDraft(view.session.id, text, view.session.draft);
+  }
+  function showWorkTrace(messageId: string) {
+    if (!workStudio || !view) return;
+    returnToWorkChat(view.session.id);
+    setTraceSession({ id: view.session.id, messageId });
+  }
+  function showWorkFile(path?: string, line?: number) {
+    if (!workStudio || !view || (path && !safeReadTargetPath(path))) return;
+    visit(workTab(view.session.id, { tab: 'files', path, line }));
+  }
   const sideView = mode === 'work' ? scopeWorkView(loadedSideView) : loadedSideView;
   const panels =
     selected?.kind === 'chat' &&
@@ -2465,6 +2501,7 @@ function App() {
     const workRoot = ordinary && mode === 'work' && waitOwner === id && selected?.id === id &&
       isWaitOwner(current.session) && isWaitOwner(selected) && current.session.workspace === selected.workspace &&
       current.session.permission === selected.permission;
+    const chatTabs = !side && !mainPersonal && <ChatTabs trace={traceSession?.id === id} onChange={(v) => setTraceSession(v ? { id } : undefined)} />;
     const traceOpen = !mainPersonal && !side && traceSession?.id === id;
     const currentMode =
       current.session.agentModeDefinition ?? snapshot!.modes?.find((m) => m.id === current.session.agentMode);
@@ -2497,7 +2534,12 @@ function App() {
           (traceOpen ? ' pi-showing-trace' : empty ? ' pi-start-chat' : '')
         }
       >
-        {!side && !mainPersonal && <ChatTabs trace={traceOpen} onChange={(v) => setTraceSession(v ? { id } : undefined)} />}
+        {workStudio && ordinary && id === selectedId ? (
+          <WorkTools view={current} current={workbenchOpen ? currentTool : undefined}
+            open={showWorkTool} terminal={terminalOpen} toggleTerminal={toggleTerminal}>
+            {chatTabs}
+          </WorkTools>
+        ) : chatTabs}
         {traceOpen && <TraceView key={id} sessionId={id} initialMessage={traceSession?.messageId} />}
         {!side && !traceOpen && activeReport && activeReport.owner === id && (
           <div className="pi-report-location" role="status">
@@ -2524,6 +2566,11 @@ function App() {
           readOnly={!!current.session.archived}>
         <Conversation
           act={act}
+          workReview={workStudio && ordinary && id === selectedId && !side ? {
+            checks: () => showWorkTool('checks'),
+            locate: showWorkFile,
+            preview: (path) => visit(workTab(id, { tab: 'render', previewPath: path })),
+          } : undefined}
           onTrace={ordinary && !side ? (messageId) => setTraceSession({ id, messageId }) : undefined}
           onDraft={
             current.session.archived
@@ -3010,6 +3057,7 @@ function App() {
             onExpand={collapsed ? () => setSidebarHidden(false) : undefined} onSearch={() => openSessionSearch()} />
         ) : (
         <main
+          data-work-studio={workStudio || undefined}
           className={docked ? 'pi-content has-desk' : 'pi-content'}
           style={{ '--pane-width': ratio + '%' } as React.CSSProperties}
         >
@@ -3043,6 +3091,9 @@ function App() {
                 <FriendMark size={22} />
               ) : (
                 !selected?.temporary && <Icon name="folder" size={19} />
+              )}
+              {workStudio && selected && !selected.temporary && (
+                <span className="work-project-name" title={selected.workspace}>{selected.workspace.split('/').pop()}<span> / </span></span>
               )}
               <span
                 className="pi-title"
@@ -3590,7 +3641,19 @@ function App() {
                   </>
                 ) : null}
                 {!sideId &&
-                  (workbenchSessionId && !views[workbenchSessionId] ? (
+                  (fileSelection?.tab === 'checks' || fileSelection?.tab === 'render' ? (
+                    !currentTool ? <div className="pi-loading">请重新打开当前项目会话</div> :
+                    currentTool.tab === 'checks' ? (
+                      <section className="work-diagnostics" aria-label="检查记录" key={JSON.stringify([view.session.id, view.session.workspace])}>
+                        <WorkIssuePanel view={view} onLocate={showWorkFile} onContinue={continueWork}
+                          onTrace={(m) => showWorkTrace(m.id)} />
+                      </section>
+                    ) : (
+                      <WorkPagePreview key={JSON.stringify([view.session.id, view.session.workspace, activeTab.id])}
+                        view={view} initial={currentTool.previewPath} onSource={showWorkFile}
+                        onChanges={()=>showWorkTool('changes')} onContinue={continueWork} />
+                    )
+                  ) : workbenchSessionId && !views[workbenchSessionId] ? (
                     <div className="pi-loading">正在载入工作台…</div>
                   ) : (
                     <Workbench
@@ -3619,6 +3682,7 @@ function App() {
                       onSelectSession={personalMode ? undefined : inspectSession}
                       view={workbenchSessionId ? views[workbenchSessionId] : view}
                       selection={fileSelection}
+                      onPreviewHtml={currentTool?.tab === 'files' ? () => showWorkTool('render') : undefined}
                       onLocate={(id) => {
                         if (workbenchSessionId && workbenchSessionId !== selectedId) {
                           select(workbenchSessionId);
@@ -3630,6 +3694,7 @@ function App() {
                       }}
                     />
                   ))}
+              {(currentTool?.tab === 'changes' || currentTool?.tab === 'checks') && <WorkOutput view={view} onTrace={showWorkTrace} />}
               </aside>
             )}
           </div>

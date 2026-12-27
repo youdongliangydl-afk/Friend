@@ -31,10 +31,14 @@ export function FilePreview({
   treeButton,
   onMemoryChange,
   spot,
+  issueLine,
+  previewPage,
   version,
   staleMatch,
 }: {
   spot?: FileSpot;
+  issueLine?: number;
+  previewPage?: () => void;
   version?: string;
   staleMatch?: boolean;
   location?: ReactNode;
@@ -49,7 +53,7 @@ export function FilePreview({
   onMemoryChange?: () => void;
 }) {
   const followLink = useContext(BrowserLinkContext);
-  const [source, setMode] = useState(spot ? true : (memory?.source ?? !prefs.markdownPreview));
+  const [source, setMode] = useState(spot || issueLine ? true : (memory?.source ?? !prefs.markdownPreview));
   const raw = useRef<HTMLPreElement>(null);
   const fileKey = JSON.stringify([sessionId, path, version]);
   useLayoutEffect(() => {
@@ -88,6 +92,19 @@ export function FilePreview({
     setMode(value);
     onMemoryChange?.();
   }
+  const [locationHint, setLocationHint] = useState('');
+  useLayoutEffect(() => {
+    if (!issueLine || spot || !source || !Number.isSafeInteger(issueLine) || !raw.current) return;
+    const mark = raw.current.querySelector<HTMLElement>(`.pi-code-line[data-n="${issueLine}"]`);
+    setLocationHint(mark ? `检查记录指向第 ${issueLine} 行 · 当前磁盘内容` : `当前文件无法定位第 ${issueLine} 行`);
+    if (!mark) return;
+    mark.classList.add('work-issue-line');
+    const frame = requestAnimationFrame(() => mark.scrollIntoView({ block: 'center' }));
+    return () => {
+      cancelAnimationFrame(frame);
+      mark.classList.remove('work-issue-line');
+    };
+  }, [text, issueLine, source, spot]);
   const [notice, tell] = useState('');
   const rich = /\.(?:md|markdown|mdown)$/i.test(path) && text.length <= 180000;
   useEffect(() => {
@@ -108,6 +125,7 @@ export function FilePreview({
     <>
       <div className="file-reading-tools">
         {location}
+        {previewPage && <button title="静态预览 HTML" aria-label="静态预览 HTML" onClick={previewPage}><Icon name="eye" size={16} /> 预览</button>}
         <span role="status">{notice}</span>
         {rich && (
           <div role="group" aria-label="阅读方式">
@@ -134,6 +152,7 @@ export function FilePreview({
         )}
         {treeButton}
       </div>
+      {locationHint && source && !spot && <span role="status" className="work-issue-hint">{locationHint}</span>}
       {staleMatch && (
         <span className="pi-search-stale" role="status">
           文件已更新，显示当前内容。请刷新搜索结果后重新定位。

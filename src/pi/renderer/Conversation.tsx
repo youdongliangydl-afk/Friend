@@ -32,6 +32,7 @@ import './message-author.css';
 import './file-cards.css';
 import './stream-follow.css';
 import { UserText } from './UserText';
+import { WorkReview, type ReviewActions } from './WorkTools';
 import { TurnFileSummary } from './TurnFileSummary';
 import { TurnRail } from './TurnRail';
 import { isTurnQuestion, supportsTurnPreviews } from './turn-preview';
@@ -1951,6 +1952,7 @@ function managerActivity(messages: Message[]) {
   return '正在处理';
 }
 export function Conversation({
+  workReview,
   act,
   onTrace,
   onDraft,
@@ -1981,6 +1983,7 @@ export function Conversation({
   sessions = [],
   onSelectSession,
 }: {
+  workReview?: ReviewActions;
   act: Act;
   onTrace?: (id: string) => void;
   onDraft?: (text: string) => void;
@@ -2104,14 +2107,18 @@ export function Conversation({
       (message) => message.id === turnId && message.role === 'user' && message.entryId,
     );
     return (
-      <TurnFileSummary
-        key={view.session.id + ':files:' + turnId}
-        turn={turn}
-        lookup={lookupDiff}
-        openFile={onOpenFile}
-        openChanges={onOpenChanges}
-        rewind={user && !isPriorWorkspaceMessage(user) && onRewind ? () => onRewind(user) : undefined}
-      />
+      <Fragment key={view.session.id + ':files:' + turnId}>
+        <TurnFileSummary
+          turn={turn}
+          lookup={lookupDiff}
+          openFile={onOpenFile}
+          openChanges={onOpenChanges}
+          rewind={user && !isPriorWorkspaceMessage(user) && onRewind ? () => onRewind(user) : undefined}
+        />
+        {workReview && turn.id === lastUser?.id && (
+          <WorkReview view={view} turn={turn} lookup={lookupDiff} actions={workReview} />
+        )}
+      </Fragment>
     );
   }
   const questions = useMemo(() => view.messages.filter(isTurnQuestion), [view.messages]);
@@ -2586,7 +2593,7 @@ function ApprovalCard({
     }
   }
   return (
-    <div className="pi-pending-card" data-request-id={pending.id}>
+    <div className="pi-pending-card" data-work-plan={(!personal && pending.risk === 'plan') || undefined} data-request-id={pending.id}>
       <button className="pi-pending-heading" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
         <Icon name={pending.kind === 'approval' ? 'shield' : 'chat'} size={16} />
         <strong>{pending.kind === 'approval' ? '等待批准' : '需要你的回复'}</strong>
@@ -2604,8 +2611,17 @@ function ApprovalCard({
             </>
           ) : (
             <>
-              <p>{pending.detail}</p>
-              {pending.target && pending.target !== pending.detail && (
+              {!personal && pending.risk === 'plan' ? (
+                <div className="work-plan-steps">
+                  {pending.detail.split(/\n(?=\d+\. )/).map((item, i) => {
+                    const step = /^(\d+)\. ([\s\S]+)$/.exec(item);
+                    return step ? <p key={i}><b>{step[1]}</b>{step[2]}</p> : <p key={i}>{item}</p>;
+                  })}
+                  <small>确认计划后继续执行。文件与命令仍按当前权限处理。</small>
+                  {pending.target && <details><summary>工作目录与计划标识</summary><code className="pi-pending-target">{pending.target}</code></details>}
+                </div>
+              ) : <p>{pending.detail}</p>}
+              {(personal || pending.risk !== 'plan') && pending.target && pending.target !== pending.detail && (
                 <code className="pi-pending-target">{pending.target}</code>
               )}
             </>

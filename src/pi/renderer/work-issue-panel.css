@@ -1,0 +1,69 @@
+/* The host owns scrolling. Keep the diagnostic readable even beside a wide conversation. */
+.work-issue {
+  --wi-danger: light-dark(#b33242, #ff9a9f);
+  container-type: inline-size;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.work-issue :is(h3,h4,p,figure,blockquote) { margin: 0 }
+.work-issue h3 { font-size: 15px; font-weight: 620; line-height: 1.5 }
+.work-issue h4 { font-size: 12px; color: var(--pi-secondary); font-weight: 550 }
+.work-issue :is(button,select) { cursor: pointer; border: 0; font: inherit; background: none; color: inherit; min-width: 0 }
+.work-issue :is(button,select):focus-visible { outline: 2px solid var(--pi-brand); outline-offset: 2px }
+.work-issue .ui-icon { flex: none }
+.wi-bar { padding: 9px 16px; font-size: 12px; color: var(--pi-secondary); border-bottom: 1px solid var(--pi-line) }
+.wi-bar select { max-width: 100%; padding: 4px; text-overflow: ellipsis }
+.wi-bar option { color: var(--pi-ink); background: var(--pi-paper) }
+.wi-detail { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px }
+.wi-detail p,.wi-empty p,.wi-detail small { color: var(--pi-secondary); font-size: 12px }
+.wi-detail p.wi-history { color: var(--pi-warning) }
+.wi-head,.wi-actions,.wi-actions button,.wi-empty { display: flex; align-items: center; gap: 8px }
+.wi-head { flex-wrap: wrap }
+.wi-head small { margin-left: auto; font-variant-numeric: tabular-nums }
+.wi-symbol { color: var(--pi-brand); background: var(--pi-accent); display: grid; place-items: center; width: 27px; height: 27px; border-radius: 8px }
+.wi-detail:is([data-issue-status=failed],[data-issue-status=timeout]) .wi-symbol {
+  color: var(--wi-danger);
+  background: color-mix(in srgb, var(--wi-danger) 9%, var(--pi-paper));
+}
+.wi-detail[data-issue-status=passed] .wi-symbol { color: light-dark(#107850,#70ddb4); background: light-dark(#e6f6ef,#13342c) }
+.wi-empty { flex-direction: column; color: var(--pi-secondary); text-align: center; padding: clamp(32px,18cqw,100px) 24px }
+.wi-empty h3 { color: var(--pi-ink); margin-top: 3px }
+.wi-empty p { max-width: 26em }
+.wi-values { display: grid; grid-template-columns: auto 1fr minmax(4em,auto); gap: 10px 12px; background: var(--work-panel, var(--pi-sidebar)); padding: 14px; border-radius: 10px }
+.wi-values>div { display: grid; grid-template-columns: subgrid; grid-column: 1/-1; align-items: center; color: var(--pi-secondary); font-size: 12px }
+.wi-values b { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--pi-ink); grid-column: 3; text-align: right; min-width: 0 }
+.wi-track { display: block; height: 6px; background: var(--pi-line); border-radius: 8px; overflow: hidden }
+.wi-track i { display: block; height: 100%; background: var(--pi-brand); border-radius: inherit }
+.wi-values>div+div .wi-track i { background: var(--wi-danger) }
+.wi-region { display: flex; align-items: center; gap: 18px; padding: 14px; border: 1px solid var(--pi-line); border-radius: 10px }
+.wi-region svg { flex: 0 0 33%; min-width: 0; max-height: 144px; overflow: visible }
+.wi-region figcaption { min-width: 0; display: grid; gap: 3px; font-size: 12px; font-variant-numeric: tabular-nums }
+.wi-region b { font-size: 13px; margin-bottom: 3px }
+.wi-region small { margin-top: 4px }
+.wi-related,.wi-request,.wi-actions { border-top: 1px solid var(--pi-line); padding-top: 14px }
+.wi-related h4,.wi-request h4 { margin-bottom: 5px }
+.wi-related button { display: grid; grid-template-columns: 16px auto minmax(0,1fr) 16px; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 8px 4px; border-radius: 6px; color: var(--pi-secondary); font-size: 12px }
+.wi-related code { color: var(--pi-brand); font: 12px/1.6 ui-monospace, Menlo, monospace; white-space: normal; unicode-bidi: isolate }
+.wi-request blockquote { border-left: 2px solid var(--work-edge, var(--pi-line)); padding-left: 10px; white-space: pre-wrap; max-height: 9em; overflow: auto }
+.wi-actions { flex-wrap: wrap; justify-content: space-between; padding-top: 16px }
+.wi-actions button { min-height: 32px; padding: 5px 10px; border-radius: 8px; font-size: 13px; justify-content: center; gap: 6px; color: var(--pi-brand) }
+.wi-actions button:hover,.wi-related button:hover { background: var(--pi-accent) }
+.wi-actions button[data-issue-action=continue] { background: var(--work-action, var(--pi-brand)); color: var(--work-on-action, var(--pi-paper)); font-weight: 550 }
+.wi-actions button[data-issue-action=continue]:hover { filter: brightness(.93) }
+.wi-note { margin-top: -8px; text-align: right }
+@container (width < 370px) {
+  .wi-detail { padding: 12px 14px; gap: 10px }
+  .wi-region { gap: 12px; padding: 10px }
+  .wi-related button { gap: 5px }
+  .wi-actions button { padding-inline: 7px }
+}
+@container (width < 288px) {
+  .wi-actions button { width: 100% }
+  .wi-note { text-align: center }
+  .wi-region { flex-direction: column }
+  .wi-region svg { width: 110px; flex: auto }
+}

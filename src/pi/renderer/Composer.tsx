@@ -184,7 +184,7 @@ export function Composer({
   const [framing, setFraming] = useState(false);
   const [error, setError] = useState('');
   const [dragging, setDragging] = useState(false);
-  const [picker, setPicker] = useState<'files' | 'model' | 'permission' | 'mode' | 'project'>();
+  const [picker, setPicker] = useState<'files' | 'model' | 'permission' | 'mode' | 'project' | 'work'>();
   const [mention, setMention] = useState<{ start: number; search: string; filesOnly?: boolean }>();
   const [mentionIndex, setMentionIndex] = useState(0);
   const [listing, setListing] = useState<{ dir?: string; paths: string[]; loading: boolean }>();
@@ -349,6 +349,24 @@ export function Composer({
   const activeModel = settings.profiles.find((p) => p.active);
   const skills = skillNames ?? (session.kind === 'assistant' ? [] : (settings.resources?.skills ?? []));
   const workMode = session.workMode || 'normal';
+  const modeOptions = () => (['normal', 'plan', 'goal'] as const).map((mode) => (
+      <button
+        key={mode}
+        disabled={busy}
+        onClick={() => {
+          setPicker(undefined);
+          void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch(
+            (e) => setError(String(e)),
+          );
+        }}
+      >
+        <span>
+          <strong>{workModeNames[mode]}模式</strong>
+          <small>{workModeDescriptions[mode]}</small>
+        </span>
+        {workMode === mode && <Icon name="check" size={15} />}
+      </button>
+    ));
   const canDelegate =
     session.kind !== 'assistant' &&
     workMode !== 'plan' &&
@@ -2007,24 +2025,7 @@ export function Composer({
                   {session.kind === 'chat' && (
                     <>
                       <div className="pi-picker-title pi-picker-divider">工作模式</div>
-                      {(['normal', 'plan', 'goal'] as const).map((mode) => (
-                        <button
-                          key={mode}
-                          disabled={busy}
-                          onClick={() => {
-                            setPicker(undefined);
-                            void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch(
-                              (e) => setError(String(e)),
-                            );
-                          }}
-                        >
-                          <span>
-                            <strong>{workModeNames[mode]}模式</strong>
-                            <small>{workModeDescriptions[mode]}</small>
-                          </span>
-                          {workMode === mode && <Icon name="check" size={15} />}
-                        </button>
-                      ))}
+                      {modeOptions()}
                     </>
                   )}
                   {session.kind !== 'assistant' && view.messages.length > 0 && (
@@ -2158,16 +2159,20 @@ export function Composer({
                 )}
               </div>
             )}
-            {session.kind === 'chat' && workMode !== 'normal' && (
+            {session.kind === 'chat' && (workMode !== 'normal' || (!side && !session.taskId && !session.isChild && !session.managed && !session.parentId)) && (
+              <div className="pi-picker-anchor work-mode-anchor">
               <button
                 className="pi-compact-button pi-workmode-button pi-active-mode"
-                onClick={() => setPicker((p) => (p === 'files' ? undefined : 'files'))}
+                onClick={() => setPicker((p) => (p === 'work' ? undefined : 'work'))}
+                aria-expanded={picker==='work'}
                 aria-label="工作模式"
                 title={'工作模式 · ' + workModeNames[workMode]}
               >
-                <Icon name={workMode === 'plan' ? 'plan' : 'goal'} size={15} />
+                <Icon name={workMode === 'goal' ? 'goal' : 'plan'} size={15} />
                 <span>{workModeNames[workMode]}</span>
               </button>
+              {picker==='work' && <div className="pi-popover pi-compose-popover pi-workmode-popover">{modeOptions()}</div>}
+              </div>
             )}
             {delegateSelected && canDelegate && (
               <button
@@ -2229,13 +2234,14 @@ export function Composer({
             {busy && (
               <div className="pi-picker-anchor">
                 <button
-                  className="pi-icon-button"
+                  className={ordinaryCommands && !side ? 'pi-compact-button work-steer-mode' : 'pi-icon-button'}
                   title="运行中发送方式"
                   aria-label="运行选项"
                   aria-expanded={picker === 'mode'}
                   onClick={() => setPicker((p) => (p === 'mode' ? undefined : 'mode'))}
                 >
                   <Icon name="rounds" size={17} />
+                  {ordinaryCommands && !side && <span>{settings.defaultMode === 'steer' ? '现在调整' : '下一轮'}</span>}
                 </button>
                 {picker === 'mode' && (
                   <div className="pi-popover pi-compose-popover right">
