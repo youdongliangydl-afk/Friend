@@ -114,6 +114,23 @@ export function namedDocumentEdit(input: string): string | undefined {
 // captured as part of the input. Let Work resolve such prose in context.
 const uncertainSourceName = /(?:项目|目录|文件夹|仓库|工作区)(?:里|中|内|下)的|\.[a-z][a-z0-9]{0,11}(?:里|中|内|的|按|生成|整理|写|做|统计|汇总|提取|分析)/iu;
 
+/** Labels for completed read receipts only. A receipt label cannot start a task,
+ * request a file, grant access, or satisfy any new review requirement. */
+export function mentionedReadReceipts(input: string, goal: string, outputs: readonly string[] = []) {
+  if (!input || input.length > 12000 ||
+      /(?:若|如果|假如|例如|比如|示例|引用|可选|没有就|可以用|替代|任选|```|^\s*>)/mu.test(input)) return [];
+  const names = new Set<string>();
+  for (const part of input.split(/[，,。;；！\n]/u)) {
+    if (!/(?:读取|读全|读完|查阅|核对)/u.test(part) || /(?:不|勿|别|无需|禁止|避免|取消)/u.test(part)) continue;
+    const clause = part.replace(/(?:读全|读完|查阅)/gu,'读取');
+    for (const path of requestedSourceFiles(clause,goal,outputs)) {
+      if (part.normalize('NFC').includes(path)) names.add(path);
+    }
+    if (names.size >= 8) break;
+  }
+  return [...names].slice(0,8).sort();
+}
+
 // Restrict automatic checks to a required, named project input. A quoted
 // example, an output, an optional fallback or a path inferred by the model
 // must not generate a question or give access to another directory.

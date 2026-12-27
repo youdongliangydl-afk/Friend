@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { requestedSourceFiles } from '../src/pi/project-inputs';
+import { mentionedReadReceipts, requestedSourceFiles } from '../src/pi/project-inputs';
 
 test('a restriction on unrelated tools must not discard an explicit input requirement', () => {
   const file = '出库单.csv',
@@ -24,4 +24,17 @@ test('a restriction on unrelated tools must not discard an explicit input requir
     assert.deepEqual(requestedSourceFiles(text, goal, ['数量.txt']), [], text);
   }
   assert.deepEqual(requestedSourceFiles('读取出库单.csv，不用终端', '只要结果'), []);
+});
+
+test('display-only read labels cannot turn a named receipt into a new admission requirement', () => {
+  const input = '请用内置工具读全库存.csv，列出数量，不创建文件。无需询问我。';
+  const goal = '请读取库存.csv，合计库存。';
+  assert.deepEqual(mentionedReadReceipts(input, goal), ['库存.csv']);
+  assert.deepEqual(requestedSourceFiles(input, goal), []);
+  assert.deepEqual(mentionedReadReceipts(input, goal, ['库存.csv']), []);
+  assert.deepEqual(mentionedReadReceipts(input, '读取采购.csv'), []);
+  for (const label of ['不要读全库存.csv', '例如读取库存.csv', '如果有就读完库存.csv', '仅创建库存.csv',
+    '禁止读取库存.csv', '附件里给的是示例，查阅库存.csv', '读取../库存.csv', '读全库存.csv，另有替代文件']) {
+    assert.deepEqual(mentionedReadReceipts(label,goal), [], label);
+  }
 });

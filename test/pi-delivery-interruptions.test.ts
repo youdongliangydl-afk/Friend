@@ -278,13 +278,15 @@ test('a project chat-only delegation fences direct edits and shell publication u
   assert.equal(f.manager.canPublishProject(s,true,['结果.md']),true);
 });
 
-async function priorReadRevision(t: TestContext, scenario: 'complete' | 'partial' | 'reread') {
+async function priorReadRevision(t: TestContext, scenario: 'complete' | 'partial' | 'reread' | 'history' | 'unmentioned') {
   const f = fixture(t);
   f.manager.setDecisionService(new PersonalDecisionService(id => id === f.owner.id));
   const path = '霁川物料.csv';
   const original = '品名,金额\n雨布,61\n绳索,26\n';
   writeFileSync(join(f.workspace, path), original);
-  const goal = '请在报表助手中读取《霁川物料.csv》，列明两项金额和合计，直接回复结果。';
+  const goal = scenario === 'history' ? '请在报表助手中用 read 读全霁川物料.csv，分两轮核对，不创建文件，中间无需询问我。' :
+    scenario === 'unmentioned' ? '请在报表助手中汇总物料，直接回复结果。' :
+      '请在报表助手中读取《霁川物料.csv》，列明两项金额和合计，直接回复结果。';
   const request = f.send(f.owner.id, goal);
   f.consume(f.owner.id, request);
   const created = await f.call('task_create', { title: '核对霁川物料', goal });
@@ -293,7 +295,8 @@ async function priorReadRevision(t: TestContext, scenario: 'complete' | 'partial
   const { sessionId, matterId, current: firstRun } = task;
   assert.ok(firstRun && matterId && task.personalDelivery && task.projectParticipation?.ownerId === f.owner.id);
   assert.equal(task.workspace, f.workspace);
-  assert.deepEqual(task.sourceFiles, [path]);
+  if (scenario==='history' || scenario==='unmentioned') assert.equal(task.sourceFiles, undefined);
+  else assert.deepEqual(task.sourceFiles, [path]);
   f.finish(f.owner.id);
   f.consume(sessionId);
   const reader = createPiTools({ workspace: f.workspace, readOnly: true, allowedTools: ['read'],
@@ -380,6 +383,16 @@ test('prior read revision retains the complete named source for browsing only, u
   assert.equal(f.reports().length, 0);
 });
 
+test('prior read revision can show explicitly named history without adding an admission requirement',async t=>{
+  const f=await priorReadRevision(t,'history');
+  assert.equal(f.view.documents.length,1);
+  assert.equal(f.view.documents[0].earlier,true);
+  assert.equal(f.view.documents[0].complete,false);
+});
+test('prior read revision hides unrelated files omitted from the original command', async t=>{
+  const f=await priorReadRevision(t,'unmentioned');
+  assert.deepEqual(f.view.documents,[]);
+});
 test('prior read revision does not fill a partial previous receipt from the present file', async t => {
   const f = await priorReadRevision(t, 'partial');
   assert.equal(f.item.inputSources?.length ?? 0, 0);

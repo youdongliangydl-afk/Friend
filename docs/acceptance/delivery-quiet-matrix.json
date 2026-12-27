@@ -1,0 +1,501 @@
+{
+  "denominator": 50,
+  "allHidden": true,
+  "modelIdentity": "Provider response labels only",
+  "runs": {
+    "rc40": {
+      "combined": {
+        "quiet": 41,
+        "closedOnce": 38,
+        "deliveryChecked": 38,
+        "primaryAndDelivery": 36,
+        "strictAndDelivery": 24
+      },
+      "existing30": {
+        "candidate": "RC40",
+        "series": "01",
+        "attempt": "first",
+        "commit": "77b68a3dabf4b20fcf11662eb62366be4b3471e6",
+        "sourceSha256": "5535ef2b0db152768d8de3386d09d3d5f1617018c23b88cb507a0c6aa01251e0",
+        "signedManifestSha256": "889b07b03bc485de360bf96592eac3a64fa0b0f2fc27c176403e1151cf55c686",
+        "referenceLockSha256": "26ce487eeafaca9dea30f9f3e0a46bb4b80cd2ca24030752efc1b6cc2a0de073",
+        "rawManifestSha256": "d214d9aa336ea5dc1ae2744915ebe2a3778ee0f92076eb8145656cc9cf097384",
+        "firstReviewSha256": "61dc6fdac1a238ff4e8e12b759e3744b8bd955fdfd63b07555a7b6bd4a46cb92",
+        "localSigning": true,
+        "allSeenBefore": true,
+        "hidden": true,
+        "limits": {
+          "userInputs": 1,
+          "upstreamRequests": 75,
+          "observationSeconds": 265
+        },
+        "counts": {
+          "known": {
+            "total": 26,
+            "modelResponses": 310,
+            "quiet": 22,
+            "closedOnce": 21,
+            "deliveryChecked": 21,
+            "primaryAndDelivery": 21,
+            "strictAndDelivery": 14,
+            "unknown": {
+              "quiet": 1,
+              "closedOnce": 1,
+              "deliveryChecked": 1,
+              "primaryAndDelivery": 1,
+              "strictAndDelivery": 1
+            }
+          },
+          "new": {
+            "total": 4,
+            "modelResponses": 107,
+            "quiet": 4,
+            "closedOnce": 3,
+            "deliveryChecked": 3,
+            "primaryAndDelivery": 2,
+            "strictAndDelivery": 1,
+            "unknown": {
+              "quiet": 0,
+              "closedOnce": 0,
+              "deliveryChecked": 0,
+              "primaryAndDelivery": 0,
+              "strictAndDelivery": 0
+            }
+          },
+          "all": {
+            "total": 30,
+            "modelResponses": 417,
+            "quiet": 26,
+            "closedOnce": 24,
+            "deliveryChecked": 24,
+            "primaryAndDelivery": 23,
+            "strictAndDelivery": 15,
+            "unknown": {
+              "quiet": 1,
+              "closedOnce": 1,
+              "deliveryChecked": 1,
+              "primaryAndDelivery": 1,
+              "strictAndDelivery": 1
+            }
+          }
+        },
+        "providerReportedResponses": {
+          "deepseek-v4-1-flash-261214": 417
+        },
+        "uniqueLogIdCount": 417,
+        "control": {
+          "singleInput": 30,
+          "capReached": 1,
+          "restarts": 29,
+          "noNewRequests": 29,
+          "sameEffects": 29,
+          "sameReports": 29,
+          "harnessErrors": 1
+        },
+        "readbackOnDelivered": {
+          "sourceCases": 9,
+          "visibleBodies": 10,
+          "verifiedPreviews": 16,
+          "firstNumberSampled": 23,
+          "unknown": 11,
+          "located": 12,
+          "locatedInOutput": 10,
+          "locatedInInput": 2
+        },
+        "sensitivity": {
+          "primaryWithoutBodies": 22,
+          "strictWithoutBodies": 17,
+          "withBodyErrors": 5,
+          "onlyBodyErrors": 3
+        },
+        "separateRetest": {
+          "case": "v2",
+          "series": "02",
+          "firstResult": "UNKNOWN",
+          "strictAndDelivery": true,
+          "modelResponses": 15,
+          "assessmentSha256": "9244c33eab81286e7c4d42979badcc63efc94234184ca336885d73ffadc443ba"
+        }
+      },
+      "additional20": {
+        "candidate": "RC40",
+        "commit": "77b68a3dabf4b20fcf11662eb62366be4b3471e6",
+        "sourceSha256": "5535ef2b0db152768d8de3386d09d3d5f1617018c23b88cb507a0c6aa01251e0",
+        "signedManifestSha256": "889b07b03bc485de360bf96592eac3a64fa0b0f2fc27c176403e1151cf55c686",
+        "driverSha256": "99d0e8086c94662414a51a3c7caf84626ece381391de4916ceaafd397ee55753",
+        "frozenSealSha256": "62c1e4edefc0cf513b6506c69413a8afc997c1fbf496d0c86dcbee88110490a0",
+        "scopeAuditSha256": "1e33c29491544e6dcef65a8c6e42b4571907ad085617eac9957d9e81542da00e",
+        "total": 20,
+        "requestsLimit": 75,
+        "observationLimitSeconds": 265,
+        "concurrencyLimit": 2,
+        "hidden": true,
+        "notarized": false,
+        "medianSeconds": 29.8605,
+        "minimumSeconds": 19.532,
+        "maximumSeconds": 81.491,
+        "counts": {
+          "quiet": {
+            "PASS": 15,
+            "FAIL": 5,
+            "UNKNOWN": 0
+          },
+          "closedOnce": {
+            "PASS": 14,
+            "FAIL": 6,
+            "UNKNOWN": 0
+          },
+          "deliveryChecked": {
+            "PASS": 14,
+            "FAIL": 6,
+            "UNKNOWN": 0
+          },
+          "primaryAndDelivery": {
+            "PASS": 13,
+            "FAIL": 7,
+            "UNKNOWN": 0
+          },
+          "strictAndDelivery": {
+            "PASS": 9,
+            "FAIL": 11,
+            "UNKNOWN": 0
+          }
+        },
+        "sum": {
+          "responses": 276,
+          "attempts": 277,
+          "tokensWithUsage": 4491586,
+          "transportRetries": 0,
+          "userInputs": 20,
+          "taskCount": 16,
+          "runs": 16,
+          "repeatRuns": 0,
+          "repeatedTaskCreateRequests": 3,
+          "reports": 15,
+          "restarts": 17,
+          "restartModelRequests": 0,
+          "publishedBodies": 5,
+          "enabledCopyControls": 5,
+          "archivedFiles": 8,
+          "previewRowsObserved": 149,
+          "previewRowsTotal": 204,
+          "sourceVersions": 17,
+          "sourceEntryRefs": 17,
+          "fullyArchivedInputs": 8,
+          "incompleteInputArchive": 6,
+          "inputFilesForSuccessfulReports": 32,
+          "effectRecords": 59,
+          "effectAttempts": 59,
+          "integratedFlags": 1,
+          "effectReceiptHashesMatched": 59,
+          "approvedByManager": 56,
+          "consumedInputs": 16,
+          "fileChanges": 8,
+          "pendingPanel": 3,
+          "extraChat": 2,
+          "nativePrompts": 0,
+          "dialogs": 0,
+          "notices": 0,
+          "reportedUnknownOutcome": 1
+        },
+        "distinctUpstreamLogIds": 277,
+        "completeResponsesByModel": {
+          "deepseek-v4-1-flash-261214": 276
+        },
+        "numericChecks": {
+          "unknown": 4,
+          "located": 6
+        },
+        "effectStates": {
+          "run_shell.done": 40,
+          "run_shell.declined": 11,
+          "edit.done": 3,
+          "write.done": 5
+        },
+        "blind": true,
+        "reviewSha256": "4a8bcc31d9cddd90d4fa36c7e6a2f3b832a07d72851a181acb55ebf61c0e8bbd"
+      }
+    },
+    "rc41": {
+      "combined": {
+        "quiet": 48,
+        "closedOnce": 48,
+        "deliveryChecked": 48,
+        "primaryAndDelivery": 42,
+        "strictAndDelivery": 30
+      },
+      "existing30": {
+        "candidate": "RC41",
+        "series": "01",
+        "attempt": "first",
+        "commit": "3b401ac7e93a3e97f19f9f50c47e14bc0c930c2d",
+        "sourceSha256": "ec9b187dfbb1253b64aa0bbf69ef66148783f76ddcc3f30c9b3eb7405294eb89",
+        "signedManifestSha256": "dded33de98469c0cf2917f15e51fb7140de2235980cddb1b74cc6c3c280e0c0f",
+        "referenceLockSha256": "26ce487eeafaca9dea30f9f3e0a46bb4b80cd2ca24030752efc1b6cc2a0de073",
+        "rawManifestSha256": "30d39034d8bc2b01e5d72161c34079d25b137af1c9c568601bc41b0c733fed78",
+        "firstReviewSha256": "3a052d75e5de1ef9c4026b3cfd6ba9f96d1e17b6d367cbd6bb71ec886bf5186e",
+        "localSigning": true,
+        "allSeenBefore": true,
+        "hidden": true,
+        "limits": {
+          "userInputs": 1,
+          "upstreamRequests": 75,
+          "observationSeconds": 265
+        },
+        "counts": {
+          "known": {
+            "total": 26,
+            "modelResponses": 369,
+            "quiet": 24,
+            "closedOnce": 24,
+            "deliveryChecked": 24,
+            "primaryAndDelivery": 22,
+            "strictAndDelivery": 16,
+            "unknown": {
+              "quiet": 0,
+              "closedOnce": 0,
+              "deliveryChecked": 0,
+              "primaryAndDelivery": 0,
+              "strictAndDelivery": 0
+            }
+          },
+          "new": {
+            "total": 4,
+            "modelResponses": 48,
+            "quiet": 4,
+            "closedOnce": 4,
+            "deliveryChecked": 4,
+            "primaryAndDelivery": 3,
+            "strictAndDelivery": 3,
+            "unknown": {
+              "quiet": 0,
+              "closedOnce": 0,
+              "deliveryChecked": 0,
+              "primaryAndDelivery": 0,
+              "strictAndDelivery": 0
+            }
+          },
+          "all": {
+            "total": 30,
+            "modelResponses": 417,
+            "quiet": 28,
+            "closedOnce": 28,
+            "deliveryChecked": 28,
+            "primaryAndDelivery": 25,
+            "strictAndDelivery": 19,
+            "unknown": {
+              "quiet": 0,
+              "closedOnce": 0,
+              "deliveryChecked": 0,
+              "primaryAndDelivery": 0,
+              "strictAndDelivery": 0
+            }
+          }
+        },
+        "providerReportedResponses": {
+          "deepseek-v4-1-flash-261214": 417
+        },
+        "uniqueLogIdCount": 417,
+        "control": {
+          "singleInput": 30,
+          "capReached": 0,
+          "restarts": 29,
+          "noNewRequests": 29,
+          "sameEffects": 29,
+          "sameReports": 29,
+          "harnessErrors": 0
+        },
+        "readbackOnDelivered": {
+          "sourceCases": 27,
+          "visibleBodies": 16,
+          "verifiedPreviews": 19,
+          "defaultFormatted": 15,
+          "sourceOnlyOpened": 0,
+          "sourceRowsVerified": 59,
+          "firstNumberSampled": 27,
+          "unknown": 9,
+          "located": 18,
+          "locatedInInput": 9,
+          "locatedInOutput": 9
+        }
+      },
+      "additional20": {
+        "candidate": "RC41",
+        "commit": "3b401ac7e93a3e97f19f9f50c47e14bc0c930c2d",
+        "sourceSha256": "ec9b187dfbb1253b64aa0bbf69ef66148783f76ddcc3f30c9b3eb7405294eb89",
+        "signedManifestSha256": "dded33de98469c0cf2917f15e51fb7140de2235980cddb1b74cc6c3c280e0c0f",
+        "driverSha256": "ae598664d5e3343eb4aa6463cf45462849e19a8c3d8d0e6ac3b80d959d43bf20",
+        "frozenSealSha256": "62c1e4edefc0cf513b6506c69413a8afc997c1fbf496d0c86dcbee88110490a0",
+        "scopeAuditSha256": "8b0f884713ccfeaad058461fb6e83b28bdea65b6b0c6867131f3e9af0a7d1c53",
+        "total": 20,
+        "requestsLimit": 75,
+        "observationLimitSeconds": 265,
+        "concurrencyLimit": 2,
+        "hidden": true,
+        "notarized": false,
+        "medianSeconds": 29.111,
+        "minimumSeconds": 23.044,
+        "maximumSeconds": 72.449,
+        "counts": {
+          "quiet": {
+            "PASS": 20,
+            "FAIL": 0,
+            "UNKNOWN": 0
+          },
+          "closedOnce": {
+            "PASS": 20,
+            "FAIL": 0,
+            "UNKNOWN": 0
+          },
+          "deliveryChecked": {
+            "PASS": 20,
+            "FAIL": 0,
+            "UNKNOWN": 0
+          },
+          "primaryAndDelivery": {
+            "PASS": 17,
+            "FAIL": 3,
+            "UNKNOWN": 0
+          },
+          "strictAndDelivery": {
+            "PASS": 11,
+            "FAIL": 9,
+            "UNKNOWN": 0
+          }
+        },
+        "sum": {
+          "responses": 297,
+          "attempts": 297,
+          "tokensWithUsage": 4692508,
+          "transportRetries": 0,
+          "userInputs": 20,
+          "taskCount": 21,
+          "runs": 24,
+          "repeatRuns": 3,
+          "repeatedTaskCreateRequests": 5,
+          "reports": 20,
+          "restarts": 20,
+          "restartModelRequests": 0,
+          "publishedBodies": 9,
+          "enabledCopyControls": 9,
+          "archivedFiles": 13,
+          "previewRowsObserved": 181,
+          "previewRowsTotal": 204,
+          "sourceVersions": 43,
+          "sourceDocumentInstances": 46,
+          "sourceEntryRefs": 46,
+          "fullyArchivedInputs": 19,
+          "incompleteInputArchive": 1,
+          "inputFilesForSuccessfulReports": 45,
+          "effectRecords": 26,
+          "effectAttempts": 26,
+          "integratedFlags": 0,
+          "effectReceiptHashesMatched": 26,
+          "approvedByManager": 25,
+          "consumedInputs": 24,
+          "fileChanges": 13,
+          "pendingPanel": 0,
+          "extraChat": 0,
+          "nativePrompts": 0,
+          "dialogs": 0,
+          "notices": 0,
+          "reportedUnknownOutcome": 0
+        },
+        "distinctUpstreamLogIds": 297,
+        "completeResponsesByModel": {
+          "deepseek-v4-1-flash-261214": 297
+        },
+        "numericChecks": {
+          "unknown": 8,
+          "located": 11
+        },
+        "effectStates": {
+          "run_shell.declined": 5,
+          "edit.done": 6,
+          "run_shell.done": 4,
+          "write.done": 10,
+          "run_tests.declined": 1
+        },
+        "blind": false,
+        "reviewSha256": "835b570fcd0afd2b35ca05784b1d28b022ef86c61671815b62a9c9c236060074",
+        "automaticVersionChecks": 19,
+        "reviewedVersionChecks": 20,
+        "adjustment": "One reviewer used the same delivery as a read-only input. Its digest matched the delivered and reopened version. Core and strict checks still failed."
+      }
+    }
+  },
+  "existing30Comparison": {
+    "first": {
+      "elapsedBatchSeconds": 467.628,
+      "medianElapsedSeconds": 27.92,
+      "observedToTerminal": 29,
+      "medianObservationSeconds": 23.674,
+      "medianWithViewsSeconds": 28.367,
+      "minElapsedSeconds": 14.22,
+      "maxElapsedSeconds": 145.81,
+      "completedReports": 24,
+      "incompleteReports": 2,
+      "reportsWithWrongCoreResult": 1,
+      "reportsWithOnlyDetailFailure": 8,
+      "directReplies": 0,
+      "panelQuestions": 3,
+      "unknownResults": 1,
+      "observationsRetried": 0,
+      "responses": 417,
+      "totalTokens": 7381981,
+      "usageTokens": 7286189,
+      "toolCalls": 368,
+      "receiptsSeenInSubsequentRequests": 364,
+      "toolAttempts": 68,
+      "toolOperations": 68,
+      "managerApprovals": 68,
+      "originalFiles": 68,
+      "reopenedFiles": 16,
+      "visibleBodies": 10,
+      "sourceFiles": 18,
+      "archiveFiles": 877,
+      "screenshots": 259
+    },
+    "second": {
+      "elapsedBatchSeconds": 368.455,
+      "medianElapsedSeconds": 28.68,
+      "observedToTerminal": 30,
+      "medianObservationSeconds": 24.099,
+      "medianWithViewsSeconds": 29.462,
+      "minElapsedSeconds": 22.15,
+      "maxElapsedSeconds": 74.3,
+      "completedReports": 28,
+      "incompleteReports": 0,
+      "reportsWithWrongCoreResult": 3,
+      "reportsWithOnlyDetailFailure": 6,
+      "directReplies": 1,
+      "panelQuestions": 1,
+      "unknownResults": 0,
+      "observationsRetried": 0,
+      "responses": 417,
+      "totalTokens": 6734878,
+      "usageTokens": 6734878,
+      "toolCalls": 365,
+      "receiptsSeenInSubsequentRequests": 364,
+      "toolAttempts": 61,
+      "toolOperations": 60,
+      "managerApprovals": 57,
+      "originalFiles": 68,
+      "reopenedFiles": 19,
+      "visibleBodies": 16,
+      "sourceFiles": 59,
+      "archiveFiles": 1005,
+      "screenshots": 366,
+      "defaultFormatted": 15,
+      "preservedRaw": 1,
+      "tables": 10,
+      "tasksWithTables": 9,
+      "sourceRows": 431,
+      "readOnlySources": 59
+    },
+    "strictGain": 4,
+    "strictLoss": 1,
+    "previousUnknownNowPassed": 1,
+    "sharedUpstreamLogCount": 0
+  }
+}

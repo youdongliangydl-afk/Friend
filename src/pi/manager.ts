@@ -13,7 +13,7 @@ import {
 } from './delivery';
 import { effectiveHandoffVersion, explicitIndexedHandoff, orderedHandoff, ProjectDependencies, type DependencyTicket, type HandoffConfirmation } from './project-dependencies';
 import { requireIntegratedEdit } from '../tools/project-integration';
-import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, namedDocumentEdit, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
+import { hasOutputPathWrapper, localFileAssignment, locateProjectInputs, mentionedReadReceipts, namedDocumentEdit, projectReplyMode, requestedSourceFiles, unavailableSources } from './project-inputs';
 import { archiveIntegratedDocuments, integratedDocuments, ordinaryPublicationProblem, previewArchivedDelivery, readArchivedDelivery, reviewDeliveryVersion, type DeliveryVersion } from './delivery-evidence';
 import { isArchivedDeliveryVersion } from './delivery-document';
 import type { DeliveryRef, DeliveryReworkInput } from './delivery-view-contract';
@@ -214,6 +214,7 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   sourceFiles?: string[];
   /** Pointers for browsing the previous inspection, never part of the new verdict. */
   earlierReads?: DeliverySourceRef[];
+  receiptLabels?: { delegationId:string; authority:number; names:string[] };
   /** Effective options of an immediate, user-bound project task, for tool-call retries. */
   projectAdmission?: string;
   /** Exact held project call that admitted this assignment. Not proof of work or delivery. */
@@ -900,12 +901,17 @@ export class Manager implements HostExtension {
       };
     } catch { return; }
   }
+  private receiptNames(t: Assignment) {
+    if (t.sourceFiles?.length) return t.sourceFiles;
+    const labels=t.receiptLabels;
+    if (labels && labels.delegationId===t.delegationId && labels.authority===t.authority) return labels.names;
+  }
   private earlierGrant(t: Assignment) {
-    if (!t.personalDelivery || !t.sourceFiles?.length || t.deliveryId || !t.delegationId || t.scheduledRun ||
+    if (!t.personalDelivery || !this.receiptNames(t)?.length || t.deliveryId || !t.delegationId || t.scheduledRun ||
         t.creator || t.adopted || t.dependency || t.takeover || activeRework(t)) return;
     const permitted = this.deliverySourceScope(t,false);
     if (permitted) return answerFingerprint(JSON.stringify([permitted.scope,t.authority,t.delegationId,
-      t.matterId,t.sourceFiles,t.matterScope]));
+      t.matterId,this.receiptNames(t),t.matterScope]));
   }
   private previousRead(t:Assignment, runId:string | undefined) {
     const current=t.runs.find(run=>run.id===runId && run.sessionId===t.sessionId && run.delegationId===t.delegationId);
@@ -925,7 +931,7 @@ export class Manager implements HostExtension {
       for (const file of m.batchEvidence?.files ?? []) hidden.add(file.path);
     }
     for (const pin of t.earlierReads ?? []) {
-      if (!hidden.has(pin.path) && t.sourceFiles?.includes(pin.path) && isDeepStrictEqual(pin.previousRead,previous)) {
+      if (!hidden.has(pin.path) && this.receiptNames(t)?.includes(pin.path) && isDeepStrictEqual(pin.previousRead,previous)) {
         pins.push(pin);
         hidden.add(pin.path);
       }
@@ -1951,7 +1957,7 @@ export class Manager implements HostExtension {
         for(const m of prior)for(const file of m.projectChange?.changes ?? [])touched.add(file.path);
         const entries = new Map<string, Message | null>();
         for (const m of prior) entries.set(m.id,entries.has(m.id) ? null : m);
-        t.earlierReads=deliveryInputs(prior,[]).filter(pin=>t.sourceFiles?.includes(pin.path) &&
+        t.earlierReads=deliveryInputs(prior,[]).filter(pin=>this.receiptNames(t)?.includes(pin.path) &&
           !pin.projection && !touched.has(pin.path) && pin.entries.every(id=>entries.get(id)?.tool==='read') &&
           sourceText(pin,entries)!==undefined).map(pin=>({...pin,previousRead:{runId:revisionOf,grant}}));
       }
@@ -3231,6 +3237,10 @@ export class Manager implements HostExtension {
         !dependency && this.decisionService && !materials?.length && !s.temporary &&
         !this.host.view(owner.id).messages.find((m) => m.id === this.host.currentUserEntryId(owner.id))?.materials?.length) {
       const sources = inputs?.paths ?? requestedSourceFiles(authored,goal,outputPaths);
+      if (!sources.length) {
+        const names=mentionedReadReceipts(authored,goal,outputPaths);
+        if (names.length) t.receiptLabels={delegationId:currentRequest, authority:t.authority, names};
+      }
       if (sources.length) {
         t.sourceFiles = sources;
         const missing = unavailableSources(s.workspace,sources);
