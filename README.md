@@ -11,6 +11,8 @@ Friend 是 macOS 上的 AI 助手。用 **Personal Agent** 交办和跟进任务
 
 *点击图片可看完整窗口。两图均为 Friend 客户端实拍，使用示例资料和模拟模型回复。*
 
+**版本提示**　[已发布的 0.89.0](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.89.0) 支持个人助理通话。主分支开发版还支持在普通 Work 会话中交谈、口述调整、按检查记录定位，并把电脑操作确认放回对应的消息下方。[查看开发版体验指南](docs/using-friend.md#开发版体验)
+
 ## Personal Agent
 
 > 帮我核对展厅入口和接待安排。告诉我客人该去哪儿，还有哪些信息没确认。
