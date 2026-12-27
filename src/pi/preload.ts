@@ -20,6 +20,12 @@ const api: Bridge = {
   secretary: (arg) => invoke('secretary', arg),
   doroMac: (arg) => invoke('doroMac', arg),
   showMicrophonePrivacy: () => invoke('showMicrophonePrivacy'),
+  workVoice: request => invoke('workVoice',request),
+  workVoiceEvent: cb => {
+    const listener=(_event:unknown,message:import('./work-voice-contract').WorkVoiceEvent)=>cb(message);
+    ipcRenderer.on('pi:workVoiceEvent',listener);
+    return ()=>ipcRenderer.removeListener('pi:workVoiceEvent',listener);
+  },
   personalVoice: (request) => invoke('personalVoice',request),
   voiceEvent: (cb) => {
     const listener=(_event:unknown,message:import('./personal-voice-contract').VoiceSignal)=>cb(message);

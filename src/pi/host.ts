@@ -68,6 +68,7 @@ import { reactionChoices } from './reactions';
 import { safeReadTargetPath } from './shared';
 import type { AdvisorReview } from './shared';
 import { isHttp413Error } from './renderer/error-retry';
+import { workVoiceKind, workVoiceToolAllowed } from './work-voice-policy';
 import { recoveryReviewTools } from './review-interruption';
 
 export interface Config {
@@ -1665,6 +1666,10 @@ export class PiHost {
           });
           break;
         }
+        if (!workVoiceToolAllowed(workVoiceKind(r.userRequestId), req.tool ?? '')) {
+          this.post(s,r,{type:'answer',id:req.id,value:false,error:'语音输入没有此操作权限。',outcome:'rejected'});
+          break;
+        }
         if (req.kind === 'question') {
           const redirect = req.tool === 'ask_user' && this.extension.questionRedirect?.(s,req);
           if (redirect) {
@@ -1688,8 +1693,11 @@ export class PiHost {
         }
         this.save(s, true);
         if (onBoard) break;
+        // Even allPermissions and a remembered session choice cannot turn a
+        // transcription into approval. Only a fresh, explicit user action can.
+        const voice = workVoiceKind(r.userRequestId);
         const policy =
-          (!s.taskId || s.takeover) &&
+          !voice && (!s.taskId || s.takeover) &&
           req.kind === 'approval' &&
           req.risk !== 'plan' &&
           (s.permission === 'allPermissions' || (s.permission === 'auto' && req.risk === 'write'));
@@ -1707,13 +1715,13 @@ export class PiHost {
           }
           break;
         }
-        const trustedTool = this.sessionToolAllowed(s, req);
+        const trustedTool = !voice && this.sessionToolAllowed(s, req);
         const action = goalActionKey(s, req);
         if (action && s.goalLedger?.approvals.includes(action) && decision !== false) {
           // Even a trusted tool needs a fresh human decision for a possible replay.
           req.title = '目标中已批准过相同操作，请核实后再决定是否重复 · ' + req.title;
           this.event(s, 'request', req);
-        } else if (decision !== undefined) this.answer(s.id, req.id, decision, 'manager');
+        } else if (decision !== undefined && (!voice || !decision)) this.answer(s.id, req.id, decision, 'manager');
         else if (policy || trustedTool) this.answer(s.id, req.id, true, 'policy');
         else this.event(s, 'request', req);
         break;
@@ -1722,7 +1730,9 @@ export class PiHost {
         let value: EffectReply;
         try {
           if (!r.effects || this.closed) throw Error('工具宿主已关闭。');
-          value = r.effects.local(e.command, e.revision);
+          value = e.command.phase==='reserve' && !workVoiceToolAllowed(workVoiceKind(r.userRequestId),e.command.tool)
+            ? {kind:'blocked',status:'rejected',error:'此次语音输入没有写入或执行权限。'}
+            : r.effects.local(e.command, e.revision);
         } catch {
           value = { kind: 'blocked', status: 'unknown', error: '无法核实操作凭证，请先检查实际结果。' };
         }
@@ -1758,6 +1768,7 @@ export class PiHost {
             control.signal.throwIfAborted();
             const mode = this.catalog.modes.forSession(s);
             if (
+              !workVoiceToolAllowed(workVoiceKind(r.userRequestId),e.name) ||
               (r.recoveryReview && !recoveryReviewTools.has(e.name)) ||
               !r.tools.includes(e.name) ||
               !modeRemoteAllowed(mode?.id, e.name) ||
@@ -2421,6 +2432,7 @@ export class PiHost {
   }
 
   private canAlwaysAllowTool(s: StoredSession, req: Pending) {
+    if (workVoiceKind(this.currentRequestId(s.id))) return false;
     return (
       req.kind === 'approval' &&
       req.risk === 'write' &&
@@ -2473,6 +2485,9 @@ export class PiHost {
       throw Error('请在个人助理主对话中核对并确认本次操作。');
     }
     if (!r || !req || r.stopping || this.superseded(s, r, req)) throw Error('该请求已处理或已失效');
+    if (workVoiceKind(r.userRequestId) && req.kind==='approval' && value===true &&
+        (actor!=='user' || alwaysAllowTool || !workVoiceToolAllowed(workVoiceKind(r.userRequestId),req.tool ?? '')))
+      throw Error('本次语音操作只能由本人单次批准。');
     if (this.panelOnlyQuestions.has(req) && !acknowledge) throw Error('请在任务面板处理此问题。');
     if (req.kind === 'approval' && typeof value !== 'boolean') throw Error('请求需要明确批准或拒绝');
     if (req.kind === 'question' && value !== false && !string(value, 4000, '回答').trim())
@@ -2751,6 +2766,7 @@ export class PiHost {
     try {
       this.post(s, r, {
         type: 'quotaResume',
+        ...(workVoiceKind(scope.userRequestId) && { workVoiceRequestId:scope.userRequestId }),
         entryId: scope.entryId,
         context: scope.context,
         noTerminal: scope.noTerminal || this.extension.terminalBlocked?.(s),

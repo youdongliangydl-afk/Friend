@@ -99,7 +99,7 @@ export type ToWorker =
       revision?: number;
     }
   | { type: 'model'; id: string; config: OpenAIConfig; earlyAutoCompaction?: boolean }
-  | { type: 'quotaResume'; entryId: string; context?: string; noTerminal?: boolean; revision: number }
+  | { type: 'quotaResume'; workVoiceRequestId?: string; entryId: string; context?: string; noTerminal?: boolean; revision: number }
   | { type: 'advisorOff' }
   | { type: 'suggestTitle'; text: string }
   | { type: 'fork'; id: string; targetDir: string; entryId?: string; beforeUser?: boolean }

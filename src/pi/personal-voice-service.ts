@@ -14,6 +14,8 @@ type Host={
   startAllowed:()=>boolean;
   device:(cb:(event:ContinuousAudioEvent)=>void)=>VoiceDevice;
   send:(turn:Turn)=>void;
+  /** Only the native controller can attest the currently authorized operation. */
+  takeOver?:(ownerId:string,utterance:string)=>boolean;
   /** Return the owner's visible message projection, never Work tool messages. */
   messages:(owner:string)=>readonly Message[];
   emit:(event:VoiceSignal)=>void;
@@ -58,7 +60,26 @@ export class PersonalVoiceService {
     this.historyPoll=undefined;s.generation++;s.buffer=s.heard=s.awaiting=s.navigation=undefined;
     s.utteranceRef=s.afterOpen=undefined;s.reportRequests.clear();
     const device=s.device;s.device=undefined;
-    try{device?.close()}catch{/* Already gone. */}
+    try{device?.close();return true}catch{return false}
+  }
+  /** Not an IPC action. Invalidate callbacks before releasing the device.
+   * A later application/window recheck cannot resume a microphone. */
+  privateStep(ownerId:string):boolean {
+    const s=this.live;
+    if(!s || ownerId!==s.ownerId)return false;
+    s.muted=true;
+    const stopped=this.release(s);
+    s.manual=s.latestRequest=s.lastFinal=undefined;
+    s.lastAt=s.lastSpeech=undefined;
+    s.history.clear();s.seen.clear();
+    this.emit(s,{type:'manual'});
+    if(!stopped){
+      this.state(s,'error','无法确认语音设备已停止','请先核实麦克风和播报已关闭。','device');
+      this.live=undefined;
+      return false;
+    }
+    this.state(s,'muted','已静音','麦克风和播报已关闭，办完后再继续。');
+    return true;
   }
   close(label='通话已结束') {
     const s=this.live;if(!s)return;
@@ -182,9 +203,9 @@ export class PersonalVoiceService {
         if(!s.device||s.muted||s.mode==='starting'){this.close();break}
         this.state(s,'ending','正在结束','已停止收音，正在处理最后一句。');
         s.awaiting=undefined;s.reportRequests.clear();clearTimeout(s.timer);s.device.stopSpeaking();
-        const current=s;
+        const current=s,generation=s.generation;
         const complete=()=>{
-          if(this.live!==current)return;
+          if(this.live!==current||s.generation!==generation)return;
           if(this.current(current)&&current.buffer)this.commit(current,true);
           if(this.live===current)this.close();
         };
@@ -252,6 +273,12 @@ export class PersonalVoiceService {
     s.buffer=undefined;s.utteranceRef=undefined;clearTimeout(s.timer);
     if(!original||!this.current(s))return;
     const {text,finish,local,navigate,sensitive}=spokenTurn(original);
+    if(!ending && !finish && !s.manual && this.host.takeOver?.(s.ownerId,original)){
+      s.device?.stopSpeaking();
+      s.awaiting=s.navigation=s.afterOpen=undefined;
+      this.state(s,'listening',idle,'请核对当前窗口的操作状态。');
+      return;
+    }
     if(finish){this.release(s);s.muted=true}
     // A spoken edit while looking at a source is conditional on the same
     // receipt opening successfully. On ambiguity, interruption or switch
@@ -286,9 +313,12 @@ export class PersonalVoiceService {
       return;
     }
     if(this.host.verify&&!this.host.verify(s.ownerId,reference)){this.close('引用已变化');return}
-    const requestId='voice-'+randomUUID();
+    const requestId='voice-'+randomUUID(), transportGeneration=s.generation;
     try{
       this.host.send({ownerId:s.ownerId,text:voicePrefix+text,reference,requestId,closing:finish||ending});
+      // A trusted private stop can be raised synchronously by the controller
+      // during admission. Never restore its cleared buffer, TTS or waiting state.
+      if(this.live!==s||s.generation!==transportGeneration)return;
       s.latestRequest=requestId;
       this.emit(s,{type:'accepted',requestId});
       if(finish){this.close();return}
@@ -297,6 +327,7 @@ export class PersonalVoiceService {
       this.state(s,'waiting','已提交，仍可插话',text);
       this.changed();
     }catch{
+      if(this.live!==s||s.generation!==transportGeneration)return;
       if(ending||finish){this.close('最后一句未能确认，请核对主对话');return}
       this.state(s,'listening','请核对上一句','没有自动重发。请查看主对话和待处理事项。');
     }

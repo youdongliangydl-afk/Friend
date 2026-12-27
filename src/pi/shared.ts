@@ -763,6 +763,8 @@ export interface Bridge {
   secretary(arg: import('./secretary-types').InboxRequest):Promise<import('./secretary-types').InboxView>;
   doroMac(arg: import('./doro-mac-types').MacSettingAction): Promise<import('./doro-mac-types').MacState>;
   showMicrophonePrivacy(): Promise<void>;
+  workVoice(request: import('./work-voice-contract').WorkVoiceRequest): Promise<void>;
+  workVoiceEvent(cb: (event: import('./work-voice-contract').WorkVoiceEvent) => void): () => void;
   personalVoice(request: import('./personal-voice-contract').VoiceActionRequest): Promise<import('./personal-voice-contract').VoiceControlsResult>;
   voiceEvent(cb: (event: import('./personal-voice-contract').VoiceSignal)=>void):()=>void;
   doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string }>;

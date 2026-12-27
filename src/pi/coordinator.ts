@@ -348,6 +348,11 @@ export class Coordinator {
     }
     this.manager.control(action);
   }
+  private freefallActivity(owner:string) {
+    const control=this.manager.mac?.freefall;
+    if (control && 'activity' in control && typeof control.activity==='function') return control.activity(owner);
+    return control?.view(owner);
+  }
   snapshot(): Snapshot {
     const children = this.agents.childIds();
     const owner = this.manager.id;
@@ -373,7 +378,7 @@ export class Coordinator {
       tasks: this.manager.list(),
       matters: this.manager.listMatters(),
       ...(owner && this.assistantEnabled && this.manager.continuityViews?.(owner)),
-      ...(owner && this.assistantEnabled && { freefallActivity: this.manager.mac?.freefall?.view(owner) }),
+      ...(owner && this.assistantEnabled && { freefallActivity: this.freefallActivity(owner) }),
       assistantId: this.manager.id,
       doroBrief: owner && this.assistantEnabled ? this.manager.briefs.store.view(owner) : undefined,
       chatSchedules: this.chats.list(),
