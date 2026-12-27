@@ -148,9 +148,15 @@ export function requestedSourceFiles(input: string, goal: string, outputs: reado
   const normalizedGoal = goal.normalize('NFC');
   const names = /(?:把|将|根据|依据|基于|读取|核对|分析|整理|处理|使用|对照|从|项目(?:里|中|内)的|按同目录下|改用)\s*[《「“'"`]?((?:[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,78}\/){0,6}[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,118}\.(?:csv|tsv|json|jsonl|xlsx|md|txt|docx|pdf))[》」”'"`]?(?=$|[\s,，。；、]|里|中|内|的|按|生成|整理|写|做|统计|汇总|提取|分析)/giu;
   for (const match of source.matchAll(names)) {
-    const name = match[0].match(fileQuotes)?.[0] ? match[1] :
+    // In compact prose, "将结果保存到统计.txt" can look like one long
+    // basename. Never request the write clause as another input. Preserve
+    // quoted literal names and filenames directly following a read verb.
+    const quoted = match[0].match(fileQuotes)?.[0];
+    if (!quoted && /^(?:把|将)/u.test(match[0]) &&
+        /(?:写入|写到|写进|写回|写成|另存[为到]|保存[为到成至]|存[到为回]|输出[至到]|导出[至到为]).+\./u.test(match[1])) continue;
+    const name = quoted ? match[1] :
       match[1].replace(/^(?:本|当前|此|这个)项目(?:根目录)?(?:里|中|内)?的/u,'');
-    if (uncertainSourceName.test(name) && match[0].match(fileQuotes)?.[0]?.slice(1,-1) !== name) continue;
+    if (uncertainSourceName.test(name) && quoted?.slice(1,-1) !== name) continue;
     if (!safeReadTargetPath(name) || !normalizedGoal.includes(name) || name.split('/').some(p=>p.toLowerCase()==='node_modules') ||
         outputs.some((out)=>out.normalize('NFC') === name) ||
         /(?:写到|写入|输出到|保存到|放到|生成到)[^，,。]{0,120}$/u.test(source.slice(0,match.index)) ||

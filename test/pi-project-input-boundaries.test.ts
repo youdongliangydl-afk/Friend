@@ -38,3 +38,14 @@ test('display-only read labels cannot turn a named receipt into a new admission 
     assert.deepEqual(mentionedReadReceipts(label,goal), [], label);
   }
 });
+
+test('a compact output clause repeated verbatim by Work does not create a second input wait', () => {
+  const original = '请读取取货清单.csv，把数量列相加，将结果保存到统计.txt，只写十进制数字。';
+  assert.deepEqual(requestedSourceFiles(original,original,['统计.txt']),['取货清单.csv']);
+  for (const clause of ['把合计写入合计.txt','将汇总另存为报表.xlsx','把结论输出到目录/摘要.md']) {
+    const request = '读取数据.csv，' + clause;
+    assert.deepEqual(requestedSourceFiles(request,request),['数据.csv'],clause);
+  }
+  for (const request of ['读取结果保存到统计.txt','将《结果保存到统计.txt》按行汇总','把目录/原始数据.csv按金额汇总'])
+    assert.deepEqual(requestedSourceFiles(request,request),[request.includes('原始') ? '目录/原始数据.csv' : '结果保存到统计.txt']);
+});
