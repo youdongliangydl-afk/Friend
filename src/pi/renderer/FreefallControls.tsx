@@ -131,7 +131,19 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   const alert = error && <p role="alert">{error}</p>;
   const show = () => {
     if (place.obscured) call?.revealChat();
-    requestAnimationFrame(() => place.anchor?.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    requestAnimationFrame(() => {
+      const anchor = place.anchor;
+      const scroller = anchor?.closest<HTMLElement>('.pi-chat-scroll');
+      if (!anchor?.isConnected || !scroller || anchor.dataset.freefallMessage !== source?.id) return;
+      // Record the navigation synchronously, just like a quoted-message jump.
+      // Removing the reminder resizes the viewport and must not restore its
+      // previous position. Align tall requests to keep the action row in reach.
+      const rect = anchor.getBoundingClientRect();
+      const view = scroller.getBoundingClientRect();
+      const space = view.height - rect.height;
+      scroller.scrollTop += rect.top - view.top - (space >= 24 ? space / 2 : space - 12);
+      scroller.dispatchEvent(new Event('pi-quote-located'));
+    });
   };
   const microphone = muted ? '麦克风已关' : call?.active ? '请先确认麦克风状态' : '';
   const inaccessible = messages && !pinned;

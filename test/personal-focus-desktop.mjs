@@ -204,7 +204,16 @@ try {
   await page.locator('.ff-reminder').waitFor();
   await shot('P01-return');
   await page.locator('.ff-reminder button').first().click();
-  await wait(()=>phase('confirm').evaluate(e=>e.getBoundingClientRect().bottom<=innerHeight),'reachable');
+  const reachable=()=>phase('confirm').evaluate(el=>{
+    const scroll=el.closest('.pi-chat-scroll').getBoundingClientRect();
+    const button=el.querySelector('.pa-freefall-allow').getBoundingClientRect();
+    return button.top>=scroll.top&&button.bottom<=scroll.bottom+1;
+  });
+  await wait(reachable,'reachable');
+  await sleep(700);
+  await shot('P01-located');
+  check('回到原句后等待滚动与布局稳定，授权仍在消息视口内',await reachable()&&
+    !await page.locator('.ff-reminder').isVisible()&&!(await device()).desk.calls.includes('inspect'));
   await btn('取消').click();await settle();
   check('滚动返回原句，取消没有投递',!(await device()).desk.sent&&!(await device()).desk.calls.includes('inspect'));
   check('无脚本或本地接口异常',!endpoint.blocked.length&&!endpoint.errors.length&&!proof.errors.length);
