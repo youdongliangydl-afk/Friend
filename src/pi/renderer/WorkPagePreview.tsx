@@ -1,3 +1,4 @@
+import { WorkMenu } from './WorkMenu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileResult, View } from '../shared';
 import { Icon } from '../../renderer/Icons';
@@ -71,14 +72,13 @@ interface Props {
   view: View;
   initial?: string;
   onSource: (path?: string) => void;
-  onChanges: () => void;
+  onSelect: (path: string) => void;
   onContinue: (text: string) => void;
 }
 
-export function WorkPagePreview({ view, initial, onSource, onChanges, onContinue }: Props) {
+export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue }: Props) {
   const choices = useMemo(() => htmlChanges(view.messages), [view.messages]);
-  const [selected, select] = useState(htmlPath(initial) ? initial : '');
-  const path = selected || choices.keys().next().value || '';
+  const path = htmlPath(initial) ? initial : choices.keys().next().value || '';
   const receipt = choices.get(path);
   const { id, workspace } = view.session;
   const [mode, setMode] = useState<'fit' | 'phone' | 'both'>('both');
@@ -123,7 +123,7 @@ export function WorkPagePreview({ view, initial, onSource, onChanges, onContinue
           <Icon name="file" size={25} />
           <strong>选择一个 HTML 文件</strong>
           <p>
-            从项目文件打开 .html 或
+            从「文件」打开 .html 或
             .htm，点击「预览」。有完整编辑记录时可对照修改前后。需要构建的应用，请在已运行的开发服务中验证。
           </p>
           <button className="pi-button" onClick={() => onSource()}>
@@ -132,64 +132,65 @@ export function WorkPagePreview({ view, initial, onSource, onChanges, onContinue
         </div>
       ) : (
         <>
-          <div className="work-page-head">
+          <div className="work-preview-bar">
+            {choices.size > 1 || (choices.size === 1 && !choices.has(path)) ? (
+              <select
+                aria-label="预览文件"
+                title={path}
+                value={path}
+                onChange={(e) => {
+                  onSelect(e.target.value);
+                }}
+              >
+                {[...new Set([path, ...choices.keys()])].map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span title={path}>{path.length > 40 ? path.slice(0, 12) + '…' + path.slice(-24) : path}</span>
+            )}
             <select
-              aria-label="预览文件"
-              value={path}
+              aria-label="预览方式"
+              value={both ? (first ? 'first' : 'both') : mode === 'fit' ? 'fit' : 'phone'}
               onChange={(e) => {
-                select(e.target.value);
-                chooseFirst(false);
+                const value = e.target.value;
+                chooseFirst(value === 'first');
+                setMode(value === 'phone' || value === 'fit' ? value : 'both');
               }}
             >
-              {[...new Set([path, ...choices.keys()])].map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
+              <option value="fit">适应宽度</option>
+              <option value="phone">手机预览</option>
+              <option value="both" disabled={!prior?.text}>
+                对照上次编辑
+              </option>
+              {prior?.text && chain.length > 0 && <option value="first">对照连续修改</option>}
             </select>
-            <button onClick={() => onSource(path)}>源码</button>
-            <button onClick={onChanges}>变更</button>
-            <button onClick={() => reload((n) => n + 1)} aria-label="重新读取预览" title="重新读取磁盘文件">
+            <button title="刷新预览" aria-label="重新读取预览" onClick={() => reload((n) => n + 1)}>
               刷新
             </button>
-          </div>
-          <div className="work-page-tools">
-            {(
-              [
-                ['fit', '适应'],
-                ['phone', '手机'],
-                ['both', '前后对照'],
-              ] as const
-            ).map(([m, label]) => (
+            <WorkMenu name="预览操作" label="操作">
+              <button onClick={() => onSource(path)}>查看源码</button>
               <button
-                key={m}
-                disabled={m === 'both' && !prior?.text}
-                title={m === 'both' ? prior?.reason : undefined}
-                aria-pressed={both ? m === 'both' : mode === 'fit' ? m === 'fit' : m === 'phone'}
-                onClick={() => setMode(m)}
+                disabled={!disk}
+                onClick={() =>
+                  onContinue(
+                    '请继续检查「' +
+                      path +
+                      '」' +
+                      (mode !== 'fit' ? '的手机布局' : '') +
+                      '，需要调整的地方是：',
+                  )
+                }
               >
-                {label}
+                引用到对话
               </button>
-            ))}
-            {both && chain.length > 0 && (
-              <select
-                aria-label="比较基线"
-                value={first ? 'first' : 'last'}
-                onChange={(e) => chooseFirst(e.target.value === 'first')}
-              >
-                <option value="last">上次编辑前</option>
-                <option value="first">连续修改前</option>
-              </select>
-            )}
-            <button
-              className="work-cite"
-              disabled={!disk}
-              onClick={() =>
-                onContinue(`请继续检查「${path}」${mode !== 'fit' ? '的手机布局' : ''}，需要调整的地方是：`)
-              }
-            >
-              引用到对话
-            </button>
+              <p>{path}</p>
+              <p>
+                仅显示静态内容，不运行脚本或加载外部资源。保存后可刷新。前后对照基于当前会话完整的编辑快照。
+              </p>
+            </WorkMenu>
           </div>
           {error ? (
             <div className="work-page-empty" role="alert">
@@ -198,7 +199,7 @@ export function WorkPagePreview({ view, initial, onSource, onChanges, onContinue
           ) : !disk ? (
             <div role="status">正在读取文件…</div>
           ) : (
-            <div className="work-frames" key={binding}>
+            <div className="work-frames" key={'frames:' + binding}>
               {both && baseline && (
                 <Sheet label={first ? '连续修改前' : '上次编辑前'} text={baseline} mobile />
               )}
@@ -206,7 +207,7 @@ export function WorkPagePreview({ view, initial, onSource, onChanges, onContinue
             </div>
           )}
           {both && disk && baseline && (
-            <details className="work-inline-diff" key={binding}>
+            <details className="work-inline-diff" key={'source:' + binding}>
               <summary>
                 <Icon name="changes" size={14} />
                 源码对照
@@ -215,11 +216,7 @@ export function WorkPagePreview({ view, initial, onSource, onChanges, onContinue
               <FileDelta before={baseline} after={disk.text} />
             </details>
           )}
-          <footer>
-            {prior?.reason && <div>{prior.reason}</div>}
-            静态预览仅显示内联内容，不运行脚本或加载外部资源。保存后可刷新。
-            {both ? '对照来自当前会话的源码快照。' : ''}
-          </footer>
+          {prior?.reason && <footer role="status">{prior.reason}</footer>}
         </>
       )}
     </section>

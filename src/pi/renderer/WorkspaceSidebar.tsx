@@ -924,14 +924,7 @@ export function WorkspaceSidebar({
         >
           <Icon name="sidebar" size={16} />
         </button>
-        <button
-          className="pi-icon-button"
-          aria-label="搜索会话"
-          title={hint('搜索会话', 'search')}
-          onClick={onSearch}
-        >
-          <Icon name="search" size={16} />
-        </button>
+
       </div>
       <div className="pa-brand"><FriendMark size={30} />Friend</div>
       {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
@@ -945,7 +938,7 @@ export function WorkspaceSidebar({
           <Icon name="plus" size={16} />
           <span className="pi-label">新建会话</span>
         </button>
-        <button className="pi-nav-button work-find" onClick={onSearch} title={hint('搜索会话','search')}>
+        <button className="pi-nav-button work-find" aria-label="搜索会话" onClick={onSearch} title={hint('搜索会话','search')}>
           <Icon name="search" size={16}/><span className="pi-label">搜索项目与会话</span>
         </button>
         {getAgentProfiles(snapshot.settings)
@@ -962,6 +955,12 @@ export function WorkspaceSidebar({
               <span className="pi-label">{item.name}</span>
             </button>
           ))}
+        <details className="work-secondary">
+          <summary title="插件、技能、定时与终端任务">
+            <Icon name="settings" size={16} />
+            更多工具
+            {!!snapshot.terminalTasks?.length && <small>{snapshot.terminalTasks.length} 个终端任务</small>}
+          </summary>
         <button className="pi-nav-button" aria-label="插件 · 技能" onClick={onResources}>
           <Icon name="skills" size={16} />
           <span className="pi-label">插件 · 技能</span>
@@ -971,6 +970,7 @@ export function WorkspaceSidebar({
           <span className="pi-label">定时</span>
         </button>
         <TerminalTasksOverview snapshot={snapshot} selectedId={selectedId} onSelect={select} />
+        </details>
         <div className="pi-section-title">
           <span>{archived ? '已归档' : flat ? '本地任务' : '本地项目'}</span>
           <div className="pi-sidebar-controls">

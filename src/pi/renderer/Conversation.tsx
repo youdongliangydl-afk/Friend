@@ -2109,6 +2109,7 @@ export function Conversation({
     return (
       <Fragment key={view.session.id + ':files:' + turnId}>
         <TurnFileSummary
+          compact={!!workReview}
           turn={turn}
           lookup={lookupDiff}
           openFile={onOpenFile}

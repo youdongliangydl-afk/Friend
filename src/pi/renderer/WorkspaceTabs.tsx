@@ -4,6 +4,7 @@ import { homeId, workspaceViews, tabTitle, workTab, type Deck, type WorkspaceTab
 import { Icon } from '../../renderer/Icons';
 import { changeTurns } from './workbench-diff-model';
 export function WorkspaceTabs({
+  compact,
   owner,
   deck,
   active,
@@ -14,6 +15,7 @@ export function WorkspaceTabs({
   move,
   pin,
 }: {
+  compact?: boolean;
   owner: string;
   deck: Deck;
   active: string;
@@ -82,7 +84,7 @@ export function WorkspaceTabs({
       <nav aria-label="已打开的工作台标签" className="friend-tabs" ref={bar}>
         {[workTab(owner), ...deck.tabs].map((t) => {
           const name = nameOfTab(t);
-          const full = t.selection?.path || t.selection?.url || name;
+          const full = t.selection?.path || t.selection?.url || t.selection?.previewPath || name;
           const revision = t.selection?.messageId;
           const files =
             views[t.sessionId]?.messages.filter((m) => m.applied && m.file === t.selection?.path) ?? [];
@@ -163,7 +165,7 @@ export function WorkspaceTabs({
                             : (workspaceViews.find(([tab]) => tab === t.selection?.tab)?.[2] ?? 'history')
                   }
                 />
-                <span>{name}</span>
+                <span>{compact && duplicate && (t.selection?.path || t.selection?.previewPath) ? full : name}</span>
                 {t.pinned && (
                   <span className="friend-pin-mark" aria-label="已固定" title="已固定">
                     <Icon name="pin" size={12} />
@@ -173,6 +175,7 @@ export function WorkspaceTabs({
               </button>
               {t.id !== homeId && (
                 <button
+                  data-tab-close
                   aria-label={'关闭标签 ' + name}
                   title={'关闭 ' + location}
                   onClick={() => close(t.id)}
@@ -196,6 +199,7 @@ export function WorkspaceTabs({
           <Icon name="pin" size={15} /> {menuTab?.pinned ? '取消固定' : '固定标签'}
         </button>
       </div>
+      {!compact && <>
       <button
         aria-label="添加标签页"
         title="添加标签页"
@@ -240,6 +244,7 @@ export function WorkspaceTabs({
           </button>
         ))}
       </div>
+      </>}
     </div>
   );
 }

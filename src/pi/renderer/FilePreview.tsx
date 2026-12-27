@@ -32,13 +32,11 @@ export function FilePreview({
   onMemoryChange,
   spot,
   issueLine,
-  previewPage,
   version,
   staleMatch,
 }: {
   spot?: FileSpot;
   issueLine?: number;
-  previewPage?: () => void;
   version?: string;
   staleMatch?: boolean;
   location?: ReactNode;
@@ -125,7 +123,6 @@ export function FilePreview({
     <>
       <div className="file-reading-tools">
         {location}
-        {previewPage && <button title="静态预览 HTML" aria-label="静态预览 HTML" onClick={previewPage}><Icon name="eye" size={16} /> 预览</button>}
         <span role="status">{notice}</span>
         {rich && (
           <div role="group" aria-label="阅读方式">

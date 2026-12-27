@@ -7,13 +7,14 @@ import './turn-file-summary.css';
 
 type Props = {
   turn: ChangeTurn;
+  compact?: boolean;
   lookup: (message: Message) => DiffResult | undefined;
   openFile: (path: string, id: string) => void;
   openChanges?: (turnId: string) => void;
   rewind?: () => void;
 };
 
-export function TurnFileSummary({ turn, lookup, openFile, openChanges, rewind }: Props) {
+export function TurnFileSummary({ compact, turn, lookup, openFile, openChanges, rewind }: Props) {
   const [filesOpen, setFilesOpen] = useState(false);
   const [query, setQuery] = useState('');
   const files = changedFiles(turn.changes);
@@ -44,14 +45,14 @@ export function TurnFileSummary({ turn, lookup, openFile, openChanges, rewind }:
         {multipleVersions && <small className="pi-turn-file-count">{turn.changes.length} 次写入累计</small>}
         <div className="pi-turn-file-actions">
           <button aria-expanded={filesOpen} onClick={() => setFilesOpen((open) => !open)}>
-            查看文件 <span aria-hidden="true">{filesOpen ? '⌃' : '⌄'}</span>
+            {compact ? (filesOpen ? '收起详情' : '变更详情') : '查看文件'} <span aria-hidden="true">{filesOpen ? '⌃' : '⌄'}</span>
           </button>
-          {rewind && (
+          {rewind && (!compact || filesOpen) && (
             <button title="预览从此轮回退会话及文件" onClick={rewind}>
               从此轮回退
             </button>
           )}
-          {openChanges && (
+          {openChanges && (!compact || filesOpen) && (
             <button title="查看本轮文件变更" onClick={() => openChanges(turn.id)}>
               变更 <span aria-hidden="true">›</span>
             </button>

@@ -85,3 +85,16 @@ test('moving tabs preserves the active identity and the most recently visited ta
   assert.equal(currentTab(closeTab(moved, second.id), 'a').id, first.id);
   assert.equal(reorderTab(moved, first.id, 'unknown'), moved);
 });
+
+test('opening a diagnostic reuses the current file tab, updates the line and retains pinned versions', () => {
+  const doc = workTab('a', { tab: 'files', path: 'src/a.ts' });
+  const snapshot = workTab('a', { tab: 'files', path: 'src/a.ts', messageId: 'version' });
+  const pinned = toggleFilePin(visitTab(emptyDeck, doc), doc.id);
+  const deck = visitTab(visitTab(pinned, snapshot), workTab('a', { tab: 'files', path: 'src/a.ts', line: 18 }));
+  assert.equal(deck.tabs.length, 2);
+  assert.equal(currentTab(deck, 'a').selection?.line, 18);
+  assert.equal(currentTab(deck, 'a').pinned, true);
+  assert.equal(deck.tabs[1], snapshot);
+  assert.equal(currentTab(visitTab(deck, doc), 'a').selection?.line, undefined);
+  assert.equal(currentTab(pinned, 'a').selection?.line, undefined);
+});
