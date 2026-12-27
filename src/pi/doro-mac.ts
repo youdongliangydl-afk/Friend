@@ -1,3 +1,4 @@
+import { FreefallConsent, allowedDesktopAction, namedApplication, freefallStatus, freefallRevision, requireFreefall, safeDesktopControl } from './freefall';
 import { randomInt } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { DoroFolder } from './doro-folder';
@@ -51,7 +52,7 @@ type Control = {
   frontmost?: boolean;
   foregroundIdentity?: boolean;
   bounds?: { width: number; height: number };
-  elements: { id: string; canPress?: boolean; canSet?: boolean }[];
+  elements: { id: string; canPress?: boolean; canSet?: boolean; label?: string; x?: number; y?: number }[];
 };
 type ForegroundTarget = {
   request: string;
@@ -81,6 +82,7 @@ function foregroundIssue(result: Record<string, unknown>): ForegroundIssue | und
 }
 
 export class DoroMac {
+  readonly freefall: FreefallConsent;
   private busy?: AbortController;
   private foreground?: ForegroundTarget & { marker: number };
   private waiting?: ForegroundTarget & { resuming?: boolean };
@@ -108,6 +110,7 @@ export class DoroMac {
     triggerHost?: TriggerHost,
     private changed?: (owner: string) => void,
   ) {
+    this.freefall = new FreefallConsent(now, owner => this.changed?.(owner));
     if (triggerHost) this.triggers = new DoroTriggers(db, triggerHost);
     this.db.exec('CREATE TABLE IF NOT EXISTS doro_mac(owner TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT');
     this.db.exec(`CREATE TABLE IF NOT EXISTS mac_foreground_activity(
@@ -203,6 +206,7 @@ export class DoroMac {
     this.foreground = undefined;
     session?.controller.abort();
     if (record && session) this.noteForeground(session, issue ? 'blocked' : 'released', issue);
+    if (session && issue) this.freefall.end(session.request);
   }
   private expireWhenInvalid(session: ForegroundTarget) {
     // Host failures can invalidate a turn before its settled event is emitted.
@@ -221,6 +225,10 @@ export class DoroMac {
   private yieldToUser() {
     const session = this.foreground;
     if (!session) return;
+    if (this.freefall.active(session.request)) {
+      this.freefall.end(session.request);
+      return;
+    }
     this.endForeground(undefined, false);
     this.busy?.abort();
     this.lease = undefined;
@@ -370,6 +378,7 @@ export class DoroMac {
     }
   }
   releaseRequest(request: string, issue?: ForegroundIssue) {
+    this.freefall.end(request);
     if (this.waiting?.request === request) this.clearWaiting(issue);
     if (this.foreground?.request === request) {
       this.endForeground(issue);
@@ -390,6 +399,7 @@ export class DoroMac {
     if (matches) this.releaseRequest(session.request, 'stopped');
   }
   cancel() {
+    this.freefall.end();
     this.clearWaiting('stopped');
     this.endForeground('stopped');
     this.lease = undefined;
@@ -440,6 +450,8 @@ export class DoroMac {
       !this.allowed(a.ownerId) ||
       ![
         'read',
+        'freefallAllow',
+        'freefallStop',
         'access',
         'halt',
         'save',
@@ -455,6 +467,11 @@ export class DoroMac {
       throw Error('请重新打开个人助理设置。');
     const owner = a.ownerId;
     const state = this.get(owner);
+    if (a.action === 'freefallStop' || a.action === 'freefallAllow') {
+      this.freefall.answer(owner, a.token ?? '', a.action);
+      // A stop never relaunches a native helper or changes voice settings.
+      return { ...state, accessibility: false, screenCapture: false };
+    }
     const revision = this.revision;
     if (a.action === 'shareDesktop' || a.action === 'unshareDesktop') {
       if (a.action === 'shareDesktop' && (state.paused || state.policy.control !== 'interact'))
@@ -536,6 +553,7 @@ export class DoroMac {
       lastArrival: folder.lastEvent,
       triggers: this.triggerViews(owner),
       chatSignals: this.chatSignals(owner),
+      freefallReady: freefallStatus(status),
       virtualPointer: status.virtualPointer === true,
       accessibility: status.accessibility === true,
       inputMonitoring: status.inputMonitoring === true,
@@ -603,6 +621,97 @@ export class DoroMac {
       });
     return this.polling;
   }
+  // This wrapper is the single Personal entry. The subordinate Work entry
+  // calls the background-only API with delegated=true and cannot acquire it.
+  async personal(
+    owner: string, request: string, text: string, voice: boolean, name: string, args: Record<string, unknown>,
+    signal: AbortSignal, valid: () => boolean, binding: { matterId?: string; taskId?: string },
+  ) {
+    if (this.freefall.stopped(request)) throw Error('本轮电脑操作已停止，请先核实结果，不要重复。');
+    allowedDesktopAction(text, name, args);
+    const state = this.get(owner);
+    if (!valid() || !this.allowed(owner) || state.paused || state.policy.control === 'off')
+      throw Error('电脑操作未授权或已暂停，请本人检查设置。');
+    const enabled = state.policy.foreground && state.policy.control === 'interact';
+    if ((voice || /freefall|前台操作|操控电脑|控制电脑/iu.test(text)) && !enabled)
+      throw Error('请本人在设置的助理工具中开启 Freefall 前台操作。');
+    if (name === 'mac_apps') {
+      if (typeof args.query !== 'string' || !args.query.trim() || !text.toLowerCase().includes(args.query.toLowerCase()))
+        throw Error('仅可查找本轮明确点名的应用，请使用原文中的名称。');
+      const listed = await this.call(owner, request, name, args, signal, valid, false, binding) as { apps?: Record<string,unknown>[] };
+      return { apps: listed.apps?.filter(item => namedApplication(text, String(item.bundleId), String(item.name))) ?? [] };
+    }
+    if (!enabled || name === 'mac_cross_read')
+      return this.call(owner, request, name, args, signal, valid, false, binding);
+
+    const epoch = this.revision;
+    const current = () => epoch === this.revision && valid() && this.allowed(owner);
+    if (this.foregroundActivity(owner, request)?.state === 'blocked')
+      throw Error('上次投递结果待核对，已停止本次操作。请勿重放。');
+    const existing = this.freefall.view(owner);
+    const shortcut = typeof args.app === 'string' && Object.hasOwn(appIds, args.app) ? appIds[args.app as keyof typeof appIds] : undefined;
+    const bundle = shortcut ?? args.bundleId ?? existing?.bundle;
+    if (typeof bundle !== 'string' || (!existing && !['mac_inspect','mac_focus'].includes(name)))
+      throw Error('请先按本轮点名的应用使用 mac_inspect 和准确 bundleId 核对目标。');
+    if (!existing && !shortcut && name === 'mac_inspect' && !args.bundleId)
+      throw Error('需要先确认本次目标应用。');
+    checkMacAction(state.policy, false, 'mac_focus', { bundleId: bundle });
+    let app = existing?.app;
+    let target: { pid: number; window: string; title?: string } | undefined;
+    if (!existing) {
+      const status = await this.ax('status', {}, signal);
+      requireFreefall(status);
+      if (!current()) throw Error('授权已变化，操作已停止。');
+      const apps = await this.ax('apps', { query: bundle }, signal);
+      const matches = Array.isArray(apps.apps) ? apps.apps.filter(item => item.bundleId === bundle) : [];
+      if (matches.length !== 1 || typeof matches[0].name !== 'string' || !namedApplication(text, bundle, matches[0].name))
+        throw Error('应用与本轮点名目标不一致，或目标不唯一，请本人确认。');
+      app = matches[0].name as string;
+      if (matches[0].running) {
+        const pid = matches[0].pid;
+        if (!Number.isSafeInteger(pid) || pid <= 0 || !current()) throw Error('当前应用已变化。');
+        const preview = await this.ax('freefallTarget', { pid, bundleId: bundle }, signal);
+        if (preview.pid !== pid || preview.bundleId !== bundle || typeof preview.window !== 'string' || !preview.window)
+          throw Error('无法确认应用和窗口，未读取控件。');
+        target = { pid, window: preview.window, title: typeof preview.title === 'string' ? preview.title.slice(0, 120) : undefined };
+      } else if (name !== 'mac_focus' || !/启动|打开|运行|launch|open/iu.test(text)) {
+        throw Error('目标应用未运行。请先打开目标窗口，或明确要求启动该应用。');
+      }
+    }
+    if (!current() || !app) throw Error('授权已变化，操作已停止。');
+    const consent = await this.freefall.authorize(owner, request, bundle, app, signal, current, target);
+    if (!existing) consent.addEventListener('abort', () => this.releaseRequest(request, 'stopped'), { once: true });
+    const combined = AbortSignal.any([signal, consent]);
+    try {
+      if (name === 'mac_input' || name === 'mac_press' || name === 'mac_insert' || name === 'mac_screenshot')
+        this.freefall.bind(request, bundle, args.pid, args.window);
+      if (name === 'mac_input' && ['click', 'doubleClick', 'rightClick'].includes(String(args.action))) {
+        const hits = this.target?.elements.filter(e => e.x === args.x && e.y === args.y && e.canPress);
+        if (!hits || hits.length !== 1 || !safeDesktopControl(hits[0].label, text))
+          throw Error('无法安全核实当前按钮，或该操作需要本人确认。请不要盲点。');
+      }
+      if (name === 'mac_press') {
+        const button = this.target?.elements.find(e => e.id === args.element);
+        if (!button?.canPress || !safeDesktopControl(button.label, text))
+          throw Error('这项操作需要本人核对。');
+        name = 'mac_input';
+        args = { pid: args.pid, window: args.window, action: 'click', x: button.x, y: button.y };
+      }
+      const result = await this.call(owner, request, name, args, combined,
+        () => !consent.aborted && current(), false, binding) as Record<string, unknown>;
+      combined.throwIfAborted();
+      if (name === 'mac_inspect') {
+        if (result.bundleId !== bundle || result.foregroundIdentity !== true) throw Error('窗口身份无法核实，已停止。');
+        this.freefall.bind(request, bundle, result.pid, result.window);
+        const { windows: _otherWindows, ...selected } = result;
+        return { ...selected, freefall: 'native', inputMode: this.foreground ? 'foreground' : 'needsForeground' };
+      }
+      return result;
+    } catch (error) {
+      this.freefall.end(request);
+      throw error;
+    }
+  }
   async call(
     owner: string,
     request: string,
@@ -615,6 +724,7 @@ export class DoroMac {
   ) {
     if (!request || !this.allowed(owner) || !valid())
       throw Error(delegated ? '当前会话没有有效的本机操作授权。' : '电脑操作只接受当前个人助理主对话。');
+    if (delegated && this.freefall.view(owner)) throw Error('个人助理正在操作已确认的目标，请勿切换。');
     if (delegated && (!this.shared(owner) || !name.startsWith('mac_')))
       throw Error('本会话未获本机操作权限。');
     if (this.waiting && !this.waiting.valid()) this.clearWaiting('stopped');
@@ -740,15 +850,19 @@ export class DoroMac {
               bundleId: this.selection.bundleId, valid, matterId: binding?.matterId, taskId: binding?.taskId }, actionSignal);
           };
           const active = this.foreground;
+          const control = this.freefall.active(request) && ['click','rightClick','doubleClick'].includes(String(input.action))
+            ? previous.elements.find(e => e.x === input.x && e.y === input.y && e.canPress)?.id : undefined;
+          if (this.freefall.active(request) && !canUseForeground)
+            throw Error('前台授权已失效，请核对目标后重新发起。');
           if (active && (!canUseForeground || active.pid !== input.pid || active.window !== input.window))
             throw Error('前台目标已变化，已停止操作。');
           if (!active && (input.action === 'bringToFront' || input.action === 'shortcut' ||
-                          (canUseForeground && previous.frontmost))) {
+                          (canUseForeground && (previous.frontmost || this.freefall.active(request))))) {
             receipt = await prepare();
           } else {
             if (input.action === 'bringToFront') throw Error('目标已在前台，请重新核对窗口。');
             const applied = active
-              ? await this.ax('foregroundInput', { ...input, marker: active.marker, bundleId: active.bundleId }, actionSignal)
+              ? await this.ax('foregroundInput', { ...input, marker: active.marker, bundleId: active.bundleId, freefall: freefallRevision, ...(control && { control }) }, actionSignal)
               : await this.ax('input', input, actionSignal);
             if (active && this.foreground === active && applied.interrupted === true) this.yieldToUser();
             const issue = foregroundIssue(applied);
@@ -761,6 +875,9 @@ export class DoroMac {
               // Native code confirms the background API was absent before any event was posted.
               receipt = await prepare();
             } else {
+              if (active && this.freefall.active(request) && (applied.freefall !== freefallRevision ||
+                  applied.route !== 'freefall' || applied.dryRun !== false || !Number.isSafeInteger(applied.events) || Number(applied.events) < 1))
+                throw Error('没有收到 Freefall 实际投递回执。可能处于预演或连接已断开，请核实结果，禁止重放。');
               if (applied.ok !== true) throw Error('操作未确认，请先重新观察窗口，禁止重放。');
               receipt = {
                 ok: true,
@@ -792,9 +909,14 @@ export class DoroMac {
         if (selection && !selection.pid) throw Error('请重新选择目标应用。');
         if (checked.window !== undefined && (!selection || !this.windows.has(String(checked.window))))
           throw Error('请先读取目标应用窗口列表。');
+        const pinned = this.freefall.window(request);
+        if (pinned && (!selection || selection.pid !== pinned.pid || (checked.window && checked.window !== pinned.window)))
+          throw Error('授权窗口已变化，未读取其他窗口。');
         const snapshot = await this.ax(
           'inspect',
-          selection ? { pid: selection.pid, bundleId: selection.bundleId, ...checked } : {},
+          selection ? { pid: selection.pid, bundleId: selection.bundleId, ...checked,
+            ...(this.freefall.active(request) && { singleWindow: true }),
+            ...(pinned && { window: pinned.window }) } : {},
           actionSignal,
         );
         guard();
@@ -825,7 +947,7 @@ export class DoroMac {
           pid: snapshot.pid,
           window: snapshot.window,
           bounds: snapshot.bounds as Control['bounds'],
-          elements: snapshot.elements.map(({ id, canPress, canSet }) => ({ id, canPress, canSet })),
+          elements: snapshot.elements.map(({ id, canPress, canSet, label, x, y }) => ({ id, canPress, canSet, label, x, y })),
         };
         if (state.sharedDesktop) this.lease = { request, valid, at: this.now() };
         receipt = canUseForeground && selection && snapshot.foregroundIdentity !== false

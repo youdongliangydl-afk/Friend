@@ -396,19 +396,19 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
       </header>
       <p className="doro-mac-intro">
         {policy?.foreground
-          ? '个人助理优先在后台操作。需要前台时会切换到目标窗口，你一动键鼠就会让出前台，后台任务继续。'
+          ? '只在个人助理主对话中发起。请点名应用和要做的动作，例如“在计算器中点击数字 3”。'
           : state?.virtualPointer === false
             ? '当前环境支持后台窗口控件。需要鼠标时，可授权个人助理使用前台。'
             : '个人助理使用虚拟鼠标操作后台窗口。你切回目标应用时，个人助理会停止后台操作。'}
       </p>
 
-      {state && (accessNeeded || screenAccessNeeded || inputAccessNeeded) && (
+      {state && (accessNeeded || screenAccessNeeded || inputAccessNeeded || !state.freefallReady || state.inputPosting === false) && (
         <button className="pi-button" type="button" onClick={() => void run('read')} disabled={busy}>
           <Icon name="refresh" size={15} />
           刷新权限
         </button>
       )}
-      {state && (accessNeeded || screenAccessNeeded || inputAccessNeeded) && (
+      {state && (accessNeeded || screenAccessNeeded || inputAccessNeeded || !state.freefallReady || state.inputPosting === false) && (
         <button className="pi-button" type="button" onClick={() => void run('reveal')} disabled={busy}>
           在访达中显示授权应用
         </button>
@@ -456,13 +456,15 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
               </div>
             )}
             <Row
-              title="需要时自动使用前台"
-              description="同时开启窗口操作。仅限个人助理主对话。接管后连续空闲 30 秒，助理会核对窗口再继续。只检测键鼠活动，不记录按键内容。"
+              title="Freefall 前台操作"
+              description={state.freefallReady !== true ? '原生组件未就绪，请检查已安装的 Friend 版本并刷新权限。' :
+                state.inputPosting === false ? '事件投递未获准。请本人在系统设置中核对辅助功能权限。' :
+                '内置于 Friend Computer Use，同时开启窗口操作。主对话按次确认目标，最多两分钟。你一动键鼠即停止，不记录按键。'}
             >
               <Switch
-                label="需要时自动使用前台"
+                label="Freefall 前台操作"
                 checked={policy.foreground === true}
-                disabled={busy}
+                disabled={busy || (!policy.foreground && state.freefallReady !== true)}
                 onChange={() => save(policy.foreground ? { foreground: false } : { control: 'interact', foreground: true })}
               />
             </Row>
@@ -478,7 +480,7 @@ export function DoroMacSettings({ ownerId }: { ownerId: string }) {
                 </button>
               </div>
             )}
-            <Row title="当前窗口截图" description="仅发送给支持图片的对话模型。">
+            <Row title="当前窗口截图" description="本轮明确要求截图后，才会把目标窗口截图发送给支持图片的对话模型。">
               <Switch
                 label="当前窗口截图"
                 checked={policy.visual}

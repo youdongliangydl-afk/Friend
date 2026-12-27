@@ -105,6 +105,7 @@ import './friend-brand.css';
 import { DeliveryReader, DeliveryBodies, deliveryNumbers, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
 import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
+import { FreefallControls } from './FreefallControls';
 import { PersonalStatusStrip } from './PersonalStatusStrip';
 import { usePersonalSupply } from './useMatterSupply';
 import { matterBackground, personalMatterGroups } from './personal-matter-view';
@@ -118,6 +119,7 @@ import { PersonalProjectAccess } from './PersonalProjectAccess';
 import './personal-rail.css';
 import './personal-air.css';
 import './personal-evolution.css';
+import './freefall.css';
 import { WorkTools, WorkOutput } from './WorkTools';
 import { WorkPagePreview } from './WorkPagePreview';
 import { WorkIssuePanel } from './WorkIssuePanel';
@@ -2554,6 +2556,8 @@ function App() {
             <button type="button" aria-label="退出汇报定位" onClick={() => setReportLocation(undefined)}>×</button>
           </div>
         )}
+        {mainPersonal && snapshot?.freefallActivity &&
+          <FreefallControls key={snapshot.freefallActivity.token} ownerId={id} activity={snapshot.freefallActivity} />}
         <DeliveryReader reports={mainPersonal ? reports : undefined}
           readerRef={mainPersonal ? deliveryReader : undefined}
           voiceBar={mainPersonal && personalCall.active ? <VoiceBar call={personalCall} floating/> : undefined}

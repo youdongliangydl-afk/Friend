@@ -1,3 +1,4 @@
+import { desktopIntent, stopDesktopIntent, voiceDesktopTools } from './freefall';
 import { voiceStopsTask,voiceQuestion,voiceSensitive,voicePrefix,voiceTurnId,type VoiceReference } from './personal-voice-contract';
 import { PersonalContinuity, continuityWriteAllowed, type PersonalContinuityRequest } from './personal-continuity';
 import { verifyPersonalDelivery, verificationDocuments, type PersonalVerificationContext, type PersonalVerification } from './personal-verification';
@@ -2538,6 +2539,7 @@ export class Manager implements HostExtension {
     if (ownerId!==this.managerId || !voiceTurnId(requestId) || !utterance.startsWith(voicePrefix) ||
         !utterance.slice(voicePrefix.length).trim() || voiceSensitive(utterance) || this.host.stopping(ownerId))
       throw Error('本轮语音无法提交，请核对原对话。');
+    if (stopDesktopIntent(utterance)) this.mac.freefall.end();
     this.submitInput({type:'send',id:ownerId,requestId,text:utterance,mode:'followUp',personalChat:true,
       matterId:reference.matterId,taskId:reference.taskId,fileRef:reference.fileRef},false,undefined,undefined,closing);
   }
@@ -2553,6 +2555,7 @@ export class Manager implements HostExtension {
   }
   /** Only the owner can inject task context. The model never gets raw file-system credentials. */
   input(a: Send) {
+    if (a.id === this.managerId && a.personalChat && stopDesktopIntent(a.text)) this.mac.freefall.end();
     this.submitInput(a);
   }
   private projectCandidate(owner: Session, path: string, source: ProjectCandidate['source']): ProjectCandidate | undefined {
@@ -4689,6 +4692,8 @@ export class Manager implements HostExtension {
       const observations=['task_list','task_inspect','doro_today','doro_recall','project_progress','doro_task_template'];
       const actions=turn.requestId?['task_create','task_continue','personal_revise','task_reply','task_control']:
         ['task_inspect','task_review','task_continue','task_request','task_answer'];
+      if (turn.requestId && turn.project?.conversation && !turn.project.voiceClosing &&
+          voiceDesktopTools.has(name) && desktopIntent(input)) actions.push(name);
       if(!observations.includes(name) && (!actions.includes(name)||query||
           (turn.requestId&&(!input||voiceSensitive(input)))))throw Error('只能口头回答或澄清。操作需要核对，请勿代为授权。');
       if(name==='task_reply' && (!turn.project?.referenceMatterId ||
@@ -4775,6 +4780,18 @@ export class Manager implements HostExtension {
         (typeof args.to !== 'string' || !this.host.currentInput(s.id)?.includes(args.to))
       )
         throw Error('请用户在本次消息中明确提供收件地址。');
+      if (name.startsWith('mac_')) {
+        const { authored, project } = projectAuthority;
+        const entry = this.receivedOwnerEntry(s.id, request);
+        if (!authored || !project?.conversation || project.voiceClosing || project.requestId !== request ||
+            projectAuthority.approved || !entry || entry !== this.host.currentUserEntryId(s.id) ||
+            projectInputDigest(authored) !== project.inputDigest || this.host.catalog.internal(request, s.id))
+          throw Error('需要本人在个人助理主对话中明确提出本次操作，引用、后台任务或未结束的口述不能发起操作。');
+        const valid = () => this.host.currentRequestId(s.id) === request && this.host.currentUserEntryId(s.id) === entry &&
+          !this.host.stopping(s.id) && this.macDeliveryStamp(binding) === stamp;
+        return { macAction: name, result: await this.mac.personal(
+          s.id, request, authored, voice, name, args, signal, valid, binding) };
+      }
       return {
         macAction: name,
         result: await this.mac.call(

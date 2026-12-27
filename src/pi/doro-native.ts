@@ -93,6 +93,7 @@ export function nativeWindow(
     | 'input'
     | 'watchInput'
     | 'waitForIdle'
+    | 'freefallTarget'
     | 'startForeground'
     | 'foregroundInput'
     | 'inputAccess'

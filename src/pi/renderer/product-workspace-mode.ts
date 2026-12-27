@@ -136,6 +136,7 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
     !source.assistantId &&
     !source.continuity &&
     !source.personalRevisions &&
+    !source.freefallActivity &&
     !source.doroBrief &&
     !source.workExecutions?.length &&
     !source.tasks.length &&
@@ -148,6 +149,7 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
     assistantId: undefined,
     continuity: undefined,
     personalRevisions: undefined,
+    freefallActivity: undefined,
     doroBrief: undefined,
     tasks: [],
     matters: [],
@@ -193,7 +195,8 @@ export function scopeProductSnapshot(source: Snapshot | undefined, mode: Product
     !s.archived && !s.isChild && !s.parentId);
   if (sessions.length !== 1) {
     return { ...scoped, assistantId: undefined, doroBrief: undefined, workExecutions: undefined, continuity: undefined,
-      personalRevisions: undefined, sessions: [], tasks: [], matters: [], terminalTasks: [], chatSchedules: [] };
+      personalRevisions: undefined,
+    freefallActivity: undefined, sessions: [], tasks: [], matters: [], terminalTasks: [], chatSchedules: [] };
   }
   const privateIds = new Set(scoped.sessions.filter((s) => s.privateAssignmentHistory || s.projectDiagnosis)
     .map((s) => s.id));
