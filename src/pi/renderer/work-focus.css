@@ -422,3 +422,30 @@
     border-radius: 7px;
   }
 }
+
+.pi-content[data-work-studio] .wf-unconfirmed {
+  overflow: auto;
+  max-height: min(25vh, 166px);
+  padding: 6px 8px;
+  margin-bottom: 7px;
+  border-left: 2px solid var(--pi-warning);
+  font-size: 12px;
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+  summary {
+    color: var(--pi-warning);
+    cursor: pointer;
+  }
+  p {
+    margin: 5px 0;
+  }
+  code {
+    user-select: text;
+  }
+  button {
+    color: var(--pi-brand);
+    background: transparent;
+    cursor: pointer;
+    padding: 5px 7px;
+  }
+}

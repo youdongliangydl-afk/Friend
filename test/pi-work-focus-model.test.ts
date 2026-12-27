@@ -7,6 +7,7 @@ import {
   focusLines,
   dictatedLocation,
 } from '../src/pi/renderer/work-focus-model';
+import { workReceiptTracker } from '../src/pi/renderer/useWorkCall';
 import { checkEvidence } from '../src/pi/renderer/work-issue-model';
 import { changeTurns } from '../src/pi/renderer/workbench-diff-model';
 
@@ -127,4 +128,47 @@ test('a viewport refers only to a path and line from that diagnostic', () => {
   assert.equal(run({}).regionLocation, undefined);
   assert.equal(run({ file: point.path, line: { toString: null } }).regionLocation?.line, undefined);
   assert.deepEqual(run({ file: point.path, line: 9 }).regionLocation, point);
+});
+
+function delivery(turnId: string, requestId: string, status: 'queued' | 'received' | 'unknown') {
+  return { type: 'receipt' as const, sessionId: 'session', callId: 'call', turnId, requestId, status };
+}
+
+test('the current submission alone can progress from queued to received, without duplicates', () => {
+  const live = workReceiptTracker();
+  live.submit('one', 'adjust');
+  assert(live.accept(delivery('one', 'original', 'queued'))?.visible);
+  assert.equal(live.accept(delivery('one', 'substitute', 'received')), undefined);
+  assert.equal(live.accept(delivery('other', 'original', 'received')), undefined);
+  assert(live.accept(delivery('one', 'original', 'received'))?.visible);
+  assert.equal(live.accept(delivery('one', 'original', 'received')), undefined);
+  assert.equal(live.accept(delivery('one', 'original', 'queued')), undefined);
+});
+
+test('a new utterance or local lookup retires success even before an old receipt first arrives', () => {
+  const live = workReceiptTracker();
+  live.submit('one', 'adjust');
+  live.retire(true);
+  assert.equal(live.accept(delivery('one', 'original', 'queued')), undefined);
+  assert.equal(live.accept(delivery('one', 'original', 'received')), undefined);
+  assert.equal(live.accept(delivery('unbound', 'other', 'received')), undefined);
+  assert(live.accept(delivery('question', 'read-only', 'queued'))?.visible);
+  live.retire();
+  assert.equal(live.accept(delivery('question', 'read-only', 'received')), undefined);
+});
+
+test('older delivery uncertainty keeps its own attribution without disturbing another turn', () => {
+  const live = workReceiptTracker();
+  live.submit('one', 'first adjustment');
+  live.accept(delivery('one', 'original', 'queued'));
+  live.retire(true);
+  live.submit('two', 'newer adjustment');
+  const issue = live.accept(delivery('one', 'original', 'unknown'));
+  assert.deepEqual(issue, {
+    visible: false,
+    issue: { turnId: 'one', requestId: 'original', excerpt: 'first adjustment' },
+  });
+  assert.equal(live.accept(delivery('one', 'original', 'unknown')), undefined);
+  assert.equal(live.accept(delivery('one', 'original', 'received')), undefined);
+  assert(live.accept(delivery('two', 'new', 'received'))?.visible);
 });

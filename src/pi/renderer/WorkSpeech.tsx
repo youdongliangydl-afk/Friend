@@ -54,11 +54,7 @@ export function WorkSpeech({
     session.title;
   const paused = signal?.mode === 'muted' || signal?.mode === 'reconnect';
   const status =
-    receipt?.status === 'received'
-      ? '当前会话已收到'
-      : receipt?.status === 'unknown'
-        ? '未确认送达，请核对消息'
-        : undefined;
+    receipt?.status === 'received' && receipt.callId === call?.callId ? '当前会话已收到' : undefined;
   if (!call && !consent && !notice && !status) return null;
   if (checking && !local && !call && !notice && !consent) return null;
   return (
@@ -150,6 +146,29 @@ export function WorkSpeech({
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+// Outside the live call strip: a previous uncertain delivery is never
+// attributed to the local read-only action currently shown in the strip.
+export function WorkDeliveryWarnings({ model }: { model: WorkCall }) {
+  if (!model.unconfirmed.length) return null;
+  return (
+    <div className="wf-unconfirmed" role="status">
+      {model.unconfirmed.map((issue) => (
+        <details key={issue.requestId}>
+          <summary>
+            语音消息未确认送达 ·{' '}
+            {issue.excerpt ? '「' + issue.excerpt + '」' : '请求 ' + issue.requestId.slice(-8)}
+          </summary>
+          <p>请核对对话和待处理消息，避免重复发送。</p>
+          <code>{issue.requestId}</code>
+          <button type="button" onClick={() => model.dismissIssue(issue)}>
+            已核对
+          </button>
+        </details>
+      ))}
     </div>
   );
 }

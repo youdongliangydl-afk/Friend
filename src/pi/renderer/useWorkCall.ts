@@ -17,6 +17,61 @@ function targetOf({ sessionId, workspace, callId }: WorkVoiceTarget) {
 }
 const forget = (target: WorkVoiceTarget) => void send({ ...targetOf(target), op: 'close' }).catch(() => {});
 
+type Receipt = Notice<'receipt'>;
+type Unconfirmed = Pick<Receipt, 'requestId' | 'turnId'> & { excerpt?: string };
+
+// A receipt can follow the next utterance or the user's dismissal. Only
+// dispatch of an explicitly submitted review, or the first queue receipt
+// during a new dictation, can open a display window. A later status cannot.
+export function workReceiptTracker() {
+  const turns = new Map<string, { requestId?: string; status?: Receipt['status']; excerpt?: string }>();
+  const requests = new Map<string, string>();
+  let visible: string | undefined;
+  let dictating = false;
+
+  function retire(listening = false) {
+    visible = undefined;
+    dictating = listening;
+  }
+  return {
+    retire,
+    submit(turnId: string, text: string) {
+      retire();
+      turns.set(turnId, { excerpt: text.trim().slice(0, 80) });
+      visible = turnId;
+    },
+    accept(e: Receipt) {
+      const { requestId, turnId, status } = e;
+      if (!turnId || !requestId) return;
+      const owner = requests.get(requestId);
+      let turn = turns.get(turnId);
+      if ((owner && owner !== turnId) || (turn?.requestId && turn.requestId !== requestId)) return;
+      if (!turn) {
+        turn = {};
+        turns.set(turnId, turn);
+        // Questions go directly to the host, with no review event. Never
+        // match an unbound success to a partial transcript by its text.
+        if (dictating && status === 'queued') {
+          visible = turnId;
+          dictating = false;
+        }
+      }
+      if (
+        turn.status === status ||
+        turn.status === 'unknown' ||
+        (turn.status === 'received' && status === 'queued')
+      )
+        return;
+      turn.requestId = requestId;
+      turn.status = status;
+      requests.set(requestId, turnId);
+      if (status === 'unknown')
+        return { visible: visible === turnId, issue: { requestId, turnId, excerpt: turn.excerpt } };
+      if (visible === turnId) return { visible: true };
+    },
+  };
+}
+
 // Do not share a transcript, a draft, or an audio subscription across workspaces.
 // Only the host sends messages. The renderer projects receipts, never infers adoption.
 export function useWorkCall(session: Session | undefined, checking: boolean) {
@@ -27,7 +82,15 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
   const [call, connect] = useState<Call>();
   const [signal, show] = useState<Notice<'state'>>();
   const [review, update] = useState<Review>();
-  const [receipt, acknowledge] = useState<Notice<'receipt'>>();
+  const [receipt, acknowledge] = useState<Receipt>();
+  const [tracker] = useState(() => ({ current: workReceiptTracker() }));
+  // Keep uncertain deliveries independently of the live call banner. Only
+  // the original request owns them, even when the next utterance is local.
+  const [unconfirmed, warn] = useState<Unconfirmed[]>([]);
+  function retire(dictating = false) {
+    tracker.current.retire(dictating);
+    acknowledge(undefined);
+  }
   const [locate, navigate] = useState<Notice<'locate'>>();
   const [record, bind] = useState<string>();
   const checkId = checking ? record : undefined;
@@ -44,6 +107,8 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
 
   function clear() {
     active.current = undefined;
+    tracker.current = workReceiptTracker();
+    retire();
     connect(undefined);
     show(undefined);
     update(undefined);
@@ -53,7 +118,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
   useLayoutEffect(() => {
     clear();
     ask(undefined);
-    acknowledge(undefined);
+    warn([]);
     tell(undefined);
     navigate(undefined);
     if (!sessionId || !workspace) return;
@@ -68,6 +133,8 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
         return;
       switch (e.type) {
         case 'state':
+          if (e.mode === 'transcribing') retire(true);
+          else if (['starting', 'muted', 'offline', 'reconnect', 'ending'].includes(e.mode)) retire();
           if (e.mode === 'ended' || e.mode === 'error') {
             clear();
             if (!['已停止收音', '已挂断', '已放弃口述'].includes(e.label))
@@ -77,13 +144,22 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
         case 'review':
           update({ turnId: e.turnId, text: e.text });
           tell(undefined);
-          acknowledge(undefined);
+          retire();
           break;
-        case 'receipt':
-          acknowledge(e);
-          update((old) => (old?.turnId === e.turnId ? undefined : old));
+        case 'receipt': {
+          const result = tracker.current.accept(e);
+          if (result?.issue) {
+            const issue = result.issue;
+            warn((old) => [...old, issue]);
+          }
+          if (result?.visible) {
+            acknowledge(e.status === 'unknown' ? undefined : e);
+            update((old) => (old?.turnId === e.turnId ? undefined : old));
+          }
           break;
+        }
         case 'locate':
+          retire();
           if (e.checkId && selection.current === e.checkId) navigate(e);
           else tell('检查已变化，请重新定位。');
       }
@@ -98,6 +174,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
       if (document.hidden) leave();
     };
     const network = () => {
+      retire();
       const c = active.current;
       if (c) void send({ ...targetOf(c), op: navigator.onLine ? 'online' : 'offline' }).catch(leave);
     };
@@ -132,7 +209,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
     if (!consent || !sessionId || !workspace || active.current || (consent === 'locate' && !checkId)) return;
     ask(undefined);
     tell(undefined);
-    acknowledge(undefined);
+    retire();
     const c = { sessionId, workspace, scope: consent, callId: crypto.randomUUID(), since: Date.now() };
     active.current = c;
     connect(c);
@@ -150,6 +227,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
   async function action(op: Action) {
     const c = active.current;
     if (!c) return;
+    if (op === 'mute' || op === 'resume') retire();
     if (op === 'close') {
       clear();
       forget(c);
@@ -172,6 +250,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
     post(true);
     tell(undefined);
     const { turnId, text } = review;
+    if (submit) tracker.current.submit(turnId, text);
     try {
       await send(
         submit
@@ -180,7 +259,10 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
       );
       if (active.current === c) update((old) => (old?.turnId === turnId ? undefined : old));
     } catch {
-      if (active.current === c) tell('调整未得到确认，请核对当前要求和待处理消息。');
+      if (active.current === c) {
+        retire();
+        tell('调整未得到确认，请核对当前要求和待处理消息。');
+      }
     } finally {
       if (active.current === c) {
         lock.current = false;
@@ -195,6 +277,8 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
     consent,
     signal,
     receipt,
+    unconfirmed,
+    dismissIssue: (issue: Unconfirmed) => warn((old) => old.filter((item) => item !== issue)),
     locate,
     checkId,
     bind,
@@ -205,13 +289,14 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
     action,
     resolve,
     ask: (scope?: WorkVoiceScope) => {
+      retire();
       tell(undefined);
       ask(scope);
     },
     edit: (text: string) => update((old) => old && { ...old, text }),
     dismiss: () => {
       tell(undefined);
-      acknowledge(undefined);
+      retire();
     },
     back: () => navigate(undefined),
   };

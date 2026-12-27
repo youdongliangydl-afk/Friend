@@ -23,7 +23,7 @@ import { conversationChoices } from './conversation-excerpt';
 import { ConversationExcerpt } from './ConversationExcerpt';
 import type { MatterGroup } from './assistant-desk';
 import { type Act, isBusy, isManagedSession, nameOf, PendingRequests, SessionStatus } from './Conversation';
-import { WorkSpeech } from './WorkSpeech';
+import { WorkSpeech, WorkDeliveryWarnings } from './WorkSpeech';
 import type { FreefallActivity } from '../doro-mac-types';
 import type { WorkCall } from './useWorkCall';
 import { WorkUsage } from './WorkUsage';
@@ -1674,6 +1674,7 @@ export function Composer({
         }}
         onDrop={dropped}
       >
+        {workCall && <WorkDeliveryWarnings model={workCall} />}
         {workCall && <WorkSpeech model={workCall} context="chat"
           hasDraft={!!draft.trim() || !!attachments.length || !!messageQuote} />}
         {waitSelected && (
