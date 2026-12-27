@@ -1,4 +1,4 @@
-import { desktopIntent, stopDesktopIntent, voiceDesktopTools } from './freefall';
+import { desktopIntent, voiceDesktopTools } from './freefall';
 import { voiceStopsTask,voiceQuestion,voiceSensitive,voicePrefix,voiceTurnId,type VoiceReference } from './personal-voice-contract';
 import { PersonalContinuity, continuityWriteAllowed, type PersonalContinuityRequest } from './personal-continuity';
 import { verifyPersonalDelivery, verificationDocuments, type PersonalVerificationContext, type PersonalVerification } from './personal-verification';
@@ -2539,7 +2539,7 @@ export class Manager implements HostExtension {
     if (ownerId!==this.managerId || !voiceTurnId(requestId) || !utterance.startsWith(voicePrefix) ||
         !utterance.slice(voicePrefix.length).trim() || voiceSensitive(utterance) || this.host.stopping(ownerId))
       throw Error('本轮语音无法提交，请核对原对话。');
-    if (stopDesktopIntent(utterance)) this.mac.freefall.end();
+    if (this.mac.takeOverFreefall(ownerId, utterance)) return;
     this.submitInput({type:'send',id:ownerId,requestId,text:utterance,mode:'followUp',personalChat:true,
       matterId:reference.matterId,taskId:reference.taskId,fileRef:reference.fileRef},false,undefined,undefined,closing);
   }
@@ -2555,7 +2555,8 @@ export class Manager implements HostExtension {
   }
   /** Only the owner can inject task context. The model never gets raw file-system credentials. */
   input(a: Send) {
-    if (a.id === this.managerId && a.personalChat && stopDesktopIntent(a.text)) this.mac.freefall.end();
+    if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.attachments?.length &&
+        this.mac.takeOverFreefall(a.id, a.text)) return;
     this.submitInput(a);
   }
   private projectCandidate(owner: Session, path: string, source: ProjectCandidate['source']): ProjectCandidate | undefined {
@@ -4790,7 +4791,7 @@ export class Manager implements HostExtension {
         const valid = () => this.host.currentRequestId(s.id) === request && this.host.currentUserEntryId(s.id) === entry &&
           !this.host.stopping(s.id) && this.macDeliveryStamp(binding) === stamp;
         return { macAction: name, result: await this.mac.personal(
-          s.id, request, authored, voice, name, args, signal, valid, binding) };
+          s.id, request, authored, voice, name, args, signal, valid, binding, entry) };
       }
       return {
         macAction: name,

@@ -2,6 +2,10 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
+// A typed privacy result is distinct from stale targets, connection loss
+// and an ordinary user interruption. Never attach field values to it.
+enum ProtectedDesktopStep: Error { case privateInput }
+
 enum ForegroundError: LocalizedError {
     case permission, changed, interrupted, expired, invalid, locked
     var errorDescription: String? {
@@ -99,12 +103,14 @@ final class ForegroundInput {
         self.validateControl = validateControl
         marker = id
         tap = UserInputTap(marker: id)
+        if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
         guard ForegroundSafety.available else { throw ForegroundError.permission }
         guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
         guard tap.start() else { throw ForegroundError.permission }
     }
 
     func check() throws {
+        if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
         guard ForegroundSafety.available else { throw ForegroundError.permission }
         guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
         RunLoop.current.run(until: Date().addingTimeInterval(0.001))

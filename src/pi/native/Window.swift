@@ -230,7 +230,7 @@ private func targetApp(expectedPid: pid_t?) throws -> TargetApp {
     }
     let name = app.localizedName ?? bid
     guard allowsComputerApp(bid), !isBlockedApp(bundleId: bid, name: name, url: app.bundleURL) else {
-        throw fail("当前应用属于受保护或敏感界面")
+        throw ProtectedDesktopStep.privateInput
     }
     return TargetApp(pid: pid, bundleId: bid, name: name)
 }
@@ -293,38 +293,40 @@ private func ensureNoSheet(appEl: AXUIElement) throws {
             let wr = axString(w, attrRole) ?? ""
             let ws = axString(w, attrSubrole) ?? ""
             if isSheetLike(wr, ws) {
-                throw fail("已屏蔽对话框或表单窗口")
+                throw ProtectedDesktopStep.privateInput
             }
         }
     }
 }
 
-private func validateWindow(_ win: AXUIElement, appPid: pid_t) throws -> WindowInfo {
+private func validateWindow(_ win: AXUIElement, appPid: pid_t, metadataOnly: Bool = false) throws -> WindowInfo {
     let role = axString(win, attrRole) ?? ""
     let subrole = axString(win, attrSubrole) ?? ""
     if isSheetLike(role, subrole) || role != "AXWindow" {
-        throw fail("已屏蔽对话框或表单窗口")
+        throw ProtectedDesktopStep.privateInput
     }
     if subrole != "AXStandardWindow" && subrole != "AXDesktopWindow" && !subrole.isEmpty {
-        throw fail("已屏蔽对话框或表单窗口")
+        throw ProtectedDesktopStep.privateInput
     }
     if axBool(win, "AXMinimized") == true { throw fail("目标窗口已最小化，已暂停操作。") }
     if axBool(win, attrHidden) == true || axBool(win, attrModal) == true {
-        throw fail("已屏蔽对话框或表单窗口")
+        throw ProtectedDesktopStep.privateInput
     }
-    for child in axChildren(win) {
-        if axBool(child, attrHidden) == true { continue }
-        let cr = axString(child, attrRole) ?? ""
-        let csr = axString(child, attrSubrole) ?? ""
-        if isSheetLike(cr, csr) {
-            throw fail("已屏蔽对话框或表单窗口")
+    if !metadataOnly {
+        for child in axChildren(win) {
+            if axBool(child, attrHidden) == true { continue }
+            let cr = axString(child, attrRole) ?? ""
+            let csr = axString(child, attrSubrole) ?? ""
+            if isSheetLike(cr, csr) {
+                throw ProtectedDesktopStep.privateInput
+            }
         }
     }
     let title = axString(win, attrTitle) ?? ""
     let titleLower = title.lowercased()
     let blockedTitles = ["loginwindow", "登录窗口", "锁屏", "screen locked"]
     if blockedTitles.contains(where: { titleLower.contains($0) }) {
-        throw fail("已屏蔽登录或锁屏界面")
+        throw ProtectedDesktopStep.privateInput
     }
     let pos = axPoint(win, attrPosition) ?? .zero
     let size = axSize(win, attrSize) ?? .zero
@@ -333,7 +335,7 @@ private func validateWindow(_ win: AXUIElement, appPid: pid_t) throws -> WindowI
     return WindowInfo(element: win, title: title, fingerprint: fp, number: number)
 }
 
-private func focusedWindow(appPid: pid_t, requireNoSheet: Bool = true) throws -> WindowInfo {
+private func focusedWindow(appPid: pid_t, requireNoSheet: Bool = true, metadataOnly: Bool = false) throws -> WindowInfo {
     let appEl = AXUIElementCreateApplication(appPid)
     _ = AXUIElementSetMessagingTimeout(appEl, 1.5)
     guard let raw = axCopy(appEl, attrFocusedWindow) ?? axCopy(appEl, "AXMainWindow") else {
@@ -341,7 +343,7 @@ private func focusedWindow(appPid: pid_t, requireNoSheet: Bool = true) throws ->
     }
     let win = axElement(raw)
     _ = AXUIElementSetMessagingTimeout(win, 1.5)
-    let info = try validateWindow(win, appPid: appPid)
+    let info = try validateWindow(win, appPid: appPid, metadataOnly: metadataOnly)
     if requireNoSheet { try ensureNoSheet(appEl: appEl) }
     return info
 }
@@ -357,9 +359,12 @@ private func matchingWindow(appPid: pid_t, windowFp: String) throws -> WindowInf
     var found: WindowInfo?
     for w in wins {
         _ = AXUIElementSetMessagingTimeout(w, 1.5)
-        guard let info = try? validateWindow(w, appPid: appPid), info.fingerprint == windowFp else { continue }
+        guard let info = try? validateWindow(w, appPid: appPid, metadataOnly: true),
+              info.fingerprint == windowFp else { continue }
         if found != nil { throw fail("窗口标识不唯一") }
-        found = info
+        let target = try validateWindow(w, appPid: appPid)
+        guard target.fingerprint == windowFp else { throw fail("窗口指纹不匹配") }
+        found = target
     }
     guard let win = found else { throw fail("窗口指纹不匹配") }
     return win
@@ -425,7 +430,7 @@ private func validateForegroundControl(_ element: AXUIElement, _ window: AXUIEle
         guard let role = axString(item, attrRole) else { throw ForegroundError.changed }
         let subrole = axString(item, attrSubrole) ?? ""
         guard !isSheetLike(role, subrole), !isSecureElement(item, role: role, subrole: subrole)
-        else { throw fail("已屏蔽安全输入区域或对话框") }
+        else { throw ProtectedDesktopStep.privateInput }
         if pressableRoles.contains(role) {
             let labels = [attrTitle, attrDescription, attrValue].compactMap { axString(item, $0) }
             guard isPressAllowed(role: role, candidates: labels, identifier: axString(item, attrIdentifier) ?? "")
@@ -605,7 +610,7 @@ private func collectElements(win: AXUIElement, bundleId: String, pid: pid_t, win
 
 private func resolveElement(collected: CollectResult, id: String) throws -> ElementRecord {
     if collected.blocked {
-        throw fail("已屏蔽对话框或表单窗口")
+        throw ProtectedDesktopStep.privateInput
     }
     if collected.timedOut {
         throw fail("界面元素读取超时")
@@ -647,6 +652,8 @@ private func optionalString(_ dict: [String: Any], _ key: String) throws -> Stri
     return s
 }
 
+// One request per helper. A post is irrevocable even if final validation fails.
+private var freefallPosted = false
 private var bridge:FriendBridge?
 private var monitorStdin = false
 private func checkHost() throws {
@@ -731,7 +738,17 @@ private func handleInspect(_ req: Request) throws -> [String: Any] {
     let multiWindow = req.pid != nil && requestedBundle != nil
     let win: WindowInfo
     let exactTitle = req.input["exactTitle"] as? String
-    if req.input["exactTitle"] != nil {
+    let singleWindow = req.input["singleWindow"] as? Bool == true
+    if singleWindow {
+        // Do not search other windows (or traverse any controls) to recover
+        // from a changed target. Only the original focused window is eligible.
+        let current = try focusedWindow(appPid: front.pid, metadataOnly: true)
+        guard multiWindow, exactTitle == nil, current.number != nil,
+              req.window == nil || current.fingerprint == req.window else { throw ForegroundError.changed }
+        try guardPrivateFocus(front.pid)
+        win = try validateWindow(current.element, appPid: front.pid)
+        guard current.fingerprint == win.fingerprint else { throw ForegroundError.changed }
+    } else if req.input["exactTitle"] != nil {
         guard multiWindow, let title = exactTitle, req.window == nil else {throw fail("缺少目标窗口")}
         win = try exactWindow(pid: front.pid, title:title)
     } else if let token = req.window, !token.isEmpty {
@@ -739,10 +756,18 @@ private func handleInspect(_ req: Request) throws -> [String: Any] {
     } else {
         win = try focusedWindow(appPid: front.pid, requireNoSheet: !multiWindow)
     }
+    if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
     let collected = collectElements(win: win.element, bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint)
-    if collected.blocked { throw fail("已屏蔽对话框或表单窗口") }
+    if collected.blocked { throw ProtectedDesktopStep.privateInput }
     if collected.timedOut { throw fail("界面元素读取超时") }
-    try ensureContext(expectedPid:front.pid,windowFp:win.fingerprint)
+    if singleWindow {
+        try checkHost()
+        let current = try focusedWindow(appPid: front.pid, metadataOnly: true)
+        guard current.fingerprint == win.fingerprint, CFEqual(current.element, win.element) else { throw ForegroundError.changed }
+        try guardPrivateFocus(front.pid)
+    } else {
+        try ensureContext(expectedPid:front.pid,windowFp:win.fingerprint)
+    }
     let winPos = axPoint(win.element, attrPosition) ?? .zero
     let winSize = axSize(win.element, attrSize) ?? .zero
     let elements: [[String: Any]] = collected.elements.map { rec in
@@ -812,7 +837,7 @@ private func requireBackground(_ pid: pid_t) throws {
 func pressAtPoint(_ item: AXUIElement, window: AXUIElement, pid: pid_t, validate: () throws -> Void) throws -> Bool {
     let role = axString(item, attrRole) ?? ""
     let subrole = axString(item, attrSubrole) ?? ""
-    guard !isSecureElement(item, role: role, subrole: subrole) else { throw fail("已屏蔽安全输入区域") }
+    guard !isSecureElement(item, role: role, subrole: subrole) else { throw ProtectedDesktopStep.privateInput }
     guard pressableRoles.contains(role), axActions(item).contains("AXPress") else { return false }
     let app = try targetApp(expectedPid: pid)
     let current = try verifiedWindow(window, appPid: pid)
@@ -832,6 +857,7 @@ private func handlePress(_ req: Request) throws -> [String: Any] {
     guard let pid = req.pid else { throw fail("缺少进程标识") }
     let front = try targetApp(expectedPid: pid)
     let win = try resolveWindow(appPid: front.pid, windowFp: windowFp)
+    if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
     let collected = collectElements(win: win.element, bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint)
     let rec = try resolveElement(collected: collected, id: elementId)
     guard rec.canPress else { throw fail("该控件不允许按下") }
@@ -943,6 +969,7 @@ private func handleSetText(_ req: Request) throws -> [String: Any] {
     guard let pid = req.pid else { throw fail("缺少进程标识") }
     let front = try targetApp(expectedPid: pid)
     let win = try resolveWindow(appPid: front.pid, windowFp: windowFp)
+    if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
     let collected = collectElements(win: win.element, bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint)
     let rec = try resolveElement(collected: collected, id: elementId)
 
@@ -1023,14 +1050,38 @@ private func handleSetText(_ req: Request) throws -> [String: Any] {
     throw fail("仅支持可验证的文本区域。")
 }
 
+// Inspect only protection metadata. Do not read the AX value or the control tree.
+private func guardPrivateFocus(_ pid: pid_t) throws {
+    if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
+    let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier?.lowercased() ?? ""
+    if ["com.apple.securityagent", "com.apple.authorizationhost", "com.apple.loginwindow",
+        "com.apple.passwords", "com.apple.keychainaccess"].contains(front) {
+        throw ProtectedDesktopStep.privateInput
+    }
+    let app = AXUIElementCreateApplication(pid)
+    if let raw = axCopy(app, "AXFocusedUIElement"), CFGetTypeID(raw) == AXUIElementGetTypeID() {
+        let field = axElement(raw)
+        let role = axString(field, attrRole) ?? "", subrole = axString(field, attrSubrole) ?? ""
+        if isSheetLike(role, subrole) || isSecureElement(field, role: role, subrole: subrole) {
+            throw ProtectedDesktopStep.privateInput
+        }
+    }
+}
+
 private func foregroundTarget(_ req: Request) throws -> (TargetApp, WindowInfo) {
     guard ForegroundSafety.available else { throw ForegroundError.permission }
+    if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
     guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
     guard let pid = req.pid, let token = req.window, let bundleId = req.input["bundleId"] as? String,
-          let app = try? targetApp(expectedPid: pid), app.bundleId == bundleId,
-          let window = try? matchingWindow(appPid: pid, windowFp: token), window.number != nil
+          let app = try? targetApp(expectedPid: pid), app.bundleId == bundleId
     else { throw ForegroundError.changed }
-    return (app, window)
+    try guardPrivateFocus(pid)
+    do {
+        let window = try matchingWindow(appPid: pid, windowFp: token)
+        guard window.number != nil else { throw ForegroundError.changed }
+        return (app, window)
+    } catch is ProtectedDesktopStep { throw ProtectedDesktopStep.privateInput }
+      catch { throw ForegroundError.changed }
 }
 
 // The only live Freefall route. Both the host monitor and the in-process
@@ -1087,10 +1138,12 @@ private func drive(_ req: Request, _ front: TargetApp, _ win: WindowInfo, _ fram
                 guard matched else { throw ForegroundError.changed }
             }
             try foreground.mouse(event, pid: front.pid, window: win.element, validate: validate)
+            freefallPosted = true
         } else {
             guard let expected, CFEqual(try focus(), expected) else { throw ForegroundError.changed }
             try foreground.verify(front.pid, win.element)
             event.postToPid(front.pid)
+            freefallPosted = true
         }
     }
     defer { poster.releaseHeldInput() }
@@ -1114,6 +1167,7 @@ private func interact(_ req:Request) throws -> [String:Any] {
         ? try ForegroundInput(req.input, checkHost: checkHost, validateControl: validateForegroundControl) : nil
     func validate() throws {
         do { try ensureContext(expectedPid:pid,windowFp:token) }
+        catch is ProtectedDesktopStep { throw ProtectedDesktopStep.privateInput }
         catch {
             if usesForeground { throw ForegroundError.changed }
             throw error
@@ -1123,14 +1177,15 @@ private func interact(_ req:Request) throws -> [String:Any] {
         if let raw=axCopy(AXUIElementCreateApplication(pid),"AXFocusedUIElement") {
             let item=axElement(raw)
             if isSecureElement(item,role:axString(item,attrRole) ?? "",subrole:axString(item,attrSubrole) ?? "") {
-                throw fail("已屏蔽安全输入区域")
+                throw ProtectedDesktopStep.privateInput
             }
         }
     }
     func checkWindow() throws {
         try validate()
         let tree=collectElements(win:win.element,bundleId:front.bundleId,pid:pid,windowFp:token)
-        if tree.blocked || tree.timedOut {throw fail("不能操作或截取受保护的窗口")}
+        if tree.blocked { throw ProtectedDesktopStep.privateInput }
+        if tree.timedOut { throw fail("不能操作或截取未核实的窗口") }
     }
     try checkWindow()
     if req.action=="screenshot" {
@@ -1192,10 +1247,11 @@ private func handle(_ req: Request) throws -> [String: Any] {
         return ["badges": friendChatBadges(req.input["sources"] as? [String] ?? [])]
     case "freefallTarget":
         // The local consent UI needs an exact title and identity, no controls or frame.
+        if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
         guard ForegroundSafety.available, ForegroundSafety.unlocked,
               let pid = req.pid, let bundle = req.input["bundleId"] as? String else { throw ForegroundError.permission }
         let app = try targetApp(expectedPid: pid)
-        let win = try focusedWindow(appPid: pid)
+        let win = try focusedWindow(appPid: pid, metadataOnly: true)
         guard app.bundleId == bundle, win.number != nil else { throw ForegroundError.changed }
         try checkHost()
         return ["pid":Int(pid), "bundleId":bundle, "title":clip(win.title, 120), "window":win.fingerprint]
@@ -1211,9 +1267,15 @@ private func handle(_ req: Request) throws -> [String: Any] {
         let monitor = try ForegroundInput(req.input, checkHost: checkHost, validateControl: validateForegroundControl)
         let (app, window) = try foregroundTarget(req)
         try monitor.watch(app.pid, window.element, ready: { emit(["ready":true]) }) {
-            guard let current = try? targetApp(expectedPid: app.pid), current.bundleId == app.bundleId,
-                  let info = try? validateWindow(window.element, appPid: app.pid),
-                  info.fingerprint == window.fingerprint else { throw ForegroundError.changed }
+            try guardPrivateFocus(app.pid)
+            guard let current = try? targetApp(expectedPid: app.pid), current.bundleId == app.bundleId else {
+                throw ForegroundError.changed
+            }
+            do {
+                let info = try validateWindow(window.element, appPid: app.pid)
+                guard info.fingerprint == window.fingerprint else { throw ForegroundError.changed }
+            } catch is ProtectedDesktopStep { throw ProtectedDesktopStep.privateInput }
+              catch { throw ForegroundError.changed }
         }
     case "inputAccess":
         _ = CGRequestListenEventAccess()
@@ -1265,6 +1327,8 @@ struct AXBridge {
         do {
             let req = try parseRequest()
             response = try handle(req)
+        } catch is ProtectedDesktopStep {
+            response = ["freefallPrivacy":"protected", "notPosted":!freefallPosted]
         } catch ForegroundError.interrupted {
             response = ["interrupted":true]
         } catch let issue as ForegroundError {

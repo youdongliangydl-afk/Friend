@@ -38,7 +38,18 @@ export interface FreefallActivity {
   app: string;
   bundle: string;
   title?: string;
-  phase: 'confirm' | 'active';
+  /** Only the trusted host projects these values. Never infer consent from a message. */
+  phase: 'confirm' | 'active' | 'stopping' | 'stopped' | 'private' | 'checking' | 'changed';
+  requestId?: string;
+  entryId?: string;
+  action?: string;
+  input?: string;
+  expiresAt?: number;
+  voice?: boolean;
+  rechecked?: boolean;
+  muted?: boolean;
+  uncertain?: boolean;
+  reason?: string;
 }
 export interface MacState {
   freefallReady?: boolean;
@@ -67,6 +78,8 @@ export interface MacSettingAction {
   action:
     | 'freefallAllow'
     | 'freefallStop'
+    | 'freefallRecheck'
+    | 'freefallDismiss'
     | 'read'
     | 'save'
     | 'halt'
