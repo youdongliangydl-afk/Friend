@@ -534,6 +534,7 @@ export type Action =
   | { type: 'edit'; id: string; messageId: string; text: string }
   | {
       type: 'createMatter';
+      personalChat?: true;
       id: string;
       title: string;
       goal: string;

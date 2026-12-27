@@ -3893,6 +3893,7 @@ function App() {
                 matterSubmit.current = { key, requestId: crypto.randomUUID() };
               const result = await bridge.act({
                 type: 'createMatter',
+                personalChat: true,
                 id: view.session.id,
                 ...form,
                 requestId: matterSubmit.current.requestId,

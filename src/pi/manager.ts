@@ -1424,6 +1424,7 @@ export class Manager implements HostExtension {
           id: owner.id,
           requestId: a.requestId,
           matterId: matter.id,
+          ...(a.personalChat && { personalChat:true as const }),
           mode: 'followUp',
           text: `请处理事项「${scope.title}」。\n${scope.goal || '请先跟我确认事项目标，再安排任务。'}`,
         },
@@ -2507,7 +2508,7 @@ export class Manager implements HostExtension {
         ownerId: s.id,
         requestId,
         inputDigest: projectInputDigest(a.text),
-        ...(conversational && {conversation:true as const}),
+        ...(a.personalChat === true && {conversation:true as const}),
         status: 'ready',
         target: targets.length === 1 ? targets[0] : selection.selected?.path,
         matterId: record?.id,
@@ -4121,7 +4122,8 @@ export class Manager implements HostExtension {
     if ((project?.selected || project?.defaultPath || project?.matterProjects?.length) &&
         authored && localFileAssignment(authored,project.selected?.path ?? project.matterProjects?.[0] ?? project.defaultPath))
       return '项目已选定。请调用 task_create，委托 Work 在此项目内读取和处理文件。不要通过 Mac 查找文件或要求用户粘贴内容。';
-    if (question?.kind === 'question' && question.tool === 'ask_user' && project?.matterId &&
+    // Existing suspended questions retain their original acknowledgement and recovery protocol.
+    if (question?.kind === 'question' && question.tool === 'ask_user' && project?.conversation && project.matterId &&
         project.status === 'ready' && this.projectQuestionMatter(s.id,project)) {
       if (project.chatQuestion) return '这个事项已在等待答复。请结束本轮，勿重复提问。';
       const {id,title,detail,options} = question;
