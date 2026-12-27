@@ -2,6 +2,8 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
+**[体验 B · 静默托管](delivery-quiet.md)**　用户在面板核对项目、资料和文件差异。旧操作需重新验证，丢回执先核对，额外的独立冲突单列。已集成 A、B，待统一验收。
+
 **[体验 A · 交付与核对](delivery-quiet.md)**　按本版读取正文、文件与来源，按选区发起独立修订。完成体验 B 后统一冻结源码并验收。
 
 **[持久执行阶段 C](durable-execution.md)**　已修复同组中断挡住首份结果、交付后误报需处理和迟到结果重复唤醒。[RC39 逐项记录](acceptance/durable-c.json)与[工程验证](acceptance/rc39-engineering.json)已归档。真实模型的两个先后顺序都只回复最先返回的一项。20 份文件中断后只补核 8 份。一次普通委托可静默交付，未进入核验的执行中断仍保留未完成状态。三阶段已完成独立签名候选验收，未正式发布。

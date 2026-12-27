@@ -1053,7 +1053,10 @@ function register() {
   const personalBoard: PersonalBoardService = new PersonalBoardService(reviewStore, {
     candidates: (link, matterId, runId) => candidates.forExecution(link, messages =>
       coordinator.manager.candidateMessages(link, matterId, runId, messages)),
-    refreshReceipts: owner => coordinator.manager.refreshMacDeliveryReceipts(owner),
+    refreshReceipts: owner => {
+      coordinator.manager.refreshMacDeliveryReceipts(owner);
+      coordinator.manager.refreshConflictDecisions(owner);
+    },
     snapshot: () => coordinator.snapshot(),
     enabled: () => !closing && coordinator.assistantEnabled,
     messages: (sessionId) => host.view(sessionId).messages,
@@ -1137,6 +1140,7 @@ function register() {
     userSession(session.id);
     return coordinator.manager.candidateAuthority(session,paths);
   });
+  coordinator.manager.setConflictService(candidates);
   on('projectCandidate', (request: unknown) => candidates.handle(request));
   const assertCurrentDesk = () => {
     if (closing || quitWait || !win || win.isDestroyed() || !coordinator.assistantEnabled)

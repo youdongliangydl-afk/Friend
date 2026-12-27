@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { DeliveryDocument } from '../src/pi/delivery-view-contract';
+import type { Message } from '../src/pi/shared';
+import type { ReceiptCard } from '../src/pi/renderer/assistant-desk';
+import { sourceRows } from '../src/pi/delivery-source';
+import { DeliveryBodies, DeliveryPreviewButton, DeliveryReader, deliveryNumbers } from '../src/pi/renderer/DeliveryReader';
+import { DeliveryAudit } from '../src/pi/renderer/DeliveryAudit';
+import { DeliveryDocumentPage, fileTarget, positionFor } from '../src/pi/renderer/DeliveryDocumentPage';
+import {
+  bodyTarget, columnName, numericParts, priorDocument, resolveReceipt, savedOffset, sourceLocation, summaryRef,
+} from '../src/pi/renderer/delivery-reader';
+
+function fixture() {
+  const body = { source: 'work-final' as const, sessionId: 'session', runId: 'run', inputId: 'input',
+    messageId: 'answer', sha256: 'a'.repeat(64), characters: 30, lines: 3, version: 'body', text: '第一行\r\n第二行 46 元\n<strong>原文</strong>' };
+  const file = { version: 'v1', sessionId: 'session', path: '表.csv', at: 1, snapshotAvailable: true };
+  const entry = { reportId: 'report', taskId: 'task', runId: 'run' };
+  const card = {
+    task: { id: entry.taskId, sessionId: 'session', status: 'done' },
+    status: 'done', runId: entry.runId, files: [file],
+  } as ReceiptCard;
+  const item = { ...entry, matterId: 'matter', files: [file], readSources: [], sessionId: 'session', title: '物料', summary: '已交付', body };
+  const message: Message = { id: entry.reportId, at: 1, role: 'assistant', text: '合计 46 元',
+    personalDelivery: { id: entry.reportId, delegationId: 'delegation', at: 1, items: [item] } };
+  const reports = new Map([[message.id, [card]]]);
+  const html = () => renderToStaticMarkup(h(DeliveryReader, { reports, readOnly: false, children: [
+    deliveryNumbers(message, [card], message.text),
+    h(DeliveryBodies, { key: 'body', message, cards: [card] }),
+    h(DeliveryPreviewButton, { key: 'file', reportId: message.id, card, file }),
+  ] }));
+  return { message, card, entry, file, reports, html };
+}
+
+test('Personal renders exact original lines separately from the summary, including body-only receipts', () => {
+  const { card, message, html } = fixture();
+  assert.match(html(), /data-delivery-preview="true" data-file-version="v1"/);
+  card.files = [];
+  const markup = html();
+  assert.match(markup, /data-delivery-body="body"/);
+  assert.match(markup, /复制正文/);
+  assert.match(markup, /第一行\r\n第二行/);
+  assert.match(markup, /&lt;strong&gt;原文&lt;\/strong&gt;/);
+  assert.doesNotMatch(markup, /data-delivery-preview/);
+  assert.equal(markup.match(/data-review-number/g)?.length, 2);
+  const item = message.personalDelivery!.items[0];
+  item.summary = item.body!.text;
+  assert.match(html(), /aria-expanded="false"/);
+  assert.doesNotMatch(html(), /<pre/);
+  assert.match(html(), /复制正文/);
+});
+
+test('only the bound run and report can show content, and ambiguous summaries never infer a producer', () => {
+  const { entry, message, card, html } = fixture();
+  assert.deepEqual(summaryRef(message, [card]), entry);
+  const report = message.personalDelivery!;
+  report.items.push({ ...report.items[0], taskId: 'other' });
+  assert.equal(summaryRef(message, [card]), undefined);
+  report.items.pop();
+  card.runId = 'another';
+  assert.doesNotMatch(html(), /data-delivery-body|data-review-number/);
+  card.runId = entry.runId;
+  card.status = 'failed';
+  assert.doesNotMatch(html(), /data-delivery-body|data-review-number|data-delivery-preview/);
+  card.status = 'done';
+  report.id = 'stale';
+  assert.doesNotMatch(html(), /data-delivery-body|data-review-number/);
+});
+
+test('a removed card, withdrawn project, switched run, or same-path new version closes the active reader', () => {
+  const { entry, file, reports, card } = fixture();
+  const opened = { ...entry, file };
+  assert.equal(resolveReceipt(opened, reports), card);
+  assert.equal(resolveReceipt(opened, new Map()), undefined);
+  assert.equal(resolveReceipt({ ...opened, runId: 'old' }, reports), undefined);
+  card.files = [{ ...file, version: 'new' }];
+  assert.equal(resolveReceipt(opened, reports), undefined);
+  card.files = [{ ...file, snapshotAvailable: false }];
+  assert.equal(resolveReceipt(opened, reports), undefined);
+  card.task.projectParticipation = { ownerId: 'owner', token: 'project', directory: { dev: 1, ino: 1 }, withdrawn: true };
+  assert.equal(resolveReceipt(entry, reports), undefined);
+});
+
+test('selection translates LF offsets to original CRLF without cutting a UTF-16 surrogate pair', () => {
+  const body = { version: 'b', text: '甲\r\n🙂乙\r\n丙' };
+  assert.equal(savedOffset(body.text, 2), 3);
+  const selected = bodyTarget(body, savedOffset(body.text, 2), savedOffset(body.text, 6));
+  assert.deepEqual(selected, { kind: 'body', version: 'b', start: 3, end: 8, text: '🙂乙\r\n' });
+  for (const [start, end] of [[-1, 1], [3, 4], [4, 5], [1, 3], [2, 60], [3, 3]]) {
+    assert.equal(bodyTarget(body, start, end), undefined);
+  }
+});
+
+test('money links preserve exact visible text and exclude percentages, IDs and formulas', () => {
+  const text = 'AA23 有 1,420.00 元，10% 已付 ¥142\n=3*2\n另计 5 件';
+  const parts = numericParts(text);
+  assert.equal(parts.map(p => p.text).join(''), text);
+  assert.deepEqual(parts.filter(p => p.number).map(p => p.text), ['1,420.00 元', '¥142', '5']);
+  assert.equal(numericParts(text, 1).filter(p => p.number).length, 1);
+  assert.equal(numericParts(text, 1).map(p => p.text).join(''), text);
+});
+
+test('PDF empty pages remain visible without a text claim, scan or rework', () => {
+  const doc: DeliveryDocument = { path: '手册.pdf', version: 'pdf', role: 'result', pageCount: 2, complete: false,
+    rows: [{ row: 1, page: 1, cells: ['首页'] }, { row: 1, page: 2, cells: [''] }] };
+  const at = { index: 0, page: 2 };
+  const html = renderToStaticMarkup(h(DeliveryDocumentPage, { doc, at, move() {}, inspect() {} }));
+  assert.match(html, /第 2 页 · 提取文字/);
+  assert.match(html, /没有可提取的文字/);
+  assert.doesNotMatch(html, /首页|核对通过/);
+  assert.equal(fileTarget(doc, at), undefined);
+  doc.complete = true;
+  assert.equal(fileTarget(doc, at), undefined);
+  assert.deepEqual(fileTarget(doc, { index: 0, page: 1 }), { kind: 'page', page: 1, version: 'pdf' });
+});
+
+test('row navigation and rework retain original worksheet and row, refuse ambiguous JSON and read-only sources', () => {
+  const doc: DeliveryDocument = { version: 'v', path: '表.xlsx', complete: true, role: 'result',
+    rows: Array.from({ length: 52 }, (_, i) => ({ row: i + 2, cells: ['a', String(i)], sheet: '第二表' })) };
+  const at = positionFor(doc, 2, { ...doc.rows[50], path: doc.path, version: doc.version, column: 2 });
+  assert.equal(at.page, 2);
+  assert.equal(at.row, 52);
+  assert.equal(columnName(28), 'AB');
+  assert.equal(sourceLocation({ row: 5, record: 2 }), '第 5 行 · 第 2 条');
+  assert.deepEqual(fileTarget(doc, at), { kind: 'row', version: 'v', row: 52, sheet: '第二表' });
+  assert.equal(fileTarget({ ...doc, role: 'source' }, at), undefined);
+  assert.equal(fileTarget({ ...doc, complete: false }, at), undefined);
+  assert.equal(fileTarget({ ...doc, rows: [...doc.rows, doc.rows[50]] }, at), undefined);
+});
+
+test('a renamed revision compares only against its bound prior version', () => {
+  const old: DeliveryDocument = { version: 'old', path: '表.csv', complete: true, role: 'result', rows: [] };
+  const revised = { ...old, version: 'new', path: '表修订.csv', previousVersion: 'old' };
+  const previous = { documents: [old, { ...revised, version: 'other' }] };
+  assert.equal(priorDocument(previous, revised), old);
+  assert.equal(priorDocument(previous, { ...revised, previousVersion: 'missing' }), undefined);
+});
+
+test('numeric audit never turns a location or a compensating wrong total into a successful check', () => {
+  const source: DeliveryDocument = { path: '原表.csv', version: 'a', role: 'source',
+    ...sourceRows('原表.csv', '编号,数量,单价\nP1,3,8\nP2,8,2') };
+  const result: DeliveryDocument = { path: '交付.csv', version: 'b', role: 'result',
+    ...sourceRows('交付.csv', '编号,数量,单价,金额\nP1,2,9,18\nP2,11,2,22\n总计,,,40') };
+  const audit = (documents: DeliveryDocument[], number = '40') =>
+    renderToStaticMarkup(h(DeliveryAudit, { documents, number, search() {}, locate() {} }));
+  assert.match(audit([source, result]), /data-status="mismatch"/);
+  assert.match(audit([source, result]), /本项有差异/);
+  assert.match(audit([result]), /data-status="located"/);
+  assert.match(audit([result]), /找到相同数字/);
+  assert.match(audit([source], '888'), /data-status="unknown"/);
+});

@@ -29,3 +29,17 @@ export interface ProjectCandidateResponses {
   apply: ProjectCandidateResult;
   inspect: CandidateProgress;
 }
+
+/** Trusted Personal projection of a current Work tool result. No recovery paths or grants. */
+export interface ProjectConflict {
+  sessionId: string;
+  messageId: string;
+  path: string;
+  revision: string;
+  current: NonNullable<ProjectCandidateReview['current']>;
+  candidate: ProjectCandidateReview['candidate'];
+  reason: 'overlap' | 'different-new-file' | 'changed';
+  choices: Array<{ id: 'keep' | 'copy' | 'stop'; label: string; detail: string }>;
+  destination?: string;
+  state: 'pending' | 'uncertain';
+}

@@ -1,4 +1,5 @@
 import { deliveryInputs, deliveryRows, loadDeliveryView } from './delivery-view';
+import { isDeepStrictEqual } from 'node:util';
 import { RunProgressStore } from './run-progress-store';
 import { ReviewRecovery } from './review-recovery';
 import type { RecoveryCoordinator } from './recovery-coordinator';
@@ -48,6 +49,9 @@ import { managerInstructionsFor, managementTools } from './management-tools';
 import type { ObservedProjectPage } from './local-desk-contract';
 import type { WorkExecutionLink } from './personal-board-contract';
 import type { PersonalDecisionService } from './personal-decision-service';
+import type { ProjectCandidateService } from './project-candidate-service';
+import type { ConflictWait } from './project-conflict';
+import { publishConflictDecisions } from './project-conflict-decisions';
 import {
   recoveryReviewTools, reviewAdmissionFailure, reviewInterruptionText, wasReviewTransportFailure,
   type ReviewInterruptionCause,
@@ -198,6 +202,8 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   sourceFiles?: string[];
   /** Effective options of an immediate, user-bound project task, for tool-call retries. */
   projectAdmission?: string;
+  /** Exact held project call that admitted this assignment. Not proof of work or delivery. */
+  projectDecisionReceipt?: string;
   formatKind?: CollaborationKind;
   nextProject?: { source:string; destination:string; directory:ProjectCertificate };
   inputWait?: { key: string; authority: number; names: string[] };
@@ -238,6 +244,7 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   revisions: number;
   wake?: Wake;
   reviewInterruption?: ReviewInterruption;
+  conflictWait?: ConflictWait;
   startEntry?: string;
   userRequestEntry?: string;
   authority: number;
@@ -453,7 +460,7 @@ export class Manager implements HostExtension {
   private readonly projectRequests: ProjectRequests;
   private projectAccess?: ProjectAccess;
   private projectDecisions?: ProjectDecisionPublisher;
-  private readonly projectApproval = new AsyncLocalStorage<{ ownerId: string; requestId: string; input: string }>();
+  private readonly projectApproval = new AsyncLocalStorage<{ ownerId: string; requestId: string; input: string; receiptId: string }>();
   readonly briefs: DoroBriefService;
   readonly mac: DoroMac;
   private readonly deliveries: MacDelivery;
@@ -471,6 +478,7 @@ export class Manager implements HostExtension {
   private readonly panelQuestions = new WeakSet<Pending>();
   private panelFacts?: { ownerId: string; requestId: string; replies: ProjectReply[] };
   private decisionService?: PersonalDecisionService;
+  private conflictService?: ProjectCandidateService;
   private decisionTargetExcluded?: (ownerId: string, sessionId: string) => boolean;
   private revealInputProject?: (path:string)=>void;
   private managerId?: string;
@@ -497,6 +505,7 @@ export class Manager implements HostExtension {
   }
   setProjectAccess(access: ProjectAccess) {
     this.projectAccess = access;
+    if (this.decisionService) this.workflow.bind(this.decisionService);
     this.restoreSourceWaits();
     this.restoreHandoffDecisions();
     this.restoreReviewInterruptions();
@@ -603,7 +612,7 @@ export class Manager implements HostExtension {
       messages:(t,messages)=>this.currentMessages(t,messages),
       save:t=>this.save(t),
       waiting:(id,t)=>!!this.host.pending(id).length||!!this.host.pending(t.sessionId).length||
-        !!this.decisionService?.pending(id).some(item=>item.matterId===t.matterId)||
+        !!this.decisionService?.hasMatter(id,t.matterId)||
         !!this.projectRequests.suspended(id),
       block:(t,cause,requestId)=>{
         if(!t.current||!this.managerId)return;
@@ -636,6 +645,7 @@ export class Manager implements HostExtension {
       allowed: (t) => !t.takeover && t.status !== 'cancelled' && !!t.projectParticipation &&
         this.projectParticipationCurrent(t.id) && !this.decisionTargetExcluded?.(t.projectParticipation.ownerId,t.sessionId) &&
         (!this.projectAccess || this.projectAccess.permitted(t.projectParticipation.ownerId,t.workspace)),
+      decisionAllowed: (t) => this.decisionProjectCurrent(t),
       eligible: (t) => this.dependencies.current(t),
       notify: (t) => this.save(t),
       invalidate: (owner,matterId) => this.stopMacMatter(owner,matterId),
@@ -1264,7 +1274,7 @@ export class Manager implements HostExtension {
         t.status === 'review') &&
         this.uncertain(t) && { needsVerification: true }),
       reviewInterrupted:
-        t.status === 'review' &&
+        t.status === 'review' && !this.conflictBlocked(t) &&
         !t.takeover &&
         !this.processing.has(t.id) &&
         (!t.wake || t.wake.attempts >= 2),
@@ -1412,11 +1422,11 @@ export class Manager implements HostExtension {
   // The cross-session synchronizer adds its revision/adoption check to this gate.
   private deliveryReady(t: Assignment, checkInputs = true) {
     return (
-      (!checkInputs || this.dependencies.current(t)) && this.workflow.ready(t) && !this.uncertain(t) &&
+      !this.conflictBlocked(t) && (!checkInputs || this.dependencies.current(t)) && this.workflow.ready(t) && !this.uncertain(t) &&
       !this.host.pending(t.sessionId).length &&
       !this.host.catalog.queue(t.sessionId).length &&
       !t.questionDeliveries?.length &&
-      !(this.managerId && this.decisionService?.pending(this.managerId).some((item) => item.matterId === t.matterId)) &&
+      !(this.managerId && this.decisionService?.hasMatter(this.managerId,t.matterId)) &&
       !this.macDeliveryEvidence(t.id).some((item) =>
         (item.state === 'unknown' && !(item.reason === 'unchecked' && t.status === 'failed')) ||
         item.state === 'review' || (item.state === 'draft' && item.intent === 'simulate')) &&
@@ -1676,7 +1686,10 @@ export class Manager implements HostExtension {
   }
   private status(t: Assignment, status: Task['status'], summary: string) {
     t.pendingRejection = undefined;
-    if (status !== 'review') t.reviewInterruption = undefined;
+    if (status !== 'review') {
+      t.reviewInterruption = undefined;
+      t.conflictWait = undefined;
+    }
     t.status = status;
     if (status === 'stopped') t.wake = undefined;
     if (status === 'failed' || status === 'stopped') this.mac.triggers?.revoke(t.id);
@@ -1845,6 +1858,7 @@ export class Manager implements HostExtension {
     t.personalReview = undefined;
     t.handoffConfirmation = undefined;
     t.reviewInterruption = undefined;
+    t.conflictWait = undefined;
     t.numericRecheck = undefined;
     t.integratedOutputIssue = undefined;
     t.wake = undefined;
@@ -2150,7 +2164,10 @@ export class Manager implements HostExtension {
     if (!owner || owner.archived || owner.id !== this.managerId || !this.assistantEnabled || this.closed || this.resetting)
       return false;
     const current = this.projectRequests.get(request.ownerId, request.requestId);
-    if (!current || !this.projectRequests.latest(request.ownerId, request.requestId)) return false;
+    if (!current || !this.projectRequests.latest(request.ownerId, request.requestId) ||
+        request.matterId !== current.matterId || request.inputDigest !== current.inputDigest ||
+        request.held?.kind !== current.held?.kind ||
+        JSON.stringify(request.candidates) !== JSON.stringify(current.candidates)) return false;
     const matterScope = current.held?.kind === 'tool' ? this.projectQuestionMatter(owner.id, current)
       : this.projectDecisionScope(owner.id, current.matterId);
     if (current.matterId && !matterScope) return false;
@@ -2158,58 +2175,107 @@ export class Manager implements HostExtension {
       this.projectCandidateCurrent(owner, current.selected, matterScope?.projects);
     if (current.status !== 'pending' || !current.held) return false;
     if (current.held.kind === 'input' && JSON.stringify(current.held.scope) !== JSON.stringify(matterScope)) return false;
-    if (current.held.kind === 'tool' && !this.host.catalog.has(current.requestId, owner.id)) return false;
+    if (current.held.kind === 'tool' && (!this.host.catalog.has(current.requestId, owner.id) ||
+        current.inputDigest !== projectInputDigest(current.held.authored))) return false;
     return current.candidates.every((candidate) => this.projectCandidateCurrent(owner, candidate, matterScope?.projects));
   }
+  /** A missing response is never an invitation to run a held tool again. Only
+   * an assignment saved by this exact call confirms its admission. */
+  private projectAdmissionRecorded(request: ProjectRequest) {
+    const { held, selected, ownerId, requestId } = request;
+    if (request.status !== 'committing' || !selected || held?.kind !== 'tool' || !held.calls.length ||
+        !this.projectDecisionCurrent(request)) return false;
+    const records = [...this.records.values()];
+    const recorded = this.db.prepare("SELECT 1 FROM assignments WHERE id=? AND json_extract(data,'$.projectDecisionReceipt')=?");
+    return held.calls.every(call => {
+      const { receiptId } = call;
+      if (!receiptId) return false;
+      const tasks = records.filter(task => task.projectDecisionReceipt === receiptId);
+      return tasks.length === (call.args.deliverables === undefined ? 1 : 2) && tasks.every(task =>
+        task.creationDelegationId === requestId && task.workspace === selected.path &&
+        (!request.matterId || task.matterId === request.matterId) &&
+        this.projectParticipationCurrent(task.id) && !this.decisionTargetExcluded?.(ownerId,task.sessionId) &&
+        !!recorded.get(task.id,receiptId));
+    });
+  }
   private publishProjectDecision(request: ProjectRequest) {
-    if (!this.projectDecisions || !request.held || !this.projectDecisionCurrent(request)) return;
+    const service = this.projectDecisions;
+    if (!service || !request.held || !this.projectDecisionCurrent(request)) return;
     const { ownerId, requestId } = request;
     const key = `project-selection:${requestId}`;
     const recovering = request.status === 'committing';
     const canList = request.candidates.length <= 64 && request.candidates.every(({ path }) => path.length <= 2000);
     const label = request.target ? basename(request.target).slice(0, 100) : undefined;
     const title = request.matterId && this.matters.get(ownerId, request.matterId)?.title;
-    const prompt = recovering ? '上次选择尚待核对。请查看已创建的任务和会话。' : !canList
+    const prompt = recovering ? '上次选择尚待核对。仅查询分工登记记录，不重复派工。' : !canList
       ? '请使用完整目录路径重新提交交办。' : request.candidates.length
       ? '请确认这次交办使用的目录。选择后助理会继续处理原交办。'
       : '尚无可用目录。请在助理中选择委派项目，再重新提交交办。';
-    this.projectDecisions.publish({
-      ownerId,
-      key,
-      matterId: request.matterId,
+    const current = () => service === this.projectDecisions && this.projectDecisionCurrent(request);
+    const load = () => this.projectRequests.get(ownerId,requestId);
+    service.publish({
+      ownerId, key, matterId: request.matterId,
       title: recovering ? '核对项目委派' : label ? `选择委派项目 · ${label}` : '选择委派项目',
       detail: title ? `事项「${title}」\n${prompt}` : prompt,
-      choices: recovering ? [{ id: 'check', label: '核对提交状态' }] : canList
-        ? request.candidates.map(({ path }, index) => ({ id: String(index + 1), label: basename(path), detail: path })) : [],
-      allowReject: true,
-      current: () => this.projectDecisionCurrent(request),
+      choices: !recovering && canList
+        ? request.candidates.map(({ path }, index) => ({
+            id: String(index + 1), label: basename(path), detail: path,
+            effect:'本次委托只使用这个目录，按原有权限继续。不会更改默认项目。',
+          })) : [],
+      allowReject: !recovering,
+      ...(recovering && {initialState:'uncertain' as const}),
+      current,
+      binding: () => {
+        const held = load()?.held;
+        return held?.kind === 'tool' ? JSON.stringify(held.calls) : request.inputDigest;
+      },
+      impact: () => {
+        const live = load();
+        const held = live?.held;
+        return {
+          kind:'project',
+          blockedSteps:held?.kind === 'tool' ? held.calls.map(({name,args}) => ({
+            title: typeof args.title === 'string' ? args.title.slice(0,100) : '原分工',
+            statusLabel:live?.status === 'committing' ? '待核对委派记录'
+              : name === 'task_schedule_new' ? '选择项目后登记日程' : '选择项目后派工',
+          })) : [{title:title || '本次交办',statusLabel:'等待选择项目，尚未提交'}],
+          rejectEffect:'取消这次待确认的委派，其他任务不受影响。',
+        };
+      },
+      receipt: response => response.kind === 'reject' ? '已取消这次委派。' : '已确认本次委派目录。',
       resolve: (response) => {
-        const live = this.projectRequests.get(ownerId, requestId);
-        if (!live || !this.projectDecisionCurrent(live)) throw Error('项目选择已失效，请重新交办。');
+        const live = load();
+        if (!live || !current() || live.status !== 'pending' || recovering) throw Error('项目选择已失效，请重新交办。');
         if (response.kind === 'reject') {
-          if (live.status !== 'pending' && !recovering) throw Error('项目提交正在核对。');
           this.projectRequests.put({ ...live, status: 'cancelled', held: undefined });
           this.host.changed(ownerId);
           return;
         }
-        if (recovering && response.kind === 'choice' && response.choiceId === 'check') return 'uncertain';
-        if (live.status !== 'pending') throw Error('项目选择已失效，请重新交办。');
         const index = response.kind === 'choice' ? Number(response.choiceId) - 1 : -1;
         if (response.kind !== 'choice' || !canList || String(index + 1) !== response.choiceId || !live.candidates[index])
           throw Error('请选择卡片中的项目目录。');
         return this.admitProjectDecision(live, live.candidates[index]);
       },
       reconcile: () => {
-        const live = this.projectRequests.get(ownerId, requestId);
-        if (live?.status === 'pending') return 'pending';
+        const live = load();
         if (live?.status === 'ready' || live?.status === 'cancelled') return 'resolved';
-        return 'uncertain';
+        if (!live || !current() || !this.projectAdmissionRecorded(live)) return 'uncertain';
+        this.projectRequests.put({ ...live, status:'ready', held:undefined });
+        this.host.changed(ownerId);
+        return 'resolved';
+      },
+      stopChecking: () => {
+        const live = load();
+        if (live?.status !== 'committing' || !current()) throw Error('本次核对已失效。');
+        this.projectRequests.put({ ...live, status:'cancelled', held:undefined });
+        this.host.changed(ownerId);
       },
     });
     this.host.changed(ownerId);
   }
   private async admitProjectDecision(request: ProjectRequest, selected: ProjectCandidate): Promise<void | 'uncertain'> {
     const { ownerId, requestId, held } = request;
+    if (held?.kind === 'tool') for (const call of held.calls) call.receiptId = randomUUID();
     const committed: ProjectRequest = { ...request, target: request.target ?? selected.path, selected, status: 'committing' };
     this.projectRequests.put(committed);
     if (held?.kind === 'input') {
@@ -2229,9 +2295,9 @@ export class Manager implements HostExtension {
       }
     } else if (held?.kind === 'tool') {
       try {
-        for (const { name, args } of held.calls) {
-          if (this.projectRequests.get(ownerId, requestId)?.status !== 'committing') return 'uncertain';
-          await this.projectApproval.run({ ownerId, requestId, input: held.authored }, () =>
+        for (const { name, args, receiptId } of held.calls) {
+          if (!receiptId || !this.projectDecisionCurrent(committed)) return 'uncertain';
+          await this.projectApproval.run({ ownerId, requestId, input: held.authored, receiptId }, () =>
             this.call(this.host.catalog.get(ownerId), name, args, new AbortController().signal));
         }
       } catch {
@@ -2575,9 +2641,10 @@ export class Manager implements HostExtension {
     }
     if (project?.status === 'pending') {
       if (quote === project.target && project.held?.kind === 'tool' &&
-        !project.held.calls.some((call) => call.name === name && JSON.stringify(call.args) === JSON.stringify(args))) {
+        !project.held.calls.some((call) => call.name === name && isDeepStrictEqual(call.args,args))) {
         project.held.calls.push({ name, args });
         this.projectRequests.put(project);
+        this.host.changed(owner.id);
       }
       return { status: 'waitingForProject', requestId: project.requestId };
     }
@@ -3045,6 +3112,7 @@ export class Manager implements HostExtension {
       delegationId,
       creationDelegationId: delegationId,
       ...(projectAdmission && {projectAdmission}),
+      ...(approved && {projectDecisionReceipt:approved.receiptId}),
       ...(preference && preference.workspace===workspace && {formatKind:preference.kind}),
       ...(handoff && downstream && index===1 && {nextProject:{...handoff,
         directory:{path:downstream.path,device:downstream.device,inode:downstream.inode}}}),
@@ -3081,8 +3149,16 @@ export class Manager implements HostExtension {
         t.sourceFiles = sources;
         const missing = unavailableSources(s.workspace,sources);
         if (missing.length) {
-          const key = createHash('sha256').update(JSON.stringify([currentRequest,certificate.path,missing])).digest('hex');
-          t.inputWait = { key, names:missing, authority:t.authority };
+          // One active wait per exact set of missing sources. Reopening an
+          // already settled reason needs a fresh ticket, never its old token.
+          const names = JSON.stringify([...missing].sort());
+          const sibling = [...this.records.values()].find(other => other.inputWait &&
+            other.delegationId === currentRequest && other.workspace === s.workspace &&
+            other.projectParticipation?.ownerId === owner.id && other.inputWait.authority === other.authority &&
+            other.status === 'waiting' && other.projectSource === certificate.source &&
+            other.projectCertificate?.device === certificate.device && other.projectCertificate.inode === certificate.inode &&
+            JSON.stringify([...other.inputWait.names].sort()) === names);
+          t.inputWait = { key:sibling?.inputWait?.key ?? randomUUID(), names:missing, authority:t.authority };
           t.personalDelivery = true;
           t.status = 'waiting';
           t.summary = '等待补齐项目资料 ' + missing.join('、');
@@ -3114,43 +3190,83 @@ export class Manager implements HostExtension {
     }
     return this.snapshot(t);
   }
+  /** Re-check the source of authority. An accessible path alone cannot
+   * restore a revoked default, collaboration, or an older matter selection. */
+  private decisionProjectCurrent(t: Assignment) {
+    const ownerId = t.projectParticipation?.ownerId;
+    const owner = ownerId && this.host.catalog.sessions.get(ownerId);
+    if (!owner || owner.archived || !this.projectAccess || ownerId !== this.managerId ||
+        !t.projectCertificate || !t.projectSource || !t.creationDelegationId ||
+        !this.projectParticipationCurrent(t.id) || this.decisionTargetExcluded?.(owner.id,t.sessionId)) return false;
+    const original = this.projectRequests.get(owner.id,t.creationDelegationId);
+    if (!original || original.status === 'cancelled' || original.revoked?.includes(t.workspace) ||
+        (original.selected && original.selected.path !== t.workspace)) return false;
+    const scope = t.matterScope && this.matters.scope(owner.id,t.matterId);
+    if (t.matterScope && JSON.stringify(scope) !== JSON.stringify(t.matterScope)) return false;
+    return this.projectCandidateCurrent(owner,{...t.projectCertificate,source:t.projectSource},scope?.projects);
+  }
   private restoreSourceWaits() {
     if (!this.projectAccess || !this.decisionService) return;
     for (const task of this.records.values()) if (task.inputWait) this.publishSourceWait(task);
   }
   private publishSourceWait(task: Assignment) {
-    const wait = task.inputWait;
+    const { inputWait:wait, workspace, delegationId } = task;
     const ownerId = task.projectParticipation?.ownerId;
-    if (!wait || !ownerId || !this.decisionService) return;
-    // Coalesce the exact same missing inputs within a delegation. Resolve only
-    // still-authorized members, including after revocation or a client restart.
-    const waiting = () => [...this.records.values()].filter((t) =>
+    const service = this.decisionService;
+    if (!wait || !ownerId || !service) return;
+    // Capture the request, not a mutable representative assignment. The first
+    // member may be stopped in Work while a sibling still needs this source.
+    const eligible = (t: Assignment) => {
+      if (this.decisionService !== service || ownerId !== this.managerId || t.delegationId !== delegationId ||
+          t.workspace !== workspace || t.takeover || t.projectParticipation?.ownerId !== ownerId ||
+          !this.decisionProjectCurrent(t)) return false;
+      const work = this.host.catalog.sessions.get(t.sessionId);
+      return work?.kind === 'task' && !work.temporary && !work.parentId && !work.isChild && !work.delegationRoot;
+    };
+    const waiting = () => [...this.records.values()].filter(t =>
       t.inputWait?.key === wait.key && t.inputWait.authority === t.authority && !t.current &&
-      t.delegationId === task.delegationId && t.workspace === task.workspace && !t.takeover &&
-      t.status === 'waiting' && t.projectParticipation?.ownerId === ownerId && ownerId === this.managerId &&
-      !this.decisionTargetExcluded?.(ownerId,t.sessionId) && this.projectParticipationCurrent(t.id) &&
-      this.host.catalog.has(t.delegationId,ownerId) && !this.host.catalog.internal(t.delegationId,ownerId) &&
-      !this.uncertain(t) && !this.host.catalog.queue(t.sessionId).length &&
-      t.projectCertificate && projectDirectoryCurrent(t.projectCertificate) &&
-      (!this.projectAccess || this.projectAccess.permitted(ownerId,t.workspace)));
-    this.decisionService.publish({
-      ownerId, key:'project-inputs:'+wait.key, matterId:task.matterId,
+      t.status === 'waiting' && eligible(t) &&
+      this.host.catalog.has(delegationId,ownerId) && !this.host.catalog.internal(delegationId,ownerId));
+    const independent = () => [...this.records.values()].filter(t => t.status === 'running' &&
+      t.current && !t.inputWait && !t.dependency && !t.deliveryId && eligible(t) &&
+      active(this.host.catalog.get(t.sessionId)) && !this.uncertain(t));
+    service.publish({
+      ownerId, key:'project-inputs:'+wait.key,
+      matterIds:() => [...new Set(waiting().map(t => t.matterId))],
       title:'补齐项目资料 · '+wait.names.join('、').slice(0,600),
-      detail:'请把'+(wait.names.length===1?'这份文件':'这些文件')+'放进「'+basename(task.workspace)+
+      detail:'请把'+(wait.names.length===1?'这份文件':'这些文件')+'放进「'+basename(workspace)+
         (wait.names.some(path=>path.includes('/'))?'」项目中对应的位置，再继续原任务。':'」项目根目录，再继续原任务。')+
         (wait.names.join('、').length>600 ? '\n'+wait.names.join('、') : ''),
+      binding: () => JSON.stringify(waiting().map(t => [
+        t.id, t.sessionId, t.matterId, t.authority, t.projectParticipation?.token,
+        this.host.catalog.get(t.sessionId).permission, this.host.catalog.get(t.sessionId).effectEpoch,
+        t.sourceFiles, t.outputPaths, t.replyOnly, t.noTerminal,
+      ])),
+      impact: () => ({
+        kind:'missing', paths:wait.names,
+        blockedSteps:waiting().map(t => ({
+          title:t.title,
+          statusLabel:t.replyOnly ? '等待资料，随后只读核对' :
+            t.outputPaths?.length ? '等待资料，随后处理 '+t.outputPaths.join('、') : '等待资料，尚未开工',
+        })),
+        independentSteps:independent().map(t => ({title:t.title,statusLabel:'执行中'})),
+        rejectEffect:'停止列出的待补分工，保留项目中的文件。',
+      }),
       ...(this.revealInputProject && {revealProject:()=>{
         if (!waiting().length || !this.revealInputProject) throw Error('原项目已不可用。');
-        this.revealInputProject(task.workspace);
+        this.revealInputProject(workspace);
       }}),
-      choices:[{id:'ready',label:'已补齐，继续'}],allowReject:true,
+      choices:[{id:'ready',label:'已补齐，继续',effect:'先复查原项目中的指定文件，资料齐全后按原要求继续。'}],
+      allowReject:true,
       current:()=>waiting().length>0,
+      receipt: answer => answer.kind === 'reject' ? '已停止等待补充资料。' : '已确认资料齐全，请在任务详情查看分工进度。',
       resolve:(response)=>{
         const tasks = waiting();
         if (!tasks.length) throw Error('本次补充已失效。');
-        if (tasks.some(t=>active(this.host.catalog.get(t.sessionId)))) throw Error('会话正在答复，请在答复结束后确认。');
+        if (tasks.some(t=>this.uncertain(t) || this.host.catalog.queue(t.sessionId).length ||
+            active(this.host.catalog.get(t.sessionId)))) throw Error('会话仍有待处理消息，请先核对再确认。');
         if (response.kind === 'choice' && response.choiceId === 'ready') {
-          const missing = unavailableSources(task.workspace,[...new Set(tasks.flatMap((t)=>t.sourceFiles ?? []))]);
+          const missing = unavailableSources(workspace,[...new Set(tasks.flatMap((t)=>t.sourceFiles ?? []))]);
           if (missing.length) throw Error('仍未找到可用的原始文件，请检查后再继续。'+missing.join('、'));
         } else if (response.kind !== 'reject') throw Error('请确认已补齐，或停止等待。');
         for (const t of tasks) {
@@ -4154,6 +4270,8 @@ export class Manager implements HostExtension {
       return this.inspect(t, args, background, signal);
     }
     this.assertManaged(t);
+    if (this.conflictBlocked(t) && ['task_continue','task_run_once','task_review'].includes(name))
+      throw Error('请先在 Personal 面板确认共用文件的处理方式。');
     if ((name === 'task_continue' || name === 'task_review') && this.uncertain(t))
       throw Error('会话中仍有待核实的消息。请用户先检查本地成果并取回消息。');
     if (
@@ -4611,6 +4729,106 @@ export class Manager implements HostExtension {
   coordinated(s: Session) {
     return !!s.taskId && !!this.records.get(s.taskId)?.deliveryId && !s.takeover;
   }
+  setConflictService(service: ProjectCandidateService) {
+    this.conflictService = service;
+    if (this.managerId) this.refreshConflictDecisions(this.managerId);
+  }
+  private conflictBlocked(t: Assignment) {
+    const activeWait = (task: Assignment) => task.conflictWait && task.status === 'review' &&
+      task.current === task.conflictWait.run && task.authority === task.conflictWait.authority &&
+      task.delegationId === task.conflictWait.delegation;
+    return !!activeWait(t) || !!t.deliveryId && !!this.workflow.batch(t)?.some(activeWait);
+  }
+  private conflictFiles(t: Assignment, files?: ConflictWait['files']) {
+    const ownerId = this.managerId, run = t.current;
+    if (!ownerId || !run || !t.projectParticipation || !this.conflictService || !this.decisionProjectCurrent(t)) return [];
+    const link = { ownerId, taskId:t.id, sessionId:t.sessionId, token:t.projectParticipation.token };
+    return this.conflictService.conflictsForExecution(link,
+      messages => this.candidateMessages(link, t.matterId, run, messages), files);
+  }
+  private holdProjectConflict(t: Assignment) {
+    if (!t.personalDelivery || t.scheduledRun || !this.managerId || !this.decisionService || !this.conflictService ||
+        !t.current || t.takeover || t.localInquiry || t.status !== 'review' || t.personalReview ||
+        this.personalDeliveries.hasReport(this.managerId,t.delegationId)) return false;
+    const files = this.conflictFiles(t).map(entry => entry.ref);
+    if (!files.length) return false;
+    t.conflictWait = { run:t.current, delegation:t.delegationId, authority:t.authority, files };
+    t.wake = undefined;
+    this.status(t, 'review', '共用文件写回已暂停，等待确认处理方式。');
+    this.refreshConflictDecisions(this.managerId);
+    return true;
+  }
+  refreshConflictDecisions(ownerId: string) {
+    if (!this.decisionService || !this.conflictService || ownerId !== this.managerId || !this.canSchedule) return;
+    for (const t of this.records.values()) {
+      const wait = t.conflictWait;
+      if (!wait || !this.conflictBlocked(t)) continue;
+      const members = () => t.deliveryId ? this.workflow.batch(t) ?? [] : [t];
+      const current = () => {
+        if (this.managerId !== ownerId || !this.canSchedule || t.conflictWait !== wait ||
+            t.current !== wait.run || t.authority !== wait.authority || t.delegationId !== wait.delegation ||
+            this.personalDeliveries.hasReport(ownerId, t.delegationId)) return;
+        const group = members();
+        const row = this.workflow.row(t);
+        const visible = (m:Assignment) => this.records.get(m.id) === m && this.decisionProjectCurrent(m);
+        if (t.deliveryId && (!row || row.hold || row.stopped || group.length !== 2 ||
+            row.members.some(member => member.state !== 'adopted' || !group.some(m =>
+              m.id === member.taskId && m.current === member.runId && m.authority === member.authority)))) return;
+        if (group.some(m => !visible(m) || m.matterId !== t.matterId || m.delegationId !== wait.delegation ||
+            m.status !== 'review' || !m.current || m.localInquiry || m.reviewInterruption || m.pendingRejection ||
+            this.processing.has(m.id) || this.host.catalog.get(m.sessionId).status !== 'idle' ||
+            this.host.pending(m.sessionId).length || this.host.catalog.queue(m.sessionId).length || this.uncertain(m) ||
+            this.host.jobs?.active(m.sessionId) || this.agents?.activeChildren(m.sessionId).length)) return;
+        const independent = this.batch(t).filter(m => !group.includes(m) && visible(m) &&
+          m.matterId === t.matterId && m.status === 'running');
+        return {
+          binding: this.publicationIdentity(group), version: row?.version,
+          blockedSteps:group.map(m => ({ title:m.title, statusLabel:'等待确认后再验收' })),
+          independentSteps:independent.map(m => ({ title:m.title, statusLabel:'正在执行' })),
+        };
+      };
+      publishConflictDecisions(this.decisionService, {
+        ownerId, matterId:t.matterId, wait, current, read:files => this.conflictFiles(t, files),
+        finish:answers => {
+          const stopped = !answers || answers.some(answer => answer.action === 'stop');
+          const copies = (answers ?? []).filter(answer => answer.action === 'copy').map(answer => answer.path);
+          const reason = !answers ? '共用文件无法核对，已按你的选择结束，本次未完成验收。' :
+            stopped ? '已按你的选择结束，保留原件与候选，本次未完成验收。' :
+            '共用文件冲突已处理。' + (copies.length ? '另存的副本尚未验收：' + JSON.stringify(copies) : '') +
+            '仅核对本轮已有成果，不重派工，不将另存视为通过。';
+          const group = members();
+          // Save both sides of a joint decision together. The file receipt lives
+          // independently so an interrupted release must only read it back.
+          const before = group.map(m => ({ ...m, runs:m.runs.map(run => ({ ...run })) }));
+          try {
+            this.runProgress.atomic(() => {
+              for (const m of group) {
+                m.wake = m.lastWakeKey = m.checked = m.checkedScope = m.checkedDelivery = undefined;
+                m.conflictWait = undefined;
+                if (stopped) {
+                  this.finishSchedule(m, 'failed');
+                  m.personalReview = this.failedDelivery(m, reason, this.host.view(m.sessionId).messages);
+                  this.status(m, 'failed', reason);
+                } else {
+                  if (!m.deliveryId && !m.files.some(file => file.runId === m.current && file.snapshotAvailable))
+                    m.integratedOutputIssue ??= '共用文件冲突已处理，但缺少本轮实际交付依据。保留原件或另存副本不能证明改动已生效。';
+                  this.status(m, 'review', '文件处理方式已确认，等待核验已有结果。');
+                  this.wake(m, reason, true);
+                }
+              }
+            });
+          } catch (error) {
+            group.forEach((m,i) => {
+              for (const key of Object.keys(m)) if (!Object.hasOwn(before[i], key)) Reflect.deleteProperty(m,key);
+              Object.assign(m,before[i]);
+            });
+            throw error;
+          }
+          this.kick();
+        },
+      });
+    }
+  }
   /** Personal only lists the last committed instruction in this settled execution.
    * A Work link alone cannot attribute an earlier command to the current delegation. */
   candidateMessages(link: WorkExecutionLink, matterId: string, runId: string, messages: Message[]) {
@@ -4654,7 +4872,7 @@ export class Manager implements HostExtension {
     if (!task || !this.assistantEnabled || !this.managed(s) || task.sessionId !== s.id ||
         !task.projectParticipation || !this.projectParticipationCurrent(task.id) || task.inputWait ||
         activeRework(task) || task.replyOnly || task.localInquiry || !this.dependencies.current(task) ||
-        this.host.jobs?.active(s.id) || this.agents?.activeChildren(s.id).length ||
+        (task.conflictWait && !this.decisionProjectCurrent(task)) || this.host.jobs?.active(s.id) || this.agents?.activeChildren(s.id).length ||
         (task.deliveryId && !this.workflow.canResolveCandidate(task,paths))) return;
     return JSON.stringify([task.projectParticipation.token,task.id,task.current,task.authority,s.permission]);
   }
@@ -4712,6 +4930,8 @@ export class Manager implements HostExtension {
     if (work) this.assertWorkBinding(work, s.id, s.taskId);
     if (t.status === 'cancelled') throw Error('任务已取消');
     if (t.projectParticipation?.withdrawn && a.op !== 'cancel') throw Error('当前会话的协作权限已撤回。');
+    if (this.conflictBlocked(t) && ['reviewAgain','retry','resume'].includes(a.op))
+      throw Error('请先在 Personal 面板确认共用文件的处理方式。');
     if (t.inputWait && (a.op === 'retry' || a.op === 'resume'))
       throw Error('请先在 Personal 面板确认需要补充的资料。');
     if (t.inputWait && ['stop','cancel','takeover'].includes(a.op)) {
@@ -5059,7 +5279,7 @@ export class Manager implements HostExtension {
       if (known && (currentWake || t.pendingRejection !== undefined || t.numericRecheck === t.current) &&
           evidenceRequest && this.suspendReview(s.id,t,known,evidenceRequest,
             !!(retry && !prior && t.wake?.attempts === 1 && !t.pendingRejection &&
-              !this.decisionService?.pending(s.id).some(item => item.matterId === t.matterId)))) {
+              !this.decisionService?.hasMatter(s.id,t.matterId)))) {
         handled++;
         continue;
       }
@@ -5072,7 +5292,7 @@ export class Manager implements HostExtension {
           !this.decisionTargetExcluded?.(s.id,t.sessionId) && !this.uncertain(t) &&
           !this.host.pending(t.sessionId).length && !this.host.catalog.queue(t.sessionId).length &&
           !this.host.jobs?.active(t.sessionId) && !this.agents?.activeChildren(t.sessionId).length &&
-          !this.decisionService?.pending(s.id).some(item => item.matterId === t.matterId) &&
+          !this.decisionService?.hasMatter(s.id,t.matterId) &&
           this.host.catalog.get(t.sessionId).status === 'idle') continue;
       // A normal, unaccepted model response does not justify a second dispatch.
       if (t.status !== 'review' || t.wake.attempts >= 2 || s.status !== 'idle' ||
@@ -5215,6 +5435,11 @@ export class Manager implements HostExtension {
       } else {
         this.retainIntegratedDocuments(t,current);
         this.status(t, 'review', '等待助理核对交付');
+        if (current.some(m => m.projectChange?.status === 'conflict') && this.holdProjectConflict(t)) return;
+        if (this.conflictBlocked(t)) {
+          this.refreshConflictDecisions(this.managerId!);
+          return;
+        }
       }
       if (!t.takeover)
         this.wake(
@@ -5501,7 +5726,7 @@ export class Manager implements HostExtension {
       if (current) this.publishReviewInterruption(t);
     }
     const eligible = [...this.records.values()].filter(
-      (t) => (t.status !== 'stopped' || t.wake?.scheduledInterruption) &&
+      (t) => !this.conflictBlocked(t) && (t.status !== 'stopped' || t.wake?.scheduledInterruption) &&
         !t.takeover && !this.privateProjectAssignment(t) && !this.reviews.parked(t) && t.wake &&
         t.wake.attempts < 2 && t.wake.runId === (t.current ?? ''),
     );

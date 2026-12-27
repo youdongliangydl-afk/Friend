@@ -238,7 +238,7 @@ function mixedProgress(matter: BuiltMatter, snapshot: BoardSnapshot, hasDecision
   };
 }
 
-function decisionStates(cards: readonly PersonalDecision[]) {
+function decisionStates(cards: readonly Pick<PersonalDecision,'matterId'|'state'|'canCheck'>[]) {
   const states = new Map<string, PersonalDecision['state']>();
   for (const card of cards) {
     if (!card.matterId || (card.state === 'uncertain' && !card.canCheck)) continue;
@@ -354,7 +354,7 @@ export class PersonalBoardService {
     if (ownerId !== owner) throw Error('助理已切换，请重新打开个人事项。');
     const scope = this.store.scope(owner);
     const decisions = request.op === 'list' || request.op === 'detail'
-      ? decisionStates(this.decisions?.pending(owner) ?? []) : undefined;
+      ? decisionStates(this.decisions?.matterStates(owner) ?? []) : undefined;
     switch (request.op) {
       case 'list':
         return { items: this.buildBoard(snapshot, scope, undefined, decisions).items.map((entry) => entry.item) };
@@ -792,7 +792,7 @@ export class PersonalBoardService {
       // Individual attempts can fail while a shared-file decision is still
       // actionable. The matter itself has not ended. Leave all attempts intact.
       const decision = decisions?.get(group.id);
-      if (decision && (state.phase === 'closed' || state.phase === 'done')) {
+      if (decision) {
         state.phase = 'active';
         state.statusLabel = decision === 'pending' ? '待你处理' : decision === 'submitting' ? '正在提交决定' : '待核对';
         state.summary = '请返回任务面板查看此事项的待办。';

@@ -13,18 +13,25 @@ function BodyPage({ body, initial, select, previous }: {
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
-    if (!initial || !area.current) return;
-    const length = (index: number) => body.text.slice(0, index).replace(/\r\n?/g, '\n').length;
-    area.current.focus();
-    area.current.setSelectionRange(length(initial.start), length(initial.end));
+    const node = area.current!;
+    const selected = () => select(bodyTarget(body, savedOffset(body.text, node.selectionStart),
+      savedOffset(body.text, node.selectionEnd)));
+    node.addEventListener('select', selected);
+    if (initial) {
+      const length = (index: number) => body.text.slice(0, index).replace(/\r\n?/g, '\n').length;
+      node.focus();
+      node.setSelectionRange(length(initial.start), length(initial.end));
+    }
+    return () => node.removeEventListener('select', selected);
   }, []);
   return (
     <>
       <label className="fr-body-selection">
         <span>选择要修改的一段文字</span>
         <textarea aria-label="交付正文选区" readOnly ref={area} value={body.text}
-          onSelect={({ currentTarget: node }) => select(bodyTarget(body,
-            savedOffset(body.text, node.selectionStart), savedOffset(body.text, node.selectionEnd)))} />
+          onSelect={({ currentTarget: node }) => {
+            if (node.selectionStart === node.selectionEnd) select(undefined);
+          }} />
       </label>
       {previous && <details className="fr-before" data-previous-version={previous.version}>
         <summary>对照上版正文</summary><pre>{previous.text}</pre>
@@ -158,7 +165,7 @@ export function DeliveryPane(props: PaneProps) {
   }, [reportId, taskId, runId, attempt]);
   return (
     <dialog className="fr-reader" data-delivery-reader aria-label="交付预览与核对" ref={node}
-      onCancel={e => { e.preventDefault(); close(); }}
+      onCancel={e => { e.preventDefault(); if (e.target === e.currentTarget) close(); }}
       onKeyDown={e => {
         e.stopPropagation();
         if (e.key === 'Escape' && !e.nativeEvent.isComposing && !(e.target as HTMLElement).closest('.fr-rework')) {

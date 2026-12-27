@@ -20,6 +20,7 @@ export function DeliveryReader({ reports, readOnly, children }: {
   reports?: Reports; readOnly: boolean; children: ReactNode;
 }) {
   const [active, setActive] = useState<ReaderEntry>();
+  const sequence = useRef(0);
   const origin = useRef<HTMLElement>(null);
   const receipt = active && resolveReceipt(active, reports);
   useLayoutEffect(() => {
@@ -30,6 +31,7 @@ export function DeliveryReader({ reports, readOnly, children }: {
     open(entry: ReaderEntry, trigger: HTMLElement) {
       if (!resolveReceipt(entry, reports)) return;
       origin.current = trigger;
+      sequence.current++;
       setActive(entry);
     },
   } : undefined;
@@ -37,7 +39,7 @@ export function DeliveryReader({ reports, readOnly, children }: {
     <Reading.Provider value={reader}>
       {children}
       {active && receipt && (
-        <DeliveryPane key={JSON.stringify(active)} entry={active} card={receipt} readOnly={readOnly}
+        <DeliveryPane key={sequence.current} entry={active} card={receipt} readOnly={readOnly}
           close={() => {
             setActive(undefined);
             requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
@@ -53,7 +55,8 @@ export function DeliveryPreviewButton({ reportId, card, file }: {
   const reader = useContext(Reading);
   const { version, path } = file;
   const { runId, task, status } = card;
-  if (!reader || !reportId || status !== 'done' || !runId || !version || file.snapshotAvailable === false) return null;
+  if (!reader || !reportId || status !== 'done' || !runId || !version || file.snapshotAvailable === false ||
+    !card.files.some(saved => saved.version === version && saved.path === path)) return null;
   const open = reader.active?.reportId === reportId && reader.active.taskId === task.id &&
     reader.active.file?.version === version && reader.active.file.path === path;
   return (
@@ -72,8 +75,11 @@ function ReceiptNumbers({ text, entry }: { text: string; entry: DeliveryRef }) {
 }
 
 /** Preserve existing task mentions and Markdown links. Never map a number to an arbitrary worker. */
-export function deliveryNumbers(message: Message, cards: ReceiptCard[] | undefined, rendered: ReactNode) {
-  if (!message.personalDelivery || typeof rendered !== 'string' || !/[0-9０-９]/.test(rendered)) return rendered;
+export function deliveryNumbers(message: Message, cards: ReceiptCard[] | undefined, rendered: ReactNode): ReactNode {
+  if (!message.personalDelivery) return rendered;
+  if (Array.isArray(rendered)) return rendered.map(piece =>
+    typeof piece === 'string' ? deliveryNumbers(message, cards, piece) : piece);
+  if (typeof rendered !== 'string' || !/[0-9０-９]/.test(rendered)) return rendered;
   const entry = summaryRef(message, cards);
   return entry ? <ReceiptNumbers key={rendered} entry={entry} text={rendered} /> : rendered;
 }
@@ -123,7 +129,7 @@ function PublishedBody({ body, title, entry, repeated }: {
         </button>
         <button type="button" data-copy-body onClick={() => void copyBody()} disabled={copy === 'working'}>
           <Icon name={copy === 'done' ? 'check' : 'copy'} size={15} />
-          <span role="status">{copy === 'done' ? '已复制' : copy === 'working' ? '正在核对版本…' : '复制正文'}</span>
+          <span aria-live="polite">{copy === 'done' ? '已复制' : copy === 'working' ? '正在核对版本…' : '复制正文'}</span>
         </button>
       </header>
       {expanded && (

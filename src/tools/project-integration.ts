@@ -781,7 +781,8 @@ export async function executeProject<T>(
     rmSync(operation, { force: true, recursive: true });
     delete change.recovery;
   } else {
-    const recoveryRecord = saveJournal(operation, { ...journal, ...change, applied, worktree: baseline.worktree });
+    const recoveryRecord = saveJournal(operation, { ...journal, ...change, applied, worktree: baseline.worktree,
+      ...(change.status === 'conflict' && !applied.length && { choiceVersion:1 }) });
     if (change.status !== 'unknown') change.recoveryRecord = recoveryRecord;
     // The journal and original inodes are sufficient after verified publication.
     if (change.status === 'integrated') {
@@ -881,7 +882,7 @@ function retainedRecord(execution: ProjectExecution, workspace: string, receipt:
     throw Error('恢复记录目录不可用。');
   const summary = new WorkspaceFiles(recovery, { canonicalRoot: true }).readText('journal.json', 2_000_000);
   if (summary.hash !== receipt.recoveryRecord) throw Error('恢复日志与会话回执不同，无法核对候选。');
-  const record = JSON.parse(summary.content) as ProjectChangeReceipt & { workspace?: string; workspaceIdentity?: string; worktree?: WorktreeGuard; startedAt?: number };
+  const record = JSON.parse(summary.content) as ProjectChangeReceipt & { choiceVersion?: number; workspace?: string; workspaceIdentity?: string; worktree?: WorktreeGuard; startedAt?: number };
   if (record?.workspace !== workspace || !record.workspaceIdentity || record.recovery !== recovery ||
       record.status !== receipt.status || record.beforeVersion !== receipt.beforeVersion || !candidateHash.test(record.beforeVersion) ||
       record.integratedVersion !== receipt.integratedVersion || record.totalChanges !== receipt.totalChanges ||
@@ -966,8 +967,62 @@ export function loadRetainedProjectCandidate(execution: ProjectExecution, worksp
   const parent = entries.get(dirname(path))?.stat ?? root;
   const revision = digest(JSON.stringify([workspace, recovery, identity(recoveryStat), summary.hash, path,
     identity(root), [...entries.values()].map(({ stat }) => identity(stat)),
+    original && stamp(original.stat), stamp(candidate.stat),
     current ? [stamp(current.stat), current.sha256] : stamp(parent)]));
-  return { workspace, recovery, revision, receiptHash: summary.hash, path, original, current, candidate, baseline };
+  return { workspace, recovery, revision, receiptHash: summary.hash, path, original, current, candidate, baseline,
+    // Existing manually reviewed archives retain their original behavior.
+    conflict: receipt.status === 'conflict' && record.choiceVersion === 1 };
+}
+
+type RetainedFile = ReturnType<typeof loadRetainedProjectCandidate>;
+
+export type RetainedFileDecision =
+  | { state: 'pending' | 'uncertain' }
+  | { state: 'resolved'; action: 'keep' | 'stop' | 'copy' | 'merge'; path: string; sha256: string };
+
+/** One decision per original path in a finalized conflict. Work and Personal share the
+ * existing write journal. An interrupted write stays uncertain even if bytes match. */
+export function retainedFileDecision(file: RetainedFile): RetainedFileDecision {
+  const { recovery, workspace, receiptHash, candidate, path: source } = file;
+  const files = new WorkspaceFiles(recovery, { canonicalRoot: true });
+  const choice = 'choice-' + digest(source);
+  const folders = readdirSync(recovery).filter(name => name === choice || /^review-[a-f0-9]{64}$/u.test(name));
+  const uncertain = { state: 'uncertain' } as const;
+  if (folders.length > 256) return uncertain;
+  let result: RetainedFileDecision | undefined;
+  for (const name of folders) {
+    try {
+      const row = JSON.parse(files.readText(join(name, 'journal.json'), 16_384).content);
+      const { sourcePath, path, action, revision, after, appliedAt } = row;
+      if (typeof sourcePath !== 'string' || row.workspace !== workspace || row.receipt !== receiptHash ||
+          !candidateHash.test(revision) || !candidateHash.test(after)) return uncertain;
+      if (name !== choice && sourcePath !== source) continue;
+      if (sourcePath !== source || result || row.status !== 'applied' ||
+          !Number.isSafeInteger(appliedAt) || appliedAt <= 0) return uncertain;
+      if (name === choice) {
+        if ((action !== 'keep' && action !== 'stop') || path !== source || row.candidate !== candidate.sha256)
+          return uncertain;
+      } else if (name !== 'review-' + digest(JSON.stringify([revision, path, action])) ||
+          (action === 'merge' ? path !== source : action !== 'save-copy' || after !== candidate.sha256 ||
+            path === source || dirname(candidatePath(path)) !== dirname(source))) return uncertain;
+      result = { state: 'resolved', action: action === 'save-copy' ? 'copy' : action, path, sha256: after };
+    } catch { return uncertain; }
+  }
+  return result ?? { state: 'pending' };
+}
+
+/** A no-write answer is itself the receipt. No application or command is inferred. */
+export function keepRetainedProjectFile(file: RetainedFile, action: 'keep' | 'stop', assertCurrent: () => void) {
+  const { workspace, recovery, receiptHash, path, current, candidate, revision } = file;
+  if (!file.conflict || !current || (action !== 'keep' && action !== 'stop')) throw Error('文件冲突已变化。');
+  return withFileCommitLock(join(workspace, '.friend-project-integration'), () => {
+    assertCurrent();
+    if (retainedFileDecision(file).state !== 'pending') throw Error('这项确认已使用或执行结果待核对。');
+    const directory = join(recovery, 'choice-' + digest(path));
+    mkdirSync(directory, { mode: 0o700 });
+    saveJournal(directory, { workspace, sourcePath: path, path, action, revision, receipt: receiptHash,
+      status: 'applied', appliedAt: Date.now(), after: current.sha256, candidate: candidate.sha256 });
+  }, 'project');
 }
 
 export interface CandidateResolution {
@@ -1057,6 +1112,11 @@ export function publishRetainedProjectFile(
       throw Error('当前目录已变化，请重新对照。');
     if (action === 'save-copy' && lstatSync(target, { throwIfNoEntry: false }))
       throw Error('目标文件已存在，请选择新文件名。');
+    if (selected.conflict) {
+      const previous = retainedFileDecision(selected);
+      if (previous.state === 'resolved') throw Error('此项已处理，确认已使用。请重新读取对照查看处理记录。');
+      if (previous.state === 'uncertain') throw Error('这项确认已使用或执行结果待核对，请核实项目文件，勿重复写入。');
+    }
     if (old) {
       if ((old.stat.mode & 0o7000n) || process.getuid === undefined || old.stat.uid !== BigInt(process.getuid()))
         throw Error('当前文件权限无法安全保留。');

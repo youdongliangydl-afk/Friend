@@ -115,3 +115,14 @@ test('Work lists pending files first, keeps copies distinct and limits verificat
   assert.doesNotMatch(render({ testManifest: 'c'.repeat(64), incomplete: true }), /追加到草稿/);
   assert.match(render({ test: 'passed' }), /项目测试通过[\s\S]*另存副本不会解决原文件冲突/);
 });
+
+test('an already handled conflict stays readable and shows the recorded destination without another write', () => {
+  const copy = { ...conflict, disposition:{ action:'copy' as const, path:'reports/confirmed.html' } };
+  const html = renderToStaticMarkup(createElement(ProjectCandidateComparison, {review:copy}));
+  assert.match(html,/此项已处理[\s\S]*reports\/confirmed\.html/);
+  assert.doesNotMatch(html,/可另存副本/);
+  assert.equal(projectCandidateApplyRequest(target,copy,'save-copy','new.html'),undefined);
+  const uncertain = {...review, disposition:{action:'uncertain' as const}};
+  assert.match(renderToStaticMarkup(createElement(ProjectCandidateComparison,{review:uncertain})),/勿重复写入/);
+  assert.equal(projectCandidateApplyRequest(target,uncertain,'merge'),undefined);
+});

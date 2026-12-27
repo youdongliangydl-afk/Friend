@@ -803,3 +803,30 @@ test('ending an uncertain wait requires live owner, exact token and explicit dom
   assert.equal(stopped, 1);
   assert.equal(panel.count('owner'), 1);
 });
+
+test('one shared decision marks every affected matter without loading the comparison for lists or counts', t => {
+  const h = setup(t);
+  h.state.matters.push(matter({id:'first'}),matter({id:'second'}));
+  const decisions = new PersonalDecisionService(id=>id==='owner');
+  const board = new PersonalBoardService(h.store,{
+    enabled:()=>true,snapshot:()=>h.state,messages:()=>[],
+  },decisions);
+  let reads = 0;
+  let ids = ['first','second'];
+  decisions.publish({
+    ownerId:'owner',key:'shared',title:'项目资料',detail:'原件',choices:[],allowReject:true,
+    current:()=>ids.length>0,
+    binding:()=>JSON.stringify(ids),matterIds:()=>ids,
+    impact:()=>{ reads++; return {kind:'missing',blockedSteps:[{title:'私密分工',statusLabel:'等待资料'}]}; },
+    resolve:()=>assert.fail('read-only projections cannot resolve a card'),
+  });
+  const items = () => board.handle({op:'list',ownerId:'owner'}).items;
+  assert.deepEqual(board.handle({op:'decisionCount',ownerId:'owner'}),{count:1});
+  assert.equal(items().filter(item=>item.statusLabel==='待你处理').length,2);
+  ids = ['second'];
+  assert.deepEqual(items().filter(item=>item.statusLabel==='待你处理').map(item=>item.id),['second']);
+  assert.equal(reads,0);
+  const [card] = board.handle({op:'decisions',ownerId:'owner'}).decisions;
+  assert.equal(card.matterId,'second');
+  assert.equal(reads,1);
+});

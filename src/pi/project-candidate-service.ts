@@ -8,6 +8,7 @@ import { shellRisk } from '../tools/shell';
 import { inspectProjectResolutions, retainedProjectChangeInTurn, type ProjectChangeReceipt } from '../tools/project-integration';
 import { applyProjectCandidate, reviewProjectCandidate, type ProjectCandidateBinding } from '../tools/project-candidate';
 import { active } from './catalog';
+import { projectConflict, type ConflictEntry, type ConflictReference } from './project-conflict';
 import type { PersonalExecution, WorkExecutionLink } from './personal-board-contract';
 import type { PiHost } from './host';
 import type { CandidateProgress, ProjectCandidateRequest } from './project-candidate-contract';
@@ -176,6 +177,57 @@ export class ProjectCandidateService {
     return result;
   }
 
+  /** Bind only a confirmed, current-turn conflict. Re-read both the permission and
+   * the consumed input before the decision, including inside the publication lock. */
+  conflictsForExecution(link: WorkExecutionLink,
+    scope: (messages: Message[]) => { since: number; messages: Message[] } | undefined,
+    required?: readonly ConflictReference[],
+  ): ConflictEntry[] {
+    const entries: ConflictEntry[] = [];
+    const references = this.forExecution(link, scope).filter(entry => entry.state === 'conflict');
+    if (!references.length) return entries;
+    const gate = this.authorizedSession(link.sessionId, []);
+    if (!gate || gate.s.taskId !== link.taskId) return entries;
+    const { s, grant } = gate;
+    const messages = scope(this.host.view(s.id).messages)?.messages;
+    if (!messages) return entries;
+    const execution = { recoveryRoot: join(realpathSync.native(this.host.root), 'project-recovery', s.id) };
+    const seen = new Set<string>();
+    for (const m of [...messages].reverse()) {
+      if (m.role !== 'tool') continue;
+      if (m.applied && m.file) seen.add(m.file.normalize('NFC').toLowerCase());
+      const receipt = m.projectChange;
+      if (!Array.isArray(receipt?.changes)) continue;
+      for (const item of receipt.changes) {
+        if (!validName(item?.path)) continue;
+        const key = item.path.normalize('NFC').toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const path = item.path, messageId = m.id, record = receipt.recoveryRecord;
+        if (m.outcome !== 'conflict' || receipt.status !== 'conflict' || !record || !item.after ||
+            !references.some(entry => entry.messageId === messageId) ||
+            (required && !required.some(r => r.messageId === messageId && r.record === record && r.path === path))) continue;
+        const authorized = (paths: string[]) => this.authorizedSession(s.id, paths)?.grant === grant;
+        const current = () => {
+          if (!authorized([path])) return false;
+          const fresh = scope(this.host.view(s.id).messages)?.messages.filter(row => row.id === messageId);
+          return fresh?.length === 1 && fresh[0].outcome === 'conflict' &&
+            candidateReceipt(fresh[0], false)?.recoveryRecord === record;
+        };
+        try {
+          const entry = projectConflict({ execution, receipt, workspace:s.workspace, current },
+            { path, messageId, record }, s.id, grant, authorized, !!required);
+          if (entry && (required || 'compare' in entry)) entries.push(entry);
+        } catch {
+          // A previously shown file may have been removed or become unreadable.
+          // Without intact contents, never offer another comparison or a write.
+          if (required && current()) entries.push({ref:{path, messageId, record}, unavailable:true});
+        }
+      }
+    }
+    return entries;
+  }
+
   handle(raw: unknown) {
     const r = request(raw);
     const paths = r.op === 'inspect' ? [] : r.op === 'apply' && r.action === 'save-copy' ? [r.path,r.destination] : [r.path];
@@ -203,9 +255,9 @@ export class ProjectCandidateService {
     try {
       if (r.op === 'inspect') return inspect(binding, bound.messages, bound.source, bound.authorized).catch(publicError);
       if (r.op === 'review') {
-        const review = reviewProjectCandidate(binding,r.path);
+        const review = reviewProjectCandidate(binding,r.path,bound.authorized);
         const revision = randomBytes(32).toString('hex');
-        if (review.state !== 'unchanged') {
+        if (review.state !== 'unchanged' && !review.disposition) {
           if (this.previews.size >= 32) this.previews.delete(this.previews.keys().next().value!);
           this.previews.set(revision,{ key: bound.key, revision: review.revision, merge: review.state === 'mergeable' });
         }

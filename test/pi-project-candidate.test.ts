@@ -581,3 +581,122 @@ test('Personal hides stale and ambiguous Work receipts before any file compariso
   mkdirSync(f.workspace);
   assert.deepEqual(read(), []);
 });
+
+async function disputedFile(t: TestContext) {
+  const f = await retained(t, '原文\n', '我的改动\n', '候选\n');
+  const h = inspection(f);
+  const item = h.messages[0];
+  Object.assign(item, { at: Date.now() + 1, entryId:item.id, callId:'run-1', outcome:'conflict', error:true });
+  const link = { sessionId:'session-1', taskId:'task', ownerId:'owner', token:'live' };
+  const read = (refs?: import('../src/pi/project-conflict').ConflictReference[]) =>
+    h.restart().conflictsForExecution(link, messages => ({ since:1, messages }), refs);
+  const open = () => {
+    const [entry] = read();
+    assert.ok(entry && 'compare' in entry);
+    return entry;
+  };
+  return { ...f, ...h, open, read };
+}
+
+test('conflict card binds the actual UTF-8 versions, denies stale copies and protects occupied names', async t => {
+  const f = await disputedFile(t);
+  const first = f.open();
+  assert.equal(first.compare.current.text,'我的改动\n');
+  assert.equal(first.compare.candidate.text,'候选\n');
+  assert.equal(first.compare.reason,'overlap');
+  assert.deepEqual(first.compare.choices.map(c => c.id),['keep','copy','stop']);
+  assert.ok(!JSON.stringify(first.compare).includes(f.directory));
+  writeFileSync(f.file,'新的改动');
+  assert.throws(() => first.resolve('keep'),/已变化/);
+  const second = f.open();
+  const candidate = join(f.recovery, 'draft', path);
+  renameSync(candidate, candidate + '.previous');
+  writeFileSync(candidate, '候选\n');
+  assert.throws(() => second.resolve('copy'),/已变化/);
+  const third = f.open();
+  const occupied = join(f.workspace, third.compare.destination!);
+  writeFileSync(occupied,'现有同名文件');
+  assert.throws(() => third.resolve('copy'));
+  assert.equal(readFileSync(occupied,'utf8'),'现有同名文件');
+  const fourth = f.open();
+  assert.notEqual(fourth.compare.destination, third.compare.destination);
+  f.revoke();
+  assert.throws(() => fourth.resolve('copy'));
+  assert.equal(existsSync(join(f.workspace, fourth.compare.destination!)),false);
+  assert.equal(readFileSync(f.file,'utf8'),'新的改动');
+  assert.deepEqual(f.read(),[]);
+});
+
+for (const action of ['keep','copy','stop'] as const) test('conflict card and Work share a single receipt across reload · ' + action, async t => {
+  const f = await disputedFile(t);
+  const first = f.open(), other = f.open();
+  const target = {sessionId:'session-1',messageId:'original',path};
+  const work = f.restart();
+  const review = work.handle({...target,op:'review'});
+  assert.ok('revision' in review);
+  const decision = first.resolve(action);
+  assert.ok(decision.state === 'resolved' && decision.action === action);
+  assert.equal(decision.path,action === 'copy' ? first.compare.destination : path);
+  assert.equal(readFileSync(f.file,'utf8'),'我的改动\n');
+  assert.equal(readFileSync(join(f.recovery, 'draft', path),'utf8'),'候选\n');
+  assert.throws(() => other.resolve(action === 'copy' ? 'keep' : 'copy'));
+  assert.throws(() => work.handle({...target,op:'apply',action:'save-copy',destination:'data/duplicate.txt',revision:review.revision}),/已使用/);
+  assert.equal(existsSync(join(f.workspace,'data/duplicate.txt')),false);
+  const file = join(f.workspace,first.compare.destination!);
+  if (action === 'copy') {
+    assert.equal(readFileSync(file,'utf8'),'候选\n');
+    renameSync(file, file + '.moved');
+  }
+  assert.deepEqual(f.read(),[]);
+  assert.deepEqual(f.read([first.ref]),[{ref:first.ref,answer:decision}]);
+  assert.equal(existsSync(file),false);
+});
+
+test('conflict card recovers an interrupted copy as check-only, never a fresh destination', async t => {
+  const f = await disputedFile(t);
+  const entry = f.open();
+  assert.equal(entry.resolve('copy').state,'resolved');
+  const journal = join(reviewDirectory(f.recovery),'journal.json');
+  const receipt = JSON.parse(readFileSync(journal,'utf8'));
+  writeFileSync(journal, JSON.stringify({ ...receipt, status:'applying', appliedAt:undefined }));
+  const uncertain = f.open();
+  assert.equal(uncertain.compare.state, 'uncertain');
+  assert.deepEqual(uncertain.compare.choices, []);
+  assert.throws(() => uncertain.resolve('copy'));
+  assert.equal(readFileSync(join(f.workspace,entry.compare.destination!),'utf8'),'候选\n');
+  assert.equal(readdirSync(join(f.workspace,'data')).length,2);
+  assert.equal(readFileSync(f.file,'utf8'),'我的改动\n');
+});
+
+test('conflict card excludes unknown, superseded, duplicate or unrelated input receipts', async t => {
+  const f = await disputedFile(t);
+  const message = f.messages[0];
+  message.outcome = 'unknown';
+  assert.deepEqual(f.read(),[]);
+  message.outcome = 'conflict';
+  f.messages.push({...message});
+  assert.deepEqual(f.read(),[]);
+  f.messages.pop();
+  f.messages.push({id:'new',at:Date.now()+2,role:'tool',text:'',tool:'edit',file:path,applied:true});
+  assert.deepEqual(f.read(),[]);
+  f.messages.pop();
+  const ref = f.open().ref;
+  assert.deepEqual(f.read([{...ref, record:'f'.repeat(64)}]),[]);
+});
+
+test('older conflict archives keep manual review without creating a new pending decision',async t=>{
+  const f = await disputedFile(t);
+  const journal = join(f.recovery,'journal.json');
+  const archived = JSON.parse(readFileSync(journal,'utf8'));
+  delete archived.choiceVersion;
+  const content = JSON.stringify(archived);
+  writeFileSync(journal,content);
+  f.binding.receipt.recoveryRecord = sha256(content);
+  assert.deepEqual(f.read(),[]);
+  for (const destination of ['data/manual.txt','data/manual-two.txt']) {
+    const { revision } = reviewProjectCandidate(f.binding,path);
+    applyProjectCandidate(f.binding, { path, action:'save-copy', destination, revision });
+    assert.equal(readFileSync(join(f.workspace,destination),'utf8'),'候选\n');
+  }
+  assert.equal(readFileSync(f.file,'utf8'),'我的改动\n');
+});

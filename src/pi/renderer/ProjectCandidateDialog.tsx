@@ -22,7 +22,7 @@ export function projectCandidateApplyRequest(
   action: CandidateAction,
   copyName = '',
 ) {
-  if (review.path !== target.path || !review.revision || review.state === 'unchanged') return;
+  if (review.disposition || review.path !== target.path || !review.revision || review.state === 'unchanged') return;
   const request = { ...target, op: 'apply' as const, revision: review.revision };
   if (action === 'merge') return canMerge(review) ? { ...request, action } : undefined;
 
@@ -53,6 +53,13 @@ function VersionText({ label, text }: { label: string; text: string | undefined 
 export function ProjectCandidateComparison({ review }: { review: ProjectCandidateReview }) {
   return (
     <>
+      {review.disposition && <p className="pi-project-candidate-notice" role="status">
+        {review.disposition.action === 'uncertain' ? '写入结果待核对。请先检查项目和原执行记录，勿重复写入。' : <>
+          此项已处理。{{
+            copy: '副本写入记录', merge: '合并写入记录', keep: '已选择保留原件', stop: '已选择停止处理',
+          }[review.disposition.action]} <code>{review.disposition.path}</code>。本次对照只供查看。
+        </>}
+      </p>}
       {review.state === 'conflict' && (
         <p className="pi-project-candidate-notice" data-conflict="true">
           检测到冲突。{{
@@ -60,7 +67,7 @@ export function ProjectCandidateComparison({ review }: { review: ProjectCandidat
             removed: '当前项目已删除原文件。',
             'different-new-file': '项目与候选新增了同名文件。',
             limit: '差异超出安全合并范围。',
-          }[review.reason]}可另存副本，在项目中手动处理后重新读取对照。
+          }[review.reason]}{!review.disposition && '可另存副本，在项目中手动处理后重新读取对照。'}
         </p>
       )}
       {review.state === 'unchanged' && <p className="pi-project-candidate-notice">此候选无需合并。</p>}
@@ -294,12 +301,12 @@ function CandidateDialog({ sessionId, messageId, path, onClose }: Props) {
               重新读取对照
             </button>
           )}
-          {review && !confirmation && review.state !== 'unchanged' && (
+          {review && !confirmation && !review.disposition && review.state !== 'unchanged' && (
             <button type="button" className="pi-button" onClick={() => setConfirmation('save-copy')}>
               另存副本…
             </button>
           )}
-          {review && !confirmation && canMerge(review) && (
+          {review && !confirmation && !review.disposition && canMerge(review) && (
             <button type="button" className="pi-button pi-primary" onClick={() => setConfirmation('merge')}>
               预览合并…
             </button>

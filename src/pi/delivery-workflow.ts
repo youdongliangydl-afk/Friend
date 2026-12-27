@@ -22,7 +22,7 @@ import type { PiHost } from './host';
 import type { Assignment } from './manager';
 import { activeRework, type DeliveryRework } from './delivery-rework';
 import { taskResultSummary } from './personal-failure';
-import type { PersonalDecisionService } from './personal-decision-service';
+import type { PersonalDecisionResponse, PersonalDecisionService } from './personal-decision-service';
 import { safeReadTargetPath, type Message, type Mode, type Session } from './shared';
 import type { RemoteTool } from './wire';
 
@@ -66,6 +66,7 @@ interface Host {
   published?(owner: string, delegationId: string): boolean;
   task(id: string): Assignment | undefined;
   allowed(task: Assignment): boolean;
+  decisionAllowed?(task: Assignment): boolean;
   eligible?(task: Assignment): boolean;
   notify(task: Assignment): void;
   invalidate(owner: string, matterId: string): void;
@@ -185,12 +186,24 @@ function fileConflict(paths: string[], reason: string) {
 }
 
 function isPathScoped(hold: DeliveryRevision['hold']) {
-  return !!hold?.paths.length && 'pathScoped' in hold && hold.pathScoped === true;
+  return !!hold?.paths.length && hold.pathScoped === true;
+}
+
+function holds(row: DeliveryRevision) {
+  return row.hold ? [row.hold,...(row.additionalHolds ?? [])] : [];
+}
+
+function addHold(row: DeliveryRevision, next: NonNullable<DeliveryRevision['hold']>) {
+  if (!row.hold) { row.hold = next; return; }
+  const blocked = new Set(holds(row).flatMap(item => item.paths.map(pathKey)));
+  const paths = next.paths.filter(path => !blocked.has(pathKey(path)));
+  if (!paths.length) return;
+  (row.additionalHolds ??= []).push({...next,paths});
 }
 
 function frozenPaths(row: DeliveryRevision) {
   return [...new Set([
-    ...(row.hold?.paths ?? []),
+    ...holds(row).flatMap(hold => hold.paths),
     ...(row.lockedPaths ?? []),
     ...(row.revisionOf?.unchanged.map(file => file.path) ?? []),
     ...(row.excluded.length ? row.retained.filter(file =>
@@ -200,6 +213,25 @@ function frozenPaths(row: DeliveryRevision) {
 
 const pathKey = (path: string) => path.split(/[\\/]/).filter(part => part && part !== '.').join('/').normalize('NFC').toLowerCase();
 const pathsOverlap = (a: string,b: string) => a === b || a.startsWith(b+'/') || b.startsWith(a+'/');
+
+/** The card preserves originals; it never grants write access. Detect changes
+ * without copying their contents into the board or following a symbolic link. */
+function holdFileIdentity(workspace: string, path: string) {
+  if (!safeReadTargetPath(path) || path.includes('\\')) return 'invalid';
+  let target = workspace;
+  const identity: string[] = [];
+  for (const part of path.split('/')) {
+    target = join(target,part);
+    let stat;
+    try { stat = lstatSync(target,{bigint:true,throwIfNoEntry:false}); }
+    catch { return [...identity,'unreadable']; }
+    if (!stat) return [...identity,'missing'];
+    identity.push(`${stat.dev}:${stat.ino}`);
+    if (stat.isSymbolicLink()) return [...identity,'link'];
+    if (!stat.isDirectory()) return [...identity,`${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`];
+  }
+  return identity;
+}
 
 function scopedPath(workspace: string, path: string) {
   if (!safeReadTargetPath(path)) return;
@@ -629,8 +661,8 @@ export class DeliveryWorkflow {
         issues.add(path);
       }
     }
-    if (issues.size) next.hold = fileConflict([...issues],
-      '有共用、归属不明或已被编辑的文件。原文件未移除，交付范围已调整。独立检查可以继续。');
+    if (issues.size) addHold(next,fileConflict([...issues],
+      '有共用、归属不明或已被编辑的文件。原文件未移除，交付范围已调整。独立检查可以继续。'));
   }
   /** A partial return pins the other items to the last delivery, never to
    * whatever happens to exist at the path when the next submit arrives. */
@@ -688,15 +720,7 @@ export class DeliveryWorkflow {
       }
       this.retain(row,next);
     }
-    if (row.hold) {
-      if (!next.hold) next.hold = { ...row.hold, id:randomUUID() };
-      else {
-        const paths = [...new Set([...row.hold.paths,...next.hold.paths])];
-        const reason = [...new Set([row.hold.reason,next.hold.reason])].join(' ');
-        next.hold = isPathScoped(row.hold) && isPathScoped(next.hold)
-          ? fileConflict(paths,reason) : { id:randomUUID(), paths, reason };
-      }
-    }
+    for (const prior of holds(row)) addHold(next,{ ...prior, id:randomUUID() });
     // Supersede every affected approval, check and wake before any new send. A stale worker
     // cannot receive a new acceptance by reusing a previous run or background wake.
     this.host.pi.catalog.atomic(() => {
@@ -723,52 +747,120 @@ export class DeliveryWorkflow {
     this.flush(next);
   }
   private publish(row: DeliveryRevision) {
-    const hold = row.hold;
-    if (!hold || !this.decisions) return;
-    const current = () => this.journal.get(row.id) === row && row.hold === hold && !row.stopped &&
-      row.members.every((m) => !!this.current(row,m));
-    this.decisions.publish({
-      ownerId:row.owner, key: 'delivery.' + row.id + '.' + row.version + '.' + hold.id,
-      matterId:row.matter, title:'确认共用改动的处理方式',
-      detail: (describePlan(row) + '\n' + hold.reason + '\n' + hold.paths.join('、')).slice(0,7500),
-      choices: [
-        {id:'preserve',label:'保留共用部分，移出本版入口',detail:'仅调整交付内容，不删除原文件，不覆盖个人编辑。'},
-        {id:'isolate',label:'另存独立版本',detail:'在新的文件中完成，保留共用文件原状。'},
-      ],
-      allowSupplement:true, allowReject:true, current,
-      resolve: (answer) => {
-        if (!current()) throw Error('本次决定已经过期。');
+    const service = this.decisions;
+    if (!service) return;
+    for (const hold of holds(row)) {
+      const current = () => this.decisions === service && this.journal.get(row.id) === row &&
+        holds(row).includes(hold) && !row.stopped && row.members.every(member => {
+          const task = this.current(row,member);
+          return !!task && member.state !== 'suspended' && task.delegationId === row.delegationId &&
+            (!member.runId || member.runId === task.current) && this.host.decisionAllowed?.(task) !== false;
+        });
+      service.publish({
+        ownerId:row.owner, key: 'delivery.' + row.id + '.' + row.version + '.' + hold.id,
+        matterId:row.matter, title:'确认共用改动的处理方式',
+        detail: (describePlan(row) + '\n' + hold.reason + '\n' + hold.paths.join('、')).slice(0,7500),
+        binding: () => JSON.stringify([
+          row.version, row.delegationId,
+          row.members.map(member => {
+            const task = this.host.task(member.taskId)!;
+            const session = this.host.pi.catalog.get(member.sessionId);
+            return [task.id,task.current,member.commandId,member.authority,task.projectParticipation?.token,
+              session.permission,session.effectEpoch,task.noTerminal,task.replyOnly];
+          }),
+          hold.paths.map(path => holdFileIdentity(this.host.task(row.members[0].taskId)!.workspace,path)),
+        ]),
+        impact: () => ({
+          kind:'conflict', version:row.version, paths:hold.paths,
+          blockedSteps:row.members.map(member => ({
+            title:this.host.task(member.taskId)!.title,
+            statusLabel:member.role === 'build' ? '暂停共用改动与提交' : '等待本版成果再验收',
+          })),
+          independentSteps:row.members.flatMap(member => {
+            const task = this.host.task(member.taskId)!;
+            if (member.state !== 'adopted' || !active(this.host.pi.catalog.get(member.sessionId))) return [];
+            if (member.role === 'build' && this.canPrepareFiles(row,member,task))
+              return [{title:task.title,statusLabel:'可准备不涉及共用路径的文件'}];
+            if (member.role === 'check' && this.canAct(task,'execute','run_tests'))
+              return [{title:task.title,statusLabel:'可继续独立检查'}];
+            return [];
+          }),
+          rejectEffect:'停止本次联合交付，保留原件和已有进度。',
+          supplementEffect:'按补充要求继续，原件仍受保护。其他待处理的选择保留。',
+        }),
+        choices: [
+          {id:'preserve',label:'保留共用部分',detail:'仅调整交付内容，不删除原文件，不覆盖个人编辑。'},
+          {id:'isolate',label:'另存独立版本',detail:'在新的文件中完成，保留共用文件原状。'},
+        ],
+        allowSupplement:true, allowReject:true, current,
+        receipt: answer => answer.kind === 'reject' ? '已结束本次联合交付，原文件保留。'
+          : row.hold ? '已记录这项选择，其他共用改动仍待决定。' : '已记录选择，原文件保持只读。',
+        resolve: answer => {
+          if (!current()) throw Error('本次决定已经过期。');
+          this.saveChoice(row,hold,answer);
+          if (row.stopped) {
+            for (const member of row.members) {
+              const task = this.host.task(member.taskId);
+              if (task) this.host.stop(task);
+            }
+          } else if (!row.hold) this.flush(row);
+        },
+      });
+    }
+  }
+  /** Save all new command identities and authorizations before dispatch. A
+   * rolled-back transaction must leave the very same card usable. */
+  private saveChoice(row: DeliveryRevision, hold: NonNullable<DeliveryRevision['hold']>, answer: PersonalDecisionResponse) {
+    const before = {
+      ...row, stopped:row.stopped, resolution:row.resolution, additionalHolds:row.additionalHolds,
+      lockedPaths:row.lockedPaths, separateFrom:row.separateFrom,
+    };
+    const prior = row.members.map(member => {
+      const task = this.host.task(member.taskId)!;
+      const {authority,checked,checkedDelivery,wake,updated} = task;
+      return {task,fields:{authority,checked,checkedDelivery,wake,updated}};
+    });
+    try {
+      this.host.pi.catalog.atomic(() => {
         if (answer.kind === 'reject') {
           row.hold = undefined;
+          row.additionalHolds = undefined;
           row.stopped = '已停止冲突分工，所有原文件保留';
           this.save(row);
-          const task = this.host.task(row.members.find((m) => m.role === 'build')!.taskId);
-          if (task) this.host.stop(task);
           return;
         }
         const resolution = answer.kind === 'supplement' ? ownerText(answer.text) :
           answer.choiceId === 'preserve' ? '保留共用部分，只调整本版入口。' :
           answer.choiceId === 'isolate' ? '另存独立版本，保留原文件。' : undefined;
         if (!resolution) throw Error('请选择有效处理方式。');
-        row.resolution = resolution;
+        const remaining = holds(row).filter(item => item !== hold);
+        const note = (remaining.length || row.resolution ? hold.paths.join('、')+'　' : '') + resolution;
+        row.resolution = [row.resolution,note].filter(Boolean).join('\n');
         row.lockedPaths = [...new Set([...(row.lockedPaths ?? []),...hold.paths])];
         if (answer.kind === 'choice' && answer.choiceId === 'isolate')
           row.separateFrom = [...new Set([...(row.separateFrom ?? []), ...hold.paths])];
-        row.hold = undefined;
-        resetSubmission(row);
-        for (const member of row.members) {
-          const t = this.host.task(member.taskId)!;
-          t.authority++;
-          t.checked = t.checkedDelivery = undefined;
-          t.wake = undefined;
-          Object.assign(member, target(t,member.role), { entryId:undefined, runId:undefined,
-            plan:undefined, candidateKey:undefined, issue:undefined });
-          this.host.notify(t);
+        row.hold = remaining[0];
+        row.additionalHolds = remaining.length > 1 ? remaining.slice(1) : undefined;
+        if (!row.hold) {
+          row.retained = [...row.retained];
+          if (row.priorityStage) row.priorityStage = {...row.priorityStage};
+          resetSubmission(row);
+          row.members = row.members.map(member => {
+            const task = this.host.task(member.taskId)!;
+            task.authority++;
+            task.checked = task.checkedDelivery = undefined;
+            task.wake = undefined;
+            this.host.notify(task);
+            return target(task,member.role);
+          });
         }
         this.save(row);
-        this.flush(row);
-      },
-    });
+      });
+    } catch (error) {
+      Object.assign(row,before);
+      for (const {task,fields} of prior) Object.assign(task,fields);
+      throw error;
+    }
   }
   cancel(t: Assignment, reason: string) {
     const row = this.row(t);
@@ -785,7 +877,7 @@ export class DeliveryWorkflow {
   canPublishPaths(t: Assignment, paths?: readonly string[]) {
     const row = this.row(t);
     if (!row) return false;
-    if (row.hold && !isPathScoped(row.hold)) return false;
+    if (holds(row).some(hold => !isPathScoped(hold))) return false;
     return independentPaths(t.workspace, paths, frozenPaths(row));
   }
   /** A managed edit to a pre-existing file must preserve the user's uncommitted work.
@@ -822,7 +914,7 @@ export class DeliveryWorkflow {
     return false;
   }
   private canPrepareFiles(row: DeliveryRevision, member: DeliveryMember, t: Assignment) {
-    if (!isPathScoped(row.hold) || row.stopped || row.candidate || row.archived.length ||
+    if (!row.hold || !holds(row).every(isPathScoped) || row.stopped || row.candidate || row.archived.length ||
         member.role !== 'build' || member.state !== 'adopted' || !member.entryId || member.candidateKey ||
         t.replyOnly || t.inputWait || !active(this.host.pi.catalog.get(t.sessionId))) return false;
     if ([row.initialGoal,row.source.text].some(text => projectReplyMode(text ?? '') === 'reply')) return false;
@@ -1004,10 +1096,11 @@ export class DeliveryWorkflow {
       }
     } else if (args.op === 'submit') this.submit(row,member,t,args.files);
     else if (args.op === 'conflict') {
-      if (!row.hold) {
-        const paths = parseFiles(args.files,row.original).map((file) => file.path);
-        row.hold = fileConflict(paths,'分工发现共用改动风险，原文件保留。' +
-          (typeof args.plan === 'string' ? ownerText(args.plan) : ''));
+      const paths = parseFiles(args.files,row.original).map(file => file.path);
+      const previous = holds(row).length;
+      addHold(row,fileConflict(paths,'分工发现共用改动风险，原文件保留。' +
+        (typeof args.plan === 'string' ? ownerText(args.plan) : '')));
+      if (holds(row).length !== previous) {
         this.save(row);
         this.publish(row);
       }

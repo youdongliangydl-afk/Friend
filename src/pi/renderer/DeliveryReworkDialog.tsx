@@ -34,7 +34,7 @@ export function DeliveryReworkDialog({ entry, target, name, cancel, submitted }:
   }
   return (
     <dialog className="fr-rework" aria-label="指定修改" ref={dialog}
-      onCancel={e => { e.preventDefault(); if (!locked.current) cancel(); }}>
+      onCancel={e => { e.preventDefault(); e.stopPropagation(); if (!locked.current) cancel(); }}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
         <h2>只修改这一处</h2>
         <strong>{name} · {targetLabel(target)}</strong>

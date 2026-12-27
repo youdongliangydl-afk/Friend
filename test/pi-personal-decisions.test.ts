@@ -130,3 +130,41 @@ test('confirmed failure keeps the card, unknown delivery can only be checked, an
   assert.equal(decisions.count(owner), 0);
   assert.equal(attempts, 2);
 });
+
+test('a changed set of blocked steps invalidates the old window and exposes only the live effects', async () => {
+  const {decisions,publish} = fixture();
+  const steps = [{title:'核验',statusLabel:'等待资料'}];
+  let answers = 0;
+  const first = publish({
+    choices:[{id:'preserve',label:'继续',effect:'仅恢复列出的分工。'}],
+    binding:() => JSON.stringify(steps),
+    impact:() => ({kind:'missing',blockedSteps:steps}),
+    resolve:() => { answers++; },
+  });
+  steps.push({title:'整理',statusLabel:'等待资料'});
+  await assert.rejects(decisions.resolve(owner,first.id,first.token,accept), /失效|变化/);
+  assert.equal(answers,0);
+  const [latest] = decisions.pending(owner);
+  assert.equal(latest.kind,'missing');
+  assert.notEqual(latest.token,first.token);
+  assert.equal(latest.updated,true);
+  assert.deepEqual(latest.blockedSteps,steps);
+  assert.match(latest.choices[0].effect!,/仅恢复/);
+  latest.blockedSteps!.pop();
+  assert.equal(decisions.pending(owner)[0].blockedSteps?.length,2);
+  await decisions.resolve(owner,latest.id,latest.token,accept);
+  assert.equal(answers,1);
+});
+
+test('an expired registration can be rebound explicitly but cannot revive its old token or a settled issue', async () => {
+  const {decisions,publish} = fixture();
+  let live = true;
+  const first = publish({current:() => live});
+  live = false;
+  assert.equal(decisions.count(owner),0);
+  const second = publish();
+  assert.ok(second);
+  await assert.rejects(decisions.resolve(owner,first.id,first.token,accept), /失效/);
+  await decisions.resolve(owner,second.id,second.token,accept);
+  assert.equal(publish(),undefined);
+});

@@ -9,9 +9,29 @@ export interface PersonalDecisionChoice {
   id: string;
   label: string;
   detail?: string;
+  effect?: string;
 }
 
-export interface PersonalDecision {
+export interface PersonalDecisionStep {
+  title: string;
+  statusLabel: string;
+}
+
+/** The main process projects only the parts of this decision the owner can still see. */
+export interface PersonalDecisionImpact {
+  kind: 'project' | 'missing' | 'conflict';
+  blockedSteps: PersonalDecisionStep[];
+  independentSteps?: PersonalDecisionStep[];
+  paths?: string[];
+  version?: number;
+  rejectEffect?: string;
+  supplementEffect?: string;
+  compare?: import('./project-candidate-contract').ProjectConflict;
+}
+
+export interface PersonalDecision extends Partial<PersonalDecisionImpact> {
+  /** The previously displayed scope is no longer actionable. */
+  updated?: boolean;
   id: string;
   token: string;
   matterId?: string;
@@ -28,6 +48,7 @@ export interface PersonalDecision {
 
 export interface PersonalDecisionResult {
   status: 'resolved' | 'pending' | 'uncertain';
+  message?: string;
 }
 
 export type PersonalBoardPhase = 'planning' | 'active' | 'done' | 'closed';

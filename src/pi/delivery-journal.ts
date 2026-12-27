@@ -105,7 +105,9 @@ export interface DeliveryRevision extends DeliveryPlan {
   requiresProjectTests?: boolean;
   members: DeliveryMember[];
   updated: number;
-  hold?: { id: string; paths: string[]; reason: string };
+  hold?: { id: string; paths: string[]; reason: string; pathScoped?: true };
+  /** Other independent choices remain frozen until individually resolved. */
+  additionalHolds?: NonNullable<DeliveryRevision['hold']>[];
   resolution?: string;
   /** A decision to preserve existing work is not a grant to overwrite its source files. */
   lockedPaths?: string[];

@@ -4,6 +4,7 @@ import { basename, isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { MatterMaterial, MatterScope } from './matter-store';
 import type { Action } from './shared';
+import type { PersonalDecisionRegistration } from './personal-decision-service';
 
 /** Compare canonical location and directory identity, including after a restart. */
 export interface ProjectCertificate {
@@ -75,22 +76,12 @@ export interface ProjectRequest {
   temporaryPanel?: true;
   held?:
     | { kind: 'input'; input: Send; scope?: MatterScope; attachments?: MatterMaterial[]; creationDispatch: boolean }
-    | { kind: 'tool'; calls: { name: string; args: Record<string, unknown> }[]; authored: string };
+    | { kind: 'tool'; calls: { name: string; args: Record<string, unknown>; receiptId?: string }[]; authored: string };
 }
 
 // Structural subset used by the router. The Personal board owns tokens and concurrency.
-export interface ProjectDecisionRegistration {
-  ownerId: string;
-  key: string;
-  matterId?: string;
-  title: string;
-  detail: string;
-  choices: { id: string; label: string; detail?: string }[];
+export interface ProjectDecisionRegistration extends PersonalDecisionRegistration {
   allowReject: boolean;
-  current(): boolean;
-  resolve(response: { kind: 'choice'; choiceId: string } | { kind: 'reject' } | { kind: 'supplement'; text: string }):
-    void | 'uncertain' | Promise<void | 'uncertain'>;
-  reconcile?(): 'pending' | 'resolved' | 'uncertain';
 }
 
 export interface ProjectDecisionPublisher {

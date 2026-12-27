@@ -65,39 +65,161 @@
   padding: 0;
   list-style: none;
 }
-.pi-board-decisions {
-  display: grid;
-  gap: 10px;
-  min-width: 0;
-}
-.pi-board-decisions h2,
-.pi-board-decision h3,
-.pi-board-decision-status p,
-.pi-board-decision-error {
-  margin: 0;
-}
-.pi-board-decisions h2 {
-  font-size: 15px;
-  font-weight: 600;
-}
-.pi-board-decision h3 {
-  font-size: 14px;
-  overflow-wrap: anywhere;
-}
-.pi-board-decision {
-  display: grid;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--pi-line);
-  border-inline-start: 3px solid var(--pi-warning);
-  border-radius: 8px;
-  background: var(--pi-paper);
-}
 .pi-board-input-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.pi-board-decisions {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  container: decision-list / inline-size;
+}
+.pi-board-decisions > .pi-board-rows {
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pi-board-decisions :is(h2, h3, h4, dl, dd, p),
+.pi-decision-receipt p {
+  margin: 0;
+}
+.pi-board-decisions h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--pi-warning);
+}
+.pi-board-decision,
+.pi-decision-receipt {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--pi-line);
+  border-radius: var(--pi-radius);
+  background: var(--pi-paper);
+  overflow-wrap: anywhere;
+}
+.pi-board-decision {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  border-color: color-mix(in srgb, var(--pi-warning) 36%, var(--pi-line));
+}
+.pi-board-decision h3 {
+  font-size: 16px;
+  line-height: 1.4;
+}
+.pi-board-decision .pi-board-text {
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+}
+.pi-decision-meta,
+.pi-decision-receipt,
+.pi-decision-path,
+.pi-board-decision-status,
+.pi-decision-steps dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.pi-decision-meta,
+.pi-decision-path,
+.pi-decision-compare summary,
+.pi-decision-steps dt,
+.pi-decision-steps small,
+.pi-decision-input-actions small,
+.pi-board-decision-option small {
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-decision-meta strong,
+.pi-decision-updated {
+  color: var(--pi-warning);
+}
+.pi-decision-meta button,
+.pi-decision-receipt button {
+  margin-inline-start: auto;
+  padding: 3px 6px;
+  color: var(--pi-brand);
+  font-size: 13px;
+}
+.pi-decision-updated {
+  padding: 6px 10px;
+  background: var(--pi-amber);
+  border-radius: 6px;
+}
+.pi-decision-impact,
+.pi-decision-compare,
+.pi-decision-input-actions,
+.pi-decision-input-actions > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.pi-decision-steps {
+  display: grid;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  align-items: baseline;
+  font-size: 13px;
+}
+.pi-decision-steps small {
+  margin-inline-start: 6px;
+}
+.pi-decision-path code {
+  color: var(--pi-ink);
+  white-space: pre-wrap;
+}
+.pi-decision-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--pi-line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.pi-decision-pair section {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--pi-surface);
+  align-content: start;
+}
+.pi-decision-pair h4 {
+  font-size: 13px;
+}
+.pi-decision-line span,
+.pi-decision-absent {
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-decision-line code,
+.pi-decision-pair pre {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  font: 13px/1.55 ui-monospace, 'SFMono-Regular', monospace;
+  tab-size: 2;
+  user-select: text;
+}
+.pi-decision-pair pre {
+  max-height: 20em;
+  overflow: auto;
+}
+.pi-decision-compare summary {
+  width: fit-content;
+  padding-block: 3px;
+  cursor: pointer;
+}
+.pi-decision-input-actions {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+}
+.pi-decision-input-actions > div {
+  justify-items: start;
+  align-content: start;
 }
 .pi-board-decision-form,
 .pi-board-decision-form fieldset {
@@ -108,36 +230,65 @@
   padding: 0;
   border: 0;
 }
-.pi-board-decision-form button,
-.pi-board-decision-status button {
-  justify-self: start;
+.pi-board-decision-form button {
+  justify-self: end;
+  margin-top: 4px;
 }
 .pi-board-decision-form textarea {
+  min-width: 0;
+  padding: 8px;
   resize: vertical;
 }
 .pi-board-decision-option {
   display: flex;
   align-items: start;
-  gap: 8px;
-  padding: 4px 0;
+  gap: 9px;
+  padding: 8px 10px;
   cursor: pointer;
-  overflow-wrap: anywhere;
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+}
+.pi-board-decision-option input {
+  flex: none;
+  margin: 4px 0 0;
+  accent-color: var(--pi-brand);
 }
 .pi-board-decision-option small {
   display: block;
   margin-top: 2px;
-  color: var(--pi-secondary);
   white-space: pre-wrap;
 }
+.pi-board-decision-option:hover {
+  background: var(--pi-surface);
+}
+.pi-board-decision-option:has(input:checked) {
+  border-color: var(--pi-brand);
+  background: var(--pi-surface);
+}
+.pi-board-decision-option:has(input:focus-visible),
+.pi-board-decision :is(textarea, pre):focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+.pi-board-decision-option:has(input:disabled) {
+  cursor: default;
+}
 .pi-board-decision-status {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
   color: var(--pi-secondary);
 }
 .pi-board-decision-error {
   color: var(--pi-danger);
+}
+.pi-decision-receipt {
+  background: var(--pi-surface);
+}
+@container decision-list (width < 540px) {
+  .pi-board-decision {
+    padding: 12px;
+  }
+  .pi-decision-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .pi-board-row {
   display: grid;
@@ -612,7 +763,7 @@
 }
 
 
-.pi-board > :is(.pi-board-list, .pi-board-decisions, .pi-board-thread, .pi-aux) {
+.pi-board > :is(.pi-board-list, .pi-board-thread, .pi-aux) {
   box-sizing: border-box;
   align-self: center;
   width: min(100%, 850px);

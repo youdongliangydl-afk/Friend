@@ -1,31 +1,70 @@
-import { useRef, useState, type FormEvent } from 'react';
-import type { PersonalDecision, PersonalDecisionResponse, PersonalDecisionResult } from '../personal-board-contract';
+import { useId, useRef, useState, type FormEvent } from 'react';
+import type { PersonalBoardItem, PersonalDecision, PersonalDecisionResponse, PersonalDecisionResult } from '../personal-board-contract';
+import { PersonalDecisionContext } from './PersonalDecisionContext';
 import { errorText, personalTasksApi } from './personal-bridge';
 import { countPendingDecisions, type PersonalDecisionFeed } from './personal-decision-feed';
 
 type Action = PersonalDecisionResponse | 'revealProject' | 'stopChecking';
 type Submit = (decision: PersonalDecision, response?: Action) => Promise<PersonalDecisionResult>;
+type Feedback = { message: string; error?: boolean };
+type RelatedMatters = { items?: PersonalBoardItem[]; onOpenDetail?: (id: string) => void };
 
-function DecisionCard({ decision, submit, visible, refreshing }: {
+function ticketKey({ id, token, version, compare, updated }: PersonalDecision) {
+  return JSON.stringify([id, token, version, compare?.revision, updated]);
+}
+
+// A resolved decision confirms the answer only. File writes and execution outcomes
+// are shown only when the host has supplied their receipt.
+export function decisionFeedback(result: PersonalDecisionResult, action?: Action) {
+  if (result.message?.trim()) return result.message;
+  if (result.status === 'uncertain') return '提交结果待核实，暂不重复操作。';
+  if (action === 'revealProject') return '已请求在访达中显示项目，仍在等待补齐资料。';
+  if (result.status === 'pending') return '这项决定仍待处理，请核对最新内容。';
+  if (action === 'stopChecking') return '已结束等待，结果仍未知。';
+  if (!action) return '已核对这次提交的结果。';
+  return '已收到你的决定。';
+}
+
+function DecisionOption({ name, label, detail, effect, checked, select }: {
+  name: string; label: string; detail?: string; effect?: string; checked: boolean; select: () => void;
+}) {
+  const id = useId();
+  return <label className="pi-board-decision-option">
+    <input type="radio" name={name} checked={checked} onChange={select}
+      aria-label={label} aria-describedby={detail || effect ? id : undefined} />
+    <span>{label}
+      {(detail || effect) && <span id={id}>
+        {detail && <small>{detail}</small>}
+        {effect && effect !== detail && <small>{effect}</small>}
+      </span>}
+    </span>
+  </label>;
+}
+
+function DecisionCard({ decision, submit, visible, refreshing, openMatter, feedback, notify }: {
   decision: PersonalDecision; submit: Submit; visible: boolean; refreshing: boolean;
+  openMatter?: () => void; feedback?: Feedback; notify: (value?: Feedback) => void;
 }) {
   const [selection, setSelection] = useState<PersonalDecisionResponse>();
   const [supplement, setSupplement] = useState('');
-  const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
+  const name = useId();
   const submittingDecision = submitting || decision.state === 'submitting';
   const busy = refreshing || submittingDecision;
+  const uncertain = decision.state === 'uncertain' || decision.compare?.state === 'uncertain';
 
   async function send(response?: Action) {
     if (!visible || inFlight.current || busy) return;
     inFlight.current = true;
     setSubmitting(true);
-    setError('');
+    notify();
     try {
-      await submit(decision, response);
+      const result = await submit(decision, response);
+      notify({ message: decisionFeedback(result, response) });
+      if (response !== 'revealProject') setSelection(undefined);
     } catch (error) {
-      setError(errorText(error));
+      notify({ message: errorText(error), error: true });
     } finally {
       inFlight.current = false;
       setSubmitting(false);
@@ -34,7 +73,7 @@ function DecisionCard({ decision, submit, visible, refreshing }: {
 
   function submitSelection(event: FormEvent) {
     event.preventDefault();
-    if (!selection) return;
+    if (!selection || uncertain) return;
     if (selection.kind === 'supplement') {
       const text = supplement.trim();
       if (!text) return;
@@ -43,55 +82,64 @@ function DecisionCard({ decision, submit, visible, refreshing }: {
   }
 
   if (!visible) return null;
-  const name = `decision-${decision.id}`;
+  const kind = decision.kind && {
+    project: '选择项目', missing: '补齐资料',
+    conflict: decision.compare?.reason === 'changed' ? '共用文件确认' : '共用文件冲突',
+  }[decision.kind];
+  const ready = decision.choices.length === 1 && decision.choices[0].id === 'ready' &&
+    (decision.canRevealProject || decision.kind === 'missing') ? decision.choices[0] : undefined;
   return (
-    <li className="pi-board-decision">
+    <li className="pi-board-decision" aria-busy={busy}>
+      {(kind || openMatter) && <div className="pi-decision-meta">
+        {kind && <strong>{kind}</strong>}
+        {decision.version !== undefined && <span>第 {decision.version} 版</span>}
+        {openMatter && <button type="button" onClick={openMatter} disabled={busy}>查看关联事项</button>}
+      </div>}
       <h3>{decision.title}</h3>
-      {decision.detail && <p className="pi-board-text">{decision.detail}</p>}
-      {decision.state === 'uncertain' ? (
+      <PersonalDecisionContext decision={decision} />
+      {uncertain ? (
         <div className="pi-board-decision-status">
-          <p>{decision.canStopChecking ? '未核实收件。结束等待会保留未知结果，不会重发。' : '提交结果待核实。'}</p>
+          <p>{decision.canStopChecking ? '未核实收件。结束等待会保留未知结果，不会重发。'
+            : decision.canCheck ? '提交结果待核实。核对只读取结果，不会重新执行。' : '提交结果待核实，暂时不能重复提交。'}</p>
           {decision.canCheck && <button type="button" className="pi-button" disabled={busy} onClick={() => void send()}>
             核对结果
           </button>}
           {decision.canStopChecking && <button type="button" className="pi-button" disabled={busy}
             onClick={() => void send('stopChecking')}>结束等待</button>}
         </div>
-      ) : decision.canRevealProject && decision.choices.length===1 && decision.choices[0].id==='ready' ? (
-        <div className="pi-board-input-actions">
-          <button type="button" className="pi-button" disabled={busy} onClick={()=>void send('revealProject')}>
-            在访达中显示项目
-          </button>
-          <button type="button" className="pi-button pi-primary" disabled={busy}
-            onClick={()=>void send({kind:'choice',choiceId:'ready'})}>{decision.choices[0].label}</button>
-          {decision.allowReject && <button type="button" className="pi-button" disabled={busy}
-            onClick={()=>void send({kind:'reject'})}>停止等待</button>}
+      ) : ready ? (
+        <div className="pi-decision-input-actions">
+          {decision.canRevealProject && <div>
+            <button type="button" className="pi-button" disabled={busy} aria-describedby={name + '-reveal'}
+              onClick={() => void send('revealProject')}>在访达中显示项目</button>
+            <small id={name + '-reveal'}>仅打开目录，任务继续等待。</small>
+          </div>}
+          <div>
+            <button type="button" className="pi-button pi-primary" disabled={busy} aria-describedby={name + '-ready'}
+              onClick={() => void send({ kind: 'choice', choiceId: ready.id })}>{ready.label}</button>
+            <small id={name + '-ready'}>{ready.effect || ready.detail || '重新检查所需文件，齐全后继续原任务。'}</small>
+          </div>
+          {decision.allowReject && <div>
+            <button type="button" className="pi-button" disabled={busy} aria-describedby={name + '-reject'}
+              onClick={() => void send({ kind: 'reject' })}>停止等待</button>
+            <small id={name + '-reject'}>{decision.rejectEffect || '停止等待补件的步骤。'}</small>
+          </div>}
         </div>
       ) : (
         <form onSubmit={submitSelection} className="pi-board-decision-form">
           <fieldset disabled={busy} aria-label={`处理${decision.title}`}>
-            {decision.choices.map((choice) => (
-              <label key={choice.id} className="pi-board-decision-option">
-                <input type="radio" name={name}
-                  checked={selection?.kind === 'choice' && selection.choiceId === choice.id}
-                  onChange={() => setSelection({ kind: 'choice', choiceId: choice.id })} />
-                <span>{choice.label}{choice.detail && <small>{choice.detail}</small>}</span>
-              </label>
-            ))}
-            {decision.allowReject && (
-              <label className="pi-board-decision-option">
-                <input type="radio" name={name} checked={selection?.kind === 'reject'}
-                  onChange={() => setSelection({ kind: 'reject' })} />
-                <span>拒绝</span>
-              </label>
-            )}
-            {decision.allowSupplement && (
-              <label className="pi-board-decision-option">
-                <input type="radio" name={name} checked={selection?.kind === 'supplement'}
-                  onChange={() => setSelection({ kind: 'supplement', text: '' })} />
-                <span>补充要求</span>
-              </label>
-            )}
+            {decision.choices.map(choice => {
+              const destination = choice.id === 'copy' && decision.compare?.destination;
+              const effect = destination && !choice.detail?.includes(destination) && !choice.effect?.includes(destination)
+                ? [choice.effect, '另存至 ' + destination].filter(Boolean).join(' ') : choice.effect;
+              return <DecisionOption key={choice.id} name={name} label={choice.label} detail={choice.detail} effect={effect}
+                checked={selection?.kind === 'choice' && selection.choiceId === choice.id}
+                select={() => setSelection({ kind: 'choice', choiceId: choice.id })} />;
+            })}
+            {decision.allowReject && <DecisionOption name={name} label="拒绝" effect={decision.rejectEffect}
+              checked={selection?.kind === 'reject'} select={() => setSelection({ kind: 'reject' })} />}
+            {decision.allowSupplement && <DecisionOption name={name} label="补充要求" effect={decision.supplementEffect}
+              checked={selection?.kind === 'supplement'} select={() => setSelection({ kind: 'supplement', text: '' })} />}
             {decision.allowSupplement && selection?.kind === 'supplement' && (
               <textarea aria-label="补充要求" maxLength={4000} rows={3} value={supplement}
                 onChange={(event) => setSupplement(event.target.value)} />
@@ -103,40 +151,67 @@ function DecisionCard({ decision, submit, visible, refreshing }: {
           </button>
         </form>
       )}
-      {error && <p className="pi-board-decision-error" role="alert">{error}</p>}
+      {submittingDecision && (ready || uncertain) && <p className="pi-board-hint">正在处理…</p>}
+      {feedback && <p className={feedback.error ? 'pi-board-decision-error' : 'pi-board-text'}
+        role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
     </li>
   );
 }
 
-export function DecisionCards({ decisions, submit, visible = true, refreshing = false }: {
+export function DecisionCards({ decisions, submit, visible = true, refreshing = false, items, onOpenDetail }: RelatedMatters & {
   decisions: PersonalDecision[]; submit: Submit; visible?: boolean; refreshing?: boolean;
 }) {
-  if (!decisions.length) return null;
+  const [feedback, setFeedback] = useState(() => new Map<string, Feedback>());
+  function record(ticket: string, value?: Feedback) {
+    setFeedback(previous => {
+      const next = new Map(previous);
+      if (value) next.set(ticket, value);
+      else next.delete(ticket);
+      return next;
+    });
+  }
   const count = countPendingDecisions(decisions);
   const label = count ? `待我处理 ${count}` : '待核实决定';
+  // The feed can remove a card before its submit promise settles. Keep the
+  // receipt in the owner-scoped list instead of moving it to another card.
+  const active = new Set(decisions.map(ticketKey));
+  const receipts = visible ? [...feedback].filter(([ticket]) => !active.has(ticket)) : [];
+  if (!decisions.length && !receipts.length) return null;
   return (
-    <section className={visible ? 'pi-board-decisions' : undefined} aria-label={visible ? label : undefined} hidden={!visible}>
-      {visible && <h2>{label}</h2>}
-      <ul className="pi-board-rows">
-        {decisions.map((decision) => <DecisionCard decision={decision} key={JSON.stringify([decision.id, decision.token])}
-          submit={submit} visible={visible} refreshing={refreshing} />)}
-      </ul>
-    </section>
+    <>
+      {receipts.map(([ticket, receipt]) => <div className="pi-decision-receipt" key={ticket}>
+        <p className={receipt.error ? 'pi-board-decision-error' : 'pi-board-text'}
+          role={receipt.error ? 'alert' : 'status'}>{receipt.message}</p>
+        <button type="button" onClick={() => record(ticket)}>关闭提示</button>
+      </div>)}
+      {!!decisions.length && <section className={visible ? 'pi-board-decisions' : undefined} aria-label={visible ? label : undefined} hidden={!visible}>
+        {visible && <h2>{label}</h2>}
+        <ul className="pi-board-rows">
+          {decisions.map(decision => {
+            const id = decision.matterId;
+            const openMatter = id && onOpenDetail && items?.some(item => item.id === id) ? () => onOpenDetail(id) : undefined;
+            const ticket = ticketKey(decision);
+            return <DecisionCard decision={decision} key={ticket} submit={submit} visible={visible} refreshing={refreshing}
+              openMatter={openMatter} feedback={feedback.get(ticket)} notify={value => record(ticket, value)} />;
+          })}
+        </ul>
+      </section>}
+    </>
   );
 }
 
-export function PersonalDecisionList({ ownerId, feed }: { ownerId: string; feed: PersonalDecisionFeed }) {
+export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail }: RelatedMatters & { ownerId: string; feed: PersonalDecisionFeed }) {
   async function submit(decision: PersonalDecision, response?: Action) {
     const current = feed.status === 'ready' && !feed.refreshing &&
-      feed.decisions?.find(({ id, token }) => id === decision.id && token === decision.token);
+      feed.decisions?.find(item => ticketKey(item) === ticketKey(decision));
     const pendingAction = !!response && response !== 'stopChecking';
     if (!current || (pendingAction ? current.state !== 'pending' : current.state !== 'uncertain'))
       throw Error('请先核对当前待处理决定。');
     const api = personalTasksApi();
     if (!api) throw Error('个人事项的决定入口暂不可用。');
     const request = { ownerId, decisionId: decision.id, token: decision.token };
-    if (response === 'revealProject') return api({op:'revealDecisionProject',...request});
     try {
+      if (response === 'revealProject') return await api({ op: 'revealDecisionProject', ...request });
       if (response === 'stopChecking') return await api({ op: 'stopDecisionCheck', ...request });
       return response ? await api({ op: 'resolveDecision', ...request, response })
         : await api({ op: 'checkDecision', ...request });
@@ -156,7 +231,7 @@ export function PersonalDecisionList({ ownerId, feed }: { ownerId: string; feed:
         </section>
       ) : !decisions && <p className="pi-board-hint">正在读取待处理决定…</p>}
       <DecisionCards key={ownerId} decisions={decisions ?? []} submit={submit} visible={feed.status === 'ready'}
-        refreshing={feed.status === 'ready' && feed.refreshing === true} />
+        items={items} onOpenDetail={onOpenDetail} refreshing={feed.status === 'ready' && feed.refreshing === true} />
     </>
   );
 }

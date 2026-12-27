@@ -471,6 +471,8 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
         打开主助理对话
       </button>
     </div>
+    <PersonalDecisionList ownerId={ownerId} feed={decisionFeed} onOpenDetail={openDetail}
+      items={state.list.status === 'ready' ? state.list.items : undefined} />
     <ProjectFollowupSettings key={ownerId} ownerId={ownerId} onOpenSource={onOpenSource} />
     <PersonalCollaborationPanel ownerId={ownerId} onOpenMatter={openDetail} />
     </>
@@ -478,7 +480,6 @@ export function PersonalTaskBoard({ ownerId, decisionFeed, onNewMatter, onMainCh
 
   return (
     <div className="pi-board" onKeyDown={onKeyDown}>
-      {state.view === 'list' && <PersonalDecisionList ownerId={ownerId} feed={decisionFeed} />}
       {state.view === 'list' && (
         <BoardListView
           status={state.list.status}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { databaseFile } from '../src/pi/profile-location';
@@ -4661,4 +4661,457 @@ test('local rework paired branch uses real publication and independent check', a
   assert.equal(f.reports().length,2);
   assert.equal(readFileSync(join(f.workspace,'orders.csv'),'utf8'),'orders\n1\n');
   assert.equal(f.reports()[1].personalDelivery!.items.find(i=>i.taskId===builder.id)!.previous?.reportId,before.id);
+});
+
+test('a missing file binds exactly the listed assignments, invalidating older and revoked windows', async t => {
+  const f = await holdInputs(t);
+  const owner = f.owner.id;
+  const [old] = f.service.pending(owner);
+  const other = await f.createHeld('检查来源');
+  const [both] = f.service.pending(owner);
+  assert.equal(f.service.count(owner),1);
+  assert.notEqual(old.token,both.token);
+  assert.deepEqual(both.blockedSteps?.map(s => s.title),[f.task.title,other.title]);
+  assert.deepEqual(both.paths,['本周订单.csv']);
+  f.finish(owner);
+  const resolve = (card:typeof old) => f.service.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'ready'});
+  writeFileSync(join(f.workspace,'本周订单.csv'),'date,amount\n2026-12-21,10\n');
+  await assert.rejects(resolve(old),/失效|变化/);
+  f.manager.revokeProjectParticipation(owner,{sessionId:other.sessionId});
+  await assert.rejects(resolve(both),/失效|变化/);
+  const [current] = f.service.pending(owner);
+  assert.deepEqual(current.blockedSteps?.map(s=>s.title),[f.task.title]);
+  assert.equal(f.task.runs.length,0);
+  await resolve(current);
+  assert.equal(f.task.runs.length,1);
+  assert.equal(other.runs.length,0);
+  assert.equal(f.service.count(owner),0);
+  assert.equal(f.reports().length,0);
+});
+
+test('a shared hold protects both steps, refreshes on same-byte replacement and leaves the original untouched', async t => {
+  const f = fixture(t);
+  const decisions = new PersonalDecisionService(owner => owner === f.owner.id);
+  f.manager.setDecisionService(decisions);
+  const {builder, checker} = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  const path = join(f.workspace,'layout.txt');
+  writeFileSync(path,'personal');
+  f.tool(builder,{op:'conflict',version:1,files:[{path:'layout.txt',items:['PDF','Excel']}]});
+  const [before] = decisions.pending(f.owner.id);
+  assert.equal(before.version,1);
+  assert.deepEqual(before.paths,['layout.txt']);
+  assert.equal(before.blockedSteps?.length,2);
+  assert.equal(decisions.count(f.owner.id),1);
+  renameSync(path,path+'.old');
+  writeFileSync(path,'personal');
+  const resolve = (card:typeof before) => decisions.resolve(f.owner.id,card.id,card.token,{kind:'choice',choiceId:'isolate'});
+  await assert.rejects(resolve(before),/失效|变化/);
+  const [latest] = decisions.pending(f.owner.id);
+  assert.equal(latest.updated,true);
+  await resolve(latest);
+  assert.equal(readFileSync(path,'utf8'),'personal');
+  assert.equal(decisions.count(f.owner.id),0);
+});
+
+test('independent shared files keep distinct decisions across restoration until every choice is made', async t => {
+  const f = fixture(t);
+  const owner = f.owner.id;
+  const initial = new PersonalDecisionService(id => id === owner);
+  f.manager.setDecisionService(initial);
+  const {builder,checker} = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  const conflict = (task:Assignment,path:string) =>
+    f.tool(task,{op:'conflict',version:1,files:[{path,items:['PDF','Excel']}]});
+  conflict(builder,'layout.txt');
+  conflict(checker,'layout.txt');
+  assert.equal(initial.count(owner),1);
+  conflict(checker,'footer.txt');
+  assert.equal(initial.count(owner),2);
+  assert.equal(f.workflow.canPublishPaths(builder,['layout.txt']),false);
+  assert.equal(f.workflow.canPublishPaths(builder,['footer.txt']),false);
+  const rebind = () => {
+    const service = new PersonalDecisionService(id => id === owner);
+    f.manager.setDecisionService(service);
+    return service;
+  };
+  const second = rebind();
+  const footer = second.pending(owner).find(item=>item.paths?.includes('footer.txt'))!;
+  const starts = () => f.runner(builder.sessionId).outgoing.filter(item=>item.type==='send').length;
+  const count = starts();
+  await second.resolve(owner,footer.id,footer.token,{kind:'choice',choiceId:'isolate'});
+  assert.equal(starts(),count);
+  const third = rebind();
+  assert.equal(third.count(owner),1);
+  const [layout] = third.pending(owner);
+  assert.deepEqual(layout.paths,['layout.txt']);
+  await third.resolve(owner,layout.id,layout.token,{kind:'choice',choiceId:'preserve'});
+  assert.equal(starts(),count+1);
+  assert.equal(third.count(owner),0);
+  assert.deepEqual(f.workflow.row(builder)?.separateFrom,['footer.txt']);
+  assert.deepEqual(new Set(f.workflow.row(builder)?.lockedPaths),new Set(['layout.txt','footer.txt']));
+  assert.equal(f.reports().length,0);
+});
+
+test('a source wait cannot reuse an old directory choice after unbinding and rebinding the default', async t => {
+  const f = await holdInputs(t);
+  f.finish(f.owner.id);
+  const [old] = f.service.pending(f.owner.id);
+  f.manager.revokeProjectSelection(f.owner.id,f.workspace);
+  f.owner.delegationRoot = undefined;
+  f.host.catalog.save(f.owner);
+  f.owner.delegationRoot = f.workspace;
+  f.host.catalog.save(f.owner);
+  writeFileSync(join(f.workspace,'本周订单.csv'),'1');
+  const answer = {kind:'choice' as const,choiceId:'ready'};
+  await assert.rejects(f.service.resolve(f.owner.id,old.id,old.token,answer),/失效/);
+  const rebind = new PersonalDecisionService(id => id === f.owner.id);
+  f.manager.setDecisionService(rebind);
+  assert.equal(rebind.count(f.owner.id),0);
+  assert.equal(f.task.runs.length,0);
+});
+
+test('reading the badge while a Work inquiry is in flight cannot retire an input wait', async t => {
+  const f = await holdInputs(t);
+  f.finish(f.owner.id);
+  const {sessionId} = f.task;
+  const inquiry = f.send(sessionId,'还缺哪份资料？');
+  f.service.count(f.owner.id);
+  f.consume(sessionId,inquiry);
+  f.finish(sessionId,'尚缺原始记录。');
+  assert.equal(f.service.count(f.owner.id),1);
+  assert.equal(f.task.runs.length,0);
+});
+
+test('failed journal persistence keeps the original hold and authority without dispatching work', async t => {
+  const f = fixture(t);
+  const owner = f.owner.id;
+  const service = new PersonalDecisionService(id => id === owner);
+  f.manager.setDecisionService(service);
+  const {builder,checker} = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  f.tool(builder,{op:'conflict',version:1,files:[{path:'report.txt',items:['PDF','Excel']}]});
+  const [card] = service.pending(owner);
+  const state = () => [builder.authority,checker.authority,
+    ...[builder,checker].map(t=>f.runner(t.sessionId).outgoing.filter(item=>item.type==='send').length)];
+  const expected = state();
+  const resolve = () => service.resolve(owner,card.id,card.token,{kind:'choice',choiceId:'isolate'});
+  f.host.catalog.db.exec("CREATE TEMP TRIGGER reject_decision BEFORE UPDATE ON pi_delivery_revisions BEGIN SELECT RAISE(ABORT, 'denied checkpoint'); END;");
+  await assert.rejects(resolve(),/denied checkpoint/);
+  f.host.catalog.db.exec('DROP TRIGGER reject_decision');
+  assert.deepEqual(state(),expected);
+  assert.equal(service.count(owner),1);
+  assert.equal(f.workflow.row(builder)?.separateFrom,undefined);
+  await resolve();
+  assert.equal(service.count(owner),0);
+  assert.deepEqual(state(),expected.map(v=>v+1));
+});
+
+test('one missing file follows the still-visible matter after a different matter is withdrawn', async t => {
+  const f = await holdInputs(t);
+  const owner = f.owner.id;
+  const result = await f.call('task_create',{title:'另行复核',topic:'独立复核',goal:weekly,outputPaths:['本周汇总.md']});
+  assert.ok('taskId' in result && typeof result.taskId === 'string');
+  const other = f.records.get(result.taskId)!;
+  assert.notEqual(f.task.matterId,other.matterId);
+  assert.equal(f.service.count(owner),1);
+  assert.equal(f.service.hasMatter(owner,other.matterId),true);
+  f.manager.revokeProjectParticipation(owner,{sessionId:f.task.sessionId});
+  const [remaining] = f.service.pending(owner);
+  assert.equal(remaining.matterId,other.matterId);
+  assert.equal(f.service.hasMatter(owner,f.task.matterId),false);
+  const restored = new PersonalDecisionService(id=>id===owner);
+  f.manager.setDecisionService(restored);
+  assert.equal(restored.pending(owner)[0].matterId, other.matterId);
+  assert.equal(f.service.count(owner),0);
+});
+
+test('two cold starts restore only the unresolved shared-file choice and never replay its sibling', async t => {
+  const f = fixture(t);
+  const owner = f.owner.id;
+  const decisions = new PersonalDecisionService(id=>id === owner);
+  f.manager.setDecisionService(decisions);
+  const {builder,checker} = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  for (const path of ['page.txt','notes.txt']) {
+    writeFileSync(join(f.workspace,path),'unchanged');
+    f.tool(builder,{op:'conflict',version:1,files:[{path,items:['PDF','Excel']}]});
+  }
+  const [handled,old] = decisions.pending(owner);
+  await decisions.resolve(owner,handled.id,handled.token,{kind:'choice',choiceId:'isolate'});
+  await f.close();
+  for (let boot = 0; boot < 2; boot++) {
+    const host = new PiHost(join(f.base,'profile'),'',f.host.config,() => {});
+    const coordinator = new Coordinator(host,{tools:() => []} as unknown as DesktopActions);
+    let sent = 0;
+    Reflect.set(host,'send',() => {sent++; throw Error('unexpected dispatch');});
+    try {
+      const service = new PersonalDecisionService(id=>id === owner);
+      coordinator.manager.setDecisionService(service);
+      coordinator.manager.setProjectAccess({candidates:()=>[],permitted:(id,path)=>id===owner && path===f.workspace});
+      const cards = service.pending(owner);
+      assert.equal(cards.length,1);
+      assert.deepEqual(cards[0].paths,['notes.txt']);
+      assert.notEqual(cards[0].token,old.token);
+      await assert.rejects(service.resolve(owner,old.id,old.token,{kind:'choice',choiceId:'isolate'}),/失效/);
+      const workflow = Reflect.get(coordinator.manager,'workflow') as DeliveryWorkflow;
+      assert.deepEqual(workflow.row(builder)?.separateFrom,['page.txt']);
+      assert.equal(workflow.canPublishPaths(builder,['page.txt']),false);
+      assert.equal(workflow.canPublishPaths(builder,['notes.txt']),false);
+      assert.equal(readFileSync(join(f.workspace,'page.txt'),'utf8'),'unchanged');
+      assert.equal(readFileSync(join(f.workspace,'notes.txt'),'utf8'),'unchanged');
+      assert.equal(sent,0);
+    } finally {
+      coordinator.close();
+      await host.close();
+    }
+  }
+});
+
+test('rejecting a shared hold stops its two bound sessions, retaining the protected original', async t => {
+  const f = fixture(t);
+  const owner = f.owner.id;
+  const decisions = new PersonalDecisionService(id => id===owner);
+  f.manager.setDecisionService(decisions);
+  const {builder,checker} = await f.paired();
+  f.adopt(builder);
+  f.adopt(checker);
+  writeFileSync(join(f.workspace,'header.txt'),'personal header');
+  f.tool(builder,{op:'conflict',version:1,files:[{path:'header.txt',items:['PDF','Excel']}]});
+  const stopped:string[] = [];
+  Reflect.set(f.host,'stop',(session:string) => stopped.push(session));
+  const [decision] = decisions.pending(owner);
+  const reject = () => decisions.resolve(owner,decision.id,decision.token,{kind:'reject'});
+  await reject();
+  await assert.rejects(reject(),/失效/);
+  assert.deepEqual(stopped.sort(),[builder.sessionId,checker.sessionId].sort());
+  assert.equal(decisions.count(owner),0);
+  assert.equal(readFileSync(join(f.workspace,'header.txt'),'utf8'),'personal header');
+});
+
+async function panelFileConflict(t: TestContext, paired = false, two = false) {
+  const f = fixture(t);
+  const { ProjectCandidateService } = await import('../src/pi/project-candidate-service');
+  const { executeProject } = await import('../src/tools/project-integration');
+  const id = f.owner.id;
+  const store = new LocalReviewStore(f.host.root);
+  const restore = () => {
+    const decisions = new PersonalDecisionService(owner => owner === id);
+    const board = new PersonalBoardService(store,{
+      enabled:()=>f.manager.assistantEnabled, snapshot:()=>f.coordinatorSnapshot(),
+      messages:sid=>f.host.view(sid).messages,
+      checkWorkProject:task=>f.manager.projectParticipationCurrent(task.id),
+      refreshReceipts:owner=>f.manager.refreshConflictDecisions(owner),
+    },decisions);
+    f.manager.setDecisionService(decisions,(owner,session)=>store.scope(owner).excluded.includes(session));
+    f.manager.setConflictService(new ProjectCandidateService(f.host,(session, paths) => {
+      if (!board.workExecutions().some(link => link.sessionId === session.id && link.taskId === session.taskId)) return;
+      return f.manager.candidateAuthority(session, paths);
+    }));
+    return decisions;
+  };
+  const decisions = restore();
+  let builder:Assignment, checker:Assignment|undefined;
+  const names = two ? ['template.ts','footer.ts'] : ['template.ts'];
+  for (const path of names) writeFileSync(join(f.workspace,path),'原文\n');
+  if (paired) {
+    ({builder,checker} = await f.paired());
+    f.adopt(builder);
+    f.adopt(checker);
+  } else {
+    const goal = '请在报表助手项目修改模板页脚，保留原有结构。';
+    f.consume(id, f.send(id, goal));
+    const result = await f.call('task_create', { title:'更新模板',goal });
+    assert.ok('taskId' in result && typeof result.taskId === 'string');
+    builder = f.records.get(result.taskId)!;
+    f.finish(id);
+    f.consume(builder.sessionId);
+  }
+  const recoveryRoot = join(f.host.root, 'project-recovery', builder.sessionId);
+  const { change } = await executeProject({recoveryRoot}, f.workspace, new AbortController().signal, async ({draft}) => {
+    for (const path of names) {
+      writeFileSync(join(draft,path),'新的页脚\n');
+      writeFileSync(join(f.workspace,path),'本人修改\n');
+    }
+    return true;
+  }, result => result);
+  assert.equal(change.status,'conflict');
+  const message = randomUUID();
+  f.addTool(builder,{ id:message,entryId:message,tool:'run_shell',error:true,outcome:'conflict',projectChange:change });
+  f.finish(builder.sessionId,'原件已由本人改动，修改保留在候选。');
+  if (checker) f.finish(checker.sessionId,'独立检查完毕，等待候选。');
+  return {...f,id,decisions,restore,builder,checker,change};
+}
+
+for (const paired of [false,true]) test('panel file conflict waits once, invalidates old tickets and unlocks only read-only review · ' + paired,async t=>{
+  const f = await panelFileConflict(t,paired);
+  const {id,builder,checker} = f;
+  const initial = f.input(builder.sessionId).id;
+  const [old] = f.decisions.pending(id);
+  assert.ok(old?.compare);
+  assert.equal(f.decisions.count(id),1);
+  assert.equal(old.blockedSteps?.length,paired?2:1);
+  assert.equal(old.compare.current.text,'本人修改\n');
+  assert.equal(old.compare.candidate.text,'新的页脚\n');
+  const copy = join(f.workspace,old.compare.destination!);
+  assert.equal(existsSync(copy),false);
+  const request = {kind:'choice' as const,choiceId:'copy'};
+  assert.throws(()=>f.manager.control({type:'task',op:'reviewAgain',taskId:builder.id}),/共用文件/);
+  Reflect.get(f.manager,'dispatchEvents').call(f.manager);
+  assert.equal(f.reports().length,0);
+  writeFileSync(join(f.workspace,'template.ts'),'本人再次修改\n');
+  await assert.rejects(f.decisions.resolve(id,old.id,old.token,request));
+  assert.equal(existsSync(copy),false);
+  const [live] = f.decisions.pending(id);
+  assert.ok(live.updated && live.token !== old.token);
+  assert.equal(live.compare?.current.text,'本人再次修改\n');
+  const decisions = f.restore();
+  await assert.rejects(decisions.resolve(id,live.id,live.token,request));
+  const [card] = decisions.pending(id);
+  const first = decisions.resolve(id,card.id,card.token,request);
+  await assert.rejects(decisions.resolve(id,card.id,card.token,request));
+  assert.equal((await first).status,'resolved');
+  assert.equal(readFileSync(copy,'utf8'),'新的页脚\n');
+  assert.equal(readFileSync(join(f.workspace,'template.ts'),'utf8'),'本人再次修改\n');
+  assert.equal(f.input(builder.sessionId).id,initial);
+  assert.equal(f.restore().count(id),0);
+  assert.ok(builder.wake?.manualReview);
+  if (checker) assert.ok(checker.wake?.manualReview);
+  assert.equal(f.reports().length,0);
+  f.reviewWake();
+  await assert.rejects(f.call('task_continue',{taskId:builder.id,text:'重写原件'}),/核验/);
+  assert.equal(f.input(builder.sessionId).id,initial);
+});
+
+for (const paired of [false,true]) test('panel file conflict stops the affected execution with a single unfinished report · ' + paired,async t=>{
+  const f = await panelFileConflict(t,paired);
+  const {id,builder,checker,decisions} = f;
+  const [card] = decisions.pending(id);
+  assert.ok(card?.compare);
+  await decisions.resolve(id,card.id,card.token,{kind:'choice',choiceId:'stop'});
+  assert.equal(builder.status,'failed');
+  if (checker) assert.equal(checker.status,'failed');
+  assert.equal(readFileSync(join(f.workspace,'template.ts'),'utf8'),'本人修改\n');
+  assert.equal(existsSync(join(f.workspace,card.compare.destination!)),false);
+  f.manager.reconcileDeliveries();
+  f.manager.reconcileDeliveries();
+  assert.equal(f.restore().count(id),0);
+  assert.equal(f.reports().length,1);
+  assert.ok(f.reports()[0].personalDelivery?.items.every(item => item.status==='failed'));
+});
+
+test('panel file conflict keeps two independent paths distinct and rechecks the remaining grant', async t=>{
+  const f = await panelFileConflict(t,false,true);
+  const {id,decisions,builder} = f;
+  const cards = decisions.pending(id);
+  assert.equal(cards.length,2);
+  assert.notEqual(cards[0].compare?.path, cards[1].compare?.path);
+  await decisions.resolve(id,cards[0].id,cards[0].token,{kind:'choice',choiceId:'keep'});
+  assert.equal(decisions.count(id),1);
+  assert.equal(builder.wake,undefined);
+  const [remaining] = f.restore().pending(id);
+  assert.equal(remaining.compare?.path,cards[1].compare?.path);
+  f.manager.setProjectAccess({ candidates:()=>[], permitted:()=>false });
+  await assert.rejects(decisions.resolve(id,cards[1].id,cards[1].token,{kind:'choice',choiceId:'copy'}));
+  assert.equal(decisions.count(id),0);
+  assert.equal(f.reports().length,0);
+  assert.equal(existsSync(join(f.workspace,remaining.compare!.destination!)),false);
+});
+
+test('panel file conflict offers no write after removal, and rechecks a restored non-conflicting original',async t=>{
+  const f = await panelFileConflict(t);
+  const {id,decisions,builder} = f;
+  const [old] = decisions.pending(id);
+  const path = join(f.workspace,'template.ts');
+  rmSync(path);
+  f.manager.refreshConflictDecisions(id);
+  await assert.rejects(decisions.resolve(id,old.id,old.token,{kind:'choice',choiceId:'copy'}));
+  const [absent] = decisions.pending(id);
+  assert.equal(absent.compare,undefined);
+  assert.deepEqual(absent.choices.map(c=>c.id),['stop']);
+  assert.equal(existsSync(path),false);
+  writeFileSync(path,'新的页脚\n');
+  f.manager.refreshConflictDecisions(id);
+  await assert.rejects(decisions.resolve(id,absent.id,absent.token,{kind:'choice',choiceId:'stop'}));
+  const [restored] = decisions.pending(id);
+  assert.equal(restored.compare?.reason,'changed');
+  assert.ok(!restored.choices.some(c=>c.id==='copy'));
+  await decisions.resolve(id,restored.id,restored.token,{kind:'choice',choiceId:'keep'});
+  assert.ok(builder.wake?.manualReview);
+  assert.equal(readFileSync(path,'utf8'),'新的页脚\n');
+});
+
+test('panel file conflict recognizes a deliberate Work copy and releases the original review once',async t=>{
+  const f = await panelFileConflict(t);
+  const {id,decisions,builder} = f;
+  const [card] = decisions.pending(id);
+  const { sessionId, messageId, path } = card.compare!;
+  const request = {sessionId,messageId,path};
+  const { ProjectCandidateService } = await import('../src/pi/project-candidate-service');
+  const service = new ProjectCandidateService(f.host, (session, paths)=>f.manager.candidateAuthority(session, paths));
+  const preview = service.handle({...request,op:'review'});
+  assert.ok('revision' in preview);
+  service.handle({...request,op:'apply',revision:preview.revision,action:'save-copy',destination:'selected.ts'});
+  f.manager.refreshConflictDecisions(id);
+  assert.ok(builder.wake?.manualReview);
+  const first = builder.wake.id;
+  f.manager.refreshConflictDecisions(id);
+  assert.equal(builder.wake.id,first);
+  await assert.rejects(decisions.resolve(id,card.id,card.token,{kind:'choice',choiceId:'copy'}));
+  const reread = service.handle({...request,op:'review'});
+  assert.ok('revision' in reread);
+  assert.deepEqual(reread.disposition,{action:'copy',path:'selected.ts'});
+  assert.equal(readFileSync(join(f.workspace,'selected.ts'),'utf8'),'新的页脚\n');
+  assert.equal(existsSync(join(f.workspace,card.compare!.destination!)),false);
+  assert.equal(decisions.count(id),0);
+  f.reviewWake();
+  await f.reject(builder,'未采用候选，保留原件。');
+  f.finish(id);
+  f.manager.reconcileDeliveries();
+  assert.equal(f.reports().length,1);
+  assert.equal(f.reports()[0].personalDelivery?.items[0].status,'failed');
+});
+
+test('panel file conflict does not allow a separate copy alone to satisfy the original modification', async t=>{
+  const f = await panelFileConflict(t);
+  const {id,decisions,builder} = f;
+  const [card] = decisions.pending(id);
+  await decisions.resolve(id,card.id,card.token,{kind:'choice',choiceId:'copy'});
+  f.reviewWake();
+  await f.inspect(builder);
+  await assert.rejects(f.approve(builder),/原件|冲突/);
+  assert.equal(f.reports().length,0);
+  assert.equal(readFileSync(join(f.workspace,'template.ts'),'utf8'),'本人修改\n');
+});
+
+test('panel file conflict with a lost final receipt remains check-only after restoring the decision service', async t=>{
+  const f = await panelFileConflict(t);
+  const {id,decisions,builder,change} = f;
+  const [card] = decisions.pending(id);
+  const { sessionId, messageId, path } = card.compare!;
+  const { ProjectCandidateService } = await import('../src/pi/project-candidate-service');
+  const service = new ProjectCandidateService(f.host, (session, paths)=>f.manager.candidateAuthority(session, paths));
+  const preview = service.handle({sessionId,messageId,path,op:'review'});
+  assert.ok('revision' in preview);
+  service.handle({sessionId,messageId,path,op:'apply',revision:preview.revision,action:'save-copy',destination:'uncertain.ts'});
+  const recovery = change.recovery!;
+  const journal = join(recovery,readdirSync(recovery).find(name=>name.startsWith('review-'))!,'journal.json');
+  const written = JSON.parse(readFileSync(journal,'utf8'));
+  writeFileSync(journal, JSON.stringify({...written,status:'applying',appliedAt:undefined}));
+  const restored = f.restore();
+  const [unknown] = restored.pending(id);
+  assert.equal(unknown.state,'uncertain');
+  assert.equal(unknown.choices.length,0);
+  assert.equal(restored.count(id),1);
+  assert.equal((await restored.check(id,unknown.id,unknown.token)).status,'uncertain');
+  await assert.rejects(restored.resolve(id,unknown.id,unknown.token,{kind:'choice',choiceId:'copy'}));
+  assert.equal(builder.wake,undefined);
+  assert.equal(f.reports().length,0);
+  assert.deepEqual(readdirSync(f.workspace).sort(),['template.ts','uncertain.ts']);
+  assert.equal(readFileSync(join(f.workspace,'uncertain.ts'),'utf8'),'新的页脚\n');
+  assert.equal(readFileSync(join(f.workspace,'template.ts'),'utf8'),'本人修改\n');
 });

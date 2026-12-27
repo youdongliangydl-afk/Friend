@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type {
   PersonalDecision,
   PersonalDecisionChoice,
+  PersonalDecisionImpact,
   PersonalDecisionResponse,
   PersonalDecisionResult,
 } from './personal-board-contract';
 
-export type { PersonalDecisionResponse } from './personal-board-contract';
+export type { PersonalDecisionResponse, PersonalDecisionImpact } from './personal-board-contract';
 
 type Resolution = PersonalDecisionResult['status'];
 
@@ -20,6 +21,15 @@ export interface PersonalDecisionRegistration {
   choices: readonly PersonalDecisionChoice[];
   allowReject?: boolean;
   allowSupplement?: boolean;
+  /** When one cause blocks several visible matters, show a live link and
+   * retain the publication gate on every affected matter. */
+  matterIds?: () => string[];
+  /** Internal identity of the effective targets. Never pass it to the renderer. */
+  binding?: () => string;
+  /** Compute only when the owner opens the panel, after validating access. */
+  impact?: () => PersonalDecisionImpact;
+  /** Acknowledges this decision only, never later execution or verification. */
+  receipt?: (response: PersonalDecisionResponse) => string;
   /** A durable domain may restore a possible commit for readback only. */
   initialState?: 'uncertain';
   /** Re-evaluates the live request, target, version and authorization. False invalidates this key. */
@@ -38,6 +48,7 @@ interface DecisionEntry {
   index: string;
   registration: PersonalDecisionRegistration;
   view: PersonalDecision;
+  binding?: string;
 }
 
 function decisionKey(value: unknown): value is string {
@@ -56,7 +67,8 @@ function registrationValid(registration: PersonalDecisionRegistration): boolean 
     (registration.initialState === 'uncertain' || choices.length > 0 || allowReject === true || allowSupplement === true) &&
     new Set(choices.map((choice) => choice.id)).size === choices.length &&
     choices.every((choice) => decisionKey(choice.id) && description(choice.label, 500) &&
-      (choice.detail === undefined || description(choice.detail, 2000, true)));
+      (choice.detail === undefined || description(choice.detail, 2000, true)) &&
+      (choice.effect === undefined || description(choice.effect, 2000, true)));
 }
 
 export function parseDecisionResponse(raw: unknown): PersonalDecisionResponse {
@@ -95,19 +107,22 @@ export class PersonalDecisionService {
     if (existing) {
       const entry = this.entries.get(existing)!;
       if (this.current(entry)) return { id: existing, token: entry.view.token };
-      return;
+      // A revoked ticket cannot be used again. A revalidated source may
+      // publish a fresh one, except while submitting or after resolution.
+      if (this.keys.has(index)) return;
     }
     if (!registration.current()) return;
     const id = randomUUID();
     const token = randomUUID();
     const { matterId, title, detail, choices, allowReject, allowSupplement } = registration;
+    const binding = registration.binding?.();
     this.keys.set(index, id);
     this.entries.set(id, {
-      index,
+      index, binding,
       registration: { ...registration },
       view: {
         id, token, matterId, title, detail,
-        choices: choices.map(({ id, label, detail }) => ({ id, label, detail })),
+        choices: choices.map(({ id, label, detail, effect }) => ({ id, label, detail, ...(effect && { effect }) })),
         allowReject: allowReject === true, allowSupplement: allowSupplement === true,
         state: registration.initialState ?? 'pending', canCheck: !!registration.reconcile,
         ...(registration.revealProject && {canRevealProject:true}),
@@ -117,19 +132,32 @@ export class PersonalDecisionService {
     return { id, token };
   }
 
-  private close(entry: DecisionEntry) {
+  private close(entry: DecisionEntry, resolved = true) {
     this.entries.delete(entry.view.id);
-    this.keys.set(entry.index, null);
+    if (this.keys.get(entry.index) !== entry.view.id) return;
+    if (resolved) this.keys.set(entry.index, null);
+    else this.keys.delete(entry.index);
   }
 
   private current(entry: DecisionEntry): boolean {
     try {
-      if (entry.registration.current()) return true;
+      if (entry.registration.current()) {
+        if (entry.view.state === 'pending' && entry.registration.binding) {
+          const binding = entry.registration.binding();
+          if (binding !== entry.binding) {
+            entry.binding = binding;
+            entry.view.token = randomUUID();
+            entry.view.updated = true;
+          }
+        }
+        return true;
+      }
     } catch {
       // A temporarily unreadable scope must fail closed without discarding the source request.
       return false;
     }
-    this.close(entry);
+    // Keep the reservation through asynchronous admission and receipt checks.
+    if (entry.view.state !== 'submitting') this.close(entry, entry.view.state === 'uncertain');
     return false;
   }
 
@@ -147,9 +175,26 @@ export class PersonalDecisionService {
     return this.visible(ownerId).filter(({ view }) => view.state !== 'uncertain' || view.canCheck).length;
   }
 
+  private matterIds({ registration, view }: DecisionEntry) {
+    return registration.matterIds?.() ?? (view.matterId ? [view.matterId] : []);
+  }
+
+  /** Counting and publication never need to load file comparisons. */
+  hasMatter(ownerId: string, matterId: string): boolean {
+    return this.visible(ownerId).some(entry => this.matterIds(entry).includes(matterId));
+  }
+
+  matterStates(ownerId: string) {
+    return this.visible(ownerId).flatMap(entry => this.matterIds(entry).map(matterId => ({
+      matterId, state:entry.view.state, canCheck:entry.view.canCheck,
+    })));
+  }
+
   pending(ownerId: string): PersonalDecision[] {
     return this.visible(ownerId).map(({ view, registration }) => ({
+      ...(registration.impact && structuredClone(registration.impact())),
       ...view, choices: view.choices.map((choice) => ({ ...choice })),
+      ...(registration.matterIds && {matterId:registration.matterIds()[0]}),
       ...(view.state === 'uncertain' && registration.stopChecking && {
         canStopChecking: true, choices: [], allowReject: false, allowSupplement: false,
       }),
@@ -159,7 +204,7 @@ export class PersonalDecisionService {
   private lookup(ownerId: string, id: string, token: string) {
     this.assertOwner(ownerId);
     const found = this.entries.get(id);
-    if (!found || found.registration.ownerId !== ownerId || found.view.token !== token || !this.current(found))
+    if (!found || found.registration.ownerId !== ownerId || !this.current(found) || found.view.token !== token)
       throw Error('此决定已处理或已失效，请刷新后重试。');
     return found;
   }
@@ -172,7 +217,11 @@ export class PersonalDecisionService {
     const allowed = response.kind === 'choice' ? view.choices.some((choice) => choice.id === response.choiceId)
       : response.kind === 'reject' ? view.allowReject : view.allowSupplement;
     if (!allowed) throw Error('此决定没有这个选项，请刷新后重试。');
-    return this.commit(entry, async () => (await entry.registration.resolve(response)) === 'uncertain' ? 'uncertain' : 'resolved');
+    const result = await this.commit(entry, async () =>
+      (await entry.registration.resolve(response)) === 'uncertain' ? 'uncertain' : 'resolved');
+    if (result.status === 'resolved' && entry.registration.receipt)
+      result.message = entry.registration.receipt(response);
+    return result;
   }
 
   async check(ownerId: string, id: string, token: string): Promise<PersonalDecisionResult> {

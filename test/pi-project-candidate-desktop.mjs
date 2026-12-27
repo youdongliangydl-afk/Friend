@@ -36,11 +36,12 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 const model = await fixture((body) => {
   const prompt = lastUser(body);
   const last = body.messages.at(-1);
-  if (toolNames(body).includes('task_create')) {
-    const marker = '[Friend 任务事件]';
+  const marker = '[Friend 任务事件]';
+  if (toolNames(body).includes('task_create') || prompt.includes(marker)) {
     if (prompt.includes(marker)) {
-      // An abandoned review is not a settled, openable result. Record the real
-      // conflict as a failed delivery before the user reviews it in either UI.
+      // A saved copy can release the review but cannot prove integration.
+      assert.deepEqual(toolNames(body).sort(), ['task_inspect', 'task_review']);
+      assert.equal(readFileSync(join(client.workspace,copyPath), 'utf8'), overlap.candidate);
       const events = JSON.parse(prompt.slice(prompt.indexOf(marker) + marker.length).trim());
       const review = events.find(event => event.eventKind === 'review');
       if (!review) return '已核对当前状态。';
@@ -125,7 +126,7 @@ async function checkPersonalCandidate({ owner, projectId, assignment, receipt, r
     const { dev, ino, mtimeNs } = statSync(file(path), { bigint: true });
     return { path, dev, ino, mtimeNs };
   });
-  const checkFiles = (saved) => {
+  const checkFiles = () => {
     for (const { path, dev, ino, mtimeNs } of unchanged) {
       const stat = statSync(file(path), { bigint: true });
       assert.deepEqual([stat.dev, stat.ino, stat.mtimeNs], [dev, ino, mtimeNs], 'unexpected rewrite of ' + path);
@@ -134,8 +135,8 @@ async function checkPersonalCandidate({ owner, projectId, assignment, receipt, r
     assert.equal(readFileSync(file(overlap.path), 'utf8'), overlap.user);
     assert.equal(readFileSync(file(disjoint.path), 'utf8'), disjoint.merged);
     assert.equal(readFileSync(file(copyPath), 'utf8'), overlap.candidate);
-    assert.equal(existsSync(file(destination)), saved);
-    if (saved) assert.equal(readFileSync(file(destination), 'utf8'), overlap.candidate);
+    assert.equal(existsSync(file(destination)), false, 'a settled decision must not allow a second copy');
+    assert.deepEqual(readdirSync(file('reports')).sort(), ['monthly-candidate.txt', 'monthly.txt', 'notes.txt']);
     assert.equal(existsSync(file('test-was-executed.txt')), false);
     assert.equal(sha(readFileSync(join(recovery, 'journal.json'))), receipt.projectChange.recoveryRecord);
     for (const item of inputs) assert.equal(readFileSync(join(recovery, 'draft', item.path), 'utf8'), item.candidate);
@@ -171,7 +172,7 @@ async function checkPersonalCandidate({ owner, projectId, assignment, receipt, r
     };
   }
 
-  checkFiles(false);
+  checkFiles();
   const before = await readState();
   assert.equal(before.decisions, 0);
   assert.ok(before.commands.some(row => row.sid === sessionId && row.state === 'consumed'));
@@ -224,52 +225,35 @@ async function checkPersonalCandidate({ owner, projectId, assignment, receipt, r
     assert.equal(await dialog.locator('pre[aria-label="当前项目文件内容"]').textContent(), overlap.user);
     assert.equal(await dialog.locator('pre[aria-label="保留候选内容"]').textContent(), overlap.candidate);
     assert.equal(await action('预览合并…').count(), 0);
-    checkFiles(false);
+    checkFiles();
   }
   await checkReview();
   await capture('06-Personal冲突对照');
-  await action('另存副本…').click();
-  const name = dialog.getByRole('textbox', { name: '副本文件名', exact: true });
-  await name.fill('../monthly-personal.txt');
-  assert.ok(await action('确认保存副本').isDisabled());
-  await name.fill('monthly-candidate.txt');
-  await action('确认保存副本').click();
-  const error = dialog.getByRole('alert');
-  await error.filter({ hasText: /已存在/u }).waitFor();
-  assert.ok(!(await error.textContent()).includes(recovery));
-  checkFiles(false);
-  await capture('06b-Personal同名保护');
-  await action('重新读取对照').click();
-  await checkReview();
-  await action('另存副本…').click();
-  await name.fill('monthly-personal.txt');
-  checkFiles(false);
-  assert.deepEqual(await readState(), before);
-  await action('确认保存副本').click();
-  await dialog.getByText('副本已保存并回读', { exact: true }).waitFor();
-  await dialog.getByText(sha(overlap.candidate), { exact: true }).waitFor();
-  checkFiles(true);
-  await action('完成').click();
+  const disposition = dialog.getByRole('status').filter({ hasText: '此项已处理' });
+  await disposition.getByText(copyPath, { exact: true }).waitFor();
+  assert.equal(await action('另存副本…').count(), 0);
+  await action('关闭候选对照').click();
   await dialog.waitFor({ state: 'detached' });
-  await progress.getByText(destination, { exact: true }).waitFor();
-  const updated = await progress.locator('code[title]').first().getAttribute('title');
-  assert.match(updated, /^[a-f0-9]{64}$/u);
-  assert.notEqual(updated, workVersion);
+  const request = { sessionId, messageId: receipt.id, path: overlap.path };
+  const review = await candidate({ ...request, op: 'review' });
+  assert.deepEqual(review.disposition, { action: 'copy', path: copyPath });
+  await assert.rejects(() => candidate({ ...request, op: 'apply', action: 'save-copy', destination,
+    revision: review.revision }), /失效/u, 'a read-only preview must not grant another save');
   await detail.getByRole('button', { name: '返回任务面板', exact: true }).click();
   await detail.waitFor({ state: 'detached' });
-  assert.equal(await openDetail(), updated);
-  await progress.getByText(destination, { exact: true }).waitFor();
+  assert.equal(await openDetail(), workVersion);
+  await progress.getByText(copyPath, { exact: true }).waitFor();
   await progress.scrollIntoViewIfNeeded();
-  await capture('07-Personal另存后复读');
-  checkFiles(true);
+  await capture('07-Personal处置后复读');
+  checkFiles();
   const after = await readState();
   assert.deepEqual(after, before, 'review must not dispatch, change approvals, resolve decisions or replace history');
-  proof.personal = { itemId, sessionId, messageId: receipt.id, workVersion, updated, destination,
-    sha256: sha(readFileSync(file(destination))), requests: after.requests, decisions: after.decisions,
+  proof.personal = { itemId, sessionId, messageId: receipt.id, workVersion, destination: copyPath,
+    sha256: sha(readFileSync(file(copyPath))), requests: after.requests, decisions: after.decisions,
     runId: after.runId, reports: after.reports.length, approvals: after.approvals.length, commands: after.commands.length,
     actionDelta: { approvals: after.approvals.length - before.approvals.length,
       commands: after.commands.length - before.commands.length, requests: after.requests - before.requests } };
-  proof.checks.push('Personal 仅按原回执展示候选。拒绝错会话、跨目录及同名覆盖，刷新后确认另存。关闭重读后原冲突仍在，原件、已有副本、合并、决定、会话与执行轮保持不变');
+  proof.checks.push('Personal 仅按原回执展示已处理候选和副本路径。错会话、只读对照均不能触发写入，重读后原件、副本、合并结果、决定、会话与执行轮保持不变');
 }
 
 try {
@@ -340,21 +324,14 @@ try {
     assert.equal(readFileSync(join(client.workspace, item.path), 'utf8'), item.user);
     assert.equal(readFileSync(join(recovery, 'draft', item.path), 'utf8'), item.candidate);
   }
-  const failedMessage = await waitFor(async () => {
-    const current = (await snapshot()).tasks.find(row => row.id === assignment.id);
-    if (current?.status !== 'failed') return;
-    const reports = (await view(owner)).messages.filter(m => m.personalDelivery);
-    assert.ok(reports.length <= 1);
-    return reports[0];
-  }, 'conflict did not settle with a failed delivery report');
-  const failed = failedMessage.personalDelivery;
-  assert.equal(failedMessage.id, failed.id);
-  assert.match(failedMessage.text, /本次交付未完成/u);
-  assert.equal(failed.items.length, 1);
-  assert.equal(failed.items[0].taskId, assignment.id);
-  assert.equal(failed.items[0].status, 'failed');
-  proof.receipt = { sessionId, messageId: receipt.id, recoveryRecord: receipt.projectChange.recoveryRecord,
-    reportId: failed.id, reportTextSha256: sha(failedMessage.text), failedRunId: failed.items[0].runId };
+  const board = request => page.evaluate(arg => window.friendPi.personalTasks(arg), { ownerId: owner, ...request });
+  const decision = await waitFor(async () => {
+    const { decisions } = await board({ op: 'decisions' });
+    return decisions.find(d => d.kind === 'conflict' && d.compare?.messageId === receipt.id);
+  }, 'missing conflict decision for the overlapping edit');
+  assert.equal(decision.compare.path, overlap.path);
+  assert.deepEqual(await board({ op: 'decisionCount' }), { count: 1 });
+  assert.equal((await view(owner)).messages.filter(m => m.personalDelivery).length, 0);
   proof.checks.push('真实受管命令保留两份候选，原项目保留并发用户写入');
 
   await button('Work Agent').click();
@@ -388,7 +365,20 @@ try {
   assert.equal(existsSync(join(client.workspace, copyPath)), false);
   await capture('01-真实冲突对照');
   await action('另存副本…').click();
-  await dialog.getByRole('textbox', { name: '副本文件名', exact: true }).fill('monthly-candidate.txt');
+  const name = dialog.getByRole('textbox', { name: '副本文件名', exact: true });
+  await name.fill('../monthly-personal.txt');
+  assert.ok(await action('确认保存副本').isDisabled());
+  await name.fill('notes.txt');
+  await action('确认保存副本').click();
+  const error = dialog.getByRole('alert');
+  await error.filter({ hasText: /已存在/u }).waitFor();
+  assert.ok(!(await error.textContent()).includes(recovery));
+  for (const item of inputs) assert.equal(readFileSync(join(client.workspace, item.path), 'utf8'), item.user);
+  await capture('01b-同名保护');
+  await action('重新读取对照').click();
+  await dialog.getByText(/检测到冲突/).waitFor();
+  await action('另存副本…').click();
+  await name.fill('monthly-candidate.txt');
   assert.equal(existsSync(join(client.workspace, copyPath)), false);
   await action('确认保存副本').click();
   await dialog.getByText('副本已保存并回读', { exact: true }).waitFor();
@@ -400,6 +390,30 @@ try {
   await dialog.waitFor({ state: 'detached' });
   await waitFor(() => conflictButton.evaluate((element) => element === document.activeElement), 'focus did not return to the Work action');
   proof.checks.push('冲突只能明确确认后另存，新副本的实际内容与回读哈希一致');
+
+  await waitFor(async () => (await board({ op: 'decisionCount' })).count === 0,
+    'Work copy did not release its Personal decision');
+  await assert.rejects(board({ op: 'resolveDecision', decisionId: decision.id, token: decision.token,
+    response: { kind: 'choice', choiceId: 'copy' } }), /失效|已处理/u);
+  const failedMessage = await waitFor(async () => {
+    const current = (await snapshot()).tasks.find(row => row.id === assignment.id);
+    if (current?.status !== 'failed') return;
+    const personal = await view(owner);
+    if (personal.session.status !== 'idle') return;
+    const reports = personal.messages.filter(m => m.personalDelivery);
+    assert.ok(reports.length <= 1);
+    return reports[0];
+  }, 'conflict did not settle with a failed delivery report');
+  const failed = failedMessage.personalDelivery;
+  assert.equal(failedMessage.id, failed.id);
+  assert.match(failedMessage.text, /本次交付未完成/u);
+  assert.equal(failed.items.length, 1);
+  assert.equal(failed.items[0].taskId, assignment.id);
+  assert.equal(failed.items[0].status, 'failed');
+  proof.receipt = { sessionId, messageId: receipt.id, recoveryRecord: receipt.projectChange.recoveryRecord,
+    reportId: failed.id, reportTextSha256: sha(failedMessage.text), failedRunId: failed.items[0].runId };
+  assert.equal((await snapshot()).tasks.find(t => t.id === assignment.id).runs.length, 1);
+  proof.checks.push('Work 确认副本后旧决定失效。只读核验仅发布一次未完成终报，未重派工');
 
   await openCandidate(disjoint);
   await action('预览合并…').click();
@@ -435,6 +449,8 @@ try {
   await summary.getByRole('button', { name: '继续审阅 ' + overlap.path }).click();
   const reopened = page.getByRole('dialog', { name: '审阅保留的文件改动' });
   await reopened.getByText(/检测到冲突/).waitFor();
+  await reopened.getByRole('status').getByText(copyPath, { exact: true }).waitFor();
+  assert.equal(await reopened.getByRole('button', { name: '另存副本…' }).count(), 0);
   assert.equal(await reopened.locator('pre[aria-label="当前项目文件内容"]').textContent(), overlap.user);
   await reopened.getByRole('button', { name: '关闭候选对照' }).click();
   const editor = visible(page.getByRole('textbox', { name: '输入消息', exact: true }));

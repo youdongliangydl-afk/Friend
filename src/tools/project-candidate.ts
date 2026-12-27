@@ -1,6 +1,6 @@
 import { diffArrays } from 'diff';
 import {
-  loadRetainedProjectCandidate, projectCandidateTextLimit, publishRetainedProjectFile,
+  loadRetainedProjectCandidate, projectCandidateTextLimit, publishRetainedProjectFile, retainedFileDecision,
   type ProjectChangeReceipt, type ProjectExecution,
 } from './project-integration';
 
@@ -28,6 +28,7 @@ export type ProjectCandidateReview = MergePreview & {
   original: ProjectCandidateVersion | null;
   current: ProjectCandidateVersion | null;
   candidate: ProjectCandidateVersion;
+  disposition?: { action: 'keep' | 'stop' | 'merge' | 'copy' | 'uncertain'; path?: string };
 };
 
 export type ProjectCandidateConfirmation = { path: string; revision: string } & (
@@ -130,14 +131,18 @@ function visible(snapshot: ProjectCandidateVersion): ProjectCandidateVersion {
   return { text: snapshot.text, sha256: snapshot.sha256 };
 }
 
-export function reviewProjectCandidate(binding: ProjectCandidateBinding, path: string): ProjectCandidateReview {
+export function reviewProjectCandidate(binding: ProjectCandidateBinding, path: string,
+  authorized?: (paths:string[]) => boolean): ProjectCandidateReview {
   checkAuthority(binding);
-  const { original, current, candidate, revision } = loadRetainedProjectCandidate(
-    binding.execution, binding.workspace, binding.receipt, path,
-  );
+  const file = loadRetainedProjectCandidate(binding.execution, binding.workspace, binding.receipt, path);
+  const { original, current, candidate, revision } = file;
+  const decision = file.conflict && authorized ? retainedFileDecision(file) : undefined;
+  const disposition = decision?.state === 'resolved' && authorized?.([path, decision.path])
+    ? { action:decision.action, path:decision.path }
+    : decision && decision.state !== 'pending' ? { action:'uncertain' as const } : undefined;
   const preview = compare(original?.text ?? null, current?.text ?? null, candidate.text);
   checkAuthority(binding);
-  return { ...preview, path, revision, original: original ? visible(original) : null,
+  return { ...preview, path, revision, ...(disposition && { disposition }), original: original ? visible(original) : null,
     current: current ? visible(current) : null, candidate: visible(candidate) };
 }
 
@@ -149,7 +154,12 @@ export function applyProjectCandidate(binding: ProjectCandidateBinding, confirma
   const selected = loadRetainedProjectCandidate(binding.execution, binding.workspace, binding.receipt, confirmation.path);
   if (selected.revision !== confirmation.revision) throw Error('当前文件或候选已变化，请重新对照。');
   const publish = (path: string, text: string) =>
-    publishRetainedProjectFile(selected, confirmation.action, path, text, () => checkAuthority(binding));
+    publishRetainedProjectFile(selected, confirmation.action, path, text, () => {
+      checkAuthority(binding);
+      if (selected.conflict && confirmation.action === 'save-copy' && selected.current &&
+          loadRetainedProjectCandidate(binding.execution, binding.workspace, binding.receipt,
+            confirmation.path).revision !== selected.revision) throw Error('文件已变化，请重新对照。');
+    });
   if (confirmation.action === 'save-copy') return publish(confirmation.destination, selected.candidate.text);
   const preview = compare(selected.original?.text ?? null, selected.current?.text ?? null, selected.candidate.text);
   if (preview.state === 'unchanged') throw Error('当前文件已包含候选改动。');

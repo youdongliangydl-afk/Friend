@@ -737,3 +737,67 @@ test('a same-name inode replacement after a unique selection cannot start a work
   assert.equal(f.manager.list().length, 0);
   assert.equal(f.sends.length, 1);
 });
+
+test('project choice binds held calls, refreshes old windows and only releases the listed steps once', async t => {
+  const f = fixture(t);
+  f.collaborative.add(f.second);
+  f.permitted.add(f.second);
+  const owner = f.owner.id;
+  const decisions = new PersonalDecisionService(id => id === owner);
+  f.manager.setProjectDecisionService(decisions);
+  const request = f.input('报表助手 有件事');
+  f.consume(request);
+  assert.equal((await f.create({projectQuote:'报表助手'})).status,'waitingForProject');
+  const [old] = decisions.pending(owner);
+  assert.equal((await f.create({projectQuote:'报表助手',title:'复核资料'})).status,'waitingForProject');
+  const resolve = (card:typeof old) => decisions.resolve(owner,card.id,card.token,
+    {kind:'choice',choiceId:card.choices.find(c => c.detail===f.first)!.id});
+  await assert.rejects(resolve(old), /失效|变化/);
+  const [next] = decisions.pending(owner);
+  assert.equal(next.kind,'project');
+  assert.equal(next.blockedSteps?.length,2);
+  assert.equal(decisions.count(owner),1);
+  assert.equal(f.manager.list().length,0);
+  await resolve(next);
+  assert.equal(f.manager.list().length,2);
+  await assert.rejects(resolve(next), /失效/);
+  assert.equal(f.manager.list().length,2);
+});
+
+for (const admitted of [true,false]) {
+  test('project dispatch after a delayed or lost receipt is checked without repeating work · admitted='+admitted, async t => {
+    const f = fixture(t);
+    f.collaborative.add(f.second);
+    f.permitted.add(f.second);
+    const owner = f.owner.id;
+    const decisions = new PersonalDecisionService(id => id === owner);
+    f.manager.setProjectDecisionService(decisions);
+    f.consume(f.input('这周希望能导出文档，报表助手'));
+    assert.equal((await f.create({projectQuote:'报表助手'})).status,'waitingForProject');
+    const [first] = decisions.pending(owner);
+    const response = {kind:'choice' as const,choiceId:first.choices.find(choice=>choice.detail===f.first)!.id};
+    const call = f.manager.call.bind(f.manager);
+    f.manager.call = async (...args) => {
+      if (admitted) await call(...args);
+      throw Error('lost response');
+    };
+    const submit = () => decisions.resolve(owner,first.id,first.token,response);
+    assert.equal((await submit()).status,'uncertain');
+    await assert.rejects(submit(), /核对/);
+    assert.equal(f.manager.list().length,Number(admitted));
+    await f.restart();
+    const restored = new PersonalDecisionService(id => id === owner);
+    f.manager.setProjectDecisionService(restored);
+    const [card] = restored.pending(owner);
+    assert.equal(card.state,'uncertain');
+    assert.equal(card.choices.length,0);
+    await assert.rejects(restored.resolve(owner,card.id,card.token,response), /核对/);
+    assert.equal((await restored.check(owner,card.id,card.token)).status,admitted ? 'resolved' : 'uncertain');
+    if (!admitted) await restored.stopChecking(owner,card.id,card.token);
+    assert.equal(restored.count(owner),0);
+    assert.equal(f.manager.list().length,Number(admitted));
+    assert.equal(f.sends.length,1+Number(admitted));
+    await f.restart();
+    assert.equal(f.cards.size,0);
+  });
+}
