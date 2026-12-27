@@ -2,6 +2,8 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
+**[RC48 持续引用](personal-workspace.md#rc48-持续引用与验收)**　打开右栏事项后多轮发送保持关联，退出详情或点 × 解除。签名客户端 11 个受控场景、2 次真实模型复验通过。
+
 **[个人助理工作台与主对话](personal-workspace.md)**　点事项后在主对话引用。附件和文字一起发送，主模型分辨补件、答复或另聊。已合入 U01 输入区与 U62 历史汇报定位。
 
 **[体验 A、B 验收与局限](delivery-quiet.md)**　已交付。完整同题复测中，50 题有 48 题安静交付，42 题主要正确，30 题严格通过，6 题主要错误仍获放行。后续修复了核对切换和前轮来源。[最新签名版定向复验](delivery-quiet.md#rc43-签名版定向复验)首测 6/7，另一组独立复验通过。验收应用未正式发布。
