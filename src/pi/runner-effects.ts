@@ -120,6 +120,17 @@ export class RunnerEffects {
     return current && current.tool === tool ? current.callId : undefined;
   }
 
+  // Publishing an isolated candidate is a second decision on a running
+  // command. It must not re-authorize or consume the command's approval.
+  publicationCurrent(operationId: string) {
+    const claim = [...this.claims.values()].find(c => c.operationId === operationId);
+    if (!claim || (claim.tool !== 'run_shell' && claim.tool !== 'run_tests')) return false;
+    const current = this.scope(claim.tool);
+    return current?.authority === claim.scope.authority && current.intent === claim.scope.intent &&
+      !!this.host.catalog.db.prepare(`SELECT 1 FROM pi_tool_effects WHERE sid=? AND operation_id=?
+        AND state='running' AND approval IS NOT NULL AND origin=?`).get(current.sid, operationId, claim.callId);
+  }
+
   approval(req: Pending, accepted: boolean) {
     const claim = req.callId && this.claims.get(req.callId);
     if (!claim || claim.tool !== req.tool) {

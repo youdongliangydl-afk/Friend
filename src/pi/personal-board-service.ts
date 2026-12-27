@@ -36,6 +36,8 @@ export type PersonalBoardHost = {
   snapshot(): BoardSnapshot;
   messages(id: string): readonly Message[];
   checkWorkProject?(task: Task): boolean;
+  /** Independent of eligibility for an editable Work link. */
+  canReadAssignment?(taskId: string, sessionId: string): boolean;
   candidates?(link: WorkExecutionLink, matterId: string, runId: string): PersonalExecution['candidates'];
   activities?(owner: string, itemId: string): PersonalBoardActivity[];
   refreshReceipts?(owner: string): void;
@@ -505,7 +507,8 @@ export class PersonalBoardService {
         !workspace || !session || session.kind !== 'task' || session.taskId !== task.id ||
         session.workspace !== workspace || session.temporary || session.archived || session.takeover ||
         session.isChild || session.parentId || session.delegationRoot || session.managed === false ||
-        excluded.has(session.id) || this.host.checkWorkProject?.(task) === false) continue;
+        excluded.has(session.id) || this.host.checkWorkProject?.(task) === false ||
+        this.host.canReadAssignment?.(task.id, session.id) === false) continue;
       links.set(session.id, { ownerId: owner, sessionId: session.id, taskId: task.id, token: binding.token });
     }
     return links;
@@ -659,6 +662,9 @@ export class PersonalBoardService {
           taskId: task.id,
         };
       } else {
+        // Keep allTaskCount intact. A missing branch must not be reconstructed
+        // as a fully accessible matter from its remaining members.
+        if (this.host.canReadAssignment?.(task.id, session.id) === false) continue;
         const row = managedByTask.get(task.id);
         if (!row || row.sessionId !== session.id) continue;
         const work = workLinks?.get(row.sessionId);
@@ -843,6 +849,7 @@ export class PersonalBoardService {
       (message): message is PublicMessage =>
         !!message &&
         (message.role === 'user' || message.role === 'assistant') &&
+        !message.priorWorkspace && message.personalTurn?.kind !== 'coordination' &&
         typeof message.id === 'string' &&
         message.id.length > 0 &&
         typeof message.text === 'string' &&
@@ -906,6 +913,7 @@ export class PersonalBoardService {
         if (
           !task ||
           task.sessionId !== session.id ||
+          this.host.canReadAssignment?.(task.id, session.id) === false ||
           task.takeover ||
           task.projectParticipation?.withdrawn ||
           (task.projectParticipation && task.projectParticipation.ownerId !== owner) ||

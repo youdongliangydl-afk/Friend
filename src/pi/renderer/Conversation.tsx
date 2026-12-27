@@ -47,6 +47,7 @@ import { quoteMessage, resolveQuote } from '../message-quote';
 import { PersonalDeliveryReceipt, ReviewNotes } from './PersonalDeliveryReceipt';
 import { personalReportMessage, type PersonalDeliveryPresentation } from './personal-delivery-report';
 import { ApprovalImpact, approvalLabels } from './ApprovalImpact';
+import { conversationNotice, hidePersonalFailureStatus } from './delivery-notice';
 import { reconcileReading, unreadReplies, type ConversationReading, type ReadingChange } from './conversation-reading';
 export type { ConversationReading } from './conversation-reading';
 import type { ReceiptCard } from './assistant-desk';
@@ -120,6 +121,7 @@ const statusNames = {
 } as const;
 export function SessionStatus({ view }: { view: View; settings?: Settings }) {
   const status = view.session.status;
+  if (hidePersonalFailureStatus(view)) return null;
   const waiting = view.session.quota;
   // Panel-only questions are shown by Personal's decision count. A second
   // prompt here would point users to a reply box that is intentionally absent.
@@ -131,7 +133,7 @@ export function SessionStatus({ view }: { view: View; settings?: Settings }) {
       ? '等待处理'
       : statusNames[status];
   return (
-    <span className={'pi-session-status ' + status} title={view.session.error || label}>
+    <span className={'pi-session-status ' + status} title={view.session.kind === 'assistant' ? label : view.session.error || label}>
       <span
         className={
           'pi-status-dot ' +
@@ -2238,10 +2240,7 @@ export function Conversation({
   // compactions, and its chat shows the result of an explicit compression command.
   const compaction = personalMainChat && view.compaction?.reason !== 'manual' ? undefined : view.compaction;
   const showQuota = !!session.quota && (personalMainChat || !view.hidePersonalActivity);
-  const terminal = session.status === 'failed' || session.status === 'interrupted';
-  const showSessionError = !!session.error && !session.quota &&
-    (!view.hidePersonalActivity || (personalMainChat && terminal)) &&
-    !(session.status === 'failed' && newest?.role === 'assistant' && newest.error);
+  const showSessionError = conversationNotice(view, !!personalMainChat, reportReceipts);
   const empty = !view.messages.length && !view.delta && !isBusy(view) && !compaction && !showQuota && !showSessionError;
   return (
     <DeliverySession.Provider value={{
@@ -2438,7 +2437,7 @@ export function Conversation({
               {showQuota && <QuotaStatus session={session} act={act} />}
               {showSessionError && (
                 <div className="pi-conversation-error" role="status">
-                  {session.error}
+                  {showSessionError}
                 </div>
               )}
             </div>

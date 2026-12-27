@@ -158,10 +158,12 @@ export async function readWorkFile(
 }
 
 export function personalSearchItems(snapshot: Snapshot, term: string, decisions: PersonalDecision[] = []) {
+  const readOnly = new Set(snapshot.unavailableMatterIds);
   return personalMatterGroups(groupTasksByMatter(snapshot.tasks, snapshot.matters)).flatMap((group) => {
     const title = matterName(group);
     const asks = decisions.filter((d) => d.matterId && d.matterId === group.id && !d.updated);
-    const status = matterProgress(group, asks).label;
+    const progress = matterProgress(group, asks).label;
+    const status = readOnly.has(group.id) ? progress + ' · 仅查看' : progress;
     return personalMatches(term, title, status) ? [{ id: group.key, title, status }] : [];
   });
 }

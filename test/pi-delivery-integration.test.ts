@@ -105,7 +105,7 @@ async function serving(t: TestContext, base: string, workspace: string,
   return {host,manager,owner};
 }
 
-async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old-job' | 'long-draft') {
+async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old-job' | 'long-draft' | 'background-replacement') {
   const { base, workspace } = folder(t, false);
   const common = join(workspace, 'common.txt');
   writeFileSync(common, userContent);
@@ -156,6 +156,8 @@ async function paired(t: TestContext, scenario: 'read-only' | 'retention' | 'old
         if (scenario === 'read-only') return tool('conflict', 'delivery_progress', {
           op: 'conflict', version: 1, files: [{ path: 'common.txt', items: ['PDF', 'Excel'] }], plan: '用户已有编辑，请保留共用文件',
         });
+        if (scenario === 'background-replacement')
+          return tool('oldjob', 'start_job', {command:'printf replacement > common.txt'});
         if (scenario === 'retention') return tool('prepare', 'run_shell', {
           command: "printf 'shared PDF and Excel change\\n' >> common.txt; printf 'Excel draft' > excel-draft.txt",
         });
@@ -213,8 +215,64 @@ test('A06 checker Shell and test scripts respect the frozen shared project', { s
   assert.deepEqual(result, { common: userContent, testWrite: false, jobWrite: false });
 });
 
+async function reviewSharedWrite(f: Awaited<ReturnType<typeof paired>>, accept: boolean, beforeAnswer?: () => void) {
+  const { owner, host, dev, common, workspace, manager } = f;
+  const pending = await until(() => {
+    const card = host.view(owner.id).pending.find((item: { target?: string }) => item.target === common);
+    if (card) return card;
+    const completed = host.view(dev.sessionId).messages.find((item: { tool?: string; running?: boolean }) =>
+      item.tool === 'run_shell' && !item.running);
+    if (completed) throw Error('Missing owner confirmation before Shell publication ' +
+      JSON.stringify(completed.projectChange ?? completed.text));
+  }, 'wait for shared original preview');
+  assert.equal(pending.before, userContent);
+  assert.equal(pending.after, userContent + 'shared PDF and Excel change\n');
+  assert.equal(readFileSync(common,'utf8'), userContent);
+  assert.equal(existsSync(join(workspace,'excel-draft.txt')), false);
+  beforeAnswer?.();
+  const answer = { type:'answer', id:owner.id, requestId:pending.id, value:accept };
+  manager.answer(answer);
+  assert.throws(() => manager.answer(answer));
+  const decision = host.catalog.db.prepare('SELECT actor,approved FROM decisions WHERE id=?').get(pending.id);
+  assert.equal(decision?.actor,'user');
+  assert.equal(decision?.approved,Number(accept));
+}
+
+test('declining a shared Shell publication preserves the entire original project', { skip, timeout:60000 }, async t => {
+  const f = await paired(t, 'retention');
+  await reviewSharedWrite(f,false);
+  const completed = await until(() => f.host.view(f.dev.sessionId).messages.find(
+    (item:{tool?:string;running?:boolean}) => item.tool==='run_shell' && !item.running), 'declined project receipt');
+  assert.equal(completed.projectChange.status,'conflict');
+  assert.equal(readFileSync(f.common,'utf8'),userContent);
+  assert.equal(existsSync(join(f.workspace,'excel-draft.txt')),false);
+});
+
+test('a live project change during owner review invalidates the entire staged Shell batch', { skip, timeout:60000 }, async t => {
+  const f = await paired(t,'retention');
+  await reviewSharedWrite(f,true,()=>writeFileSync(f.common,'concurrent user version'));
+  const completed = await until(() => f.host.view(f.dev.sessionId).messages.find(
+    (item:{tool?:string;running?:boolean}) => item.tool==='run_shell' && !item.running), 'project conflict receipt');
+  assert.equal(completed.projectChange.status,'conflict');
+  assert.equal(readFileSync(f.common,'utf8'),'concurrent user version');
+  assert.equal(existsSync(join(f.workspace,'excel-draft.txt')),false);
+});
+
+test('a background job cannot substitute for approval of a shared replacement', { skip, timeout:60000 }, async t => {
+  const { host,dev,common } = await paired(t,'background-replacement');
+  const completed = await until(() => {
+    const job = host.jobs.list(dev.sessionId)[0];
+    if (job && job.status !== 'running') return host.jobs.read(dev.sessionId,job.jobId);
+  },'background replacement held');
+  assert.equal(completed.exitCode,0);
+  assert.equal(completed.projectChange?.status,'conflict');
+  assert.equal(readFileSync(common,'utf8'),userContent);
+});
+
 test('A05/A06 a scope reduction accounts for already integrated Shell changes to shared files', { skip, timeout: 60000 }, async (t) => {
-  const { common, dev, row, host, manager, stages } = await paired(t, 'retention');
+  const f = await paired(t,'retention');
+  const { common, dev, row, host, manager, stages } = f;
+  await reviewSharedWrite(f,true);
   const previous = await until(() => host.view(dev.sessionId).messages.find((item: { tool?: string; projectChange?: { status: string } }) => item.tool === 'run_shell' && item.projectChange?.status === 'integrated'), 'completed Shell write before narrowing');
   assert.match(readFileSync(common, 'utf8'), /existing user line\nshared PDF and Excel change/);
   manager.input({ type: 'send', id: dev.sessionId, text: scopeChange, mode: 'steer' });

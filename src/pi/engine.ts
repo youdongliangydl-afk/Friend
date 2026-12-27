@@ -258,8 +258,8 @@ export class PiEngine {
       projectExecution: init.projectExecution,
       projectCommit: init.projectExecution && ((signal, source) => {
         const revision = this.approvalRevision;
-        return async (changed,paths) => (await this.waitForAnswer({
-          type: 'projectCommit', id: randomUUID(), revision, changed, paths,
+        return async (changed,paths,review) => (await this.waitForAnswer({
+          type: 'projectCommit', id: randomUUID(), revision, changed, paths, review,
           ...(source === 'file' && {file:true as const}),
         }, signal)) === true;
       }),

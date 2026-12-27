@@ -1,5 +1,6 @@
 import { registerCardScheme, installCardSandbox, guardCardNavigation, testCard, standaloneCard } from './widget-sandbox';
 import { desktopSnapshot } from './desktop-visibility';
+import { pausePersonalMatter, personalPauseSnapshot } from './personal-pause';
 import { widgetVector } from './widget-vector';
 import { widgetPNG } from './widget-png';
 import { computerUseBundleName, productName, profileDirectory, priorProduct } from './profile-location';
@@ -372,6 +373,10 @@ function sameDirectory(path: string, identity: DirectoryIdentity) {
     return false;
   }
 }
+function canReadAssignment(taskId: string, sessionId: string) {
+  return coordinator.manager.desktopAssignmentReadable(taskId, sessionId);
+}
+
 async function act(
   a: Action,
 ): Promise<{ id?: string; message?: string; models?: string[]; text?: string; mcp?: McpServerStatus[] }> {
@@ -546,7 +551,7 @@ async function act(
       }
       if (!valid()) throw Error('助理状态已变化，请重新选择项目。');
       if (owner.delegationRoot && owner.delegationRoot !== path)
-        coordinator.manager.revokeProjectSelection(owner.id,owner.delegationRoot);
+        coordinator.manager.revokeProjectSelection(owner.id, owner.delegationRoot, 'default');
       if (!owner.delegationRoot && path) coordinator.manager.dismissTemporaryQuestion(owner.id);
       owner.delegationRoot = path;
       host.catalog.save(owner);
@@ -590,8 +595,16 @@ async function act(
     case 'sessionGoal':
       coordinator.goal(a);
       return {};
+    case 'pauseMatter': {
+      coordinator.assertAssistantEnabled();
+      if (closing || quitWait) throw Error('当前无法暂停，请稍后再试。');
+      const visible = desktopSnapshot(coordinator.snapshot(), canReadAssignment);
+      pausePersonalMatter(a, visible, coordinator.manager);
+      return {};
+    }
     case 'stop':
-      if (coordinator.manager.id === a.id) coordinator.manager.revokeProjectSelection(a.id);
+      // Stopping this reply never cancels a different matter's held choice.
+      if (coordinator.manager.id === a.id) coordinator.manager.stopPersonalReply(a.id);
       coordinator.manager.stopMacRequest(a.id);
       try { projectFollowup?.pause(a.id); }
       catch { /* The explicit stop remains effective for the source session. */ }
@@ -1060,6 +1073,7 @@ function register() {
     return { text:text.slice(0,48000), truncated:text.length > 48000 };
   };
   const personalBoard: PersonalBoardService = new PersonalBoardService(reviewStore, {
+    canReadAssignment,
     candidates: (link, matterId, runId) => candidates.forExecution(link, messages =>
       coordinator.manager.candidateMessages(link, matterId, runId, messages)),
     refreshReceipts: owner => {
@@ -1091,7 +1105,7 @@ function register() {
   const collaboration = new PersonalCollaborationService(host.catalog, {
     project: (ownerId) => {
       const { items } = personalBoard.handle({ op: 'list', ownerId });
-      return collaborationProjection(coordinator.snapshot(), items, reviewStore.scope(ownerId), (path) => {
+      return collaborationProjection(desktopSnapshot(coordinator.snapshot(), canReadAssignment), items, reviewStore.scope(ownerId), (path) => {
         try {
           const { dev, ino } = directoryIdentity(path);
           return JSON.stringify([dev, ino]);
@@ -1108,9 +1122,9 @@ function register() {
     (owner, workspace, kind) => collaboration.available(owner, workspace, kind),
   );
   const localDesk = new LocalDeskService(reviewStore, {
-    snapshot: () => coordinator.snapshot(),
+    snapshot: () => desktopSnapshot(coordinator.snapshot(), canReadAssignment),
     enabled: () => !closing && coordinator.assistantEnabled,
-    messages: (sessionId) => host.view(sessionId).messages,
+    messages: (sessionId) => host.view(userSession(sessionId)).messages,
     changed: () => {
       invalidateProjectFollowup();
       const owner = coordinator.manager.id;
@@ -1202,10 +1216,11 @@ function register() {
   });
   on('snapshot', (): Snapshot => {
     const state = coordinator.snapshot();
-    return desktopSnapshot({
+    const visible = desktopSnapshot({
       ...state, workExecutions: personalBoard.workExecutions(state), terminalTasks: host.terminalTasks(),
       ...(quitWait && { quitWaiting: true as const }),
-    });
+    }, canReadAssignment);
+    return personalPauseSnapshot(visible, coordinator.manager);
   });
   on('suggestions', (id: string, reply: string) => {
     if (!win?.isVisible() || win.isMinimized()) return;

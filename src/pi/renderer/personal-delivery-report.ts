@@ -2,17 +2,35 @@ import { deliverySupportFile, matchesRequestedFormat } from '../delivery-change'
 import { provesPriority } from '../delivery-journal';
 import { safeReadTargetPath, type Message } from '../shared';
 import { unacceptedSteps } from '../joint-delivery-result';
+import { isHttp413Error } from './error-retry';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../personal-delivery';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
 
 type Scope = NonNullable<PersonalDeliveryItem['delivery']>;
+
+/** Only for host diagnostics with no model prose. Never interpret a status
+ * code alone as evidence of a provider outage, a write or a successful retry. */
+export function readablePersonalFailure(raw: string, httpStatus?: number, published = false) {
+  const text = raw.trim();
+  if (isHttp413Error({ role: 'assistant', error: true, text, httpStatus }))
+    return '本次内容过大，请精简文字或减少附件后再试。';
+  const status = /^(?:HTTP\s*|(?:API\s+error|status(?:\s+code)?)\s*[:(]?\s*)?([45]\d{2})\b/i.exec(text);
+  const code = httpStatus ?? (status ? Number(status[1]) : undefined);
+  const technical = /[\r\n{}]|^\[|https?:\/\/|错误码|状态码|\b(?:status code|HTTP|request[_ -]?id|stack|authorization|bearer|api[_ -]?key|error[_ -]?code)\b|\/[\w.-]+\//i;
+  if (!code && /\p{Script=Han}/u.test(text) && text.length <= 240 &&
+      !technical.test(text) && !/\bE[A-Z_]{4,}\b/.test(text)) return text;
+  if (code === 401 || code === 403 || /permission denied|access denied|unauthorized|forbidden|权限不足|未获授权|拒绝访问/i.test(text))
+    return '本次请求未获授权，请先检查访问权限。';
+  if (code === 429) return '请求暂时受限，请稍后再试。';
+  return (published ? '' : '请求未完成，') + '结果尚未确认。可以先让我核对进展，再决定是否继续。';
+}
 
 function missingResult(item: PersonalDeliveryItem) {
   switch (item.failureEvidence) {
     case 'conflict': return '文件有冲突，暂时不能确认最终版本。';
     case 'missing': return '缺少指定文件的交付记录。';
     case 'invalid': return '文件版本核对未通过。';
-    case 'system': return '服务请求未完成，结果尚未确认。';
+    case 'system': return readablePersonalFailure(item.summary, undefined, true);
     default: return '这部分结果未通过核对。';
   }
 }
@@ -21,7 +39,13 @@ function missingResult(item: PersonalDeliveryItem) {
  * also contains execution titles and raw failure notes, which stay in Work. */
 export function personalReportMessage(message: Message, cards?: readonly ReceiptCard[]): Message {
   const report = message.personalDelivery;
-  if (!report || message.role !== 'assistant') return message;
+  if (message.role !== 'assistant') return message;
+  if (!report) {
+    // Pi sets emptyFailure only when there was no model answer. Partial
+    // responses, truncations and genuine answers must keep their exact text.
+    if (!message.error || !message.emptyFailure || message.lengthTruncated) return message;
+    return { ...message, text: readablePersonalFailure(message.text, message.httpStatus) };
+  }
   const unavailable = () => ({ ...message, text: '暂时无法查看这份汇报。', personalDelivery: undefined });
   if (report.id !== message.id || cards?.length !== report.items.length) return unavailable();
   const blocked = unacceptedSteps(report);

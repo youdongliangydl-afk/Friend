@@ -247,14 +247,19 @@ function resolveFile(state: Projection, request: FileRequest) {
  * the original session ID. Adopted chats, schedules and tool builders keep their
  * own pre-existing access rules and never acquire a project grant here. */
 export function assertAssignmentRead(s: Session, authority: {
-  workProjectReadable(taskId: string): boolean;
-  projectParticipationCurrent(taskId: string): boolean;
-  list(): Task[];
+  readonly id: string | undefined;
+  desktopAssignmentReadable(taskId: string, sessionId: string): boolean;
 }) {
-  if (!s.taskId || s.takeover) return;
-  if (s.archived || !authority.projectParticipationCurrent(s.taskId)) throw unavailable();
-  if (!s.temporary && !authority.workProjectReadable(s.taskId) &&
-      authority.list().some(t => t.id === s.taskId && t.projectParticipation)) throw unavailable();
+  if (s.privateAssignmentHistory || s.projectDiagnosis ||
+      (s.kind === 'assistant' && (s.archived || s.id !== authority.id))) throw unavailable();
+  if (s.takeover) return;
+  if (!s.taskId) {
+    if (s.kind === 'task') throw unavailable();
+    return;
+  }
+  // A temporary root has no project participation token. The manager can
+  // still verify its original ownership, directory and any later exclusion.
+  if (s.archived || !authority.desktopAssignmentReadable(s.taskId, s.id)) throw unavailable();
 }
 
 /** Raw message search is for ordinary Work chats. Assistant work has a separate, scoped index.

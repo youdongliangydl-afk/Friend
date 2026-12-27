@@ -1,5 +1,5 @@
 import type { PersonalDecision } from '../personal-board-contract';
-import type { Task } from '../shared';
+import type { Message, Task } from '../shared';
 import type { MatterGroup, ReceiptCard, TaskFile } from './assistant-desk';
 
 export type MatterIdentity = { id: string; title: string; hint?: string };
@@ -41,6 +41,24 @@ export function personalMatterGroups(groups: MatterGroup[]): MatterGroup[] {
       .forEach((item, index) => { item.hint = '第 ' + (index + 1) + ' 项'; });
   }
   return visible;
+}
+
+// The worker's title, goal and raw report are never fallback descriptions.
+// A recent user note is context, not necessarily the matter's original goal.
+export function matterBackground(group: MatterGroup | undefined, messages: readonly Message[] | undefined,
+  unavailable?: readonly string[]) {
+  if (!group || unavailable?.includes(group.id)) return;
+  const record = group.record;
+  if (record?.inheritedProject) return;
+  const note = !record && group.key === 'matter:' + group.id && messages?.findLast(message =>
+    message.role === 'user' && message.taskReference?.kind === 'matter' && message.taskReference.id === group.id);
+  if (note && (note.taskOrigin || note.personalTurn?.kind === 'coordination' || note.priorWorkspace ||
+    note.replyTo || note.tool || note.error || note.truncated || note.widget)) return;
+  const text = (record?.goal ?? (note ? note.text : '')).trim();
+  if (!text || text === group.title || text.length > 64 || /[\p{C}\p{Zl}\p{Zp}]/u.test(text)) return;
+  if (!record && (/[\\/@`<>{}=]|\d{6}|[A-Za-z0-9_-]{20}|\b(?:task_\w+|api[_ -]?key|password|token)\b|密钥|密码|验证码/iu.test(text) ||
+    group.tasks.some(t => t.title && text === t.title.trim() || t.goal && text === t.goal.trim()))) return;
+  return { key: group.key, label: record ? '事项背景' : '你上次提到', text };
 }
 
 export function decisionSummary(d: PersonalDecision) {
@@ -115,10 +133,17 @@ export function matterProgress(group: MatterGroup, asks: PersonalDecision[], lat
   };
   const tasks = group.tasks;
   const has = (status: Task['status']) => tasks.some(t => t.status === status);
+  // The task can be marked stopped while its current worker is still interrupting.
+  // Wait for a matching host acknowledgement before offering to continue.
+  if (tasks.some(t => t.pausePending && (t.status === 'running' || t.status === 'stopped')) &&
+    !tasks.some(t => t.status === 'running' && !t.pausePending))
+    return { label: '正在暂停', text: '正在确认当前进度，请稍候。' };
   if (has('running')) return { label: '进行中', text: '正在处理，完成后会在主对话告诉你。' };
   if (has('waiting')) return { label: '等待中', text: '还在等待，暂时没有新结果。' };
   if (has('review') || tasks.some(t => t.needsVerification || t.reviewInterrupted))
     return { label: '待核对', text: '结果还需核对。' };
+  if (tasks.some(t => t.status === 'stopped' && t.pausedByOwner))
+    return { label: '已暂停', text: '可在主对话告诉我继续。' };
   if (has('paused')) return { label: '已暂停', text: '需要继续时，在主对话告诉我。' };
   if (has('scheduled')) return { label: '已安排', text: '已安排，尚未开始。' };
   if (has('failed') || has('missed') || latest && !latest.complete)

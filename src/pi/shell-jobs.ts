@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { safeReadTargetPath } from './shared';
 import { Check } from 'typebox/value';
 import { runShell, type ShellResult } from '../tools/shell';
 import { executeProject, type ProjectExecution, type ProjectSandbox } from '../tools/project-integration';
@@ -234,11 +236,17 @@ export class ShellJobs {
       onJobStart: (snapshot) => { read = snapshot; },
     });
     const committedRequest = this.host.currentRequestId(id);
+    // A detached job cannot collect a decision for a particular live draft.
+    // Keep replacements in recovery for review; creation still uses the normal gate.
+    const personal = !!committedRequest && !!this.host.extension.reviewUsageBinding?.(
+      this.host.catalog.get(id), committedRequest);
     // A job launched under a read-only instruction cannot inherit a later grant.
     const publishAtLaunch = !!scope.projectExecution &&
       this.host.extension.canPublishProject?.(this.host.catalog.get(id),true) !== false;
     const validProject = (changed = false, paths?: readonly string[]) => this.scope(id) === scope &&
       (!changed || publishAtLaunch) &&
+      (!changed || !personal || (!!paths?.length && paths.every(path =>
+        safeReadTargetPath(path) && !existsSync(join(scope.workspace,path))))) &&
       (!this.host.extension.coordinated?.(this.host.catalog.get(id)) ||
         (!!committedRequest && this.host.currentRequestId(id) === committedRequest)) &&
       this.host.extension.canPublishProject?.(this.host.catalog.get(id),changed,paths) !== false &&

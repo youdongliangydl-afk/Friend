@@ -5,7 +5,7 @@ import type { Pending } from './shared';
 export function approvalImpact(request: Pending) {
   if (request.kind !== 'approval') return;
   if (request.risk === 'delete') return 'delete';
-  if (request.risk === 'write' && (request.tool === 'edit' || !!request.before)) return 'replace';
+  if (request.risk === 'write' && (request.tool === 'edit' || request.tool === 'project_publish' || !!request.before)) return 'replace';
   if (request.risk === 'external' && request.tool === 'mcp_call') return 'external';
 }
 

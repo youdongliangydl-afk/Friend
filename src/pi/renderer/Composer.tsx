@@ -12,6 +12,7 @@ import type { MessageQuote, QueueItem, ProjectInstructionsStatus } from '../shar
 import { desktopPrefs, sendShortcut } from '../preferences';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { listenForChatDrops, personalMentions } from './chat-input';
+import { personalPauseTarget } from './personal-pause-target';
 import type { KeyboardEvent, DragEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Mode, Permission, Session, Settings, View } from '../shared';
@@ -96,6 +97,7 @@ type Props = {
   onClearTaskReference?: () => void;
   onLocateTaskReference?: () => void;
   groups?: MatterGroup[];
+  unavailableMatterIds?: readonly string[];
   onTaskMention?: (key: string) => void;
   messageQuote?: MessageQuote;
   onQuoteChange: (value?: MessageQuote) => void;
@@ -133,6 +135,7 @@ export function Composer({
   onClearTaskReference,
   onLocateTaskReference,
   groups,
+  unavailableMatterIds,
   onTaskMention,
   messageQuote,
   onQuoteChange,
@@ -197,10 +200,36 @@ export function Composer({
   const queueEditButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = isBusy(view) || view.reloadingInstructions === true;
   const hasContent = !!draft.trim() || attachments.length > 0;
-  const showStop = busy && !hasContent;
+  const availableGroups = useMemo(() => unavailableMatterIds?.length
+    ? (groups ?? []).filter(group => !unavailableMatterIds.includes(group.id)) : groups ?? [],
+  [groups, unavailableMatterIds]);
+  const [pauseRequest, setPauseRequest] = useState<ReturnType<typeof personalPauseTarget>>();
+  const pause = personalMain && session.kind === 'assistant' && session.status === 'idle' && !session.archived &&
+    !busy && !hasContent && !session.quota && !view.pending.length && !view.queue.length && !view.submission &&
+    !restoredAttachments.length && !draftNotice?.restoring && !draftNotice?.missing && !processing && !dictating
+    ? personalPauseTarget(availableGroups, taskReference) : undefined;
+  const pauseReceipt = pauseRequest && !pause ? availableGroups
+    .filter(group => !taskReference || group.key === taskReference.id)
+    .flatMap(group => group.tasks)
+    .find(task => task.id === pauseRequest.taskId && task.currentRunId === pauseRequest.runId) : undefined;
+  const showStop = (busy || !!pause) && !hasContent;
+  const stopLabel = pause ? '暂停事项「' + pause.title + '」' : personalMain ? '停止本轮回复' : '终止当前执行';
   const stopCurrent = () => {
     setPicker(undefined);
-    void act({ type: 'stop', id: session.id }).catch((e) => setError(String(e)));
+    if (!pause) {
+      if (busy) void act({ type: 'stop', id: session.id }).catch((e) => setError(String(e)));
+      return;
+    }
+    if (pause.ticket === pauseRequest?.ticket) return;
+    setPauseRequest(pause);
+    setError('');
+    void act({
+      type: 'pauseMatter', id: session.id, ticket: pause.ticket,
+      ...(pause.matterId && { matterId: pause.matterId }),
+    }).catch(() => {
+      setPauseRequest(value => value?.ticket === pause.ticket ? undefined : value);
+      setError('未能确认暂停结果，请核对事项进展。');
+    });
   };
   const instructionsDisabled =
     busy || view.pending.length > 0 || view.queue.length > 0 || !!view.unresolved?.length;
@@ -331,7 +360,7 @@ export function Composer({
   const mentionLoading = !mattersOnly && !!mention && (!listing || listing.dir !== mentionDir || listing.loading);
   const mentionOptionsList = useMemo(() => {
     if (!mention) return [];
-    if (mattersOnly) return personalMentions(groups ?? [], mention.search);
+    if (mattersOnly) return personalMentions(availableGroups, mention.search);
     const list = mentionOptions({
       query: mention.search,
       paths: mentionPaths,
@@ -363,7 +392,7 @@ export function Composer({
     // Keep the local-file action last, after the referenceable conversations.
     const local = list.findIndex((option) => option.kind === 'local');
     return local < 0 ? [...list, ...extra] : [...list.slice(0, local), ...extra, ...list.slice(local)];
-  }, [mention, mattersOnly, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, conversations]);
+  }, [mention, mattersOnly, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, availableGroups, conversations]);
   const mentionActive = mentionOptionsList.length ? mentionIndex % mentionOptionsList.length : 0;
   // Assistant references are listed before files and stay stable while files load.
   const assistantMentionReady =
@@ -2239,11 +2268,11 @@ export function Composer({
             {showStop ? (
               <button
                 type="button"
-                key="stop"
+                key={pause?.ticket ?? 'stop'}
                 className="pi-stop-button"
-                title="终止当前执行"
-                aria-label="终止当前执行"
-                disabled={submitting}
+                title={stopLabel}
+                aria-label={stopLabel}
+                disabled={submitting || (!!pause && pauseRequest?.ticket === pause.ticket)}
                 onClick={(event) => {
                   // Do not treat the second click of a double-click on Send as Stop.
                   if (event.detail < 2) stopCurrent();
@@ -2288,7 +2317,11 @@ export function Composer({
         </div>
       </section>
       <div className="pi-composer-footer">
-        {currentProfile?.locked ? (
+        {personalMain && !busy && !hasContent && pauseReceipt?.pausePending ? (
+          <span role="status">正在暂停「{pauseRequest?.title}」…</span>
+        ) : personalMain && !busy && !hasContent && pauseReceipt?.pausedByOwner && pauseReceipt.status === 'stopped' ? (
+          <span role="status">「{pauseRequest?.title}」已暂停</span>
+        ) : currentProfile?.locked ? (
           <span>{currentProfile.unlocking ? '等待系统解锁' : '模型未解锁'}</span>
         ) : tracking ? (
           <span className="pi-tracking" role="status">

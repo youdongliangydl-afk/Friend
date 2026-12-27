@@ -399,6 +399,10 @@ export interface ToolActivity {
   failed: number;
 }
 export interface Task {
+  /** Desktop-only, process-local authority for exactly one running assignment. */
+  pauseTicket?: string;
+  pausePending?: true;
+  pausedByOwner?: true;
   reviewProgress?: import('./review-progress').ReviewProgress;
   runProgress?: import('./run-progress').RunProgress;
   dependencyState?: 'waiting' | 'pinned' | 'blocked';
@@ -499,6 +503,8 @@ export interface TerminalTaskSummary {
 }
 
 export interface Snapshot {
+  /** Some members are readable, but a whole-matter reference is no longer valid. */
+  unavailableMatterIds?: string[];
   workExecutions?: import('./personal-board-contract').WorkExecutionLink[];
   doroBrief?: import('./doro-brief').BriefView;
   capabilities?: import('./capability-types').CapabilitySummary[];
@@ -587,6 +593,7 @@ export type Action =
       workExecution?: import('./personal-board-contract').WorkExecutionLink;
       deliveryEdit?: import('./delivery-change').DeliveryEdit;
     }
+  | { type: 'pauseMatter'; id: string; ticket: string; matterId?: string }
   | { type: 'stop' | 'compact' | 'resume'; id: string }
   | { type: 'fork'; id: string; entryId?: string; side?: boolean }
   | { type: 'answer'; id: string; requestId: string; value: string | boolean; alwaysAllowTool?: boolean }

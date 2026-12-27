@@ -100,8 +100,11 @@ import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
 import { PersonalStatusStrip } from './PersonalStatusStrip';
 import { usePersonalSupply } from './useMatterSupply';
-import { personalMatterGroups } from './personal-matter-view';
-import { draftKey, draftMatter, editableMatter, historicalMatter, indexMatters, personalSendContext, type MatterLocation } from './personal-navigation';
+import { matterBackground, personalMatterGroups } from './personal-matter-view';
+import {
+  draftKey, draftMatter, editableMatter, historicalMatter, indexMatters, matterReferenceIssue,
+  pauseMatchesDraft, personalSendContext, type MatterLocation,
+} from './personal-navigation';
 import { AssistantWorkProject, useAssistantWork } from './AssistantWorkProject';
 import { NewMatter } from './NewMatter';
 import { PersonalProjectAccess } from './PersonalProjectAccess';
@@ -1366,6 +1369,12 @@ function App() {
   }
   const act: Act = useCallback(
     async (action: Action) => {
+      if (action.type === 'pauseMatter') {
+        const live = scopeSnapshot(rawSnapshotRef.current, 'personal');
+        if (modeRef.current !== 'personal' || selectedRef.current !== action.id ||
+          !pauseMatchesDraft(live, action.id, taskRefsLive.current[action.id], action))
+          throw Error('事项或当前引用已变化，请核对进度后重试。');
+      }
       try {
         const result = await bridge.act(action);
         if (action.type === 'deleteArchivedSession') {
@@ -1377,6 +1386,7 @@ function App() {
           await refreshView(action.id);
         if (
           action.type === 'settings' ||
+          action.type === 'pauseMatter' ||
           action.type === 'model' ||
           action.type === 'assistantPlugin' ||
           action.type === 'assignmentModel' ||
@@ -1387,6 +1397,10 @@ function App() {
         else void refresh();
         return result;
       } catch (e) {
+        if (action.type === 'pauseMatter') {
+          void refresh();
+          throw Error('未能确认暂停，请核对当前进度。');
+        }
         // These forms keep the input and present failures next to the control.
         if (action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff' ||
             (action.type === 'send' && 'waitSummary' in action && action.waitSummary === true))
@@ -2263,6 +2277,16 @@ function App() {
       setSessionNotice('暂时无法查看这件事');
       return;
     }
+    if (group.key.startsWith('matter:')) {
+      const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
+      if (matterReferenceIssue(scope, group.id)) {
+        if (scope?.unavailableMatterIds?.includes(group.id)) {
+          browseMatter(group.key);
+          setSessionNotice('部分项目授权已变化，这件事暂时只能查看。');
+        } else setSessionNotice('暂时无法查看这件事');
+        return;
+      }
+    }
     browseMatter(group.key, true);
     updateTaskRef(ownerId, draftKey(group));
     focusPersonalDraft();
@@ -2308,11 +2332,12 @@ function App() {
     const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
     const ref = mainPersonal ? taskRefs[id] : undefined;
     const group = draftMatter(matterIndex, ref);
+    const referenceIssue = ref?.startsWith('matter:') ? matterReferenceIssue(snapshot, ref.slice(7)) : undefined;
     const deliveryRef = ref?.startsWith('delivery:');
     const draftDeliveryRef = deliveryRef ? resolveDraftDelivery(ref, snapshot!.tasks) : undefined;
-    const referenceTitle = !ref ? undefined : deliveryRef
+    const referenceTitle = !ref ? undefined : referenceIssue ?? (deliveryRef
       ? draftDeliveryRef?.file.path.split('/').pop() ?? '交付快照已失效，请移除'
-      : group ? matterLabel(group) : '暂时无法查看这件事，请移除引用';
+      : group ? matterLabel(group) : '暂时无法查看这件事，请移除引用');
     const draftDeliveryTask = draftDeliveryRef
       ? snapshot!.tasks.find((task) => task.id === draftDeliveryRef.taskId)
       : undefined;
@@ -2330,7 +2355,7 @@ function App() {
               file.version === draftDeliveryRef.file.version,
           )
         : undefined;
-    const referenceInvalid = !!ref && (deliveryRef ? !draftDeliveryFile : !group);
+    const referenceInvalid = !!ref && (!!referenceIssue || (deliveryRef ? !draftDeliveryFile : !group));
     const referenceMeta = draftDeliveryFile ? fileVersionLabel(draftDeliveryFile, draftDeliveryVersions) : undefined;
     const ordinary = !side && current.session.kind === 'chat' && !current.session.taskId;
     const workRoot = ordinary && mode === 'work' && waitOwner === id && selected?.id === id &&
@@ -2580,19 +2605,21 @@ function App() {
                 onQuote={matterId => chooseMatter('matter:' + matterId)}
                 onPick={async decision => {
                   try {
+                    const canPick = () => {
+                      if (!decision.matterId) return true;
+                      const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
+                      if (!matterReferenceIssue(scope, decision.matterId)) return true;
+                      setSessionNotice(scope?.unavailableMatterIds?.includes(decision.matterId)
+                        ? '部分项目授权已变化，请重新选择事项。' : '暂时无法查看这件事');
+                      return false;
+                    };
+                    if (!canPick()) return;
                     const token = modeToken.current;
                     const originalRef = taskRefsLive.current[id];
                     const paths = await bridge.pickFiles(id);
                     if (!paths.length || token !== modeToken.current || rawSnapshotRef.current?.assistantId !== id ||
                       modeRef.current !== 'personal' || originalRef !== taskRefsLive.current[id]) return;
-                    if (decision.matterId) {
-                      const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
-                      if (!scope?.matters?.some(m => m.id === decision.matterId) &&
-                        !scope?.tasks.some(t => t.matterId === decision.matterId)) {
-                        setSessionNotice('暂时无法查看这件事');
-                        return;
-                      }
-                    }
+                    if (!canPick()) return;
                     const files = mergeDraftPaths(attachmentProject(current.session), [...(attachments[id] ?? []), ...paths]);
                     if (files.length > 8) return setSessionNotice('一次最多补 8 份文件，也可以直接放进项目目录。');
                     if (decision.matterId) chooseMatter('matter:' + decision.matterId);
@@ -2605,6 +2632,7 @@ function App() {
             settings={snapshot!.settings}
             skillNames={snapshot!.sessions.find((s) => s.id === id)?.availableSkills}
             groups={mainPersonal ? railGroups : undefined}
+            unavailableMatterIds={mainPersonal ? snapshot!.unavailableMatterIds : undefined}
             onTaskMention={mainPersonal ? chooseMatter : undefined}
             onLocateTaskReference={locateReference}
             act={act}
@@ -2644,7 +2672,7 @@ function App() {
                 ? {
                     id: ref,
                     matter: !deliveryRef,
-                    following: !deliveryRef,
+                    following: !deliveryRef && !referenceInvalid,
                     file: deliveryRef,
                     title: referenceTitle,
                     meta: referenceMeta,
@@ -3280,6 +3308,10 @@ function App() {
               </div>
             )}
             {showRail && ownerId && <MatterRail key={ownerId} groups={railGroups}
+              unavailableMatterIds={snapshot.unavailableMatterIds}
+              background={browseKey && railTab === 'matters'
+                ? matterBackground(matterIndex.byKey.get(browseKey), personalMessages, snapshot.unavailableMatterIds)
+                : undefined}
               tab={railTab} setTab={setRailTab} activeReport={activeReport?.id}
               reportTimes={reportTimes} reports={reports} reference={taskRefs[ownerId]}
               browseKey={browseKey} onBrowse={setBrowseKey} expanded={railWide}

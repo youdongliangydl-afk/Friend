@@ -176,12 +176,22 @@ export class ProjectRequests {
       )`).get(owner,id);
   }
 
-  cancel(owner: string, path?: string, replacement?: ProjectRequest, source?: ProjectCandidate['source']) {
+  /** Stop only a live, uncommitted selection belonging to this particular reply.
+   * A ready request can already own independent work, even when no path was selected. */
+  stopReply(owner: string, requestId: string) {
+    const request = this.get(owner, requestId);
+    if (request?.status === 'pending')
+      this.put({ ...request, status: 'cancelled', held: undefined });
+  }
+
+  cancel(owner: string, path?: string, replacement?: ProjectRequest, source?: ProjectCandidate['source'],
+    matterId?: string) {
     const requests = path
       ? this.db.prepare("SELECT data FROM pi_project_requests WHERE owner=? AND status<>'cancelled'")
           .all(owner).map((row) => JSON.parse(String(row.data)) as ProjectRequest)
       : this.pending(owner);
     for (const request of requests) {
+      if (matterId !== undefined && request.matterId !== matterId) continue;
       if (!path && replacement && (replacement.conversation || request.requestId === replacement.requestId ||
           (request.matterId && replacement.matterId && request.matterId !== replacement.matterId))) continue;
       if (path) {

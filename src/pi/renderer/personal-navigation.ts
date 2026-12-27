@@ -1,5 +1,6 @@
 import type { Action, Snapshot, TaskReference } from '../shared';
-import { resolveDraftDelivery, type MatterGroup } from './assistant-desk';
+import { groupTasksByMatter, resolveDraftDelivery, type MatterGroup } from './assistant-desk';
+import { personalPauseTarget } from './personal-pause-target';
 
 export interface MatterLocation {
   owner: string;
@@ -31,7 +32,30 @@ export function draftKey(group: MatterGroup) {
   return group.key.startsWith('matter:') ? group.key : group.id;
 }
 
+type ReferenceScope = Pick<Snapshot, 'assistantId' | 'tasks' | 'matters' | 'unavailableMatterIds'>;
 type Send = Extract<Action, { type: 'send' }>;
+
+// A surviving member makes a matter readable. It cannot restore the right to
+// address the whole matter. Only the host knows which members were removed.
+export function matterReferenceIssue(scope: ReferenceScope | undefined, id: string) {
+  if (!id || !scope || (!scope.matters?.some(m => m.id === id) && !scope.tasks.some(t => t.matterId === id)))
+    return '暂时无法查看这件事，请先移除引用。';
+  if (scope.unavailableMatterIds?.includes(id))
+    return '部分项目授权已变化，请移除引用或重新选择事项。';
+}
+
+// A click dispatched by an old composer cannot be applied to a new draft.
+// The host separately validates the ticket against the current execution.
+export function pauseMatchesDraft(scope: Snapshot | undefined, owner: string, reference: string | undefined,
+  action: Extract<Action, { type: 'pauseMatter' }>) {
+  if (!owner || scope?.assistantId !== owner || action.id !== owner || !action.ticket) return false;
+  if (reference !== (action.matterId ? 'matter:' + action.matterId : undefined)) return false;
+  const available = groupTasksByMatter(scope.tasks, scope.matters)
+    .filter(group => !scope.unavailableMatterIds?.includes(group.id));
+  const target = personalPauseTarget(available, reference ? { id: reference, matter: true } : undefined);
+  return target?.ticket === action.ticket && target.matterId === action.matterId;
+}
+
 type SupplyMatch = NonNullable<Send['supply']> & { matterId?: string };
 
 /**
@@ -40,7 +64,7 @@ type SupplyMatch = NonNullable<Send['supply']> & { matterId?: string };
  * stale explicit reference to an unscoped message or replace it with another match.
  */
 export function personalSendContext(
-  scope: Pick<Snapshot, 'assistantId' | 'tasks' | 'matters'> | undefined,
+  scope: ReferenceScope | undefined,
   owner: string,
   reference?: string,
   match?: SupplyMatch,
@@ -49,8 +73,8 @@ export function personalSendContext(
   const context: ReturnType<typeof personalSendContext> = { personalChat: true };
   if (reference?.startsWith('matter:')) {
     const id = reference.slice(7);
-    if (!id || (!scope.matters?.some(m => m.id === id) && !scope.tasks.some(t => t.matterId === id)))
-      throw Error('暂时无法查看这件事，请先移除引用。');
+    const issue = matterReferenceIssue(scope, id);
+    if (issue) throw Error(issue);
     context.matterId = id;
   } else if (reference?.startsWith('delivery:')) {
     const delivery = resolveDraftDelivery(reference, scope.tasks);
@@ -62,7 +86,8 @@ export function personalSendContext(
       throw Error('暂时无法查看这件事，请先移除引用。');
     context.taskId = reference;
   }
-  if (match && !context.taskId && (!reference || context.matterId === match.matterId))
+  if (match && !context.taskId && (!reference || context.matterId === match.matterId) &&
+    (!match.matterId || !matterReferenceIssue(scope, match.matterId)))
     context.supply = { decisionId: match.decisionId, token: match.token };
   return context;
 }
@@ -89,7 +114,7 @@ export function revocableProjects(snapshot: Snapshot) {
 // An automatic matter can predate its editable record. Private assignment goals
 // must not become form defaults when the person first configures its materials.
 export function editableMatter(group: MatterGroup, snapshot: Snapshot) {
-  if (!group.key.startsWith('matter:')) return;
+  if (!group.key.startsWith('matter:') || snapshot.unavailableMatterIds?.includes(group.id)) return;
   if (group.record) return group.record.inheritedProject ? { ...group.record, goal: '' } : group.record;
   const grants = revocableProjects(snapshot);
   return {

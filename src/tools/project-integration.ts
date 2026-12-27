@@ -36,6 +36,12 @@ export interface LinkedGit {
   readonly ref?: string;
 }
 
+/** Transient preview for the final publish decision. Never written to the journal. */
+export interface ProjectPublication {
+  operationId: string;
+  replacements: { path: string; before: string; after: string }[];
+}
+
 export interface ProjectPathChange {
   path: string;
   before: string | null;
@@ -643,7 +649,7 @@ export async function executeProject<T>(
   signal: AbortSignal,
   run: (sandbox: ProjectSandbox) => Promise<T>,
   succeeded: (result: T) => boolean,
-  canCommit?: (changed: boolean, paths?: readonly string[]) => Promise<boolean> | boolean,
+  canCommit?: (changed: boolean, paths?: readonly string[], review?: ProjectPublication) => Promise<boolean> | boolean,
 ): Promise<IntegratedResult<T>> {
   signal.throwIfAborted();
   if (childOf(root, execution.recoveryRoot)) throw Error('项目不能包含 Friend 的恢复目录');
@@ -685,6 +691,8 @@ export async function executeProject<T>(
     });
     change.totalChanges = changed.length;
     let remainingPatchBytes = maxPatchBytes;
+    let previewBudget = maxPatchBytes;
+    const replacements: ProjectPublication['replacements'] = [];
     for (const path of changed.slice(0, reviewChanges)) {
       const before = baseline.entries.get(path);
       const after = staged.entries.get(path);
@@ -695,6 +703,16 @@ export async function executeProject<T>(
       const patch = following && (!before || previous) ? textPatch(path, previous ?? Buffer.alloc(0), following, !before) : undefined;
       const preview = patch && Buffer.byteLength(patch) <= remainingPatchBytes ? patch : undefined;
       if (preview) remainingPatchBytes -= Buffer.byteLength(preview);
+      // Exact, bounded text only. A patch is a summary, not approval for a
+      // binary change, permission change or a truncated replacement.
+      if (execution.effectOperation && before?.kind === 'file' && after?.kind === 'file' &&
+          previous && following && before.mode === after.mode && previous.length + following.length <= previewBudget &&
+          !previous.includes(0) && !following.includes(0) && digest(previous) === before.value &&
+          digest(following) === after.value && Buffer.from(previous.toString()).equals(previous) &&
+          Buffer.from(following.toString()).equals(following)) {
+        replacements.push({path, before:previous.toString(), after:following.toString()});
+        previewBudget -= previous.length + following.length;
+      }
       change.changes.push({ path, before: before?.value ?? null, after: after?.value ?? null, ...(preview && { patch: preview }) });
     }
     if (signal.aborted || !succeeded(result)) {
@@ -720,9 +738,10 @@ export async function executeProject<T>(
       } else if ((await gitOverlap(changed, baseline, project, base, signal)).length) {
         change.status = 'conflict';
         change.reason = '候选涉及未提交的改动、已删除的路径或无法核实的 Git 版本。请核对差异后处理。';
-      } else if (canCommit && !await canCommit(changed.length > 0, changed)) {
+      } else if (canCommit && !await canCommit(changed.length > 0, changed,
+          execution.effectOperation && replacements.length ? { operationId: execution.effectOperation, replacements } : undefined)) {
         change.status = 'conflict';
-        change.reason = '会话权限或生效要求已变化，隔离候选等待重新核对。';
+        change.reason = '写回未获确认，或会话权限和生效要求已变化。隔离候选等待重新核对。';
       } else if (!changed.length) {
         if (stillCurrent(root, live)) {
           change.status = 'unchanged';

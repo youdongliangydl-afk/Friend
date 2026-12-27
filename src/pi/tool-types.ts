@@ -1,5 +1,5 @@
 import type { EffectCommand, EffectReply } from './tool-effect-contract';
-import type { ProjectExecution } from '../tools/project-integration';
+import type { ProjectExecution, ProjectPublication } from '../tools/project-integration';
 import type { FileProposal, McpKernelPort, PlanStep, ProjectTestProposal } from '../contracts';
 import type { SkillRef, TurnSkills } from '../core/skills';
 import type { WebPort, WebSettings } from '../web/types';
@@ -40,7 +40,7 @@ export interface PiToolReceipt {
 export interface PiToolsOptions {
   isolatedShell?: boolean;
   projectExecution?: ProjectExecution;
-  projectCommit?: (signal: AbortSignal, source?: 'file') => (changed: boolean, paths?: readonly string[]) => Promise<boolean>;
+  projectCommit?: (signal: AbortSignal, source?: 'file') => (changed: boolean, paths?: readonly string[], review?: ProjectPublication) => Promise<boolean>;
   workspace: string;
   allowedTools?: readonly string[];
   standardBatch?: boolean;

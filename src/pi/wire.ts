@@ -1,4 +1,4 @@
-import type { ProjectExecution } from '../tools/project-integration';
+import type { ProjectExecution, ProjectPublication } from '../tools/project-integration';
 import type { InstalledSkill } from '../core/skills';
 import type { McpServerConfig } from '../mcp/types';
 import type { OpenAIConfig } from './model-config';
@@ -150,7 +150,7 @@ export type FromWorker =
   | { type: 'queueEdited'; id: string; ok: boolean; error?: string }
   | { type: 'request'; request: Pending }
   | { type: 'toolEffect'; id: string; revision: number; command: import('./tool-effect-contract').EffectCommand }
-  | { type: 'projectCommit'; id: string; revision: number; changed: boolean; file?: true; paths?: readonly string[] }
+  | { type: 'projectCommit'; id: string; revision: number; changed: boolean; file?: true; paths?: readonly string[]; review?: ProjectPublication }
   | {
       type: 'remote';
       id: string;

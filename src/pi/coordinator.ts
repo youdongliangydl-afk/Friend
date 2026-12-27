@@ -131,7 +131,7 @@ export class Coordinator {
         if (name.startsWith('browser_')) return desktop.call(s, name, args, signal, revision, callId);
         return this.agents.call(s, name, args, signal, revision ?? 0, callId);
       },
-      managed: (s) => this.manager.managed(s),
+      managed: (s, beforeStart) => this.manager.managed(s, beforeStart),
       toolAuthority: (s) => this.manager.toolAuthority(s),
       canPublishProject: (s,changed,paths,fromFile) => this.manager.canPublishProject(s,changed,paths,fromFile),
       coordinated: (s) => this.manager.coordinated(s),
