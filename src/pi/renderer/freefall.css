@@ -64,11 +64,17 @@
 .pa-freefall button:focus-visible, .ff-reminder button:focus-visible { outline:2px solid var(--pi-brand); outline-offset:2px; }
 @media(max-height:650px) {
   .pa-freefall { padding:9px 12px; gap:7px; }
-  .pa-freefall .ff-action { max-height:26vh; overflow:auto; }
   [data-freefall-dock] .pa-freefall,[data-freefall-reader] .pa-freefall { max-height:30vh; }
 }
 
-.ff-action bdi { max-height:min(12em,22vh); overflow:auto; }
+.ff-action bdi {
+  /* Stop on a whole line at the beginning and end of the preview. */
+  max-height:5lh; max-height:clamp(3lh,round(down,20vh,1lh),8lh);
+  overflow:auto; overscroll-behavior:contain;
+}
+.ff-action .ff-length { margin-left:auto; font-size:13px; }
+.ff-action .ff-length + bdi { flex:1 0 100%; max-width:100%; scrollbar-gutter:stable; }
+.ff-action bdi:focus-visible { outline:2px solid var(--pi-brand); outline-offset:2px; border-radius:3px; }
 .ff-target > svg, .ff-state > svg {
   box-sizing:content-box; padding:8px; border-radius:10px; background:var(--pi-surface);
 }

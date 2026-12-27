@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../renderer/Icons';
 import type { FreefallActivity, MacSettingAction } from '../doro-mac-types';
@@ -61,6 +61,43 @@ function usePlacement(id?: string) {
 
 function targetName(activity: FreefallActivity) {
   return activity.title ? activity.app + ' · ' + activity.title : activity.app + ' · 首个目标窗口';
+}
+
+/** Reading position belongs to this one preview. It is not evidence of consent. */
+function ActionPreview({ action, input }: { action: string; input?: string }) {
+  const field = useRef<HTMLElement>(null);
+  const label = useId();
+  const [position, setPosition] = useState('');
+  useLayoutEffect(() => {
+    const node = field.current;
+    if (!node) return;
+    node.scrollTop = 0;
+    const measure = () => {
+      const limit = node.scrollHeight - node.clientHeight;
+      setPosition(limit <= 1 ? '' : node.scrollTop >= limit - 1 ? '已到末尾' :
+        node.scrollTop > 1 ? '可上下滚动' : '向下滚动查看全文');
+    };
+    measure();
+    const size = new ResizeObserver(measure);
+    size.observe(node);
+    node.addEventListener('scroll', measure, { passive: true });
+    return () => { size.disconnect(); node.removeEventListener('scroll', measure); };
+  }, [action, input]);
+  return <div className="ff-action">
+    <span>{action}</span>
+    {position && input && <small id={label} className="ff-length" role="status">
+      共 {Array.from(input).length} 字 · {position}
+    </small>}
+    {input && <bdi ref={field} tabIndex={position ? 0 : undefined} aria-describedby={position ? label : undefined}
+      onKeyDown={event => {
+        if (!position || event.altKey || event.metaKey || event.ctrlKey) return;
+        const node = event.currentTarget;
+        if (event.key !== 'Home' && event.key !== 'End') return;
+        event.preventDefault();
+        event.stopPropagation();
+        node.scrollTop = event.key === 'Home' ? 0 : node.scrollHeight;
+      }}>{input}</bdi>}
+  </div>;
 }
 
 export function FreefallControls({ ownerId, activity, messages, call }: Props) {
@@ -159,7 +196,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
         <div><strong>{title || '首个目标窗口'}</strong><small>{app} · {bundle}</small></div>
         <span className="ff-duration"><Icon name="schedule" size={15}/> 仅此窗口 · 最长两分钟</span>
       </header>
-      {action && <div className="ff-action"><span>{action}</span>{input && <bdi tabIndex={0}>{input}</bdi>}</div>}
+      {action && <ActionPreview key={token} action={action} input={input}/>}
       {rechecked && <p className="ff-warning">原许可已结束。请核对结果，若已完成就到此为止，并确认窗口里没有私密内容。</p>}
       <p>允许当前模型读取此窗口的控件和文字，按本次要求操作。{voice ? '语音请求不含截图。' : '截图还需单独开启并明确要求。'}</p>
       {(expired || uncertain || !action) && <p role="alert">

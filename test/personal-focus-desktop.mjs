@@ -151,6 +151,7 @@ try {
     details.includes(first.input)&&details.includes(first.bundle)&&details.includes(first.title)&&details.includes('两分钟')&&
     !(await device()).desk.calls.some(x=>['inspect','foregroundInput'].includes(x)));
   await shot('P01-confirm');
+  check('短文本不显示字数或滚动提示',!await page.locator('.ff-length').count());
   await btn('专注模式').click();
   await page.locator('.pv-focus .ff-reminder').waitFor();
   await shot('P01-focus-reminder');
@@ -192,30 +193,80 @@ try {
   await btn('知道了').click();await settle();
   await btn('结束通话').click();
   await wait(async()=>!await btn('结束通话').isVisible(),'call finished');
-  await select(...appMemo);
   await page.setViewportSize({width:800,height:650});
-  const longText='晨会记录与工作交接'.repeat(100);
-  await textbox().fill('请在文本编辑里输入「'+longText+'」。');
-  await page.locator('.pi-manager-chat .pi-send-button').filter({visible:true}).first().click();
-  const typed=await grant();await shot('P01-text-long');
-  check('非语音输入仍绑定同一条消息并且未截断',!typed.voice&&typed.input===longText);
-  const scroll=page.locator('.pi-manager-chat .pi-chat-scroll').first();
-  await scroll.evaluate(e=>{e.scrollTop=0});
-  await page.locator('.ff-reminder').waitFor();
-  await shot('P01-return');
-  await page.locator('.ff-reminder button').first().click();
-  const reachable=()=>phase('confirm').evaluate(el=>{
-    const scroll=el.closest('.pi-chat-scroll').getBoundingClientRect();
-    const button=el.querySelector('.pa-freefall-allow').getBoundingClientRect();
-    return button.top>=scroll.top&&button.bottom<=scroll.bottom+1;
-  });
-  await wait(reachable,'reachable');
-  await sleep(700);
-  await shot('P01-located');
-  check('回到原句后等待滚动与布局稳定，授权仍在消息视口内',await reachable()&&
-    !await page.locator('.ff-reminder').isVisible()&&!(await device()).desk.calls.includes('inspect'));
-  await btn('取消').click();await settle();
-  check('滚动返回原句，取消没有投递',!(await device()).desk.sent&&!(await device()).desk.calls.includes('inspect'));
+  let priorToken;
+  for(const scheme of ['light','dark']){
+    await page.emulateMedia({colorScheme:scheme});
+    await select(...appMemo);
+    const prefix=scheme==='light'?'晨会纪要开头':'周末活动开头';
+    const suffix=scheme==='light'?'末尾核对晨会场地':'末尾核对物料数量';
+    const body=Array.from({length:80},(_,i)=>'第'+(i+1)+'项核对当天的活动场地和材料清单').join('、');
+    const longText=prefix+body.slice(0,800-prefix.length-suffix.length)+suffix;
+    const suffixName=scheme==='light'?'':'-dark';
+    await textbox().fill('请在文本编辑里输入「'+longText+'」。');
+    await page.locator('.pi-manager-chat .pi-send-button').filter({visible:true}).first().click();
+    const typed=await grant();await shot('P01-text-long'+suffixName);
+    check('非语音输入仍绑定同一条消息并且未截断',!typed.voice&&typed.input===longText);
+    const text=phase('confirm').locator('.ff-action bdi');
+    const hint=phase('confirm').locator('.ff-length');
+    const bounds=()=>text.evaluate((el,[prefix,suffix])=>{
+      const content=el.firstChild, value=el.textContent, box=el.getBoundingClientRect();
+      function visible(a,b){
+        const range=document.createRange();
+        range.setStart(content,a);range.setEnd(content,b);
+        const rect=range.getBoundingClientRect();
+        return rect.top>=box.top-1&&rect.bottom<=box.bottom+1;
+      }
+      const lineHeight=parseFloat(getComputedStyle(el).lineHeight);
+      return {period:document.documentElement.dataset.appearancePeriod,chars:Array.from(value).length,
+        lines:box.height/lineHeight,viewport:box.height,lineHeight,
+        start:value.startsWith(prefix)&&visible(0,prefix.length),
+        end:value.endsWith(suffix)&&visible(value.length-suffix.length,value.length),
+        scroll:el.scrollTop,remaining:el.scrollHeight-el.clientHeight-el.scrollTop};
+    },[prefix,suffix]);
+    await hint.waitFor();
+    const initial=await bounds();
+    check(scheme+' 新申请从开头显示完整字数，滚动不作为允许条件',typed.token!==priorToken&&initial.start&&
+      initial.period===scheme&&initial.scroll===0&&initial.chars===800&&!initial.end&&
+      Math.abs(initial.lines-Math.round(initial.lines))<.01&&
+      (await hint.innerText()).includes('800 字')&&await btn('仅允许本次').isEnabled(),initial);
+    priorToken=typed.token;
+    const scroll=page.locator('.pi-manager-chat .pi-chat-scroll').first();
+    await scroll.evaluate(e=>{e.scrollTop=0});
+    await page.locator('.ff-reminder').waitFor();
+    await shot('P01-return'+suffixName);
+    await page.locator('.ff-reminder button').first().click();
+    const reachable=()=>phase('confirm').evaluate(el=>{
+      const scroll=el.closest('.pi-chat-scroll').getBoundingClientRect();
+      const button=el.querySelector('.pa-freefall-allow').getBoundingClientRect();
+      return button.top>=scroll.top&&button.bottom<=scroll.bottom+1;
+    });
+    await wait(reachable,'reachable');
+    await sleep(700);
+    await shot('P01-located'+suffixName);
+    check('回到原句后等待滚动与布局稳定，授权仍在消息视口内',await reachable()&&
+      !await page.locator('.ff-reminder').isVisible()&&!(await device()).desk.calls.includes('inspect'));
+    await text.focus();
+    await text.press('End');
+    await wait(async()=>(await bounds()).end&&(await hint.innerText()).includes('已到末尾'),'keyboard reaches end');
+    const end=await bounds();
+    await shot('P01-key-end'+suffixName);
+    check(scheme+' 键盘到末尾可见真实尾句，未授予权限',end.remaining<=1&&end.end&&!end.start&&
+      (await snapshot()).freefallActivity.phase==='confirm'&&await btn('仅允许本次').isEnabled(),end);
+    await text.press('Home');
+    await wait(async()=>(await bounds()).start&&(await hint.innerText()).includes('向下滚动'),'keyboard returns');
+    await text.hover();await page.mouse.wheel(0,170);
+    await wait(async()=>(await hint.innerText()).includes('上下滚动'),'wheel moves');
+    await shot('P01-wheel-mid'+suffixName);
+    await text.hover();await page.mouse.wheel(0,6000);
+    await wait(async()=>(await bounds()).end&&(await hint.innerText()).includes('已到末尾'),'wheel reaches end');
+    const wheel=await bounds();
+    await shot('P01-wheel-end'+suffixName);
+    check(scheme+' 滚轮到末尾只更新位置，不触发授权',wheel.end&&wheel.remaining<=1&&await reachable()&&
+      (await snapshot()).freefallActivity.phase==='confirm'&&!(await device()).desk.calls.includes('inspect'),wheel);
+    await btn('取消').click();await settle();
+    check('滚动返回原句，取消没有投递',!(await device()).desk.sent&&!(await device()).desk.calls.includes('inspect'));
+  }
   check('无脚本或本地接口异常',!endpoint.blocked.length&&!endpoint.errors.length&&!proof.errors.length);
   proof.passed=true;
 } catch(e) {
