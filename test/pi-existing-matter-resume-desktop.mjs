@@ -7,7 +7,8 @@ import { deferred, eventually, fixture, isolatedApp, repo, textOf, tool, userTex
 
 const probe = process.argv.includes('--observe');
 const named = process.argv.includes('--named');
-const beforeAnswer = probe ? 2 : 1;
+const beforeAnswer = probe ? 3 : 2;
+const waiting = '人数可以稍后再定。';
 const output = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? join(repo,'output','playwright'),
   named ? 'existing-matter-named' : probe ? 'existing-matter-observation' : 'existing-matter-resume');
 if (existsSync(output)) throw Error('Choose an unused evidence directory.');
@@ -42,7 +43,7 @@ function modelReply(body,index) {
   assert.ok(matterId,'opening the matter must not invoke the model');
   assert.ok((index < beforeAnswer && !confirmationStarted) || (index===beforeAnswer && confirmationStarted),'a restart or stale decision started an extra turn');
   const users = userTexts(body);
-  assert.equal(users.at(-1),prompt);
+  assert.equal(users.at(-1),index===beforeAnswer ? answer : prompt);
   const contexts = users.filter(text => text.startsWith('Friend 当前记录。'))
     .map(text => JSON.parse(text.slice(text.indexOf('{'))));
   const latest = contexts.at(-1);
@@ -58,6 +59,11 @@ function modelReply(body,index) {
   const replies = contexts.filter(context=>Object.hasOwn(context,'panelReply'));
   if (index < beforeAnswer) {
     assert.deepEqual(replies,[]);
+    if (index===beforeAnswer-1) {
+      assert.equal(body.messages.at(-1).tool_call_id,callId);
+      assert.ok(!confirmationStarted);
+      return waiting;
+    }
     if (probe && index===0) return tool('list_capabilities',{},'read_catalog');
     if (probe) {
       const last = body.messages.at(-1);
@@ -74,7 +80,7 @@ function modelReply(body,index) {
     proof.modelRequests.push({stage:'initial',matterId,project:workspace});
     return tool('ask_user',{question,options},callId);
   }
-  assert.equal(latest.selectedProject?.path,workspace);
+  assert.equal(latest.selectedProject?.path ?? latest.projectForNewTasks,workspace);
   assert.deepEqual(replies.map(context=>context.panelReply.answer),[answer]);
   assert.equal(latest.panelReply.question,question);
   assert.ok(!body.messages.some(message=>message.role==='tool' && message.tool_call_id===callId && textOf(message)===answer));
@@ -163,7 +169,7 @@ async function idleWithoutWork(count) {
     assert.ok(session && !['starting','running'].includes(session.status));
     assert.equal(session.delegationRoot,undefined);
     assert.equal(state.tasks.length,0);
-    assert.equal(endpoint.requests.length,count+(probe ? 1 : 0));
+    assert.equal(endpoint.requests.length,count+beforeAnswer-1);
     return Date.now()>=deadline;
   },'the quiet restart observation did not complete');
 }
@@ -253,7 +259,8 @@ try {
   await editor().press('Enter');
   await until(async()=> (await board({op:'decisionCount'})).count===1,'派工前问题未进入面板');
   await button('Personal Agent · 待我处理 1').waitFor();
-  assert.equal(await shown(page.getByText(question,{exact:true})).count(),0);
+  await page.locator('.pa-matter__progress').filter({hasText:question}).waitFor();
+  await shown(page.getByText(waiting,{exact:true})).first().waitFor();
   assert.equal(await shown(page.getByText('等待你的回复',{exact:true})).count(),0);
   assert.equal(await shown(pending()).count(),0);
   assert.equal((await snap()).tasks.length,0);
@@ -268,13 +275,14 @@ try {
   await reopen();
   await until(async()=> (await board({op:'decisionCount'})).count===1,'退出后原问题未恢复');
   await button('Personal Agent · 待我处理 1').waitFor();
-  assert.equal(await shown(page.getByText(question,{exact:true})).count(),0);
+  await page.locator('.pa-matter__progress').filter({hasText:question}).waitFor();
+  await shown(page.getByText(waiting,{exact:true})).first().waitFor();
   assert.equal(await button('恢复执行').count(),0);
   const restored=await readDecision();
   assert.deepEqual(restored.choices,originalDecision.choices);
   assert.notEqual(restored.token,originalDecision.token);
-  assert.match(restored.detail,/退出中断[。\s]*提交答复后，将在同一项目继续原交办/u);
-  assert.ok(restored.detail.includes(prompt));
+  assert.equal(restored.chatReply,'answer');
+  assert.equal(restored.detail,originalDecision.detail);
   await rejectOld(originalDecision);
   await idleWithoutWork(1);
   proof.checks.push('新进程保留原事项待答及选项，旧决定失效，重启未触发主模型或分工');
@@ -297,10 +305,14 @@ try {
     const current=await view();
     return current.session.status==='idle' && current;
   },'续接未结束');
-  const [reply]=finished.messages.filter(message=>message.role==='assistant'&&message.text?.trim());
+  const [notice,reply]=finished.messages.filter(message=>message.role==='assistant'&&message.text?.trim());
+  assert.equal(notice?.text,waiting);
+  const submitted=finished.messages.filter(m=>m.role==='user').at(-1);
+  assert.equal(submitted.text,answer);
+  assert.equal(submitted.taskReference?.id,matterId);
   assert.equal(reply?.text,final);
-  assert.deepEqual(finished.messages.filter(message=>message.role==='user').map(message=>message.id),[originalMessage.id]);
-  assert.deepEqual(finished.messages.filter(message=>message.role==='assistant'&&message.text?.trim()).map(message=>message.id),[reply.id]);
+  assert.deepEqual(finished.messages.filter(message=>message.role==='user').map(message=>message.id),[originalMessage.id,submitted.id]);
+  assert.deepEqual(finished.messages.filter(message=>message.role==='assistant'&&message.text?.trim()).map(message=>message.id),[notice.id,reply.id]);
   proof.messageIds={original:originalMessage.id,final:reply.id};
 
   stage='verify restart after completion';
@@ -309,8 +321,8 @@ try {
   assert.equal(await shown(page.getByText(final,{exact:true})).count(),1);
   assert.equal(await shown(page.getByText(prompt,{exact:true})).count(),1);
   const reloaded=await view();
-  assert.deepEqual(reloaded.messages.filter(message=>message.role==='user').map(message=>message.id),[originalMessage.id]);
-  assert.deepEqual(reloaded.messages.filter(message=>message.role==='assistant'&&message.text?.trim()).map(message=>message.id),[reply.id]);
+  assert.deepEqual(reloaded.messages.filter(message=>message.role==='user').map(message=>message.id),[originalMessage.id,submitted.id]);
+  assert.deepEqual(reloaded.messages.filter(message=>message.role==='assistant'&&message.text?.trim()).map(message=>message.id),[notice.id,reply.id]);
   assert.deepEqual((await board({op:'decisions'})).decisions,[]);
   assert.deepEqual(await board({op:'decisionCount'}),{count:0});
   await rejectOld(originalDecision);
