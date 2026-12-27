@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { batchSources, recheckBatchSource, type BatchSource } from './delivery-batch-source';
 import { deliverySnapshot } from './delivery';
 import { readArchivedDelivery } from './delivery-evidence';
 import { isArchivedDeliveryVersion } from './delivery-document';
@@ -21,6 +22,8 @@ export type DeliverySourceRef = {
   size: number;
   entries: string[];
   projection?: string;
+  identityHash?: string;
+  scope?: string;
 };
 
 function readPart(m: Message) {
@@ -78,33 +81,113 @@ function readPart(m: Message) {
   }
 }
 
-// Keep only references to the actual read receipts. Never save another copy of a source
-// document or reopen today's file in order to explain a previous calculation.
+type Part = NonNullable<ReturnType<typeof readPart>>;
+
+function readParts(m: Message): Part[] {
+  if (m.tool !== 'read_batch') {
+    const one = readPart(m);
+    return one ? [one] : [];
+  }
+  if (
+    m.role !== 'tool' ||
+    m.outcome !== 'ok' ||
+    !m.id ||
+    m.id !== m.entryId ||
+    m.error ||
+    m.running ||
+    m.truncated ||
+    m.priorWorkspace ||
+    m.text.length > 100000
+  )
+    return [];
+  try {
+    const { items, succeeded, failed } = JSON.parse(m.text);
+    if (
+      !Array.isArray(items) ||
+      items.length > 24 ||
+      items.filter((r) => r?.ok === true).length !== succeeded ||
+      items.filter((r) => r?.ok === false).length !== failed ||
+      succeeded + failed !== items.length
+    )
+      return [];
+    const seen = new Set<string>(),
+      unique = new Map<string, Part>();
+    for (const r of items) {
+      if (!safeReadTargetPath(r.path)) continue;
+      if (seen.has(r.path)) {
+        unique.delete(r.path);
+        continue;
+      }
+      seen.add(r.path);
+      if (
+        r.ok !== true ||
+        r.truncated ||
+        typeof r.content !== 'string' ||
+        r.content.length > 32000 ||
+        Buffer.byteLength(r.content) !== r.size ||
+        sha(r.content) !== r.sha256
+      )
+        continue;
+      unique.set(r.path, {
+        entry: m.id,
+        path: r.path,
+        sha256: r.sha256,
+        size: r.size,
+        offset: 0,
+        text: r.content,
+        projection: undefined,
+      });
+    }
+    return [...unique.values()];
+  } catch {
+    return [];
+  }
+}
+
+function nestedVersion(pin: BatchSource, scope: string, id: string) {
+  return 'source-' + sha(JSON.stringify([pin.path, pin.sha256, pin.size, pin.identityHash, scope, id]));
+}
+
+// Keep references to actual read receipts. For nested reads there is no archived text.
+// A fresh, scoped read must still match both the original object and its bytes.
 export function deliveryInputs(
   current: readonly Message[],
   files: PersonalDeliveryItem['files'],
+  scope?: string,
 ): DeliverySourceRef[] {
   const written = new Set<string>();
   const groups = new Map<string, NonNullable<ReturnType<typeof readPart>>[]>();
+  const nested = new Map<string, { pin: BatchSource; id: string }>();
+  const ambiguous = new Set<string>();
   const output = new Set(files.map((f) => f.path));
   for (const m of current) {
     if (m.role === 'tool' && m.applied && m.file) written.add(m.file);
     if (m.projectChange?.status === 'integrated')
       for (const change of m.projectChange.changes) written.add(change.path);
-    if (!m.file || written.has(m.file)) continue;
-    const part = readPart(m);
-    if (!part) continue;
-    if (!groups.has(part.path) && groups.size >= maxDocuments) continue;
-    const prev = groups.get(part.path);
-    if (!prev || prev[0].sha256 !== part.sha256 || prev[0].projection !== part.projection)
-      groups.set(part.path, [part]);
-    else if (prev.length < maxChunks && !prev.some((p) => p.offset === part.offset && p.text === part.text))
-      prev.push(part);
+    if (scope && m.batchEvidence)
+      for (const pin of batchSources(m)) {
+        if (written.has(pin.path) || output.has(pin.path)) continue;
+        const previous = nested.get(pin.path)?.pin;
+        if (!previous && nested.size >= maxDocuments) continue;
+        if (previous && (pin.identityHash !== previous.identityHash || pin.sha256 !== previous.sha256))
+          ambiguous.add(pin.path);
+        nested.set(pin.path, { pin, id: m.id });
+      }
+    for (const part of readParts(m)) {
+      if (written.has(part.path)) continue;
+      if (!groups.has(part.path) && groups.size >= maxDocuments) continue;
+      const prev = groups.get(part.path);
+      if (!prev || prev[0].sha256 !== part.sha256 || prev[0].projection !== part.projection)
+        groups.set(part.path, [part]);
+      else if (prev.length < maxChunks && !prev.some((p) => p.offset === part.offset && p.text === part.text))
+        prev.push(part);
+    }
   }
   const records: DeliverySourceRef[] = [];
   for (const [path, parts] of groups) {
     if (output.has(path) && !written.has(path)) continue;
     const { sha256, size, projection } = parts[0];
+    if (ambiguous.has(path) || (nested.has(path) && nested.get(path)?.pin.sha256 !== sha256)) continue;
     const entries = parts.map((x) => x.entry);
     records.push({
       path,
@@ -115,6 +198,14 @@ export function deliveryInputs(
       ...(projection && { projection }),
     });
   }
+  let remaining = 8 * 1024 * 1024;
+  if (scope)
+    for (const [path, { pin, id }] of nested) {
+      if (records.length >= maxDocuments || groups.has(path) || ambiguous.has(path) || pin.size > remaining)
+        continue;
+      remaining -= pin.size;
+      records.push({ ...pin, scope, version: nestedVersion(pin, scope, id), entries: [id] });
+    }
   return records;
 }
 
@@ -130,7 +221,7 @@ export function sourceText(pin: DeliverySourceRef, entries: Map<string, Message 
   const parts = [];
   for (const id of pin.entries) {
     const msg = entries.get(id);
-    const piece = msg && readPart(msg);
+    const piece = msg && readParts(msg).find((part) => part.path === pin.path);
     if (
       !piece ||
       piece.path !== pin.path ||
@@ -182,6 +273,7 @@ export type DeliveryBinding = {
   messages: Message[];
   stamp: string;
   canRework: boolean;
+  recheck?: { workspace: string; scope: string };
 };
 type Bound = (ref: DeliveryRef) => DeliveryBinding | undefined;
 export async function loadDeliveryView(
@@ -265,13 +357,40 @@ export async function loadDeliveryView(
     }
     for (const pin of (item.inputSources ?? []).slice(0, maxDocuments)) {
       if (!safeReadTargetPath(pin.path)) continue;
-      const text = sourceText(pin, entries);
+      let text: string | undefined;
+      if (pin.identityHash) {
+        const msg = Array.isArray(pin.entries) && pin.entries.length === 1 && entries.get(pin.entries[0]);
+        const anchored = { ...pin, identityHash: pin.identityHash };
+        if (
+          msg &&
+          pin.scope &&
+          source.recheck?.scope === pin.scope &&
+          !pin.projection &&
+          pin.version === nestedVersion(anchored, pin.scope, msg.id) &&
+          Number.isSafeInteger(pin.size) &&
+          pin.size > 0 &&
+          pin.size <= budget &&
+          valid()
+        ) {
+          budget -= pin.size;
+          text = recheckBatchSource(source.recheck.workspace, msg, anchored);
+        }
+      } else text = sourceText(pin, entries);
       const base = { role: 'source' as const, version: pin.version, path: pin.path, sha256: pin.sha256 };
       if (text === undefined) {
-        append({ ...base, rows: [], complete: false, reason: '原读取记录不完整，无法核实来源。' });
+        append({
+          ...base,
+          rows: [],
+          complete: false,
+          reason: pin.identityHash
+            ? '原文件、权限或读取记录已变化，无法核实来源。'
+            : '原读取记录不完整，无法核实来源。',
+        });
         continue;
       }
       const result = sourceRows(pin.path, text);
+      if (pin.identityHash && result.complete)
+        result.reason = '已按原读取的文件身份与内容摘要核对，未另存原文。';
       if (pin.projection) {
         result.complete = false;
         result.reason = '仅保留当时提取的文字，行号为提取顺序，不能据此确认原件版式或公式。';

@@ -51,7 +51,7 @@ test('one decision lists both blocked steps, separate work and only a confirmed 
 
 test('current and retained text are escaped, paired at the changed line, with full content only on demand', () => {
   const html = render([{ ...conflict, updated: true }]);
-  assert.match(html, /原选择已失效/);
+  assert.doesNotMatch(html, /原选择已失效|pi-decision-updated/);
   assert.match(html, /src\/footer.ts.*修改范围重叠/);
   assert.match(html, /当前项目文件.*第 2 行 · CRLF.*&lt;script&gt;原件&lt;\/script&gt;/);
   assert.match(html, /助理保留的候选.*第 2 行 · LF.*候选内容/);
@@ -135,6 +135,22 @@ test('a manual resolution prompts confirmation of the actual current file withou
   const same = render([{ ...conflict, detail: '请确认当前版本。', updated: true,
     compare: { ...file, reason: 'changed', current: file.candidate },
   }]);
-  assert.match(same, /共用文件确认.*原选择已失效.*原件已改变.*未发现可显示的行差异/);
+  assert.match(same, /共用文件确认.*原件已改变.*未发现可显示的行差异/);
+  assert.doesNotMatch(same, /原选择已失效/);
   assert.doesNotMatch(same, /同名新文件内容不同|修改范围重叠|共用文件冲突|checked=/);
+});
+
+test('a ticket updated before any choice lists each waiting assignment separately without a stale choice warning', () => {
+  const html = render([{
+    id: 'pending-1', token: 'updated-token', title: '补齐项目资料', kind: 'missing', state: 'pending', canCheck: false,
+    detail: '请将订单表放进当前项目。', updated: true, paths: ['orders.csv'],
+    choices: [{ id: 'ready', label: '已补齐，继续' }],
+    blockedSteps: [{ title: '计算金额合计', statusLabel: '等待资料，随后处理 total.txt' },
+      { title: '核对订单笔数', statusLabel: '等待资料，随后处理 count.txt' }],
+  }]);
+  assert.doesNotMatch(html, /原选择|已失效|重新选择|pi-decision-updated/);
+  assert.equal(html.match(/class="pi-decision-step"/g)?.length, 2);
+  assert.match(html, /计算金额合计<\/span><small>等待资料，随后处理 total.txt<\/small><\/div>/);
+  assert.match(html, /核对订单笔数<\/span><small>等待资料，随后处理 count.txt<\/small><\/div>/);
+  assert.match(html, /待我处理 1/);
 });

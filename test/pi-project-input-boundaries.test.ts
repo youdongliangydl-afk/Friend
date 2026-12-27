@@ -1,0 +1,27 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { requestedSourceFiles } from '../src/pi/project-inputs';
+
+test('a restriction on unrelated tools must not discard an explicit input requirement', () => {
+  const file = '出库单.csv',
+    goal = '读取 ' + file + '，合计后写入数量.txt';
+  for (const text of [
+    '请读取出库单.csv，把数量列相加，将结果保存到数量.txt。只用内置文件工具，不用终端、网络或外发。',
+    '不用命令行，读取 出库单.csv，将结果写入数量.txt。',
+    '读取本项目的出库单.csv，将结果写入数量.txt。',
+    '读取当前项目根目录里的出库单.csv，核对后给我。',
+  ])
+    assert.deepEqual(requestedSourceFiles(text, goal, ['数量.txt']), [file], text);
+  for (const text of [
+    '如果需要就读取出库单.csv，不用终端',
+    '不要读取出库单.csv，不用终端',
+    '不用读取出库单.csv',
+    '不用终端或出库单.csv，读取出库单.csv',
+    '例如读取出库单.csv',
+    '用现有数据，没有就读取出库单.csv',
+    '不用网络，读取「本项目的出库单.csv」',
+  ]) {
+    assert.deepEqual(requestedSourceFiles(text, goal, ['数量.txt']), [], text);
+  }
+  assert.deepEqual(requestedSourceFiles('读取出库单.csv，不用终端', '只要结果'), []);
+});

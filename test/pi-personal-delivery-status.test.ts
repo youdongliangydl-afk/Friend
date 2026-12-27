@@ -50,7 +50,7 @@ function fixture(t: TestContext) {
   const sessions = new Map([session(owner), session(build.sessionId, build.id), session(check.sessionId, check.id)]
     .map((item) => [item.id, item]));
   const workflow = new DeliveryWorkflow({
-    pi: { catalog: { db, sessions }, changed() {} } as unknown as PiHost,
+    pi: { catalog: { db, sessions, get: (id:string) => sessions.get(id)! }, changed() {} } as unknown as PiHost,
     now: () => 3,
     owner: () => owner,
     task: (id) => tasks.get(id),

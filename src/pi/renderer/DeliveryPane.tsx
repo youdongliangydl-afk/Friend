@@ -46,8 +46,8 @@ function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { vi
   const { body, documents, previous } = view;
   const file = entry.file;
   const first = file ? documents.findIndex(d => d.path === file.path && d.version === file.version && d.role === 'result') :
-    body ? -1 : documents.findIndex(d => d.role === 'result');
-  const [at, move] = useState<Position>(() => first >= 0 ? positionFor(documents[first], first) : { index: -1, page: 1 });
+    body ? -1 : Math.max(0, documents.findIndex(d => d.role === 'result'));
+  const [at, move] = useState<Position>(() => documents[first] ? positionFor(documents[first], first) : { index: -1, page: 1 });
   const [number, setNumber] = useState(entry.number ?? '');
   const [focus, setFocus] = useState<SourceFocus>();
   const [audit, showAudit] = useState(!!entry.number);
@@ -58,7 +58,7 @@ function ReaderContents({ entry, card, readOnly, close, view }: PaneProps & { vi
   const name = doc?.path ?? (body ? '交付正文' : card.task.title);
   const currentRun = card.task.currentRunId;
   const canEdit = !readOnly && !sent && view.canRework && card.task.status === 'done' &&
-    (!currentRun || entry.runId === currentRun) && (!doc || (doc.role === 'result' && doc.complete));
+    (!currentRun || entry.runId === currentRun) && (doc ? doc.role === 'result' && doc.complete : !!body);
   const target = doc ? fileTarget(doc, at) : selection;
   const inspect = (value: string, point?: SourceFocus) => {
     setNumber(value);

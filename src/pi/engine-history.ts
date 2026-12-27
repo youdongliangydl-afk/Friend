@@ -1,3 +1,4 @@
+import { batchEvidence } from './delivery-batch-source';
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type {
@@ -248,6 +249,8 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     };
   }
   const extra = (message.details ?? {}) as Partial<Message> & { status?: string };
+  const batch = message.isError === false && message.nestedCalls?.complete &&
+    batchEvidence(message.toolName, message.toolCallId, extra.batchEvidence);
   const rawTarget = extra.targetPath;
   const failureTarget =
     message.isError === true && message.toolName === 'read' && safeReadTargetPath(rawTarget)
@@ -262,6 +265,7 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     tool: message.toolName,
     ...(message.toolName === 'show_widget' && !message.isError && extra.status === 'ok' &&
       { widget: readWidget(extra.widget), widgetReview:widgetReviewResult(extra.widgetReview) }),
+    ...(batch && { batchEvidence: batch }),
     callId: message.toolCallId,
     error: message.isError,
     outcome: extra.status,

@@ -187,11 +187,28 @@ async function run(name, spec) {
     await text.waitFor();
     assert.equal(await text.inputValue(), spec.before);
     assert.ok(await text.evaluate(node => node.readOnly));
-    await text.selectText();
-    await text.press('ArrowLeft');
     const start = spec.before.indexOf(spec.selected);
-    for (let i = 0; i < start; i++) await text.press('ArrowRight');
-    for (const _ of spec.selected) await text.press('Shift+ArrowRight');
+    // A hidden Electron window does not always move a read-only selection
+    // with ArrowLeft. Drag over the actual glyphs in this short unwrapped line.
+    await text.scrollIntoViewIfNeeded();
+    const drag = await text.evaluate((el, { start, selected }) => {
+      const lines = el.value.slice(0, start).split('\n');
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      const canvas = document.createElement('canvas').getContext('2d');
+      canvas.font = style.fontSize + ' ' + style.fontFamily;
+      const x = rect.left + el.clientLeft + parseFloat(style.paddingLeft) - el.scrollLeft;
+      const y = rect.top + el.clientTop + parseFloat(style.paddingTop) - el.scrollTop;
+      return {
+        left: x + canvas.measureText(lines.at(-1)).width + 1,
+        right: x + canvas.measureText(lines.at(-1) + selected).width - 1,
+        y: y + (lines.length - 0.5) * parseFloat(style.lineHeight),
+      };
+    }, { start, selected:spec.selected });
+    await page.mouse.move(drag.left, drag.y);
+    await page.mouse.down();
+    await page.mouse.move(drag.right, drag.y, { steps:8 });
+    await page.mouse.up();
     assert.deepEqual(await text.evaluate(el => [el.selectionStart, el.selectionEnd]), [start, start + spec.selected.length]);
     return { kind:'body', version:first.item.body.version, start, end:start + spec.selected.length, text:spec.selected };
   }

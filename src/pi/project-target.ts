@@ -273,8 +273,12 @@ function splitOutsideQuotes(value: string, boundary: string): string[] {
   return parts;
 }
 
-/** Return each active authored project name or path, preserving ambiguity across clauses. */
-export function authoredProjectTargets(input: string, candidates: readonly { path: string }[]): string[] {
+const currentProjectName = /^(本|此|当前|这个)(?:\s*项目)?$/u;
+const currentProjectLead = /^(?:从|打开|依据|根据|按照?)?\s*(本|此|当前|这个)\s*项目(?:目录|文件夹)?(?=[里中内的\s]|$)/u;
+
+/** Keep references to the current project separate from actual names. Only
+ * the caller knows which directory the user has bound to this request. */
+export function authoredProjectReferences(input: string, candidates: readonly { path: string }[]) {
   const names = new Set(candidates.map(({ path }) => basename(path)));
   const known = [...names].sort((left, right) => right.length - left.length).map((name) => {
     const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -293,8 +297,10 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
   });
   const authored = input.replace(/```[\s\S]*?(?:```|$)/gu, '').replace(/^\s*>.*$/gmu, '');
   const targets = new Map<string, string>();
-  const add = (value?: string) => {
-    const name = value && projectName(value);
+  const current = new Set<string>();
+  const add = (value?: string, explicit = false) => {
+    const literal = value && unquote(value);
+    const name = explicit && literal && currentProjectName.test(literal) ? literal : value && projectName(value);
     if (!name) return;
     const key = isAbsolute(name) ? name : normalizeName(name);
     if (!targets.has(key)) targets.set(key, name);
@@ -325,9 +331,9 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
       const label = explicitName.exec(part);
       const english = [...unquoted.matchAll(namedEnglish)];
       if (quote || absolute.length || label || english.length) {
-        add(quote);
+        add(quote,true);
         for (const match of absolute) add(match[1] ?? match[2]);
-        if (label && unquoted[label.index] !== quoteMask) add(label[1]);
+        if (label && unquoted[label.index] !== quoteMask) add(label[1],true);
         for (const match of english) {
           const rest = part.slice(match.index + match[0].length);
           const name = knownEnglishName(rest) ?? englishName.exec(rest)?.[0];
@@ -341,6 +347,15 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
         continue;
       }
 
+      // Only a complete, unquoted designator is relative. A suffix inside
+      // 小账本项目, a quoted directory and a longer name remain literal.
+      const relative = (value: string) => {
+        const prefix = currentProjectName.exec(value.trim())?.[1];
+        if (!prefix || !unquoted.replace(/\s+/gu,'').includes(prefix+'项目')) return false;
+        current.add(prefix);
+        return true;
+      };
+      const addContainer = (value: string) => { if (!relative(value)) add(value); };
       const at = namedLocation.exec(unquoted);
       // In “在星火项目中…” the location parser consumes 项目 as a classifier.
       // Preserve it as a possible literal suffix regardless of the next verb.
@@ -360,7 +375,7 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
           const withoutPosition = name.replace(/[里中内]$/u, '').trim();
           const simple = withoutPosition.replace(/\s*(?:项目|目录|代码库|仓库)$/u, '').trim();
           const literal = [...new Set([name, withoutPosition, simple])].filter((alias) => matchingProjects(alias, candidates).length);
-          for (const alias of literal.length ? literal : [simple]) add(alias);
+          for (const alias of literal.length ? literal : [simple]) addContainer(alias);
         }
         continue;
       }
@@ -369,9 +384,9 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
       const matches = known.flatMap(({ action, container }) => [action.exec(unquoted), container.exec(unquoted)])
         .filter((match) => match !== null).sort((left, right) => left.index - right.index);
       if (matches.length || end) {
-        for (const match of positions) if (match[0].length === end) add(match[1]);
+        for (const match of positions) if (match[0].length === end) addContainer(match[1]);
         for (const match of matches)
-          if (!end || match.index !== at?.index || match[0].length >= end) add(match[1]);
+          if (!end || match.index !== at?.index || match[0].length >= end) addContainer(match[1]);
         continue;
       }
       const object = objectLocation.exec(unquoted)?.[1];
@@ -379,7 +394,19 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
       const location = at && (at[2].length > 1 || matchingProjects(at[1], candidates).length || /(?:助手|平台|服务|系统|项目|应用)$/u.test(at[1])) ? at[1] : undefined;
       const delivery = namedDelivery.exec(unquoted);
       const target = possessive ?? location ?? delivery?.[1];
-      if (!target || target.includes(quoteMask) || (!object && (!at || at[2].length === 1) && fileObject(target))) continue;
+      if (!target) {
+        const lead = currentProjectLead.exec(unquoted)?.[1];
+        if (lead) current.add(lead);
+        continue;
+      }
+      if (target.includes(quoteMask) || (!object && (!at || at[2].length === 1) && fileObject(target))) continue;
+      // An unknown longer location cannot be shortened to the current
+      // project merely because its name starts with a relative expression.
+      if (location && target === location && currentProjectName.test(target.trim())) {
+        const longer = /^(?:在|到|切到|切换到|使用|选用)\s*((?:本|此|当前|这个)项目(?:中(?!的)|[^里中内的\s])[^里中内的\s]{0,60}?)(?:项目)?[里中内](?=核对|读取|修改|检查|更新|处理|整理|生成|委托)/u.exec(unquoted);
+        if (longer) { add(longer[1]); continue; }
+      }
+      if (relative(target)) continue;
       const name = projectName(target);
       if (name && (possessive || location || delivery?.[2] !== '做' || matchingProjects(name, candidates).length)) {
         const qualified = name.replace(/[ \t]*(?:这个|那个)?项目$/u, '').trim();
@@ -387,7 +414,12 @@ export function authoredProjectTargets(input: string, candidates: readonly { pat
       }
     }
   }
-  return [...targets.values()];
+  return {targets:[...targets.values()],current:[...current]};
+}
+
+/** Return only literal project names and paths, preserving ambiguity across clauses. */
+export function authoredProjectTargets(input: string, candidates: readonly { path: string }[]): string[] {
+  return authoredProjectReferences(input,candidates).targets;
 }
 
 export function authoredProjectTarget(input: string, candidates: readonly { path: string }[]): string | undefined {

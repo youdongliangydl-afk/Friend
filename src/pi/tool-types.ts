@@ -44,6 +44,7 @@ export interface PiToolsOptions {
   workspace: string;
   allowedTools?: readonly string[];
   standardBatch?: boolean;
+  captureBatchRead?: import('./delivery-batch-source').NestedBatchReads['capture'];
   /** Text-only delegation: a strict subset of ordinary read access, never a grant. */
   readFiles?: readonly string[];
   generativeUI?: boolean;

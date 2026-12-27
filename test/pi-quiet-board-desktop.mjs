@@ -242,12 +242,21 @@ async function launch() {
   await button('Work Agent').waitFor();
   await page.evaluate(() => {
     window.quietAlerts = [];
+    window.excludedDetailNotices = [];
     const observe = () => {
       const surfaces = '.pi-pending-card,dialog[open],[role=dialog],[role=alertdialog],[role=alert],.pi-toast,.pi-message-error';
       for (const el of document.querySelectorAll(surfaces)) {
         if (!el.getClientRects().length || el.closest('.pi-new-matter')) continue;
         if (el.getAttribute('role') === 'alert' && el.closest('.pi-board-decision,.pi-decision-receipt')) continue;
         const message = el.textContent.trim().slice(0, 150);
+        // Returning to a detail after excluding its only execution can legitimately deny
+        // that read. Preserve this in-panel access result separately from unsolicited UI.
+        if (window.returningAfterExclusion && el.matches('.pi-board .pi-board-detail .pi-board-error[role=alert]') &&
+            /^找不到对应事项，请刷新后重试。\s*重新读取$/.test(message)) {
+          if (!window.excludedDetailNotices.length)
+            window.excludedDetailNotices.push({ at: Date.now(), message, detail: el.closest('.pi-board-detail').innerText });
+          continue;
+        }
         if (!window.quietAlerts.includes(message)) window.quietAlerts.push(message);
       }
     };
@@ -536,9 +545,9 @@ async function checkConflict() {
   assert.deepEqual(ledger().reports, []);
   await quietOutsidePanel(pending, 1);
   const compare = rows().locator('.pi-decision-compare');
-  const excerpt = compare.getByRole('group', { name: '差异节选' });
-  await excerpt.getByText('Amount=43', { exact: true }).waitFor();
-  await excerpt.getByText('Amount=42', { exact: true }).waitFor();
+  const excerpt = () => rows().getByRole('group', { name: '差异节选' });
+  await excerpt().getByText('Amount=43', { exact: true }).waitFor();
+  await excerpt().getByText('Amount=42', { exact: true }).waitFor();
   await compare.locator('summary').click();
   assert.equal(await compare.locator('pre[aria-label="当前项目文件全文"]').textContent(), mine);
   assert.equal(await compare.locator('pre[aria-label="候选全文"]').textContent(), candidate);
@@ -566,7 +575,7 @@ async function checkConflict() {
   });
   await oldTicket(restored, 'copy');
   await rows().locator('.pi-decision-updated').waitFor();
-  await excerpt.getByText('Amount=44', { exact: true }).waitFor();
+  await excerpt().getByText('Amount=44', { exact: true }).waitFor();
   assert.ok(await submit.isDisabled());
   assert.equal(await selectCopy().isChecked(), false);
   assert.deepEqual(readdirSync(project), [file]);
@@ -588,8 +597,16 @@ async function checkConflict() {
     await until(async () => !(await snap()).tasks.some(t => t.id === assignment.id), '排除后仍可见');
     await oldTicket(fresh, 'copy');
     await expectCount(0, false);
+    await page.evaluate(() => { window.returningAfterExclusion = true; });
     await badge(0).click();
     await button('任务面板').click();
+    await button('新建事项', page.locator('.pi-board')).waitFor();
+    proof.excludedDetailNotices = await page.evaluate(() => {
+      window.returningAfterExclusion = false;
+      return window.excludedDetailNotices;
+    });
+    assert.doesNotMatch(JSON.stringify(proof.excludedDetailNotices), /Amount=|monthly\.txt|更新金额/);
+    await assert.rejects(board({ op: 'detail', itemId }), /找不到|不可见/);
     await restart(0);
     await oldTicket(fresh, 'copy');
     await capture('excluded');

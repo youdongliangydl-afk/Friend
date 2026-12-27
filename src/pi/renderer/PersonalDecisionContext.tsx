@@ -74,15 +74,14 @@ function Steps({ label, steps }: { label: string; steps: PersonalDecision['block
   return <div className="pi-decision-steps">
     <dt>{label}</dt>
     <dd>{steps.map(({ title, statusLabel }, index) =>
-      <span key={index}>{title}{statusLabel && <small>{statusLabel}</small>}</span>)}</dd>
+      <div key={index} className="pi-decision-step"><span>{title}</span>{statusLabel && <small>{statusLabel}</small>}</div>)}</dd>
   </div>;
 }
 
 export function PersonalDecisionContext({ decision }: { decision: PersonalDecision }) {
-  const { compare, blockedSteps, independentSteps, updated, kind } = decision;
+  const { compare, blockedSteps, independentSteps, kind } = decision;
   const paths = decision.paths?.filter(path => path !== compare?.path);
   return <>
-    {updated && <p className="pi-decision-updated">待处理内容有变化，原选择已失效。请核对后重新选择。</p>}
     {decision.detail && <p className="pi-board-text">{decision.detail}</p>}
     {!!paths?.length && <div className="pi-decision-path">
       <span>{kind === 'missing' ? '缺少的资料' : '相关文件'}</span>

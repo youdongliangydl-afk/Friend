@@ -27,7 +27,7 @@ import { DeliveryWorkflow, deliveryTool, deliveryInstructions } from './delivery
 import { declaredJsonShape, type JsonShape } from './document-format';
 import { checkedSums } from './review-arithmetic';
 import { contractItems, documentAssignment, inquiryOnly } from './delivery-change';
-import { applyMode } from './mode-store';
+import { applyMode, ptcWorkspace } from './mode-store';
 import { DoroMac } from './doro-mac';
 import { localDeliveryTools, localDeliveryToolNames, macTools, macToolNames } from './doro-mac-tools';
 import { MacDelivery, deliveryIntent, type MacDeliveryBinding, type MacDeliveryDecisions } from './mac-delivery';
@@ -59,7 +59,7 @@ import {
 import { isMaterialRef } from './durable-materials';
 import { MatterStore, type MatterMaterial, type MatterScope } from './matter-store';
 import {
-  authoredProjectTargets,
+  authoredProjectReferences,
   matchingProjects,
   projectCertificate,
   projectDirectoryCurrent,
@@ -93,7 +93,19 @@ import { declinesTemplate, requestedTemplateKind, type CollaborationKind } from 
 
 type Control = Extract<Action, { type: 'task' }>;
 function projectSelectors(input:string, candidates:ProjectCandidate[], projects?:string[]) {
-  const targets = authoredProjectTargets(input,candidates);
+  const {targets,current} = authoredProjectReferences(input,candidates);
+  if (current.length) {
+    // A collaboration grant is not a selection. Preserve the precise path
+    // even if an unrelated directory has the same basename as the default.
+    const bound = projects === undefined ? candidates.find(c=>c.source==='default')?.path
+      : projects.length === 1 ? projects[0] : undefined;
+    if (!bound || !candidates.some(c=>c.path===bound)) return;
+    targets.push(bound);
+    // A separately authorized directory actually named 本 or 本项目 is
+    // ambiguous here. Quoting its name bypasses the relative reading.
+    for (const prefix of current) for (const alias of [prefix,prefix+'项目'])
+      for (const candidate of matchingProjects(alias,candidates,projects)) targets.push(candidate.path);
+  }
   if (!projects?.length) return targets;
   const handoff = projects.length===2 && orderedHandoff(input);
   return targets.flatMap(name=>{
@@ -865,6 +877,27 @@ export class Manager implements HostExtension {
     const body = report?.items.find(item => item.taskId === taskId)?.body;
     if (body && body.version === version) return body;
   }
+  // Only repeat a verified nested read under the same task, project and tool grant.
+  private deliverySourceScope(t: Assignment) {
+    const owner = this.managerId;
+    if (!owner || t.projectParticipation?.ownerId !== owner || !t.projectCertificate ||
+        t.projectCertificate.path !== t.workspace || t.takeover || !this.projectParticipationCurrent(t.id)) return;
+    const work = this.host.catalog.sessions.get(t.sessionId);
+    if (!work || work.kind !== 'task' || work.taskId !== t.id || work.archived || work.isChild || work.temporary ||
+        work.privateAssignmentHistory || work.readFiles || work.projectDiagnosis ||
+        work.disabledTools?.some(n => n === 'read' || n === 'codemode') || !this.managed(work) ||
+        this.terminalBlocked(work) || this.decisionTargetExcluded?.(owner,t.sessionId) ||
+        !projectDirectoryCurrent(t.projectCertificate) || this.projectAccess?.permitted(owner,t.workspace) !== true ||
+        (t.projectSource === 'matter' && !this.matters.get(owner,t.matterId)?.projects.includes(t.workspace))) return;
+    try {
+      if (this.host.catalog.modes.forSession(work)?.id !== 'ptc' || !ptcWorkspace(this.host.root,t.workspace)) return;
+      return {
+        workspace:t.workspace,
+        scope:answerFingerprint(JSON.stringify([owner, t.id, work.id, t.projectParticipation, t.projectCertificate,
+          work.permission, work.effectEpoch, work.disabledTools, work.workMode])),
+      };
+    } catch { return; }
+  }
   deliveryView(request:unknown) {
     this.live();
     this.assertAssistantEnabled();
@@ -883,9 +916,10 @@ export class Manager implements HostExtension {
           !task.runs.some(run=>run.id===ref.runId && run.sessionId===work.id &&
             run.delegationId===report.delegationId && run.status==='done')) return;
       const messages = this.host.view(work.id).messages;
+      const recheck = item.inputSources?.some(pin=>pin.identityHash) && work.id===task.sessionId ? this.deliverySourceScope(task) : undefined;
       return {
-        item, messages, canRework:this.canReworkDelivery(ref),
-        stamp:JSON.stringify([ownerId,report.delegationId,work.workspace,work.permission,task.authority,
+        item, messages, recheck, canRework:this.canReworkDelivery(ref),
+        stamp:JSON.stringify([ownerId,report.delegationId,work.workspace,work.permission,task.authority,recheck?.scope,
           messages.at(-1)?.entryId,task.current,task.delegationId]),
       };
     });
@@ -2400,7 +2434,7 @@ export class Manager implements HostExtension {
       const candidates = projectChoice?.candidates ?? this.projectCandidates(s, scope);
       const selectors = projectChoice ? [] : projectSelectors(a.text, candidates, scope?.projects);
       // The numbered clauses constrain separate registrations inside the selected matter.
-      const targets = !projectChoice && indexedHandoff(a.text, selectors, scope?.projects) ? [] : selectors;
+      const targets = !selectors || (!projectChoice && indexedHandoff(a.text, selectors, scope?.projects)) ? [] : selectors;
       const selection = projectSelection(targets, candidates, scope?.projects);
       const project: ProjectRequest = projectChoice ?? {
         ownerId: s.id,
@@ -2414,7 +2448,7 @@ export class Manager implements HostExtension {
         defaultPath: s.delegationRoot,
         matterProjects: scope?.projects,
       };
-      if (!projectChoice && targets.length && !selection.selected) {
+      if (!projectChoice && (!selectors || targets.length) && !selection.selected) {
         if (!this.projectDecisions) throw Error('请选择本次交办的项目目录后重试。');
         if (a.attachments?.some(isMaterialRef) || a.replyTo?.draftRef)
           throw Error('请先明确交办项目，再使用原会话的附件或引用。');
@@ -2933,8 +2967,10 @@ export class Manager implements HostExtension {
       if (index===1 && args.dependsOn!==undefined)
         throw Error('第一个项目是交接来源，不能依赖下游。');
     }
+    const selectors = authored && !project?.target && !project?.selected ? projectSelectors(authored,candidates,projects) : [];
+    if (!selectors) throw Error('请先确认本次委派对应的项目目录。');
     const indexed = binding && project && !project.target && !project.selected && authored &&
-      indexedHandoff(authored, projectSelectors(authored, candidates, projects), projects);
+      indexedHandoff(authored, selectors, projects);
     if (indexed) {
       if (!currentRequest || approved || args.schedule || creator || deliveryId ||
           project.ownerId !== owner.id || project.matterId !== matterId ||
@@ -2955,8 +2991,7 @@ export class Manager implements HostExtension {
       if (index === 1 && args.dependsOn !== undefined)
         throw Error('第一个项目是交接来源，不能依赖下游。');
     }
-    const targets = indexed || project?.selected ? [] : project?.target ? [project.target] :
-      authored ? projectSelectors(authored, candidates, projects) : [];
+    const targets = indexed || project?.selected ? [] : project?.target ? [project.target] : selectors;
     const selectedProject = project?.selected ?? projectSelection(targets, candidates, projects).selected;
     if (targets.length && !selectedProject) throw Error('请先确认本次委派对应的项目目录。');
     if (selectedProject && projects?.length && !projects.includes(selectedProject.path))
@@ -4471,7 +4506,7 @@ export class Manager implements HostExtension {
         title: t.title,
         summary,
         ...(body && { body }),
-        inputSources: deliveryInputs(current,deliveryFiles),
+        inputSources: deliveryInputs(current,deliveryFiles,current.some(m=>m.batchEvidence) ? this.deliverySourceScope(t)?.scope : undefined),
         files: deliveryFiles,
         ...(rework?.previous.taskId === t.id && {previous:rework.previous,
           ...(rework.file && {previousFile:{version:rework.target.version, path:rework.file.output}})}),

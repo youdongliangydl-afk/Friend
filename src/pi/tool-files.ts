@@ -83,9 +83,9 @@ function documentBody(kind: DocumentPreviewKind, bytes: Buffer) {
     .join('\n\n').trim().normalize('NFKC');
 }
 
-function readSnapshot(files: WorkspaceFiles, target: string, expectedHash?: string) {
+function readSnapshot(files: WorkspaceFiles, target: string, expectedHash?: string, verified?: (identity: string) => void) {
   const kind = documentPreviewKind(target);
-  const snapshot = kind ? files.readVersionedSnapshot(target, MAX_DOCUMENT_READ_BYTES) : files.readText(target);
+  const snapshot = kind ? files.readVersionedSnapshot(target, MAX_DOCUMENT_READ_BYTES) : files.readText(target, undefined, verified);
   if (expectedHash && snapshot.hash !== expectedHash) throw new ToolFailure('文件已变化，请重新读取。', 'conflict');
   if ('content' in snapshot) return { ...snapshot, documentText: undefined };
   if (!kind || documentPreviewKind(snapshot.path) !== kind) throw new ToolFailure('文档路径已变化。', 'conflict');
@@ -118,7 +118,9 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       if (options.readFiles && !options.readFiles.includes(target))
         throw new ToolFailure('当前子任务只允许读取分配的文件。', 'rejected');
       try {
-        const snapshot = readSnapshot(files, target, input.expectedHash);
+        let identity: string | undefined;
+        const snapshot = readSnapshot(files, target, input.expectedHash,
+          options.captureBatchRead ? value => { identity = value; } : undefined);
         signal.throwIfAborted();
         const source = snapshot.content;
         let from = 0,
@@ -144,6 +146,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         const maxChars = input.maxChars ?? 40_000;
         const content = source.slice(offset, Math.min(limit, offset + maxChars));
         const end = offset + content.length;
+        if (identity) options.captureBatchRead?.(_id, identity, snapshot, offset, end);
         const result = {
           path: snapshot.path,
           sha256: snapshot.hash,

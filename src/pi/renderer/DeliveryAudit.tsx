@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
-import { traceDeliveryNumber, type SourceHit, type SourceFocus } from '../delivery-source';
+import {
+  traceDeliveryNumber, type DeliveryTrace, type SourceCheck, type SourceHit, type SourceFocus,
+} from '../delivery-source';
 import type { DeliveryDocument } from '../delivery-view-contract';
-import { columnName, sourceLocation } from './delivery-reader';
+import { columnName, sourceLocation, type EvidenceRow } from './delivery-reader';
 
 const labels = {
   matched: '本项复算一致',
@@ -11,24 +13,129 @@ const labels = {
   unknown: '依据不足',
 };
 
-type Locate = (hit: SourceHit) => void;
+type Locate = (hit: EvidenceRow) => void;
+const rowKey = (hit: SourceFocus) =>
+  JSON.stringify([hit.version, hit.path, hit.page, hit.sheet, hit.row, hit.record]);
+const cellKey = (hit: SourceFocus) => JSON.stringify([rowKey(hit), hit.column]);
+const mismatch = (check: SourceCheck) => check.status === 'mismatch';
 
-function EvidenceRows({ hits, documents, locate }: {
-  hits: SourceHit[]; documents: DeliveryDocument[]; locate: Locate;
+function mergeRows(hits: SourceHit[]) {
+  const rows = new Map<string, EvidenceRow>();
+  for (const hit of hits) {
+    const key = rowKey(hit);
+    const row = rows.get(key);
+    if (!row) rows.set(key, { ...hit, columns: [hit.column] });
+    else if (!row.columns.includes(hit.column)) row.columns.push(hit.column);
+  }
+  return [...rows.values()];
+}
+
+/** Select by the original output cell, never by the first matching amount or a label.
+ * A declared total has the same detail cells as its column check plus the footer.
+ * The trace owns every expression and verdict. This changes their reading order only. */
+function auditOrder(trace: DeliveryTrace, focus?: SourceFocus) {
+  const { checks, hits } = trace;
+  const output = new Set(checks.flatMap(check => check.results.map(cellKey)));
+  const anchors = hits.map(cellKey).filter(key => output.has(key) && (!focus || cellKey(focus) === key));
+  const selected = anchors.length === 1 ? anchors[0] : undefined;
+  const footer = selected ? checks.find(c =>
+    c.results.length > 1 && cellKey(c.results.at(-1)!) === selected &&
+    !checks.some(row => row.results.length === 1 && cellKey(row.results[0]) === selected)) : undefined;
+  const detailKeys = footer?.results.slice(0, -1).map(cellKey);
+  const sum = detailKeys && checks.findLast(check =>
+    check.results.length === detailKeys.length && check.results.every((cell, i) => cellKey(cell) === detailKeys[i]));
+  const chosen = new Set(sum && footer ? detailKeys : selected ? [selected] : []);
+  const related = checks.filter(check => check !== sum && check.results.length === 1 &&
+    chosen.has(cellKey(check.results[0])));
+  const main = related.length ? related : checks.filter(mismatch);
+  if (!main.length && checks.length) main.push(checks.find(c => c.results.length > 1) ?? checks[0]);
+  const other = checks.filter(check => !main.includes(check) && (!sum || (check !== sum && check !== footer)));
+  const differencesFirst = (a: SourceCheck, b: SourceCheck) => Number(mismatch(b)) - Number(mismatch(a));
+  return { main: main.sort(differencesFirst), other: other.sort(differencesFirst), sum, footer: sum && footer };
+}
+
+function EvidenceRows({ hits, documents, locate, compact }: {
+  hits: SourceHit[]; documents: DeliveryDocument[]; locate: Locate; compact?: boolean;
 }) {
-  return hits.map((hit, index) => {
+  return mergeRows(hits).map(hit => {
     const doc = documents.find(d => d.version === hit.version && d.path === hit.path);
     if (!doc) return null;
-    const where = [sourceLocation(hit), hit.cells.length > 1 && columnName(hit.column) + ' 列'].filter(Boolean).join(' · ');
+    const columns = hit.columns.map(columnName).join('、');
+    const where = [sourceLocation(hit), hit.cells.length > 1 && columns + ' 列'].filter(Boolean).join(' · ');
+    const file = (doc.role === 'source' ? '来源' : '交付') + ' · ' + hit.path;
     return (
-      <button className="fr-hit" type="button" data-source-row={hit.row} key={index} onClick={() => locate(hit)}>
-        <span>{doc.role === 'source' ? '来源' : '交付'} · {hit.path}</span>
+      <button className="fr-hit" type="button" data-source-row={hit.row} key={rowKey(hit)}
+        title={file + ' · ' + where} onClick={() => locate(hit)}>
+        <span>{file}</span>
         <strong>{where} <Icon name="forward" size={13} /></strong>
-        <span className="fr-hit-cells">{hit.cells.map((cell, i) =>
-          i + 1 === hit.column ? <mark key={i}>{cell}</mark> : <span key={i}>{cell}</span>)}</span>
+        {!compact && <span className="fr-hit-cells">{hit.cells.map((cell, i) =>
+          hit.columns.includes(i + 1) ? <mark key={i}>{cell}</mark> : <span key={i}>{cell}</span>)}</span>}
       </button>
     );
   });
+}
+
+function Check({ check, documents, locate }: { check: SourceCheck; documents: DeliveryDocument[]; locate: Locate }) {
+  const compact = check.results.length === 1 && check.sources.length <= 2;
+  return (
+    <article className="fr-check" data-check={check.status}>
+      <header><strong>{check.label}</strong><span>{labels[check.status]}</span></header>
+      <div className="fr-calculation">
+        <span>依据 <b>{check.expression}</b></span>
+        <span>交付 <b>{check.actual}</b></span>
+      </div>
+      <div className="fr-locations">
+        <EvidenceRows hits={[...check.sources, ...check.results]} documents={documents} locate={locate} compact={compact} />
+      </div>
+    </article>
+  );
+}
+
+function AuditResult({ trace, documents, focus, number, locate }: {
+  trace: DeliveryTrace; documents: DeliveryDocument[]; focus?: SourceFocus; number: string; locate: Locate;
+}) {
+  const { main, other, sum, footer } = auditOrder(trace, focus);
+  const wrong = main.filter(mismatch).length;
+  const more = other.filter(mismatch).length;
+  let heading = labels[trace.status];
+  if (sum && footer) {
+    if (mismatch(footer)) heading = '交付表的合计与明细之和不同';
+    else if (mismatch(sum)) heading = '原表与交付表的合计不同';
+    else if (wrong) heading = '合计一致，' + wrong + ' 行明细有差异';
+    else heading = more ? '合计一致，其他项目有差异' : '合计与明细一致';
+  }
+  return (
+    <>
+      <div className="fr-verdict" role="status">
+        <span>{number}</span>
+        <strong>{heading}</strong>
+        {sum && footer ? (
+          <div className="fr-equation">
+            {sum.expression.split('，').map((term, i) => <div key={i}>{term}</div>)}
+            {mismatch(footer) && <div>交付表填报 {footer.actual}，明细加总 {footer.expected}</div>}
+          </div>
+        ) : <p>{trace.reason}</p>}
+      </div>
+      {main.map((check, i) => <Check key={i} check={check} documents={documents} locate={locate} />)}
+      {other.length > 0 && (
+        <details className="fr-more" open={more > 0}>
+          <summary>其他核对项 · {other.length}{more > 0 && '，其中 ' + more + ' 项有差异'}</summary>
+          {other.map((check, i) => (
+            <details key={i} open={mismatch(check)}>
+              <summary>{check.label} · {labels[check.status]}</summary>
+              <Check check={check} documents={documents} locate={locate} />
+            </details>
+          ))}
+        </details>
+      )}
+      {trace.hits.length > 0 && (
+        <details className="fr-more" open={!trace.checks.length}>
+          <summary>相同数字的原文位置 · {trace.hits.length}</summary>
+          <EvidenceRows hits={trace.hits} documents={documents} locate={locate} />
+        </details>
+      )}
+    </>
+  );
 }
 
 export function DeliveryAudit({ documents, number, focus, search, locate }: {
@@ -44,34 +151,9 @@ export function DeliveryAudit({ documents, number, focus, search, locate }: {
         <button type="submit" className="fr-primary" disabled={!draft.trim()}>核对</button>
       </form>
       {focus?.row && <p>选中 {focus.path} · {sourceLocation({ ...focus, row: focus.row })} · {columnName(focus.column ?? 1)} 列</p>}
-      {trace ? (
-        <>
-          <div className="fr-verdict">
-            <span>{number}</span>
-            <strong>{labels[trace.status]}</strong>
-            <p>{trace.reason}</p>
-          </div>
-          {trace.checks.map((check, i) => (
-            <details className="fr-check" key={i} open={check.status === 'mismatch' || i === 0}>
-              <summary>{check.label} · {labels[check.status]}</summary>
-              <div className="fr-calculation">
-                <span>依据 <strong>{check.expected}</strong></span>
-                <span>交付 <strong>{check.actual}</strong></span>
-                <code>{check.expression}</code>
-              </div>
-              <EvidenceRows hits={check.sources} documents={documents} locate={locate} />
-              <EvidenceRows hits={check.results} documents={documents} locate={locate} />
-            </details>
-          ))}
-          {trace.hits.length > 0 && (
-            <details className="fr-check" open={!trace.checks.length}>
-              <summary>相同数字的原文位置 · {trace.hits.length}</summary>
-              <EvidenceRows hits={trace.hits} documents={documents} locate={locate} />
-            </details>
-          )}
-        </>
-      ) : <p>点击正文或文件里的数字，也可以在这里输入。只核对本次交付保存的资料。</p>}
-      {!!documents.length && <p>同一数字可能有不同含义。只有列出复算过程的项目才能判断是否一致。</p>}
+      {trace ? <AuditResult trace={trace} documents={documents} focus={focus} number={number} locate={locate} /> :
+        <p>点击正文或文件里的数字，也可以在这里输入。只核对本次交付保存的资料。</p>}
+      {!!documents.length && <p>核对仅限本次保存的版本和所列字段。同一数字可能有不同含义。</p>}
     </div>
   );
 }

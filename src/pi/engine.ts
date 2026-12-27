@@ -1,3 +1,4 @@
+import { NestedBatchReads } from './delivery-batch-source';
 import { assertWorkMode, builtinMode, fullToolMode, modeRemoteAllowed, modeToolChoices } from './mode-types';
 import { compactCheckpointEvidence, compactReadEvidence } from './read-evidence';
 import { GoalProgress } from './goal-progress';
@@ -91,6 +92,7 @@ export class PiEngine {
   private readonly sandboxEnabled: boolean;
   private readonly ptcRecovery: boolean;
   private readonly delegatedBatch: boolean;
+  private readonly batchReads = new NestedBatchReads(value => this.redact(value) !== value);
   private readonly projectInstructions: boolean;
   private readonly transcriptCwd?: string;
   private readonly mcp?: McpManager;
@@ -230,6 +232,8 @@ export class PiEngine {
       }, signal) as EffectReply);
     this.tools = createPiTools({
       effect,
+      captureBatchRead: this.delegatedBatch && this.sandboxEnabled
+        ? this.batchReads.capture.bind(this.batchReads) : undefined,
       // A server's hint or a read-like tool name is not a recovery policy.
       registeredMcpRead: (server, tool) => servers.some(s =>
         s.name === server && s.readOnlyTools?.includes(tool) && !s.writeTools?.includes(tool)),
@@ -630,6 +634,11 @@ export class PiEngine {
       }
       // Keep the receipt out of provider adapters and third-party context projections.
       const visible = projected.flatMap((message): typeof projected => {
+        if (message.role === 'toolResult' && message.toolName === 'codemode' &&
+            message.details && typeof message.details === 'object' && 'batchEvidence' in message.details) {
+          const { batchEvidence: _, ...details } = message.details;
+          return [{ ...message, details }];
+        }
         if (message.role !== 'user' || !('forestInput' in message)) return [message];
         const { forestInput, ...user } = message as UserMessage & { forestInput: InputStamp };
         return forestInput?.cancelled ? [] : [user];
@@ -870,6 +879,13 @@ export class PiEngine {
 
   private onEvent(event: AgentSessionEvent) {
     this.usage?.observe(event);
+    if (this.delegatedBatch && this.sandboxEnabled) {
+      if (event.type === 'tool_execution_start' && !event.parentToolCallId && event.toolName === 'codemode')
+        this.batchReads.start(event.toolCallId);
+      if (event.type === 'tool_execution_start' && event.parentToolCallId && event.toolName === 'read')
+        this.batchReads.nested(event.parentToolCallId, event.toolCallId);
+      if (event.type === 'agent_end') this.batchReads.start('');
+    }
     if (!this.waitReport) this.advisor?.observe(event);
     // timestamp comes from the Pi provider when the request starts. Observe the first
     // actual output fragment (thinking, text or tool arguments), not a stream header.
@@ -943,6 +959,13 @@ export class PiEngine {
         if (input?.materialIndex) Object.assign(message, { forestMaterials: input.materialIndex });
       }
       if (message.role === 'assistant' || message.role === 'toolResult') {
+        if (this.delegatedBatch && message.role === 'toolResult' && message.toolName === 'codemode') {
+          const evidence = this.batchReads.finish(message.toolCallId, message.nestedCalls);
+          if (evidence && message.isError === false) {
+            const current = typeof message.details === 'object' && message.details;
+            Object.assign(message, { details: { ...current, batchEvidence: evidence } });
+          }
+        }
         // An upstream error can echo an Authorization value. Pi appends this object after listeners run.
         Object.assign(message, this.sanitize(message));
         if (message.role === 'assistant') {

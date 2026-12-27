@@ -146,3 +146,149 @@ test('only a linked prior report in the same matter can supply the comparison', 
     assert.equal(!!v.previous, matterId === 'm');
   }
 });
+
+test('batch reads retain each original receipt and reject altered, failed or ambiguous rows', () => {
+  const row = (path: string, content: string) => ({
+    path,
+    content,
+    size: Buffer.byteLength(content),
+    sha256: digest(content),
+    ok: true,
+  });
+  const items = [
+    row('north.md', '甲 12'),
+    row('south.csv', source),
+    { ok: false, path: 'unknown.csv', error: 'missing' },
+  ];
+  const batch: Message = {
+    id: 'batch',
+    entryId: 'batch',
+    role: 'tool',
+    tool: 'read_batch',
+    outcome: 'ok',
+    at: 2,
+    text: JSON.stringify({ items, succeeded: 2, failed: 1 }),
+  };
+  const pins = deliveryInputs([batch], []);
+  assert.deepEqual(
+    pins.map((x) => x.path),
+    ['north.md', 'south.csv'],
+  );
+  assert.deepEqual(
+    pins.map((pin) => sourceText(pin, receipt([batch]))),
+    ['甲 12', source],
+  );
+  assert.equal(
+    sourceText(pins[1], receipt([{ ...batch, text: batch.text.replace('45', '24').replace('花', '草') }])),
+    undefined,
+  );
+  const duplicate = {
+    ...batch,
+    text: JSON.stringify({ items: [...items, row('north.md', '乙 23')], succeeded: 3, failed: 1 }),
+  };
+  assert.equal(sourceText(pins[0], receipt([duplicate])), undefined);
+  for (const change of [
+    { tool: 'codemode' },
+    { priorWorkspace: true },
+    { error: true },
+    { truncated: true },
+    { running: true },
+    { outcome: 'cancelled' },
+  ]) {
+    assert.deepEqual(deliveryInputs([{ ...batch, ...change }], []), []);
+  }
+});
+
+test('nested input needs original trusted receipt, unchanged grant, object, and content', async (t) => {
+  const { mkdtempSync, realpathSync, writeFileSync, renameSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { WorkspaceFiles } = await import('../src/tools/files');
+  const workspace = realpathSync.native(mkdtempSync(join(tmpdir(), 'reader-check-')));
+  const db = new DatabaseSync(':memory:');
+  t.after(() => {
+    db.close();
+    rmSync(workspace, { recursive: true, force: true });
+  });
+  const path = 'orders.csv',
+    target = join(workspace, path);
+  writeFileSync(target, source);
+  const initial = new WorkspaceFiles(workspace).readVersionedSnapshot(path);
+  const evidence = {
+    path,
+    sha256: initial.hash,
+    size: initial.bytes.length,
+    identityHash: digest(initial.identity),
+  };
+  const msg: Message = {
+    id: 'abc',
+    entryId: 'abc',
+    role: 'tool',
+    tool: 'codemode',
+    error: false,
+    callId: 'test',
+    text: 'filtered',
+    at: 10,
+    batchEvidence: { tool: 'codemode', callId: 'test', files: [evidence] },
+  };
+  const scope = digest('scope');
+  const pins = deliveryInputs([msg], [], scope);
+  assert.equal(pins.length, 1);
+  assert.deepEqual(deliveryInputs([msg], []), []);
+  assert.deepEqual(
+    deliveryInputs(
+      [{ ...msg, batchEvidence: undefined, text: JSON.stringify(msg.batchEvidence) }],
+      [],
+      scope,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    deliveryInputs(
+      [
+        msg,
+        {
+          ...msg,
+          id: 'xyz',
+          entryId: 'xyz',
+          batchEvidence: {
+            tool: 'codemode',
+            callId: 'test',
+            files: [{ ...evidence, identityHash: digest('other') }],
+          },
+        },
+      ],
+      [],
+      scope,
+    ),
+    [],
+  );
+  assert.equal(deliveryInputs([input('id'), msg], [], scope)[0].identityHash, undefined);
+  const read = async (grant: string | null, receipts = [msg], sources = pins) => {
+    const view = await loadDeliveryView(db, ref, () => ({
+      item: { ...item, files: [], inputSources: sources },
+      messages: receipts,
+      stamp: 'ok',
+      canRework: false,
+      recheck: grant ? { workspace, scope: grant } : undefined,
+    }));
+    return view.documents[0];
+  };
+  assert.equal((await read(scope)).complete, true);
+  assert.match((await read(scope)).reason ?? '', /未另存/);
+  for (const blocked of [
+    await read(null),
+    await read('another'),
+    await read(scope, []),
+    await read(scope, [msg, msg]),
+    await read(scope, [msg], [{ ...pins[0], version: 'other' }]),
+  ]) {
+    assert.equal(blocked.complete, false);
+    assert.deepEqual(blocked.rows, []);
+  }
+  writeFileSync(target, source.replace('45', '25'));
+  assert.deepEqual((await read(scope)).rows, []);
+  renameSync(target, target + '.old');
+  writeFileSync(target, source);
+  assert.deepEqual((await read(scope)).rows, []);
+});

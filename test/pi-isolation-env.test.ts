@@ -24,6 +24,17 @@ afterEach(() => {
 });
 
 describe('isolatedShell environment', () => {
+  it('能执行项目命令，但不能列出系统应用清单', () => {
+    if (!darwin) return;
+    const { workspace } = fixture();
+    const run = (command: string) => {
+      const { file, args } = isolatedShell(workspace, command);
+      return spawnSync(file, args, { cwd: workspace, stdio: 'ignore' }).status;
+    };
+    assert.equal(run('/usr/bin/true && /bin/ls -A .'), 0);
+    assert.equal(run('/bin/ls -A /System/Applications'), 1);
+  });
+
   it('清空继承环境，不传递宿主凭据与 HOME/TMPDIR', () => {
     if (!darwin) return;
     const { workspace, outside } = fixture();

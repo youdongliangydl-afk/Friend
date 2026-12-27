@@ -1,0 +1,47 @@
+{
+  "candidate": "rc40",
+  "commit": "77b68a3dabf4b20fcf11662eb62366be4b3471e6",
+  "exactSource": "5535ef2b0db152768d8de3386d09d3d5f1617018c23b88cb507a0c6aa01251e0",
+  "manifestSha256": "889b07b03bc485de360bf96592eac3a64fa0b0f2fc27c176403e1151cf55c686",
+  "sourceFiles": 533,
+  "testFiles": 462,
+  "lockSha256": "761d6214df87ea77e4ebc1a5dc1f59ff5173d8cd1cee419c2d968ed352720f75",
+  "engineering": {
+    "units": {
+      "tests": 2480,
+      "pass": 2479,
+      "fail": 1,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "60542f8799d4e547e938ae00bffd3cd8c17d015de7f6c7b342b3b157b0633c24"
+    },
+    "bundle": {
+      "tests": 63,
+      "pass": 63,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "7c01c95ed0424d4bbe3a843cad1e87e6bf93620c3143f643cb081343d488102c"
+    },
+    "package-test": {
+      "tests": 3,
+      "pass": 3,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "logSha256": "53a285c73fcf4aa1aca6da6ba3980d77384c8a244efaf88dacbbebbdf7c0d339"
+    },
+    "dev": {
+      "tests": 35,
+      "passed": 35,
+      "failed": [],
+      "sha256": "f31227d1fc33f11f61eeb710bcfe1d38e8df51840e5381ea5c336dec1d148d31"
+    },
+    "signed": {
+      "tests": 35,
+      "passed": 35,
+      "failed": [],
+      "sha256": "6fb29d0b48907003ba8444da09342a7282b154bd4105ae00cc1139826411c0d5"
+    }
+  }
+}

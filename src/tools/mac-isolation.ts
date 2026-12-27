@@ -248,6 +248,8 @@ function profile(workspace: string, project?: ProjectSandbox, git?: string, deve
     '  (literal "/dev/null"))',
     ...(project ? ['(deny file-write* (subpath (param "SOURCE")))'] : []),
     ...(project?.snapshotOnly ? ['(deny file-read* (subpath (param "SOURCE")))'] : []),
+    // system.sb can otherwise expose the system application inventory to project commands.
+    '(deny file-read* (subpath "/System/Applications"))',
   ].join('\n');
 }
 

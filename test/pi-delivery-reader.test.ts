@@ -151,3 +151,91 @@ test('numeric audit never turns a location or a compensating wrong total into a 
   assert.match(audit([result]), /找到相同数字/);
   assert.match(audit([source], '888'), /data-status="unknown"/);
 });
+
+test('a report with just source receipts allows inspection without inventing a body or download', () => {
+  const { card, message, entry, html } = fixture();
+  const item = message.personalDelivery!.items[0];
+  delete item.body;
+  item.files = card.files = [];
+  assert.equal(summaryRef(message, [card]), undefined);
+  item.inputSources = [{ path: 'origin.csv', version: 'source-1', size: 46, sha256: 'a'.repeat(64), entries: ['read1'] }];
+  assert.deepEqual(summaryRef(message, [card]), entry);
+  assert.match(html(), /data-preview-sources/);
+  assert.match(html(), /data-review-number="46 元"/);
+  assert.doesNotMatch(html(), /data-copy-body|data-delivery-body|data-delivery-preview/);
+  item.inputSources.push({ ...item.inputSources[0], version: 'source-2', path: 'next.csv' });
+  assert.equal(html().match(/data-preview-sources/g)?.length, 1);
+  card.status = 'failed';
+  assert.doesNotMatch(html(), /data-review-number|data-preview-sources/);
+});
+
+test('formatted body renders Markdown as inert text and tables, preserving the raw switch for selection', () => {
+  const { message, html } = fixture();
+  const body = message.personalDelivery!.items[0].body!;
+  body.text = [
+    '**已送达**，请核对。', '', '|状态|说明|', '|---|---|', '|正常|\x60OK\x60|', '',
+    '[链接](https://example.invalid) [文件](a.md) ![image](https://example.invalid/a.png)',
+    '<img src=remote onerror=alert(1)>',
+  ].join('\n');
+  const markup = html();
+  assert.match(markup, /<table>/);
+  assert.match(markup, /<strong>已送达<\/strong>/);
+  assert.match(markup, /<code>OK<\/code>/);
+  assert.match(markup, /data-body-format="raw"/);
+  assert.match(markup, /data-copy-body/);
+  assert.match(markup, /&lt;img src=remote/);
+  assert.doesNotMatch(markup, /<img |<a |<script|<iframe/);
+  body.text = '章节\r\n第一行\r\n第二行';
+  assert.match(html(), /<pre[^>]*>章节\r\n第一行/);
+  assert.doesNotMatch(html(), /data-body-format/);
+  body.text = '**说明**\n~~~mermaid\ngraph TD\nA-->B\n~~~';
+  assert.match(html(), /<pre[^>]*>\*\*说明\*\*/);
+  assert.doesNotMatch(html(), /data-body-format|<iframe/);
+});
+
+function focusedAudit(source: string, result: string, number: string, row: number, column: number) {
+  const documents: DeliveryDocument[] = [
+    { ...sourceRows('原件.csv', source), path: '原件.csv', role: 'source', version: 'src' },
+    { ...sourceRows('交付.csv', result), path: '交付.csv', role: 'result', version: 'out' },
+  ];
+  return renderToStaticMarkup(h(DeliveryAudit, {
+    documents, number, focus: { path: '交付.csv', version: 'out', row, column }, search() {}, locate() {},
+  }));
+}
+
+test('clicked total leads with the exact sum and amount rows, grouping quantity and price under the original row', () => {
+  const source = '订单,数量,单价\nM1,2,45\nM2,3,12';
+  const result = '订单,数量,单价,金额\nM1,2,45,90\nM2,3,12,36\n合计,,,126';
+  const markup = focusedAudit(source, result, '126', 4, 4);
+  const [main, other] = markup.split('<details class="fr-more">');
+  assert.match(main, /合计与明细一致[\s\S]*90 \+ 36 = 126[\s\S]*M1 · 金额[\s\S]*2 × 45 = 90[\s\S]*3 × 12 = 36/);
+  assert.doesNotMatch(main, /M1 · 数量|M1 · 单价/);
+  assert.match(other, /M1 · 数量/);
+  assert.equal(main.match(/data-source-row="2"/g)?.length, 2, 'one original row and one output row');
+  assert.match(main, /B、C 列/);
+  const detail = focusedAudit(source, result, '12', 3, 3).split('<details class="fr-more">')[0];
+  assert.match(detail, /M2 · 单价/);
+  assert.doesNotMatch(detail, /合计与明细一致|M1 · 数量/);
+});
+
+test('equal totals with offsetting changes display both formulas and both differences first', () => {
+  const source = '订单号,数量,单价\nA,2,50\nB,3,36';
+  const markup = focusedAudit(source, '订单号,金额\nA,90\nB,118\n合计,208', '208', 4, 2);
+  assert.match(markup, /合计一致，2 行明细有差异/);
+  assert.match(markup, /原表 100 \+ 108 = 208[\s\S]*交付表 90 \+ 118 = 208[\s\S]*2 × 50 = 100/);
+  assert.equal(markup.match(/本项有差异/g)?.length, 2);
+  const footer = focusedAudit(source, '订单号,金额\nA,100\nB,108\n合计,200', '200', 4, 2);
+  assert.match(footer, /交付表填报 200，明细加总 208/);
+  assert.doesNotMatch(footer, /合计与明细一致|合计一致，/);
+});
+
+test('comparison marks just the aligned cells that changed, without matching inserted rows by position', () => {
+  const doc: DeliveryDocument = { role: 'result', path: '答复.csv', version: 'new', previousVersion: 'old',
+    ...sourceRows('答复.csv', '编号,状态\nA,已确认\nB,待确认') };
+  const before = (source: string) => renderToStaticMarkup(h(DeliveryDocumentPage, {
+    doc, at: { index: 0, page: 1 }, move() {}, inspect() {},
+    previous: { documents: [{ ...doc, version: 'old', path: '原稿.csv', ...sourceRows('原稿.csv', source) }] },
+  }));
+  assert.equal(before('编号,状态\nA,待确认\nB,待确认').match(/data-cell-changed/g)?.length, 2);
+  assert.doesNotMatch(before('编号,状态\nB,待确认'), /data-cell-changed/);
+});

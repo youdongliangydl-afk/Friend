@@ -37,6 +37,7 @@ export interface Message {
   widgetReview?: import('./widget').WidgetReviewResult;
   replyTo?: MessageQuote;
   taskReference?: TaskReference;
+  batchEvidence?: import('./delivery-batch-source').BatchEvidence;
   /** Internal metadata removed by the Personal transcript projection. */
   personalTurn?: import('./personal-delivery').PersonalTurn;
   personalDelivery?: import('./personal-delivery').PersonalDeliveryReport;

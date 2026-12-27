@@ -266,9 +266,11 @@ export class WorkspaceFiles implements ToolExecutor {
     return this.#inspect(path).absolute;
   }
 
-  readText(path: string, limit = MAX_BYTES): { path: string; content: string; hash: string; size: number } {
+  readText(path: string, limit = MAX_BYTES, onVerified?: OnFileVerified): { path: string; content: string; hash: string; size: number } {
     const current = this.#readBytes(this.#inspect(path), limit);
-    return { path: current.path, content: decode(current.bytes), hash: current.hash, size: current.bytes.length };
+    const content = decode(current.bytes);
+    onVerified?.(versionedFileIdentity(current.workspaceIdentity, current.stat));
+    return { path: current.path, content, hash: current.hash, size: current.bytes.length };
   }
 
   readPreviewBytes(path: string, limit = 16 * 1024 * 1024): Buffer {

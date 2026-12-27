@@ -118,14 +118,21 @@ const uncertainSourceName = /(?:项目|目录|文件夹|仓库|工作区)(?:里|
 // example, an output, an optional fallback or a path inferred by the model
 // must not generate a question or give access to another directory.
 export function requestedSourceFiles(input: string, goal: string, outputs: readonly string[] = []) {
-  const source = input.normalize('NFC');
+  if (input.length>12000) return [];
+  // A ban on execution or networking is not a fallback for a named local input.
+  // Ignore only a complete, standalone tool restriction, never a filename or quoted clause.
+  const source = input.normalize('NFC').replace(
+    /(^|[，,。；;！\n])\s*(?:不必|无需|不用|不要用|别用)\s*(?:命令行|终端|命令|网络|联网|外发)(?:\s*(?:、|或|和|与)\s*(?:命令行|终端|命令|网络|联网|外发))*\s*(?=$|[，,。；;！\n])/gu,
+    '$1',
+  );
   if (!source || source.length > 12000 ||
       /(?:若|如果|假如|假设|例如|比如|示例|引用|附件|可选|不必|无需|不用|不要用|别用|不存在|找不到|缺少时|有就|没有就|可以用|替代|任选|重命名|移动|删除|备份|创建|新建|```|^\s*>)/mu.test(source)) return [];
   const required = new Set<string>();
   const normalizedGoal = goal.normalize('NFC');
   const names = /(?:把|将|根据|依据|基于|读取|核对|分析|整理|处理|使用|对照|从|项目(?:里|中|内)的|按同目录下|改用)\s*[《「“'"`]?((?:[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,78}\/){0,6}[\p{L}\p{N}_-][\p{L}\p{N}_.-]{0,118}\.(?:csv|tsv|json|jsonl|xlsx|md|txt|docx|pdf))[》」”'"`]?(?=$|[\s,，。；、]|里|中|内|的|按|生成|整理|写|做|统计|汇总|提取|分析)/giu;
   for (const match of source.matchAll(names)) {
-    const name = match[1];
+    const name = match[0].match(fileQuotes)?.[0] ? match[1] :
+      match[1].replace(/^(?:本|当前|此|这个)项目(?:根目录)?(?:里|中|内)?的/u,'');
     if (uncertainSourceName.test(name) && match[0].match(fileQuotes)?.[0]?.slice(1,-1) !== name) continue;
     if (!safeReadTargetPath(name) || !normalizedGoal.includes(name) || name.split('/').some(p=>p.toLowerCase()==='node_modules') ||
         outputs.some((out)=>out.normalize('NFC') === name) ||

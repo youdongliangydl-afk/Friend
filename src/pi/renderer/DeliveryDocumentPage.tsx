@@ -7,14 +7,14 @@ import { LinkedNumbers } from './DeliveryNumbers';
 
 const rowsPerPage = 36;
 export interface Position {
-  index: number; page: number; sheet?: string; row?: number; record?: number; column?: number;
+  index: number; page: number; sheet?: string; row?: number; record?: number; columns?: number[];
 }
 
-export function positionFor(doc: DeliveryDocument, index: number, hit?: SourceHit): Position {
+export function positionFor(doc: DeliveryDocument, index: number, hit?: SourceHit & { columns?: number[] }): Position {
   const sheet = hit?.sheet ?? doc.rows[0]?.sheet;
   if (!hit) return { index, page: 1, sheet };
   const offset = doc.rows.filter(r => r.sheet === sheet).findIndex(r => r.row === hit.row && r.record === hit.record);
-  return { index, sheet, row: hit.row, record: hit.record, column: hit.column, page: hit.page ?? Math.floor(Math.max(0, offset) / rowsPerPage) + 1 };
+  return { index, sheet, row: hit.row, record: hit.record, columns: hit.columns ?? [hit.column], page: hit.page ?? Math.floor(Math.max(0, offset) / rowsPerPage) + 1 };
 }
 
 function rowsOnPage(doc: DeliveryDocument, at: Position) {
@@ -68,8 +68,25 @@ export function DeliveryPageControls({ doc, at, move }: {
   );
 }
 
-function PreviewRows({ rows, doc, at, move, inspect }: {
-  rows: SourceRow[]; doc: DeliveryDocument; at: Position;
+// Compare only aligned cells on this page. Reflowed pages and inserted rows are
+// shown as two separate snapshots without inferring which record moved.
+function changedCells(rows: SourceRow[], before: SourceRow[]) {
+  const changes = new Set<string>();
+  if (rows.length !== before.length) return;
+  for (const [i, row] of rows.entries()) {
+    const old = before[i];
+    if (row.row !== old.row || row.page !== old.page || row.sheet !== old.sheet ||
+        row.record !== old.record || row.cells.length !== old.cells.length ||
+        JSON.stringify(row.fields) !== JSON.stringify(old.fields)) return;
+    row.cells.forEach((cell, col) => {
+      if (cell !== old.cells[col]) changes.add(i + ':' + col);
+    });
+  }
+  return changes;
+}
+
+function PreviewRows({ rows, doc, at, move, inspect, changes }: {
+  rows: SourceRow[]; doc: DeliveryDocument; at: Position; changes?: Set<string>;
   move?: (next: Position) => void; inspect?: (number: string, focus: SourceFocus) => void;
 }) {
   const table = !doc.pageCount && (!!at.sheet || /\.(?:csv|tsv|xlsx)$/i.test(doc.path) || rows.some(r => r.cells.length > 1));
@@ -88,10 +105,11 @@ function PreviewRows({ rows, doc, at, move, inspect }: {
           <tr key={index} data-row-number={row.row} data-record-number={row.record} aria-selected={at.row === row.row && at.record === row.record}>
             <th scope="row">{move && !doc.pageCount ? (
               <button type="button" aria-label={'选择' + sourceLocation(row)} title={sourceLocation(row)} aria-pressed={at.row === row.row && at.record === row.record}
-                onClick={() => move({ ...at, row: row.row, record: row.record, column: undefined })}>{row.row}</button>
+                onClick={() => move({ ...at, row: row.row, record: row.record, columns: undefined })}>{row.row}</button>
             ) : row.row}</th>
             {row.cells.map((cell, i) => (
-              <td key={i} data-selected={at.row === row.row && at.record === row.record && at.column === i + 1}>
+              <td key={i} data-cell-changed={changes?.has(index + ':' + i) || undefined}
+                data-selected={at.row === row.row && at.record === row.record && at.columns?.includes(i + 1)}>
                 {!inspect || doc.role === 'source' || !/\d/.test(cell) || /^\s*=/.test(cell) ? cell :
                   <LinkedNumbers text={cell} inspect={number => inspect(number, {
                     version: doc.version, path: doc.path, row: row.row, record: row.record, column: i + 1, sheet: row.sheet, page: row.page,
@@ -111,6 +129,9 @@ export function DeliveryDocumentPage({ doc, at, move, inspect, previous }: {
 }) {
   const root = useRef<HTMLDivElement>(null);
   const old = previous && priorDocument(previous, doc);
+  const rows = rowsOnPage(doc, at);
+  const before = old ? rowsOnPage(old, at) : [];
+  const changes = old?.complete && doc.complete ? changedCells(rows, before) : undefined;
   useLayoutEffect(() => {
     const target = root.current?.querySelector('[data-selected=true]');
     target?.scrollIntoView({ block: 'center', inline: 'nearest' });
@@ -124,15 +145,16 @@ export function DeliveryDocumentPage({ doc, at, move, inspect, previous }: {
           <span>{doc.pageCount ? '第 ' + at.page + ' 页 · 提取文字' : at.sheet || '按原始行号显示'}</span>
         </header>
         <div className="fr-table-scroll" tabIndex={0}>
-          <PreviewRows rows={rowsOnPage(doc, at)} doc={doc} at={at} move={move} inspect={inspect} />
+          <PreviewRows rows={rows} changes={changes} doc={doc} at={at} move={move} inspect={inspect} />
         </div>
       </div>
       {old && (
         <details className="fr-before" data-previous-version={old.version}>
           <summary>对照上版 · {old.path}</summary>
+          {!!changes?.size && <p className="fr-differences">本页有 {changes.size} 处内容与上版同一位置不同。</p>}
           {old.reason && <p>{old.reason}</p>}
           <div className="fr-table-scroll" tabIndex={0}>
-            <PreviewRows rows={rowsOnPage(old, at)} doc={old} at={at} />
+            <PreviewRows rows={before} changes={changes} doc={old} at={at} />
           </div>
         </details>
       )}

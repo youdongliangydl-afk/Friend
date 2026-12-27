@@ -1,8 +1,10 @@
 import type { DeliveryContent, DeliveryDocument, DeliveryRef, DeliveryReworkInput } from '../delivery-view-contract';
 import { numericTokens, type SourceHit } from '../delivery-source';
 import type { Message } from '../shared';
+import type { PersonalDeliveryItem } from '../personal-delivery';
 import type { ReceiptCard } from './assistant-desk';
 
+export type EvidenceRow = SourceHit & { columns: number[] };
 export type Body = NonNullable<DeliveryContent['body']>;
 export type Target = DeliveryReworkInput['target'];
 export type DocumentRef = Pick<DeliveryDocument, 'path' | 'version'>;
@@ -24,6 +26,11 @@ export function resolveReceipt(entry: ReaderEntry, reports?: ReadonlyMap<string,
   return card;
 }
 
+export function hasSavedSources(item: PersonalDeliveryItem) {
+  return Array.isArray(item.inputSources) && item.inputSources.some(pin =>
+    !!pin?.version && !!pin.path && Array.isArray(pin.entries) && pin.entries.length > 0);
+}
+
 /** A combined review has one producer. A multi-task summary has no unique numeric provenance. */
 export function summaryRef(message: Message, cards?: ReceiptCard[]): DeliveryRef | undefined {
   const report = message.personalDelivery;
@@ -31,7 +38,7 @@ export function summaryRef(message: Message, cards?: ReceiptCard[]): DeliveryRef
   const card = cards[0].presentation?.build ?? (report.items.length === 1 ? cards[0] : undefined);
   if (!card?.runId || card.status !== 'done') return;
   const item = report.items.find(i => i.taskId === card.task.id && i.runId === card.runId);
-  if (!item || (!item.body && !card.files.some(f => f.version && f.snapshotAvailable !== false))) return;
+  if (!item || (!item.body && !hasSavedSources(item) && !card.files.some(f => f.version && f.snapshotAvailable !== false))) return;
   return { reportId: report.id, taskId: item.taskId, runId: item.runId };
 }
 

@@ -1,10 +1,13 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
+import { Markdown } from '../../renderer/ui';
+import { parseMarkdownBlocks } from '../../renderer/markdown-blocks';
+import { splitMarkdownFences } from '../../renderer/markdown-code';
 import type { DeliveryRef } from '../delivery-view-contract';
 import type { Message } from '../shared';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
 import { LinkedNumbers } from './DeliveryNumbers';
-import { bodyTarget, resolveReceipt, summaryRef, type Body, type ReaderEntry } from './delivery-reader';
+import { bodyTarget, hasSavedSources, resolveReceipt, summaryRef, type Body, type ReaderEntry } from './delivery-reader';
 import { DeliveryPane } from './DeliveryPane';
 
 type Reports = ReadonlyMap<string, ReceiptCard[]>;
@@ -81,7 +84,11 @@ export function deliveryNumbers(message: Message, cards: ReceiptCard[] | undefin
     typeof piece === 'string' ? deliveryNumbers(message, cards, piece) : piece);
   if (typeof rendered !== 'string' || !/[0-9０-９]/.test(rendered)) return rendered;
   const entry = summaryRef(message, cards);
-  return entry ? <ReceiptNumbers key={rendered} entry={entry} text={rendered} /> : rendered;
+  return entry ? deliveryNumbersForBody(rendered, entry) : rendered;
+}
+
+function deliveryNumbersForBody(part: string, entry: DeliveryRef) {
+  return /[0-9０-９]/.test(part) ? <ReceiptNumbers key={part} entry={entry} text={part} /> : part;
 }
 
 function readSelection(node: HTMLElement, body: Body) {
@@ -96,6 +103,17 @@ function readSelection(node: HTMLElement, body: Body) {
   return bodyTarget(body, start, start + range.toString().length);
 }
 
+/** Formatting is optional. Never activate links, run diagrams, or map a rendered
+ * selection to the saved text by guessing which delimiters were removed. */
+function canFormatBody(text: string) {
+  if (!/[|`*#]/.test(text) || /^\s*~~~/m.test(text) || splitMarkdownFences(text).some(block => block.kind === 'code')) return false;
+  const blocks = parseMarkdownBlocks(text);
+  if (blocks.some(block => block.kind === 'table' && (block.header.length !== block.alignment.length ||
+      block.rows.some(row => row.length !== block.header.length)))) return false;
+  return blocks.some(block => block.kind === 'table' || block.kind === 'heading') ||
+    /\*\*[^*\n]+\*\*|`[^`\n]+`/.test(text);
+}
+
 function PublishedBody({ body, title, entry, repeated }: {
   body: Body; title: string; entry: DeliveryRef; repeated: boolean;
 }) {
@@ -103,6 +121,9 @@ function PublishedBody({ body, title, entry, repeated }: {
   const [selection, select] = useState<ReaderEntry['selection']>();
   const [copy, setCopy] = useState<'working' | 'done' | 'failed'>();
   const [expanded, expand] = useState(!repeated);
+  const canFormat = useMemo(() => canFormatBody(body.text), [body.text]);
+  const [raw, setRaw] = useState(false);
+  const formatted = canFormat && !raw;
   const root = useRef<HTMLElement>(null);
   const timer = useRef<number>(undefined);
   useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
@@ -127,19 +148,31 @@ function PublishedBody({ body, title, entry, repeated }: {
           <Icon name="rounds" size={16} /> <strong>{title}</strong>
           <span>{expanded ? '收起' : '展开'}</span>
         </button>
+        {canFormat && expanded && (
+          <div className="fr-format" role="group" aria-label="正文显示方式">
+            <button type="button" data-body-format="formatted" aria-pressed={formatted}
+              onClick={() => { setRaw(false); select(undefined); }}>排版</button>
+            <button type="button" data-body-format="raw" aria-pressed={raw} onClick={() => setRaw(true)}>原文</button>
+          </div>
+        )}
         <button type="button" data-copy-body onClick={() => void copyBody()} disabled={copy === 'working'}>
           <Icon name={copy === 'done' ? 'check' : 'copy'} size={15} />
           <span aria-live="polite">{copy === 'done' ? '已复制' : copy === 'working' ? '正在核对版本…' : '复制正文'}</span>
         </button>
       </header>
-      {expanded && (
+      {expanded && (formatted ? (
+        <div className="fr-formatted" tabIndex={0}>
+          <Markdown text={body.text} renderText={part => deliveryNumbersForBody(part, entry)} />
+        </div>
+      ) : (
         <pre tabIndex={0} onMouseUp={e => select(readSelection(e.currentTarget, body))}
           onKeyUp={e => select(readSelection(e.currentTarget, body))}>
           <ReceiptNumbers text={body.text} entry={entry} />
         </pre>
-      )}
+      ))}
       <footer>
-        <span>{selection ? '已选中 ' + Array.from(selection.text).length + ' 个字符' : '交付原文'}</span>
+        <span>{selection ? '已选中 ' + Array.from(selection.text).length + ' 个字符' :
+          formatted ? '按原文复制与修改' : '交付原文'}</span>
         <button type="button" data-preview-body onClick={e => reader.open({
           ...entry, bodyVersion: body.version, selection,
         }, e.currentTarget)}>
@@ -152,15 +185,25 @@ function PublishedBody({ body, title, entry, repeated }: {
 }
 
 export function DeliveryBodies({ message, cards }: { message: Message; cards: ReceiptCard[] }) {
+  const reader = useContext(Reading);
   const report = message.personalDelivery;
-  if (!report || report.id !== message.id) return null;
+  if (!reader || !report || report.id !== message.id) return null;
   return report.items.map(item => {
+    const card = cards.find(card =>
+      card.task.id === item.taskId && card.runId === item.runId && card.status === 'done');
+    if (!card) return null;
     const body = item.body;
-    if (!body || !body.version || !body.text || !cards.some(card =>
-      card.task.id === item.taskId && card.runId === item.runId && card.status === 'done')) return null;
+    const entry = { reportId: report.id, taskId: item.taskId, runId: item.runId };
+    if (!body?.version || !body.text) {
+      if (!hasSavedSources(item) || card.files.some(f => f.version && f.snapshotAvailable !== false)) return null;
+      return <button type="button" key={item.taskId} data-preview-sources className="fr-source-button"
+        onClick={e => reader.open(entry, e.currentTarget)}>
+        <Icon name="eye" size={15} />查看来源{report.items.length > 1 && ' · ' + item.title}
+      </button>;
+    }
     return <PublishedBody key={JSON.stringify([item.taskId, item.runId, body.version])}
       title={report.items.length > 1 ? item.title + ' · 正文' : '交付正文'}
-      body={body} entry={{ reportId: report.id, taskId: item.taskId, runId: item.runId }}
+      body={body} entry={entry}
       repeated={body.text.trim() === item.summary.trim()} />;
   });
 }

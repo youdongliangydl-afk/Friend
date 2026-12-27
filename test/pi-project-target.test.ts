@@ -801,3 +801,94 @@ for (const admitted of [true,false]) {
     assert.equal(f.cards.size,0);
   });
 }
+
+test('current-project references are not project names and preserve explicit literal names', () => {
+  const candidates = ['小账本','本项目中心','该项目','此岸','当前版本','这个月','本','本项目','当前项目']
+    .map(name=>({path:'/project/'+name}));
+  for (const ref of ['本项目','此项目','当前项目','这个项目']) {
+    for (const text of ['读取'+ref+'的记录.txt','请在'+ref+'里核对数据','给'+ref+'新增功能'])
+      assert.deepEqual(authoredProjectTargets(text,candidates),[],text);
+  }
+  for (const name of ['本','本项目','当前项目','小账本','此岸','当前版本','这个月'])
+    assert.deepEqual(authoredProjectTargets('读取「'+name+'」项目的资料',candidates),[name]);
+  assert.deepEqual(authoredProjectTargets('在本项目中心里核对数据',candidates),['本项目中心']);
+  assert.deepEqual(authoredProjectTargets('读取小账本项目的流水.csv',candidates),['小账本']);
+  assert.deepEqual(authoredProjectTargets('请在这个月项目里核对',candidates),['这个月']);
+  assert.deepEqual(authoredProjectTargets('读取未知项目的记录.csv',candidates),['未知']);
+  assert.deepEqual(authoredProjectTargets('在此项目管理平台里核对数据',[]),['此项目管理平台']);
+  assert.deepEqual(authoredProjectTargets('在本项目中心里检查数据',[]),['本项目中心']);
+});
+
+for (const ref of ['本项目','此项目','当前项目','这个项目']) {
+  test('current-project wording routes the original input and worker to the bound default · '+ref, async t => {
+    const f = fixture(t);
+    const duplicate = f.path('other/默认项目');
+    f.collaborative.add(duplicate);
+    f.permitted.add(duplicate);
+    const text = '读取'+ref+'的片段.txt，把五行章节标题和时间原样作为最终交付正文。请只在对话中交付这五行，保留换行，不添加标题、说明、引号或代码框，不创建文件。 只用内置文件工具，不用终端、网络或外发。完成后一次告诉我。';
+    const input = f.input(text);
+    assert.equal(f.cards.size,0);
+    assert.equal(f.sends.length,1);
+    assert.equal(f.sends[0].input.text,text);
+    f.consume(input);
+    const worker = await f.create({goal:'读取片段.txt，保留原文。',noTerminal:true});
+    assert.equal(f.host.catalog.get(worker.sessionId!).workspace,f.fallback);
+    assert.equal(f.cards.size,0);
+  });
+}
+
+test('current project binds to the sole matter directory, never to the assistant default', async t => {
+  const f = fixture(t);
+  const matterId = f.manager.createMatter({type:'createMatter',id:f.owner.id,requestId:randomUUID(),
+    title:'项目核对',goal:'',projects:[f.first],files:[],dispatch:false});
+  const input = f.input('请在此项目里整理资料。',{matterId});
+  assert.equal(f.cards.size,0);
+  f.consume(input);
+  const worker = await f.create({matterId,projectIndex:1});
+  assert.equal(f.host.catalog.get(worker.sessionId!).workspace,f.first);
+});
+
+for (const text of ['读取当前项目的说明.txt。','从本项目中读取说明.txt。','这个项目里有一份记录，请核对。']) {
+  test('current project with no selected default cannot silently recruit a collaboration project · '+text, t => {
+    const f = fixture(t);
+    f.owner.delegationRoot = undefined;
+    f.host.catalog.save(f.owner);
+    f.input(text);
+    assert.equal(f.sends.length,0);
+    assert.equal(f.cards.size,1);
+  });
+}
+
+test('current project in a multi-project matter asks once before any admission, even with homonyms', async t => {
+  const f = fixture(t);
+  const {decisions,owner,matter,card,pick} = matterChoices(f);
+  const matterId = matter('项目核对');
+  const request = f.input('请在这个项目里检查目录。',{matterId});
+  assert.equal(f.sends.length,0);
+  assert.equal(decisions.count(owner),1);
+  const choice = card(matterId);
+  assert.deepEqual(new Set(choice.choices.map(item=>item.detail)),new Set([f.first,f.second]));
+  await pick(choice,f.second);
+  f.consume(request);
+  const worker = await f.create({matterId,projectIndex:2});
+  assert.equal(f.host.catalog.get(worker.sessionId!).workspace,f.second);
+});
+
+test('a distinct literal project and a current-project reference remain separate targets', t => {
+  const f = fixture(t);
+  f.input('读取本项目的记录.txt，在报表助手项目里更新展示。');
+  assert.equal(f.sends.length,0);
+  assert.equal(f.cards.size,1);
+  assert.deepEqual(new Set([...f.cards.values()][0].choices.map(item=>item.detail)),new Set([f.fallback,f.first]));
+});
+
+test('a literal homonym of a current-project reference does not silently redirect a request', t => {
+  const f = fixture(t);
+  const named = f.path('other/本');
+  f.permitted.add(named);
+  f.collaborative.add(named);
+  f.input('读取本项目的记录.txt。');
+  assert.equal(f.sends.length,0);
+  assert.equal(f.cards.size,1);
+  assert.deepEqual(new Set([...f.cards.values()][0].choices.map(item=>item.detail)),new Set([f.fallback,named]));
+});
