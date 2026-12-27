@@ -4914,7 +4914,11 @@ export class Manager implements HostExtension {
         projectAuthority.authored && this.referenceQuestion(projectAuthority.authored))
       throw Error('引用只提供背景，本轮仅需核对已有结果，请直接答复。');
     if (projectAuthority.project?.conversation && projectAuthority.project.referenceMatterId && projectAuthority.authored &&
-        ((name==='task_create' && args.goal===projectAuthority.authored) ||
+        // A new, empty project has no worker to forward to. Its first explicit
+        // objective can itself be a short imperative. Once work exists,
+        // quoting the matter cannot be used to relay the entire conversation.
+        ((name==='task_create' && args.goal===projectAuthority.authored &&
+           [...this.records.values()].some(m=>m.matterId===projectAuthority.project?.referenceMatterId)) ||
          (name==='task_continue' && args.text===projectAuthority.authored) ||
          (name==='task_run_once' && args.instructions===projectAuthority.authored)))
       throw Error('仅提炼本项工作目标和约束。不得因引用而直接转发个人对话。');

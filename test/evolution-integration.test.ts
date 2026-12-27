@@ -116,3 +116,15 @@ test('A question with a matter reference cannot create or revise work even if an
   assert.equal(f.records.size,2);
   assert.deepEqual(f.tasks.map(task=>task.runs.length),[1,1]);
 });
+
+test('A reference to existing work cannot turn the entire main-chat message into a new or continued worker command',async t=>{
+  const f=await group(t);
+  const [a]=f.tasks;
+  const message='请重新检查接待地点。我和你聊过的私事与此无关。';
+  f.user(message,{matterId:a.matterId});
+  await f.call('task_inspect',{taskId:a.id});
+  await assert.rejects(f.call('task_create',{title:'核对地点',goal:message}),/直接转发/);
+  await assert.rejects(f.call('task_continue',{taskId:a.id,text:message}),/直接转发/);
+  assert.equal(f.records.size,2);
+  assert.ok(f.sent.filter(row=>row.sid!==f.owner.id).every(row=>!row.command.text.includes(message)));
+});
