@@ -6,6 +6,7 @@ export type DeliveryDocument = SourceDocument & {
   sha256?: string;
   previousVersion?: string;
   pageCount?: number;
+  pageImage?: {page:number;data:string};
   reason?: string;
 };
 export type DeliveryContent = {

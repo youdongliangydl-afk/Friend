@@ -739,7 +739,7 @@ export interface Bridge {
   assistantWork<R extends import('./assistant-work-access').AssistantWorkRequest>(
     request: R,
   ): Promise<import('./assistant-work-access').AssistantWorkResultMap[R['op']]>;
-  deliveryView(input: import('./delivery-view-contract').DeliveryRef): Promise<import('./delivery-view-contract').DeliveryView>;
+  deliveryView(input: import('./delivery-view-contract').DeliveryRef & {preview?:{version:string;page:number}}): Promise<import('./delivery-view-contract').DeliveryView>;
   reworkDelivery(input: import('./delivery-view-contract').DeliveryReworkInput): Promise<void>;
   waitResult(input: import('./wait-view').WaitResultInput): Promise<import('./wait-view').WaitPeek>;
   restoreDraft(id: string, request: DraftRestoreRequest, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
@@ -761,6 +761,9 @@ export interface Bridge {
   inboxChats(arg: { ownerId: string }): Promise<import('./secretary-types').InboxChats>;
   secretary(arg: import('./secretary-types').InboxRequest):Promise<import('./secretary-types').InboxView>;
   doroMac(arg: import('./doro-mac-types').MacSettingAction): Promise<import('./doro-mac-types').MacState>;
+  showMicrophonePrivacy(): Promise<void>;
+  personalVoice(request: import('./personal-voice-contract').VoiceActionRequest): Promise<import('./personal-voice-contract').VoiceControlsResult>;
+  voiceEvent(cb: (event: import('./personal-voice-contract').VoiceSignal)=>void):()=>void;
   doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string }>;
   spaceRecords(
     arg: import('./capability-types').SpaceRecordsArg,

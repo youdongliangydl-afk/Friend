@@ -66,6 +66,8 @@ export interface ProjectRequest {
   conversation?: true;
   /** Context narrows action selection only. Never grants project access. */
   referenceMatterId?: string;
+  voice?:true;
+  voiceClosing?:boolean;
   chatQuestion?: Pick<import('./shared').Pending, 'id' | 'title' | 'detail' | 'options'>;
   status: 'ready' | 'pending' | 'committing' | 'cancelled';
   target?: string;

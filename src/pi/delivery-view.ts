@@ -1,3 +1,4 @@
+import { voicePageImage } from './delivery-pdf';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { batchSources, recheckBatchSource, type BatchSource } from './delivery-batch-source';
@@ -372,7 +373,12 @@ export async function loadDeliveryView(
         if (bytes.length > budget) throw badRef();
         budget -= bytes.length;
         const result = await deliveryRows(path, bytes);
-        append({ ...base, ...result, sha256: sha(bytes) });
+        const preview=(request as {preview?:{version:string;page:number}}).preview;
+        const page=preview?.page;
+        const data=source===binding && preview?.version===version && /\.pdf$/i.test(path) && page &&
+          Number.isSafeInteger(page) && page>0 && page<=(result.pageCount??0) && valid()
+          ? await voicePageImage(bytes,page).catch(()=>undefined) : undefined;
+        append({ ...base, ...result, sha256: sha(bytes),...(data&&page&&{pageImage:{page,data}}) });
       } catch {
         append({ ...base, rows: [], complete: false, reason: '该版本没有可验证的预览，请查看原始记录。' });
       }

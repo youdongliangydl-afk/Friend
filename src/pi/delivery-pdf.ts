@@ -480,3 +480,29 @@ export async function inspectPdfDelivery(
   });
   return { pageCount: pdf.pageCount, footerPages: pdf.footerPages, failures: [...failures, ...unverified] };
 }
+
+/** Read-only raster of a single accepted PDF page. Same restricted parser,
+ * no links, scripts, external downloads, annotations or source paths. */
+export async function voicePageImage(bytes:Buffer,number:number):Promise<string|undefined> {
+  if(!Number.isInteger(number)||number<1||number>PDF_VERIFICATION_MAX_PAGES||bytes.length>12*1024*1024)return;
+  return withPdf(bytes,async(document,ctx)=>{
+    if(number>document.numPages)return;
+    const page=await document.getPage(number);
+    const size=page.getViewport({scale:1});
+    if(!(size.width>0&&size.height>0&&Number.isFinite(size.width+size.height)))return;
+    const viewport=page.getViewport({scale:Math.min(1500/size.width,1050/size.height,3)});
+    const factory=document.canvasFactory as {
+      create(w:number,h:number):{canvas:HTMLCanvasElement;context:CanvasRenderingContext2D};
+      destroy(c:unknown):void;
+    };
+    const target=factory.create(Math.ceil(viewport.width),Math.ceil(viewport.height));
+    try{
+      ctx.checkBudget();
+      await page.render({canvas:target.canvas,canvasContext:target.context,viewport,
+        annotationMode:ctx.disableAnnotations,background:'white'}).promise;
+      ctx.checkBudget();
+      const data=target.canvas.toDataURL('image/png');
+      if(data.startsWith('data:image/png;base64,')&&data.length<5_000_000)return data;
+    }finally{factory.destroy(target);page.cleanup()}
+  });
+}

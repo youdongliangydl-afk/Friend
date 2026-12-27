@@ -42,13 +42,13 @@ function BodyPage({ body, initial, select, previous }: {
   );
 }
 
-type PaneProps = { entry: ReaderEntry; card: ReceiptCard; readOnly: boolean; close: () => void;
+type PaneProps = { voiceBar?:React.ReactNode; entry: ReaderEntry; card: ReceiptCard; readOnly: boolean; close: () => void;
   onPreview: (file: ReaderEntry['file']) => void;
   returnToChat?: () => void;
   askAboutFile?: (file: NonNullable<ReaderEntry['file']>) => void;
 };
 
-function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat, askAboutFile }: PaneProps & { view: DeliveryView }) {
+function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat, askAboutFile, voiceBar }: PaneProps & { view: DeliveryView }) {
   const { body, documents, previous } = view;
   const file = entry.file;
   const first = entry.source ? documents.findIndex(d => d.role === 'source' && d.path === entry.source?.path &&
@@ -65,6 +65,20 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
   const [rework, setRework] = useState<Target>();
   const [sent, setSent] = useState(false);
   const doc = documents[at.index];
+  const [image,setImage]=useState<{version:string;page:number;data:string}>();
+  const withCall=!!voiceBar;
+  useEffect(()=>{
+    if(!withCall||!doc?.pageCount||doc.role!=='result'||!doc.version||audit)return;
+    let active=true;
+    const {reportId,runId,taskId}=entry;
+    const page=at.page,version=doc.version;
+    window.friendPi.deliveryView({reportId,taskId,runId,preview:{version,page}}).then(next=>{
+      const result=next.documents.find(d=>d.path===doc.path&&d.role==='result'&&d.version===version);
+      if(active&&result?.pageImage?.page===page&&result.pageImage.data.startsWith('data:image/png;base64,'))
+        setImage({version,page,data:result.pageImage.data});
+    }).catch(()=>{ /* The existing verified text reader remains available. */ });
+    return ()=>{active=false};
+  },[withCall,doc,at.page,entry,audit]);
   useLayoutEffect(() => {
     onPreview(doc?.role === 'result' ? { path: doc.path, version: doc.version } : undefined);
   }, [doc, onPreview]);
@@ -129,10 +143,15 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
       )}
       {!audit && doc && <DeliveryPageControls doc={doc} at={at} move={move} />}
       <div className="fr-page" key={JSON.stringify([audit, at.index, at.sheet, at.page, number])}>
+        {withCall&&!audit&&doc?.pageCount&&image?.version===doc.version&&image?.page===at.page&&
+          <img className="pv-pdf-page" src={image.data} alt={'简报第 '+at.page+' 页'}/>}
         {view.limitation && <p className="fr-warning">{view.limitation}</p>}
         {audit ? <DeliveryAudit documents={documents} number={number} focus={focus} search={value =>
           inspect(value, doc?.role === 'result' ? { path: doc.path, version: doc.version } : undefined)} locate={locate} /> :
-          doc ? <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous} /> :
+          doc ? withCall&&image?.version===doc.version&&image?.page===at.page ?
+            <details className="pv-extract"><summary>查看本页提取文字</summary>
+              <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous}/>
+            </details> : <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous} /> :
             body ? <BodyPage body={body} initial={selection} select={select} previous={previous?.body} /> :
               <p className="fr-empty">本版没有可读取的正文或文件。</p>}
       </div>
@@ -179,7 +198,9 @@ export function DeliveryPane(props: PaneProps) {
     const dialog = node.current!;
     const host = dialog.parentElement!;
     function fit() {
-      const narrow = host.getBoundingClientRect().width < 830;
+      // Keep the voice preview in the conversation column so the read-only
+      // workbench and its progress stay visible during page turns.
+      const narrow = host.getBoundingClientRect().width < (props.voiceBar ? 520 : 830);
       if (dialog.open && narrow === dialog.matches(':modal')) return;
       if (dialog.open) dialog.close();
       if (narrow) dialog.showModal();
@@ -189,7 +210,7 @@ export function DeliveryPane(props: PaneProps) {
     const observer = new ResizeObserver(fit);
     observer.observe(host);
     return () => { observer.disconnect(); dialog.close(); };
-  }, []);
+  }, [!!props.voiceBar]);
   useEffect(() => {
     let live = true;
     setFailed(false);
@@ -237,6 +258,7 @@ export function DeliveryPane(props: PaneProps) {
           </div>
         </>
       )}
+      {props.voiceBar}
     </dialog>
   );
 }

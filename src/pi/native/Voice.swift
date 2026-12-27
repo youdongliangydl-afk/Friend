@@ -85,7 +85,80 @@ private final class LineReader {
     }
 }
 
+/// Synthesize only into PCM. The call routes these buffers through the same
+/// VoiceProcessingIO graph as the microphone, providing its echo reference.
+/// There is no independent speaker or temporary speech file to orphan.
+private final class CallSpeech {
+    private var synthesizer: AVSpeechSynthesizer?
+    private var token = UUID()
+
+    func cancel() {
+        token = UUID()
+        synthesizer?.stopSpeaking(at: .immediate)
+        synthesizer = nil
+    }
+
+    func render(_ text: String, output: @escaping (AVAudioPCMBuffer?) -> Void) {
+        cancel()
+        let generation = token
+        let synth = AVSpeechSynthesizer()
+        synthesizer = synth
+        let utterance = AVSpeechUtterance(string: text)
+        let language = text.range(of: "\\p{Han}", options: .regularExpression) == nil ? "en-US" : "zh-CN"
+        utterance.voice = AVSpeechSynthesisVoice(language: language)
+        let format = AVAudioFormat(standardFormatWithSampleRate: targetSampleRate, channels: 1)!
+        var converter: AVAudioConverter?
+        synth.write(utterance) { [weak self] raw in
+            // AVFoundation owns raw only for this call. Copy before leaving it.
+            let copy = (raw as? AVAudioPCMBuffer).flatMap(VoiceRunner.copyBuffer)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.token == generation else { return }
+                guard let input = copy else {
+                    self.token = UUID()
+                    self.synthesizer = nil
+                    output(nil)
+                    return
+                }
+                if converter == nil { converter = AVAudioConverter(from: input.format, to: format) }
+                let count = ceil(Double(input.frameLength) * targetSampleRate / input.format.sampleRate)
+                guard let converter = converter, count.isFinite, count > 0, count < 16_000_000,
+                      let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count) + 1024) else {
+                    self.cancel()
+                    output(nil)
+                    return
+                }
+                var supplied = false
+                var error: NSError?
+                let status = converter.convert(to: pcm, error: &error) { _, result in
+                    if supplied {
+                        result.pointee = .noDataNow
+                        return nil
+                    }
+                    supplied = true
+                    result.pointee = .haveData
+                    return input
+                }
+                if status == .error || error != nil {
+                    self.cancel()
+                    output(nil)
+                } else if pcm.frameLength > 0 {
+                    output(pcm)
+                }
+            }
+        }
+    }
+}
+
 private final class VoiceRunner {
+    private let continuous = CommandLine.arguments.dropFirst().first == "continuous"
+    private let availableBuffers = DispatchSemaphore(value: 24)
+    private let speech = CallSpeech()
+    private var player: AVAudioPlayerNode?
+    private var announcement: Int?
+    private var pendingBuffers = 0
+    private var rendered = false
+    private var configurationObserver: NSObjectProtocol?
+
     private enum State { case idle, waitingPermission, listening, finishing, done }
 
     private var state: State = .idle
@@ -108,7 +181,7 @@ private final class VoiceRunner {
             printStatus()
             exit(0)
         }
-        guard command == "record" else { fail("未知命令") }
+        guard continuous || command == "record" else { fail("未知命令") }
         reader = LineReader(onLine: { [weak self] in self?.onLine($0) }, onEOF: { [weak self] in self?.onEOF() })
         requestPermission()
         dispatchMain()
@@ -143,6 +216,22 @@ private final class VoiceRunner {
         guard state == .waitingPermission else { return }
         let engine = AVAudioEngine()
         let input = engine.inputNode
+        if continuous {
+            // With no echo reference, retain captions but never play into an
+            // untreated microphone. Dictation does not touch the output graph.
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                if input.isVoiceProcessingEnabled,
+                   let format = AVAudioFormat(standardFormatWithSampleRate: targetSampleRate, channels: 1) {
+                    let node = AVAudioPlayerNode()
+                    engine.attach(node)
+                    engine.connect(node, to: engine.mainMixerNode, format: format)
+                    player = node
+                }
+            } catch {
+                player = nil
+            }
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
             finish(error: "未检测到可用的麦克风")
@@ -172,6 +261,16 @@ private final class VoiceRunner {
             return
         }
         state = .listening
+        if continuous {
+            configurationObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+            ) { [weak self] _ in
+                guard let self = self, self.state == .listening else { return }
+                self.finish(error: "音频设备已变更，请重新开始。")
+            }
+            writeStderr(player == nil ? "friend:ready:captions" : "friend:ready")
+            return
+        }
         let timer = DispatchWorkItem { [weak self] in
             guard let self = self, self.state == .listening else { return }
             self.finishWithAudio()
@@ -190,10 +289,18 @@ private final class VoiceRunner {
             }
             return
         }
-        audioQueue.async { [weak self] in self?.process(copy) }
+        if continuous && availableBuffers.wait(timeout: .now()) != .success {
+            reportAudioError("语音处理暂时跟不上，请重新开始。")
+            return
+        }
+        audioQueue.async { [weak self] in
+            guard let self = self else { return }
+            defer { if self.continuous { self.availableBuffers.signal() } }
+            self.process(copy)
+        }
     }
 
-    private static func copyBuffer(_ src: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    fileprivate static func copyBuffer(_ src: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         guard src.frameLength > 0,
               let copy = AVAudioPCMBuffer(pcmFormat: src.format, frameCapacity: src.frameLength) else {
             return nil
@@ -243,6 +350,10 @@ private final class VoiceRunner {
     private func appendOutput(_ buffer: AVAudioPCMBuffer) {
         let frames = Int(buffer.frameLength)
         guard frames > 0, let samples = buffer.int16ChannelData?.pointee else { return }
+        if continuous {
+            writeStdout(Data(bytes: samples, count: frames * MemoryLayout<Int16>.size))
+            return
+        }
         let existing = pcm.count / MemoryLayout<Int16>.size
         let remaining = maxSamplesPerChannel - existing
         guard remaining > 0 else { return }
@@ -277,13 +388,64 @@ private final class VoiceRunner {
         }
     }
 
+    private func stopSpeaking() {
+        guard continuous else { return }
+        announcement = nil
+        pendingBuffers = 0
+        rendered = false
+        player?.stop()
+        speech.cancel()
+    }
+
+    private func checkPlayback(_ id: Int) {
+        guard announcement == id, rendered, pendingBuffers == 0 else { return }
+        stopSpeaking()
+        writeStderr("friend:spoken:\(id)")
+    }
+
+    private func speak(_ line: String) {
+        let parts = line.split(separator: " ", maxSplits: 2)
+        guard continuous, state == .listening, parts.count == 3, parts[0] == "speak",
+              let id = Int(parts[1]), id > 0, parts[2].count <= 12_000,
+              let data = Data(base64Encoded: String(parts[2])),
+              let text = String(data: data, encoding: .utf8), !text.isEmpty else { return }
+        stopSpeaking()
+        guard let player = player, engine?.isRunning == true else {
+            writeStderr("friend:spoken:\(id)")
+            return
+        }
+        announcement = id
+        speech.render(text) { [weak self, weak player] buffer in
+            guard let self = self, let player = player,
+                  self.state == .listening, self.announcement == id else { return }
+            guard let buffer = buffer else {
+                self.rendered = true
+                self.checkPlayback(id)
+                return
+            }
+            self.pendingBuffers += 1
+            player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self = self, self.announcement == id else { return }
+                    self.pendingBuffers -= 1
+                    self.checkPlayback(id)
+                }
+            }
+            if !player.isPlaying {
+                player.play()
+                writeStderr("friend:speaking:\(id)")
+            }
+        }
+    }
+
     // MARK: - Lifecycle
 
     private func onLine(_ line: String) {
         switch line {
         case "stop": requestStop()
         case "cancel": abort()
-        default: break
+        case "silence" where continuous: stopSpeaking()
+        default: if continuous { speak(line) }
         }
     }
 
@@ -317,6 +479,11 @@ private final class VoiceRunner {
     }
 
     private func stopAudio() {
+        if let observer = configurationObserver {
+            NotificationCenter.default.removeObserver(observer)
+            configurationObserver = nil
+        }
+        stopSpeaking()
         durationTimer?.cancel()
         durationTimer = nil
         guard let engine = engine else { return }

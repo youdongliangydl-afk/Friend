@@ -5,6 +5,8 @@ import { widgetVector } from './widget-vector';
 import { widgetPNG } from './widget-png';
 import { computerUseBundleName, productName, profileDirectory, priorProduct } from './profile-location';
 import { recentChats } from './secretary-sources';
+import { PersonalVoiceService } from './personal-voice-service';
+import { ContinuousAudio } from './continuous-audio';
 import { DoroVoiceService, nativeWindow } from './doro-native';
 import { install } from 'undici';
 import {
@@ -130,6 +132,44 @@ const terminals = new PiTerminals(
   },
 );
 const doroVoice = new DoroVoiceService();
+// All microphone decisions originate in this trusted window. Raw audio and the
+// decoder never cross IPC. File receipt and project grants are checked again
+// when a complete turn is submitted.
+let screenLocked=false;
+const calls = new PersonalVoiceService({
+  allowed: owner => !closing && !quitWait && !screenLocked && !!win && !win.isDestroyed() && !win.webContents.isDestroyed() &&
+    win.isVisible() && !win.isMinimized() && !!coordinator && coordinator.assistantEnabled &&
+    owner===coordinator.manager.id && host.catalog.sessions.get(owner)?.kind==='assistant' &&
+    !host.catalog.get(owner).archived,
+  startAllowed: () => !!win?.isFocused(),
+  device: emit => {doroVoice.cancel();return new ContinuousAudio(emit)},
+  messages: owner=>{
+    const messages=host.view(owner).messages;
+    // The visible timeline intentionally strips the internal turn object.
+    // Restore only the exact owner's consumed entry binding in memory for TTS.
+    const lookup=host.catalog.db.prepare(`SELECT h.request_id FROM pi_input_handoffs h
+      JOIN commands c ON h.request_id=c.id AND h.sid=c.sid
+      WHERE h.sid=? AND h.entry_id=? AND h.request_id LIKE 'voice-%'
+      AND h.phase='received' AND c.state='consumed' LIMIT 2`);
+    return messages.map(m=>{
+      if(m.role!=='user'||!m.text.startsWith('【语音转写】'))return m;
+      const ids=lookup.all(owner,m.entryId??m.id);
+      return ids.length===1?{...m,personalTurn:{kind:'user' as const,requestId:String(ids[0].request_id)}}:m;
+    });
+  },
+  verify: (owner,ref)=>{
+    if(owner!==coordinator.manager.id)return false;
+    if(!ref.taskId&&!ref.matterId)return true;
+    const tasks=coordinator.manager.list().filter(t=>ref.taskId?t.id===ref.taskId:t.matterId===ref.matterId);
+    return !!tasks.length ? tasks.every(t=>coordinator.manager.desktopAssignmentReadable(t.id,t.sessionId)) :
+      !!ref.matterId&&coordinator.manager.listMatters().some(m=>m.id===ref.matterId);
+  },
+  send: turn=>{
+    coordinator.manager.voiceInput(turn);
+    suggestions.clear(turn.ownerId);
+  },
+  emit:event=>{if(!closing&&win&&!win.isDestroyed()&&!win.webContents.isDestroyed())win.webContents.send('pi:personalVoiceEvent',event)},
+});
 let win: BrowserWindow | undefined, host: PiHost, settings: ReturnType<typeof createPiSettings>;
 let closing = false,
   done = false,
@@ -180,6 +220,7 @@ function openFromMenu(target: 'assistant' | 'settings') {
   else navigate();
 }
 function changed(id?: string) {
+  if(calls.active)calls.changed(id);
   if (id && !closing && suggestions && host.catalog.sessions.has(id) && active(host.catalog.get(id)))
     suggestions.clear(id);
   if (!closing && presence && !presenceTimer) presenceTimer = setTimeout(refreshPresence, 180);
@@ -284,9 +325,13 @@ function show() {
       if (isMainFrame && !isSameDocument)
         void terminals.closeAll().catch(() => console.error('终端关闭失败'));
     });
-    win.on('hide', () => doroVoice.cancel());
+    const releaseVoice=()=>{calls.close();doroVoice.cancel()};
+    win.on('hide',releaseVoice);
+    win.on('minimize',releaseVoice);
+    win.webContents.on('render-process-gone',releaseVoice);
+    win.webContents.on('did-start-navigation',({isMainFrame,isSameDocument})=>{if(isMainFrame&&!isSameDocument)releaseVoice()});
     win.on('close', (e) => {
-      doroVoice.cancel();
+      releaseVoice();
       if (!closing) {
         e.preventDefault();
         win?.hide();
@@ -564,6 +609,7 @@ async function act(
     case 'chatSchedule':
       return coordinator.chats.act(a);
     case 'reset': {
+      calls.close();
       const pendingReset = coordinator.reset(a.assistantId);
       invalidateProjectFollowup();
       const id = await pendingReset;
@@ -898,8 +944,13 @@ function register() {
         a.ownerId === coordinator.manager.id && coordinator.assistantEnabled;
     });
   });
+  on('showMicrophonePrivacy', async()=>{
+    if(closing||screenLocked||!win?.isFocused()||!coordinator.assistantEnabled)return;
+    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+  });
+  on('personalVoice', (a: import('./personal-voice-contract').VoiceActionRequest) => calls.command(a));
   on('doroVoice', (a: import('./doro-mac-types').VoiceAction) =>
-    doroVoice.change(
+    calls.active ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
       a,
       () =>
         !closing &&
@@ -954,6 +1005,7 @@ function register() {
       coordinator.manager.secretary.cancel();
       if (a.action === 'halt') {
         coordinator.manager.stopMacDeliveries(a.ownerId);
+        calls.close();
         doroVoice.cancel();
       }
     }
@@ -1708,8 +1760,11 @@ async function setup() {
       host.curation?.settled(s);
     }
   });
+  powerMonitor.on('lock-screen',()=>{screenLocked=true;calls.close('锁屏已结束通话');doroVoice.cancel()});
+  powerMonitor.on('unlock-screen',()=>{screenLocked=false});
   powerMonitor.on('suspend', coordinator.suspend);
   powerMonitor.on('suspend', () => {
+    calls.close();
     doroVoice.cancel();
     coordinator.manager.mac.cancel();
   });
@@ -1742,6 +1797,7 @@ async function setup() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('before-quit', (event) => {
+    calls.close();
     if (done || (!host && !settings)) return;
     event.preventDefault();
     if (closing) return;

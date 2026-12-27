@@ -26,6 +26,7 @@ interface VadChunk {
 }
 
 interface Vad {
+  isDetected(): boolean;
   acceptWaveform(samples: Float32Array): void;
   flush(): void;
   isEmpty(): boolean;
@@ -122,38 +123,17 @@ function decodeChunk(recognizer: OfflineRecognizer, samples: Float32Array): stri
   return result && typeof result.text === 'string' ? result.text : '';
 }
 
-/**
- * 纯本地 SenseVoice 解码。
- * @param pcm 16kHz 单声道 16-bit LE PCM，最长 300 秒
- * @param assets 本地 model / tokens / vad 模型路径
- */
-export function transcribePCM(pcm: Buffer, assets: { model: string; tokens: string; vad: string }): string {
-  if (!Buffer.isBuffer(pcm)) {
-    throw new TypeError('pcm 必须为 Buffer');
-  }
-  if (pcm.length === 0) {
-    throw new RangeError('PCM 数据为空');
-  }
-  if (pcm.length % 2 !== 0) {
-    throw new RangeError('PCM 字节长度必须为偶数（16-bit LE）');
-  }
-  if (pcm.length > MAX_BYTES) {
-    throw new RangeError('PCM 时长超过 300 秒上限');
-  }
+type VoiceFiles = { model: string; tokens: string; vad: string };
 
-  const raw = new Float32Array(pcm.length / 2);
-  for (let i = 0; i < raw.length; i += 1) {
-    raw[i] = pcm.readInt16LE(i * 2) / 32768;
-  }
-
+function createModels(assets: VoiceFiles, continuous: boolean) {
   const sherpa = loadSherpa();
   const vad = new sherpa.Vad(
     {
       sileroVad: {
         model: assets.vad,
         threshold: 0.5,
-        minSilenceDuration: 0.45,
-        minSpeechDuration: 0.16,
+        minSilenceDuration: continuous ? 0.16 : 0.45,
+        minSpeechDuration: continuous ? 0.096 : 0.16,
         maxSpeechDuration: 18,
         windowSize: VAD_WINDOW,
       },
@@ -180,6 +160,55 @@ export function transcribePCM(pcm: Buffer, assets: { model: string; tokens: stri
     },
   });
 
+  return { vad, recognizer };
+}
+
+/** Reuse one recognizer and one Silero detector for the lifetime of the
+ * local worker. No PCM, transcription or recognizer is shared between calls. */
+export function openVoiceModels(assets: VoiceFiles) {
+  const { vad, recognizer } = createModels(assets, true);
+  return {
+    speech(samples: Float32Array) {
+      vad.acceptWaveform(samples);
+      const active = vad.isDetected();
+      // Segmentation belongs to the call endpoint. Never retain a duplicate
+      // VAD queue, particularly across a short silence in a self-correction.
+      while (!vad.isEmpty()) vad.pop();
+      return active;
+    },
+    decode(samples: Float32Array) {
+      const text = decodeChunk(recognizer, samples);
+      if (/<\|(?:nospeech|BGM|Applause|Laughter|Cry|Cough|Sneeze)\|>/iu.test(text) && !/<\|Speech\|>/iu.test(text)) return '';
+      return cleanText(text);
+    },
+  };
+}
+
+/**
+ * 纯本地 SenseVoice 解码。
+ * @param pcm 16kHz 单声道 16-bit LE PCM，最长 300 秒
+ * @param assets 本地 model / tokens / vad 模型路径
+ */
+export function transcribePCM(pcm: Buffer, assets: { model: string; tokens: string; vad: string }): string {
+  if (!Buffer.isBuffer(pcm)) {
+    throw new TypeError('pcm 必须为 Buffer');
+  }
+  if (pcm.length === 0) {
+    throw new RangeError('PCM 数据为空');
+  }
+  if (pcm.length % 2 !== 0) {
+    throw new RangeError('PCM 字节长度必须为偶数（16-bit LE）');
+  }
+  if (pcm.length > MAX_BYTES) {
+    throw new RangeError('PCM 时长超过 300 秒上限');
+  }
+
+  const raw = new Float32Array(pcm.length / 2);
+  for (let i = 0; i < raw.length; i += 1) {
+    raw[i] = pcm.readInt16LE(i * 2) / 32768;
+  }
+
+  const { vad, recognizer } = createModels(assets, false);
   let output = '';
   let prevEnd = 0;
 

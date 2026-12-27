@@ -1,5 +1,6 @@
 import { getVoiceAssets } from './voice-assets';
-import { transcribePCM } from './sensevoice';
+import { SpeechEndpoint } from './continuous-audio-endpoint';
+import { openVoiceModels, transcribePCM } from './sensevoice';
 async function recognize() {
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -14,7 +15,25 @@ async function recognize() {
   if (!text.trim()) throw Error('没有听清，请再说一次。');
   return { text: text.trim(), duration: bytes / 32000 };
 }
-recognize().then(
+async function continuous() {
+  const send = (event: object) => process.stdout.write(JSON.stringify(event) + '\n');
+  let ready = false;
+  try {
+    const models = openVoiceModels(await getVoiceAssets());
+    const endpoint = new SpeechEndpoint(models, send);
+    ready = true;
+    send({type:'ready'});
+    for await (const part of process.stdin) endpoint.accept(part);
+    endpoint.finish();
+    send({type:'end'});
+  } catch {
+    send({ type:'error', code:ready ? 'device' : 'assets' });
+    process.exitCode = 1;
+  }
+}
+
+if (process.argv[2] === '--continuous') void continuous();
+else recognize().then(
   (value) => process.stdout.write(JSON.stringify(value)),
   (e: unknown) => {
     const message =

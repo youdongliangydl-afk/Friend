@@ -19,6 +19,13 @@ const api: Bridge = {
   inboxChats: (arg) => invoke('inboxChats', arg),
   secretary: (arg) => invoke('secretary', arg),
   doroMac: (arg) => invoke('doroMac', arg),
+  showMicrophonePrivacy: () => invoke('showMicrophonePrivacy'),
+  personalVoice: (request) => invoke('personalVoice',request),
+  voiceEvent: (cb) => {
+    const listener=(_event:unknown,message:import('./personal-voice-contract').VoiceSignal)=>cb(message);
+    ipcRenderer.on('pi:personalVoiceEvent',listener);
+    return ()=>ipcRenderer.removeListener('pi:personalVoiceEvent',listener);
+  },
   doroVoice: (arg) => invoke('doroVoice', arg),
   spaceRecords: (arg) => invoke('spaceRecords', arg),
   inspectCapability: (id) => invoke('inspectCapability', id),

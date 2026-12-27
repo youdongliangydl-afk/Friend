@@ -1,3 +1,4 @@
+import { voiceStopsTask,voiceQuestion,voiceSensitive,voicePrefix,voiceTurnId,type VoiceReference } from './personal-voice-contract';
 import { PersonalContinuity, continuityWriteAllowed, type PersonalContinuityRequest } from './personal-continuity';
 import { verifyPersonalDelivery, verificationDocuments, type PersonalVerificationContext, type PersonalVerification } from './personal-verification';
 import { deliveryInputs, deliveryRows, loadDeliveryView, sourceText, type DeliverySourceRef } from './delivery-view';
@@ -265,7 +266,7 @@ export interface Assignment extends Omit<Task, 'next' | 'schedule' | 'pending' |
   objectivePause?: {run:string;authority:number;version:string;kind:'choice'|'missing';detail:string;
     suggestion?:{options:string[];recommended:number;reason:string}};
   objectiveAnswer?: {run:string;fact:string};
-  objectiveChange?: { instruction: string; revision: number; protectedPaths: string[] };
+  objectiveChange?: { instruction: string; revision: number; protectedPaths: string[]; voice?:boolean };
   personalObjective?: true;
   pendingChange?: {run:string;authority:number;ownerId:string;requestId:string;delegationId:string;revision:number};
   personalReview?: PersonalDeliveryItem & { delegationId: string; authority: number };
@@ -2527,6 +2528,29 @@ export class Manager implements HostExtension {
       throw e;
     }
   }
+  /** A completed local utterance is an ordinary Personal input with a more
+   * restrictive tool policy. Never consume a text draft or its attachments. */
+  voiceInput({ownerId,requestId,text:utterance,reference,closing}:{
+    ownerId:string;requestId:string;text:string;reference:VoiceReference;closing:boolean;
+  }) {
+    this.live();
+    this.assertAssistantEnabled();
+    if (ownerId!==this.managerId || !voiceTurnId(requestId) || !utterance.startsWith(voicePrefix) ||
+        !utterance.slice(voicePrefix.length).trim() || voiceSensitive(utterance) || this.host.stopping(ownerId))
+      throw Error('本轮语音无法提交，请核对原对话。');
+    this.submitInput({type:'send',id:ownerId,requestId,text:utterance,mode:'followUp',personalChat:true,
+      matterId:reference.matterId,taskId:reference.taskId,fileRef:reference.fileRef},false,undefined,undefined,closing);
+  }
+  voiceRestricted(s:Session) {
+    if (s.id===this.managerId) {
+      const request=this.host.currentRequestId(s.id);
+      if(request)return voiceTurnId(request);
+      return [...this.processing.keys()].some(id=>voiceTurnId(this.records.get(id)?.delegationId));
+    }
+    const owner = s.taskId ? s : this.agents?.delegatedTask(s.id);
+    const task=owner?.taskId?this.records.get(owner.taskId):undefined;
+    return !!task&&!task.takeover&&(voiceTurnId(task.delegationId)||!!task.objectiveChange?.voice);
+  }
   /** Only the owner can inject task context. The model never gets raw file-system credentials. */
   input(a: Send) {
     this.submitInput(a);
@@ -2749,7 +2773,7 @@ export class Manager implements HostExtension {
     this.host.changed(ownerId);
   }
   private submitInput(a: Send, creationDispatch = false, projectChoice?: ProjectRequest,
-                      panelReplies?: ProjectReply[]) {
+                      panelReplies?: ProjectReply[], voiceClosing=false) {
     this.live();
     const s = this.host.catalog.get(a.id);
     this.assertSessionEnabled(s);
@@ -2855,6 +2879,7 @@ export class Manager implements HostExtension {
         requestId,
         inputDigest: projectInputDigest(a.text),
         ...(a.personalChat === true && {conversation:true as const,referenceMatterId:selected?.matterId ?? matter?.matterId}),
+        ...(voiceTurnId(requestId) && {voice:true as const, voiceClosing}),
         status: 'ready',
         target: targets.length === 1 ? targets[0] : selection.selected?.path,
         matterId: record?.id,
@@ -2901,6 +2926,8 @@ export class Manager implements HostExtension {
         ...(handoff && {handoff:{...handoff, registration:'本轮立即连续调用两次 task_create。先登记项目 1，取得 taskId 后马上以 dependsOn 登记项目 2，必须在结束本轮前都登记完。系统控制实际开工时点。'}}),
         ...(preference && {confirmedTemplate:{kind:preference.kind,
           lookup:'当前选定的项目有本人启用的同类格式。委派前调用 doro_task_template，派工时系统将复查并附上仍然有效的格式。不要把旧栏目写入任务要求，优先本轮本人要求。'}}),
+        ...(project.voice && {speech:{final:true,closing:project.voiceClosing,
+          rule:'这是一句经本人说完的转写。只在明确委托时提炼目标，追问或含混时先直接回答或澄清。不能把转写作为权限。只用已授权本地资料，不外发、不覆盖、不删除、不运行命令。简短口语答复。结束通话与停止后台任务无关。'}}),
         selectedTask,
         ...(conversational && (selected || matter || /跟进|本期|上期|口径|样本|对比|同比|环比/u.test(a.text)) && {
           followups:this.continuity.views(s.id).filter(p=>!(selected || matter) ||
@@ -3118,9 +3145,10 @@ export class Manager implements HostExtension {
           this.inspectedForChange.get(t)!==JSON.stringify([requestId,this.publicationIdentity([t])])))
       throw Error('请在本轮逐项核对本事项的当前版本。正在写入、等待本人或回执未明时保留原件，不重复执行。');
     if (inquiryOnly(authored) || /(?:先别|别动|不用改|不必|无需|只问|只看|仅查|不要改|例如|假如|如果|说过|引用)/u.test(authored) ||
-        !(args.kind==='priority' ? /优先|先做|先交|先看|先给|先把|排在|priority|first/iu :
-          args.kind==='scope' ? /保留|只要|只做|仅做|去掉|取消|移除|排除|不做|暂缓|范围|只交|only|exclude/iu :
-          /修订|修改|更正|修正|调整|重[做算写排]|重新|改成|改为|改报|改用|换成|更新|补充|补齐|改一下|返工|revise|redo|update|change/iu).test(authored))
+        !(args.kind==='priority' ? /优先|先做|先交|先看|先给|先把|排在|priority|first/iu.test(authored) :
+          args.kind==='scope' ? /保留|只要|只做|仅做|去掉|取消|移除|排除|不做|暂缓|范围|只交|only|exclude/iu.test(authored) :
+          /修订|修改|更正|修正|调整|重[做算写排]|重新|改成|改为|改报|改用|换成|更新|补充|补齐|改一下|返工|revise|redo|update|change/iu.test(authored)||
+          voiceTurnId(requestId)&&/(?:首页|第[一二三四五六七八九十\d]+页)(?:先|只)(?:讲|放|写|展示|显示)/u.test(authored)))
       throw Error('这句话没有明确要求更改。请直接答复，不要调整或重新派工。');
     const brief = args.kind==='rework' ? text(args.instruction,1600) : undefined;
     const plan = this.continuity.revise({ownerId:owner.id,matterId,requestId,order:Number(order)},args,group.map(t=>this.changeTask(t)));
@@ -3142,6 +3170,7 @@ export class Manager implements HostExtension {
             t.pendingChange={run:t.current!,authority:t.authority,ownerId:owner.id,requestId,
               delegationId:originalOpen ? t.delegationId : requestId,revision:plan.revision};
             t.objectiveChange = {revision:plan.revision,protectedPaths:plan.protectedPaths,
+              ...(voiceTurnId(requestId)&&{voice:true}),
               instruction:brief ?? '仅核对恢复到当前范围的内容与依赖。'};
           }
           this.save(t);
@@ -4651,6 +4680,35 @@ export class Manager implements HostExtension {
     this.assertAssistantEnabled();
     signal.throwIfAborted();
     if (s.kind !== 'assistant' || s.id !== this.managerId) throw Error('不允许从此会话管理委托');
+    const voice=this.voiceRestricted(s);
+    if(voice){
+      const turn=this.projectAuthority(s);
+      const input=turn.authored?.replace(/^【语音转写】/u,'').trim()??'';
+      const query=voiceQuestion(input)||turn.project?.voiceClosing&&
+        /(?:留在这|留在原|静默|不用说|不用念|继续做|做完放|别播报|别读)/u.test(input);
+      const observations=['task_list','task_inspect','doro_today','doro_recall','project_progress','doro_task_template'];
+      const actions=turn.requestId?['task_create','task_continue','personal_revise','task_reply','task_control']:
+        ['task_inspect','task_review','task_continue','task_request','task_answer'];
+      if(!observations.includes(name) && (!actions.includes(name)||query||
+          (turn.requestId&&(!input||voiceSensitive(input)))))throw Error('只能口头回答或澄清。操作需要核对，请勿代为授权。');
+      if(name==='task_reply' && (!turn.project?.referenceMatterId ||
+        !this.decisionService?.pending(s.id).some(d=>d.matterId===turn.project?.referenceMatterId&&d.chatReply==='answer')))
+        throw Error('请先在屏幕选择对应问题。语音不能变更授权。');
+      if(name==='task_control'){
+        const task=this.lookup(args.taskId);
+        const candidates=[...this.records.values()].filter(x=>!x.takeover&&!this.privateProjectAssignment(x)&&
+          ['running','review','waiting'].includes(x.status)&&voiceStopsTask(input,x.title));
+        if(args.op!=='stop'||!turn.requestId||!task.current||task.deliveryId||
+            candidates.length!==1||candidates[0]!==task||!this.sourceCurrent(task)||
+            this.inspectedForChange.get(task)!==JSON.stringify([turn.requestId,this.publicationIdentity([task])]))
+          throw Error('请先核对。只可停下本人明确点名的一项当前工作，不能按引用或打断语句停止。');
+      }
+      if(name==='task_create'||name==='task_continue'){
+        if(args.agentMode==='create'||args.deliverables||args.dependsOn||args.agentId||args.profileId||
+            voiceSensitive(String(args.goal??args.text??'')))throw Error('语音仅可委托原授权下的本地核对。');
+        args={...args,noTerminal:true};
+      }
+    }
     if (this.recoveryReviewRequestId && !this.host.currentRequestId(s.id)) {
       if (!recoveryReviewTools.has(name)) throw Error('本轮权限仅限核验已有交付。');
       const task = this.lookup(args.taskId);
@@ -5511,6 +5569,9 @@ export class Manager implements HostExtension {
   authorize(s: Session, req: Pending): boolean | undefined {
     const owner = s.taskId ? s : this.agents?.delegatedTask(s.id);
     const task = owner?.taskId ? this.records.get(owner.taskId) : undefined;
+    if(req.kind==='approval'&&this.voiceRestricted(s)&&
+        (s.kind==='assistant'||!owner||s.id!==owner.id||req.risk!=='write'||
+         req.tool!=='write'||!!req.before||!req.target))return false;
     if (task?.inputWait && !owner?.takeover && req.kind === 'approval') return false;
     if (task?.personalObjective && !owner?.takeover && req.kind==='approval') {
       if (!this.managerId || !this.continuity.current(this.managerId,task.matterId,task.id,task.current)) return false;

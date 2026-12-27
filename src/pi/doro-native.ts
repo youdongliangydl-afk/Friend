@@ -172,10 +172,12 @@ function collectPCM(child: ChildProcessWithoutNullStreams, signal: AbortSignal):
   });
 }
 
-export async function recognizeVoice(pcm: Buffer, signal: AbortSignal) {
-  signal.throwIfAborted();
-  if (!pcm.length || pcm.length % 2 || pcm.length > 9600000) throw Error('录音格式或时长无效。');
-  const decoder = spawn(process.execPath, [join(base, 'voice-worker.mjs')], {
+export function openContinuousVoice() {
+  return helper('voice', ['continuous']);
+}
+
+export function openVoiceDecoder(continuous = false) {
+  return spawn(process.execPath, [join(base, 'voice-worker.mjs'), ...(continuous ? ['--continuous'] : [])], {
     stdio: 'pipe',
     shell: false,
     env: {
@@ -185,6 +187,12 @@ export async function recognizeVoice(pcm: Buffer, signal: AbortSignal) {
       TMPDIR: process.env.TMPDIR,
     },
   });
+}
+
+export async function recognizeVoice(pcm: Buffer, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!pcm.length || pcm.length % 2 || pcm.length > 9600000) throw Error('录音格式或时长无效。');
+  const decoder = openVoiceDecoder();
   const result = reply(decoder, signal, 120000);
   decoder.stdin.end(pcm);
   return result;

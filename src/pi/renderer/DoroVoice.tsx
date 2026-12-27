@@ -304,6 +304,7 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
           <rect x="8.25" y="2.75" width="7.5" height="12.5" rx="3.75" />
           <path d="M5.75 11.25v.5a6.25 6.25 0 0 0 12.5 0v-.5M12 18v3.25M8.75 21.25h6.5" />
         </svg>
+        <span className="pv-dictate-label">听写</span>
       </button>
     </div>
   );

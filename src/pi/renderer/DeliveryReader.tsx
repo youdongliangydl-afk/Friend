@@ -14,9 +14,12 @@ import {
 import { DeliveryPane } from './DeliveryPane';
 import { PersonalReceiptContext, ReportSources } from './PersonalDeliveryReceipt';
 import type { PersonalDeliveryReport } from '../personal-delivery';
+import { voiceDocument } from './voice-navigation';
+import type { VoiceNavigation, VoiceReference } from '../personal-voice-contract';
 import { evidenceEntry } from './verification-evidence';
 
 export type DeliveryReaderHandle = {
+  voiceNavigate:(target:VoiceNavigation,reference:VoiceReference,valid:()=>boolean)=>Promise<'opened'|'invalid'|'ambiguous'|'missing'>;
   onFile: (task: Task, file: TaskFile, reportId?: string) => boolean;
   close: () => void;
 };
@@ -29,12 +32,19 @@ type Reader = {
 const Reading = createContext<Reader | undefined>(undefined);
 
 /** One reader per main chat, outside its scrolling message list. Dropping a receipt also drops its reader. */
-export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, onAskVersion }: {
+export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, onAskVersion, voiceBar, onVoiceFile }: {
+  voiceBar?:ReactNode;
+  onVoiceFile?:(entry?:ReaderEntry)=>void;
   reports?: Reports; readOnly: boolean; children: ReactNode;
   readerRef?: Ref<DeliveryReaderHandle>; onAsk?: () => void;
   onAskVersion?: (task: Task, file: TaskFile, reportId: string) => boolean;
 }) {
   const [active, setActive] = useState<ReaderEntry>();
+  const liveReports=useRef(reports);
+  const notify=useRef(onVoiceFile);
+  notify.current=onVoiceFile;
+  liveReports.current=reports;
+  useLayoutEffect(()=>{notify.current?.(active);return ()=>notify.current?.(undefined)},[active]);
   // Opening a receipt determines its authority. Navigating within that already-bound
   // receipt changes only the highlight in the message list.
   const [preview, setPreview] = useState<ReaderEntry['file']>();
@@ -66,10 +76,23 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, 
       reader.open(entry, document.activeElement instanceof HTMLElement ? document.activeElement : null);
       return true;
     },
-    close: () => setActive(undefined),
+    async voiceNavigate(target,reference,valid) {
+      if(!reader||!valid())return 'missing';
+      if(target.kind==='back'){sequence.current++;setActive(undefined);return 'opened'}
+      const prior=sequence.current;
+      const pin=active && {...active,file:preview??active.file};
+      try{
+        const entry=await voiceDocument(target,reader.reports,reference,pin,request=>window.friendPi.deliveryView(request));
+        if(typeof entry==='string')return entry;
+        if(!valid()||prior!==sequence.current||!resolveReceipt(entry,liveReports.current))return 'missing';
+        reader.open(entry,document.activeElement instanceof HTMLElement?document.activeElement:null);
+        return 'opened';
+      }catch{return 'missing'}
+    },
+    close: () => {sequence.current++;setActive(undefined)},
   }));
   const close = (focusChat = false) => {
-    const opened = sequence.current;
+    const opened = ++sequence.current;
     const trigger = origin.current;
     setActive(undefined);
     requestAnimationFrame(() => {
@@ -82,7 +105,7 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, 
     <Reading.Provider value={reader}>
       <PersonalReceiptContext.Provider value={!!reader}>{children}</PersonalReceiptContext.Provider>
       {active && receipt && (
-        <DeliveryPane key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly
+        <DeliveryPane voiceBar={voiceBar} key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly
           askAboutFile={readOnly || !onAskVersion ? undefined : file => {
             const card = resolveReceipt({ ...active, file }, reports);
             const exact = card?.files.find(saved => saved.path === file.path && saved.version === file.version &&

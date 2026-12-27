@@ -1,6 +1,7 @@
 import type { DraftNotice } from './draft-buffer';
 import { toolName } from '../tool-labels';
 import { GoalPanel } from './GoalPanel';
+import { VoiceBar,VoiceButton,type CallModel } from './PersonalVoice';
 import { DoroVoice } from './DoroVoice';
 import { ModelPicker } from './ModelPicker';
 import { canPreview, UserText } from './UserText';
@@ -84,6 +85,7 @@ type Props = {
   onNewProject?: (workspace?: string) => void;
   tracking?: { label: string; attention: boolean; open: () => void };
   personalMain?: boolean;
+  personalCall?:CallModel;
   personalStatus?: React.ReactNode;
   replyMode?: 'answer' | 'file' | 'unavailable';
   taskReference?: {
@@ -131,6 +133,7 @@ export function Composer({
   onNewProject,
   tracking,
   personalMain,
+  personalCall,
   personalStatus,
   replyMode,
   taskReference,
@@ -1245,6 +1248,7 @@ export function Composer({
   return (
     <div className="pi-compose-wrap" ref={composeRoot}>
       {personalStatus}
+      {personalCall&&<VoiceBar call={personalCall}/>}
       {excerpt && (
         <ConversationExcerpt
           sourceId={excerpt.sourceId}
@@ -2249,7 +2253,7 @@ export function Composer({
                 )}
               </div>
             )}
-            {session.kind === 'assistant' && !session.archived && (
+            {session.kind === 'assistant' && !session.archived && !personalCall?.active && (
               <DoroVoice
                 key={'voice-' + session.id}
                 ownerId={session.id}
@@ -2269,6 +2273,7 @@ export function Composer({
                 }}
               />
             )}
+            {personalCall&&<VoiceButton call={personalCall} disabled={!!processing||submitting||!!queueEditing||dictating}/>}
             {showStop ? (
               <button
                 type="button"

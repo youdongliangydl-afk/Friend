@@ -148,6 +148,8 @@ export class MatterReplies {
     if (index === undefined || !Number.isSafeInteger(index) || !grant.pending[index] || grant.used.has(index))
       throw Error('没有匹配的待办，或本轮已处理，请勿重复提交。');
     const row = grant.pending[index];
+    if(request.startsWith('voice-')&&(row.chatReply!=='answer'||supply))
+      throw Error('语音不能授予访问权限或提交文件。');
     const key = decisionKey(owner,row.id);
     let response:PersonalDecisionResponse;
     if (supply) {

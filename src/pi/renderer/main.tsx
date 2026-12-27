@@ -1,3 +1,4 @@
+import { usePersonalVoice,VoiceBar } from './PersonalVoice';
 import { attachmentProject, mergeDraftPaths } from './mention-options';
 import { FriendMark } from './FriendMark';
 import { restoreBrandPreferences } from './brand-storage';
@@ -2192,6 +2193,27 @@ function App() {
     () => personalMessages && reportTasks ? reportCards(personalMessages, reportTasks) : undefined,
     [personalMessages, reportTasks],
   );
+  const voiceOwner=mode==='personal' && ownerId && selected?.id===ownerId && !selected.archived &&
+    !settingsOpen && !connectionOpen && !inAssistantProject && prefs.assistantEnabled ? ownerId : undefined;
+  const voiceRef=replying.active?replyReference(replying.active):voiceOwner?taskRefs[voiceOwner]:undefined;
+  const personalCall=usePersonalVoice({
+    owner:voiceOwner,scopeKey:voiceRef,reader:deliveryReader,
+    scope:()=>{
+      if(!voiceOwner||modeRef.current!=='personal'||selectedRef.current!==voiceOwner)
+        throw Error('请返回主对话。');
+      const {matterId,taskId,fileRef}=personalSendContext(scopeSnapshot(rawSnapshotRef.current,'personal'),voiceOwner,voiceRef);
+      return {matterId,taskId,fileRef};
+    },
+    toDraft:text=>{
+      if(!voiceOwner||modeRef.current!=='personal'||selectedRef.current!==voiceOwner||
+          replying.live.current||draftValues.current[voiceOwner]?.trim()||attachments[voiceOwner]?.length||
+          draftBuffers.current.get(voiceOwner)?.restoring||quotesLive.current[voiceOwner])return false;
+      deliveryReader.current?.close();
+      updateDraft(voiceOwner,text);
+      focusPersonalDraft();
+      return true;
+    },settings:()=>openSettings(),
+  });
   const activeReport = reportLocation && reportLocation.modeToken === modeToken.current &&
     mode === 'personal' && reportLocation.owner === ownerId && selectedId === ownerId &&
     matterIndex.byKey.has(reportLocation.key) && reports?.get(reportLocation.id)?.some(card =>
@@ -2488,6 +2510,8 @@ function App() {
         )}
         <DeliveryReader reports={mainPersonal ? reports : undefined}
           readerRef={mainPersonal ? deliveryReader : undefined}
+          voiceBar={mainPersonal && personalCall.active ? <VoiceBar call={personalCall} floating/> : undefined}
+          onVoiceFile={mainPersonal?personalCall.setReader:undefined}
           onAsk={mainPersonal ? focusPersonalDraft : undefined}
           onAskVersion={mainPersonal && !reply ? (task, file, reportId) => {
             const reference = draftDelivery(task.id, file);
@@ -2689,6 +2713,7 @@ function App() {
             side={side}
             view={current}
             personalMain={mainPersonal}
+            personalCall={mainPersonal&&voiceOwner?personalCall:undefined}
             personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
               {!!snapshot!.continuity?.length && (!reply || !!followupId) && (
                 <PersonalFollowups ownerId={id} plans={snapshot!.continuity}
@@ -3033,6 +3058,9 @@ function App() {
               >
                 {selected?.kind === 'assistant' ? '个人助理' : selected?.title || 'Friend'}
               </span>
+              {personalMode&&personalCall.active&&<span className="pv-live-badge">
+                {['muted','offline','reconnect','ending'].includes(personalCall.state!.mode)?'麦克风已关':'语音通话中'}
+              </span>}
               {selected?.kind === 'chat' &&
                 !selected.taskId &&
                 !selected.isChild &&

@@ -102,6 +102,8 @@ export class Coordinator {
       personalDelivery: (s, messages, userText) => this.manager.projectMacDelivery(s.id, messages, userText),
       call: (s, name, args, signal, revision, callId) => {
         this.assertSessionEnabled(s);
+        if(this.manager.voiceRestricted(s)&&s.kind!=='assistant')throw Error('语音委托不允许转交或调用额外设备。');
+        if(this.manager.voiceRestricted(s)&&name.startsWith('browser_'))throw Error('语音委托不能操作浏览器。');
         if (name === 'delivery_progress') return Promise.resolve(this.manager.deliveryProgress(s, args, signal));
         if (this.manager.coordinated(s) && !jobNames.has(name))
           throw Error('此交付仅允许使用当前项目内的工具，不能转移授权或操作电脑。');
