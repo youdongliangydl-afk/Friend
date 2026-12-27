@@ -76,7 +76,11 @@ export function usePersonalVoice(opts:Options) {
           if(e.mode==='muted'||e.mode==='offline'||e.mode==='ending'){pendingNav.current='';level.current=0}
           if(e.mode==='ended'||e.mode==='error'){current.current=undefined;pendingNav.current='';setManual('');setFocus(false);level.current=0}
           break;
-        case 'manual': setManual(e.text??'');setFocus(false);break;
+        case 'manual':
+          setManual(e.text ?? '');
+          if (!e.text) { retryText(''); pendingNav.current = ''; }
+          setFocus(false);
+          break;
         case 'accepted':break;
         case 'navigate':{
           pendingNav.current=e.ticket;
@@ -153,6 +157,7 @@ export function usePersonalVoice(opts:Options) {
     }
   }
   return {state,active,manual,focus,error,notice,retry,level,seconds,call,draft,
+    revealChat() { latest.current.reader.current?.close(); setFocus(false); },
     setFocus: (value: boolean) => {
       if (value && reader) latest.current.reader.current?.close();
       setFocus(value);
@@ -221,6 +226,12 @@ export function VoiceButton({call,disabled}:{call:CallModel;disabled:boolean}){
   return !call.active?<button className="pv-dial" type="button" aria-label="语音通话" title="持续交流，听写草稿不会随通话发送" disabled={disabled} onClick={call.start}><Glyph icon="wave"/><span>语音通话</span></button>:null;
 }
 export function VoiceBar({call,floating=false}:{call:CallModel;floating?:boolean}){
+  return <>
+    {!floating && !call.focus && !call.reader && <div data-freefall-dock="" />}
+    <VoiceContent call={call} floating={floating}/>
+  </>;
+}
+function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
   const {state,manual,active,error}=call;
   if(!floating&&call.reader&&active)return null;
   const big=call.focus&&!floating;
@@ -246,6 +257,7 @@ export function VoiceBar({call,floating=false}:{call:CallModel;floating?:boolean
     </div>
   );
   return <section className={'pv-bar'+(big?' pv-focus':'')+(floating?' pv-float':'')} data-voice={state.mode} aria-label="持续语音">
+    {big && <div data-freefall-focus="" />}
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
       <strong>{state.label}</strong><time>{timeLabel(call.seconds)}</time>

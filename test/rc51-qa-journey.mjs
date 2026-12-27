@@ -215,6 +215,7 @@ async function journey(q){
     if(await attachment().isVisible())await visible('.pi-chip-close').first().click();
     await choose();await send(follow,'春茶是 29');
     const end=await capture('21b-followup');
+    if(process.argv.includes('--measure-personal'))await (await import('./personal-focus-measure.mjs')).measurePersonal(q,'P05-detail');
     check('21 追问只读，引用与版本不变',end.reports.length===1&&end.stored===1&&end.messages.filter(m=>m.role==='user').at(-1).ref===actualMatter&&JSON.stringify(end.effects)===JSON.stringify(reopen.effects)&&JSON.stringify(end.tasks)===JSON.stringify(reopen.tasks)&&q.proof.events.at(-1).response==='answer'&&readFileSync(pathOf(q,output),'utf8')===raw);
     await attempt('20 撤销项目读取',()=>checkRevoke(q));
   }finally{hold.resolve()}

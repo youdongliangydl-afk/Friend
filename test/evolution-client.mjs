@@ -129,12 +129,14 @@ await run(choice?'evolution-choice':'evolution-complete',model,async q=>{
     one.verification.evidence.length===2&&one.verification.limitations.length===1&&!!one.verification.nextStep,one.verification);
   check('用户只面对主助理，隐式执行无直投',ids.length===2&&new Set(ids).size===2&&q.proof.events.filter(e=>e.role==='work').length===2);
   await capture('first-report');
+  if(process.argv.includes('--measure-personal'))await (await import('./personal-focus-measure.mjs')).measurePersonal(q,'P04-summary');
   const materials=visible('.pa-materials > summary').first();
   await materials.waitFor();
   check('同一份汇报下的多份正文默认折叠',await visible('.pa-materials[open]').count()===0);
   await materials.click();
   await wait(async()=>await visible('.pa-materials[open]').count()===1,'evidence available');
   await shot('expanded-evidence');
+  if(process.argv.includes('--measure-personal'))await (await import('./personal-focus-measure.mjs')).measurePersonal(q,'P04-open');
   await materials.click();
   if(!choice){
     await send(follow,'确认后');

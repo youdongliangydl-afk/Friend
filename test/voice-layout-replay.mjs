@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {parseArgs} from 'node:util';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
+import {injectTestAudio, injectTestWindow} from './personal-focus-fixture.mjs';
 import {brief, ledger as input} from './voice-layout-sample.mjs';
 import {repo, isolatedApp, fixture, tool, lastUser, toolNames, toolText} from './pi-desktop-fixture.mjs';
 
@@ -28,25 +29,7 @@ fs.symlinkSync(join(repo,'node_modules'),join(temp,'node_modules'),'dir');
 // renderer, preload, storage, permission gates, voice service and workers run.
 let main=fs.readFileSync(entry,'utf8');
 const patch=(x,y)=>{assert.equal(main.split(x).length,2,x);main=main.replace(x,y)};
-patch('var calls = new PersonalVoiceService({',`
-if(process.env.FRIEND_ISOLATED_TEST!=='1'||!process.argv.includes('--friend-hidden-test'))throw Error('isolated test only');
-globalThis.voiceFixture={tts:[],count:0,stops:0,closed:0};
-doroVoice.change=async()=>{throw Error("dictation not available")};
-var calls = new PersonalVoiceService({`);
-patch('win.isVisible() && !win.isMinimized() && !!coordinator && coordinator.assistantEnabled && owner === coordinator.manager.id','!win.isVisible() && !!coordinator && coordinator.assistantEnabled && owner === coordinator.manager.id');
-patch('startAllowed: () => !!win?.isFocused(),','startAllowed: () => !win?.isVisible(),');
-patch('return new ContinuousAudio(emit2);',`
-const mock=globalThis.voiceFixture;
-mock.count++;
-mock.offer=(e)=>{if(e.type==='speech')mock.device.stopSpeaking();emit2(e)};
-let playing=false;
-return mock.device={
- start:async()=>{},
- close(){playing=false;mock.closed++},finish:async()=>{},mute(){this.stopSpeaking()},resume:async()=>{},
- stopSpeaking(){if(playing){mock.stops++;playing=false;emit2({type:'speaking',active:false})}},
- speak(text){mock.tts.push(text);playing=true;emit2({type:'speaking',active:true})}
-};`);
-assert.ok(!main.includes('return new ContinuousAudio('));
+main=injectTestWindow(injectTestAudio(main));
 // Hold the first completed page read until the loading frame is captured.
 // Both checks of the active desk and the original response remain intact.
 const delivery = main.match(/const \w+ = await coordinator\.manager\.deliveryView\((\w+)\);/);
@@ -57,7 +40,8 @@ if (${delivery[1]}.preview?.page===2 && !globalThis.voiceFixture.readGate) {
   await Promise.race([gate.promise,new Promise(resolve=>setTimeout(resolve,10000))]);
 }`);
 fs.writeFileSync(entry,main);
-const proof={baseline:!!values.baseline, isolated:true,realMicrophone:false,realModel:false,main:sha(asset('main.cjs')),copy:sha(entry),
+const {productName,commit}=JSON.parse(fs.readFileSync(asset('build-info.json'),'utf8'));
+const proof={productName,commit,deviceStub:true,packaged:false,baseline:!!values.baseline, isolated:true,realMicrophone:false,realModel:false,main:sha(asset('main.cjs')),copy:sha(entry),
   replay:sha(import.meta.filename),sample:sha(join(repo,'test/voice-layout-sample.mjs')),
   renderer:sha(asset('renderer.js')),css:sha(asset('renderer.css')),preload:sha(asset('preload.cjs')),checks:[],events:[],errors:[],screens:[]};
 const assets=fs.readdirSync(source).filter(n=>/\.(?:m?js|css|html|cjs)$/.test(n));
@@ -108,7 +92,7 @@ const endpoint=await fixture(async(body,n)=>{
  if(name)return '好，只看净成交。我去核对订单和反馈。';
  throw Error('Unexpected turn in the voice fixture');
 });
-const client=await isolatedApp(endpoint,undefined,{hidden:true});
+const client=await isolatedApp(endpoint,undefined,{hidden:true,profileName:productName});
 let page,app,owner;
 const state=()=>page.evaluate(id=>window.friendPi.view(id),owner);
 const snapshot=()=>page.evaluate(()=>window.friendPi.snapshot());
@@ -130,7 +114,18 @@ const snap=async(label,delay=200)=>{
      return [k,{x:r.x,y:r.y,w:r.width,h:r.height,overflow:el.scrollWidth-el.clientWidth,scroll:el.scrollHeight-el.clientHeight}];
    }));
    const {appearancePeriod,appearanceStyle}=document.documentElement.dataset;
-   return {width:innerWidth,height:innerHeight,period:appearancePeriod,style:appearanceStyle,
+   const paper=document.querySelector('.fr-reader[open] .fr-page'), rows=Array.from(paper?.querySelectorAll('.fr-grid tbody tr')??[]);
+   const last=rows.at(-1),cell=last?.querySelector('td');
+   const table=last&&cell?{
+     rowCount:rows.length, rowHeight:last.getBoundingClientRect().height,
+     fontSize:getComputedStyle(cell).fontSize,lastBottom:last.getBoundingClientRect().bottom,
+     bottom:paper.getBoundingClientRect().bottom, firstVisible:rows.findIndex(r=>r.getBoundingClientRect().top>=paper.getBoundingClientRect().top),
+     visible:rows.filter(r=>r.getBoundingClientRect().bottom<=paper.getBoundingClientRect().bottom+.5).length,
+     scroll:paper.scrollHeight-paper.clientHeight,
+     navigationHeight:document.querySelector('.fr-reader .pv-doc-top')?.getBoundingClientRect().height,
+     callTop:document.querySelector('.fr-reader .pv-float')?.getBoundingClientRect().top
+   }:undefined;
+   return {table,width:innerWidth,height:innerHeight,period:appearancePeriod,style:appearanceStyle,
      mode:document.querySelector('.pv-bar')?.dataset.voice,caption:document.querySelector('.pv-caption')?.innerText,bounds};
  });
  proof.screens.push({label,hash:sha(file),layout});write('result',proof);
@@ -279,6 +274,39 @@ try{
  await speak(sourceRequest);await sourceReady();await snap('minimum-source');
  await page.setViewportSize({width:1030,height:750});await snap('narrow-source');
  await applyTheme('blue','dark');await snap('narrow-night-source');
+ if(!values.baseline){
+   const metrics=await page.evaluate(()=>{
+     const stage=document.querySelector('.fr-reader[open] .fr-page');
+     const head=document.querySelector('.pv-source-tools');
+     const rows=[...stage.querySelectorAll('.fr-grid tbody tr')];
+     const box=stage.getBoundingClientRect(), last=rows.at(-1).getBoundingClientRect();
+     const controls=document.querySelector('.pv-float').getBoundingClientRect();
+     return {rows:rows.length,last:last.bottom,visible:box.bottom,toolbar:head?.getBoundingClientRect().height,
+       fontSize:getComputedStyle(rows.at(-1).querySelector('td')).fontSize,height:last.height,caption:controls.top,overflow:stage.scrollHeight-stage.clientHeight};
+   });
+   check('P06 深色窄窗原表单排、合计完整、通话条不遮挡',metrics.toolbar<=56&&metrics.rows===9&&metrics.height>=50&&metrics.fontSize==='13px'&&
+     metrics.last<=metrics.visible&&metrics.visible<metrics.caption&&metrics.overflow===0,metrics);
+   const zoom = factor=>app.evaluate(({BrowserWindow},factor)=>{
+     const web=BrowserWindow.getAllWindows()[0].webContents;
+     web.setZoomFactor(factor);return web.getZoomFactor();
+   },factor);
+   const applied=await zoom(1.2);
+   await snap('zoom-source');
+   const zoomed=proof.screens.at(-1).layout;
+   check('P06 放大后资料可滚动，结束按钮可见',Math.abs(applied-1.2)<.01&&
+     zoomed.table.lastBottom-zoomed.table.scroll<=zoomed.table.bottom+1&&await btn('结束通话').isVisible(),{applied});
+   await zoom(1);await snap('restored-source');
+   const list=page.locator('.fr-reader [aria-label="查看交付及来源"]');
+   const originalIndex=await list.inputValue();
+   const labels=await list.locator('option').evaluateAll(options=>options.map(o=>({value:o.value,text:o.textContent})));
+   const reportFile=labels.find(o=>o.text.includes('简报.pdf'));
+   check('P06 文件选择保留原简报与来源',!!reportFile&&labels.some(o=>o.value===originalIndex&&o.text.includes('表格.csv')),{labels});
+   await list.selectOption(reportFile.value);await picture(1);await snap('switched-to-brief');
+   await list.selectOption(originalIndex);await sourceReady();
+   await btn('核对数字').click();await page.locator('.fr-audit').waitFor();
+   await btn('预览').click();await sourceReady();await snap('restored-after-audit');
+   check('P06 回原表与核对未发送新要求',verifyFiles()&&(await state()).messages.filter(m=>m.role==='user').length===turns);
+ }
  await page.setViewportSize({width:1440,height:900});await snap('night-source');
  for(const style of ['neutral','sand','jade']){
    for(const period of ['light','dark']){

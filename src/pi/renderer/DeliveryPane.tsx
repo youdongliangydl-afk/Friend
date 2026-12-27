@@ -7,7 +7,7 @@ import {
   bodyTarget, deliveryVersionLabel, savedOffset, singleResultValue, targetLabel, type Body, type ReaderEntry, type Target,
 } from './delivery-reader';
 import { DeliveryAudit } from './DeliveryAudit';
-import { DeliveryDocumentPage, DeliveryPageControls, fileTarget, positionFor, type Position } from './DeliveryDocumentPage';
+import { DeliveryDocumentPage, DeliveryPageControls, fileTarget, positionFor, sourceTable, type Position } from './DeliveryDocumentPage';
 import { DeliveryReworkDialog } from './DeliveryReworkDialog';
 
 function BodyPage({ body, initial, select, previous }: {
@@ -118,14 +118,16 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
     changeFile(documents.indexOf(matches[0]), hit);
     if (matches[0].role === 'source') setBack({ at, number, focus });
   };
+  const table = withCall && !audit && !!doc && sourceTable(doc, at);
+  const backToAudit = back && !audit && <button type="button" data-return-to-audit onClick={() => {
+    setPosition(back.at);
+    inspect(back.number, back.focus);
+  }}><Icon name="back" size={13}/> 返回核对</button>;
   const tabs = (
     <nav className="fr-tabs" aria-label="交付查看方式">
       <button type="button" aria-pressed={!audit} onClick={() => showAudit(false)}>预览</button>
       <button type="button" aria-pressed={audit} onClick={openAudit}>核对数字</button>
-      {back && !audit && <button type="button" data-return-to-audit onClick={() => {
-        setPosition(back.at);
-        inspect(back.number, back.focus);
-      }}><Icon name="back" size={13}/> 返回核对</button>}
+      {backToAudit}
       <span>{withCall && doc?.role === 'source' ? doc.earlier ? '前轮读取 · 只读' : '来源只读'
         : deliveryVersionLabel(card, doc?.role === 'result' ? doc : entry.file)}</span>
     </nav>
@@ -135,7 +137,8 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
       <select aria-label="查看交付及来源" value={at.index} onChange={e => changeFile(Number(e.target.value))}>
         {body && <option value={-1}>交付正文</option>}
         {documents.map((d, i) => (
-          <option key={i} value={i}>{d.earlier ? '前轮读取' : d.role === 'source' ? '来源' : '交付'} · {d.path}</option>
+              <option key={i} value={i}>{table && at.index === i ? d.path :
+                (d.earlier ? '前轮读取' : d.role === 'source' ? '来源' : '交付') + ' · ' + d.path}</option>
         ))}
       </select>
     </div>
@@ -157,7 +160,21 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
   const closeButton = <button type="button" onClick={close} aria-label="关闭交付预览">×</button>;
   return (
     <>
-      {withCall ? (
+      {table ? (
+        <div className="pv-doc-top pv-source-tools">
+          <div className="pv-doc-title">
+            <Icon name="file" size={17} />
+            {files || <strong title={name}>{name}</strong>}
+            <span className="pv-source-role">{doc.earlier ? '前轮读取 · 只读' : '来源只读'}</span>
+            {navigation}
+          </div>
+          <div className="pv-doc-options">
+            {backToAudit || <button type="button" onClick={openAudit}><Icon name="eye" size={15} />核对数字</button>}
+            {chatReturn}
+            {closeButton}
+          </div>
+        </div>
+      ) : withCall ? (
         <div className="pv-doc-top">
           <div className="pv-doc-title">
             <Icon name={doc ? 'file' : 'rounds'} size={17} />
@@ -186,7 +203,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
           doc ? withCall&&image?.version===doc.version&&image?.page===at.page ?
             <details className="pv-extract"><summary>查看本页提取文字</summary>
               <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous}/>
-            </details> : <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous} /> :
+            </details> : <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous} sourceToolbar={table} /> :
             body ? <BodyPage body={body} initial={selection} select={select} previous={previous?.body} /> :
               <p className="fr-empty">本版没有可读取的正文或文件。</p>}
       </div>
@@ -289,6 +306,7 @@ export function DeliveryPane(props: PaneProps) {
           </div>
         </>
       )}
+      <div data-freefall-reader="" />
       {props.voiceBar}
     </dialog>
   );

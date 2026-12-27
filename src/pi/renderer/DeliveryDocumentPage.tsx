@@ -85,8 +85,14 @@ function changedCells(rows: SourceRow[], before: SourceRow[]) {
   return changes;
 }
 
-function PreviewRows({ rows, doc, at, move, inspect, changes }: {
+export function sourceTable(doc: DeliveryDocument, at: Position) {
+  return doc.role === 'source' && !doc.pageCount && (!!at.sheet || /\.(?:csv|tsv|xlsx)$/i.test(doc.path) ||
+    rowsOnPage(doc, at).some(row => row.cells.length > 1));
+}
+
+function PreviewRows({ rows, doc, at, move, inspect, changes, originalRows }: {
   rows: SourceRow[]; doc: DeliveryDocument; at: Position; changes?: Set<string>;
+  originalRows?: boolean;
   move?: (next: Position) => void; inspect?: (number: string, focus: SourceFocus) => void;
 }) {
   const table = !doc.pageCount && (!!at.sheet || /\.(?:csv|tsv|xlsx)$/i.test(doc.path) || rows.some(r => r.cells.length > 1));
@@ -97,7 +103,7 @@ function PreviewRows({ rows, doc, at, move, inspect, changes }: {
   return (
     <table className={table ? 'fr-grid' : 'fr-lines'} aria-label={doc.path}>
       {table && <thead>
-        <tr><th scope="col">行</th>{Array.from({ length: columns }, (_, i) =>
+        <tr><th scope="col">{originalRows ? '原行号' : '行'}</th>{Array.from({ length: columns }, (_, i) =>
           <th key={i} scope="col">{rows[0].fields?.[i] || columnName(i + 1)}</th>)}</tr>
       </thead>}
       <tbody>
@@ -123,8 +129,9 @@ function PreviewRows({ rows, doc, at, move, inspect, changes }: {
   );
 }
 
-export function DeliveryDocumentPage({ doc, at, move, inspect, previous }: {
+export function DeliveryDocumentPage({ doc, at, move, inspect, previous, sourceToolbar }: {
   doc: DeliveryDocument; at: Position; move: (next: Position) => void;
+  sourceToolbar?: boolean;
   inspect: (number: string, focus: SourceFocus) => void; previous?: DeliveryContent;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -140,12 +147,12 @@ export function DeliveryDocumentPage({ doc, at, move, inspect, previous }: {
     <>
       {doc.reason && <p className="fr-warning">{doc.reason}</p>}
       <div className="fr-paper" ref={root}>
-        <header>
+        {!sourceToolbar && <header>
           <span>{doc.earlier ? '前轮读取' : doc.role === 'source' ? '来源快照' : '交付快照'}</span>
           <span>{doc.pageCount ? '第 ' + at.page + ' 页 · 提取文字' : at.sheet || '按原始行号显示'}</span>
-        </header>
+        </header>}
         <div className="fr-table-scroll" tabIndex={0}>
-          <PreviewRows rows={rows} changes={changes} doc={doc} at={at} move={move} inspect={inspect} />
+          <PreviewRows rows={rows} changes={changes} doc={doc} at={at} move={move} inspect={inspect} originalRows={sourceToolbar} />
         </div>
       </div>
       {old && (

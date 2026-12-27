@@ -89,3 +89,40 @@
 @media (prefers-reduced-motion:no-preference) {
   .pa-reply, .pa-evidence { animation:pa-appear .16s ease-out; }
 }
+
+/* A single disclosure keeps missing information and the next step above
+   the fold. The original text and its version-bound actions stay together. */
+.pa-review-head { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin-bottom:10px; }
+.pa-review-head .pa-conclusion { flex:1 1 200px; min-width:0; font-weight:550; }
+.pa-review-head .pa-verdict { flex:none; align-self:baseline; }
+.pa-review-row { display:grid; grid-template-columns:4.4em minmax(0,1fr); align-items:baseline; gap:8px; font-size:14px; margin:5px 0; }
+.pa-review-row b { color:var(--pi-secondary); font-size:13px; }
+.pa-review-row:has(> div) b { color:var(--pi-warning); }
+.pa-verification :is(.pa-review-head,.pa-review-row) p { margin:0; }
+.pa-verification .pa-materials { margin:10px 0 0; color:var(--pi-ink); }
+.pa-verification .pa-materials summary { color:var(--pi-ink); font-weight:550; }
+.pa-verification .pa-materials summary small { margin-left:10px; font-size:13px; }
+.pa-materials > .fr-body { width:100%; max-width:100%; margin:8px 0 0; }
+.pa-materials > .fr-body > header { padding-block:6px; }
+.pa-materials > .fr-body > pre { padding-block:8px; }
+.pa-materials > .fr-body > footer { padding-block:6px; }
+
+
+.pa-verification .pa-materials { container: pa-materials / inline-size; }
+@container pa-materials (min-width:510px) {
+  .pa-materials .fr-body[data-short-body] {
+    display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
+    gap:2px 10px; padding:10px 14px; border-radius:10px;
+  }
+  .pa-materials .fr-body[data-short-body] > :is(header,footer) { display:contents; }
+  .pa-materials .fr-body[data-short-body] > header > button:first-child {
+    padding:0; color:var(--pi-secondary); width:fit-content; font-size:12px;
+  }
+  .pa-materials .fr-body[data-short-body] > header > button:first-child svg,
+  .pa-materials .fr-body[data-short-body] > footer > span { display:none; }
+  .pa-materials .fr-body[data-short-body] > pre {
+    min-width:0; margin:0; padding:0; grid-area:2 / 1; font-size:14px; font-family:inherit;
+  }
+  .pa-materials .fr-body[data-short-body] [data-copy-body] { grid-area:1 / 2 / span 2; }
+  .pa-materials .fr-body[data-short-body] [data-preview-body] { grid-area:1 / 3 / span 2; }
+}
