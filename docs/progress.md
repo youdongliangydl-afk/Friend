@@ -2,6 +2,8 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
+**[0.89.0 · Personal Agent 与 Work Agent](../README.md)**　个人助理在原对话持续通话，交付材料可按页查看。项目工作区归并预览、变更和检查。两侧共用明暗外观。可选的 [Freefall 前台操作](using-friend.md#语音和电脑操作)需要单次确认。
+
 **[RC50 清透对话与日夜外观](personal-workspace.md#rc50-清透对话与日夜外观)**　打开事项会提示持续引用，次要信息按需展开。数字交付可查看原表，历史汇报按版本定位。签名包与实测结果见验收记录。
 
 **[RC48 持续引用](personal-workspace.md#rc48-持续引用与验收)**　打开右栏事项后多轮发送保持关联，退出详情或点 × 解除。签名客户端 11 个受控场景、2 次真实模型复验通过。

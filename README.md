@@ -35,7 +35,7 @@ Work 可以独立使用。打开「个人助理」专属项目只能查看获准
 
 ## 快速开始
 
-1. **安装。** 在 [GitHub Releases](https://github.com/youdongliangydl-afk/Friend/releases) 选择适用于 Apple Silicon Mac 的 arm64 应用压缩包，解压后将 `Friend.app` 拖进「应用程序」。本地签名版本未经 Apple 公证，其他 Mac 可能阻止打开。也可以[从源码启动](docs/using-friend.md#从源码启动)。
+1. **安装。** 在 [GitHub Releases](https://github.com/youdongliangydl-afk/Friend/releases/latest) 下载 Apple Silicon 版 ZIP 和校验文件，按[安装说明](docs/using-friend.md#下载安装)核对后解压。建议使用 macOS 14 或更高版本。本地签名版本未经 Apple 公证，其他 Mac 可能阻止打开。也可以[从源码启动](docs/using-friend.md#从源码启动)。
 2. **连接模型。** 按首次连接提示，或在「设置 → 模型」填写服务商提供的 API 地址、型号 ID 和 API Key，测试后保存。建议选择支持工具调用的模型。
 3. **试一件小事。** 用只含示例文件的文件夹，试试「列出这两份资料中互相矛盾的地方，标明出处，先不修改文件」。在「设置 → 外观」可切换明暗主题，分别选择日间和夜间配色。
 
