@@ -105,7 +105,10 @@ import './friend-brand.css';
 import { DeliveryReader, DeliveryBodies, deliveryNumbers, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
 import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
-import { FreefallControls } from './FreefallControls';
+import { useWorkCall } from './useWorkCall';
+import { workVoiceSession } from '../work-voice-policy';
+import { WorkSpeech } from './WorkSpeech';
+import { FreefallControls, FreefallMessageSlot, freefallMessage } from './FreefallControls';
 import { PersonalStatusStrip } from './PersonalStatusStrip';
 import { usePersonalSupply } from './useMatterSupply';
 import { matterBackground, personalMatterGroups } from './personal-matter-view';
@@ -765,9 +768,13 @@ function App() {
   const setBrowseKey = useCallback((key?: string) => {
     setBrowse(key && ownerId ? { owner: ownerId, key } : undefined);
   }, [ownerId]);
+  const [narrowWork, setNarrowWork] = useState(() => window.matchMedia('(max-width: 950px)').matches);
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 950px)');
-    const onResize = () => { if (narrow.matches) setRailOpen(false); };
+    const onResize = () => {
+      setNarrowWork(narrow.matches);
+      if (narrow.matches) setRailOpen(false);
+    };
     narrow.addEventListener('change',onResize);
     return () => narrow.removeEventListener('change',onResize);
   }, []);
@@ -2212,6 +2219,15 @@ function App() {
   const voiceOwner=mode==='personal' && ownerId && selected?.id===ownerId && !selected.archived &&
     !settingsOpen && !connectionOpen && !inAssistantProject && prefs.assistantEnabled ? ownerId : undefined;
   const voiceRef=replying.active?replyReference(replying.active):voiceOwner?taskRefs[voiceOwner]:undefined;
+  const workOwner=mode==='work' && selected && workIds.has(selected.id) &&
+    !settingsOpen && !connectionOpen && !inAssistantProject && workVoiceSession(selected) &&
+    views[selected.id]?.session.workspace===selected.workspace && workVoiceSession(views[selected.id]?.session)
+    ? selected : undefined;
+  const inspecting=workbenchOpen && !!workOwner && workbenchSessionId===workOwner.id && fileSelection?.tab==='checks';
+  const workCall=useWorkCall(workOwner,inspecting);
+  const voiceOnPanel = workbenchOpen && (maximized || narrowWork);
+  const voiceOnChecks = inspecting &&
+    (voiceOnPanel || workCall?.consent === 'locate' || workCall?.call?.scope === 'locate');
   const personalCall=usePersonalVoice({
     owner:voiceOwner,scopeKey:voiceRef,reader:deliveryReader,
     scope:()=>{
@@ -2474,6 +2490,12 @@ function App() {
     const id = current.session.id,
       assistantChat = current.session.kind === 'assistant';
     const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
+    // A completed handoff card can outlive its request. Never apply its
+    // status to the next message or a different owner.
+    const operation = mainPersonal ? snapshot?.freefallActivity : undefined;
+    const anchor = operation && freefallMessage(operation, current.messages);
+    const personalOperation = operation && anchor && !anchor.priorWorkspace &&
+      current.messages.findLast(m => m.role === 'user') === anchor ? operation.phase : undefined;
     const reply = mainPersonal ? replying.active : undefined;
     const ref = mainPersonal ? activeReference : undefined;
     const group = draftMatter(matterIndex, ref);
@@ -2558,7 +2580,8 @@ function App() {
           </div>
         )}
         {mainPersonal && snapshot?.freefallActivity &&
-          <FreefallControls key={snapshot.freefallActivity.token} ownerId={id} activity={snapshot.freefallActivity} />}
+          <FreefallControls key={snapshot.freefallActivity.token} ownerId={id} activity={snapshot.freefallActivity}
+            messages={current.messages} call={personalCall} />}
         <DeliveryReader reports={mainPersonal ? reports : undefined}
           readerRef={mainPersonal ? deliveryReader : undefined}
           voiceBar={mainPersonal && personalCall.active ? <VoiceBar call={personalCall} floating/> : undefined}
@@ -2703,6 +2726,8 @@ function App() {
           renderExtra={
             assistantChat
               ? (message) => {
+                  if (mainPersonal && snapshot?.freefallActivity && message.role === 'user')
+                    return <FreefallMessageSlot message={message} />;
                   const items = reports?.get(message.id);
                   return items?.length ? (
                     <>
@@ -2752,6 +2777,7 @@ function App() {
           </div>
         ) : (
           <Composer
+            workCall={workStudio && ordinary && !side && !voiceOnPanel && id===selectedId ? workCall : undefined}
             compactWork={workStudio && ordinary && id === selectedId}
             workRoot={workRoot && selected?.status === 'idle' && !selected.quota}
             onSelectSession={mainPersonal ? undefined : inspectSession}
@@ -2770,6 +2796,7 @@ function App() {
             side={side}
             view={current}
             personalMain={mainPersonal}
+            personalOperation={personalOperation}
             personalCall={mainPersonal&&voiceOwner?personalCall:undefined}
             personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
               {!!snapshot!.continuity?.length && (!reply || !!followupId) && (
@@ -3615,8 +3642,12 @@ function App() {
                     <button className="pi-icon-button" aria-label="关闭网页预览" onClick={() => setWorkbenchOpen(false)}>×</button>
                   </div>
                 )}
+                {voiceOnPanel && workCall && !inspecting && (workCall.call || workCall.consent) &&
+                  <WorkSpeech model={workCall} context="panel" onChat={()=>returnToWorkChat(workCall.session.id)} />}
                 {!assistantPage && (
                   <WorkTools key={view.session.id} active={workStudio && !!deck.tabs.length} view={view} current={currentTool}
+                    onListen={inspecting && workCall?.checkId && !workCall.call && !workCall.consent ?
+                      () => workCall.ask('locate') : undefined}
                     open={showWorkTool} terminal={terminalOpen}
                     toggleTerminal={() => {
                       returnToWorkChat(view.session.id);
@@ -3678,7 +3709,8 @@ function App() {
                     !currentTool ? <div className="pi-loading">请重新打开当前项目会话</div> :
                     currentTool.tab === 'checks' ? (
                       <section className="work-diagnostics" aria-label="检查记录" key={JSON.stringify([view.session.id, view.session.workspace])}>
-                        <WorkIssuePanel view={view} onLocate={showWorkFile} onContinue={continueWork}
+                        {voiceOnChecks && workCall && <WorkSpeech model={workCall} context="checks" onChat={()=>returnToWorkChat(view.session.id)} />}
+                        <WorkIssuePanel voice={inspecting ? workCall : undefined} view={view} onLocate={showWorkFile} onContinue={continueWork}
                           onTrace={(m) => showWorkTrace(m.entryId ?? m.id)} />
                       </section>
                     ) : (

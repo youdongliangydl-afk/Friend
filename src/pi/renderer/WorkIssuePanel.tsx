@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { WorkIssueFocus } from './WorkIssueFocus';
+import type { WorkCall } from './useWorkCall';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
 import { checkEvidence, workChecks } from './work-issue-model';
@@ -6,6 +8,7 @@ import './work-issue-panel.css';
 
 interface Props {
   view: View;
+  voice?: WorkCall;
   onLocate: (path: string, line?: number) => void;
   onContinue: (text: string) => void;
   onTrace: (message: Message) => void;
@@ -269,6 +272,51 @@ export function WorkIssuePanel(props: Props) {
   const rows = useMemo(() => workChecks(view), [view.messages, view.session]);
   const key = (m: Message) => JSON.stringify([view.session.id, m.id]);
   const row = rows.find((m) => key(m) === selected) ?? rows[0];
+  const { voice } = props;
+  const changed = useMemo(
+    () => !!row && !!voice && checkEvidence(view, row).changed,
+    [row, !!voice, view.messages],
+  );
+  // Short opaque handle. Never send file paths, evidence, or a transcript
+  // to the voice bridge. Invalidate when this diagnostic or run changes.
+  const record = useMemo(
+    () => (row && voice ? crypto.randomUUID() : undefined),
+    [
+      !!voice,
+      view.session.id,
+      view.session.workspace,
+      row?.id,
+      row?.running,
+      row?.error,
+      row?.text,
+      row?.truncated,
+      row?.outcome,
+      row?.exitCode,
+      rows[0]?.id,
+      changed,
+    ],
+  );
+  const bind = voice?.bind;
+  useLayoutEffect(() => {
+    bind?.(record);
+    return () => bind?.(undefined);
+  }, [bind, record]);
+  const focus = voice?.locate;
+  if (voice && focus && focus.checkId && row && record === focus.checkId)
+    return (
+      <section className="work-issue" data-work-issue="" aria-label="项目检查">
+        <WorkIssueFocus
+          key={focus.turnId}
+          view={view}
+          row={row}
+          locate={focus}
+          back={voice.back}
+          open={props.onLocate}
+          compare={Comparison}
+          region={Region}
+        />
+      </section>
+    );
   return (
     <section className="work-issue" data-work-issue="" aria-label="项目检查">
       {row ? (

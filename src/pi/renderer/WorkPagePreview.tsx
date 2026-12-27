@@ -8,7 +8,7 @@ import { earlierEdits, beforePreview, htmlChanges, htmlPath } from './work-previ
 
 // Parse into an inert template. Keep only inline, static content. The opaque
 // sandbox and the frame's own policy apply even to malformed input.
-function staticPage(text: string) {
+export function staticPage(text: string) {
   const template = document.createElement('template');
   template.innerHTML = text;
   const remove =

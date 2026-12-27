@@ -1755,7 +1755,11 @@ function ToolTrace({
   const running = messages.filter((message) => message.running).length;
   const last = messages.at(-1);
   const publicPath = active?.file || (pending?.risk !== 'execute' && pending?.target);
-  const target = publicPath ? nameOf(publicPath) : undefined;
+  // The full plan target includes its integrity hash. Keep that exact value in
+  // the approval disclosure, not in the collapsed progress label.
+  const target = ordinary && pending?.risk === 'plan' && pending.tool === 'confirm_plan'
+    ? nameOf(view.session.workspace)
+    : publicPath ? nameOf(publicPath) : undefined;
   const [located, setLocated] = useState<string>();
   const jump = (id: string) => {
     const card = chronology.current?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]');

@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Message, View } from '../src/pi/shared';
+import {
+  focusReceipt,
+  locationSource,
+  focusLines,
+  dictatedLocation,
+} from '../src/pi/renderer/work-focus-model';
+import { checkEvidence } from '../src/pi/renderer/work-issue-model';
+import { changeTurns } from '../src/pi/renderer/workbench-diff-model';
+
+const user: Message = { id: 'user', role: 'user', at: 1, text: 'review' };
+const text = Array.from({ length: 15 }, (_, i) => 'value ' + i).join('\n');
+const edit: Message = {
+  id: 'file',
+  role: 'tool',
+  tool: 'edit',
+  at: 2,
+  text: 'ok',
+  outcome: 'ok',
+  applied: true,
+  before: 'original',
+  after: text,
+  beforeHash: 'previous',
+  afterHash: 'version',
+  hash: 'version',
+  file: 'ui/page.html',
+};
+const failed: Message = {
+  id: 'run',
+  role: 'tool',
+  tool: 'run_tests',
+  error: true,
+  outcome: 'error',
+  at: 3,
+  text: 'FAIL ui/page.html:9',
+};
+const point = { path: 'ui/page.html', line: 9, test: false };
+const disk = { path: point.path, hash: 'version', text };
+function view(...messages: Message[]): View {
+  return {
+    session: {
+      id: 'session',
+      workspace: '/root',
+      kind: 'chat',
+      title: 'demo',
+      profileId: 'profile',
+      model: 'test',
+      permission: 'ask',
+      created: 1,
+      updated: 2,
+      pinned: false,
+      archived: false,
+      status: 'idle',
+    },
+    messages,
+    pending: [],
+    queue: [],
+    delta: '',
+    tools: [],
+  };
+}
+test('a real turn groups one complete edit, never a proposal or competing write', () => {
+  const group = (...messages: Message[]) => focusReceipt(changeTurns([user, ...messages])[0]);
+  assert.equal(group(edit), edit);
+  assert.equal(group(edit, { ...edit, id: 'next' }), undefined);
+  assert.equal(group(edit, { ...edit, id: 'pending', applied: false }), undefined);
+  assert.equal(focusReceipt(changeTurns([edit])[0]), undefined);
+  for (const patch of [
+    { hash: 'other' },
+    { truncated: true },
+    { priorWorkspace: true },
+    { after: undefined },
+    { running: true },
+    { error: true },
+  ]) {
+    assert.equal(group({ ...edit, ...patch }), undefined);
+  }
+});
+test('line context stays bound to the exact tested file and hash', () => {
+  const source = locationSource(view(user, edit, failed), failed, point);
+  assert(source);
+  assert.deepEqual(
+    focusLines(source, disk)?.map((l) => l.line),
+    [6, 7, 8, 9, 10, 11],
+  );
+  assert.equal(focusLines({ ...source, line: 16 }, disk), undefined);
+  for (const patch of [
+    { path: 'archive/page.html' },
+    { text: 'replaced' },
+    { hash: 'other' },
+    { hash: undefined },
+  ]) {
+    assert.equal(focusLines(source, { ...disk, ...patch }), undefined);
+  }
+});
+test('no read target for an older run, a changed workspace, or invented location', () => {
+  for (const messages of [
+    [failed],
+    [edit, failed, { ...edit, id: 'later' }],
+    [edit, failed, { ...failed, id: 'retry' }],
+    [{ ...edit, priorWorkspace: true }, failed],
+    [edit, { ...failed, id: 'step', tool: 'run_shell' }, failed],
+    [{ ...edit, truncated: true }, failed],
+  ])
+    assert.equal(locationSource(view(...messages), failed, point), undefined);
+  const current = view(edit, failed);
+  for (const patch of [{ path: '../page.html' }, { path: 'page.html' }, { line: 7 }, { line: undefined }]) {
+    assert.equal(locationSource(current, failed, { ...point, ...patch }), undefined);
+  }
+});
+test('ambiguous speech or multiple candidate locations leave the choice to the user', () => {
+  assert.equal(dictatedLocation('定位到出错行', [point], false), point);
+  assert.equal(dictatedLocation('看看这里', [point], true), undefined);
+  assert.equal(dictatedLocation('定位到第 2 行', [point], false), undefined);
+  assert.equal(dictatedLocation('定位到 src/form.ts', [point], false), undefined);
+  assert.equal(dictatedLocation('定位到出错行', [point, { ...point, line: 10 }], false), undefined);
+  assert.equal(dictatedLocation('定位到出错行', [], false), undefined);
+});
+test('a viewport refers only to a path and line from that diagnostic', () => {
+  const region = { viewport: { width: 420, height: 740 }, rect: { x: 56, y: 34, width: 32, height: 32 } };
+  const run = (props: object) => {
+    const row = { ...failed, text: JSON.stringify({ ...region, ...props }) + '\n' + failed.text };
+    return checkEvidence(view(edit, row), row);
+  };
+  assert.equal(run({}).regionLocation, undefined);
+  assert.equal(run({ file: point.path, line: { toString: null } }).regionLocation?.line, undefined);
+  assert.deepEqual(run({ file: point.path, line: 9 }).regionLocation, point);
+});

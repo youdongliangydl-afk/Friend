@@ -21,6 +21,7 @@ export function WorkTools({
   open,
   terminal,
   toggleTerminal,
+  onListen,
   extra,
   children,
 }: {
@@ -30,6 +31,7 @@ export function WorkTools({
   open: (key: WorkTool) => void;
   terminal: boolean;
   toggleTerminal: () => void;
+  onListen?: () => void;
   extra: (key: 'browser' | 'activity' | 'delivery') => void;
   children: ReactNode;
 }) {
@@ -58,6 +60,12 @@ export function WorkTools({
           </button>
         ))}
         <WorkMenu label="更多" name="更多工作台工具">
+          {onListen && (
+            <button onClick={onListen}>
+              <Icon name="goal" size={16} />
+              语音定位
+            </button>
+          )}
           <button data-work-tool="terminal" aria-pressed={terminal} onClick={toggleTerminal}>
             <Icon name="terminal" size={16} />
             {terminal ? '隐藏终端' : '会话终端'}
@@ -159,6 +167,19 @@ export function WorkReview({
       : undefined;
 
   const comparison = check?.comparison;
+  const result =
+    check?.status === 'passed'
+      ? '本次项目测试通过'
+      : check?.status === 'timeout'
+        ? '项目测试超时'
+        : check?.problem
+          ? '项目测试未通过'
+          : '检查记录';
+  const reason = comparison
+    ? ` · 实测 ${comparison.actual.value}${comparison.actual.unit} / 目标 ${comparison.expected.operator}${comparison.expected.value}${comparison.expected.unit}`
+    : check?.code
+      ? ' · ' + check.code
+      : '';
   if (!grouped && !check && !page && !excerpt.length) return null;
   return (
     <section
@@ -185,11 +206,6 @@ export function WorkReview({
           ))}
         </div>
       )}
-      {grouped && check?.problem && (
-        <div className="wf-warning">
-          {check.status === 'timeout' ? '项目测试超时' : check.code || '项目测试未通过'}
-        </div>
-      )}
       {grouped && details && (
         <div className="wf-file-actions">
           <button onClick={grouped.openFile}>打开文件</button>
@@ -206,20 +222,13 @@ export function WorkReview({
         {check &&
           (actions.active === 'checks' ? (
             <span data-check={check.status}>
-              {check.status === 'passed' ? '本次项目测试通过' : check.problem ? '项目测试未通过' : '检查记录'}
+              {result}
+              {reason}
             </span>
           ) : (
             <button onClick={actions.checks} data-check={check.status}>
-              {check.status === 'passed' ? '本次项目测试通过' : check.problem ? '查看检查问题' : '检查记录'}
-              {comparison &&
-                ' · ' +
-                  comparison.actual.value +
-                  comparison.actual.unit +
-                  ' / ' +
-                  comparison.expected.operator +
-                  comparison.expected.value +
-                  comparison.expected.unit}{' '}
-              ›
+              {result}
+              {reason} ›
             </button>
           ))}
         {latest && page && actions.active !== 'render' && !check?.problem && (

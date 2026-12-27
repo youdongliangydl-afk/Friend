@@ -71,6 +71,7 @@ function localPath(raw: string, workspace: string, message: Message) {
 
 function diagnostics(output: string, workspace: string, message: Message) {
   const locations: IssueLocation[] = [];
+  let regionLocation: IssueLocation | undefined;
   let region: Region | undefined, comparison: Comparison | undefined, code: string | undefined;
   function add(raw: unknown, number?: unknown) {
     if (typeof raw !== 'string' || locations.length >= 6) return;
@@ -78,9 +79,12 @@ function diagnostics(output: string, workspace: string, message: Message) {
     if (!path) return;
     const line = typeof number === 'string' && /^\d{1,6}$/.test(number) ? Number(number) : number;
     if (line !== undefined && (typeof line !== 'number' || !Number.isInteger(line) || line < 1 || line > 999999)) return;
-    if (locations.some(entry => entry.path === path && entry.line === line)) return;
+    const match = locations.find(entry => entry.path === path && entry.line === line);
+    if (match) return match;
     const test = /(?:^|\/)(?:__tests__|tests?|specs?)\/|(?:^|[.\/_-])(?:spec|test)[.\-_]/i.test(path);
-    locations.push({ path, line, test });
+    const entry = { path, line, test };
+    locations.push(entry);
+    return entry;
   }
 
   const lines = output.slice(0, logLimit).split(/\r?\n/, 600).map(line =>
@@ -93,11 +97,12 @@ function diagnostics(output: string, workspace: string, message: Message) {
       if (object) {
         const area = regionOf(object);
         const pair = compare(object.expected, object.actual ?? object.received);
+        const entry = add(object.file, object.line);
         if (!region && !comparison && (pair || area)) {
+          if (area) regionLocation = entry;
           region = area;
           comparison = pair;
         }
-        add(object.file, object.line);
       }
       continue;
     }
@@ -110,7 +115,7 @@ function diagnostics(output: string, workspace: string, message: Message) {
   }
   if (message.file && !locations.length && output) add(message.file);
   if (!region) comparison ??= comparisonOf(lines);
-  return { locations, code, comparison, region };
+  return { locations, code, comparison, region, regionLocation };
 }
 function parseRecord(text: string): RecordData | undefined {
   try {
