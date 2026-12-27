@@ -20,6 +20,7 @@ import {
 } from './delivery-journal';
 import type { PiHost } from './host';
 import type { Assignment } from './manager';
+import { activeRework, type DeliveryRework } from './delivery-rework';
 import { taskResultSummary } from './personal-failure';
 import type { PersonalDecisionService } from './personal-decision-service';
 import { safeReadTargetPath, type Message, type Mode, type Session } from './shared';
@@ -561,6 +562,22 @@ export class DeliveryWorkflow {
       { requestId, sessionId:row.owner, entryId, mode:'steer', at:this.host.now(),
         kind:change?.kind ?? 'rework', order:this.journal.order(requestId), text:ownerText(text) });
   }
+  /** A direct Personal panel action uses the archived file association, never
+   * a model-chosen item list or a guessed format. No fake chat turn is recorded. */
+  reworkDelivery(t: Assignment, job: DeliveryRework, text: string) {
+    const row = this.row(t);
+    const file = row?.staged.find(f => f.path === job.file?.path);
+    if (!row || !file || file.items.length !== 1 || !this.editable(row) || !this.canReturn(row) ||
+        row.hold || this.journal.pendingInputs(row.id).length || this.journal.seen(row.id, job.delegationId) ||
+        row.candidate?.producer.taskId !== t.id || row.candidate.producer.runId !== job.previous.runId ||
+        !row.archived.some(f => f.path === file.path && f.version === job.target.version &&
+          f.sessionId === t.sessionId && f.runId === t.current))
+      throw Error('该文件的原交付归属或授权发生变化，请核对当前版本和共用范围。');
+    this.revise(row, { kind:'rework', items:file.items }, {
+      kind:'rework', mode:'panel', requestId:job.delegationId, sessionId:row.owner,
+      entryId:job.previous.reportId, at:this.host.now(), text,
+    }, undefined, job);
+  }
   private retain(row: DeliveryRevision, next: DeliveryRevision) {
     const builder = row.members.find((m) => m.role === 'build')!;
     const task = this.host.task(builder.taskId)!;
@@ -617,11 +634,11 @@ export class DeliveryWorkflow {
   }
   /** A partial return pins the other items to the last delivery, never to
    * whatever happens to exist at the path when the next submit arrives. */
-  private prepareReturn(row: DeliveryRevision, next: DeliveryRevision, items: string[]) {
+  private prepareReturn(row: DeliveryRevision, next: DeliveryRevision, items: string[], onlyPath?: string) {
     const unchanged: NonNullable<DeliveryRevision['revisionOf']>['unchanged'] = [];
     const shared: string[] = [];
     for (const file of row.staged) {
-      const kept = file.items.filter(item => !items.includes(item));
+      const kept = onlyPath && file.path !== onlyPath ? file.items : file.items.filter(item => !items.includes(item));
       if (!kept.length) continue;
       const prior = row.candidate?.version.files.find(v => v.path === file.path);
       if (!prior || !row.archived.some(v => v.path === file.path && v.sha256 === prior.sha256))
@@ -632,7 +649,8 @@ export class DeliveryWorkflow {
     next.revisionOf = { version:row.version, items:[...items], unchanged };
     if (shared.length) next.hold = fileConflict(shared,'返工项与已验收项使用同一文件。请决定如何保留原件并单独修订。');
   }
-  private revise(row: DeliveryRevision, change: DeliveryChange, source: DeliverySource, origin?: Assignment) {
+  private revise(row: DeliveryRevision, change: DeliveryChange, source: DeliverySource, origin?: Assignment,
+      rework?: DeliveryRework) {
     if (row.stopped || this.journal.get(row.id) !== row) return;
     const plan = planRevision(row.original, row.required, change);
     const members = row.members.map((old) => {
@@ -654,11 +672,12 @@ export class DeliveryWorkflow {
       id:row.id, owner:row.owner, matter:row.matter, original:row.original, members,
       version:row.version+1, delegationId: source.requestId, updated: source.at,
       source, ...plan, lockedPaths:row.lockedPaths, separateFrom:row.separateFrom, initialGoal:row.initialGoal, requirement: describePlan(plan) + (change.kind === 'rework' ? ' ' + source.text : ''),
-      requiresProjectTests: projectTestRequirement(source.text) ?? scope(row).requiresProjectTests,
+      requiresProjectTests: rework ? scope(row).requiresProjectTests :
+        projectTestRequirement(source.text) ?? scope(row).requiresProjectTests,
       archived: [], retained: [...row.retained], staged: [], issues: [], repairs: 0,
     };
     if (members.every((member) => member.state !== 'suspended')) {
-      if (change.kind === 'rework' && row.archived.length) this.prepareReturn(row,next,change.items);
+      if (change.kind === 'rework' && row.archived.length) this.prepareReturn(row,next,change.items,rework?.file?.path);
       else if (row.revisionOf && !row.archived.length) {
         const unchanged = row.revisionOf.unchanged.map(file => ({
           ...file, items:file.items.filter(item => next.required.includes(item)),
@@ -685,6 +704,7 @@ export class DeliveryWorkflow {
         const t = this.host.task(member.taskId);
         if (!t || member.state === 'suspended') continue;
         t.delegationId = next.delegationId;
+        t.deliveryRework = rework;
         const run = t.runs.find((candidate) => candidate.id === t.current);
         if (run && active(this.host.pi.catalog.get(t.sessionId))) run.delegationId = next.delegationId;
         t.personalReview = t.checkedScope = t.acceptedVersion = undefined;
@@ -854,6 +874,10 @@ export class DeliveryWorkflow {
       throw Error('仅已采用本版要求且没有冲突的开发分工可以提交成果。');
     const files = parseFiles(raw, row.required);
     const unchanged = row.revisionOf?.unchanged ?? [];
+    const selected = activeRework(t)?.file;
+    if (selected && (files.length !== 1 || files[0].path !== selected.output ||
+        !sameItems(files[0].items, row.revisionOf?.items)))
+      throw Error('局部返工只提交指定的修订副本，原文件和其他成果由系统核对。');
     if (row.separateFrom?.length) {
       const outputs = files.filter(file => !unchanged.some(old => old.path === file.path) &&
         file.items.some(item => matchesRequestedFormat(item, file.path))).map(file => file.path);

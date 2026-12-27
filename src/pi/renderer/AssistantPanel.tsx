@@ -18,6 +18,7 @@ import type { Action, MatterRecord, Pending, Session, Snapshot, Task } from '../
 import { nameOf, type Act } from './Conversation';
 import { PersonalDeliveryTaskLinks, ReportSources } from './PersonalDeliveryReceipt';
 import { FilePreview } from './FilePreview';
+import { DeliveryPreviewButton } from './DeliveryReader';
 import { AssistantSettings } from './AssistantSettings';
 import {
   fileKey,
@@ -3952,11 +3953,13 @@ export function AssistantPanel({
 }
 
 export function ReportLinks({
+  reportId,
   items,
   inspect,
   onQuoteTask,
   openSource,
 }: {
+  reportId?: string;
   items: ReceiptCard[];
   inspect: (task: Task, file?: TaskFile) => void;
   onQuoteTask?: (task: Task, file?: TaskFile) => void;
@@ -3987,7 +3990,8 @@ export function ReportLinks({
       window.removeEventListener('resize', closeFloatingMenu);
     };
   }, []);
-  function fileRows({ task, deliveryVersion }: ReceiptCard, files: TaskFile[], compact = false) {
+  function fileRows(card: ReceiptCard, files: TaskFile[], compact = false) {
+    const { task, deliveryVersion } = card;
     return files.map((file) => {
       const versions = deliveryVersion === undefined ? taskFileVersions(task, file.path) : [];
       const index = versions.findIndex((version) => fileKey(version) === fileKey(file));
@@ -4022,6 +4026,7 @@ export function ReportLinks({
             </small>
           </button>
           <div className="pia-report-actions">
+            <DeliveryPreviewButton reportId={reportId} card={card} file={file} />
             <button
               type="button"
               className="pia-report-open"

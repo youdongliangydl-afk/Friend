@@ -1,5 +1,7 @@
 # Friend 下一轮体验提案
 
+**已选 A、B。** [查看实施与验收](delivery-quiet.md)。下文保留原始选择依据和界面样机，C、D 仍待决定。
+
 **建议先做 A 交付与核对、B 静默托管，随后做 C 会话协作，暂缓 D 复用与代办。** 先让用户收到能直接使用的结果。用户想改时能定位到那一页，需要拍板时才去面板，一次决定只答一次。
 
 [打开离线样机](friend-experience.html) · [最近一次 30 题实测](rc29-client.md) · [改向与交付专项](rc30-client.md) · [未完成说明的修复](rc31-client.md) · [已确认的 R1–R5](product-evolution.md)

@@ -1,0 +1,160 @@
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Icon } from '../../renderer/Icons';
+import type { DeliveryRef } from '../delivery-view-contract';
+import type { Message } from '../shared';
+import type { ReceiptCard, TaskFile } from './assistant-desk';
+import { LinkedNumbers } from './DeliveryNumbers';
+import { bodyTarget, resolveReceipt, summaryRef, type Body, type ReaderEntry } from './delivery-reader';
+import { DeliveryPane } from './DeliveryPane';
+
+type Reports = ReadonlyMap<string, ReceiptCard[]>;
+type Reader = {
+  active?: ReaderEntry;
+  open: (entry: ReaderEntry, trigger: HTMLElement) => void;
+};
+
+const Reading = createContext<Reader | undefined>(undefined);
+
+/** One reader per main chat, outside its scrolling message list. Dropping a receipt also drops its reader. */
+export function DeliveryReader({ reports, readOnly, children }: {
+  reports?: Reports; readOnly: boolean; children: ReactNode;
+}) {
+  const [active, setActive] = useState<ReaderEntry>();
+  const origin = useRef<HTMLElement>(null);
+  const receipt = active && resolveReceipt(active, reports);
+  useLayoutEffect(() => {
+    if (active && !receipt) setActive(undefined);
+  }, [active, receipt]);
+  const reader = reports ? {
+    active,
+    open(entry: ReaderEntry, trigger: HTMLElement) {
+      if (!resolveReceipt(entry, reports)) return;
+      origin.current = trigger;
+      setActive(entry);
+    },
+  } : undefined;
+  return (
+    <Reading.Provider value={reader}>
+      {children}
+      {active && receipt && (
+        <DeliveryPane key={JSON.stringify(active)} entry={active} card={receipt} readOnly={readOnly}
+          close={() => {
+            setActive(undefined);
+            requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
+          }} />
+      )}
+    </Reading.Provider>
+  );
+}
+
+export function DeliveryPreviewButton({ reportId, card, file }: {
+  reportId?: string; card: ReceiptCard; file: TaskFile;
+}) {
+  const reader = useContext(Reading);
+  const { version, path } = file;
+  const { runId, task, status } = card;
+  if (!reader || !reportId || status !== 'done' || !runId || !version || file.snapshotAvailable === false) return null;
+  const open = reader.active?.reportId === reportId && reader.active.taskId === task.id &&
+    reader.active.file?.version === version && reader.active.file.path === path;
+  return (
+    <button type="button" className="fr-preview-button" aria-label={'对照预览 ' + path}
+      data-delivery-preview data-file-version={version} aria-expanded={open}
+      onClick={e => reader.open({ reportId, taskId: task.id, runId, file: { path, version } }, e.currentTarget)}>
+      <Icon name="eye" size={15} />{open ? '预览中' : '对照预览'}
+    </button>
+  );
+}
+
+function ReceiptNumbers({ text, entry }: { text: string; entry: DeliveryRef }) {
+  const reader = useContext(Reading);
+  if (!reader) return text;
+  return <LinkedNumbers text={text} inspect={(number, trigger) => reader.open({ ...entry, number }, trigger)} />;
+}
+
+/** Preserve existing task mentions and Markdown links. Never map a number to an arbitrary worker. */
+export function deliveryNumbers(message: Message, cards: ReceiptCard[] | undefined, rendered: ReactNode) {
+  if (!message.personalDelivery || typeof rendered !== 'string' || !/[0-9０-９]/.test(rendered)) return rendered;
+  const entry = summaryRef(message, cards);
+  return entry ? <ReceiptNumbers key={rendered} entry={entry} text={rendered} /> : rendered;
+}
+
+function readSelection(node: HTMLElement, body: Body) {
+  const selection = document.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1 || node.textContent !== body.text) return;
+  const range = selection.getRangeAt(0);
+  if (!node.contains(range.commonAncestorContainer)) return;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(node);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  const start = prefix.toString().length;
+  return bodyTarget(body, start, start + range.toString().length);
+}
+
+function PublishedBody({ body, title, entry, repeated }: {
+  body: Body; title: string; entry: DeliveryRef; repeated: boolean;
+}) {
+  const reader = useContext(Reading);
+  const [selection, select] = useState<ReaderEntry['selection']>();
+  const [copy, setCopy] = useState<'working' | 'done' | 'failed'>();
+  const [expanded, expand] = useState(!repeated);
+  const root = useRef<HTMLElement>(null);
+  const timer = useRef<number>(undefined);
+  useLayoutEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copyBody() {
+    setCopy('working');
+    window.clearTimeout(timer.current);
+    try {
+      const fresh = (await window.friendPi.deliveryView(entry)).body;
+      if (!root.current || !fresh || fresh.version !== body.version || fresh.text !== body.text) throw Error();
+      await navigator.clipboard.writeText(fresh.text);
+      setCopy('done');
+      timer.current = window.setTimeout(() => setCopy(undefined), 2400);
+    } catch {
+      setCopy('failed');
+    }
+  }
+  if (!reader) return null;
+  return (
+    <section className="fr-body" data-delivery-body={body.version} ref={root} aria-label={title}>
+      <header>
+        <button type="button" aria-expanded={expanded} onClick={() => { expand(!expanded); select(undefined); }}>
+          <Icon name="rounds" size={16} /> <strong>{title}</strong>
+          <span>{expanded ? '收起' : '展开'}</span>
+        </button>
+        <button type="button" data-copy-body onClick={() => void copyBody()} disabled={copy === 'working'}>
+          <Icon name={copy === 'done' ? 'check' : 'copy'} size={15} />
+          <span role="status">{copy === 'done' ? '已复制' : copy === 'working' ? '正在核对版本…' : '复制正文'}</span>
+        </button>
+      </header>
+      {expanded && (
+        <pre tabIndex={0} onMouseUp={e => select(readSelection(e.currentTarget, body))}
+          onKeyUp={e => select(readSelection(e.currentTarget, body))}>
+          <ReceiptNumbers text={body.text} entry={entry} />
+        </pre>
+      )}
+      <footer>
+        <span>{selection ? '已选中 ' + Array.from(selection.text).length + ' 个字符' : '交付原文'}</span>
+        <button type="button" data-preview-body onClick={e => reader.open({
+          ...entry, bodyVersion: body.version, selection,
+        }, e.currentTarget)}>
+          <Icon name="compose" size={15} />{selection ? '修改选段' : '预览与指定修改'}
+        </button>
+      </footer>
+      {copy === 'failed' && <p role="alert">复制失败。请确认仍有权查看本版正文，并检查剪贴板访问权限。</p>}
+    </section>
+  );
+}
+
+export function DeliveryBodies({ message, cards }: { message: Message; cards: ReceiptCard[] }) {
+  const report = message.personalDelivery;
+  if (!report || report.id !== message.id) return null;
+  return report.items.map(item => {
+    const body = item.body;
+    if (!body || !body.version || !body.text || !cards.some(card =>
+      card.task.id === item.taskId && card.runId === item.runId && card.status === 'done')) return null;
+    return <PublishedBody key={JSON.stringify([item.taskId, item.runId, body.version])}
+      title={report.items.length > 1 ? item.title + ' · 正文' : '交付正文'}
+      body={body} entry={{ reportId: report.id, taskId: item.taskId, runId: item.runId }}
+      repeated={body.text.trim() === item.summary.trim()} />;
+  });
+}

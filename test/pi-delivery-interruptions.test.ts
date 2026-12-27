@@ -4629,3 +4629,36 @@ test('B06 independent quiet assignments do not borrow each other’s input or us
   assert.equal(f.host.reviewUsage.summarize(f.owner.id, f.task.delegationId).knownTokens, 70);
   assert.equal(f.host.reviewUsage.summarize(f.owner.id, task.delegationId).knownTokens, 90);
 });
+test('local rework paired branch uses real publication and independent check', async t => {
+  const f = await publishedPair(t);
+  const {builder,checker,items,files} = f;
+  const before = f.reports()[0].personalDelivery!;
+  const item = before.items.find(i=>i.taskId===builder.id)!;
+  const input = {reportId:before.id,taskId:builder.id,runId:item.runId,note:'调整单行',target:{
+     kind:'row' as const,row:2,version:item.files.find(file=>file.path==='orders.csv')!.version!}};
+  assert.ok((await f.manager.deliveryView(input)).canRework);
+  await f.manager.reworkDelivery(input);
+  assert.equal(f.workflow.row(builder)?.version,2);
+  assert.equal(f.workflow.row(builder)?.matter,builder.matterId);
+  const output = builder.deliveryRework!.file!.output;
+  await assert.rejects(f.manager.reworkDelivery(input));
+  f.consume(builder.sessionId);
+  f.consume(checker.sessionId);
+  f.adopt(builder,items,2); f.adopt(checker,items,2);
+  f.finish(checker.sessionId);
+  assert.equal(f.manager.canPublishProject(f.host.catalog.get(builder.sessionId),true,['orders.csv']),false);
+  assert.equal(f.manager.canPublishProject(f.host.catalog.get(builder.sessionId),true,[output]),true);
+  f.artifact(builder,output,'orders\n2\n');
+  files[1].path = output;
+  f.tool(builder,{op:'submit',version:2,files:[files[1]]});
+  f.finish(builder.sessionId);
+  await f.verify();
+  f.reviewWake();
+  await f.inspect(builder); await f.approve(builder);
+  await f.inspect(checker); await f.approve(checker);
+  f.finish(f.owner.id);
+  await nextTurn();
+  assert.equal(f.reports().length,2);
+  assert.equal(readFileSync(join(f.workspace,'orders.csv'),'utf8'),'orders\n1\n');
+  assert.equal(f.reports()[1].personalDelivery!.items.find(i=>i.taskId===builder.id)!.previous?.reportId,before.id);
+});

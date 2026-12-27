@@ -297,6 +297,8 @@ async function readPage(
     const result = text.join('').trim();
     return {
       text: result,
+      imageOnly: !result && operators.fnArray.some(op =>
+        op >= ops.paintImageMaskXObject && op <= ops.paintSolidColorImageMask),
       drawingIssue: textDrawingIssue(operators, ops),
       bottomLines: [...lines.values()].sort((a, b) => a.baselineFromBottom - b.baselineFromBottom),
       repeatedOrigins: collisions.size >= 2,
@@ -333,11 +335,12 @@ interface PdfVerificationFacts {
 }
 
 /** Read every page within budget, matching extracted text on individual pages. */
-export function verifyPdfDelivery(
+function readPdfDelivery(
   bytes: Buffer,
   expected?: PdfDeliveryCheck,
   requiredTexts: readonly string[] = [],
   signal?: AbortSignal,
+  textPages?: Map<number, string>,
 ): Promise<PdfVerificationFacts> {
   return withPdf(bytes, async (document, context) => {
     const pageCount = document.numPages;
@@ -362,14 +365,15 @@ export function verifyPdfDelivery(
     for (let page = 1; page <= Math.min(pageCount, PDF_VERIFICATION_MAX_PAGES); page++) {
       context.checkBudget();
       try {
-        const { text, bottomLines, repeatedOrigins, drawingIssue } = await readPage(document, page, context, seen);
+        const { text, bottomLines, repeatedOrigins, drawingIssue, imageOnly } = await readPage(document, page, context, seen);
         if (drawingIssue) throw new PdfPageSyntaxError(drawingIssue);
         const normalizedText = normalizeWhitespace(text);
         const previewText = receiptText(text);
         const preview = pdfReceiptExcerpt(previewText);
         if (!preview) {
           pages.push({ page, status: 'no-text' });
-          unverified.push('PDF 第 ' + page + ' 页无可抽取文本，可能为空白或图像。');
+          const note = imageOnly ? '含图片，可能是扫描件，未进行 OCR。' : '可能为空白页或图形。';
+          unverified.push('PDF 第 ' + page + ' 页无可抽取文本，' + note);
           continue;
         }
         if (text.includes('\ufffd')) {
@@ -377,6 +381,7 @@ export function verifyPdfDelivery(
           unverified.push('PDF 第 ' + page + ' 页出现无法解码的字符。');
           continue;
         }
+        textPages?.set(page, text);
         if (repeatedOrigins)
           unverified.push('PDF 第 ' + page + ' 页多处不同文字的起点重合，可能叠在一起。请检查各列的横坐标、行距与文字定位指令，重新生成后复核。');
         pages.push({
@@ -424,6 +429,22 @@ export function verifyPdfDelivery(
       missingText: [...missingText.keys()],
     };
   }, signal);
+}
+
+export function verifyPdfDelivery(
+  bytes: Buffer,
+  expected?: PdfDeliveryCheck,
+  requiredTexts: readonly string[] = [],
+  signal?: AbortSignal,
+): Promise<PdfVerificationFacts> {
+  return readPdfDelivery(bytes, expected, requiredTexts, signal);
+}
+
+/** Keep the original line breaks in memory only. Receipts still carry short excerpts. */
+export async function readPdfDeliveryText(bytes: Buffer) {
+  const textPages = new Map<number, string>();
+  const { pdf, failures, unverified } = await readPdfDelivery(bytes, undefined, [], undefined, textPages);
+  return { pdf, failures, unverified, textPages };
 }
 
 /** A bounded text preview of the requested version, never a visual-layout verdict. */

@@ -3,8 +3,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { DeliverySource } from './delivery';
 import { sameJointVersion, unacceptedSteps } from './joint-delivery-result';
 import { reviewPresentation } from './personal-failure';
+import { storedDeliveryBody, type PersonalDeliveryBody } from './personal-delivery-body';
 import { provesPriority, type PriorityDeliveryProof } from './delivery-journal';
 import { safeReadTargetPath, type Message, type QueueItem, type Task } from './shared';
+
+export type { PersonalDeliveryBody } from './personal-delivery-body';
 
 export type PersonalTurnKind = 'user' | 'coordination';
 export type PersonalTurn = { requestId: string; kind: PersonalTurnKind };
@@ -40,6 +43,12 @@ export interface PersonalDeliveryItem {
   status?: 'done' | 'failed';
   /** The reviewer's original words. Never infer a verdict from them. */
   summary: string;
+  /** Work's complete final text when selected and accepted as a deliverable. */
+  body?: PersonalDeliveryBody;
+  /** Revision target from an earlier published report. */
+  previous?: import('./delivery-view-contract').DeliveryRef;
+  previousFile?: { version:string; path:string };
+  inputSources?: import('./delivery-view').DeliverySourceRef[];
   /** Host evidence at the failed review. Absent on older receipts. */
   failureEvidence?: 'system' | 'review' | 'conflict' | 'missing' | 'invalid';
   effects?: PersonalDeliveryEffect[];
@@ -120,6 +129,15 @@ export function personalQuestionQueue(queue: QueueItem[], feedback?: PersonalFee
   });
 }
 
+// Keep old summaries and files usable without inventing a body from a newer
+// conversation. A mismatched or rejected revision must never expose its text.
+function reportItem(owner: string, delegation: string, item: PersonalDeliveryItem): PersonalDeliveryItem {
+  if (!('body' in item)) return item;
+  const { body: _, ...rest } = item;
+  const body = storedDeliveryBody(owner, delegation, item);
+  return body ? { ...rest, body } : rest;
+}
+
 export class PersonalDeliveryStore {
   constructor(private readonly db: DatabaseSync) {
     db.exec(`
@@ -148,15 +166,21 @@ export class PersonalDeliveryStore {
   }
 
   publish(owner: string, delegationId: string, at: number, items: PersonalDeliveryItem[], unstarted?: UnstartedHandoff[]) {
-    const report: PersonalDeliveryReport = { id: 'delivery-report-' + randomUUID(), delegationId, at, items,
+    const report: PersonalDeliveryReport = { id: 'delivery-report-' + randomUUID(), delegationId, at,
+      items: items.map(item => reportItem(owner, delegationId, item)),
       ...(unstarted?.length && {unstarted}) };
     return this.db.prepare('INSERT OR IGNORE INTO pi_personal_delivery_reports VALUES(?,?,?)')
       .run(owner, delegationId, JSON.stringify(report)).changes === 1;
   }
 
   reports(owner: string): PersonalDeliveryReport[] {
-    return this.db.prepare('SELECT data FROM pi_personal_delivery_reports WHERE owner=? ORDER BY rowid')
-      .all(owner).map((row) => JSON.parse(String(row.data)) as PersonalDeliveryReport);
+    return this.db.prepare('SELECT delegation,data FROM pi_personal_delivery_reports WHERE owner=? ORDER BY rowid')
+      .all(owner).flatMap((row) => {
+        const report = JSON.parse(String(row.data)) as PersonalDeliveryReport;
+        if (report.delegationId !== row.delegation) return [];
+        report.items = report.items.map(item => reportItem(owner, report.delegationId, item));
+        return [report];
+      });
   }
 
   feedback(owner: string): PersonalFeedback {

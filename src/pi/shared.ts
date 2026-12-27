@@ -723,6 +723,8 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  deliveryView(input: import('./delivery-view-contract').DeliveryRef): Promise<import('./delivery-view-contract').DeliveryView>;
+  reworkDelivery(input: import('./delivery-view-contract').DeliveryReworkInput): Promise<void>;
   waitResult(input: import('./wait-view').WaitResultInput): Promise<import('./wait-view').WaitPeek>;
   restoreDraft(id: string, request: DraftRestoreRequest, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
   readDraft(id: string, opId?: string, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;

@@ -6,7 +6,7 @@ R1–R5 已获开发批准。继续迭代前核对[真模型客户端验收与�
 
 根据用户最新决定，暂停 Friend 自研 Computer Use 开发和新增系统授权。R4 当前使用本机已有权限的 MiniMax Computer Use 在隔离窗口验收。测试通道只在合成资料目录生效，未作为默认能力发布。
 
-[下一轮体验提案](docs/experience-review.md) 和 [离线样机](docs/friend-experience.html) 仅用于产品评审。A–D 是备选方向，开发范围以用户后续选择为准。样机的合成数据与固定分支不得用作实际验收结论。
+用户已选定[体验提案](docs/experience-review.md)中的 A 交付与核对、B 静默托管，按[实施与验收](docs/delivery-quiet.md)推进。C、D 暂缓。[离线样机](docs/friend-experience.html)仅作设计参考，不能当作真实客户端验收。
 
 [持久执行三阶段](docs/durable-execution.md)已获开发批准。按消息与工具回执、只读续核与预算、父子等待与进度的顺序推进。复用现有 Pi SDK 和权限链。保持 Pi 升级独立。故障注入、受控服务与真实模型分开留证，原始记录和用户资料仅放本机。
 

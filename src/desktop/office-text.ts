@@ -86,8 +86,7 @@ function elementTags(xml: string, localName: string): string[] {
 type XmlBlock = { start: number; end: number; tag: string; body: string };
 
 /** Find complete elements by local name with linear cursor-advancing scans (no lazy regexes). */
-function blocks(xml: string, localName: string): XmlBlock[] {
-  const out: XmlBlock[] = [];
+function* eachBlock(xml: string, localName: string, includeEmpty = false): Generator<XmlBlock> {
   let cursor = 0;
   while (cursor < xml.length) {
     const start = xml.indexOf('<', cursor);
@@ -97,14 +96,21 @@ function blocks(xml: string, localName: string): XmlBlock[] {
     const tag = xml.slice(start, end + 1);
     cursor = end + 1;
     const name = /^<(?:[A-Za-z_][\w.-]*:)?([A-Za-z_][\w.-]*)(?=[\s/>])/.exec(tag)?.[1];
-    if (name !== localName || tag.endsWith('/>')) continue;
+    if (name !== localName) continue;
+    if (tag.endsWith('/>')) {
+      if (includeEmpty) yield { start, end: cursor, tag, body: '' };
+      continue;
+    }
     const close = `</${/^<([A-Za-z_][\w.-]*:)?/.exec(tag)?.[1] ?? ''}${localName}>`;
     const closeAt = xml.indexOf(close, cursor);
     if (closeAt < 0) throw new Error('无法读取这份 Office 文档');
-    out.push({ start, end: closeAt + close.length, tag, body: xml.slice(cursor, closeAt) });
+    yield { start, end: closeAt + close.length, tag, body: xml.slice(cursor, closeAt) };
     cursor = closeAt + close.length;
   }
-  return out;
+}
+
+function blocks(xml: string, localName: string): XmlBlock[] {
+  return [...eachBlock(xml, localName)];
 }
 
 function withoutBlocks(xml: string, localName: string) {
@@ -117,12 +123,17 @@ function withoutBlocks(xml: string, localName: string) {
   return out + xml.slice(cursor);
 }
 
-function readZip(bytes: Uint8Array, accept: (name: string) => boolean): Unzipped {
+function readZip(bytes: Uint8Array, accept: (name: string) => boolean, strict = false): Unzipped {
+  const entries = new Map<string, number>();
   let total = 0;
   try {
     const files = unzipSync(bytes, {
       filter(info) {
         if (!accept(info.name)) return false;
+        if (strict) {
+          if (entries.size >= 1024 || entries.has(info.name)) throw new Error('Office 文档目录无效');
+          entries.set(info.name, info.originalSize);
+        }
         if (info.compression !== 0 && info.compression !== 8) throw new Error('Office 文档压缩格式不支持');
         // Stored entries are sliced by compressed size, not by the claimed uncompressed size.
         const size = info.compression === 0 ? info.size : info.originalSize;
@@ -133,7 +144,8 @@ function readZip(bytes: Uint8Array, accept: (name: string) => boolean): Unzipped
       },
     });
     let actual = 0;
-    for (const value of Object.values(files)) {
+    for (const [name, value] of Object.entries(files)) {
+      if (strict && value.byteLength !== entries.get(name)) throw new Error('Office 文档目录无效');
       actual += value.byteLength;
       if (actual > MAX_TOTAL_BYTES) throw new Error('Office 文档内容过大');
     }
@@ -390,9 +402,11 @@ function docxExtraction(bytes: Uint8Array) {
   };
 }
 
-function sharedStrings(xml: string | undefined) {
-  if (!xml) return [] as string[];
-  return blocks(xml, 'si').map((block) => textRuns(block.body));
+function sharedStrings(xml: string | undefined, includeEmpty: boolean) {
+  const strings: string[] = [];
+  // An empty shared string occupies an index just like a nonempty one.
+  for (const block of eachBlock(xml ?? '', 'si', includeEmpty)) strings.push(textRuns(block.body));
+  return strings;
 }
 
 function colIndex(letters: string) {
@@ -495,27 +509,34 @@ function excelSerialText(serial: number, kind: CellFormatKind, date1904: boolean
   return kind === 'date' ? dateText : `${dateText} ${timeText}`;
 }
 
-function worksheetRows(
+type WorkbookWarning = (reason: string) => void;
+
+function* worksheetData(
   xml: string,
   shared: string[],
   dateFormats: (CellFormatKind | undefined)[],
   date1904: boolean,
-): string[] {
-  const lines: string[] = [];
-  for (const row of blocks(xml, 'row')) {
-    const cells: { index: number; text: string }[] = [];
+  warn?: WorkbookWarning,
+) {
+  for (const row of eachBlock(xml, 'row', !!warn)) {
+    const cells: { index: number; text: string; ref?: string }[] = [];
     let next = 0;
-    for (const cell of blocks(row.body, 'c')) {
+    for (const cell of eachBlock(row.body, 'c', !!warn)) {
+      if (warn && cells.length >= 16_384) throw new Error('Excel 文档列数过多');
       const attr = attributes(cell.tag);
       const type = attr.t ?? '';
-      const valueBlock = blocks(cell.body, 'v')[0];
+      const values = blocks(cell.body, 'v');
+      const valueBlock = values[0];
       const formulaBlock = blocks(cell.body, 'f')[0];
       const formulaTag = formulaBlock?.tag ?? elementTags(cell.body, 'f')[0];
       const rawValue = valueBlock?.body;
       const formulaText = formulaBlock ? decodeXml(formulaBlock.body).trim() : '';
       let text = '';
-      if (type === 's') text = shared[Number(rawValue)] ?? '';
-      else if (type === 'inlineStr') text = textRuns(cell.body);
+      if (type === 's') {
+        const valid = !warn || (/^\d+$/u.test(rawValue ?? '') && shared[Number(rawValue)] !== undefined);
+        if (!valid) warn?.('共享文本引用缺失或无效。');
+        text = valid ? shared[Number(rawValue)] ?? '' : '';
+      } else if (type === 'inlineStr') text = textRuns(cell.body);
       else if (type === 'b') {
         if (rawValue === '1') text = 'TRUE';
         else if (rawValue === '0') text = 'FALSE';
@@ -527,6 +548,14 @@ function worksheetRows(
         const numeric = trimmed !== '' && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed);
         if (formatKind && numeric) text = excelSerialText(Number(trimmed), formatKind, date1904) ?? trimmed;
         else if (trimmed !== '') text = trimmed;
+      }
+      if (warn) {
+        if (formulaTag) warn(text ? '公式仅显示归档缓存，未重新计算。' : '公式无缓存结果，未重新计算。');
+        if (values.length > 1 || !['', 'n', 'b', 'd', 's', 'str', 'inlineStr'].includes(type) ||
+            (type === 'inlineStr' && (values.length || !elementTags(cell.body, 'is').length)) ||
+            (type === 'b' && !/^[01]$/u.test(rawValue ?? '')) ||
+            ((type === 'n' || !type) && rawValue && !Number.isFinite(Number(rawValue))))
+          warn('部分单元格有错误或类型无法解析。');
       }
       // Cached formula results are real cell values; missing/empty results are marked instead of guessed.
       if (text === '' && formulaTag) {
@@ -540,9 +569,21 @@ function worksheetRows(
       const column = attr.r?.match(/^[A-Za-z]+/)?.[0];
       const index = column ? colIndex(column) : next;
       next = index + 1;
-      cells.push({ index, text });
+      cells.push({ index, text, ref: attr.r });
     }
     cells.sort((left, right) => left.index - right.index);
+    yield { tag: row.tag, cells };
+  }
+}
+
+function worksheetRows(
+  xml: string,
+  shared: string[],
+  dateFormats: (CellFormatKind | undefined)[],
+  date1904: boolean,
+): string[] {
+  const lines: string[] = [];
+  for (const { cells } of worksheetData(xml, shared, dateFormats, date1904)) {
     let line = '';
     let previous = -1;
     for (const cell of cells) {
@@ -566,7 +607,47 @@ function resolveWorkbookTarget(files: Unzipped, target: string): string | undefi
   return undefined;
 }
 
-function xlsxExtraction(bytes: Uint8Array, preview = false) {
+// Plain-text attachments tolerate partial XML. Before offering physical coordinates,
+// require a single balanced root and bound the number and nesting of parsed tags.
+function checkedXml(files: Unzipped, path: string, root: string, strict: boolean) {
+  const xml = readXml(files, path);
+  if (!strict || xml === undefined) return xml;
+  const invalid = new Error('Excel 文档结构不完整');
+  const stack: string[] = [];
+  let seen = false, count = 0, data = 0;
+  if (/[\0\ufffd]/u.test(xml)) throw invalid;
+  for (let cursor = 0; cursor < xml.length;) {
+    const start = xml.indexOf('<', cursor);
+    if (start < 0) break;
+    const end = xml.indexOf('>', start + 1);
+    if (end < 0 || end - start > 65_536 || ++count > 500_000 || stack.length > 128) throw invalid;
+    const tag = xml.slice(start, end + 1);
+    cursor = end + 1;
+    if (count === 1 && /^<\?xml\s/u.test(tag)) continue;
+    const match = /^<(\/?)([\w:.-]+)(?=[\s/>])/u.exec(tag);
+    if (!match) throw invalid;
+    const [, closing, name] = match;
+    if (closing) {
+      if (stack.pop() !== name) throw invalid;
+      continue;
+    }
+    const local = name.split(':').at(-1);
+    if (!stack.length) {
+      if (seen || local !== root) throw invalid;
+      seen = true;
+    }
+    if (root === 'worksheet') {
+      const parent = stack.at(-1)?.split(':').at(-1);
+      if ((local === 'sheetData' && (++data > 1 || parent !== 'worksheet')) ||
+          (local === 'row' && parent !== 'sheetData') || (local === 'c' && parent !== 'row')) throw invalid;
+    }
+    if (!tag.endsWith('/>')) stack.push(name);
+  }
+  if (!seen || stack.length || (root === 'worksheet' && !data)) throw invalid;
+  return xml;
+}
+
+function workbookParts(bytes: Uint8Array, warn?: WorkbookWarning) {
   const files = readZip(
     bytes,
     (name) =>
@@ -576,31 +657,62 @@ function xlsxExtraction(bytes: Uint8Array, preview = false) {
       name === 'xl/styles.xml' ||
       /^xl\/worksheets\/[^/]+\.xml$/.test(name) ||
       /^xl\/charts\/chart\d+\.xml$/.test(name),
+    !!warn,
   );
-  const workbook = readXml(files, 'xl/workbook.xml');
+  const part = (path: string, root: string) => checkedXml(files, path, root, !!warn);
+  const workbook = part('xl/workbook.xml', 'workbook');
   if (!workbook) throw new Error('无法读取这份 Excel 文档');
-  const shared = sharedStrings(readXml(files, 'xl/sharedStrings.xml'));
-  const dateFormats = cellDateFormats(readXml(files, 'xl/styles.xml'));
+  const shared = sharedStrings(part('xl/sharedStrings.xml', 'sst'), !!warn);
+  const dateFormats = cellDateFormats(part('xl/styles.xml', 'styleSheet'));
   const workbookPr = attributes(elementTags(workbook, 'workbookPr')[0] ?? '');
   const date1904 = workbookPr.date1904 === '1' || workbookPr.date1904?.toLowerCase() === 'true';
-  const rels = relations(readXml(files, 'xl/_rels/workbook.xml.rels'));
+  const relXml = part('xl/_rels/workbook.xml.rels', 'Relationships');
+  const rels = relations(relXml);
+  if (warn && (rels.size !== elementTags(relXml ?? '', 'Relationship').length ||
+      /TargetMode\s*=\s*["']External["']/iu.test(relXml ?? '')))
+    throw new Error('工作表关联关系不明确');
   const ordered: { name: string; path: string; hidden: boolean }[] = [];
   for (const tag of elementTags(workbook, 'sheet')) {
     const attr = attributes(tag);
     const target = attr['r:id'] ? rels.get(attr['r:id']) : undefined;
-    if (!target) continue;
-    const path = resolveWorkbookTarget(files, target);
+    const path = target && resolveWorkbookTarget(files, target);
+    if (warn && (!path || !/^xl\/worksheets\/[^/]+\.xml$/u.test(path) || !attr.name?.trim())) {
+      warn('部分工作表名称或关联文件缺失。');
+      continue;
+    }
     if (!path) continue;
     const hidden = /^(?:hidden|veryhidden)$/i.test(attr.state ?? '');
     ordered.push({ name: attr.name || path.replace(/^.*\//, ''), path, hidden });
   }
-  if (!ordered.length) {
+  if (!ordered.length && !warn) {
     for (const path of Object.keys(files)
       .filter((name) => /^xl\/worksheets\/[^/]+\.xml$/.test(name))
       .sort((a, b) => partOrder(a) - partOrder(b) || a.localeCompare(b)))
       ordered.push({ name: path.replace(/^.*\//, ''), path, hidden: false });
   }
   if (!ordered.length) throw new Error('Excel 文档没有可提取的工作表');
+  return { files, shared, dateFormats, date1904, ordered };
+}
+
+/** Read actual cell boundaries before the attachment view flattens tabs and drops empty rows. */
+export function* workbookRows(bytes: Uint8Array, warn: WorkbookWarning) {
+  const { files, shared, dateFormats, date1904, ordered } = workbookParts(bytes, warn);
+  const names = new Set<string>();
+  const paths = new Set<string>();
+  for (const { name, path, hidden } of ordered) {
+    if (names.has(name.toLowerCase()) || paths.has(path) || name.length > 64)
+      throw new Error('工作表名称或引用无效');
+    names.add(name.toLowerCase());
+    paths.add(path);
+    const xml = checkedXml(files, path, 'worksheet', true) ?? '';
+    if (hidden || /\bhidden\s*=\s*["'](?:1|true)["']/iu.test(xml)) warn('包含隐藏的工作表、行或列。');
+    for (const { tag, cells } of worksheetData(xml, shared, dateFormats, date1904, warn))
+      yield { sheet: name, row: attributes(tag).r, cells };
+  }
+}
+
+function xlsxExtraction(bytes: Uint8Array, preview = false) {
+  const { files, shared, dateFormats, date1904, ordered } = workbookParts(bytes);
   let hasText = false;
   let previewRows: string | undefined;
   const sheets = ordered.map(({ name, path, hidden }) => {

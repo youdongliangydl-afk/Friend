@@ -1138,6 +1138,20 @@ function register() {
     return coordinator.manager.candidateAuthority(session,paths);
   });
   on('projectCandidate', (request: unknown) => candidates.handle(request));
+  const assertCurrentDesk = () => {
+    if (closing || quitWait || !win || win.isDestroyed() || !coordinator.assistantEnabled)
+      throw Error('请重新打开个人助理。');
+  };
+  on('deliveryView', async (request: unknown) => {
+    assertCurrentDesk();
+    const result = await coordinator.manager.deliveryView(request);
+    assertCurrentDesk();
+    return result;
+  });
+  on('reworkDelivery', (request: import('./delivery-view-contract').DeliveryReworkInput) => {
+    assertCurrentDesk();
+    return coordinator.manager.reworkDelivery(request);
+  });
   on('personalTasks', (request: unknown) => personalBoard.handle(request));
   on('personalCollaboration', (request: unknown) => collaboration.handle(request));
   on('spaceRecords', async (arg: unknown) => {

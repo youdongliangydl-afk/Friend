@@ -112,6 +112,8 @@ import './ordinary-shell.css';
 import './assistant-shell.css';
 import '../../renderer/markdown-code.css';
 import './friend-brand.css';
+import { DeliveryReader, DeliveryBodies, deliveryNumbers } from './DeliveryReader';
+import './delivery-reader.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -2537,6 +2539,8 @@ function App() {
       >
         {!side && <ChatTabs trace={traceOpen} onChange={(v) => setTraceSession(v ? { id } : undefined)} />}
         {traceOpen && <TraceView key={id} sessionId={id} initialMessage={traceSession?.messageId} />}
+        <DeliveryReader reports={personalMode && assistantChat && !side && !traceOpen && id === ownerId ? reports : undefined}
+          readOnly={!!current.session.archived}>
         <Conversation
           act={act}
           onTrace={ordinary && !side ? (messageId) => setTraceSession({ id, messageId }) : undefined}
@@ -2652,7 +2656,8 @@ function App() {
           renderMention={
             assistantChat
               ? (message, text) =>
-                  renderTaskMention(text, linkedTasks?.get(message.id), openThreadEntry, quoteTask)
+                  deliveryNumbers(message, reports?.get(message.id),
+                    renderTaskMention(text, linkedTasks?.get(message.id), openThreadEntry, quoteTask))
               : undefined
           }
           renderRelated={
@@ -2712,17 +2717,22 @@ function App() {
               ? (message) => {
                   const items = reports?.get(message.id);
                   return items?.length ? (
+                    <>
+                    <DeliveryBodies message={message} cards={items} />
                     <ReportLinks
+                      reportId={message.personalDelivery?.id === message.id ? message.id : undefined}
                       items={items}
                       inspect={(task, file) => openTaskEntry(task, file, message.personalDelivery?.id)}
                       onQuoteTask={quoteTask}
                       openSource={(url) => void followLink(id, url).catch((e) => setError(messageError(e)))}
                     />
+                    </>
                   ) : null;
                 }
               : undefined
           }
         />
+        </DeliveryReader>
         {empty && !traceOpen && (
           <div className="pi-start-welcome">
             <FriendMark size={36} />
