@@ -2542,6 +2542,11 @@ function App() {
           readOnly={!!current.session.archived}>
         <Conversation
           act={act}
+          workReview={workStudio && ordinary && id === selectedId && !side ? {
+            checks: () => showWorkTool('checks'),
+            locate: showWorkFile,
+            preview: (path) => visit(workTab(id, { tab: 'render', previewPath: path })),
+          } : undefined}
           onTrace={ordinary && !side ? (messageId) => setTraceSession({ id, messageId }) : undefined}
           onDraft={
             current.session.archived
@@ -3661,7 +3666,7 @@ function App() {
                       }}
                     />
                   ))}
-              {currentTool?.tab === 'changes' && <WorkOutput view={view} onTrace={showWorkTrace} />}
+              {(currentTool?.tab === 'changes' || currentTool?.tab === 'checks') && <WorkOutput view={view} onTrace={showWorkTrace} />}
               </aside>
             )}
           </div>

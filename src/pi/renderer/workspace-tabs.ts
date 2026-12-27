@@ -17,8 +17,8 @@ export function workTab(sessionId: string, selection?: WorkbenchSelection): Work
         selection.path,
         selection.messageId,
         selection.url,
-        ...(selection.previewPath ? ['preview',selection.previewPath] : []),
-        ...(selection.line ? ['line',selection.line] : []),
+        ...(selection.previewPath ? ['preview', selection.previewPath] : []),
+        ...(selection.line ? ['line', selection.line] : []),
         ...(selection.turnId ? [selection.turnId] : []),
       ])
     : homeId;

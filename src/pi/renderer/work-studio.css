@@ -492,8 +492,80 @@
   color: var(--pi-brand);
   background: var(--work-tint);
 }
-@container (max-width:660px) {
+@container (max-width:555px) {
   .work-steer-mode span {
     display: none;
   }
+}
+
+.pi-content[data-work-studio] .work-plan-steps p {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.work-plan-steps b {
+  background: var(--work-tint);
+  color: var(--pi-brand);
+  text-align: center;
+  border-radius: 20px;
+  min-width: 22px;
+  line-height: 22px;
+  font-size: 12px;
+}
+.work-review {
+  margin: -10px 0 21px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.work-snippet {
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--work-panel);
+}
+.work-snippet > * {
+  display: block;
+  padding: 5px 12px;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-snippet code {
+  background: light-dark(#ffebeb, #3d242d);
+  color: light-dark(#962939, #ffbabb);
+}
+.work-snippet code[data-added],
+.work-review-actions [data-check='passed'] {
+  background: light-dark(#e7f7f1, #163b36);
+  color: light-dark(#096c57, #92e0c5);
+}
+.work-review-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+.work-review-actions button {
+  padding: 7px 12px;
+  color: var(--pi-brand);
+  background: var(--work-tint);
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.work-review-actions button[data-check='failed'] {
+  color: var(--pi-warning);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.work-review-actions .work-open-preview {
+  background: var(--pi-brand);
+  color: light-dark(white, #102449);
+}
+.work-review-actions button:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.work-review-actions button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
 }

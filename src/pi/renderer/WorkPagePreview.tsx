@@ -81,7 +81,7 @@ export function WorkPagePreview({ view, initial, onSource, onChanges, onContinue
   const path = selected || choices.keys().next().value || '';
   const receipt = choices.get(path);
   const { id, workspace } = view.session;
-  const [mode, setMode] = useState<'fit' | 'phone' | 'both'>('phone');
+  const [mode, setMode] = useState<'fit' | 'phone' | 'both'>('both');
   const [startAtFirst, chooseFirst] = useState(false);
   const [refresh, reload] = useState(0);
   const binding = JSON.stringify([id, workspace, path, receipt?.id, refresh]);
