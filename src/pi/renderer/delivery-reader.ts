@@ -10,6 +10,8 @@ export type Target = DeliveryReworkInput['target'];
 export type DocumentRef = Pick<DeliveryDocument, 'path' | 'version'>;
 export type ReaderEntry = DeliveryRef & {
   file?: DocumentRef;
+  source?: DocumentRef;
+  page?: number;
   bodyVersion?: string;
   number?: string;
   selection?: Extract<Target, { kind: 'body' }>;

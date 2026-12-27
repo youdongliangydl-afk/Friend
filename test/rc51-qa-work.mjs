@@ -1,5 +1,7 @@
 // Work visibility has two independent assertions: usable UI and the read-only preload contract.
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 const bridge=(q,req)=>q.page.evaluate(request=>window.friendPi.assistantWork(request),{ownerId:q.owner,...req});
 const didNotRun=(before,after)=>['tasks','effects','requests','stored'].every(k=>JSON.stringify(before[k])===JSON.stringify(after[k]));
@@ -105,12 +107,29 @@ export async function checkAccess(q,{taskId,workSession}){
 export async function checkRevoke(q){
   const {btn,visible,shot,check}=q;
   assert.ok(q.oldAccess,'Original access must have been verified');
+  // A revoked session correctly disappears from the renderer. Check the
+  // durable execution ledger independently instead of equating visibility
+  // with execution. Never inspect any profile outside this test fixture.
+  const runs=()=>{
+    const db=new DatabaseSync(join(q.client.data,'friend-pi.sqlite'),{readOnly:true});
+    try {return db.prepare('SELECT data FROM assignments ORDER BY id').all().map(row=>{
+      const a=JSON.parse(row.data);
+      return {id:a.id,current:a.current,runs:a.runs.map(r=>[r.id,r.status])};
+    })} finally {db.close()}
+  };
+  const prior=runs();
   const before=await q.state();
   await visible('.pi-assignment-project').first().click();await btn(/使用.*临时|独立临时/).click();
   await q.wait(async()=>!(await q.view()).session.delegationRoot,'project removed');
   const attempts=await denied(q,Object.values(q.oldAccess));
   const list=await bridge(q,{op:'list'});
-  check('20 取消项目授权后旧执行详情和版本失效，未重跑',!list.items.length&&attempts.every(x=>x.denied)&&didNotRun(before,await q.state()),{attempts,items:list.items.length});
+  const after=await q.state(), current=runs();
+  q.save('20-revoke-proof',{prior,current,before,after,attempts});
+  check('20 取消项目授权后旧执行详情和版本失效，未重跑',!list.items.length&&attempts.every(x=>x.denied)&&
+    before.tasks.length===1 && !after.tasks.length && prior.length===1 && prior[0].runs.length===1 &&
+    JSON.stringify(prior)===JSON.stringify(current) &&
+    ['effects','requests','stored'].every(key=>JSON.stringify(before[key])===JSON.stringify(after[key])),
+    {attempts,items:list.items.length,prior,current});
   try{
     await btn('Work Agent').click();await visible('[data-assistant-project]').first().click();
     await visible('.pi-assistant-work-state').filter({hasText:/暂无|暂时没有/}).first().waitFor();

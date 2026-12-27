@@ -3,6 +3,9 @@ import type { PersonalDecision } from '../personal-board-contract';
 import type { Task } from '../shared';
 import { Icon } from '../../renderer/Icons';
 import { FriendMark } from './FriendMark';
+import { canDraftAnswer } from './personal-reply';
+import { FollowupSummary, RevisionScope } from './PersonalContinuity';
+import type { PersonalContinuityView, PersonalRevisionView } from '../personal-continuity-contract';
 import type { MatterGroup, ReceiptCard, TaskFile } from './assistant-desk';
 import {
   decisionPrompt, decisionSummary, displayName, matterBackground, matterName, matterProgress, matterReports,
@@ -21,9 +24,14 @@ type Props = {
   reports?: ReadonlyMap<string, ReceiptCard[]>;
   /** Draft and reading position have different lifetimes. Browsing never changes the draft. */
   reference?: string;
+  replying?: boolean;
   browseKey?: string;
   onBrowse?: (key?: string) => void;
   onQuote: (group: MatterGroup) => void;
+  onAnswer?: (decision: PersonalDecision) => void;
+  continuity?: PersonalContinuityView[];
+  revisions?: PersonalRevisionView[];
+  onFollowup?: (plan: PersonalContinuityView) => void;
   onOpenReport: (id: string, group: MatterGroup, version?: number) => void;
   expanded: boolean;
   decisions: PersonalDecision[];
@@ -55,15 +63,18 @@ export function MatterRail(props: Props) {
     // A decision bound to the whole matter cannot be inferred from the surviving branch.
     const asks = readOnly ? [] : decisions.filter(d => d.matterId && group.key === 'matter:' + d.matterId);
     const versions = history.get(group.key) ?? [];
-    const status = matterProgress(group, asks, versions[0]);
-    return { group, name: matterName(group), status, asks, versions, readOnly };
+    const plans = readOnly ? [] : props.continuity?.filter(p => group.key === 'matter:' + p.matterId) ?? [];
+    const revision = !readOnly && props.revisions?.find(r => group.key === 'matter:' + r.matterId);
+    const proposal = plans.find(p => p.status === 'proposed');
+    const status = matterProgress(group, asks, versions.find(v => !v.archived) ?? versions[0]);
+    return { group, name: matterName(group), status, asks, versions, readOnly, plans, revision, proposal };
   });
   const current = items.find(item => item.group.key === reading);
   const visible = items.filter(item => personalMatches(query, item.name, item.status.label, item.status.text,
     ...item.asks.map(decisionSummary), ...item.versions.flatMap(v => v.files.map(({ file }) => displayName(file.path)))));
   const buckets = [
-    { label: '等你处理', rows: visible.filter(i => i.asks.length) },
-    { label: '近期事项', rows: visible.filter(i => !i.asks.length) },
+    { label: '等你处理', rows: visible.filter(i => i.asks.length || i.proposal) },
+    { label: '近期事项', rows: visible.filter(i => !i.asks.length && !i.proposal) },
   ];
   const versions = items.flatMap(item => item.versions.map(report => ({ item, report })))
     .sort((a, b) => (b.report.at ?? 0) - (a.report.at ?? 0));
@@ -88,6 +99,7 @@ export function MatterRail(props: Props) {
         <span>
           {version !== undefined && <b>第 {version} 版　</b>}
           {inList ? matterName(group) : firstFile ? displayName(firstFile.path) : report.complete ? '事项汇报' : '进展汇报'}
+          {report.archived && <small>旧版 · 只读</small>}
           {at !== undefined && <small title={new Date(at).toLocaleString('zh-CN')}>{reportDate(at)}</small>}
         </span>
         <span className="pa-report__action">定位原汇报<Icon name="forward" size={13}/></span>
@@ -125,13 +137,13 @@ export function MatterRail(props: Props) {
     const linked = !readOnly && (reference === group.key || (group.key.startsWith('task:') && reference === group.id));
     const background = !readOnly && (props.background?.key === group.key
       ? props.background : matterBackground(group, undefined));
-    const latest = versions[0];
+    const latest = versions.find(v => !v.archived);
     return <>
       {back}
       <section className="pa-overview" data-linked={linked || undefined}>
         <div><h2 className="pa-detail__title">{name}</h2><Status label={status.label} /></div>
         {readOnly ? <span className="pa-quote" role="status">部分项目授权已变化，仅可查看。</span> :
-          linked ? <span className="pa-quote"><Icon name="reply" size={15} />主对话持续引用中</span> :
+          linked ? <span className="pa-quote"><Icon name="reply" size={15} />{props.replying ? '正在主对话答复' : '主对话持续引用中'}</span> :
           <button type="button" className="pa-quote" onClick={() => onQuote(group)}>
             <Icon name="reply" size={15} />在主对话引用
           </button>}
@@ -143,11 +155,33 @@ export function MatterRail(props: Props) {
         <h3>需要你处理</h3>
         {asks.map(d => <div key={d.id} className="pa-question">
           <strong>{decisionSummary(d)}</strong>
-          <p>{decisionPrompt(d)}</p>
+          {props.onAnswer && canDraftAnswer(d) ? <>
+            {d.detail && d.detail.trim() !== d.title.trim() &&
+              <p className="pa-question-context">{d.detail}</p>}
+            <button type="button" className="pa-to-chat" onClick={() => props.onAnswer?.(d)}>
+              {d.recommendation || d.recommendedChoiceId ? '回主对话查看建议' :
+                d.choices.length ? '回主对话查看选项' : '回主对话补充说明'}<Icon name="forward" size={13}/>
+            </button></> : <p>{decisionPrompt(d)}</p>}
         </div>)}
       </section> : <section className="pa-detail__section">
         <h3>{readOnly ? '可见部分的进展' : status.label === '已完成' ? '处理结果' : '当前进展'}</h3>
         <p className="pa-detail__goal">{readOnly ? status.label : status.text}</p>
+      </section>}
+      {!readOnly && latest?.verification && <section className="pa-detail__section pa-verified-detail">
+        {latest.verification.limitations.some(text => text !== status.text) && <>
+          <h3>资料与核对范围</h3>
+          {latest.verification.limitations.map((text, i) => text === status.text ? null : <p key={i}>{text}</p>)}
+        </>}
+        {latest.verification.nextStep && latest.verification.nextStep !== status.text &&
+          <p><b>下一步</b>　{latest.verification.nextStep}</p>}
+        <button type="button" className="pa-to-chat" onClick={() => onOpenReport(latest.id, group, latest.version)}>
+          <Icon name="chat" size={15}/>回主对话看{status.label === '已完成' ? '交付' : '上次汇报'}<Icon name="forward" size={13}/>
+        </button>
+      </section>}
+      {current.revision && <RevisionScope revision={current.revision} finished={status.label === '已完成'} />}
+      {current.plans.length > 0 && <section className="pa-detail__section">
+        <h3>后续跟进</h3>
+        {current.plans.map(plan => <FollowupSummary key={plan.id} plan={plan} onShow={props.onFollowup}/>)}
       </section>}
       {!!latest?.files.length && <section className="pa-detail__section pa-files">
         <h3>{status.label === '已完成' ? '交付文件' : '上次汇报的文件'}</h3>
@@ -214,14 +248,18 @@ export function MatterRail(props: Props) {
           </label>}
           {buckets.map(({ label, rows }) => rows.length ? <section className="pa-group" key={label}>
             <h3>{label} · {rows.length}</h3>
-            {rows.map(({ group, name, status, readOnly }) => (
+            {rows.map(({ group, name, status, readOnly, proposal, asks, plans }) => (
               <article className="pa-matter" key={group.key} data-selected={!readOnly && reference === group.key || undefined}>
                 <button type="button" className="pa-matter__open" aria-label={(readOnly ? '查看事项 · ' : '引用事项 · ') + name}
                   onClick={() => select(group, readOnly)}>
                   <span className="pa-matter__head">
-                    <span className="pa-matter__title">{name}</span><Status label={status.label} />
+                    <span className="pa-matter__title">{name}</span><Status label={!asks.length && proposal ? '待授权' : status.label} />
                   </span>
-                  <span className="pa-matter__progress">{readOnly ? '仅查看 · 部分项目授权已变化' : status.text}</span>
+                  <span className="pa-matter__progress">{readOnly ? '仅查看 · 部分项目授权已变化' :
+                    !asks.length && proposal ? proposal.title : status.text}</span>
+                  {!proposal && plans.some(p => p.status === 'scheduled') && <small>已安排单次跟进</small>}
+                  {plans[0]?.status === 'completed' && !proposal &&
+                    <small className="pa-matter__progress">跟进结果 · {plans[0].summary || plans[0].title}</small>}
                 </button>
               </article>
             ))}

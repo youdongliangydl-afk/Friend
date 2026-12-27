@@ -370,6 +370,7 @@ export class Coordinator {
       settings: this.host.config.get(),
       tasks: this.manager.list(),
       matters: this.manager.listMatters(),
+      ...(owner && this.assistantEnabled && this.manager.continuityViews?.(owner)),
       assistantId: this.manager.id,
       doroBrief: owner && this.assistantEnabled ? this.manager.briefs.store.view(owner) : undefined,
       chatSchedules: this.chats.list(),
@@ -403,6 +404,7 @@ export class Coordinator {
     this.manager.reconcileDeliveries();
     if (this.manager.id && this.assistantEnabled) {
       this.manager.mac.tick(this.manager.id);
+      this.manager.tickContinuity?.(this.manager.id);
       void this.manager.secretary.tick(this.manager.id).catch(() => {});
     }
   }

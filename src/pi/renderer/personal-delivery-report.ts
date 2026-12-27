@@ -85,6 +85,20 @@ export function personalReportMessage(message: Message, cards?: readonly Receipt
     return { ...message, text: '已取消对' + target + '的覆盖。这次修改没有写入。' };
   }
   const pair = cards[0]?.presentation;
+  if (!pair && report.verification) {
+    const check = report.verification;
+    const incomplete = completed !== report.items.length || !!report.unstarted?.length;
+    const verified = check.state === 'verified' && !incomplete && !gaps.size;
+    const limitations = [...new Set([...check.limitations, ...gaps])];
+    // Mirror the published public text, without raw task titles or notes.
+    const text = [check.conclusion, ...(check.basis.length ? ['核对依据 · ' + check.basis.join('、')] : []),
+      ...limitations, check.nextStep]
+      .filter(Boolean).join('\n\n');
+    return { ...message, text, personalDelivery: { ...report, verification: {
+      ...check, state: check.state === 'verified' && !verified ? 'incomplete' : check.state,
+      limitations,
+    } } };
+  }
   const title = completed < report.items.length || report.unstarted?.length
     ? completed ? '本次交付部分完成。' : '本次交付未完成。'
     : pair ? '第 ' + pair.version + ' 版交付 · ' + pair.required.join('、') : '';

@@ -1,4 +1,4 @@
-import { DeliveryFigure } from './DeliveryReader';
+import { DeliveryFigure, VerificationReceipt } from './DeliveryReader';
 import { DoroWelcome } from './DoroWelcome';
 import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
@@ -1370,6 +1370,8 @@ function ChatMessage({
             <pre>{message.text}</pre>
           </details>
         ) : message.role === 'assistant' ? (
+          reportSource && message.personalDelivery?.verification && message.personalDelivery.id === message.id ?
+            <VerificationReceipt report={message.personalDelivery} /> :
           delivery ? <PersonalDeliveryReceipt delivery={delivery} {...markdownLinks} /> : (
             <>
               {message.personalDelivery ? (

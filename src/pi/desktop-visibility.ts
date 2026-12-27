@@ -50,6 +50,8 @@ export function desktopSnapshot(snapshot: Snapshot, canReadAssignment?: CanReadA
     tasks,
     // Only an ID that the renderer already has via a visible branch can be marked.
     unavailableMatterIds: partial.size ? [...partial] : undefined,
+    continuity: snapshot.continuity?.filter(plan => !privateMatters.has(plan.matterId)),
+    personalRevisions: snapshot.personalRevisions?.filter(plan => !privateMatters.has(plan.matterId)),
     matters: snapshot.matters?.filter(m => !privateMatters.has(m.id)),
     chatSchedules: snapshot.chatSchedules?.filter(schedule => !hidden.has(schedule.sessionId)),
     workExecutions: snapshot.workExecutions?.filter(link => !hidden.has(link.sessionId) && !privateTasks.has(link.taskId)),

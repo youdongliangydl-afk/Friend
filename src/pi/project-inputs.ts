@@ -182,7 +182,14 @@ export function ambiguousPersonalSource(input: string, goal: string, outputs: re
   return requestedSourceFiles(source,source,outputs).some(name => {
     if (!target.includes(name)) return false;
     const marked = literal(source,name);
-    if (!marked && /^\p{Script=Han}/u.test(name) && !literal(target,name)) return true;
+    if (!marked && /^\p{Script=Han}/u.test(name) && !literal(target,name)) {
+      // The complete two-character read verb is followed by a repeated
+      // character starting the same parsed path in both independent clauses.
+      // A single shared glyph (e.g. 读取样记录) remains ambiguous.
+      const repeated = (s: string) => ['读取','核对','分析','整理','处理','使用','对照','根据','依据','基于']
+        .some(verb => verb.endsWith(name[0]) && s.includes(verb + name));
+      if (!repeated(source) || !repeated(target)) return true;
+    }
     // An explicit different path ending in the same basename is not the source.
     return !literal(target,name) && !requestedSourceFiles(target,target,outputs).includes(name);
   });

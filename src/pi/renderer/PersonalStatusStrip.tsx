@@ -5,6 +5,7 @@ import { PersonalDecisionList } from './PersonalDecisionList';
 import type { PersonalDecisionFeed } from './personal-decision-feed';
 import { decisionSummary, matterName, personalMatterGroups } from './personal-matter-view';
 import type { MatterGroup } from './assistant-desk';
+import { canDraftAnswer } from './personal-reply';
 
 type Props = {
   ownerId: string;
@@ -14,12 +15,13 @@ type Props = {
   supplying?: string;
   reference?: string;
   onQuote?: (matterId: string) => void;
+  onAnswer?: (decision: PersonalDecision) => void;
   onPick: (decision: PersonalDecision) => void;
 };
 
 type Panel = { owner: string; decisionId?: string; receipt?: string };
 
-export function PersonalStatusStrip({ ownerId, feed, groups, supplying, reference, onQuote, onPick }: Props) {
+export function PersonalStatusStrip({ ownerId, feed, groups, supplying, reference, onQuote, onAnswer, onPick }: Props) {
   const [panel, setPanel] = useState<Panel>();
   const contentId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
@@ -52,6 +54,11 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
   function choose(d: PersonalDecision) {
     if (busy) return;
     const direct = d.matterId && (!matters || matters.some(g => g.key === 'matter:' + d.matterId));
+    if (direct && onAnswer && canDraftAnswer(d)) {
+      setPanel(undefined);
+      onAnswer(d);
+      return;
+    }
     if (direct && d.matterId) onQuote?.(d.matterId);
     const shared = decisions.some(other => other.id !== d.id && other.matterId === d.matterId);
     if (!direct || !onQuote || shared || d.state !== 'pending' || !d.chatReply || d.kind === 'project') showOptions(d);
@@ -111,7 +118,7 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
           <Icon name="forward" size={13} />
         </button>
         {active && !open && pickable(active) && supplement(active)}
-        {active && !open && (active.chatReply || multiple) && <button type="button" className="pa-status-options"
+        {active && !open && !(onAnswer && canDraftAnswer(active)) && (active.chatReply || multiple) && <button type="button" className="pa-status-options"
           aria-label="查看待办选项" title="查看待办选项" disabled={busy} onClick={() => showOptions(active)}>···</button>}
       </div>}
     </section>

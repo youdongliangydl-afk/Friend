@@ -5,6 +5,8 @@ import type { MatterGroup, ReceiptCard, TaskFile } from './assistant-desk';
 export type MatterIdentity = { id: string; title: string; hint?: string };
 export type MatterReport = {
   id: string;
+  verification?: ReceiptCard['verification'];
+  archived?: boolean;
   version?: number;
   at?: number;
   files: { task: Task; file: TaskFile }[];
@@ -99,9 +101,12 @@ export function matterReports(
       const { group, task } = current;
       const report: MatterReport = found.get(group.key) ?? {
         id, version: card.deliveryVersion, at: times.get(id), files: [], complete: true,
+        ...(card.verification && { verification: card.verification }),
       };
       if (card.deliveryVersion !== report.version) report.version = undefined;
-      if (card.status !== 'done' || card.differences?.length) report.complete = false;
+      if (card.verification && task.currentRunId && task.currentRunId !== card.runId) report.archived = true;
+      if (card.status !== 'done' || card.differences?.length || (card.verification &&
+        (card.verification.state !== 'verified' || card.files.some(f => !f.snapshotAvailable)))) report.complete = false;
       found.set(group.key, report);
       if (card.status !== 'done') continue;
       const files = card.presentation ? card.presentation.build.task.id === task.id
@@ -146,13 +151,19 @@ export function matterProgress(group: MatterGroup, asks: PersonalDecision[], lat
     return { label: '已暂停', text: '可在主对话告诉我继续。' };
   if (has('paused')) return { label: '已暂停', text: '需要继续时，在主对话告诉我。' };
   if (has('scheduled')) return { label: '已安排', text: '已安排，尚未开始。' };
+  if (latest?.archived) return { label: '待核对', text: '旧版已保留，当前要求还需重新核对。' };
+  if (latest?.verification && !latest.complete) {
+    const check = latest.verification;
+    return { label: check.state === 'missing' ? '待补件' : check.state === 'choice' ? '待确认' : '待核对',
+      text: check.limitations[0] || check.nextStep || '还有内容未核对，请查看原汇报。' };
+  }
   if (has('failed') || has('missed') || latest && !latest.complete)
     return { label: '需查看', text: '还有内容未完成，可在主对话了解原因。' };
   if (has('stopped') || has('cancelled')) return { label: '已停止', text: '本次处理已停止。' };
   if (tasks.length ? tasks.every(t => t.status === 'done') : group.record?.status === 'done') {
     const files = latest?.files.map(({ file }) => displayName(file.path));
-    return { label: '已完成', text: files?.length ? '结果在 ' + files.join('、') :
-      latest ? '可回到主对话查看原汇报。' : '这件事已完成。' };
+    return { label: '已完成', text: latest?.verification?.conclusion || (files?.length ? '结果在 ' + files.join('、') :
+      latest ? '可回到主对话查看原汇报。' : '这件事已完成。') };
   }
   return group.record?.status === 'doing' ? { label: '进行中', text: '正在处理这件事。' } :
     { label: '未开始', text: '可在主对话补充要求。' };

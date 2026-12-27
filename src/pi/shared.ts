@@ -513,6 +513,8 @@ export interface Snapshot {
   terminalTasks?: TerminalTaskSummary[];
   quitWaiting?: true;
   matters?: MatterRecord[];
+  continuity?: import('./personal-continuity-contract').PersonalContinuityView[];
+  personalRevisions?: import('./personal-continuity-contract').PersonalRevisionView[];
   chatSchedules?: ChatScheduleView[];
   sessions: Session[];
   tasks: Task[];
@@ -751,6 +753,7 @@ export interface Bridge {
   ): Promise<import('./personal-collaboration-contract').CollaborationView>;
   localDesk(request: import('./local-desk-contract').LocalDeskRequest): Promise<import('./local-desk-contract').LocalDeskView>;
   projectFollowup(request: import('./project-followup-contract').ProjectFollowupRequest): Promise<import('./project-followup-contract').ProjectFollowupView>;
+  personalContinuity(request: import('./personal-continuity-contract').PersonalContinuityRequest): Promise<void>;
   personalTasks<R extends import('./personal-board-contract').PersonalBoardRequest>(
     request: R,
   ): Promise<import('./personal-board-contract').PersonalBoardResultMap[R['op']]>;

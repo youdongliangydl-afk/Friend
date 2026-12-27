@@ -1192,6 +1192,10 @@ function register() {
     },
   });
   on('assistantWork', (request: unknown) => assistantWork.handle(request));
+  on('personalContinuity', (request: import('./personal-continuity-contract').PersonalContinuityRequest) => {
+    if (closing) throw Error('即将关闭，请稍后重试。');
+    return coordinator.manager.actContinuity(request);
+  });
   on('personalTasks', (request: unknown) => personalBoard.handle(request));
   on('personalCollaboration', (request: unknown) => collaboration.handle(request));
   on('spaceRecords', async (arg: unknown) => {

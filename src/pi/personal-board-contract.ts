@@ -40,6 +40,8 @@ export interface PersonalDecision extends Partial<PersonalDecisionImpact> {
   title: string;
   detail: string;
   choices: PersonalDecisionChoice[];
+  recommendedChoiceId?: string;
+  recommendation?: string;
   allowReject?: boolean;
   allowSupplement?: boolean;
   state: 'pending' | 'submitting' | 'uncertain';

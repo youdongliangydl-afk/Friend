@@ -13,6 +13,8 @@ import {
 } from './delivery-reader';
 import { DeliveryPane } from './DeliveryPane';
 import { PersonalReceiptContext, ReportSources } from './PersonalDeliveryReceipt';
+import type { PersonalDeliveryReport } from '../personal-delivery';
+import { evidenceEntry } from './verification-evidence';
 
 export type DeliveryReaderHandle = {
   onFile: (task: Task, file: TaskFile, reportId?: string) => boolean;
@@ -27,9 +29,10 @@ type Reader = {
 const Reading = createContext<Reader | undefined>(undefined);
 
 /** One reader per main chat, outside its scrolling message list. Dropping a receipt also drops its reader. */
-export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk }: {
+export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, onAskVersion }: {
   reports?: Reports; readOnly: boolean; children: ReactNode;
   readerRef?: Ref<DeliveryReaderHandle>; onAsk?: () => void;
+  onAskVersion?: (task: Task, file: TaskFile, reportId: string) => boolean;
 }) {
   const [active, setActive] = useState<ReaderEntry>();
   // Opening a receipt determines its authority. Navigating within that already-bound
@@ -80,10 +83,52 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk }
       <PersonalReceiptContext.Provider value={!!reader}>{children}</PersonalReceiptContext.Provider>
       {active && receipt && (
         <DeliveryPane key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly
+          askAboutFile={readOnly || !onAskVersion ? undefined : file => {
+            const card = resolveReceipt({ ...active, file }, reports);
+            const exact = card?.files.find(saved => saved.path === file.path && saved.version === file.version &&
+              saved.sessionId === card.task.sessionId && saved.snapshotAvailable);
+            if (card && exact && onAskVersion(card.task, exact, active.reportId)) close(true);
+          }}
           close={() => close()} returnToChat={readOnly ? undefined : () => close(true)} />
       )}
     </Reading.Provider>
   );
+}
+
+const reviewLabels = {
+  verified: '已核对', incomplete: '部分内容待核对', repair: '还需修订', choice: '等你决定', missing: '资料待补充',
+};
+
+export function VerificationReceipt({ report }: { report: PersonalDeliveryReport }) {
+  const reader = useContext(Reading);
+  const check = report.verification;
+  if (!check || !reader) return null;
+  const { state, conclusion, basis, limitations, nextStep, evidence } = check;
+  const archived = reader.reports.get(report.id)?.some(card =>
+    card.task.currentRunId && card.task.currentRunId !== card.runId);
+  const labels = new Set(evidence.map(pin => pin.label + (pin.page ? ' · 第 ' + pin.page + ' 页' : '')));
+  return <section className="pa-verification" data-verification={state} aria-label="交付核对">
+    <div className="pa-verdict">
+      {archived ? '历史汇报 · ' : state === 'verified' && <Icon name="check" size={15} />}{reviewLabels[state]}
+    </div>
+    {conclusion && <p className="pa-conclusion">{conclusion}</p>}
+    {!!(basis.length || evidence.length) && <details>
+      <summary>核对依据</summary>
+      {basis.map((text, index) => labels.has(text) ? null : <p key={index}>{text}</p>)}
+      <div className="pa-evidence">{evidence.map((pin, index) => {
+        const entry = evidenceEntry(report, pin, reader.reports);
+        const label = pin.label + (pin.page ? ' · 第 ' + pin.page + ' 页' : '');
+        return entry ? <button type="button" key={index} onClick={e => reader.open(entry, e.currentTarget)}>
+          <Icon name={entry.source ? 'folder' : 'file'} size={14} />
+          {entry.source && '原表或资料 · '}{label}<Icon name="forward" size={12}/>
+        </button> : <small key={index}>{label} · {pin.kind === 'web' ? '网页来源' : '这版依据暂不可查看'}</small>;
+      })}</div>
+    </details>}
+    {!!limitations.length && <div className="pa-limit">
+      <b>资料与核对范围</b>{limitations.map((text, i) => <p key={i}>{text}</p>)}
+    </div>}
+    {nextStep && <p><b>下一步</b>　{nextStep}</p>}
+  </section>;
 }
 
 export function DeliveryFigure({ message, children }: { message: Message; children: ReactNode }) {
@@ -338,11 +383,20 @@ function PublishedBody({ body, title, entry, repeated }: {
   );
 }
 
+function VerificationMaterials({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details className="pa-materials" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>查看核对材料</summary>
+    {open && children}
+  </details>;
+}
+
 export function DeliveryBodies({ message, cards }: { message: Message; cards: ReceiptCard[] }) {
   const reader = useContext(Reading);
   const report = message.personalDelivery;
   if (!reader || !report || report.id !== message.id) return null;
-  return report.items.map((item, index) => {
+  let bodies = 0;
+  const materials = report.items.map((item, index) => {
     const entry = { reportId: report.id, taskId: item.taskId, runId: item.runId };
     const card = resolveReceipt(entry, reader.reports);
     if (!card || !cards.includes(card) || card.task.sessionId !== item.sessionId || item.status === 'failed') return null;
@@ -354,9 +408,14 @@ export function DeliveryBodies({ message, cards }: { message: Message; cards: Re
         <Icon name="eye" size={15} />查看来源{report.items.length > 1 && ' · 第 ' + (index + 1) + ' 项'}
       </button>;
     }
+    bodies++;
     return <PublishedBody key={JSON.stringify([item.taskId, item.runId, body.version])}
       title={report.items.length > 1 ? '交付正文 · 第 ' + (index + 1) + ' 项' : '交付正文'}
       body={body} entry={entry}
       repeated={body.text.trim() === item.summary.trim()} />;
   });
+  // A consolidated answer leads with the decision. Only mount the underlying
+  // texts on demand, keeping copy and exact-version preview on each original.
+  return report.verification && bodies > 1 ?
+    <VerificationMaterials key={report.id}>{materials}</VerificationMaterials> : materials;
 }

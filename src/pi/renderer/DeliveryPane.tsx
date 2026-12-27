@@ -45,14 +45,18 @@ function BodyPage({ body, initial, select, previous }: {
 type PaneProps = { entry: ReaderEntry; card: ReceiptCard; readOnly: boolean; close: () => void;
   onPreview: (file: ReaderEntry['file']) => void;
   returnToChat?: () => void;
+  askAboutFile?: (file: NonNullable<ReaderEntry['file']>) => void;
 };
 
-function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat }: PaneProps & { view: DeliveryView }) {
+function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat, askAboutFile }: PaneProps & { view: DeliveryView }) {
   const { body, documents, previous } = view;
   const file = entry.file;
-  const first = file ? documents.findIndex(d => d.path === file.path && d.version === file.version && d.role === 'result') :
+  const first = entry.source ? documents.findIndex(d => d.role === 'source' && d.path === entry.source?.path &&
+    d.version === entry.source.version) :
+    file ? documents.findIndex(d => d.path === file.path && d.version === file.version && d.role === 'result') :
     body ? -1 : Math.max(0, documents.findIndex(d => d.role === 'result'));
-  const [at, setPosition] = useState<Position>(() => documents[first] ? positionFor(documents[first], first) : { index: -1, page: 1 });
+  const [at, setPosition] = useState<Position>(() => documents[first] ?
+    { ...positionFor(documents[first], first), page: entry.page ?? 1 } : { index: -1, page: 1 });
   const [number, setNumber] = useState(entry.number ?? '');
   const [focus, setFocus] = useState<SourceFocus | undefined>(entry.number ? file : undefined);
   const [audit, showAudit] = useState(!!entry.number);
@@ -136,6 +140,10 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
         <footer className="fr-footer fr-chat-return">
           <span>{doc?.earlier ? '前轮读取，仅供查看。' : doc?.role === 'source' ? '来源只读。' :
             '可在主对话追问，或明确要求另存新版。'}</span>
+          {askAboutFile && doc?.role === 'result' && !doc.earlier &&
+            <button type="button" data-ask-version onClick={() => askAboutFile({ path: doc.path, version: doc.version })}>
+              <Icon name="reply" size={14} />引用这版追问
+            </button>}
           <button type="button" data-delivery-ask onClick={returnToChat}>
             <Icon name="back" size={14} />回到主对话
           </button>
@@ -187,10 +195,15 @@ export function DeliveryPane(props: PaneProps) {
     setFailed(false);
     window.friendPi.deliveryView({ reportId, taskId, runId }).then(result => {
       const file = entry.file;
+      const source = entry.source;
       const segment = entry.selection;
       if (!live) return;
-      if ((file && result.documents.filter(d => d.role === 'result' && !d.earlier &&
-          d.version === file.version && d.path === file.path).length !== 1) ||
+      const expected = file ?? source;
+      const matches = expected ? result.documents.filter(d => d.role === (file ? 'result' : 'source') &&
+        !d.earlier && d.version === expected.version && d.path === expected.path) : [];
+      if ((expected && matches.length !== 1) ||
+          (entry.page !== undefined && (!Number.isSafeInteger(entry.page) || entry.page < 1 ||
+            (matches[0]?.pageCount ?? 0) < entry.page)) ||
           (entry.bodyVersion && result.body?.version !== entry.bodyVersion) ||
           (segment && (segment.version !== result.body?.version || result.body.text.slice(segment.start, segment.end) !== segment.text))) {
         setFailed(true);

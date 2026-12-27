@@ -5,6 +5,7 @@ import { CapabilityDock } from './CapabilityDock';
 import { ModePicker, ModeActions } from './ModePicker';
 import { TraceView, ChatTabs } from './TraceView';
 import {
+  draftDelivery,
   fileVersionLabel,
   resolveDraftDelivery,
   taskFileVersions,
@@ -75,6 +76,11 @@ import {
 } from './workspace-cache';
 import { reportedFile } from './reported-file';
 import { usePersonalDecisionFeed } from './personal-decision-feed';
+import type { PersonalDecision } from '../personal-board-contract';
+import { canDraftAnswer, matchingQuestion, replyReference, usePersonalReply } from './personal-reply';
+import { PersonalReplyPrompt } from './PersonalReplyPrompt';
+import { PersonalFollowups } from './PersonalContinuity';
+import { reportFileEntry } from './delivery-reader';
 import { SessionRolePicker } from './SessionRolePicker';
 import { ProductModeSwitch } from './ProductModeSwitch';
 import {
@@ -110,6 +116,7 @@ import { NewMatter } from './NewMatter';
 import { PersonalProjectAccess } from './PersonalProjectAccess';
 import './personal-rail.css';
 import './personal-air.css';
+import './personal-evolution.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -732,6 +739,8 @@ function App() {
     [mode, snapshot, ownerId]);
   const matterIndex = useMemo(() => indexMatters(railGroups), [railGroups]);
   const decisionFeed = usePersonalDecisionFeed(prefs.assistantEnabled ? ownerId : undefined, mode === 'personal');
+  const replying = usePersonalReply(ownerId);
+  const [followupId, setFollowupId] = useState<string>();
   const [railOpen,setRailOpen] = useState(dockAssistantOnEntry);
   const [railWide,setRailWide] = useState(false);
   const [railTab,setRailTab] = useState<'matters' | 'files' | 'history'>('matters');
@@ -959,6 +968,7 @@ function App() {
   }>();
   useLayoutEffect(() => {
     personalReading.current = undefined;
+    setFollowupId(undefined);
     setBrowse(undefined);
     setEditing(undefined);
     setProjectAccessOwner(undefined);
@@ -1372,7 +1382,8 @@ function App() {
       if (action.type === 'pauseMatter') {
         const live = scopeSnapshot(rawSnapshotRef.current, 'personal');
         if (modeRef.current !== 'personal' || selectedRef.current !== action.id ||
-          !pauseMatchesDraft(live, action.id, taskRefsLive.current[action.id], action))
+          !pauseMatchesDraft(live, action.id, replying.live.current?.owner === action.id ?
+            replyReference(replying.live.current) : taskRefsLive.current[action.id], action))
           throw Error('事项或当前引用已变化，请核对进度后重试。');
       }
       try {
@@ -1403,7 +1414,7 @@ function App() {
         }
         // These forms keep the input and present failures next to the control.
         if (action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff' ||
-            (action.type === 'send' && 'waitSummary' in action && action.waitSummary === true))
+            (action.type === 'send' && (action.personalChat || ('waitSummary' in action && action.waitSummary === true))))
           throw Error(messageError(e));
         if (!resettingAssistant.current && (!('id' in action) || !invalidSessions.current.has(action.id)))
           setError(messageError(e));
@@ -1603,13 +1614,15 @@ function App() {
     }
   }
   function appendDraft(id: string, text: string, fallback?: string) {
-    const before = draftValues.current[id] ?? fallback ?? '';
+    const reply = replying.active?.owner === id ? replying.active : undefined;
+    const before = reply?.text ?? draftValues.current[id] ?? fallback ?? '';
     const body = [before, text].filter(Boolean).join('\n');
     if (body.length > 180000) {
       setSessionNotice('草稿过长，请先缩短已有内容。');
       return;
     }
-    updateDraft(id, body);
+    if (reply) replying.change({ text: body });
+    else updateDraft(id, body);
     setFocusVersions((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 }));
   }
   function updateDraft(id: string, text: string) {
@@ -1668,8 +1681,13 @@ function App() {
     let cancelled = false;
     void (async () => {
       try {
+        // Keep temporary captures alive, without restoring them into the parked draft on restart.
+        const reply = replying.active;
+        const captures = reply?.paths.length ? { ...all, [reply.owner]: [...new Set([
+          ...(all[reply.owner] ?? []), ...reply.paths.filter(p => !draftToken(p)),
+        ])] } : all;
         const [captured, external] = await Promise.all([
-          bridge.syncCaptures(all),
+          bridge.syncCaptures(captures),
           Object.keys(restoredOnly).length
             ? bridge.verifyDraftAttachments(restoredOnly)
             : Promise.resolve<Record<string, string[]>>({}),
@@ -1717,20 +1735,30 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [attachments, restoredAttachments]);
+  }, [attachments, restoredAttachments, replying.active?.owner, replying.active?.paths]);
   async function send(id: string, text: string, mode: Mode, paths: string[], waitSummary?: true) {
-    const replyTo = quotesLive.current[id];
+    const reply = replying.active?.owner === id ? replying.active : undefined;
+    const replyTo = reply ? reply.quote : quotesLive.current[id];
     if (waitSummary && (modeRef.current !== 'work' || selectedRef.current !== id || waitOwner !== id || !policy.current.workIds.has(id) ||
         replyTo || paths.length || !text.trim() || !views[id] || !waitSummaryScope(views[id])))
       throw Error('会话或材料已变化，请重新核对本轮汇总选项。');
     const original = draftValues.current[id],
-      cachedTask = taskRefsLive.current[id];
+      cachedTask = reply ? replyReference(reply) : taskRefsLive.current[id];
     const personal = id === ownerId && modeRef.current === 'personal';
     if (inAssistantProjectRef.current || (modeRef.current === 'personal' && !personal) ||
       (modeRef.current === 'work' && !policy.current.workIds.has(id)))
       throw Error('当前会话已切换，请返回原对话后再发送。');
+    if (personal && replying.live.current !== reply) throw Error('草稿已变化，请查看当前输入后再发送。');
+    if (reply) {
+      if (!personal || selectedRef.current !== id || !views[id] || attachmentProject(views[id].session) !== reply.project)
+        throw Error('项目已切换，请回到原稿再重新选择。');
+      if (reply.target.kind === 'answer' && !matchingQuestion(reply.target, decisionFeed))
+        throw Error('待办已变化，请重新查看。');
+      if (reply.target.kind === 'file' && !currentFileReply(reply.target.reference, reply.target.reportId))
+        throw Error('这版文件暂时无法引用，请重新选择。');
+    }
     const draftPaths = attachments[id] ?? [];
-    const hint = personal && paths.length && cachedTask === taskRefs[id] &&
+    const hint = personal && !reply && paths.length && cachedTask === taskRefs[id] &&
       paths.length === draftPaths.length && paths.every((path, i) => path === draftPaths[i])
       ? supply.pendingSupply() : undefined;
     const context = personal
@@ -1748,6 +1776,10 @@ function App() {
       ...(waitSummary && { waitSummary }),
     });
     if (invalidSessions.current.has(id)) return;
+    if (reply) {
+      replying.sent(reply);
+      return;
+    }
     // Explicit matters stay selected across turns. Only a legacy version pin is single-use.
     if (cachedTask?.startsWith('delivery:') && taskRefsLive.current[id] === cachedTask) updateTaskRef(id);
     if (replyTo && quotesLive.current[id] === replyTo) setQuote(id);
@@ -1767,6 +1799,12 @@ function App() {
     }
     if (!text.trim() && !message.widget) return;
     const ref = quoteMessage(message, text);
+    if (replying.active?.owner === view.session.id) {
+      replying.change({ quote: ref });
+      setFinder(undefined);
+      focusPersonalDraft();
+      return;
+    }
     if (ref.widget) {
       const id = view.session.id;
       const draft = draftValues.current[id] ?? view.session.draft ?? '';
@@ -2227,7 +2265,8 @@ function App() {
   const showingCapability = !!selectedId && capSession === selectedId && panels.length > 0 && !workbenchOpen;
   const viewingChild = activeTab.type === 'child' && !!sideView;
   const assistantPage = selected?.kind === 'assistant';
-  const cited = assistantPage && ownerId ? draftMatter(matterIndex, taskRefs[ownerId]) : undefined;
+  const activeReference = replying.active ? replyReference(replying.active) : ownerId ? taskRefs[ownerId] : undefined;
+  const cited = assistantPage && ownerId ? draftMatter(matterIndex, activeReference) : undefined;
   const editable = cited && rawSnapshot ? editableMatter(cited, rawSnapshot) : undefined;
   const personalMode = mode === 'personal';
   const canShowRail = personalMode && assistantPage && !!ownerId && view?.session.id === ownerId &&
@@ -2243,7 +2282,8 @@ function App() {
       mode={mode}
       personalDisabled={!prefs.assistantEnabled}
       personalHint="个人助理已在设置中停用"
-      pendingDecisions={decisionFeed.status === 'unavailable' ? undefined : decisionFeed.count}
+      pendingDecisions={decisionFeed.status === 'unavailable' ? undefined :
+        (decisionFeed.count ?? 0) + (personalScope?.continuity?.filter(p => p.status === 'proposed').length ?? 0)}
       decisionsUnavailable={decisionFeed.status === 'unavailable'}
       onOpenDecisions={personalMode ? () => showPersonalRail('matters') : undefined}
       onChange={(next) => (next === 'work' ? enterWork() : void enterPersonal())}
@@ -2271,6 +2311,11 @@ function App() {
   }
   // Only a deliberate choice in the list, pending strip, search or composer can change the target.
   function chooseMatter(key: string) {
+    if (replying.active) {
+      if (key !== activeReference) setSessionNotice('正在单独回复，请先发送或回到原稿。');
+      else focusPersonalDraft();
+      return;
+    }
     const group = matterIndex.byKey.get(key);
     if (!group || !ownerId || modeRef.current !== 'personal' || selectedRef.current !== ownerId ||
       rawSnapshotRef.current?.assistantId !== ownerId) {
@@ -2290,6 +2335,35 @@ function App() {
     browseMatter(group.key, true);
     updateTaskRef(ownerId, draftKey(group));
     focusPersonalDraft();
+  }
+  function answerQuestion(decision: PersonalDecision) {
+    const issue = matterReferenceIssue(scopeSnapshot(rawSnapshotRef.current, 'personal'), decision.matterId ?? '');
+    if (!ownerId || !view || modeRef.current !== 'personal' || selectedRef.current !== ownerId ||
+        rawSnapshotRef.current?.assistantId !== ownerId || !decision.matterId || issue ||
+        !canDraftAnswer(decision) || decisionFeed.status !== 'ready' || !decisionFeed.decisions?.includes(decision)) {
+      setSessionNotice('待办或权限已变化，请重新查看。');
+      return;
+    }
+    if (replying.active) {
+      if (matchingQuestion(replying.active.target, decisionFeed) !== decision)
+        return setSessionNotice('正在单独回复，请先发送或回到原稿。');
+    } else if (!replying.start(attachmentProject(view.session), {
+      kind: 'answer', id: decision.id, token: decision.token, matterId: decision.matterId,
+    })) return;
+    setReportLocation(undefined);
+    setFollowupId(undefined);
+    setBrowseKey('matter:' + decision.matterId);
+    focusPersonalDraft();
+  }
+  function currentFileReply(reference: string, reportId: string) {
+    const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
+    const target = scope && resolveDraftDelivery(reference, scope.tasks);
+    if (!scope || !target || !reports || ownerId !== scope.assistantId) return;
+    const task = scope.tasks.find(t => t.id === target.taskId);
+    if (!task || (task.matterId && matterReferenceIssue(scope, task.matterId))) return;
+    const exact = task.files.find(f => f.path === target.file.path && f.version === target.file.version &&
+      f.sessionId === target.file.sessionId);
+    return exact && reportFileEntry(reports, task, exact, reportId);
   }
   function openPersonalFile(task: Task | undefined, file?: TaskFile, reportId?: string) {
     if (!task || !file || !matterIndex.byTask.has(task.id) ||
@@ -2330,7 +2404,8 @@ function App() {
     const id = current.session.id,
       assistantChat = current.session.kind === 'assistant';
     const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
-    const ref = mainPersonal ? taskRefs[id] : undefined;
+    const reply = mainPersonal ? replying.active : undefined;
+    const ref = mainPersonal ? activeReference : undefined;
     const group = draftMatter(matterIndex, ref);
     const referenceIssue = ref?.startsWith('matter:') ? matterReferenceIssue(snapshot, ref.slice(7)) : undefined;
     const deliveryRef = ref?.startsWith('delivery:');
@@ -2356,6 +2431,13 @@ function App() {
           )
         : undefined;
     const referenceInvalid = !!ref && (!!referenceIssue || (deliveryRef ? !draftDeliveryFile : !group));
+    const question = reply && matchingQuestion(reply.target, decisionFeed);
+    const replyIssue = reply && (attachmentProject(current.session) !== reply.project ?
+      '项目已切换，请回到原稿重新选择。' : referenceInvalid ? '引用已不可用，请重新选择。' :
+      reply.target.kind === 'file' ? currentFileReply(reply.target.reference, reply.target.reportId) ?
+        undefined : '这版文件暂时无法引用。' :
+      question ? undefined : decisionFeed.status === 'loading' ? '正在核对待办…' : '待办已变化，请重新查看。');
+    const leaveReply = () => { replying.close(); focusPersonalDraft(); };
     const referenceMeta = draftDeliveryFile ? fileVersionLabel(draftDeliveryFile, draftDeliveryVersions) : undefined;
     const ordinary = !side && current.session.kind === 'chat' && !current.session.taskId;
     const workRoot = ordinary && mode === 'work' && waitOwner === id && selected?.id === id &&
@@ -2407,6 +2489,14 @@ function App() {
         <DeliveryReader reports={mainPersonal ? reports : undefined}
           readerRef={mainPersonal ? deliveryReader : undefined}
           onAsk={mainPersonal ? focusPersonalDraft : undefined}
+          onAskVersion={mainPersonal && !reply ? (task, file, reportId) => {
+            const reference = draftDelivery(task.id, file);
+            if (modeRef.current !== 'personal' || selectedRef.current !== id || !currentFileReply(reference, reportId)) {
+              setSessionNotice('暂时无法引用这版文件。');
+              return false;
+            }
+            return replying.start(attachmentProject(current.session), { kind: 'file', reportId, reference });
+          } : undefined}
           readOnly={!!current.session.archived}>
         <Conversation
           act={act}
@@ -2599,8 +2689,26 @@ function App() {
             side={side}
             view={current}
             personalMain={mainPersonal}
-            personalStatus={mainPersonal && !traceOpen && <>
+            personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
+              {!!snapshot!.continuity?.length && (!reply || !!followupId) && (
+                <PersonalFollowups ownerId={id} plans={snapshot!.continuity}
+                  selected={followupId} show={setFollowupId}
+                  submit={async request => {
+                    const scope = scopeSnapshot(rawSnapshotRef.current, 'personal');
+                    if (modeRef.current !== 'personal' || selectedRef.current !== id ||
+                        scope?.assistantId !== request.ownerId || !scope.continuity?.some(
+                          p => p.id === request.id && p.token === request.token))
+                      throw Error('跟进范围已变化。');
+                    try { await bridge.personalContinuity(request); }
+                    finally { await refresh(); }
+                  }} />
+              )}
+              {reply ?
+              <PersonalReplyPrompt reply={reply} question={question} unavailable={replyIssue}
+                hasDraft={!!((drafts[id] ?? current.session.draft) || attachments[id]?.length || quotes[id] || taskRefs[id])}
+                fill={text => { replying.change({ text }); focusPersonalDraft(); }} close={leaveReply} /> : <>
               <PersonalStatusStrip ownerId={id} reference={ref} feed={decisionFeed} groups={railGroups}
+                onAnswer={answerQuestion}
                 supplying={supply.pendingSupply()?.decisionId}
                 onQuote={matterId => chooseMatter('matter:' + matterId)}
                 onPick={async decision => {
@@ -2628,7 +2736,9 @@ function App() {
                   } catch (error) { setSessionNotice(String(error)); }
                 }} />
               {supply.hint}
-            </>}
+              </>}
+            </div>}
+            replyMode={reply && (replyIssue ? 'unavailable' : reply.target.kind)}
             settings={snapshot!.settings}
             skillNames={snapshot!.sessions.find((s) => s.id === id)?.availableSkills}
             groups={mainPersonal ? railGroups : undefined}
@@ -2636,10 +2746,10 @@ function App() {
             onTaskMention={mainPersonal ? chooseMatter : undefined}
             onLocateTaskReference={locateReference}
             act={act}
-            draft={drafts[id] ?? current.session.draft ?? ''}
-            setDraft={(text) => updateDraft(id, text)}
-            attachments={attachments[id] ?? []}
-            setAttachments={(update) =>
+            draft={reply?.text ?? drafts[id] ?? current.session.draft ?? ''}
+            setDraft={(text) => reply ? replying.change({ text }) : updateDraft(id, text)}
+            attachments={reply?.paths ?? attachments[id] ?? []}
+            setAttachments={reply ? replying.attach : (update) =>
               setAttachments((a) =>
                 invalidSessions.current.has(id)
                   ? a
@@ -2672,7 +2782,7 @@ function App() {
                 ? {
                     id: ref,
                     matter: !deliveryRef,
-                    following: !deliveryRef && !referenceInvalid,
+                    following: !reply && !deliveryRef && !referenceInvalid,
                     file: deliveryRef,
                     title: referenceTitle,
                     meta: referenceMeta,
@@ -2680,11 +2790,11 @@ function App() {
                   }
                 : undefined
             }
-            onClearTaskReference={() => updateTaskRef(id)}
-            messageQuote={quotes[id]}
-            onQuoteChange={(value) => setQuote(id, value)}
-            restoredAttachments={restoredAttachments[id] || []}
-            draftNotice={draftNotices[id]}
+            onClearTaskReference={reply ? leaveReply : () => updateTaskRef(id)}
+            messageQuote={reply ? reply.quote : quotes[id]}
+            onQuoteChange={(value) => reply ? replying.change({quote: value}) : setQuote(id, value)}
+            restoredAttachments={reply ? [] : restoredAttachments[id] || []}
+            draftNotice={reply ? undefined : draftNotices[id]}
             onConfirmMissing={() => draftBuffers.current.get(id)?.retainMaterials(attachments[id] ?? [],
               !!quotes[id] && quotes[id] === recoveredQuotes.current.get(id),true)}
             onRestoreDraft={async item => {
@@ -3313,7 +3423,13 @@ function App() {
                 ? matterBackground(matterIndex.byKey.get(browseKey), personalMessages, snapshot.unavailableMatterIds)
                 : undefined}
               tab={railTab} setTab={setRailTab} activeReport={activeReport?.id}
-              reportTimes={reportTimes} reports={reports} reference={taskRefs[ownerId]}
+              reportTimes={reportTimes} reports={reports} reference={activeReference} replying={!!replying.active}
+              onAnswer={answerQuestion}
+              continuity={snapshot.continuity} revisions={snapshot.personalRevisions}
+              onFollowup={plan => {
+                setFollowupId(plan.id);
+                focusPersonalDraft();
+              }}
               browseKey={browseKey} onBrowse={setBrowseKey} expanded={railWide}
               decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
               onQuote={group => chooseMatter(group.key)}

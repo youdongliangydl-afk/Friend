@@ -85,6 +85,7 @@ type Props = {
   tracking?: { label: string; attention: boolean; open: () => void };
   personalMain?: boolean;
   personalStatus?: React.ReactNode;
+  replyMode?: 'answer' | 'file' | 'unavailable';
   taskReference?: {
     id: string;
     title: string;
@@ -131,6 +132,7 @@ export function Composer({
   tracking,
   personalMain,
   personalStatus,
+  replyMode,
   taskReference,
   onClearTaskReference,
   onLocateTaskReference,
@@ -993,7 +995,7 @@ export function Composer({
       if (selectedCommand) selectCommand(selectedCommand, true);
       return;
     }
-    if (dictating || sending.current || submitting || processing || needsVision || draftNotice?.restoring ||
+    if (replyMode === 'unavailable' || dictating || sending.current || submitting || processing || needsVision || draftNotice?.restoring ||
         draftNotice?.missing || (!draft.trim() && !attachments.length)) return;
     if (currentProfile?.unlocking) return;
     if (restoredAttachments.length) {
@@ -1653,7 +1655,7 @@ export function Composer({
                   </span>
                   {taskReference.following && <span className="pa-following">持续引用</span>}
                 </button>
-                {!personalMain && taskReference.meta && (
+                {(!personalMain || taskReference.file) && taskReference.meta && (
                   <small className="pi-reference-meta" title={taskReference.meta}>
                     {taskReference.meta}
                   </small>
@@ -1807,6 +1809,8 @@ export function Composer({
                 ? ''
                 : dragging
                   ? '将文件放在此处'
+                  : replyMode === 'answer' ? '说说你的选择，或先问我…'
+                  : replyMode === 'file' ? '想核对这版文件的哪一处？'
                   : messageQuote || taskReference
                     ? taskReference?.following && !messageQuote
                       ? '继续说说「' + taskReference.title + '」…'
@@ -2288,7 +2292,7 @@ export function Composer({
                 title={busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
                 aria-label="发送"
                 disabled={
-                  dictating || submitting ||
+                  replyMode === 'unavailable' || dictating || submitting ||
                   !!processing ||
                   needsVision ||
                   currentProfile?.unlocking ||

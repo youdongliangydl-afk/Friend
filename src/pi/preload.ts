@@ -12,6 +12,7 @@ const api: Bridge = {
   projectFollowup: (request) => invoke('projectFollowup', request),
   deliveryView: (request) => invoke('deliveryView',request),
   reworkDelivery: (request) => invoke('reworkDelivery',request),
+  personalContinuity: (request) => invoke('personalContinuity', request),
   personalTasks: (request) => invoke('personalTasks', request),
   assistantWork: (request) => invoke('assistantWork', request),
   chatWindows: (arg) => invoke('chatWindows', arg),

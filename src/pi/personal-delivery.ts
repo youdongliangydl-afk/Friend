@@ -80,12 +80,15 @@ export interface PersonalDeliveryReport {
   at: number;
   items: PersonalDeliveryItem[];
   unstarted?: UnstartedHandoff[];
+  verification?: import('./personal-verification-contract').PersonalVerification;
 }
 
 export type PersonalDeliveryOutcome = 'done' | 'partial' | 'failed';
 
 export function personalDeliveryOutcome(report: PersonalDeliveryReport): PersonalDeliveryOutcome {
   const failed = report.items.filter((item) => item.status === 'failed').length + unacceptedSteps(report).size;
+  if (report.verification && report.verification.state !== 'verified')
+    return failed === report.items.length ? 'failed' : 'partial';
   if (report.unstarted?.length) return failed === report.items.length ? 'failed' : 'partial';
   return failed === 0 ? 'done' : failed === report.items.length ? 'failed' : 'partial';
 }
@@ -167,10 +170,11 @@ export class PersonalDeliveryStore {
     ).get(owner, delegation);
   }
 
-  publish(owner: string, delegationId: string, at: number, items: PersonalDeliveryItem[], unstarted?: UnstartedHandoff[]) {
+  publish(owner: string, delegationId: string, at: number, items: PersonalDeliveryItem[], unstarted?: UnstartedHandoff[],
+    verification?: PersonalDeliveryReport['verification']) {
     const report: PersonalDeliveryReport = { id: 'delivery-report-' + randomUUID(), delegationId, at,
       items: items.map(item => reportItem(owner, delegationId, item)),
-      ...(unstarted?.length && {unstarted}) };
+      ...(verification && {verification}), ...(unstarted?.length && {unstarted}) };
     return this.db.prepare('INSERT OR IGNORE INTO pi_personal_delivery_reports VALUES(?,?,?)')
       .run(owner, delegationId, JSON.stringify(report)).changes === 1;
   }
@@ -296,7 +300,10 @@ function reportMessage(report: PersonalDeliveryReport): Message {
     id: report.id,
     at: report.at,
     role: 'assistant',
-    text: pairSummary(report) ?? transferSummary(report) ?? [heading,
+    text: report.verification ? [report.verification.conclusion,
+      ...(report.verification.basis.length ? ['核对依据 · '+report.verification.basis.join('、')] : []),
+      ...report.verification.limitations,report.verification.nextStep].filter(Boolean).join('\n\n') :
+      pairSummary(report) ?? transferSummary(report) ?? [heading,
       ...(report.unstarted ?? []).map(item => '「' + item.title + '」未开工。' +
         (item.reason==='failed' ? '前置分工未通过验收，没有交接文件。' : '前置版本有变化，已按你的决定结束等待。未使用替换后的文件。')),
       ...summaries].join('\n\n'),

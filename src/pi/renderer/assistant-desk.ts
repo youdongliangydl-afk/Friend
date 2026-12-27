@@ -40,6 +40,7 @@ export interface TaskFileRef {
 }
 
 export interface ReceiptCard {
+  verification?: import('../personal-verification-contract').PersonalVerification;
   deliveryVersion?: number;
   task: Task;
   files: TaskFile[];
@@ -98,6 +99,16 @@ export function reportCards(messages: Message[], tasks: Task[]) {
         });
       }
       const presentation = personalDeliveryPresentation(report, items);
+      if (report.verification && !presentation) {
+        if (items.length !== report.items.length) continue;
+        const missing = items.some((card, index) => card.files.length !== report.items[index].files.length ||
+          card.files.some(f => !f.snapshotAvailable));
+        const verification = missing && report.verification.state === 'verified'
+          ? { ...report.verification, state: 'incomplete' as const,
+            limitations: ['部分文件缺少可查看的本版快照。', ...report.verification.limitations] }
+          : report.verification;
+        for (const item of items) item.verification = verification;
+      }
       cards.set(m.id, presentation ? items.map((item) => ({ ...item, presentation })) : items);
       continue;
     }

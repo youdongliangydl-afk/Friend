@@ -23,6 +23,8 @@ export interface PersonalDecisionRegistration {
   title: string;
   detail: string;
   choices: readonly PersonalDecisionChoice[];
+  recommendedChoiceId?: string;
+  recommendation?: string;
   allowReject?: boolean;
   allowSupplement?: boolean;
   /** When one cause blocks several visible matters, show a live link and
@@ -143,6 +145,11 @@ export class PersonalDecisionService {
       view: {
         id, token, matterId, title, detail,
         choices: choices.map(({ id, label, detail, effect }) => ({ id, label, detail, ...(effect && { effect }) })),
+        ...(registration.chatReply === 'answer' && choices.some(c => c.id === registration.recommendedChoiceId) &&
+          registration.recommendation?.trim() && {
+            recommendedChoiceId: registration.recommendedChoiceId,
+            recommendation: registration.recommendation.trim().slice(0, 300),
+          }),
         ...(registration.chatReply && { chatReply:registration.chatReply }),
         allowReject: allowReject === true, allowSupplement: allowSupplement === true,
         state: registration.initialState ?? 'pending', canCheck: !!registration.reconcile,

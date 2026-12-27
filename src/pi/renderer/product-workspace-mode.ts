@@ -92,13 +92,24 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
   if (mode === 'personal') {
     const hidden = source.tasks.filter((task) => task.projectParticipation &&
       (task.projectParticipation.withdrawn || task.projectParticipation.ownerId !== source.assistantId || task.takeover));
-    if (!hidden.length) return source;
+    if (!hidden.length && !source.continuity?.length && !source.personalRevisions?.length) return source;
+    const blocked = new Set(source.unavailableMatterIds);
+    const visible = new Set(source.tasks.map(t => t.matterId));
+    for (const matter of source.matters ?? []) visible.add(matter.id);
+    for (const task of hidden) blocked.add(task.matterId);
+    const allowed = ({matterId}: {matterId: string}) => !!source.assistantId &&
+      visible.has(matterId) && !blocked.has(matterId);
+    const continuity = source.continuity?.filter(allowed);
+    const personalRevisions = source.personalRevisions?.filter(allowed);
+    if (!hidden.length) return { ...source, continuity, personalRevisions };
     const taskIds = new Set(hidden.map((task) => task.id));
     const matterIds = new Set(hidden.map((task) => task.matterId));
     const sessionIds = new Set(hidden.flatMap((task) => [task.sessionId, ...task.runs.map((run) => run.sessionId)]));
     hideDescendants(source.sessions, sessionIds);
     return {
       ...source,
+      continuity,
+      personalRevisions,
       tasks: source.tasks.filter((task) => !taskIds.has(task.id)),
       matters: source.matters?.filter((matter) => !matterIds.has(matter.id)),
       sessions: source.sessions.filter((session) => !sessionIds.has(session.id)),
@@ -123,6 +134,8 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
   const untouched =
     sessions.length === source.sessions.length &&
     !source.assistantId &&
+    !source.continuity &&
+    !source.personalRevisions &&
     !source.doroBrief &&
     !source.workExecutions?.length &&
     !source.tasks.length &&
@@ -133,6 +146,8 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
   return {
     ...source,
     assistantId: undefined,
+    continuity: undefined,
+    personalRevisions: undefined,
     doroBrief: undefined,
     tasks: [],
     matters: [],
@@ -177,19 +192,23 @@ export function scopeProductSnapshot(source: Snapshot | undefined, mode: Product
     s.kind === 'assistant' && s.id === scoped.assistantId && !s.privateAssignmentHistory &&
     !s.archived && !s.isChild && !s.parentId);
   if (sessions.length !== 1) {
-    return { ...scoped, assistantId: undefined, doroBrief: undefined, workExecutions: undefined,
-      sessions: [], tasks: [], matters: [], terminalTasks: [], chatSchedules: [] };
+    return { ...scoped, assistantId: undefined, doroBrief: undefined, workExecutions: undefined, continuity: undefined,
+      personalRevisions: undefined, sessions: [], tasks: [], matters: [], terminalTasks: [], chatSchedules: [] };
   }
   const privateIds = new Set(scoped.sessions.filter((s) => s.privateAssignmentHistory || s.projectDiagnosis)
     .map((s) => s.id));
   const tasks = scoped.tasks.filter((task) => !task.takeover && !privateIds.has(task.sessionId));
   const blocked = new Set(scoped.tasks.filter((t) => t.takeover || privateIds.has(t.sessionId))
     .map((t) => t.matterId));
+  const continuity = scoped.continuity?.filter(plan => !blocked.has(plan.matterId));
+  const personalRevisions = scoped.personalRevisions?.filter(change => !blocked.has(change.matterId));
   for (const task of tasks) blocked.delete(task.matterId);
   return {
     ...scoped,
+    continuity,
     sessions,
     tasks,
+    personalRevisions,
     matters: scoped.matters?.filter((matter) => !blocked.has(matter.id)),
     workExecutions: undefined,
     terminalTasks: [],

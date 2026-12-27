@@ -64,6 +64,8 @@ export interface ProjectRequest {
   inputDigest: string;
   /** A chat message can discuss an earlier decision without superseding it. */
   conversation?: true;
+  /** Context narrows action selection only. Never grants project access. */
+  referenceMatterId?: string;
   chatQuestion?: Pick<import('./shared').Pending, 'id' | 'title' | 'detail' | 'options'>;
   status: 'ready' | 'pending' | 'committing' | 'cancelled';
   target?: string;
