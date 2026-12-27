@@ -16,7 +16,7 @@ import { PersonalReceiptContext, ReportSources } from './PersonalDeliveryReceipt
 import type { PersonalDeliveryReport } from '../personal-delivery';
 import { voiceDocument } from './voice-navigation';
 import type { VoiceNavigation, VoiceReference } from '../personal-voice-contract';
-import { evidenceEntry } from './verification-evidence';
+import { verificationLinks } from './verification-evidence';
 
 export type DeliveryReaderHandle = {
   voiceNavigate:(target:VoiceNavigation,reference:VoiceReference,valid:()=>boolean)=>Promise<'opened'|'invalid'|'ambiguous'|'missing'>;
@@ -149,27 +149,32 @@ export function VerificationReceipt({ report }: { report: PersonalDeliveryReport
   const archived = reader.reports.get(report.id)?.some(card =>
     card.task.currentRunId && card.task.currentRunId !== card.runId);
   const labels = new Set(evidence.map(pin => pin.label + (pin.page ? ' · 第 ' + pin.page + ' 页' : '')));
+  const { materials, bodies } = reportMaterials(report, reader, reader.reports.get(report.id) ?? []);
+  const linked = verificationLinks(report, reader.reports, bodies);
+  const notes = basis.filter(text => !labels.has(text));
   return <section className="pa-verification" data-verification={state} aria-label="交付核对">
-    <div className="pa-verdict">
-      {archived ? '历史汇报 · ' : state === 'verified' && <Icon name="check" size={15} />}{reviewLabels[state]}
+    <div className="pa-review-head">
+      <div className="pa-verdict">
+        {archived ? '历史汇报 · ' : state === 'verified' && <Icon name="check" size={15} />}{reviewLabels[state]}
+      </div>
+      {conclusion && <p className="pa-conclusion">{conclusion}</p>}
     </div>
-    {conclusion && <p className="pa-conclusion">{conclusion}</p>}
-    {!!(basis.length || evidence.length) && <details>
-      <summary>核对依据</summary>
-      {basis.map((text, index) => labels.has(text) ? null : <p key={index}>{text}</p>)}
-      <div className="pa-evidence">{evidence.map((pin, index) => {
-        const entry = evidenceEntry(report, pin, reader.reports);
+    {!!limitations.length && <div className="pa-review-row">
+      <b>{state === 'verified' ? '核对范围' : '待核对'}</b>
+      <div>{limitations.map((text, i) => <p key={i}>{text}</p>)}</div>
+    </div>}
+    {nextStep && <div className="pa-review-row"><b>下一步</b><p>{nextStep}</p></div>}
+    {!!(materials.length || notes.length || linked.length) && <VerificationMaterials key={report.id} count={materials.length}>
+      {notes.map((text, index) => <p key={index}>{text}</p>)}
+      {!!linked.length && <div className="pa-evidence">{linked.map(({ pin, entry }, index) => {
         const label = pin.label + (pin.page ? ' · 第 ' + pin.page + ' 页' : '');
         return entry ? <button type="button" key={index} onClick={e => reader.open(entry, e.currentTarget)}>
           <Icon name={entry.source ? 'folder' : 'file'} size={14} />
           {entry.source && '原表或资料 · '}{label}<Icon name="forward" size={12}/>
         </button> : <small key={index}>{label} · {pin.kind === 'web' ? '网页来源' : '这版依据暂不可查看'}</small>;
-      })}</div>
-    </details>}
-    {!!limitations.length && <div className="pa-limit">
-      <b>资料与核对范围</b>{limitations.map((text, i) => <p key={i}>{text}</p>)}
-    </div>}
-    {nextStep && <p><b>下一步</b>　{nextStep}</p>}
+      })}</div>}
+      {materials}
+    </VerificationMaterials>}
   </section>;
 }
 
@@ -383,7 +388,8 @@ function PublishedBody({ body, title, entry, repeated }: {
   }
   if (!reader) return null;
   return (
-    <section className="fr-body" data-delivery-body={body.version} ref={root} aria-label={title}>
+    <section className="fr-body" data-delivery-body={body.version} ref={root} aria-label={title}
+      data-short-body={!canFormat && expanded && !selection && !/[\r\n]/u.test(body.text) && body.text.length <= 60 || undefined}>
       <header>
         <button type="button" aria-expanded={expanded} onClick={() => { expand(!expanded); select(undefined); }}>
           <Icon name="rounds" size={16} /> <strong>{title}</strong>
@@ -425,10 +431,10 @@ function PublishedBody({ body, title, entry, repeated }: {
   );
 }
 
-function VerificationMaterials({ children }: { children: ReactNode }) {
+function VerificationMaterials({ children, count }: { children: ReactNode; count: number }) {
   const [open, setOpen] = useState(false);
   return <details className="pa-materials" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>查看核对材料</summary>
+    <summary>核对依据与材料{count > 0 && <small>{count} 份</small>}</summary>
     {open && children}
   </details>;
 }
@@ -436,13 +442,21 @@ function VerificationMaterials({ children }: { children: ReactNode }) {
 export function DeliveryBodies({ message, cards }: { message: Message; cards: ReceiptCard[] }) {
   const reader = useContext(Reading);
   const report = message.personalDelivery;
-  if (!reader || !report || report.id !== message.id) return null;
-  let bodies = 0;
+  if (!reader || !report || report.id !== message.id || report.verification) return null;
+  return reportMaterials(report, reader, cards).materials;
+}
+
+/** Only the consolidated receipt owns its originals. Never borrow a body
+ * from the current run or an adjacent report when a version is missing. */
+function reportMaterials(report: PersonalDeliveryReport, reader: Reader, cards: readonly ReceiptCard[]) {
+  const bodies: ReaderEntry[] = [];
   const materials = report.items.map((item, index) => {
     const entry = { reportId: report.id, taskId: item.taskId, runId: item.runId };
     const card = resolveReceipt(entry, reader.reports);
     if (!card || !cards.includes(card) || card.task.sessionId !== item.sessionId || item.status === 'failed') return null;
+    if (report.verification && card.task.matterId !== item.matterId) return null;
     const body = item.body;
+    if (report.verification && body && (body.sessionId !== item.sessionId || body.runId !== item.runId)) return null;
     if (!body?.version || !body.text) {
       if (!hasSavedSources(item) || card.files.some(f => f.version && f.snapshotAvailable)) return null;
       return <button type="button" key={item.taskId} data-preview-sources className="fr-source-button"
@@ -450,14 +464,11 @@ export function DeliveryBodies({ message, cards }: { message: Message; cards: Re
         <Icon name="eye" size={15} />查看来源{report.items.length > 1 && ' · 第 ' + (index + 1) + ' 项'}
       </button>;
     }
-    bodies++;
+    bodies.push({ ...entry, bodyVersion: body.version });
     return <PublishedBody key={JSON.stringify([item.taskId, item.runId, body.version])}
       title={report.items.length > 1 ? '交付正文 · 第 ' + (index + 1) + ' 项' : '交付正文'}
       body={body} entry={entry}
-      repeated={body.text.trim() === item.summary.trim()} />;
-  });
-  // A consolidated answer leads with the decision. Only mount the underlying
-  // texts on demand, keeping copy and exact-version preview on each original.
-  return report.verification && bodies > 1 ?
-    <VerificationMaterials key={report.id}>{materials}</VerificationMaterials> : materials;
+      repeated={!report.verification && body.text.trim() === item.summary.trim()} />;
+  }).filter(part => part !== null);
+  return { materials, bodies };
 }

@@ -179,3 +179,28 @@
   .pv-doc-options .fr-tabs { flex-wrap:wrap; }
   .pv-doc-options .fr-footer.fr-chat-return button { padding-inline:4px; }
 }
+
+/* Only a live source table has its own row labels. In a PDF, the page
+   controls and the original file preview keep their established layout. */
+.pv-source-tools {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+  gap:3px 10px; padding:6px 12px;
+}
+.pv-source-tools .pv-doc-title { min-width:0; flex:1 1 210px; flex-wrap:wrap; }
+.pv-source-tools .pv-doc-title .fr-files { flex:0 1 auto; max-width:100%; }
+.pv-source-tools .fr-files select { field-sizing:content; width:auto; font-size:14px; }
+.pv-source-tools .pv-source-role {
+  color:var(--pi-secondary); border-left:1px solid var(--fr-edge); font-size:13px;
+  padding-left:12px; white-space:nowrap;
+}
+.pv-source-tools .pv-doc-options { gap:4px 10px; margin-left:auto; }
+.pv-source-tools .pv-doc-options > button {
+  display:inline-flex; align-items:center; gap:5px; color:var(--fr-link); font-size:13px;
+  min-height:30px; padding:3px 6px; white-space:nowrap;
+}
+.pv-source-tools .pv-doc-options > button:last-child { color:var(--fr-muted); font-size:20px; }
+.pv-source-tools .pv-doc-options > button:hover { background:var(--fr-mark); }
+.fr-reader[data-voice-reader] .pv-source-tools + .fr-page { padding-block:12px; }
+.pv-source-tools + .fr-page .fr-paper { padding-block:9px; }
+.pv-source-tools + .fr-page .fr-grid th:first-child { min-width:58px; white-space:nowrap; text-align:center; }
+.pv-source-tools + .fr-page .fr-grid th button { text-align:center; }

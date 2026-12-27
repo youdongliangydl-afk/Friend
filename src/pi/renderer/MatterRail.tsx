@@ -89,36 +89,48 @@ export function MatterRail(props: Props) {
     setQuery('');
     setTab(next);
   }
+  function edition(group: MatterGroup, report: MatterReport) {
+    const history = items.find(item => item.group.key === group.key)?.versions ?? [];
+    const label = report.version === undefined ? '' : '第 ' + report.version + ' 版';
+    const needsIndex = history.length > 1 && (!label ||
+      history.some(other => other.id !== report.id && other.version === report.version));
+    return needsIndex ? [label, '汇报 ' + (history.length - history.indexOf(report))].filter(Boolean).join(' · ') : label;
+  }
   function reportRow(group: MatterGroup, report: MatterReport, inList = false) {
     const { id, version, at } = report;
-    const firstFile = report.files[0]?.file;
+    const grouped = !inList && report.files.length > 0;
+    const label = edition(group, report);
     return (
       <button type="button" className="pa-report" data-report-id={id} key={JSON.stringify([group.key, id])}
         aria-current={activeReport === id ? 'location' : undefined}
+        aria-label={['定位原汇报', matterName(group), label, reportDate(at), report.archived && '旧版只读'].filter(Boolean).join(' · ')}
         onClick={() => onOpenReport(id, group, version)}>
         <span>
-          {version !== undefined && <b>第 {version} 版　</b>}
-          {inList ? matterName(group) : firstFile ? displayName(firstFile.path) : report.complete ? '事项汇报' : '进展汇报'}
+          {label && <b>{label}　</b>}
+          {inList ? matterName(group) : !report.complete ? '进展汇报' : !grouped && '事项汇报'}
           {report.archived && <small>旧版 · 只读</small>}
-          {at !== undefined && <small title={new Date(at).toLocaleString('zh-CN')}>{reportDate(at)}</small>}
+          {!grouped && at !== undefined && <small title={new Date(at).toLocaleString('zh-CN')}>{reportDate(at)}</small>}
         </span>
         <span className="pa-report__action">定位原汇报<Icon name="forward" size={13}/></span>
       </button>
     );
   }
-  function files(group: MatterGroup, report: MatterReport) {
+  function files(group: MatterGroup, report: MatterReport, grouped = false) {
     return report.files.map(({ task, file }, index) => {
       const unavailable = file.snapshotAvailable === false;
-      const label = report.version === undefined ? reportDate(report.at) : '第 ' + report.version + ' 版';
+      const label = [edition(group, report), reportDate(report.at)].filter(Boolean).join(' · ');
+      const name = displayName(file.path);
+      const sameName = report.files.some(other => other.file !== file && displayName(other.file.path) === name);
       return (
-        <button type="button" key={index} className="pa-file"
+        <button type="button" key={JSON.stringify([report.id, task.id, file.path, file.version])} className="pa-file"
           onClick={() => onFile && !unavailable ? onFile(task, file, report.id) : onOpenReport(report.id, group, report.version)}>
           <Icon name="file" size={20} />
           <span className="pa-file__body">
-            <span className="pa-file__name">{displayName(file.path)}</span>
+            <span className="pa-file__name" title={name}>{sameName ? name + ' · 文件 ' + (index + 1) : name}</span>
             <small className="pa-file__meta">{[label, unavailable ? '这版文件暂不可用，查看原汇报' :
-              onFile ? '查看文件' : '查看原汇报'].filter(Boolean).join(' · ')}</small>
+              !onFile ? '查看原汇报' : !grouped && '查看文件'].filter(Boolean).join(' · ')}</small>
           </span>
+          {grouped && !unavailable && onFile && <span className="pa-file-action">查看文件</span>}
           <Icon name="forward" size={14} />
         </button>
       );
@@ -138,6 +150,11 @@ export function MatterRail(props: Props) {
     const background = !readOnly && (props.background?.key === group.key
       ? props.background : matterBackground(group, undefined));
     const latest = versions.find(v => !v.archived);
+    // Only fold the generated file list, never an authored conclusion or
+    // a failure, a pending decision, a missing snapshot or an access change.
+    const grouped = versions.some(report => report.files.length);
+    const fold = !readOnly && status.label === '已完成' && !!latest?.files.length &&
+      latest.complete && !latest.verification && latest.files.every(({ file }) => file.snapshotAvailable);
     return <>
       {back}
       <section className="pa-overview" data-linked={linked || undefined}>
@@ -163,7 +180,7 @@ export function MatterRail(props: Props) {
                 d.choices.length ? '回主对话查看选项' : '回主对话补充说明'}<Icon name="forward" size={13}/>
             </button></> : <p>{decisionPrompt(d)}</p>}
         </div>)}
-      </section> : <section className="pa-detail__section">
+      </section> : !fold && <section className="pa-detail__section">
         <h3>{readOnly ? '可见部分的进展' : status.label === '已完成' ? '处理结果' : '当前进展'}</h3>
         <p className="pa-detail__goal">{readOnly ? status.label : status.text}</p>
       </section>}
@@ -183,11 +200,16 @@ export function MatterRail(props: Props) {
         <h3>后续跟进</h3>
         {current.plans.map(plan => <FollowupSummary key={plan.id} plan={plan} onShow={props.onFollowup}/>)}
       </section>}
-      {!!latest?.files.length && <section className="pa-detail__section pa-files">
-        <h3>{status.label === '已完成' ? '交付文件' : '上次汇报的文件'}</h3>
-        {files(group, latest)}
-      </section>}
-      {!!versions.length && <section className="pa-detail__section pa-history">
+      {grouped ? <section className="pa-detail__section pa-history pa-editions">
+        <h3>交付与汇报 · {versions.length}</h3>
+        {versions.map(report => <article className="pa-edition" key={report.id}>
+          {!!report.files.length && <div className="pa-files">{files(group, report, true)}</div>}
+          {fold && latest === report && <details>
+            <summary>处理结果</summary><p>{status.text}</p>
+          </details>}
+          {reportRow(group, report)}
+        </article>)}
+      </section> : !!versions.length && <section className="pa-detail__section pa-history">
         <h3>历史汇报 · {versions.length}</h3>
         {versions.map(report => reportRow(group, report))}
       </section>}

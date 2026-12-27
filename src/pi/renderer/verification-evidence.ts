@@ -26,6 +26,16 @@ export function evidenceEntry(report: PersonalDeliveryReport, pin: PersonalVerif
     if (sources?.length === 1 && sources[0].entries.length && safeReadTargetPath(sources[0].path))
       return { ...entry, source: { path: sources[0].path, version: pin.version } };
   }
-  if (pin.kind === 'body' && !page && item.body?.version === pin.version)
+  if (pin.kind === 'body' && !page && item.body?.version === pin.version && item.body.text &&
+      item.body.sessionId === item.sessionId && item.body.runId === runId)
     return { ...entry, bodyVersion: pin.version };
+}
+
+/** A disclosure can replace only an identical, readable body destination.
+ * Same bytes in another task or another run are independent evidence. */
+export function verificationLinks(report: PersonalDeliveryReport, reports: Reports, bodies: readonly ReaderEntry[]) {
+  return (report.verification?.evidence ?? []).map(pin => ({ pin, entry: evidenceEntry(report, pin, reports) }))
+    .filter(({ pin, entry }) => !(pin.kind === 'body' && pin.page === undefined && entry?.bodyVersion &&
+      bodies.some(body => body.reportId === entry.reportId && body.taskId === entry.taskId &&
+        body.runId === entry.runId && body.bodyVersion === entry.bodyVersion)));
 }
