@@ -1671,6 +1671,12 @@
 .pi-assistant-page .pi-manager-chat .pi-jump-latest:hover {
   background: var(--pa-light);
 }
+/* Resizing during a native Home scroll interrupts it. Keep the keyboard
+   viewport stable and clip only the return row (35px plus both 4px gaps). */
+.pi-assistant-page .pi-manager-chat .pi-chat-scroll:focus-visible:has(~ .pi-jump-latest[aria-label="回到最新消息"]) {
+  margin-bottom: -43px;
+  clip-path: inset(-4px -4px 43px);
+}
 .pi-assistant-page .pi-manager-chat .pi-message-user .pi-sent-chip {
   padding: 7px 10px;
   gap: 7px;
