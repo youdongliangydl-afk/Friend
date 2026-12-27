@@ -18,7 +18,6 @@ export function workTab(sessionId: string, selection?: WorkbenchSelection): Work
         selection.messageId,
         selection.url,
         ...(selection.previewPath ? ['preview', selection.previewPath] : []),
-        ...(selection.line ? ['line', selection.line] : []),
         ...(selection.turnId ? [selection.turnId] : []),
       ])
     : homeId;
@@ -51,6 +50,11 @@ export function visitTab(deck: Deck, tab: WorkspaceTab, separateFiles = true, re
     history = history.filter((id) => id !== prev.id);
   }
   if (tab.id !== homeId && !alreadyOpen) tabs = [...tabs, tab];
+  // A diagnostic points into an existing document. Move its cursor without
+  // duplicating the tab or discarding its pin, order or snapshot identity.
+  if (alreadyOpen && tab.selection?.tab === 'files' && tab.selection.path) {
+    tabs = tabs.map(t => t.id === tab.id ? { ...t, selection: tab.selection } : t);
+  }
   return { tabs, history: [...history.filter((id) => id !== tab.id), tab.id] };
 }
 export function toggleFilePin(deck: Deck, id: string): Deck {

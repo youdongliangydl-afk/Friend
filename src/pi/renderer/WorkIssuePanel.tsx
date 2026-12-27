@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
 import { checkEvidence, workChecks } from './work-issue-model';
@@ -12,45 +12,103 @@ interface Props {
 }
 type Evidence = ReturnType<typeof checkEvidence>;
 
-function Comparison({ expected, actual }: NonNullable<Evidence['comparison']>) {
-  const total = Math.max(expected.value, actual.value);
-  const scaled = total > 0 && expected.value >= 0 && actual.value >= 0;
+type Pair = NonNullable<Evidence['comparison']>;
+type RegionData = NonNullable<Evidence['region']>;
+function difference({ expected, actual }: Pair) {
+  const n = Number((actual.value - expected.value).toPrecision(12));
+  return (n > 0 ? '多 ' : n < 0 ? '少 ' : '相差 ') + Math.abs(n) + actual.unit;
+}
+
+function Comparison(pair: Pair) {
+  const { expected, actual } = pair;
   return (
     <div className="wi-values" role="group" aria-label="检查数值对照">
-      {[expected, actual].map(({ value, unit, operator }, index) => (
-        <div key={index}>
-          <span>{index ? '实测' : '期望'}</span>
-          {scaled && <span aria-hidden="true" className="wi-track">
-            <i style={{ width: value / total * 100 + '%' }} />
-          </span>}
-          <b>{operator}{value}{unit}</b>
-        </div>
-      ))}
+      <div>
+        <span>目标</span>
+        <b>
+          {expected.operator}
+          {expected.value}
+          {expected.unit}
+        </b>
+      </div>
+      <div>
+        <span>实测</span>
+        <b>
+          {actual.value}
+          {actual.unit}
+        </b>
+      </div>
+      <div>
+        <span>差额</span>
+        <strong>{difference(pair)}</strong>
+      </div>
     </div>
   );
 }
 
-function Region({ width, height, x, y, w, h }: NonNullable<Evidence['region']>) {
-  const marker = useId();
+// Magnify only the rectangle and the part of the reported viewport around
+// it. A numeric assertion alone does not establish a device or safe area.
+function Region({ width, height, x, y, w, h }: RegionData) {
+  const zoomW = Math.min(width, Math.max(w * 1.3, h * 2.7, width * 0.15));
+  const zoomH = Math.min(height, Math.max(h * 1.8, zoomW * 0.43));
+  const left = Math.max(0, Math.min(width - zoomW, x + (w - zoomW) / 2));
+  const top = Math.max(0, Math.min(height - zoomH, y + (h - zoomH) / 2));
+  const bottom = Number((height - y - h).toPrecision(10));
+  const label = y + h / 2 > height * 0.66 ? '下方' : y + h / 2 < height * 0.33 ? '上方' : '中部';
   return (
-    <figure className="wi-region">
-      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-        <rect width={width} height={height} fill="var(--pi-surface)" stroke="var(--pi-muted)" vectorEffect="non-scaling-stroke" />
-        <rect x={x} y={y} width={w} height={h} fill={`url(#${marker})`} stroke="var(--wi-danger)" vectorEffect="non-scaling-stroke" />
-        <defs>
-          <pattern id={marker} patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(35)">
-            <rect width="12" height="12" fill="var(--wi-danger)" opacity=".12" />
-            <rect width="5" height="12" fill="var(--wi-danger)" opacity=".32" />
-          </pattern>
-        </defs>
-      </svg>
-      <figcaption>
-        <b>回执中的位置</b>
-        <span>视口 {width} × {height}</span>
-        <span>左上角 ({x}, {y})</span>
-        <span>区域 {w} × {h}</span>
-        <small>按测试坐标绘制。当前页面可能已变化。</small>
-      </figcaption>
+    <figure
+      className="wi-region"
+      aria-label={`视口 ${width} × ${height}，左上角 (${x}, ${y})，区域 ${w} × ${h}`}
+    >
+      <div className="wi-map">
+        <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+          <rect
+            width={width}
+            height={height}
+            rx={Math.min(width, height) * 0.04}
+            fill="var(--pi-paper)"
+            stroke="var(--pi-muted)"
+            vectorEffect="non-scaling-stroke"
+          />
+          <rect
+            x={x}
+            y={y}
+            width={w}
+            height={h}
+            fill="var(--wi-danger)"
+            stroke="var(--wi-danger)"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+        <span>
+          {width} × {height}
+        </span>
+      </div>
+      <div className="wi-magnify">
+        <div
+          className="wi-crop"
+          style={{ aspectRatio: zoomW / zoomH, maxWidth: (176 * zoomW) / zoomH + 'px' }}
+        >
+          <div
+            className="wi-box"
+            style={{
+              left: (100 * (x - left)) / zoomW + '%',
+              top: (100 * (y - top)) / zoomH + '%',
+              width: (100 * w) / zoomW + '%',
+              height: (100 * h) / zoomH + '%',
+            }}
+          >
+            {w / zoomW > 0.5 && h / zoomH > 0.22 && <span>检查区域</span>}
+          </div>
+          {top + zoomH >= height && (
+            <div className="wi-edge" style={{ height: (100 * bottom) / zoomH + '%' }} />
+          )}
+        </div>
+        <figcaption>
+          {label}区域 · {w} × {h}
+          {top + zoomH >= height && '　距底边 ' + bottom + ' px'}
+        </figcaption>
+      </div>
     </figure>
   );
 }
@@ -69,22 +127,38 @@ const captions = {
 
 function label(m: Message) {
   const time = new Date(m.at);
-  const clock = Number.isNaN(time.getTime()) ? '' : time.toLocaleString('zh-CN', {
-    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-  });
+  const clock = Number.isNaN(time.getTime())
+    ? ''
+    : time.toLocaleString('zh-CN', {
+        month: 'numeric',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      });
   return [m.tool === 'run_tests' ? '项目测试' : '终端命令', clock].filter(Boolean).join(' · ');
 }
 
 // Only an explicit click can place a request in the composer. Never copy a command,
 // an exception, stack text, or an inferred user instruction into a model request.
 function requestFor(row: Message, evidence: Evidence) {
-  const where = evidence.locations.find(l => !l.test) ?? evidence.locations[0];
+  const where = evidence.locations.find((l) => !l.test) ?? evidence.locations[0];
   const place = where ? `，涉及「${where.path}」${where.line ? '第 ' + where.line + ' 行附近' : ''}` : '';
   return `请先核实本会话这次检查（${label(row)}）的失败原因${place}。按我最新确认的范围修复仍存在的问题，并在原权限内复验。请说明改动和未验证的部分。`;
 }
 
-function Check({ view, onLocate, onContinue, onTrace, row, latest }: Props & { row: Message; latest: boolean }) {
-  const evidence = useMemo(() => checkEvidence(view, row), [view.messages, view.pending, view.session.workspace, row]);
+function Check({
+  view,
+  onLocate,
+  onContinue,
+  onTrace,
+  row,
+  latest,
+}: Props & { row: Message; latest: boolean }) {
+  const evidence = useMemo(
+    () => checkEvidence(view, row),
+    [view.messages, view.pending, view.session.workspace, row],
+  );
   const { status, locations, code, comparison, region, exit, problem, changed, user, truncated } = evidence;
   const [caption, note] = captions[status];
   const failed = status === 'failed';
@@ -94,48 +168,97 @@ function Check({ view, onLocate, onContinue, onTrace, row, latest }: Props & { r
   return (
     <div className="wi-detail" data-issue-status={status}>
       <div className="wi-head">
-        <span className="wi-symbol"><Icon name={status === 'passed' ? 'check' : problem ? 'goal' : 'terminal'} size={17} /></span>
-        <h3>{failed ? (test ? '项目测试异常' : '命令执行失败') : caption}</h3>
-        {problem && Number.isSafeInteger(exit) && <small>退出码 {exit}</small>}
+        <span className="wi-symbol">
+          <Icon name={status === 'passed' ? 'check' : problem ? 'goal' : 'terminal'} size={17} />
+        </span>
+        <h3>
+          {failed ? (test ? '项目测试未通过' : '命令执行失败') : caption}
+          {failed && comparison && '，比目标' + difference(comparison)}
+        </h3>
       </div>
       {note && <p>{note}</p>}
-      {needsReview && <p className="wi-history">会话中仍有待核实的操作。请先查看原始记录，再回到对话核实实际结果。</p>}
-      {(!latest || changed) && <p className="wi-history">历史记录 · 之后有新的操作，请以最新版本和对应回执为准。</p>}
+      {needsReview && <p className="wi-history">会话中仍有待核实的操作。查看技术详情后，请回到对话核实。</p>}
+      {(!latest || changed) && (
+        <p className="wi-history">历史记录 · 之后有新的操作，请以最新版本和对应回执为准。</p>
+      )}
       {region && <Region {...region} />}
       {comparison && <Comparison {...comparison} />}
-      {problem && !region && !comparison && <p>{locations.length
-        ? '可按回执位置检查当前文件。没有可用的视口坐标。'
-        : '未找到可定位的项目文件或测量值，请先查看原始输出。'}</p>}
-      {code && <p>诊断编号　<code>{code}</code></p>}
+      {problem && !region && !comparison && (
+        <p>
+          {locations.length
+            ? '可按回执位置检查当前文件。没有可用的视口坐标。'
+            : '未找到可定位的项目文件或测量值，请先查看原始输出。'}
+        </p>
+      )}
+      {code && (
+        <p>
+          诊断编号　<code>{code}</code>
+        </p>
+      )}
       {truncated && <p>输出已截断，部分诊断可能没有显示。</p>}
-      {!!locations.length && <section className="wi-related" aria-label="关联位置">
-        <h4>关联位置</h4>
-        {locations.map(({ path, line, test: spec }) =>
-          <button key={JSON.stringify([path, line])} type="button" data-issue-action="locate"
-            onClick={() => onLocate(path, line)}
-            title="打开当前项目文件，行号来自当时的回执">
-            <Icon name={spec ? 'plan' : 'source'} size={15} />
-            <span>{spec ? '测试' : '文件'}</span>
-            <code>{path}{line && ':' + line}</code>
-            <Icon name="forward" size={15} />
-          </button>,
+      {!!locations.length && (
+        <section className="wi-related" aria-label="关联位置">
+          {locations.map(({ path, line, test: spec }) => (
+            <button
+              key={JSON.stringify([path, line])}
+              type="button"
+              data-issue-action="locate"
+              onClick={() => onLocate(path, line)}
+              title="打开当前项目文件，行号来自当时的回执"
+            >
+              <Icon name={spec ? 'plan' : 'source'} size={15} />
+              <span>{spec ? '测试' : '文件'}</span>
+              <code>
+                {path}
+                {line && ':' + line}
+              </code>
+              <Icon name="forward" size={15} />
+            </button>
+          ))}
+        </section>
+      )}
+      {problem && user && (
+        <section className="wi-request">
+          <h4>你的要求</h4>
+          <blockquote>
+            {user}
+            {user.length === 300 && '…'}
+          </blockquote>
+          {evidence.newerRequest && <small>之后还有用户留言，请核对最新要求。</small>}
+        </section>
+      )}
+      <details className="wi-more" key={row.id}>
+        <summary>技术详情与输出</summary>
+        {Number.isSafeInteger(exit) && <p>退出码 {exit}</p>}
+        {region && (
+          <p>
+            视口 {region.width} × {region.height}，矩形左上角 ({region.x}, {region.y})，宽 {region.w}、高{' '}
+            {region.h}。按检查记录绘制，当前页面可能已变化。
+          </p>
         )}
-      </section>}
-      {problem && user && <section className="wi-request">
-        <h4>检查前的用户留言</h4>
-        <blockquote>{user}{user.length === 300 && '…'}</blockquote>
-        {evidence.newerRequest && <small>之后还有用户留言，请核对最新要求。</small>}
-      </section>}
-      <div className="wi-actions">
+        <pre>
+          {row.text.slice(0, 12000)}
+          {row.text.length > 12000 && '…'}
+        </pre>
         <button type="button" data-issue-action="trace" onClick={() => onTrace(row)}>
-          <Icon name="history" size={15} />查看原始记录
+          <Icon name="history" size={15} />
+          在轨迹中查看原始记录
         </button>
-        {canContinue && <button type="button" data-issue-action="continue" title="将修复要求加入草稿，确认后再发送"
-          onClick={() => onContinue(requestFor(row, evidence))}>
-          <Icon name="compose" size={15} />继续修复
-        </button>}
-      </div>
-      {canContinue && <small className="wi-note">继续修复只会补充对话草稿。</small>}
+      </details>
+      {canContinue && (
+        <div className="wi-actions">
+          <small>只补充草稿，确认后再发送</small>
+          <button
+            type="button"
+            data-issue-action="continue"
+            title="将修复要求加入草稿，确认后再发送"
+            onClick={() => onContinue(requestFor(row, evidence))}
+          >
+            <Icon name="compose" size={15} />
+            继续修复
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -145,21 +268,35 @@ export function WorkIssuePanel(props: Props) {
   const [selected, select] = useState<string>();
   const rows = useMemo(() => workChecks(view), [view.messages, view.session]);
   const key = (m: Message) => JSON.stringify([view.session.id, m.id]);
-  const row = rows.find(m => key(m) === selected) ?? rows[0];
+  const row = rows.find((m) => key(m) === selected) ?? rows[0];
   return (
     <section className="work-issue" data-work-issue="" aria-label="项目检查">
-      {row ? <>
-        <div className="wi-bar">
-          {rows.length > 1 ? <select aria-label="切换检查记录" value={key(row)} onChange={e => select(e.target.value)}>
-            {rows.map((m, i) => <option key={key(m)} value={key(m)}>{!i && '最近 · '}{label(m)}{m.running ? ' · 进行中' : m.error ? ' · 异常' : ''}</option>)}
-          </select> : <span>{label(row)}</span>}
+      {row ? (
+        <>
+          <div className="wi-bar">
+            {rows.length > 1 ? (
+              <select aria-label="切换检查记录" value={key(row)} onChange={(e) => select(e.target.value)}>
+                {rows.map((m, i) => (
+                  <option key={key(m)} value={key(m)}>
+                    {!i && '最近 · '}
+                    {label(m)}
+                    {m.running ? ' · 进行中' : m.error ? ' · 异常' : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span>{label(row)}</span>
+            )}
+          </div>
+          <Check {...props} row={row} latest={row === rows[0]} />
+        </>
+      ) : (
+        <div className="wi-empty">
+          <Icon name="terminal" size={24} />
+          <h3>还没有检查记录</h3>
+          <p>在项目对话里请助理运行测试或检查命令。获准执行后，这里会显示当前项目的回执。</p>
         </div>
-        <Check {...props} row={row} latest={row === rows[0]} />
-      </> : <div className="wi-empty">
-        <Icon name="terminal" size={24} />
-        <h3>还没有检查记录</h3>
-        <p>在项目对话里请助理运行测试或检查命令。获准执行后，这里会显示当前项目的回执。</p>
-      </div>}
+      )}
     </section>
   );
 }

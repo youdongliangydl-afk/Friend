@@ -18,12 +18,13 @@ const result = await build({
     import {FilePreview} from './src/pi/renderer/FilePreview';
     import './src/pi/renderer/work-air.css';
     import './src/pi/renderer/work-studio.css';
+    import './src/pi/renderer/work-polish.css';
     const root = createRoot(document.querySelector('#app'));
     window.actions = [];
     window.fixture = (messages, session={},unresolved=[]) => {
       const view = {session:{id:'project',kind:'chat',workspace:'/project',...session},messages,pending:[],queue:[],tools:[],unresolved};
       const render = (path?,line?) => root.render(<>
-        <WorkTools view={view} current={{tab:path?'files':'checks'}} terminal={false}
+        <WorkTools active extra={()=>{throw Error('unexpected tool')}} view={view} current={{tab:path?'files':'checks'}} terminal={false}
           toggleTerminal={()=>{throw Error('unexpected terminal')}} open={k=>k==='checks'&&render()} />
         <section className="work-diagnostics">
         {path ? <FilePreview sessionId="project" path={path} issueLine={line}
@@ -49,7 +50,7 @@ try{
   page.setDefaultTimeout(4000);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>errors.push('unexpected request '+r.url().slice(0,40)));
-  await page.setContent('<!DOCTYPE html><html lang="zh-CN"><style>body{margin:0;font:14px -apple-system,"PingFang SC",sans-serif}*{box-sizing:border-box}#app{display:flex;flex-direction:column;height:100vh}.work-nav{min-height:42px}button{font:inherit}</style><div id="app" class="pi-app" data-workspace-mode="work"></div></html>');
+  await page.setContent('<!DOCTYPE html><html lang="zh-CN"><style>body{margin:0;font:14px -apple-system,"PingFang SC",sans-serif}*{box-sizing:border-box}#app{display:flex;flex-direction:column;height:100vh}.work-nav{min-height:42px}button{font:inherit}</style><div class="pi-app" data-workspace-mode="work"><div id="app" class="pi-content" data-work-studio></div></div></html>');
   await page.addStyleTag({content:css});
   await page.addScriptTag({content:js});
   const mount=async(messages,session,unresolved)=>page.evaluate(([m,s,u])=>window.fixture(m,s,u),[messages,session,unresolved]);
@@ -74,7 +75,10 @@ try{
   assert.equal(await page.locator('.wi-values b').last().textContent(),'26px');
   await screen('01-region');
   assert.deepEqual(await page.evaluate(()=>window.actions),[]);
-  await click('trace');await click('continue');
+  assert.equal(await page.locator('.wi-more pre').isVisible(),false);
+  await page.locator('.wi-more summary').click();
+  assert(await page.locator('.wi-more pre').isVisible());
+  await click('trace');await page.locator('.wi-more summary').click();await click('continue');
   const actions=await page.evaluate(()=>window.actions);
   assert.equal(actions.length,2);assert.deepEqual(actions[0],['trace','test']);
   assert.equal(actions[1][0],'continue');assert.match(actions[1][1],/src\/Signup.tsx.*42/);
@@ -102,7 +106,7 @@ try{
   await page.getByText(/very-long/).first().waitFor();
   await screen('04c-long-path');
   const onlyLine=failure('src/Button.tsx(14,4): error TS2322: invalid');
-  await mount([user,onlyLine]);await page.getByText(/TS2322/).waitFor();
+  await mount([user,onlyLine]);await page.getByText('TS2322',{exact:true}).waitFor();
   assert.equal(await page.locator('.wi-values, .wi-region').count(),0);await screen('05-code');
   await mount([user,failure('private/keys.json:123\n../../elsewhere.ts:55\n<script>bad()</script>')]);
   await page.locator('.wi-related').waitFor({state:'detached'});

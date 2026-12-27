@@ -49,7 +49,6 @@ export interface WorkbenchProps {
   onClose?: () => void;
   sessions?: Session[];
   onSelectSession?: (id: string) => void;
-  onPreviewHtml?: (path: string) => void;
   onLocate?: (messageId: string) => void;
   onMemoryChange?: () => void;
 }
@@ -100,7 +99,6 @@ export function Workbench({
   navigate,
   onClose,
   onLocate,
-  onPreviewHtml,
   onMemoryChange,
   sessions = [],
   onSelectSession,
@@ -641,7 +639,6 @@ export function Workbench({
                     <Empty text="该版本没有可预览的内容" />
                   ) : error && !content ? null : (
                     <FilePreview
-                      previewPage={!version && onPreviewHtml && /\.html?$/i.test(path) ? () => onPreviewHtml(path) : undefined}
                       issueLine={selection?.line}
                       spot={spot && revision === spot.hash ? spot : undefined}
                       staleMatch={!!spot && revision !== spot.hash}

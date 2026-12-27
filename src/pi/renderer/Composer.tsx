@@ -65,6 +65,7 @@ const permissionNames: Record<Permission, string> = {
   allPermissions: '完全授权',
 };
 type Props = {
+  compactWork?: boolean;
   workRoot?: boolean;
   allowSuggestions?: boolean;
   side?: boolean;
@@ -113,6 +114,7 @@ type Props = {
   onSend: (text: string, mode: Mode, attachments: string[], waitSummary?: true) => Promise<void>;
 };
 export function Composer({
+  compactWork,
   workRoot = false,
   allowSuggestions = false,
   side = false,
@@ -253,6 +255,7 @@ export function Composer({
   const queued = view.submission
     ? view.queue.filter((item) => item.status !== 'queued' || item.id !== view.submission?.id)
     : view.queue;
+  const [extraTools, setExtraTools] = useState(false);
   const ordinaryCommands = session.kind === 'chat' && !session.taskId && !isManagedSession(session);
   const queueManageable =
     session.kind === 'chat' &&
@@ -1263,6 +1266,81 @@ export function Composer({
       if (item) saveQueueEdit(item);
     }
   }
+  const captureControl = <CaptureButton key={session.id} onCapture={capture} disabled={!!processing || submitting} />;
+  const projectControl = onNewProject && (
+              <div className="pi-picker-anchor pi-ordinary-project">
+                <button
+                  className="pi-compact-button pi-project-button"
+                  aria-label="当前项目"
+                  title={session.workspace}
+                  onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}
+                >
+                  <Icon name="folder" size={16} />
+                  <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
+                  <span className="pi-chevron">⌄</span>
+                </button>
+                {picker === 'project' && (
+                  <div className="pi-popover pi-compose-popover pi-project-picker">
+                    <div className="pi-picker-title">当前项目</div>
+                    <div className="pi-project-picker-current" title={session.workspace}>
+                      <Icon name="folder" size={15} />
+                      <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
+                      <Icon name="check" size={14} />
+                    </div>
+                    {!!recentProjects?.some((workspace) => workspace !== session.workspace) && (
+                      <>
+                        <div className="pi-picker-title pi-picker-divider">在最近项目新建会话</div>
+                        {recentProjects
+                          .filter((workspace) => workspace !== session.workspace)
+                          .map((workspace) => (
+                            <button
+                              key={workspace}
+                              title={workspace}
+                              onClick={() => {
+                                setPicker(undefined);
+                                onNewProject(workspace);
+                              }}
+                            >
+                              <Icon name="folder" size={15} />
+                              <span>{nameOf(workspace)}</span>
+                            </button>
+                          ))}
+                      </>
+                    )}
+                    <button
+                      onClick={() => {
+                        setPicker(undefined);
+                        onNewProject();
+                      }}
+                    >
+                      <Icon name="plus" size={15} />
+                      选择项目并新建会话
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+  const modelControl = <ModelPicker
+              key={session.id}
+              label="会话模型"
+              profiles={settings.profiles}
+              active={picker === 'model'}
+              onOpen={(v) => setPicker(v ? 'model' : undefined)}
+              disabled={busy || !!session.quota}
+              binding={{ profileId: session.profileId, model: session.model, choice: session.thinkingChoice }}
+              choose={(profile) => act({ type: 'update', id: session.id, patch: { profileId: profile.id } })}
+              adjust={(choice, p) => act({ type: 'thinking', id: session.id, profileId: p.id, choice })}
+              advisor={
+                canChooseAdvisor
+                  ? {
+                      id: session.advisorProfileId || '',
+                      choose: (id) => act({ type: 'advisor', id: session.id, profileId: id }),
+                    }
+                  : undefined
+              }
+              manage={onSettings}
+            />;
+
   return (
     <div className="pi-compose-wrap" ref={composeRoot}>
       {personalStatus}
@@ -1888,6 +1966,11 @@ export function Composer({
             />
           )}
         </div>
+        {compactWork && extraTools && <div className="work-extra-tools" role="group" aria-label="项目、截图与模型">
+          {captureControl}
+          {projectControl}
+          {modelControl}
+        </div>}
         <div className="pi-composer-bar">
           <div className="pi-composer-left">
             <div className="pi-picker-anchor">
@@ -2062,7 +2145,7 @@ export function Composer({
                 </div>
               )}
             </div>
-            <CaptureButton key={session.id} onCapture={capture} disabled={!!processing || submitting} />
+            {!compactWork && captureControl}
             {session.kind === 'assistant' && (
               <div className="pi-picker-anchor">
                 <button
@@ -2106,59 +2189,7 @@ export function Composer({
                 )}
               </div>
             )}
-            {onNewProject && (
-              <div className="pi-picker-anchor pi-ordinary-project">
-                <button
-                  className="pi-compact-button pi-project-button"
-                  aria-label="当前项目"
-                  title={session.workspace}
-                  onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}
-                >
-                  <Icon name="folder" size={16} />
-                  <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
-                  <span className="pi-chevron">⌄</span>
-                </button>
-                {picker === 'project' && (
-                  <div className="pi-popover pi-compose-popover pi-project-picker">
-                    <div className="pi-picker-title">当前项目</div>
-                    <div className="pi-project-picker-current" title={session.workspace}>
-                      <Icon name="folder" size={15} />
-                      <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
-                      <Icon name="check" size={14} />
-                    </div>
-                    {!!recentProjects?.some((workspace) => workspace !== session.workspace) && (
-                      <>
-                        <div className="pi-picker-title pi-picker-divider">在最近项目新建会话</div>
-                        {recentProjects
-                          .filter((workspace) => workspace !== session.workspace)
-                          .map((workspace) => (
-                            <button
-                              key={workspace}
-                              title={workspace}
-                              onClick={() => {
-                                setPicker(undefined);
-                                onNewProject(workspace);
-                              }}
-                            >
-                              <Icon name="folder" size={15} />
-                              <span>{nameOf(workspace)}</span>
-                            </button>
-                          ))}
-                      </>
-                    )}
-                    <button
-                      onClick={() => {
-                        setPicker(undefined);
-                        onNewProject();
-                      }}
-                    >
-                      <Icon name="plus" size={15} />
-                      选择项目并新建会话
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+            {!compactWork && projectControl}
             {session.kind === 'chat' && (workMode !== 'normal' || (!side && !session.taskId && !session.isChild && !session.managed && !session.parentId)) && (
               <div className="pi-picker-anchor work-mode-anchor">
               <button
@@ -2211,26 +2242,10 @@ export function Composer({
                 )}
               </div>
             )}
-            <ModelPicker
-              key={session.id}
-              label="会话模型"
-              profiles={settings.profiles}
-              active={picker === 'model'}
-              onOpen={(v) => setPicker(v ? 'model' : undefined)}
-              disabled={busy || !!session.quota}
-              binding={{ profileId: session.profileId, model: session.model, choice: session.thinkingChoice }}
-              choose={(profile) => act({ type: 'update', id: session.id, patch: { profileId: profile.id } })}
-              adjust={(choice, p) => act({ type: 'thinking', id: session.id, profileId: p.id, choice })}
-              advisor={
-                canChooseAdvisor
-                  ? {
-                      id: session.advisorProfileId || '',
-                      choose: (id) => act({ type: 'advisor', id: session.id, profileId: id }),
-                    }
-                  : undefined
-              }
-              manage={onSettings}
-            />
+            {compactWork ? (
+              <button type="button" className="pi-compact-button work-options" aria-label="更多输入选项" aria-expanded={extraTools}
+                title="切换模型、选择项目或截图" onClick={() => { setPicker(undefined); setExtraTools(!extraTools); }}>更多</button>
+            ) : modelControl}
             {busy && (
               <div className="pi-picker-anchor">
                 <button

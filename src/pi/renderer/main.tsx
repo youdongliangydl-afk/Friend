@@ -121,9 +121,10 @@ import './personal-evolution.css';
 import { WorkTools, WorkOutput } from './WorkTools';
 import { WorkPagePreview } from './WorkPagePreview';
 import { WorkIssuePanel } from './WorkIssuePanel';
-import { htmlPath, workProject } from './work-preview-model';
+import { htmlChanges, htmlPath, workProject } from './work-preview-model';
 import { safeReadTargetPath } from '../shared';
 import './work-studio.css';
+import './work-polish.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -1989,6 +1990,7 @@ function App() {
         setWorkbenchOpen(false);
         setRailOpen(open => !open);
       }
+      else if (workStudio && !workbenchOpen && !deck.tabs.length) showWorkTool('files');
       else setWorkbenchOpen((x) => !x);
     }
     else if (session && session.kind !== 'assistant') {
@@ -1996,7 +1998,10 @@ function App() {
         void fork(session.id, undefined, true);
       else if (action === 'openFile' || action === 'browser')
         visit(workTab(session.id, { tab: action === 'openFile' ? 'files' : 'browser' }));
-      else if (action === 'terminal' && !session.archived) toggleTerminal();
+      else if (action === 'terminal' && !session.archived) {
+        if (workStudio) returnToWorkChat(session.id);
+        toggleTerminal();
+      }
       else if (action === 'pin')
         void act({ type: 'toggleSessionFlag', id: session.id, flag: 'pinned' }).catch(() => {});
       else if (action === 'rename') setRename(session);
@@ -2114,11 +2119,11 @@ function App() {
   useEffect(() => {
     if (!sessionMenuOpen) return;
     function close(event: MouseEvent) {
-      if (!(event.target instanceof Element) || !event.target.closest('.pi-session-actions'))
+      if (!(event.target instanceof Element) || !event.target.closest('.pi-session-actions,.mp-pop'))
         setSessionMenuOpen(false);
     }
     function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setSessionMenuOpen(false);
+      if (event.key === 'Escape' && !document.querySelector('.mp-pop')) setSessionMenuOpen(false);
     }
     window.addEventListener('click', close);
     window.addEventListener('keydown', escape);
@@ -2289,8 +2294,10 @@ function App() {
   const currentTool = workStudio && workbenchSessionId === selectedId ? fileSelection : undefined;
   function showWorkTool(tab: 'files'|'changes'|'render'|'checks') {
     if (!workStudio || !view) return;
+    if (workbenchOpen && currentTool?.tab === tab && !(tab === 'files' && currentTool.path)) return;
     const page = currentTool?.tab === 'files' && !currentTool.messageId &&
-      htmlPath(currentTool.path) ? currentTool.path : undefined;
+      htmlPath(currentTool.path) ? currentTool.path :
+      tab === 'render' ? htmlChanges(view.messages).keys().next().value : undefined;
     visit(workTab(view.session.id, tab === 'render' && page ? { tab, previewPath: page } : { tab }));
   }
   function returnToWorkChat(id: string) {
@@ -2536,12 +2543,7 @@ function App() {
           (traceOpen ? ' pi-showing-trace' : empty ? ' pi-start-chat' : '')
         }
       >
-        {workStudio && ordinary && id === selectedId ? (
-          <WorkTools view={current} current={workbenchOpen ? currentTool : undefined}
-            open={showWorkTool} terminal={terminalOpen} toggleTerminal={toggleTerminal}>
-            {chatTabs}
-          </WorkTools>
-        ) : chatTabs}
+        {workStudio && ordinary && id === selectedId ? <div className="work-nav">{chatTabs}</div> : chatTabs}
         {traceOpen && <TraceView key={id} sessionId={id} initialMessage={traceSession?.messageId} />}
         {!side && !traceOpen && activeReport && activeReport.owner === id && (
           <div className="pi-report-location" role="status">
@@ -2569,8 +2571,8 @@ function App() {
         <Conversation
           act={act}
           workReview={workStudio && ordinary && id === selectedId && !side ? {
+            active: workbenchOpen ? currentTool?.tab : undefined,
             checks: () => showWorkTool('checks'),
-            locate: showWorkFile,
             preview: (path) => visit(workTab(id, { tab: 'render', previewPath: path })),
           } : undefined}
           onTrace={ordinary && !side ? (messageId) => setTraceSession({ id, messageId }) : undefined}
@@ -2745,6 +2747,7 @@ function App() {
           </div>
         ) : (
           <Composer
+            compactWork={workStudio && ordinary && id === selectedId}
             workRoot={workRoot && selected?.status === 'idle' && !selected.quota}
             onSelectSession={mainPersonal ? undefined : inspectSession}
             key={JSON.stringify([id, current.session.workspace])}
@@ -2965,6 +2968,36 @@ function App() {
   function rememberAssistantWidth(width: number) {
     if (assistantPage) saveRecord('friend:panes', { assistant: Math.min(70, Math.max(30, width)) });
   }
+  const sessionControls = <>
+              {selected?.kind === 'chat' &&
+                !selected.taskId &&
+                !selected.isChild &&
+                !selected.parentId &&
+                !selected.archived &&
+                snapshot.modes && (
+                  <ModePicker
+                    key={'mode:' + selected.id}
+                    modes={snapshot.modes}
+                    current={selected.agentMode ?? 'standard'}
+                    disabled={
+                      !!view &&
+                      (isBusy(view) || !!view.pending.length || !!view.queue.length || !!view.session.quota)
+                    }
+                    onSwitch={async (mode) => {
+                      await act({ type: 'agentMode', op: 'switch', id: selected.id, mode });
+                    }}
+                  />
+                )}
+              {!personalMode && selected && (
+                <SessionRolePicker
+                  key={'role:' + selected.id}
+                  session={selected}
+                  view={view}
+                  settings={snapshot.settings}
+                  act={act}
+                />
+              )}
+  </>;
   return (
     <BrowserLinkContext.Provider value={followLink}>
       {quitNotice}
@@ -3114,34 +3147,7 @@ function App() {
               {personalMode&&personalCall.active&&<span className="pv-live-badge">
                 {['muted','offline','reconnect','ending'].includes(personalCall.state!.mode)?'麦克风已关':'语音通话中'}
               </span>}
-              {selected?.kind === 'chat' &&
-                !selected.taskId &&
-                !selected.isChild &&
-                !selected.parentId &&
-                !selected.archived &&
-                snapshot.modes && (
-                  <ModePicker
-                    key={'mode:' + selected.id}
-                    modes={snapshot.modes}
-                    current={selected.agentMode ?? 'standard'}
-                    disabled={
-                      !!view &&
-                      (isBusy(view) || !!view.pending.length || !!view.queue.length || !!view.session.quota)
-                    }
-                    onSwitch={async (mode) => {
-                      await act({ type: 'agentMode', op: 'switch', id: selected.id, mode });
-                    }}
-                  />
-                )}
-              {!personalMode && selected && (
-                <SessionRolePicker
-                  key={'role:' + selected.id}
-                  session={selected}
-                  view={view}
-                  settings={snapshot.settings}
-                  act={act}
-                />
-              )}
+              {!workStudio && sessionControls}
             </span>
             <div className="pi-spacer" />
             <div className="pi-toolbar">
@@ -3203,7 +3209,7 @@ function App() {
                   恢复执行
                 </button>
               )}
-              {selected && selected.kind !== 'assistant' && !selected.archived && (
+              {!workStudio && selected && selected.kind !== 'assistant' && !selected.archived && (
                 <button
                   className="pi-icon-button"
                   aria-label="终端"
@@ -3233,6 +3239,13 @@ function App() {
                   </button>
                   {sessionMenuOpen && (
                     <div className="pi-popover pi-session-actions-menu">
+                      {workStudio && (
+                        <div className="work-session-options">
+                          <strong>{selected?.title}</strong>
+                          <span>{selected?.workspace}</span>
+                          {sessionControls}
+                        </div>
+                      )}
                       {selected && selected.kind !== 'assistant' && (
                         <button
                           onClick={() => {
@@ -3425,9 +3438,13 @@ function App() {
                     aria-label={workbenchOpen ? '关闭工作台' : '工作台'}
                     title={(workbenchOpen ? '关闭工作台' : '工作台') + keyHint('rightPanel')}
                     aria-pressed={workbenchOpen}
-                    onClick={() => setWorkbenchOpen((x) => !x)}
+                    onClick={() => {
+                      if (workStudio && !workbenchOpen && !deck.tabs.length) showWorkTool('files');
+                      else setWorkbenchOpen((x) => !x);
+                    }}
                   >
                     <Icon name="workbench" />
+                    {workStudio && <span className="work-panel-label">{workbenchOpen ? '返回对话' : '工作台'}</span>}
                   </button>
                 )}
             </div>
@@ -3594,7 +3611,15 @@ function App() {
                   </div>
                 )}
                 {!assistantPage && (
+                  <WorkTools key={view.session.id} active={workStudio && !!deck.tabs.length} view={view} current={currentTool}
+                    open={showWorkTool} terminal={terminalOpen}
+                    toggleTerminal={() => {
+                      returnToWorkChat(view.session.id);
+                      toggleTerminal();
+                    }}
+                    extra={(tab) => visit(workTab(view.session.id, { tab }))}>
                   <WorkspaceTabs
+                    compact={workStudio && !!deck.tabs.length}
                     owner={view.session.id}
                     deck={deck}
                     active={activeTab.id}
@@ -3615,6 +3640,7 @@ function App() {
                       }))
                     }
                   />
+                  </WorkTools>
                 )}
                 {sideId ? (
                   <>
@@ -3648,12 +3674,13 @@ function App() {
                     currentTool.tab === 'checks' ? (
                       <section className="work-diagnostics" aria-label="检查记录" key={JSON.stringify([view.session.id, view.session.workspace])}>
                         <WorkIssuePanel view={view} onLocate={showWorkFile} onContinue={continueWork}
-                          onTrace={(m) => showWorkTrace(m.id)} />
+                          onTrace={(m) => showWorkTrace(m.entryId ?? m.id)} />
                       </section>
                     ) : (
                       <WorkPagePreview key={JSON.stringify([view.session.id, view.session.workspace, activeTab.id])}
                         view={view} initial={currentTool.previewPath} onSource={showWorkFile}
-                        onChanges={()=>showWorkTool('changes')} onContinue={continueWork} />
+                        onSelect={(path) => visit(workTab(view.session.id, { tab: 'render', previewPath: path }))}
+                        onContinue={continueWork} />
                     )
                   ) : workbenchSessionId && !views[workbenchSessionId] ? (
                     <div className="pi-loading">正在载入工作台…</div>
@@ -3684,7 +3711,6 @@ function App() {
                       onSelectSession={personalMode ? undefined : inspectSession}
                       view={workbenchSessionId ? views[workbenchSessionId] : view}
                       selection={fileSelection}
-                      onPreviewHtml={currentTool?.tab === 'files' ? () => showWorkTool('render') : undefined}
                       onLocate={(id) => {
                         if (workbenchSessionId && workbenchSessionId !== selectedId) {
                           select(workbenchSessionId);
@@ -3696,7 +3722,7 @@ function App() {
                       }}
                     />
                   ))}
-              {(currentTool?.tab === 'changes' || currentTool?.tab === 'checks') && <WorkOutput view={view} onTrace={showWorkTrace} />}
+              {currentTool?.tab === 'changes' && <WorkOutput view={view} onTrace={showWorkTrace} />}
               </aside>
             )}
           </div>

@@ -5,7 +5,7 @@ import { checkEvidence, workChecks } from './work-issue-model';
 import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
-
+import { WorkMenu } from './WorkMenu';
 export type WorkTool = 'files' | 'changes' | 'render' | 'checks';
 const tabs = [
   ['files', 'folder', '文件'],
@@ -15,30 +15,32 @@ const tabs = [
 ] as const;
 
 export function WorkTools({
+  active,
   view,
   current,
   open,
   terminal,
   toggleTerminal,
+  extra,
   children,
 }: {
+  active: boolean;
   view: View;
   current?: WorkbenchSelection;
   open: (key: WorkTool) => void;
   terminal: boolean;
   toggleTerminal: () => void;
+  extra: (key: 'browser' | 'activity' | 'delivery') => void;
   children: ReactNode;
 }) {
   const files = useMemo(
     () => new Set(view.messages.filter(isAppliedFileChange).map((m) => m.file)).size,
     [view.messages],
   );
-  const recent = view.messages.findLast(
-    (m) => m.role === 'tool' && !m.priorWorkspace && m.tool === 'run_tests',
-  );
+  if (!active) return <>{children}</>;
+  const recent = workChecks(view).find((m) => m.tool === 'run_tests');
   return (
-    <div className="work-nav">
-      {children}
+    <div className="work-dock">
       <nav aria-label="项目工作台">
         {tabs.map(([key, icon, label]) => (
           <button
@@ -46,33 +48,35 @@ export function WorkTools({
             data-work-tool={key}
             aria-label={label}
             aria-pressed={current?.tab === key}
-            title={
-              key === 'checks'
-                ? '检查记录与问题定位'
-                : key === 'render'
-                  ? '预览项目 HTML，核对修改前后'
-                  : label
-            }
             onClick={() => open(key)}
+            title={key === 'files' && current?.path ? '浏览项目文件' : label}
           >
             <Icon name={icon} size={15} />
-            <span>{label}</span>
+            {label}
             {key === 'changes' && files > 0 && <small>{files}</small>}
-            {key === 'checks' && recent?.error && !recent.running && (
-              <i aria-label="最近一次项目测试有异常" />
-            )}
+            {key === 'checks' && recent?.error && !recent.running && <i aria-label="最近的项目测试有异常" />}
           </button>
         ))}
-        <button
-          data-work-tool="terminal"
-          aria-label="会话终端"
-          title="切换会话终端"
-          aria-pressed={terminal}
-          onClick={toggleTerminal}
-        >
-          <Icon name="terminal" size={15} />
-          <span>终端</span>
-        </button>
+        <WorkMenu label="更多" name="更多工作台工具">
+          <button data-work-tool="terminal" aria-pressed={terminal} onClick={toggleTerminal}>
+            <Icon name="terminal" size={16} />
+            {terminal ? '隐藏终端' : '会话终端'}
+          </button>
+          <button onClick={() => extra('browser')}>
+            <Icon name="globe" size={16} />
+            网页
+          </button>
+          <button onClick={() => extra('activity')}>
+            <Icon name="plan" size={16} />
+            进度
+          </button>
+          <button onClick={() => extra('delivery')}>
+            <Icon name="file" size={16} />
+            交付
+          </button>
+          <strong>最近打开的标签</strong>
+          {children}
+        </WorkMenu>
       </nav>
     </div>
   );
@@ -95,7 +99,7 @@ export function WorkOutput({ view, onTrace }: { view: View; onTrace: (id: string
     }
   }
   return (
-    <details className="work-output" open key={event.id}>
+    <details className="work-output" key={event.id}>
       <summary>
         <Icon name="terminal" size={14} />
         {event.tool === 'run_tests' ? '最近的项目测试' : '最近的终端记录'}
@@ -122,7 +126,7 @@ export function WorkOutput({ view, onTrace }: { view: View; onTrace: (id: string
 export interface ReviewActions {
   preview: (path: string) => void;
   checks: () => void;
-  locate: (path: string, line?: number) => void;
+  active?: WorkbenchSelection['tab'];
 }
 
 // Use the existing bounded, cached snapshot diff. Never attribute a prior
@@ -148,7 +152,7 @@ export function WorkReview({
     run?.tool === 'run_tests' && view.messages.indexOf(run) > view.messages.indexOf(last)
       ? checkEvidence(view, run)
       : undefined;
-  const location = check?.locations[0];
+
   const comparison = check?.comparison;
   if (!check && !page && !excerpt.length) return null;
   return (
@@ -165,15 +169,26 @@ export function WorkReview({
         </div>
       )}
       <div className="work-review-actions">
-        {check && (
-          <button onClick={actions.checks} data-check={check.status}>
-            {check.status === 'passed' ? '本次项目测试通过' : check.problem ? '项目测试异常' : '检查记录'}
-            {comparison &&
-              ` · 实际 ${comparison.actual.value}${comparison.actual.unit}，预期 ${comparison.expected.operator}${comparison.expected.value}${comparison.expected.unit}`}{' '}
-            ›
-          </button>
-        )}
-        {page && (
+        {check &&
+          (actions.active === 'checks' ? (
+            <span data-check={check.status}>
+              {check.status === 'passed' ? '本次项目测试通过' : check.problem ? '项目测试未通过' : '检查记录'}
+            </span>
+          ) : (
+            <button onClick={actions.checks} data-check={check.status}>
+              {check.status === 'passed' ? '本次项目测试通过' : check.problem ? '查看检查问题' : '检查记录'}
+              {comparison &&
+                ' · ' +
+                  comparison.actual.value +
+                  comparison.actual.unit +
+                  ' / ' +
+                  comparison.expected.operator +
+                  comparison.expected.value +
+                  comparison.expected.unit}{' '}
+              ›
+            </button>
+          ))}
+        {page && actions.active !== 'render' && !check?.problem && (
           <button
             className="work-open-preview"
             onClick={() => actions.preview(page)}
@@ -182,7 +197,6 @@ export function WorkReview({
             查看预览
           </button>
         )}
-        {location && <button onClick={() => actions.locate(location.path, location.line)}>定位代码</button>}
       </div>
     </section>
   );
