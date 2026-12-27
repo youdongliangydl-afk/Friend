@@ -514,6 +514,7 @@ export interface Snapshot {
   quitWaiting?: true;
   matters?: MatterRecord[];
   continuity?: import('./personal-continuity-contract').PersonalContinuityView[];
+  freefallActivity?: import('./doro-mac-types').FreefallActivity;
   personalRevisions?: import('./personal-continuity-contract').PersonalRevisionView[];
   chatSchedules?: ChatScheduleView[];
   sessions: Session[];

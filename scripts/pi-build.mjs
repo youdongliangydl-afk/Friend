@@ -396,6 +396,11 @@ if (process.platform === 'darwin') {
                 join(root, 'src/pi/native/Foreground.swift'),
                 join(root, 'src/pi/native/Freefall/InputTap.swift'),
                 join(root, 'src/pi/native/Freefall/Keys.swift'),
+                join(root, 'src/pi/native/Freefall/Commands.swift'),
+                join(root, 'src/pi/native/Freefall/Mapping.swift'),
+                join(root, 'src/pi/native/Freefall/EventPlan.swift'),
+                join(root, 'src/pi/native/Freefall/EventPoster.swift'),
+                join(root, 'src/pi/native/Freefall/Drive.swift'),
               ]
             : []),
           '-Xlinker',

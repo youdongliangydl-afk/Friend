@@ -33,7 +33,15 @@ export interface MacForegroundActivity {
   at: number;
   issue?: ForegroundIssue;
 }
+export interface FreefallActivity {
+  token: string;
+  app: string;
+  bundle: string;
+  title?: string;
+  phase: 'confirm' | 'active';
+}
 export interface MacState {
+  freefallReady?: boolean;
   chatSignals?: Partial<Record<ChatSource, ChatSignal>>;
   triggers?: Partial<Record<WatchSource, WatchBinding>>;
   sharedDesktop?: boolean;
@@ -55,7 +63,10 @@ export interface MacState {
 }
 export interface MacSettingAction {
   ownerId: string;
+  token?: string;
   action:
+    | 'freefallAllow'
+    | 'freefallStop'
     | 'read'
     | 'save'
     | 'halt'

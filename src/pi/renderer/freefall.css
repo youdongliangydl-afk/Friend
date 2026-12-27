@@ -1,0 +1,12 @@
+.pa-freefall {
+  position:fixed; z-index:120; top:52px; left:50%; transform:translateX(-50%);
+  -webkit-app-region:no-drag; display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+  width:max-content; max-width:min(620px, calc(100vw - 32px)); max-height:70vh; overflow:auto;
+  padding:14px 16px; border:1px solid var(--pa-edge); border-radius:16px;
+  background:var(--pa-panel); color:var(--pi-ink); box-shadow:0 10px 34px #10345b24;
+  font-size:14px; line-height:1.5; overflow-wrap:anywhere;
+}
+.pa-freefall > div:first-child { flex:1 1 280px; min-width:0; }
+.pa-freefall p, .pa-freefall small { display:block; margin:3px 0 0; font-size:12px; color:var(--pi-secondary); }
+.pa-freefall-actions { display:flex; gap:8px; margin-left:auto; flex-wrap:wrap; }
+.pi-app .pa-freefall-allow { color:white; background:#1f68cd; }

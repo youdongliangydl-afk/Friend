@@ -65,10 +65,9 @@ func windowNumber(pid: pid_t, frame: CGRect) -> CGWindowID? {
 }
 
 func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, frame:CGRect,
-                          foreground: ForegroundInput? = nil, validate: () throws -> Void) throws -> String {
+                          validate: () throws -> Void) throws -> String {
     guard let action=input["inputAction"] as? String, !IsSecureEventInputEnabled(),
           let source=CGEventSource(stateID:.privateState) else {throw ComputerError.invalid}
-    if foreground != nil { source.localEventsSuppressionInterval = 0 }
     func point(_ x:String,_ y:String) throws -> CGPoint {
         guard let dx=input[x] as? Int,let dy=input[y] as? Int,
               dx>=0,dy>=0,CGFloat(dx)<frame.width,CGFloat(dy)<frame.height else {throw ComputerError.invalid}
@@ -82,11 +81,6 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
         }
         down.flags = flags
         up.flags = flags
-        if let foreground {
-            down.setIntegerValueField(.eventSourceUserData, value: foreground.marker)
-            up.setIntegerValueField(.eventSourceUserData, value: foreground.marker)
-            try foreground.verify(pid, window)
-        }
         down.postToPid(pid)
         if units.isEmpty { usleep(16000) }
         up.postToPid(pid)
@@ -110,13 +104,8 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
             guard CFEqual(current,expected) else {throw ComputerError.changed}
         }
         let active=try focusedTarget()
-        try foreground?.validateControl(active, window)
-        if action == "shortcut" {
-            guard foreground != nil, let key = input["key"] as? String else { throw ComputerError.invalid }
-            let (code, flags) = try ForegroundInput.shortcut(key)
-            try verifyFocus(active)
-            try sendKey(code, [], flags)
-        } else if action=="key" {
+        if action == "shortcut" { throw ComputerError.invalid }
+        if action == "key" {
             guard let key=input["key"] as? String,let code=special[key] else {throw ComputerError.invalid}
             try verifyFocus(active)
             try sendKey(code,[])
@@ -149,7 +138,7 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
     let start=try point("x","y")
     let end=action=="drag" ? try point("toX","toY") : start
     // Preserve AX control presses even when the window-local event SPI is unavailable.
-    if action == "click" && foreground == nil {
+    if action == "click" {
         try validate()
         let endpoint = try hit(start,window:window,pid:pid)
         if try pressAtPoint(endpoint, window: window, pid: pid, validate: {
@@ -161,12 +150,9 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
     }
     // A PID alone does not identify a canvas in a covered window. The window-local
     // setter is an optional macOS SPI. Do not post if it is unavailable.
-    let writer = foreground == nil ? windowLocationWriter() : nil
-    let target = foreground == nil ? windowNumber(pid: pid, frame: frame) : nil
+    let writer = windowLocationWriter()
+    let target = windowNumber(pid: pid, frame: frame)
     func deliver(_ event: CGEvent) throws {
-        if let foreground {
-            return try foreground.mouse(event, pid: pid, window: window, validate: validate)
-        }
         guard let writer else { throw ComputerError.unavailable }
         guard let target else { throw ComputerError.changed }
         let (setPoint, destination) = writer
@@ -179,7 +165,7 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(target))
         event.postToPid(pid)
     }
-    if action != "click" || foreground != nil {
+    if action != "click" {
         try validate()
         _ = try hit(start,window:window,pid:pid)
     }
@@ -189,7 +175,7 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
         guard let e=CGEvent(mouseEventSource:source,mouseType:event,mouseCursorPosition:p,mouseButton:button) else {throw ComputerError.invalid}
         e.flags=[]
         e.setIntegerValueField(.mouseEventClickState,value:count)
-        if foreground == nil { e.setIntegerValueField(.mouseEventSubtype, value: 3) }
+        e.setIntegerValueField(.mouseEventSubtype, value: 3)
         try deliver(e)
     }
     try mouse(.mouseMoved,start)
@@ -207,24 +193,20 @@ func performComputerInput(_ input:[String:Any], pid:pid_t, window:AXUIElement, f
         try validate()
         try hit(start,window:window,pid:pid)
         let up:CGEventType=button == .right ? .rightMouseUp : .leftMouseUp
-        // Prepare the release before posting down. A cancellation or focus change
-        // during a drag may only release to the original PID, never a new target.
+        // Reserve a release before posting down. The destination stays bound
+        // to the original background PID even when validation interrupts a drag.
         guard let release = CGEvent(mouseEventSource:source,mouseType:up,mouseCursorPosition:start,mouseButton:button)
         else { throw ComputerError.invalid }
         release.flags = []
         release.setIntegerValueField(.mouseEventClickState, value: Int64(i))
-        if let foreground { release.setIntegerValueField(.eventSourceUserData, value: foreground.marker) }
+        release.setIntegerValueField(.mouseEventSubtype, value: 3)
         try mouse(button == .right ? .rightMouseDown : .leftMouseDown,start,Int64(i))
         var position=start
         var released = false
         defer {
             if !released {
-                if foreground != nil {
-                    release.location = position
-                    release.postToPid(pid)
-                } else {
-                    try? mouse(up, position, Int64(i))
-                }
+                release.location = position
+                try? deliver(release)
             }
         }
         usleep(28000)

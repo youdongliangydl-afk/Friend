@@ -73,7 +73,7 @@ export const searchableFields: SearchResult[] = [
     terms: '占用 缓存 我的文件 对话记录 查看对话 归档 文件夹 磁盘 重新统计',
   },
   { section: '通用', label: '截图', terms: '截屏 粘贴图片 截图缓存 清理 复制到剪贴板' },
-  { section: '助理工具', label: '助理工具', terms: '个人助理 本机 Mac 电脑操作 助理插件 权限' },
+  { section: '助理工具', label: '助理工具', terms: '个人助理 本机 Mac 电脑操作 Freefall 前台操作 助理插件 权限' },
   { section: '浏览器', label: '允许应用操作内置浏览器', terms: 'Agent 访问网页 权限' },
   { section: '浏览器', label: '公共链接打开方式', terms: '默认浏览器 系统浏览器 网页 工作台' },
   {

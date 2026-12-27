@@ -373,6 +373,7 @@ export class Coordinator {
       tasks: this.manager.list(),
       matters: this.manager.listMatters(),
       ...(owner && this.assistantEnabled && this.manager.continuityViews?.(owner)),
+      ...(owner && this.assistantEnabled && { freefallActivity: this.manager.mac?.freefall?.view(owner) }),
       assistantId: this.manager.id,
       doroBrief: owner && this.assistantEnabled ? this.manager.briefs.store.view(owner) : undefined,
       chatSchedules: this.chats.list(),

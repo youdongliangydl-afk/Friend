@@ -406,7 +406,11 @@ private func isPressAllowed(role: String, candidates: [String], identifier: Stri
     let meta = (candidates + [identifier]).joined(separator: " ").lowercased()
     let denied = [
         "password", "passcode", "passphrase", "keychain", "secure",
-        "unlock", "authorize", "密码", "口令", "钥匙串", "安全", "解锁", "授权"
+        "unlock", "authorize", "密码", "口令", "钥匙串", "安全", "解锁", "授权",
+        "付款", "支付", "购买", "下单", "删除", "移到废纸篓", "覆盖", "替换", "抹掉", "发送", "发布", "提交",
+        "分享", "转账", "登录", "允许", "确认", "安装", "保存", "send", "publish", "submit", "delete",
+        "trash", "overwrite", "replace", "purchase", "payment", "check out", "buy now", "approve",
+        "pay now", "confirm", "allow", "sign in", "install", "save"
     ]
     if denied.contains(where: { meta.contains($0) }) { return false }
     return true
@@ -781,7 +785,7 @@ private func handleInspect(_ req: Request) throws -> [String: Any] {
             throw fail("目标窗口已变化")
         }
         result["exactTitle"] = true
-    } else if multiWindow {
+    } else if multiWindow && req.input["singleWindow"] as? Bool != true {
         let candidates = safeCandidateWindows(appPid: front.pid, bundleId: front.bundleId)
         result["windows"] = candidates.map { ["window": $0.fingerprint, "title": $0.title] }
     }
@@ -1029,6 +1033,70 @@ private func foregroundTarget(_ req: Request) throws -> (TargetApp, WindowInfo) 
     return (app, window)
 }
 
+// The only live Freefall route. Both the host monitor and the in-process
+// foreground guard must still own the same PID, window and focused control.
+private func drive(_ req: Request, _ front: TargetApp, _ win: WindowInfo, _ frame: CGRect,
+                   _ foreground: ForegroundInput, validate: @escaping () throws -> Void) throws -> Int {
+    guard req.input["freefall"] as? String == FreefallDrive.revision, FreefallDrive.ready,
+          let action = req.input["inputAction"] as? String else { throw ForegroundError.invalid }
+    let app = AXUIElementCreateApplication(front.pid)
+    let keyboard = ["key", "shortcut", "type"].contains(action)
+    func focus() throws -> AXUIElement {
+        guard let value = axCopy(app, "AXFocusedUIElement"), CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            throw ForegroundError.changed
+        }
+        let field = axElement(value)
+        try validateForegroundControl(field, win.element)
+        if action == "type" {
+            guard editableRoles.contains(axString(field, attrRole) ?? ""),
+                  let range = axCopy(field, attrSelectedTextRange), CFGetTypeID(range) == AXValueGetTypeID()
+            else { throw fail("输入位置无法核实，请本人确认文本框。") }
+            var selected = CFRange()
+            guard AXValueGetValue(range as! AXValue, .cfRange, &selected), selected.length == 0 else {
+                throw fail("选区可能被覆盖，请本人核对后再继续。")
+            }
+        }
+        return field
+    }
+    let expected = keyboard ? try focus() : nil
+    let poster = try CGEventPoster(pid: front.pid, marker: foreground.marker) { event, mouse in
+        try validate()
+        if mouse {
+            guard !keyboard, frame.contains(event.location) else { throw ForegroundError.changed }
+            if ["click", "rightClick", "doubleClick"].contains(action) {
+                guard let control = req.input["control"] as? String else { throw ForegroundError.changed }
+                // An element can be replaced without changing the window. Bind
+                // the hit itself to the label, bounds and identity last inspected.
+                var hit: AXUIElement?
+                guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(event.location.x),
+                    Float(event.location.y), &hit) == .success, var node = hit else { throw ForegroundError.changed }
+                var matched = false
+                for _ in 0...maxDepth {
+                    if CFEqual(node, win.element) { break }
+                    let role = axString(node, attrRole) ?? ""
+                    if pressableRoles.contains(role) {
+                        let record = makeRecord(node, role: role, subrole: axString(node, attrSubrole) ?? "",
+                                                bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint)
+                        matched = record?.id == control && record?.canPress == true
+                        break
+                    }
+                    guard let parent = axCopy(node, kAXParentAttribute as String), CFGetTypeID(parent) == AXUIElementGetTypeID()
+                    else { throw ForegroundError.changed }
+                    node = axElement(parent)
+                }
+                guard matched else { throw ForegroundError.changed }
+            }
+            try foreground.mouse(event, pid: front.pid, window: win.element, validate: validate)
+        } else {
+            guard let expected, CFEqual(try focus(), expected) else { throw ForegroundError.changed }
+            try foreground.verify(front.pid, win.element)
+            event.postToPid(front.pid)
+        }
+    }
+    defer { poster.releaseHeldInput() }
+    return try FreefallDrive.execute(req.input, pid: front.pid, frame: frame, poster: poster, check: validate)
+}
+
 private func interact(_ req:Request) throws -> [String:Any] {
     let usesForeground = req.action == "startForeground" || req.action == "foregroundInput"
     let front: TargetApp, win: WindowInfo
@@ -1079,10 +1147,14 @@ private func interact(_ req:Request) throws -> [String:Any] {
         try foreground.verify(pid, win.element)
         return ["ok":true, "prepared":true]
     }
+    if let foreground {
+        let count = try drive(req, front, win, frame, foreground, validate: validate)
+        try foreground.check()
+        return ["ok":true, "route":"freefall", "freefall":FreefallDrive.revision, "events":count, "dryRun":false]
+    }
     do {
-        let route = try performComputerInput(req.input, pid:pid, window:win.element, frame:frame, foreground:foreground, validate:validate)
-        try foreground?.check()
-        return ["ok":true, "route":foreground == nil ? route : "foreground"]
+        let route = try performComputerInput(req.input, pid:pid, window:win.element, frame:frame, validate:validate)
+        return ["ok":true, "route":route]
     } catch ComputerError.unavailable {
         // Only the absent window-local event API proves no input was submitted.
         return ["ok":false, "requiresForeground":true]
@@ -1091,6 +1163,7 @@ private func interact(_ req:Request) throws -> [String:Any] {
 
 private func permissionStatus() -> [String: Any] {
     var status: [String: Any] = [
+        "freefall": ["revision": FreefallDrive.revision, "ready": FreefallDrive.ready, "native": true],
         "inputMonitoring": CGPreflightListenEventAccess(), "inputPosting": CGPreflightPostEventAccess(),
         "virtualPointer": virtualPointerAvailable(), "accessibility": AXIsProcessTrusted(),
         "screenCapture": CGPreflightScreenCaptureAccess(),
@@ -1117,6 +1190,15 @@ private func handle(_ req: Request) throws -> [String: Any] {
     case "chatBadges":
         guard AXIsProcessTrusted() else { throw fail("缺少辅助功能权限") }
         return ["badges": friendChatBadges(req.input["sources"] as? [String] ?? [])]
+    case "freefallTarget":
+        // The local consent UI needs an exact title and identity, no controls or frame.
+        guard ForegroundSafety.available, ForegroundSafety.unlocked,
+              let pid = req.pid, let bundle = req.input["bundleId"] as? String else { throw ForegroundError.permission }
+        let app = try targetApp(expectedPid: pid)
+        let win = try focusedWindow(appPid: pid)
+        guard app.bundleId == bundle, win.number != nil else { throw ForegroundError.changed }
+        try checkHost()
+        return ["pid":Int(pid), "bundleId":bundle, "title":clip(win.title, 120), "window":win.fingerprint]
     case "apps":
         return ["apps": try listComputerApps(query:req.input["query"] as? String ?? "")]
     case "focus":
