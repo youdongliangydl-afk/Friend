@@ -2,7 +2,7 @@
 
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
-**[主分支开发版 · 交办与审阅](using-friend.md#开发版体验)**　个人助理使用专属项目。Work 以摘要预览独立计划，支持在输入区查看上下文、切换模型与推理强度，卡片重置后提醒草稿中的旧值。电脑操作的会话授权仅复用于本人重新发起的同一窗口同类动作。
+**[主分支开发版 · 交办与审阅](using-friend.md#开发版体验)**　左栏将 Personal Agent 放在 Work Agent 上方，工作台「更多」菜单保留「管理标签」，去掉重复的最近标签列表。个人助理使用专属项目。Work 以摘要预览独立计划，支持在输入区查看上下文、切换模型与推理强度，卡片重置后提醒草稿中的旧值。电脑操作的会话授权仅复用于本人重新发起的同一窗口同类动作。
 
 **[语音与界面精简](using-friend.md#开发版体验)**　Work 支持在原会话通话、核对调整后发送和只读定位，按版本归并变更，窄窗保留更多预览空间。Personal 的窗口授权关联原句，停止与恢复分别核实，交付可按来源和版次复查。[已发布版本](https://github.com/youdongliangydl-afk/Friend/releases/tag/v0.89.0)保留原行为。
 
