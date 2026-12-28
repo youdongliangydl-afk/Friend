@@ -112,7 +112,6 @@ export function createPiSettings(
           locked,
           unlocking,
           active,
-          unlockOnStart,
           source,
           provider,
           status,
@@ -139,7 +138,6 @@ export function createPiSettings(
           locked: Boolean(locked),
           ...(unlocking && { unlocking }),
           active,
-          ...(unlockOnStart && { unlockOnStart: true }),
           ...Object.fromEntries(
             Object.entries({
               api,
@@ -195,7 +193,7 @@ export function createPiSettings(
         const next = { ...before, ...patch };
         for (const id of [patch.desktop?.advisorProfileId, patch.desktop?.compressionProfileId]) {
           if (id && !modelServices.listModelProfiles().some((p) => p.id === id && !p.locked))
-            throw Error('请先配置并解锁所选模型。');
+            throw Error('模型暂不可用，请在模型设置中检查配置或重新测试。');
         }
         if (patch.desktop) next.desktop = { ...before.desktop, ...patch.desktop };
         writePreferences(dir, file, next);
@@ -279,7 +277,6 @@ export function createPiSettings(
                   model: action.model?.trim() ?? '',
                   apiKey: action.apiKey?.trim() ?? '',
                 },
-            action.unlockOnStart === true,
           );
           onChanged();
           return { message: '连接成功，已保存为默认模型' };
@@ -290,7 +287,7 @@ export function createPiSettings(
             ? modelServices.listModelProfiles().find((profile) => profile.id === action.profileId)
             : undefined;
           if (action.op === 'testAndSave' || previous?.status === 'passed') {
-            await modelServices.testAndSave(input, false, action.unlockOnStart === true);
+            await modelServices.testAndSave(input);
             message = '连接测试通过，型号已保存';
             break;
           }
@@ -303,20 +300,9 @@ export function createPiSettings(
           throw new Error('找不到所选型号');
         }
         switch (action.op) {
-          case 'unlockOnStart':
-            modelServices.setUnlockOnStart(id, action.unlockOnStart === true);
-            message = action.unlockOnStart
-              ? '下次启动时将通过系统密钥存储解锁默认模型'
-              : '下次启动时需要手动解锁';
-            break;
           case 'select':
             modelServices.selectModelProfile(id);
             message = '默认型号已更新';
-            break;
-          case 'unlock':
-            if (id === 'environment') throw new Error('该型号由环境变量提供');
-            await modelServices.unlockModelProfile(id);
-            message = '型号已解锁';
             break;
           case 'test': {
             const result = await modelServices.testModelProfile(id);

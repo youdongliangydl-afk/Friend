@@ -220,9 +220,9 @@ try {
     type: 'settings',
     patch: { desktop: { nextSentence: false, nextStepCard: false, assistantEnabled: false } },
   });
-  for (const [endpoint, name, contextWindow, unlockOnStart] of [
-    [normal, model, 16384, true],
-    [compact, compactModel, 32768, false],
+  for (const [endpoint, name, contextWindow] of [
+    [normal, model, 16384],
+    [compact, compactModel, 32768],
   ]) {
     await act({
       type: 'model',
@@ -234,7 +234,6 @@ try {
       apiKey: 'friend-pi-desktop-fixture-key',
       contextWindow,
       maxOutputTokens: 1024,
-      unlockOnStart,
     });
   }
   const profiles = (await snapshot()).settings.profiles;

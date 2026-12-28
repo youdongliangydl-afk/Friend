@@ -348,7 +348,6 @@ try {
     api: 'openai-completions',
     contextWindow: 16384,
     maxOutputTokens: 1024,
-    unlockOnStart: true,
   });
   const profile = (await snapshot()).settings.profiles.find(
     (item) => item.model === model && item.id !== 'environment',

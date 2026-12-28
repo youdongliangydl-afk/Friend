@@ -140,7 +140,6 @@ try {
     apiKey: 'friend-pi-desktop-fixture-key',
     contextWindow: 16384,
     maxOutputTokens: 1024,
-    unlockOnStart: true,
   });
   const profiles = (await snapshot()).settings.profiles;
   const small = profiles.find(

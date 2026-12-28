@@ -1821,7 +1821,7 @@ async function setup() {
   powerMonitor.on('resume', coordinator.resume);
   powerMonitor.on('resume', () => { host.curation?.resume(); projectFollowup?.wake(); });
   // Recover any interrupted reset before exposing data. Allow browsing and drafting while
-  // the OS is unlocking the model, and do not run startup jobs with incomplete credentials.
+  // the OS restores saved models, and do not run startup jobs with incomplete credentials.
   await coordinator.start(async () => {
     coordinator.manager.usePersonalHome();
     host.enableMemory();

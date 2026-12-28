@@ -411,7 +411,6 @@ export interface Profile extends ModelOptions {
   locked: boolean;
   unlocking?: boolean;
   active: boolean;
-  unlockOnStart?: boolean;
   provider?: string;
   status?: 'untested' | 'passed' | 'failed';
   testedAt?: string;
@@ -681,13 +680,10 @@ export type Action =
         | 'testDraft'
         | 'listModels'
         | 'select'
-        | 'unlock'
         | 'test'
         | 'remove'
         | 'connect'
-        | 'importEnvironment'
-        | 'unlockOnStart';
-      unlockOnStart?: boolean;
+        | 'importEnvironment';
       profileId?: string;
       model?: string;
       baseUrl?: string;

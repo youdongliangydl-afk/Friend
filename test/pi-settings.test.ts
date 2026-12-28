@@ -102,7 +102,7 @@ test('Pi settings use a separate directory and preserve valid public preferences
   assert.deepEqual(restarted.web(), { provider: 'duckduckgo' });
 });
 
-test('Pi model runtime resolves exact profile IDs and only explicit test/unlock reads credential storage', async (t) => {
+test('Pi model runtime resolves exact profile IDs and restores saved credentials once without probing the model', async (t) => {
   const f = fixture(t);
   const requests: string[] = [];
   const server = createServer((request, response) => {
@@ -146,10 +146,11 @@ test('Pi model runtime resolves exact profile IDs and only explicit test/unlock 
 
   const restarted = f.start(env);
   assert.equal(restarted.get().profiles.find((profile) => profile.id === id)?.locked, true);
-  assert.throws(() => restarted.model(id), /解锁/);
-  assert.throws(() => restarted.model(), /解锁/);
-  assert.equal(f.reads(), 1);
-  await restarted.act({ type: 'model', op: 'unlock', profileId: id });
+  assert.throws(() => restarted.model(id), /正在恢复/);
+  assert.throws(() => restarted.model(), /正在恢复/);
+  await restarted.ready;
+  assert.equal(restarted.model().modelProfileId, id);
+  assert.deepEqual(requests, [`Bearer ${MODEL_KEY}`]);
   assert.equal(restarted.model(id).apiKey, MODEL_KEY);
   assert.equal(f.reads(), 2);
   await restarted.act({ type: 'model', op: 'remove', profileId: id });
@@ -219,7 +220,7 @@ test('standalone Pi connection test verifies streaming completion, withholds fai
   assert.equal(f.reads(), 1);
 });
 
-test('importing an environment model verifies the original destination, persists its runtime options and restores only by opt-in', async (t) => {
+test('importing an environment model verifies the original destination, persists its runtime options and restores without a second request', async (t) => {
   const f = fixture(t);
   const requests: { url: string; model: string; disabled: boolean }[] = [];
   let fail = true;
@@ -253,7 +254,6 @@ test('importing an environment model verifies the original destination, persists
     baseUrl: 'http://127.0.0.1:1',
     model: 'other',
     apiKey: 'never-use-this',
-    unlockOnStart: true,
   };
   await assert.rejects(settings.act(action), /HTTP 401/);
   assert.equal(settings.get().profiles.length, 1);
@@ -263,7 +263,7 @@ test('importing an environment model verifies the original destination, persists
   const original = settings.get().profiles.find((p) => p.active)!;
   assert.notEqual(original.id, 'environment');
   assert.equal(original.locked, false);
-  assert.equal(original.unlockOnStart, true);
+  assert.equal('unlockOnStart' in original, false);
   assert.equal(f.reads(), 0);
   await assert.rejects(settings.act(action), /已保存/);
   assert.equal(requests.length, 2);
@@ -284,13 +284,13 @@ test('importing an environment model verifies the original destination, persists
   assert.equal(restarted.model().disableThinking, true);
   assert.equal(f.reads(), 1);
   assert.equal(requests.length, 2);
-  await restarted.act({ type: 'model', op: 'unlockOnStart', profileId: original.id, unlockOnStart: false });
   await restarted.close();
-  const locked = f.start();
-  assert.ok(locked.get().profiles[0].locked);
-  assert.throws(() => locked.model(), /解锁/);
-  assert.equal(f.reads(), 1);
-  await assert.rejects(locked.act(action), /未找到环境模型/);
+  const again = f.start();
+  await again.ready;
+  assert.equal(again.model().modelProfileId, original.id);
+  assert.equal(f.reads(), 2);
+  assert.equal(requests.length, 2);
+  await assert.rejects(again.act(action), /未找到环境模型/);
 });
 
 function gateFor<T>() {
@@ -302,11 +302,20 @@ function gateFor<T>() {
 }
 async function deferredRestore(t: TestContext) {
   const f = fixture(t);
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end('data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
   const setup = f.start();
   await setup.act({
     type: 'model',
     op: 'save',
-    baseUrl: 'https://api.example.com/v1',
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
     model: 'mock',
     apiKey: MODEL_KEY,
   });
@@ -328,58 +337,81 @@ async function deferredRestore(t: TestContext) {
   return { id, settings, path, release: gate.resolve, calls: () => calls };
 }
 
-test('slow Keychain grants cannot revive a removed profile, a disabled opt-in or a closed app', async (t) => {
-  for (const action of ['remove', 'optOut', 'close']) {
-    const { settings, release, calls, id } = await deferredRestore(t);
+test('startup restores every tested model regardless of legacy flags, without promoting drafts', async (t) => {
+  const f = fixture(t);
+  const setup = f.start();
+  for (const model of ['advisor', 'broken', 'main', 'draft', 'failed', 'pinned'])
+    await setup.act({ type: 'model', op: 'save', model, baseUrl: 'https://api.example.com/v1', apiKey: MODEL_KEY });
+  const path = join(f.dir, 'pi-settings', 'model-settings.json');
+  const state = JSON.parse(readFileSync(path, 'utf8'));
+  const [advisor, broken, main, draft, failed, pinned] = state.profiles;
+  for (const profile of [advisor, broken, main, pinned]) profile.status = 'passed';
+  advisor.unlockOnStart = true;
+  main.unlockOnStart = false;
+  broken.baseUrl = 'https://other.example.com/v1';
+  failed.status = 'failed';
+  failed.failure = 'network';
+  state.selected = main.id;
+  writeFileSync(path, JSON.stringify(state));
+  await setup.close();
+  const initial = readFileSync(path);
+  const started = f.start();
+  await started.ready;
+  assert.equal(started.model().model, 'main');
+  assert.equal(started.model(advisor.id).model, 'advisor');
+  assert.equal(started.model(pinned.id).model, 'pinned');
+  assert.throws(() => started.model(broken.id), /暂不可用/);
+  for (const profile of [draft, failed]) assert.throws(() => started.model(profile.id), /连接测试/);
+  assert.equal(f.reads(), 4);
+  assert.deepEqual(readFileSync(path), initial);
+  assert.ok(!JSON.stringify(started.get()).includes(MODEL_KEY));
+  assert.ok(!JSON.stringify(started.get()).includes('unlockOnStart'));
+});
+
+test('slow Keychain grants cannot revive a removed, retargeted, invalidated model or a closed app', async (t) => {
+  for (const action of ['remove', 'retarget', 'invalidate', 'close']) {
+    const { settings, release, calls, id, path } = await deferredRestore(t);
     assert.ok(settings.get().profiles[0].unlocking);
-    assert.throws(() => settings.model(), /解锁/);
-    switch (action) {
-      case 'remove':
-        await settings.act({ type: 'model', op: 'remove', profileId: id });
-        break;
-      case 'optOut':
-        await settings.act({ type: 'model', op: 'unlockOnStart', profileId: id, unlockOnStart: false });
-        break;
-      case 'close':
-        await settings.close();
-        break;
+    assert.throws(() => settings.model(), /正在恢复/);
+    if (action === 'remove') await settings.act({ type: 'model', op: 'remove', profileId: id });
+    else if (action === 'close') await settings.close();
+    else {
+      const saved = JSON.parse(readFileSync(path, 'utf8'));
+      if (action === 'retarget') saved.profiles[0].baseUrl = 'https://other.example.com/v1';
+      else saved.profiles[0].status = 'untested';
+      writeFileSync(path, JSON.stringify(saved));
     }
     release(true);
     await settings.ready;
     assert.throws(() => settings.model(id));
     assert.equal(calls(), 1);
-    if (action === 'optOut') {
-      assert.equal(settings.get().profiles[0].unlocking, undefined);
-      await settings.act({ type: 'model', op: 'unlock', profileId: id });
-      assert.equal(calls(), 2);
-      assert.equal(settings.model().apiKey, MODEL_KEY);
-    }
   }
 });
 
 test('startup reads are single-flight, a denied grant stays locked until one explicit retry', async (t) => {
   const { id, settings, calls, release, path } = await deferredRestore(t);
   const initial = readFileSync(path);
-  const retry = settings.act({ type: 'model', op: 'unlock', profileId: id });
+  const retry = settings.act({ type: 'model', op: 'test', profileId: id });
   release(false);
   await assert.rejects(
     retry,
-    (e) => e instanceof Error && /重试解锁/.test(e.message) && !/PRIVATE/.test(e.message),
+    (e) => e instanceof Error && /重试连接/.test(e.message) && !/PRIVATE/.test(e.message),
   );
   await settings.ready;
   for (let i = 0; i < 5; i++) {
     assert.ok(settings.get().profiles[0].locked);
     assert.equal(settings.get().profiles[0].unlocking, undefined);
-    assert.throws(() => settings.model(), /解锁/);
+    assert.throws(() => settings.model(), /暂不可用/);
   }
   assert.equal(calls(), 1);
-  await settings.act({ type: 'model', op: 'unlock', profileId: id });
+  assert.deepEqual(readFileSync(path), initial);
+  await settings.act({ type: 'model', op: 'test', profileId: id });
   assert.equal(calls(), 2);
   assert.equal(settings.model().apiKey, MODEL_KEY);
-  assert.deepEqual(readFileSync(path), initial);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).selected, id);
 });
 
-test('exit waits for the active credential query even after opting out and permits new queries only after cancel', async (t) => {
+test('exit waits for the active credential query and permits new queries only after cancel', async (t) => {
   const { id, settings, calls, release, path } = await deferredRestore(t);
   const waiting = settings.pauseCredentialAccess();
   assert.ok(waiting);
@@ -388,7 +420,6 @@ test('exit waits for the active credential query even after opting out and permi
     idle = true;
   });
   assert.equal(settings.pauseCredentialAccess(), waiting);
-  await settings.act({ type: 'model', op: 'unlockOnStart', profileId: id, unlockOnStart: false });
   const updated = readFileSync(path);
   assert.equal(idle, false);
   assert.equal(settings.pauseCredentialAccess(), waiting);
@@ -398,14 +429,14 @@ test('exit waits for the active credential query even after opting out and permi
   await settings.ready;
   assert.equal(idle, true);
   assert.equal(settings.pauseCredentialAccess(), undefined);
-  await assert.rejects(settings.act({ type: 'model', op: 'unlock', profileId: id }), /取消退出/);
+  await assert.rejects(settings.act({ type: 'model', op: 'test', profileId: id }), /取消退出/);
   assert.equal(calls(), 1);
   assert.deepEqual(readFileSync(path), updated);
   settings.resumeCredentialAccess();
-  await settings.act({ type: 'model', op: 'unlock', profileId: id });
+  await settings.act({ type: 'model', op: 'test', profileId: id });
   assert.equal(calls(), 2);
   assert.equal(settings.model().apiKey, MODEL_KEY);
-  assert.deepEqual(readFileSync(path), updated);
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).selected, id);
 });
 
 test('exit tracks encryption across native availability and encryption without opening a new request', async (t) => {

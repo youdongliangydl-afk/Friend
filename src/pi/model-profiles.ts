@@ -41,14 +41,13 @@ type SavedModel = ConnectionTest & {
   baseUrl: string;
   model: string;
   credential: string;
-  unlockOnStart?: boolean;
   options?: ModelOptions;
 };
 type SavedModels = { version: 2; selected: string | null; profiles: SavedModel[] };
 const genericProvider = defaultProvider;
 const environmentId = 'environment';
 const modelLimit = 64;
-const credentialReadError = '无法读取已保存的 API Key。请在模型设置中重试解锁，或重新输入并保存密钥。';
+const credentialReadError = '无法读取已保存的 API Key。请在模型设置中重试连接或重新保存密钥。';
 
 const connectionFailureMessages = {
   configuration: '模型连接配置无效，请检查地址、型号 ID 和请求参数。',
@@ -240,7 +239,6 @@ function readSavedModel(value: unknown): SavedModel {
     baseUrl: url,
     model,
     credential: data.credential,
-    ...(data.unlockOnStart === true && { unlockOnStart: true }),
     status: data.status,
     testedAt: data.testedAt,
     options,
@@ -416,7 +414,7 @@ export function createModelProfiles(options: Options) {
   const modelTests = new Map<string, AbortController>();
   const credentials = new Map<string, { apiKey: string }>();
   const reading = new Map<string, Promise<{ apiKey: string }>>();
-  let restoring: string | undefined;
+  const restoring = new Set<string>();
   const readyCredentials = new Set<string>();
   let disposed = false;
   let credentialAccessPaused = false;
@@ -473,7 +471,7 @@ export function createModelProfiles(options: Options) {
     return { ...saved.options, provider: saved.provider, baseUrl: saved.baseUrl, model: saved.model };
   }
 
-  // Only explicit setup, unlock or a saved per-profile opt-in may access the OS key store.
+  // Only startup restoration and explicit configuration operations access the OS key store.
   function readCredential(saved: SavedModel): Promise<{ apiKey: string }> {
     return withCredentialAccess(async () => {
       try {
@@ -527,15 +525,6 @@ export function createModelProfiles(options: Options) {
     return readyCredentials.has(identity) ? credentials.get(identity) : undefined;
   }
 
-  async function unlockModelProfile(id: unknown): Promise<ModelProfile> {
-    const state = readSavedModels(file);
-    const saved = findProfile(state, id);
-    if (modelTests.has(saved.id)) throw new Error('该型号正在测试连接');
-    await settingsConnection(saved);
-    markReady(saved);
-    return publicProfile(state, saved);
-  }
-
   function resolveSelectedModel(selection: { profileId: string }): OpenAIConfig {
     const state = readSavedModels(file);
     if (selection.profileId === environmentId) {
@@ -547,7 +536,12 @@ export function createModelProfiles(options: Options) {
     const saved = findProfile(state, selection.profileId);
     if (saved.id !== state.selected && saved.status !== 'passed') throw new Error('请先通过连接测试');
     const credential = savedKey(saved);
-    if (!credential) throw new Error('模型尚未解锁，请在模型设置中解锁后再发送。');
+    if (!credential)
+      throw new Error(
+        restoring.has(credentialIdentity(saved))
+          ? '模型正在恢复，请稍后再试。'
+          : '模型暂不可用，请在模型设置中检查配置或重新测试。',
+      );
     return { ...savedMetadata(saved), modelProfileId: saved.id, ...credential };
   }
 
@@ -560,8 +554,7 @@ export function createModelProfiles(options: Options) {
       source: 'saved',
       active: saved.id === state.selected,
       locked: !savedKey(saved),
-      ...(restoring === credentialIdentity(saved) && { unlocking: true }),
-      ...(saved.unlockOnStart && { unlockOnStart: true }),
+      ...(restoring.has(credentialIdentity(saved)) && { unlocking: true }),
       ...testSummary(saved),
     };
   }
@@ -728,7 +721,6 @@ export function createModelProfiles(options: Options) {
       baseUrl: metadata.baseUrl,
       model: metadata.model,
       credential: keepCredential && previous ? previous.credential : '',
-      ...(keepCredential && previous?.unlockOnStart && { unlockOnStart: true }),
       options: Object.keys(settings).length ? modelOptions(settings) : undefined,
       status: sameConnection && previous ? previous.status : 'untested',
       testedAt: sameConnection ? previous?.testedAt : undefined,
@@ -802,7 +794,7 @@ export function createModelProfiles(options: Options) {
     await runDraft({ ...value.metadata, apiKey: await draftKey(value) }, value.previous?.id ?? 'test-draft');
   }
 
-  async function testAndSave(input: unknown, forceDefault = false, unlockOnStart = false) {
+  async function testAndSave(input: unknown, forceDefault = false) {
     const prepared = prepareProfile(input);
     const { current, next, previous, saved, metadata } = prepared;
     const apiKey = await draftKey(prepared);
@@ -816,7 +808,6 @@ export function createModelProfiles(options: Options) {
     saved.status = 'passed';
     saved.testedAt = new Date().toISOString();
     saved.failure = undefined;
-    if (unlockOnStart) saved.unlockOnStart = true;
     if (forceDefault || current.selected === saved.id || (!current.selected && !environmentConnection()))
       next.selected = saved.id;
     writeSavedModels(next);
@@ -826,10 +817,10 @@ export function createModelProfiles(options: Options) {
   }
 
   // The renderer never receives an imported environment secret or selects its destination.
-  async function connectDefault(input: OpenAIConfig | 'environment', unlockOnStart: boolean) {
+  async function connectDefault(input: OpenAIConfig | 'environment') {
     const config = input === 'environment' ? environmentConnection() : input;
     if (!config) throw Error('未找到环境模型');
-    return testAndSave(config, true, unlockOnStart);
+    return testAndSave(config, true);
   }
 
   async function listModels(input: unknown): Promise<string[]> {
@@ -929,37 +920,41 @@ export function createModelProfiles(options: Options) {
     }
   }
 
-  function setUnlockOnStart(id: string, enabled: boolean) {
-    const state = readSavedModels(file);
-    const saved = findProfile(state, id);
-    if (enabled && (state.selected !== id || saved.status !== 'passed' || !savedKey(saved)))
-      throw Error('请先测试并解锁默认模型');
-    saved.unlockOnStart = enabled || undefined;
-    writeSavedModels(state);
-  }
-
-  // Startup is the only implicit read. A denial leaves a locked profile for manual retry.
-  async function restoreDefault() {
+  // Restore once, default first. Pinned conversations, assistants and advisors
+  // can use different profiles. Never probe an endpoint or promote a draft here.
+  async function restoreProfiles() {
+    let state: SavedModels;
     try {
-      const startup = readSavedModels(file);
-      const active = startup.profiles.find((p) => p.id === startup.selected);
-      if (!active?.unlockOnStart || active.status !== 'passed') return;
-      restoring = credentialIdentity(active);
-      await settingsConnection(active);
-      const latest = readSavedModels(file);
-      const current = latest.profiles.find((p) => p.id === latest.selected);
-      if (
-        !disposed &&
-        current?.unlockOnStart &&
-        current.status === 'passed' &&
-        credentialIdentity(current) === restoring
-      )
-        markReady(current);
-      else if (!readyCredentials.has(restoring)) credentials.delete(restoring);
+      state = readSavedModels(file);
     } catch {
-      // Do not repeat an OS prompt on snapshot, model resolution or background work.
+      return; // get() reports malformed configuration without changing the file.
+    }
+    const queue = state.profiles
+      .filter((profile) => profile.status === 'passed')
+      .sort((a, b) => Number(b.id === state.selected) - Number(a.id === state.selected));
+    for (const profile of queue) restoring.add(credentialIdentity(profile));
+    try {
+      for (const saved of queue) {
+        if (disposed || credentialAccessPaused) break;
+        const identity = credentialIdentity(saved);
+        const stillCurrent = () =>
+          readSavedModels(file).profiles.some(
+            (p) => p.status === 'passed' && p.model === saved.model && credentialIdentity(p) === identity,
+          );
+        try {
+          if (savedKey(saved) || !stillCurrent()) continue;
+          await settingsConnection(saved);
+          if (!disposed && stillCurrent()) markReady(saved);
+        } catch {
+          // A missing key must not change the selected model or erase any configuration.
+          // A failed read is never retried by rendering, scheduling or sending a message.
+        } finally {
+          if (!readyCredentials.has(identity)) credentials.delete(identity);
+          restoring.delete(identity);
+        }
+      }
     } finally {
-      restoring = undefined;
+      restoring.clear();
     }
   }
 
@@ -1060,15 +1055,13 @@ export function createModelProfiles(options: Options) {
   }
 
   return {
-    ready: restoreDefault(),
+    ready: restoreProfiles(),
     listModelProfiles,
     connectDefault,
     testAndSave,
     testDraft,
     listModels,
-    setUnlockOnStart,
     saveProfile,
-    unlockModelProfile,
     testModelProfile,
     removeModelProfile,
     selectModelProfile,
