@@ -6,6 +6,7 @@ import { renderToStaticMarkup as render } from 'react-dom/server';
 import { desktopPrefs } from '../src/pi/preferences';
 import { displayMessage } from '../src/pi/engine-history';
 import type { Message, Session, View } from '../src/pi/shared';
+import type { WorkContentTab } from '../src/pi/renderer/WorkTools';
 import { checkAfterEdit, checkedSnapshot, checkEvidence, pendingCheck, retest, workChecks } from '../src/pi/renderer/work-issue-model';
 import { ordinaryWorkDisplay, workProject } from '../src/pi/renderer/work-preview-model';
 import { emptyDeck, visitTab, workTab } from '../src/pi/renderer/workspace-tabs';
@@ -19,7 +20,7 @@ const style = registerHooks({
 const { WorkIssuePanel } = await import('../src/pi/renderer/WorkIssuePanel');
 const { WorkActivity, activityPairs } = await import('../src/pi/renderer/WorkActivity');
 const { ReviewPause } = await import('../src/pi/renderer/WorkCheckParts');
-const { WorkReview, WorkTools } = await import('../src/pi/renderer/WorkTools');
+const { WorkReview, WorkTools, watchWorkTabs, revealWorkTab } = await import('../src/pi/renderer/WorkTools');
 const { Workbench } = await import('../src/pi/renderer/Workbench');
 const { WorkspaceTabs } = await import('../src/pi/renderer/WorkspaceTabs');
 const { WorkbenchDiff } = await import('../src/pi/renderer/WorkbenchDiff');
@@ -218,22 +219,111 @@ test('the progress panel places both actual runs together and keeps explicit fil
   assert.doesNotMatch(file, /margin: 28px/);
 });
 
-test('the tools menu exposes only fixed actions and the collapsed manager regardless of visit history', () => {
-  const tabs = [workTab('work',{tab:'files',path:'one.txt'}), workTab('work',{tab:'activity'}),
-    workTab('work',{tab:'render'}), workTab('work',{tab:'checks'}), workTab('work',{tab:'changes'})];
-  const deck = tabs.reduce((d,t) => visitTab(d,t), emptyDeck);
-  const menu = (history: string[]) => render(h(WorkTools, {
-    active:true, view:scenario, open:noop, terminal:false, toggleTerminal:noop, extra:noop,
-    children:h(WorkspaceTabs,{compact:true, owner:session.id, deck:{...deck,history}, active:tabs[3].id,
-      sessions:[session], views:{work:scenario}, visit:noop, close:noop, move:noop, pin:noop}),
-  }));
-  const html = menu(deck.history);
-  assert.equal(menu([...deck.history].reverse()),html);
-  assert.match(html,/会话终端.*网页.*进度.*交付.*aria-expanded="false"[^>]*>管理标签/s);
-  assert.doesNotMatch(html,/最近的标签|最近打开的标签|查看全部|返回最近|切换到|关闭标签|one.txt/);
+test('Work shows only supplied content in caller order, with no tools or manager menu', () => {
+  const items = [
+    {id:'fileA', kind:'files', title:'a/data.csv', selected:false, onSelect:noop, onClose:noop},
+    {id:'web', kind:'browser', selected:false, onSelect:noop},
+    {id:'tab2', kind:'terminal', selected:false, onSelect:noop, onClose:noop},
+    {id:'diff', kind:'changes', selected:false, onSelect:noop},
+    {id:'thread', kind:'side', title:'独立讨论', selected:false, onSelect:noop, onClose:noop},
+    {id:'fileB', kind:'files', title:'b/data.csv', selected:true, onSelect:noop, onClose:noop},
+  ] satisfies WorkContentTab[];
+  const draw = (active:boolean, tabs: typeof items) =>
+    render(h(WorkTools, {active, items:tabs, children:h('span', null, '原标签区域')}));
+  const html = draw(true,items);
+  assert.deepEqual([...html.matchAll(/data-work-tab="([^"]+)"/g)].map(m=>m[1]),items.map(t=>t.id));
+  assert.deepEqual([...html.matchAll(/data-work-tool="([^"]+)"/g)].map(m=>m[1]),items.map(t=>t.kind));
+  assert.match(html,/文件 · a\/data.csv.*网页.*终端.*变更.*侧边对话 · 独立讨论.*文件 · b\/data.csv/s);
+  assert.equal((html.match(/data-tab-close/g) ?? []).length,4);
+  assert.equal((html.match(/aria-pressed="true"/g) ?? []).length,1);
+  assert.doesNotMatch(html,/更多|管理标签|查看全部|最近的标签|预览|检查|进度|交付|原标签区域|关闭标签 网页/);
+  assert.equal(draw(true,[]),'');
+  assert.equal(draw(false,items),'<span>原标签区域</span>');
+  assert.equal(draw(false,[]),'<span>原标签区域</span>');
+  const one = draw(true,[items[2]]);
+  assert.match(one,/终端/);
+  assert.doesNotMatch(one,/网页|文件|变更|侧边对话/);
 });
 
-test('management retains switching, pinning, closing and manual order, including same-name files', () => {
+test('long or repeated titles retain distinct identities and safe full names', () => {
+  const title = '资料'.repeat(100) + '<x>';
+  const html = render(h(WorkTools, {active:true,children:null, items:['a','b'].map<WorkContentTab>(id=>({
+    id, kind:'side', title, selected:id==='b', onSelect:noop, onClose:noop,
+  }))}));
+  assert.equal((html.match(/class="work-tab-title"/g) ?? []).length,2);
+  assert.equal((html.match(/aria-label="关闭标签 侧边对话 · /g) ?? []).length,2);
+  assert.match(html,/data-work-tab="a".*data-work-tab="b" data-current="true"/s);
+  assert.ok(html.includes('title="侧边对话 · ' + '资料'.repeat(100) + '&lt;x&gt;"'));
+  assert.doesNotMatch(html,/<x>/);
+});
+
+test('only vertical wheel motion is mapped, respecting zoom, native horizontal gestures and boundaries', () => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis,'ResizeObserver');
+  const tab = {offsetLeft: 260,offsetWidth:100};
+  const strip = Object.assign(new EventTarget(),{
+    clientWidth:200,scrollWidth:500,scrollLeft:0,querySelector:()=>tab,
+  });
+  let resize = noop, disconnected = false;
+  class Observer {
+    constructor(notify: () => void) { resize = notify; }
+    observe(target:unknown) { assert.equal(target,strip); }
+    disconnect() { disconnected=true; }
+  }
+  Object.defineProperty(globalThis,'ResizeObserver',{configurable:true,value:Observer});
+  const wheel=(deltaY:number,more={})=>{
+    const e = Object.assign(new Event('wheel',{cancelable:true}), {deltaY,deltaX:0,deltaMode:0,...more});
+    strip.dispatchEvent(e);
+    return [e.defaultPrevented,strip.scrollLeft];
+  };
+  try {
+    const cleanup = watchWorkTabs(strip as unknown as HTMLElement);
+    assert.equal(strip.scrollLeft,164);
+    assert.deepEqual(wheel(4),[true,168]);
+    assert.deepEqual(wheel(-2,{deltaMode:1}),[true,136]);
+    assert.deepEqual(wheel(15,{deltaX:2}),[false,136]);
+    assert.deepEqual(wheel(0,{deltaX:18}),[false,136]);
+    assert.deepEqual(wheel(18,{ctrlKey:true}),[false,136]);
+    assert.deepEqual(wheel(18,{metaKey:true}),[false,136]);
+    assert.deepEqual(wheel(1,{deltaMode:2}),[true,300]);
+    assert.deepEqual(wheel(1),[false,300]);
+    assert.deepEqual(wheel(-400),[true,0]);
+    assert.deepEqual(wheel(-1),[false,0]);
+    strip.clientWidth=150;
+    resize();
+    assert.equal(strip.scrollLeft,214);
+    tab.offsetLeft=8;
+    resize();
+    assert.equal(strip.scrollLeft,4);
+    strip.scrollWidth=strip.clientWidth;
+    strip.scrollLeft=0;
+    assert.deepEqual(wheel(27),[false,0]);
+    cleanup();
+    assert.ok(disconnected);
+    strip.scrollWidth=500;
+    assert.deepEqual(wheel(32),[false,0]);
+  } finally {
+    if(saved) Object.defineProperty(globalThis,'ResizeObserver',saved);
+    else Reflect.deleteProperty(globalThis,'ResizeObserver');
+  }
+});
+
+test('revealing a tab moves just this strip, leaving visible items and hidden strips alone',()=>{
+  const one={clientWidth:200,scrollWidth:450,scrollLeft:100};
+  const other={...one};
+  const reveal=(left:number)=>revealWorkTab(one as HTMLElement, {offsetLeft:left,offsetWidth:100} as HTMLElement);
+  reveal(120);
+  assert.equal(one.scrollLeft,100);
+  reveal(348);
+  assert.equal(one.scrollLeft,250);
+  reveal(0);
+  assert.equal(one.scrollLeft,0);
+  one.clientWidth=0;
+  reveal(320);
+  assert.equal(one.scrollLeft,0);
+  assert.equal(other.scrollLeft,100);
+});
+
+test('the fallback tab strip retains switching, pinning, closing and manual order, including same-name files', () => {
   const tabs = [workTab('work',{tab:'files',path:'a/n.txt'}), workTab('work',{tab:'activity'}),
     workTab('work',{tab:'files',path:'b/n.txt'}), workTab('work',{tab:'checks'}), workTab('work',{tab:'render'})];
   const deck = tabs.reduce((d,t) => visitTab(d,t), emptyDeck);

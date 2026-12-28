@@ -1,22 +1,97 @@
-.work-popup .wr-tab-manager {
-  margin-top: 5px;
-  padding-top: 4px;
-  border-top: 1px solid var(--pi-line);
+/* The dock owns the drag region. Only the strip consumes pointer gestures. */
+.work-dock.work-content-dock {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
 }
-.work-popup .wr-manage-tabs {
+@media (min-width: 951px) {
+  .pi-app[data-workspace-mode='work'] .pi-content[data-work-studio] .pi-main-layout
+    > .pi-right-panel > .work-dock.work-content-dock {
+    padding-inline-end: 84px;
+  }
+}
+.pi-app[data-workspace-mode='work'] .pi-content[data-work-studio]
+  .work-content-dock > .work-content-strip {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  justify-content: flex-start;
+  position: relative;
+  gap: 4px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -webkit-app-region: no-drag;
+}
+.work-content-strip .work-content-tab {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 9px 10px;
-  border-radius: 7px;
+  position: relative;
+  flex: none;
+  min-width: 0;
+  max-width: min(190px, 100%);
+  border-radius: 8px;
   color: var(--pi-secondary);
-  font-size: 13px;
-  cursor: pointer;
 }
-.work-popup .wr-manage-tabs[aria-expanded=true] .ui-icon { transform: rotate(90deg); }
-.wr-tab-manager > small { display: block; color: var(--pi-secondary); font-size: 12px; padding: 5px 10px; overflow-wrap: anywhere; }
-.wr-tab-manager .friend-tabs > .chosen > button:first-child { color: var(--pi-brand); }
-.wr-tab-manager .friend-tabs > .chosen > button:first-child::before { content: '✓'; font-weight: 600; }
-.wr-tab-manager .friend-tabs > .chosen > button:first-child > .ui-icon { display: none; }
-.wr-tab-manager .friend-tabs > div > button[aria-pressed=true] { color: var(--pi-brand); background: var(--pi-accent); }
+.work-content-tab:hover,
+.work-content-tab:focus-within {
+  background: var(--pi-fill);
+}
+.work-content-tab[data-current] {
+  background: var(--work-tint, var(--pi-accent));
+  color: var(--pi-brand);
+}
+.work-content-tab > button {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.work-content-tab > [data-work-tool] {
+  min-height: 32px;
+  min-width: 0;
+  gap: 5px;
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.work-content-tab > [data-work-tool] > :not(.work-tab-title) { flex: none; }
+.work-content-tab > [data-work-tool][aria-pressed=true] { font-weight: 600; }
+.work-content-tab .work-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-content-tab:has(> [data-tab-close]) > [data-work-tool] {
+  padding-inline-end: 30px;
+}
+.work-content-tab > [data-tab-close] {
+  position: absolute;
+  inset-inline-end: 4px;
+  width: 22px;
+  height: 22px;
+  justify-content: center;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+.work-content-tab:is(:hover, :focus-within) > [data-tab-close] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.work-content-tab > [data-tab-close]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+@container workdock (width < 340px) {
+  .work-content-tab > [data-work-tool] { padding-inline-start: 7px; font-size: 12px; gap: 4px; }
+  .work-content-tab > [data-work-tool] > .ui-icon { display: none; }
+}

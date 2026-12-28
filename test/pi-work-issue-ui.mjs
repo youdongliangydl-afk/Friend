@@ -24,8 +24,8 @@ const result = await build({
     window.fixture = (messages, session={},unresolved=[]) => {
       const view = {session:{id:'project',kind:'chat',workspace:'/project',...session},messages,pending:[],queue:[],tools:[],unresolved};
       const render = (path?,line?) => root.render(<>
-        <WorkTools active extra={()=>{throw Error('unexpected tool')}} view={view} current={{tab:path?'files':'checks'}} terminal={false}
-          toggleTerminal={()=>{throw Error('unexpected terminal')}} open={k=>k==='checks'&&render()} />
+        <WorkTools active items={path ? [{id:'source', kind:'files', title:path, selected:true,
+          onSelect:()=>{}, onClose:()=>render()}] : []}>{null}</WorkTools>
         <section className="work-diagnostics">
         {path ? <FilePreview sessionId="project" path={path} issueLine={line}
           prefs={{wrapFiles:true}} text={Array.from({length:60},(_,i)=>'export const entry'+(i+1)+' = true;').join('\\n')}/>
@@ -87,7 +87,8 @@ try{
   await page.locator('[data-n="42"].work-issue-line').waitFor();
   assert.deepEqual(await page.evaluate(()=>window.actions.at(-1)),['locate','src/Signup.tsx',42]);
   await screen('02-located');
-  await page.locator('[data-work-tool=checks]').click();
+  await page.locator('[data-work-tool=files]').hover();
+  await page.locator('[data-tab-close]').click();
   await page.locator('.wi-region').waitFor();
   await page.setViewportSize({width:320,height:730});
   await page.locator('.work-diagnostics').evaluate(el=>el.scrollTop=0);

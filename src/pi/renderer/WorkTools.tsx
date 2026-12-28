@@ -1,117 +1,144 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
 import { checkAfterEdit, checkEvidence, retest, workChecks } from './work-issue-model';
 import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
-import { WorkMenu } from './WorkMenu';
 import './work-tab-manager.css';
 export type WorkTool = 'files' | 'changes' | 'render' | 'checks';
-const tabs = [
-  ['files', 'folder', '文件'],
-  ['changes', 'changes', '变更'],
-  ['render', 'eye', '预览'],
-  ['checks', 'check', '检查'],
-] as const;
+const contentKinds = {
+  browser: ['globe', '网页'],
+  terminal: ['terminal', '终端'],
+  files: ['folder', '文件'],
+  changes: ['changes', '变更'],
+  side: ['chat', '侧边对话'],
+} as const;
 
-export function WorkTools({
-  active,
-  view,
-  current,
-  open,
-  terminal,
-  toggleTerminal,
-  onListen,
-  extra,
-  children,
-}: {
-  active: boolean;
-  view: View;
-  current?: WorkbenchSelection;
-  open: (key: WorkTool) => void;
-  terminal: boolean;
-  toggleTerminal: () => void;
-  onListen?: () => void;
-  extra: (key: 'browser' | 'activity' | 'delivery') => void;
-  children: ReactNode;
-}) {
-  const files = useMemo(
-    () => new Set(view.messages.filter(isAppliedFileChange).map((m) => m.file)).size,
-    [view.messages],
-  );
-  if (!active) return <>{children}</>;
-  const recent = workChecks(view, true).find((m) => m.tool === 'run_tests');
+export interface WorkContentTab {
+  id: string;
+  kind: keyof typeof contentKinds;
+  title?: string;
+  selected: boolean;
+  onSelect: () => void;
+  onClose?: () => void;
+}
+
+// The strip is the offset parent. Move only its horizontal viewport, never
+// the transcript, workbench content or an ancestor of the window controls.
+export function revealWorkTab(strip: HTMLElement, tab: HTMLElement) {
+  if (!strip.clientWidth) return;
+  const left = tab.offsetLeft - 4;
+  const right = tab.offsetLeft + tab.offsetWidth + 4;
+  if (left < strip.scrollLeft) strip.scrollLeft = Math.max(0, left);
+  else if (right > strip.scrollLeft + strip.clientWidth)
+    strip.scrollLeft = Math.min(strip.scrollWidth, right) - strip.clientWidth;
+}
+
+export function watchWorkTabs(strip: HTMLElement) {
+  const wheel = (event: WheelEvent) => {
+    // Native sideways gestures include inertia, trackpad diagonals and
+    // horizontal wheels. Only translate a strictly vertical wheel.
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.deltaX || !event.deltaY) return;
+    const max = strip.scrollWidth - strip.clientWidth;
+    if (max <= 0) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? strip.clientWidth : 1;
+    const next = Math.min(max, Math.max(0, strip.scrollLeft + event.deltaY * unit));
+    if (next === strip.scrollLeft) return;
+    event.preventDefault();
+    strip.scrollLeft = next;
+  };
+  const reveal = () => {
+    const tab = strip.querySelector<HTMLElement>('[data-work-tab][data-current]');
+    if (tab) revealWorkTab(strip, tab);
+  };
+  strip.addEventListener('wheel', wheel, { passive: false });
+  const observer = new ResizeObserver(reveal);
+  observer.observe(strip);
+  reveal();
+  return () => {
+    observer.disconnect();
+    strip.removeEventListener('wheel', wheel);
+  };
+}
+
+function ContentTabs({ items }: { items: WorkContentTab[] }) {
+  const strip = useRef<HTMLElement>(null);
+  // Fresh callback identities on every streaming update must not pull the
+  // reader back to the selected tab while they scroll through the others.
+  const layout = JSON.stringify(items.map(t => [t.id, t.kind, t.title, t.selected, !!t.onClose]));
+  useLayoutEffect(() => watchWorkTabs(strip.current!), [layout]);
+
   return (
-    <div className="work-dock">
-      <nav aria-label="项目工作台">
-        {tabs.map(([key, icon, label]) => (
-          <button
-            key={key}
-            data-work-tool={key}
-            aria-label={label}
-            aria-pressed={current?.tab === key}
-            onClick={() => open(key)}
-            title={key === 'files' && current?.path ? '浏览项目文件' : label}
-          >
-            <Icon name={icon} size={15} />
-            {label}
-            {key === 'changes' && files > 0 && <small>{files}</small>}
-            {key === 'checks' && recent?.error && !recent.running && <i aria-label="最近的项目测试有异常" />}
-          </button>
-        ))}
-        <WorkMenu label="更多" name="更多工作台工具">
-          {onListen && (
-            <button onClick={onListen}>
-              <Icon name="goal" size={16} />
-              语音定位
-            </button>
-          )}
-          <button data-work-tool="terminal" aria-pressed={terminal} onClick={toggleTerminal}>
-            <Icon name="terminal" size={16} />
-            {terminal ? '隐藏终端' : '会话终端'}
-          </button>
-          <button onClick={() => extra('browser')}>
-            <Icon name="globe" size={16} />
-            网页
-          </button>
-          <button onClick={() => extra('activity')}>
-            <Icon name="plan" size={16} />
-            进度
-          </button>
-          <button onClick={() => extra('delivery')}>
-            <Icon name="file" size={16} />
-            交付
-          </button>
-          <TabManager>{children}</TabManager>
-        </WorkMenu>
+    <div className="work-dock work-content-dock">
+      <nav
+        ref={strip}
+        aria-label="项目工作台"
+        className="work-content-strip"
+        onKeyDown={e => {
+          if (e.defaultPrevented || e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey ||
+              e.shiftKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+          const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[data-work-tool]'));
+          const from = buttons.findIndex(button => button.parentElement?.contains(e.target as Node));
+          if (from < 0) return;
+          const index = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 :
+            (from + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
+          e.preventDefault();
+          e.stopPropagation();
+          buttons[index].focus({ preventScroll: true });
+        }}
+      >
+        {items.map(item => {
+          const [icon, label] = contentKinds[item.kind];
+          const title = item.title?.trim();
+          const detail = title && title !== label ? title : undefined;
+          const name = detail ? label + ' · ' + detail : label;
+          return (
+            <div
+              className="work-content-tab"
+              key={item.id}
+              data-work-tab={item.id}
+              data-current={item.selected || undefined}
+              onFocus={e => revealWorkTab(e.currentTarget.parentElement!, e.currentTarget)}
+            >
+              <button
+                type="button"
+                data-work-tool={item.kind}
+                title={name}
+                aria-label={name}
+                aria-pressed={item.selected}
+                onClick={() => item.onSelect()}
+              >
+                <Icon name={icon} size={15} />
+                <span>{label}</span>
+                {detail && <span className="work-tab-title">· {detail}</span>}
+              </button>
+              {item.onClose && (
+                <button
+                  type="button"
+                  data-tab-close
+                  title={'关闭 ' + name}
+                  aria-label={'关闭标签 ' + name}
+                  onClick={() => item.onClose?.()}
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+            </div>
+          );
+        })}
       </nav>
     </div>
   );
 }
 
-// Keep the open-tab controls out of the tools menu until explicitly requested.
-function TabManager({ children }: { children: ReactNode }) {
-  const [expanded, expand] = useState(false);
-  const toggle = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const menu = toggle.current?.closest('.work-popup');
-    const reset = () => { if (!menu?.matches(':popover-open')) expand(false); };
-    menu?.addEventListener('toggle', reset);
-    return () => menu?.removeEventListener('toggle', reset);
-  }, []);
-  return (
-    <div className="wr-tab-manager">
-      <button type="button" ref={toggle} className="wr-manage-tabs" data-keep-open
-        aria-expanded={expanded} onClick={() => expand(open => !open)}>
-        管理标签 <Icon name="forward" size={15} />
-      </button>
-      {expanded && <>
-        {children}
-        <small>拖动标签可排序，可固定文件或关闭标签。</small>
-      </>}
-    </div>
-  );
+export function WorkTools({ active, items, children }: {
+  active: boolean;
+  items: WorkContentTab[];
+  children: ReactNode;
+}) {
+  if (!active) return <>{children}</>;
+  return items.length ? <ContentTabs items={items} /> : null;
 }
 
 // Read-only output from the selected session. Opening it never starts a shell.
