@@ -789,6 +789,16 @@ function App() {
   const companionRefsLive = useRef(companionRefs);
   const companionDraftRef = ownerId ? parseCompanionReference(companionRefs[ownerId]) : undefined;
   const companionDraftItem = resolveCompanionReference(companion.view, companionDraftRef);
+  // The goal can have a new result before the creator sees the confirmation.
+  // Only advance an empty draft. An existing draft stays pinned to the version the user saw.
+  useEffect(() => {
+    if (!ownerId || companionDraftRef?.kind !== 'goal' || !companionDraftItem || 'sessionId' in companionDraftItem ||
+      companionDraftRef.version>=companionDraftItem.version || draftValues.current[ownerId]?.trim() ||
+      attachments[ownerId]?.length || quotesLive.current[ownerId] || creatingGoalFor===ownerId) return;
+    const selected = parseCompanionReference(companionRefsLive.current[ownerId]);
+    if (selected?.kind==='goal' && selected.id===companionDraftItem.id && selected.version===companionDraftRef.version)
+      updateCompanionRef(ownerId,companionReference(companionDraftItem));
+  },[ownerId, companionDraftItem, companionDraftRef?.version, creatingGoalFor]);
   const welcomeStep = companion.view && companionWelcomeStep(companion.view.prefs);
   const companionEntries = useMemo(() => companionChatEntries(companion.view), [companion.view]);
   const companionEntriesById = useMemo(() => new Map(companionEntries.map(entry => [entry.id, entry])), [companionEntries]);

@@ -1,14 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type {
-  ChatSignal,
   ChatSource,
   ForegroundIssue,
   MacPolicy,
   MacSettingAction,
   MacState,
   WatchBinding,
-  WatchChange,
-  WatchChoice,
+  WatchSource,
 } from '../doro-mac-types';
 import { Icon as Glyph } from '../../renderer/Icons';
 import { MacSettingsIcon } from './MacSettingsEntry';
@@ -29,26 +27,22 @@ type MacAction =
   | 'installVoice'
   | 'shareDesktop'
   | 'unshareDesktop'
-  | 'connectFolder'
   | 'disconnectFolder'
   | 'watchChat'
   | 'linkTask';
 type Choice<K extends keyof MacPolicy> = { value: MacPolicy[K]; label: string };
-type WatchTarget = 'folder' | ChatSource;
-type WatchTargetChange = WatchChange & { source: WatchTarget };
 type SettingsRequest =
   | { action: Exclude<MacAction, 'linkTask' | 'watchChat'>; patch?: Partial<MacPolicy> }
-  | { action: 'watchChat'; source: ChatSource; enabled: boolean }
-  | { action: 'linkTask'; link: WatchTargetChange };
-type PendingRequest = { ownerId: string; action: MacAction; source?: WatchTarget };
-type RetryRequest = { ownerId: string; request: SettingsRequest; expectedTaskId?: string | null };
+  | { action: 'watchChat'; source: ChatSource }
+  | { action: 'linkTask'; source: WatchSource };
+type PendingRequest = { ownerId: string; action: MacAction; source?: WatchSource };
+type RetryRequest = { ownerId: string; request: SettingsRequest; expectedTaskId?: string };
 const chatSources = ['feishu', 'wechat'] as const;
-const watchSources = ['folder', ...chatSources] as const;
 const chatMeta: Record<ChatSource, string> = { feishu: '飞书', wechat: '微信' };
-const watchMeta: Record<WatchTarget, { label: string; content: string; interval: string }> = {
-  folder: { label: '目录动态摘要联动', content: '目录变化', interval: '每小时最多一次' },
-  feishu: { label: '飞书消息联动', content: '飞书角标增长', interval: '每小时最多联动一次' },
-  wechat: { label: '微信消息联动', content: '微信角标增长', interval: '每小时最多联动一次' },
+const watchLabels: Record<WatchSource, string> = {
+  folder: '目录动态摘要联动',
+  feishu: '飞书消息联动',
+  wechat: '微信消息联动',
 };
 
 const controlChoices: Choice<'control'>[] = [
@@ -135,32 +129,14 @@ function moment(at: number | undefined) {
   };
 }
 
-function canEnableWatch(state: MacState, source: WatchTarget) {
-  if (state.paused) return false;
-  return source === 'folder' || (state.accessibility && state.policy.control !== 'off');
-}
-
 function canRetryLink(retry: RetryRequest, state: MacState | null) {
   const request = retry.request;
-  if (!state || request.action !== 'linkTask') return false;
-  const { link } = request;
-  const binding = state.triggers?.[link.source];
-  if (!binding) return false;
-  if (link.taskId === null) {
-    return retry.expectedTaskId !== undefined && binding.linked?.taskId === retry.expectedTaskId;
-  }
-  const { taskId, stamp } = link;
-  return (
-    canEnableWatch(state, link.source) &&
-    !binding.linked &&
-    binding.choices.some((choice) => choice.taskId === taskId && choice.stamp === stamp)
-  );
+  return request.action === 'linkTask' && retry.expectedTaskId !== undefined &&
+    state?.triggers?.[request.source]?.linked?.taskId === retry.expectedTaskId;
 }
 
 function retryLabel(retry: RetryRequest) {
-  if (retry.request.action !== 'linkTask') return '重试';
-  const { link } = retry.request;
-  return `${link.taskId === null ? '重试解除' : '重试启用'}${watchMeta[link.source].label}`;
+  return retry.request.action === 'linkTask' ? '重试解除' + watchLabels[retry.request.source] : '重试';
 }
 
 function ChoiceGroup<K extends keyof MacPolicy>({
@@ -291,11 +267,12 @@ export function MacComputerHeading({ state, overview, busy, pending, toggle, ope
   );
 }
 
-export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSerial }: {
+export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSerial, onOpenSources }: {
   ownerId: string;
   onStateChange?: (state: MacState) => void;
   searchAnchor?: string;
   searchSerial?: number;
+  onOpenSources?: () => void;
 }) {
   const [expanded, select] = useState(() => macSection(searchAnchor));
   useLayoutEffect(() => {
@@ -306,7 +283,6 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState<RetryRequest | null>(null);
-  const [selected, setSelected] = useState<Partial<Record<WatchTarget, string>>>({});
   const active = useRef<{ id: number; ownerId: string } | null>(null);
   const requestSeq = useRef(0);
   const mounted = useRef(true);
@@ -315,14 +291,13 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
 
   useEffect(() => {
     active.current = null;
-    setSelected({});
     setState(null);
     setError('');
     setRetry(null);
     setPending(null);
   }, [ownerId]);
 
-  async function submit(request: SettingsRequest, expectedTaskId?: string | null) {
+  async function submit(request: SettingsRequest, expectedTaskId?: string) {
     const requestOwner = ownerId;
     if (active.current?.ownerId === requestOwner) return;
     const id = ++requestSeq.current;
@@ -330,21 +305,19 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
     setPending({
       ownerId: requestOwner,
       action: request.action,
-      ...(request.action === 'linkTask' || request.action === 'watchChat'
-        ? { source: request.action === 'linkTask' ? request.link.source : request.source }
-        : {}),
+      ...('source' in request && { source: request.source }),
     });
     setError('');
     setRetry(null);
     try {
       const arg: MacSettingAction =
         request.action === 'linkTask'
-          ? { ownerId: requestOwner, action: 'linkTask', link: request.link }
+          ? { ownerId: requestOwner, action: 'linkTask', link: { source: request.source, taskId: null } }
           : request.action === 'watchChat'
           ? {
               ownerId: requestOwner,
               action: 'watchChat',
-              chat: { source: request.source, enabled: request.enabled },
+              chat: { source: request.source, enabled: false },
             }
           : {
               ownerId: requestOwner,
@@ -356,23 +329,6 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
         setState(next);
         onStateChange?.(next);
         setRetry(null);
-        setSelected((current) => {
-          let changed = false;
-          const nextSelected = { ...current };
-          for (const source of watchSources) {
-            const taskId = nextSelected[source];
-            if (!taskId) continue;
-            const choices = next.triggers?.[source]?.choices;
-            if (
-              (request.action === 'linkTask' && request.link.source === source) ||
-              !choices?.some((choice) => choice.taskId === taskId)
-            ) {
-              delete nextSelected[source];
-              changed = true;
-            }
-          }
-          return changed ? nextSelected : current;
-        });
       }
     } catch (reason) {
       if (mounted.current && latestOwner.current === requestOwner && active.current?.id === id) {
@@ -380,7 +336,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
         setRetry({
           ownerId: requestOwner,
           request,
-          ...(request.action === 'linkTask' ? { expectedTaskId: expectedTaskId ?? null } : {}),
+          expectedTaskId,
         });
       }
     } finally {
@@ -393,20 +349,6 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
 
   function run(action: Exclude<MacAction, 'linkTask' | 'watchChat'>, patch?: Partial<MacPolicy>) {
     return submit({ action, ...(patch ? { patch } : {}) });
-  }
-
-  function runChat(source: ChatSource, enabled: boolean) {
-    return submit({ action: 'watchChat', source, enabled });
-  }
-
-  function runLink(link: WatchChange, expectedTaskId: string | null) {
-    return submit({ action: 'linkTask', link }, expectedTaskId);
-  }
-
-  function choose(source: WatchTarget, taskId: string) {
-    setSelected((current) => ({ ...current, [source]: taskId }));
-    setError('');
-    setRetry(null);
   }
 
   useEffect(() => {
@@ -431,22 +373,15 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
   const inputAccessNeeded = state?.inputMonitoring === false && policy?.foreground && !accessNeeded;
   const screenAccessNeeded = state !== null && !state.screenCapture && policy?.visual === true;
   const folderTrigger = state?.triggers?.folder;
+  const legacyFolder = !!state?.folder || !!state?.folderError;
+  const legacyChats = chatSources.filter((source) => state?.chatSignals?.[source]?.enabled || state?.triggers?.[source]?.linked);
   const retryReady =
     retry !== null &&
     retry.ownerId === ownerId &&
-    (retry.request.action === 'linkTask'
-      ? canRetryLink(retry, state)
-      : retry.request.action === 'watchChat' && retry.request.enabled
-        ? state !== null && canEnableWatch(state, retry.request.source)
-        : true);
+    (retry.request.action !== 'linkTask' || canRetryLink(retry, state));
   const retryNow = () => {
     if (!retry || retry.ownerId !== ownerId || !retryReady) return;
-    if (retry.request.action === 'linkTask') {
-      if (!canRetryLink(retry, state)) return;
-      void submit(retry.request, retry.expectedTaskId);
-    } else {
-      void submit(retry.request);
-    }
+    void submit(retry.request, retry.expectedTaskId);
   };
 
   const overview = expanded === '电脑操作' && !!info?.off && !state?.paused && !state?.freefallSession &&
@@ -455,7 +390,6 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
   const permissionStatus = accessNeeded ? '需要辅助功能权限' : inputAccessNeeded ? '需要输入监控权限' :
     screenAccessNeeded ? '需要录屏权限' : missing.length > 1 ? `${missing.length} 项待核对` :
     missing[0] ?? '已就绪';
-  const watched = chatSources.filter(source => state?.chatSignals?.[source]?.enabled).map(source => chatMeta[source]);
 
   return (
     <section className="doro-mac-settings mac-preferences" aria-labelledby="doro-mac-heading" aria-busy={busy}>
@@ -558,38 +492,37 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
                 </button>
               </div>
             )}
-            <MacOption title="消息感知" navigation={navigation} value={watched.join('、') || '关闭'}>
-              <Row
-                description={
-                  <>
-                    仅查看程序坞数字角标。增加时，个人助理将应用名称和时间用于动态摘要。不会读取聊天内容、联系人或发送消息。
-                    <span>需要辅助功能和本机读取权限，可随时关闭。</span>
-                  </>
-                }
-              >
-                <span className="doro-mac-chat-frequency">每分钟一次</span>
+            <MacOption title="消息感知" navigation={navigation} value={legacyChats.length ? '升级后已停用' : '已停用'}>
+              <Row description="旧版飞书和微信角标感知已停用。飞书资料可在「应用与服务」另行授权读取。">
+                {onOpenSources && <button className="pi-button" type="button" disabled={busy} onClick={onOpenSources}>
+                  前往应用与服务
+                </button>}
               </Row>
-              {chatSources.map((source) => (
-                <ChatWatcher
-                  key={source}
-                  source={source}
-                  state={state}
-                  busy={busy}
-                  pending={activePending}
-                  selectedTaskId={selected[source]}
-                  onToggle={(enabled) => void runChat(source, enabled)}
-                  onSelect={(taskId) => choose(source, taskId)}
-                  onConfirm={(choice) =>
-                    void runLink({ source, taskId: choice.taskId, stamp: choice.stamp }, null)
-                  }
-                  onUnlink={(taskId) => void runLink({ source, taskId: null }, taskId)}
-                />
-              ))}
+              {chatSources.map((source) => {
+                const authorized = state.chatSignals?.[source]?.enabled === true;
+                const binding = state.triggers?.[source];
+                const revoking = activePending?.action === 'watchChat' && activePending.source === source;
+                return (
+                  <div key={source}>
+                    <Row title={chatMeta[source]} description={authorized ? '旧授权可撤销。' : '无旧角标授权。'}>
+                      {authorized && (
+                        <button className="pi-button" type="button" disabled={busy}
+                          aria-label={'撤销' + chatMeta[source] + '旧角标授权'}
+                          onClick={() => void submit({ action: 'watchChat', source })}>
+                          {revoking ? '正在撤销…' : '撤销旧授权'}
+                        </button>
+                      )}
+                    </Row>
+                    <LegacyWatchLink source={source} binding={binding} busy={busy} pending={activePending}
+                      onUnlink={(taskId) => void submit({ action: 'linkTask', source }, taskId)} />
+                  </div>
+                );
+              })}
             </MacOption>
             <MacOption title="Apple 邮件" navigation={navigation}
               value={{ off: '关闭', read: '读取', draft: '拟草稿' }[policy.mail]}>
               <Row
-                description="读取邮件标题和发件人，或新建待发送草稿；不读取正文，不参与定时动态摘要。"
+                description="仅按你的请求读取邮件标题和发件人，或新建待发送草稿。"
               >
                 <ChoiceGroup
                   label="Apple 邮件"
@@ -601,57 +534,29 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
               </Row>
             </MacOption>
             <MacOption title="目录动态摘要" navigation={navigation}
-              value={state.folderError ? '需核对' : state.folder ? '已连接' : '未选择目录'}>
+              value={legacyFolder || folderTrigger?.linked ? '升级后已停用' : '已停用'}>
               <Row
                 description={
                   <>
-                    仅把变动文件数和类型提供给模型，生成动态摘要，不读取内容。
-                    {state.folder !== undefined && <span>路径：{state.folder || '未选择目录'}</span>}
-                    {(state.folder !== undefined || state.folderError !== undefined) && (
-                      <span className={state.folderError ? 'doro-mac-folder-error' : undefined}>
-                        状态：{state.folderError || (state.folder ? '目录已连接。' : '未选择目录。')}
-                      </span>
-                    )}
-                    {state.lastArrival !== undefined && <LastArrival at={state.lastArrival} />}
+                    旧版目录动态摘要已停用。可以在「应用与服务」指定要读取的文件夹。
+                    {state.folder && <span>旧目录：{state.folder}</span>}
                   </>
                 }
               >
-                <button
-                  type="button"
-                  className="pi-button doro-mac-folder-action"
-                  disabled={busy}
-                  onClick={() => void run(state.folder ? 'disconnectFolder' : 'connectFolder')}
-                >
-                  {activePending?.action === 'connectFolder'
-                    ? '正在选择…'
-                    : activePending?.action === 'disconnectFolder'
-                      ? '正在解除…'
-                      : state.folder
-                        ? '解除连接'
-                        : '选择目录'}
-                </button>
+                {onOpenSources && <button className="pi-button" type="button" disabled={busy} onClick={onOpenSources}>
+                  前往应用与服务
+                </button>}
               </Row>
-              {folderTrigger && (
-                <WatchLink
-                  source="folder"
-                  binding={folderTrigger}
-                  paused={state.paused}
-                  canEnable={canEnableWatch(state, 'folder')}
-                  busy={busy}
-                  pending={activePending}
-                  selectedTaskId={selected.folder}
-                  onSelect={(taskId) => choose('folder', taskId)}
-                  onConfirm={(choice) =>
-                    void runLink(
-                      { source: 'folder', taskId: choice.taskId, stamp: choice.stamp },
-                      null,
-                    )
-                  }
-                  onUnlink={(taskId) =>
-                    void runLink({ source: 'folder', taskId: null }, taskId)
-                  }
-                />
+              {legacyFolder && (
+                <Row description="解除旧目录连接">
+                  <button type="button" className="pi-button doro-mac-folder-action" disabled={busy}
+                    onClick={() => void run('disconnectFolder')}>
+                    {activePending?.action === 'disconnectFolder' ? '正在解除…' : '解除连接'}
+                  </button>
+                </Row>
               )}
+              <LegacyWatchLink source="folder" binding={folderTrigger} busy={busy} pending={activePending}
+                onUnlink={(taskId) => void submit({ action: 'linkTask', source: 'folder' }, taskId)} />
             </MacOption>
           </div>
 
@@ -679,277 +584,39 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
   );
 }
 
-function ChatWatcher({
-  source,
-  state,
-  busy,
-  pending,
-  selectedTaskId,
-  onToggle,
-  onSelect,
-  onConfirm,
-  onUnlink,
-}: {
-  source: ChatSource;
-  state: MacState;
+function LegacyWatchLink({ source, binding, busy, pending, onUnlink }: {
+  source: WatchSource;
+  binding?: WatchBinding;
   busy: boolean;
   pending: PendingRequest | null;
-  selectedTaskId?: string;
-  onToggle: (enabled: boolean) => void;
-  onSelect: (taskId: string) => void;
-  onConfirm: (choice: WatchChoice) => void;
   onUnlink: (taskId: string) => void;
 }) {
-  const signal = state.chatSignals?.[source];
-  const enabled = signal?.enabled ?? false;
-  const binding = state.triggers?.[source];
-  const canEnable = canEnableWatch(state, source);
-  const label = chatMeta[source];
+  if (!binding?.linked) return null;
+  const { linked } = binding;
+  const label = watchLabels[source];
+  const choice = binding.choices.find((item) => item.taskId === linked.taskId);
+  const lastRun = moment(linked.lastRun);
+  const unlinking = pending?.action === 'linkTask' && pending.source === source;
   return (
-    <>
-      <Row title={label} description={<ChatSignalStatus source={source} signal={signal} />}>
-        <Switch
-          label={`${label}消息感知${busy && pending?.action === 'watchChat' && pending.source === source ? '，正在更改' : ''}`}
-          checked={enabled}
-          disabled={busy || (!enabled && !canEnable)}
-          onChange={() => onToggle(!enabled)}
-        />
-      </Row>
-      {binding && (binding.choices.length > 0 || binding.linked) && (
-        <WatchLink
-          source={source}
-          binding={binding}
-          paused={state.paused}
-          canEnable={canEnable}
-          busy={busy}
-          pending={pending}
-          selectedTaskId={selectedTaskId}
-          onSelect={onSelect}
-          onConfirm={onConfirm}
-          onUnlink={onUnlink}
-        />
-      )}
-    </>
-  );
-}
-
-function ChatSignalStatus({ source, signal }: { source: ChatSource; signal?: ChatSignal }) {
-  const status = signal?.state ?? 'off';
-  const observedAt = moment(signal?.observedAt);
-  const lastIncrease = moment(signal?.lastIncrease);
-  return (
-    <>
-      <span
-        id={`doro-mac-chat-${source}-status`}
-        role="status"
-        aria-live="polite"
-        className={status === 'unavailable' ? 'doro-mac-chat-unavailable' : undefined}
-      >
-        {status === 'sampled'
-          ? '已检测到角标状态'
-          : status === 'waiting'
-            ? '等待首次角标采样'
-            : status === 'unavailable'
-              ? '暂不可用，请确认应用已运行且已开启数字角标'
-              : '未开启'}
-        {observedAt ? (
-          <>
-            {status === 'unavailable' ? '，状态时间：' : '，上次检查：'}
-            <time dateTime={observedAt.iso}>{observedAt.text}</time>
-          </>
-        ) : (
-          ''
-        )}
-      </span>
-      {lastIncrease && (
-        <span>
-          角标最近增长：<time dateTime={lastIncrease.iso}>{lastIncrease.text}</time>
-        </span>
-      )}
-    </>
-  );
-}
-
-function WatchLink({
-  source,
-  binding,
-  paused,
-  canEnable,
-  busy,
-  pending,
-  selectedTaskId,
-  onSelect,
-  onConfirm,
-  onUnlink,
-}: {
-  source: WatchTarget;
-  binding: WatchBinding;
-  paused: boolean;
-  canEnable: boolean;
-  busy: boolean;
-  pending: PendingRequest | null;
-  selectedTaskId?: string;
-  onSelect: (taskId: string) => void;
-  onConfirm: (choice: WatchChoice) => void;
-  onUnlink: (taskId: string) => void;
-}) {
-  const meta = watchMeta[source];
-  const linked = binding.linked;
-  const linkPending = pending?.action === 'linkTask' && pending.source === source;
-
-  if (linked) {
-    const linkedChoice = binding.choices.find((choice) => choice.taskId === linked.taskId);
-    const queued = moment(linked.queuedAt);
-    const lastRun = moment(linked.lastRun);
-    return (
-      <div className="doro-mac-watch is-linked" role="group" aria-label={`${meta.label}（已开启）`}>
-        <div className="doro-mac-watch-head">
-          <span className="doro-mac-watch-title">联动任务</span>
-          <span className="doro-mac-watch-badge is-on">已开启</span>
-        </div>
-        <div className="doro-mac-watch-linked">
-          <div>
-            <span className="doro-mac-watch-linked-label">已联动周期任务</span>
-            <strong>{linkedChoice?.title || linked.taskId}</strong>
-            {linkedChoice?.schedule && (
-              <span className="doro-mac-watch-schedule">原定时：{linkedChoice.schedule}</span>
-            )}
-          </div>
-          <button
-            type="button"
-            className="pi-button doro-mac-watch-unlink"
-            aria-label={`解除${meta.label}`}
-            disabled={busy}
-            onClick={() => onUnlink(linked.taskId)}
-          >
-            {linkPending ? '正在解除…' : `解除${meta.label}`}
-          </button>
-        </div>
-        <p className="doro-mac-watch-status" aria-live="polite">
-          <span className={queued ? 'is-queued' : undefined}>
-            排队：{queued ? <time dateTime={queued.iso}>{queued.text}</time> : '无'}
-          </span>
-          <span>
-            上次启动：{lastRun ? <time dateTime={lastRun.iso}>{lastRun.text}</time> : '尚未启动'}
-          </span>
-        </p>
-        {paused && (
-          <p className="doro-mac-watch-hint">电脑操作已暂停，仍可解除联动；恢复后才能重新启用。</p>
-        )}
-        <WatchRules source={source} label={meta.label} />
-      </div>
-    );
-  }
-
-  const selectedChoice = selectedTaskId
-    ? binding.choices.find((choice) => choice.taskId === selectedTaskId)
-    : undefined;
-
-  return (
-    <div className="doro-mac-watch" role="group" aria-label={`${meta.label}（未开启）`}>
+    <div className="doro-mac-watch" role="group" aria-label={label + '（已停用）'}>
       <div className="doro-mac-watch-head">
-        <span className="doro-mac-watch-title">联动任务</span>
-        <span className="doro-mac-watch-badge">未开启</span>
+        <span className="doro-mac-watch-title">旧联动任务</span>
+        <span className="doro-mac-watch-badge">升级后已停用</span>
       </div>
-      {binding.choices.length === 0 ? (
-        <p className="doro-mac-watch-empty">暂无可用任务。请先让个人助理安排一项周期任务。</p>
-      ) : (
-        <>
-          <p className="doro-mac-watch-note">
-            默认只更新动态摘要。选择任务后可预览，确认后才会自动执行。
-          </p>
-          <label className="doro-mac-watch-field">
-            <span>{`选择${meta.label}任务`}</span>
-            <select
-              aria-label={`选择${meta.label}任务`}
-              value={selectedChoice ? selectedChoice.taskId : ''}
-              disabled={busy}
-              onChange={(event) => onSelect(event.target.value)}
-            >
-              <option value="">选择已有周期任务</option>
-              {binding.choices.map((choice) => (
-                <option key={choice.taskId} value={choice.taskId}>
-                  {choice.schedule
-                    ? `${choice.title || choice.taskId} · ${choice.schedule}`
-                    : choice.title || choice.taskId}
-                </option>
-              ))}
-            </select>
-          </label>
-          {selectedChoice && (
-            <div
-              className="doro-mac-watch-preview"
-              role="group"
-              aria-label={`${meta.label}预览`}
-              aria-live="polite"
-            >
-              <dl className="doro-mac-watch-facts">
-                <div>
-                  <dt>目标</dt>
-                  <dd>{selectedChoice.title || selectedChoice.taskId}</dd>
-                </div>
-                {selectedChoice.goal && (
-                  <div>
-                    <dt>任务说明</dt>
-                    <dd>{selectedChoice.goal}</dd>
-                  </div>
-                )}
-                {selectedChoice.schedule && (
-                  <div>
-                    <dt>原定时</dt>
-                    <dd>{selectedChoice.schedule}</dd>
-                  </div>
-                )}
-              </dl>
-              <WatchRules source={source} label={meta.label} />
-            </div>
-          )}
-          <div className="doro-mac-watch-actions">
-            {!canEnable && (
-              <span className="doro-mac-watch-hint">启用联动的权限或运行条件尚未满足，仍可保留当前选择。</span>
-            )}
-            <button
-              type="button"
-              className="pi-button doro-mac-watch-confirm"
-              aria-label={`确认启用${meta.label}`}
-              disabled={busy || !canEnable || !selectedChoice}
-              onClick={() => selectedChoice && onConfirm(selectedChoice)}
-            >
-              {linkPending ? '正在启用…' : `确认启用${meta.label}`}
-            </button>
-          </div>
-        </>
-      )}
+      <div className="doro-mac-watch-linked">
+        <div>
+          <strong>{choice?.title || linked.taskId}</strong>
+          {choice?.schedule && <span className="doro-mac-watch-schedule">原定时：{choice.schedule}</span>}
+        </div>
+        <button type="button" className="pi-button doro-mac-watch-unlink"
+          aria-label={'解除' + label} disabled={busy} onClick={() => onUnlink(linked.taskId)}>
+          {unlinking ? '正在解除…' : '解除联动'}
+        </button>
+      </div>
+      {lastRun && <p className="doro-mac-watch-status">
+        <span>上次联动：<time dateTime={lastRun.iso}>{lastRun.text}</time></span>
+      </p>}
     </div>
-  );
-}
-
-function WatchRules({ source, label }: { source: WatchTarget; label: string }) {
-  const meta = watchMeta[source];
-  const isChat = source === 'feishu' || source === 'wechat';
-  return (
-    <ul className="doro-mac-watch-rules" aria-label={`${label}规则`}>
-      <li>{meta.content}时额外执行一次，不改变原计划。{meta.interval}，多次事件合并。</li>
-      <li>{isChat ? '只使用角标变化，不读取聊天内容。' : `不新增${meta.content}读取权限。`}不运行终端命令。</li>
-      <li>暂停或接管任务会解除联动。执行结果请在助理工作台查看。</li>
-    </ul>
-  );
-}
-
-function LastArrival({ at }: { at: number }) {
-  const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return null;
-  const time = new Intl.DateTimeFormat('zh-CN', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
-  return (
-    <span className="doro-mac-last-arrival">
-      最近事件：<time dateTime={date.toISOString()}>{time}</time>
-    </span>
   );
 }
 

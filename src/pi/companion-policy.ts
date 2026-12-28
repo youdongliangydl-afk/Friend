@@ -291,6 +291,11 @@ export class CompanionPolicy {
     });
   }
 
+  invalidateForms(owner: string) {
+    const row = this.row(owner);
+    this.write(owner, row?.revision ?? 0, row?.data ?? '{}');
+  }
+
   clear(owner: string): void {
     this.write(owner, this.revision(owner), '{}');
   }

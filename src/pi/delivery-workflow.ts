@@ -63,6 +63,7 @@ interface Host {
   pi: PiHost;
   now(): number;
   owner(): string | undefined;
+  suspended?(owner: string, matter: string): boolean;
   published?(owner: string, delegationId: string): boolean;
   task(id: string): Assignment | undefined;
   allowed(task: Assignment): boolean;
@@ -301,6 +302,7 @@ export class DeliveryWorkflow {
   private current(row: DeliveryRevision, member: DeliveryMember, checkAuthority = true) {
     const t = this.host.task(member.taskId);
     if (this.journal.get(row.id) !== row || row.stopped || this.host.owner() !== row.owner ||
+        this.host.suspended?.(row.owner, row.matter) ||
         !t || t.sessionId !== member.sessionId || t.matterId !== row.matter || t.deliveryId !== row.id ||
         (checkAuthority && t.authority !== member.authority) || !this.host.allowed(t)) return;
     const session = this.host.pi.catalog.sessions.get(member.sessionId);
@@ -380,6 +382,7 @@ export class DeliveryWorkflow {
     if (row) this.flush(row);
   }
   private flush(row: DeliveryRevision) {
+    if (this.host.suspended?.(row.owner, row.matter)) return;
     for (const member of row.members) {
       if (member.state !== 'pending' || member.attempts >= 3 || row.stopped) continue;
       const task = this.current(row, member);
@@ -424,7 +427,7 @@ export class DeliveryWorkflow {
   }
   reconcile() {
     for (const row of this.journal.current()) {
-      if (row.owner !== this.host.owner() || row.stopped) continue;
+      if (row.owner !== this.host.owner() || row.stopped || this.host.suspended?.(row.owner, row.matter)) continue;
       for (const receipt of this.journal.pendingInputs(row.id)) {
         if (!receipt.entryId) continue;
         const task = this.host.task(String(receipt.task));

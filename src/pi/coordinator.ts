@@ -51,6 +51,7 @@ export class Coordinator {
     this.chats = new ChatSchedules(host, this.schedule, this.recovery);
     host.extension = {
       recoveryReady: () => this.recovery.allowed,
+      matterExecutionAllowed: (s) => this.manager.matterExecutionAllowed(s),
       quotaToken: (id) => this.quota.token(id),
       armScheduled: (id, request) => this.recovery.arm(this.host.catalog.get(id), request),
       clockDispatch: (id, request) => {
@@ -102,6 +103,7 @@ export class Coordinator {
       personalDelivery: (s, messages, userText) => this.manager.projectMacDelivery(s.id, messages, userText),
       call: (s, name, args, signal, revision, callId) => {
         this.assertSessionEnabled(s);
+        if (!this.manager.matterExecutionAllowed(s)) throw Error('整个事项已暂停或取消。');
         if(this.manager.voiceRestricted(s)&&s.kind!=='assistant')throw Error('语音委托不允许转交或调用额外设备。');
         if(this.manager.voiceRestricted(s)&&name.startsWith('browser_'))throw Error('语音委托不能操作浏览器。');
         if (name === 'delivery_progress') return Promise.resolve(this.manager.deliveryProgress(s, args, signal));
@@ -141,7 +143,7 @@ export class Coordinator {
         (s.temporary === false || !!this.manager.handoffPermissions(s)?.includes('execute')),
       // A scheduled run already has its own durable recovery and retry controls.
       quotaEligible: (s) =>
-        !this.agents.reports.running(s.id) &&
+        this.manager.matterExecutionAllowed(s) && !this.agents.reports.running(s.id) &&
         !this.schedule.describe(s.taskId ?? 'chat:' + s.id)?.activeRun &&
         !this.agents.activeChildren(s.id).length,
       isDelegatedChild: (s) => this.agents.childIds().has(s.id),

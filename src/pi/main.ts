@@ -274,7 +274,8 @@ function attachCompanion() {
     openOverlay:async()=>{await overlay.open();},
     pickScope:async kind=>{
       if(!win||win.isDestroyed()||screenLocked)return;
-      const r=await dialog.showOpenDialog(win,{properties:['openDirectory'],title:kind==='work'?'选择要跟进的 Work 项目':'选择允许读取的文件夹'});
+      const current = host.catalog.list().find(s=>browseWork(s.id)&&!s.temporary)?.workspace ?? (workspace && isAbsolute(workspace) ? workspace : undefined);
+      const r=await dialog.showOpenDialog(win,{properties:['openDirectory'],defaultPath:current, title:kind==='work'?'选择要跟进的 Work 项目':'选择允许读取的文件夹'});
       if(r.canceled||!r.filePaths[0])return;
       const path=realpathSync.native(r.filePaths[0]);
       if(path===root||path.startsWith(root+'/')||root.startsWith(path+'/'))throw Error('不能选择助理资料目录或它的上级目录。');
@@ -822,6 +823,11 @@ async function act(
       pausePersonalMatter(a, visible, coordinator.manager);
       return {};
     }
+    case 'matterControl':
+      if (closing || quitWait || a.id !== liveOwner() || typeof a.matterId !== 'string' ||
+          !Number.isSafeInteger(a.version) || a.version < 0) throw Error('当前事项已变化，请刷新后重试。');
+      coordinator.manager.controlMatter(a.id, a.matterId, a.op, a.version);
+      return {};
     case 'stop':
       // Stopping this reply never cancels a different matter's held choice.
       if (coordinator.manager.id === a.id) coordinator.manager.stopPersonalReply(a.id);
@@ -1168,22 +1174,9 @@ function register() {
   );
   on('doroMac', async (a: import('./doro-mac-types').MacSettingAction) => {
     if (closing) throw Error('应用正在退出。');
-    if (a.action === 'connectFolder') {
-      if (!win || win.isDestroyed() || a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
-        throw Error('请在当前助理中操作。');
-      const result = await dialog.showOpenDialog(win, {
-        title: '选择需要留意变化的文件夹',
-        properties: ['openDirectory'],
-      });
-      if (!result.canceled && result.filePaths.length === 1) {
-        if (closing || a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
-          throw Error('助理已切换。');
-        const mac = coordinator.manager.mac;
-        mac.cancel();
-        await mac.folder.connect(a.ownerId, result.filePaths[0]);
-      }
-      a = { ownerId: a.ownerId, action: 'read' };
-    }
+    if (a.action==='connectFolder' || (a.action==='watchChat' && a.chat?.enabled!==false) ||
+      (a.action==='linkTask' && a.link?.taskId!==null))
+      throw Error('旧联动已停用，请到「应用与服务」单独选择读取范围。');
     if (a.action === 'installVoice') {
       if (!win || win.isDestroyed() || a.ownerId !== coordinator.manager.id || !coordinator.assistantEnabled)
         throw Error('请在当前助理中操作。');
@@ -1480,7 +1473,9 @@ function register() {
     if (!host.curation) throw Error('本地记忆暂不可用');
     return host.curation.act(action).then(result=>{
       if(action.op!=='list'&&action.op!=='sources') {
-        companion.invalidate();
+        const owner=liveOwner();
+        if(owner && ['forbid','forbidNote','allow'].includes(action.op))companion.scrub(owner);
+        else companion.invalidate();
         companionChanged();
       }
       return result;
@@ -2007,7 +2002,10 @@ async function setup() {
   await coordinator.start(async () => {
     coordinator.manager.usePersonalHome();
     host.enableMemory();
-    if(host.curation)host.curation.allowLearning=s=>companion.allows(s,s.profileId,['memory','chat']);
+    if(host.curation){
+      host.curation.allowLearning=s=>companion.allows(s,s.profileId,['memory','chat']);
+      host.curation.afterLearning=companionChanged;
+    }
     register();
     rendererRegistered = true;
     show();

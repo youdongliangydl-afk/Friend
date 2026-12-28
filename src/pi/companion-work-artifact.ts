@@ -104,7 +104,7 @@ function unfoldJson(value: string) {
   return value.replace(/^\x60{3}(?:json)?[ \t]*\n([\s\S]+)\n\x60{3}$/i, '$1');
 }
 
-export function verifyResult(text: string, materials: PrivateMaterial[]): PrivateResult {
+export function verifyResult(text: string, materials: PrivateMaterial[], goal = false): PrivateResult {
   const row = object(JSON.parse(unfoldJson(boundedText(text, 60_000))));
   if (!Array.isArray(row.evidence)) throw new Error('成果缺少依据');
   const evidence = row.evidence.map((value) => {
@@ -116,6 +116,15 @@ export function verifyResult(text: string, materials: PrivateMaterial[]): Privat
     return { source: material.source, title: material.title, quote };
   });
   if (materials.length && !evidence.length) throw new Error('无法核对成果依据');
+  // A structured goal reply can arrive as a nested object or a JSON string.
+  // Accept only the review envelope; the goal engine still validates stages and user authority.
+  if (goal && typeof row.body !== 'string') {
+    const review = object(row.body);
+    const body = boundedText(review.body, 24_000);
+    const title = review.title === undefined ? undefined : boundedText(review.title, 160);
+    const next = review.next === undefined ? undefined : boundedText(review.next, 600);
+    row.body = JSON.stringify({title, body, next, plan:review.plan});
+  }
   return decodeResult({ ...row, evidence });
 }
 

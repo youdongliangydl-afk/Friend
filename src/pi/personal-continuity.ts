@@ -45,7 +45,8 @@ const stale = '跟进计划或权限已变化，请刷新后再确认。';
 /** The only effect of a confirmed plan is a bounded local table read. A plan
  * never creates a Work session, runs text from a cell, or grants a tool. */
 export class PersonalContinuity extends PersonalRevisions {
-  constructor(db: DatabaseSync, private readonly resolveProject: ProjectResolver, private readonly now = Date.now) {
+  constructor(db: DatabaseSync, private readonly resolveProject: ProjectResolver, private readonly now = Date.now,
+              private readonly suspended: (owner: string, matter: string) => boolean = () => false) {
     super(db);
     db.exec(`CREATE TABLE IF NOT EXISTS pi_personal_followups (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, request TEXT NOT NULL, token TEXT NOT NULL,
@@ -89,6 +90,7 @@ export class PersonalContinuity extends PersonalRevisions {
     validateContext(ctx);
     const input = parseFollowup(raw);
     const {ownerId,matterId,requestId} = ctx;
+    if (this.suspended(ownerId, matterId)) throw Error('该事项已暂停或取消。');
     return this.atomic(() => {
       const found = this.db.prepare('SELECT data FROM pi_personal_followups WHERE owner=? AND request=?').get(ownerId,requestId);
       if (found) {
@@ -125,7 +127,8 @@ export class PersonalContinuity extends PersonalRevisions {
 
   private fresh(plan: Plan, confirming: boolean) {
     const now = this.now();
-    return (confirming ? now < plan.input.at : now >= plan.input.at && now < plan.input.expiresAt) &&
+    return !this.suspended(plan.ownerId, plan.matterId) &&
+      (confirming ? now < plan.input.at : now >= plan.input.at && now < plan.input.expiresAt) &&
       this.accessible(plan) && !!this.db.prepare('SELECT 1 FROM pi_personal_followups WHERE id=? AND owner=? AND token=?')
         .get(plan.id,plan.ownerId,plan.token);
   }
@@ -164,6 +167,7 @@ export class PersonalContinuity extends PersonalRevisions {
     if (!row) throw Error(stale);
     const plan = JSON.parse(String(row.data)) as Plan;
     if (plan.status !== (input.op === 'revoke' ? 'scheduled' : 'proposed')) throw Error(stale);
+    if (input.op === 'confirm' && this.suspended(plan.ownerId,plan.matterId)) throw Error('该事项已暂停或取消。');
     if (this.invalidate(plan)) throw Error(stale);
     if (input.op !== 'confirm') {
       const cancel = input.op === 'revoke';
@@ -189,6 +193,11 @@ export class PersonalContinuity extends PersonalRevisions {
     for (const plan of this.plans(ownerId,true)) this.invalidate(plan);
   }
 
+  cancelMatter(ownerId: string, matterId: string) {
+    for (const plan of this.plans(ownerId,true))
+      if (plan.matterId === matterId) this.transition(plan,'revoked','事项已取消，保留已有核对结果。');
+  }
+
   /** The Manager's existing tick is the only trigger. No catch-up after expiry
    * and no schedule can run before the owner confirms the precise scope. */
   tick(ownerId: string): PersonalContinuityView[] {
@@ -199,7 +208,8 @@ export class PersonalContinuity extends PersonalRevisions {
         if (this.accessible(invalid)) changes.push(projectView(invalid));
         continue;
       }
-      if (plan.status !== 'scheduled' || this.now() < plan.input.at || !plan.baseline || plan.approvedAt === undefined) continue;
+      if (plan.status !== 'scheduled' || this.suspended(ownerId, plan.matterId) ||
+          this.now() < plan.input.at || !plan.baseline || plan.approvedAt === undefined) continue;
       const claim = this.transition(plan,'blocked',interrupted);
       if (!claim) continue;
       try {

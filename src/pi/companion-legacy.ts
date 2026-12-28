@@ -153,6 +153,7 @@ export function deleteLegacyRows(catalog: PiCatalog, scope: LegacyDeletion) {
 
   const workTracking = [
     ['pi_matter_inputs', 'matter_id'], ['pi_matters', 'id'], ['pi_personal_revisions', 'matter'],
+    ['pi_matter_control', 'matter'], ['pi_matter_control_requests', 'matter'],
     ['pi_personal_followups', "json_extract(data,'$.matterId')"], ['pi_delivery_revisions', 'matter'],
   ];
   db.prepare(`DELETE FROM pi_delivery_commands WHERE delivery_id IN (SELECT delivery_id FROM pi_delivery_revisions

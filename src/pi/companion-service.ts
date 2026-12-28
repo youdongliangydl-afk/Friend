@@ -4,6 +4,7 @@ import type { Session } from './shared';
 import { sources, type CompanionAlert, type CompanionRequest, type CompanionView, type CompanionPrefs,
   type DataClass, type SourceKind, type CompanionRef } from './companion-contract';
 import { CompanionPolicy, permits, modelIdentity, profiles, selectProfile } from './companion-policy';
+import { classifySamples } from './companion-conflicts';
 import { CompanionEvents } from './companion-events';
 import { CompanionGoals } from './companion-goals';
 import { CompanionDataService } from './companion-data';
@@ -13,8 +14,9 @@ import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler
 import { bindCompanionSource, readCompanionSource, type CompanionSourceArgs } from './companion-sources';
 import { captureContext, listSenseApps, senseSystemStatus, type SenseRecord } from './companion-sense';
 import { runPrivateWork, cleanupPrivateWork } from './companion-work';
+import { assertProfileUpdate, protectedProfile } from './companion-profile-privacy';
 import { isActiveNote } from './text-memory-book';
-import { compact, preferenceDirective } from './companion-opportunities';
+import { compact, omitted, preferenceDirective } from './companion-opportunities';
 
 type Dependencies = {
   owner:()=>string|undefined; available:()=>boolean; locked:()=>boolean; busy:()=>boolean;
@@ -111,10 +113,19 @@ export class CompanionService {
   }
   private bind(owner:string) {
     if(this.boundOwner===owner)return;
-    this.invalidate();this.boundOwner=owner;
+    this.invalidate();
+    this.scrub(owner,false);
+    this.boundOwner=owner;
     this.senses=[];this.apps=undefined;this.status=undefined;this.picked.clear();
     try{this.dep.shortcut(this.policy.get(owner).shortcut);this.shortcutIssue=undefined;}
     catch{this.shortcutIssue='全局快捷键未注册，请在设置里更换组合。';}
+  }
+  scrub(owner:string, changedRules=true) {
+    this.check(owner);
+    const update=protectedProfile(this.policy.get(owner), this.host.textMemory);
+    if(Object.keys(update).length)this.policy.update(owner,update);
+    else if(changedRules)this.policy.invalidateForms(owner);
+    if(changedRules)this.invalidate();
   }
   prefs() {
     const owner=this.dep.owner();
@@ -163,12 +174,16 @@ export class CompanionService {
     const chip=options.ref?this.referenced(owner,options.ref):options.chip;
     if(this.host.catalog.has(requestId,owner))return;
     if(directive&&!chip){
-      if(directive.action==='forbid')this.host.textMemory.forbid(directive.topic);
+      if(directive.action==='forbid'){
+        this.host.textMemory.forbid(directive.topic);
+        this.scrub(owner);
+      }
       else{
         const key=directive.action;
         const opposite=key==='focus'?'exclude':'focus';
         const p=this.policy.get(owner);
         const without=(words:string[])=>words.filter(t=>compact(t)!==compact(directive.topic));
+        if(key==='focus')assertProfileUpdate({focus:[directive.topic]},this.host.textMemory);
         this.policy.update(owner,{[key]:[directive.topic,...without(p[key])],[opposite]:without(p[opposite])});
       }
       this.invalidate();
@@ -216,7 +231,12 @@ export class CompanionService {
       if(this.dep.locked()&&['mail','browser'].includes(kind))throw Error('锁屏时已停止读取，解锁后再试。');
       if(!this.current(owner)||this.events.binding(owner,kind)!==binding)throw changed();
     };
-    return readCompanionSource({...this.sourceArgs(owner,kind,grant.scope,{...guard,check}),binding});
+    const issues:string[]=[];
+    const samples=await readCompanionSource({...this.sourceArgs(owner,kind,grant.scope,{...guard,check}),binding,
+      onIssue:message=>issues.push(message)});
+    check();
+    if(issues.length) this.scheduler.updateStatus(owner,kind,'部分来源不可用 · '+issues[0]);
+    return classifySamples(samples,Date.now());
   }
   private async connect(owner:string,kind:SourceKind,enabled:boolean,scope:string,watch?:boolean) {
     const rev=this.policy.revision(owner);
@@ -241,6 +261,7 @@ export class CompanionService {
     const prevLogin=this.dep.login();
     try{
       this.host.catalog.atomic(()=>{
+        assertProfileUpdate(patch,this.host.textMemory);
         this.policy.update(owner,patch);
         if(patch.shortcut!==undefined){this.dep.shortcut(patch.shortcut);this.shortcutIssue=undefined;}
         if(patch.login!==undefined&&this.dep.login(patch.login)!==patch.login)throw Error('登录项需要在系统设置中确认。');
@@ -253,13 +274,20 @@ export class CompanionService {
     this.invalidate();
     if(patch.sensing===false)this.senses=[];
   }
+  private visible(owner:string) {
+    const prefs=this.policy.get(owner);
+    return this.preparations.list(owner).filter(item=>item.state==='adopted'||
+      !omitted(prefs,[item.title,item.reason,item.body].join(' ')));
+  }
   private view(owner:string):CompanionView {
     const prefs=this.policy.get(owner);
     prefs.login=this.dep.login()??prefs.login;
     const list=profiles(this.host);
+    const muted=new Set(this.preparations.list(owner).filter(item=>item.state==='ready'&&
+      omitted(prefs,[item.title,item.reason,item.body].join(' '))).map(item=>item.id));
     return {owner,revision:this.policy.revision(owner),prefs,profiles:list,used:this.preparations.used(owner),
-      preparations:this.preparations.list(owner),goals:this.goals.list(owner),restoredMatters:this.data.restoredMatters(owner),
-      alerts:this.events.list(owner),busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
+      preparations:this.visible(owner),goals:this.goals.list(owner),restoredMatters:this.data.restoredMatters(owner),
+      alerts:this.events.list(owner).filter(a=>!a.target||!muted.has(a.target)),busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
       sourceStatus:this.scheduler.sourceStatus(owner),apps:this.apps,senseStatus:this.status,sensingHistory:this.senses,
       mainProfileId:this.host.catalog.get(owner).profileId||list.find(p=>p.active)?.id,
       outgoing:this.outgoing.view(owner),trayActive:this.dep.tray()};
@@ -308,6 +336,7 @@ export class CompanionService {
         if(!this.policy.get(owner).proactive)throw Error('请先确认开启主动工作。');
         this.scheduler.tick(owner,true);break;
       case 'adopt': {
+        if(!this.visible(owner).some(item=>item.id===c.id))throw changed();
         const result=this.preparations.adopt(owner,c.id,c.version,item=>{
           this.events.add(owner,{id:'adopt:'+item.id,category:'adoption',at:item.adoptedAt!,
             target:item.id,title:'已加入我的事项',text:'主对话已接手，可以继续完善。',priority:'normal'});
@@ -334,7 +363,10 @@ export class CompanionService {
         try{
           const result=await this.data.run(owner,c);
           this.check(owner);Object.assign(extra,result);
-          if(!result.dataPreview && ['clear','restore','delete'].includes(c.action)){this.prune(owner);this.invalidate();}
+          if(!result.dataPreview && ['clear','restore','delete'].includes(c.action)){
+            this.prune(owner);this.invalidate();
+            if(c.action==='restore')this.scrub(owner);
+          }
         }finally{this.deleting=false;}
         break;
       }

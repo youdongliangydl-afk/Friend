@@ -260,6 +260,17 @@ export function Composer({
   const availableGroups = useMemo(() => unavailableMatterIds?.length
     ? (groups ?? []).filter(group => !unavailableMatterIds.includes(group.id)) : groups ?? [],
   [groups, unavailableMatterIds]);
+  const controlledMatter = personalMain && !busy && !hasContent && taskReference?.matter &&
+    !taskReference.file && !taskReference.invalid
+    ? availableGroups.find(group => group.key === taskReference.id && group.tasks.length > 0)
+    : undefined;
+  const matterState = controlledMatter?.tasks.find(task => task.matterControl)?.matterControl;
+  const matterAction = (op: 'pause'|'resume'|'cancel') => {
+    if (!controlledMatter) return;
+    setError('');
+    void act({type:'matterControl', id: session.id, matterId: controlledMatter.id, op, version: matterState?.version ?? 0})
+      .catch(e => setError(String(e)));
+  };
   const [pauseRequest, setPauseRequest] = useState<ReturnType<typeof personalPauseTarget>>();
   const pause = personalMain && session.kind === 'assistant' && session.status === 'idle' && !session.archived &&
     !busy && !hasContent && !session.quota && !view.pending.length && !view.queue.length && !view.submission &&
@@ -2487,6 +2498,16 @@ export function Composer({
         </div>
       </section>
       <div className="pi-composer-footer">
+        {controlledMatter && matterState?.phase !== 'cancelled' && (
+          <span className="pi-tracking">
+            {matterState?.phase === 'paused' ? (
+              <>
+                <button type="button" onClick={() => matterAction('resume')}>恢复跟进</button>
+                <button type="button" onClick={() => matterAction('cancel')}>取消整个事项</button>
+              </>
+            ) : <button type="button" onClick={() => matterAction('pause')}>暂停整个事项</button>}
+          </span>
+        )}
         {personalMain && !busy && !hasContent && pauseReceipt?.pausePending ? (
           <span role="status">正在暂停「{pauseRequest?.title}」…</span>
         ) : personalMain && !busy && !hasContent && pauseReceipt?.pausedByOwner && pauseReceipt.status === 'stopped' ? (

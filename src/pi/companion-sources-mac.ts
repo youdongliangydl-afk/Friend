@@ -63,6 +63,7 @@ const MAC_SOURCE_SCRIPT = `(function () {
     for (var index = 0; index < Math.min(Number(matching.count), 500); index++) {
       var event = matching.objectAtIndex(index);
       if (text(event.calendar.calendarIdentifier) !== identity) continue;
+      if (Number(event.status) === 2 || Number(event.status) === 3 || Number(event.availability) === 1) continue;
       var start = Number(event.startDate.timeIntervalSince1970) * 1000;
       var end = Number(event.endDate.timeIntervalSince1970) * 1000;
       if (!isFinite(start) || !isFinite(end) || end <= now || start >= now + 14 * day) continue;

@@ -172,7 +172,8 @@ export function readCompanionWork(
       kind: 'work', key: sourceDigest('work', workspace, session.id), title: sourceText(session.title, 160) || label,
       text: [label, '会话状态 · ' + states[session.status], failure && '已有明确记录的构建错误，等待复核。', error]
         .filter(Boolean).join('\n'),
-      at: Math.max(session.updated, failure?.at ?? 0), categories: ['apps'],
+      at: failure?.at ?? session.updated, categories: ['apps'], scene: 'work',
+      ...(failure && { priority:'important', validUntil:failure.at + 86_400_000 }),
     };
   });
 }

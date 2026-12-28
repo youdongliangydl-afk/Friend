@@ -111,6 +111,7 @@ export interface HostExtension {
   waitDispatch?(id:string, request:string, context:string|undefined, proof:WaitProof):void;
   reviewUsageBinding?(s: Session, requestId: string): ReviewUsageBinding | undefined;
   recoveryReady?(): boolean;
+  matterExecutionAllowed?(s: Session): boolean;
   quotaToken?(id: string): string | undefined;
   armScheduled?(id: string, request: string): void;
   clockDispatch?(id: string, request?: string): boolean;
@@ -1426,6 +1427,8 @@ export class PiHost {
   }
 
   private post(s: StoredSession, r: Runner, cmd: ToWorker) {
+    if ((cmd.type === 'send' || cmd.type === 'quotaResume') && this.extension.matterExecutionAllowed?.(s) === false)
+      throw Error('整个事项已暂停或取消，请回主对话核对。');
     if (!r.ready && cmd.type !== 'init') {
       r.outgoing.push(cmd);
       return;
@@ -2546,6 +2549,8 @@ export class PiHost {
     claimWait?: () => void,
   ) {
     const { id, mode } = input;
+    if (this.extension.matterExecutionAllowed?.(s) === false)
+      throw Error('整个事项已暂停或取消，请回主对话核对。');
     if (!input.companionData) this.assertCompanionModel(s, s.profileId, ['chat']);
     let nextGoal = continuation;
     if (!continuation && !internal && !input.taskOrigin && !active(s) && ordinaryGoal(s, this.extension)) {
@@ -2959,6 +2964,7 @@ export class PiHost {
     this.ensureOpen();
     if (this.extension.recoveryReady?.() === false) throw Error('正在准备或暂停执行，请稍后重试。');
     const s = this.catalog.get(id);
+    if (this.extension.matterExecutionAllowed?.(s) === false) throw Error('整个事项已暂停或取消。');
     const scope = s.quotaScope;
     if (
       !s.quota ||

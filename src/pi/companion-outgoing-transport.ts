@@ -96,11 +96,7 @@ export function companionOutgoingLark(cli: CompanionLarkCli = runCompanionLarkCl
             (message.chat_id !== undefined && message.chat_id !== to) ||
             sourceRecord(message.sender).id !== sender.sender || at === undefined ||
             at < attempt.at || at > attempt.at + 120_000) return false;
-        let body = typeof message.content === 'string' ? message.content : sourceRecord(message.content).text;
-        if (typeof body === 'string' && body.startsWith('{')) {
-          try { body = sourceRecord(JSON.parse(body)).text ?? body; }
-          catch { /* The CLI can return plain text. */ }
-        }
+        const body = typeof message.content === 'string' ? message.content : sourceRecord(message.content).text;
         return typeof body === 'string' && outgoingFingerprint({ kind: 'lark', to, body }) === attempt.fingerprint;
       });
       return matches ? 'matching' : 'missing';

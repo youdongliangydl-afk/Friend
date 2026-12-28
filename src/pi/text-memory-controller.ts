@@ -238,6 +238,7 @@ function joinProvenance(note: TextNote, evidence: NoteEvidence[], sources: NoteS
 // Keep a cursor into the original Pi transcript. No copied chat body, model secret or prompt
 // is stored in the queue. Only actual foreground inputs acknowledged by Pi can get a cursor.
 export class TextMemoryController {
+  afterLearning?: () => void;
   allowLearning?: (s: Session) => boolean;
   private readonly last = new Map<string, string>();
   private running?: Job;
@@ -656,6 +657,7 @@ export class TextMemoryController {
           userText.delete(entry);
       }
       this.applyProposals(row, existing, userText, proposals, queuedAt, sourceTimes, sourceName(current));
+      this.afterLearning?.();
       this.consume(batch);
     } catch {
       if (!job.cancelled && !this.closed) this.defer(batch, true);

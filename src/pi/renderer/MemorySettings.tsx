@@ -138,6 +138,9 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
   const [confirmTopic, setConfirmTopic] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
 
+  useEffect(() => window.friendPi.companionChanged(() => {
+    if (!pending.current) setReload(version=>version+1);
+  }), []);
   useEffect(() => {
     let alive = true;
     window.friendPi.textMemory({ op: 'list' }).then((result) => {

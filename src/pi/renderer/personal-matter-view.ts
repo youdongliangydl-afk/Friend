@@ -134,6 +134,9 @@ export function matterReports(
 }
 
 export function matterProgress(group: MatterGroup, asks: PersonalDecision[], latest?: MatterReport) {
+  const matterControl = group.tasks.find(task => task.matterControl)?.matterControl;
+  if (matterControl?.phase === 'cancelled') return { label: '已取消', text: '后续工作已停止，已有成果可查看。' };
+  if (matterControl?.phase === 'paused') return { label: '已暂停', text: '下次执行已暂停，已有成果可查看。' };
   const first = asks[0];
   if (first) return {
     label: first.state === 'uncertain' ? '待核对' : first.state === 'submitting' ? '提交中'

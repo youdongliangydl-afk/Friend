@@ -442,6 +442,7 @@ export interface ToolActivity {
 }
 export interface Task {
   handoff?: import('./adoption').Handoff;
+  matterControl?: import('./matter-control').MatterControlState;
   /** Desktop-only, process-local authority for exactly one running assignment. */
   pauseTicket?: string;
   pausePending?: true;
@@ -643,6 +644,7 @@ export type Action =
       deliveryEdit?: import('./delivery-change').DeliveryEdit;
     }
   | { type: 'pauseMatter'; id: string; ticket: string; matterId?: string }
+  | { type: 'matterControl'; id: string; matterId: string; op: import('./matter-control').MatterControlOp; version: number }
   | { type: 'stop' | 'compact' | 'resume'; id: string }
   | { type: 'fork'; id: string; entryId?: string; side?: boolean }
   | { type: 'answer'; id: string; requestId: string; value: string | boolean; alwaysAllowTool?: boolean }

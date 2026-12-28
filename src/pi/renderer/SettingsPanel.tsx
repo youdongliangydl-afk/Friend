@@ -936,7 +936,7 @@ export function SettingsPanel({
                     <button type="button" aria-pressed={localTools} onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac</button>
                   </nav>
                   {localTools ? (
-                    <DoroMacSettings key={owner.id} ownerId={owner.id}
+                    <DoroMacSettings key={owner.id} ownerId={owner.id} onOpenSources={() => navigate('应用与服务')}
                       searchAnchor={destination?.anchor} searchSerial={destination?.serial}
                       onStateChange={(state) => {
                         macRevision.current++;

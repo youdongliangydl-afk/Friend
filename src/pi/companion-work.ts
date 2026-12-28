@@ -29,6 +29,7 @@ export interface PrivateWorkInput {
   check: () => void;
   maxTokens?: number;
   followup?: boolean;
+  goalReview?: boolean;
 }
 export type PrivateWorkResult = { title: string; body: string; reason: string; usage: number; usageMeasured: boolean };
 export class PrivateWorkError extends Error {
@@ -309,7 +310,7 @@ export async function runPrivateWork(input: PrivateWorkInput): Promise<PrivateWo
       leaf.message.role !== 'assistant' || leaf.message.stopReason !== 'stop' ||
       leaf.message.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n') !== reply.text)
       throw new Error('Work 成果与当前会话不匹配');
-    const result = verifyResult(reply.text, materials);
+    const result = verifyResult(reply.text, materials, input.goalReview);
     const artifact: PrivateArtifact = { version: 1, transcript, result };
     const temp = join(dir, '.result-' + randomUUID());
     const target = join(dir, artifactFile);
