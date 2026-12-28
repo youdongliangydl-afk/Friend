@@ -95,3 +95,28 @@
   .work-content-tab > [data-work-tool] { padding-inline-start: 7px; font-size: 12px; gap: 4px; }
   .work-content-tab > [data-work-tool] > .ui-icon { display: none; }
 }
+
+.work-content-tab > [data-work-tool] {
+  -webkit-app-region: no-drag;
+  touch-action: none;
+  user-select: none;
+}
+.work-content-tab[data-moving] > [data-work-tool] {
+  opacity: .55;
+  cursor: grabbing;
+}
+.work-content-strip:has([data-moving]) [data-tab-close] {
+  opacity: 0;
+  pointer-events: none;
+}
+.work-content-tab[data-insert]::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-block: 1px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--pi-brand);
+}
+.work-content-tab[data-insert='before']::before { inset-inline-start: -3px; }
+.work-content-tab[data-insert='after']::before { inset-inline-end: -3px; }

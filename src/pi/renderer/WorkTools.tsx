@@ -5,6 +5,7 @@ import { checkAfterEdit, checkEvidence, retest, workChecks } from './work-issue-
 import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
+import { moveTab, orderedTabs, readTabOrder, saveTabOrder, startTabDrag } from './work-tab-order';
 import './work-tab-manager.css';
 export type WorkTool = 'files' | 'changes' | 'render' | 'checks';
 const contentKinds = {
@@ -62,12 +63,38 @@ export function watchWorkTabs(strip: HTMLElement) {
   };
 }
 
-function ContentTabs({ items }: { items: WorkContentTab[] }) {
+function ContentTabs({ items: source, sessionId }: { items: WorkContentTab[]; sessionId?: string }) {
+  const [order, setOrder] = useState(() => readTabOrder(sessionId));
+  const items = orderedTabs(source, order);
+  const cancelDrag = useRef<(() => void) | undefined>(undefined);
+  const blockClick = useRef(false);
+  const moved = useRef<HTMLButtonElement | null>(null);
+  function reorder(from: number, to: number, button: HTMLButtonElement) {
+    const next = moveTab(items, order, from, to);
+    if (next === order) return;
+    moved.current = button;
+    setOrder(next);
+    saveTabOrder(sessionId, next);
+  }
   const strip = useRef<HTMLElement>(null);
   // Fresh callback identities on every streaming update must not pull the
   // reader back to the selected tab while they scroll through the others.
   const layout = JSON.stringify(items.map(t => [t.id, t.kind, t.title, t.selected, !!t.onClose]));
-  useLayoutEffect(() => watchWorkTabs(strip.current!), [layout]);
+  const identities = JSON.stringify(items.map(t => [t.kind, t.id]));
+  useLayoutEffect(() => () => {
+    cancelDrag.current?.();
+    cancelDrag.current = undefined;
+  }, [identities]);
+  useLayoutEffect(() => {
+    const stop = watchWorkTabs(strip.current!);
+    const button = moved.current;
+    moved.current = null;
+    if (button && strip.current!.contains(button)) {
+      button.focus({ preventScroll: true });
+      revealWorkTab(strip.current!, button.parentElement!);
+    }
+    return stop;
+  }, [layout]);
 
   return (
     <div className="work-dock work-content-dock">
@@ -75,12 +102,30 @@ function ContentTabs({ items }: { items: WorkContentTab[] }) {
         ref={strip}
         aria-label="项目工作台"
         className="work-content-strip"
+        onPointerDownCapture={() => {
+          cancelDrag.current?.();
+          blockClick.current = false;
+        }}
+        onClickCapture={e => {
+          if (!blockClick.current || !e.detail) return;
+          e.preventDefault();
+          e.stopPropagation();
+          blockClick.current = false;
+        }}
         onKeyDown={e => {
-          if (e.defaultPrevented || e.nativeEvent.isComposing || e.altKey || e.ctrlKey || e.metaKey ||
+          if (e.defaultPrevented || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey ||
               e.shiftKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
           const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[data-work-tool]'));
           const from = buttons.findIndex(button => button.parentElement?.contains(e.target as Node));
           if (from < 0) return;
+          if (e.altKey) {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+            e.preventDefault();
+            e.stopPropagation();
+            cancelDrag.current?.();
+            reorder(from, from + (e.key === 'ArrowLeft' ? -1 : 1), buttons[from]);
+            return;
+          }
           const index = e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 :
             (from + (e.key === 'ArrowLeft' ? -1 : 1) + buttons.length) % buttons.length;
           e.preventDefault();
@@ -104,6 +149,12 @@ function ContentTabs({ items }: { items: WorkContentTab[] }) {
               <button
                 type="button"
                 data-work-tool={item.kind}
+                aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+                onPointerDown={e => {
+                  const button = e.currentTarget;
+                  cancelDrag.current = startTabDrag(strip.current!, button, e.nativeEvent,
+                    () => { blockClick.current = true; }, (from, to) => reorder(from, to, button));
+                }}
                 title={name}
                 aria-label={name}
                 aria-pressed={item.selected}
@@ -132,13 +183,14 @@ function ContentTabs({ items }: { items: WorkContentTab[] }) {
   );
 }
 
-export function WorkTools({ active, items, children }: {
+export function WorkTools({ active, items, children, sessionId }: {
+  sessionId?: string;
   active: boolean;
   items: WorkContentTab[];
   children: ReactNode;
 }) {
   if (!active) return <>{children}</>;
-  return items.length ? <ContentTabs items={items} /> : null;
+  return items.length ? <ContentTabs key={sessionId} items={items} sessionId={sessionId} /> : null;
 }
 
 // Read-only output from the selected session. Opening it never starts a shell.
