@@ -1,5 +1,7 @@
 # Friend 开发进度
 
+**Personal 桌面版**　[四入口和权限说明](using-friend.md#个人助理的四个入口) · [验收方法和回退](personal-acceptance.md)。此前的独立任务面板、交付文件与历史汇报一级入口已调整，旧版历史记录保留用于核对。
+
 [GitHub 主分支](https://github.com/youdongliangydl-afk/Friend/tree/main) · [提交记录](https://github.com/youdongliangydl-afk/Friend/commits/main/) · [构建与验收](development.md#阶段开发与统一验收)
 
 **[主分支开发版 · 会话和标签排序](using-friend.md#整理工作会话)**　项目内的会话可上下拖动，右侧工作台标签可左右拖动，也可用 Option 和方向键调整。新建会话独占一行，下一行依次是搜索、插件与技能、定时和终端任务。

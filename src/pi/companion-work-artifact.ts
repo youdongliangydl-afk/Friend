@@ -116,14 +116,26 @@ export function verifyResult(text: string, materials: PrivateMaterial[], goal = 
     return { source: material.source, title: material.title, quote };
   });
   if (materials.length && !evidence.length) throw new Error('无法核对成果依据');
-  // A structured goal reply can arrive as a nested object or a JSON string.
-  // Accept only the review envelope; the goal engine still validates stages and user authority.
-  if (goal && typeof row.body !== 'string') {
-    const review = object(row.body);
+  if (goal) {
+    // Global Work plans are short labels, while a goal plan contains stages.
+    // Keep these separate so a replan can never write user progress or a deadline.
+    let review = row;
+    if (typeof row.body === 'object') review = object(row.body);
+    else if (typeof row.body === 'string' && row.body.trim().startsWith('{')) {
+      const nested = object(JSON.parse(row.body));
+      if (Object.hasOwn(nested, 'body')) review = nested;
+    }
+    const title = boundedText(review.title ?? row.title, 160);
     const body = boundedText(review.body, 24_000);
-    const title = review.title === undefined ? undefined : boundedText(review.title, 160);
     const next = review.next === undefined ? undefined : boundedText(review.next, 600);
-    row.body = JSON.stringify({title, body, next, plan:review.plan});
+    const candidate = review.plan;
+    const structured = candidate && !Array.isArray(candidate) ? object(candidate) : undefined;
+    const stages = structured?.stages ?? (Array.isArray(candidate) && candidate.every(x => x && typeof x === 'object') ? candidate : undefined);
+    const plan = Array.isArray(stages) ? { reason: structured?.reason ?? row.reason, stages } : undefined;
+    const projected = JSON.stringify({title,body,next,plan});
+    const labels = Array.isArray(row.plan) && row.plan.length && row.plan.every(x=>typeof x==='string') ?
+      row.plan : [title];
+    return decodeResult({title:row.title ?? title,reason:row.reason ?? structured?.reason,body:projected,plan:labels,evidence});
   }
   return decodeResult({ ...row, evidence });
 }

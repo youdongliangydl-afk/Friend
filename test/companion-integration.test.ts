@@ -12,6 +12,12 @@ test('goal review accepts both validated nested and serialized payloads without 
   const parse=(value:unknown, goal=true)=>verifyResult(JSON.stringify({...result,body:value}),[],goal);
   assert.deepEqual(JSON.parse(parse({...body,deadline:0,state:'completed'}).body),body);
   assert.deepEqual(JSON.parse(parse(JSON.stringify(body)).body),body);
+  const stages=[{title:'练习',tasks:['复盘']}];
+  const flat = verifyResult(JSON.stringify({...result,body:'一份练习',plan:{reason:'安排',stages},next:'试讲'}),[],true);
+  assert.deepEqual(JSON.parse(flat.body).plan.stages,stages);
+  const nested = verifyResult(JSON.stringify({...result,body:JSON.stringify(body),plan:stages}),[],true);
+  assert.deepEqual(JSON.parse(nested.body).plan,body.plan);
+  assert.throws(()=>parse({...body,body:''},true));
   assert.throws(()=>parse(body,false));
   assert.throws(()=>parse({body:''}));
   assert.throws(()=>parse([body]));
