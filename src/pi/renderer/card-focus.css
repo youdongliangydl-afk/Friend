@@ -89,12 +89,22 @@
 .pi-generated-ui .pi-generated-chart-heading { flex-wrap: wrap; }
 .pi-generated-chart-heading label { max-width: 100%; }
 .pi-generated-ui .pi-generated-line-scroll svg { height: 210px; }
-.pi-generated-ui .pi-generated-line-point:focus-visible { outline: none; }
+.pi-generated-ui .pi-generated-line-point[role="button"]:focus { outline: none; }
+.pi-generated-line-point .pi-generated-point-hit { pointer-events: all; }
+.pi-generated-line-point :is(.pi-generated-point-ring, .pi-generated-point-dot) { pointer-events: none; }
 .pi-generated-point-ring { stroke: transparent; fill: none; stroke-width: 1.6; }
 .pi-generated-line-point[data-excluded] .pi-generated-point-ring { stroke: var(--pi-warning); }
-.pi-generated-line-point:focus-visible .pi-generated-point-ring { stroke: var(--pi-ink); stroke-width: 2.4; }
-.pi-generated-line-point .pi-generated-point-number { fill: var(--gui-blue); font-weight: 600; }
-.pi-generated-line-point[data-excluded] .pi-generated-point-number { fill: var(--pi-warning); }
+.pi-generated-line-point:focus .pi-generated-point-ring { stroke: var(--pi-warning); stroke-width: 2.4; }
+.pi-generated-line-point:focus-visible .pi-generated-point-ring { stroke: var(--pi-ink); }
+.pi-generated-line-entry > .pi-generated-point-number {
+  fill: var(--gui-blue);
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--pi-paper);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.pi-generated-line-point[data-excluded] + .pi-generated-point-number { fill: var(--pi-warning); }
 .pi-generated-ui .pi-generated-result .pi-generated-formula { font: inherit; }
 .pi-generated-ui .pi-generated-validation button {
   border: 1px solid var(--pi-line);

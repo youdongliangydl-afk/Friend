@@ -26,6 +26,7 @@ import {
 import { attachCard, pruneCardLinks, publishCalculation } from './card-draft';
 import './generated-ui.css';
 import { pruneQuestionMemory } from './card-question';
+import { excludedLabel, lineChartFrame } from './line-chart';
 import './card-focus.css';
 
 type Draft = (text: string) => void;
@@ -179,22 +180,25 @@ function LineChart({ items, column, selected, toggle }: ChartProps) {
     observer.observe(current);
     return () => observer.disconnect();
   }, []);
-  const width = Math.max(available, 370, items.length * 108 + 62);
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => min + (max - min) * fraction);
+  const labels = items.map(({ value, label }) => {
+    const full = value === null ? '未知' : valueWithUnit(formatGeneratedNumber(value), column.unit);
+    return {
+      name: label.length > 9 ? label.slice(0, 8) + '…' : label,
+      number: full.length > 12 && value !== null ? axisLabel(value) : full,
+      full,
+    };
+  });
+  const { width, axisX, right, x } = lineChartFrame(available, ticks.map(axisLabel), labels);
   const anySelected = selected.size > 0;
-  const height = 190,
-    left = 76,
-    right = 54,
-    top = 32,
-    bottom = height - 36;
-  const x = (index: number) =>
-    left + (width - left - right) * (items.length === 1 ? 0.5 : index / (items.length - 1));
+  const height = 190, top = 32, bottom = height - 36;
   const y = (value: number) => top + ((bottom - top) * (max - value)) / (max - min);
   const points = items.map((item, index) => ({
     ...item,
+    text: labels[index],
     x: x(index),
     y: item.value === null ? null : y(item.value),
   }));
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => min + (max - min) * fraction);
   return (
     <div className="pi-generated-line-scroll" ref={area} tabIndex={0} aria-label="折线图数据">
       <svg
@@ -205,8 +209,8 @@ function LineChart({ items, column, selected, toggle }: ChartProps) {
       >
         {ticks.map((tick, index) => (
           <g key={index} className="pi-generated-axis" aria-hidden="true">
-            <line x1={left - 4} y1={y(tick)} x2={width - right + 4} y2={y(tick)} />
-            <text x={left - 9} y={y(tick) + 4} textAnchor="end">
+            <line x1={axisX + 8} y1={y(tick)} x2={width - right + 4} y2={y(tick)} />
+            <text x={axisX} y={y(tick) + 4} textAnchor="end">
               {axisLabel(tick)}
             </text>
           </g>
@@ -225,37 +229,39 @@ function LineChart({ items, column, selected, toggle }: ChartProps) {
           );
         })}
         {points.map((point) => {
-          const valueLabel =
-            point.value === null ? '未知' : valueWithUnit(formatGeneratedNumber(point.value), column.unit);
           const excluded = anySelected && !selected.has(point.index);
-          const label = valueLabel.length > 12 && point.value !== null ? axisLabel(point.value) : valueLabel;
           const y = point.y ?? bottom;
+          const description = `${point.label} · ${point.text.full}`;
           return (
-            <g
-              key={point.index}
-              data-excluded={excluded || undefined}
-              className="pi-generated-line-point"
-              role="button"
-              tabIndex={0}
-              aria-pressed={selected.has(point.index)}
-              aria-label={`${point.label} · ${valueLabel}${excluded ? ' · 未计入合计' : ''}`}
-              onClick={() => toggle(point.index)}
-              onKeyDown={(event) => {
-                if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+            <g key={point.index} className="pi-generated-line-entry">
+              {/* Only concentric circles belong to the button. Its accessibility
+                  bounds and the pointer target must share the same centre. */}
+              <g
+                data-excluded={excluded || undefined}
+                className="pi-generated-line-point"
+                role="button"
+                tabIndex={0}
+                aria-pressed={selected.has(point.index)}
+                aria-label={description + (excluded ? ' · 未计入合计' : '')}
+                onClick={() => toggle(point.index)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return;
                   event.preventDefault();
-                  toggle(point.index);
-                }
-              }}
-            >
-              <title>{`${point.label} · ${valueLabel}`}</title>
-              <circle className="pi-generated-point-hit" cx={point.x} cy={y} r={15} />
-              <circle className="pi-generated-point-ring" cx={point.x} cy={y} r={8} />
-              {point.y !== null && <circle className="pi-generated-point-dot" cx={point.x} cy={y} r={4} />}
-              <text className="pi-generated-point-number" x={point.x} y={y - 13} textAnchor="middle">
-                {label}{excluded ? ' · 未计入' : ''}
+                  if (!event.repeat) toggle(point.index);
+                }}
+              >
+                <title>{description}</title>
+                <circle className="pi-generated-point-hit" cx={point.x} cy={y} r={15} />
+                <circle className="pi-generated-point-ring" cx={point.x} cy={y} r={8} />
+                {point.y !== null && <circle className="pi-generated-point-dot" cx={point.x} cy={y} r={4} />}
+              </g>
+              <text className="pi-generated-point-number" aria-hidden="true" onClick={() => toggle(point.index)}
+                x={point.x} y={y - 14} textAnchor="middle">
+                {point.text.number}{excluded ? excludedLabel : ''}
               </text>
-              <text x={point.x} y={height - 15} textAnchor="middle">
-                {point.label.length > 9 ? point.label.slice(0, 8) + '…' : point.label}
+              <text aria-hidden="true" onClick={() => toggle(point.index)}
+                x={point.x} y={height - 15} textAnchor="middle">
+                {point.text.name}
               </text>
             </g>
           );

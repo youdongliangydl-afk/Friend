@@ -329,7 +329,7 @@
   stroke-dasharray: 3 3;
 }
 .pi-generated-axis text,
-.pi-generated-line-point text {
+.pi-generated-line-entry > text {
   fill: var(--pi-secondary);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
@@ -339,7 +339,7 @@
   stroke-width: 1.7;
   stroke-linecap: round;
 }
-.pi-generated-line-point {
+.pi-generated-line-entry {
   cursor: pointer;
 }
 .pi-generated-point-hit {
@@ -353,7 +353,7 @@
 .pi-generated-line-point[aria-pressed='true'] .pi-generated-point-dot {
   fill: var(--gui-blue);
 }
-.pi-generated-line-point[aria-pressed='true'] text {
+.pi-generated-line-point[aria-pressed='true'] ~ text {
   fill: var(--gui-blue);
   font-weight: 650;
 }
