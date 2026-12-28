@@ -25,7 +25,7 @@ const cards=(tabs:WorkspaceTab[], messages:Message[]=[], terminal:'open'|'hidden
 test('empty and old workbench routes never manufacture content or start a terminal',()=>{
   const empty=[blank,delivered,changes,workTab(owner,{tab:'activity'}),workTab(owner,{tab:'render'}),files];
   assert.deepEqual(cards(empty),[]);
-  assert.deepEqual(cards(empty,[{...write,priorWorkspace:true},{...write,error:'failed'},{...write,running:true}]),[]);
+  assert.deepEqual(cards(empty,[{...write,priorWorkspace:true},{...write,error:true},{...write,running:true}]),[]);
   assert.deepEqual(cards([blank],[],'closed',{url:'https://example.invalid'}).map(c=>c.kind),['browser']);
   assert.deepEqual(cards([files],[],'closed',{directoryHasFiles:true}).map(c=>c.kind),['files']);
   assert.deepEqual(actions,[]);
