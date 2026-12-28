@@ -61,7 +61,7 @@ import type { ProjectCandidateService } from './project-candidate-service';
 import type { ConflictWait } from './project-conflict';
 import { publishConflictDecisions } from './project-conflict-decisions';
 import {
-  recoveryReviewTools, reviewAdmissionFailure, reviewInterruptionText, wasReviewTransportFailure,
+  modelReadinessMessage, recoveryReviewTools, reviewAdmissionFailure, reviewInterruptionText, wasReviewTransportFailure,
   type ReviewInterruptionCause,
 } from './review-interruption';
 import { isMaterialRef } from './durable-materials';
@@ -1266,7 +1266,7 @@ export class Manager implements HostExtension {
     const profile = this.host.config.get().profiles.find((p) => p.id === binding.profileId);
     if (!profile || profile.model !== binding.model || !profile.model)
       throw Error('任务模型已移除或变更，请在助理设置中重新选择。');
-    if (profile.locked) throw Error('任务模型尚未解锁，请先在设置中解锁该型号。');
+    if (profile.locked || profile.unlocking) throw Error('任务' + modelReadinessMessage(profile));
     if (binding.choice !== undefined && (typeof binding.choice !== 'string' || !binding.choice))
       throw Error('任务思考模式无效');
     sessionMode(this.host.config.model(profile.id), binding.choice);
@@ -1274,7 +1274,7 @@ export class Manager implements HostExtension {
   }
   private defaultAssignmentModelError(profile?: Profile) {
     if (!profile?.model) return '全局默认任务模型未配置或已移除，请在模型设置中配置默认模型。';
-    if (profile.locked) return '全局默认任务模型尚未解锁，请在模型设置中解锁或切换默认模型。';
+    if (profile.locked || profile.unlocking) return '全局默认任务' + modelReadinessMessage(profile);
   }
   private defaultAssignmentChoice(profile: Profile) {
     const model = this.host.config.model(profile.id);
@@ -1345,17 +1345,15 @@ export class Manager implements HostExtension {
     if (s.priorEntryIds?.length || view.messages.some(m => m.priorWorkspace))
       throw Error('这段历史来自多个项目，请在当前项目中用独立会话交接。');
     const profiles = this.host.config.get().profiles;
-    const available = (session: Session) =>
-      profiles.some(
-        (p) =>
-          !p.locked &&
-          p.model &&
-          (session.profileId ? p.id === session.profileId : p.active) &&
-          (!session.model || p.model === session.model),
-      );
-    if (!available(s)) throw Error('原会话模型不可用，请先解锁或更新绑定。');
+    const requireModel = (session: Session, label: string) => {
+      const profile = profiles.find(p => p.model &&
+        (session.profileId ? p.id === session.profileId : p.active) &&
+        (!session.model || p.model === session.model));
+      if (!profile || profile.locked || profile.unlocking) throw Error(label + modelReadinessMessage(profile));
+    };
+    requireModel(s, '原会话');
     const owner = this.host.catalog.get(this.ensure());
-    if (!available(owner)) throw Error('助理模型不可用，请先解锁或更新绑定。');
+    requireModel(owner, '助理');
     const ancestors = this.adoptionLineage(owner.id, s);
     const directory = projectCertificate(s.workspace);
     if (!ancestors || !directory || s.managed || s.readFiles || owner.archived)
@@ -3219,7 +3217,7 @@ export class Manager implements HostExtension {
   private availableModels() {
     return this.host.config
       .get()
-      .profiles.filter((p) => !p.locked && p.model)
+      .profiles.filter((p) => !p.locked && !p.unlocking && p.model)
       .map(({ id, model, supportsImages }) => ({ id, model, supportsImages }));
   }
   private stageable(t: Assignment) {
@@ -3786,7 +3784,7 @@ export class Manager implements HostExtension {
         ? this.validateAssignmentModel(configured)
         : undefined;
     if (profileId && !this.availableModels().some((p) => p.id === profileId))
-      throw Error('请选择已经解锁的有效模型。');
+      throw Error('任务' + modelReadinessMessage(settings.profiles.find(p => p.id === profileId)));
     const choice =
       usesDefault && defaultProfile
         ? this.defaultAssignmentChoice(defaultProfile)

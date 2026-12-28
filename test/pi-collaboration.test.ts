@@ -236,7 +236,7 @@ test('a newer user request invalidates an earlier goal receipt and pending child
   assert.equal(sends.filter((item) => item.id === parent.id).length, 1);
 });
 
-test('task owners can delegate, refresh unlocked profiles and bind a selected model without exposing connection fields', async (t) => {
+test('task owners can delegate, refresh available profiles and bind a selected model without exposing connection fields', async (t) => {
   const { host, service, signal, sends } = fixture(t);
   const settings = host.config.get();
   const alternate = {
@@ -281,8 +281,14 @@ test('task owners can delegate, refresh unlocked profiles and bind a selected mo
   const inherited = await select();
   assert.ok(inherited.id);
   assert.equal(host.catalog.get(inherited.id).profileId, task.profileId);
+  Object.assign(alternate, { unlocking: true });
+  await assert.rejects(select('other'), /所选子任务模型正在恢复，请稍后再试/);
+  assert.deepEqual(await service.call(task, 'list_agent_models', {}, signal), {
+    models: [{ id: 'fixture', model: 'model' }],
+  });
+  Object.assign(alternate, { unlocking: false });
   alternate.locked = true;
-  for (const profile of ['missing', 'locked', 'other']) await assert.rejects(select(profile), /模型不可用/);
+  for (const profile of ['missing', 'locked', 'other']) await assert.rejects(select(profile), /模型暂不可用.*模型设置/);
   assert.equal(sends.length, 2);
   assert.deepEqual(await service.call(task, 'list_agent_models', {}, signal), {
     models: [{ id: 'fixture', model: 'model' }],

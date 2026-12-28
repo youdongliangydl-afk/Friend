@@ -185,9 +185,12 @@ test('locked and missing dynamic defaults are explicit errors while explicit ove
   const unbound = await f.create({ agentId: 'explore' });
   assert.equal(unbound.session.profileId, 'worker-b');
   assert.equal(unbound.session.thinkingChoice, 'disabled');
+  f.profiles[2].unlocking = true;
+  await assert.rejects(f.create(), /全局默认任务模型正在恢复，请稍后再试/);
+  f.profiles[2].unlocking = false;
   f.profiles[2].locked = true;
-  await assert.rejects(f.create(), /全局默认任务模型.*解锁/);
-  await assert.rejects(f.create({ agentId: 'explore' }), /全局默认任务模型.*解锁/);
+  await assert.rejects(f.create(), /全局默认任务模型暂不可用.*模型设置.*重新测试/);
+  await assert.rejects(f.create({ agentId: 'explore' }), /全局默认任务模型暂不可用.*模型设置.*重新测试/);
   assert.equal(f.manager.list().length, 1);
   const explicit = await f.create({ profileId: 'assistant' });
   assert.equal(explicit.session.profileId, 'assistant');

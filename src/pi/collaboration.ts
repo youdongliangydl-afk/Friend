@@ -1,3 +1,4 @@
+import { modelReadinessMessage } from './review-interruption';
 import { DurableWaits } from './durable-waits';
 import { SpawnLedger } from './spawn-ledger';
 import type { WaitRecord } from './wait-ledger';
@@ -44,7 +45,7 @@ const tools: RemoteTool[] = [
           type: 'string',
           minLength: 1,
           description:
-            'Defaults to inherited model. Only use an unlocked models[].id from list_agent_models.',
+            'Defaults to inherited model. Only use a models[].id returned by list_agent_models.',
         },
         agentId: {
           ...idField,
@@ -57,7 +58,7 @@ const tools: RemoteTool[] = [
   {
     name: 'list_agent_models',
     description:
-      'List currently unlocked model profiles available to spawn_agent. Use only the returned model ids as profileId; returned agents are role presets whose ids belong in agentId, never in profileId.',
+      'List model profiles currently available to spawn_agent. Use only the returned model ids as profileId; returned agents are role presets whose ids belong in agentId, never in profileId.',
     schema: {
       type: 'object',
       additionalProperties: false,
@@ -236,7 +237,7 @@ export class Collaboration implements HostExtension {
   private models() {
     return this.host.config
       .get()
-      .profiles.filter((p) => !p.locked && p.id && p.model)
+      .profiles.filter((p) => !p.locked && !p.unlocking && p.id && p.model)
       .map(({ id, model }) => ({ id, model }));
   }
 
@@ -304,7 +305,7 @@ export class Collaboration implements HostExtension {
         agent?.profileId ?? (args.profileId === undefined ? parent.profileId : args.profileId);
       const profile = this.models().find((item) => item.id === profileId);
       if (!profile || (!agent?.profileId && args.profileId === undefined && parent.model !== profile.model)) {
-        throw new Error('所选子任务模型不可用，请检查配置或解锁后重试');
+        throw new Error('所选子任务' + modelReadinessMessage(settings.profiles.find(p => p.id === profileId)));
       }
       let readFiles: string[] | undefined;
       if (args.readFiles !== undefined) {

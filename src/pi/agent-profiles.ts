@@ -1,4 +1,5 @@
 import type { Profile, Settings } from './shared';
+import { modelReadinessMessage } from './review-interruption';
 import { thinkingChoices } from './session-thinking';
 
 export interface AgentProfile {
@@ -116,7 +117,7 @@ export function validateAgentProfiles(input: unknown): AgentProfile[] {
 export function agentModelAvailable(profile?: Profile): profile is Profile {
   return Boolean(
     profile &&
-      !profile.locked &&
+      !profile.locked && !profile.unlocking &&
       (profile.active || profile.id === 'environment' || profile.status === 'passed'),
   );
 }
@@ -126,7 +127,7 @@ function checkModel(settings: Pick<Settings, 'profiles'>, agent: AgentProfile, f
   const profile = settings.profiles.find((profile) =>
     agent.profileId ? profile.id === agent.profileId : profile.active,
   );
-  if (!agentModelAvailable(profile)) throw Error('Agent 的模型不可用，请配置、测试或解锁模型');
+  if (!agentModelAvailable(profile)) throw Error('Agent 的' + modelReadinessMessage(profile));
   if (agent.choice && !thinkingChoices(profile).includes(agent.choice))
     throw Error('Agent 的思考模式不可用，请重新选择');
 }

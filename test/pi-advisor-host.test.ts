@@ -93,8 +93,11 @@ test('the default advisor only applies to independent new chats; child, managed,
   assert.equal(host.view(ordinary.id).session.isChild, undefined);
   await host.setAdvisor(ordinary.id, '');
   await assert.rejects(host.setAdvisor(ordinary.id, 'unknown'));
+  Object.assign(profile, { unlocking: true });
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), /顾问模型正在恢复，请稍后再试/);
+  Object.assign(profile, { unlocking: false });
   profile.locked = true;
-  await assert.rejects(host.setAdvisor(ordinary.id, profile.id));
+  await assert.rejects(host.setAdvisor(ordinary.id, profile.id), /顾问模型暂不可用.*模型设置/);
   profile.locked = false;
   ordinary.archived = true;
   await assert.rejects(host.setAdvisor(ordinary.id, profile.id));
@@ -129,4 +132,25 @@ test('desktop annotations are scoped by Pi session and entry and are erased with
   await host.forget(a.id);
   assert.equal(host.catalog.annotations(a.id).reactions['shared-id'], undefined);
   assert.equal(host.catalog.annotations(b.id).reviews['shared-id'][0].status, 'clear');
+});
+
+test('model availability guidance blocks work while restoring and preserves old stored reasons', async t => {
+  const { host, profile } = fixture(t);
+  const chat = host.create();
+  let lookups = 0;
+  host.config.model = () => { lookups++; throw Error('must not contact a pending model'); };
+  Object.assign(profile, { unlocking: true });
+  assert.throws(() => host.send({ type: 'send', id: chat.id, text: 'hello' }), /模型正在恢复，请稍后再试/);
+  Object.assign(profile, { unlocking: false, locked: true });
+  assert.throws(() => host.send({ type: 'send', id: chat.id, text: 'hello' }), /模型暂不可用.*模型设置/);
+  assert.equal(lookups, 0);
+  chat.error = '请先解锁模型';
+  chat.quota = { queuedAt: 10, resetAt: 20, state: 'blocked', reason: '请先解锁原模型，再点击继续。' };
+  const restored = host.view(chat.id).session;
+  assert.match(restored.error!, /模型暂不可用.*模型设置/);
+  assert.match(restored.quota!.reason!, /原模型暂不可用.*模型设置/);
+  assert.equal(chat.error, '请先解锁模型');
+  assert.equal(chat.quota.reason, '请先解锁原模型，再点击继续。');
+  chat.error = '当前用户桌面尚未解锁或不可用，不能使用前台。';
+  assert.equal(host.view(chat.id).session.error, chat.error);
 });

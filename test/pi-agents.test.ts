@@ -48,7 +48,7 @@ test('Agent templates provide distinct original roles, stable search anchors and
     agentFields(base).map((field) => field.anchor),
     ['agent-explore', 'agent-worker', 'agent-verifier'],
   );
-  assert.throws(() => resolveAgentProfile(base, 'explore'), /模型不可用/);
+  assert.throws(() => resolveAgentProfile(base, 'explore'), /模型暂不可用.*模型设置/);
 });
 
 test('Agent configuration rejects duplicate names, unauthorized properties and unusable model overrides', () => {
@@ -66,20 +66,22 @@ test('Agent configuration rejects duplicate names, unauthorized properties and u
   assert.throws(() => saveAgentProfile(saved, { ...custom, name: 'Ｅｘｐｌｏｒｅ' }), /名称已存在/);
   assert.throws(() => saveAgentProfile(saved, { ...custom, permission: 'allPermissions' }), /不支持/);
   assert.throws(() => saveAgentProfile(saved, { ...custom, builtin: true }), /内置属性/);
-  assert.throws(() => saveAgentProfile(saved, { ...custom, profileId: 'missing' }), /模型不可用/);
+  assert.throws(() => saveAgentProfile(saved, { ...custom, profileId: 'missing' }), /模型暂不可用.*模型设置/);
   assert.throws(() => saveAgentProfile(saved, { ...custom, choice: 'high' }), /思考模式无效/);
   assert.throws(
     () => saveAgentProfile(saved, { ...custom, profileId: environment.id, choice: 'other' }),
     /思考模式不可用/,
   );
+  const restoring = { ...saved, profiles: [{ ...environment, unlocking: true }] };
+  assert.throws(() => resolveAgentProfile(restoring, custom.id), /Agent 的模型正在恢复，请稍后再试/);
   const locked = { ...saved, profiles: [{ ...environment, locked: true }] };
-  assert.throws(() => resolveAgentProfile(locked, custom.id), /模型不可用/);
+  assert.throws(() => resolveAgentProfile(locked, custom.id), /模型暂不可用.*模型设置/);
   const agent = getAgentProfiles(locked).find((a) => a.id === custom.id)!;
   assert.equal(
     saveAgentProfile(locked, { ...agent, pinned: false }).find((a) => a.id === custom.id)?.pinned,
     false,
   );
-  assert.throws(() => saveAgentProfile(locked, { ...agent, prompt: 'edited' }), /模型不可用/);
+  assert.throws(() => saveAgentProfile(locked, { ...agent, prompt: 'edited' }), /模型暂不可用.*模型设置/);
   assert.throws(() => removeAgentProfile(saved, 'explore'), /内置 Agent/);
   const renamed = { ...defaultAgentProfiles()[0], name: 'Discovery', pinned: true, prompt: 'Modified.' };
   const edited = { ...saved, agents: saveAgentProfile(saved, renamed) };

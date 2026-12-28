@@ -348,7 +348,7 @@ test('role switch rejects unsafe sessions and bindings before writing', async (t
   };
 
   await expectRejected(id, 'ghost', /找不到 Agent/);
-  await expectRejected(id, 'locked', /模型不可用/);
+  await expectRejected(id, 'locked', /模型暂不可用.*模型设置/);
 
   const assistant = fx.host.create({ kind: 'assistant' });
   await expectRejected(assistant.id, 'editor', /仅可为本人可编辑的普通会话/);

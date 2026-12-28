@@ -1,7 +1,14 @@
+import { modelRestoring, reviewAdmissionFailure } from './review-interruption';
 import { active, type StoredSession } from './catalog';
 import type { PiHost } from './host';
 import type { RecoveryCoordinator } from './recovery-coordinator';
 import type { Action, Session } from './shared';
+
+export function quotaModelGuidance(reason: string) {
+  if (reason === modelRestoring) return '原模型正在恢复，请稍后点击继续。';
+  if (reason === '请先解锁原模型，再点击继续。' || reviewAdmissionFailure(reason) === 'configuration')
+    return '原模型暂不可用，请在模型设置中检查配置或重新测试后继续。';
+}
 
 // The desktop owns the clock. Pi owns each continuation and its whole retry loop.
 export class QuotaQueue {
@@ -95,10 +102,8 @@ export class QuotaQueue {
     } catch (error) {
       if (!next.quota) return;
       next.quota.state = 'blocked';
-      next.quota.reason =
-        error instanceof Error && error.message.includes('解锁')
-          ? '请先解锁原模型，再点击继续。'
-          : '请检查模型、项目和待办后手动继续。';
+      next.quota.reason = (error instanceof Error && quotaModelGuidance(error.message)) ||
+        '请检查模型、项目和待办后手动继续。';
       this.host.catalog.save(next);
       this.host.changed(next.id);
     }

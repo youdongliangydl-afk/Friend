@@ -71,7 +71,8 @@ import { safeReadTargetPath } from './shared';
 import type { AdvisorReview } from './shared';
 import { isHttp413Error } from './renderer/error-retry';
 import { workVoiceKind, workVoiceToolAllowed } from './work-voice-policy';
-import { recoveryReviewTools } from './review-interruption';
+import { currentModelError, modelReadinessMessage, recoveryReviewTools } from './review-interruption';
+import { quotaModelGuidance } from './quota';
 
 export interface Config {
   ready?: Promise<unknown>;
@@ -758,7 +759,12 @@ export class PiHost {
   }
   describe(s: StoredSession): Session {
     const visible = publicSession(s);
-    if (visible.quota) visible.quota = { ...visible.quota, token: this.extension.quotaToken?.(s.id) };
+    if (visible.error) visible.error = currentModelError(visible.error);
+    if (visible.quota) {
+      visible.quota = { ...visible.quota, token: this.extension.quotaToken?.(s.id) };
+      if (visible.quota.reason)
+        visible.quota.reason = quotaModelGuidance(visible.quota.reason) ?? visible.quota.reason;
+    }
     return this.extension.managed?.(s)
       ? { ...visible, managed: true, permission: this.extension.handoffPermissions?.(s) ? 'ask' : 'allPermissions' }
       : visible;
@@ -1016,7 +1022,7 @@ export class PiHost {
       throw Error('顾问配置无效，请重新选择。');
     if (profileId) {
       const config = this.extraModel(settings, profileId);
-      if (!config) throw Error('顾问模型不可用，请先配置或解锁。');
+      if (!config) throw Error('顾问' + modelReadinessMessage(settings.profiles.find(p => p.id === profileId)));
       sessionMode(config, choice);
     }
     const target = profileId ? this.advisorTarget(settings, profileId) : undefined;
@@ -1089,7 +1095,8 @@ export class PiHost {
     if (this.retiring.has(s.id) && !this.live.get(s.id)?.predecessor) throw Error('会话正在释放，请稍后重试');
     const settings = this.config.get();
     const profile = settings.profiles.find((p) => (s.profileId ? p.id === s.profileId : p.active));
-    if (!profile || profile.locked) throw Error(profile ? '请先解锁模型' : '请先在设置中配置或重新选择模型');
+    if (!profile) throw Error('请先在设置中配置或重新选择模型');
+    if (profile.locked || profile.unlocking) throw Error(modelReadinessMessage(profile));
     if (s.model && s.model !== profile.model) throw Error('原模型配置已变化，请在会话中重新选择');
     const config = sessionMode(this.config.model(profile.id), s.thinkingChoice);
     if (config.model !== profile.model) throw Error('模型绑定不一致');
@@ -1325,7 +1332,7 @@ export class PiHost {
         if (runner.invalidated || runner.stopping || this.catalog.sessions.get(s.id) !== s ||
             s.archived || s.effectEpoch !== epoch || s.workspace !== init.workspace ||
             current.dev !== identity.dev || current.ino !== identity.ino || realpathSync.native(s.workspace) !== s.workspace ||
-            s.profileId !== profile.id || s.model !== config.model || !selected || selected.locked ||
+            s.profileId !== profile.id || s.model !== config.model || !selected || selected.locked || selected.unlocking ||
             selected.model !== config.model || this.managedExecution(s) !== managedExecution ||
             (this.extension.protectProject?.(s) === true) !== protectProject ||
             (fullTools && resourceSignature(this.pluginResources(s)) !== signature))
@@ -3057,7 +3064,7 @@ export class PiHost {
     const eventIds = this.catalog.eventIds(id);
     const settings = this.config.get();
     const profile = settings.profiles.find((item) => (s.profileId ? item.id === s.profileId : item.active));
-    if (!profile || profile.locked) throw Error('请先解锁当前模型');
+    if (!profile || profile.locked || profile.unlocking) throw Error('当前' + modelReadinessMessage(profile));
     if (s.model && s.model !== profile.model) throw Error('原模型配置已变化，请在会话中重新选择');
     const config = sessionMode(this.config.model(profile.id), s.thinkingChoice);
     if (config.model !== profile.model) throw Error('模型绑定不一致');
@@ -3333,7 +3340,7 @@ export class PiHost {
         throw Error('去掉图片后没有可发送的文字内容，请改用新的消息或其他附件。');
     }
     const profile = this.config.get().profiles.find((p) => (s.profileId ? p.id === s.profileId : p.active));
-    if (!profile || profile.locked) throw Error('请先解锁当前模型');
+    if (!profile || profile.locked || profile.unlocking) throw Error('当前' + modelReadinessMessage(profile));
     if (s.model && s.model !== profile.model) throw Error('原模型配置已变化，请在会话中重新选择');
     if (input.images?.length && profile.supportsImages === false)
       throw Error('当前模型无法接收原消息的图片附件');
@@ -3637,8 +3644,7 @@ export class PiHost {
     const settings = this.config.get();
     const agent = agentId === null ? undefined : resolveAgentProfile(settings, agentId);
     const profile = settings.profiles.find((p) => (agent?.profileId ? p.id === agent.profileId : p.active));
-    if (!agentModelAvailable(profile) || profile.unlocking)
-      throw Error('Agent 的模型不可用，请配置、测试或解锁模型');
+    if (!agentModelAvailable(profile)) throw Error('Agent 的' + modelReadinessMessage(profile));
     const choice = agent?.choice;
     const modelConfig = sessionMode(this.config.model(profile.id), choice);
     if (modelConfig.model !== profile.model) throw Error('模型绑定不一致');
@@ -3697,7 +3703,7 @@ export class PiHost {
     const profiles = this.config.get().profiles;
     const p = adjustment ? thinkingProfile(profiles, s) : profiles.find((p) => p.id === profileId);
     if (adjustment && p?.id !== profileId) throw Error('会话模型已变化，请重新选择。');
-    if (!p || p.locked || p.unlocking) throw Error('请先解锁模型');
+    if (!p || p.locked || p.unlocking) throw Error(modelReadinessMessage(p));
     const choice = adjustment?.choice || undefined;
     const config = sessionMode(this.config.model(p.id), choice);
     if (config.model !== p.model) throw Error('模型绑定不一致');

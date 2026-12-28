@@ -16,13 +16,33 @@ export function wasReviewTransportFailure(error: string | undefined) {
   );
 }
 
+export const modelRestoring = '模型正在恢复，请稍后再试。';
+export const modelUnavailable = '模型暂不可用，请在模型设置中检查配置或重新测试。';
+export function modelReadinessMessage(profile?: { unlocking?: boolean }) {
+  return profile?.unlocking ? modelRestoring : modelUnavailable;
+}
+
+// Match exact diagnostics so desktop locks and unrelated permissions stay separate.
+const legacyModelErrors = new Set([
+  '请先解锁模型',
+  '请先解锁当前模型',
+  '模型尚未解锁，请在模型设置中解锁后再发送。',
+  '无法读取已保存的 API Key。请在模型设置中重试解锁，或重新输入并保存密钥。',
+]);
+const configurationErrors = new Set([
+  modelRestoring, modelUnavailable,
+  '无法读取已保存的 API Key。请在模型设置中重试连接或重新保存密钥。',
+  '请先在设置中配置或重新选择模型',
+  '原模型配置已变化，请在会话中重新选择',
+  '模型绑定不一致',
+]);
+
+export function currentModelError(message: string): string {
+  return legacyModelErrors.has(message) ? modelUnavailable : message;
+}
+
 export const reviewAdmissionFailure = (message: string): ReviewInterruptionCause | undefined => {
-  if (
-    /^(?:请先解锁模型|请先在设置中配置或重新选择模型|原模型配置已变化，请在会话中重新选择|模型绑定不一致)$/u.test(
-      message,
-    )
-  )
-    return 'configuration';
+  if (configurationErrors.has(currentModelError(message))) return 'configuration';
   if (message === '会话连接已关闭') return 'receipt';
 };
 
@@ -34,5 +54,5 @@ export const reviewInterruptionText: Record<ReviewInterruptionCause, string> = {
   stopped: '本次核验已停止。',
   transport: '交付核验时服务连接中断。',
   receipt: '助理会话未能接收核验请求，或核验会话连接中断。',
-  configuration: '当前助理模型需要在设置中恢复可用状态，才能开始交付核验。',
+  configuration: '助理模型暂不可用。请稍后重试，若仍无法核验，请在模型设置中检查配置或重新测试。',
 };

@@ -1546,6 +1546,7 @@ test('an unaccepted review admission creates a durable blocker and an earlier Wo
   const [card] = decisions.pending(owner);
   assert.ok(card);
   assert.match(card.detail,/模型.*设置/);
+  assert.doesNotMatch(card.detail, /解锁/);
   assert.equal(f.sends.length,1);
   assert.deepEqual(reports(),[]);
   f.host.send = send;
@@ -2257,8 +2258,11 @@ test('assignment defaults bind once per new Pi session and survive restart witho
   await f.restart();
   assert.deepEqual(f.host.catalog.get(id).assignmentModel, binding);
   const worker = f.settings.profiles.find((p) => p.id === 'worker')!;
+  worker.unlocking = true;
+  await assert.rejects(f.create({ schedule: interval }), /任务模型正在恢复，请稍后再试/);
+  worker.unlocking = false;
   worker.locked = true;
-  await assert.rejects(f.create({ schedule: interval }), /解锁/);
+  await assert.rejects(f.create({ schedule: interval }), /任务模型暂不可用.*模型设置/);
   assert.equal(f.manager.list().length, 2);
   set(null);
   const next = await f.create({ schedule: interval });
@@ -2295,7 +2299,7 @@ test('the model can run a scheduled assignment once without creating another tas
   assert.equal(f.task(a.taskId).runs.length, 1);
   await assert.rejects(
     f.call('task_create', { title: 'missing', goal: 'data', profileId: 'locked' }),
-    /解锁/,
+    /任务模型暂不可用.*模型设置/,
   );
 });
 
