@@ -1,3 +1,4 @@
+import type { appearanceValues } from './preferences';
 import type { VoiceActionRequest, VoiceControlsResult, VoiceSignal } from './personal-voice-contract';
 
 export const companionWindowModes = ['window', 'file', 'work', 'matter'] as const;
@@ -14,6 +15,7 @@ export type CompanionWindowView = {
   open: boolean;
   owner?: string;
   shortcut: string;
+  appearance?: ReturnType<typeof appearanceValues>;
   draft: string;
   messages: CompanionWindowMessage[];
   reference?: CompanionWindowReference;

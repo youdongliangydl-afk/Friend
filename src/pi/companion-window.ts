@@ -35,6 +35,7 @@ export type CompanionWindowOptions = {
   available: () => boolean;
   owner: () => string | undefined;
   preferences: () => CompanionPrefs;
+  appearance?: () => CompanionWindowView['appearance'];
   messages: (owner: string) => readonly Message[];
   send: (turn: CompanionWindowSend) => void;
   capture: (input: SenseCheck & { manual?: boolean; target?: SenseWindow; textOnly: true }) => Promise<ContextSnippet | undefined>;
@@ -347,6 +348,7 @@ export class CompanionWindow {
     ) : [];
     return {
       generation: this.generation, open: !!owner, owner, shortcut: this.shortcut ?? companionShortcut,
+      ...(owner && this.options.appearance && { appearance: this.options.appearance() }),
       draft: owner && this.draft?.owner === owner ? this.draft.text : '', reference: owner ? this.reference?.view : undefined,
       messages: messages.slice(-12).map(message => ({ id: message.id, role: message.role,
         text: message.text.slice(0, 3600), ...(message.running && { running: true }) })),

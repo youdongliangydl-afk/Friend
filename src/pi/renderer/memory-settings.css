@@ -1,9 +1,9 @@
 .memory-settings {
   box-sizing: border-box;
-  width: min(100%, 960px);
+  width: min(100%, 840px);
   min-width: 0;
   margin: 0 auto;
-  padding: 22px clamp(22px, 5vw, 60px) 42px;
+  padding: 16px clamp(16px, 4vw, 40px) 32px;
   color: var(--pi-ink);
 }
 
@@ -26,9 +26,11 @@
 
 .memory-header h2 {
   margin: 0;
-  font-size: clamp(22px, 2.6vw, 28px);
-  font-weight: 680;
-  letter-spacing: -0.025em;
+  font-size: calc(var(--appearance-size, 14px) + 6px);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -.3px;
+  overflow-wrap: anywhere;
 }
 
 .memory-header p,
@@ -44,16 +46,12 @@
 }
 
 .memory-settings .pi-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 33px;
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .memory-toolbar {
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 
@@ -63,6 +61,10 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.memory-tabs {
+  gap: 4px;
 }
 
 .memory-row .memory-buttons {
@@ -89,8 +91,9 @@
 }
 
 .memory-tabs button[aria-pressed="true"] {
-  background: color-mix(in srgb, #3978d8 12%, var(--pi-paper));
-  color: var(--pi-link, #2360ad);
+  background: var(--pa-light, var(--pi-accent));
+  color: var(--pa-accent, var(--pi-brand));
+  font-weight: 600;
 }
 
 .memory-tabs button:focus-visible,
@@ -125,6 +128,10 @@
   font: inherit;
 }
 
+.memory-settings :is(input, select, textarea):focus {
+  border-color: var(--pi-brand);
+}
+
 .memory-settings textarea {
   resize: vertical;
   line-height: 1.5;
@@ -154,33 +161,24 @@
   flex: none;
   padding: 3px 8px;
   font-size: 12px;
-  font-weight: 560;
+  font-weight: 500;
 }
 
 .memory-badge[data-origin="inferred"] {
-  color: #955310;
-  background: color-mix(in srgb, #f6bc5c 24%, var(--pi-paper));
+  color: var(--pi-warning);
+  background: var(--pi-amber);
 }
 
 .memory-badge[data-origin="explicit"],
 .memory-badge[data-origin="corrected"] {
-  color: #177458;
-  background: color-mix(in srgb, #51b89a 19%, var(--pi-paper));
-}
-
-:root[data-theme="dark"] .memory-badge[data-origin="inferred"] {
-  color: #f6c382;
-}
-
-:root[data-theme="dark"] .memory-badge[data-origin="explicit"],
-:root[data-theme="dark"] .memory-badge[data-origin="corrected"] {
-  color: #9cdec8;
+  color: var(--pi-success, var(--pi-brand));
+  background: color-mix(in srgb, var(--pi-success, var(--pi-brand)) 10%, var(--pi-paper));
 }
 
 .memory-row-text {
   margin: 6px 0 2px;
-  font-size: 15px;
-  font-weight: 560;
+  font-size: var(--appearance-size, 14px);
+  font-weight: 500;
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -195,7 +193,7 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--pi-link, #2360ad);
+  color: var(--pa-accent, var(--pi-brand));
   font: inherit;
   cursor: pointer;
 }
@@ -265,7 +263,8 @@
 .memory-card,
 .memory-profile-settings {
   border: 1px solid var(--pi-line);
-  border-radius: 12px;
+  border-radius: var(--pi-radius);
+  background: var(--pa-card, var(--pi-paper));
   padding: 16px;
   margin-bottom: 13px;
 }
@@ -278,14 +277,15 @@
 .memory-form h3,
 .memory-rule h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: calc(var(--appearance-size, 14px) + 1px);
+  font-weight: 600;
 }
 
 .memory-form label {
   display: grid;
   gap: 5px;
   min-width: 0;
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .memory-form-fields {
@@ -339,7 +339,7 @@
 
 .memory-profile-settings summary {
   cursor: pointer;
-  font-weight: 560;
+  font-weight: 500;
 }
 
 .memory-profile-settings .memory-form {

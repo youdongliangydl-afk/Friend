@@ -6,28 +6,26 @@ import {
   type CompanionWindowVoiceCommand,
 } from '../companion-window-contract';
 import type { VoiceSignal } from '../personal-voice-contract';
+import { Icon as FriendIcon, type IconName } from '../../renderer/Icons';
+import { desktopPrefs } from '../preferences';
+import { applyAppearance } from './Appearance';
 import { FriendMark } from './FriendMark';
 import { VoiceCaption } from './VoiceCaption';
 import { VoicePrompt } from './VoicePrompt';
 import './companion-window.css';
 
 const icons = {
-  window: 'M7 7V5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-3M4 7h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm-2 4h15',
-  file: 'M2 18V6a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z',
-  work: 'M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zm6 0v16',
-  matter: 'M6 3h12a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zm2 7 2 2 3-3m-5 7h7',
-  sheet: 'M6 2h8l5 5v15H6zM14 2v6h5M9 12h7m-7 4h7',
   main: 'M14 3h7v7m0-7L11 13m7-1v8H4V6h8',
   close: 'm6 6 12 12M6 18 18 6',
-  more: 'M12 5v14M5 12h14',
   send: 'M12 20V4m-7 7 7-7 7 7',
-  wave: 'M3 10v4M7.5 6v12M12 3v18M16.5 6v12M21 9v6',
+  wave: 'M3 10v4M7.5 5v14M12 2v20M16.5 6v12M21 9v6',
   mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-4 0h8',
   muted: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-4 0h8M2 2l20 20',
   end: 'M2 16v-2q0-5 10-5t10 5v2l-5 1-2-4q-3-1-6 0l-2 4z',
-  edit: 'm14 5 5 5M3 21l1-5L16 4a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20z',
-  check: 'm5 12 4 4L19 6',
 } as const;
+const choiceIcons: Record<CompanionWindowMode, IconName> = {
+  window: 'workbench', file: 'folder', work: 'chat', matter: 'plan',
+};
 function Icon({ name, size = 16 }: { name: keyof typeof icons; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
     strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name]} /></svg>;
@@ -53,7 +51,7 @@ const emptyView: CompanionWindowView = { open: false, generation: -1, shortcut: 
 
 function ReferenceChip({ reference, remove }: { reference: CompanionWindowReference; remove: () => void }) {
   return <aside className="companion-overlay-reference" aria-label="本次引用">
-    <div className="companion-overlay-reference-icon"><Icon name={reference.kind === 'window' ? 'sheet' : reference.kind} size={18} /></div>
+    <div className="companion-overlay-reference-icon"><FriendIcon name={reference.kind === 'window' ? 'file' : choiceIcons[reference.kind]} size={18} /></div>
     <div className="companion-overlay-reference-content">
       <strong title={reference.title}>{reference.title}</strong>
       {reference.excerpt && <div className="companion-overlay-excerpt">“{reference.excerpt}”</div>}
@@ -73,15 +71,15 @@ function ReferencePicker({ picker, busy, selectKind, select, choose, cancel, err
     <h2>选择引用</h2>
     <div className="companion-overlay-tabs" aria-label="引用类型">
       {companionWindowModes.map(kind => <button key={kind} type="button" aria-pressed={kind === picker.kind} onClick={() => selectKind(kind)}>
-        <Icon name={kind} />{choicesLabel[kind]}
+        <FriendIcon name={choiceIcons[kind]} size={16} />{choicesLabel[kind]}
       </button>)}
     </div>
     <div className="companion-overlay-choices" aria-busy={busy}>
       {picker.choices.map(choice => <button type="button" className="companion-overlay-choice" key={choice.id}
         aria-pressed={picker.selected === choice.id} onClick={() => select(choice.id)}>
-        <span className="companion-overlay-choice-icon"><Icon name={picker.kind === 'window' ? 'sheet' : picker.kind} size={19} /></span>
+        <span className="companion-overlay-choice-icon"><FriendIcon name={picker.kind === 'window' ? 'file' : choiceIcons[picker.kind]} size={19} /></span>
         <span className="companion-overlay-choice-text"><strong>{choice.title}</strong>{choice.detail && <small>{choice.detail}</small>}</span>
-        <span className="companion-overlay-choice-selected">{picker.selected === choice.id && <Icon name="check" size={13} />}</span>
+        <span className="companion-overlay-choice-selected">{picker.selected === choice.id && <FriendIcon name="check" size={13} />}</span>
       </button>)}
       {busy && !picker.choices.length ? <p className="companion-overlay-empty">正在查找可引用的{choicesLabel[picker.kind]}…</p> :
         !picker.choices.length && <p className="companion-overlay-empty">{
@@ -147,6 +145,19 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const [startAt, setStartAt] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const meter = useRef<HTMLSpanElement>(null);
+
+  // The overlay has its own renderer partition. Its first visible frame uses
+  // the same palette and font preferences as the main window.
+  useLayoutEffect(() => {
+    if (!view.open) return;
+    const prefs = desktopPrefs({ desktop: view.appearance });
+    const sync = () => applyAppearance(prefs);
+    sync();
+    if (prefs.theme !== 'system') return;
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, [view.open, view.appearance]);
 
   function apply(next: CompanionWindowView) {
     if (next.generation < latest.current.generation) return;
@@ -382,7 +393,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
           <button type="button" onClick={() => void voiceAction('discard')}>取消</button>
           <button type="button" onClick={() => void voiceAction('manual')}>转为文字草稿</button>
         </div>} />
-        {draft && <div className="companion-overlay-held-draft"><Icon name="edit" /><span>{draft}</span><small>未发草稿 · 挂断后保留</small></div>}
+        {draft && <div className="companion-overlay-held-draft"><FriendIcon name="compose" /><span>{draft}</span><small>未发草稿 · 挂断后保留</small></div>}
       </> : notice ? <VoicePrompt className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
         <strong>和个人助理通话</strong>
         <p>在本机转写。说完一句，文字会发给当前模型，回复会朗读。关闭悬浮窗会停止收音和播报。</p>
@@ -406,8 +417,8 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
             }} />
           <div className="companion-overlay-composer-actions">
             <button type="button" className="companion-overlay-add" title="添加文件" aria-label="添加文件" disabled={picking}
-              onClick={() => void choose({ op: 'pickFile' })}><Icon name="more" size={16} /></button>
-            <button type="button" className="companion-overlay-select" onClick={() => void openPicker('window')}><Icon name="window" />选择引用</button>
+              onClick={() => void choose({ op: 'pickFile' })}><FriendIcon name="plus" size={16} /></button>
+            <button type="button" className="companion-overlay-select" onClick={() => void openPicker('window')}><FriendIcon name="workbench" />选择引用</button>
             <button type="button" className="companion-overlay-start" onClick={() => {
               setVoice(undefined); setError(''); setIncludeReference(false); setNotice(true);
             }}><Icon name="wave" />语音通话</button>

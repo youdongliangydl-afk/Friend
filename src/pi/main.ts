@@ -1,4 +1,5 @@
 import { CompanionService } from './companion-service';
+import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
 import { captureContext, listSenseWindows } from './companion-sense';
 import { WorkVoiceService } from './work-voice-service';
@@ -319,6 +320,7 @@ function attachCompanion() {
   overlay=new CompanionWindow({
     entry,preload:join(__dirname,'preload.cjs'),available:()=>available()&&!screenLocked,
     owner:liveOwner,preferences:()=>companion.prefs(),messages:id=>host.view(id).messages,
+    appearance:()=>appearanceValues(desktopPrefs(settings.get())),
     send:turn=>{
       const {ownerId,requestId,text,reference={},attachments}=turn;
       if(attachments?.some(p=>!host.selectionCurrent?.(ownerId,p)))throw Error('请重新选择已变化的文件。');
