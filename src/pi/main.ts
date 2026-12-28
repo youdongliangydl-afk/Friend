@@ -1511,7 +1511,7 @@ function register() {
     } else {
       const current = () => token === host.draftMaterials.scope(host.catalog.get(userSession(id)));
       if (!current()) throw Error('会话已变化，请重新选择附件。');
-      if (process.platform === 'darwin') await draftAttachments.rememberPanel(id, r.filePaths, current,
+      if (process.platform === 'darwin') draftAttachments.rememberPanel(id, r.filePaths, current,
         path => host.materials.selectionDigest(path, host.root));
       else draftAttachments.remember(id,r.filePaths);
     }

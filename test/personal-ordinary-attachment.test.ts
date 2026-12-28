@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, lstatSync, readFileSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync,
+} from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -29,8 +31,10 @@ test('switching a supply candidate to an ordinary attachment preserves the selec
   const content = 'item,weight\ntea,4\n';
   writeFileSync(path, content);
   const files = [path];
-  const registry = new DraftAttachmentStore(join(f.base,'picks.json'),
-    (sid,issue) => f.host.draftMaterials.scope(f.host.catalog.get(sid),issue));
+  let now=Date.now();
+  const file=join(f.base,'picks.json');
+  const registry = new DraftAttachmentStore(file,
+    (sid,issue) => f.host.draftMaterials.scope(f.host.catalog.get(sid),issue), () => now);
   f.host.selectionCurrent = (sid,p) => registry.allows(sid,p);
   const token = f.host.draftMaterials.scope(f.owner,true);
   assert.equal(token, f.host.draftMaterials.scope(f.owner));
@@ -42,8 +46,12 @@ test('switching a supply candidate to an ordinary attachment preserves the selec
   assert.throws(() => f.host.freezeAttachments(f.owner,files),/附件已变化或找不到/);
   assert.equal(readFileSync(path,'utf8'),content);
   registry.retain({});
-  await registry.rememberPanel(id,files,() => token === f.host.draftMaterials.scope(f.owner),
-    file => f.host.materials.selectionDigest(file,f.host.root),() => touchMetadata(path));
+  const pick=() => registry.rememberPanel(id,files,() => token === f.host.draftMaterials.scope(f.owner),
+    file => f.host.materials.selectionDigest(file,f.host.root));
+  pick();
+  const entry = () => JSON.parse(readFileSync(file,'utf8')).entries[0];
+  const registered = entry();
+  assert.deepEqual(Object.keys(registered).sort(),['expiresAt','identity','path','scope','sid']);
   const selected = { [id]: files };
   assert.deepEqual(registry.verify(selected),selected);
   registry.retain(selected);
@@ -56,8 +64,15 @@ test('switching a supply candidate to an ordinary attachment preserves the selec
   assert.equal(ordinary.supply, undefined);
   const text='请只告诉我有哪些列，保持任务等待。';
   f.host.saveDraft(id,{draft:text, editId:randomUUID(), revision:f.owner.draftRevision ?? 0});
-  assert.ok(f.host.selectionCurrent(id,path));
-  const request = f.user(text,{...ordinary,attachments:files});
+  // The first sync, draft conversion and autosave happened before the delayed
+  // ctime change. Mirror the signed client's 9.042s interval without sleeping.
+  now += 9042;
+  await touchMetadata(path);
+  assert.notEqual(registered.identity.ctimeNs, String(lstatSync(path,{bigint:true}).ctimeNs));
+  assert.ok(f.host.selectionCurrent(id,path)); // desktop admission
+  assert.deepEqual(entry(),{...registered,identity:{...registered.identity,
+    ctimeNs:String(lstatSync(path,{bigint:true}).ctimeNs)}});
+  const request = f.user(text,{...ordinary,attachments:files}); // pre/post freeze checks
   assert.match(request.text,/item,weight/);
   assert.doesNotMatch(request.context!,/pendingSupply/);
   await assert.rejects(f.call('task_supply_files'));
@@ -67,64 +82,131 @@ test('switching a supply candidate to an ordinary attachment preserves the selec
   assert.equal(existsSync(join(f.workspace,'stock.csv')),false);
   registry.retain({});
   assert.equal(f.host.selectionCurrent(id,path),false);
+  f.finish();
+  pick();
+  const authorized = personalSendContext(scope,id,ref,{matterId:task.matterId,decisionId:pending.id,token:pending.token});
+  const next=f.user('请补件并继续原来的统计。',{...authorized,attachments:files});
+  assert.match(next.context!,/pendingSupply/);
+  registry.retain({});
+  await f.call('task_supply_files');
+  assert.equal(f.pending().length,0);
+  assert.equal(task.runs.length,1);
+  assert.equal(readFileSync(join(f.workspace,'stock.csv'),'utf8'),content);
 });
 
-test('registration rejects content changes, substitution, shifted scope and permission changes as a whole', async t => {
+
+test('a late metadata proof rejects substitution, permissions, parent changes and shifted session before reading', async t => {
   const f=fixture(t);
-  const id=f.owner.id, path=join(f.base,'selected.csv'), other=join(f.base,'second.csv');
+  const id=f.owner.id;
   const picks=new DraftAttachmentStore(join(f.base,'picks.json'),
     (sid,issue) => f.host.draftMaterials.scope(f.host.catalog.get(sid),issue));
+  f.host.selectionCurrent=(sid,path) => picks.allows(sid,path);
   const token=f.host.draftMaterials.scope(f.owner,true);
-  const original='a,2\n';
   const stableDate = new Date('2024-02-02T06:00:00Z');
-  function source(file:string,value=original) {
+  function source(file:string,value='a,2\n') {
     writeFileSync(file,value,{mode:0o600});
     utimesSync(file,stableDate,stableDate);
   }
-  source(other);
-  for (const change of ['permissions','replaced','content','symlink','mtime','session','scope']) {
+  for (const change of ['permissions','replaced','content','symlink','hardlink','mtime','size','parent','redirect-parent','session','scope']) {
+    const folder=join(f.base,change), path=join(folder,'selected.csv');
+    mkdirSync(folder);
     source(path);
     let live=true, reads=0;
-    const request=picks.rememberPanel(id,[other,path],
-      () => live && token === f.host.draftMaterials.scope(f.owner),file => {
-        if(file === path) reads++;
-        return f.host.materials.selectionDigest(file,f.host.root);
-      },async () => {
-        await delay(12);
-        switch(change) {
-          case 'permissions': chmodSync(path,0o400); break;
-          case 'replaced': source(path+'.new'); renameSync(path+'.new',path); break;
-          case 'content': source(path,'a,3\n'); break; // same length, original mtime
-          case 'symlink': unlinkSync(path); symlinkSync(other,path); break;
-          case 'mtime': utimesSync(path,stableDate,new Date(0)); break;
-          case 'session': live=false; break;
-          case 'scope': f.host.draftMaterials.revoke(id); break;
-        }
-      });
-    await assert.rejects(request,change);
+    picks.rememberPanel(id,[path],() => live && token === f.host.draftMaterials.scope(f.owner),file => {
+      reads++;
+      return f.host.materials.selectionDigest(file,f.host.root);
+    });
+    assert.equal(picks.allows(id,path),true);
+    await delay(12);
+    switch(change) {
+      case 'permissions': chmodSync(path,0o400); break;
+      case 'replaced': source(path+'.new'); renameSync(path+'.new',path); break;
+      case 'content': source(path,'a,3\n'); break; // same length, original mtime
+      case 'size': source(path,'a,30\n'); break;
+      case 'symlink': renameSync(path,path+'.src'); symlinkSync(path+'.src',path); break;
+      case 'hardlink': linkSync(path,path+'.copy'); break;
+      case 'mtime': utimesSync(path,stableDate,new Date(0)); break;
+      case 'redirect-parent':
+        renameSync(folder,folder+'.before');
+        symlinkSync(folder+'.before',folder); // file identity unchanged, path no longer canonical
+        break;
+      case 'parent':
+        renameSync(folder,folder+'.before');
+        mkdirSync(folder);
+        renameSync(join(folder+'.before','selected.csv'),path); // same selected inode in a new parent
+        break;
+      case 'session': live=false; await touchMetadata(path); break;
+      case 'scope': f.host.draftMaterials.revoke(id); break;
+    }
+    assert.throws(() => f.host.freezeAttachments(f.owner,[path]),/附件已变化或找不到/,change);
     assert.equal(reads,change === 'content' ? 2 : 1,change);
-    assert.deepEqual(picks.verify({[id]:[other,path]}),{},change);
-    unlinkSync(path);
+    if (change === 'permissions') {
+      chmodSync(path,0o600);
+      assert.equal(picks.allows(id,path),false,'a failed check also consumes the proof');
+    }
   }
 });
 
-test('the panel proof is not reusable after registration and cannot revive an invalidated attachment', async t => {
+test('only one fresh single-file panel pick may reconcile once, never a restored, bulk or removed grant', async t => {
   const f=fixture(t);
-  const id=f.owner.id, path=join(f.base,'picked.csv');
-  const picks=new DraftAttachmentStore(join(f.base,'picks.json'),
+  const id=f.owner.id, path=join(f.base,'picked.csv'), other=join(f.base,'other.csv');
+  const registry=join(f.base,'picks.json');
+  const open=() => new DraftAttachmentStore(registry,
     (sid,issue) => f.host.draftMaterials.scope(f.host.catalog.get(sid),issue));
+  const picks=open();
   const token=f.host.draftMaterials.scope(f.owner,true);
   const current=()=>token===f.host.draftMaterials.scope(f.owner);
+  const digest=(file:string)=>f.host.materials.selectionDigest(file,f.host.root);
   writeFileSync(path,'x,3\n');
-  await picks.rememberPanel(id,[path],current,file => f.host.materials.selectionDigest(file,f.host.root),async () => {});
-  assert.ok(picks.allows(id,path));
+  writeFileSync(other,'y,4\n');
+  picks.rememberPanel(id,[path,other],current,digest);
+  await touchMetadata(path);
+  assert.equal(picks.allows(id,path),false);
+  assert.ok(picks.allows(id,other));
+  picks.rememberPanel(id,[path],current,digest);
+  const reloaded=open();
+  await touchMetadata(path);
+  assert.equal(reloaded.allows(id,path),false);
   assert.equal(picks.allows('another-session',path),false);
+  assert.ok(picks.allows(id,path));
+  assert.ok(open().allows(id,path));
+  await touchMetadata(path);
+  assert.equal(picks.allows(id,path),false);
+  picks.rememberPanel(id,[path],current,digest);
+  picks.retain({});
   await touchMetadata(path);
   assert.equal(picks.allows(id,path),false);
   const privateFile=join(f.base,'profile','hidden.csv');
   writeFileSync(privateFile,'example');
-  assert.throws(()=>f.host.materials.selectionDigest(privateFile,f.host.root),/应用数据/);
+  assert.throws(()=>digest(privateFile),/应用数据/);
   const restricted=join(f.base,'.env');
   writeFileSync(restricted,'example');
-  assert.throws(()=>f.host.materials.selectionDigest(restricted,f.host.root));
+  assert.throws(()=>digest(restricted));
+});
+
+test('a plain Personal attachment without any pending task survives a late stamp through all three guards', async t => {
+  const f=fixture(t);
+  const id=f.owner.id, path=join(f.base,'agenda.csv');
+  writeFileSync(path,'day,room\nMonday,A\n');
+  const picks=new DraftAttachmentStore(join(f.base,'picks.json'),
+    (sid,issue)=>f.host.draftMaterials.scope(f.host.catalog.get(sid),issue));
+  const token=f.host.draftMaterials.scope(f.owner,true);
+  let reads=0, guards=0;
+  picks.rememberPanel(id,[path],()=>token===f.host.draftMaterials.scope(f.owner),file=>{
+    reads++;
+    return f.host.materials.selectionDigest(file,f.host.root);
+  });
+  f.host.selectionCurrent=(sid,file)=>{
+    guards++;
+    return picks.allows(sid,file);
+  };
+  await touchMetadata(path);
+  assert.ok(f.host.selectionCurrent(id,path));
+  const sent=f.user('请只读出列名。',{attachments:[path]});
+  assert.match(sent.text,/day,room/);
+  assert.equal(guards,3);
+  assert.equal(reads,2);
+  assert.equal(f.records.size,0);
+  assert.equal(f.pending().length,0);
+  assert.doesNotMatch(sent.context!,/pendingSupply/);
 });

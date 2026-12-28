@@ -1,8 +1,13 @@
-import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
-import { MAX_MATERIALS, MAX_MATERIAL_BYTES, MAX_TOTAL_MATERIAL_BYTES } from '../contracts';
+import { MAX_MATERIALS, MAX_MATERIAL_BYTES } from '../contracts';
+
 type PickerDigest = (path: string) => string;
+type PanelProof = {
+  object: string;
+  reconcile?: { digest: string; fingerprint: PickerDigest };
+  current: () => boolean;
+};
 
 type SavedIdentity = { dev: string; ino: string; size: string; mtimeNs: string; ctimeNs: string; kind: 'file' | 'directory' };
 type SavedEntry = { sid: string; scope: string; path: string; identity: SavedIdentity; expiresAt: number };
@@ -39,23 +44,26 @@ function identity(path: string): SavedIdentity | undefined {
   }
 }
 
-// Native selection can finish before macOS has written its access metadata.
-// A changed ctime during the panel handoff needs an independent proof of the
-// exact bytes, path, owner, mode and directory. No proof is stored or replayed.
+// The file and its real parent must still be the original objects before
+// reading any bytes. The digest reader also checks the opened descriptor.
 function pickerIdentity(path: string, expected: SavedIdentity) {
   const stat = lstatSync(path, { bigint:true });
-  if (!stat.isFile() || stat.nlink !== 1n || String(stat.dev) !== expected.dev || String(stat.ino) !== expected.ino ||
+  if (!stat.isFile() || stat.nlink !== 1n || realpathSync.native(path) !== path ||
+      String(stat.dev) !== expected.dev || String(stat.ino) !== expected.ino ||
       String(stat.size) !== expected.size || String(stat.mtimeNs) !== expected.mtimeNs ||
       String(stat.ctimeNs) !== expected.ctimeNs) throw Error('请选择原文件。');
   const parent = lstatSync(dirname(path), { bigint:true });
   if (!parent.isDirectory()) throw Error('附件目录已变化。');
   return [stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs, stat.uid, stat.gid, stat.mode,
-    parent.dev, parent.ino, parent.birthtimeNs].join(':');
+    parent.dev, parent.ino, parent.birthtimeNs, parent.uid, parent.gid, parent.mode].join(':');
+}
+
+function sameFile(a: SavedIdentity, b: SavedIdentity) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.kind === b.kind;
 }
 
 function sameIdentity(a: SavedIdentity, b: SavedIdentity) {
-  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs &&
-    a.ctimeNs === b.ctimeNs && a.kind === b.kind;
+  return sameFile(a, b) && a.ctimeNs === b.ctimeNs;
 }
 
 function isIdentity(value: unknown): value is SavedIdentity {
@@ -74,6 +82,9 @@ function isIdentity(value: unknown): value is SavedIdentity {
 /** External selections before the first send. A localStorage path never grants a file read. */
 export class DraftAttachmentStore {
   private readonly entries = new Map<string, SavedEntry>();
+  // A native pick's proof is process-only. Removing or replacing the entry,
+  // or closing the app, drops it. The byte comparison is single-use.
+  private readonly panelProofs = new WeakMap<SavedEntry, PanelProof>();
 
   constructor(
     private readonly file: string,
@@ -111,47 +122,31 @@ export class DraftAttachmentStore {
     if (changed) this.save();
   }
 
-  /** Only for a trusted macOS open-panel result, before paths reach the draft.
-   * After registration, all callers (including ordinary attachments) still
-   * require exact ctime and session identity on every read. */
-  async rememberPanel(sid: string, paths: readonly string[], current: () => boolean,
-    fingerprint: PickerDigest, settle: () => Promise<void> = () => delay(250)) {
+  /** Only the trusted macOS panel can register a single regular file for
+   * one later metadata reconciliation. Bulk picks and directories stay strict. */
+  rememberPanel(sid: string, paths: readonly string[], current: () => boolean, fingerprint: PickerDigest) {
     const stale = '附件已变化或找不到，请重新选择。';
     const scope = this.scopeFor(sid, false);
     if (!current()) throw Error('会话已变化，请重新选择附件。');
     if (paths.length > MAX_MATERIALS) throw Error('最多添加 20 份附件。');
-    let remaining = MAX_TOTAL_MATERIAL_BYTES;
-    const picks = paths.map(path => {
-      const initial = validDraftAttachmentPath(path) && identity(path);
-      if (!initial) throw Error(stale);
-      let proof: {object: string; digest: string} | undefined;
-      const size = Number(initial.size);
-      if (initial.kind === 'file' && size <= Math.min(remaining, MAX_MATERIAL_BYTES)) {
-        remaining -= size;
-        try {
-          const object = pickerIdentity(path, initial);
-          const digest = fingerprint(path);
-          if (/^[a-f0-9]{64}$/u.test(digest)) proof = {object, digest};
-        }
-        catch { /* Unreadable or noncanonical selections get no metadata tolerance. */ }
-      }
-      return {path, initial, proof};
-    });
-    if (picks.some(pick => pick.proof)) await settle();
-    if (!current() || this.scopeFor(sid, false) !== scope) throw Error('会话已变化，请重新选择附件。');
-    const accepted = picks.map(({path, initial, proof}) => {
-      const stamp = identity(path);
+    const accepted = paths.map(path => {
+      const stamp = validDraftAttachmentPath(path) && identity(path);
       if (!stamp) throw Error(stale);
-      if (!sameIdentity(stamp, initial)) {
-        // Reject a replacement before attempting any second read.
-        if (!proof || stamp.ctimeNs === initial.ctimeNs || pickerIdentity(path, stamp) !== proof.object ||
-            fingerprint(path) !== proof.digest) throw Error(stale);
-        const checked = identity(path);
-        if (!checked || !sameIdentity(checked, stamp)) throw Error(stale);
+      const entry = {sid, path, scope, identity:stamp, expiresAt:this.now()+lifetime};
+      if (paths.length === 1 && stamp.kind === 'file' && Number(stamp.size) <= MAX_MATERIAL_BYTES) {
+        try {
+          const object = pickerIdentity(path, stamp);
+          const digest = fingerprint(path);
+          if (/^[a-f0-9]{64}$/u.test(digest))
+            this.panelProofs.set(entry, {object, reconcile:{digest, fingerprint}, current});
+        } catch { /* No digest or noncanonical object: use strict identity only. */ }
+        const after = identity(path);
+        if (!after || !sameIdentity(stamp, after)) throw Error(stale);
       }
-      return {sid, path, scope, identity:stamp, expiresAt:this.now()+lifetime};
+      return entry;
     });
-    for (const item of accepted) this.entries.set(key(sid,item.path),item);
+    if (!current() || this.scopeFor(sid, false) !== scope) throw Error('会话已变化，请重新选择附件。');
+    for (const entry of accepted) this.entries.set(key(sid,entry.path),entry);
     if (accepted.length) this.save();
   }
 
@@ -181,9 +176,42 @@ export class DraftAttachmentStore {
   allows(sid: string, path: string) {
     if (!validDraftAttachmentPath(path)) return false;
     const saved = this.entries.get(key(sid,path));
-    if (!saved || !this.current(saved)) return false;
-    const current = identity(path);
-    return !!current && sameIdentity(saved.identity, current);
+    if (!saved) return false;
+    const proof = this.panelProofs.get(saved);
+    if (!proof) {
+      if (!this.current(saved)) return false;
+      const stamp = identity(path);
+      return !!stamp && sameIdentity(saved.identity, stamp);
+    }
+    const reject = () => {
+      if (this.entries.get(key(sid,path)) === saved) {
+        this.entries.delete(key(sid,path));
+        this.save();
+      }
+      return false;
+    };
+    try {
+      if (!this.current(saved) || !proof.current()) return reject();
+      const stamp = identity(path);
+      if (!stamp || !sameFile(saved.identity, stamp) || pickerIdentity(path, stamp) !== proof.object)
+        return reject();
+      if (sameIdentity(saved.identity, stamp)) return true;
+
+      // macOS may finish applying panel access metadata seconds after the
+      // picker returns. Never wait on a timer or renew a grant from its path.
+      const once = proof.reconcile;
+      delete proof.reconcile;
+      if (!once || BigInt(stamp.ctimeNs) <= BigInt(saved.identity.ctimeNs) ||
+          once.fingerprint(path) !== once.digest) return reject();
+      const after = identity(path);
+      if (!after || !sameIdentity(stamp, after) || pickerIdentity(path, after) !== proof.object ||
+          !proof.current() || !this.current(saved) || this.entries.get(key(sid,path)) !== saved) return reject();
+      // Keep the original expiry, scope and path. Both PiHost checks now use
+      // the exact reconciled timestamp, including the check after freezing.
+      saved.identity = after;
+      this.save();
+      return true;
+    } catch { return reject(); }
   }
 
   verify(drafts: Record<string, unknown>): Record<string, string[]> {
