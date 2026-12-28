@@ -22,6 +22,7 @@ const { SessionRolePicker } = await import('../src/pi/renderer/SessionRolePicker
 const { SideChatHistory } = await import('../src/pi/renderer/SideChatHistory');
 const { CapabilitySources } = await import('../src/pi/renderer/CapabilitySources');
 const { ConversationFinder } = await import('../src/pi/renderer/ConversationFinder');
+const { ProductModeSwitch } = await import('../src/pi/renderer/ProductModeSwitch');
 const { WorkspaceSidebar } = await import('../src/pi/renderer/WorkspaceSidebar');
 css.deregister();
 
@@ -90,6 +91,20 @@ test('stale, revoked, assigned, personal and hidden rows cannot be drag sources 
   assert.equal(sessionDrop(chat, chat, true, folder, target), undefined);
   assert.equal(sessionDrop(chat, chat, false, readOrganization({}), target), undefined);
   assert.equal(sessionDrop({ ...chat, section: 'gone' }, chat, false, folder, target), undefined);
+});
+
+test('shared mode buttons keep Personal before Work in native focus order for both active modes', () => {
+  for (const mode of ['personal', 'work'] as const) {
+    const html = renderToStaticMarkup(h(ProductModeSwitch, { mode, pendingDecisions: 2, onChange: noop }));
+    const buttons = html.match(/<button\b[^>]*>.*?<\/button>/g) ?? [];
+    assert.equal(buttons.length, 2);
+    assert.match(buttons[0], /Personal Agent · 待我处理 2/);
+    assert.match(buttons[1], />Work Agent<\/button>/);
+    assert.doesNotMatch(buttons[1], /待我处理/);
+    assert.doesNotMatch(html, /tabindex=|disabled=/i);
+    assert.ok(buttons[0].includes(`aria-pressed="${mode === 'personal'}"`));
+    assert.ok(buttons[1].includes(`aria-pressed="${mode === 'work'}"`));
+  }
 });
 
 test('Work includes draggable ordinary rows only, and the Personal sidebar never exposes them', t => {

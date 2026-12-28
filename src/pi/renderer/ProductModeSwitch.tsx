@@ -2,7 +2,7 @@ import { modeLabels, type ProductMode } from './product-workspace-mode';
 import { Icon } from '../../renderer/Icons';
 import './product-workspace-mode.css';
 
-const order: ProductMode[] = ['work', 'personal'];
+const order: ProductMode[] = ['personal', 'work'];
 
 /**
  * The single shell-level mode entry. Exactly one instance is mounted: in the
