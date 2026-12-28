@@ -144,6 +144,23 @@ test('Work CSV preserves raw quoted line breaks, physical line numbers and total
   assert.equal(summary('a,b\n"bad,3'), undefined);
 });
 
+// Blank lines in a real CSV can make short tables have long physical row numbers.
+const spacedCsv = csv.replace('\r\n', '\r\n'.repeat(9))
+  .replace('\r\n"乙', '\r\n'.repeat(90) + '"乙')
+  .replace('\r\n合计', '\r\n'.repeat(899) + '合计');
+
+test('Work CSV line numbers retain two to four digits and an empty file has no synthetic rows', async () => {
+  const { access, host, request } = work();
+  host.messages = () => [write(totals, spacedCsv)];
+  const result = await access.handle(request(totals));
+  assert.deepEqual(result.rows?.map(row => row.row), [1, 10, 100, 1000]);
+  assert.equal(result.table?.totalRow, 1000);
+  host.messages = () => [write(totals, '')];
+  const empty = await access.handle(request(totals));
+  assert.equal(empty.rows, undefined);
+  assert.equal(empty.table, undefined);
+});
+
 // Optional offline DOM pass. It mounts production components against the same
 // receipt-bound host as above. No app profile, desktop session or server.
 const executablePath = process.env.FRIEND_STYLE_BROWSER;
@@ -250,6 +267,7 @@ if (executablePath) test('Personal opens and resumes the real page, Work reads b
   await snap('cards-narrow');
   await page.locator('.fr-file-ask').first().click();
   assert.deepEqual(await page.evaluate('window.asked'), ['task', report.path, report.version, 'report']);
+  host.messages = () => [messages[0], write(totals, spacedCsv)];
   await page.evaluate('window.showWork()');
   await page.locator('[data-work-file][title="products.pdf"]').click();
   await paper(1).waitFor();
@@ -263,6 +281,13 @@ if (executablePath) test('Personal opens and resumes the real page, Work reads b
   await page.locator('[data-work-file][title="groups.csv"]').click();
   await page.locator('tr[data-total]').waitFor();
   await snap('work-table');
+  const lineNumbers = await page.locator('.aw-file th[scope=row]').evaluateAll(cells => cells.map(cell => {
+    const range = document.createRange();
+    range.selectNodeContents(cell);
+    const lines = new Set(Array.from(range.getClientRects()).filter(r => r.width).map(r => r.top));
+    return [cell.textContent?.trim(), lines.size, cell.scrollWidth <= cell.clientWidth];
+  }));
+  assert.deepEqual(lineNumbers, ['1', '10', '100', '1000'].map(value => [value, 1, true]));
   assert.equal(await page.locator('tr[data-total] td').last().innerText(), '50');
   await button('原始文本').click();
   assert.match(await page.locator('dialog pre').innerText(), /"甲,组",2,20/);

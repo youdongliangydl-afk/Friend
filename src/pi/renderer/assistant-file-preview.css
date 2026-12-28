@@ -105,6 +105,15 @@
 .aw-file .pi-assistant-work-table { margin-bottom: 3px; }
 .aw-file .pi-assistant-work-table :is(td,th) { min-width: 62px; }
 .aw-file .pi-assistant-work-table th[scope=row] { width: 40px; min-width: 40px; text-align: center; }
+/* Keep the physical line number intact even when the total row is bold.
+   Reserve four digits plus padding and allow longer numbers to grow. */
+.aw-file .aw-file-options + .pi-assistant-work-table th[scope=row] {
+  width: 1%;
+  min-width: calc(4ch + 1em + 2px);
+  padding-inline: .5em;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
 .aw-file .pi-assistant-work-table th[scope=col] { color: var(--pi-ink); font-weight: 600; }
 .aw-file .pi-assistant-work-table :is(td,th):nth-child(n+3) { text-align: right; }
 .aw-file .pi-assistant-work-table tr[data-total] > * {
