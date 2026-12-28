@@ -10,12 +10,12 @@
   min-width: 0;
   background: var(--companion-card);
   border: 1px solid var(--companion-edge);
-  border-radius: 12px;
+  border-radius: 10px;
   font-size: 13px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.cm-picker { display: grid; gap: 7px; padding: 8px 12px 11px; }
+.cm-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 8px 12px 10px; }
 .cm-chosen, .cm-picker > :is(header, footer) {
   display: flex;
   flex-wrap: wrap;
@@ -25,7 +25,7 @@
 .cm-chosen, .cm-picker > header { justify-content: space-between; }
 .cm-chosen { padding: 3px 6px 3px 12px; }
 .cm-chosen span { flex: 1 1 150px; max-height: 5em; overflow: auto; }
-.cm-picker strong { font-size: 14px; }
+.cm-picker strong { font-size: 14px; font-weight: 600; }
 .cm-picker p, .cm-picker small {
   display: block;
   margin: 0;
@@ -35,7 +35,7 @@
 }
 .cm-picker p[role="alert"] { color: var(--pi-danger); }
 .cm-picker .cm-scroll {
-  max-height: min(22vh, 210px);
+  max-height: clamp(120px, calc(46vh - 170px), 272px);
   overflow: auto;
   scrollbar-width: thin;
   overscroll-behavior: contain;
@@ -44,16 +44,39 @@
 }
 .cm-picker .cm-kinds {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   margin: 4px 0;
 }
+.cm-picker .cm-kinds > label { align-items: center; padding: 4px 6px; }
+.cm-picker .cm-kinds span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 12px;
+  white-space: nowrap;
+  flex: 1;
+}
+/* Only collapse source scopes. The text preview below must stay readable in full. */
+.cm-picker .cm-kinds small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-picker .cm-kinds label:focus-within small {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cm-picker .cm-kinds input:disabled + span { color: var(--pi-secondary); }
+.cm-picker .cm-scroll > label > span { min-width: 0; }
 .cm-picker label {
   display: flex;
   align-items: flex-start;
   gap: 8px;
   padding: 6px;
-  border-radius: 7px;
+  border-radius: 8px;
 }
 .cm-picker label:not(:has(input:disabled)) { cursor: pointer; }
 .cm-picker label:hover:has(input:enabled), .cm-picker label:has(input:checked) { background: var(--pi-surface); }
-.cm-picker input[type='checkbox'] { flex: none; margin: 3px 0; accent-color: var(--companion-link); }
+.cm-picker input[type='checkbox'] { flex: none; margin: 3px 0; accent-color: var(--pi-action, var(--pi-brand)); }

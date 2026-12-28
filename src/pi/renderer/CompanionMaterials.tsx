@@ -126,7 +126,7 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
             return <label key={kind}>
               <input type="checkbox" aria-label={sourceLabels[kind]} disabled={!grant.enabled || pending}
                 checked={kinds.includes(kind)} onChange={() => setKinds(toggle(kinds, kind))} />
-              <span>{sourceLabels[kind]}<small>{grant.enabled ? grant.scope : '未授权'}</small></span>
+              <span>{sourceLabels[kind]}<small title={grant.enabled ? grant.scope : undefined}>{grant.enabled ? grant.scope : '未授权'}</small></span>
             </label>;
           })}
         </div>
