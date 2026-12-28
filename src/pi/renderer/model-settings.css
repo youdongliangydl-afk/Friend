@@ -217,7 +217,7 @@
   color: var(--pi-brand);
   background: var(--pi-accent);
 }
-.pi-model-settings .pi-settings-tag.is-locked {
+.pi-model-settings .pi-settings-tag.is-unavailable {
   color: var(--pi-warning);
   background: var(--pi-amber);
 }
@@ -283,7 +283,6 @@
 .pi-model-settings .pi-settings-danger {
   color: var(--pi-danger);
 }
-.pi-model-settings .pi-remember-model,
 .pi-model-settings .pi-model-import,
 .pi-model-settings .pi-settings-remove-confirm {
   grid-column: 1 / -1;

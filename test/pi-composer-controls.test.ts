@@ -112,9 +112,13 @@ test('only an actual screenshot source offers retake, never a filename lookalike
   assert.match(renderToStaticMarkup(h(DraftChip, { ...props, source: 'app', retake: noop })), /窗口截图.*重新截取/);
 });
 
-test('opening saved conversations does not ask for an unlock while the model is idle', () => {
+test('restoring a connection keeps the draft visible without a manual step or an error', () => {
   const locked = { ...settings.profiles[0], locked: true };
   const html = compose({}, '', [], { ...settings, profiles: [locked] });
   assert.doesNotMatch(html, /pi-key-status|前往解锁|模型未解锁/);
-  assert.match(compose({}, '', [], { ...settings, profiles: [{ ...locked, unlocking: true }] }), /等待系统解锁/);
+  const pending = compose({}, '保留草稿', [], { ...settings, profiles: [{ ...locked, unlocking: true }] });
+  assert.match(pending, /正在恢复模型连接/);
+  assert.match(pending, /保留草稿/);
+  assert.match(pending, /class="pi-send-button"[^>]*disabled/);
+  assert.doesNotMatch(pending, /解锁|连接不可用|连接失败/);
 });

@@ -55,7 +55,6 @@
 .pi-settings-profile + .pi-settings-profile {
   border-top: 1px solid var(--pi-line);
 }
-.pi-settings-profile > .pi-remember-model,
 .pi-model-import {
   grid-column: 1 / -1;
 }
@@ -97,7 +96,7 @@
   border-radius: 4px;
   padding: 1px 6px;
 }
-.pi-settings-tag.is-locked {
+.pi-settings-tag.is-unavailable {
   color: var(--pi-warning);
   background: var(--pi-amber);
 }

@@ -43,7 +43,10 @@ export function AgentsSettings({
   const choices = model && draft.profileId ? thinkingChoices(model) : [];
   const aliases = readAliases();
   const modelName = (profile: Settings['profiles'][number]) => aliases[aliasKey(profile)] || profile.model;
-  const usable = agentModelAvailable(model) && (!draft.choice || choices.includes(draft.choice));
+  const usable = agentModelAvailable(model) && !model.unlocking && (!draft.choice || choices.includes(draft.choice));
+  const modelHint = model?.unlocking
+    ? '正在恢复模型连接。'
+    : '请在模型设置中添加模型、测试连接或编辑配置。';
   const saveable = !!draft.name.trim() && !!draft.prompt.trim() && (!draft.profileId || usable);
   const ordered = [...agents].sort((left, right) => Number(right.pinned) - Number(left.pinned));
   const bound = roleSessions(sessions, draft.id);
@@ -183,6 +186,7 @@ export function AgentsSettings({
             </button>
           </div>
         )}
+        {!editing && !usable && <p className="pi-settings-hint" role="status">{modelHint}</p>}
         {!editing && notice && (
           <p className="pi-settings-notice" role={notice.error ? 'alert' : 'status'}>
             {notice.text}
@@ -237,18 +241,18 @@ export function AgentsSettings({
                 </option>
               )}
               {settings.profiles.map((profile) => (
-                <option key={profile.id} value={profile.id} disabled={!agentModelAvailable(profile)}>
+                <option key={profile.id} value={profile.id} disabled={!agentModelAvailable(profile) || profile.unlocking}>
                   {modelName(profile)}
                   {settings.profiles.some(
                     (other) => other.id !== profile.id && modelName(other) === modelName(profile),
                   )
                     ? ' · ' + modelProvider(profile)
                     : ''}
-                  {!agentModelAvailable(profile) ? '（不可用）' : ''}
+                  {profile.unlocking ? '（恢复中）' : !agentModelAvailable(profile) ? '（不可用）' : ''}
                 </option>
               ))}
             </select>
-            {!usable && <small className="pi-settings-hint">请在模型设置中配置、测试或解锁可用模型。</small>}
+            {!usable && <small className="pi-settings-hint">{modelHint}</small>}
           </label>
           <label>
             思考模式

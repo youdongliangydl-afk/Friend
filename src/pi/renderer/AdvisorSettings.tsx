@@ -41,9 +41,9 @@ export function SettingsProfileSelect({
         {beta && <span className="pref-beta">Beta</span>}
         <small>{hint}</small>
         {missing && <small className="pref-profile-warning">已选模型配置不存在，请重新选择。</small>}
-        {current?.unlocking && <small className="pref-profile-warning">已选模型解锁中。</small>}
+        {current?.unlocking && <small role="status">正在恢复模型连接。</small>}
         {current?.locked && !current.unlocking && (
-          <small className="pref-profile-warning">已选模型待解锁。</small>
+          <small className="pref-profile-warning">请在模型设置中测试连接或编辑配置。</small>
         )}
       </span>
       <select
@@ -70,7 +70,7 @@ export function SettingsProfileSelect({
             {profiles.some((other) => other.id !== profile.id && name(other) === name(profile))
               ? ' · ' + modelProvider(profile)
               : ''}
-            {profile.unlocking ? '（解锁中）' : profile.locked ? '（待解锁）' : ''}
+            {profile.unlocking ? '（恢复中）' : profile.locked ? '（连接不可用）' : ''}
           </option>
         ))}
       </select>

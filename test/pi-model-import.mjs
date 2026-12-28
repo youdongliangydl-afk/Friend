@@ -18,7 +18,7 @@ try {
     .getByRole('button', { name: '模型', exact: true })
     .click();
   await button('保存到本机').click();
-  await page.getByLabel('启动时解锁此默认模型').check();
+  assert.equal(await page.locator('.pi-model-import input[type=checkbox]').count(), 0);
   await button('测试并设为默认').click();
   await page.getByRole('alert').filter({ hasText: 'HTTP 401' }).waitFor();
   assert.equal((await state()).settings.profiles.length, 1);
@@ -26,7 +26,7 @@ try {
   await eventually(
     async () =>
       (await state()).settings.profiles.some(
-        (p) => p.active && p.id !== 'environment' && p.model === model && p.unlockOnStart && !p.locked,
+        (p) => p.active && p.id !== 'environment' && p.model === model && !p.unlocking && !p.locked,
       ),
     '未保存本机默认模型',
   );

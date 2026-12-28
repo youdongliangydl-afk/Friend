@@ -1477,7 +1477,7 @@ export function Composer({
       {currentProfile?.unlocking && (
         <div className="pi-key-status" role="status">
           <Icon name="shield" size={15} />
-          <span>正在解锁模型，可先查看会话或编辑草稿。</span>
+          <span>正在恢复模型连接，可先查看会话或编辑草稿。</span>
           <button type="button" onClick={onSettings}>模型设置</button>
         </div>
       )}
@@ -2503,7 +2503,7 @@ export function Composer({
         ) : personalMain && !busy && !hasContent && pauseReceipt?.pausedByOwner && pauseReceipt.status === 'stopped' ? (
           <span role="status">「{pauseRequest?.title}」已暂停</span>
         ) : currentProfile?.unlocking ? (
-          <span>等待系统解锁</span>
+          <span>正在恢复模型连接</span>
         ) : tracking ? (
           <span className="pi-tracking" role="status">
             <button

@@ -84,12 +84,6 @@
 .pia-assistant-settings p {
   margin: 10px 8px;
 }
-.pia-assistant-settings .pia-unlock-role {
-  margin: 0 5px 7px;
-  overflow-wrap: anywhere;
-  max-width: 95%;
-  white-space: normal;
-}
 .pia-assistant-settings [role='alert'] {
   color: light-dark(#a42e30, #ffb8ae);
 }

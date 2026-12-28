@@ -66,14 +66,13 @@ try {
     .filter({ has: button('编辑') })
     .getByRole('button', { name: '设为默认' })
     .click();
-  const unlock = page.getByLabel('启动时解锁此默认模型');
-  assert.equal(await unlock.isChecked(), false);
-  await unlock.click();
   await eventually(
-    async () => (await state()).settings.profiles.some((p) => p.active && p.unlockOnStart),
-    '启动解锁未启用',
+    async () => (await state()).settings.profiles.some(
+      p => p.active && p.reasoningEffort === 'max' && !p.locked && !p.unlocking,
+    ),
+    '默认模型未生效',
   );
-  await eventually(() => unlock.isChecked(), '启动解锁开关未反映已保存的设置');
+  assert.equal(await page.locator('.pi-model-profile .pi-remember-model').count(), 0);
   await nav('个性化');
   await page.getByLabel(/自定义指令/).fill('按条列出简短结论。');
   await page.getByLabel(/关于你/).fill('本机测试用户-062');

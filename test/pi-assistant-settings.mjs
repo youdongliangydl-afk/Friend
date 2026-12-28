@@ -305,22 +305,14 @@ try {
   assert.equal(await sel('模型模式').inputValue(), 'custom');
   assert.equal(await sw(collapse).getAttribute('aria-checked'), 'false');
   assert.equal(await sw(tasksToggle).getAttribute('aria-checked'), 'false');
+  await eventually(async () => {
+    const { profiles } = (await state()).settings;
+    return [work.id, plan.id].every(id => profiles.some(p => p.id === id && !p.locked && !p.unlocking));
+  }, '重启后助理和任务模型未自动恢复');
+  assert.equal((await owner()).profileId, plan.id);
+  assert.equal((await owner()).thinkingChoice, 'high');
+  assert.equal(await page.locator('.pia-unlock-role').count(), 0);
   await shot('08-restarted');
-  await assert.rejects(
-    act({ type: 'assignmentModel', id: aid, binding: { profileId: work.id, model: work.model } }),
-    /解锁/,
-  );
-  await b('解锁任务模型 · Friend-Worker').click();
-  await eventually(
-    async () => !(await state()).settings.profiles.find((p) => p.id === work.id).locked,
-    '独立解锁任务模型失败',
-  );
-  assert.equal((await state()).settings.profiles.find((p) => p.id === plan.id).locked, true);
-  await b('解锁助理模型 · Friend-Planner').click();
-  await eventually(
-    async () => !(await state()).settings.profiles.find((p) => p.id === plan.id).locked,
-    '独立解锁助理模型失败',
-  );
   await assert.rejects(act({ type: 'assignmentModel', id: initial.id, binding: null }), /助理已变化/);
   await act({ type: 'model', op: 'remove', profileId: work.id });
   await assert.rejects(

@@ -203,7 +203,6 @@ export function ModelSettings({
   const [rowTestingId, setRowTestingId] = useState<string>();
   const [detailOpen, setDetailOpen] = useState<string>();
   const [importing, setImporting] = useState(false);
-  const [restore, setRestore] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const formRef = useRef<HTMLFormElement>(null);
   const formId = useId();
@@ -216,7 +215,7 @@ export function ModelSettings({
           profile.model,
           displayName(profile, aliases),
           profile.active ? '默认模型' : '',
-          isRecentFailure(profile) ? '检测失败' : '',
+          profile.unlocking ? '正在恢复连接' : profile.locked ? '连接不可用' : isRecentFailure(profile) ? '检测失败' : '',
           providerLabel(profile),
           providerOf(profile),
           profile.baseUrl,
@@ -347,7 +346,8 @@ export function ModelSettings({
     form.api === apiOf(profile);
   const keepKey = matchesConnection(editor?.profile);
   const canReuse =
-    !!editor?.sibling && editor.sibling.id !== 'environment' && matchesConnection(editor.sibling);
+    !!editor?.sibling && !editor.sibling.locked && !editor.sibling.unlocking &&
+    editor.sibling.id !== 'environment' && matchesConnection(editor.sibling);
   const reuseKey = canReuse && reuse;
   const modeOptions =
     form.api === 'openai-completions' ? thinkingModes : (['default', 'reasoning-effort'] as const);
@@ -431,7 +431,7 @@ export function ModelSettings({
     });
   }
 
-  function modelAction(op: 'test' | 'select' | 'unlock' | 'remove', profile: Profile) {
+  function modelAction(op: 'select' | 'remove', profile: Profile) {
     void perform({ type: 'model', op, profileId: profile.id }, () => {
       if (op === 'remove') {
         setConfirmRemove(undefined);
@@ -493,7 +493,7 @@ export function ModelSettings({
           <h2>模型供应商</h2>
           <p>
             默认模型：{active ? displayName(active, aliases) : '尚未配置'}
-            {active?.unlocking ? ' · 解锁中' : active?.locked ? ' · 待解锁' : ''}
+            {active?.unlocking ? ' · 正在恢复连接' : active?.locked ? ' · 连接不可用' : ''}
           </p>
         </div>
         <button className="pi-button" onClick={() => openModel()} disabled={busy || editor !== null}>
@@ -573,7 +573,7 @@ export function ModelSettings({
               </button>
             )}
           </label>
-          <p>开关控制模型菜单显示。默认、环境及当前绑定型号始终可用。</p>
+          <p>开关控制模型菜单显示。默认、环境及当前绑定型号始终显示。</p>
         </div>
       )}
       {presentationError && (
@@ -597,7 +597,7 @@ export function ModelSettings({
         const shown = profiles.filter((profile) => matching.has(profile.id));
         if (!shown.length) return null;
         const first = profiles[0];
-        const sibling = profiles.find((profile) => profile.id !== 'environment') ?? first;
+        const sibling = profiles.find((profile) => profile.id !== 'environment' && !profile.locked && !profile.unlocking) ?? first;
         const expanded = !(needle ? searchCollapsed : collapsed).includes(key);
         const sortable = !query && profiles.length > 1;
         const dragIndex =
@@ -756,36 +756,37 @@ export function ModelSettings({
                       </div>
                       <div className="pi-settings-profile-status">
                         {profile.active && <span className="pi-settings-tag">默认</span>}
-                        {profile.locked && (
-                          <span className="pi-settings-tag is-locked">
-                            {profile.unlocking ? '等待系统解锁' : '待解锁'}
-                          </span>
+                        {profile.unlocking ? (
+                          <span className="pi-settings-tag" role="status">正在恢复连接</span>
+                        ) : profile.locked && (
+                          <span className="pi-settings-tag is-unavailable">连接不可用</span>
                         )}
-                        {testStatus === 'passed' && (
+                        {!profile.unlocking && !profile.locked && testStatus === 'passed' && (
                           <span className="pi-model-test-status is-history">历史连接测试成功</span>
                         )}
-                        {testStatus === 'failed' && (
+                        {!profile.unlocking && !profile.locked && testStatus === 'failed' && (
                           <span className="pi-model-test-status is-failed" title={legacyReason || undefined}>
                             测试失败
                           </span>
                         )}
-                        {testStatus === 'untested' && <span>未测试</span>}
+                        {!profile.unlocking && !profile.locked && testStatus === 'untested' && <span>未测试</span>}
                         {profile.id === 'environment' && <span>环境变量</span>}
                         {rowTesting && <span className="pi-model-probe-running">正在测试…</span>}
                       </div>
                     </div>
-                    {testStatus === 'failed' && (
+                    {!profile.unlocking && profile.locked ? (
+                      <p className="pi-settings-notice is-error" role="alert">
+                        请点击「测试连接」重试。若仍不可用，{profile.id === 'environment'
+                          ? '请检查环境中的模型配置。'
+                          : '请点击「编辑」检查服务地址和 API Key。'}
+                      </p>
+                    ) : !profile.unlocking && testStatus === 'failed' && (
                       <p className="pi-settings-notice is-error" role="alert">
                         {legacyReason || '连接测试失败。'}{' '}
                         请按提示检查相关配置、账户或网络／代理，修正后点击「测试连接」重试。
                       </p>
                     )}
                     <div className="pi-settings-profile-actions">
-                      {profile.locked && !profile.unlocking && (
-                        <button onClick={() => modelAction('unlock', profile)} disabled={busy}>
-                          解锁
-                        </button>
-                      )}
                       <button
                         aria-label="测试连接"
                         onClick={() => void testRow(profile)}
@@ -794,7 +795,7 @@ export function ModelSettings({
                         {rowTestingId === profile.id ? '测试中…' : '测试连接'}
                       </button>
                       {!profile.active && (
-                        <button onClick={() => modelAction('select', profile)} disabled={busy}>
+                        <button onClick={() => modelAction('select', profile)} disabled={busy || profile.locked || profile.unlocking}>
                           设为默认
                         </button>
                       )}
@@ -811,7 +812,7 @@ export function ModelSettings({
                       )}
                       {profile.id !== 'environment' && (
                         <>
-                          <button onClick={() => openModel(profile)} disabled={busy || editor !== null}>
+                          <button onClick={() => openModel(profile)} disabled={busy || profile.unlocking || editor !== null}>
                             编辑
                           </button>
                           <button
@@ -960,36 +961,9 @@ export function ModelSettings({
                         </div>
                       </dl>
                     )}
-                    {profile.active && profile.id !== 'environment' && (
-                      <label className="pi-remember-model">
-                        <input
-                          type="checkbox"
-                          checked={!!profile.unlockOnStart}
-                          disabled={busy || (profile.locked && !profile.unlockOnStart)}
-                          onChange={(event) =>
-                            void perform({
-                              type: 'model',
-                              op: 'unlockOnStart',
-                              profileId: profile.id,
-                              unlockOnStart: event.target.checked,
-                            })
-                          }
-                        />
-                        启动时解锁此默认模型
-                      </label>
-                    )}
                     {profile.id === 'environment' && canImport && importing && (
                       <div className="pi-model-import">
                         <p>测试当前环境模型，成功后将密钥加密保存在本机，并将它设为默认模型。</p>
-                        <label className="pi-remember-model">
-                          <input
-                            type="checkbox"
-                            checked={restore}
-                            disabled={busy}
-                            onChange={(event) => setRestore(event.target.checked)}
-                          />
-                          启动时解锁此默认模型
-                        </label>
                         <div className="pi-settings-form-actions">
                           <button className="pi-button" disabled={busy} onClick={() => setImporting(false)}>
                             取消
@@ -1002,7 +976,6 @@ export function ModelSettings({
                                 {
                                   type: 'model',
                                   op: 'importEnvironment',
-                                  unlockOnStart: restore,
                                 },
                                 () => setImporting(false),
                               )

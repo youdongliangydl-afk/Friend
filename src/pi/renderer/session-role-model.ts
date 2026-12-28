@@ -19,7 +19,7 @@ export function sessionStatusLabel(session: Session): string {
 export function agentUsable(settings: Settings, agent: AgentProfile): boolean {
   return settings.profiles.some(
     (profile) =>
-      agentModelAvailable(profile) &&
+      agentModelAvailable(profile) && !profile.unlocking &&
       (agent.profileId ? profile.id === agent.profileId : profile.active) &&
       (!agent.choice || thinkingChoices(profile).includes(agent.choice)),
   );

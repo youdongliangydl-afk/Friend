@@ -117,7 +117,7 @@ export const searchableFields: SearchResult[] = [
   { section: '实验室', label: '下一步卡片', terms: '建议 推荐' },
   { section: '实验室', label: '下一句建议', terms: '建议 推荐' },
   { section: '顾问', label: '启用顾问', anchor: '顾问', terms: '顾问开关 Beta advisor 顾问与默认模型' },
-  { section: '顾问', label: '默认顾问模型', terms: '顾问与默认模型 无 配置 待解锁 缺失 新建普通对话' },
+  { section: '顾问', label: '默认顾问模型', terms: '顾问与默认模型 无 配置 连接不可用 缺失 新建普通对话' },
   {
     section: '顾问',
     label: '顾问介入方式',
@@ -185,7 +185,7 @@ export const searchableFields: SearchResult[] = [
   {
     section: '模型',
     label: '模型供应商',
-    terms: '接口地址 推理 思考模式 密钥 解锁 API Key 测试连接 模型连通性 协议 上下文 tokens',
+    terms: '接口地址 推理 思考模式 密钥 恢复连接 API Key 测试连接 模型连通性 协议 上下文 tokens',
   },
 ];
 

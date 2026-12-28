@@ -441,7 +441,7 @@ function ModelList({
                   >
                     <span className="pmp-tick">{chosen && <Icon name="check" size={17} />}</span>
                     <span className="pi-model-option-label">{displayName(profile, aliases)}</span>
-                    {profile.locked || profile.unlocking ? <small>待解锁</small> : null}
+                    {profile.unlocking ? <small>恢复中</small> : profile.locked ? <small>连接不可用</small> : null}
                     {expandable && <Chevron />}
                   </button>
                 );
@@ -508,7 +508,8 @@ function PickerPanel({
   const reviewStale = !!advisor?.stale ||
     !!(advisor?.choice && review && !thinkingChoices(review).includes(advisor.choice));
   const reviewName = !advisor?.id ? '' : !review || reviewStale ? '配置已变更，请重选'
-    : review.locked || review.unlocking ? '待解锁'
+    : review.unlocking ? '正在恢复连接'
+    : review.locked ? '连接不可用，请检查模型设置'
     : displayName(review, aliases, true) + ' ' + levelLabel(review, advisor.choice);
   useEffect(() => {
     if (mode === 'advisor' && !advisor) setMode('quick');
@@ -784,7 +785,14 @@ function PickerPanel({
             />
           )}
           {followed && <p className="pmp-hint">新任务会跟随默认模型和思考设置。选定具体型号可单独调整。</p>}
-          {current?.locked && <p className="pmp-hint">请先解锁当前模型，或选择其他型号。</p>}
+          {current?.unlocking ? (
+            <p className="pmp-hint" role="status">正在恢复模型连接。</p>
+          ) : current?.locked && (
+            <>
+              <p className="pmp-hint">连接不可用。请测试连接、编辑配置或选择其他型号。</p>
+              <button type="button" className="pmp-link" onClick={action}>模型设置</button>
+            </>
+          )}
           {disabled && <p className="pmp-hint">当前操作结束后可以切换。</p>}
           {advisor && (
             <div className="pmp-review">

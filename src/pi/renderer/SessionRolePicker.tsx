@@ -75,16 +75,21 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
       >
         <optgroup label="会话角色　　下一轮生效">
           <option value="" disabled={!!current && !canRestore} data-role="general"
-            data-description={current && !canRestore ? '请先配置或解锁默认模型' : '处理日常问答和综合任务'}>
+            data-description={current && !canRestore
+              ? defaultModel?.unlocking ? '正在恢复默认模型连接' : '请在模型设置中测试连接或编辑默认模型'
+              : '处理日常问答和综合任务'}>
             {current ? '恢复通用助理' : '通用助理'}
           </option>
           {agents.map((agent) => {
             const usable = agentUsable(settings, agent);
+            const recovering = (agent.profileId
+              ? settings.profiles.find(profile => profile.id === agent.profileId)
+              : defaultModel)?.unlocking;
             const { title, description } = roleDetails(agent);
             return (
               <option key={agent.id} value={agent.id} disabled={!usable}
                 data-role={agent.id} data-description={description} aria-label={title + '，' + description}>
-                {title}{usable ? '' : '（不可用）'}
+                {title}{recovering ? '（恢复中）' : usable ? '' : '（不可用）'}
               </option>
             );
           })}

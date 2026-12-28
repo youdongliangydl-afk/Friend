@@ -59,9 +59,9 @@ export function AssistantSettings({
   const busy = !!owner.quota || ['starting', 'running', 'waiting'].includes(owner.status);
   const needsAttention =
     !profile ||
-    profile.locked ||
+    (profile.locked && !profile.unlocking) ||
     (!!owner.model && owner.model !== profile.model) ||
-    (separate && (!selected || selected.locked || (model && selected.model !== model.model)));
+    (separate && (!selected || (selected.locked && !selected.unlocking) || (model && selected.model !== model.model)));
   function apply(action: Action) {
     if (saving) return;
     setSaving(true);
@@ -119,7 +119,7 @@ export function AssistantSettings({
             <option value="shared">统一模型</option>
             <option
               value="custom"
-              disabled={!profile || profile.locked || (!!owner.model && profile.model !== owner.model)}
+              disabled={!profile || profile.locked || profile.unlocking || (!!owner.model && profile.model !== owner.model)}
             >
               自定义
             </option>
@@ -152,21 +152,12 @@ export function AssistantSettings({
         )}
       </div>
       {busy && <p>{owner.quota ? '取消自动继续或等待恢复后可以切换模型。' : '当前操作结束后可以切换模型。'}</p>}
-      {needsAttention && <p role="status">请在「管理模型」中添加或解锁所需型号，已变更的型号请重新选择。</p>}
-      {profiles
-        .filter((p) => p.locked && (p.id === profile?.id || p.id === selected?.id))
-        .map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className="pi-button pia-unlock-role"
-            disabled={saving || p.unlocking}
-            onClick={() => apply({ type: 'model', op: 'unlock', profileId: p.id })}
-          >
-            {p.unlocking ? '正在解锁' : '解锁'}
-            {p.id === profile?.id ? '助理' : '任务'}模型 · {p.model}
-          </button>
-        ))}
+      {(profile?.unlocking || selected?.unlocking) && (
+        <p role="status">正在恢复{profile?.unlocking && selected?.unlocking ? '助理和任务' : profile?.unlocking ? '助理' : '任务'}模型连接。</p>
+      )}
+      {needsAttention && (
+        <p role="status">请在「管理模型」中添加模型、测试连接或编辑配置。型号已变更时请重新选择。</p>
+      )}
       {warning && <p role="alert">{warning}</p>}
       <div className="pia-setting-heading">
         <h3>布局</h3>

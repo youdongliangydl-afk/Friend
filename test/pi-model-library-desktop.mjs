@@ -257,10 +257,13 @@ try {
   await button('关闭助理设置').click();
   proof.checks.push('助理模型与任务模型选择器尊重本机菜单偏好');
 
-  // Enable the fixture's existing startup unlock setting to bypass the normal connection gate on restart.
-  await act({ type: 'model', op: 'unlockOnStart', profileId: primaryId, unlockOnStart: true });
   await client.closeWindow();
   await launch();
+  await eventually(async () => {
+    const { profiles } = (await state()).settings;
+    return [customId, peerId, primaryId].every(id =>
+      profiles.some(profile => profile.id === id && !profile.locked && !profile.unlocking));
+  }, '重启后没有自动恢复已保存的模型');
   await settings();
   assert.deepEqual(await groupOrder(customId), sortedOrder);
   assert.equal(await visibility(customId).isChecked(), false);
