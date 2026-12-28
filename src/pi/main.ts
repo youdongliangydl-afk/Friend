@@ -693,9 +693,10 @@ async function act(
       const session = host.catalog.sessions.get(id);
       if (!session) throw Error('找不到会话');
       const from = a.from;
+      const requestedWorkspace = a.workspace;
       // The renderer's view must describe the workspace that is actually recorded.
       if (session.workspace !== from) throw Error('会话项目已变化，请刷新后重试');
-      if (a.workspace !== null && typeof a.workspace !== 'string') throw Error('请重新选择项目文件夹。');
+      if (requestedWorkspace !== null && typeof requestedWorkspace !== 'string') throw Error('请重新选择项目文件夹。');
       if (a.retainSource !== undefined && a.retainSource !== true) throw Error('无效的项目移动请求。');
       const retainSource = a.retainSource === true;
       const fromIdentity = directoryIdentity(from);
@@ -706,7 +707,7 @@ async function act(
       let createdIdentity: DirectoryIdentity | undefined;
       const validate = () => {
         const current = host.catalog.get(id);
-        if (retainSource) assertTransferPair(current, a.workspace, host.catalog.sessions.values(), root);
+        if (retainSource) assertTransferPair(current, requestedWorkspace, host.catalog.sessions.values(), root);
         if (current.workspace !== from || !sameDirectory(from, fromIdentity))
           throw Error('会话项目已变化，请刷新后重试');
         if (
@@ -740,10 +741,10 @@ async function act(
       let keep = false;
       try {
         validate();
-        if (a.workspace !== null) {
+        if (requestedWorkspace !== null) {
           // Same trusted canonical/known-project gate as handoff; never accept an
           // alias, the current workspace, or anything inside the data directory.
-          target = handoffTarget(a.workspace, from);
+          target = handoffTarget(requestedWorkspace, from);
           if (target === from) throw Error('会话已在该项目中，无需切换');
           if (target === root || target.startsWith(root + '/')) throw Error('请重新选择项目文件夹。');
           temporary = false;
