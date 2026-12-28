@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { createElement as h } from 'react';
@@ -11,7 +12,7 @@ const styles = registerHooks({
     return next(url, context);
   },
 });
-const { ModelEditor, modelErrorField, modelLimitIssue } =
+const { ModelEditor, applyModelTemplate, modelErrorField, modelLimitIssue } =
   await import('../src/pi/renderer/ModelSettings').finally(() => styles.deregister());
 
 const profile: Profile = {
@@ -44,7 +45,7 @@ test('the editor starts with one connection form, a live summary and collapsed a
 
 test('adding a provider, adding a sibling and editing do not share a plaintext credential', () => {
   const fresh = editor({});
-  assert.match(fresh, /添加供应商及首个模型.*选择供应商.*供应商标识/);
+  assert.match(fresh, /添加供应商及首个模型.*供应商标识.*选择供应商/);
   assert.match(fresh, /type="password" required=""/);
   const sibling = editor({ sibling: profile });
   assert.match(sibling, /添加模型.*使用此地址已保存的 API Key/);
@@ -59,6 +60,8 @@ test('adding a provider, adding a sibling and editing do not share a plaintext c
 test('the tier grid distinguishes selectable, selected and mandatory default values without adding protocol tiers', () => {
   const html = editor({ profile });
   assert.equal(html.match(/class="me-level"/g)?.length, 9);
+  assert.equal(html.match(/data-default="true"/g)?.length, 1);
+  assert.match(html, /class="me-level" data-default="true"><input[^>]*aria-label="max"/);
   assert.match(html, /aria-label="max"[^>]*disabled=""[^>]*checked="".*?>默认</);
   assert.match(html, /aria-label="persistent"[^>]*checked=""/);
   assert.doesNotMatch(html, /aria-label="minimal"[^>]*checked/);
@@ -74,6 +77,7 @@ test('advanced errors identify their editable field and leave the user draft int
   assert.equal(modelLimitIssue('4096', '4096')?.field, 'maxOutputTokens');
   assert.equal(modelLimitIssue('4096', '4095'), undefined);
   for (const [message, field] of [
+    ['供应商标识无效', 'provider'],
     ['自定义请求头名称无效', 'headersText'], ['请输入有效的推理档位', 'reasoningEffort'],
     ['模型地址与接口协议不匹配', 'baseUrl'], ['API Key 无效', 'apiKey'],
   ]) {
@@ -86,4 +90,62 @@ test('advanced errors identify their editable field and leave the user draft int
   }
   assert.equal(modelErrorField('服务器暂时不可用'), undefined);
   assert.match(editor({ profile }, undefined, true), /type="submit" disabled=""/);
+});
+
+test('both free entry and native provider presets are available in all three editor modes', () => {
+  for (const input of [{}, { profile }, { sibling: profile }]) {
+    const html = editor(input);
+    const field = html.match(/<input[^>]*name="provider"[^>]*>/)?.[0];
+    assert.ok(field && field.includes('aria-label="供应商标识"') && field.includes('placeholder="供应商"'));
+    assert.match(html, /<select class="me-presets".*value="google".*Google Gemini.*<select aria-label="API 协议"/);
+    assert.match(html, /name="api".*value="google-generative-ai"/);
+  }
+  assert.match(editor({ profile }), /name="provider"[^>]*value="sample"/);
+  assert.match(editor({ profile: { ...profile, provider: 'anthropic', api: 'anthropic-messages',
+    baseUrl: 'https://api.anthropic.com/' } }), /value="anthropic" selected=""/);
+});
+
+test('changing a provider discards secrets and protocol overrides but keeps model limits', () => {
+  const draft: Parameters<typeof applyModelTemplate>[0] = {
+    provider: 'custom', api: 'openai-completions', baseUrl: 'https://example.invalid/v1', model: 'existing',
+    apiKey: 'temporary', headersText: 'X-Demo: sample', maxOutputTokens: '3000', contextWindow: '50000',
+    supportsImages: false, thinkingMode: 'reasoning-effort', reasoningEffort: 'high',
+    reasoningEffortLevels: ['high'], customEffort: 'draft', outputTokenField: 'max_tokens', timeoutMs: '9000',
+  };
+  const changed = applyModelTemplate(draft, 'google');
+  assert.equal(changed.provider, 'google');
+  assert.equal(changed.api, 'google-generative-ai');
+  assert.equal(changed.baseUrl, 'https://generativelanguage.googleapis.com/v1beta');
+  assert.equal(changed.apiKey, '');
+  assert.equal(changed.headersText, '');
+  assert.equal(changed.thinkingMode, 'default');
+  assert.equal(changed.reasoningEffortLevels, undefined);
+  assert.equal(changed.reasoningEffort, '');
+  assert.equal(changed.outputTokenField, '');
+  assert.equal(changed.customEffort, '');
+  assert.equal(changed.model, draft.model);
+  assert.equal(changed.contextWindow, draft.contextWindow);
+  assert.equal(changed.supportsImages, false);
+  const manual = applyModelTemplate(changed, '');
+  assert.equal(manual.provider, '');
+  assert.equal(manual.baseUrl, '');
+  assert.equal(draft.provider, 'custom');
+});
+
+test('model actions sit outside the scrollable fields in their own grid row', () => {
+  const html = editor({ profile });
+  let depth = 0;
+  const rows = [];
+  for (const [tag, close] of html.matchAll(/<(\/?)div\b[^>]*>/g)) {
+    if (close) depth--;
+    else if (depth++ === 0) rows.push(tag.match(/class="([^"]*)"/)?.[1]);
+  }
+  assert.deepEqual(rows, ['me-scroll', 'me-footer']);
+  assert.match(html, /me-scroll.*me-connection.*pi-model-advanced-toggle.*pi-model-advanced-fields.*headersText.*me-footer.*保存模型/);
+  const css = readFileSync(new URL('../src/pi/renderer/model-editor.css', import.meta.url), 'utf8');
+  assert.match(css, /grid-template: minmax\(0, 1fr\) auto/);
+  assert.match(css, /\.me-scroll\s*{[^}]*overflow: auto/);
+  assert.doesNotMatch(css, /position:\s*(?:fixed|sticky)/);
+  assert.match(css, /@container \(max-width: 480px\)[\s\S]*pi-model-effort-options { grid-template-columns: repeat\(2/);
+  assert.match(css, /@container \(max-width: 315px\)[\s\S]*pi-model-effort-options { grid-template-columns: minmax\(0, 1fr\)/);
 });

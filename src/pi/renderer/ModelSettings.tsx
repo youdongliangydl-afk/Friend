@@ -925,6 +925,25 @@ export function modelLimitIssue(contextWindow: string, maxOutputTokens: string):
   }
 }
 
+// A template supplies a new connection, never credentials or headers from the previous one.
+export function applyModelTemplate(previous: Form, id: string): Form {
+  const preset = providerTemplates.find((item) => item.provider === id);
+  const empty = asForm();
+  return {
+    ...previous,
+    provider: preset?.provider ?? '',
+    baseUrl: preset?.baseUrl ?? '',
+    api: preset?.api ?? empty.api,
+    apiKey: '',
+    headersText: '',
+    thinkingMode: empty.thinkingMode,
+    reasoningEffort: '',
+    reasoningEffortLevels: undefined,
+    customEffort: '',
+    outputTokenField: '',
+  };
+}
+
 export function ModelEditor({
   editor, busy, perform, closeModel, notice, setNotice,
 }: {
@@ -936,7 +955,10 @@ export function ModelEditor({
   setNotice: (notice?: Notice) => void;
 }) {
   const [form, setForm] = useState(() => asForm(editor.profile, editor.sibling));
-  const [template, setTemplate] = useState('');
+  const template = providerTemplates.find((item) =>
+    item.provider === form.provider && item.api === form.api &&
+    normalizeAddress(item.baseUrl) === normalizeAddress(form.baseUrl),
+  )?.provider ?? '';
   const [advanced, setAdvanced] = useState(false);
   const [reuse, setReuse] = useState(!!editor.sibling && editor.sibling.id !== 'environment');
   const [discovered, setDiscovered] = useState<string[]>([]);
@@ -972,19 +994,14 @@ export function ModelEditor({
       ...(identityChanged && { apiKey: '' }),
     }));
     if (identityChanged) {
-      setTemplate('');
       setReuse(false);
     }
     if (['provider', 'baseUrl', 'api', 'apiKey'].includes(key)) setDiscovered([]);
   }
 
   function selectTemplate(id: string) {
-    const preset = providerTemplates.find((item) => item.provider === id);
-    setTemplate(id);
-    const empty = asForm();
-    setForm(
-      preset ? { ...empty, provider: preset.provider, baseUrl: preset.baseUrl, api: preset.api } : empty,
-    );
+    setForm((previous) => applyModelTemplate(previous, id));
+    if (!id) formRef.current?.querySelector<HTMLInputElement>('[name="provider"]')?.focus();
     setReuse(false);
     setDiscovered([]);
     setNotice(undefined);
@@ -1088,7 +1105,7 @@ export function ModelEditor({
   }
 
   return (
-    <section className="pi-settings-section pi-model-settings" aria-label="模型" aria-busy={busy}>
+    <section className="pi-settings-section pi-model-settings pi-model-editing" aria-label="模型" aria-busy={busy}>
       <form
         className="pi-settings-form pi-model-form"
         ref={formRef}
@@ -1097,180 +1114,172 @@ export function ModelEditor({
         noValidate
         aria-labelledby={`${formId}-title`}
       >
-        <div className="me-heading">
-          <h3 id={`${formId}-title`} tabIndex={-1}>
-            {editor.profile ? '编辑模型' : editor.sibling ? '添加模型' : '添加供应商及首个模型'}
-          </h3>
-          {editor.profile && <span title={editor.profile.model}>{editor.profile.model}</span>}
-        </div>
-        <div className="me-connection" role="group" aria-label="基本连接">
-          <div className="me-provider-row">
-            {!editor.profile && !editor.sibling && (
-              <label>
-                选择供应商
+        <div className="me-scroll">
+          <div className="me-connection">
+            <h3 id={`${formId}-title`} tabIndex={-1}>
+              {editor.profile ? '编辑模型' : editor.sibling ? '添加模型' : '添加供应商及首个模型'}
+            </h3>
+            <div className="me-provider-row" role="group" aria-label="基本连接">
+              <div className="me-provider">
+                <input
+                  aria-label="供应商标识"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={64}
+                  pattern="[a-z0-9][a-z0-9._\-]{0,63}"
+                  name="provider" aria-invalid={problem === 'provider' || undefined}
+                  value={form.provider}
+                  disabled={busy}
+                  title="供应商标识可自由填写。留空使用 openai-compatible，可使用小写字母、数字、点、下划线和连字符。"
+                  placeholder="供应商"
+                  onChange={(event) => setField('provider', event.target.value)}
+                />
                 <select
+                  className="me-presets"
+                  aria-label={editor.profile || editor.sibling ? '切换供应商' : '选择供应商'}
+                  title="使用供应商预设地址和协议，清空原密钥输入与自定义请求头"
                   value={template}
                   disabled={busy}
                   onChange={(event) => selectTemplate(event.target.value)}
                 >
                   <option value="">自定义</option>
                   {providerTemplates.map((item) => (
-                    <option key={item.provider} value={item.provider}>
-                      {item.label}
+                    <option key={item.provider} value={item.provider}>{item.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="me-protocol">
+                <select
+                  aria-label="API 协议" title="接口协议"
+                  name="api" aria-invalid={problem === 'api' || undefined}
+                  value={form.api}
+                  disabled={busy}
+                  onChange={(event) => {
+                    const api = event.target.value as ModelApi;
+                    setForm((previous) => ({
+                      ...previous,
+                      api,
+                      apiKey: '',
+                      thinkingMode: 'default',
+                      reasoningEffort: '',
+                      reasoningEffortLevels: undefined,
+                      customEffort: '',
+                      outputTokenField: '',
+                    }));
+                    setReuse(false);
+                    setDiscovered([]);
+                  }}
+                >
+                  {(Object.keys(apiLabels) as ModelApi[]).map((api) => (
+                    <option key={api} value={api}>
+                      {apiLabels[api]}
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+            <label className="me-line">
+              服务地址
+              <input
+                required
+                type="url"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={2048}
+                disabled={busy}
+                name="baseUrl" aria-invalid={problem === 'baseUrl' || undefined}
+                value={form.baseUrl}
+                placeholder="填写服务地址"
+                onChange={(event) => setField('baseUrl', event.target.value)}
+              />
+            </label>
+            {canReuse && (
+              <label className="pi-model-toggle">
+                <input
+                  type="checkbox"
+                  checked={reuse}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setReuse(event.target.checked);
+                    setDiscovered([]);
+                  }}
+                />
+                使用此地址已保存的 API Key
               </label>
             )}
-            <label>
-              供应商标识
-              <input
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={64}
-                pattern="[a-z0-9][a-z0-9._\-]{0,63}"
-                name="provider" aria-invalid={problem === 'provider' || undefined}
-                value={form.provider}
-                disabled={busy}
-                title="留空使用 openai-compatible。可使用小写字母、数字、点、下划线和连字符"
-                placeholder="openai-compatible"
-                onChange={(event) => setField('provider', event.target.value)}
-              />
-            </label>
-            <label>
-              API 协议
-              <select
-                name="api" aria-invalid={problem === 'api' || undefined}
-                value={form.api}
-                disabled={busy}
-                onChange={(event) => {
-                  const api = event.target.value as ModelApi;
-                  setForm((previous) => ({
-                    ...previous,
-                    api,
-                    apiKey: '',
-                    thinkingMode: 'default',
-                    reasoningEffort: '',
-                    reasoningEffortLevels: undefined,
-                    customEffort: '',
-                    outputTokenField: '',
-                  }));
-                  setTemplate('');
-                  setReuse(false);
-                  setDiscovered([]);
-                }}
-              >
-                {(Object.keys(apiLabels) as ModelApi[]).map((api) => (
-                  <option key={api} value={api}>
-                    {apiLabels[api]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label className="me-line">
-            服务地址
-            <input
-              required
-              type="url"
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={2048}
-              disabled={busy}
-              name="baseUrl" aria-invalid={problem === 'baseUrl' || undefined}
-              value={form.baseUrl}
-              placeholder="https://api.example.com/v1"
-              onChange={(event) => setField('baseUrl', event.target.value)}
-            />
-          </label>
-          {canReuse && (
-            <label className="pi-model-toggle">
-              <input
-                type="checkbox"
-                checked={reuse}
-                disabled={busy}
-                onChange={(event) => {
-                  setReuse(event.target.checked);
-                  setDiscovered([]);
-                }}
-              />
-              使用此地址已保存的 API Key
-            </label>
-          )}
-          {!reuseKey && (
-            <label className="me-line">
-              API Key
-              <input
-                type="password"
-                required={!keepKey}
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={8192}
-                name="apiKey" aria-invalid={problem === 'apiKey' || undefined}
-                value={form.apiKey}
-                disabled={busy}
-                placeholder={keepKey ? '留空以保留原密钥' : '粘贴服务商提供的密钥'}
-                onChange={(event) => setField('apiKey', event.target.value)}
-              />
-            </label>
-          )}
-          <div className="pi-model-id-field me-line">
-            <label htmlFor={`${formId}-model`}>型号 ID</label>
-            <div>
-              <input
-                id={`${formId}-model`}
-                list={discovered.length ? `${formId}-options` : undefined}
-                required
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={256}
-                name="model" aria-invalid={problem === 'model' || undefined}
-                value={form.model}
-                disabled={busy}
-                placeholder="填写服务商提供的模型名或接入点 ID"
-                onChange={(event) => setField('model', event.target.value)}
-              />
-              <button
-                type="button"
-                className="pi-button"
-                disabled={busy || !form.baseUrl.trim() || (!form.apiKey.trim() && !keepKey && !reuseKey)}
-                onClick={listModels}
-              >
-                {discovered.length ? '重新获取' : '获取模型'}
-              </button>
+            {!reuseKey && (
+              <label className="me-line">
+                API Key
+                <input
+                  type="password"
+                  required={!keepKey}
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={8192}
+                  name="apiKey" aria-invalid={problem === 'apiKey' || undefined}
+                  value={form.apiKey}
+                  disabled={busy}
+                  placeholder={keepKey ? '留空以保留原密钥' : '粘贴服务商提供的密钥'}
+                  onChange={(event) => setField('apiKey', event.target.value)}
+                />
+              </label>
+            )}
+            <div className="pi-model-id-field me-line">
+              <label htmlFor={`${formId}-model`}>型号 ID</label>
+              <div>
+                <input
+                  id={`${formId}-model`}
+                  list={discovered.length ? `${formId}-options` : undefined}
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={256}
+                  name="model" aria-invalid={problem === 'model' || undefined}
+                  value={form.model}
+                  disabled={busy}
+                  placeholder="填写型号或从列表选择"
+                  onChange={(event) => setField('model', event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pi-button"
+                  disabled={busy || !form.baseUrl.trim() || (!form.apiKey.trim() && !keepKey && !reuseKey)}
+                  onClick={listModels}
+                >
+                  {discovered.length ? '重新获取' : '获取模型'}
+                </button>
+              </div>
             </div>
-          </div>
-          {discovered.length > 0 && (
-            <>
-              <datalist id={`${formId}-options`}>
-                {discovered.map((model) => <option key={model} value={model} />)}
-              </datalist>
-              <small className="model-discovery" role="status">
-                {discovered.length === 1 && form.model === discovered[0]
-                  ? '已填入唯一型号，请核对或修改'
-                  : `已获取 ${discovered.length} 个型号，可以选择或手动填写`}
+            {discovered.length > 0 && (
+              <>
+                <datalist id={`${formId}-options`}>
+                  {discovered.map((model) => <option key={model} value={model} />)}
+                </datalist>
+                <small className="model-discovery" role="status">
+                  {discovered.length === 1 && form.model === discovered[0]
+                    ? '已填入唯一型号，请核对或修改'
+                    : `已获取 ${discovered.length} 个型号，可以选择或手动填写`}
+                </small>
+              </>
+            )}
+            <button
+              type="button"
+              className="pi-model-advanced-toggle"
+              aria-label="高级设置"
+              aria-expanded={advanced}
+              aria-controls={`${formId}-advanced`}
+              onClick={() => setAdvanced(!advanced)}
+            >
+              <span className={`pi-model-chevron${advanced ? ' is-expanded' : ''}`} aria-hidden="true" />{' '}
+              高级设置
+              <small aria-hidden="true">
+                {form.thinkingMode === 'reasoning-effort' && form.reasoningEffort
+                  ? form.reasoningEffort : thinkingLabels[form.thinkingMode]}
+                {' · '}{formatTokenLimit(optionalNumber(form.contextWindow) ?? defaultContextWindow)} Token
+                {' · '}{form.supportsImages ? '允许图片' : '仅文本'}
               </small>
-            </>
-          )}
-        </div>
-        <div className="pi-model-advanced">
-          <button
-            type="button"
-            className="pi-model-advanced-toggle"
-            aria-label="高级设置"
-            aria-expanded={advanced}
-            aria-controls={`${formId}-advanced`}
-            onClick={() => setAdvanced(!advanced)}
-          >
-            <span className={`pi-model-chevron${advanced ? ' is-expanded' : ''}`} aria-hidden="true" />{' '}
-            高级设置
-            <small aria-hidden="true">
-              {form.thinkingMode === 'reasoning-effort' && form.reasoningEffort
-                ? form.reasoningEffort : thinkingLabels[form.thinkingMode]}
-              {' · '}{formatTokenLimit(optionalNumber(form.contextWindow) ?? defaultContextWindow)} Token
-              {' · '}{form.supportsImages ? '允许图片' : '仅文本'}
-            </small>
-          </button>
+            </button>
+          </div>
           <div className="pi-model-advanced-fields" id={`${formId}-advanced`} hidden={!advanced}>
             <div className="me-limits">
               <label>
@@ -1398,7 +1407,7 @@ export function ModelEditor({
                         {configurableEfforts.map((effort) => {
                           const selected = effortLevels.includes(effort);
                           return (
-                            <label className="me-level" key={effort}>
+                            <label className="me-level" key={effort} data-default={effort === form.reasoningEffort || undefined}>
                               <input
                                 type="checkbox"
                                 aria-label={effort}
