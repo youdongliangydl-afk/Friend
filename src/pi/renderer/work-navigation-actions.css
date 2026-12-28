@@ -1,0 +1,100 @@
+.pi-app[data-workspace-mode='work'] > .pi-sidebar .work-navigation-actions {
+  --action-size: 34px;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  container: work-navigation / inline-size;
+  margin-bottom: 4px;
+  -webkit-app-region: no-drag;
+
+  .work-navigation-primary,
+  .work-navigation-tools {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+  }
+  .work-navigation-primary {
+    grid-template-columns: minmax(0, 1fr) var(--action-size);
+  }
+  .work-navigation-tools {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pi-terminal-overview,
+  .pi-nav-button {
+    min-width: 0;
+  }
+  .pi-nav-button {
+    position: relative;
+    justify-content: center;
+    min-height: var(--action-size);
+    width: 100%;
+    padding: 4px 2px;
+    margin: 0;
+    border-radius: 8px;
+    gap: 4px;
+  }
+  .pi-new-chat {
+    justify-content: flex-start;
+    padding-inline: 10px 4px;
+    gap: 8px;
+  }
+  .pi-nav-button:is(:hover, :focus-visible, [aria-expanded='true']) {
+    background: var(--pi-fill);
+    color: var(--pi-ink);
+  }
+  .pi-nav-button:focus-visible {
+    outline: 2px solid var(--pi-brand);
+    outline-offset: -2px;
+  }
+  /* The accessible name also serves as a visible label for keyboard navigation. */
+  .pi-nav-button:not(.pi-new-chat):focus-visible::after {
+    content: attr(aria-label);
+    position: absolute;
+    z-index: 3;
+    top: calc(100% + 2px);
+    white-space: nowrap;
+    padding: 3px 7px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--pi-ink);
+    background: var(--pi-paper);
+    border: 1px solid var(--pi-line);
+    border-radius: 6px;
+    box-shadow: var(--pi-shadow);
+    pointer-events: none;
+  }
+  .work-navigation-tools > button:first-child::after {
+    left: 0;
+  }
+  .work-find::after,
+  .pi-terminal-overview-trigger::after {
+    right: 0;
+  }
+  .pi-terminal-overview-count {
+    margin: 0;
+    min-width: 15px;
+    padding: 0 3px;
+    font-size: 10px;
+    line-height: 15px;
+    font-variant-numeric: tabular-nums;
+  }
+  .pi-terminal-overview-count[data-pending] {
+    background: var(--pi-amber);
+    color: var(--pi-warning);
+  }
+  @container work-navigation (width < 168px) {
+    .pi-nav-button {
+      gap: 2px;
+    }
+    .pi-new-chat {
+      padding-inline: 4px;
+      gap: 5px;
+    }
+    .pi-terminal-overview-trigger > svg {
+      width: 16px;
+    }
+  }
+  @media (pointer: coarse) {
+    --action-size: 40px;
+  }
+}

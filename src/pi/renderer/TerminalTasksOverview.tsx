@@ -33,6 +33,9 @@ export function TerminalTasksOverview({
   const dialog = useRef<HTMLElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const tasks = snapshot.terminalTasks ?? [];
+  const pending = tasks.filter(task => task.state === 'approval').length;
+  const running = tasks.length - pending;
+  const status = [running && running + ' 个运行中', pending && pending + ' 个等待批准'].filter(Boolean).join(' · ');
   useEffect(() => {
     if (!open) return;
     setNow(Date.now());
@@ -87,18 +90,19 @@ export function TerminalTasksOverview({
     <div className="pi-terminal-overview">
       <button
         ref={trigger}
+        type="button"
         className="pi-nav-button pi-terminal-overview-trigger"
         aria-label="终端任务"
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={tasks.length ? `${tasks.length} 个终端任务正在运行` : '跨会话终端任务'}
+        aria-description={status || '当前没有终端任务'}
+        title={status ? '终端任务 · ' + status : '跨会话终端任务'}
         onClick={() => setOpen(true)}
       >
-        <Icon name="terminal" size={16} />
-        <span className="pi-label">终端任务</span>
+        <Icon name="terminal" size={18} />
         {tasks.length > 0 && (
-          <span className="pi-terminal-overview-count" aria-label={`${tasks.length} 个运行中`}>
-            {tasks.length}
+          <span className="pi-terminal-overview-count" aria-label={status} data-pending={pending || undefined}>
+            {tasks.length > 99 ? '99+' : tasks.length}
           </span>
         )}
       </button>

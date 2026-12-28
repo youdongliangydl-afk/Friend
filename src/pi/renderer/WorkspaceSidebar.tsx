@@ -18,7 +18,7 @@ import { SidebarMenu } from './SidebarMenu';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { useSidebarOrganizer } from './SidebarOrganizer';
 import { projectName as organizationProjectName, projectPathHints } from './sidebar-organization';
-import { TerminalTasksOverview } from './TerminalTasksOverview';
+import { WorkNavigationActions } from './WorkNavigationActions';
 import type { SettingsTarget } from './SettingsPanel';
 import {
   cutoff,
@@ -1090,18 +1090,10 @@ export function WorkspaceSidebar({
       <div className="pa-brand"><FriendMark size={30} />Friend</div>
       {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
       <div className="pi-sidebar-main">
-        <button
-          className="pi-nav-button pi-new-chat"
-          aria-label="新建会话"
-          title={hint('新建任务', 'newTask')}
-          onClick={() => onNew()}
-        >
-          <Icon name="plus" size={16} />
-          <span className="pi-label">新建会话</span>
-        </button>
-        <button className="pi-nav-button work-find" aria-label="搜索会话" onClick={onSearch} title={hint('搜索会话','search')}>
-          <Icon name="search" size={16}/><span className="pi-label">搜索项目与会话</span>
-        </button>
+        <WorkNavigationActions
+          snapshot={snapshot} selectedId={selectedId} onSelect={select} hint={hint}
+          onNew={onNew} onSearch={onSearch} onResources={onResources} onSchedules={onSchedules}
+        />
         {getAgentProfiles(snapshot.settings)
           .filter((item) => item.pinned)
           .map((item) => (
@@ -1116,22 +1108,6 @@ export function WorkspaceSidebar({
               <span className="pi-label">{item.name}</span>
             </button>
           ))}
-        <details className="work-secondary">
-          <summary title="插件、技能、定时与终端任务">
-            <Icon name="settings" size={16} />
-            更多工具
-            {!!snapshot.terminalTasks?.length && <small>{snapshot.terminalTasks.length} 个终端任务</small>}
-          </summary>
-        <button className="pi-nav-button" aria-label="插件 · 技能" onClick={onResources}>
-          <Icon name="skills" size={16} />
-          <span className="pi-label">插件 · 技能</span>
-        </button>
-        <button className="pi-nav-button" aria-label="定时" onClick={onSchedules}>
-          <Icon name="schedule" size={16} />
-          <span className="pi-label">定时</span>
-        </button>
-        <TerminalTasksOverview snapshot={snapshot} selectedId={selectedId} onSelect={select} />
-        </details>
         <div className="pi-section-title" ref={projectHeading}>
           <span>{archived ? '已归档' : flat ? '本地任务' : '本地项目'}</span>
           <div className="pi-sidebar-controls">
