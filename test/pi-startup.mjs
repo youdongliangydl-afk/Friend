@@ -24,10 +24,28 @@ const input = () => page.getByRole('textbox', { name: '输入消息', exact: tru
 const capture = async (name) =>
   page.screenshot({ path: join(dir, name + '.png'), scale: 'css', animations: 'disabled' });
 const errors = [];
+const activeProfile = async () => (await state()).settings.profiles.find((p) => p.active);
+const noGate = async () => {
+  assert.equal(await page.locator('.pi-connect').count(), 0);
+  assert.equal(await page.getByRole('button', { name: /解锁/ }).count(), 0);
+  assert.equal(await page.getByLabel(/启动时解锁/).count(), 0);
+};
+async function waitingForStorage() {
+  await eventually(async () => (await activeProfile())?.unlocking === true, '系统尚未开始恢复连接');
+  await noGate();
+}
+async function denied() {
+  await eventually(async () => {
+    const profile = await activeProfile();
+    return profile?.locked === true && !profile.unlocking;
+  }, '系统拒绝读取时应将该配置标为暂不可用');
+  await noGate();
+}
 async function launch(delay = false) {
   ({ app, page } = await client.launch(delay ? wrapped : undefined));
   page.on('pageerror', (e) => errors.push(e.message));
   await input().waitFor();
+  await noGate();
 }
 async function landing(value) {
   await page.keyboard.press('Meta+Comma');
@@ -58,11 +76,12 @@ try {
   `,
     );
   await launch();
-  await page.evaluate(() =>
-    window.friendPi.act({ type: 'model', op: 'importEnvironment', unlockOnStart: true }),
-  );
-  const profile = (await state()).settings.profiles.find((p) => p.active);
-  assert.ok(profile.unlockOnStart);
+  assert.equal((await activeProfile())?.id, 'environment');
+  assert.equal(server.requests.length, 0, '使用环境配置启动时不应自动测试连接');
+  await page.evaluate(() => window.friendPi.act({ type: 'model', op: 'importEnvironment' }));
+  const profile = await activeProfile();
+  assert.ok(profile && profile.id !== 'environment' && !profile.locked);
+  assert.equal(server.requests.length, 1);
   await page.evaluate(async (id) => {
     const s = await window.friendPi.snapshot();
     await window.friendPi.act({ type: 'update', id: s.sessions[0].id, patch: { profileId: id } });
@@ -84,8 +103,7 @@ try {
   proof.launchToDraftMs = Math.round(performance.now() - start);
   await eventually(async () => (await input().inputValue()) === '重启前草稿', '等候系统授权时旧草稿应可读');
   if (!exe) {
-    await page.getByText('等待系统解锁', { exact: true }).waitFor();
-    assert.equal((await state()).settings.profiles.find((p) => p.active).unlocking, true);
+    await waitingForStorage();
     await input().fill('等待期间，我可以继续编辑');
     await input().press('Enter');
     assert.ok(await button('发送').isDisabled());
@@ -96,25 +114,30 @@ try {
       .getByRole('navigation', { name: '设置导航' })
       .getByRole('button', { name: '模型', exact: true })
       .click();
-    await page.locator('.pi-model-profile').getByText('等待系统解锁', { exact: true }).waitFor();
-    assert.equal(await button('解锁').count(), 0);
+    await page.locator('.pi-model-profile').getByText('正在恢复连接', { exact: true }).first().waitFor();
+    await noGate();
     await page.keyboard.press('Escape');
     await app.evaluate(() => globalThis.testRelease(false));
-    await button('前往解锁').waitFor();
+    await denied();
     assert.equal(await input().inputValue(), '等待期间，我可以继续编辑');
     await capture('02-denied');
     assert.ok(!(await page.locator('body').innerText()).includes('MOCK_DENIED'));
     for (let i = 0; i < 10; i++) await state();
     assert.equal(await app.evaluate(() => globalThis.testReads), 1);
-    await button('前往解锁').click();
-    await button('解锁').click();
-    await page.getByText('型号已解锁', { exact: true }).waitFor();
-    await page.keyboard.press('Escape');
-    assert.equal(await app.evaluate(() => globalThis.testReads), 2);
+    assert.equal(server.requests.length, 1);
+    // A denial must not trigger another system prompt. A cold launch can recover automatically.
+    await client.closeWindow();
+    await launch();
+    await eventually(
+      async () => (await input().inputValue()) === '等待期间，我可以继续编辑',
+      '重新启动后未保留恢复期间的草稿',
+    );
     proof.delayed = true;
   }
   await eventually(
-    async () => !(await state()).settings.profiles.find((p) => p.active).locked,
+    async () => (await state()).settings.profiles.some(
+      (p) => p.id === profile.id && p.active && !p.locked && !p.unlocking,
+    ),
     '无法读取旧版凭据',
   );
   assert.ok(bytes().equals(original));
@@ -135,16 +158,23 @@ try {
   await capture('03-startup');
   await page.keyboard.press('Escape');
   await landing('assistant');
+  // The saved product mode takes precedence over the startup view.
+  await button('Personal Agent').click();
+  await page.locator('[data-workspace-mode="personal"]').waitFor();
   await client.closeWindow();
   await launch();
-  await button('新建事项').waitFor();
+  await page.locator('[data-workspace-mode="personal"]').waitFor();
+  await input().waitFor();
   const owner = (await state()).assistantId;
   assert.ok(owner);
   await capture('04-assistant');
+  await button('Work Agent').click();
+  await page.locator('[data-workspace-mode="work"]').waitFor();
   await landing('new');
+  const beforeNew = (await state()).sessions.length;
   await client.closeWindow();
   await launch();
-  await eventually(async () => (await state()).sessions.length === 3, '应只新增一条空会话');
+  await eventually(async () => (await state()).sessions.length === beforeNew + 1, '应只新增一条空会话');
   assert.equal((await state()).assistantId, owner);
   assert.equal(await input().inputValue(), '');
   assert.equal(server.requests.length, 2);
@@ -157,7 +187,7 @@ try {
     await landing('last');
     await client.closeWindow();
     await launch(true);
-    await page.getByText('等待系统解锁', { exact: true }).waitFor();
+    await waitingForStorage();
 
     const quit = () =>
       app.evaluate(({ app }) => {
@@ -200,7 +230,7 @@ try {
     assert.equal((await state()).quitWaiting, undefined);
     assert.equal((await state()).settings.profiles.find((p) => p.active).unlocking, true);
     await app.evaluate(() => globalThis.testRelease(false));
-    await button('前往解锁').waitFor();
+    await denied();
     assert.equal(await input().inputValue(), '等待退出时保留的草稿');
     assert.equal(proc.exitCode, null);
     assert.equal(await app.evaluate(() => globalThis.testReads), 1);
@@ -212,7 +242,7 @@ try {
 
     for (const allow of [false, true]) {
       await launch(true);
-      await page.getByText('等待系统解锁', { exact: true }).waitFor();
+      await waitingForStorage();
       const awaitingProc = app.process();
       await quit();
       await quitNotice().waitFor();

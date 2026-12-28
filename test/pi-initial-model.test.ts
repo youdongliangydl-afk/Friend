@@ -11,10 +11,11 @@ import type { Profile, Settings } from '../src/pi/shared';
 
 const styles = registerHooks({
   load(url, context, next) {
-    if (url.endsWith('/model-picker.css')) return { format: 'module', source: '', shortCircuit: true };
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
     return next(url, context);
   },
 });
+const { needsFirstConnection } = await import('../src/pi/renderer/FirstConnection');
 const { ModelPicker } = await import('../src/pi/renderer/ModelPicker').finally(() => styles.deregister());
 
 function fixture(t: TestContext) {
@@ -54,6 +55,22 @@ function fixture(t: TestContext) {
     async restart() { await host.close(); host = make(); },
   };
 }
+
+test('only a workspace with no configured profiles opens the initial connection form', () => {
+  assert.equal(needsFirstConnection({ profiles: [] }), true);
+  const saved: Profile = {
+    id: 'saved', model: 'existing', baseUrl: 'https://example.com/v1', active: true, locked: true,
+  };
+  for (const profile of [
+    saved,
+    { ...saved, unlocking: true },
+    { ...saved, locked: false },
+    { ...saved, active: false },
+    { ...saved, id: 'environment', locked: false },
+  ]) {
+    assert.equal(needsFirstConnection({ profiles: [profile] }), false);
+  }
+});
 
 test('before the first send the displayed default is adjustable in Work and Personal without selecting it twice', () => {
   const primary: Profile = {
@@ -121,11 +138,14 @@ test('a stale first adjustment cannot adopt a different same-name service or a d
   primary.active = false;
   second.active = true;
   await assert.rejects(host.setThinking(work.id, primary.id, 'max'), /已变化/);
+  const beforeUnavailable = structuredClone(work);
   second.locked = true;
-  await assert.rejects(host.setThinking(work.id, second.id, 'max'), /解锁/);
+  await assert.rejects(host.setThinking(work.id, second.id, 'max'));
+  assert.deepEqual(work, beforeUnavailable);
   second.locked = false;
   second.unlocking = true;
-  await assert.rejects(host.setThinking(work.id, second.id, 'max'), /解锁/);
+  await assert.rejects(host.setThinking(work.id, second.id, 'max'));
+  assert.deepEqual(work, beforeUnavailable);
   second.unlocking = false;
   work.model = 'old-model';
   await assert.rejects(host.setThinking(work.id, second.id, 'max'), /已变化/);

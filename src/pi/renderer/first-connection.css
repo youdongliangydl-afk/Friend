@@ -6,15 +6,6 @@
 }
 .pi-connect header {
   -webkit-app-region: drag;
-  display: flex;
-  justify-content: end;
-  align-items: center;
-  padding-right: 18px;
-}
-.pi-connect header button {
-  -webkit-app-region: no-drag;
-  font-size: 13px;
-  color: var(--pi-secondary);
 }
 .pi-connect-scroll {
   overflow: auto;
@@ -45,8 +36,7 @@
   color: var(--pi-secondary);
   margin: 0;
 }
-.pi-connect-fields,
-.pi-connect-identity {
+.pi-connect-fields {
   display: grid;
   gap: 15px;
   margin: 26px 0 18px;
@@ -69,7 +59,7 @@
   border-color: var(--connect-ink);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--connect-ink) 10%, transparent);
 }
-label.pi-remember-model {
+label.pi-connect-images {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -77,7 +67,7 @@ label.pi-remember-model {
   font-size: 13px;
   cursor: pointer;
 }
-label.pi-remember-model input[type='checkbox'] {
+label.pi-connect-images input[type='checkbox'] {
   width: 15px;
   height: 15px;
   min-height: 0;
@@ -106,22 +96,6 @@ label.pi-remember-model input[type='checkbox'] {
   line-height: 1.5;
   color: var(--pi-secondary);
   font-size: 12px;
-}
-.pi-connect-identity {
-  padding: 16px;
-  border: 1px solid var(--pi-line);
-  border-radius: 12px;
-  gap: 4px;
-  overflow-wrap: anywhere;
-}
-.pi-connect-identity span,
-.pi-connect-manage {
-  font-size: 13px;
-  color: var(--pi-secondary);
-}
-.pi-connect-manage {
-  display: flex;
-  margin-inline: auto;
 }
 .pi-connect-error {
   margin-top: 12px;

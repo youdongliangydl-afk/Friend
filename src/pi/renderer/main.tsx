@@ -55,7 +55,7 @@ import { ConversationFinder } from './ConversationFinder';
 import { revealFilteredStep } from './reveal-search';
 import type { FileSpot } from './ProjectMatches';
 import { useWallpaper } from './Wallpaper';
-import { FirstConnection } from './FirstConnection';
+import { FirstConnection, needsFirstConnection } from './FirstConnection';
 import { QuitWaiting } from './QuitWaiting';
 import { Workbench, type WorkbenchSelection, type ReadingState } from './Workbench';
 import { OpenWorkPlan } from './WorkPlanDocument';
@@ -720,7 +720,8 @@ function App() {
         ?.focus({ preventScroll: true });
   }, [settingsOpen]);
   const [sizes, setSizes] = useState(() => savedRecord<Record<string, number>>('friend:panes', {}));
-  const [connectionOpen, setConnectionOpen] = useState(false);
+  const [connectionRequested, setConnectionOpen] = useState(false);
+  const connectionOpen = connectionRequested && !!snapshot && needsFirstConnection(snapshot.settings);
   const [finder, setFinder] = useState<{
     id: string;
     term?: string;
@@ -1256,9 +1257,7 @@ function App() {
         taskRefsLive.current = refs;
         setTaskRefs(refs);
         saveRecord(TASK_REF_CACHE, refs);
-        const defaultProfile = result.settings.profiles.find((p) => p.active);
-        if (!result.settings.profiles.length || (defaultProfile?.locked && !defaultProfile.unlockOnStart))
-          setConnectionOpen(true);
+        setConnectionOpen(needsFirstConnection(result.settings));
         const landing = desktopPrefs(result.settings).startupView;
         if (modeRef.current === 'personal') {
           // The single assistant is used or initialised once. Nothing is sent and
@@ -1280,7 +1279,6 @@ function App() {
             void refresh();
           }
         }
-        if (result.settings.profiles.length && !defaultProfile) openSettings('model');
       }
       if (!inAssistantProjectRef.current) {
         if (id) void refreshView(id);
@@ -2320,12 +2318,10 @@ function App() {
       <>
         {quitNotice}
         <FirstConnection
-          profile={snapshot.settings.profiles.find((profile) => profile.active)}
-          onDone={async (manage) => {
+          onDone={async () => {
             await refresh();
             setConnectionOpen(false);
-            if (manage) openSettings('model');
-            else if (selectedId) setFocusVersions((v) => ({ ...v, [selectedId]: (v[selectedId] || 0) + 1 }));
+            if (selectedId) setFocusVersions((v) => ({ ...v, [selectedId]: (v[selectedId] || 0) + 1 }));
           }}
         />
       </>
@@ -3014,7 +3010,7 @@ function App() {
                 : undefined
             }
             onSettings={() =>
-              snapshot!.settings.profiles.length ? openSettings('model') : setConnectionOpen(true)
+              needsFirstConnection(snapshot!.settings) ? setConnectionOpen(true) : openSettings('model')
             }
             recentProjects={ordinary ? recentProjects : undefined}
             conversations={

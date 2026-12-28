@@ -43,21 +43,8 @@ test('Initial model setup keeps optional fields collapsed and reports the scope 
   assert.match(setup, /连接第一个模型<\/h1>.*?稍后设置/);
   assert.match(setup, /id="first-advanced"[^>]*hidden/);
   assert.match(setup, /只测试文本连接，图片和工具调用尚未验证。.*?测试连接并开始/);
-  const locked = render(
-    h(FirstConnection, {
-      onDone: done,
-      profile: {
-        id: 'local',
-        model: 'local model',
-        baseUrl: 'https://example.com',
-        active: true,
-        locked: true,
-      },
-    }),
-  );
-  assert.match(locked, /<details class="pi-connect-identity">.*?配置详情.*?example.com.*?<\/details>/);
-  assert.match(locked, /解锁并继续.*?先查看历史与交付/);
-  assert.doesNotMatch(locked, /上次文本连接测试成功/);
+  assert.match(setup, /查看历史与交付/);
+  assert.doesNotMatch(setup, /欢迎回来|解锁|配置详情/);
 });
 
 test('Only one distinct model ID is filled automatically after discovery', () => {
