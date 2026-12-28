@@ -42,12 +42,15 @@ function actions(html: string) {
 }
 const labels = (markup: string) => [...markup.matchAll(/<button [^>]*aria-label="([^"]+)"/g)].map(match => match[1]);
 
-test('Work exposes the five native keyboard buttons in two rows, ahead of pinned agents', () => {
+test('Work places new chat alone above the four tools, with search first in keyboard order', () => {
   const work = sidebar();
   const nav = actions(work);
   const [first, second] = nav.split('<div class="work-navigation-tools">');
-  assert.deepEqual(labels(first), ['新建会话', '搜索会话']);
-  assert.deepEqual(labels(second), ['插件 · 技能', '定时', '终端任务']);
+  assert.deepEqual(labels(first), ['新建会话']);
+  assert.deepEqual(labels(second), ['搜索会话', '插件 · 技能', '定时', '终端任务']);
+  assert.equal(second.match(/<svg /g)?.length, 4);
+  assert.equal(second.replace(/<[^>]+>/g, '').trim(), '');
+  assert.match(second, /^<button [^>]*class="pi-nav-button work-find"/);
   assert.equal(nav.match(/<button type="button"/g)?.length, 5);
   assert.equal(nav.match(/<svg /g)?.length, 5);
   assert.equal(nav.replace(/<[^>]+>/g, '').trim(), '新建会话');

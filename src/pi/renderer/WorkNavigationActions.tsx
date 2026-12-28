@@ -20,18 +20,16 @@ export function WorkNavigationActions({
   const schedules = snapshot.chatSchedules?.filter(rule => rule.enabled).length ?? 0;
   return (
     <nav className="work-navigation-actions" aria-label="会话与工具">
-      <div className="work-navigation-primary">
-        <button type="button" className="pi-nav-button pi-new-chat"
-          aria-label="新建会话" title={hint('新建会话', 'newTask')} onClick={() => onNew()}>
-          <Icon name="plus" size={16} />
-          <span className="pi-label">新建会话</span>
-        </button>
+      <button type="button" className="pi-nav-button pi-new-chat"
+        aria-label="新建会话" title={hint('新建会话', 'newTask')} onClick={() => onNew()}>
+        <Icon name="plus" size={16} />
+        <span className="pi-label">新建会话</span>
+      </button>
+      <div className="work-navigation-tools">
         <button type="button" className="pi-nav-button work-find"
           aria-label="搜索会话" title={hint('搜索项目与会话', 'search')} onClick={onSearch}>
           <Icon name="search" size={18} />
         </button>
-      </div>
-      <div className="work-navigation-tools">
         <button type="button" className="pi-nav-button" aria-label="插件 · 技能"
           title="插件 · 技能" onClick={onResources}>
           <Icon name="skills" size={18} />

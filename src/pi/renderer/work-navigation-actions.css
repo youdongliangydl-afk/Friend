@@ -7,17 +7,11 @@
   margin-bottom: 4px;
   -webkit-app-region: no-drag;
 
-  .work-navigation-primary,
   .work-navigation-tools {
     display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 3px;
     min-width: 0;
-  }
-  .work-navigation-primary {
-    grid-template-columns: minmax(0, 1fr) var(--action-size);
-  }
-  .work-navigation-tools {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .pi-terminal-overview,
   .pi-nav-button {
@@ -63,20 +57,27 @@
     box-shadow: var(--pi-shadow);
     pointer-events: none;
   }
-  .work-navigation-tools > button:first-child::after {
+  .work-find::after {
     left: 0;
   }
-  .work-find::after,
   .pi-terminal-overview-trigger::after {
     right: 0;
   }
+  /* A task count must not push the fourth icon out of its column. */
   .pi-terminal-overview-count {
+    position: absolute;
+    top: -2px;
+    right: -1px;
+    pointer-events: none;
     margin: 0;
-    min-width: 15px;
-    padding: 0 3px;
+    min-width: 14px;
+    padding: 0 2px;
     font-size: 10px;
-    line-height: 15px;
+    line-height: 14px;
     font-variant-numeric: tabular-nums;
+  }
+  .pi-terminal-overview-trigger:has(.pi-terminal-overview-count) > svg {
+    translate: -3px 3px;
   }
   .pi-terminal-overview-count[data-pending] {
     background: var(--pi-amber);
