@@ -168,6 +168,16 @@ function calendarFacts(sample: SourceSample, time: Times, deadline = false): Sou
   };
 }
 
+/** Return only a confirmed busy interval or a single unambiguous time stated in the source. */
+export function materialTime(sample: SourceSample, now: number): SourceSample | undefined {
+  if (sample.kind === 'calendar') {
+    const time = calendarTime(sample, now);
+    return time ? calendarFacts(sample, time) : undefined;
+  }
+  const time = statedTime(sample, now);
+  if (time && time.end > now) return calendarFacts(sample, time, time.deadline);
+}
+
 function duration(ms: number) {
   if (ms % minute === 0) return ms / minute + ' 分钟';
   if (ms < minute) return Math.ceil(ms / 1000) + ' 秒';

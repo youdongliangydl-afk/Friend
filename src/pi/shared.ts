@@ -626,7 +626,8 @@ export type Action =
     }
   | {
       type: 'send';
-       companionRef?: import('./companion-contract').CompanionRef;
+      materialToken?: string;
+      companionRef?: import('./companion-contract').CompanionRef;
       waitSummary?: true;
       id: string;
       text: string;

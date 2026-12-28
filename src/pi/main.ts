@@ -799,12 +799,16 @@ async function act(
       }
       if (a.attachments?.some((p) => isAbsolute(p) && !host.selectionCurrent?.(owner,p)))
         throw Error('附件已变化或找不到，请重新选择。');
+      if(a.materialToken!==undefined && (owner!==liveOwner() || a.personalChat!==true || !a.requestId ||
+          typeof a.materialToken!=='string'||!a.materialToken||a.companionRef||a.replyTo||a.taskId||a.matterId||
+          a.supply||a.fileRef||a.attachments?.length||a.workExecution||a.waitSummary))
+        throw Error('请单独在主对话中发送本次资料，先移除其他引用和附件。');
       if(a.companionRef && owner!==liveOwner())throw Error('请从原主对话引用。');
       if(owner===liveOwner()){
         const requestId=a.requestId??randomUUID();
         const input = {...a,requestId};
         companion.send(owner,requestId,a.text,()=>coordinator.manager.input(input),{
-          ref:a.companionRef,allowPreference:!!a.personalChat&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
+          ref:a.companionRef,materialToken:a.materialToken,allowPreference:!!a.personalChat&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
         });
       } else coordinator.manager.input(a);
       suggestions.clear(owner);

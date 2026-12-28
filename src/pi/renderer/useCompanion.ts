@@ -47,6 +47,9 @@ export function useCompanion(owner?: string) {
       owner, command, ...(command.op !== 'view' && revision !== undefined && { revision }),
     });
     if (view.owner !== owner || liveOwner.current !== owner) throw Error('个人助理已切换，请重新打开。');
+    // Never retain material previews or selection tickets in the shared view cache.
+    if (command.op === 'materialPreview' || command.op === 'materialSelect' || command.op === 'materialClear')
+      return view;
     const current = latest.current;
     if (current?.view.owner !== owner || view.revision > current.view.revision ||
       (view.revision === current.view.revision && requestOrder > current.order)) {

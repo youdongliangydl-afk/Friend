@@ -20,7 +20,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { desktopPrefs } from '../preferences';
 import { isQuote, quoteMessage } from '../message-quote';
-import type { CompanionProps, CompanionRef, Goal, Preparation } from '../companion-contract';
+import type { CompanionProps, CompanionRef, Goal, MaterialSelection, Preparation } from '../companion-contract';
 import type { MessageQuote } from '../shared';
 import { matchShortcut, shortcutLabel, type ShortcutId } from '../shortcuts';
 import { applyAppearance } from './Appearance';
@@ -118,6 +118,7 @@ import { DeliveryReader, DeliveryBodies, PersonalReportFiles, type DeliveryReade
 import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
 import { CompanionAbout } from './CompanionAbout';
+import { CompanionMaterials } from './CompanionMaterials';
 import { CompanionChat, CompanionPrepared } from './CompanionPages';
 import { CompanionWelcome, companionWelcomeStep } from './CompanionSettings';
 import { CompanionSearch, CompanionTimelineCard, CompanionUnavailable } from './CompanionShell';
@@ -785,6 +786,17 @@ function App() {
   const [pendingWorkSource, setPendingWorkSource] = useState<{ session: string; id: string; entry: string; token: number }>();
   const [pendingPersonalFile, setPendingPersonalFile] = useState<{ owner: string; task: string; file: TaskFile; report?: string }>();
   const [modelGrantNotice, setModelGrantNotice] = useState<{ owner: string; profile?: string }>();
+  const [selectedMaterials, setSelectedMaterials] = useState<MaterialSelection>();
+  const materialsLive = useRef<MaterialSelection | undefined>(undefined);
+  const materials = selectedMaterials?.owner === ownerId ? selectedMaterials : undefined;
+  function chooseMaterials(selection?: MaterialSelection) {
+    const old = materialsLive.current;
+    materialsLive.current = selection;
+    setSelectedMaterials(selection);
+    if (old && old.owner === ownerId && old.token !== selection?.token)
+      void companion.run({op:'materialClear',token:old.token}).catch(() => {});
+  }
+  const [editingPreferenceFor, setEditingPreferenceFor] = useState<string>();
   const [companionRefs, setCompanionRefs] = useState<Record<string, unknown>>(() => savedRecord(COMPANION_REF_CACHE, {}));
   const companionRefsLive = useRef(companionRefs);
   const companionDraftRef = ownerId ? parseCompanionReference(companionRefs[ownerId]) : undefined;
@@ -1067,6 +1079,15 @@ function App() {
   const [adopting, setAdopting] = useState(false);
   const [scheduleId, setScheduleId] = useState<string>();
   const [scheduleDirectory, setScheduleDirectory] = useState(false);
+  const preferenceConflict = !!ownerId && editingPreferenceFor === ownerId &&
+    !!(replying.active || taskRefs[ownerId] || companionDraftRef || quotes[ownerId] || attachments[ownerId]?.length || materials);
+  useEffect(() => {
+    if (!preferenceConflict) setEditingPreferenceFor(undefined);
+  }, [preferenceConflict, editingPreferenceFor]);
+  useEffect(() => {
+    if (materialsLive.current && (ownerId !== materialsLive.current.owner || !prefs.assistantEnabled))
+      chooseMaterials();
+  }, [ownerId, prefs.assistantEnabled]);
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>();
   const [settingsModelRequest, setSettingsModelRequest] = useState<string>();
   const invalidSessions = useRef(new Set<string>());
@@ -1863,6 +1884,12 @@ function App() {
       throw Error('当前会话已切换，请返回原对话后再发送。');
     if (personal && replying.live.current !== reply) throw Error('草稿已变化，请查看当前输入后再发送。');
     const companionRef = personal && !reply ? parseCompanionReference(companionRefsLive.current[id]) : undefined;
+    if (personal && preferenceConflict) throw Error('先移除引用和附件，再修改主动偏好。');
+    const once = personal && !reply ? materialsLive.current : undefined;
+    if (once && (once.owner !== id || once.token !== materials?.token || companionRef || cachedTask ||
+        replyTo || paths.length || !text.trim() || personalSearchOpen || creatingGoalFor === id ||
+        settingsOpen || !companion.view || personalPage !== 'chat'))
+      throw Error('本次资料需要单独使用。请回到主对话，移除其他引用和附件后再发送。');
     if (companionRef) {
       const item = resolveCompanionReference(companion.view, companionRef);
       if (companion.view?.owner !== id || !item || item.version !== companionRef.version || cachedTask)
@@ -1893,6 +1920,7 @@ function App() {
         replyTo,
         ...context,
         ...(companionRef && { companionRef }),
+        ...(once && {materialToken:once.token}),
         requestId: crypto.randomUUID(),
         ...(waitSummary && { waitSummary }),
       });
@@ -1901,6 +1929,7 @@ function App() {
         setModelGrantNotice({ owner: id, profile: companion.view?.mainProfileId });
       throw error;
     }
+    if (once && once.token === materialsLive.current?.token) chooseMaterials();
     if (invalidSessions.current.has(id)) return;
     if (personal) setModelGrantNotice(previous => previous?.owner === id ? undefined : previous);
     if (personal && replying.live.current === reply)
@@ -2573,6 +2602,7 @@ function App() {
       onCompanionRetry={() => void companion.refresh()}
       modelRequest={settingsModelRequest}
       companion={companionProps && { ...companionProps, onChat: item => {
+        if (!item) setEditingPreferenceFor(ownerId);
         leaveSettings();
         if (modeRef.current === 'personal' && ownerId === selectedRef.current) {
           if (item) openCompanionChat(item);
@@ -3285,6 +3315,10 @@ function App() {
               () => openSettings({ section: '助理工具', anchor: '电脑操作' }) : undefined}
             personalCall={mainPersonal&&voiceOwner?personalCall:undefined}
             personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
+              {preferenceConflict && <div className="companion-model-request" role="alert">
+                <span>先移除引用和附件，再修改主动偏好。</span>
+                <button type="button" className="pi-button" onClick={() => setEditingPreferenceFor(undefined)}>继续原对话</button>
+              </div>}
               {modelGrantNotice?.owner === id && <div className="companion-model-request" role="status">
                 <span>本轮发送等待模型数据授权。</span>
                 <button type="button" className="pi-button" onClick={() =>
@@ -3299,6 +3333,11 @@ function App() {
                   {!companionDraftItem && <button type="button" className="pi-button" onClick={() => updateCompanionRef(id)}>移除引用</button>}
                 </div>}
                 <CompanionChat key={id} {...companionProps} item={companionDraftItem} createGoal={creatingGoalFor === id}
+                  materials={(materials || (!companionDraftRef && !taskRefs[id] && !quotes[id] && !attachments[id]?.length &&
+                    creatingGoalFor !== id)) && <CompanionMaterials view={companionProps.view} run={companion.run}
+                    selection={materials} onSelect={chooseMaterials}
+                    onSettings={() => openSettings({ section:'应用与服务' })}
+                    onManual={() => { setSessionNotice('可直接补充文字或添加附件。'); focusPersonalDraft(); }} />}
                   onDismiss={() => {
                     if (creatingGoalFor === id) setCreatingGoalFor(undefined);
                     else updateCompanionRef(id);

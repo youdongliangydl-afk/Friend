@@ -8,7 +8,7 @@ import { personalMatches } from './personal-matter-view';
 
 type PreparedProps = CompanionProps & { onMatters?: () => void };
 type MattersProps = CompanionProps & { query?: string; onSettings?: () => void; focusedId?: string; hideUsage?: boolean };
-type ChatProps = CompanionProps & { item?: Preparation | Goal; createGoal?: boolean; onDismiss: () => void };
+type ChatProps = CompanionProps & { materials?: ReactNode; item?: Preparation | Goal; createGoal?: boolean; onDismiss: () => void };
 type GoalUpdate = Extract<GoalCommand, { op: 'goalUpdate' }>;
 type GoalEdit = Omit<GoalUpdate, 'op' | 'id' | 'version'>;
 type GoalDraft = Extract<GoalCommand, { op: 'goalCreate' }>;
@@ -701,6 +701,7 @@ export function CompanionChat(props: ChatProps) {
       <span role="status">引用的事项暂不可用。</span>
       <button type="button" className="companion-button is-plain" onClick={onDismiss}>移除引用</button>
     </div>}
+    {props.materials}
     <CompanionOutgoing view={view} run={props.run} />
   </div>;
 }

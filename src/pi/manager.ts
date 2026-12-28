@@ -2893,7 +2893,7 @@ export class Manager implements HostExtension {
     if (a.companionRef !== undefined && (a.id !== this.id || a.personalChat !== true || !a.requestId ||
         a.taskId !== undefined || a.matterId !== undefined || a.fileRef !== undefined))
       throw Error('请在主对话中重新选择事项引用。');
-    if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.companionRef && !a.attachments?.length &&
+    if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.companionRef && !a.materialToken && !a.attachments?.length &&
         this.mac.takeOverFreefall(a.id, a.text)) return;
     this.submitInput(a);
   }
@@ -3166,7 +3166,9 @@ export class Manager implements HostExtension {
       throw Error('请在助理中重新引用交付文件。');
     if (s.kind === 'assistant') {
       if (s.id !== this.managerId) throw Error('上一个助理已失效');
-      const apps = this.host.companionModelAllowed(s, s.profileId, ['apps']);
+      // A one-turn selection supplies its exact rows through transientContext.
+      // Don't add unrelated project history, pending replies or desktop intent.
+      const apps = !a.materialToken && this.host.companionModelAllowed(s, s.profileId, ['apps']);
       if (!apps && (a.taskId || a.matterId || creationDispatch || projectChoice || panelReplies?.length))
         throw Error(companionModelError(['apps']));
       if (a.taskId && a.matterId) throw Error('请选择一项任务或整个事项。');

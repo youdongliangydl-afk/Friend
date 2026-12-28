@@ -41,7 +41,15 @@ export interface Goal {
 export type CompanionRef = {kind:'preparation'|'goal';id:string;version:number};
 export type CompanionAlert = {category?:'adoption'|'reminder'|'goal'|'setting';id:string; title:string; text:string; at:number; priority:Priority; target?:string; read?:boolean};
 export type ContextSnippet = {bundle:string; name:string; title?:string; text?:string; image?:string; at:number};
+export type MaterialPreview = {
+  token:string; expires:number; model:string;
+  items:{id:string; kind:SourceKind; title:string; summary:string}[];
+};
+export type MaterialSelection = {
+  owner:string; revision:number; token:string; labels:string[]; expires:number; model:string;
+};
 export interface CompanionView {
+  materials?:MaterialPreview; selection?:MaterialSelection;
   owner:string; revision:number; prefs:CompanionPrefs; profiles:ProfileOption[]; used:number;
   preparations:Preparation[]; goals:Goal[]; alerts:CompanionAlert[]; busy:boolean;
   senseStatus?:{app:boolean;window:boolean;content:boolean;vision:boolean;locked:boolean};
@@ -82,6 +90,9 @@ export type CompanionCommand =
  | {op:'source';kind:SourceKind;enabled:boolean;scope:string;watch?:boolean}
  | {op:'model';identity:string;allow:DataClass[]}
  | {op:'pickSourceScope';kind:'files'|'work'} | {op:'openOverlay'}
+ | {op:'materialPreview'; kinds:SourceKind[]; busyOnly:boolean}
+ | {op:'materialSelect'; token:string; ids:string[]}
+ | {op:'materialClear'; token:string}
  | {op:'applications'} | {op:'sample';kind:SourceKind}
  | {op:'revise';id:string;version:number;text:string}
  | {op:'run'} | {op:'adopt'|'ignore';id:string;version:number}

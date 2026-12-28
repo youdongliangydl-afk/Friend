@@ -7,6 +7,7 @@ import { CompanionPolicy, permits, modelIdentity, profiles, selectProfile } from
 import { classifySamples } from './companion-conflicts';
 import { CompanionEvents } from './companion-events';
 import { CompanionGoals } from './companion-goals';
+import { CompanionMaterials } from './companion-materials';
 import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
@@ -37,6 +38,7 @@ export class CompanionService {
   readonly scheduler: CompanionScheduler;
   readonly data: CompanionDataService;
   readonly outgoing: CompanionOutgoing;
+  private readonly materials = new CompanionMaterials();
   private picked = new Map<string,string>();
   private contexts = new Map<string,{owner:string;chip:Chip;expires:number}>();
   private senses:SenseRecord[]=[];
@@ -166,13 +168,15 @@ export class CompanionService {
   }
   // Called only for direct user input from one of the two verified top frames.
   // A quoted file or model-generated message can never modify preferences.
-  send(owner:string,requestId:string,text:string,dispatch:()=>void,options:{ref?:CompanionRef;chip?:Chip;allowPreference?:boolean}={}) {
+  send(owner:string,requestId:string,text:string,dispatch:()=>void,options:{ref?:CompanionRef;chip?:Chip;materialToken?:string;allowPreference?:boolean}={}) {
     this.check(owner);
     if(!requestId||requestId.length>180||typeof text!=='string')throw invalid();
     const session=this.host.catalog.get(owner);
-    const directive=options.allowPreference&&preferenceDirective(text);
-    const chip=options.ref?this.referenced(owner,options.ref):options.chip;
     if(this.host.catalog.has(requestId,owner))return;
+    if(options.materialToken!==undefined && (options.ref||options.chip||!text.trim()))throw invalid();
+    const directive=options.allowPreference&&preferenceDirective(text);
+    const chip=options.materialToken!==undefined ? this.materials.claim(owner,options.materialToken)
+      : options.ref?this.referenced(owner,options.ref):options.chip;
     if(directive&&!chip){
       if(directive.action==='forbid'){
         this.host.textMemory.forbid(directive.topic);
@@ -207,11 +211,13 @@ export class CompanionService {
   tick(owner:string,recovery?:'startup'|'resume') {
     if(!this.current(owner)||this.deleting)return;
     this.bind(owner);
+    this.materials.prune();
     for(const [id,item] of this.contexts)if(item.expires<Date.now())this.contexts.delete(id);
     this.scheduler.tick(owner,!!recovery);
   }
   invalidate(){
     this.scheduler.invalidate();
+    this.materials.reset();
     this.contexts.clear();
   }
   clear(owner:string) {
@@ -322,6 +328,31 @@ export class CompanionService {
         check();this.apps=apps;this.status=status;break;
       }
       case 'openOverlay':await this.dep.openOverlay();break;
+      case 'materialPreview': {
+        check();
+        const rev=this.policy.revision(owner);
+        const model=modelIdentity(this.host,this.host.catalog.get(owner).profileId);
+        const current=()=>!this.deleting&&!this.dep.locked()&&this.current(owner)&&
+          rev===this.policy.revision(owner)&&model===modelIdentity(this.host,this.host.catalog.get(owner).profileId);
+        const signal=AbortSignal.timeout(30_000);
+        const bindings=new Map<SourceKind,string>();
+        const valid=()=>current()&&[...bindings].every(([kind,key])=>this.events.binding(owner,kind)===key);
+        const materials=await this.materials.list(owner,rev,model,c.kinds,c.busyOnly,valid,(kind,guard)=>{
+          const binding=this.events.binding(owner,kind);
+          if(!binding)throw Error('请先在「应用与服务」中授权所需来源。');
+          bindings.set(kind,binding);
+          return this.read(owner,kind,{check:guard,signal});
+        });
+        return {...this.view(owner),materials};
+      }
+      case 'materialSelect': {
+        check();
+        const session=this.host.catalog.get(owner);
+        const selection=this.materials.select(owner,c.token,c.ids,classes=>this.allows(session,session.profileId,classes));
+        return {...this.view(owner),selection};
+      }
+      case 'materialClear':
+        this.materials.discard(owner,c.token);return this.view(owner);
       case 'sample':{
         check();
         if(!sources.includes(c.kind))throw invalid();
@@ -381,5 +412,5 @@ export class CompanionService {
     this.events.prune(owner,new Set([...this.goals.list(owner),...this.preparations.list(owner)].map(x=>x.id)));
   }
   notifyShortcutIssue(text:string){this.shortcutIssue=text;}
-  close(){this.contexts.clear();return this.scheduler.close();}
+  close(){this.materials.reset();this.contexts.clear();return this.scheduler.close();}
 }
