@@ -1079,7 +1079,12 @@ async function act(
         if ('nextSentence' in patch || 'nextStepCard' in patch) suggestions.clear();
       }
       if (a.type === 'model' && ['listModels', 'testDraft'].includes(a.op)) return result;
-      if (a.type === 'model') suggestions.clear();
+      if (a.type === 'model') {
+        suggestions.clear();
+        // The assistant keeps a separate view of model identities and grants.
+        // A settings snapshot alone doesn't refresh an already mounted view.
+        companionChanged();
+      }
       await waitForQuitDecision();
       if (closing) return result;
       const desktop = a.type === 'settings' ? (a.patch.desktop ?? {}) : {};
