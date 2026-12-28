@@ -15,7 +15,7 @@ import type { Action, Settings } from '../src/pi/shared';
 
 type Send = Extract<Action, { type: 'send' }>;
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, desktopHome = false) {
   const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-project-target-')));
   const path = (name: string) => {
     const directory = join(base, name);
@@ -44,8 +44,14 @@ function fixture(t: TestContext) {
     }, () => {});
     coordinator = new Coordinator(host, { tools: () => [] } as unknown as DesktopActions);
     const owner = host.catalog.get(coordinator.manager.ensure());
-    owner.delegationRoot = fallback;
-    host.catalog.save(owner);
+    if (!owner.personalHome) {
+      owner.delegationRoot = fallback;
+      host.catalog.save(owner);
+    }
+    if (desktopHome) {
+      coordinator.manager.usePersonalHome();
+      if (owner.personalHome) permitted.add(owner.personalHome.path);
+    }
     coordinator.manager.setProjectAccess({
       candidates: (id) => id === owner.id ? [...collaborative] : [],
       permitted: (id, dir) => id === owner.id && permitted.has(dir),
@@ -891,4 +897,46 @@ test('a literal homonym of a current-project reference does not silently redirec
   assert.equal(f.sends.length,0);
   assert.equal(f.cards.size,1);
   assert.deepEqual(new Set([...f.cards.values()][0].choices.map(item=>item.detail)),new Set([f.fallback,named]));
+});
+
+
+test('desktop delegates unrelated new work to one private project and preserves explicit project selection', async t => {
+  const f = fixture(t, true);
+  const home = join(f.host.root + ' Projects', f.owner.id, '个人助理');
+  assert.equal(f.owner.delegationRoot, home);
+  assert.equal(f.owner.personalHome?.previous?.path, f.fallback);
+  const start = f.input('请整理报名材料，保存汇总文件。', { personalChat: true });
+  assert.equal(f.cards.size, 0);
+  assert.ok(f.sends[0].context?.includes(home));
+  assert.ok(!f.sends[0].context?.includes(f.fallback));
+  f.consume(start);
+  const t1 = await f.create({title:'整理报名材料',goal:'整理报名材料，保存汇总文件'});
+  assert.equal(f.host.catalog.get(t1.sessionId!).workspace, home);
+  assert.equal(f.host.catalog.get(t1.sessionId!).temporary, false);
+  const next = f.input(exportRequest);
+  f.consume(next);
+  const t2 = await f.create();
+  assert.equal(f.host.catalog.get(t2.sessionId!).workspace, f.first);
+  writeFileSync(join(home, '留存.txt'), '资料保留');
+  await f.restart();
+  assert.equal(f.owner.delegationRoot, home);
+  const resumed = f.input('查看刚才保存的汇总。');
+  f.consume(resumed);
+  const t3 = await f.create({title:'核对报名材料',goal:'查看汇总'});
+  assert.equal(f.host.catalog.get(t3.sessionId!).workspace, home);
+  assert.deepEqual(readdirSync(home), ['留存.txt']);
+  assert.deepEqual(readdirSync(f.fallback), []);
+});
+
+test('desktop refuses a substituted private project before sending a new request', async t => {
+  const f = fixture(t, true);
+  const home = f.owner.delegationRoot!;
+  renameSync(home, home + '.moved');
+  symlinkSync(f.first, home, 'dir');
+  assert.throws(() => f.input('查看我的文件'), /个人助理项目不可用/);
+  await f.restart();
+  assert.throws(() => f.input('查看我的文件'), /个人助理项目不可用/);
+  assert.equal(f.sends.length, 0);
+  assert.deepEqual(readdirSync(f.first), []);
+  assert.deepEqual(readdirSync(f.fallback), []);
 });

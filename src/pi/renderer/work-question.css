@@ -1,0 +1,73 @@
+.pi-pending-card.pi-work-question {
+  max-height: min(46vh, 390px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 18px 8px;
+  margin-bottom: 7px;
+  border-radius: 16px;
+  background: var(--pi-paper);
+  border-color: var(--pi-line);
+  color: var(--pi-ink);
+  line-height: 1.45;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pi-work-question h3 {
+  margin: 0 0 8px;
+  padding-inline-start: 10px;
+  border-left: 3px solid var(--pi-warning);
+  font-size: 15px;
+  line-height: 1.45;
+  font-weight: 600;
+  white-space: pre-wrap;
+  outline: none;
+}
+.pi-work-question .pi-question-options { gap: 8px; }
+.pi-work-question :is(.pi-question-options, nav, footer) button {
+  max-width: 100%;
+  min-height: 30px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding-inline: 10px;
+}
+.pi-work-question .pi-question-options:not(:empty) { margin: 12px 0; }
+.pi-work-question .pi-work-question-link {
+  padding-inline: 0;
+  color: light-dark(#265c9c, #a3c8fa);
+  margin-inline-end: auto;
+}
+.pi-work-question footer, .pi-work-answer, .pi-work-question nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.pi-work-question footer { flex-wrap: wrap; }
+.pi-work-question nav { flex-wrap: wrap; margin-bottom: 8px; }
+.pi-work-question nav button[aria-pressed=true] { font-weight: 650; background: var(--pi-surface); }
+.pi-work-answer { border-top: 1px solid var(--pi-line); padding: 8px 0 3px; }
+.pi-work-answer textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  field-sizing: content;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+  min-height: 32px;
+  max-height: 105px;
+  padding: 5px;
+  background: transparent;
+  border: none;
+  color: var(--pi-ink);
+}
+.pi-work-answer textarea:focus-visible { outline: 1px solid var(--pi-line); border-radius: 7px; }
+.pi-work-answer-send { width: 30px; height: 30px; font-size: 19px; justify-content: center; }
+.pi-compose-wrap .pi-composer[data-answering] { display: none; }
+
+.pi-work-question .pi-work-other-time {
+  border-radius: 7px;
+  background: var(--pi-surface);
+  color: var(--pi-secondary);
+}

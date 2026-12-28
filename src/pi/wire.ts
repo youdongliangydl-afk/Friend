@@ -29,6 +29,8 @@ export type ToWorker =
       transcriptCwd?: string;
       workMode?: 'normal' | 'plan' | 'goal';
       disabledTools?: string[];
+      /** Empty means the existing conversation only, with no tool calls. */
+      handoffPermissions?: import('./adoption').HandoffPermission[];
       config: OpenAIConfig;
       advisor?: AdvisorConfig;
       agentMode?: AgentMode;
@@ -117,7 +119,7 @@ export type ToWorker =
 
 export type FromWorker =
   | ({ type: 'advisor'; userEntryId?: string } & Pick<AdvisorReview, 'status' | 'text'>)
-  | { type: 'context'; usage?: View['context']; metrics?: View['metrics'] }
+  | { type: 'context'; usage?: View['context']; contextUsage?: View['contextUsage']; metrics?: View['metrics'] }
   | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
   | { type: 'mode'; mode: 'normal'; tools: string[] }
   | { type: 'tools'; tools: string[] }

@@ -9,9 +9,12 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import { safeReadTargetPath, type CompactionInfo, type Message, type SearchAttempt } from './shared';
 import type { ToWorker } from './wire';
+import type { ContextBinding } from './context-binding';
+import { contextUsage } from './context-usage';
 import { sessionMetrics } from './session-metrics';
 import { readWidget, widgetReviewResult } from './widget';
 import { readQuote } from './message-quote';
+import { readPlanDocument } from './work-plan';
 
 // Import only types here. The Electron host can display an inactive session without starting Pi.
 export function readTranscript(file: string, dataDir: string, workspace: string, piSessionId?: string) {
@@ -87,10 +90,15 @@ export function latestCompaction(entries: readonly SessionEntry[]): CompactionIn
   };
 }
 
-export function readHistoryView(file: string, dataDir: string, workspace: string, piSessionId?: string) {
+export function readHistoryView(
+  file: string, dataDir: string, workspace: string, piSessionId?: string, binding?: ContextBinding,
+) {
   const { branch, entries } = readTranscript(file, dataDir, workspace, piSessionId);
   const messages = branch.flatMap((entry) => (entry.type === 'message' ? (displayMessage(entry) ?? []) : []));
-  return { messages, metrics: sessionMetrics(entries, branch), compaction: latestCompaction(branch) };
+  return {
+    messages, metrics: sessionMetrics(entries, branch), compaction: latestCompaction(branch),
+    contextUsage: contextUsage(branch, binding),
+  };
 }
 
 const searchAttemptSources = new Set<SearchAttempt['source']>(['crossref', 'arxiv', 'arxiv_web']);
@@ -235,9 +243,12 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     const error = message.stopReason === 'error' || message.stopReason === 'length';
     if (!text && !error) return;
     const tokens = message.usage?.totalTokens;
+    const draft = message.stopReason === 'stop' &&
+      readPlanDocument((message as {forestPlanDraft?: unknown}).forestPlanDraft, true);
     return {
       ...base,
       role: 'assistant',
+      ...(draft && { planDocument: draft }),
       error,
       ...('forestChildReport' in message &&
         message.forestChildReport === true && { backgroundStart: message.timestamp }),
@@ -248,10 +259,11 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
       ...(Number.isSafeInteger(tokens) && tokens > 0 ? { tokens } : {}),
     };
   }
-  const extra = (message.details ?? {}) as Partial<Message> & { status?: string };
+  const extra = (message.details ?? {}) as Partial<Message> & { status?: string; operationId?: string; manifestHash?: string };
   const batch = message.isError === false && message.nestedCalls?.complete &&
     batchEvidence(message.toolName, message.toolCallId, extra.batchEvidence);
   const rawTarget = extra.targetPath;
+  const planDocument = message.toolName === 'confirm_plan' && readPlanDocument(extra.planDocument, false);
   const failureTarget =
     message.isError === true && message.toolName === 'read' && safeReadTargetPath(rawTarget)
       ? rawTarget
@@ -285,11 +297,16 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     ...(searchAttempts && { searchAttempts }),
     steps: extra.steps,
     planSteps: extra.planSteps,
+    ...(planDocument && { planDocument }),
     file: extra.file,
     ...(failureTarget !== undefined && { targetPath: failureTarget }),
     before: extra.before,
     after: extra.after,
     ...(['run_shell', 'run_tests', 'read_job', 'stop_job'].includes(message.toolName) && extra.projectChange && { projectChange: extra.projectChange }),
+    ...(message.toolName === 'run_tests' && typeof extra.operationId === 'string' &&
+      /^[a-f0-9]{64}$/.test(extra.operationId) && { testOperationId: extra.operationId }),
+    ...(message.toolName === 'run_tests' && typeof extra.manifestHash === 'string' &&
+      /^[a-f0-9]{64}$/.test(extra.manifestHash) && { testManifestHash: extra.manifestHash }),
     ...(message.toolName === 'run_tests' && !message.isError && typeof extra.projectTestVersion === 'string' &&
       { projectTestVersion: extra.projectTestVersion }),
     ...(shell && typeof extra.command === 'string' && { command: extra.command }),

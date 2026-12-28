@@ -13,7 +13,8 @@ export type ReaderEntry = DeliveryRef & {
   source?: DocumentRef;
   page?: number;
   bodyVersion?: string;
-  number?: string;
+  /** Presentation-only information carried from the same frozen review. */
+  material?: { subject?: string; superseded: boolean };
   selection?: Extract<Target, { kind: 'body' }>;
 };
 
@@ -56,13 +57,14 @@ export function reportFileEntry(reports: Reports, task: Task, file: TaskFile, re
 }
 
 /** Only an explicit delivery version or a uniquely identified file revision
- * has an ordinal. A renamed revision must not be relabelled v1 by its new name. */
-export function deliveryVersionLabel(card: ReceiptCard, file?: DocumentRef) {
+ * has an ordinal. Distinguish the first revision of this file from the report number. */
+export function deliveryVersionLabel(card: ReceiptCard, file?: DocumentRef, showFirstFileVersion = false) {
   if (card.deliveryVersion) return '第 ' + card.deliveryVersion + ' 版';
   if (!file) return '本次交付';
   const versions = card.task.files?.filter(f => f.sessionId === card.task.sessionId && f.path === file.path);
   const matches = versions?.filter(f => f.version === file.version);
-  if (!versions || matches?.length !== 1 || versions.length < 2) return '交付快照';
+  if (!versions || matches?.length !== 1) return '交付快照';
+  if (versions.length === 1) return showFirstFileVersion ? '文件第 1 版' : '交付快照';
   const saved = matches[0];
   if (versions.some(other => other !== saved && other.at === saved.at)) return '交付快照';
   return '文件第 ' + (1 + versions.filter(f => f.at < saved.at).length) + ' 版';

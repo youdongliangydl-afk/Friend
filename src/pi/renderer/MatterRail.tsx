@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { PersonalDecision } from '../personal-board-contract';
 import type { Task } from '../shared';
 import { Icon } from '../../renderer/Icons';
+import { handoffId, handoffResult, textHits, excerpt, type MainIndex } from './handoff-projection';
 import { FriendMark } from './FriendMark';
 import { canDraftAnswer } from './personal-reply';
 import { FollowupSummary, RevisionScope } from './PersonalContinuity';
@@ -12,11 +13,15 @@ import {
   personalMatches, personalMatterGroups, type MatterReport,
 } from './personal-matter-view';
 
+import { reportEdition, reportOrigin } from './personal-editions';
+
 type Tab = 'matters' | 'files' | 'history';
 type Props = {
   tab: Tab;
   setTab: (tab: Tab) => void;
   activeReport?: string;
+  readableText?: MainIndex;
+  onLocate?: (id: string) => void;
   reportTimes: ReadonlyMap<string, number>;
   groups: MatterGroup[];
   unavailableMatterIds?: readonly string[];
@@ -44,8 +49,17 @@ const tabs = { matters: '助理工作台', files: '文件', history: '历史汇�
 const reportDate = (at?: number) => at === undefined ? '' :
   new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
+function Highlight({ text, query }: { text: string; query: string }) {
+  if (!query.trim()) return text;
+  const words = query.trim().split(/\s+/).slice(0, 12).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return <>{text.split(new RegExp('(' + words.join('|') + ')', 'iu')).map((s, i) =>
+    i % 2 ? <mark key={i}>{s}</mark> : s)}</>;
+}
+
 function Status({ label }: { label: string }) {
-  return <span className="pa-matter__status" data-status={label}>{label}</span>;
+  return <span className="pa-matter__status" data-status={label}>
+    {label === '已完成' && <Icon name="check" size={15}/>}{label}
+  </span>;
 }
 
 export function MatterRail(props: Props) {
@@ -67,11 +81,20 @@ export function MatterRail(props: Props) {
     const revision = !readOnly && props.revisions?.find(r => group.key === 'matter:' + r.matterId);
     const proposal = plans.find(p => p.status === 'proposed');
     const status = matterProgress(group, asks, versions.find(v => !v.archived) ?? versions[0]);
-    return { group, name: matterName(group), status, asks, versions, readOnly, plans, revision, proposal };
+    const transfer = !readOnly && group.tasks.length === 1 && group.tasks[0].handoff ? group.tasks[0] : undefined;
+    const result = transfer && handoffResult(transfer);
+    const receipts = !readOnly ? props.readableText?.byMatter.get(group.id) ?? [] : [];
+    const found = query.trim() ? receipts.find(hit => personalMatches(query, hit.text)) : undefined;
+    const original = found ?? receipts[0] ?? result;
+    if (transfer && original && status.label === '已完成') status.text = excerpt(original.text, query);
+    return { group, name: matterName(group), status, asks, versions, readOnly, plans, revision, proposal,
+      transfer, original, found };
   });
   const current = items.find(item => item.group.key === reading);
-  const visible = items.filter(item => personalMatches(query, item.name, item.status.label, item.status.text,
+  const visible = items.filter(item => item.found || personalMatches(query, item.name, item.status.label, item.status.text,
+    item.transfer?.handoff?.project ?? '',
     ...item.asks.map(decisionSummary), ...item.versions.flatMap(v => v.files.map(({ file }) => displayName(file.path)))));
+  const fallback = visible.length ? [] : textHits(props.readableText, query);
   const buckets = [
     { label: '等你处理', rows: visible.filter(i => i.asks.length || i.proposal) },
     { label: '近期事项', rows: visible.filter(i => !i.asks.length && !i.proposal) },
@@ -94,22 +117,27 @@ export function MatterRail(props: Props) {
     const label = report.version === undefined ? '' : '第 ' + report.version + ' 版';
     const needsIndex = history.length > 1 && (!label ||
       history.some(other => other.id !== report.id && other.version === report.version));
-    return needsIndex ? [label, '汇报 ' + (history.length - history.indexOf(report))].filter(Boolean).join(' · ') : label;
+    const position = needsIndex && reportEdition(history, report);
+    return position ? [label, position.label].filter(Boolean).join(' · ') : label;
   }
   function reportRow(group: MatterGroup, report: MatterReport, inList = false) {
     const { id, version, at } = report;
     const grouped = !inList && report.files.length > 0;
+    const source = reportOrigin(group, id, reports);
     const label = edition(group, report);
     return (
       <button type="button" className="pa-report" data-report-id={id} key={JSON.stringify([group.key, id])}
         aria-current={activeReport === id ? 'location' : undefined}
-        aria-label={['定位原汇报', matterName(group), label, reportDate(at), report.archived && '旧版只读'].filter(Boolean).join(' · ')}
+        data-time-known={at !== undefined}
+        aria-label={['定位原汇报', matterName(group), label, reportDate(at) || '时间待核实', source, report.archived && '旧版只读'].filter(Boolean).join(' · ')}
         onClick={() => onOpenReport(id, group, version)}>
         <span>
           {label && <b>{label}　</b>}
           {inList ? matterName(group) : !report.complete ? '进展汇报' : !grouped && '事项汇报'}
           {report.archived && <small>旧版 · 只读</small>}
-          {!grouped && at !== undefined && <small title={new Date(at).toLocaleString('zh-CN')}>{reportDate(at)}</small>}
+          {!grouped && <small title={at ? new Date(at).toLocaleString('zh-CN') : undefined}>
+            {[reportDate(at), (inList || !at) && source].filter(Boolean).join(' · ')}
+          </small>}
         </span>
         <span className="pa-report__action">定位原汇报<Icon name="forward" size={13}/></span>
       </button>
@@ -118,17 +146,21 @@ export function MatterRail(props: Props) {
   function files(group: MatterGroup, report: MatterReport, grouped = false) {
     return report.files.map(({ task, file }, index) => {
       const unavailable = file.snapshotAvailable === false;
-      const label = [edition(group, report), reportDate(report.at)].filter(Boolean).join(' · ');
+      const rank = reportEdition(history.get(group.key) ?? [], report);
+      const label = [(!grouped && rank?.label) || edition(group, report), reportDate(report.at) || '时间待核实']
+        .filter(Boolean).join(' · ');
       const name = displayName(file.path);
       const sameName = report.files.some(other => other.file !== file && displayName(other.file.path) === name);
       return (
         <button type="button" key={JSON.stringify([report.id, task.id, file.path, file.version])} className="pa-file"
+          data-latest={rank && history.get(group.key)?.[0] === report || undefined}
+          aria-label={[(unavailable || !onFile) ? '查看原汇报' : '查看文件', name, label].join(' · ')}
           onClick={() => onFile && !unavailable ? onFile(task, file, report.id) : onOpenReport(report.id, group, report.version)}>
           <Icon name="file" size={20} />
           <span className="pa-file__body">
             <span className="pa-file__name" title={name}>{sameName ? name + ' · 文件 ' + (index + 1) : name}</span>
             <small className="pa-file__meta">{[label, unavailable ? '这版文件暂不可用，查看原汇报' :
-              !onFile ? '查看原汇报' : !grouped && '查看文件'].filter(Boolean).join(' · ')}</small>
+              !onFile && '查看原汇报'].filter(Boolean).join(' · ')}</small>
           </span>
           {grouped && !unavailable && onFile && <span className="pa-file-action">查看文件</span>}
           <Icon name="forward" size={14} />
@@ -160,6 +192,7 @@ export function MatterRail(props: Props) {
       <section className="pa-overview" data-linked={linked || undefined}>
         <div><h2 className="pa-detail__title">{name}</h2><Status label={status.label} /></div>
         {readOnly ? <span className="pa-quote" role="status">部分项目授权已变化，仅可查看。</span> :
+          current.transfer ? <span className="pa-quote">{current.transfer.handoff?.project} · 来自 Work {current.transfer.handoff?.branch ? '会话分支' : '会话'}</span> :
           linked ? <span className="pa-quote"><Icon name="reply" size={15} />{props.replying ? '正在主对话答复' : '主对话持续引用中'}</span> :
           <button type="button" className="pa-quote" onClick={() => onQuote(group)}>
             <Icon name="reply" size={15} />在主对话引用
@@ -239,17 +272,22 @@ export function MatterRail(props: Props) {
       ) : tab === 'history' ? (
         <div className="pa-rail__body pa-history" key="history">
           <div className="pa-rail__title"><h2>历史汇报</h2></div>
-          {versions.map(({ item, report }) => reportRow(item.group, report, true))}
+          {versions.filter(({report}) => !!report.at).map(({ item, report }) => reportRow(item.group, report, true))}
+          {versions.some(({report}) => !report.at) && <section className="pa-undated">
+            <h3>时间待核实</h3>
+            {versions.filter(({report}) => !report.at).map(({ item, report }) => reportRow(item.group, report, true))}
+          </section>}
           {!versions.length && <p className="pa-empty">还没有可查看的汇报</p>}
         </div>
       ) : tab === 'files' ? (
         <div className="pa-rail__body" key="files">
           <div className="pa-rail__title"><h2>交付文件</h2></div>
-          {versions.map(({ item, report }) => report.files.length ? (
-            <section className="pa-files" key={JSON.stringify([item.group.key, report.id])}>
-              <h3>{item.name}</h3>{files(item.group, report)}
+          {[...new Set(versions.filter(({report}) => report.files.length).map(({item}) => item))].map(item => (
+            <section className="pa-files pa-file-group" key={item.group.key}>
+              <h3>{item.name}</h3>
+              <div>{item.versions.map(report => files(item.group, report))}</div>
             </section>
-          ) : null)}
+          ))}
           {!versions.some(({ report }) => report.files.length) && <p className="pa-empty">还没有可查看的交付文件</p>}
         </div>
       ) : (
@@ -259,7 +297,7 @@ export function MatterRail(props: Props) {
               onClick={() => { setSearch(!search); setQuery(''); }}><Icon name="search" size={16}/></button>
           </div>
           {search && <label className="pa-search"><Icon name="search" />
-            <input autoFocus type="search" value={query} onChange={event => setQuery(event.target.value)}
+            <input autoFocus type="search" maxLength={200} value={query} onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
                 if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
                   event.stopPropagation();
@@ -270,15 +308,28 @@ export function MatterRail(props: Props) {
           </label>}
           {buckets.map(({ label, rows }) => rows.length ? <section className="pa-group" key={label}>
             <h3>{label} · {rows.length}</h3>
-            {rows.map(({ group, name, status, readOnly, proposal, asks, plans }) => (
+            {rows.map(({ group, name, status, readOnly, proposal, asks, plans, transfer, original, found }) =>
+              transfer && props.onLocate ? <article className="pa-matter" key={group.key}>
+                <button type="button" className="pa-matter__open pa-ho-match"
+                  onClick={() => props.onLocate?.(original?.id ?? handoffId(transfer))}>
+                  <span className="pa-matter__head">
+                    <span className="pa-matter__title"><Highlight text={name} query={query}/></span>
+                    <Status label={status.label}/>
+                  </span>
+                  <small><Icon name="folder" size={14}/>{transfer.handoff?.project} · 来自 Work {transfer.handoff?.branch ? '会话分支' : '会话'}</small>
+                  <span className="pa-matter__progress"><Highlight text={status.text} query={query}/></span>
+                  <span className="pa-ho-locate"><Icon name="chat" size={14}/>{original ? '定位原汇报' : '定位交接消息'}</span>
+                </button>
+              </article> : (
               <article className="pa-matter" key={group.key} data-selected={!readOnly && reference === group.key || undefined}>
                 <button type="button" className="pa-matter__open" aria-label={(readOnly ? '查看事项 · ' : '引用事项 · ') + name}
                   onClick={() => select(group, readOnly)}>
                   <span className="pa-matter__head">
-                    <span className="pa-matter__title">{name}</span><Status label={!asks.length && proposal ? '待授权' : status.label} />
+                    <span className="pa-matter__title"><Highlight text={name} query={query}/></span><Status label={!asks.length && proposal ? '待授权' : status.label} />
                   </span>
                   <span className="pa-matter__progress">{readOnly ? '仅查看 · 部分项目授权已变化' :
-                    !asks.length && proposal ? proposal.title : status.text}</span>
+                    !asks.length && proposal ? proposal.title : found ?
+                      <Highlight text={excerpt(found.text, query)} query={query}/> : status.text}</span>
                   {!proposal && plans.some(p => p.status === 'scheduled') && <small>已安排单次跟进</small>}
                   {plans[0]?.status === 'completed' && !proposal &&
                     <small className="pa-matter__progress">跟进结果 · {plans[0].summary || plans[0].title}</small>}
@@ -286,7 +337,15 @@ export function MatterRail(props: Props) {
               </article>
             ))}
           </section> : null)}
-          {!visible.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
+          {!!fallback.length && props.onLocate && <section className="pa-ho-fallback">
+            <b>没有匹配的事项</b>
+            <p>主对话里有相关记录</p>
+            {fallback.map(hit => <button type="button" key={hit.id} onClick={() => props.onLocate?.(hit.id)}>
+              <Icon name="file" size={17}/><span><Highlight text={excerpt(hit.text, query, 55)} query={query}/></span>
+              <span>定位原文 <Icon name="forward" size={14}/></span>
+            </button>)}
+          </section>}
+          {!visible.length && !fallback.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
             <div className="pa-empty"><Icon name="chat" size={24} />
               <h3>还没有事项</h3><p>在主对话告诉我你想做什么。</p>
             </div>)}

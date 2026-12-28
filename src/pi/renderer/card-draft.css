@@ -1,0 +1,72 @@
+.pi-card-drafts {
+  display: grid;
+  gap: 6px;
+  max-height: min(240px, 30vh);
+  overflow: auto;
+  scrollbar-width: thin;
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+}
+.pi-card-draft {
+  min-width: 0;
+  position: relative;
+  line-height: 1.5;
+}
+.pi-card-draft details {
+  border-radius: 9px;
+  background: var(--pi-surface);
+}
+.pi-card-draft summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  cursor: pointer;
+  padding: 8px 34px 8px 10px;
+}
+.pi-card-draft summary > span:first-of-type {
+  flex: 1 1 145px;
+  min-width: 0;
+}
+.pi-card-draft strong, .pi-card-draft small {
+  display: block;
+  font-size: inherit;
+}
+.pi-card-draft strong { color: var(--pi-ink); }
+.pi-card-draft summary mark {
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: light-dark(#e6f6ef, #193c33);
+  color: light-dark(#17644e, #94ddca);
+}
+.pi-card-draft details[open] .pi-card-fold > :first-child,
+.pi-card-draft details:not([open]) .pi-card-fold > :last-child { display: none; }
+.pi-card-fold::after { content: ' ﹀'; }
+.pi-card-draft details[open] .pi-card-fold::after { content: ' ︿'; }
+.pi-card-draft pre {
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--pi-line);
+  white-space: pre-wrap;
+  font: inherit;
+  user-select: text;
+}
+.pi-card-draft .pi-card-remove {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  padding: 2px 6px;
+  font-size: 16px;
+}
+.pi-card-draft > small { margin-top: 4px; font-size: 11px; }
+.pi-card-difference {
+  margin-top: 5px;
+  background: var(--pi-amber);
+  color: var(--pi-warning);
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+.pi-card-choices { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pi-card-choices button { padding: 5px 12px; border: 1px solid var(--pi-line); background: var(--pi-paper); color: var(--pi-ink); }

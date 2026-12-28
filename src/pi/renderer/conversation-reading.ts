@@ -38,7 +38,7 @@ function restoreAnchor(outer: HTMLElement, saved: ConversationReading) {
  */
 export function reconcileReading(
   outer: HTMLElement, sessionId: string, saved: ConversationReading | undefined,
-  change: ReadingChange, lastReply?: Reply, gesture = false,
+  change: ReadingChange, lastReply?: Reply, gesture = false, latestCap?: number,
 ): ConversationReading | undefined {
   const { scrollHeight: height, clientHeight: viewport, scrollTop: top } = outer;
   if (saved?.sessionId !== sessionId) saved = undefined;
@@ -52,7 +52,8 @@ export function reconcileReading(
     moved && (!resized || gesture));
   const latest = reading ? height - viewport - top < 2
     : change === 'latest' || !saved || saved.latest;
-  const target = latest ? height - viewport : !reading && saved ? restoreAnchor(outer, saved) : top;
+  const end = Math.min(height - viewport, latestCap ?? Infinity);
+  const target = latest ? end : !reading && saved ? restoreAnchor(outer, saved) : top;
   if (Math.abs(top - target) > 0.5) outer.scrollTop = target;
 
   return {

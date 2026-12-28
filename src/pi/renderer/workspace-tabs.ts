@@ -73,7 +73,7 @@ export function tabTitle(tab: WorkspaceTab, title?: string, turnNumber?: number)
   if (tab.selection?.path) return tab.selection.path.split('/').at(-1) || tab.selection.path;
   if (tab.selection?.tab === 'changes' && tab.selection.turnId)
     return turnNumber ? `第 ${turnNumber} 轮变更` : '指定轮次变更';
-  const labels = { render:'预览', checks:'检查', changes: '变更', activity: '进度', delivery: '交付', browser: '网页', files: '文件' };
+  const labels = { plan: '计划.md', render:'预览', checks:'检查', changes: '变更', activity: '进度', delivery: '交付', browser: '网页', files: '文件' };
   return tab.selection?.tab ? labels[tab.selection.tab] : '概览';
 }
 

@@ -38,6 +38,8 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
   const decisions = feed.status === 'ready' ? feed.decisions ?? [] : [];
   const current = panel?.owner === ownerId ? panel : undefined;
   const selected = decisions.find(d => d.id === current?.decisionId);
+  const compactMissing = selected?.kind === 'missing' && selected.state === 'pending' &&
+    selected.choices.length === 1 && selected.choices[0].id === 'ready' && selected.compare?.state !== 'uncertain';
   const multiple = decisions.length > 1;
   const menu = multiple && current && !current.decisionId && !current.receipt;
   const open = menu || selected || current?.receipt;
@@ -45,6 +47,7 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
   const active = multiple ? linked.length === 1 ? linked[0] : undefined : decisions[0];
   const busy = feed.status !== 'ready' || !!feed.refreshing;
   const matters = groups && personalMatterGroups(groups);
+  const selectedGroup = selected && matters?.find(group => group.key === 'matter:' + selected.matterId);
   const label = (d: PersonalDecision) => {
     const item = matters?.find(m => m.key === 'matter:' + d.matterId);
     return (item ? matterName(item) + ' · ' : '') + decisionSummary(d);
@@ -59,6 +62,7 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
       onAnswer(d);
       return;
     }
+    if (d.kind === 'missing' && d.state === 'pending') return showOptions(d);
     if (direct && d.matterId) onQuote?.(d.matterId);
     const shared = decisions.some(other => other.id !== d.id && other.matterId === d.matterId);
     if (!direct || !onQuote || shared || d.state !== 'pending' || !d.chatReply || d.kind === 'project') showOptions(d);
@@ -72,11 +76,12 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
     return <button type="button" className="pa-status-supplement" disabled={busy} onClick={() => {
       setPanel(undefined);
       onPick(d);
-    }}><Icon name="plus" size={14}/>从对话补件</button>;
+    }} title="从对话补件"><Icon name="plus" size={14}/>选择文件</button>;
   }
   // A ticket resolved elsewhere disappears silently. Keep a receipt only for
   // the choice made in this still-open form, never under a different decision.
-  if (!decisions.length && !current?.receipt) return null;
+  if (!current?.receipt && (!decisions.length || (!multiple && active?.kind === 'missing' && active.id === supplying)))
+    return null;
   return (
     <section className="pa-status pa-status-strip" aria-label="待我处理" onKeyDown={event => {
       if (event.key === 'Escape' && open && !event.nativeEvent.isComposing) {
@@ -97,15 +102,19 @@ export function PersonalStatusStrip({ ownerId, feed, groups, supplying, referenc
         <button type="button" aria-label="关闭提示" onClick={close}>关闭</button>
       </div>}
       {selected && <div id={contentId} className="pa-status-content pa-decision-list">
-        <div className="pa-decision-heading">
+        {!compactMissing && <div className="pa-decision-heading">
           <strong>{label(selected)}</strong>
           <button type="button" onClick={close} aria-label="收起待办详情">收起</button>
-        </div>
-        {pickable(selected) && supplement(selected)}
+        </div>}
+        {!compactMissing && pickable(selected) && supplement(selected)}
         <PersonalDecisionList key={ownerId} ownerId={ownerId} feed={feed} selectedId={selected.id}
+          missing={compactMissing ? {
+            matter: selectedGroup ? matterName(selectedGroup) : '待补资料',
+            pick: pickable(selected) ? () => { close(); onPick(selected); } : undefined, close,
+          } : undefined}
           onResolved={receipt => setPanel(value => value === current ? { owner: ownerId, receipt } : value)} />
       </div>}
-      {!!decisions.length && <div className="pa-status-row">
+      {!!decisions.length && !compactMissing && <div className="pa-status-row">
         <button type="button" ref={toggle} className="pa-status-toggle" disabled={busy}
           aria-expanded={multiple || !!open ? !!open : undefined} aria-controls={open ? contentId : undefined}
           onClick={() => {

@@ -19,6 +19,7 @@ export type PersonalReply = {
   text: string;
   paths: string[];
   quote?: MessageQuote;
+  fromChoice?: boolean;
 };
 
 export const replyReference = ({target}: PersonalReply) =>
@@ -30,10 +31,23 @@ export function matchingQuestion(target: ReplyTarget, feed: PersonalDecisionFeed
     d.matterId === target.matterId && canDraftAnswer(d));
 }
 
+// Keep options after a clarification without binding later messages to a
+// decision. Only the original live ticket can be offered again.
+export function pendingChoice(feed: PersonalDecisionFeed, reference: string | undefined, reply?: PersonalReply) {
+  if (feed.status !== 'ready' || reply?.target.kind === 'file') return;
+  const exact = reply ? matchingQuestion(reply.target, feed) : undefined;
+  const matches = reply ? (exact ? [exact] : []) : feed.decisions?.filter(d =>
+    !!reference && reference === 'matter:' + d.matterId && canDraftAnswer(d));
+  if (matches?.length !== 1 || !matches[0].choices.length) return;
+  const { id, token, matterId } = matches[0];
+  if (matterId) return {kind:'answer' as const,id,token,matterId};
+}
+
 // Keep a short-lived reply separate from the ordinary host-backed draft. In particular, taking a
 // decision must not consume a recovered quote, a staged attachment, or the original matter reference.
 export function usePersonalReply(owner?: string) {
   const [reply, setReply] = useState<PersonalReply>();
+  const [held, setHeld] = useState<{owner:string;target:ReplyTarget}>();
   const live = useRef<PersonalReply | undefined>(undefined);
   function replace(next?: PersonalReply) {
     live.current = next;
@@ -41,6 +55,7 @@ export function usePersonalReply(owner?: string) {
   }
   useLayoutEffect(() => {
     if (live.current && live.current.owner !== owner) replace();
+    setHeld(prior => prior?.owner === owner ? prior : undefined);
   }, [owner]);
 
   const active = reply?.owner === owner ? reply : undefined;
@@ -51,9 +66,14 @@ export function usePersonalReply(owner?: string) {
   return {
     active,
     live,
-    start(project: string, target: ReplyTarget) {
+    continued: held && held.owner === owner ? held.target : undefined,
+    remember(target?: ReplyTarget) {
+      setHeld(owner && target ? {owner,target} : undefined);
+    },
+    start(project: string, target: ReplyTarget, text = '') {
       if (!owner || live.current) return false;
-      replace({ owner, project, target, text: '', paths: [] });
+      setHeld(undefined);
+      replace({ owner, project, target, text, paths: [], fromChoice: !!text });
       return true;
     },
     change,

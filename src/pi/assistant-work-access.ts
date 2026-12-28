@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
+import { deliveryPdfPage } from './delivery-pdf';
+import { PDF_VERIFICATION_MAX_PAGES } from './verification-receipt';
+import { sourceRows } from './delivery-source-rows';
+import { deliveryTableSummary } from './delivery-table-summary';
 import { isArchivedDeliveryVersion } from './delivery-document';
 import type { DeliveryRef, DeliveryView } from './delivery-view-contract';
 import { buildLocalProgress } from './local-progress';
 import type {
   PersonalBoardItem, PersonalBoardReportFileResult, PersonalBoardThreadResult,
 } from './personal-board-contract';
-import type { PersonalDeliveryReport } from './personal-delivery';
+import { reportMessage, type PersonalDeliveryReport } from './personal-delivery';
 import { safeReadTargetPath, type Message, type Session, type Snapshot, type Task } from './shared';
 
 export type AssistantWorkFile = {
@@ -14,6 +18,9 @@ export type AssistantWorkFile = {
   role?: 'result' | 'source';
 };
 export type AssistantWorkExecution = {
+  /** Metadata only on list. Raw dialogue requires a separate, revalidated read. */
+  handoff?: { project: string; branch: boolean };
+  review?: { summary: string; sources: string[]; disposition?: 'adopted' | 'superseded' };
   taskId: string;
   sessionId: string;
   title: string;
@@ -25,14 +32,17 @@ export type AssistantWorkExecution = {
 };
 export type AssistantWorkItem = Pick<PersonalBoardItem, 'id' | 'title' | 'statusLabel' | 'updated' | 'executionCount'> & {
   executions: AssistantWorkExecution[];
+  report?: { text: string; decision?: string };
 };
 export type AssistantWorkRequest =
   | { op: 'list'; ownerId: string }
   | { op: 'detail'; ownerId: string; itemId: string }
   | { op: 'thread'; ownerId: string; itemId: string; sessionId: string }
-  | { op: 'savedFile'; ownerId: string; itemId: string; sessionId: string; path: string; version: string };
+  | { op: 'savedFile'; ownerId: string; itemId: string; sessionId: string; path: string; version: string; page?: number };
 export type AssistantWorkPreview = PersonalBoardReportFileResult & {
   rows?: import('./delivery-source-rows').SourceRow[];
+  table?: ReturnType<typeof deliveryTableSummary>;
+  pdf?: { page: number; pageCount: number; limit: number; data: string };
   reason?: string;
   earlier?: boolean;
 };
@@ -51,10 +61,12 @@ export interface AssistantWorkHost {
   /** The main process computes the links against this same snapshot on every call. */
   snapshot(): WorkSnapshot;
   readable(taskId: string): boolean;
+  handoffReadable?(taskId: string, sessionId: string): boolean;
   temporaryMatters(owner: string): ReadonlySet<string>;
   messages(id: string): readonly Message[];
   reports(owner: string): readonly PersonalDeliveryReport[];
   deliveryView(ref: DeliveryRef): Promise<DeliveryView>;
+  archivePdf?(id: string, version: string, path: string): Buffer | undefined;
   archiveText(id: string, version: string, path: string): { text: string; truncated: boolean } | undefined;
 }
 
@@ -76,7 +88,10 @@ function parse(raw: unknown): AssistantWorkRequest {
   const r = raw as Record<string, unknown>;
   if (typeof r.op !== 'string' || !Object.hasOwn(keys, r.op)) throw unavailable();
   const expected = keys[r.op as keyof typeof keys];
-  if (Object.keys(r).length !== expected.length || !expected.every(k =>
+  const page = r.op === 'savedFile' && Object.hasOwn(r, 'page');
+  if (page && (typeof r.path !== 'string' || !/\.pdf$/iu.test(r.path) || typeof r.page !== 'number' ||
+      !Number.isSafeInteger(r.page) || r.page < 1 || r.page > PDF_VERIFICATION_MAX_PAGES)) throw unavailable();
+  if (Object.keys(r).length !== expected.length + Number(page) || !expected.every(k =>
     Object.hasOwn(r, k) && (k === 'path' ? validPath(r[k]) : validId(r[k])))) throw unavailable();
   return raw as AssistantWorkRequest;
 }
@@ -100,7 +115,7 @@ const fileKey = (id: string, path: string, version: string) => JSON.stringify([i
 
 /** Only approved, bidirectionally bound root sessions can enter this logical project.
  * It has no workspace path, model, execution capability, or persisted message copy. */
-function project(host: AssistantWorkHost, owner: string, includeSources: boolean): Projection {
+function project(host: AssistantWorkHost, owner: string, includeSources: boolean, detailId?: string): Projection {
   const state = host.snapshot();
   const owners = state.sessions.filter(s => s.kind === 'assistant' && !s.archived && !s.parentId && !s.isChild);
   if (state.assistantId !== owner || owners.length !== 1 || owners[0].id !== owner) throw unavailable();
@@ -119,8 +134,12 @@ function project(host: AssistantWorkHost, owner: string, includeSources: boolean
         t.creatingTool || t.schedule || t.takeover || t.status === 'cancelled' ||
         s.kind !== 'task' || s.taskId !== t.id || s.workspace !== t.workspace ||
         s.privateAssignmentHistory || s.detachedAssignment || s.projectDiagnosis || s.agentMode === 'create' ||
-        s.isChild || s.parentId || s.delegationRoot || s.archived || s.takeover || s.managed !== true) return false;
-    if (s.temporary) {
+        s.isChild || s.delegationRoot || s.archived || s.takeover || s.managed !== true) return false;
+    if (t.handoff) {
+      if (p || link || !!s.parentId !== t.handoff.branch ||
+          host.handoffReadable?.(t.id, s.id) !== true) return false;
+    } else if (s.parentId) return false;
+    else if (s.temporary) {
       // Temporary work has no participation token and never receives one. Require both
       // the manager's original creation proof and the board's live visibility check.
       if (p || link || !host.readable(t.id)) return false;
@@ -140,7 +159,8 @@ function project(host: AssistantWorkHost, owner: string, includeSources: boolean
   const sources = new Map<string, DeliveryRef>();
   const deliveries = new Map<string, { ref: DeliveryRef; files: AssistantWorkFile[] } | undefined>();
   // Inputs come only from a published, still-visible report for exactly this run.
-  if (includeSources && rows.length) for (const report of host.reports(owner)) {
+  const reports = includeSources && rows.length ? host.reports(owner) : [];
+  for (const report of reports) {
     for (const item of report.items) {
       if (item.status === 'failed' || !item.inputSources?.length || !validId(report.id)) continue;
       const t = byTask.get(item.taskId);
@@ -165,13 +185,13 @@ function project(host: AssistantWorkHost, owner: string, includeSources: boolean
       return [{ id, at, status, summary }];
     });
     const delivery = task.deliveryProgress;
-    const files = row.files.flatMap(({ path, version }): AssistantWorkFile[] => {
+    const files = task.handoff ? [] : row.files.flatMap(({ path, version }): AssistantWorkFile[] => {
       if (!validPath(path) || !validId(version) || ((delivery || task.deliveryScoped) &&
           (!delivery?.verified || !delivery.report?.some(f => f.sessionId === row.sessionId &&
             f.version === delivery.version && f.fileVersion === version && f.path === path)))) return [];
       return [{ path, version, role: 'result' }];
     });
-    const input = deliveries.get(task.id);
+    const input = !task.handoff && deliveries.get(task.id);
     if (input && runs.get(input.ref.runId) && row.group === 'finished') {
       for (const file of input.files) {
         if (files.some(f => f.version === file.version && f.path === file.path)) continue;
@@ -190,9 +210,41 @@ function project(host: AssistantWorkHost, owner: string, includeSources: boolean
     const fileStatus = current && current.sessionId === task.sessionId && current.delegationId === task.delegationId
       ? currentFileStatus(task, current, files) : undefined;
     group.executions.push({ taskId: task.id, sessionId: row.sessionId, title: row.title,
-      statusLabel: row.statusLabel, updated: row.updated, files, runs: history, ...(fileStatus && { fileStatus }) });
+      ...(task.handoff && { handoff: { project: task.handoff.project, branch: task.handoff.branch } }),
+      statusLabel: row.statusLabel, updated: row.updated, files,
+      runs: task.handoff && detailId !== group.id ? [] : history, ...(fileStatus && { fileStatus }) });
     group.executionCount++;
     group.updated = Math.max(group.updated, row.updated);
+  }
+  // A joined conclusion is safe only if the original report covers *exactly*
+  // the visible executions, including the same delegation, sessions and runs.
+  const detail = detailId && groups.get(detailId);
+  if (detail && detail.executions.length > 1 && !detail.executions.some(e => e.handoff)) {
+    const report = reports.findLast(r => !r.unstarted?.length && r.items.length === detail.executions.length &&
+      detail.executions.every(e => {
+        const t = byTask.get(e.taskId);
+        return t && t.status === 'done' && t.delegationId === r.delegationId &&
+          r.items.filter(i => i.matterId === detail.id && i.taskId === t.id && i.sessionId === e.sessionId &&
+            i.status !== 'failed' && i.runId === t.currentRunId && t.runs.some(run => run.id === i.runId &&
+              run.status === 'done' && run.sessionId === e.sessionId && run.delegationId === r.delegationId)).length === 1;
+      }));
+    if (report) {
+      const check = report.verification;
+      const verified = check?.state === 'verified';
+      const text = reportMessage(report).text;
+      detail.report = { text, ...(verified && 'decided' in check && check.decided === true &&
+        { decision: check.conclusion }) };
+      for (const execution of detail.executions) {
+        const i = report.items.find(item => item.taskId === execution.taskId)!;
+        const evidence = check?.evidence.filter(e => e.taskId === i.taskId && i.runId === e.runId && e.kind === 'input') ?? [];
+        const dispositions = new Set(evidence.map(e => 'disposition' in e ? e.disposition : undefined));
+        const disposition = verified && dispositions.size === 1 ? [...dispositions][0] : undefined;
+        const sources = [...new Set([...evidence.map(e => e.label), ...(i.inputSources?.map(s => s.path) ?? [])]
+          .map(name => name.split(/[\\/]/).at(-1) || '').filter(Boolean))];
+        execution.review = { summary: i.summary, sources,
+          ...((disposition === 'adopted' || disposition === 'superseded') && { disposition }) };
+      }
+    }
   }
   const items = [...groups.values()].sort((a, b) => b.updated - a.updated || a.id.localeCompare(b.id));
   return { items, bindings, sources };
@@ -278,7 +330,7 @@ export class AssistantWorkAccess {
   handle(raw: unknown): Promise<AssistantWorkResultMap[keyof AssistantWorkResultMap]>;
   async handle(raw: unknown): Promise<AssistantWorkResultMap[keyof AssistantWorkResultMap]> {
     const r = parse(raw);
-    const state = project(this.host, r.ownerId, r.op !== 'thread');
+    const state = project(this.host, r.ownerId, r.op !== 'thread', r.op === 'detail' ? r.itemId : undefined);
     if (r.op === 'list') {
       const id = createHash('sha256').update(JSON.stringify([this.host.catalogScope, r.ownerId])).digest('hex');
       return { ownerId: r.ownerId, projectId: 'assistant-work:' + id, items: state.items };
@@ -297,6 +349,7 @@ export class AssistantWorkAccess {
     const file = { sessionId, path, version };
     const { ref, binding } = resolveFile(state, request);
     if (ref) {
+      if (request.page !== undefined) throw unavailable();
       const view = await this.host.deliveryView(ref).catch(() => undefined);
       // Document parsing may yield. Re-bind both the grant and the exact receipt before returning.
       const current = resolveFile(project(this.host, ownerId, true), request);
@@ -312,16 +365,36 @@ export class AssistantWorkAccess {
       return { ...file, kind: 'text', rows, earlier, reason, text: text.slice(0, 48_000),
         truncated: !complete || text.length > 48_000 };
     }
-    if (isArchivedDeliveryVersion(version)) {
-      const preview = this.host.archiveText(sessionId, version, path);
-      return preview ? { ...file, kind: 'text', ...preview } : { ...file, kind: 'archive' };
+    const archived = isArchivedDeliveryVersion(version);
+    const receipt = () => {
+      const receipts = this.host.messages(sessionId).filter(m => m.id === version);
+      const m = receipts[0];
+      if (receipts.length !== 1 || m.role !== 'tool' || m.file !== path || !m.applied ||
+          m.error || m.running || m.priorWorkspace || m.truncated || typeof m.after !== 'string' ||
+          createHash('sha256').update(m.after).digest('hex') !== (m.afterHash ?? m.hash))
+        throw Error('缺少可核实的本版文件回执，无法预览。');
+      return m.after;
+    };
+    if (/\.pdf$/iu.test(path)) {
+      // Rasterize the authorized snapshot only. Never pass PDF syntax, archive
+      // bytes or a filesystem location to the renderer, even on parse failure.
+      const read = () => archived ? this.host.archivePdf?.(sessionId, version, path) : Buffer.from(receipt());
+      const bytes = read();
+      if (!bytes) return { ...file, kind: 'archive' };
+      const pdf = await deliveryPdfPage(bytes, request.page ?? 1).catch(() => undefined);
+      const current = resolveFile(project(this.host, ownerId, true), request);
+      if (current.binding !== binding || current.ref || !read()?.equals(bytes)) throw unavailable();
+      if (pdf) return { ...file, kind: 'archive', pdf: { ...pdf, limit: Math.min(pdf.pageCount, PDF_VERIFICATION_MAX_PAGES) } };
+      return { ...file, kind: 'archive', reason: '无法显示这版 PDF 原页，请确认文件完整且未加密。' };
     }
-    const receipts = this.host.messages(sessionId).filter(m => m.id === version);
-    const m = receipts[0];
-    if (receipts.length !== 1 || m.role !== 'tool' || m.file !== path || !m.applied ||
-        m.error || m.running || m.priorWorkspace || m.truncated || typeof m.after !== 'string' ||
-        createHash('sha256').update(m.after).digest('hex') !== (m.afterHash ?? m.hash))
-      throw Error('缺少可核实的本版文件回执，无法预览。');
-    return { ...file, kind: 'text', text: m.after.slice(0, 48_000), truncated: m.after.length > 48_000 };
+    const result = archived ? this.host.archiveText(sessionId, version, path) : { text: receipt(), truncated: false };
+    if (!result) return { ...file, kind: 'archive' };
+    const { text } = result;
+    const truncated = result.truncated || text.length > 48_000;
+    const data = { ...file, kind: 'text' as const, text: text.slice(0, 48_000), truncated };
+    if (!/\.(?:csv|tsv)$/iu.test(path) || truncated) return data;
+    const table = sourceRows(path, text);
+    return table.complete ? { ...data, rows: table.rows, table: deliveryTableSummary(table) }
+      : { ...data, reason: '表格格式不完整，仅显示原始文本。' };
   }
 }

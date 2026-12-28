@@ -1,5 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
 import type { PersonalBoardItem, PersonalDecision, PersonalDecisionResponse, PersonalDecisionResult } from '../personal-board-contract';
+import { Icon } from '../../renderer/Icons';
+import { displayName } from './personal-matter-view';
 import { PersonalDecisionContext } from './PersonalDecisionContext';
 import { errorText, personalTasksApi } from './personal-bridge';
 import { countPendingDecisions, type PersonalDecisionFeed } from './personal-decision-feed';
@@ -7,7 +9,8 @@ import { countPendingDecisions, type PersonalDecisionFeed } from './personal-dec
 type Action = PersonalDecisionResponse | 'revealProject' | 'stopChecking';
 type Submit = (decision: PersonalDecision, response?: Action) => Promise<PersonalDecisionResult>;
 type Feedback = { message: string; error?: boolean; status?: PersonalDecisionResult['status'] };
-type RelatedMatters = { items?: PersonalBoardItem[]; onOpenDetail?: (id: string) => void };
+type MissingActions = { matter: string; pick?: () => void; close: () => void };
+type RelatedMatters = { items?: PersonalBoardItem[]; onOpenDetail?: (id: string) => void; missing?: MissingActions };
 
 function ticketKey({ id, token, version, compare, updated }: PersonalDecision) {
   return JSON.stringify([id, token, version, compare?.revision, updated]);
@@ -43,7 +46,7 @@ function DecisionOption({ name, label, detail, effect, checked, select }: {
 
 type CardProps = {
   decision: PersonalDecision; submit: Submit; visible: boolean; refreshing: boolean;
-  openMatter?: () => void; feedback?: Feedback; notify: (value?: Feedback) => void;
+  missing?: MissingActions; openMatter?: () => void; feedback?: Feedback; notify: (value?: Feedback) => void;
 };
 
 // The host can change the ticket before this window has even seen the question.
@@ -57,7 +60,7 @@ function DecisionCard(props: CardProps) {
     onChoose={() => setChosenFor(ticket)} />;
 }
 
-function DecisionForm({ decision, submit, visible, refreshing, openMatter, feedback, notify, expired, onChoose }:
+function DecisionForm({ decision, submit, visible, refreshing, openMatter, missing, feedback, notify, expired, onChoose }:
   CardProps & { expired: boolean; onChoose(): void }) {
   const [selection, setSelection] = useState<PersonalDecisionResponse>();
   const [supplement, setSupplement] = useState('');
@@ -107,6 +110,43 @@ function DecisionForm({ decision, submit, visible, refreshing, openMatter, feedb
   }[decision.kind];
   const ready = decision.choices.length === 1 && decision.choices[0].id === 'ready' &&
     (decision.canRevealProject || decision.kind === 'missing') ? decision.choices[0] : undefined;
+  if (missing && decision.kind === 'missing' && decision.state === 'pending' && !uncertain && ready) {
+    const paths = decision.paths ?? [];
+    return <li className="pi-board-decision pa-missing" aria-busy={busy}>
+      <div className="pa-missing-header">
+        <strong>{missing.matter} · {paths.length ? '还缺 ' + paths.length + ' 个文件' : '还缺资料'}</strong>
+        {decision.allowReject && <button type="button" title={decision.rejectEffect} disabled={busy}
+          onClick={() => void send({kind:'reject'})}>停止等待</button>}
+        <button type="button" aria-label="收起待办详情" onClick={missing.close}>收起</button>
+      </div>
+      <div className="pa-missing-pick">
+        <Icon name="file" size={22}/>
+        <div>
+          {paths.map(path => <b key={path} title={path}>{paths.filter(p => displayName(p) === displayName(path)).length > 1
+            ? path : displayName(path)}</b>)}
+          <small>{missing.pick ? '所选文件先加入对话草稿，核对后再发送。' : '已加入草稿，请核对后发送。'}</small>
+        </div>
+        {missing.pick && <button type="button" className="pi-button pi-primary" disabled={busy} onClick={missing.pick}>
+          <Icon name="plus" size={14}/>选择文件
+        </button>}
+      </div>
+      <div className="pa-missing-recheck">
+        <div>
+          也可以放回原项目目录
+          {decision.canRevealProject && <button type="button" disabled={busy} onClick={() => void send('revealProject')}>
+            <Icon name="folder" size={14}/>打开文件夹
+          </button>}
+          <small>仅检查原目录，文件齐全后按原要求继续。</small>
+        </div>
+        <button type="button" disabled={busy} onClick={() => void send({kind:'choice',choiceId:ready.id})}>
+          已放回项目，重新检查
+        </button>
+      </div>
+      {expired && <p>内容已变更，请重新核对。</p>}
+      {busy && <small role="status">正在核对…</small>}
+      {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+    </li>;
+  }
   return (
     <li className="pi-board-decision" aria-busy={busy}>
       {(kind || openMatter) && <div className="pi-decision-meta">
@@ -180,7 +220,7 @@ function DecisionForm({ decision, submit, visible, refreshing, openMatter, feedb
   );
 }
 
-export function DecisionCards({ decisions, submit, visible = true, refreshing = false, items, onOpenDetail }: RelatedMatters & {
+export function DecisionCards({ decisions, submit, visible = true, refreshing = false, items, onOpenDetail, missing }: RelatedMatters & {
   decisions: PersonalDecision[]; submit: Submit; visible?: boolean; refreshing?: boolean;
 }) {
   const [feedback, setFeedback] = useState(() => new Map<string, Feedback & { decisionId: string }>());
@@ -220,7 +260,7 @@ export function DecisionCards({ decisions, submit, visible = true, refreshing = 
             const id = decision.matterId;
             const openMatter = id && onOpenDetail && items?.some(item => item.id === id) ? () => onOpenDetail(id) : undefined;
             const ticket = ticketKey(decision);
-            return <DecisionCard decision={decision} key={decision.id} submit={submit} visible={visible} refreshing={refreshing}
+            return <DecisionCard decision={decision} key={decision.id} submit={submit} missing={missing} visible={visible} refreshing={refreshing}
               openMatter={openMatter} feedback={feedback.get(ticket)} notify={value => record(ticket, decision.id, value)} />;
           })}
         </ul>
@@ -246,7 +286,7 @@ function conversationDecision(d: PersonalDecision): PersonalDecision {
   return publicFields;
 }
 
-export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail, selectedId, onResolved }: RelatedMatters & {
+export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail, selectedId, onResolved, missing }: RelatedMatters & {
   ownerId: string; feed: PersonalDecisionFeed; selectedId?: string; onResolved?: (receipt: string) => void;
 }) {
   async function submit(decision: PersonalDecision, response?: Action) {
@@ -287,7 +327,7 @@ export function PersonalDecisionList({ ownerId, feed, items, onOpenDetail, selec
           </button></div>
         </section>
       ) : !decisions && <p className="pi-board-hint">正在读取待处理决定…</p>}
-      <DecisionCards key={JSON.stringify([ownerId, selectedId])} decisions={decisions ?? []} submit={submit} visible={feed.status === 'ready'}
+      <DecisionCards key={JSON.stringify([ownerId, selectedId])} missing={missing} decisions={decisions ?? []} submit={submit} visible={feed.status === 'ready'}
         items={items} onOpenDetail={onOpenDetail} refreshing={feed.status === 'ready' && feed.refreshing === true} />
     </>
   );

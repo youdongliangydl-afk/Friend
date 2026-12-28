@@ -1,4 +1,5 @@
-import { voicePageImage } from './delivery-pdf';
+import { deliveryPdfCount, voicePageImage } from './delivery-pdf';
+import { deliveryTableSummary } from './delivery-table-summary';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { batchSources, recheckBatchSource, type BatchSource } from './delivery-batch-source';
@@ -303,6 +304,7 @@ export async function loadDeliveryView(
   bind: Bound,
 ): Promise<DeliveryView> {
   const ref = validateDeliveryRef(request);
+  const summaryOnly = (request as { summaryOnly?: boolean }).summaryOnly === true;
   const binding = bind(ref);
   if (!binding) throw badRef();
   const { item } = binding;
@@ -338,6 +340,7 @@ export async function loadDeliveryView(
     }
     for (const file of item.files.slice(0, maxDocuments)) {
       const { path, version } = file;
+      if (summaryOnly && !/\.(pdf|csv|tsv)$/iu.test(path)) continue;
       if (
         !safeReadTargetPath(path) ||
         !version ||
@@ -372,6 +375,15 @@ export async function loadDeliveryView(
         }
         if (bytes.length > budget) throw badRef();
         budget -= bytes.length;
+        // A visible file card needs counts only. Do not read live sources,
+        // render bitmaps or disclose the body, other fields or prior reports.
+        if (summaryOnly) {
+          const count = /\.pdf$/iu.test(path) ? await deliveryPdfCount(bytes) : undefined;
+          const previewLabel = count ? count + ' 页' :
+            /\.(csv|tsv)$/iu.test(path) ? deliveryTableSummary(await deliveryRows(path, bytes))?.label : undefined;
+          append({ ...base, rows: [], complete: false, previewLabel });
+          continue;
+        }
         const result = await deliveryRows(path, bytes);
         const preview=(request as {preview?:{version:string;page:number}}).preview;
         const page=preview?.page;
@@ -383,6 +395,7 @@ export async function loadDeliveryView(
         append({ ...base, rows: [], complete: false, reason: '该版本没有可验证的预览，请查看原始记录。' });
       }
     }
+    if (summaryOnly) return { documents };
     for (const pin of (item.inputSources ?? []).slice(0, maxDocuments)) {
       if (!safeReadTargetPath(pin.path)) continue;
       if (pin.previousRead && (!source.previousRead || pin.previousRead.runId !== source.previousRead.runId ||
@@ -442,7 +455,7 @@ export async function loadDeliveryView(
   }
   const content = await snapshot(ref, binding);
   let previous: DeliveryContent | undefined;
-  if (item.previous) {
+  if (!summaryOnly && item.previous) {
     const before = validateDeliveryRef(item.previous);
     const old = bind(before);
     if (
@@ -455,6 +468,6 @@ export async function loadDeliveryView(
     } else issues.add('之前的版本已不可查看。');
   }
   if (!guards.every((guard) => guard())) throw badRef();
-  const canRework = binding.canRework && !!bind(ref)?.canRework;
+  const canRework = !summaryOnly && binding.canRework && !!bind(ref)?.canRework;
   return { ...content, previous, canRework, ...(issues.size && { limitation: [...issues].join('') }) };
 }

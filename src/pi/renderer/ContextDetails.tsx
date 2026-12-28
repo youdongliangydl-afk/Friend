@@ -1,0 +1,88 @@
+import { useId, useState } from 'react';
+import type { View } from '../shared';
+import { contextKeys } from '../context-usage';
+
+const labels = {
+  messages: '消息', tools: '工具', skills: '技能', system: '系统提示词', memory: '记忆', other: '其他',
+};
+
+type Usage = View['contextUsage'];
+
+function percent(fraction?: number) {
+  if (fraction === undefined) return '未知';
+  const rounded = Math.round(fraction * 100);
+  if (rounded === 0 && fraction > 0) return '<1%';
+  if (rounded === 100 && fraction < 1) return '>99%';
+  if (rounded === 100 && fraction > 1) return '>100%';
+  return rounded + '%';
+}
+
+function tokens(count: number) {
+  return count.toLocaleString('en-US');
+}
+
+export function contextReadings(usage: Usage) {
+  const window = usage?.window;
+  const cache = usage?.cache;
+  const used = window ? window.tokens / window.limit : undefined;
+  return {
+    fraction: used === undefined ? undefined : Math.min(1, used),
+    context: percent(used),
+    hit: percent(cache && cache.read / cache.input),
+  };
+}
+
+export function ContextDetails({ usage }: { usage: Usage }) {
+  const [expanded, expand] = useState(true);
+  const id = useId();
+  const { context, fraction, hit } = contextReadings(usage);
+  const window = usage?.window;
+  const cache = usage?.cache;
+  const parts = window?.parts;
+  const source = window ? `最近一次请求及回复 · ${tokens(window.tokens)} / ${tokens(window.limit)} Token` :
+    '尚无当前窗口的用量回执';
+  const cacheSource = cache
+    ? `本会话主模型已报告 ${cache.samples} 次，读取 ${tokens(cache.read)} / 输入 ${tokens(cache.input)} Token`
+    : '主模型尚未提供缓存读数';
+  return (
+    <>
+      <button type="button" className="cu-heading" aria-expanded={expanded} aria-controls={id}
+        onClick={() => expand(!expanded)}>
+        上下文窗口
+        <span>{context}</span>
+        <svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+          <path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.3"
+            strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      <div className="cu-track" aria-hidden="true">
+        {fraction !== undefined && (
+          <div className="cu-fill" style={{ width: fraction * 100 + '%' }}>
+            {parts && contextKeys.map(key => parts[key] > 0 &&
+              <i key={key} data-category={key} style={{ flexGrow: parts[key] }} />)}
+          </div>
+        )}
+      </div>
+      <div id={id} hidden={!expanded}>
+        <dl className="cu-list">
+          {contextKeys.map(key => {
+            const count = parts?.[key];
+            const share = window && count !== undefined ? 100 * count / window.tokens : undefined;
+            return (
+              <div key={key} title={count !== undefined ? '本地估算约 ' + tokens(count) + ' Token' : undefined}>
+                <dt><i data-category={key} />{labels[key]}</dt>
+                <dd>{share === undefined ? '未知' : share.toFixed(1) + '%'}</dd>
+              </div>
+            );
+          })}
+        </dl>
+        <div className="cu-source">{source}{parts && ' · 分项为本地估算'}</div>
+      </div>
+      <div className="cu-cache" title={cacheSource} aria-description={cacheSource}>
+        <span>缓存命中率</span>
+        <span>{hit}</span>
+      </div>
+      {!!cache?.missing && <div className="cu-source">仅统计主模型已报告的 {cache.samples} 次请求</div>}
+    </>
+  );
+}

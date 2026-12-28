@@ -1,7 +1,9 @@
 import { TeamProgress } from './TeamProgress';
+import { WorkPlanDocument } from './WorkPlanDocument';
 import { planOf, stepStatus, toolName, toolStatus } from './progress';
 import { ShellJobs } from './ShellJobs';
 import { ActivityList } from './ActivityList';
+import { ActivityFile } from './WorkActivity';
 import { FileDelta } from './Changes';
 import { WorkbenchDiff, type DiffLayout, type DiffScope } from './WorkbenchDiff';
 import { isAppliedFileChange, isPriorWorkspaceMessage } from './workbench-diff-model';
@@ -21,7 +23,7 @@ export interface WorkbenchSelection {
   path?: string;
   messageId?: string;
   turnId?: string;
-  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks';
+  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan';
   previewPath?: string;
   line?: number;
 }
@@ -47,6 +49,7 @@ export interface WorkbenchProps {
   view: View;
   selection?: WorkbenchSelection;
   onClose?: () => void;
+  onPlanBack?: () => void;
   sessions?: Session[];
   onSelectSession?: (id: string) => void;
   onLocate?: (messageId: string) => void;
@@ -98,6 +101,7 @@ export function Workbench({
   prefs,
   navigate,
   onClose,
+  onPlanBack,
   onLocate,
   onMemoryChange,
   sessions = [],
@@ -516,6 +520,7 @@ export function Workbench({
             onMemoryChange?.();
           }}
         >
+          {tab === 'plan' && <WorkPlanDocument key={version} view={view} id={version} back={onPlanBack} />}
           {tab === 'files' && (
             <>
               {!path ? (
@@ -688,6 +693,7 @@ export function Workbench({
           {tab === 'activity' && (
             <ActivityList
               key={id}
+              view={view}
               messages={activity}
               pending={view.pending}
               onStop={() => void window.friendPi.act({ type: 'stop', id }).catch(() => undefined)}
@@ -913,6 +919,7 @@ function Activity({
             <strong>{toolName(m.tool)}</strong>
             <span>{toolStatus(m, pending)}</span>
           </div>
+          {m.file && <ActivityFile row={m} />}
           {m.error && m.targetPath && <div className="pwb-failed-path">{m.targetPath}</div>}
           {planOf(m).map((step) => (
             <div className="pwb-step" key={step.id} data-state={step.status}>
@@ -927,19 +934,21 @@ function Activity({
           )}
         </>
       )}
-      {onLocate && (
-        <button className="pwb-link" onClick={() => onLocate(m.id)}>
-          定位会话
-        </button>
-      )}
-      {m.file && !m.error && (m.applied || m.after === undefined) && (
-        <button
-          className="pwb-link"
-          onClick={() => selectFile(m.file!, isPriorWorkspaceMessage(m) ? m.id : undefined)}
-        >
-          {isPriorWorkspaceMessage(m) ? '原项目快照' : '查看文件'} · {m.file}
-        </button>
-      )}
+      <div className="wr-file-links">
+        {onLocate && (
+          <button type="button" onClick={() => onLocate(m.id)}>
+            定位会话
+          </button>
+        )}
+        {m.file && !m.error && (m.applied || m.after === undefined) && (
+          <button
+            type="button"
+            onClick={() => selectFile(m.file!, isPriorWorkspaceMessage(m) ? m.id : undefined)}
+          >
+            {isPriorWorkspaceMessage(m) ? '原项目快照' : '查看文件 ↗'}
+          </button>
+        )}
+      </div>
     </article>
   );
 }

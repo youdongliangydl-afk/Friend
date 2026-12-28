@@ -2,7 +2,7 @@ import { useLayoutEffect, useState } from 'react';
 import type { PersonalDecision } from '../personal-board-contract';
 import { matchSupply } from '../personal-supply';
 import type { PersonalDecisionFeed } from './personal-decision-feed';
-import type { MatterIdentity } from './personal-matter-view';
+import { matterName, type MatterIdentity } from './personal-matter-view';
 
 type Ticket = Pick<PersonalDecision, 'id' | 'token'>;
 type Binding = {
@@ -32,6 +32,17 @@ export function matchMatterSupply(
   return matches;
 }
 
+export function SupplyHint({ target, picked, ordinary }: {
+  target?: MatterIdentity; picked?: boolean; ordinary: () => void;
+}) {
+  return <div className="pa-supply">
+    <span title="仅在明确要求补齐并继续时处理，普通提问不会补件。">
+      {target ? (picked ? '发送后将为「' : '发送后可为「') + matterName(target) + '」补件' : '发送后可为本次待办补件'}
+    </span>
+    <button type="button" onClick={ordinary}>改作普通附件</button>
+  </div>;
+}
+
 export function usePersonalSupply(
   owner: string | undefined, feed: PersonalDecisionFeed, paths: string[], reference: string | undefined,
   _hasText: boolean, quoted: boolean, groups?: readonly MatterIdentity[],
@@ -51,13 +62,12 @@ export function usePersonalSupply(
     setBinding({ owner, files, reference, ticket: automatic && { id: automatic.id, token: automatic.token } });
   }, [binding, bound, owner, matches.length, scoped, files, reference, automatic?.id, automatic?.token]);
 
+  const target = decision?.matterId ? groups?.find(group => group.id === decision.matterId) : undefined;
   return {
-    // A normal attachment never grows a routing control. Only an explicit
-    // "从对话补件" selection offers a way to withdraw that intent.
-    hint: decision && scoped?.picked && <div className="pa-supply">
-      <span>随消息附上文件</span>
-      <button type="button" onClick={() => setBinding({ owner: scoped.owner, files, ordinary: true })}>改作普通附件</button>
-    </div>,
+    // The destination is only a draft hint. Withdrawing removes the ticket
+    // and keeps the attachments, the message, and its matter unchanged.
+    hint: decision && scoped?.ticket && <SupplyHint target={target} picked={scoped.picked}
+      ordinary={() => setBinding({ owner: scoped.owner, files, ordinary: true })}/>,
     pendingSupply() {
       if (!owner || !decision) return;
       return { decisionId: decision.id, token: decision.token, ...(decision.matterId && { matterId: decision.matterId }) };

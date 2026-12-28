@@ -19,6 +19,10 @@ export interface QuotaProcessingBinding {
   authority: number;
 }
 export interface StoredSession extends Session {
+  // Main-process directory identity, never part of a renderer snapshot.
+  personalHome?: import('./project-target').ProjectCertificate & {
+    previous?: import('./project-target').ProjectCertificate;
+  };
   draftRestore?: RestoredDraft;
   /** Covers revocation and re-grant even if the resulting policy looks identical. */
   effectEpoch?: number;
@@ -26,6 +30,8 @@ export interface StoredSession extends Session {
   readFiles?: string[];
   /** Only opaque digests, kept out of renderer snapshots and model context. */
   goalLedger?: { facts: string[]; approvals: string[] };
+  /** A user-selected reviewer must not follow an edited profile to a different service. */
+  advisorTarget?: string;
   imageUsage?: { count: number; bytes: number };
   contextPercent?: number;
   disabledTools?: string[];
@@ -45,9 +51,11 @@ export interface StoredSession extends Session {
   roleHistory?: RoleBoundary[];
 }
 export function publicSession({
+  personalHome,
   draftRestore,
   effectEpoch,
   goalLedger,
+  advisorTarget,
   file,
   piSessionId,
   transcriptCwd,
@@ -185,8 +193,12 @@ export class PiCatalog {
       profileId?: string;
       agent?: Session['agent'];
       projectDiagnosis?: { readFiles: string[] };
+      capabilitySession?: true;
     } = {},
   ) {
+    if (options.capabilitySession && (options.workspace || options.parentId || options.taskId ||
+        options.agent || options.projectDiagnosis || (options.kind && options.kind !== 'chat')))
+      throw Error('请在新的临时会话中创建能力。');
     const id = randomUUID();
     const folder = options.workspace || join(this.root, 'workspaces', id);
     if (!options.workspace) mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -226,7 +238,7 @@ export class PiCatalog {
       }),
     };
     if (!s.parentId && !s.taskId && s.kind === 'chat')
-      applyMode(s, this.modes.get(this.modes.defaultId), this.root);
+      applyMode(s, this.modes.get(options.capabilitySession ? 'create' : this.modes.defaultId), this.root);
     this.save(s);
     return s;
   }
@@ -358,6 +370,13 @@ export class PiCatalog {
       return true;
     };
     return this.db.isTransaction ? commit() : this.atomic(commit);
+  }
+  // A verified rejection is stronger than a missing acknowledgement. Keep the
+  // same uncertain state for draft recovery and never requeue either kind.
+  rejectedInput(id: string, sid: string, revision: number) {
+    this.db.prepare(`UPDATE commands SET state='uncertain', payload=json_set(payload,'$.unconsumed',json('true'))
+      WHERE sid=? AND id=? AND state IN ('queued','uncertain') AND payload IS NOT NULL
+        AND json_extract(payload,'$.revision')=?`).run(sid, id, revision);
   }
   interrupted(sid: string) {
     this.db.prepare("UPDATE commands SET state='uncertain' WHERE sid=? AND state='queued'").run(sid);

@@ -1,6 +1,6 @@
 import { AssistantWorkNav, type AssistantWorkController } from './AssistantWorkProject';
 import { FriendMark } from './FriendMark';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { desktopPrefs } from '../preferences';
 import { getAgentProfiles } from '../agent-profiles';
@@ -31,8 +31,12 @@ import {
   sidebarKey,
   type SidebarView,
 } from './sidebar-view';
+import { canDragSession, sessionDrop, byPinAndRecency, type SessionDrag, type SessionDrop } from './session-drag';
+import './session-drag.css';
 import './workspace-sidebar.css';
 import './assistant-work-project.css';
+
+const sessionTransfer = 'application/x-friend-work-session';
 
 // Shared convention with main.tsx for manual unread marks stored in friend:seen-replies.
 export const manualUnreadMark = (replyId: string) => '\u0000unread:' + replyId;
@@ -285,7 +289,7 @@ export function WorkspaceSidebar({
         pending: pending(session),
       });
     })
-    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated - a.updated);
+    .sort(byPinAndRecency);
 
   const visible = new Map(sessions.map((session) => [session.id, session]));
   const children = new Map<string, Session[]>();
@@ -364,6 +368,80 @@ export function WorkspaceSidebar({
       sectionProjects.set(id, list);
     } else plainProjects.push([workspace, remaining]);
   }
+  // Direct members may come from different projects. Pin order is per visible list.
+  for (const list of sectionSessions.values()) list.sort(byPinAndRecency);
+
+  const [moving, setMoving] = useState<SessionDrag & { token: string }>();
+  const [dropKey, setDropKey] = useState<string>();
+  function endMove() {
+    setMoving(undefined);
+    setDropKey(undefined);
+  }
+  const source = moving && visible.get(moving.id);
+  const assigned = (session: Session) => !!matterOf(session) || projectExecutions.has(session.id);
+  const eligible = mode === 'work' && !!source && canDragSession(source, assigned(source));
+  useEffect(() => {
+    if (!moving) return;
+    if (!eligible) return endMove();
+    window.addEventListener('dragend', endMove);
+    window.addEventListener('drop', endMove);
+    return () => {
+      window.removeEventListener('dragend', endMove);
+      window.removeEventListener('drop', endMove);
+    };
+  }, [moving, eligible]);
+
+  function beginMove(event: DragEvent, session: Session) {
+    if (mode !== 'work' || !canDragSession(session, assigned(session))) return event.preventDefault();
+    // Never hand a title, path or session ID to another app during drag.
+    const token = crypto.randomUUID();
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(sessionTransfer, token);
+    setMenu(undefined);
+    setMoving({ id: session.id, workspace: session.workspace, pinned: session.pinned,
+      section: sessionSectionOf(session), token });
+  }
+
+  function dropZone(target: SessionDrop) {
+    if (!eligible || !moving || !source || (flat && target.kind !== 'pin')) return;
+    const action = sessionDrop(moving, source, assigned(source), org, target);
+    if (!action) return;
+    const key = target.kind === 'section' ? 'section:' + target.id : target.kind;
+    return {
+      'data-drop-active': dropKey === key,
+      onDragOver(event: DragEvent) {
+        if (!event.dataTransfer.types.includes(sessionTransfer)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setDropKey(key);
+      },
+      onDragLeave(event: DragEvent) {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+          setDropKey(previous => previous === key ? undefined : previous);
+      },
+      onDrop(event: DragEvent) {
+        if (event.dataTransfer.getData(sessionTransfer) !== moving.token) return;
+        event.preventDefault();
+        event.stopPropagation();
+        endMove();
+        if (action.type === 'update') {
+          void act(action).catch(() => setNotice('置顶状态未能保存，请重新操作'));
+        } else if (action.type === 'create') {
+          organizer.create(action.target);
+        } else {
+          organizer.moveSession(action.target.session, action.id);
+          const workspace = source.temporary ? '__forest-temporary__' : source.workspace;
+          const section = action.id ?? projectSectionOf(workspace);
+          const expand = { open: true, selection: selectedId };
+          setExpansion(previous => ({ ...previous,
+            ...(section && { ['section:' + section]: expand }),
+            ...(!action.id && { ['project:' + workspace]: expand }),
+          }));
+        }
+      },
+    };
+  }
+
   function projectSessionId(workspace: string, group: Session[]) {
     return (
       snapshot.sessions.find(
@@ -463,6 +541,7 @@ export function WorkspaceSidebar({
       !task &&
       !!session.workspace &&
       session.workspace !== '__forest-temporary__';
+    const draggable = mode === 'work' && canDragSession(session, assigned(session));
     const switchable = independent && !session.managed && !session.takeover && !session.delegationRoot;
     const canHandoff =
       independent &&
@@ -479,7 +558,7 @@ export function WorkspaceSidebar({
             ? '继续已暂停'
             : '';
     return (
-      <li className="pi-session-node" key={session.id}>
+      <li className="pi-session-node" key={session.id} data-moving={moving?.id === session.id || undefined}>
         <div
           className={'pi-session-row' + (selectedId === session.id ? ' is-active' : '')}
           data-session-id={session.id}
@@ -490,6 +569,10 @@ export function WorkspaceSidebar({
         >
           <button
             title={session.title}
+            draggable={draggable}
+            aria-description={draggable ? '拖动可调整置顶和分区，也可打开会话菜单操作' : undefined}
+            onDragStart={event => beginMove(event, session)}
+            onDragEnd={endMove}
             onClick={() => {
               if (manualUnread(session)) onMarkRead(session.id, session.lastReplyId!);
               select(session.id);
@@ -928,6 +1011,18 @@ export function WorkspaceSidebar({
       </div>
       <div className="pa-brand"><FriendMark size={30} />Friend</div>
       {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
+      {eligible && moving && (
+        <div className="pi-drop-dock">
+          <div className="pi-session-drops" role="group" aria-label="拖动会话">
+            <div {...dropZone({ kind: 'pin' })}>
+              <Icon name="pin" size={15} />{moving.pinned ? '取消置顶' : '置顶'}
+            </div>
+            {!flat && (moving.section
+              ? <div {...dropZone({ kind: 'home' })}><Icon name="folder" size={15} />移回项目</div>
+              : <div {...dropZone({ kind: 'create' })}><Icon name="plus" size={15} />新建分区</div>)}
+          </div>
+        </div>
+      )}
       <div className="pi-sidebar-main">
         <button
           className="pi-nav-button pi-new-chat"
@@ -1034,7 +1129,7 @@ export function WorkspaceSidebar({
               const open = isExpanded(key, withChildren(members), true);
               return (
                 <div className="pi-section-group" data-section-id={section.id} key={key}>
-                  <div className="pi-project-title pi-section-heading">
+                  <div className="pi-project-title pi-section-heading" {...dropZone({ kind: 'section', id: section.id })}>
                     <button title={section.name} aria-expanded={open} onClick={() => toggleGroup(key, open)}>
                       <Icon name="folder" size={16} />
                       <span className="pi-label">{section.name}</span>
@@ -1054,7 +1149,7 @@ export function WorkspaceSidebar({
                   {open && (
                     <div className="pi-section-body">
                       {sessionsInSection.length > 0 && (
-                        <ul className="pi-session-list pi-section-sessions">
+                        <ul className="pi-session-list pi-section-sessions" {...dropZone({ kind: 'section', id: section.id })}>
                           {sessionsInSection.map(renderRow)}
                         </ul>
                       )}

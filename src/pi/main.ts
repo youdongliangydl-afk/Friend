@@ -67,7 +67,7 @@ import { WorkspaceFiles } from '../tools/files';
 import { readWorkspaceDocument } from './document-preview';
 import { assertPublicUrl, parseWebUrl } from '../web/fetch';
 import type { Action, Snapshot } from './shared';
-import type { McpServerStatus } from '../mcp/types';
+import type { McpReview, McpServerStatus } from '../mcp/types';
 import {
   deliveryDocumentBytesAllowed,
   isDeliveryDocumentPath,
@@ -356,6 +356,14 @@ function show() {
         void terminals.closeAll().catch(() => console.error('终端关闭失败'));
     });
     const releaseVoice=()=>{workCalls.close();calls.close();doroVoice.cancel()};
+    const releaseControl = () => coordinator.manager.mac.freefall.end();
+    win.on('hide', releaseControl);
+    win.on('minimize', releaseControl);
+    win.on('close', releaseControl);
+    win.webContents.on('render-process-gone', releaseControl);
+    win.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) releaseControl();
+    });
     win.on('hide',releaseVoice);
     win.on('minimize',releaseVoice);
     win.webContents.on('render-process-gone',releaseVoice);
@@ -454,7 +462,7 @@ function canReadAssignment(taskId: string, sessionId: string) {
 
 async function act(
   a: Action,
-): Promise<{ id?: string; message?: string; models?: string[]; text?: string; mcp?: McpServerStatus[] }> {
+): Promise<{ id?: string; message?: string; models?: string[]; text?: string; mcp?: McpServerStatus[]; review?: McpReview }> {
   if (!a || typeof a !== 'object') throw Error('无效的操作');
   if ('id' in a && typeof a.id === 'string' && a.type !== 'agentProfile' && host.catalog.sessions.has(a.id)) {
     const session = host.catalog.get(a.id);
@@ -470,7 +478,6 @@ async function act(
       'createMatter',
       'updateMatter',
       'revealMatterFile',
-      'assignmentProject',
       'reset',
     ].includes(a.type)
   )
@@ -483,6 +490,9 @@ async function act(
     case 'cancelQuit':
       cancelQuit();
       return {};
+    case 'newCapabilitySession':
+      // Do not inherit the active project's folder, unattended follow-up or a custom default mode.
+      return { id: host.create({ capabilitySession: true, title: '创建新能力' }).id };
     case 'new': {
       const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId);
       if (agent) settings.model(agent.profileId);
@@ -515,17 +525,19 @@ async function act(
       await coordinator.setSessionRole(a.id, a.agentId);
       return {};
     case 'thinking':
+      if (a.id === coordinator.manager.id) coordinator.manager.mac.freefall.end();
       await host.setThinking(a.id, a.profileId, a.choice);
       return {};
     case 'advisor':
-      await host.setAdvisor(a.id, a.profileId);
+      if (a.id === coordinator.manager.id) coordinator.manager.mac.freefall.end();
+      await host.setAdvisor(a.id, a.profileId, a.choice);
       return {};
     case 'react':
       host.react(a.id, a.messageId, a.emoji);
       return {};
     case 'adopt': {
       const { id, goal } = a;
-      return { id: await coordinator.adopt(id, goal) };
+      return { id: await coordinator.adopt(id, goal, a.permissions) };
     }
     case 'assistantPlugin':
       await coordinator.setAssistantPlugin(a);
@@ -607,30 +619,6 @@ async function act(
     }
     case 'revealMatterFile': {
       shell.showItemInFolder(coordinator.manager.matterFile(a.matterId, a.index));
-      return {};
-    }
-    case 'assignmentProject': {
-      const owner = host.catalog.get(a.id);
-      const valid = () =>
-        coordinator.assistantEnabled && owner.id === coordinator.manager.id && !active(owner);
-      if (!valid()) throw Error('请等待助理本轮操作结束。');
-      let path: string | undefined;
-      if (!a.clear) {
-        const result = await dialog.showOpenDialog(win!, {
-          properties: ['openDirectory', 'createDirectory'],
-          title: '为助理新建的任务选择项目',
-          buttonLabel: '使用此项目',
-        });
-        if (result.canceled || !result.filePaths[0]) return {};
-        path = projectAllowed(result.filePaths[0]);
-      }
-      if (!valid()) throw Error('助理状态已变化，请重新选择项目。');
-      if (owner.delegationRoot && owner.delegationRoot !== path)
-        coordinator.manager.revokeProjectSelection(owner.id, owner.delegationRoot, 'default');
-      if (!owner.delegationRoot && path) coordinator.manager.dismissTemporaryQuestion(owner.id);
-      owner.delegationRoot = path;
-      host.catalog.save(owner);
-      host.changed(owner.id);
       return {};
     }
     case 'task':
@@ -838,6 +826,8 @@ async function act(
       return act({ type: 'update', id: a.id, patch: { [a.flag]: !current[a.flag] } });
     }
     case 'update':
+      if (a.id === coordinator.manager.id && ('profileId' in a.patch || 'permission' in a.patch || a.patch.archived))
+        coordinator.manager.mac.freefall.end();
       await host.update(a.id, a.patch);
       if (a.patch.archived || 'permission' in a.patch || 'workMode' in a.patch) invalidateProjectFollowup();
       if (a.patch.archived || 'profileId' in a.patch) host.curation?.forget(a.id);
@@ -880,6 +870,8 @@ async function act(
     case 'web':
     case 'model':
     case 'settings': {
+      // Legacy saves are for local resource-store clients. The settings UI must review before writing.
+      if (a.type === 'resource' && a.op === 'saveMcp') throw Error('请先预览 MCP 变更');
       if (a.type === 'resource' && a.op === 'installSkill') {
         const result = await dialog.showOpenDialog(win!, {
           properties: ['openFile'],
@@ -895,8 +887,10 @@ async function act(
         coordinator.assistantEnabled
       )
         coordinator.assertAssistantCanDisable();
+      if (a.type === 'model' && !['listModels', 'testDraft', 'test'].includes(a.op))
+        coordinator.manager.mac.freefall.end();
       const result = await settings.act(a);
-      if (a.type === 'resource' && a.op === 'testMcp') return result;
+      if (a.type === 'resource' && (a.op === 'testMcp' || a.op === 'previewMcp')) return result;
       if (a.type === 'resource') coordinator.pruneAssistantPlugins();
       if (a.type === 'settings' && a.patch.desktop) {
         const patch = a.patch.desktop;
@@ -1270,11 +1264,17 @@ function register() {
       return { ...state, workExecutions: personalBoard.workExecutions(state) };
     },
     readable: taskId => coordinator.manager.workProjectReadable(taskId),
+    handoffReadable: (id, session) => coordinator.manager.desktopAssignmentReadable(id, session),
     temporaryMatters: ownerId => new Set(personalBoard.handle({ op: 'list', ownerId }).items
       .filter(item => item.executionCount > 0).map(item => item.id)),
     reports: owner => coordinator.manager.personalFeedback(host.catalog.get(owner))?.reports ?? [],
     messages: id => host.view(userSession(id)).messages,
     deliveryView: ref => coordinator.manager.deliveryView(ref),
+    archivePdf: (id, version, path) => {
+      personalBoard.assertCurrentArchive(id, version);
+      const archived = readArchivedDelivery(host.catalog.db, userSession(id), version);
+      if (archived?.path === path && /\.pdf$/iu.test(path)) return archived.bytes;
+    },
     archiveText: (id, version, path) => {
       personalBoard.assertCurrentArchive(id, version);
       return archiveText(id, version, path);
@@ -1806,6 +1806,7 @@ async function setup() {
       return calls.privateStep(ownerId);
     });
   powerMonitor.on('lock-screen',()=>{screenLocked=true;workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
+  powerMonitor.on('lock-screen', () => coordinator.manager.mac.freefall.end());
   powerMonitor.on('unlock-screen',()=>{screenLocked=false});
   powerMonitor.on('suspend', coordinator.suspend);
   powerMonitor.on('suspend', () => {
@@ -1819,6 +1820,7 @@ async function setup() {
   // Recover any interrupted reset before exposing data. Allow browsing and drafting while
   // the OS is unlocking the model, and do not run startup jobs with incomplete credentials.
   await coordinator.start(async () => {
+    coordinator.manager.usePersonalHome();
     host.enableMemory();
     register();
     rendererRegistered = true;

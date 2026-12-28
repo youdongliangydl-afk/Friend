@@ -2,11 +2,17 @@ import { safeReadTargetPath, type Message, type Session } from '../shared';
 import { isAppliedFileChange } from './workbench-diff-model';
 
 export function workProject(session?: Session) {
+  return ordinaryWorkDisplay(session) && !session?.parentId;
+}
+
+// Forks share the user-owned Work surfaces. This does not grant permission to
+// use the parent's tools, sessions, or voice. Always use the fork's own View.
+export function ordinaryWorkDisplay(session?: Session) {
   return (
     !!session &&
     session.kind === 'chat' &&
     !session.isChild &&
-    !session.parentId &&
+    !session.privateAssignmentHistory &&
     !session.taskId &&
     !session.projectDiagnosis &&
     !session.detachedAssignment &&

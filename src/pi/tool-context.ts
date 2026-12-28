@@ -101,30 +101,49 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
   );
   add(
     'confirm_plan',
-    'Request the user to confirm an exact proposed plan. Plan approval does not grant individual file or command permissions.',
-    planSchema,
-    async (id, { steps }, signal) => {
+    'Submit one detailed Markdown plan for user approval. Provide a short title and summary, scope, approach, pending steps, verification criteria and risks. Do not write the plan to the project. File and command permissions remain separate.',
+    params({
+      ...planSchema.properties,
+      title: Type.Optional(text(100)),
+      summary: Type.Optional(text(300)),
+      scope: Type.Optional(text(1200)),
+      approach: Type.Optional(text(5000)),
+      verification: Type.Optional(text(2000)),
+      risks: Type.Optional(text(1200)),
+    }, strict),
+    async (id, { steps, ...sections }, signal) => {
       const planSteps = checkedPlan(steps);
       if (planSteps.some((step) => step.status !== 'pending'))
         throw new ToolFailure('待批准计划的所有步骤必须为 pending。');
-      const payload = JSON.stringify(planSteps);
+      for (const value of Object.values(sections)) {
+        if (typeof value !== 'string' || !value.trim() || value.includes('\0'))
+          throw new ToolFailure('计划各部分应为有效内容。');
+      }
+      const document = options.proposePlan?.({ ...sections, steps: planSteps });
+      const payload = JSON.stringify(document ? { steps: planSteps, document: document.hash } : planSteps);
       const planHash = createHash('sha256').update(payload).digest('hex');
-      await authorize(
-        options,
-        {
-          callId: id,
-          tool: 'confirm_plan',
-          title: '确认任务计划',
-          target: `${options.workspace} #${planHash}`,
-          detail: planSteps.map((step, index) => `${index + 1}. ${step.text}`).join('\n'),
-          risk: 'plan',
-        },
-        signal,
-      );
+      const approval = {
+        callId: id,
+        tool: 'confirm_plan',
+        title: '确认任务计划',
+        target: `${options.workspace} #${planHash}`,
+        detail: planSteps.map((step, index) => `${index + 1}. ${step.text}`).join('\n'),
+        risk: 'plan' as const,
+        ...(document && { planDocument: document }),
+      };
+      try {
+        await authorize(options, approval, signal);
+      } catch (error) {
+        if (!document || !(error instanceof ToolFailure)) throw error;
+        throw new ToolFailure(error.message, error.status, { planDocument: document });
+      }
       await options.onPlan?.(id, structuredClone(planSteps));
       return {
         message: JSON.stringify({ status: 'approved', planHash, steps: planSteps }),
-        details: { planHash, approved: true, steps: planSteps.map((step) => step.text), planSteps },
+        details: {
+          planHash, approved: true, ...(document && { planDocument: document }),
+          steps: planSteps.map((step) => step.text), planSteps,
+        },
       };
     },
   );

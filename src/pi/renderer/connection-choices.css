@@ -1,0 +1,47 @@
+.pi-connect .connection-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pi-connect .connection-label button { color: var(--pi-secondary); font-size: 13px; }
+.pi-connect .connection-label [aria-expanded=true] svg { transform: rotate(90deg); }
+.pi-connect .connection-scope {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--pi-line);
+}
+.pi-connect #first-advanced[hidden] { display: none; }
+.pi-connect #first-advanced select { padding: 9px; border: 1px solid var(--pi-line); border-radius: 9px; }
+.pi-connect #first-advanced input[type=checkbox] { padding: 0; }
+.pi-connect details.pi-connect-identity {
+  display: block;
+  background: var(--pi-surface);
+  margin-bottom: 4px;
+  border: 0;
+}
+.pi-connect-identity summary {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.pi-connect-identity summary span:last-child { grid-area: 1/2/3/3; }
+.pi-connect-identity summary span:last-child::after { content: ' ﹀'; }
+.pi-connect-identity[open] summary span:last-child::after { content: ' ︿'; }
+.pi-connect-identity > span { display: block; margin-top: 8px; }
+.pi-connect-identity > button { margin-top: 12px; color: var(--connect-ink); }
+.pi-connect .connection-history {
+  width: 100%;
+  justify-content: center;
+  font-size: 15px;
+  border: 1px solid var(--pi-line);
+  border-radius: 11px;
+  padding: 11px;
+}
+.pi-model-settings .pi-model-form { gap: 10px; }
+.pi-model-form .model-discovery,
+.pi-model-form .model-scope { font-size: 12px; color: var(--pi-secondary); }
+.pi-model-form .model-discovery { margin-top: -6px; }

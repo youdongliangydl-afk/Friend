@@ -7,7 +7,8 @@ type Result = 'ambiguous'|'invalid'|'missing'|ReaderEntry;
 /** Look up an already-visible receipt. Loading the actual document through
  * deliveryView is mandatory; an ASR string is never interpreted as a path. */
 export async function voiceDocument(target:VoiceNavigation,reports:Reports,scope:VoiceReference,
-  opened:ReaderEntry|undefined,read:(r:DeliveryRef)=>Promise<DeliveryView>):Promise<Result> {
+  opened:ReaderEntry|undefined,read:(r:DeliveryRef)=>Promise<DeliveryView>,
+  checking?:(title:string)=>void):Promise<Result> {
   if(target.kind!=='page'&&target.kind!=='source'&&target.kind!=='report')return 'missing';
   if(opened&&!resolveReceipt(opened,reports))return 'missing';
   const groups=[...reports].reverse();
@@ -24,6 +25,16 @@ export async function voiceDocument(target:VoiceNavigation,reports:Reports,scope
   let rows=matches.filter(m=>m.r.reportId===matches[0].r.reportId);
   if(opened)rows=rows.filter(m=>m.r.taskId===opened.taskId&&m.r.runId===opened.runId);
   if(rows.length>8)return 'ambiguous';
+  // Show only names that already belong to this visible, authorized receipt.
+  // Discovery is not proof of a valid page or of a successful display.
+  if (target.kind==='page' && checking) {
+    const pin=opened?.file ?? scope.fileRef;
+    const files=rows.flatMap(({r})=>(resolveReceipt(r,reports)?.files ?? []).filter(file=>
+      file.version && /\.pdf$/iu.test(file.path) && (!pin || (pin.path===file.path && pin.version===file.version)) &&
+      resolveReceipt({...r,file:{path:file.path,version:file.version}},reports)));
+    const name=files.length===1 ? files[0].path+' 的' : '';
+    checking('正在查找'+name+'第 '+target.page+' 页');
+  }
   const available:ReaderEntry[]=[];
   for(const {r} of rows){
     const view=await read(r);

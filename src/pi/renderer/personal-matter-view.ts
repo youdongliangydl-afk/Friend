@@ -2,6 +2,10 @@ import type { PersonalDecision } from '../personal-board-contract';
 import type { Message, Task } from '../shared';
 import type { MatterGroup, ReceiptCard, TaskFile } from './assistant-desk';
 
+export function reportTime(value: number | undefined) {
+  return value && Number.isSafeInteger(value) && value > 0 && Number.isFinite(new Date(value).getTime()) ? value : undefined;
+}
+
 export type MatterIdentity = { id: string; title: string; hint?: string };
 export type MatterReport = {
   id: string;
@@ -100,7 +104,7 @@ export function matterReports(
           current.task.matterId !== card.task.matterId) continue;
       const { group, task } = current;
       const report: MatterReport = found.get(group.key) ?? {
-        id, version: card.deliveryVersion, at: times.get(id), files: [], complete: true,
+        id, version: card.deliveryVersion, at: reportTime(times.get(id)), files: [], complete: true,
         ...(card.verification && { verification: card.verification }),
       };
       if (card.deliveryVersion !== report.version) report.version = undefined;

@@ -278,7 +278,7 @@ function transferSummary(report: PersonalDeliveryReport) {
   ].join('\n\n');
 }
 
-function reportMessage(report: PersonalDeliveryReport): Message {
+export function reportMessage(report: PersonalDeliveryReport): Message {
   const outcome = personalDeliveryOutcome(report);
   const heading = {
     done: '已完成并核对本次交付。',

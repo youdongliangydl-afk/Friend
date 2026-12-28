@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { TraceRow } from '../trajectory-types';
 import './trajectory-panel.css';
+import './work-trajectory.css';
+import { toolName } from './progress';
 
 const PAGE_SIZE = 200;
 const TIMELINE_BUCKETS = 160;
@@ -68,6 +70,8 @@ function summary(row: TraceRow): string {
   const text = (row.text || '').replace(/\s+/g, ' ').trim();
   const label = (row.label || '').trim();
   if (row.kind === 'user' || row.kind === 'system') return text || label;
+  const name = row.kind === 'tool' && label ? toolName(label) : undefined;
+  if (typeof name === 'string') return name + (text ? ' · ' + text : '');
   if (label && text) return label + ' · ' + text;
   return label || text || '（无内容）';
 }
@@ -192,7 +196,7 @@ export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: Trace
       if ((row.kind === 'child' || row.depth) && !showChildren) return false;
       if (lowCacheHits && !isLowCacheHit(row)) return false;
       if (!needle) return true;
-      const hay = (row.label + '\n' + row.text + '\n' + (row.detail ?? '')).toLowerCase();
+      const hay = (row.label + '\n' + row.text + '\n' + (row.detail ?? '') + '\n' + summary(row)).toLowerCase();
       return hay.includes(needle);
     });
   }, [rows, showTools, showChildren, lowCacheHits, needle]);
@@ -379,7 +383,6 @@ export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: Trace
         className="pi-trace-toolbar"
         role="toolbar"
         aria-label="轨迹显示控制"
-        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}
       >
         <div className="pi-trace-filters" style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
           <button
@@ -391,104 +394,56 @@ export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: Trace
             <Icon name="clock" />
             <span>时长</span>
           </button>
-          <button
-            type="button"
-            className="pi-trace-chip"
-            aria-pressed={showTurns}
-            onClick={() => setShowTurns((v) => !v)}
-          >
-            <Icon name="minus" />
-            <span>轮次</span>
-          </button>
-          <button
-            type="button"
-            className="pi-trace-chip"
-            aria-pressed={showTools}
-            onClick={() => setShowTools((v) => !v)}
-          >
-            <Icon name="minus" />
-            <span>调用</span>
-          </button>
-          <button
-            type="button"
-            className="pi-trace-chip"
-            aria-pressed={showChildren}
-            onClick={() => setShowChildren((v) => !v)}
-          >
-            <Icon name="minus" />
-            <span>子调用</span>
-          </button>
-          {hasUsage && (
+          <details className="wr-trace-display">
+            <summary>显示选项</summary>
             <button
               type="button"
-              className="pi-trace-chip pi-trace-cache-filter"
-              aria-pressed={lowCacheHits}
-              title="只看输入总量大于 0 且缓存命中率低于 90% 的模型步骤，再次点击取消"
-              onClick={() => {
-                setLowCacheHits((value) => !value);
-                setLimit(PAGE_SIZE);
-                setFocusId(undefined);
-                stickRef.current = true;
-              }}
+              className="pi-trace-chip"
+              aria-pressed={showTurns}
+              onClick={() => setShowTurns((v) => !v)}
             >
-              <span>低命中 &lt;90%</span>
+              <Icon name="minus" />
+              <span>轮次</span>
             </button>
-          )}
+            <button
+              type="button"
+              className="pi-trace-chip"
+              aria-pressed={showTools}
+              onClick={() => setShowTools((v) => !v)}
+            >
+              <Icon name="minus" />
+              <span>调用</span>
+            </button>
+            <button
+              type="button"
+              className="pi-trace-chip"
+              aria-pressed={showChildren}
+              onClick={() => setShowChildren((v) => !v)}
+            >
+              <Icon name="minus" />
+              <span>子调用</span>
+            </button>
+            {hasUsage && (
+              <button
+                type="button"
+                className="pi-trace-chip pi-trace-cache-filter"
+                aria-pressed={lowCacheHits}
+                title="只看输入总量大于 0 且缓存命中率低于 90% 的模型步骤，再次点击取消"
+                onClick={() => {
+                  setLowCacheHits((value) => !value);
+                  setLimit(PAGE_SIZE);
+                  setFocusId(undefined);
+                  stickRef.current = true;
+                }}
+              >
+                <span>低命中 &lt;90%</span>
+              </button>
+            )}
+          </details>
         </div>
-        <div
-          className="pi-trace-failure-nav"
-          role="group"
-          aria-label="失败定位"
-          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}
-        >
-          {(matches.length>=12 || stateFilter!=='all') && (
-            <select className="pi-trace-status-filter" aria-label="筛选执行状态" value={stateFilter}
-              onChange={event=>{
-                const next=event.target.value;
-                if(next==='running'||next==='error'||next==='all'){
-                  setStateFilter(next);setLimit(PAGE_SIZE);setFocusId(undefined);stickRef.current=true;
-                }
-              }}>
-              <option value="all">全部状态</option>
-              <option value="running">进行中 {matches.filter(r=>r.running).length}</option>
-              <option value="error">仅失败 {matches.filter(r=>r.error).length}</option>
-            </select>
-          )}
-          <button
-            type="button"
-            className="pi-trace-chip"
-            aria-label="跳到失败"
-            title={`定位当前筛选结果中的失败（共 ${failures.length} 处）`}
-            disabled={!failures.length}
-            onClick={() => locateFailure(1)}
-          >
-            失败 {failures.length} 处
-          </button>
-          <button
-            type="button"
-            className="pi-trace-chip"
-            aria-label="上一失败"
-            disabled={!failures.length}
-            onClick={() => locateFailure(-1)}
-          >
-            上一失败
-          </button>
-          <button
-            type="button"
-            className="pi-trace-chip"
-            aria-label="下一失败"
-            disabled={!failures.length}
-            onClick={() => locateFailure(1)}
-          >
-            下一失败
-          </button>
-          <span role="status" aria-live="polite" style={{ whiteSpace: 'nowrap', fontSize: 12 }}>
-            {failureIndex >= 0
-              ? `第 ${failureIndex + 1} 个，共 ${failures.length} 个失败`
-              : `共 ${failures.length} 个失败`}
-          </span>
-        </div>
-        <div className="pi-trace-search" style={{ flex: '1 1 160px', minWidth: 0 }}>
+      </div>
+      <div className="wr-trace-find">
+        <div className="pi-trace-search">
           <Icon name="search" />
           <input
             ref={searchRef}
@@ -515,6 +470,55 @@ export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: Trace
               <Icon name="clear" />
             </button>
           )}
+        </div>
+        <div
+          className="pi-trace-failure-nav"
+          role="group"
+          aria-label="失败定位"
+          style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}
+        >
+            <select className="pi-trace-status-filter" aria-label="筛选执行状态" value={stateFilter}
+              onChange={event=>{
+                const next=event.target.value;
+                if(next==='running'||next==='error'||next==='all'){
+                  setStateFilter(next);setLimit(PAGE_SIZE);setFocusId(undefined);stickRef.current=true;
+                }
+              }}>
+              <option value="all">全部状态</option>
+              <option value="running">进行中 {matches.filter(r=>r.running).length}</option>
+              <option value="error">仅失败 {matches.filter(r=>r.error).length}</option>
+            </select>
+          <button
+            type="button"
+            className="pi-trace-chip"
+            aria-label="跳到失败"
+            title={`定位当前筛选结果中的失败（共 ${failures.length} 处）`}
+            disabled={!failures.length}
+            onClick={() => locateFailure(1)}
+          >
+            失败
+          </button>
+          <button
+            type="button"
+            className="pi-trace-chip"
+            aria-label="上一失败"
+            disabled={!failures.length}
+            onClick={() => locateFailure(-1)}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            className="pi-trace-chip"
+            aria-label="下一失败"
+            disabled={!failures.length}
+            onClick={() => locateFailure(1)}
+          >
+            ↓
+          </button>
+          <span role="status" aria-live="polite" aria-label="失败位置">
+            {failureIndex >= 0 ? failureIndex + 1 : 0} / {failures.length}
+          </span>
         </div>
       </div>
 
@@ -663,7 +667,11 @@ export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: Trace
               </div>
               {open && (
                 <div className="pi-trace-detail">
-                  {row.at > 0 && clock(row.at) && <p className="pi-trace-meta">{clock(row.at)}</p>}
+                  <p className="pi-trace-meta">
+                    {row.kind === 'tool' && <code>{row.label}　</code>}
+                    {row.at > 0 && clock(row.at)}
+                    {showDuration && dur && ' · ' + dur}
+                  </p>
                   <pre className="pi-trace-full">{row.text || '（无内容）'}</pre>
                   {row.detail && <pre className="pi-trace-full is-sub">{row.detail}</pre>}
                 </div>

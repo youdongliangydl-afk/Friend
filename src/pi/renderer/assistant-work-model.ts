@@ -1,6 +1,7 @@
 import type { AssistantWorkExecution, AssistantWorkItem, AssistantWorkResultMap } from '../assistant-work-access';
 import type { PersonalDecision } from '../personal-board-contract';
 import type { Bridge, Snapshot } from '../shared';
+import { handoffResult, type MainIndex } from './handoff-projection';
 import { groupTasksByMatter } from './assistant-desk';
 import { matterName, matterProgress, personalMatches, personalMatterGroups } from './personal-matter-view';
 
@@ -56,7 +57,7 @@ export function workSearch(index: WorkIndex, term: string) {
   for (const item of index.items) {
     for (const execution of item.executions) {
       const file = needle ? execution.files.find((f) => matches(needle, fileName(f.path))) : undefined;
-      if (file || matches(needle, item.title, execution.title, '个人助理', item.title + ' · ' + execution.title))
+      if (file || matches(needle, execution.handoff?.project ?? '', item.title, execution.title, '个人助理', item.title + ' · ' + execution.title))
         hits.push({ item, execution, file: file && fileName(file.path) });
     }
   }
@@ -101,7 +102,7 @@ export function workScopeKey(source: Snapshot | undefined): string {
       s.id, s.kind, s.taskId, s.workspace, s.permission, s.managed, s.parentId, s.isChild, s.archived,
       s.temporary, s.delegationRoot, s.takeover, s.detachedAssignment, s.privateAssignmentHistory, s.projectDiagnosis,
     ]),
-    source.tasks.map((t) => [t.id, t.sessionId, t.matterId, t.takeover, t.workspace, t.projectParticipation]),
+    source.tasks.map((t) => [t.id, t.sessionId, t.matterId, t.takeover, t.workspace, t.projectParticipation, t.handoff]),
     source.matters?.map((m) => [m.id, m.projects]),
     source.workExecutions?.map((link) => [link.sessionId, link.taskId, link.ownerId, link.token]),
   ]);
@@ -122,7 +123,9 @@ export async function readWorkDetail(reader: Reader, index: WorkIndex, target: W
   const executions = detail.executions.filter((entry) => match.item.executions.some((allowed) =>
     entry.sessionId === allowed.sessionId && entry.taskId === allowed.taskId));
   const current = executions.find((entry) => entry.sessionId === match.execution?.sessionId);
-  if (!executions.length || (match.execution && !current)) throw new Error('会话已变更');
+  if (!executions.length || (match.execution && !current) ||
+      (detail.item.report && (executions.length !== detail.executions.length ||
+        executions.length !== match.item.executions.length))) throw new Error('会话已变更');
   return { item: { ...detail.item, executions, executionCount: executions.length }, executions, current };
 }
 
@@ -144,27 +147,38 @@ export async function readWorkThread(
 }
 
 export async function readWorkFile(
-  reader: Reader, index: WorkIndex, item: AssistantWorkItem, execution: AssistantWorkExecution, file: WorkFile,
+  reader: Reader, index: WorkIndex, item: AssistantWorkItem, execution: AssistantWorkExecution, file: WorkFile, page?: number,
 ) {
   checkExecution(index, item, execution);
   if (!execution.files.some((entry) => sameFile(entry, file) && entry.role === file.role))
     throw new Error('文件已更新');
   const data = await reader.assistantWork({
     op: 'savedFile', ownerId: index.ownerId, itemId: item.id, sessionId: execution.sessionId,
-    path: file.path, version: file.version,
+    path: file.path, version: file.version, ...(page !== undefined && { page }),
   });
-  if (data.sessionId !== execution.sessionId || !sameFile(file, data)) throw new Error('文件已更新');
+  const isResultPdf = file.role !== 'source' && /\.pdf$/iu.test(file.path);
+  if (data.sessionId !== execution.sessionId || !sameFile(file, data) || (isResultPdf && data.kind === 'text') || (data.pdf &&
+      (data.pdf.page !== (page ?? 1) || !Number.isSafeInteger(data.pdf.pageCount) || data.pdf.pageCount < data.pdf.page ||
+        !data.pdf.data.startsWith('data:image/png;base64,') || !isResultPdf)))
+    throw new Error('文件已更新');
   return data;
 }
 
-export function personalSearchItems(snapshot: Snapshot, term: string, decisions: PersonalDecision[] = []) {
+export function personalSearchItems(snapshot: Snapshot, term: string, decisions: PersonalDecision[] = [],
+  readableText?: MainIndex, titlesOnly = false) {
   const readOnly = new Set(snapshot.unavailableMatterIds);
   return personalMatterGroups(groupTasksByMatter(snapshot.tasks, snapshot.matters)).flatMap((group) => {
     const title = matterName(group);
     const asks = decisions.filter((d) => d.matterId && d.matterId === group.id && !d.updated);
     const progress = matterProgress(group, asks).label;
     const status = readOnly.has(group.id) ? progress + ' · 仅查看' : progress;
-    return personalMatches(term, title, status) ? [{ id: group.key, title, status }] : [];
+    const transferred = group.tasks.length === 1 && group.tasks[0].handoff ? group.tasks[0] : undefined;
+    const last = transferred && handoffResult(transferred);
+    const receipts = titlesOnly || !term.trim() || readOnly.has(group.id) ? [] :
+      [...(readableText?.byMatter.get(group.id) ?? []), ...(last ? [last] : [])];
+    const report = receipts.find(r => personalMatches(term, r.text));
+    const labelMatched = titlesOnly ? personalMatches(term, title) : personalMatches(term, title, status);
+    return labelMatched || report ? [{ id: group.key, title, status, ...(report && { report }) }] : [];
   });
 }
 

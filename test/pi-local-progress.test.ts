@@ -282,7 +282,7 @@ test('普通只读会话仅返回实际授权路径、独立且非临时的元�
   assert.equal(row.group, 'finished');
   assert.equal(row.statusLabel, '本轮已结束，空闲不代表已交付');
   assert.equal(row.relation, 'observed');
-  assert.equal(row.owner, '默认助理／未指定');
+  assert.equal(row.owner, '通用助理／未指定');
   assert.equal(row.updated, 50);
   assert.deepEqual(row.files, []);
 });
@@ -892,7 +892,7 @@ test('owner 显示稳定绑定角色名，无角色与接管使用诚实文案',
 
   const fallback = makeSession({ id: 'chat-fallback', status: 'running' });
   const fallbackRow = single(buildLocalProgress(snap([], [fallback]), policy));
-  assert.equal(fallbackRow.owner, '默认助理／未指定');
+  assert.equal(fallbackRow.owner, '通用助理／未指定');
   assert.equal(fallbackRow.relation, 'observed');
 
   const managedNoRole = pair({ id: 't-no-role', sessionId: 's-no-role' });

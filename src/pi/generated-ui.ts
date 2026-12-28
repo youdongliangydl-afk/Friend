@@ -353,9 +353,10 @@ export function generatedTableDraft(
   card: GeneratedTable,
   rows: GeneratedCell[][],
   selected: ReadonlySet<number>,
+  heading = `请基于「${card.title}」中我选择的 ${selected.size} 行数据继续分析。`,
 ) {
-  const lines = [`请基于「${card.title}」中我选择的 ${selected.size} 行数据继续分析。`];
-  for (const index of [...selected].sort((a, b) => a - b)) {
+  const lines = [heading];
+  for (const index of selected) {
     const entries = card.columns.map((column, i) => {
       const value = rows[index][i];
       return `${column.label}=${value === null ? '未知' : withUnit(generatedCellText(value), column.unit)}`;
@@ -373,9 +374,13 @@ export function generatedTableDraft(
   return lines.join('\n');
 }
 
-export function generatedCalculatorDraft(card: GeneratedCalculator, values: number[]) {
+export function generatedCalculatorDraft(
+  card: GeneratedCalculator,
+  values: number[],
+  heading = `请基于「${card.title}」的当前参数和计算结果继续分析。`,
+) {
   const outcomes = evaluateGeneratedCalculator(card, values);
-  const lines = [`请基于「${card.title}」的当前参数和计算结果继续分析。`, '输入参数'];
+  const lines = [heading, '输入参数'];
   card.sliders.forEach((slider, index) =>
     lines.push(`- ${slider.label}=${withUnit(formatGeneratedNumber(values[index]), slider.unit)}`),
   );

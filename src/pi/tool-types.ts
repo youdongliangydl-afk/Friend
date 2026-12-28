@@ -5,6 +5,7 @@ import type { SkillRef, TurnSkills } from '../core/skills';
 import type { WebPort, WebSettings } from '../web/types';
 
 export interface PiApprovalRequest {
+  planDocument?: import('./shared').PlanDocument;
   callId: string;
   tool: string;
   title: string;
@@ -52,6 +53,7 @@ export interface PiToolsOptions {
   planning?: boolean;
   authorize?: (request: PiApprovalRequest, signal: AbortSignal) => Promise<boolean>;
   askUser?: (request: PiAskRequest, signal: AbortSignal) => Promise<string>;
+  proposePlan?: (plan: import('./work-plan').PlanProposal) => import('./shared').PlanDocument;
   onPlan?: (callId: string, steps: PlanStep[]) => void | Promise<void>;
   effect?: (command: EffectCommand, signal?: AbortSignal) => Promise<EffectReply>;
   registeredMcpRead?: (server: string, tool: string) => boolean;

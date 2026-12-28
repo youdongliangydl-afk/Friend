@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { WallpaperState } from '../wallpaper';
 import './wallpaper.css';
+import { ConversationSample } from './ConversationSample';
 
 type Image = NonNullable<WallpaperState['current']>;
 const wallpaperEvent = 'friend:wallpaper-changed';
@@ -64,6 +65,7 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
     overflowY: number;
   } | null>(null);
   const active = useRef(false);
+  const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     active.current = true;
     void window.friendPi
@@ -104,6 +106,8 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
       if (!active.current) return;
       setState(next);
       setImage(next.draft ?? next.current);
+      if (op === 'pick' && next.draft)
+        requestAnimationFrame(() => panel.current?.scrollIntoView({ block: 'nearest' }));
       if (op === 'save') setNotice('壁纸已保存');
       if (op === 'remove') setNotice('壁纸已清除');
     } catch (error) {
@@ -155,9 +159,11 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
   }
 
   return (
-    <section className="wallpaper-settings" data-pref-anchor="壁纸" aria-label="壁纸">
-      <div className="appearance-heading appearance-row-heading">壁纸</div>
-      <div className="wallpaper-card">
+    <section ref={panel} className="wallpaper-settings" data-pref-anchor="壁纸" aria-label="壁纸">
+      <div className="appearance-heading appearance-row-heading">
+        壁纸 {image && <small className="wallpaper-hint">预览会话中的效果</small>}
+      </div>
+      <div className={image ? 'wallpaper-card wallpaper-editing' : 'wallpaper-card'}>
         {image ? (
           <div className="wallpaper-preview-group">
             <div
@@ -168,7 +174,7 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
               style={
                 {
                   '--wallpaper-preview-ratio': ratio,
-                  backgroundImage: `url("${image.dataUrl}")`,
+                  '--wallpaper-image': `url("${image.dataUrl}")`,
                   backgroundPosition: `${image.x}% ${image.y}%`,
                 } as CSSProperties
               }
@@ -178,11 +184,24 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
               onPointerCancel={finishDrag}
               onLostPointerCapture={finishDrag}
             >
-              <div className="wallpaper-preview-navigation" aria-hidden="true" />
-              <div className="wallpaper-preview-compose" aria-hidden="true" />
+              <div className="wallpaper-preview-navigation" aria-hidden="true">
+                Friend
+                <i />
+                <i />
+              </div>
+              <ConversationSample />
             </div>
-            <p className="wallpaper-hint">拖动图片或调整位置，适配当前窗口的比例。</p>
             <div className="wallpaper-position">
+              <div className="wallpaper-position-title">
+                <strong>位置与构图</strong>
+                <button
+                  type="button"
+                  disabled={locked || (image.x === 50 && image.y === 50)}
+                  onClick={() => position(50, 50)}
+                >
+                  恢复居中
+                </button>
+              </div>
               <label>
                 <span>水平位置</span>
                 <input
@@ -194,6 +213,7 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
                   disabled={locked}
                   onChange={(event) => position(Number(event.target.value), image.y)}
                 />
+                <span>{image.x}</span>
               </label>
               <label>
                 <span>垂直位置</span>
@@ -206,7 +226,9 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
                   disabled={locked}
                   onChange={(event) => position(image.x, Number(event.target.value))}
                 />
+                <span>{image.y}</span>
               </label>
+              <p className="wallpaper-hint">拖动预览或调节滑杆，可调整构图。</p>
             </div>
           </div>
         ) : (
@@ -234,15 +256,6 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
           <button type="button" disabled={locked} onClick={() => void operate('pick')}>
             {image ? '更换壁纸' : '选择壁纸'}
           </button>
-          {image && (
-            <button
-              type="button"
-              disabled={locked || (image.x === 50 && image.y === 50)}
-              onClick={() => position(50, 50)}
-            >
-              恢复居中
-            </button>
-          )}
           {state.current && (
             <button type="button" disabled={locked} onClick={() => void operate('remove')}>
               清除壁纸

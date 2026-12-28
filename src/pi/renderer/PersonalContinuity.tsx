@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type {
   PersonalComparison, PersonalContinuityRequest, PersonalContinuityView, PersonalRevisionView,
@@ -79,6 +79,12 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit }: {
   const [pending, setPending] = useState<PersonalContinuityRequest>();
   const [failure, setFailure] = useState<PersonalContinuityRequest>();
   const lock = useRef(false);
+  // Details never survive a switch of owner, plan, operation token, or scope.
+  const identity = plan && JSON.stringify([ownerId, plan.id, plan.token, plan.status, plan.at, plan.expiresAt,
+    plan.project, plan.sources]);
+  const [opened, setOpened] = useState<string>();
+  useEffect(() => setOpened(undefined), [identity]);
+  const detailed = !!identity && identity === opened;
   if (!plan && !proposals.length) return null;
 
   async function act(target: PersonalContinuityView, op: Op) {
@@ -111,14 +117,25 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit }: {
       </button>)}
     </div>}
   </div>;
-  const actions: [Op, string][] = plan.status === 'proposed' ?
-    [['confirm', '授权跟进一次'], ['dismiss', '不授权']] : plan.status === 'scheduled' ? [['revoke', '撤销跟进']] : [];
+  if (plan.status === 'dismissed' && !detailed) return (
+    <section className="pa-reply pa-followups pa-declined" aria-label="未授权跟进">
+      <Icon name="history" size={16}/><strong>{plan.title}</strong><span role="status">未授权，不会执行</span>
+      <button type="button" aria-expanded="false" onClick={() => setOpened(identity)}>
+        查看范围<Icon name="forward" size={14}/>
+      </button>
+    </section>
+  );
+  const proposed = plan.status === 'proposed';
+  const actions: [Op, string][] = proposed ? detailed ?
+    [['dismiss', '暂不授权'], ['confirm', '授权跟进一次']] : [['dismiss', '暂不授权']]
+    : plan.status === 'scheduled' ? [['revoke', '撤销跟进']] : [];
   return <section className="pa-reply pa-followups" aria-label="跟进范围" key={plan.id}>
     <div className="pa-reply__heading">
-      <strong>{plan.title} · {planLabels[plan.status]}</strong>
-        <button type="button" onClick={() => show()}>收起</button>
+      <strong>{proposed && <Icon name="eye" size={16}/>} {plan.title}</strong>
+      <span className="pa-plan-state">{proposed ? detailed ? '核对一次授权 · 未授权' : '仅预览 · 未授权' : planLabels[plan.status]}</span>
+      <button type="button" onClick={() => plan.status === 'dismissed' ? setOpened(undefined) : show()}>收起</button>
     </div>
-    <p>项目　{plan.project}</p>
+    <p className="pa-plan-project">项目　{plan.project}</p>
     <p>跟进时间　{date(plan.at)}<br/>最晚执行　{date(plan.expiresAt)}</p>
     <ul>{plan.sources.map((s, i) => <li key={i}>
       <b>{s.label}</b>　{s.basis}
@@ -126,16 +143,22 @@ export function PersonalFollowups({ ownerId, plans, selected, show, submit }: {
     </li>)}</ul>
     {plan.summary && !plan.comparisons.some(row => row.detail === plan.summary) && <p>{plan.summary}</p>}
     {plan.status === 'completed' && <ComparisonRows rows={plan.comparisons}/>}
-    {plan.status === 'proposed' && <p>确认时核对上期基准，到时只在这个项目读取列出的文件一次。不改原件，不外发，可随时撤销。</p>}
+    {proposed && <p>授权时核对基准，到时只在这个项目读取列出的文件一次。不改原件，不外发。
+      {detailed ? '在到时执行前，可从工作台打开事项，回主对话选择「撤销跟进」。' : '可撤销。查看详情后才能选择「授权跟进一次」。'}
+    </p>}
     {plan.status === 'scheduled' && <p>仅按上述范围读取一次，不改原件，不外发。撤销后不再执行。</p>}
     {failure?.id === plan.id && failure.token === plan.token &&
       <p role="alert">暂时无法确认操作结果，请核对项目授权和最新跟进状态。</p>}
-    {!!actions.length && <div className="pa-answer-options">
+    {!!actions.length && <div className="pa-answer-options" data-preview-only={proposed && !detailed || undefined}>
       {actions.map(([op, text]) => <button type="button" key={op} data-operation={op}
         disabled={!!pending || !followupAction(ownerId, plan, op)}
         onClick={event => { if (event.detail < 2) void act(plan, op); }}>
         {pending?.id === plan.id && pending.op === op ? '正在核对…' : text}
       </button>)}
+      {proposed && <button type="button" className="pa-plan-details" disabled={!!pending}
+        aria-expanded={detailed} onClick={() => setOpened(detailed ? undefined : identity)}>
+        {detailed ? '返回预览' : '查看一次授权详情'}
+      </button>}
     </div>}
   </section>;
 }

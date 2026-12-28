@@ -1,0 +1,134 @@
+/* Every material and every link is scoped to one report, even when names repeat. */
+.pa-materials .pa-material {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px;
+  color:var(--pi-ink); border:1px solid var(--pa-edge); border-radius:11px;
+  margin-top:8px; padding:12px 14px; overflow-wrap:anywhere;
+}
+.pa-material header,.pa-material header small,.pa-source-excerpt header,.pa-body-paper > header {
+  display:flex; align-items:center; flex-wrap:wrap; gap:5px 10px;
+}
+.pa-material header small { gap:5px; }
+.pa-material p { white-space:pre-wrap; max-height:32vh; overflow:auto; margin:7px 0 0; user-select:text; }
+.pa-material[data-disposition=adopted] b { color:var(--fr-green); }
+.pa-material[data-disposition=superseded] b { color:var(--pi-warning); }
+.pa-material[data-disposition=superseded] { background:var(--pi-fill); }
+.pi-app .pa-verification .pa-copy-text,.pi-app .pa-material button,.fr-reader .pa-copy-text {
+  color:var(--pi-secondary); display:inline-flex; align-items:center; gap:6px; padding:6px 9px;
+  border-radius:8px; font-size:13px; cursor:pointer;
+}
+.pi-app .pa-material button { border:1px solid var(--pa-edge); }
+.pi-app :is(.pa-verification,.fr-reader) .pa-copy-text:hover,.pi-app .pa-material button:hover {
+  background:var(--pi-fill); color:var(--pi-ink);
+}
+@container pa-materials (max-width:360px) {
+  .pa-materials .pa-material { grid-template-columns:minmax(0,1fr); }
+  .pa-material button { justify-self:start; }
+}
+.fr-reader:modal:not([data-voice-reader]):has(.pa-body-paper) { height:auto; }
+.fr-reader .pa-body-paper {
+  display:block; height:auto; padding:12px 16px; border-radius:10px; color:var(--pi-ink);
+  border:1px solid var(--fr-edge); background:var(--pi-paper); box-shadow:0 4px 12px #0a19340a;
+}
+.pa-body-paper > header, .pa-source-excerpt header { margin-bottom:8px; }
+.pa-body-paper > header button,.pa-source-excerpt header small { margin-left:auto; color:var(--pi-secondary); }
+.pa-body-paper > header { justify-content:space-between; }
+.fr-reader .pa-body-paper textarea {
+  display:block; field-sizing:content; height:auto; min-height:1.8em; max-height:min(38vh,400px);
+  border:none; box-shadow:none; padding:0; line-height:1.8; font-size:var(--appearance-size,14px);
+}
+.pa-source-excerpt { margin:12px 0 6px; padding-top:14px; border-top:1px solid var(--fr-edge); }
+.pa-source-excerpt p {
+  display:grid; grid-template-columns:2.4em minmax(0,1fr); white-space:pre-wrap; overflow-wrap:anywhere;
+  line-height:1.7; margin:6px 0; user-select:text;
+}
+.pa-source-excerpt p span { border-right:1px solid var(--fr-edge); text-align:center; margin-right:7px;
+  user-select:none; font-variant-numeric:tabular-nums; color:var(--pi-secondary); }
+
+/* Scale the reading pane with the same setting as the conversation. */
+.pa-rail .pa-rail__body { --pa-font:var(--appearance-size,14px); }
+.pa-rail .pa-rail__title h2,.pa-rail .pa-detail__title { font-size:calc(var(--pa-font) + 3px); }
+.pa-rail :is(.pa-group,.pa-file-group,.pa-undated) h3 { font-size:calc(var(--pa-font) - 1px); }
+.pa-rail .pa-matter__open { padding:.9em .95em; font-size:var(--pa-font); }
+.pa-rail .pa-matter__head { align-items:baseline; gap:.5em; }
+.pa-rail .pa-matter__title,.pa-rail .pa-file__name,.pa-rail .pa-report > span:first-child {
+  font-size:var(--pa-font); white-space:normal; overflow-wrap:anywhere; text-overflow:clip;
+}
+.pa-rail .pa-matter__title { font-size:calc(var(--pa-font) + 1px); }
+.pa-rail .pa-matter__status { display:inline-flex; align-items:center; gap:3px; font-size:calc(var(--pa-font) - 1px); }
+.pa-rail .pa-matter__status[data-status=已完成]::before { display:none; }
+.pa-rail .pa-matter .pa-matter__progress,.pa-rail .pa-detail__goal {
+  display:block; -webkit-line-clamp:unset; white-space:pre-wrap; overflow:visible;
+  font-size:var(--pa-font); line-height:1.55;
+}
+.pa-rail .pa-file-group > div {
+  border:1px solid var(--pa-edge); background:var(--pa-card); border-radius:12px; padding-inline:10px;
+}
+.pa-rail .pa-file-group .pa-file { margin:0; padding:12px 4px; background:transparent; border:0; }
+.pa-rail .pa-file-group .pa-file + .pa-file { border-top:1px solid var(--pa-edge); border-radius:0; }
+.pa-file-group .pa-file[data-latest] .pa-file__meta { color:var(--pi-success,var(--pa-accent)); font-weight:550; }
+.pa-undated { margin-top:12px; padding-top:9px; border-top:1px solid var(--pa-edge); }
+.pa-undated h3 { color:var(--pi-secondary); margin:5px 0; }
+.pa-rail .pa-report[data-time-known=true]::after { background:var(--pi-success,var(--pa-accent)); }
+.pi-manager-chat .pa-version-pin { flex-wrap:wrap; gap:6px; }
+.pi-manager-chat .pa-version-pin button {
+  font:inherit; color:inherit; display:flex; align-items:center; gap:6px; padding:4px; border-radius:6px;
+}
+.pi-manager-chat .pa-version-pin button:hover { background:var(--pi-fill); }
+.pi-manager-chat .pa-version-pin .pi-reference-locate { flex:1 1 230px; flex-wrap:wrap; }
+.pa-version-pin .pi-reference-locate strong { overflow-wrap:anywhere; }
+.pa-version-pin .pi-reference-locate span {
+  border-left:1px solid var(--pa-border); padding-left:8px; color:var(--pi-secondary); overflow-wrap:anywhere;
+}
+.pi-manager-chat .pa-version-pin .pa-version-exit { margin-left:auto; font-weight:550; }
+
+.pi-app .pa-reply.pa-followups .pa-reply__heading { flex-wrap:wrap; }
+.pa-followups .pa-plan-state {
+  margin-right:auto; padding:2px 8px; font-size:12px; background:var(--pi-fill);
+  color:var(--pi-secondary); border-radius:6px;
+}
+.pa-followups .pa-reply__heading svg { vertical-align:middle; }
+.pa-followups .pa-answer-options { padding-top:10px; border-top:1px solid var(--pa-edge); }
+.pi-app .pa-followups .pa-answer-options .pa-plan-details { margin-left:auto; }
+.pi-app .pa-followups .pa-answer-options[data-preview-only] button[data-operation=dismiss] {
+  background:var(--pa-send); border-color:transparent; color:var(--pi-onAction,#fff); padding-inline:20px;
+}
+.pa-reply.pa-declined {
+  display:flex; gap:8px 12px; align-items:center; flex-wrap:wrap; padding:7px 12px;
+  background:var(--pa-low); border:0; border-radius:11px;
+}
+.pa-reply.pa-declined strong { min-width:0; }
+.pa-reply.pa-declined span { color:var(--pi-secondary); font-size:13px; }
+.pi-app .pa-declined button { margin-left:auto; }
+.pa-reply.pa-choice-reminder {
+  margin:0 0 8px; padding:2px 0; border:0; border-radius:0; background:transparent;
+}
+.pa-choice-reminder .pa-answer-options { margin-top:0; }
+.pi-app .pa-choice-reminder .pa-answer-options .pa-defer { background:none; border-color:transparent; color:var(--pi-secondary); }
+.pa-decision-list .pa-missing { overflow-wrap:anywhere; }
+.pa-missing-header,.pa-missing-pick,.pa-missing-recheck { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.pa-missing-header strong { flex:1 1 140px; min-width:0; color:var(--pi-warning); }
+.pa-missing-pick > div,.pa-missing-recheck > div { flex:1 1 180px; min-width:0; }
+.pa-missing-pick { margin-block:10px; }
+.pa-missing-pick b { display:block; font-size:var(--appearance-size,14px); line-height:1.6; }
+.pa-missing small { display:block; font-size:12px; color:var(--pi-secondary); line-height:1.55; }
+.pa-missing-recheck { border-top:1px solid var(--pa-edge); padding-top:10px; }
+.pi-app .pa-missing button {
+  padding:6px 8px; border-radius:8px; font-size:13px; cursor:pointer; color:var(--pi-secondary);
+  display:inline-flex; gap:4px; align-items:center; background:transparent; border:1px solid transparent;
+}
+.pi-app .pa-missing .pa-missing-recheck > button { border-color:var(--pa-border); color:var(--pi-ink); }
+.pi-app .pa-missing button:hover:not(:disabled) { background:var(--pi-fill); }
+.pi-app .pa-missing .pa-missing-pick .pi-primary {
+  background:var(--pa-send); color:var(--pi-onAction,#fff); font-weight:550; padding:8px 13px;
+}
+.pi-manager-chat .pi-attachments:has(.pa-supply) {
+  padding:2px 6px; background:var(--pi-amber); color:var(--pi-warning); border-radius:10px;
+  align-items:center; max-height:min(26vh,160px);
+}
+.pi-manager-chat .pi-attachments:has(.pa-supply) .pi-draft-chip {
+  background:none; border:0; color:inherit; font-weight:550;
+}
+.pi-manager-chat .pi-attachments .pa-supply {
+  flex:1 1 240px; padding:3px 5px; color:inherit; background:none; margin:0; font-size:13px;
+}
+.pi-manager-chat .pi-attachments .pa-supply button { color:inherit; font-size:13px; line-height:1.6; }

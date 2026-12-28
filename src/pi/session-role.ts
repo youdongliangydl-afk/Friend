@@ -11,7 +11,7 @@ export interface RoleBoundary {
   at: number;
   entryId?: string;
   from?: RoleStamp;
-  to: RoleStamp;
+  to: RoleStamp | null;
 }
 
 export function copyRoleHistory(history: readonly RoleBoundary[] | undefined): RoleBoundary[] | undefined {
@@ -19,7 +19,7 @@ export function copyRoleHistory(history: readonly RoleBoundary[] | undefined): R
     ? history.map((boundary) => ({
         ...boundary,
         ...(boundary.from && { from: { ...boundary.from } }),
-        to: { ...boundary.to },
+        to: boundary.to && { ...boundary.to },
       }))
     : undefined;
 }
@@ -54,7 +54,7 @@ export function attributeAgentNames(
               ? index > anchor
               : (message.at ?? 0) > boundary.at;
         if (!after) break;
-        role = boundary.to;
+        role = boundary.to ?? undefined;
       }
     }
     return { ...message, agentName: role ? role.name : null };

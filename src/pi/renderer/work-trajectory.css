@@ -1,0 +1,33 @@
+.pi-trajectory > .pi-trace-toolbar, .pi-trajectory > .wr-trace-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex: none;
+  height: auto;
+  min-width: 0;
+  padding: 6px 10px;
+  gap: 5px 9px;
+  border-bottom: 1px solid var(--pi-tj-line);
+}
+.pi-trajectory .wr-trace-display { max-width: 100%; }
+.pi-trajectory .wr-trace-display > summary {
+  display: inline-flex;
+  cursor: pointer;
+  color: var(--pi-tj-sub);
+  font-size: 12px;
+  list-style: none;
+  padding: 3px 6px;
+}
+.pi-trajectory .wr-trace-display > summary::after { content: '⌄'; margin-left: 6px; }
+.pi-trajectory .wr-trace-display[open] > summary::after { content: '⌃'; }
+.pi-trajectory .wr-trace-display button[aria-pressed=true] { background: var(--pi-tj-hover); }
+.pi-trajectory .wr-trace-display .pi-trace-chip { margin: 2px; }
+.wr-trace-find .pi-trace-search { flex: 1 1 142px; min-width: min(110px, 100%); height: 30px; }
+.wr-trace-find .pi-trace-failure-nav { min-width: 0; font-size: 12px; }
+.wr-trace-find .pi-trace-failure-nav > span { order: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wr-trace-find button.pi-trace-chip { font-size: 12px; padding: 4px 6px; height: 26px; }
+.wr-trace-find button.pi-trace-chip:not(:disabled):first-of-type { color: var(--pi-tj-danger); }
+.wr-trace-find button.pi-trace-chip:disabled { opacity: .5; cursor: default; }
+.wr-trace-find button.pi-trace-chip:nth-of-type(n+2) { order: 2; min-width: 26px; background: var(--pi-tj-hover); }
+.pi-trajectory .pi-trace-meta { overflow-wrap: anywhere; }

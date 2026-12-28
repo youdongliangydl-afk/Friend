@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { isSkillName, type InstalledSkill } from '../core/skills';
 import { readSkillPackage } from '../desktop/skill-package';
 import { loadMcpServers, writeGlobalMcpConfig } from '../mcp/config';
+import { createMcpReview, MAX_MCP_SETTINGS_BYTES } from './mcp-review';
 import { McpManager } from '../mcp/manager';
 import type { McpServerConfig, McpServerStatus } from '../mcp/types';
 import { SkillStore, skillSchema } from '../store/skills';
@@ -12,8 +13,6 @@ export interface PiResources {
   skills?: Array<InstalledSkill & { instructions: string }>;
   mcpServers?: McpServerConfig[];
 }
-
-const MAX_MCP_SETTINGS_BYTES = 64 * 1024;
 
 export function createPiResources(dir: string) {
   const file = join(dir, 'skills.sqlite');
@@ -158,6 +157,7 @@ export function createPiResources(dir: string) {
     installSkill,
     removeSkill,
     saveMcp,
+    ...createMcpReview(dir, saveMcp),
     testMcp,
     read,
     catalog() {

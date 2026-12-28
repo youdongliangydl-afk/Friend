@@ -1,0 +1,45 @@
+.pi-attachments .pi-draft-chip:has(.pi-capture-link) {
+  max-width: 100%;
+  background: var(--pi-surface);
+  gap: 4px;
+}
+.pi-attachments .pi-draft-chip .pi-capture-link {
+  color: var(--pi-link, var(--pi-brand));
+  font-size: 12px;
+  flex: none;
+  min-height: 28px;
+  padding-inline: 5px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.pi-attachments .pi-capture-link:hover {
+  background: var(--pi-fill);
+}
+.pi-attachments .pi-draft-dialog footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 18px;
+}
+.pi-attachments .pi-draft-dialog footer small {
+  margin: 0 auto 0 0;
+  font-size: 12px;
+}
+.pi-attachments .pi-draft-dialog footer button {
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pi-ink);
+  border: 1px solid var(--pi-line);
+}
+.pi-attachments .pi-draft-dialog footer button:last-child {
+  background: var(--pi-brand);
+  color: var(--pi-paper);
+}
+@container (width < 320px) {
+  .pi-attachments .pi-draft-chip:has(.pi-capture-link) > .pi-draft-thumb {
+    display: none;
+  }
+}

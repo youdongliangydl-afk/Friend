@@ -1,5 +1,6 @@
-import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentType, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import type { Message, View } from '../shared';
+import { Icon } from '../../renderer/Icons';
 import { checkEvidence, type IssueLocation } from './work-issue-model';
 import { dictatedLocation, focusLines, locationSource } from './work-focus-model';
 import { staticPage } from './WorkPagePreview';
@@ -56,7 +57,25 @@ function Crop({ rect, text }: { rect: Region; text: string }) {
   );
 }
 
-function Context({ source, rect, open }: { source: Source; rect?: Region; open?: () => void }) {
+export function StaleLocation({source, comparison, back, current, error}: {
+  source:Pick<Source,'path'|'line'>; comparison?:Finding['comparison']; back:()=>void; current?:()=>void; error?:string;
+}) {
+  return <section className="wf-stale" role="alert">
+    <h3>{error ?? '文件或行号不匹配，暂停定位'}</h3>
+    <dl>
+      <dt>上次检查</dt><dd>{source.path} · 第 {source.line} 行</dd>
+      {comparison && <><dt>当时实测</dt><dd>{comparison.actual.value}{comparison.actual.unit} ／ 目标 {comparison.expected.operator}{comparison.expected.value}{comparison.expected.unit}</dd></>}
+    </dl>
+    <p>旧行号可能已经移动，未重新运行检查。</p>
+    <footer><button type="button" onClick={back}>看上次结果</button>
+      {current && <button type="button" onClick={current}>查看当前文件</button>}</footer>
+  </section>;
+}
+
+function Context({ source, rect, open, current, back, comparison, children }: {
+  source: Source; rect?: Region; open?: () => void; current:()=>void; back:()=>void;
+  comparison?:Finding['comparison']; children:ReactNode;
+}) {
   const [snapshot, set] = useState<{ lines?: ReturnType<typeof focusLines>; error?: string }>();
   const [revision, reload] = useState(0);
   const { path, line } = source;
@@ -69,7 +88,7 @@ function Context({ source, rect, open }: { source: Source; rect?: Region; open?:
       .then((file) => {
         if (!live) return;
         const lines = focusLines(source, file);
-        set(lines ? { lines } : { error: '当前文件与受检版本或行号不符，已停止定位。' });
+        set({lines});
       })
       .catch(() => {
         if (live) set({ error: '无法读取当前项目文件，请检查文件与读取权限。' });
@@ -82,11 +101,13 @@ function Context({ source, rect, open }: { source: Source; rect?: Region; open?:
     };
   }, [source.hash, source.text, source.line, sessionId, path, revision]);
   if (!snapshot) return <p role="status">正在核对文件版本…</p>;
-  if (!snapshot.lines) return <p role="alert">{snapshot.error}</p>;
+  if (!snapshot.lines) return <StaleLocation source={source} comparison={comparison}
+    error={snapshot.error} back={back} current={snapshot.error?undefined:current}/>;
   const preview = rect && htmlPath(path) && rect.width <= 2048 && rect.height <= 4096 && rect.h <= 220;
-  if (!open) return rect && preview ? <Crop rect={rect} text={source.text} /> : null;
+  if (!open) return <>{rect && preview && <Crop rect={rect} text={source.text} />}{children}</>;
   return (
     <>
+      {children}
       {rect && preview && <Crop rect={rect} text={source.text} />}
       <section className="wf-code" aria-label="出错行附近的代码">
         <header>
@@ -116,6 +137,7 @@ export function WorkIssueFocus({
   view,
   row,
   locate,
+  voice,
   back,
   open,
   compare: Compare,
@@ -124,6 +146,7 @@ export function WorkIssueFocus({
   view: View;
   row: Message;
   locate: Location;
+  voice?: WorkCall;
   back: () => void;
   open: (path: string, line?: number) => void;
   compare: ComponentType<NonNullable<Finding['comparison']>>;
@@ -132,7 +155,7 @@ export function WorkIssueFocus({
   const evidence = checkEvidence(view, row);
   const { problem, changed, truncated, locations, region, regionLocation, comparison } = evidence;
   const [target, choose] = useState<IssueLocation | 'region' | undefined>(() =>
-    /示意|截图|预览|局部图/.test(locate.text) && !locate.ambiguous
+    /示意|截图|预览|局部图|按钮|区域/.test(locate.text) && !locate.ambiguous
       ? 'region'
       : dictatedLocation(locate.text, locations, locate.ambiguous),
   );
@@ -144,6 +167,13 @@ export function WorkIssueFocus({
   const selected =
     regionLocation && regionLocation.path === point?.path && regionLocation.line === point?.line;
   const heading = useRef<HTMLHeadingElement>(null);
+  const lines = locations.filter(l=>l.line);
+  const regionSource=regionLocation && locationSource(view,row,regionLocation);
+  const button = regionSource && htmlPath(regionSource.path) && /<button\b|role\s*=\s*["']button["']/iu.test(regionSource.text);
+  const visual = button ? '看按钮' : '看区域';
+  const choices = [lines.length===1?'「看代码」':'', region?'「'+visual+'」':''].filter(Boolean);
+  const speaking = voice?.call?.scope==='conversation' && voice.checkId===locate.checkId &&
+    ['listening','transcribing','speaking'].includes(voice.signal?.mode ?? '');
   useEffect(() => {
     heading.current?.focus();
   }, [target]);
@@ -165,48 +195,31 @@ export function WorkIssueFocus({
           ‹ 返回检查
         </button>
       </div>
-      <h3 tabIndex={-1} ref={heading}>
-        {issue
-          ? '无法定位'
-          : target === 'region'
-            ? '问题示意'
-            : !target
-              ? '想看哪个位置？'
-              : row.tool === 'run_tests'
-                ? '项目测试未通过'
-                : '命令执行失败'}
-      </h3>
+      {(issue || !target) && <h3 tabIndex={-1} ref={heading}>{issue?'无法定位':'想放大哪一处？'}</h3>}
       {issue ? (
         <p role="status">{issue}</p>
       ) : !target ? (
         <div className="wf-choice">
-          {locations
-            .filter((l) => l.line)
-            .map((l) => (
-              <button key={l.path + ':' + l.line} onClick={() => choose(l)}>
-                看代码 · {l.path}:{l.line}
-              </button>
-            ))}
-          {region && <button onClick={() => choose('region')}>放大问题示意</button>}
+          {speaking && !!choices.length && <p>可以直接说 {choices.join(' 或 ')}。仅查看，不修改。</p>}
+          {lines.map(l=><button type="button" key={l.path + ':' + l.line} onClick={()=>choose(l)}>
+            <Icon name="source" size={16}/><b>看代码</b><span>{l.path}　 第 {l.line} 行</span><Icon name="forward" size={13}/>
+          </button>)}
+          {region && <button type="button" onClick={()=>choose('region')}>
+            <Icon name="workbench" size={16}/><b>{visual}</b><span>放大检查标记的区域</span><Icon name="forward" size={13}/>
+          </button>}
         </div>
+      ) : source ? (
+        <Context source={source} rect={selected?region:undefined} comparison={comparison}
+          back={back} current={()=>open(source.path)}
+          open={target==='region'?undefined:()=>open(source.path,source.line)}>
+          <h3>{target==='region'?'问题示意':row.tool==='run_tests'?'项目测试未通过':'命令执行失败'}</h3>
+          {comparison && <Compare {...comparison}/>}
+          {target==='region' && region && <Diagram {...region}/>}
+        </Context>
+      ) : target==='region' && region && !regionLocation ? (
+        <><h3>上次检查的问题示意</h3><Diagram {...region}/></>
       ) : (
-        <>
-          {comparison && <Compare {...comparison} />}
-          {target === 'region' && region ? (
-            <>
-              {source && <Context source={source} rect={region} />}
-              <Diagram {...region} />
-            </>
-          ) : source ? (
-            <Context
-              source={source}
-              rect={selected ? region : undefined}
-              open={() => open(source.path, source.line)}
-            />
-          ) : (
-            <p role="status">没有对应版本的文件记录，无法核实出错行。请返回检查查看原始输出。</p>
-          )}
-        </>
+        <p role="status">没有对应版本的文件记录，无法核实出错行。请返回检查查看原始输出。</p>
       )}
     </div>
   );

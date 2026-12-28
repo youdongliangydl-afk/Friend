@@ -68,3 +68,10 @@ export const MAX_MCP_TOOLS = 128;
 export const MAX_MCP_TOOL_NAME = 64;
 export const MAX_MCP_TEXT = 64 * 1024;
 export const MAX_MCP_ARGUMENT_BYTES = 32 * 1024;
+
+/** The review contains only display fields, never the stored command arguments, headers or environment. */
+export interface McpReview {
+  id: string;
+  replace: boolean;
+  services: { name: string; change: 'add' | 'replace' | 'remove' | 'keep'; launch?: string }[];
+}

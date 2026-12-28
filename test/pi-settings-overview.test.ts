@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup as render } from 'react-dom/server';
+import type { Session, Settings } from '../src/pi/shared';
+import { builtinModes } from '../src/pi/mode-types';
+import { defaultAgentProfiles, describeAgent } from '../src/pi/agent-profiles';
+import { desktopPrefs, editColors } from '../src/pi/preferences';
+import { paletteFor } from '../src/pi/renderer/appearance-palettes';
+import { macAnchor, macChoiceLabels, macSettings } from '../src/pi/renderer/mac-settings-search';
+
+const styles = registerHooks({
+  load(url, context, next) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+    return next(url, context);
+  },
+});
+const { FirstConnection } = await import('../src/pi/renderer/FirstConnection');
+const { discoveredModels } = await import('../src/pi/renderer/ModelSettings');
+const { ShortcutSettings } = await import('../src/pi/renderer/ShortcutSettings');
+const { AssistantPluginsPanel } = await import('../src/pi/renderer/AssistantPluginsPanel');
+const { ExperimentsSettings } = await import('../src/pi/renderer/ExperimentsSettings');
+const { ModeSettings } = await import('../src/pi/renderer/ModePicker');
+const { AgentsSettings } = await import('../src/pi/renderer/AgentsSettings');
+const { McpEditor } = await import('../src/pi/renderer/McpEditor');
+const { ConversationSample } = await import('../src/pi/renderer/ConversationSample');
+styles.deregister();
+
+const settings: Settings = {
+  permission: 'ask',
+  defaultMode: 'steer',
+  profiles: [],
+  webProvider: 'duckduckgo',
+  webConfigured: false,
+};
+const prefs = desktopPrefs(settings);
+const done = async () => {};
+const act = async () => ({});
+
+test('Initial model setup keeps optional fields collapsed and reports the scope of a connection test', () => {
+  const setup = render(h(FirstConnection, { onDone: done }));
+  assert.match(setup, /连接第一个模型<\/h1>.*?稍后设置/);
+  assert.match(setup, /id="first-advanced"[^>]*hidden/);
+  assert.match(setup, /只测试文本连接，图片和工具调用尚未验证。.*?测试连接并开始/);
+  const locked = render(
+    h(FirstConnection, {
+      onDone: done,
+      profile: {
+        id: 'local',
+        model: 'local model',
+        baseUrl: 'https://example.com',
+        active: true,
+        locked: true,
+      },
+    }),
+  );
+  assert.match(locked, /<details class="pi-connect-identity">.*?配置详情.*?example.com.*?<\/details>/);
+  assert.match(locked, /解锁并继续.*?先查看历史与交付/);
+  assert.doesNotMatch(locked, /上次文本连接测试成功/);
+});
+
+test('Only one distinct model ID is filled automatically after discovery', () => {
+  assert.equal(discoveredModels().single, undefined);
+  assert.deepEqual(discoveredModels(['one', 'one', '']), { choices: ['one'], single: 'one' });
+  assert.deepEqual(discoveredModels(['one', 'two']), { choices: ['one', 'two'], single: undefined });
+});
+
+test('Mac aliases resolve to separate rows, and configured choices are independent of system permission', () => {
+  const search = (q: string) =>
+    macSettings
+      .filter(({ label, terms }) => (label + ' ' + terms).toLowerCase().includes(q.toLowerCase()))
+      .map((item) => item.anchor);
+  for (const term of ['语音', '听写', '通话']) assert.deepEqual(search(term), ['语音模型']);
+  assert.deepEqual(search('当前窗口'), ['当前窗口', '当前窗口截图']);
+  assert.deepEqual(search('电脑操作'), ['电脑操作']);
+  assert.deepEqual(search('freefall'), ['Freefall 前台操作']);
+  assert.equal(macAnchor('插件'), false);
+  assert.equal(macAnchor('语音模型'), true);
+  const labels = macChoiceLabels({
+    policy: { control: 'read', mail: 'off', visual: false },
+    paused: false,
+    accessibility: false,
+    screenCapture: true,
+  });
+  assert.equal(labels.当前窗口, '读取');
+  assert.equal(labels.当前窗口截图, '已关闭');
+  assert.equal(labels.语音模型, '');
+});
+
+test('Empty plugin state offers both entry points and defers filters until a service exists', () => {
+  const props = { owner: { id: 'owner' } as Session, act, manage: () => {} };
+  const empty = render(h(AssistantPluginsPanel, { ...props, snapshot: { settings, sessions: [] } }));
+  assert.match(empty, /添加技能.*添加 MCP/);
+  assert.doesNotMatch(empty, /搜索插件|按状态筛选插件/);
+  const full = render(
+    h(AssistantPluginsPanel, {
+      ...props,
+      snapshot: {
+        settings: { ...settings, resources: { skills: [], servers: ['index'] } },
+        sessions: [],
+      },
+    }),
+  );
+  assert.match(full, /搜索插件.*按状态筛选插件/);
+});
+
+test('Keyboard settings show the two bindings before any editable controls', () => {
+  const list = render(h(ShortcutSettings, { prefs, change: async () => true }));
+  assert.match(
+    list,
+    /<details class="shortcut-more"><summary>更多<\/summary>.*?重置所有快捷键.*?清除所有快捷键.*?<\/details>/,
+  );
+  assert.match(list, /全局搜索.*?<kbd>.*?<\/kbd><kbd>/);
+  assert.doesNotMatch(list, /pi-shortcut-delete|pi-shortcut-add|pi-shortcut-recording/);
+});
+
+test('Modes use the saved default, built-in role summaries adapt to edits, and editing starts collapsed', () => {
+  const modes = render(
+    h(ModeSettings, { modes: [...builtinModes], defaultId: 'ptc', onDefault: done, onRemove: done }),
+  );
+  assert.match(modes, /aria-pressed="true" aria-label="设为默认 PTC 模式"/);
+  assert.doesNotMatch(modes, /mp-card|mp-usage/);
+  const agents = render(
+    h(AgentsSettings, { settings, act, onStartAgent: done, sessions: [], onOpenSession: done }),
+  );
+  assert.match(agents, /探索.*Explore.*执行.*Worker.*核验.*Verifier.*编辑角色.*发起新对话/);
+  assert.doesNotMatch(agents, /<form/);
+  const modified = describeAgent({ ...defaultAgentProfiles()[0], prompt: '只做内容归类', name: '归类' });
+  assert.equal(modified.name, '归类');
+  assert.equal(modified.description, '只做内容归类');
+});
+
+test('MCP starts in overview and compression explains content destination before its collapsed thresholds', () => {
+  const overview = render(
+    h(McpEditor, { empty: true, busy: false, perform: async () => true, saved: () => {} }),
+  );
+  assert.match(overview, /添加一个服务.*导入配置.*高级设置.*替换全局配置需单独确认/);
+  assert.doesNotMatch(overview, /<textarea|保存并授权/);
+  const experiments = render(h(ExperimentsSettings, { prefs, profiles: [], busy: false, change: () => {} }));
+  assert.match(
+    experiments,
+    /待压缩的对话内容会发送给该服务.*?近期原文会减少.*?<details>.*?25%.*?75%.*?重新连接.*?<\/details>/,
+  );
+});
+
+test('Night preview follows the edited night palette while preserving day settings', () => {
+  const initial = paletteFor(prefs, false);
+  const next = { ...prefs, ...editColors(prefs, true, 'backgroundColor', '#123456') };
+  const preview = render(
+    h(ConversationSample, { palette: paletteFor(next, true, 'custom'), period: '夜间' }),
+  );
+  assert.deepEqual(paletteFor(next, false), initial);
+  assert.match(preview, /--pi-paper:#123456/);
+  assert.match(preview, /夜间预览/);
+});

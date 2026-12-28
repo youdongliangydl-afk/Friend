@@ -1,3 +1,4 @@
+import { CapabilitySources } from './CapabilitySources';
 import { CapabilityLibrary } from './CapabilityLibrary';
 import { ModeSettings } from './ModePicker';
 import type { AgentMode } from '../mode-types';
@@ -16,9 +17,13 @@ import { AdvisorSettings } from './AdvisorSettings';
 import { CaptureSettings } from './CaptureSettings';
 import { StorageSettings } from './StorageSettings';
 import { ArchivedSessions } from './ArchivedSessions';
-import { desktopPrefs, sendShortcut, type DesktopPreferences } from '../preferences';
+import { ComposerKeySettings } from './ComposerKeySettings';
+import { desktopPrefs, type DesktopPreferences } from '../preferences';
 import { Icon, type IconName } from '../../renderer/Icons';
 import './settings-panel.css';
+import './settings-navigation.css';
+import { macAnchor, macChoiceLabels, macSettings } from './mac-settings-search';
+import { McpEditor } from './McpEditor';
 import { ModelSettings } from './ModelSettings';
 import { Appearance } from './Appearance';
 import { Personalization } from './Personalization';
@@ -33,6 +38,7 @@ type Props = {
   sessions: Session[];
   onOpenSession: (id: string) => void;
   onStartAgent: (id: string) => void;
+  onOpenCapabilitySession: (id: string) => void;
   act: typeof window.friendPi.act;
   onClose: () => void;
   target?: SettingsTarget;
@@ -73,7 +79,8 @@ export const searchableFields: SearchResult[] = [
     terms: '占用 缓存 我的文件 对话记录 查看对话 归档 文件夹 磁盘 重新统计',
   },
   { section: '通用', label: '截图', terms: '截屏 粘贴图片 截图缓存 清理 复制到剪贴板' },
-  { section: '助理工具', label: '助理工具', terms: '个人助理 本机 Mac 电脑操作 Freefall 前台操作 助理插件 权限' },
+  { section: '助理工具', label: '插件', terms: '个人助理 助理插件 添加技能 添加 MCP' },
+  ...macSettings,
   { section: '浏览器', label: '允许应用操作内置浏览器', terms: 'Agent 访问网页 权限' },
   { section: '浏览器', label: '公共链接打开方式', terms: '默认浏览器 系统浏览器 网页 工作台' },
   {
@@ -126,7 +133,6 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '共享任务板', terms: '团队 依赖 认领 协作 Team' },
   { section: '通用', label: '普通会话默认权限', terms: '审批 授权' },
   { section: '通用', label: '按任务分组' },
-  { section: '通用', label: '新会话显示示例' },
   { section: '通用', label: 'Friend', terms: '关于 版本' },
   { section: '外观', label: '主题模式', terms: '明暗 浅色 深色 系统' },
   { section: '外观', label: '配色风格', terms: '日间 夜间 纸白 石墨 燕麦 暖灰 薄荷 松绿 清透蓝 深海蓝 自定义 恢复推荐配色' },
@@ -150,7 +156,9 @@ export const searchableFields: SearchResult[] = [
   { section: '个性化', label: '自定义指令', terms: '风格' },
   { section: '个性化', label: '关于你', terms: '背景 偏好' },
   { section: '个性化', label: '记忆', terms: '文字记忆 自动整理 偏好 查看 修改' },
-  { section: '输入与快捷键', label: '发送快捷键', terms: 'Enter 换行' },
+  { section: '输入与快捷键', label: '发送快捷键', terms: 'Enter 发送消息' },
+  { section: '输入与快捷键', label: '换行快捷键', terms: 'Shift Enter' },
+  { section: '输入与快捷键', label: '临时切换跟进方式', terms: '反向发送 快捷键 Command Shift Enter' },
   { section: '输入与快捷键', label: '启用应用快捷键', terms: '启用 停用 关闭 键盘 快捷键' },
   { section: '输入与快捷键', label: '重置所有快捷键', terms: '恢复 默认 清除' },
   {
@@ -158,7 +166,7 @@ export const searchableFields: SearchResult[] = [
     label: '清除所有快捷键',
     terms: '清空 解绑 移除 全部 键盘 快捷键 撤销 未绑定',
   },
-  { section: '输入与快捷键', label: '跟进消息行为', terms: '纠偏 排队 立即发送' },
+  { section: '输入与快捷键', label: '跟进消息行为', terms: '纠偏 引导命令 排队命令 立即发送 Enter' },
   { section: '输入与快捷键', label: '输入框使用纯文本模式', terms: 'Markdown 排版 预览 消息 链接' },
   { section: '输入与快捷键', label: '转至新会话继续 (/handoff)', terms: 'handoff 转交 继续 新会话' },
   { section: '输入与快捷键', label: '显示上下文占用', terms: 'tokens' },
@@ -166,8 +174,11 @@ export const searchableFields: SearchResult[] = [
   { section: '文件预览', label: '在新标签页打开文件', terms: '固定 复用' },
   { section: '文件预览', label: '文件预览自动换行', terms: '源码' },
   { section: '文件预览', label: 'Markdown 默认排版阅读', terms: '源码' },
-  { section: '技能', label: '安装 Skill' },
-  { section: 'MCP', label: '完整 MCP JSON 配置', terms: '工具 服务' },
+  { section: '技能', label: '创建新能力', terms: '进入创造模式 我的能力' },
+  { section: '技能', label: '安装本地技能', anchor: '安装 Skill', terms: '选择 SKILL.md 安装 Skill' },
+  { section: 'MCP', label: '添加一个服务', terms: '添加 MCP 工具 服务' },
+  { section: 'MCP', label: '导入配置', terms: '导入 MCP' },
+  { section: 'MCP', label: '完整 MCP JSON 配置', terms: '高级设置 替换全局配置' },
   { section: '联网', label: '搜索服务', terms: 'DuckDuckGo Tavily Brave' },
   { section: '联网', label: 'API Key', anchor: '搜索服务', terms: '密钥' },
   { section: '联网', label: '学术检索', terms: '论文 academic_search arXiv Crossref 学术 检索' },
@@ -237,8 +248,14 @@ export function SettingsPanel({
   sessions,
   onOpenSession,
   onStartAgent,
+  onOpenCapabilitySession,
 }: Props) {
-  const [localTools, setLocalTools] = useState(false);
+  const [localTools, setLocalTools] = useState(
+    typeof target === 'object' && target.section === '助理工具' && macAnchor(target.anchor),
+  );
+  const [macLabels, setMacLabels] = useState<Record<string, string>>({});
+  const navItems = useRef<HTMLDivElement>(null);
+  const macRevision = useRef(0);
   const owner = sessions.find((session) => session.kind === 'assistant' && !session.archived);
   const [section, go] = useState<Section>(
     typeof target === 'object'
@@ -279,7 +296,6 @@ export function SettingsPanel({
   const normalizedQuery = query.trim().toLowerCase();
   const [provider, setProvider] = useState(settings.webProvider);
   const [webKey, setWebKey] = useState('');
-  const [mcpText, setMcpText] = useState('');
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus[]>();
   const [removeSkill, setRemoveSkill] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -380,7 +396,6 @@ export function SettingsPanel({
       | 'markdownPreview'
       | 'teamEnabled'
       | 'groupChildren'
-      | 'examples'
       | 'plainTextInput'
       | 'handoffEnabled'
       | 'academicSearch',
@@ -405,6 +420,7 @@ export function SettingsPanel({
       setRemoveSkill(undefined);
       setNotice(undefined);
     }
+    if (visit.section === '助理工具') setLocalTools(macAnchor(visit.anchor));
     go(visit.section);
     setDestination((previous) =>
       !restore && visit.anchor ? { anchor: visit.anchor, serial: (previous?.serial ?? 0) + 1 } : undefined,
@@ -533,20 +549,11 @@ export function SettingsPanel({
     resultsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [selected]);
 
-  const keyboard = [
-    ['发送消息', sendShortcut(settings)],
-    ['换行', prefs.sendKey === 'enter' ? '⇧ Enter' : 'Enter'],
-    ['临时切换跟进方式', '⌘ ⇧ Enter  /  ⌥ ' + sendShortcut(settings)],
-  ];
   const aliases = readAliases();
   const itemResults: SearchResult[] = [
     ...searchableFields.filter((item) => login !== 'unsupported' || item.label !== '开机自启动'),
     ...shortcutFields(prefs),
     ...agentFields(settings),
-    // The editable send preference already handles searches for 换行.
-    ...keyboard
-      .filter(([label]) => label !== '换行')
-      .map(([label, key]): SearchResult => ({ section: '输入与快捷键', label, terms: key })),
     ...settings.profiles.map(
       (profile): SearchResult => ({
         section: '模型',
@@ -588,39 +595,51 @@ export function SettingsPanel({
     if (!normalizedQuery) setRecentOpen(false);
   }
 
+  const macOwner = prefs.assistantEnabled && orderedResults.some((item) =>
+    item.section === '助理工具' && macAnchor(item.anchor),
+  ) ? owner?.id : undefined;
+  useEffect(() => {
+    setMacLabels({});
+    if (!macOwner) return;
+    const revision = ++macRevision.current;
+    // Search reads the settings snapshot only. It never installs or requests access.
+    void window.friendPi.doroMac({ ownerId: macOwner, action: 'read' }).then((state) => {
+      if (macRevision.current === revision) setMacLabels(macChoiceLabels(state));
+    }).catch(() => {});
+    return () => { macRevision.current++; };
+  }, [macOwner]);
+
+  useEffect(() => {
+    const nav = navItems.current;
+    if (!nav) return;
+    const align = () => {
+      const active = nav.querySelector<HTMLElement>('[aria-current=page]');
+      if (!active || !nav.clientHeight) return;
+      const top = nav.getBoundingClientRect().top;
+      const rowTop = (row: HTMLElement) => Math.round(row.getBoundingClientRect().top - top + nav.scrollTop);
+      const start = rowTop(active);
+      const end = start + active.offsetHeight;
+      let offset = Math.max(0, Math.min(start, Math.max(nav.scrollTop, end - nav.clientHeight)));
+      const rows = Array.from(nav.querySelectorAll<HTMLElement>('.pref-group, button'));
+      const clipped = rows.find((row) => rowTop(row) < offset && rowTop(row) + row.offsetHeight > offset);
+      if (clipped) offset = rowTop(clipped) + clipped.offsetHeight;
+      nav.scrollTop = offset;
+    };
+    const observer = new ResizeObserver(align);
+    observer.observe(nav);
+    align();
+    return () => observer.disconnect();
+  }, [section, normalizedQuery, showingRecent]);
+
   // Shared between 通用 and the dedicated pages so both render the same controls from one source.
   const inputBoxFields = (
     <>
-      <Field name="发送快捷键">
-        <select
-          aria-label="发送快捷键"
-          value={prefs.sendKey}
-          disabled={busy}
-          onChange={(e) => change({ sendKey: e.target.value as DesktopPreferences['sendKey'] })}
-        >
-          <option value="enter">Enter 发送</option>
-          <option value="modEnter">⌘ Enter 发送</option>
-        </select>
-      </Field>
-      <div className="pref-row" data-pref-anchor="跟进消息行为">
-        <span>
-          跟进消息行为<small>任务运行时生效。按 ⌘ ⇧ Enter 或按住 ⌥ 发送可单次反转。</small>
-        </span>
-        <div className="pi-followup-choices" role="radiogroup" aria-label="跟进消息行为">
-          {(['followUp', 'steer'] as const).map((defaultMode) => (
-            <label key={defaultMode}>
-              <input
-                name="pi-settings-queue"
-                type="radio"
-                checked={settings.defaultMode === defaultMode}
-                disabled={busy}
-                onChange={() => void perform({ type: 'settings', patch: { defaultMode } })}
-              />
-              {defaultMode === 'steer' ? '立即发送' : '排队'}
-            </label>
-          ))}
-        </div>
-      </div>
+      <ComposerKeySettings
+        settings={settings}
+        disabled={busy}
+        save={composerKeys => void change({ composerKeys, sendKey: composerKeys.send === 'modEnter' ? 'modEnter' : 'enter' })}
+        choose={defaultMode => void perform({ type: 'settings', patch: { defaultMode } })}
+      />
       {switcher(
         'plainTextInput',
         '输入框使用纯文本模式',
@@ -631,7 +650,7 @@ export function SettingsPanel({
         '转至新会话继续 (/handoff)',
         '允许通过 /handoff 将当前会话上下文转至一个新会话继续。',
       )}
-      {switcher('showContext', '显示上下文占用', '显示 Pi 在本轮结束时估算的占用比例。暂时无法估算时隐藏。')}
+      {switcher('showContext', '显示上下文占用', '在模型旁显示最近一次请求的上下文占用与缓存命中率。点击可查看估算分项。')}
       {switcher('showUsage', '显示会话用量', '显示轮次、步数、生成速度、累计 Token 与缓存命中率。')}
     </>
   );
@@ -781,8 +800,9 @@ export function SettingsPanel({
             )}
             {orderedResults.map((result, i) => (
               <div key={`${result.section}-${result.label}-${i}`}>
-                {!showingRecent && result.section !== orderedResults[i - 1]?.section && (
-                  <div className="pref-group">{result.section}</div>
+                {!showingRecent && (result.section !== orderedResults[i - 1]?.section ||
+                  (result.section === '助理工具' && macAnchor(result.anchor) !== macAnchor(orderedResults[i - 1]?.anchor))) && (
+                  <div className="pref-group">{result.section}{result.section === '助理工具' && macAnchor(result.anchor) && ' / 本机 Mac'}</div>
                 )}
                 <button
                   id={`pref-search-result-${i}`}
@@ -796,6 +816,7 @@ export function SettingsPanel({
                   }}
                   tabIndex={-1}
                   className="pref-result"
+                  aria-label={result.section === '助理工具' ? result.label : undefined}
                 >
                   {normalizedQuery && matches(result.label) ? (
                     <span>
@@ -813,8 +834,11 @@ export function SettingsPanel({
                   ) : (
                     <span>
                       {result.label}
-                      {showingRecent && result.label !== result.section && <small> · {result.section}</small>}
+                      {showingRecent && result.label !== result.section && <small> · {result.section}{result.section === '助理工具' && macAnchor(result.anchor) && ' / 本机 Mac'}</small>}
                     </span>
+                  )}
+                  {result.section === '助理工具' && macAnchor(result.anchor) && (
+                    <small className="settings-mac-choice">{macLabels[result.label]} ›</small>
                   )}
                 </button>
               </div>
@@ -822,7 +846,7 @@ export function SettingsPanel({
           </div>
         ) : null}
         {!normalizedQuery && (
-          <div className="pref-items">
+          <div className="pref-items settings-navigation-rows" ref={navItems}>
             {sections.map(([group, name, icon], i) => (
               <div key={name}>
                 {group !== sections[i - 1]?.[0] && <div className="pref-group">{group}</div>}
@@ -860,11 +884,15 @@ export function SettingsPanel({
               prefs.assistantEnabled && owner ? (
                 <section className="pia-assistant-settings pref-assistant-tools" aria-label="个人助理工具">
                   <nav aria-label="助理工具分类">
-                    <button type="button" aria-pressed={!localTools} onClick={() => setLocalTools(false)}>插件</button>
-                    <button type="button" aria-pressed={localTools} onClick={() => setLocalTools(true)}>本机 Mac</button>
+                    <button type="button" aria-pressed={!localTools} onClick={() => navigate('助理工具', '插件')}>插件</button>
+                    <button type="button" aria-pressed={localTools} onClick={() => navigate('助理工具', '电脑操作')}>本机 Mac</button>
                   </nav>
                   {localTools ? (
-                    <DoroMacSettings key={owner.id} ownerId={owner.id} />
+                    <DoroMacSettings key={owner.id} ownerId={owner.id}
+                      {...{ onStateChange: (state: import('../doro-mac-types').MacState) => {
+                        macRevision.current++;
+                        setMacLabels(macChoiceLabels(state));
+                      } }} />
                   ) : (
                     <AssistantPluginsPanel
                       snapshot={{ settings, sessions }}
@@ -1077,7 +1105,6 @@ export function SettingsPanel({
                     </select>
                   </Field>
                   {switcher('groupChildren', '按任务分组', '在侧栏把委派的会话收进所属事项或主会话。')}
-                  {switcher('examples', '新会话显示示例', '点击示例可填入草稿，编辑后再发送。')}
                 </Group>
                 <Group
                   title="输入框"
@@ -1114,19 +1141,12 @@ export function SettingsPanel({
             {section === '输入与快捷键' && (
               <>
                 <Group title="输入框">{inputBoxFields}</Group>
-                <Group title="输入操作说明">
-                  {keyboard.map(([label, key]) => (
-                    <div key={label} className="pref-row" data-pref-anchor={label}>
-                      <span>{label}</span>
-                      <kbd>{key}</kbd>
-                    </div>
-                  ))}
-                </Group>
                 <ShortcutSettings
                   prefs={prefs}
                   change={change}
                   disabled={busy}
                   searchSerial={destination?.serial}
+                  searchAnchor={destination?.anchor}
                 />
               </>
             )}
@@ -1195,61 +1215,57 @@ export function SettingsPanel({
             {section === '技能' && (
               <section className="pi-settings-section" aria-label="Skill">
                 <CapabilityLibrary
+                  sources={<CapabilitySources
+                    busy={busy}
+                    create={() => void perform({ type: 'newCapabilitySession' }, ({ id }) => {
+                      if (!id) throw Error('未能进入创造模式，请重试。');
+                      onOpenCapabilitySession(id);
+                      onClose();
+                    })}
+                    install={() => void perform({ type: 'resource', op: 'installSkill' })}
+                  />}
                   items={capabilities ?? []}
                   inspect={window.friendPi.inspectCapability}
                   manage={window.friendPi.manageCapability}
                   run={window.friendPi.runCapability}
                 />
-                <div className="pi-settings-section-heading">
-                  <div>
-                    <h2>Skills</h2>
-                    <p>安装可供会话使用的 Markdown 技能说明。</p>
-                  </div>
-                  <button
-                    className="pi-button"
-                    data-pref-anchor="安装 Skill"
-                    disabled={busy}
-                    onClick={() => void perform({ type: 'resource', op: 'installSkill' })}
-                  >
-                    安装 Skill
-                  </button>
-                </div>
-                {installedSkills.length ? (
-                  <ul className="pi-settings-resources">
-                    {installedSkills.map((name) => (
-                      <li key={name} data-pref-anchor={`skill-${name}`}>
-                        <strong>{name}</strong>
-                        {removeSkill === name ? (
-                          <div className="pi-settings-resource-actions">
-                            <button disabled={busy} onClick={() => setRemoveSkill(undefined)}>
-                              取消
-                            </button>
+                {!!installedSkills.length && (
+                  <>
+                    <h2>已安装的本地技能</h2>
+                    <ul className="pi-settings-resources">
+                      {installedSkills.map((name) => (
+                        <li key={name} data-pref-anchor={`skill-${name}`}>
+                          <strong>{name}</strong>
+                          {removeSkill === name ? (
+                            <div className="pi-settings-resource-actions">
+                              <button disabled={busy} onClick={() => setRemoveSkill(undefined)}>
+                                取消
+                              </button>
+                              <button
+                                className="pi-settings-danger"
+                                disabled={busy}
+                                onClick={() =>
+                                  void perform({ type: 'resource', op: 'removeSkill', value: name }, () =>
+                                    setRemoveSkill(undefined),
+                                  )
+                                }
+                              >
+                                确认移除
+                              </button>
+                            </div>
+                          ) : (
                             <button
                               className="pi-settings-danger"
                               disabled={busy}
-                              onClick={() =>
-                                void perform({ type: 'resource', op: 'removeSkill', value: name }, () =>
-                                  setRemoveSkill(undefined),
-                                )
-                              }
+                              onClick={() => setRemoveSkill(name)}
                             >
-                              确认移除
+                              移除
                             </button>
-                          </div>
-                        ) : (
-                          <button
-                            className="pi-settings-danger"
-                            disabled={busy}
-                            onClick={() => setRemoveSkill(name)}
-                          >
-                            移除
-                          </button>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="pi-settings-hint">尚未安装 Skill。选择可信的 SKILL.md 文件即可安装。</p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
                 )}
               </section>
             )}
@@ -1277,7 +1293,7 @@ export function SettingsPanel({
                     </button>
                   )}
                 </div>
-                {mcpServers.length ? (
+                {mcpServers.length > 0 && (
                   <ul className="pi-settings-resources">
                     {mcpServers.map((name) => {
                       const status = mcpStatus?.find((item) => item.name === name);
@@ -1295,52 +1311,15 @@ export function SettingsPanel({
                       );
                     })}
                   </ul>
-                ) : (
-                  <p className="pi-settings-hint">尚未配置 MCP 服务。</p>
                 )}
-                <form
-                  className="pi-settings-form is-plain"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void perform({ type: 'resource', op: 'saveMcp', value: mcpText }, () => {
-                      setMcpText('');
-                      setMcpStatus(undefined);
-                    });
-                  }}
-                >
-                  <label data-pref-anchor="完整 MCP JSON 配置">
-                    完整 MCP JSON 配置
-                    <textarea
-                      required
-                      value={mcpText}
-                      maxLength={64 * 1024}
-                      rows={6}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={busy}
-                      placeholder={
-                        '{\n  "mcpServers": {\n    "service-name": { "command": "...", "args": [] }\n  }\n}'
-                      }
-                      onChange={(event) => setMcpText(event.target.value)}
-                    />
-                  </label>
-                  <p className="pi-settings-hint">
-                    保存会替换全部全局服务配置。已保存的私密参数不会回显。配置中的命令可能在会话中启动，仅保存你信任的服务。
-                  </p>
-                  <div className="pi-settings-form-actions">
-                    <button
-                      className="pi-button"
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setMcpText('{"mcpServers":{}}')}
-                    >
-                      填写清空配置
-                    </button>
-                    <button className="pi-button pi-primary" type="submit" disabled={busy || !mcpText.trim()}>
-                      保存并授权
-                    </button>
-                  </div>
-                </form>
+                <McpEditor
+                  busy={busy}
+                  empty={!mcpServers.length}
+                  perform={perform}
+                  saved={() => setMcpStatus(undefined)}
+                  anchor={destination?.anchor}
+                  serial={destination?.serial}
+                />
               </section>
             )}
           </div>

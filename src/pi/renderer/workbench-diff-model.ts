@@ -83,7 +83,7 @@ export type SnapshotDiff = {
 export type DiffUnavailable = { reason: string };
 export type DiffResult = SnapshotDiff | DiffUnavailable;
 
-export function compareSnapshot(message: Message): DiffResult {
+export function compareSnapshot(message: Pick<Message, 'before' | 'after' | 'beforeHash'>): DiffResult {
   const before = message.before ?? (message.beforeHash === null ? '' : undefined);
   const after = message.after;
   if (before === undefined || after === undefined) return { reason: '缺少变更前或变更后快照' };

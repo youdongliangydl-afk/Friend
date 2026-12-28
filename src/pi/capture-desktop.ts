@@ -69,7 +69,7 @@ export function registerCaptures(
       if (!bytes) return;
       ready(id);
       if (window.isDestroyed() || host.draftMaterials.scope(host.catalog.get(id)) !== token) return;
-      const path = cache.add(id, bytes, 'image/png', '截图');
+      const path = cache.add(id, bytes, 'image/png', '截图', area === 'system' ? 'system' : 'app');
       if (cache.copy) clipboard.writeImage(nativeImage.createFromBuffer(bytes));
       return remember(id,path);
     } finally {

@@ -3,12 +3,16 @@ import type { WorkCall } from './useWorkCall';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
-import { checkEvidence, workChecks } from './work-issue-model';
+import { CheckOutput, difference, quantity } from './WorkCheckParts';
+import { checkEvidence, checkedSnapshot, retest, workChecks } from './work-issue-model';
 import './work-issue-panel.css';
 
 interface Props {
   view: View;
   voice?: WorkCall;
+  request?: { id: string };
+  onRequestShown?: () => void;
+  onSnapshot?: (path: string, line: number, messageId: string) => void;
   onLocate: (path: string, line?: number) => void;
   onContinue: (text: string) => void;
   onTrace: (message: Message) => void;
@@ -17,11 +21,6 @@ type Evidence = ReturnType<typeof checkEvidence>;
 
 type Pair = NonNullable<Evidence['comparison']>;
 type RegionData = NonNullable<Evidence['region']>;
-function difference({ expected, actual }: Pair) {
-  const n = Number((actual.value - expected.value).toPrecision(12));
-  return (n > 0 ? '多 ' : n < 0 ? '少 ' : '相差 ') + Math.abs(n) + actual.unit;
-}
-
 function Comparison(pair: Pair) {
   const { expected, actual } = pair;
   return (
@@ -157,12 +156,16 @@ function Check({
   onTrace,
   row,
   latest,
-}: Props & { row: Message; latest: boolean }) {
+  next,
+  revisit,
+}: Props & { row: Message; latest: boolean; next?: Message; revisit: (m: Message) => void }) {
   const evidence = useMemo(
     () => checkEvidence(view, row),
     [view.messages, view.pending, view.session.workspace, row],
   );
-  const { status, locations, code, comparison, region, exit, problem, changed, user, truncated } = evidence;
+  const { status, locations, code, comparison, region, problem, changed, user, truncated } = evidence;
+  const historical = !latest || changed;
+  const match = next && retest(view, row, next);
   const [caption, note] = captions[status];
   const failed = status === 'failed';
   const test = row.tool === 'run_tests';
@@ -175,17 +178,25 @@ function Check({
           <Icon name={status === 'passed' ? 'check' : problem ? 'goal' : 'terminal'} size={17} />
         </span>
         <h3>
-          {failed ? (test ? '项目测试未通过' : '命令执行失败') : caption}
-          {failed && comparison && '，比目标' + difference(comparison)}
+          {historical && '当时'}{failed ? (test ? '项目测试未通过' : '命令执行失败') : caption}
+          {failed && comparison && !evidence.ambiguous && '，比目标' + difference(comparison)}
         </h3>
       </div>
       {note && <p>{note}</p>}
       {needsReview && <p className="wi-history">会话中仍有待核实的操作。查看技术详情后，请回到对话核实。</p>}
-      {(!latest || changed) && (
-        <p className="wi-history">历史记录 · 之后有新的操作，请以最新版本和对应回执为准。</p>
+      {historical && <p className="wi-history">
+        {locations.length === 1 && <>{locations[0].path}{locations[0].line && ' · 第 ' + locations[0].line + ' 行'}　</>}
+        {match && comparison ? '当时 ' + quantity(comparison.actual) + '　目标 ' + quantity(comparison.expected)
+          : '之后有新记录，请以对应版本的回执为准。'}
+      </p>}
+      {match && (
+        <button className="wr-retest" data-passed={match.after.status === 'passed'} type="button" onClick={() => revisit(match.after.row)}>
+          {new Date(match.after.row.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+          {match.after.status === 'passed' ? ' 复验通过' : ' 复验未通过'}，实测 {quantity(match.after.actual)}　查看复验 ›
+        </button>
       )}
       {region && <Region {...region} />}
-      {comparison && <Comparison {...comparison} />}
+      {comparison && !evidence.ambiguous && <Comparison {...comparison} />}
       {problem && !region && !comparison && (
         <p>
           {locations.length
@@ -210,7 +221,7 @@ function Check({
               title="打开当前项目文件，行号来自当时的回执"
             >
               <Icon name={spec ? 'plan' : 'source'} size={15} />
-              <span>{spec ? '测试' : '文件'}</span>
+              <span>{historical && '当前'}{spec ? '测试' : '文件'}</span>
               <code>
                 {path}
                 {line && ':' + line}
@@ -232,17 +243,7 @@ function Check({
       )}
       <details className="wi-more" key={row.id}>
         <summary>技术详情与输出</summary>
-        {Number.isSafeInteger(exit) && <p>退出码 {exit}</p>}
-        {region && (
-          <p>
-            视口 {region.width} × {region.height}，矩形左上角 ({region.x}, {region.y})，宽 {region.w}、高{' '}
-            {region.h}。按检查记录绘制，当前页面可能已变化。
-          </p>
-        )}
-        <pre>
-          {row.text.slice(0, 12000)}
-          {row.text.length > 12000 && '…'}
-        </pre>
+        <CheckOutput row={row} evidence={evidence} />
         <button type="button" data-issue-action="trace" onClick={() => onTrace(row)}>
           <Icon name="history" size={15} />
           在轨迹中查看原始记录
@@ -269,13 +270,26 @@ function Check({
 export function WorkIssuePanel(props: Props) {
   const { view } = props;
   const [selected, select] = useState<string>();
-  const rows = useMemo(() => workChecks(view), [view.messages, view.session]);
+  const rows = useMemo(() => workChecks(view, true), [view.messages, view.session]);
   const key = (m: Message) => JSON.stringify([view.session.id, m.id]);
-  const row = rows.find((m) => key(m) === selected) ?? rows[0];
+  const { request, onRequestShown } = props;
+  const target = request && rows.find(m => m.id === request.id);
+  const picked = request ? target : rows.find((m) => key(m) === selected);
+  const row = picked || (selected || request ? undefined : rows[0]);
+  const snapshot = useMemo(() => row && checkedSnapshot(view, row), [row, view.messages, view.session, view.pending]);
+  const options = useMemo(() => rows.map(m =>
+    m.running ? ' · 进行中' : m.error ? ' · 异常' :
+      m.tool === 'run_tests' && checkEvidence(view, m).status === 'passed' ? ' · 通过' : ''),
+    [rows, view.pending]);
+  useLayoutEffect(() => {
+    if (!request) return;
+    select(JSON.stringify([view.session.id, request.id]));
+    onRequestShown?.();
+  }, [request]);
   const { voice } = props;
   const changed = useMemo(
-    () => !!row && !!voice && checkEvidence(view, row).changed,
-    [row, !!voice, view.messages],
+    () => !!row && checkEvidence(view, row).changed,
+    [row, view.messages],
   );
   // Short opaque handle. Never send file paths, evidence, or a transcript
   // to the voice bridge. Invalidate when this diagnostic or run changes.
@@ -306,6 +320,7 @@ export function WorkIssuePanel(props: Props) {
     return (
       <section className="work-issue" data-work-issue="" aria-label="项目检查">
         <WorkIssueFocus
+          {...{ voice }}
           key={focus.turnId}
           view={view}
           row={row}
@@ -322,27 +337,45 @@ export function WorkIssuePanel(props: Props) {
       {row ? (
         <>
           <div className="wi-bar">
+            {(row !== rows[0] || changed) && <b>历史检查</b>}
             {rows.length > 1 ? (
               <select aria-label="切换检查记录" value={key(row)} onChange={(e) => select(e.target.value)}>
                 {rows.map((m, i) => (
                   <option key={key(m)} value={key(m)}>
                     {!i && '最近 · '}
                     {label(m)}
-                    {m.running ? ' · 进行中' : m.error ? ' · 异常' : ''}
+                    {options[i]}
                   </option>
                 ))}
               </select>
             ) : (
               <span>{label(row)}</span>
             )}
+            <button type="button" className="wr-locate"
+              title={snapshot && props.onSnapshot ? '打开本次检查前的编辑快照 · ' + snapshot.path + ':' + snapshot.line : '查看这次检查的轨迹原文'}
+              onClick={() => snapshot && props.onSnapshot
+                ? props.onSnapshot(snapshot.path, snapshot.line, snapshot.messageId)
+                : props.onTrace(row)}>
+              {snapshot && props.onSnapshot ? '定位快照 · 第 ' + snapshot.line + ' 行' : '定位检查记录'}
+            </button>
           </div>
-          <Check {...props} row={row} latest={row === rows[0]} />
+          <Check key={key(row)} {...props} row={row} latest={row === rows[0]} next={rows[rows.indexOf(row) - 1]}
+            revisit={m => select(key(m))} />
         </>
       ) : (
         <div className="wi-empty">
           <Icon name="terminal" size={24} />
-          <h3>还没有检查记录</h3>
-          <p>在项目对话里请助理运行测试或检查命令。获准执行后，这里会显示当前项目的回执。</p>
+          {rows.length ? (
+            <>
+              <h3>这次检查不在最近记录中</h3>
+              <button onClick={() => select(undefined)}>查看最新检查</button>
+            </>
+          ) : (
+            <>
+              <h3>还没有检查记录</h3>
+              <p>在项目对话里请助理运行测试或检查命令。获准执行后，这里会显示当前项目的回执。</p>
+            </>
+          )}
         </div>
       )}
     </section>

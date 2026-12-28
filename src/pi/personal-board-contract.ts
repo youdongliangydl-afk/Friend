@@ -58,6 +58,7 @@ export interface PersonalDecisionResult {
 export type PersonalBoardPhase = 'planning' | 'active' | 'done' | 'closed';
 
 export interface PersonalBoardItem {
+  handoff?: import('./adoption').Handoff;
   id: string;
   title: string;
   phase: PersonalBoardPhase;

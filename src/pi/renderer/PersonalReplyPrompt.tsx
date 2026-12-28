@@ -1,6 +1,24 @@
 import type { PersonalDecision } from '../personal-board-contract';
 import type { PersonalReply } from './personal-reply';
 
+export function ChoiceReminder({ question, fill, later, busy, selected }: {
+  question: PersonalDecision;
+  fill: (label: string) => void;
+  later: () => void;
+  busy?: boolean;
+  selected?: string;
+}) {
+  return <section className="pa-reply pa-choice-reminder" aria-label={question.title}>
+    <div className="pa-answer-options">
+      {question.choices.map(choice => <button type="button" key={choice.id} disabled={busy}
+        aria-pressed={selected === undefined ? undefined : selected === choice.label}
+        title={choice.detail || '填入草稿'} onClick={() => fill(choice.label)}>{choice.label}</button>)}
+      <button type="button" className="pa-defer" onClick={later}>稍后决定</button>
+    </div>
+    <small>选择只会填入草稿，可修改，确认发送后才生效。</small>
+  </section>;
+}
+
 export function PersonalReplyPrompt({ reply, question, unavailable, hasDraft, fill, close }: {
   reply: PersonalReply;
   question?: PersonalDecision;
@@ -11,14 +29,16 @@ export function PersonalReplyPrompt({ reply, question, unavailable, hasDraft, fi
 }) {
   const recommended = question?.choices.find(c => c.id === question.recommendedChoiceId);
   const file = reply.target.kind === 'file';
+  if (file && !unavailable) return null;
+  if (!unavailable && reply.fromChoice && question?.choices.length)
+    return <ChoiceReminder question={question} selected={reply.text} fill={fill} later={close}/>;
   return (
     <section className="pa-reply" aria-label={file ? '引用文件追问' : '在主对话处理待办'}>
       <div className="pa-reply__heading">
         <strong>{unavailable ? '暂时无法发送' : file ? '追问这版文件' : question?.title}</strong>
         <button type="button" onClick={close}>{hasDraft ? '回到原稿' : file ? '取消追问' : '稍后决定'}</button>
       </div>
-      {unavailable ? <p role="status">{unavailable}</p> : file ?
-        <small>仅引用这版快照，可先问问题。</small> : question && <>
+      {unavailable ? <p role="status">{unavailable}</p> : question && <>
         {question.detail && question.detail !== question.title && <p>{question.detail}</p>}
         {recommended && question.recommendation && question.recommendation !== question.detail &&
           <p className="pa-recommendation">{question.recommendation}</p>}

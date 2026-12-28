@@ -483,7 +483,7 @@ export async function inspectPdfDelivery(
 
 /** Read-only raster of a single accepted PDF page. Same restricted parser,
  * no links, scripts, external downloads, annotations or source paths. */
-export async function voicePageImage(bytes:Buffer,number:number):Promise<string|undefined> {
+export async function deliveryPdfPage(bytes: Buffer, number: number) {
   if(!Number.isInteger(number)||number<1||number>PDF_VERIFICATION_MAX_PAGES||bytes.length>12*1024*1024)return;
   return withPdf(bytes,async(document,ctx)=>{
     if(number>document.numPages)return;
@@ -502,7 +502,17 @@ export async function voicePageImage(bytes:Buffer,number:number):Promise<string|
         annotationMode:ctx.disableAnnotations,background:'white'}).promise;
       ctx.checkBudget();
       const data=target.canvas.toDataURL('image/png');
-      if(data.startsWith('data:image/png;base64,')&&data.length<5_000_000)return data;
+      if(data.startsWith('data:image/png;base64,')&&data.length<5_000_000)
+        return { page: number, pageCount: document.numPages, data };
     }finally{factory.destroy(target);page.cleanup()}
   });
+}
+
+export async function voicePageImage(bytes: Buffer, number: number) {
+  return (await deliveryPdfPage(bytes, number))?.data;
+}
+
+export async function deliveryPdfCount(bytes: Buffer) {
+  if (bytes.length > 12 * 1024 * 1024) return;
+  return withPdf(bytes, async document => document.numPages);
 }

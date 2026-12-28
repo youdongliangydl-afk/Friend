@@ -169,7 +169,7 @@ test('a saved single value and archived input lead back to the real source rows 
   assert.doesNotMatch(html, /data-status="matched"|合计与明细一致/);
   const source = view.documents[1];
   const at = positionFor(source, 1, { ...source.rows[1], path: source.path, version: source.version, column: 2 });
-  const table = render(h(DeliveryDocumentPage, { doc: source, at, move: unexpected, inspect: unexpected }));
+  const table = render(h(DeliveryDocumentPage, { doc: source, at, move: unexpected }));
   assert.match(table, /data-row-number="2" aria-selected="true"/);
   assert.match(table, /data-selected="true">12/);
   assert.match(table, /E2[\s\S]*31[\s\S]*E3[\s\S]*8/);

@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { GOAL_STALL_ROUNDS, type GoalAction, type Session } from '../shared';
 import { toolName } from '../tool-labels';
 import type { Act } from './Conversation';
+import { Icon } from '../../renderer/Icons';
+import { stalled } from './goal-stall';
 import './goal-panel.css';
 
 const labels = { active: '执行中', paused: '已暂停', blocked: '受阻', completed: '已完成' };
@@ -40,6 +42,7 @@ export function GoalPanel({
       </div>
     );
   const active = goal.status === 'active';
+  const showStall = stalled(goal) && draft === undefined;
   const checkpoint = goal.checkpoint;
   const plan = checkpoint?.plan;
   const planDone = plan?.steps.filter((step) => step.status === 'completed').length ?? 0;
@@ -71,7 +74,34 @@ export function GoalPanel({
     }
   };
   return (
-    <section className="pi-goal-panel" aria-label="会话目标">
+    <section className="pi-goal-panel" aria-label="会话目标" data-stalled={showStall || undefined}>
+      {showStall ? (
+        <>
+          <div className="stall-title">
+            <strong>没有新的可核验结果，已自动暂停</strong>
+            <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {checkpoint?.issues?.length ? '待处理问题 ' + checkpoint.issues.length + ' 项' : '进度详情'}
+            </button>
+            <details>
+              <summary>更多</summary>
+              <button type="button" disabled={busy || saving} title="保留历史对话"
+                onClick={() => void run('clear')}>清除目标</button>
+            </details>
+          </div>
+          <div className="stall-content">
+            <b>{goal.objective}</b>
+            <div>首次执行 1 次　+　续作 {goal.attempts} 次　=　<b>共 {goal.attempts + 1} 轮</b></div>
+            <div className="stall-actions">
+              <span>{goal.unchanged !== goal.attempts + 1 && '最近 ' + goal.unchanged + ' 轮无新增。'}建议先核对进度或编辑目标。</span>
+              <button type="button" disabled={busy || saving || !!session.quota}
+                onClick={() => void run('resume')}>确认继续</button>
+              <button type="button" disabled={busy || saving} onClick={() => setDraft(goal.objective)}>
+                <Icon name="compose" size={14} /> 编辑目标
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
       <div className="pi-goal-row">
         <strong>{session.status === 'waiting' && active ? '等待确认' : labels[goal.status]}</strong>
         <button
@@ -130,7 +160,8 @@ export function GoalPanel({
           </>
         )}
       </div>
-      {draft === undefined && (plan || subtaskTotal > 0) && (
+      )}
+      {draft === undefined && (!showStall || expanded) && (plan || subtaskTotal > 0) && (
         <div className="pi-goal-current" aria-label="当前进展">
           {plan && (
             <span>
@@ -160,7 +191,7 @@ export function GoalPanel({
         />
       ) : (
         <>
-          {expanded && <p>{goal.objective}</p>}
+          {!showStall && expanded && <p>{goal.objective}</p>}
           {expanded && plan && (
             <section aria-label="执行计划与剩余步骤">
               <ol className="pi-goal-ledger" aria-label="执行计划">
@@ -248,7 +279,7 @@ export function GoalPanel({
           {expanded && !checkpoint?.recent?.length && goal.progress && (
             <p>最近新增恢复依据 · {toolName(goal.progress.tool)}</p>
           )}
-          {goal.reason &&
+          {goal.reason && (!showStall || expanded) &&
             (!expanded || !checkpoint?.issues?.some((issue) => goal.reason?.includes(issue.text))) && (
               <p>状态原因 · {goal.reason}</p>
             )}

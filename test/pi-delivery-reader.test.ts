@@ -6,7 +6,7 @@ import type { DeliveryDocument } from '../src/pi/delivery-view-contract';
 import type { Message } from '../src/pi/shared';
 import type { ReceiptCard } from '../src/pi/renderer/assistant-desk';
 import { sourceRows } from '../src/pi/delivery-source';
-import { DeliveryBodies, DeliveryPreviewButton, DeliveryReader, deliveryNumbers } from '../src/pi/renderer/DeliveryReader';
+import { DeliveryBodies, DeliveryPreviewButton, DeliveryReader } from '../src/pi/renderer/DeliveryReader';
 import { DeliveryAudit } from '../src/pi/renderer/DeliveryAudit';
 import { DeliveryDocumentPage, fileTarget, positionFor } from '../src/pi/renderer/DeliveryDocumentPage';
 import {
@@ -27,7 +27,7 @@ function fixture() {
     personalDelivery: { id: entry.reportId, delegationId: 'delegation', at: 1, items: [item] } };
   const reports = new Map([[message.id, [card]]]);
   const html = () => renderToStaticMarkup(h(DeliveryReader, { reports, readOnly: false, children: [
-    deliveryNumbers(message, [card], message.text),
+    message.text,
     h(DeliveryBodies, { key: 'body', message, cards: [card] }),
     h(DeliveryPreviewButton, { key: 'file', reportId: message.id, card, file }),
   ] }));
@@ -44,7 +44,8 @@ test('Personal renders exact original lines separately from the summary, includi
   assert.match(markup, /第一行\r\n第二行/);
   assert.match(markup, /&lt;strong&gt;原文&lt;\/strong&gt;/);
   assert.doesNotMatch(markup, /data-delivery-preview/);
-  assert.equal(markup.match(/data-review-number/g)?.length, 2);
+  assert.match(markup, /合计 46 元/);
+  assert.doesNotMatch(markup, /data-review-number|核对数字/);
   const item = message.personalDelivery!.items[0];
   item.summary = item.body!.text;
   assert.match(html(), /aria-expanded="false"/);
@@ -106,7 +107,7 @@ test('PDF empty pages remain visible without a text claim, scan or rework', () =
   const doc: DeliveryDocument = { path: '手册.pdf', version: 'pdf', role: 'result', pageCount: 2, complete: false,
     rows: [{ row: 1, page: 1, cells: ['首页'] }, { row: 1, page: 2, cells: [''] }] };
   const at = { index: 0, page: 2 };
-  const html = renderToStaticMarkup(h(DeliveryDocumentPage, { doc, at, move() {}, inspect() {} }));
+  const html = renderToStaticMarkup(h(DeliveryDocumentPage, { doc, at, move() {} }));
   assert.match(html, /第 2 页 · 提取文字/);
   assert.match(html, /没有可提取的文字/);
   assert.doesNotMatch(html, /首页|核对通过/);
@@ -161,7 +162,8 @@ test('a report with just source receipts allows inspection without inventing a b
   item.inputSources = [{ path: 'origin.csv', version: 'source-1', size: 46, sha256: 'a'.repeat(64), entries: ['read1'] }];
   assert.deepEqual(summaryRef(message, [card]), entry);
   assert.match(html(), /data-preview-sources/);
-  assert.match(html(), /data-review-number="46 元"/);
+  assert.match(html(), /合计 46 元/);
+  assert.doesNotMatch(html(), /data-review-number|核对数字/);
   assert.doesNotMatch(html(), /data-copy-body|data-delivery-body|data-delivery-preview/);
   item.inputSources.push({ ...item.inputSources[0], version: 'source-2', path: 'next.csv' });
   assert.equal(html().match(/data-preview-sources/g)?.length, 1);
@@ -233,7 +235,7 @@ test('comparison marks just the aligned cells that changed, without matching ins
   const doc: DeliveryDocument = { role: 'result', path: '答复.csv', version: 'new', previousVersion: 'old',
     ...sourceRows('答复.csv', '编号,状态\nA,已确认\nB,待确认') };
   const before = (source: string) => renderToStaticMarkup(h(DeliveryDocumentPage, {
-    doc, at: { index: 0, page: 1 }, move() {}, inspect() {},
+    doc, at: { index: 0, page: 1 }, move() {},
     previous: { documents: [{ ...doc, version: 'old', path: '原稿.csv', ...sourceRows('原稿.csv', source) }] },
   }));
   assert.equal(before('编号,状态\nA,待确认\nB,待确认').match(/data-cell-changed/g)?.length, 2);

@@ -58,6 +58,9 @@ export function sessionMetrics(
   let total: number | undefined;
   let inputTotal = 0;
   let cacheReadTotal = 0;
+  let uncachedTotal = 0;
+  let cacheWriteTotal = 0;
+  let outputTotal = 0;
   let usageSumsSafe = true;
   for (const entry of entries) {
     const usage = recordedUsage(
@@ -70,6 +73,9 @@ export function sessionMetrics(
     );
     if (usage) {
       total = (total ?? 0) + usage.total;
+      uncachedTotal += usage.input;
+      cacheWriteTotal += usage.cacheWrite;
+      outputTotal += usage.output;
       const nextInput = inputTotal + usage.input + usage.cacheRead + usage.cacheWrite;
       const nextCacheRead = cacheReadTotal + usage.cacheRead;
       if (Number.isSafeInteger(nextInput) && Number.isSafeInteger(nextCacheRead)) {
@@ -83,6 +89,12 @@ export function sessionMetrics(
   let rounds = 0;
   let steps = 0;
   let internal = false;
+  let turnStart: number | undefined;
+  let turnMs: number | undefined;
+  let modelMs = 0;
+  let toolMs: number | undefined;
+  let firstOutputSum = 0;
+  let firstOutputCount = 0;
   let outputTokens = 0;
   let decodeTotal = 0;
   for (const entry of branch) {
@@ -91,12 +103,35 @@ export function sessionMetrics(
       const flags = (entry.message as { forestTrace?: { internal?: boolean; goal?: boolean } }).forestTrace;
       internal = flags?.internal === true && !flags.goal;
       if (!flags?.internal) rounds++;
+      if (!internal) {
+        // Goal continuations start their own timing window. A manual resume may
+        // follow a long pause, which is not model or tool work.
+        turnStart = entry.message.timestamp;
+        turnMs = undefined;
+      }
       continue;
     }
-    if (entry.message.role !== 'assistant' || internal) continue;
+    if (internal) continue;
+    if (entry.message.role === 'toolResult') {
+      // Native Pi duration includes child calls. Never add nested records again.
+      const ms = entry.message.durationMs;
+      if (ms !== undefined && Number.isFinite(ms) && ms >= 0) toolMs = (toolMs ?? 0) + ms;
+    }
+    if (entry.message.role !== 'assistant') continue;
+    turnMs = undefined;
     if (!['stop', 'length', 'toolUse'].includes(entry.message.stopReason)) continue;
     steps++;
-    const usage = recordedUsage(entry.message.usage);
+    const { usage, durationMs, firstOutputMs } = latestResponse(entry.message);
+    if (durationMs !== undefined) {
+      modelMs += durationMs;
+      if (turnStart !== undefined && entry.message.stopReason !== 'toolUse' &&
+          entry.message.timestamp >= turnStart && Number.isFinite(entry.message.timestamp - turnStart))
+        turnMs = entry.message.timestamp - turnStart + durationMs;
+    }
+    if (firstOutputMs !== undefined) {
+      firstOutputSum += firstOutputMs;
+      firstOutputCount++;
+    }
     const elapsed = decodeMs(entry.message);
     if (usage && usage.output > 0 && elapsed !== undefined) {
       outputTokens += usage.output;
@@ -111,6 +146,16 @@ export function sessionMetrics(
         ? latestResponse(latest.message)
         : undefined,
   };
+  if (metrics.total !== undefined) {
+    metrics.uncachedTotal = uncachedTotal;
+    metrics.cacheWriteTotal = cacheWriteTotal;
+    metrics.outputTotal = outputTotal;
+  }
+  if (modelMs > 0 && Number.isFinite(modelMs)) metrics.modelMs = modelMs;
+  if (toolMs !== undefined && Number.isFinite(toolMs)) metrics.toolMs = toolMs;
+  if (turnMs !== undefined && Number.isFinite(turnMs)) metrics.turnMs = turnMs;
+  if (firstOutputCount > 0 && Number.isFinite(firstOutputSum))
+    metrics.firstOutputAverageMs = firstOutputSum / firstOutputCount;
   if (rounds > 0) metrics.rounds = rounds;
   if (steps > 0) metrics.steps = steps;
   if (usageSumsSafe && inputTotal > 0) {

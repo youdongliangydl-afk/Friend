@@ -1,11 +1,9 @@
-import { useId, useLayoutEffect, useMemo, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import {
   evaluateGeneratedCalculator,
   formatGeneratedNumber,
-  generatedCalculatorDraft,
   generatedCellText,
-  generatedTableDraft,
   generatedTotals,
   MAX_GENERATED_CELL_CHARS,
   parseGeneratedNumber,
@@ -13,7 +11,6 @@ import {
   validSliderValue,
   visibleGeneratedRows,
   type GeneratedCalculator,
-  type GeneratedCell,
   type GeneratedColumn,
   type GeneratedSlider,
   type GeneratedSort,
@@ -22,7 +19,14 @@ import {
   type GeneratedView,
 } from '../generated-ui';
 import type { Message } from '../shared';
+import {
+  applyEdits, calculatorSnapshot, chronologicalRows, numericFormula, rangeIssue, rowLabel,
+  tableHint, tableSnapshot, undoSelected, type CellEdits,
+} from './card-model';
+import { attachCard, pruneCardLinks, publishCalculation } from './card-draft';
 import './generated-ui.css';
+import { pruneQuestionMemory } from './card-question';
+import './card-focus.css';
 
 type Draft = (text: string) => void;
 
@@ -64,13 +68,6 @@ function CardActions({
   );
 }
 
-function rowLabel(card: GeneratedTable, row: GeneratedCell[], index: number) {
-  const label = row.find(
-    (value, column) => card.columns[column].type === 'text' && typeof value === 'string' && value.trim(),
-  );
-  return typeof label === 'string' ? label : `第 ${index + 1} 行`;
-}
-
 function columnTitle(column: GeneratedColumn) {
   return column.unit ? `${column.label}（${column.unit}）` : column.label;
 }
@@ -79,15 +76,14 @@ function valueWithUnit(value: string, unit?: string) {
   return unit ? `${value} ${unit}` : value;
 }
 
-type CellEdits = Record<string, string>;
-
 interface TableState {
   query: string;
   sort?: GeneratedSort;
   selected: Set<number>;
   view: GeneratedView;
   metric: number;
-  editing: boolean;
+  editing?: number[];
+  chartOrder: boolean;
   edits: CellEdits;
 }
 type Trial = { table: TableState; inputs?: never } | { inputs: SliderInput[]; table?: never };
@@ -101,28 +97,10 @@ function remember(key: string, trial?: Trial) {
   if (trials.size > 64) trials.delete(trials.keys().next().value!);
 }
 export function pruneTrials(sessions: readonly { id: string }[]) {
-  if (!trials.size) return;
   const ids = new Set(sessions.map((s) => s.id));
+  pruneCardLinks(ids);
+  pruneQuestionMemory(ids);
   for (const key of trials.keys()) if (!ids.has(key.slice(0, key.indexOf(':')))) trials.delete(key);
-}
-
-function applyEdits(card: GeneratedTable, edits: CellEdits) {
-  const invalid = new Set<string>();
-  const rows = card.rows.map((row, ri) =>
-    row.map((original, ci) => {
-      const address = `${ri}:${ci}`;
-      const entry = edits[address];
-      if (entry === undefined) return original;
-      if (entry === '') return null;
-      if (card.columns[ci].type === 'text') return entry;
-      if (!entry.trim()) return null;
-      const number = parseGeneratedNumber(entry);
-      if (number !== undefined) return number;
-      invalid.add(address);
-      return null;
-    }),
-  );
-  return { rows, invalid };
 }
 
 interface ChartItem {
@@ -189,12 +167,24 @@ function axisLabel(value: number) {
 }
 
 function LineChart({ items, column, selected, toggle }: ChartProps) {
-  const { min, max } = chartRange(items);
-  const width = Math.max(352, items.length * 62 + 78);
+  const { min, max: peak } = chartRange(items);
+  const max = min === 0 && items.every(item => item.value === null || Number.isInteger(item.value))
+    ? Math.ceil(peak / 4) * 4 : peak;
+  const area = useRef<HTMLDivElement>(null);
+  const [available, setAvailable] = useState(0);
+  useLayoutEffect(() => {
+    const current = area.current;
+    if (!current) return;
+    const observer = new ResizeObserver(() => setAvailable(current.clientWidth));
+    observer.observe(current);
+    return () => observer.disconnect();
+  }, []);
+  const width = Math.max(available, 370, items.length * 108 + 62);
+  const anySelected = selected.size > 0;
   const height = 190,
-    left = 59,
-    right = 30,
-    top = 14,
+    left = 76,
+    right = 54,
+    top = 32,
     bottom = height - 36;
   const x = (index: number) =>
     left + (width - left - right) * (items.length === 1 ? 0.5 : index / (items.length - 1));
@@ -206,7 +196,7 @@ function LineChart({ items, column, selected, toggle }: ChartProps) {
   }));
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((fraction) => min + (max - min) * fraction);
   return (
-    <div className="pi-generated-line-scroll" tabIndex={0} aria-label="折线图数据">
+    <div className="pi-generated-line-scroll" ref={area} tabIndex={0} aria-label="折线图数据">
       <svg
         viewBox={`0 0 ${width} ${height}`}
         style={{ minWidth: width }}
@@ -237,29 +227,33 @@ function LineChart({ items, column, selected, toggle }: ChartProps) {
         {points.map((point) => {
           const valueLabel =
             point.value === null ? '未知' : valueWithUnit(formatGeneratedNumber(point.value), column.unit);
+          const excluded = anySelected && !selected.has(point.index);
+          const label = valueLabel.length > 12 && point.value !== null ? axisLabel(point.value) : valueLabel;
+          const y = point.y ?? bottom;
           return (
             <g
               key={point.index}
+              data-excluded={excluded || undefined}
               className="pi-generated-line-point"
               role="button"
               tabIndex={0}
               aria-pressed={selected.has(point.index)}
-              aria-label={`${point.label} · ${valueLabel}`}
+              aria-label={`${point.label} · ${valueLabel}${excluded ? ' · 未计入合计' : ''}`}
               onClick={() => toggle(point.index)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
+                if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
                   event.preventDefault();
                   toggle(point.index);
                 }
               }}
             >
               <title>{`${point.label} · ${valueLabel}`}</title>
-              {point.y !== null && (
-                <>
-                  <circle className="pi-generated-point-hit" cx={point.x} cy={point.y} r={12} />
-                  <circle className="pi-generated-point-dot" cx={point.x} cy={point.y} r={4} />
-                </>
-              )}
+              <circle className="pi-generated-point-hit" cx={point.x} cy={y} r={15} />
+              <circle className="pi-generated-point-ring" cx={point.x} cy={y} r={8} />
+              {point.y !== null && <circle className="pi-generated-point-dot" cx={point.x} cy={y} r={4} />}
+              <text className="pi-generated-point-number" x={point.x} y={y - 13} textAnchor="middle">
+                {label}{excluded ? ' · 未计入' : ''}
+              </text>
               <text x={point.x} y={height - 15} textAnchor="middle">
                 {point.label.length > 9 ? point.label.slice(0, 8) + '…' : point.label}
               </text>
@@ -277,7 +271,9 @@ const views: { value: GeneratedView; label: string }[] = [
   { value: 'line', label: '折线图' },
 ];
 
-function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?: Draft; trialKey: string }) {
+function TableCard({ card, onDraft, trialKey, reply }: {
+  card: GeneratedTable; onDraft?: Draft; trialKey: string; reply?: Message;
+}) {
   const saved = trials.get(trialKey)?.table;
   const numericColumns = card.columns.flatMap((column, index) => (column.type === 'number' ? [index] : []));
   const [query, setQuery] = useState(saved?.query ?? '');
@@ -285,31 +281,40 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
   const [selected, setSelected] = useState<Set<number>>(() => saved?.selected ?? new Set());
   const [view, setView] = useState<GeneratedView>(saved?.view ?? card.view ?? 'table');
   const [metric, setMetric] = useState(saved?.metric ?? numericColumns[0]);
-  const [editing, setEditing] = useState(saved?.editing ?? false);
+  const [editing, setEditing] = useState(saved?.editing);
+  const [chartOrder, setChartOrder] = useState(saved?.chartOrder ?? false);
+  const hint = useMemo(() => tableHint(card, reply?.text), [card, reply?.text]);
   const [edits, setEdits] = useState<CellEdits>(saved?.edits ?? {});
   const { rows, invalid } = useMemo(() => applyEdits(card, edits), [card, edits]);
   const visible = useMemo(() => visibleGeneratedRows(rows, query, sort), [rows, query, sort]);
+  const ordered = useMemo(() => visibleGeneratedRows(rows, '', sort).filter(i => selected.has(i)),
+    [rows, sort, selected]);
+  const selectedOrder = editing ?? ordered;
   const visibleSelected = visible.filter((index) => selected.has(index)).length;
   const allVisibleSelected = visible.length > 0 && visibleSelected === visible.length;
   const hidden = selected.size - visibleSelected;
   const invalidSelected = [...invalid].some((address) => selected.has(Number(address.split(':')[0])));
   const totals = generatedTotals(card.columns, rows, selected);
+  const originals = generatedTotals(card.columns, card.rows, selected);
+  const edited = (i: number, ci: number) => invalid.has(i + ':' + ci) || rows[i][ci] !== card.rows[i][ci];
+  const selectedEdits = ordered.some(i => rows[i].some((_, ci) => edited(i, ci)));
   const changed =
-    !!query ||
+    chartOrder || !!query ||
     !!sort ||
     selected.size > 0 ||
-    editing ||
+    !!editing ||
     Object.keys(edits).length > 0 ||
     view !== (card.view ?? 'table') ||
     metric !== numericColumns[0];
   useLayoutEffect(() => {
     remember(
       trialKey,
-      changed ? { table: { query, sort, selected, view, metric, editing, edits } } : undefined,
+      changed ? { table: { query, sort, selected, view, metric, editing, edits, chartOrder } } : undefined,
     );
-  }, [trialKey, changed, query, sort, selected, view, metric, editing, edits]);
+  }, [trialKey, changed, query, sort, selected, view, metric, editing, edits, chartOrder]);
 
   function toggle(index: number) {
+    setEditing(undefined);
     setSelected((previous) => {
       const next = new Set(previous);
       if (next.has(index)) next.delete(index);
@@ -340,7 +345,8 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
     setSelected(new Set());
     setView(card.view ?? 'table');
     setMetric(numericColumns[0]);
-    setEditing(false);
+    setEditing(undefined);
+    setChartOrder(false);
     setEdits({});
   }
   const column = card.columns[metric];
@@ -350,16 +356,60 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
     value: typeof rows[index][metric] === 'number' ? (rows[index][metric] as number) : null,
   }));
 
+  const timed = view === 'line' ? chronologicalRows(items) : undefined;
+  const skipped = items.filter(item => !selected.has(item.index));
+  const editingTable = !!editing && view === 'table';
+  const editor = editing && (
+    <div className="pi-generated-editor" aria-label="编辑所选数据">
+      <div className="pi-card-edit-heading">
+        <strong>编辑所选 · {editing.length} 行</strong><span>仅此卡片</span><small>保持当前顺序</small>
+      </div>
+      <div className="pi-generated-table-scroll" tabIndex={0} aria-label="编辑表格">
+        <table className="pi-generated-table">
+          <thead><tr>{card.columns.map(column => <th key={column.label} scope="col">{columnTitle(column)}</th>)}</tr></thead>
+          <tbody>{editing.map(index => (
+            <tr key={index}>
+              {card.columns.map((column, ci) => {
+                const address = index + ':' + ci;
+                const original = card.rows[index][ci];
+                return (
+                  <td key={ci} className={column.type === 'number' ? 'is-number' : ''} data-modified={edited(index, ci)}>
+                    <input
+                      type="text"
+                      inputMode={column.type === 'number' ? 'decimal' : 'text'}
+                      aria-label={rowLabel(card, card.rows[index], index) + ' · ' + columnTitle(column)}
+                      data-generated-cell={address}
+                      aria-invalid={invalid.has(address)}
+                      maxLength={column.type === 'number' ? 48 : MAX_GENERATED_CELL_CHARS}
+                      value={edits[address] ?? (original === null ? '' : String(original))}
+                      onChange={(event) => {
+                        const raw = event.currentTarget.value;
+                        setEdits(previous => ({ ...previous, [address]: raw }));
+                      }}
+                    />
+                    {edited(index, ci) && <small>原值 {generatedCellText(original)}</small>}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </div>
+  );
   return (
-    <section className="pi-generated-ui" data-generated-ui="table" aria-label={card.title}>
-      <CardHeading card={card} />
+    <section className="pi-generated-ui" data-generated-ui="table" data-generated-answer={reply?.id} aria-label={card.title}>
+      <header className="pi-generated-heading">
+        <h3>{card.title}</h3><small>共 {card.rows.length} 行</small>
+        {card.description && <p>{card.description}</p>}
+      </header>
       <div className="pi-generated-toolbar">
         <label className="pi-generated-search">
           <Icon name="search" size={15} />
           <input
             type="search"
             aria-label="筛选表格"
-            placeholder="筛选表格"
+            placeholder={editingTable ? '完成编辑后应用筛选' : '筛选表格'}
             value={query}
             onChange={(event) => setQuery(event.currentTarget.value)}
           />
@@ -380,7 +430,7 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
           </div>
         )}
       </div>
-      {view === 'table' ? (
+      {editingTable ? editor : view === 'table' ? (
         <div className="pi-generated-table-scroll" tabIndex={0} aria-label="表格数据">
           <table className="pi-generated-table">
             <thead>
@@ -411,10 +461,7 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
                       aria-label={`按${column.label}排序`}
                       onClick={() => toggleSort(index)}
                     >
-                      <span>
-                        {column.label}
-                        {column.unit && <small>{column.unit}</small>}
-                      </span>
+                      <span>{columnTitle(column)}</span>
                       <span className="pi-generated-sort-mark" aria-hidden="true">
                         {sort?.column === index ? (sort.direction === 'ascending' ? '↑' : '↓') : '↕'}
                       </span>
@@ -439,9 +486,11 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
                     <td
                       key={ci}
                       className={card.columns[ci].type === 'number' ? 'is-number' : ''}
+                      data-modified={edited(index, ci)}
                       data-invalid={invalid.has(`${index}:${ci}`)}
                     >
                       {generatedCellText(value)}
+                      {edited(index, ci) && <small>原值 {generatedCellText(card.rows[index][ci])}</small>}
                     </td>
                   ))}
                 </tr>
@@ -474,6 +523,12 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
                 ))}
               </select>
             </label>
+            {timed && (
+              <div className="pi-generated-segments" role="group" aria-label="折线图顺序">
+                <button type="button" aria-pressed={!chartOrder} onClick={() => setChartOrder(false)}>按时段</button>
+                <button type="button" aria-pressed={chartOrder} onClick={() => setChartOrder(true)}>保持表格排序</button>
+              </div>
+            )}
             <small>{visible.length} 行</small>
           </div>
           {!items.length ? (
@@ -483,8 +538,24 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
           ) : view === 'bar' ? (
             <BarChart items={items} column={column} selected={selected} toggle={toggle} />
           ) : (
-            <LineChart items={items} column={column} selected={selected} toggle={toggle} />
+            <LineChart items={!chartOrder && timed ? timed : items} column={column} selected={selected} toggle={toggle} />
           )}
+        </div>
+      )}
+      {!editingTable && editor}
+      {!query && !editing && view === 'table' && (hint.conclusion || hint.query) && (
+        <div className="pi-card-conclusion">
+          {!Object.keys(edits).length && hint.conclusion && <strong>{hint.conclusion}</strong>}
+          {hint.query && <button type="button" onClick={() => setQuery(hint.query!)}>只看{hint.query}</button>}
+        </div>
+      )}
+      {view === 'line' && !!selected.size && !!skipped.length && (
+        <div className="pi-card-omitted">
+          <span>未计入合计　{skipped.map(item => item.label + ' ' + valueWithUnit(generatedCellText(item.value), column.unit)).join('、')}</span>
+          <button type="button" onClick={() => {
+            setEditing(undefined);
+            setSelected(new Set([...selected, ...visible]));
+          }}>重新选中{skipped.length === 1 ? skipped[0].label : '这 ' + skipped.length + ' 行'}</button>
         </div>
       )}
       <div className="pi-generated-selection">
@@ -494,10 +565,11 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
           </div>
           {selected.size > 0 && totals.length > 0 && (
             <div className="pi-generated-totals">
-              {totals.map(({ column, count, total }) => (
+              {totals.map(({ column, count, total }, i) => (
                 <div key={column.label}>
                   <span>{column.label}合计</span>
                   <strong>
+                    {originals[i].total !== total && <span>{generatedCellText(originals[i].total)} → </span>}
                     {total === null ? '—' : valueWithUnit(formatGeneratedNumber(total), column.unit)}
                   </strong>
                   {count < selected.size && (
@@ -510,52 +582,20 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
             </div>
           )}
         </div>
+        {selectedEdits && (
+          <button type="button" className="pi-generated-edit" onClick={() => setEdits(previous => undoSelected(previous, selected))}>撤销修改</button>
+        )}
         <button
           type="button"
           className="pi-generated-edit"
           data-generated-edit
-          aria-pressed={editing}
-          disabled={!editing && !selected.size}
-          onClick={() => setEditing(!editing)}
+          aria-pressed={!!editing}
+          disabled={!selected.size || (!!editing && invalidSelected)}
+          onClick={() => setEditing(editing ? undefined : ordered)}
         >
           {editing ? '完成编辑' : '编辑所选'}
         </button>
       </div>
-      {editing && (
-        <div className="pi-generated-editor" aria-label="编辑所选数据">
-          {!selected.size && <p className="pi-generated-empty">请选择要编辑的行</p>}
-          {[...selected]
-            .sort((a, b) => a - b)
-            .map((index) => (
-              <fieldset key={index}>
-                <legend>{rowLabel(card, rows[index], index)}</legend>
-                <div className="pi-generated-edit-fields">
-                  {card.columns.map((column, ci) => {
-                    const address = `${index}:${ci}`;
-                    const original = card.rows[index][ci];
-                    return (
-                      <label key={ci}>
-                        <span>{columnTitle(column)}</span>
-                        <input
-                          type="text"
-                          inputMode={column.type === 'number' ? 'decimal' : 'text'}
-                          data-generated-cell={address}
-                          aria-invalid={invalid.has(address)}
-                          maxLength={column.type === 'number' ? 48 : MAX_GENERATED_CELL_CHARS}
-                          value={edits[address] ?? (original === null ? '' : String(original))}
-                          onChange={(event) => {
-                            const raw = event.currentTarget.value;
-                            setEdits((previous) => ({ ...previous, [address]: raw }));
-                          }}
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
-            ))}
-        </div>
-      )}
       {invalidSelected && (
         <p className="pi-generated-validation" role="status">
           所选行存在无效数值，请修正后继续。
@@ -565,7 +605,7 @@ function TableCard({ card, onDraft, trialKey }: { card: GeneratedTable; onDraft?
         reset={reset}
         changed={changed}
         canDraft={!!onDraft && !!selected.size && !invalidSelected}
-        draft={() => onDraft?.(generatedTableDraft(card, rows, selected))}
+        draft={() => onDraft && attachCard(tableSnapshot(trialKey, card, rows, selectedOrder, hidden ? '' : query), onDraft)}
       />
     </section>
   );
@@ -592,6 +632,7 @@ function Slider({
 }) {
   const id = useId();
   const invalid = sliderNumber(slider, input.raw) === undefined;
+  const issue = invalid ? rangeIssue(slider, input.raw) : undefined;
   return (
     <div className="pi-generated-slider">
       <div className="pi-generated-slider-heading">
@@ -602,6 +643,7 @@ function Slider({
             data-generated-number={slider.id}
             aria-label={`输入${slider.label}`}
             aria-invalid={invalid}
+            aria-describedby={invalid ? id + "-issue" : undefined}
             min={slider.min}
             max={slider.max}
             step={slider.step}
@@ -618,20 +660,34 @@ function Slider({
         min={slider.min}
         max={slider.max}
         step={slider.step}
-        value={input.value}
+        value={issue?.bound ?? input.value}
         onChange={(event) => update(event.currentTarget.value)}
       />
       <div className="pi-generated-range-limits">
         <span>{formatGeneratedNumber(slider.min)}</span>
         <span>{formatGeneratedNumber(slider.max)}</span>
       </div>
-      {invalid && (
-        <p className="pi-generated-validation">
-          请输入范围内的数值，步长 {formatGeneratedNumber(slider.step)}。
-        </p>
+      {issue && (
+        <div className="pi-generated-validation" id={id + '-issue'} role="status">
+          {issue.reason && <strong>{issue.reason}</strong>}
+          <span>{issue.guide}</span>
+          {issue.bound !== undefined && (
+            <button type="button" onClick={() => update(String(issue.bound))}>改为 {issue.label}</button>
+          )}
+        </div>
       )}
     </div>
   );
+}
+
+type Metric = GeneratedCalculator['metrics'][number];
+function estimate(value: number | null, metric: Metric) {
+  return value === null ? '不可计算' : valueWithUnit(formatGeneratedNumber(value, metric.decimals), metric.unit);
+}
+function difference(value: number | null, base: number | null, metric: Metric) {
+  if (value === null || base === null) return '';
+  if (estimate(value, metric) === estimate(base, metric)) return '未变化';
+  return (value > base ? '多 ' : '少 ') + estimate(Math.abs(value - base), metric);
 }
 
 function CalculatorCard({
@@ -649,10 +705,13 @@ function CalculatorCard({
   const values = inputs.map((input) => input.value);
   const invalid = inputs.some((input, index) => sliderNumber(card.sliders[index], input.raw) === undefined);
   const results = invalid ? card.metrics.map(() => null) : evaluateGeneratedCalculator(card, values);
+  const baseline = useMemo(() => evaluateGeneratedCalculator(card, card.sliders.map(s => s.value)), [card]);
+  const ready = !invalid && results.every(n => n !== null);
   const changed = inputs.some((input, index) => input.raw !== String(card.sliders[index].value));
   useLayoutEffect(() => {
     remember(trialKey, changed ? { inputs } : undefined);
-  }, [trialKey, changed, inputs]);
+    publishCalculation(trialKey, ready ? calculatorSnapshot(trialKey, card, values) : undefined);
+  }, [trialKey, changed, inputs, card, ready]);
   function update(index: number, raw: string) {
     setInputs((previous) =>
       previous.map((input, i) =>
@@ -674,6 +733,7 @@ function CalculatorCard({
             />
           ))}
         </div>
+        <strong className="pi-card-amount-label">{changed ? '当前试算' : '初始估算'}</strong>
         <dl className="pi-generated-results" aria-live="polite">
           {card.metrics.map((metric, index) => (
             <div className="pi-generated-result" key={index}>
@@ -684,7 +744,12 @@ function CalculatorCard({
                 </strong>
                 {!!metric.unit && <small> {metric.unit}</small>}
               </dd>
-              <dd className="pi-generated-formula">{metric.formula}</dd>
+              <dd className="pi-generated-formula">{invalid ? '请先修正参数' : numericFormula(card, index, values)}</dd>
+              {changed && !invalid && (
+                <dd className="pi-card-estimate">
+                  初始估算 {estimate(baseline[index], metric)}　{difference(results[index], baseline[index], metric)}
+                </dd>
+              )}
             </div>
           ))}
         </dl>
@@ -697,8 +762,8 @@ function CalculatorCard({
       <CardActions
         reset={() => setInputs(initialInputs())}
         changed={changed}
-        canDraft={!!onDraft && !invalid}
-        draft={() => onDraft?.(generatedCalculatorDraft(card, values))}
+        canDraft={!!onDraft && ready}
+        draft={() => onDraft && ready && attachCard(calculatorSnapshot(trialKey, card, values), onDraft)}
       />
     </section>
   );
@@ -707,10 +772,12 @@ function CalculatorCard({
 export function GeneratedUI({
   sessionId,
   message,
+  reply,
   onDraft,
 }: {
   sessionId: string;
   message: Message;
+  reply?: Message;
   onDraft?: Draft;
 }) {
   const card = useMemo(
@@ -724,6 +791,7 @@ export function GeneratedUI({
   return (
     <InteractiveCard
       card={card}
+      reply={reply}
       trialKey={sessionId + ':' + message.id + ':' + message.text}
       onDraft={onDraft}
     />
@@ -733,14 +801,16 @@ export function GeneratedUI({
 export function InteractiveCard({
   card,
   trialKey: key,
+  reply,
   onDraft,
 }: {
   card: GeneratedUISpec;
+  reply?: Message;
   trialKey: string;
   onDraft?: Draft;
 }) {
   return card.kind === 'table' ? (
-    <TableCard key={key} trialKey={key} card={card} onDraft={onDraft} />
+    <TableCard key={key} trialKey={key} reply={reply} card={card} onDraft={onDraft} />
   ) : (
     <CalculatorCard key={key} trialKey={key} card={card} onDraft={onDraft} />
   );

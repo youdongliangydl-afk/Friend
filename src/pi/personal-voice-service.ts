@@ -194,7 +194,7 @@ export class PersonalVoiceService {
             this.commit(s,false);
             return {};
           }
-          const message=a.result==='opened'?'已打开。':a.result==='ambiguous'?'有多份资料，请先选定要看的文件。':
+          const message=a.result==='cancelled'?'已取消打开。':a.result==='opened'?'已打开。':a.result==='ambiguous'?'有多份资料，请先选定要看的文件。':
             a.result==='invalid'?'没有这一页，请核对页码。':'当前没有可打开的对应资料。';
           this.state(s,'listening',idle,message);
         }
@@ -245,7 +245,7 @@ export class PersonalVoiceService {
     if(e.type==='speech'||e.type==='partial'){
       clearTimeout(s.timer);s.utteranceRef??=s.reference;s.awaiting=s.navigation=s.afterOpen=undefined;
       s.lastSpeech=Date.now();s.respondAfter=Date.now()+1800;
-      this.state(s,'transcribing','正在听你说',e.type==='partial'?e.text.slice(0,210):s.buffer||'正在听…');
+      this.state(s,'transcribing','正在听你说',e.type==='partial'? [s.buffer,e.text].filter(Boolean).join('，').slice(-5000) :s.buffer||'正在听…');
       return;
     }
     if(e.type!=='final'||!e.id||s.seen.has(e.id)||!e.text.trim())return;

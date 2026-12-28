@@ -5,6 +5,7 @@ import { traceTarget } from './trace-summary';
 import { isAppliedFileChange } from './workbench-diff-model';
 import { terminalRunViews } from './terminal-runs';
 import './activity-list.css';
+import { activityPairs, WorkActivity } from './WorkActivity';
 
 type ActivityFilter = 'all' | 'running' | 'failed' | 'changed';
 
@@ -48,12 +49,14 @@ function matchesQuery(message: Message, tokens: string[], pending: View['pending
 }
 
 export function ActivityList({
+  view,
   messages,
   pending,
   render,
   onStop,
   onLocate,
 }: {
+  view?: View;
   messages: Message[];
   pending: View['pending'];
   render: (m: Message) => ReactNode;
@@ -102,6 +105,7 @@ export function ActivityList({
   }, [base, filter, pending]);
   const ordered = useMemo(() => shown.slice().reverse(), [shown]);
 
+  const paired = useMemo(() => view && activityPairs(view, ordered), [view, ordered]);
   const active = query !== '' || filter !== 'all';
   const clearAll = () => {
     setQuery('');
@@ -213,7 +217,12 @@ export function ActivityList({
             </div>
           </div>
           {ordered.length ? (
-            ordered.map((message) => <Fragment key={message.id}>{render(message)}</Fragment>)
+            ordered.map((message) => {
+              if (paired?.consumed.has(message)) return null;
+              const pair = paired?.paired.get(message);
+              return pair && view ? <WorkActivity key={message.id} view={view} pair={pair} locate={onLocate} /> :
+                <Fragment key={message.id}>{render(message)}</Fragment>;
+            })
           ) : (
             <div className="pwb-empty pwb-activity-empty">
               没有匹配的执行记录

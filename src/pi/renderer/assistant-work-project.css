@@ -1,3 +1,4 @@
+@import './assistant-file-preview.css';
 /* Project browsing inherits the Work palette, including custom contrast and wallpapers. */
 .pi-assistant-work-nav {
   margin: 4px 0;

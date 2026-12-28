@@ -1,9 +1,10 @@
 import { FriendMark } from './FriendMark';
 import { useState, type FormEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
-import { defaultContextWindow } from '../shared';
+import { defaultContextWindow, defaultMaxOutputTokens } from '../shared';
 import type { Profile, ThinkingMode } from '../shared';
 import './first-connection.css';
+import './connection-choices.css';
 
 export const emptyModel = { model: '', baseUrl: '', apiKey: '' };
 
@@ -65,7 +66,9 @@ export function ModelFields({
   return (
     <>
       <label>
-        服务地址
+        <span className="connection-label">
+          服务地址<small aria-hidden="true">兼容 OpenAI Chat Completions</small>
+        </span>
         <input
           required
           autoComplete="off"
@@ -73,6 +76,7 @@ export function ModelFields({
           maxLength={2048}
           disabled={disabled}
           value={form.baseUrl}
+          aria-label="服务地址"
           placeholder="https://api.example.com/v1"
           onChange={(e) => onChange({ ...form, baseUrl: e.target.value })}
         />
@@ -116,6 +120,10 @@ export function FirstConnection({
   onDone: (manage?: boolean) => Promise<void>;
 }) {
   const [form, setForm] = useState(emptyModel);
+  const [advanced, setAdvanced] = useState(false);
+  const [context, setContext] = useState('');
+  const [images, setImages] = useState(true);
+  const [thinking, setThinking] = useState<ThinkingMode>('default');
   const [remember, setRemember] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -131,7 +139,15 @@ export function FirstConnection({
       if (profile) {
         await window.friendPi.act({ type: 'model', op: 'unlock', profileId: profile.id });
       } else {
-        await window.friendPi.act({ type: 'model', op: 'connect', ...form, unlockOnStart: remember });
+        await window.friendPi.act({
+          type: 'model',
+          op: 'connect',
+          ...form,
+          unlockOnStart: remember,
+          ...(context && { contextWindow: Number(context) }),
+          ...(!images && { supportsImages: false }),
+          ...(thinking !== 'default' && { thinkingMode: thinking }),
+        });
       }
       setForm(emptyModel);
       await onDone();
@@ -143,52 +159,118 @@ export function FirstConnection({
   }
   return (
     <main className="pi-connect">
-      <header>
-        <button type="button" disabled={busy} onClick={() => void onDone()}>
-          稍后设置
-        </button>
-      </header>
+      <header />
       <div className="pi-connect-scroll">
         <form onSubmit={submit} aria-label={locked ? '解锁模型' : '连接第一个模型'} aria-busy={busy}>
           <div className="pi-connect-brand">
             <FriendMark size={30} /> Friend
           </div>
-          <h1>{locked ? '欢迎回来' : '连接第一个模型'}</h1>
-          <p>{locked ? '解锁默认模型，继续上次的工作。' : '普通会话和个人助理将共用这个默认模型。'}</p>
+          <div className="connection-label">
+            <h1>{locked ? '欢迎回来' : '连接第一个模型'}</h1>
+            {!locked && (
+              <button type="button" disabled={busy} onClick={() => void onDone()}>
+                稍后设置
+              </button>
+            )}
+          </div>
+          <p>
+            {locked
+              ? '和助理对话需要解锁模型。本机记录可以直接查看。'
+              : '普通会话和个人助理将共用这个默认模型。'}
+          </p>
           {profile ? (
-            <div className="pi-connect-identity">
-              <strong>{profile.model}</strong>
+            <details className="pi-connect-identity">
+              <summary>
+                <strong>{profile.model}</strong>
+                <span>
+                  {testStatus === 'passed'
+                    ? '上次文本连接测试成功'
+                    : testStatus === 'failed'
+                      ? '上次连接测试失败'
+                      : '连接尚未测试'}
+                </span>
+                <span>配置详情</span>
+              </summary>
               <span>{profile.baseUrl}</span>
-              <span title="本地配置会传给原生 Pi；文本连接测试不验证服务商实际上限、思考、图片输入或工具调用。">
-                配置声明：{configurationSummary(profile)}；实际未验证 · 工具调用：实际未验证
-              </span>
-              {testStatus === 'passed' && <span>历史连接测试成功；仅验证文本连接与文本返回。</span>}
-              {testStatus === 'failed' && (
-                <span>最近连接测试失败；请进入「管理模型」查看脱敏排查信息并重试测试。</span>
-              )}
-              {testStatus === 'untested' && <span>连接尚未测试，实际能力未验证。</span>}
+              <span>{configurationSummary(profile)}</span>
+              <span>只测试文本连接，图片和工具调用尚未验证。</span>
               {profile.unlockOnStart && <span>启动时未能解锁。可以手动重试或更换模型。</span>}
-            </div>
+              <button
+                className="pi-connect-manage"
+                type="button"
+                disabled={busy}
+                onClick={() => void onDone(true)}
+              >
+                管理模型
+              </button>
+            </details>
           ) : (
             <>
               <div className="pi-connect-fields">
                 <ModelFields form={form} onChange={setForm} disabled={busy} />
               </div>
-              <p
-                className="pi-settings-hint"
-                title="默认值会传给原生 Pi；文本连接测试不验证服务商实际上限、思考、图片输入或工具调用。"
+              <div className="connection-label">
+                <label className="pi-remember-model">
+                  <input
+                    type="checkbox"
+                    checked={remember}
+                    disabled={busy}
+                    onChange={(e) => setRemember(e.target.checked)}
+                  />
+                  启动时解锁此默认模型
+                </label>
+                <button
+                  type="button"
+                  aria-expanded={advanced}
+                  aria-controls="first-advanced"
+                  onClick={() => setAdvanced(!advanced)}
+                >
+                  高级设置 <Icon name="forward" size={14} />
+                </button>
+              </div>
+              <div
+                id="first-advanced"
+                className="pi-connect-fields"
+                hidden={!advanced}
+                onInvalidCapture={() => setAdvanced(true)}
               >
-                本次默认配置：{configurationSummary()}；实际未验证 · 工具调用：实际未验证
-              </p>
-              <label className="pi-remember-model">
-                <input
-                  type="checkbox"
-                  checked={remember}
-                  disabled={busy}
-                  onChange={(e) => setRemember(e.target.checked)}
-                />
-                启动时解锁此默认模型
-              </label>
+                <label>
+                  上下文长度（Token）
+                  <input
+                    type="number"
+                    min={defaultMaxOutputTokens + 1}
+                    step={1}
+                    value={context}
+                    placeholder={String(defaultContextWindow)}
+                    disabled={busy}
+                    onChange={(e) => setContext(e.target.value)}
+                  />
+                </label>
+                <label>
+                  思考模式
+                  <select
+                    value={thinking}
+                    disabled={busy}
+                    onChange={(e) => setThinking(e.target.value as ThinkingMode)}
+                  >
+                    <option value="default">服务商默认</option>
+                    <option value="thinking-disabled">关闭思考（对象字段）</option>
+                    <option value="disable-thinking">关闭思考（布尔字段）</option>
+                    <option value="thinking-enabled">开启思考（对象字段）</option>
+                    <option value="enable-thinking">开启思考（布尔字段）</option>
+                  </select>
+                </label>
+                <label className="pi-remember-model">
+                  <input
+                    type="checkbox"
+                    checked={images}
+                    disabled={busy}
+                    onChange={(e) => setImages(e.target.checked)}
+                  />
+                  允许发送图片输入
+                </label>
+              </div>
+              <small className="connection-scope">只测试文本连接，图片和工具调用尚未验证。</small>
             </>
           )}
           {error && (
@@ -203,17 +285,17 @@ export function FirstConnection({
           </button>
           {locked ? (
             <button
-              className="pi-connect-manage"
+              className="connection-history"
               type="button"
               disabled={busy}
-              onClick={() => void onDone(true)}
+              onClick={() => void onDone()}
             >
-              管理模型
+              先查看历史与交付
             </button>
           ) : (
             <small>
               <Icon name="shield" size={16} />
-              兼容 OpenAI Chat Completions，连接成功后密钥加密保存在本机。
+              连接成功后，密钥加密保存在本机。
             </small>
           )}
         </form>

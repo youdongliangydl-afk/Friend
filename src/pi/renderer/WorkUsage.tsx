@@ -1,50 +1,152 @@
-import { useState } from 'react';
-import type { View } from '../shared';
-import { MetricsInline } from './SessionMetrics';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { SessionMetrics, View } from '../shared';
+import { compactTokens, DatabaseIcon, GaugeIcon, percentText, speedText } from './SessionMetrics';
+import './work-usage.css';
 
-const pins = new Set<string>();
+type Cache = { read: number; input: number; samples: number; missing: number };
+type Reading = 'time' | 'tokens';
 
-export function WorkUsage({
-  view,
-  showUsage = true,
-  showContext = true,
-}: {
-  view: View;
-  showUsage?: boolean;
-  showContext?: boolean;
-}) {
-  const key = JSON.stringify([view.session.id, view.session.workspace]);
-  const [open, setOpen] = useState(() => pins.has(key));
-  const [pinned, fix] = useState(() => pins.has(key));
-  if (!showUsage && !showContext) return null;
-  const used = view.context?.percent ?? view.metrics?.contextPercent;
-  return (
-    <>
-      {showContext && typeof used === 'number' && used >= 90 && used <= 100 && (
-        <span className="wf-warning" role="status">
-          上下文已用 {Math.floor(used)}%
-        </span>
-      )}
-      <button className="wf-usage" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? '收起详情' : '运行详情'} <span aria-hidden="true">{open ? '⌃' : '⌄'}</span>
+function nonnegative(value?: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+function tokens(value?: number) {
+  return value !== undefined && value >= 0 && Number.isSafeInteger(value) ? value.toLocaleString('en-US') + ' tok' : '未报告';
+}
+export function timeText(ms?: number) {
+  if (ms === undefined || nonnegative(ms) === undefined) return '未记录';
+  if (ms < 1000) return Math.ceil(ms) + ' 毫秒';
+  if (ms < 59950) return Math.round(ms / 100) / 10 + ' 秒';
+  const seconds = Math.round(ms / 1000);
+  return Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒';
+}
+
+function readings(metrics: SessionMetrics, cache?: Cache) {
+  const counts = [
+    nonnegative(metrics.rounds) !== undefined && metrics.rounds + ' 轮',
+    nonnegative(metrics.steps) !== undefined && metrics.steps + ' 步',
+  ].filter(Boolean).join(' ');
+  const rate = nonnegative(metrics.tokensPerSecond);
+  const speed = rate !== undefined ? speedText(rate) + ' tok/s' : undefined;
+  const cacheRate = cache && cache.samples > 0 && Number.isSafeInteger(cache.input) && cache.input > 0 &&
+    Number.isSafeInteger(cache.read) && cache.read >= 0 && cache.read <= cache.input
+    ? percentText(cache.read * 100 / cache.input) : undefined;
+  const total = Number.isSafeInteger(metrics.total) ? nonnegative(metrics.total) : undefined;
+  return { counts, speed, cacheRate, total };
+}
+
+export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Cache } } }) {
+  const [active, setActive] = useState<Reading>();
+  const [pinned, setPinned] = useState<Reading>();
+  const current = active ?? pinned;
+  const { metrics: m = {} } = view;
+  const cache = view.contextUsage?.cache;
+  const root = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const uid = useId();
+  const { counts, speed, cacheRate, total } = readings(m, cache);
+  const elapsed = view.session.status === 'idle' && nonnegative(m.turnMs) !== undefined
+    ? '本轮用时 ' + timeText(m.turnMs) : undefined;
+  const showTime = !!(counts || elapsed || speed);
+  const showTokens = total !== undefined || !!cacheRate;
+  const visible = current && (current === 'time' ? showTime : showTokens) ? current : undefined;
+
+  useLayoutEffect(() => {
+    const box = panel.current, host = root.current;
+    if (!visible || !box || !host) return;
+    const button = host.querySelector<HTMLButtonElement>('[data-reading="' + visible + '"]');
+    if (!button) return;
+    const fit = () => {
+      const rect = button.getBoundingClientRect();
+      box.style.left = Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, rect.left)) + 'px';
+      const below = rect.top < box.offsetHeight + 14 && innerHeight - rect.bottom > rect.top;
+      // Keep the popup touching its trigger so a pointer can reach it without dismissing it.
+      const top = below ? rect.bottom : rect.top - box.offsetHeight;
+      box.style.top = Math.max(8, Math.min(innerHeight - box.offsetHeight - 8, top)) + 'px';
+    };
+    const close = () => { setActive(undefined); setPinned(undefined); };
+    const outside = (event: Event) => { if (!event.composedPath().includes(host)) close(); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing) {
+        close();
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    box.showPopover();
+    fit();
+    const resize = new ResizeObserver(fit);
+    resize.observe(host);
+    resize.observe(box);
+    window.addEventListener('resize', fit);
+    document.addEventListener('scroll', fit, true);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside, true);
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener('resize', fit);
+      document.removeEventListener('scroll', fit, true);
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside, true);
+      document.removeEventListener('keydown', escape, true);
+      if (box.matches(':popover-open')) box.hidePopover();
+    };
+  }, [visible]);
+
+  if (!showTime && !showTokens) return null;
+  function target(kind: Reading, label: string, content: ReactNode) {
+    return (
+      <button type="button" data-reading={kind} aria-label={label}
+        aria-expanded={visible === kind} aria-describedby={visible === kind ? uid : undefined}
+        onPointerEnter={e => { if (e.pointerType === 'mouse') setActive(kind); }}
+        onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setActive(kind); }}
+        onBlur={() => setActive(undefined)}
+        onClick={() => {
+          setActive(undefined);
+          setPinned(pinned === kind ? undefined : kind);
+        }}>
+        {content}
       </button>
-      {open && (
-        <section aria-label="运行详情" className="wf-usage-open">
-          <div className="wf-readings">
-            <MetricsInline detail view={view} showUsage={showUsage} showContext={showContext} />
-          </div>
-          <button
-            aria-pressed={pinned}
-            onClick={() => {
-              if (pinned) pins.delete(key);
-              else pins.add(key);
-              fix(!pinned);
-            }}
-          >
-            {pinned ? '取消固定' : '在本会话固定'}
-          </button>
+    );
+  }
+
+  return (
+    <div ref={root} className="work-usage" role="group" aria-label="运行统计"
+      onPointerLeave={() => setActive(undefined)}>
+      {showTime && target('time', ['会话统计', elapsed, counts, speed].filter(Boolean).join(' · '), <>
+        <GaugeIcon />
+        <span>{elapsed || counts || speed}</span>
+        {elapsed && counts && <span className="usage-counts">· {counts}</span>}
+        {speed && (elapsed || counts) && <span className="usage-rate">· {speed}</span>}
+      </>)}
+      {showTokens && target('tokens', ['Token 用量', tokens(total), cacheRate && '主模型缓存命中率 ' + cacheRate]
+        .filter(Boolean).join(' · '), <>
+        <DatabaseIcon />
+        <span>{total !== undefined ? compactTokens(total) + ' tok' : 'Token 用量'}</span>
+        {cacheRate && <span className="usage-cache">· 缓存命中 {cacheRate}</span>}
+      </>)}
+      {visible && (
+        <section ref={panel} popover="manual" id={uid} role="tooltip" className="work-usage-card">
+          {visible === 'time' ? <>
+            <header><GaugeIcon />会话统计<b>{counts}</b></header>
+            {elapsed && <div>本轮用时<b>{timeText(m.turnMs)}</b></div>}
+            <div>模型用时<b>{timeText(m.modelMs)}</b></div>
+            <div>工具调用用时<b>{timeText(m.toolMs)}</b></div>
+            <div title="首次输出片段，包括思考、正文或工具参数">首 token 平均（TTFT）<b>{timeText(m.firstOutputAverageMs)}</b></div>
+            <div title="按已计时的输出词元计算，未记录首片段时使用请求总时长">输出速度（TPS）<b>{speed || '未记录'}</b></div>
+            <small>当前分支已记录的用时。工具并行时分别累计。</small>
+          </> : <>
+            <header><DatabaseIcon />Token 用量<b>{tokens(total)}</b></header>
+            <div>主模型缓存命中率<b>{cacheRate || '未报告'}</b></div>
+            {cacheRate && !!cache?.missing && <small>命中率仅统计已报告的 {cache.samples} 次主模型请求。</small>}
+            <div>{!cacheRate && !m.cacheReadTotal ? '输入' : '未缓存输入'}<b>{tokens(m.uncachedTotal)}</b></div>
+            <div>缓存读取<b>{cacheRate || m.cacheReadTotal ? tokens(m.cacheReadTotal) : '未报告'}</b></div>
+            {!!m.cacheWriteTotal && <div>缓存写入<b>{tokens(m.cacheWriteTotal)}</b></div>}
+            <div>输出<b>{tokens(m.outputTotal)}</b></div>
+            <small>会话累计用量包含已记录的工具和压缩请求。</small>
+          </>}
         </section>
       )}
-    </>
+    </div>
   );
 }

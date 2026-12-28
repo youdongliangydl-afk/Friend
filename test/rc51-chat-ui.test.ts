@@ -90,7 +90,7 @@ test('running U01 uses exactly one action for blanks, text, attachments and comb
         assert.ok(html.includes('class="pi-' + action + '-button"'));
         assert.doesNotMatch(html, /class="pi-(?:send|stop)-button"[^>]*disabled|<textarea[^>]*disabled/);
         assert.match(html, /正在写的事项/);
-        assert.match(html, /aria-label="默认项目"/);
+        assert.doesNotMatch(html, /aria-label="默认项目"|选择项目文件夹|pi-assignment-project/);
         assert.doesNotMatch(html, /退出详情|4 个任务|委派项目/);
         if (attachments.length) assert.match(html, /移除 表格.csv/);
       }

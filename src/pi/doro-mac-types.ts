@@ -33,7 +33,16 @@ export interface MacForegroundActivity {
   at: number;
   issue?: ForegroundIssue;
 }
+/** Revocable, process-local permission. No typed payload, request or device handle. */
+export interface FreefallSession {
+  token: string;
+  app: string;
+  title?: string;
+  actions: string[];
+}
 export interface FreefallActivity {
+  similarAction?: string;
+  reused?: true;
   token: string;
   app: string;
   bundle: string;
@@ -52,6 +61,7 @@ export interface FreefallActivity {
   reason?: string;
 }
 export interface MacState {
+  freefallSession?: FreefallSession;
   freefallReady?: boolean;
   chatSignals?: Partial<Record<ChatSource, ChatSignal>>;
   triggers?: Partial<Record<WatchSource, WatchBinding>>;
@@ -73,9 +83,11 @@ export interface MacState {
   lastAction?: { at: number; label: string };
 }
 export interface MacSettingAction {
+  allowSimilar?: boolean;
   ownerId: string;
   token?: string;
   action:
+    | 'freefallRevoke'
     | 'freefallAllow'
     | 'freefallStop'
     | 'freefallRecheck'

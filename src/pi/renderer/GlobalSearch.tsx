@@ -18,7 +18,9 @@ import type { PersonalDecision } from '../personal-board-contract';
 import type { ProductMode } from './product-workspace-mode';
 import type { AssistantWorkController } from './use-assistant-work';
 import { executionLocation, personalSearchItems, workSearch, type WorkLocation } from './assistant-work-model';
+import { excerpt, type MainIndex } from './handoff-projection';
 import './global-search.css';
+import './handoff-search.css';
 
 // This filter value is not a filesystem key. Never pass it to an ordinary
 // project, session selection or message-search API.
@@ -35,12 +37,14 @@ export type PaletteAction =
   | { type: 'session'; id: string; term?: string; messageId?: string }
   | { type: 'command'; id: ShortcutId | 'schedule' }
   | { type: 'setting'; target: SettingsTarget }
-  | { type: 'matter'; id: string };
+  | { type: 'matter'; id: string; reportId?: string };
 type Item = {
   id: string;
   group: string;
   title: string;
   detail?: string;
+  readOnly?: true;
+  provenance?: string;
   meta?: string;
   path?: string;
   icon: IconName;
@@ -74,6 +78,7 @@ interface Props {
   assistantWork?: AssistantWorkController;
   mode?: ProductMode;
   decisions?: PersonalDecision[];
+  readableText?: MainIndex;
   start: SearchTab;
   current?: Session;
   canBack: boolean;
@@ -88,7 +93,7 @@ export function GlobalSearch(props: Props) {
     key={JSON.stringify([mode, props.snapshot.assistantId, props.assistantWork?.ownerId])} />;
 }
 
-function SearchPalette({ snapshot, mode, assistantWork, decisions, start, current, onPick, onClose, canBack, canForward }: Props) {
+function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText, start, current, onPick, onClose, canBack, canForward }: Props) {
   const personal = mode === 'personal';
   const project = !personal && assistantWork?.enabled ? assistantWork : undefined;
   function pick(action: Item['action']) {
@@ -104,6 +109,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, start, curren
     [picked, setPicked] = useState<string[]>([]),
     [projectOpen, setProjectOpen] = useState(false),
     [projectTerm, setProjectTerm] = useState('');
+  const [titlesOnly, setTitlesOnly] = useState(false);
   const [query, setQuery] = useState('');
   const term = query.trim(),
     needle = term.toLowerCase();
@@ -220,7 +226,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, start, curren
     setCursor('');
     setLimit(40);
     if (list.current) list.current.scrollTop = 0;
-  }, [term, picked, tab, archived]);
+  }, [term, picked, tab, archived, titlesOnly]);
   useEffect(() => {
     setPicked((prev) => {
       const next = prev.filter((p) =>
@@ -438,18 +444,17 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, start, curren
       );
   }
   if (personal) {
-    // Match only visible matter labels. No worker title, message, raw task
-    // summary, project name, or assignment ID participates in this result.
-    for (const { id, title, status } of personalSearchItems(snapshot, term, decisions)) {
+    for (const { id, title, status, report } of personalSearchItems(snapshot, term, decisions, readableText, titlesOnly)) {
       matters.push({
         id, group: '我的事项', title, icon: 'plan',
-        meta: status, action: { type: 'matter', id },
+        ...(report && { detail: excerpt(report.text, term), provenance: '本机事项汇报 · ' + dateOf(report.at) }),
+        meta: status, action: { type: 'matter', id, reportId: report?.id },
       });
     }
   }
-  if (project && (!hasProjectFilter || picked.includes(assistantFilter))) {
+  if (project) {
     const { index } = project;
-    if ((tab === 'all' || tab === 'project') && matches('个人助理')) {
+    if ((!hasProjectFilter || picked.includes(assistantFilter)) && (tab === 'all' || tab === 'project') && matches('个人助理')) {
       projectsFound.unshift({
         id: 'assistant-work', group: '项目', title: '个人助理', icon: 'folder',
         meta: index ? index.items.length + ' 个事项 · 仅查看' : '仅查看',
@@ -463,6 +468,20 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, start, curren
         (recent.get(a.execution.sessionId) ?? recent.size) - (recent.get(b.execution.sessionId) ?? recent.size));
       for (const { item, execution, file } of links) {
         if (!term && !hasProjectFilter && !recent.has(execution.sessionId)) continue;
+        const key = execution.handoff && project.handoffProjects?.get(execution.sessionId);
+        if (hasProjectFilter && !picked.includes(assistantFilter) && (!key || !picked.includes(key))) continue;
+        if (execution.handoff) {
+          const origin = key && projectMap.has(key) ? projectMetaName(key) : execution.handoff.project;
+          matters.push({
+            id: 'assistant-execution:' + execution.sessionId, group: '对话', title: execution.title,
+            icon: 'chat', detail: origin + ' · 个人助理' +
+              (execution.statusLabel === '已完成' ? '已跟进' :
+                execution.statusLabel === '进行中' ? '跟进中' : '跟进 · ' + execution.statusLabel),
+            readOnly: true, meta: '只读查看',
+            action: { type: 'assistantWork', location: executionLocation(item, execution) },
+          });
+          continue;
+        }
         matters.push({
           id: 'assistant-execution:' + execution.sessionId, group: '个人助理 · ' + (term || hasProjectFilter ? '执行会话' : '最近查看'),
           title: item.title === execution.title ? item.title : item.title + ' · ' + execution.title,
@@ -640,6 +659,12 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, start, curren
             ×
           </button>
         )}
+        {personal && <div className="pg-ho-options" role="group" aria-label="搜索范围">
+          {[false, true].map(only => <button key={String(only)} type="button" aria-pressed={only === titlesOnly}
+            onClick={() => { setTitlesOnly(only); input.current?.focus(); }}>
+            {only ? '仅查标题' : '标题与汇报'}
+          </button>)}
+        </div>}
         <button aria-label="关闭全局搜索" title="关闭 · Esc" onClick={onClose}>
           <kbd>Esc</kbd>
         </button>
@@ -837,8 +862,9 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, start, curren
                     <Match text={item.detail} term={term} />
                   </small>
                 )}
+                {item.provenance && <small className="pg-ho-origin"><Icon name="file" size={12}/>{item.provenance}</small>}
               </span>
-              {item.meta && <span className="pg-meta">{item.meta}</span>}
+              {item.meta && <span className="pg-meta">{item.readOnly && <Icon name="eye" size={15}/>} {item.meta}</span>}
             </button>
           </div>
         ))}
@@ -864,7 +890,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, start, curren
                   : '本地搜索'}
         </span>
         {(state?.failed || !!state?.skipped) && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
-        <span className="pg-help">↑ ↓ 选择　↵ 打开</span>
+        <span className="pg-help">↑ ↓ 选择　↵ {selected?.readOnly ? '只读打开' : '打开'}</span>
       </footer>
     </dialog>
   );

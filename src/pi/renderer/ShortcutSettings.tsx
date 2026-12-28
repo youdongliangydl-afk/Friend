@@ -12,12 +12,14 @@ import {
   type ShortcutId,
 } from '../shortcuts';
 import './shortcut-settings.css';
+import './shortcut-browse.css';
 
 type Props = {
   prefs: DesktopPreferences;
   disabled?: boolean;
   change: (patch: Partial<DesktopPreferences>) => Promise<boolean>;
   searchSerial?: number;
+  searchAnchor?: string;
 };
 type Recording = { id: ShortcutId; index: number };
 
@@ -90,7 +92,14 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial }: Props) {
+export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, searchAnchor }: Props) {
+  const [editingRow, setEditingRow] = useState<ShortcutId>();
+  const more = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    const menu = more.current;
+    if (!menu) return;
+    menu.open = searchAnchor === '重置所有快捷键' || searchAnchor === '清除所有快捷键';
+  }, [searchAnchor, searchSerial]);
   const [recording, setRecording] = useState<Recording>();
   const [notice, setNotice] = useState<{ id: ShortcutId; text: string }>();
   const [reset, setReset] = useState(false);
@@ -350,6 +359,18 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial }
           if (!disabled && !locked) cancelClear(true);
           return;
         }
+        if (!locked && (more.current?.open || editingRow)) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (more.current?.open) {
+            more.current.open = false;
+            more.current.querySelector('summary')?.focus();
+          } else {
+            document.getElementById('shortcut-' + editingRow)?.focus();
+            setEditingRow(undefined);
+          }
+          return;
+        }
         if (locked || (!queryValue && !customValue && !unboundValue)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -379,121 +400,136 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial }
             }}
           />
         </label>
-        <div className="pref-row" data-pref-anchor="重置所有快捷键">
-          <span>
-            重置所有快捷键<small>恢复全部默认组合，并重新启用应用快捷键。</small>
-          </span>
-          {reset ? (
-            <div className="pi-shortcut-reset-actions">
-              <button type="button" className="pi-button" onClick={() => setReset(false)}>
-                取消
-              </button>
+      </Group>
+      <details
+        ref={more}
+        className="shortcut-more"
+        onToggle={(event) => {
+          if (!event.currentTarget.open && !disabled) {
+            setReset(false);
+            cancelClear();
+          }
+        }}
+      >
+        <summary>更多</summary>
+        <div className="shortcut-more-list">
+          <div className="pref-row" data-pref-anchor="重置所有快捷键">
+            <span>
+              重置所有快捷键<small>恢复全部默认组合，并重新启用应用快捷键。</small>
+            </span>
+            {reset ? (
+              <div className="pi-shortcut-reset-actions">
+                <button type="button" className="pi-button" onClick={() => setReset(false)}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="pi-button pi-shortcut-confirm"
+                  disabled={disabled}
+                  onClick={() => {
+                    setReset(false);
+                    cancel();
+                    setClear(false);
+                    setClearError(undefined);
+                    invalidateUndo();
+                    save({ shortcuts: {}, shortcutsEnabled: true });
+                  }}
+                >
+                  确认重置
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                className="pi-button pi-shortcut-confirm"
+                className="pi-button"
                 disabled={disabled}
                 onClick={() => {
-                  setReset(false);
                   cancel();
                   setClear(false);
                   setClearError(undefined);
-                  invalidateUndo();
-                  save({ shortcuts: {}, shortcutsEnabled: true });
+                  setUndoError(undefined);
+                  setReset(true);
                 }}
               >
-                确认重置
+                重置所有快捷键…
               </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="pi-button"
-              disabled={disabled}
-              onClick={() => {
-                cancel();
-                setClear(false);
-                setClearError(undefined);
-                setUndoError(undefined);
-                setReset(true);
-              }}
-            >
-              重置
-            </button>
-          )}
-        </div>
-        <div className="pref-row pi-shortcut-clear-row" data-pref-anchor="清除所有快捷键">
-          <span>
-            清除所有快捷键
-            <small>清空全部可编辑动作的键位，保留启用状态、Enter、Esc 与系统按键；不会自动恢复默认。</small>
-          </span>
-          <div className="pi-shortcut-clear-panel">
-            {clear ? (
-              <>
-                <span className="pi-shortcut-clear-summary">
-                  将清除 {clearActionCount} 个可编辑动作的 {clearBindingCount} 个键位（包括搜索隐藏的项目）。
-                </span>
-                {clearError && (
-                  <div className="pi-shortcut-notice" role="alert">
-                    {clearError}
-                  </div>
-                )}
-                <div className="pi-shortcut-reset-actions">
-                  <button
-                    type="button"
-                    className="pi-button"
-                    aria-label="取消清除"
-                    autoFocus
-                    disabled={disabled}
-                    onClick={() => cancelClear(true)}
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    className="pi-button pi-shortcut-confirm"
-                    aria-label="确认清除"
-                    disabled={disabled || !clearBindingCount}
-                    onClick={confirmClear}
-                  >
-                    确认清除
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                {undoError && (
-                  <div className="pi-shortcut-notice" role="alert">
-                    {undoError}
-                  </div>
-                )}
-                <div className="pi-shortcut-reset-actions">
-                  {showUndo && (
+            )}
+          </div>
+          <div className="pref-row pi-shortcut-clear-row" data-pref-anchor="清除所有快捷键">
+            <span>
+              清除所有快捷键
+              <small>清空全部可编辑动作的键位，保留启用状态、Enter、Esc 与系统按键；不会自动恢复默认。</small>
+            </span>
+            <div className="pi-shortcut-clear-panel">
+              {clear ? (
+                <>
+                  <span className="pi-shortcut-clear-summary">
+                    将清除 {clearActionCount} 个可编辑动作的 {clearBindingCount}{' '}
+                    个键位（包括搜索隐藏的项目）。
+                  </span>
+                  {clearError && (
+                    <div className="pi-shortcut-notice" role="alert">
+                      {clearError}
+                    </div>
+                  )}
+                  <div className="pi-shortcut-reset-actions">
                     <button
                       type="button"
                       className="pi-button"
-                      aria-label="撤销清除"
-                      disabled={disabled || locked}
-                      onClick={undoClear}
+                      aria-label="取消清除"
+                      autoFocus
+                      disabled={disabled}
+                      onClick={() => cancelClear(true)}
                     >
-                      撤销清除
+                      取消
                     </button>
+                    <button
+                      type="button"
+                      className="pi-button pi-shortcut-confirm"
+                      aria-label="确认清除"
+                      disabled={disabled || !clearBindingCount}
+                      onClick={confirmClear}
+                    >
+                      确认清除
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  {undoError && (
+                    <div className="pi-shortcut-notice" role="alert">
+                      {undoError}
+                    </div>
                   )}
-                  <button
-                    ref={clearEntryRef}
-                    type="button"
-                    className="pi-button"
-                    aria-label="清除所有快捷键"
-                    disabled={disabled || locked || !clearBindingCount}
-                    onClick={openClear}
-                  >
-                    清除所有快捷键
-                  </button>
-                </div>
-              </>
-            )}
+                  <div className="pi-shortcut-reset-actions">
+                    {showUndo && (
+                      <button
+                        type="button"
+                        className="pi-button"
+                        aria-label="撤销清除"
+                        disabled={disabled || locked}
+                        onClick={undoClear}
+                      >
+                        撤销清除
+                      </button>
+                    )}
+                    <button
+                      ref={clearEntryRef}
+                      type="button"
+                      className="pi-button"
+                      aria-label="清除所有快捷键"
+                      disabled={disabled || locked || !clearBindingCount}
+                      onClick={openClear}
+                    >
+                      清除所有快捷键…
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </div>
-      </Group>
+      </details>
       <div className="pi-shortcut-filters" role="search" aria-label="搜索快捷键">
         <div className="pi-shortcut-search">
           <svg
@@ -562,92 +598,116 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial }
             <Group title={group} key={group}>
               {actions.map(({ action, bindings, custom }) => {
                 const active = recording?.id === action.id;
+                const editing = editingRow === action.id;
                 return (
                   <div key={action.id} className="pref-row pi-shortcut-row" data-pref-anchor={action.label}>
-                    <span>
-                      {action.label}
-                      <small>{action.hint}</small>
-                    </span>
-                    <div className="pi-shortcut-controls">
-                      <div className="pi-shortcut-bindings" data-enabled={prefs.shortcutsEnabled}>
-                        {bindings.map((binding, index) => {
-                          const editing = active && recording.index === index;
-                          return (
-                            <div key={index} className="pi-shortcut-chip">
-                              <button
-                                type="button"
-                                className={`pi-shortcut-key${editing ? ' pi-shortcut-recording' : ''}`}
-                                title={editing ? '按下组合键，Esc 取消' : '点击修改此快捷键'}
-                                aria-label={`录制${action.label}第 ${index + 1} 个快捷键`}
-                                aria-pressed={editing}
-                                disabled={disabled}
-                                onClick={() => (editing ? cancel() : start(action.id, index))}
-                              >
-                                {editing ? '请按键…' : bindingLabel(binding)}
-                              </button>
-                              <button
-                                type="button"
-                                className="pi-shortcut-delete"
-                                title="清除这个快捷键"
-                                aria-label={`清除${action.label}第 ${index + 1} 个快捷键`}
-                                disabled={disabled}
-                                onClick={() => {
-                                  cancel();
-                                  update(
-                                    action.id,
-                                    bindings.filter((_, i) => index !== i),
-                                  );
-                                }}
-                              >
-                                ×
-                              </button>
-                            </div>
-                          );
-                        })}
-                        {!bindings.length && !active && <span className="pi-shortcut-empty">未设置</span>}
-                        {bindings.length < maxShortcutBindings && (
-                          <button
-                            type="button"
-                            className={`pi-shortcut-add${active && recording.index === bindings.length ? ' pi-shortcut-recording' : ''}`}
-                            title="添加快捷键"
-                            aria-label={`添加${action.label}快捷键`}
-                            disabled={disabled}
-                            onClick={() =>
-                              active && recording.index === bindings.length
-                                ? cancel()
-                                : start(action.id, bindings.length)
-                            }
-                          >
-                            {active && recording.index === bindings.length ? '请按键…' : '+'}
-                          </button>
+                    <button
+                      type="button"
+                      id={'shortcut-' + action.id}
+                      className="shortcut-overview"
+                      aria-expanded={editing}
+                      disabled={locked && !active}
+                      onClick={() => {
+                        cancel();
+                        setEditingRow(editing ? undefined : action.id);
+                        if (more.current) more.current.open = false;
+                      }}
+                    >
+                      <span className="shortcut-name">
+                        {action.label}
+                        <small>{action.hint}</small>
+                      </span>
+                      <span className="shortcut-edit">{editing ? '完成' : '编辑 ↵'}</span>
+                      {!editing && (
+                        <span className="shortcut-overview-keys">
+                          {bindings.length
+                            ? bindings.map((binding) => <kbd key={binding}>{bindingLabel(binding)}</kbd>)
+                            : '未绑定'}
+                        </span>
+                      )}
+                    </button>
+                    {editing && (
+                      <div className="pi-shortcut-controls">
+                        <div className="pi-shortcut-bindings" data-enabled={prefs.shortcutsEnabled}>
+                          {bindings.map((binding, index) => {
+                            const editing = active && recording.index === index;
+                            return (
+                              <div key={index} className="pi-shortcut-chip">
+                                <button
+                                  type="button"
+                                  className={`pi-shortcut-key${editing ? ' pi-shortcut-recording' : ''}`}
+                                  title={editing ? '按下组合键，Esc 取消' : '点击修改此快捷键'}
+                                  aria-label={`录制${action.label}第 ${index + 1} 个快捷键`}
+                                  aria-pressed={editing}
+                                  disabled={disabled}
+                                  onClick={() => (editing ? cancel() : start(action.id, index))}
+                                >
+                                  {editing ? '请按键…' : bindingLabel(binding)}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="pi-shortcut-delete"
+                                  title="清除这个快捷键"
+                                  aria-label={`清除${action.label}第 ${index + 1} 个快捷键`}
+                                  disabled={disabled}
+                                  onClick={() => {
+                                    cancel();
+                                    update(
+                                      action.id,
+                                      bindings.filter((_, i) => index !== i),
+                                    );
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            );
+                          })}
+                          {!bindings.length && !active && <span className="pi-shortcut-empty">未设置</span>}
+                          {bindings.length < maxShortcutBindings && (
+                            <button
+                              type="button"
+                              className={`pi-shortcut-add${active && recording.index === bindings.length ? ' pi-shortcut-recording' : ''}`}
+                              title="添加快捷键"
+                              aria-label={`添加${action.label}快捷键`}
+                              disabled={disabled}
+                              onClick={() =>
+                                active && recording.index === bindings.length
+                                  ? cancel()
+                                  : start(action.id, bindings.length)
+                              }
+                            >
+                              {active && recording.index === bindings.length ? '请按键…' : '+'}
+                            </button>
+                          )}
+                          {custom && (
+                            <button
+                              type="button"
+                              className="pi-shortcut-restore"
+                              disabled={disabled}
+                              aria-label={`恢复${action.label}默认快捷键`}
+                              title="恢复此项默认快捷键"
+                              onClick={() => restore(action.id)}
+                            >
+                              恢复
+                            </button>
+                          )}
+                        </div>
+                        {active && (
+                          <div className="pi-shortcut-instruction">
+                            按 ⌘ / Ctrl + 组合键，Esc 取消{' '}
+                            <button type="button" onClick={cancel}>
+                              取消
+                            </button>
+                          </div>
                         )}
-                        {custom && (
-                          <button
-                            type="button"
-                            className="pi-shortcut-restore"
-                            disabled={disabled}
-                            aria-label={`恢复${action.label}默认快捷键`}
-                            title="恢复此项默认快捷键"
-                            onClick={() => restore(action.id)}
-                          >
-                            恢复
-                          </button>
+                        {notice?.id === action.id && (
+                          <div className="pi-shortcut-notice" role="alert">
+                            {notice.text}
+                          </div>
                         )}
                       </div>
-                      {active && (
-                        <div className="pi-shortcut-instruction">
-                          按 ⌘ / Ctrl + 组合键，Esc 取消{' '}
-                          <button type="button" onClick={cancel}>
-                            取消
-                          </button>
-                        </div>
-                      )}
-                      {notice?.id === action.id && (
-                        <div className="pi-shortcut-notice" role="alert">
-                          {notice.text}
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </div>
                 );
               })}

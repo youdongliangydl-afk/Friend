@@ -1,5 +1,5 @@
 import { safeReadTargetPath, type Message, type View } from '../shared';
-import { isAssistantOwnedSession } from './product-workspace-mode';
+import { ordinaryWorkDisplay, workProject } from './work-preview-model';
 
 export type IssueLocation = { path: string; line?: number; test: boolean };
 type Measurement = { value: number; unit: string; operator: string };
@@ -72,6 +72,8 @@ function localPath(raw: string, workspace: string, message: Message) {
 function diagnostics(output: string, workspace: string, message: Message) {
   const locations: IssueLocation[] = [];
   let regionLocation: IssueLocation | undefined;
+  let ambiguous = false;
+  let assertion: string | undefined;
   let region: Region | undefined, comparison: Comparison | undefined, code: string | undefined;
   function add(raw: unknown, number?: unknown) {
     if (typeof raw !== 'string' || locations.length >= 6) return;
@@ -98,6 +100,11 @@ function diagnostics(output: string, workspace: string, message: Message) {
         const area = regionOf(object);
         const pair = compare(object.expected, object.actual ?? object.received);
         const entry = add(object.file, object.line);
+        if (pair && (comparison || !entry)) ambiguous = true;
+        if (pair) {
+          const metric = [object.assertion, object.metric, object.selector, object.test];
+          if (metric.some(v => v !== undefined)) assertion = JSON.stringify(metric);
+        }
         if (!region && !comparison && (pair || area)) {
           if (area) regionLocation = entry;
           region = area;
@@ -114,8 +121,14 @@ function diagnostics(output: string, workspace: string, message: Message) {
     }
   }
   if (message.file && !locations.length && output) add(message.file);
-  if (!region) comparison ??= comparisonOf(lines);
-  return { locations, code, comparison, region, regionLocation };
+  const printed = comparisonOf(lines);
+  if (!region) comparison ??= printed;
+  const pairs = lines.filter(s => /^(?:expected\b|期望|预期)/i.test(s));
+  if (pairs.length > 1) ambiguous = true;
+  const metric = /^expected ([a-z_ ]+?)\s*:?\s*[<>=]?\d/i.exec(pairs[0] ?? '');
+  if (metric) assertion = JSON.stringify([assertion, metric[1]]);
+  if (comparison && printed && JSON.stringify(comparison) !== JSON.stringify(printed)) ambiguous = true;
+  return { locations, code, comparison, region, regionLocation, ambiguous, assertion };
 }
 function parseRecord(text: string): RecordData | undefined {
   try {
@@ -143,10 +156,9 @@ function statusOf(message: Message, payload: RecordData | undefined, waiting: bo
   return message.exitCode === 0 && (payload?.exitCode === undefined || payload.exitCode === 0) ? 'exited' : 'unknown';
 }
 
-export function workChecks(view: View) {
+export function workChecks(view: View, includeFork = false) {
   const { session, messages } = view;
-  if (session.kind !== 'chat' || isAssistantOwnedSession(session) || session.taskId || session.takeover ||
-      session.projectDiagnosis || session.isChild || session.parentId || session.archived || session.detachedAssignment) return [];
+  if (!(includeFork ? ordinaryWorkDisplay(session) : workProject(session))) return [];
   const recent: Message[] = [];
   for (let i = messages.length - 1; i >= 0 && recent.length < 20; i--) {
     const msg = messages[i];
@@ -165,7 +177,7 @@ export function checkEvidence(view: View, message: Message) {
   const output = payload ? stdout.join('\n') : text;
   const status = statusOf(message, payload ?? envelope, !!message.callId && view.pending.some(p => p.callId === message.callId));
   const problem = status === 'failed' || status === 'timeout';
-  const detail = diagnostics(problem ? output : '', view.session.workspace, message);
+  const detail = diagnostics(problem || status === 'passed' ? output : '', view.session.workspace, message);
   const index = view.messages.indexOf(message);
   let user: Message | undefined;
   for (let i = index - 1; i >= 0; i--) {
@@ -183,9 +195,123 @@ export function checkEvidence(view: View, message: Message) {
     if (next.role === 'tool' && (next.applied || next.tool === 'run_shell' || next.tool === 'run_tests')) changed = true;
   }
   return {
-    ...detail, problem, status, changed, newerRequest, user: user?.text.trim().slice(0, 300),
+    ...detail, output, problem, status, changed, newerRequest, user: user?.text.trim().slice(0, 300),
     truncated: message.truncated || payload?.truncated === true || output.length > logLimit || output.split('\n', 601).length > 600,
     exit: typeof message.exitCode === 'number' ? message.exitCode :
       typeof payload?.exitCode === 'number' ? payload.exitCode : undefined,
   };
+}
+
+export type CheckResult = ReturnType<typeof checkEvidence>;
+
+/** Match a specific test in the pending-effects ledger, never the nearest timestamp. */
+export function pendingCheck(view: View, operation: NonNullable<View['unresolved']>[number]) {
+  if (operation.target !== 'run_tests' || !operation.id) return;
+  const matches = workChecks(view, true).filter(m => m.tool === 'run_tests' && m.testOperationId === operation.id);
+  if (matches.length === 1 && checkEvidence(view, matches[0]).status === 'failed') return matches[0];
+}
+
+// A compact PASS line may provide one actual measurement without repeating the target.
+// Accept only a single, unit-bearing value tied to a validated file and line.
+function passReport(output: string, workspace: string, message: Message) {
+  const matches = output.split(/\r?\n/, 601).map(s => s.trim()).filter(s => /^PASS\s/.test(s));
+  if (matches.length !== 1 || matches[0].length > 1024) return;
+  const match = /^PASS\s+([^\s:]+):(\d{1,6})\s+(?:[\p{L}_ -]+\s+)?(-?\d+(?:\.\d+)?\s*(?:px|ms|s|%|rem|em))$/u.exec(matches[0]);
+  if (!match) return;
+  const path = localPath(match[1], workspace, message);
+  const line = Number(match[2]);
+  const actual = measure(match[3]);
+  if (path && line && actual) return { path, line, actual };
+}
+
+/** Match only one unambiguous target and test definition. Never import the old
+ * target into a new receipt, or infer an actual value from a successful exit. */
+function reading(view: View, row: Message) {
+  if (row.tool !== 'run_tests' || row.priorWorkspace || !row.testManifestHash) return;
+  const evidence = checkEvidence(view, row);
+  if (evidence.truncated || !['passed', 'failed'].includes(evidence.status)) return;
+  const { output, comparison, locations, assertion, region } = evidence;
+  const viewport = region && [region.width, region.height].join('x');
+  const single = locations.length === 1 ? locations[0] : undefined;
+  const reports = output.split(/\r?\n/).filter(s => /^(?:PASS|FAIL)\s/.test(s.trim()));
+  if (reports.length > 1 || (reports.length && reports[0].trim().startsWith('PASS') !== (evidence.status === 'passed'))) return;
+  if (comparison && single?.line) {
+    if (!comparison.actual.unit || evidence.ambiguous) return;
+    return { path: single.path, line: single.line, ...comparison, status: evidence.status, assertion, viewport, row };
+  }
+  if (evidence.status !== 'passed' || comparison || locations.length || evidence.ambiguous) return;
+  const report = passReport(output, view.session.workspace, row);
+  if (report) return { ...report, expected: undefined, status: evidence.status, assertion, viewport, row };
+}
+
+export function retest(view: View, previous: Message, current: Message) {
+  if (!previous.testManifestHash || previous.testManifestHash !== current.testManifestHash) return;
+  const index = view.messages.indexOf(previous), next = view.messages.indexOf(current);
+  if (index < 0 || next <= index || previous.at > current.at) return;
+  const between = view.messages.slice(index + 1, next);
+  if (between.some(m => m.priorWorkspace || ['run_shell', 'run_tests', 'start_job'].includes(m.tool ?? ''))) return;
+  const before = reading(view, previous), after = reading(view, current);
+  if (!before || !after || before.path !== after.path || before.line !== after.line ||
+      before.actual.unit !== after.actual.unit || !before.expected) return;
+  if (before.assertion !== after.assertion ||
+      (before.viewport && after.viewport && before.viewport !== after.viewport) ||
+      between.some(m => m.applied && m.file !== before.path)) return;
+  if (after.expected) {
+    if (before.expected.operator !== after.expected.operator || before.expected.value !== after.expected.value) return;
+  } else {
+    // A short passing line does not repeat the assertion. Require the same
+    // measured value transition in the associated, complete edit receipt.
+    if (after.actual.value !== before.expected.value || !['', '=', '>=', '<=', '≥', '≤'].includes(before.expected.operator)) return;
+    const edits = between.filter(m => m.role === 'tool' && m.applied);
+    const edit = edits[0];
+    if (edits.length !== 1 || !edit || edit.tool !== 'edit' || edit.truncated || edit.error || edit.running ||
+        (edit.outcome && edit.outcome !== 'ok') || !edit.beforeHash || !edit.afterHash || edit.afterHash !== edit.hash) return;
+    const number = (text: string | undefined, value: Measurement) => {
+      const line = text?.split(/\r?\n/, before.line)[before.line - 1];
+      const values = line?.match(/-?\d+(?:\.\d+)?\s*(?:px|ms|s|%|rem|em)(?![a-z])/gi);
+      const reading = values?.length === 1 && measure(values[0]);
+      return !!reading && reading.value === value.value && reading.unit === value.unit;
+    };
+    if (!number(edit.before, before.actual) || !number(edit.after, after.actual)) return;
+  }
+  return { before, after, expected: before.expected };
+}
+
+/** Locate the recorded version, never silently substitute today's file. */
+export function checkedSnapshot(view: View, row: Message) {
+  const evidence = checkEvidence(view, row);
+  if (!workChecks(view, true).includes(row) || evidence.truncated || evidence.ambiguous ||
+      !['passed', 'failed'].includes(evidence.status)) return;
+  const point = evidence.locations.length === 1 ? evidence.locations[0] :
+    evidence.locations.length === 0 && evidence.status === 'passed'
+      ? passReport(evidence.output, view.session.workspace, row) : undefined;
+  if (!point?.line) return;
+  for (let i = view.messages.indexOf(row) - 1; i >= 0; i--) {
+    const m = view.messages[i];
+    if (m.priorWorkspace || m.tool === 'run_shell' || m.tool === 'run_tests' || m.tool === 'start_job') return;
+    if (m.role !== 'tool' || m.file !== point.path || !m.applied) continue;
+    if (!['edit', 'write'].includes(m.tool ?? '') || m.running || m.error || (m.outcome && m.outcome !== 'ok') ||
+        !m.afterHash || m.afterHash !== m.hash || m.truncated || typeof m.after !== 'string' ||
+        m.after.length >= 180_000 || !m.after) return;
+    const lines = m.after.split('\n', 2001);
+    if (lines.length > 2000 || point.line > lines.length || (point.line === lines.length && !lines.at(-1))) return;
+    return { path: point.path, line: point.line, messageId: m.id };
+  }
+}
+
+// Only report a test that followed the last edit in that turn and preceded
+// the next request. The UI labels older receipts as historical.
+export function checkAfterEdit(view: View, last: Message) {
+  if (!ordinaryWorkDisplay(view.session)) return;
+  const index = view.messages.indexOf(last);
+  if (index < 0) return;
+  let run: Message | undefined;
+  for (let i = index + 1; i < view.messages.length; i++) {
+    const m = view.messages[i];
+    if (m.priorWorkspace || m.role === 'user' || m.backgroundStart !== undefined) break;
+    if (m.role !== 'tool') continue;
+    if (m.tool === 'run_tests') run = m;
+    else if (m.tool === 'run_shell' || m.applied) run = undefined;
+  }
+  return run;
 }

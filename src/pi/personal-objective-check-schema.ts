@@ -7,6 +7,12 @@ const reference = Type.Object({
   version: text(240, 'Exact file, input or accepted body version from task_inspect. Never a path or a title.'),
   quote: Type.Optional(text(360, 'Short literal excerpt in the cited version. Omit for a snapshot without readable text.')),
   page: Type.Optional(Type.Integer({ minimum: 1, maximum: 100000, description: 'Page of an inspected excerpt only.' })),
+  subject: Type.Optional(text(40, 'Short user-facing subject of this input. Never include internal task titles or identifiers.')),
+  disposition: Type.Optional(Type.Union([Type.Literal('adopted'), Type.Literal('superseded')], {
+    description: 'Only for a quoted input after the user decided. Indicate how that input relates to the confirmed decision. Omit if unclear.',
+  })),
+  limitationIndex: Type.Optional(Type.Integer({minimum: 1, maximum: 12,
+    description: 'For an input quote supporting a specific limitation instead of the conclusion. 1-based index into limitations.'})),
   key: Type.Optional(text(100, 'Use the same key only for the same measure, period, unit and scope across sources and results.')),
   value: Type.Optional(text(120, 'Exact value in the quoted text. Give key, value and quote together.')),
   aggregate: Type.Optional(Type.Object({

@@ -1,0 +1,97 @@
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type { View } from '../shared';
+import { ContextDetails, contextReadings } from './ContextDetails';
+import './context-usage.css';
+
+function position(trigger: HTMLElement, panel: HTMLElement) {
+  function place() {
+    const anchor = trigger.getBoundingClientRect();
+    const above = anchor.top - 4;
+    const below = innerHeight - anchor.bottom - 4;
+    const available = Math.max(above, below) - 10;
+    panel.style.maxHeight = Math.max(64, available) + 'px';
+    const width = panel.offsetWidth, height = panel.offsetHeight;
+    const left = anchor.left + (anchor.width - width) / 2;
+    panel.style.left = Math.max(10, Math.min(innerWidth - width - 10, left)) + 'px';
+    panel.style.top = Math.max(10, above >= height + 10 || above >= below ? above - height : anchor.bottom + 4) + 'px';
+  }
+  place();
+  const resize = new ResizeObserver(place);
+  resize.observe(trigger);
+  resize.observe(panel);
+  if (trigger.parentElement) resize.observe(trigger.parentElement);
+  window.addEventListener('resize', place);
+  window.addEventListener('scroll', place, true);
+  return () => {
+    resize.disconnect();
+    window.removeEventListener('resize', place);
+    window.removeEventListener('scroll', place, true);
+  };
+}
+
+export function ContextUsage({ view }: { view: Pick<View, 'contextUsage'> }) {
+  const [open, setOpen] = useState(false);
+  const [hint, setHint] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const tooltip = useRef<HTMLDivElement>(null);
+  const id = useId();
+  const { fraction, context, hit } = contextReadings(view.contextUsage);
+
+  useLayoutEffect(() => {
+    const anchor = trigger.current;
+    const popup = open ? panel.current : hint ? tooltip.current : null;
+    if (!anchor || !popup) return;
+    const cleanup = position(anchor, popup);
+    if (open) popup.querySelector('button')?.focus({ preventScroll: true });
+    return cleanup;
+  }, [open, hint]);
+
+  return (
+    <>
+      <button type="button" ref={trigger} className="cu-ring"
+        aria-label={`上下文窗口 ${context}，缓存命中率 ${hit}`} aria-haspopup="dialog"
+        popoverTarget={id} aria-expanded={open} aria-controls={id}
+        onPointerEnter={event => !open && event.pointerType !== 'touch' && setHint(true)} onPointerLeave={() => setHint(false)}
+        onFocus={e => !open && e.currentTarget.matches(':focus-visible') && setHint(true)}
+        onBlur={() => setHint(false)}
+        onKeyDown={event => { if (event.key === 'Escape' && hint) setHint(false); }}>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" strokeWidth="2.2">
+          <circle cx="8" cy="8" r="6" className="cu-base" strokeDasharray={fraction === undefined ? '2 1.2' : undefined} />
+          {!!fraction && <circle cx="8" cy="8" r="6" pathLength="100" stroke="currentColor" strokeLinecap="round"
+            strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 8 8)" />}
+        </svg>
+      </button>
+      {typeof document !== 'undefined' && document.body?.nodeType === 1 && createPortal(
+        <>
+          {hint && !open && (
+            <div className="cu-tip" role="tooltip" ref={tooltip}>
+              <span>上下文窗口</span><span>{context}</span>
+              <span>缓存命中率</span><span>{hit}</span>
+            </div>
+          )}
+          <div id={id} ref={panel} popover="auto" role="dialog" aria-label="上下文详情" className="cu-dialog"
+            onToggle={event => {
+              setHint(false);
+              setOpen(event.currentTarget.matches(':popover-open'));
+            }}
+            onKeyDown={event => {
+              if (event.key !== 'Escape') return;
+              event.stopPropagation();
+              event.preventDefault();
+              event.currentTarget.hidePopover();
+              trigger.current?.focus({ preventScroll: true });
+            }}
+            onBlur={event => {
+              if (event.relatedTarget instanceof Node && event.relatedTarget !== trigger.current &&
+                  !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.hidePopover();
+            }}>
+            {open && <ContextDetails usage={view.contextUsage} />}
+          </div>
+        </>,
+        document.body,
+      )}
+    </>
+  );
+}

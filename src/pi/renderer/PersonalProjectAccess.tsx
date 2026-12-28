@@ -18,7 +18,7 @@ type Change = {
 const explanations = {
   allow: '仅跟进此文件夹今后新建的对话。遇到构建失败，助理可按现有权限检查、修复，并在允许时隔离复验。',
   stop: '停止主动跟进，撤回依赖这份授权的协作。已保存的文件保留。',
-  revoke: '停止此项目的主动跟进和相关协作。正在处理的事项可能中断，已有文件与记录保留。默认文件夹和事项关联需分别调整。',
+  revoke: '停止此项目的主动跟进和相关协作。正在处理的事项可能中断，已有文件与记录保留。已有事项的关联项目保持不变。',
 };
 const labels = { allow: '允许主动跟进', stop: '停止主动跟进', revoke: '撤回项目协作' };
 
@@ -93,7 +93,7 @@ export function PersonalProjectAccess({ owner, snapshot, refresh, close }: {
         </>
       ) : (
         <>
-          <p className="pi-matter-note">输入框可更改新事项的默认文件夹。引用已有事项后，可单独编辑它的资料和关联项目。</p>
+          <p className="pi-matter-note">新事项默认放在「个人助理」项目。需要在其他项目工作时，在主对话点明已授权的项目名称。</p>
           <PersonalAccessSettings key={owner} ownerId={owner} />
           {!folders.size && !note && <p>{grants ? '没有可管理的项目。' : '正在读取项目授权…'}</p>}
           {[...folders].map(path => (

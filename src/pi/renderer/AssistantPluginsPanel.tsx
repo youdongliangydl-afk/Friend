@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import './assistant-plugin-list.css';
+import './settings-navigation.css';
 import type { Session, Snapshot } from '../shared';
 import type { Act } from './Conversation';
 
@@ -55,8 +56,28 @@ export function AssistantPluginsPanel({
       .catch((error) => setWarning(error instanceof Error ? error.message : '无法保存插件设置，请重试。'))
       .finally(() => setSaving(false));
   }
+  if (!plugins.length)
+    return (
+      <section className="pia-plugin-settings" aria-label="助理插件" data-pref-anchor="插件">
+        <h3>尚未安装插件</h3>
+        <div className="settings-plugin-start">
+          <div>
+            让助理按预设步骤完成任务
+            <button className="pi-button" type="button" aria-label="添加技能" onClick={() => manage('Skill')}>
+              ＋ 添加技能
+            </button>
+          </div>
+          <div>
+            连接外部工具或服务
+            <button className="pi-button" type="button" aria-label="添加 MCP" onClick={() => manage('mcp')}>
+              ＋ 添加 MCP
+            </button>
+          </div>
+        </div>
+      </section>
+    );
   return (
-    <section className="pia-plugin-settings" aria-label="助理插件">
+    <section className="pia-plugin-settings" aria-label="助理插件" data-pref-anchor="插件">
       <div className="pia-setting-heading">
         <h3>插件</h3>
       </div>
@@ -181,11 +202,7 @@ export function AssistantPluginsPanel({
             </div>
           );
         })}
-        {!visible.length && (
-          <p className="pia-plugin-empty">
-            {plugins.length ? '没有匹配的插件' : '尚未安装插件，请添加技能或 MCP。'}
-          </p>
-        )}
+        {!visible.length && <p className="pia-plugin-empty">没有匹配的插件</p>}
       </div>
     </section>
   );

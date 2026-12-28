@@ -1,0 +1,30 @@
+.pi-scroll-shell > .pi-jump-latest.wr-return {
+  display: block;
+  align-self: center;
+  flex: none;
+  position: static;
+  transform: none;
+  margin: 6px auto 9px;
+  width: auto;
+  height: auto;
+  min-height: 30px;
+  padding: 4px 14px;
+  border: 1px solid var(--pi-line);
+  color: var(--pi-secondary);
+  background: var(--pi-paper);
+  font-size: 12px;
+  border-radius: 18px;
+  box-shadow: none;
+}
+.pi-scroll-shell > .pi-jump-latest.wr-return:is(:hover, .has-new) {
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+}
+.work-review .wr-effect {
+  margin: 0;
+  padding: 4px 12px 10px;
+  line-height: 1.55;
+  font-size: 13px;
+  color: var(--pi-secondary);
+}
+.work-review[data-daily] .work-review-actions { border-top: 1px solid var(--pi-line); }

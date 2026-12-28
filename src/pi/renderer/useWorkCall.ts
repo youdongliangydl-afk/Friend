@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Session } from '../shared';
+import { adjustmentReview, expiredConsent } from './voice-review';
 import type {
   WorkVoiceEvent,
   WorkVoiceRequest,
@@ -17,8 +18,8 @@ function targetOf({ sessionId, workspace, callId }: WorkVoiceTarget) {
 }
 const forget = (target: WorkVoiceTarget) => void send({ ...targetOf(target), op: 'close' }).catch(() => {});
 
-type Receipt = Notice<'receipt'>;
-type Unconfirmed = Pick<Receipt, 'requestId' | 'turnId'> & { excerpt?: string };
+type Receipt = Notice<'receipt'> & {excerpt?:string};
+type Unconfirmed = Pick<Receipt, 'requestId' | 'turnId' | 'callId'> & { excerpt?: string };
 
 // A receipt can follow the next utterance or the user's dismissal. Only
 // dispatch of an explicitly submitted review, or the first queue receipt
@@ -39,6 +40,11 @@ export function workReceiptTracker() {
       retire();
       turns.set(turnId, { excerpt: text.trim().slice(0, 80) });
       visible = turnId;
+    },
+    revise(requestId:string, text:string) {
+      const owner=requests.get(requestId);
+      const turn=owner && turns.get(owner);
+      if(turn && turn.requestId===requestId && turn.status==='queued') turn.excerpt=text.trim().slice(0,80);
     },
     accept(e: Receipt) {
       const { requestId, turnId, status } = e;
@@ -67,7 +73,7 @@ export function workReceiptTracker() {
       requests.set(requestId, turnId);
       if (status === 'unknown')
         return { visible: visible === turnId, issue: { requestId, turnId, excerpt: turn.excerpt } };
-      if (visible === turnId) return { visible: true };
+      if (visible === turnId) return { visible: true, excerpt:turn.excerpt };
     },
   };
 }
@@ -83,6 +89,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
   const [signal, show] = useState<Notice<'state'>>();
   const [review, update] = useState<Review>();
   const [receipt, acknowledge] = useState<Receipt>();
+  const withdrawn = useRef(new Set<string>());
   const [tracker] = useState(() => ({ current: workReceiptTracker() }));
   // Keep uncertain deliveries independently of the live call banner. Only
   // the original request owns them, even when the next utterance is local.
@@ -105,10 +112,16 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
     return () => clearTimeout(id);
   }, [receipt]);
 
-  function clear() {
+  useLayoutEffect(() => {
+    if (!expiredConsent(consent,session)) return;
+    ask(undefined);
+    tell('本轮任务已结束。已退出本次调整，未收音。原草稿已保留。');
+  }, [session?.status,consent]);
+
+  function clear(keepReceipt=false) {
     active.current = undefined;
     tracker.current = workReceiptTracker();
-    retire();
+    if (!keepReceipt) retire();
     connect(undefined);
     show(undefined);
     update(undefined);
@@ -119,6 +132,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
     clear();
     ask(undefined);
     warn([]);
+    withdrawn.current.clear();
     tell(undefined);
     navigate(undefined);
     if (!sessionId || !workspace) return;
@@ -136,7 +150,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
           if (e.mode === 'transcribing') retire(true);
           else if (['starting', 'muted', 'offline', 'reconnect', 'ending'].includes(e.mode)) retire();
           if (e.mode === 'ended' || e.mode === 'error') {
-            clear();
+            clear(e.mode==='ended' && e.label==='已停止收音');
             if (!['已停止收音', '已挂断', '已放弃口述'].includes(e.label))
               tell([e.label, e.subtitle].filter(Boolean).join(' · '));
           } else show(e);
@@ -147,13 +161,14 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
           retire();
           break;
         case 'receipt': {
+          if (withdrawn.current.has(e.requestId)) return;
           const result = tracker.current.accept(e);
           if (result?.issue) {
-            const issue = result.issue;
-            warn((old) => [...old, issue]);
+            const issue = {...result.issue,callId:e.callId};
+            warn((old) => old.some(i=>i.requestId===issue.requestId)?old:[...old, issue]);
           }
           if (result?.visible) {
-            acknowledge(e.status === 'unknown' ? undefined : e);
+            acknowledge(e.status === 'unknown' ? undefined : {...e,excerpt:result.excerpt});
             update((old) => (old?.turnId === e.turnId ? undefined : old));
           }
           break;
@@ -206,7 +221,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
 
   const disconnected = signal?.mode === 'offline' || signal?.mode === 'reconnect';
   async function start() {
-    if (!consent || !sessionId || !workspace || active.current || (consent === 'locate' && !checkId)) return;
+    if (!consent || expiredConsent(consent,session) || !sessionId || !workspace || active.current || (consent === 'locate' && !checkId)) return;
     ask(undefined);
     tell(undefined);
     retire();
@@ -245,7 +260,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
   }
   async function resolve(submit: boolean) {
     const c = active.current;
-    if (!c || !review || disconnected || lock.current || (submit && !review.text.trim())) return;
+    if (!c || !review || disconnected || lock.current || (submit && adjustmentReview(review.text).blocked)) return;
     lock.current = true;
     post(true);
     tell(undefined);
@@ -270,6 +285,30 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
       }
     }
   }
+  async function recheck(owner:Unconfirmed) {
+    if (!sessionId || !workspace) return 'unknown' as const;
+    const {callId,requestId,turnId}=owner;
+    try {
+      const status=await send({op:'recheck',callId,requestId,turnId,sessionId,workspace});
+      return status || 'unknown';
+    } catch { return 'unknown' as const; }
+  }
+  // One-shot adjustment ends capture before the queue can acknowledge.
+  // Re-read only its own handle, never infer success from a disappearing row.
+  useEffect(()=>{
+    if (call || !receipt || receipt.status!=='queued') return;
+    let live=true;
+    let timer:number;
+    const read=async()=>{
+      const status=await recheck(receipt);
+      if (!live || withdrawn.current.has(receipt.requestId)) return;
+      if (status==='queued') {timer=window.setTimeout(read,2500);return}
+      acknowledge(old=>old===receipt && status==='received'?{...old,status}:old===receipt?undefined:old);
+      if (status==='unknown') warn(old=>old.some(i=>i.requestId===receipt.requestId)?old:[...old,receipt]);
+    };
+    timer=window.setTimeout(read,750);
+    return ()=>{live=false;window.clearTimeout(timer)};
+  },[call,receipt,sessionId,workspace]);
   if (!session) return;
   return {
     session,
@@ -278,6 +317,18 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
     signal,
     receipt,
     unconfirmed,
+    recheck,
+    revised:(requestId:string,text:string)=>{
+      tracker.current.revise(requestId,text);
+      const excerpt=text.trim().slice(0,80);
+      acknowledge(old=>old?.requestId===requestId?{...old,excerpt}:old);
+      warn(old=>old.map(i=>i.requestId===requestId?{...i,excerpt}:i));
+    },
+    withdraw: (requestId:string) => {
+      withdrawn.current.add(requestId);
+      acknowledge(old=>old?.requestId===requestId?undefined:old);
+      warn(old=>old.filter(item=>item.requestId!==requestId));
+    },
     dismissIssue: (issue: Unconfirmed) => warn((old) => old.filter((item) => item !== issue)),
     locate,
     checkId,

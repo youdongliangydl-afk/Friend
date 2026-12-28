@@ -1,9 +1,10 @@
 import { useLayoutEffect, useRef } from 'react';
+import { voiceTableHeader, voiceTableTotal } from './voice-table';
 import type { DeliveryContent, DeliveryDocument } from '../delivery-view-contract';
-import type { SourceFocus, SourceHit, SourceRow } from '../delivery-source';
+import type { SourceHit, SourceRow } from '../delivery-source';
 import { Icon } from '../../renderer/Icons';
 import { columnName, priorDocument, sourceLocation, type Target } from './delivery-reader';
-import { LinkedNumbers } from './DeliveryNumbers';
+import { PDF_VERIFICATION_MAX_PAGES } from '../verification-receipt';
 
 const rowsPerPage = 36;
 export interface Position {
@@ -37,6 +38,7 @@ export function DeliveryPageControls({ doc, at, move }: {
 }) {
   const sheets = [...new Set(doc.rows.map(r => r.sheet).filter((sheet): sheet is string => !!sheet))];
   const count = doc.pageCount ?? Math.ceil(doc.rows.filter(row => row.sheet === at.sheet).length / rowsPerPage);
+  const limit = doc.pageCount ? Math.min(count, PDF_VERIFICATION_MAX_PAGES) : count;
   const turn = (page: number) => move({ index: at.index, sheet: at.sheet, page });
   if (!sheets.length && count <= 1 && !doc.pageCount) return null;
   return (
@@ -46,6 +48,7 @@ export function DeliveryPageControls({ doc, at, move }: {
           {sheets.map(sheet => <option key={sheet} value={sheet}>{sheet}</option>)}
         </select>
       )}
+      {limit < count && <small>仅预览前 {limit} 页</small>}
       {(count > 1 || doc.pageCount !== undefined) && (
         <div>
           <button type="button" aria-label="上一页" disabled={at.page <= 1} onClick={() => turn(at.page - 1)}>
@@ -53,13 +56,13 @@ export function DeliveryPageControls({ doc, at, move }: {
           </button>
           <select aria-label={doc.pageCount ? 'PDF 页码' : '行范围'} data-page-number={at.page}
             value={at.page} onChange={e => turn(Number(e.target.value))}>
-            {Array.from({ length: count }, (_, i) => (
+            {Array.from({ length: limit }, (_, i) => (
               <option key={i} value={i + 1}>
                 {doc.pageCount ? '第 ' + (i + 1) + ' 页' : '第 ' + (i + 1) + ' 组'} / {count}
               </option>
             ))}
           </select>
-          <button type="button" aria-label="下一页" disabled={at.page >= count} onClick={() => turn(at.page + 1)}>
+          <button type="button" aria-label="下一页" disabled={at.page >= limit} onClick={() => turn(at.page + 1)}>
             <Icon name="forward" size={14} />
           </button>
         </div>
@@ -90,24 +93,26 @@ export function sourceTable(doc: DeliveryDocument, at: Position) {
     rowsOnPage(doc, at).some(row => row.cells.length > 1));
 }
 
-function PreviewRows({ rows, doc, at, move, inspect, changes, originalRows }: {
+function PreviewRows({ rows, doc, at, move, changes, originalRows }: {
   rows: SourceRow[]; doc: DeliveryDocument; at: Position; changes?: Set<string>;
   originalRows?: boolean;
-  move?: (next: Position) => void; inspect?: (number: string, focus: SourceFocus) => void;
+  move?: (next: Position) => void;
 }) {
   const table = !doc.pageCount && (!!at.sheet || /\.(?:csv|tsv|xlsx)$/i.test(doc.path) || rows.some(r => r.cells.length > 1));
-  const columns = rows.reduce((max, row) => Math.max(max, row.cells.length), 1);
+  const total = originalRows && table && doc.complete && doc.role==='source' ? voiceTableTotal(doc.rows,at.sheet) : undefined;
+  const heading = total && voiceTableHeader(doc.rows,at.sheet);
+  const columns = rows.reduce((max, row) => Math.max(max, row.cells.length), total?.cells.length || 1);
   if (!rows.length || !rows.some(r => r.cells.some(cell => cell.trim()))) {
     return <p className="fr-empty">{doc.pageCount ? '本页没有可提取的文字。请打开原件查看，未进行 OCR。' : '没有可预览的行。'}</p>;
   }
   return (
     <table className={table ? 'fr-grid' : 'fr-lines'} aria-label={doc.path}>
       {table && <thead>
-        <tr><th scope="col">{originalRows ? '原行号' : '行'}</th>{Array.from({ length: columns }, (_, i) =>
-          <th key={i} scope="col">{rows[0].fields?.[i] || columnName(i + 1)}</th>)}</tr>
+        <tr data-row-number={heading?.row}><th scope="col">{heading?.row ?? (originalRows ? '原行号' : '行')}</th>{Array.from({ length: columns }, (_, i) =>
+          <th key={i} scope="col">{heading?.cells[i] || rows[0].fields?.[i] || columnName(i + 1)}</th>)}</tr>
       </thead>}
       <tbody>
-        {rows.map((row, index) => (
+        {rows.map((row, index) => row === total || row === heading ? null : (
           <tr key={index} data-row-number={row.row} data-record-number={row.record} aria-selected={at.row === row.row && at.record === row.record}>
             <th scope="row">{move && !doc.pageCount ? (
               <button type="button" aria-label={'选择' + sourceLocation(row)} title={sourceLocation(row)} aria-pressed={at.row === row.row && at.record === row.record}
@@ -116,23 +121,26 @@ function PreviewRows({ rows, doc, at, move, inspect, changes, originalRows }: {
             {row.cells.map((cell, i) => (
               <td key={i} data-cell-changed={changes?.has(index + ':' + i) || undefined}
                 data-selected={at.row === row.row && at.record === row.record && at.columns?.includes(i + 1)}>
-                {!inspect || doc.role === 'source' || !/\d/.test(cell) || /^\s*=/.test(cell) ? cell :
-                  <LinkedNumbers text={cell} inspect={number => inspect(number, {
-                    version: doc.version, path: doc.path, row: row.row, record: row.record, column: i + 1, sheet: row.sheet, page: row.page,
-                  })} />}
+                {cell}
               </td>
             ))}
           </tr>
         ))}
       </tbody>
+      {total && <tfoot className="pv-source-total">
+        <tr data-row-number={total.row} data-record-number={total.record} aria-selected={at.row===total.row && at.record===total.record}>
+          <th scope="row">{total.row}</th>
+          {total.cells.map((cell,i)=><td key={i} data-selected={at.row===total.row && at.record===total.record && at.columns?.includes(i+1)}>{cell}</td>)}
+        </tr>
+      </tfoot>}
     </table>
   );
 }
 
-export function DeliveryDocumentPage({ doc, at, move, inspect, previous, sourceToolbar }: {
+export function DeliveryDocumentPage({ doc, at, move, previous, sourceToolbar }: {
   doc: DeliveryDocument; at: Position; move: (next: Position) => void;
   sourceToolbar?: boolean;
-  inspect: (number: string, focus: SourceFocus) => void; previous?: DeliveryContent;
+  previous?: DeliveryContent;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const old = previous && priorDocument(previous, doc);
@@ -152,7 +160,7 @@ export function DeliveryDocumentPage({ doc, at, move, inspect, previous, sourceT
           <span>{doc.pageCount ? '第 ' + at.page + ' 页 · 提取文字' : at.sheet || '按原始行号显示'}</span>
         </header>}
         <div className="fr-table-scroll" tabIndex={0}>
-          <PreviewRows rows={rows} changes={changes} doc={doc} at={at} move={move} inspect={inspect} originalRows={sourceToolbar} />
+          <PreviewRows rows={rows} changes={changes} doc={doc} at={at} move={move} originalRows={sourceToolbar} />
         </div>
       </div>
       {old && (

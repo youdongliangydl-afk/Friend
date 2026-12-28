@@ -1,0 +1,37 @@
+.pref-nav .settings-navigation-rows {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--pi-secondary) 48%, transparent) transparent;
+  padding-bottom: 40px;
+  overscroll-behavior: contain;
+}
+.pref-results .settings-mac-choice { white-space: nowrap; margin-inline-start: auto; }
+.pref-results .pref-result:has(.settings-mac-choice) { gap: 4px; flex-wrap: wrap; }
+.pref-results .pref-result:has(.settings-mac-choice)[aria-selected=true] {
+  color: var(--pi-brand);
+  background: var(--pi-accent);
+}
+.pia-plugin-settings .settings-plugin-start {
+  padding: 0 14px;
+  border-radius: 13px;
+  margin-top: 14px;
+  background: var(--pi-surface);
+}
+.settings-plugin-start > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px 0;
+}
+.settings-plugin-start > div + div { border-top: 1px solid var(--pi-line); }
+.pia-plugin-settings .pia-plugin-status { white-space: nowrap; }
+.pia-plugin-settings .pia-plugin-status select { width: auto; max-width: 80%; }
+.pref-row .compression-explainer p,
+.pref-row .compression-explainer details {
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  margin-top: 5px;
+}
+.compression-explainer summary { cursor: pointer; }

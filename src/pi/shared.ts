@@ -32,7 +32,17 @@ export interface SearchAttempt {
 export type TaskReference =
   | { kind: 'task'; id: string; title: string; file?: { sessionId: string; path: string; version: string } }
   | { kind: 'matter'; id: string; title: string; count: number };
+export interface PlanDocument {
+  id: string;
+  title: string;
+  summary: string;
+  stepCount: number;
+  markdown: string;
+  hash: string;
+  stored: boolean;
+}
 export interface Message {
+  planDocument?: PlanDocument;
   widget?: import('./widget').WidgetSpec;
   widgetReview?: import('./widget').WidgetReviewResult;
   replyTo?: MessageQuote;
@@ -81,6 +91,9 @@ export interface Message {
   priorWorkspace?: boolean;
   projectChange?: ProjectChangeReceipt;
   projectTestVersion?: string;
+  /** Host receipt identity and approved project test manifest, never parsed from stdout. */
+  testOperationId?: string;
+  testManifestHash?: string;
   /** Terminal command metadata from run_shell started and completed messages. */
   command?: string;
   cwd?: string;
@@ -115,6 +128,7 @@ export function safeReadTargetPath(value: unknown): value is string {
 }
 
 export interface Pending {
+  planDocument?: PlanDocument;
   recommendedOption?: string;
   automaticAnswerAllowed?: boolean;
   questionDeadline?: number;
@@ -168,6 +182,8 @@ export interface Session {
   goal?: SessionGoal;
   quota?: { resetAt: number; queuedAt: number; state: 'waiting' | 'confirm' | 'blocked'; reason?: string; token?: string };
   advisorProfileId?: string;
+  advisorThinkingChoice?: string;
+  advisorStale?: boolean;
   agent?: AgentProfile;
   thinkingChoice?: string;
   isChild?: boolean;
@@ -201,11 +217,15 @@ export interface Session {
   error?: string;
   taskId?: string;
   takeover?: boolean;
+  /** Public only after a live check of the explicitly reclaimed Work fork. */
+  reclaimedFork?: true;
   /** A former assignment root whose internal descendants remain private. */
   detachedAssignment?: true;
   /** Retained history of a withdrawn assignment after the assistant has been reset. */
   privateAssignmentHistory?: true;
   parentId?: string;
+  /** Last copied transcript entry in a side chat, not a live parent pointer. */
+  sideHistoryEnd?: string;
   draft?: string;
   draftRevision?: number;
   draftEditId?: string;
@@ -247,6 +267,8 @@ export interface DraftSnapshot {
   missing: number;
 }
 export interface QueueItem {
+  /** A revision-bound worker rejection. A crash or missing receipt alone never sets this. */
+  unconsumed?: true;
   /** Absent on legacy rows. Independent of tool approval generations. */
   revision?: number;
   replyTo?: MessageQuote;
@@ -294,6 +316,11 @@ export interface View {
     images?: { count: number; bytes: number };
     compaction?: CompactionInfo;
   };
+  /** Last completed chat request and cache counters with provider evidence on this branch. */
+  contextUsage?: {
+    window?: { tokens: number; limit: number; parts?: import('./context-usage').ContextParts };
+    cache?: { read: number; input: number; samples: number; missing: number };
+  };
   metrics?: SessionMetrics;
   session: Session;
   messages: Message[];
@@ -330,6 +357,16 @@ export interface SessionMetrics {
   /** Denominator and numerator, including Pi usage entries outside the visible branch. */
   inputTotal?: number;
   cacheReadTotal?: number;
+  /** Non-overlapping Pi usage categories, across the same entries as total. */
+  uncachedTotal?: number;
+  cacheWriteTotal?: number;
+  outputTotal?: number;
+  /** Completed main steps and top-level calls on the selected branch, in milliseconds. */
+  modelMs?: number;
+  toolMs?: number;
+  firstOutputAverageMs?: number;
+  /** Latest user input or goal continuation to its final response, including tool and wait time. */
+  turnMs?: number;
   /** Aggregate output tokens per second over valid completed decode timing. */
   tokensPerSecond?: number;
   latest?: {
@@ -399,6 +436,7 @@ export interface ToolActivity {
   failed: number;
 }
 export interface Task {
+  handoff?: import('./adoption').Handoff;
   /** Desktop-only, process-local authority for exactly one running assignment. */
   pauseTicket?: string;
   pausePending?: true;
@@ -514,6 +552,8 @@ export interface Snapshot {
   quitWaiting?: true;
   matters?: MatterRecord[];
   continuity?: import('./personal-continuity-contract').PersonalContinuityView[];
+  freefallSession?: import('./doro-mac-types').FreefallSession;
+  computerPaused?: true;
   freefallActivity?: import('./doro-mac-types').FreefallActivity;
   personalRevisions?: import('./personal-continuity-contract').PersonalRevisionView[];
   chatSchedules?: ChatScheduleView[];
@@ -530,8 +570,9 @@ export type Action =
   | { type: 'waitQuestion'; id: string; requestId: string }
   | ChatScheduleAction
   | { type: 'cancelQuit' }
+  | { type: 'newCapabilitySession' }
   | { type: 'new'; workspace?: string; choose?: boolean; title?: string; agentId?: string; fromWork?: true }
-  | { type: 'sessionRole'; id: string; agentId: string }
+  | { type: 'sessionRole'; id: string; agentId: string | null }
   | { type: 'agentProfile'; op: 'save'; agent: AgentProfile }
   | { type: 'agentProfile'; op: 'remove' | 'reset'; id: string }
   | { type: 'handoff'; id: string; op: 'prepare'; focus?: string }
@@ -567,12 +608,11 @@ export type Action =
       };
     }
   | { type: 'thinking'; id: string; profileId: string; choice: string }
-  | { type: 'advisor'; id: string; profileId: string }
+  | { type: 'advisor'; id: string; profileId: string; choice?: string }
   | { type: 'react'; id: string; messageId: string; emoji: string }
   | GoalAction
-  | { type: 'adopt'; id: string; goal: string }
+  | { type: 'adopt'; id: string; goal: string; permissions?: import('./adoption').HandoffPermission[] }
   | { type: 'workExecution'; op: 'exclude' | 'revokeProject'; link: import('./personal-board-contract').WorkExecutionLink }
-  | { type: 'assignmentProject'; id: string; clear?: boolean }
   | {
       type: 'assignmentModel';
       id: string;
@@ -660,6 +700,8 @@ export type Action =
       op: 'installSkill' | 'removeSkill' | 'saveMcp' | 'testMcp';
       value?: string;
     }
+  | { type: 'resource'; op: 'previewMcp'; value: string; replace: boolean }
+  | { type: 'resource'; op: 'applyMcp'; value: string; reviewId: string; confirmReplace?: boolean }
   | { type: 'rewind'; id: string; messageId: string }
   | { type: 'retry'; id: string; messageId: string }
   | { type: 'retryWithoutImages'; id: string; messageId: string }
@@ -740,7 +782,7 @@ export interface Bridge {
   assistantWork<R extends import('./assistant-work-access').AssistantWorkRequest>(
     request: R,
   ): Promise<import('./assistant-work-access').AssistantWorkResultMap[R['op']]>;
-  deliveryView(input: import('./delivery-view-contract').DeliveryRef & {preview?:{version:string;page:number}}): Promise<import('./delivery-view-contract').DeliveryView>;
+  deliveryView(input: import('./delivery-view-contract').DeliveryRef & {preview?:{version:string;page:number}; summaryOnly?: boolean}): Promise<import('./delivery-view-contract').DeliveryView>;
   reworkDelivery(input: import('./delivery-view-contract').DeliveryReworkInput): Promise<void>;
   waitResult(input: import('./wait-view').WaitResultInput): Promise<import('./wait-view').WaitPeek>;
   restoreDraft(id: string, request: DraftRestoreRequest, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
@@ -763,7 +805,7 @@ export interface Bridge {
   secretary(arg: import('./secretary-types').InboxRequest):Promise<import('./secretary-types').InboxView>;
   doroMac(arg: import('./doro-mac-types').MacSettingAction): Promise<import('./doro-mac-types').MacState>;
   showMicrophonePrivacy(): Promise<void>;
-  workVoice(request: import('./work-voice-contract').WorkVoiceRequest): Promise<void>;
+  workVoice(request: import('./work-voice-contract').WorkVoiceRequest): Promise<void | import('./work-voice-contract').WorkVoiceStatus>;
   workVoiceEvent(cb: (event: import('./work-voice-contract').WorkVoiceEvent) => void): () => void;
   personalVoice(request: import('./personal-voice-contract').VoiceActionRequest): Promise<import('./personal-voice-contract').VoiceControlsResult>;
   voiceEvent(cb: (event: import('./personal-voice-contract').VoiceSignal)=>void):()=>void;
@@ -830,6 +872,7 @@ export interface Bridge {
     models?: string[];
     text?: string;
     mcp?: McpServerStatus[];
+    review?: import('../mcp/types').McpReview;
   }>;
   openSession(cb: (id: string) => void): () => void;
   navigate(cb: (target: 'assistant' | 'settings') => void): () => void;

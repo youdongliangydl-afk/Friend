@@ -174,11 +174,28 @@ export function resetAgentProfile(settings: Settings, id: string): AgentProfile[
   );
 }
 
+const builtinSummary: Record<string, [string, string]> = {
+  explore: ['探索', '查找并比对资料，区分事实、推断和待确认事项。'],
+  worker: ['执行', '按要求完成任务，交付结果并说明改动。'],
+  verifier: ['核验', '按验收条件检查证据，指出未通过或无法验证的部分。'],
+};
+
+export function describeAgent(agent: AgentProfile) {
+  const original = defaults.find((entry) => entry.id === agent.id);
+  const summary = original && builtinSummary[agent.id];
+  const standard = original?.prompt === agent.prompt;
+  return {
+    name: original?.name === agent.name && summary ? summary[0] : agent.name,
+    subtitle: original?.name === agent.name && summary ? original.name : '',
+    description: standard && summary ? summary[1] : agent.prompt.replace(/\s+/g, ' ').slice(0, 120),
+  };
+}
+
 export function agentFields(settings: Pick<Settings, 'agents'>) {
   return getAgentProfiles(settings).map((agent) => ({
     section: 'Agents' as const,
     label: agent.name,
     anchor: `agent-${agent.id}`,
-    terms: 'Agent 模板 智能体 ' + agent.name,
+    terms: 'Agent 模板 智能体 ' + agent.name + ' ' + describeAgent(agent).name,
   }));
 }

@@ -1,0 +1,113 @@
+/* Only native cards are affected. Preserve the outer chat and its reading anchor. */
+.pi-generated-ui[data-generated-ui="table"] {
+  padding: 13px 15px 11px;
+}
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 15px;
+}
+.pi-generated-heading small { color: var(--pi-muted); font-size: 12px; }
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-heading p {
+  flex: 1 1 208px;
+  margin: 0;
+  font-size: 12px;
+  text-align: end;
+}
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-toolbar { margin: 10px 0 8px; }
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-table-scroll {
+  max-height: clamp(136px, 29vh, 298px);
+  border: none;
+}
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-table td { padding-block: 4px; }
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-table th { padding-block: 1px; }
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-selection { padding-top: 6px; align-items: center; }
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-summary,
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-totals,
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-totals > div {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+}
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-totals > div { gap: 4px; }
+.pi-generated-ui[data-generated-ui="table"] .pi-generated-actions { margin-top: 6px; padding-top: 6px; }
+.pi-card-conclusion, .pi-card-omitted, .pi-card-edit-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+.pi-card-conclusion button, .pi-card-omitted button, .pi-card-edit-heading > span {
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--pi-surface);
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-card-conclusion button, .pi-card-omitted button, .pi-card-edit-heading small { margin-inline-start: auto; }
+.pi-card-omitted { color: var(--pi-warning); font-size: 12px; }
+.pi-generated-ui .pi-card-omitted button { color: var(--gui-blue); white-space: normal; }
+.pi-card-edit-heading { margin-top: 0; }
+.pi-card-edit-heading small { color: var(--pi-muted); font-size: 12px; }
+.pi-generated-ui .pi-generated-editor {
+  max-height: none;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.pi-generated-editor td input {
+  width: 108px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  text-align: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.pi-generated-editor .is-number input { width: 80px; }
+.pi-generated-table td[data-modified="true"] {
+  background: var(--gui-blue-wash);
+  color: var(--gui-blue);
+}
+.pi-generated-table td[data-modified="true"] small {
+  margin-inline-start: 8px;
+  font-size: 11px;
+}
+.pi-generated-table td[data-modified="true"] input:not([aria-invalid="true"]) {
+  color: var(--gui-blue);
+  border-color: var(--gui-blue);
+  font-weight: 600;
+}
+.pi-generated-ui .pi-generated-chart-heading { flex-wrap: wrap; }
+.pi-generated-chart-heading label { max-width: 100%; }
+.pi-generated-ui .pi-generated-line-scroll svg { height: 210px; }
+.pi-generated-ui .pi-generated-line-point:focus-visible { outline: none; }
+.pi-generated-point-ring { stroke: transparent; fill: none; stroke-width: 1.6; }
+.pi-generated-line-point[data-excluded] .pi-generated-point-ring { stroke: var(--pi-warning); }
+.pi-generated-line-point:focus-visible .pi-generated-point-ring { stroke: var(--pi-ink); stroke-width: 2.4; }
+.pi-generated-line-point .pi-generated-point-number { fill: var(--gui-blue); font-weight: 600; }
+.pi-generated-line-point[data-excluded] .pi-generated-point-number { fill: var(--pi-warning); }
+.pi-generated-ui .pi-generated-result .pi-generated-formula { font: inherit; }
+.pi-generated-ui .pi-generated-validation button {
+  border: 1px solid var(--pi-line);
+  margin: 4px 0 0;
+  padding: 4px 12px;
+  color: var(--pi-ink);
+}
+.pi-generated-validation span, .pi-generated-validation strong { display: block; }
+.pi-generated-validation span, .pi-card-estimate { color: var(--pi-secondary); font-size: 12px; }
+.pi-generated-ui .pi-generated-calculator { gap: 9px; }
+.pi-card-amount-label, .pi-card-initial { color: var(--pi-secondary); font-size: 12px; }
+.pi-card-initial { display: inline-flex; margin-inline-start: 8px; font-weight: 400; }
+@container (max-width: 475px) {
+  .pi-generated-ui[data-generated-ui="table"] .pi-generated-heading p { flex-basis: 100%; text-align: start; }
+  .pi-generated-ui .pi-generated-line-scroll svg { height: 190px; }
+}

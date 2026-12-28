@@ -631,7 +631,8 @@ export class PersonalBoardService {
         excluded.has(task.sessionId) ||
         session.archived ||
         session.isChild ||
-        session.parentId ||
+        (session.parentId && !task.handoff?.branch) ||
+        (task.handoff && this.host.canReadAssignment?.(task.id, session.id) !== true) ||
         session.delegationRoot ||
         task.projectParticipation?.withdrawn ||
         (task.projectParticipation && task.projectParticipation.ownerId !== snapshot.assistantId) ||
@@ -816,11 +817,14 @@ export class PersonalBoardService {
           current.excluded.length ? '本版不含 ' + current.excluded.join('、') : '',
           current.priority.length ? '优先交付 ' + current.priority.join('、') : '',
         ].filter(Boolean).join(' · ') : undefined;
+      const handoff = group.executions.length === 1 && group.allTaskCount === 1 &&
+        tasks.get(group.executions[0].value.taskId)?.handoff;
       const built: BuiltMatter = {
         deliveries,
         item: {
           id: group.id,
           title: group.title,
+          ...(handoff && { handoff }),
           ...(scopeSummary && { scopeSummary }),
           phase: state.phase,
           statusLabel: state.statusLabel,

@@ -94,7 +94,7 @@ export function FilePreview({
   useLayoutEffect(() => {
     if (!issueLine || spot || !source || !Number.isSafeInteger(issueLine) || !raw.current) return;
     const mark = raw.current.querySelector<HTMLElement>(`.pi-code-line[data-n="${issueLine}"]`);
-    setLocationHint(mark ? `检查记录指向第 ${issueLine} 行 · 当前磁盘内容` : `当前文件无法定位第 ${issueLine} 行`);
+    setLocationHint(mark ? `检查记录指向第 ${issueLine} 行 · ${version ? '本次编辑快照' : '当前磁盘内容'}` : `当前文件无法定位第 ${issueLine} 行`);
     if (!mark) return;
     mark.classList.add('work-issue-line');
     const frame = requestAnimationFrame(() => mark.scrollIntoView({ block: 'center' }));
@@ -102,7 +102,7 @@ export function FilePreview({
       cancelAnimationFrame(frame);
       mark.classList.remove('work-issue-line');
     };
-  }, [text, issueLine, source, spot]);
+  }, [text, issueLine, source, spot, version]);
   const [notice, tell] = useState('');
   const rich = /\.(?:md|markdown|mdown)$/i.test(path) && text.length <= 180000;
   useEffect(() => {

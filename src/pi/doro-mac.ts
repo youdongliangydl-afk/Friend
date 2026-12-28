@@ -112,8 +112,9 @@ export class DoroMac {
     private application = runMacApp,
     triggerHost?: TriggerHost,
     private changed?: (owner: string) => void,
+    private identity?: (owner: string) => string | undefined,
   ) {
-    this.freefall = new FreefallConsent(now, owner => this.changed?.(owner));
+    this.freefall = new FreefallConsent(now, owner => this.changed?.(owner), identity);
     if (triggerHost) this.triggers = new DoroTriggers(db, triggerHost);
     this.db.exec('CREATE TABLE IF NOT EXISTS doro_mac(owner TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT');
     this.db.exec(`CREATE TABLE IF NOT EXISTS mac_foreground_activity(
@@ -402,7 +403,8 @@ export class DoroMac {
     }
   }
   releaseRequest(request: string, issue?: ForegroundIssue) {
-    this.freefall.end(request);
+    if (issue && this.freefall.owns(request)) this.freefall.end();
+    else this.freefall.end(request);
     this.releaseDevices(request, issue);
   }
   private releaseDevices(request: string, issue?: ForegroundIssue) {
@@ -477,6 +479,7 @@ export class DoroMac {
       !this.allowed(a.ownerId) ||
       ![
         'read',
+        'freefallRevoke',
         'freefallAllow',
         'freefallStop',
         'freefallDismiss',
@@ -496,6 +499,12 @@ export class DoroMac {
       throw Error('请重新打开个人助理设置。');
     const owner = a.ownerId;
     const state = this.get(owner);
+    if (a.action === 'freefallRevoke') {
+      this.freefall.revoke(owner, a.token ?? '');
+      return { ...state, accessibility: false, screenCapture: false };
+    }
+    if (a.allowSimilar !== undefined && (a.action !== 'freefallAllow' || typeof a.allowSimilar !== 'boolean'))
+      throw Error('请核对本次操作范围。');
     if (a.action === 'freefallRecheck') {
       if (state.paused || !state.policy.foreground || state.policy.control !== 'interact') throw Error('电脑操作权限已变化。');
       await this.freefall.recheck(owner, a.token ?? '', async (target, bundleId, signal) => {
@@ -515,7 +524,7 @@ export class DoroMac {
       return { ...state, accessibility: false, screenCapture: false };
     }
     if (a.action === 'freefallStop' || a.action === 'freefallAllow' || a.action === 'freefallDismiss') {
-      this.freefall.answer(owner, a.token ?? '', a.action);
+      this.freefall.answer(owner, a.token ?? '', a.action, a.allowSimilar);
       // A stop never relaunches a native helper or changes voice settings.
       return { ...state, accessibility: false, screenCapture: false };
     }
@@ -565,9 +574,11 @@ export class DoroMac {
       }
       state.policy = next;
       if (next.control !== 'interact') state.sharedDesktop = false;
+      const wasPaused = state.paused;
       state.paused = a.action === 'halt' || (state.paused && Object.keys(a.patch ?? {}).length > 0);
       this.put(owner, state);
       if (state.paused) this.cancelBrief();
+      if (wasPaused !== state.paused) this.changed?.(owner);
     }
     const status = await this.ax(
       a.action === 'screenAccess' || a.action === 'access' || a.action === 'inputAccess' ? a.action : 'status',
@@ -589,6 +600,8 @@ export class DoroMac {
       this.revision++;
       this.pollAt = 0;
     }
+    if (!freefallStatus(status) || status.accessibility !== true || status.inputMonitoring !== true || status.inputPosting !== true)
+      this.freefall.invalidate(owner);
     const folder = this.folder.state(owner);
     const foregroundActivity = this.foregroundActivity(owner);
     const bridge = status.authenticatedBridge as { helperId?: unknown } | undefined;
@@ -601,6 +614,7 @@ export class DoroMac {
       triggers: this.triggerViews(owner),
       chatSignals: this.chatSignals(owner),
       freefallReady: freefallStatus(status),
+      freefallSession: this.freefall.session(owner),
       virtualPointer: status.virtualPointer === true,
       accessibility: status.accessibility === true,
       inputMonitoring: status.inputMonitoring === true,
@@ -675,7 +689,11 @@ export class DoroMac {
     signal: AbortSignal, valid: () => boolean, binding: { matterId?: string; taskId?: string }, entryId: string,
   ) {
     if (!entryId || this.freefall.pending(request) || this.freefall.stopped(request)) throw Error('本轮电脑操作已停止，请先核实结果，不要重复。');
-    allowedDesktopAction(text, name, args);
+    try { allowedDesktopAction(text, name, args); }
+    catch (error) {
+      if (valid() && this.allowed(owner)) this.freefall.invalidate(owner);
+      throw error;
+    }
     const state = this.get(owner);
     if (!valid() || !this.allowed(owner) || state.paused || state.policy.control === 'off')
       throw Error('电脑操作未授权或已暂停，请本人检查设置。');
@@ -694,7 +712,8 @@ export class DoroMac {
     if (!enabled) return this.call(owner, request, name, args, signal, valid, false, binding);
 
     const epoch = this.revision;
-    const current = () => epoch === this.revision && valid() && this.allowed(owner);
+    const identity = this.identity?.(owner);
+    const current = () => epoch === this.revision && valid() && this.allowed(owner) && this.identity?.(owner) === identity;
     if (this.foregroundActivity(owner, request)?.state === 'blocked' && !this.freefall.view(owner)?.rechecked)
       throw Error('上次投递结果待核对，已停止本次操作。请勿重放。');
     const existing = this.freefall.view(owner);
@@ -712,29 +731,35 @@ export class DoroMac {
     let app = existing?.app;
     let target: { pid: number; window: string; title?: string } | undefined;
     if (!existing) {
-      const status = await this.ax('status', {}, signal);
-      if (current() && freefallStatus(status) && (status.accessibility === false || status.inputPosting === false || status.inputMonitoring === false))
-        this.freefall.preflightPrivacy(owner, request, entryId, bundle, bundle, voice);
-      requireFreefall(status);
-      if (!current()) throw Error('授权已变化，操作已停止。');
-      const apps = await this.ax('apps', { query: bundle }, signal);
-      const matches = Array.isArray(apps.apps) ? apps.apps.filter(item => item.bundleId === bundle) : [];
-      if (matches.length !== 1 || typeof matches[0].name !== 'string' || !namedApplication(text, bundle, matches[0].name))
-        throw Error('应用与本轮点名目标不一致，或目标不唯一，请本人确认。');
-      app = matches[0].name as string;
-      if (matches[0].running) {
-        const pid = matches[0].pid;
-        if (!Number.isSafeInteger(pid) || pid <= 0 || !current()) throw Error('当前应用已变化。');
-        const preview = await this.ax('freefallTarget', { pid, bundleId: bundle }, signal);
-        if (this.privateSignal(preview) && current()) {
-          this.freefall.preflightPrivacy(owner, request, entryId, app, bundle, voice);
-          throw Error('原窗口有受保护的内容，请本人在原应用中处理。');
+      try {
+        const status = await this.ax('status', {}, signal);
+        if (current() && freefallStatus(status) && (status.accessibility === false || status.inputPosting === false || status.inputMonitoring === false))
+          this.freefall.preflightPrivacy(owner, request, entryId, bundle, bundle, voice);
+        requireFreefall(status);
+        if (!current()) throw Error('授权已变化，操作已停止。');
+        const apps = await this.ax('apps', { query: bundle }, signal);
+        const matches = Array.isArray(apps.apps) ? apps.apps.filter(item => item.bundleId === bundle) : [];
+        if (matches.length !== 1 || typeof matches[0].name !== 'string' || !namedApplication(text, bundle, matches[0].name))
+          throw Error('应用与本轮点名目标不一致，或目标不唯一，请本人确认。');
+        app = matches[0].name as string;
+        if (matches[0].running) {
+          const pid = matches[0].pid;
+          if (!Number.isSafeInteger(pid) || pid <= 0 || !current()) throw Error('当前应用已变化。');
+          const preview = await this.ax('freefallTarget', { pid, bundleId: bundle }, signal);
+          if (this.privateSignal(preview) && current()) {
+            this.freefall.preflightPrivacy(owner, request, entryId, app, bundle, voice);
+            throw Error('原窗口有受保护的内容，请本人在原应用中处理。');
+          }
+          if (preview.pid !== pid || preview.bundleId !== bundle || typeof preview.window !== 'string' || !preview.window)
+            throw Error('无法确认应用和窗口，未读取控件。');
+          target = { pid, window: preview.window, title: typeof preview.title === 'string' ? preview.title.slice(0, 120) : undefined };
+        } else if (name !== 'mac_focus' || !/启动|打开|运行|launch|open/iu.test(text)) {
+          throw Error('目标应用未运行。请先打开目标窗口，或明确要求启动该应用。');
         }
-        if (preview.pid !== pid || preview.bundleId !== bundle || typeof preview.window !== 'string' || !preview.window)
-          throw Error('无法确认应用和窗口，未读取控件。');
-        target = { pid, window: preview.window, title: typeof preview.title === 'string' ? preview.title.slice(0, 120) : undefined };
-      } else if (name !== 'mac_focus' || !/启动|打开|运行|launch|open/iu.test(text)) {
-        throw Error('目标应用未运行。请先打开目标窗口，或明确要求启动该应用。');
+        if (current()) this.freefall.observe(owner, bundle, target);
+      } catch (error) {
+        if (current()) this.freefall.forget(owner);
+        throw error;
       }
     }
     if (!current() || !app) throw Error('授权已变化，操作已停止。');

@@ -105,6 +105,10 @@ export function routeWorkVoice(raw:string,scope:WorkVoiceScope):Route {
     return {kind:'clarify'};
   const adjustment=!query && clearAdjustment(syntax);
   const compact=text.replace(/[\s，。,.!！]/gu,'');
+  // Keep short answers to the visual disambiguation local. A selected
+  // inspection and a matching, verified diagnostic are still required.
+  if (!query && scope!=='steer' && /^(?:请)?(?:看|看看|查看)(?:代码|按钮|区域|示意图?)$/u.test(compact))
+    return {kind:'locate',text,ambiguous:false};
   const zoom=inspectZoom(compact);
   if(zoom&&!query)return {kind:'locate',text,ambiguous:zoom==='point'};
   if (scope==='locate' || looking.test(compact)) {

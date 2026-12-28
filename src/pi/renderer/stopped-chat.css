@@ -1,0 +1,44 @@
+.stopped-chat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 10px;
+  color: var(--pi-secondary);
+  font-size: 13px;
+}
+.stopped-chat strong { color: var(--pi-ink); display: inline-flex; align-items: center; gap: 9px; }
+.stopped-chat strong::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--pi-warning);
+  border-radius: 50%;
+  background: linear-gradient(var(--pi-warning), var(--pi-warning)) center / 5px 5px no-repeat;
+}
+.stopped-chat .pi-button { margin-left: auto; }
+.pi-queue[data-stopped] { padding: 0; max-height: min(26vh, 200px); }
+.pi-queue[data-stopped] .pi-queued-item {
+  margin: 0;
+  padding: 10px;
+  font-size: 13px;
+  gap: 9px;
+  color: var(--pi-ink);
+  flex-wrap: wrap;
+}
+.pi-queue[data-stopped] .pi-queued-item + .pi-queued-item { border-top: 1px solid var(--pi-line); }
+.pi-queue[data-stopped] .pi-queued-item > span:nth-child(2) {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  flex: 1 1 104px;
+  user-select: text;
+}
+.pi-queue[data-stopped] .pi-queued-item small { display: block; color: var(--pi-secondary); }
+.pi-queue[data-stopped] button[data-restore-draft] {
+  margin-left: auto;
+  font-size: 13px;
+  padding: 6px 9px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  border-radius: 7px;
+}

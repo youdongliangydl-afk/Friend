@@ -1062,17 +1062,6 @@
   }
 }
 
-.pi-assignment-project span:first-of-type {
-  max-width: 105px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@container (max-width: 530px) {
-  .pi-assignment-project span:first-of-type {
-    max-width: 62px;
-  }
-}
 @container (min-width: 1050px) {
   .pi-message-assistant .pi-message-body {
     font-size: 16.5px;

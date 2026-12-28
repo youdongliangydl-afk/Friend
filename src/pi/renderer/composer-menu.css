@@ -1,0 +1,95 @@
+.pi-composer .pi-command-menu.pi-popover {
+  width: min(356px, calc(100vw - 24px));
+  min-width: 0;
+  max-width: none;
+  padding: 8px;
+  border-radius: 15px;
+  color: var(--pi-ink);
+  white-space: normal;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.pi-composer .pi-command-menu[data-side='above'] {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.pi-composer .pi-command-menu[data-side='below'] {
+  bottom: auto;
+  top: calc(100% + 8px);
+}
+.pi-composer .pi-command-menu button {
+  justify-content: flex-start;
+  font-size: 13px;
+  gap: 8px;
+  border-radius: 8px;
+}
+.pi-composer .pi-command-menu button > span {
+  white-space: nowrap;
+  text-align: left;
+}
+.pi-composer .pi-command-menu button > small {
+  max-width: 50%;
+  white-space: nowrap;
+  font: 11px var(--pi-font-code, ui-monospace, monospace);
+}
+.pi-composer .pi-command-menu :is(button:enabled, summary):is(:hover,:focus-visible) {
+  background: var(--pi-fill);
+}
+.pi-composer .pi-command-menu .pi-menu-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin: 0 1px 5px;
+}
+.pi-composer .pi-menu-pair button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 9px;
+  padding: 8px 10px;
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  min-width: 0;
+}
+.pi-composer .pi-menu-pair button > svg:first-child {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.pi-composer .pi-menu-pair button > small {
+  max-width: 100%;
+  grid-column: 2;
+}
+.pi-composer .pi-menu-pair button[aria-pressed='true'] {
+  display: flex;
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+}
+.pi-composer .pi-add-menu :is(details, .pi-command-sections > .pi-run-stop) {
+  border-top: 1px solid var(--pi-line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.pi-composer .pi-add-menu summary {
+  padding: 7px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.pi-composer .pi-add-menu summary::after {
+  content: '⌄';
+  flex: none;
+}
+.pi-composer .pi-add-menu details[open] > summary::after {
+  transform: rotate(180deg);
+}
+.pi-composer .pi-add-menu summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pi-composer .pi-add-menu .pi-wait-option > span {
+  white-space: normal;
+}

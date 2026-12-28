@@ -32,6 +32,10 @@ export function roleAssignable(session: Session): boolean {
     !session.isChild &&
     !session.parentId &&
     !session.managed &&
+    !session.takeover &&
+    !session.projectDiagnosis &&
+    !session.delegationRoot &&
+    !session.privateAssignmentHistory &&
     !session.archived &&
     !session.taskId
   );
@@ -44,6 +48,7 @@ export function roleBlockReason(session: Session, view?: View): string | undefin
   // Runtime state comes from the session view, which is fresher than the snapshot row.
   const live = view.session;
   if (live.status !== 'idle') return '会话正在执行或等待确认，结束后再更换主 Agent';
+  if (view.unresolved?.length) return '还有待核实的操作，处理后再更换主 Agent';
   if (view.pending.length) return '有等待确认的审批，处理后再更换主 Agent';
   if (view.queue.length) return '有排队中的消息，发送或清空后再更换主 Agent';
   if (live.quota) return '额度等待中，恢复后再更换主 Agent';

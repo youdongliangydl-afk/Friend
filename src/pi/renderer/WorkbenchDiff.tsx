@@ -3,6 +3,7 @@ import { Icon } from '../../renderer/Icons';
 import type { Message } from '../shared';
 import { toolStatus } from './progress';
 import {
+  changedFiles,
   changeTree,
   isAppliedFileChange,
   changeTurns,
@@ -15,6 +16,7 @@ import {
   type DiffRow,
 } from './workbench-diff-model';
 import './workbench-diff.css';
+import './work-change-groups.css';
 
 export type DiffScope = 'all' | 'latest';
 export type DiffLayout = 'unified' | 'split';
@@ -162,7 +164,9 @@ const DiffPreview = memo(function DiffPreview({
   diff,
   layout,
   activeHunk,
+  context,
 }: {
+  context: boolean;
   diff: DiffResult;
   layout: DiffLayout;
   activeHunk?: number;
@@ -197,6 +201,7 @@ const DiffPreview = memo(function DiffPreview({
   const hunkStarts = new Set(diffHunkStarts(rows));
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
+    if (!context && (row.kind === 'context' || row.kind === 'gap')) continue;
     const hunk = hunkStarts.has(i) ? i : undefined;
     if (row.kind === 'gap' || row.kind === 'limit') {
       result.push(
@@ -219,29 +224,8 @@ const DiffPreview = memo(function DiffPreview({
     } else if (row.kind === 'context') {
       result.push(singleRow(row.before, row.after, 'context', `${i}`));
     } else {
-      const removed = [],
-        added = [];
-      const start = i;
-      for (; i < rows.length && rows[i].kind === 'change'; i++) {
-        const item = rows[i];
-        if (item.kind !== 'change') break;
-        if (item.before)
-          removed.push(
-            singleRow(item.before, undefined, 'removed', `${i}-old`, !removed.length ? start : undefined),
-          );
-        if (item.after)
-          added.push(
-            singleRow(
-              undefined,
-              item.after,
-              'added',
-              `${i}-new`,
-              !removed.length && !added.length ? start : undefined,
-            ),
-          );
-      }
-      result.push(...removed, ...added);
-      i--;
+      if (row.before) result.push(singleRow(row.before, undefined, 'removed', i + '-old', hunk));
+      if (row.after) result.push(singleRow(undefined, row.after, 'added', i + '-new', row.before ? undefined : hunk));
     }
   }
   return (
@@ -273,6 +257,7 @@ function Snapshot({ label, text }: { label: string; text: string }) {
 
 const ChangeCard = memo(function ChangeCard({
   message,
+  sequence,
   diff,
   layout,
   collapsed,
@@ -282,6 +267,7 @@ const ChangeCard = memo(function ChangeCard({
   onSelect,
 }: {
   message: Message;
+  sequence?: string;
   diff?: DiffResult;
   layout: DiffLayout;
   collapsed: boolean;
@@ -290,6 +276,7 @@ const ChangeCard = memo(function ChangeCard({
   onToggle: () => void;
   onSelect?: () => void;
 }) {
+  const [context, setContext] = useState(false);
   return (
     <article
       className="pwb-card pwd-card"
@@ -299,13 +286,13 @@ const ChangeCard = memo(function ChangeCard({
       <div className="pwd-card-top">
         <button
           className="pwd-card-toggle"
-          aria-label={(collapsed ? '展开' : '收起') + '变更 ' + message.file}
+          aria-label={(collapsed ? '展开' : '收起') + '变更 ' + message.file + (sequence ? ' · ' + sequence : '')}
           aria-expanded={!collapsed}
           onClick={onToggle}
         >
           <span aria-hidden="true">{collapsed ? '›' : '⌄'}</span>
-          <Icon name="file" size={15} />
-          <strong title={message.file}>{message.file}</strong>
+          {!sequence && <Icon name="file" size={15} />}
+          <strong title={message.file}>{sequence || message.file}</strong>
         </button>
         {diff ? (
           'reason' in diff ? (
@@ -346,10 +333,14 @@ const ChangeCard = memo(function ChangeCard({
       {!collapsed && (
         <div className="pwd-card-body">
           {diff ? (
-            <DiffPreview diff={diff} layout={layout} activeHunk={activeHunk} />
+            <DiffPreview diff={diff} layout={layout} activeHunk={activeHunk} context={context} />
           ) : (
             <div className="pwd-unavailable">正在计算差异…</div>
           )}
+          {diff && 'parts' in diff && diff.parts.some(p => !p.added && !p.removed) &&
+            <button className="wr-show-context" aria-expanded={context} onClick={() => setContext(!context)}>
+              {context ? '收起未变更的代码' : '展开未变更的代码'}
+            </button>}
           {message.before !== undefined && <Snapshot label="查看变更前" text={message.before} />}
           {message.after !== undefined && <Snapshot label="查看变更后" text={message.after} />}
         </div>
@@ -453,8 +444,14 @@ export function WorkbenchDiff({
   const visible = records.filter(filter);
   const visibleApplied = visible.filter(isAppliedFileChange);
   const proposals = scoped.flatMap((turn) => turn.proposals.filter(filter).slice().reverse());
+  const byFile = changedFiles(scoped.flatMap(turn => turn.changes.filter(filter).slice().reverse()));
+  const turnOf = new Map(scoped.flatMap(turn => turn.changes.map(m => [m, turn.number] as const)));
+  const older = [...byFile.values()].flatMap(rows => rows.slice(1));
+  // Keep one visible version per file by default. Explicit collapse/expand
+  // state, including keyboard navigation, takes precedence for each receipt.
+  const [revealed, show] = useState<Set<string>>(() => new Set());
   const navigation = [
-    ...scoped.flatMap((turn) => turn.changes.filter(filter).slice().reverse()),
+    ...[...byFile.values()].flat(),
     ...proposals,
   ].flatMap((message) => {
     const starts = diffHunkStarts(previewRows(lookup(message)));
@@ -466,7 +463,8 @@ export function WorkbenchDiff({
   });
   const activeIndex = navigation.findIndex((item) => item.id === active?.id && item.hunk === active?.hunk);
   const current = navigation[activeIndex];
-  const foldedIds = new Set(folded);
+  const foldedIds = new Set([...folded, ...older.filter(m => !revealed.has(m.id)).map(m => m.id)]);
+  const reveal = (items: string[]) => show(previous => new Set([...previous, ...items]));
   const allFolded = visible.length > 0 && visible.every((message) => foldedIds.has(message.id));
   const tree = useMemo(
     () =>
@@ -484,6 +482,7 @@ export function WorkbenchDiff({
     onScope(next);
   };
   const toggleAll = () => {
+    if (allFolded) reveal(visible.map(m => m.id));
     for (const message of visible) allFolded ? foldedIds.delete(message.id) : foldedIds.add(message.id);
     onFold([...foldedIds]);
   };
@@ -491,7 +490,10 @@ export function WorkbenchDiff({
     const index = activeIndex < 0 ? (offset === 1 ? 0 : navigation.length - 1) : activeIndex + offset;
     const target = navigation[index];
     if (!target) return;
-    if (foldedIds.has(target.id)) onFold(folded.filter((id) => id !== target.id));
+    if (foldedIds.has(target.id)) {
+      reveal([target.id]);
+      onFold(folded.filter((id) => id !== target.id));
+    }
     scrollRequested.current = true;
     setActive(target);
   };
@@ -515,23 +517,21 @@ export function WorkbenchDiff({
     target.scrollIntoView({ block: 'center', inline: 'nearest' });
   }, [current, folded]);
   const render = (items: Message[], applied: boolean) =>
-    items
-      .slice()
-      .reverse()
-      .map((message) => (
+    items.map((message, i) => (
         <ChangeCard
           key={message.id}
           message={message}
+          sequence={applied ? (turnOf.get(message) ? '第 ' + turnOf.get(message) + ' 轮' : '历史快照') +
+            (items.length > 1 ? ' · 第 ' + (items.length - i) + ' 次修改' : '') : undefined}
           diff={lookup(message)}
           layout={layout}
           collapsed={foldedIds.has(message.id)}
           current={current?.id === message.id}
           activeHunk={current?.id === message.id ? current.hunk : undefined}
-          onToggle={() =>
-            onFold(
-              foldedIds.has(message.id) ? folded.filter((id) => id !== message.id) : [...folded, message.id],
-            )
-          }
+          onToggle={() => {
+            if (foldedIds.has(message.id)) reveal([message.id]);
+            onFold(foldedIds.has(message.id) ? folded.filter(id => id !== message.id) : [...folded, message.id]);
+          }}
           onSelect={
             applied && message.after !== undefined ? () => onSelect(message.file!, message.id) : undefined
           }
@@ -553,7 +553,7 @@ export function WorkbenchDiff({
         <div className="pwd-heading">
           <strong>文件变更</strong>
           <span className="pwd-visible-total" title="当前匹配的已应用变更，各工具写入快照的累积行数">
-            {visibleApplied.length} 项 <SnapshotTotal records={visibleApplied} lookup={lookup} />
+            {byFile.size} 个文件 · {visibleApplied.length} 次修改
           </span>
           <div className="pwd-segment" role="group" aria-label="变更范围">
             {turnId ? (
@@ -663,29 +663,22 @@ export function WorkbenchDiff({
           </aside>
         )}
         <div className="pwd-list" data-read-file="diff:visible" data-review-diff="">
-          {scoped.map((turn, index) => {
-            const items = turn.changes.filter(filter);
-            if (!items.length && index > 0) return null;
-            const label =
-              !turnId && index === 0 ? '上轮对话' : turn.number ? `第 ${turn.number} 轮对话` : '历史快照';
-            return (
-              <section key={turn.id} className="pwd-turn" aria-label={label + '变更'}>
-                <header className="pwd-turn-heading">
-                  <strong>{label}</strong>
-                  <span className="pwd-turn-total" title="各工具写入快照的累积行数">
-                    <SnapshotTotal records={items} lookup={lookup} />
-                  </span>
-                </header>
-                {items.length ? (
-                  render(items, true)
-                ) : (
-                  <p className="pwd-empty">
-                    {selected || query ? '无匹配的已应用变更' : '本轮暂无已应用文件变更'}
-                  </p>
-                )}
-              </section>
-            );
-          })}
+          {!!scoped.length && !scoped[0].changes.length && (
+            <p className="pwd-empty">{turnId ? '该轮' : '上轮'}没有文件修改</p>
+          )}
+          {!!records.length && !visible.length && <p className="pwd-empty">无匹配的文件变更</p>}
+          {[...byFile].map(([path, edits]) => (
+            <section key={path} className="pwd-turn wr-file-group" aria-label={path + ' 的变更'}>
+              <header className="pwd-turn-heading">
+                <Icon name="file" size={15} />
+                <strong>{path}</strong>
+                <span className="pwd-turn-total" title="各次修改快照的累积行数">
+                  累计 <SnapshotTotal records={edits} lookup={lookup} />
+                </span>
+              </header>
+              {render(edits, true)}
+            </section>
+          ))}
           {!scoped.length && (
             <p className="pwd-empty">{turnId ? '该轮对话已不存在或尚未载入' : '本次会话暂无文件变更'}</p>
           )}
@@ -695,7 +688,7 @@ export function WorkbenchDiff({
                 <strong>未应用或待确认的提案</strong>
                 <span>{proposals.length} 项</span>
               </header>
-              {render(proposals.slice().reverse(), false)}
+              {render(proposals, false)}
             </section>
           )}
         </div>

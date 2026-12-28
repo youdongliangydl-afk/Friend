@@ -1,0 +1,28 @@
+.pi-preferences .pref-row:is(.pi-input-mode, .pi-input-binding, .pi-input-reset) {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.pi-preferences .pref-row:is(.pi-input-mode, .pi-input-binding, .pi-input-reset) > span {
+  flex: 1 1 185px;
+}
+.pi-preferences .pi-input-mode .pi-followup-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  white-space: nowrap;
+}
+.pi-preferences .pref-row.pi-input-binding select {
+  min-width: 136px;
+  width: 145px;
+  max-width: 100%;
+}
+.pi-preferences .pi-input-reset button {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  background: var(--pi-fill);
+}
+.pi-preferences .pi-input-reset button:disabled {
+  opacity: .55;
+}

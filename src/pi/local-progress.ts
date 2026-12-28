@@ -488,8 +488,10 @@ export function buildLocalProgress(
   for (const session of sessions.values()) {
     if (excludedSessions.has(session.id)) continue;
     if (session.archived) continue;
-    // Child agents, delegated roots and forks are outside both managed and observed scope.
-    if (session.isChild || session.parentId || session.delegationRoot) continue;
+    // Only a host-checked, explicitly adopted fork can be a managed row.
+    // It can never become an observed chat through the ordinary project grant.
+    if (session.isChild || session.delegationRoot || (session.parentId &&
+        (!session.taskId || !tasksById.get(session.taskId)?.handoff?.branch || session.managed !== true))) continue;
 
     const workspace = canonicalWorkspace(session.workspace);
     if (!workspace) continue;
@@ -537,7 +539,7 @@ export function buildLocalProgress(
     // the same explicitly authorized, non-temporary, non-excluded observed scope.
     const observableWorkspace =
       authorizedWorkspaces.has(workspace) && session.temporary !== true && session.workspace !== '__forest-temporary__';
-    if (observableWorkspace) {
+    if (observableWorkspace && !session.parentId) {
       let cancelledTask: Task | undefined;
       if (pairValid && boundTask && boundTask.status === 'cancelled' && session.taskId === boundTask.id) {
         cancelledTask = boundTask;
@@ -610,7 +612,7 @@ export function buildLocalProgress(
       statusLabel: classification.statusLabel,
       updated: timestampOf(session.updated),
       relation: 'observed',
-      owner: roleName(session) ?? '默认助理／未指定',
+      owner: roleName(session) ?? '通用助理／未指定',
       next: classification.next,
       files: [],
     });

@@ -1,0 +1,148 @@
+.work-plan-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--pi-line);
+  background: var(--work-card, var(--pi-paper));
+  color: var(--pi-ink);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  container-type: inline-size;
+}
+.work-plan-summary:hover,
+.work-plan-document header button:hover {
+  background: var(--work-tint, var(--pi-fill));
+}
+.work-plan-summary:focus-visible,
+.work-plan-document button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 1px;
+}
+.work-plan-summary > .ui-icon,
+.work-plan-summary .work-plan-link {
+  flex: none;
+  color: var(--pi-brand);
+}
+.work-plan-description {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.work-plan-description strong {
+  color: var(--pi-ink);
+  font-weight: 590;
+  font-size: 14px;
+  margin-right: 8px;
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.work-plan-description strong,
+.work-plan-description .work-plan-abstract {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.work-plan-description .work-plan-abstract {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 13px;
+}
+.work-plan-summary .work-plan-link,
+.work-plan-document header,
+.work-plan-document header > span,
+.work-plan-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+@container (max-width: 380px) {
+  .work-plan-summary > .ui-icon {
+    display: none;
+  }
+  .work-plan-summary .work-plan-link .ui-icon {
+    display: none;
+  }
+}
+.pi-pending-card[data-work-plan]:has(.work-plan-summary) .pi-pending-actions {
+  position: static;
+}
+.work-plan-document {
+  color: var(--pi-ink);
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.work-plan-document:focus {
+  outline: none;
+}
+.work-plan-document header,
+.work-plan-status {
+  flex-wrap: wrap;
+}
+.work-plan-document header > span {
+  margin-right: auto;
+  font-size: 13px;
+  font-weight: 590;
+}
+.pi-workbench .work-plan-document header button {
+  border: 1px solid var(--pi-line);
+  padding: 3px 8px;
+  border-radius: 7px;
+}
+.work-plan-status {
+  gap: 4px 12px;
+  margin: 9px 0 19px;
+  padding-bottom: 11px;
+  color: var(--pi-secondary);
+  border-bottom: 1px solid var(--pi-line);
+}
+.work-plan-status > span:first-child {
+  color: var(--pi-brand);
+}
+.work-plan-document .markdown {
+  font-size: 14px;
+  line-height: 1.7;
+}
+.work-plan-document .markdown h1 {
+  font-size: 20px;
+  line-height: 1.4;
+  margin: 0 0 20px;
+}
+.work-plan-document .markdown h2 {
+  font-size: 15px;
+  margin: 18px 0 6px;
+}
+.work-plan-document > pre,
+.work-plan-version code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  font: 12px/1.7 ui-monospace, monospace;
+}
+.work-plan-version {
+  border-top: 1px solid var(--pi-line);
+  margin-top: 24px;
+  padding-top: 9px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.work-plan-version summary {
+  cursor: pointer;
+}
+.work-plan-version code {
+  display: block;
+  margin-top: 6px;
+}

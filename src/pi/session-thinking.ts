@@ -1,4 +1,14 @@
-import type { ModelApi, ModelOptions } from './shared';
+import type { ModelApi, ModelOptions, Profile } from './shared';
+
+// Startup can create a session before the first connection exists. Resolve the
+// displayed default only until a model is pinned, never across a stale binding.
+export function thinkingProfile(
+  profiles: readonly Profile[],
+  binding: { profileId?: string; model?: string },
+) {
+  const profile = profiles.find((p) => binding.profileId ? p.id === binding.profileId : p.active);
+  return binding.model && binding.model !== profile?.model ? undefined : profile;
+}
 
 export function protocolReasoningEfforts(api?: ModelApi): string[] {
   if (api === 'anthropic-messages') return ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
@@ -14,6 +24,17 @@ export function validReasoningEffort(api: ModelApi | undefined, value: unknown):
       protocolReasoningEfforts(api).includes(value))
   );
 }
+// Custom compatible services can opt in to these literal wire values. Never add
+// them to existing model bindings or a protocol's implicit list of choices.
+export function configurableReasoningEfforts(api: ModelApi, declared: string[]) {
+  const extended = api === 'openai-completions' || api === 'openai-responses';
+  return [...new Set([
+    ...protocolReasoningEfforts(api),
+    ...(extended ? ['ultra', 'persistent'] : []),
+    ...declared.filter((value) => validReasoningEffort(api, value)),
+  ])];
+}
+
 // Only expose variants of the protocol selected for this model. A custom endpoint
 // does not necessarily understand reasoning_effort, even when it streams text.
 export function thinkingChoices(model: ModelOptions) {

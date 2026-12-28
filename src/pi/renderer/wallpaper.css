@@ -54,17 +54,6 @@
   border-right: 1px solid var(--pi-line);
   pointer-events: none;
 }
-.wallpaper-preview-compose {
-  position: absolute;
-  width: 50%;
-  height: 15%;
-  left: 35%;
-  bottom: 11%;
-  border: 1px solid var(--pi-line);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--pi-paper) 88%, transparent);
-  pointer-events: none;
-}
 .wallpaper-toolbar {
   display: flex;
   align-items: center;
@@ -110,6 +99,7 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.wallpaper-preview,
 :root[data-wallpaper='true'] .pi-app {
   background-image:
     linear-gradient(
@@ -121,6 +111,7 @@
   background-position: var(--wallpaper-position);
   background-repeat: no-repeat;
 }
+.wallpaper-preview .wallpaper-preview-navigation,
 :root[data-wallpaper='true'] .pi-app > .pi-sidebar {
   background: color-mix(in srgb, var(--pi-sidebar) 90%, transparent);
 }

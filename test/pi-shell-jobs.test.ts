@@ -42,7 +42,7 @@ async function until(condition: () => boolean) {
   assert.fail('Timed out waiting for ' + condition.toString());
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, resources?: import('../src/pi/resources').PiResources) {
   const base = realpathSync(mkdtempSync(join(process.cwd(), '.pi-jobs-')));
   const workspace = join(base, 'workspace');
   mkdirSync(workspace);
@@ -90,6 +90,7 @@ async function fixture(t: TestContext) {
     join(base, 'data'),
     worker,
     {
+      ...(resources && { resources: () => resources }),
       get: () => ({
         profiles: [{ id: 'default', active: true, locked: false, model: 'fixture', baseUrl }],
         permission: 'ask',
@@ -335,6 +336,14 @@ test('host shutdown reaps the command group and never passes through private env
   await until(() => gone(pid));
 });
 
+async function approveExact(host: PiHost, coordinator: Coordinator, tool: string) {
+  const owner = coordinator.manager.id!;
+  await until(() => host.view(owner).pending.length > 0);
+  const [request] = host.view(owner).pending;
+  assert.equal(request.tool, tool);
+  host.answer(owner, request.id, true);
+}
+
 const skipProject = process.platform !== 'darwin' || !existsSync('/usr/bin/sandbox-exec');
 
 test('a real managed background command retains a conflict and exposes it only to its originating session', { skip: skipProject }, async (t) => {
@@ -342,7 +351,8 @@ test('a real managed background command retains a conflict and exposes it only t
   const file = join(workspace, 'shared.txt');
   writeFileSync(file, 'initial user work');
   actions.push({ name: 'start_job', args: { command: 'printf draft > shared.txt; printf staging; sleep 0.8' } }, 'managed job');
-  coordinator.manager.adopt(chat.id, 'Run a local staged command');
+  coordinator.manager.adopt(chat.id, 'Run a local staged command', ['execute', 'write']);
+  await approveExact(host, coordinator, 'start_job');
   await until(() => {
     const [job] = host.jobs.list(chat.id);
     return !!job && host.jobs.read(chat.id, job.jobId).output === 'staging';
@@ -368,7 +378,9 @@ test('managed foreground shell revalidates authority through host and records th
     { name: 'run_tests', args: {} },
     'completed',
   );
-  coordinator.manager.adopt(chat.id, 'Produce and verify an integrated artifact');
+  coordinator.manager.adopt(chat.id, 'Produce and verify an integrated artifact', ['execute', 'write']);
+  await approveExact(host, coordinator, 'run_shell');
+  await approveExact(host, coordinator, 'run_tests');
   await idle();
   const messages = host.view(chat.id).messages;
   const shell = messages.find((message) => message.tool === 'run_shell');
@@ -383,7 +395,8 @@ test('managed foreground shell revalidates authority through host and records th
 test('taking over during a managed foreground shell keeps the staged candidate without applying the old permission', { skip: skipProject }, async (t) => {
   const { host, coordinator, chat, workspace, actions, idle } = await fixture(t);
   actions.push({ name: 'run_shell', args: { command: 'printf candidate > held.txt; sleep 0.7' } }, 'settled');
-  const taskId = coordinator.manager.adopt(chat.id, 'Prepare a guarded candidate');
+  const taskId = coordinator.manager.adopt(chat.id, 'Prepare a guarded candidate', ['execute', 'write']);
+  await approveExact(host, coordinator, 'run_shell');
   const recovery = join(host.root, 'project-recovery', chat.id);
   await until(() => existsSync(recovery) && readdirSync(recovery).some((name) => existsSync(join(recovery, name, 'draft', 'held.txt'))));
   coordinator.manager.control({ type: 'task', taskId, op: 'takeover' });
@@ -401,7 +414,8 @@ test('a background command cannot inherit publication rights granted after dispa
   host.extension.canPublishProject = (s,changed,paths) =>
     (!changed || allowed) && previous?.(s,changed,paths) !== false;
   actions.push({ name: 'start_job', args: { command: 'printf draft > late.txt; printf staged; sleep 1' } }, 'done');
-  coordinator.manager.adopt(chat.id, 'Run a read-only calculation');
+  coordinator.manager.adopt(chat.id, 'Run a read-only calculation', ['execute', 'write']);
+  await approveExact(host, coordinator, 'start_job');
   await until(() => {
     const [job] = host.jobs.list(chat.id);
     return !!job && host.jobs.read(chat.id,job.jobId).output === 'staged';
@@ -411,4 +425,108 @@ test('a background command cannot inherit publication rights granted after dispa
   await until(() => host.jobs.read(chat.id,job.jobId).status === 'failed');
   assert.equal(host.jobs.read(chat.id,job.jobId).projectChange?.status,'conflict');
   assert.equal(existsSync(join(workspace,'late.txt')),false);
+});
+
+test('adopting a real ordinary fork is read-only even after all permissions and a fabricated model write', async t => {
+  const { host, coordinator, chat, workspace, actions, sent, send, idle } = await fixture(t);
+  host.update(chat.id, { permission: 'allPermissions' });
+  actions.push('The prepared answer belongs to this thread.');
+  send('Keep this answer for a later comparison.');
+  await idle();
+  const id = await host.fork(chat.id);
+  const fork = host.catalog.get(id);
+  assert.equal(fork.parentId, chat.id);
+  assert.equal(fork.permission, 'allPermissions');
+  actions.push({ name: 'write', args: { path: 'denied.txt', content: 'must not exist' } }, 'finished');
+  const task = await coordinator.adopt(id, 'Summarize the answer already in the thread.');
+  await until(() => fork.status === 'idle');
+  assert.deepEqual(sent[1], []);
+  assert.equal(host.pending(id).length, 0);
+  assert.equal(existsSync(join(workspace, 'denied.txt')), false);
+  assert.equal(coordinator.manager.desktopAssignmentReadable(task, id), true);
+  assert.equal(coordinator.manager.handoffPermissions(fork)?.length, 0);
+  assert.equal(coordinator.manager.workProjectReadable(task), false);
+  assert.equal(host.describe(fork).permission, 'ask');
+  assert.equal(host.catalog.get(chat.id).kind, 'chat');
+});
+
+test('a selected handoff write needs a new Personal decision for each create and never inherits command rights', async t => {
+  const { host, coordinator, chat, workspace, actions, sent, idle } = await fixture(t);
+  const files = ['approved.txt', 'declined.txt'];
+  for (const path of files) actions.push({ name: 'write', args: { path, content: 'draft' } });
+  actions.push('finished');
+  await coordinator.adopt(chat.id, 'Write the requested drafts.', ['write']);
+  const owner = coordinator.manager.id!;
+  await until(() => host.view(owner).pending.length === 1);
+  const first = host.view(owner).pending[0];
+  assert.equal(first.tool, 'write');
+  assert.equal(first.target, join(workspace, files[0]));
+  assert.equal(existsSync(first.target), false);
+  assert.equal(sent[0].includes('write'), true);
+  assert.equal(sent[0].some(tool => !['write','edit'].includes(tool)), false);
+  assert.throws(() => host.answer(chat.id, first.id, true));
+  host.answer(owner, first.id, true);
+  await until(() => host.view(owner).pending.length === 1);
+  const second = host.view(owner).pending[0];
+  assert.notEqual(first.id, second.id);
+  assert.throws(() => host.answer(owner, first.id, true));
+  assert.equal(second.target, join(workspace, files[1]));
+  host.answer(owner, second.id, false);
+  await idle();
+  assert.equal(readFileSync(first.target, 'utf8'), 'draft');
+  assert.equal(existsSync(second.target), false);
+});
+
+test('taking back an adopted task makes the old confirmation unusable', async t => {
+  const { host, coordinator, chat, workspace, actions } = await fixture(t);
+  actions.push({ name: 'write', args: { path: 'pending.txt', content: 'draft' } }, 'done');
+  const taskId = await coordinator.adopt(chat.id, 'Prepare a draft', ['write']);
+  const owner = coordinator.manager.id!;
+  await until(() => host.view(owner).pending.length === 1);
+  const ticket = host.view(owner).pending[0];
+  await coordinator.control({ type: 'task', taskId, op: 'takeover' });
+  assert.throws(() => host.answer(owner, ticket.id, true));
+  assert.equal(host.view(owner).pending.length, 0);
+  assert.equal(existsSync(join(workspace, 'pending.txt')), false);
+});
+
+test('a command-only handoff in a temporary workspace cannot publish a new file', { skip: skipProject }, async t => {
+  const { host, coordinator, actions } = await fixture(t);
+  const temporary = host.create();
+  actions.push({ name: 'run_shell', args: { command: 'printf test > staged.txt' } }, 'finished');
+  await coordinator.adopt(temporary.id, 'Run the proposed command without publication.', ['execute']);
+  await approveExact(host, coordinator, 'run_shell');
+  await until(() => temporary.status === 'idle');
+  assert.equal(existsSync(join(temporary.workspace, 'staged.txt')), false);
+  const shell = host.view(temporary.id).messages.find(m => m.tool === 'run_shell');
+  assert.equal(shell?.projectChange?.status, 'conflict');
+});
+
+test('even an installed read-only MCP tool requires its own confirmation during an external handoff', async t => {
+  const { host, coordinator, chat, actions, sent, idle } = await fixture(t, {
+    mcpServers: [{ name: 'fixture', source: 'global', exposure: 'deferred', readOnlyTools: ['search_issues'],
+      transport: { type: 'stdio', command: process.execPath, args: [join(import.meta.dirname, 'pi-mcp-fixture-server.mjs')] } }],
+  });
+  actions.push({ name: 'tool_search', args: { query: '*', server: 'fixture' } },
+    { name: 'mcp_call', args: { server: 'fixture', tool: 'search_issues', arguments: { repo: 'local-only' } } },
+    'finished');
+  await coordinator.adopt(chat.id, 'Check the installed fixture with a one-off confirmation.', ['external']);
+  await approveExact(host, coordinator, 'mcp_call');
+  await idle();
+  assert.deepEqual(sent[0].sort(), ['mcp_call', 'tool_search']);
+  const receipt = host.view(chat.id).messages.find(m => m.tool === 'mcp_call');
+  assert.equal(receipt?.error, false, receipt?.text);
+  assert.match(receipt.text, /Safari/);
+});
+
+test('selecting a category cannot restore a disabled Work tool', async t => {
+  const { host, coordinator, chat, workspace, actions, sent, idle } = await fixture(t);
+  chat.disabledTools = ['write', 'edit'];
+  host.catalog.save(chat);
+  actions.push({ name: 'write', args: { path: 'forbidden.txt', content: 'never' } }, 'finished');
+  await coordinator.adopt(chat.id, 'Request a new file.', ['write']);
+  await idle();
+  assert.deepEqual(sent[0], []);
+  assert.equal(host.view(coordinator.manager.id!).pending.length, 0);
+  assert.equal(existsSync(join(workspace, 'forbidden.txt')), false);
 });

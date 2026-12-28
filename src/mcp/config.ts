@@ -4,7 +4,7 @@ import { isMcpName, MAX_MCP_SERVERS, type McpExposure, type McpServerConfig, typ
 
 const GLOBAL_MCP_FILE = 'mcp.json';
 
-function globalMcpConfigPath(dataDir: string): string {
+export function globalMcpConfigPath(dataDir: string): string {
   return join(dataDir, GLOBAL_MCP_FILE);
 }
 
@@ -78,7 +78,7 @@ function parseServer(name: string, raw: unknown): McpServerConfig | undefined {
 }
 
 /** 解析 mcp.json 文本；格式：{ "mcpServers": { "<name>": { command|url, ... } } } */
-function parseMcpConfig(text: string): McpServerConfig[] {
+export function parseMcpConfig(text: string): McpServerConfig[] {
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch (error) {
     throw new Error('MCP 配置不是合法 JSON：' + (error instanceof Error ? error.message : String(error)));

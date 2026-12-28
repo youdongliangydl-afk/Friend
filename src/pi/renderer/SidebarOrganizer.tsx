@@ -232,8 +232,8 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     open({ kind: 'move', target });
   }
 
-  function create() {
-    open({ kind: 'create' });
+  function create(target?: Target) {
+    open({ kind: 'create', target });
   }
 
   function openEdit(projectPath: string) {
@@ -691,5 +691,8 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     </>
   );
 
-  return { state, move: openMove, project, section, create, dialogs };
+  function moveSession(session: string, id?: string) {
+    apply({ type: 'move', target: { session }, id });
+  }
+  return { state, move: openMove, moveSession, project, section, create, dialogs };
 }

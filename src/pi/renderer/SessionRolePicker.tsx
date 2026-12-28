@@ -1,8 +1,23 @@
 import { useState } from 'react';
-import { getAgentProfiles } from '../agent-profiles';
+import { agentModelAvailable, defaultAgentProfiles, getAgentProfiles, type AgentProfile } from '../agent-profiles';
 import type { Action, Session, Settings, View } from '../shared';
 import { agentUsable, roleAssignable, roleBlockReason } from './session-role-model';
 import './session-role.css';
+
+const roles: Record<string, [string, string]> = {
+  explore: ['探索助理', '查找资料，梳理项目现状'],
+  worker: ['执行助理', '按要求完成具体任务'],
+  verifier: ['核验助理', '对照要求检查结果和遗漏'],
+};
+const presets = defaultAgentProfiles();
+
+function roleDetails(agent: AgentProfile) {
+  const preset = presets.find(item => item.id === agent.id);
+  if (!preset || !roles[agent.id] || preset.name !== agent.name || preset.prompt !== agent.prompt)
+    return { title: agent.name, description: '使用自定义角色说明' };
+  const [title, description] = roles[agent.id];
+  return { title: title + '  ' + agent.name, description };
+}
 
 type Props = {
   session: Session;
@@ -27,6 +42,8 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
     ) : null;
   }
   const agents = getAgentProfiles(settings);
+  const defaultModel = settings.profiles.find(profile => profile.active);
+  const canRestore = agentModelAvailable(defaultModel) && !defaultModel.unlocking;
   const current = session.agent?.id ?? '';
   const reason = roleBlockReason(session, view);
   const disabled = !!reason || busy;
@@ -37,7 +54,7 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
     setNotice(undefined);
     try {
       // The host owns this action; the UI only reports its outcome.
-      const result = await act({ type: 'sessionRole', id: session.id, agentId });
+      const result = await act({ type: 'sessionRole', id: session.id, agentId: agentId || null });
       if (result?.message) setNotice({ text: result.message });
     } catch (error) {
       setNotice({ text: String(error).replace(/^.*Error: /, ''), error: true });
@@ -50,28 +67,33 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
     <span className="pi-role-picker">
       <select
         aria-label="会话主 Agent"
-        title={reason ?? '从下一轮起由所选角色接续本会话；历史消息的归属不变'}
+        title={reason ?? '会话角色从下一轮生效，权限和审批规则不变'}
+        aria-description={reason ?? '切换角色不改变权限和审批规则。恢复通用助理时使用默认模型。'}
         value={current}
         disabled={disabled}
         onChange={(event) => void change(event.target.value)}
       >
-        <option value="" disabled>
-          默认助理
-        </option>
-        {agents.map((agent) => {
-          const usable = agentUsable(settings, agent);
-          return (
-            <option key={agent.id} value={agent.id} disabled={!usable}>
-              {agent.name}
-              {usable ? '' : '（不可用）'}
-            </option>
-          );
-        })}
-        {current && !agents.some((agent) => agent.id === current) && (
-          <option value={current} disabled>
-            {session.agent?.name ?? current}（已移除）
+        <optgroup label="会话角色　　下一轮生效">
+          <option value="" disabled={!!current && !canRestore} data-role="general"
+            data-description={current && !canRestore ? '请先配置或解锁默认模型' : '处理日常问答和综合任务'}>
+            {current ? '恢复通用助理' : '通用助理'}
           </option>
-        )}
+          {agents.map((agent) => {
+            const usable = agentUsable(settings, agent);
+            const { title, description } = roleDetails(agent);
+            return (
+              <option key={agent.id} value={agent.id} disabled={!usable}
+                data-role={agent.id} data-description={description} aria-label={title + '，' + description}>
+                {title}{usable ? '' : '（不可用）'}
+              </option>
+            );
+          })}
+          {current && !agents.some((agent) => agent.id === current) && (
+            <option value={current} disabled>
+              {session.agent?.name ?? current}（已移除）
+            </option>
+          )}
+        </optgroup>
       </select>
       {notice && (
         <span className={'pi-role-notice' + (notice.error ? ' is-error' : '')} role={notice.error ? 'alert' : 'status'}>

@@ -95,7 +95,7 @@ export class CaptureCache {
     this.db.prepare('INSERT OR REPLACE INTO pi_capture_preferences VALUES (1,?)').run(+value);
     return this.info();
   }
-  add(owner: string, bytes: Buffer, mime: string, source: '截图' | '粘贴图片') {
+  add(owner: string, bytes: Buffer, mime: string, source: '截图' | '粘贴图片', capture?: 'app' | 'system') {
     const ext = validatePicture(bytes, mime);
     const created = this.now();
     const name =
@@ -104,6 +104,7 @@ export class CaptureCache {
       new Date(created).toLocaleDateString('sv-SE') +
       '-' +
       randomUUID().slice(0, 8) +
+      (capture === 'app' ? '-窗口' : capture === 'system' ? '-系统' : '') +
       '.' +
       ext;
     const path = join(this.directory(), name);

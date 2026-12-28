@@ -2,9 +2,13 @@ import { DeliveryFigure, VerificationReceipt } from './DeliveryReader';
 import { DoroWelcome } from './DoroWelcome';
 import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
+import { PlanSummary } from './WorkPlanDocument';
 import { AdvisorNotes } from './AdvisorNotes';
 import { toolName, toolStatus, toolFailed, duration } from './progress';
 import { FileDelta } from './Changes';
+import { foldReplies } from './goal-stall';
+import { stoppedChat } from './stopped-chat';
+import { WriteApproval, SessionPermission } from './WriteApproval';
 import ProjectCandidateDialog from './ProjectCandidateDialog';
 import { ProjectCandidateProgress } from './ProjectCandidateProgress';
 import {
@@ -31,6 +35,7 @@ import './message-editor.css';
 import './message-author.css';
 import './file-cards.css';
 import './stream-follow.css';
+import './work-reading.css';
 import { UserText } from './UserText';
 import { focusReceipt } from './work-focus-model';
 import { WorkReview, type ReviewActions } from './WorkTools';
@@ -74,6 +79,7 @@ import { QuotaStatus } from './QuotaStatus';
 import { WidgetPreview } from './WidgetFrame';
 import { LivingCard } from './LivingCard';
 import { GeneratedUI } from './GeneratedUI';
+import { cardReplies } from './card-model';
 import { Citations, SearchFallback } from './Citations';
 import { REVEAL_FILTERED_STEP } from './reveal-search';
 const DeliverySession = createContext<{
@@ -102,7 +108,7 @@ function messageAuthor(message: Message): string | undefined {
   if (message.role !== 'assistant') return undefined;
   const agentName = message.agentName;
   if (typeof agentName === 'string' && agentName.trim()) return agentName.trim();
-  return agentName === null ? '默认助理' : undefined;
+  return agentName === null ? '通用助理' : undefined;
 }
 export function nameOf(path: string) {
   return path.replace(/\/$/, '').split(/[\\/]/).filter(Boolean).pop() || path;
@@ -1089,6 +1095,7 @@ function SentMaterial({ material }: { material: NonNullable<Message['materials']
   );
 }
 function ChatMessage({
+  initialEstimate,
   plainTextInput,
   reportSource,
   reference,
@@ -1109,6 +1116,7 @@ function ChatMessage({
   retryWithoutReadImage,
 }: {
   message: Message;
+  initialEstimate?: boolean;
   reactionMode?: 'assistant' | 'feedback';
   reactions?: string[];
   reference?: ReactNode;
@@ -1256,8 +1264,10 @@ function ChatMessage({
       {author && (
         <div className="pi-message-author" title={'本条回复由 ' + author + ' 作出'}>
           {author}
+          {initialEstimate && <span className="pi-card-initial">初始估算</span>}
         </div>
       )}
+      {!author && initialEstimate && <div className="pi-message-author pi-card-initial">初始估算</div>}
       {message.role === 'assistant' && message.error && (
         <div className="pi-message-error">回复失败 · {formatTime(message.at)}</div>
       )}
@@ -1374,6 +1384,7 @@ function ChatMessage({
         ) : message.role === 'assistant' ? (
           reportSource && message.personalDelivery?.verification && message.personalDelivery.id === message.id ?
             <VerificationReceipt report={message.personalDelivery} /> :
+          message.planDocument ? <PlanSummary document={message.planDocument} receipt={message} /> :
           delivery ? <PersonalDeliveryReceipt delivery={delivery} {...markdownLinks} /> : (
             <>
               {message.personalDelivery ? (
@@ -1677,6 +1688,7 @@ function timeline(messages: Message[], awaitingRetry: boolean): TimelineGroup[] 
   return groups;
 }
 function ToolTrace({
+  cardAnswers,
   grouped,
   recovered,
   onQuote,
@@ -1692,6 +1704,7 @@ function ToolTrace({
   onSelectSession,
   sessions,
 }: {
+  cardAnswers: ReadonlyMap<string, Message>;
   grouped?: ReadonlySet<Message>;
   recovered?: ReadonlySet<Message>;
   onDraft?: (text: string) => void;
@@ -1875,10 +1888,12 @@ function ToolTrace({
       {messages
         .filter((m) => m.role === 'tool' && (m.tool === 'show_ui' || m.tool === 'show_widget') && !m.error && !m.running)
         .map((m) => m.tool === 'show_ui' ? (
-          <GeneratedUI key={m.id} sessionId={view.session.id} message={m} onDraft={onDraft} />
+          <GeneratedUI key={m.id} sessionId={view.session.id} message={m} reply={cardAnswers.get(m.id)} onDraft={onDraft} />
         ) : m.widget ? (
           <LivingCard key={m.id} spec={m.widget} review={m.widgetReview} sessionId={view.session.id} messageId={m.id} onDraft={onDraft} onEdit={(selection) => onQuote(m, selection)} />
         ) : <p key={m.id}>{m.text}</p>)}
+      {ordinary && !personal && messages.map(m => m.tool === 'confirm_plan' && !m.running && m.planDocument &&
+        <PlanSummary key={m.id} document={m.planDocument} receipt={m} />)}
       {!personal && live && <LivePlan messages={messages} />}
       {messages.some((m) => m.resultStatus === 'empty' && (m.searchAttempts?.length ?? 0) < 2) && (
         <small className="pi-net-notice">本轮有检索未命中结果</small>
@@ -1984,6 +1999,8 @@ export function Conversation({
   renderMention,
   renderRelated,
   reportReceipts,
+  handoffCards,
+  renderHandoff,
   reportJump,
   onReportMissing,
   allowSideFork,
@@ -2014,7 +2031,9 @@ export function Conversation({
   renderRelated?: (message: Message) => ReactNode;
   renderMention?: (message: Message, part: string) => ReactNode;
   reportReceipts?: ReadonlyMap<string, ReceiptCard[]>;
-  reportJump?: { owner: string; id: string };
+  handoffCards?: ReadonlyMap<string, import('../shared').Task>;
+  renderHandoff?: (task: import('../shared').Task) => ReactNode;
+  reportJump?: { owner: string; id: string; textOnly?: true };
   onReportMissing?: () => void;
   allowSideFork?: boolean;
   renderReference?: (ref: NonNullable<Message['taskReference']>) => ReactNode;
@@ -2095,6 +2114,7 @@ export function Conversation({
   [view.messages, awaitingRetry, reportReceipts]);
   const replies = useMemo(() => groups.flatMap(group =>
     group.kind === 'message' && group.message.role === 'assistant' ? [group.message] : []), [groups]);
+  const cardLinks = useMemo(() => cardReplies(view.messages), [view.messages]);
   const recovered = useMemo(() => recoveredWaitSteps(view), [view]);
   const traceUnderway =
     view.session.status !== 'starting' &&
@@ -2163,12 +2183,13 @@ export function Conversation({
       ),
     );
     const replies = outer.querySelectorAll<HTMLElement>('.pi-message-assistant');
-    const last = replies.item(replies.length - 1);
+    const last = Array.from(replies).findLast(reply => reply.getClientRects().length > 0);
     setLongAnswer(!!last && last.offsetHeight > outer.clientHeight * 0.9);
   }
   function position() {
     return readingMemory ? readingMemory.current : positions.current.get(session.id);
   }
+  const releasedTable = useRef<string | undefined>(undefined);
   function syncPosition(outer: HTMLDivElement, change: ReadingChange, saved = position()) {
     if (outer !== scroll.current) return;
     if (!outer.clientHeight) {
@@ -2177,7 +2198,15 @@ export function Conversation({
     }
     if (hidden.current && (change === 'layout' || change === 'scroll')) change = 'restore';
     hidden.current = false;
-    const next = reconcileReading(outer, session.id, saved, change, replies.at(-1), gesture.current);
+    // Keep the newest table header visible on arrival while following this
+    // turn. The first deliberate navigation releases the cap for this reply.
+    const tail = newest?.role === 'assistant' && cardLinks.tables.has(newest.id) ? newest.id : undefined;
+    if (tail && (gesture.current || change === 'navigate' || change === 'latest')) releasedTable.current = tail;
+    const table = tail && releasedTable.current !== tail && (saved?.latest ?? true)
+      ? outer.querySelector<HTMLElement>('[data-generated-answer="' + CSS.escape(tail) + '"]') : undefined;
+    const cap = table ? Math.max(0, outer.scrollTop + table.getBoundingClientRect().top -
+      outer.getBoundingClientRect().top - 8) : undefined;
+    const next = reconcileReading(outer, session.id, saved, change, replies.at(-1), gesture.current, cap);
     if (!next) return;
     if (change !== 'layout' || saved?.top !== next.top) gesture.current = false;
     if (readingMemory) readingMemory.current = next;
@@ -2248,7 +2277,8 @@ export function Conversation({
     if (!outer || !personalMainChat || reportJump.owner !== session.id || lastReportJump.current === reportJump) return;
     const { id } = reportJump;
     const message = view.messages.find((m) => m.id === id &&
-      (m.personalDelivery?.id === id || m.localDeliveryReport?.id === id || (m.role === 'assistant' && reportReceipts?.has(id))));
+      ((reportJump.textOnly && m.role !== 'tool' && !m.running && !m.error) ||
+        m.personalDelivery?.id === id || m.localDeliveryReport?.id === id || (m.role === 'assistant' && reportReceipts?.has(id))));
     const node = message && outer.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]');
     if (!node || !node.getClientRects().length) {
       onReportMissing?.();
@@ -2277,7 +2307,7 @@ export function Conversation({
   // compactions, and its chat shows the result of an explicit compression command.
   const compaction = personalMainChat && view.compaction?.reason !== 'manual' ? undefined : view.compaction;
   const showQuota = !!session.quota && (personalMainChat || !view.hidePersonalActivity);
-  const showSessionError = conversationNotice(view, !!personalMainChat, reportReceipts);
+  const showSessionError = !stoppedChat(view) && conversationNotice(view, !!personalMainChat, reportReceipts);
   const empty = !view.messages.length && !view.delta && !isBusy(view) && !compaction && !showQuota && !showSessionError;
   return (
     <DeliverySession.Provider value={{
@@ -2353,9 +2383,10 @@ export function Conversation({
             </div>
           ) : (
             <div className="pi-message-column" ref={column}>
-              {groups.map((group) =>
+              {foldReplies(view, groups.map((group) =>
                 group.kind === 'tools' ? (
                   <ToolTrace
+                    cardAnswers={cardLinks.byTool}
                     grouped={grouped}
                     recovered={recovered}
                     onQuote={onQuote}
@@ -2374,10 +2405,13 @@ export function Conversation({
                   />
                 ) : group.kind === 'turn-end' ? (
                   turnSummary(group.turnId)
+                ) : personalMainChat && handoffCards?.has(group.message.id) ? (
+                  <Fragment key={group.message.id}>{renderHandoff?.(handoffCards.get(group.message.id)!)}</Fragment>
                 ) : (
                   <Fragment key={view.session.id + ':' + group.message.id}>
                     {!personalMainChat && renderRelated?.(group.message)}
                     <ChatMessage
+                      initialEstimate={cardLinks.estimates.has(group.message.id)}
                       plainTextInput={personalMainChat || plainTextInput}
                       renderMention={renderMention}
                       allowSideFork={allowSideFork}
@@ -2431,7 +2465,7 @@ export function Conversation({
                     )}
                   </Fragment>
                 ),
-              )}
+              ))}
               {compaction && <CompactionCard compaction={compaction} />}
               {submitting && (
                 <article className="pi-message pi-message-user pi-submitting" aria-label="正在发送的消息">
@@ -2507,10 +2541,10 @@ export function Conversation({
         <span className="pi-stream-announcement" role="status" aria-live="polite" aria-atomic="true">
           {hasNews ? news + '，可回到最新消息' : ''}
         </span>
-        {(scrolledAway || longAnswer) && (
+        {(scrolledAway || (longAnswer && !workReview)) && (
           <button
             type="button"
-            className={'pi-jump-latest' + (hasNews ? ' has-new' : '')}
+            className={'pi-jump-latest' + (hasNews ? ' has-new' : '') + (workReview ? ' wr-return' : '')}
             aria-label={
               scrolledAway ? '回到最新消息' : '回到回答开头'
             }
@@ -2528,12 +2562,12 @@ export function Conversation({
                 syncPosition(outer, 'latest');
               } else {
                 const replies = outer.querySelectorAll('.pi-message-assistant');
-                const last = replies.item(replies.length - 1);
+                const last = Array.from(replies).findLast(reply => reply.getClientRects().length > 0);
                 if (last) jumpTo(outer, last);
               }
             }}
           >
-            {scrolledAway ? (hasNews ? news + ' · 回到最新 ↓' : '↓') : '↑'}
+            {workReview ? '↓　' + (hasNews ? news + ' · ' : '') + '回到最新消息' : scrolledAway ? (hasNews ? news + ' · 回到最新 ↓' : '↓') : '↑'}
           </button>
         )}
       </div>
@@ -2596,6 +2630,7 @@ function ApprovalCard({
   replaced: boolean;
   allowAlways?: boolean;
 }) {
+  const review = !personal && pending.kind === 'approval' && pending.risk === 'write' && pending.after !== undefined;
   const labels = personal && pending.kind === 'approval' ? approvalLabels(pending) : undefined;
   const [expanded, setExpanded] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -2622,7 +2657,7 @@ function ApprovalCard({
     }
   }
   return (
-    <div className="pi-pending-card" data-work-plan={(!personal && pending.risk === 'plan') || undefined} data-request-id={pending.id}>
+    <div className="pi-pending-card" data-write-review={review || undefined} data-work-plan={(!personal && pending.risk === 'plan') || undefined} data-request-id={pending.id}>
       <button className="pi-pending-heading" onClick={() => setExpanded((x) => !x)} aria-expanded={expanded}>
         <Icon name={pending.kind === 'approval' ? 'shield' : 'chat'} size={16} />
         <strong>{pending.kind === 'approval' ? '等待批准' : '需要你的回复'}</strong>
@@ -2632,8 +2667,10 @@ function ApprovalCard({
       {expanded && (
         <div className="pi-pending-body">
           {personal && pending.kind === 'approval' && <ApprovalImpact pending={pending} />}
-          <strong title={pending.target}>{pending.title}</strong>
-          {pending.risk === 'write' && pending.after !== undefined ? (
+          {!review && <strong title={pending.target}>{pending.title}</strong>}
+          {review ? (
+            <WriteApproval request={pending} replaced={replaced} />
+          ) : pending.risk === 'write' && pending.after !== undefined ? (
             <>
               {replaced && <span className="pi-withdrawn">旧稿已撤回 · 新稿待批准</span>}
               <FileDelta before={pending.before} after={pending.after} />
@@ -2642,7 +2679,7 @@ function ApprovalCard({
             <>
               {!personal && pending.risk === 'plan' ? (
                 <div className="work-plan-steps">
-                  {pending.detail.split(/\n(?=\d+\. )/).map((item, i) => {
+                  {pending.planDocument ? <PlanSummary document={pending.planDocument} /> : pending.detail.split(/\n(?=\d+\. )/).map((item, i) => {
                     const step = /^(\d+)\. ([\s\S]+)$/.exec(item);
                     return step ? <p key={i}><b>{step[1]}</b>{step[2]}</p> : <p key={i}>{item}</p>;
                   })}
@@ -2655,7 +2692,7 @@ function ApprovalCard({
               )}
             </>
           )}
-          {(pending.before !== undefined || pending.after !== undefined) && (
+          {!review && (pending.before !== undefined || pending.after !== undefined) && (
             <details className="pi-pending-preview">
               <summary>完整内容与写入位置</summary>
               {personal && pending.risk === 'write' && pending.detail && <p>{pending.detail}</p>}
@@ -2679,6 +2716,9 @@ function ApprovalCard({
           {error && <p className="pi-danger">{error}</p>}
           {pending.kind === 'approval' ? (
             <div className="pi-pending-actions">
+              {allowAlways && (
+                <SessionPermission tool={pending.tool} disabled={submitting} approve={() => void respond(true, true)} />
+              )}
               <button className="pi-button" disabled={submitting} onClick={() => void respond(false)}>
                 {labels?.cancel ?? '拒绝'}
               </button>
@@ -2689,17 +2729,6 @@ function ApprovalCard({
               >
                 {labels?.confirm ?? (replaced ? '批准新稿' : '批准本次')}
               </button>
-              {allowAlways && (
-                <button
-                  type="button"
-                  className="pi-button"
-                  disabled={submitting}
-                  title="本会话内此工具的后续文件写入请求自动批准；切换项目、归档或重启后失效。"
-                  onClick={() => void respond(true, true)}
-                >
-                  本会话始终允许此工具
-                </button>
-              )}
             </div>
           ) : (
             <div className="pi-question-options">

@@ -1,0 +1,49 @@
+.pi-sidebar .pi-session-row > button[draggable='true'] {
+  cursor: grab;
+  -webkit-user-drag: element;
+  -webkit-app-region: no-drag;
+}
+.pi-sidebar .pi-session-node[data-moving] > .pi-session-row {
+  opacity: .6;
+}
+.pi-sidebar .pi-drop-dock {
+  position: relative;
+  height: 0;
+  z-index: 8;
+}
+.pi-sidebar .pi-session-drops {
+  display: flex;
+  padding: 6px;
+  margin: 0 5px;
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  box-shadow: var(--pi-shadow);
+  gap: 6px;
+}
+.pi-sidebar .pi-session-drops > div {
+  min-height: 41px;
+  min-width: 0;
+  flex: 1;
+  text-align: center;
+  border: 1px dashed var(--pi-muted);
+  border-radius: 8px;
+  display: flex;
+  flex-flow: row wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 2px;
+}
+.pi-sidebar [data-drop-active='true'] {
+  background: var(--pi-accent);
+  border-radius: 8px;
+  color: var(--pi-ink);
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pi-sidebar .pi-drop-dock ~ .pi-sidebar-main .pi-section-heading {
+  border-radius: 8px;
+  border: 1px dashed var(--pi-muted);
+}

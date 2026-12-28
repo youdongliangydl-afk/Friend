@@ -1,5 +1,6 @@
 import type { Settings, View } from '../shared';
-import { desktopPrefs, sendShortcut } from '../preferences';
+import { composerKeys, enterChords } from '../composer-keys';
+import { desktopPrefs } from '../preferences';
 import { MetricsInline } from './SessionMetrics';
 import { useCallback, useLayoutEffect, useId, useRef, useState } from 'react';
 
@@ -9,8 +10,7 @@ export function PersonalRunInfo({ view, settings }: { view: View; settings: Sett
   const panelRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const prefs = desktopPrefs(settings);
-  const send = sendShortcut(settings);
-  const newline = settings.desktop?.sendKey === 'modEnter' ? 'Enter' : 'Shift Enter';
+  const keys = composerKeys(settings);
 
   const place = useCallback(() => {
     const anchor = anchorRef.current;
@@ -83,11 +83,11 @@ export function PersonalRunInfo({ view, settings }: { view: View; settings: Sett
         </div>
         <h3>快捷键</h3>
         <dl className="pi-run-info-shortcuts">
-          <div><dt>发送</dt><dd><kbd>{send}</kbd></dd></div>
-          <div><dt>换行</dt><dd><kbd>{newline}</kbd></dd></div>
+          <div><dt>发送</dt><dd><kbd>{enterChords[keys.send]}</kbd></dd></div>
+          <div><dt>换行</dt><dd><kbd>{enterChords[keys.newline]}</kbd></dd></div>
           <div>
             <dt>{settings.defaultMode === 'steer' ? '排到下一轮' : '本轮优先'}</dt>
-            <dd><kbd>⌥ {send}</kbd></dd>
+            <dd><kbd>{enterChords[keys.alternate]}</kbd></dd>
           </div>
           {view.session?.kind === 'assistant' && !view.session.archived && (
             <div><dt>录音</dt><dd><kbd>按住 ⌥ 空格</kbd></dd></div>

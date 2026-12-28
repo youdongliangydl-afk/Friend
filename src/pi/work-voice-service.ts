@@ -36,6 +36,9 @@ export class WorkVoiceService {
   private selected?:Selection;
   private live?:Call;
   private poll?:NodeJS.Timeout;
+  // A short-lived index of our own opaque handles, never transcripts or replies.
+  // A user can check delivery after a one-shot device has already disconnected.
+  private sent = new Map<string,{callId:string;turnId:string;identity:string;transcript?:string}>();
   constructor(private readonly host:ServiceHost, private readonly settleMs=420) {}
   get active() { return !!this.live; }
 
@@ -102,6 +105,7 @@ export class WorkVoiceService {
     const next:Selection|undefined=valid(a.sessionId)&&valid(a.workspace,4096) &&
       (a.checkId===undefined||valid(a.checkId,512)) ?
         {sessionId:a.sessionId,workspace:a.workspace,checkId:a.checkId}:undefined;
+    if(!next || !same(prior,next))this.sent.clear();
     this.selected=next;
     const c=this.live;
     if(!c)return;
@@ -109,11 +113,21 @@ export class WorkVoiceService {
     if(prior?.checkId!==next.checkId && (c.scope==='locate'||c.turn))this.close('检查已变化，未使用刚才的语音。');
   }
 
-  async command(a:WorkVoiceRequest):Promise<void> {
+  async command(a:WorkVoiceRequest):Promise<void | WorkReceipt['status']> {
     if(!a||typeof a!=='object')throw Error(unavailable);
     if(a.op==='select')return this.select(a);
     if(!valid(a.sessionId)||!valid(a.workspace,4096)||!valid(a.callId)||!/^[\da-f-]{32,50}$/iu.test(a.callId))
       throw Error('通话标识无效。');
+    if(a.op==='recheck') {
+      const sent=this.sent.get(a.requestId);
+      if(!sent||!same(this.selected,a)||sent.callId!==a.callId||sent.turnId!==a.turnId)
+        throw Error(unavailable);
+      const current=this.host.current(a.sessionId,a.workspace);
+      if(!current||current.identity!==sent.identity||(sent.transcript&&current.transcript!==sent.transcript))
+        throw Error(unavailable);
+      // Do not speak the reply, re-admit a command or touch the active call.
+      return this.host.receipt(a.sessionId,a.requestId).status;
+    }
     if(a.op==='start') {
       const current=this.host.current(a.sessionId,a.workspace);
       if(this.live||!current||!this.host.available()||!same(this.selected,a)||
@@ -304,6 +318,8 @@ export class WorkVoiceService {
       // never retry or claim that a request did not reach the worker.
     }
     if(!this.binding(c))return;
+    this.sent.set(requestId,{callId:c.callId,turnId,identity:c.identity,transcript:c.transcript});
+    if(this.sent.size>128)this.sent.delete(this.sent.keys().next().value!);
     this.readReceipt(c,requestId);
     if(c.mode!=='ending' && c.mode!=='muted' && c.device)
       this.state(c,'listening','正在听');

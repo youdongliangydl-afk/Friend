@@ -1,16 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { DeliveryView } from '../delivery-view-contract';
-import type { SourceFocus, SourceHit } from '../delivery-source';
+import { rememberDeliveryPage } from './delivery-reading-position';
+import { originalPage, previewRequest, useDeliveryPage } from './use-delivery-page';
+import { PDF_VERIFICATION_MAX_PAGES } from '../verification-receipt';
 import type { ReceiptCard } from './assistant-desk';
 import {
-  bodyTarget, deliveryVersionLabel, savedOffset, singleResultValue, targetLabel, type Body, type ReaderEntry, type Target,
+  bodyTarget, deliveryVersionLabel, savedOffset, targetLabel, type Body, type ReaderEntry, type Target,
 } from './delivery-reader';
-import { DeliveryAudit } from './DeliveryAudit';
 import { DeliveryDocumentPage, DeliveryPageControls, fileTarget, positionFor, sourceTable, type Position } from './DeliveryDocumentPage';
 import { DeliveryReworkDialog } from './DeliveryReworkDialog';
 
-function BodyPage({ body, initial, select, previous }: {
+import { CopyText, readBody, SourceExcerpts } from './PersonalMaterials';
+
+export function BodyPage({ body, initial, select, previous, documents = [], entry }: {
+  documents?: DeliveryView['documents']; entry?: ReaderEntry;
   body: Body; initial?: ReaderEntry['selection']; previous?: Body; select: (selection?: ReaderEntry['selection']) => void;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
@@ -28,13 +32,16 @@ function BodyPage({ body, initial, select, previous }: {
   }, []);
   return (
     <>
-      <label className="fr-body-selection">
-        <span>交付原文</span>
-        <textarea aria-label="交付正文选区" readOnly ref={area} value={body.text}
+      <div className="fr-body-selection pa-body-paper">
+        <header><b>{entry?.material?.superseded ? '原草案 · 未采用' : '交付原文'}</b>
+          {entry && !entry.material?.superseded && <CopyText label="复制正文" read={() => readBody(entry, body)}/>}
+        </header>
+        <textarea aria-label="交付正文选区" rows={1} readOnly ref={area} value={body.text}
           onSelect={({ currentTarget: node }) => {
             if (node.selectionStart === node.selectionEnd) select(undefined);
           }} />
-      </label>
+        <SourceExcerpts documents={documents}/>
+      </div>
       {previous && <details className="fr-before" data-previous-version={previous.version}>
         <summary>对照上版正文</summary><pre>{previous.text}</pre>
       </details>}
@@ -48,93 +55,63 @@ type PaneProps = { voiceBar?:React.ReactNode; onReady?:(visible:boolean)=>void; 
   askAboutFile?: (file: NonNullable<ReaderEntry['file']>) => void;
 };
 
-function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat, askAboutFile, voiceBar }: PaneProps & { view: DeliveryView }) {
+function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat, askAboutFile, voiceBar, onReady, unavailable }:
+    PaneProps & { view: DeliveryView; unavailable: () => void }) {
   const { body, documents, previous } = view;
   const file = entry.file;
   const first = entry.source ? documents.findIndex(d => d.role === 'source' && d.path === entry.source?.path &&
     d.version === entry.source.version) :
     file ? documents.findIndex(d => d.path === file.path && d.version === file.version && d.role === 'result') :
     body ? -1 : Math.max(0, documents.findIndex(d => d.role === 'result'));
-  const [at, setPosition] = useState<Position>(() => documents[first] ?
-    { ...positionFor(documents[first], first), page: entry.page ?? 1 } : { index: -1, page: 1 });
-  const [number, setNumber] = useState(entry.number ?? '');
-  const [focus, setFocus] = useState<SourceFocus | undefined>(entry.number ? file : undefined);
-  const [audit, showAudit] = useState(!!entry.number);
-  const [back, setBack] = useState<{ at: Position; number: string; focus?: SourceFocus }>();
+  const startPosition = (index: number, explicit?: number) => documents[index] ?
+    { ...positionFor(documents[index], index), page: explicit ?? originalPage(entry, documents[index]) } : { index, page: 1 };
+  const [at, setPosition] = useState<Position>(() => startPosition(first, entry.page));
+  const [resumed, setResumed] = useState(!entry.page && at.page > 1);
+  const [extract, setExtract] = useState(false);
   const [selection, select] = useState(entry.selection);
   const [rework, setRework] = useState<Target>();
   const [sent, setSent] = useState(false);
   const doc = documents[at.index];
-  const [fetched,setImage]=useState<{version:string;page:number;data:string}>();
-  const initial = doc?.pageImage;
-  const image = initial?.page===at.page && doc?.version && initial.data.startsWith('data:image/png;base64,')
-    ? {...initial,version:doc.version} : fetched;
-  const withCall=!!voiceBar;
-  useEffect(()=>{
-    if(!withCall||!doc?.pageCount||doc.role!=='result'||!doc.version||audit||initial?.page===at.page)return;
-    let active=true;
-    const {reportId,runId,taskId}=entry;
-    const page=at.page,version=doc.version;
-    window.friendPi.deliveryView({reportId,taskId,runId,preview:{version,page}}).then(next=>{
-      const result=next.documents.find(d=>d.path===doc.path&&d.role==='result'&&d.version===version);
-      if(active&&result?.pageImage?.page===page&&result.pageImage.data.startsWith('data:image/png;base64,'))
-        setImage({version,page,data:result.pageImage.data});
-    }).catch(()=>{ /* The existing verified text reader remains available. */ });
-    return ()=>{active=false};
-  },[withCall,doc,at.page,entry,audit,initial]);
+  const { pdf, image, loading, fail, denied } = useDeliveryPage(entry, doc, at.page);
+  const withCall = !!voiceBar;
+  useLayoutEffect(() => {
+    if (denied) unavailable();
+    else if (extract && pdf && !loading && doc?.pageCount &&
+        doc.rows.some(row => row.page === at.page && row.cells.some(cell => cell.trim())))
+      rememberDeliveryPage(entry.reportId, entry.taskId, doc, at.page, doc.pageCount);
+  }, [denied, unavailable, extract, pdf, loading, doc, entry, at.page]);
   useLayoutEffect(() => {
     onPreview(doc?.role === 'result' ? { path: doc.path, version: doc.version } : undefined);
   }, [doc, onPreview]);
   const move = (next: Position) => {
-    setBack(undefined);
+    onReady?.(false); // Changing the requested target cancels any pending spoken edit.
+    setResumed(next.index !== at.index && next.page > 1);
+    if (next.index !== at.index) setExtract(false);
     setPosition(next);
-    setFocus(undefined);
-    setNumber('');
-    showAudit(false);
     select(undefined);
   };
-  const name = doc?.path ?? (body ? '交付正文' : '交付文件');
+  const name = doc?.path ?? (body ? ['交付正文', entry.material?.subject].filter(Boolean).join(' · ') : '交付文件');
   const currentRun = card.task.currentRunId;
   const canEdit = !readOnly && !sent && view.canRework && card.task.status === 'done' &&
     (!currentRun || entry.runId === currentRun) && (doc ? doc.role === 'result' && doc.complete : !!body);
   const target = doc ? fileTarget(doc, at) : selection;
-  const inspect = (value: string, point?: SourceFocus) => {
-    setBack(undefined);
-    setNumber(value);
-    setFocus(point);
-    showAudit(true);
-  };
-  const openAudit = () => {
-    const value = singleResultValue(doc);
-    if (!number && value) inspect(value, { path: doc.path, version: doc.version });
-    else showAudit(true);
-  };
-  const changeFile = (index: number, hit?: SourceHit) => {
-    move(index < 0 ? { index, page: 1 } : positionFor(documents[index], index, hit));
-  };
-  const locate = (hit: SourceHit) => {
-    const matches = documents.filter(d => !d.earlier && d.path === hit.path && d.version === hit.version);
-    if (matches.length !== 1) return;
-    changeFile(documents.indexOf(matches[0]), hit);
-    if (matches[0].role === 'source') setBack({ at, number, focus });
-  };
-  const table = withCall && !audit && !!doc && sourceTable(doc, at);
-  const backToAudit = back && !audit && <button type="button" data-return-to-audit onClick={() => {
-    setPosition(back.at);
-    inspect(back.number, back.focus);
-  }}><Icon name="back" size={13}/> 返回核对</button>;
+  const table = withCall && !!doc && sourceTable(doc, at);
   const tabs = (
-    <nav className="fr-tabs" aria-label="交付查看方式">
-      <button type="button" aria-pressed={!audit} onClick={() => showAudit(false)}>预览</button>
-      <button type="button" aria-pressed={audit} onClick={openAudit}>核对数字</button>
-      {backToAudit}
-      <span>{withCall && doc?.role === 'source' ? doc.earlier ? '前轮读取 · 只读' : '来源只读'
-        : deliveryVersionLabel(card, doc?.role === 'result' ? doc : entry.file)}</span>
+    <nav className="fr-tabs fr-preview-tools" aria-label="交付查看方式">
+      {pdf && doc?.pageCount ? <div role="group" aria-label="PDF 显示方式">
+        <button type="button" aria-pressed={!extract} onClick={() => setExtract(false)}>原页</button>
+        <button type="button" aria-pressed={extract} onClick={() => { onReady?.(false); setExtract(true); }}>提取文字</button>
+      </div> : <span>预览</span>}
+      {resumed && <small role="status">接着看上次的位置</small>}
+      <span>{doc?.role === 'source' ? doc.earlier ? '前轮读取 · 只读' : '来源只读'
+        : deliveryVersionLabel(card, doc?.role === 'result' ? doc : entry.file, true)}</span>
     </nav>
   );
-  const files = documents.length + (body ? 1 : 0) > 1 && (
+  const files = documents.length + (body ? 1 : 0) > 1 && (doc || !body || documents.length > 3 ||
+    documents.some(d => d.role !== 'source' || d.earlier || !d.complete || !d.rows.length || d.rows.length > 80 ||
+      d.rows.some(row => row.sheet || row.page || row.record || row.cells.length !== 1))) && (
     <div className="fr-files">
-      <select aria-label="查看交付及来源" value={at.index} onChange={e => changeFile(Number(e.target.value))}>
+      <select aria-label="查看交付及来源" value={at.index} onChange={e => move(startPosition(Number(e.target.value)))}>
         {body && <option value={-1}>交付正文</option>}
         {documents.map((d, i) => (
               <option key={i} value={i}>{table && at.index === i ? d.path :
@@ -143,7 +120,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
       </select>
     </div>
   );
-  const navigation = !audit && doc && <DeliveryPageControls doc={doc} at={at} move={move} />;
+  const navigation = doc && <DeliveryPageControls doc={doc} at={at} move={move} />;
   const chatReturn = returnToChat && (
     <footer className="fr-footer fr-chat-return">
       <span>{doc?.earlier ? '前轮读取，仅供查看。' : doc?.role === 'source' ? '来源只读。' :
@@ -157,6 +134,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
       </button>
     </footer>
   );
+  if (denied) return null;
   const closeButton = <button type="button" onClick={close} aria-label="关闭交付预览">×</button>;
   return (
     <>
@@ -169,7 +147,6 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
             {navigation}
           </div>
           <div className="pv-doc-options">
-            {backToAudit || <button type="button" onClick={openAudit}><Icon name="eye" size={15} />核对数字</button>}
             {chatReturn}
             {closeButton}
           </div>
@@ -185,30 +162,31 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
           <div className="pv-doc-options">{tabs}{chatReturn}</div>
         </div>
       ) : <>
-        <header className="fr-title">
+        <header className="fr-title fr-preview-title">
           <Icon name={doc ? 'file' : 'rounds'} size={19} />
-          <strong title={name}>{name}</strong>
+          {files || <strong title={name}>{name}</strong>}
           {closeButton}
         </header>
-        {tabs}
-        {files}
-        {navigation}
+        <div className="fr-preview-row">{tabs}{navigation}</div>
       </>}
-      <div className="fr-page" key={JSON.stringify([audit, at.index, at.sheet, at.page, number])}>
-        {withCall&&!audit&&doc?.pageCount&&image?.version===doc.version&&image?.page===at.page&&
-          <img className="pv-pdf-page" src={image.data} alt={'简报第 '+at.page+' 页'}/>}
+      <div className="fr-page" key={JSON.stringify([at.index, at.sheet, at.page, extract])}>
         {view.limitation && <p className="fr-warning">{view.limitation}</p>}
-        {audit ? <DeliveryAudit documents={documents} number={number} focus={focus} search={value =>
-          inspect(value, doc?.role === 'result' ? { path: doc.path, version: doc.version } : undefined)} locate={locate} /> :
-          doc ? withCall&&image?.version===doc.version&&image?.page===at.page ?
-            <details className="pv-extract"><summary>查看本页提取文字</summary>
-              <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous}/>
-            </details> : <DeliveryDocumentPage doc={doc} at={at} move={move} inspect={inspect} previous={previous} sourceToolbar={table} /> :
-            body ? <BodyPage body={body} initial={selection} select={select} previous={previous?.body} /> :
+        {pdf && loading ? <p role="status">正在读取第 {at.page} 页…</p> :
+          pdf && !extract && image ? <img className="pv-pdf-page" src={image} alt={name + ' 第 ' + at.page + ' 页'}
+            onLoad={event => {
+              if (!event.currentTarget.closest('dialog[open]') || !doc?.pageCount) return;
+              rememberDeliveryPage(entry.reportId, entry.taskId, doc, at.page, doc.pageCount);
+              onReady?.(true);
+            }} onError={() => { fail(); onReady?.(false); }} /> :
+          doc ? <>
+            {pdf && !extract && <p className="fr-warning" role="status">无法显示这版原页。下方仅为已提取的文字。</p>}
+            <DeliveryDocumentPage doc={doc} at={at} move={move} previous={previous} sourceToolbar={table} />
+          </> :
+            body ? <BodyPage {...{documents, entry}} body={body} initial={selection} select={select} previous={previous?.body} /> :
               <p className="fr-empty">本版没有可读取的正文或文件。</p>}
       </div>
       {!withCall && chatReturn}
-      {!returnToChat && !audit && (
+      {!returnToChat && (
         <footer className="fr-footer">
           {sent ? <span role="status"><Icon name="check" size={16} />修改已提交。可在任务面板查看进度。</span> :
             canEdit ? (
@@ -232,6 +210,7 @@ export function DeliveryPane(props: PaneProps) {
   const { entry, close } = props;
   const { reportId, taskId, runId } = entry;
   const node = useRef<HTMLDialogElement>(null);
+  const [preview] = useState(() => previewRequest(entry));
   const [view, setView] = useState<DeliveryView>();
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
@@ -257,8 +236,6 @@ export function DeliveryPane(props: PaneProps) {
     setFailed(false);
     // A spoken edit cannot start before the original preview has arrived.
     // Fetch its first bitmap under the same version check as the text.
-    const preview = props.voiceBar && entry.file && /\.pdf$/iu.test(entry.file.path)
-      ? {version:entry.file.version,page:entry.page??1} : undefined;
     window.friendPi.deliveryView({ reportId, taskId, runId, ...(preview&&{preview}) }).then(result => {
       const file = entry.file;
       const source = entry.source;
@@ -269,6 +246,7 @@ export function DeliveryPane(props: PaneProps) {
         !d.earlier && d.version === expected.version && d.path === expected.path) : [];
       if ((expected && matches.length !== 1) ||
           (entry.page !== undefined && (!Number.isSafeInteger(entry.page) || entry.page < 1 ||
+            entry.page > PDF_VERIFICATION_MAX_PAGES ||
             (matches[0]?.pageCount ?? 0) < entry.page)) ||
           (entry.bodyVersion && result.body?.version !== entry.bodyVersion) ||
           (segment && (segment.version !== result.body?.version || result.body.text.slice(segment.start, segment.end) !== segment.text))) {
@@ -278,12 +256,18 @@ export function DeliveryPane(props: PaneProps) {
       setView(result);
     }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
-  }, [reportId, taskId, runId, attempt]);
+  }, [reportId, taskId, runId, attempt, preview]);
   useLayoutEffect(() => {
-    if (view || failed) props.onReady?.(!!view && !!node.current?.open);
-  }, [view,failed,props.onReady]);
+    if (failed) props.onReady?.(false);
+    if (!view) return;
+    if (!preview) props.onReady?.(!!node.current?.open);
+    else if (!view.documents.some(d => d.path === entry.file?.path && d.version === preview.version &&
+        d.role === 'result' && d.pageImage?.page === preview.page && d.pageImage.data.startsWith('data:image/png;base64,')))
+      props.onReady?.(false);
+    // For PDF, only the expected image's load event can release a pending edit.
+  }, [view, failed, entry, preview, props.onReady]);
   return (
-    <dialog className="fr-reader" data-voice-reader={props.voiceBar ? true : undefined} data-delivery-reader aria-label="交付预览与核对" ref={node}
+    <dialog className="fr-reader" data-voice-reader={props.voiceBar ? true : undefined} data-delivery-reader aria-label="交付预览" ref={node}
       onCancel={e => { e.preventDefault(); if (e.target === e.currentTarget) close(); }}
       onKeyDown={e => {
         e.stopPropagation();
@@ -292,7 +276,7 @@ export function DeliveryPane(props: PaneProps) {
           close();
         }
       }}>
-      {view ? <ReaderContents {...props} view={view} /> : (
+      {view ? <ReaderContents {...props} view={view} unavailable={() => { setView(undefined); setFailed(true); }} /> : (
         <>
           <header className="fr-title">
             <strong>交付预览</strong>
@@ -302,7 +286,17 @@ export function DeliveryPane(props: PaneProps) {
             {failed ? <div className="fr-empty" role="alert">
               <p>暂时无法查看这版交付。请核对版本和查看权限。</p>
               <button type="button" onClick={() => retry(attempt + 1)}>重新读取</button>
-            </div> : <p role="status">正在读取交付快照…</p>}
+            </div> : props.voiceBar && (entry.file || entry.source) ? (
+              <section className="pv-opening" role="status">
+                <header>
+                  <Icon name="file" size={18}/>
+                  <strong>正在打开{(entry.file ?? entry.source)?.path}{entry.page ? ' 的第 ' + entry.page + ' 页' : ''}</strong>
+                  <button type="button" onClick={close}>取消打开</button>
+                </header>
+                <div aria-hidden="true"><i/><i/><i/></div>
+                <small>正在读取这版交付快照。</small>
+              </section>
+            ) : <p role="status">正在读取交付快照…</p>}
           </div>
         </>
       )}

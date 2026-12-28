@@ -1,0 +1,75 @@
+.pi-composer-footer:has(.work-usage) {
+  gap: 6px;
+  padding: 3px 1px 0;
+  min-height: 26px;
+  flex-wrap: wrap;
+  overflow: visible;
+}
+.work-usage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  gap: 8px;
+  min-width: 0;
+  color: var(--pi-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  container: usage-row / inline-size;
+}
+.work-usage > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  min-height: 24px;
+  border-radius: 7px;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+.work-usage > button:is(:hover,:focus-visible,[aria-expanded=true]) {
+  background: var(--pi-fill);
+  color: var(--pi-ink);
+}
+.work-usage > button:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: -1px; }
+.work-usage .pi-metrics-icon { width: 14px; height: 14px; flex: none; }
+.work-usage-card:popover-open {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 0;
+  width: min(306px, calc(100vw - 16px));
+  max-height: min(360px, calc(50vh - 20px));
+  border-radius: 14px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  box-shadow: 0 6px 24px #0001, 0 2px 6px #0001;
+  padding: 10px 16px;
+  font: inherit;
+  color: var(--pi-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.work-usage-card > :is(div, header) { display: flex; gap: 6px; align-items: center; padding: 3px 0; }
+.work-usage-card b { margin-left: auto; text-align: right; font-weight: 500; }
+.work-usage-card header { border-bottom: 1px solid var(--pi-line); padding: 5px 0 9px; margin-bottom: 6px; color: var(--pi-ink); font-weight: 550; }
+.work-usage-card small { display: block; color: var(--pi-muted); margin: 5px 0 0; font-size: 11px; }
+@container usage-row (max-width: 610px) {
+  .work-usage .usage-counts { display: none; }
+}
+@container usage-row (max-width: 490px) {
+  .work-usage .usage-rate { display: none; }
+  .work-usage > button { font-size: 12px; padding: 4px; }
+}
+@container usage-row (max-width: 356px) {
+  .work-usage .usage-cache { display: none; }
+}
+@container usage-row (max-width: 280px) {
+  .work-usage > button { min-width: 0; }
+  .work-usage > button span { overflow: hidden; text-overflow: ellipsis; }
+}

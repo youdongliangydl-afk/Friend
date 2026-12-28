@@ -28,6 +28,7 @@ export interface PersonalVerificationDocument {
 export interface PersonalVerificationContext {
   ownerId?: string;
   goal?: string;
+  decided?: true;
   revision?: number | string;
   tasks?: readonly PersonalVerificationTask[];
   documents?: readonly PersonalVerificationDocument[];
@@ -61,7 +62,7 @@ export function scopeFingerprint(report: PersonalDeliveryReport, context: Person
   ]);
   const docs = (context.documents ?? []).map(d => [d.taskId, d.runId, d.version, d.page, digest(d.text)]);
   return digest(JSON.stringify([context.ownerId, report.delegationId, context.goal, context.revision,
-    sorted(tasks), sorted(items), sorted(docs), report.unstarted]));
+    sorted(tasks), sorted(items), sorted(docs), report.unstarted, ...(context.decided ? ['decided'] : [])]));
 }
 
 type Collection = {

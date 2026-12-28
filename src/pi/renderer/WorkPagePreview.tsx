@@ -3,7 +3,8 @@ import { WorkMenu } from './WorkMenu';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileResult, View } from '../shared';
 import { Icon } from '../../renderer/Icons';
-import { FileDelta } from './Changes';
+import { SourceComparison } from './SourceComparison';
+import './work-preview-controls.css';
 import { earlierEdits, beforePreview, htmlChanges, htmlPath } from './work-preview-model';
 
 // Parse into an inert template. Keep only inline, static content. The opaque
@@ -86,7 +87,7 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
   const [expanded, expand] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const compact = narrow && !!path;
-  const lastTest = compact && workChecks(view).find((m) => m.tool === 'run_tests');
+  const lastTest = compact && workChecks(view, true).find((m) => m.tool === 'run_tests');
   const warning = lastTest && checkEvidence(view, lastTest).problem;
   useEffect(() => {
     const width = window.matchMedia('(max-width: 950px)');
@@ -190,39 +191,23 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
               </button>
             )}
             {choices.size > 1 || (choices.size === 1 && !choices.has(path)) ? (
-              <select
-                aria-label="预览文件"
-                title={path}
-                value={path}
-                onChange={(e) => {
-                  onSelect(e.target.value);
-                }}
-              >
-                {[...new Set([path, ...choices.keys()])].map((f) => (
-                  <option key={f} value={f}>
-                    {f}
-                  </option>
+              <WorkMenu name="预览文件" label={path} choice>
+                {[...new Set([path, ...choices.keys()])].map(f => (
+                  <button key={f} role="option" aria-selected={f === path} onClick={() => onSelect(f)}>{f}</button>
                 ))}
-              </select>
+              </WorkMenu>
             ) : (
               <span title={path}>{path.length > 40 ? path.slice(0, 12) + '…' + path.slice(-24) : path}</span>
             )}
-            <select
-              aria-label="预览方式"
-              value={both ? (first ? 'first' : 'both') : mode === 'fit' ? 'fit' : 'phone'}
-              onChange={(e) => {
-                const value = e.target.value;
-                chooseFirst(value === 'first');
-                setMode(value === 'phone' || value === 'fit' ? value : 'both');
-              }}
-            >
-              <option value="fit">适应宽度</option>
-              <option value="phone">手机预览</option>
-              <option value="both" disabled={!prior?.text}>
-                对照上次编辑
-              </option>
-              {prior?.text && chain.length > 0 && <option value="first">对照连续修改</option>}
-            </select>
+            <WorkMenu name="预览方式" choice
+              label={both ? first ? '对照连续修改' : '对照上次编辑' : mode === 'fit' ? '适应宽度' : '手机预览'}>
+              <button role="option" aria-selected={mode === 'fit'} onClick={() => setMode('fit')}>适应宽度</button>
+              <button role="option" aria-selected={mode !== 'fit' && !both} onClick={() => setMode('phone')}>手机预览</button>
+              <button role="option" aria-selected={both && !first} disabled={!prior?.text}
+                onClick={() => { chooseFirst(false); setMode('both'); }}>对照上次编辑</button>
+              {prior?.text && chain.length > 0 && <button role="option" aria-selected={both && first}
+                onClick={() => { chooseFirst(true); setMode('both'); }}>对照连续修改</button>}
+            </WorkMenu>
             {!compact && (
               <button title="刷新预览" aria-label="重新读取预览" onClick={() => reload((n) => n + 1)}>
                 刷新
@@ -234,7 +219,7 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
                   刷新预览
                 </button>
               )}
-              <button onClick={() => onSource(path)}>查看源码</button>
+              <button onClick={() => onSource(path)}><Icon name="source" size={15} />查看源码</button>
               <button
                 disabled={!disk}
                 onClick={() =>
@@ -247,7 +232,7 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
                   )
                 }
               >
-                引用到对话
+                <Icon name="chat" size={15} />引用到对话
               </button>
               <p>{path}</p>
               <p>
@@ -270,14 +255,8 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
             </div>
           )}
           {both && disk && baseline && (
-            <details className="work-inline-diff" key={'source:' + binding}>
-              <summary>
-                <Icon name="changes" size={14} />
-                源码对照
-                <FileDelta before={baseline} after={disk.text} compact />
-              </summary>
-              <FileDelta before={baseline} after={disk.text} />
-            </details>
+            <SourceComparison key={binding + ':' + first} path={path} before={baseline} after={disk.text}
+              baseline={first ? '连续修改前' : '上次编辑前'} open={() => onSource(path)} />
           )}
           {prior?.reason && <footer role="status">{prior.reason}</footer>}
         </>

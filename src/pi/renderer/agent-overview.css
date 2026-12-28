@@ -1,0 +1,77 @@
+.mp-settings .mode-default-line, .agent-overview-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.mp-settings .mode-default-line {
+  padding: 14px;
+  background: var(--pref-group-surface);
+  border-radius: 14px;
+}
+.mode-default-line strong, .agent-overview-actions > span {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.mp-settings .mode-default-options {
+  display: flex;
+  align-items: center;
+  background: var(--pref-field-surface);
+  border-radius: 10px;
+  padding: 3px;
+}
+.mode-default-line button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  border-radius: 8px;
+  padding: 7px 12px;
+  color: var(--pi-secondary);
+}
+.mode-default-options button[aria-pressed=true] {
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 4px #0002;
+}
+.mp-settings .mp-usage > div + div { margin-top: 10px; }
+.pref-agents.agent-overview {
+  grid-template-columns: minmax(0,1fr);
+  margin-top: 18px;
+}
+.agent-overview .pref-agents-rows { max-height: 320px; overflow-y: auto; }
+.agent-overview .pref-agent-select { padding: 11px; gap: 12px; }
+.agent-overview .pref-agent-select span {
+  flex: 1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.agent-overview .pref-agent-select strong { font-size: 14px; margin-right: 5px; color: var(--pi-ink); }
+.agent-overview .pref-agent-select small {
+  font-size: 12px;
+  margin-top: 5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.agent-overview .pref-agent-select i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--pi-edge);
+  background: var(--pi-paper);
+}
+.agent-overview .pref-agent-select[aria-current=true] {
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  color: var(--pi-ink);
+}
+.agent-overview .pref-agent-select[aria-current=true] i { border: 4px solid var(--pi-brand); }
+.agent-overview-actions > span { font-size: 13px; color: var(--pi-secondary); }
+@container (max-width: 400px) {
+  .mode-default-line button { padding: 6px; gap: 3px; }
+}

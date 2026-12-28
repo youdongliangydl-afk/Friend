@@ -17,6 +17,8 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { nativeModel, streamConfiguredModel, type OpenAIConfig } from './model-config';
+import { contextBinding } from './context-binding';
+import { captureContext, type InjectedFacts } from './context-capture';
 import { readTranscript } from './engine-history';
 import { editBoundary } from './edit-input';
 import { loadInlineExtensions } from './inline-extensions';
@@ -143,9 +145,11 @@ export async function connectModelRuntime(
   captureQuota?: (at: number | undefined) => void,
   usage?: ProviderUsage,
   source?: UsageSource,
+  injected?: () => InjectedFacts | undefined,
 ) {
   const { model: selectedModel, thinkingLevel } = nativeModel(config);
   const { id, provider, api, baseUrl } = selectedModel;
+  const binding = injected && contextBinding(config);
   const modelRuntime = await ModelRuntime.create({
     credentials: new InMemoryCredentialStore(),
     modelsPath: null,
@@ -158,10 +162,14 @@ export async function connectModelRuntime(
     models: [selectedModel],
     streamSimple: (model, context, options) => {
       const attempts = usage?.stream(source);
+      const capture = injected && captureContext(model, context, injected(), binding?.service);
+      const streamOptions = capture?.options(options) ?? options;
       return lazyStream(
         model,
-        () => streamConfiguredModel(model, context, options, captureQuota, config.modelProxy, attempts),
-        undefined,
+        () => streamConfiguredModel(model, context, streamOptions, captureQuota, config.modelProxy, attempts),
+        capture && { onEvent: event => {
+          if (event.type === 'done') capture.finish(event.message);
+        } },
         options?.signal,
       );
     },
@@ -257,13 +265,14 @@ export async function connectSession(
   projectInstructions = true,
   ptcRecovery = false,
   usage?: ProviderUsage,
+  injected?: () => InjectedFacts | undefined,
 ) {
   const names = tools.map((t) => t.name);
   if (sandboxEnabled) names.push(codemodeName);
   if (new Set(names).size !== names.length || names.some((name) => !/^[a-zA-Z_][\w-]*$/.test(name))) {
     throw new Error('工具名重复或无效');
   }
-  const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config, captureQuota, usage);
+  const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config, captureQuota, usage, undefined, injected);
   const { id, provider, api, baseUrl, contextWindow, maxTokens } = model;
   const { timeoutMs = 90_000 } = config;
   const settingsManager = SettingsManager.inMemory(

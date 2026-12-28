@@ -1,0 +1,119 @@
+/* File-only styles, scoped to the read-only project dialog. */
+.pi-assistant-work-preview.aw-file {
+  width: min(730px, 95vw);
+  max-height: 93vh;
+  padding: 0 20px 14px;
+  overflow: auto;
+}
+.aw-file.pi-assistant-work-preview header {
+  z-index: 1;
+  margin: 0 -20px 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--pi-line);
+}
+.aw-file header div { flex: 1; min-width: 0; }
+.aw-file header :is(strong,small) {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.aw-file header strong { margin-bottom: 3px; }
+.aw-file header > span {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  font-size: .9rem;
+  color: var(--pi-secondary);
+}
+.aw-file header .aw-file-type {
+  justify-content: center;
+  background: light-dark(#e6f5f0, #19382e);
+  color: light-dark(#086952, #8de4c6);
+  border-radius: 4px;
+  height: 40px;
+  width: 33px;
+  font-size: 11px;
+  font-weight: 650;
+}
+.aw-file .aw-file-type[data-pdf=true] {
+  background: light-dark(#fff0ee, #492520);
+  color: light-dark(#a23b2c, #ffb6ab);
+}
+.aw-file:has(.aw-pdf-paper,footer) { padding-bottom: 0; }
+.aw-file:has(.aw-pdf-paper,footer) header { margin-bottom: 0; }
+.aw-file .aw-pdf-paper {
+  padding: 18px;
+  background: var(--pi-surface);
+  margin-inline: -20px;
+  max-height: calc(90vh - 145px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.aw-file .aw-pdf-paper img {
+  display: block;
+  max-width: none;
+  background: white;
+  box-shadow: 0 2px 12px #0002;
+}
+.aw-file footer, .aw-file-options {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: .9rem;
+}
+.aw-file footer {
+  border-top: 1px solid var(--pi-line);
+  margin-inline: -20px;
+  padding: 9px 14px;
+}
+.aw-file footer select {
+  min-width: 0;
+  padding: 6px;
+  color: var(--pi-ink);
+  font: inherit;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  border-radius: 8px;
+}
+.aw-file footer select:first-child { margin-right: auto; border-color: transparent; }
+.aw-file footer button { padding: 7px; display: flex; }
+.aw-file footer button:disabled { opacity: .36; }
+.aw-file footer small { flex-basis: 100%; text-align: right; }
+.aw-file-options {
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pi-secondary);
+}
+.aw-file-options > div {
+  display: flex;
+  background: var(--pi-surface);
+  border-radius: 8px;
+  padding: 2px;
+}
+.aw-file-options button { padding: 4px 12px; color: inherit; }
+.aw-file-options button[aria-pressed=true] {
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  box-shadow: 0 1px 4px #0002;
+  font-weight: 550;
+  border-radius: 6px;
+}
+.aw-file .pi-assistant-work-table { margin-bottom: 3px; }
+.aw-file .pi-assistant-work-table :is(td,th) { min-width: 62px; }
+.aw-file .pi-assistant-work-table th[scope=row] { width: 40px; min-width: 40px; text-align: center; }
+.aw-file .pi-assistant-work-table th[scope=col] { color: var(--pi-ink); font-weight: 600; }
+.aw-file .pi-assistant-work-table :is(td,th):nth-child(n+3) { text-align: right; }
+.aw-file .pi-assistant-work-table tr[data-total] > * {
+  color: light-dark(#135844, #abefd8);
+  background: light-dark(#eaf6f2, #173b31);
+  font-weight: 600;
+}
+@media (max-width: 465px) {
+  .aw-file.pi-assistant-work-preview :is(footer,header) { padding-inline: 10px; gap: 3px; }
+  .aw-file .aw-pdf-paper { padding: 7px; }
+  .aw-file footer button { padding: 6px 3px; }
+}

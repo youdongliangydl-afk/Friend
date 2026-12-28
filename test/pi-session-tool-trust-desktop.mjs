@@ -18,7 +18,7 @@ const SECOND = 'trust-two.txt';
 const THIRD = 'trust-three.txt';
 const FOURTH = 'trust-four.txt';
 const FIFTH = 'trust-five.txt';
-const VALUE_ONE = 'TRUST_ONE_7421';
+const VALUE_ONE = Array.from({ length: 96 }, (_, i) => 'TRUST_ONE_7421_' + i).join('\n');
 const VALUE_TWO = 'TRUST_TWO_8421';
 const VALUE_THREE = 'TRUST_THREE_9421';
 const VALUE_FOUR = 'TRUST_FOUR_6421';
@@ -93,6 +93,14 @@ const composer = () => chat().getByRole('textbox', { name: '输入消息', exact
 const card = (text) => page.locator('.pi-pending-card').filter({ hasText: text });
 const alwaysAllowButton = (scope) =>
   scope.getByRole('button', { name: '本会话始终允许此工具', exact: true });
+async function openScope(scope) {
+  const more = scope.getByRole('button', { name: '其他授权', exact: true });
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  assert.equal(await alwaysAllowButton(scope).count(), 0, '首次展示不直接提供整个会话的授权');
+  await more.click();
+  await alwaysAllowButton(scope).waitFor();
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+}
 const allowlist = () => chat().locator('.pi-tool-allowlist');
 const revokeButton = () => chat().getByRole('button', { name: '撤销本会话始终允许 write', exact: true });
 
@@ -158,6 +166,29 @@ try {
   await composer().press('Enter');
   const firstCard = card(FIRST);
   await firstCard.waitFor({ timeout: 60_000 });
+  const disclosure = firstCard.getByRole('button', { name: '完整内容与写入位置', exact: true });
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  await firstCard.getByRole('region', { name: '本次变更' }).waitFor();
+  await disclosure.click();
+  await firstCard.getByRole('button', { name: '修改前', exact: true }).click();
+  await firstCard.getByText('空文件', { exact: true }).waitFor();
+  await firstCard.getByRole('button', { name: '修改后', exact: true }).click();
+  const contents = firstCard.getByRole('region', { name: '拟写入 · 尚未执行' });
+  await contents.waitFor();
+  const layout = await contents.evaluate(element => {
+    const actions = element.closest('.pi-pending-card').querySelector('.pi-pending-actions');
+    const before = actions.getBoundingClientRect().top;
+    element.scrollTop = element.scrollHeight;
+    return {
+      scrolled: element.scrollTop > 0,
+      separate: element.getBoundingClientRect().bottom <= before,
+      fixed: before === actions.getBoundingClientRect().top,
+    };
+  });
+  assert.deepEqual(layout, { scrolled: true, separate: true, fixed: true });
+  await shot('00-content-and-actions');
+  await disclosure.click();
+  await openScope(firstCard);
   assert.equal(await alwaysAllowButton(firstCard).count(), 1, 'write 审批卡应显示本会话始终允许');
   assert.equal(
     await firstCard.getByRole('button', { name: '批准本次', exact: true }).count(),
@@ -165,7 +196,7 @@ try {
     'write 审批卡仍应保留批准本次',
   );
   assert.equal((await view(sessionId)).toolAllowlist, undefined, '批准前不应有工具信任');
-  check('普通 chat 的 write 审批卡显示「本会话始终允许此工具」');
+  check('正文独立滚动，展开其他授权后可选「本会话始终允许此工具」');
   await shot('01-write-approval');
 
   await alwaysAllowButton(firstCard).click();
@@ -229,6 +260,7 @@ try {
   await composer().press('Enter');
   const revokedCard = card(THIRD);
   await revokedCard.waitFor({ timeout: 60_000 });
+  await openScope(revokedCard);
   assert.equal(await alwaysAllowButton(revokedCard).count(), 1, '撤销后 write 仍应可重新设置本会话允许');
   check('撤销后下一次 write 重新弹出审批卡');
   await shot('04-revoked-approval');
@@ -259,6 +291,7 @@ try {
   await composer().press('Enter');
   const newCard = card(FOURTH);
   await newCard.waitFor({ timeout: 60_000 });
+  await openScope(newCard);
   assert.equal(await alwaysAllowButton(newCard).count(), 1, '新会话的 write 仍应显示本会话始终允许');
   check('新会话不继承 write 信任，第一次 write 仍弹审批卡');
   await shot('05-new-session-approval');
@@ -317,6 +350,7 @@ try {
   await composer().press('Enter');
   const switchedCard = card(FIFTH);
   await switchedCard.waitFor({ timeout: 60_000 });
+  await openScope(switchedCard);
   assert.equal(
     await alwaysAllowButton(switchedCard).count(),
     1,

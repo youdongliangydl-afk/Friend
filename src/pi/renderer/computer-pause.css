@@ -1,0 +1,14 @@
+.pi-manager-chat .ff-pause-hint {
+  display:flex; align-items:center; flex-wrap:wrap; gap:3px 14px;
+  margin:2px 0 8px; padding:4px 10px; border-radius:10px;
+  font-size:13px; color:var(--pi-secondary);
+  background:color-mix(in srgb,var(--pi-warning) 10%,var(--pi-paper));
+}
+.ff-pause-hint strong { font-weight:600; color:var(--pi-warning); }
+.ff-pause-hint strong span { margin-right:4px; }
+.ff-pause-hint button {
+  display:inline-flex; align-items:center; gap:6px; margin-left:auto; padding:6px 4px;
+  border-radius:5px; color:var(--pi-ink); font-size:inherit;
+}
+.ff-pause-hint button:hover { background:var(--pi-fill); }
+.ff-pause-hint button:focus-visible { outline:2px solid var(--pi-brand); }

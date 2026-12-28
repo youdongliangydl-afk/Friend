@@ -77,7 +77,15 @@ export function useAssistantWork(snapshot?: Snapshot) {
     setRecent(recentMemory.current);
     try { localStorage.setItem(key, raw); } catch { /* In-memory history still works. */ }
   }, [index, key]);
-  return { enabled, ownerId, target, index, failed: result?.error, open, close, refresh, recents, visited };
+  // Match project filters by the authorized Work session's identity, never
+  // by a non-unique display name. Keep paths out of the read-only index.
+  const handoffProjects = useMemo(() => new Map(snapshot?.tasks
+    .filter(t => t.handoff && !t.takeover)
+    .map(t => [t.sessionId, snapshot.sessions.find(s => s.id === t.sessionId)?.temporary ?
+      'temporary' : t.workspace])), [snapshot]);
+  return { enabled, ownerId, target, index, handoffProjects, failed: result?.error, open, close, refresh, recents, visited };
 }
 
-export type AssistantWorkController = ReturnType<typeof useAssistantWork>;
+export type AssistantWorkController = Omit<ReturnType<typeof useAssistantWork>, 'handoffProjects'> & {
+  handoffProjects?: ReadonlyMap<string, string>;
+};

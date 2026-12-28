@@ -6,11 +6,18 @@ export interface PersonalVerificationEvidence {
   version: string;
   label: string;
   page?: number;
+  /** Coordinates in a uniquely matched input snapshot. No original text is projected. */
+  subject?: string;
+  lines?: number[];
+  limitations?: { text: string; lines: number[] }[];
+  disposition?: 'adopted' | 'superseded';
 }
 
 export interface PersonalVerification {
   state: 'verified' | 'incomplete' | 'repair' | 'choice' | 'missing';
   conclusion: string;
+  /** A business answer bound to this batch. Never a tool grant. */
+  decided?: true;
   basis: string[];
   limitations: string[];
   nextStep?: string;

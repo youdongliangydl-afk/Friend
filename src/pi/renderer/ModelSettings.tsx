@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useId, useRef, useState, type FormEvent } f
 import { Icon } from '../../renderer/Icons';
 import { defaultContextWindow, defaultMaxOutputTokens } from '../shared';
 import type { Action, ModelApi, Profile, Settings, ThinkingMode } from '../shared';
-import { protocolReasoningEfforts, validReasoningEffort } from '../session-thinking';
+import { configurableReasoningEfforts, protocolReasoningEfforts, validReasoningEffort } from '../session-thinking';
 import {
   aliasKey,
   canHideModel,
@@ -23,6 +23,7 @@ import {
   saveModelOrder,
 } from './profile-labels';
 import './model-settings.css';
+import './connection-choices.css';
 
 type ActResult = { id?: string; message?: string; models?: string[] };
 type Act = (action: Action) => Promise<ActResult>;
@@ -159,6 +160,11 @@ function parseHeaderText(text: string): Record<string, string> {
     headers[name] = line.slice(colon + 1).trim();
   }
   return headers;
+}
+
+export function discoveredModels(results: string[] = []) {
+  const choices = [...new Set(results.filter((item) => item.trim()))];
+  return { choices, single: choices.length === 1 ? choices[0] : undefined };
 }
 
 export function ModelSettings({
@@ -353,6 +359,7 @@ export function ModelSettings({
       ...(validReasoningEffort(form.api, form.reasoningEffort) ? [form.reasoningEffort] : []),
     ]),
   ];
+  const configurableEfforts = configurableReasoningEfforts(form.api, effortOptions);
   const customEffort = form.customEffort.trim();
   const noticeElement = notice && (
     <p
@@ -412,10 +419,15 @@ export function ModelSettings({
     const action = draftOrNotice('listModels');
     if (!action) return;
     void perform(action, (result) => {
-      const models = result.models ?? [];
-      setDiscovered(models);
-      if (!models.length) setNotice({ text: '服务未返回可选型号，可以手动填写型号 ID。' });
-      else if (!result.message) setNotice({ text: `已获取 ${models.length} 个型号` });
+      const { choices, single } = discoveredModels(result.models);
+      setDiscovered(choices);
+      if (single) setField('model', single);
+      requestAnimationFrame(() => {
+        const field = formRef.current?.querySelector<HTMLInputElement>('.pi-model-id-field input');
+        field?.focus({ preventScroll: true });
+        field?.scrollIntoView({ block: 'center' });
+      });
+      if (!choices.length) setNotice({ text: '服务未返回可选型号，可以手动填写型号 ID。' });
     });
   }
 
@@ -1032,13 +1044,13 @@ export function ModelSettings({
           className="pi-settings-form pi-model-form"
           ref={formRef}
           onSubmit={saveModel}
+          onChangeCapture={() => setNotice(undefined)}
           onInvalidCapture={(event) => {
             if (event.target instanceof HTMLElement && event.target.closest('.pi-model-advanced-fields'))
               setAdvanced(true);
           }}
         >
           <h3>{editor.profile ? '编辑模型' : editor.sibling ? '添加模型' : '添加供应商及首个模型'}</h3>
-          {noticeElement}
           {!editor.profile && !editor.sibling && (
             <label>
               选择供应商
@@ -1148,6 +1160,7 @@ export function ModelSettings({
             <div>
               <input
                 id={`${formId}-model`}
+                list={discovered.length ? `${formId}-options` : undefined}
                 required
                 autoComplete="off"
                 spellCheck={false}
@@ -1163,28 +1176,21 @@ export function ModelSettings({
                 disabled={busy || !form.baseUrl.trim() || (!form.apiKey.trim() && !keepKey && !reuseKey)}
                 onClick={listModels}
               >
-                获取模型
+                {discovered.length ? '重新获取' : '获取模型'}
               </button>
             </div>
           </div>
           {discovered.length > 0 && (
-            <label>
-              选择已发现模型
-              <select
-                value={discovered.includes(form.model) ? form.model : ''}
-                disabled={busy}
-                onChange={(event) => {
-                  if (event.target.value) setField('model', event.target.value);
-                }}
-              >
-                <option value="">选择型号</option>
-                {Array.from(new Set(discovered)).map((model) => (
-                  <option key={model} value={model}>
-                    {model}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <>
+              <datalist id={`${formId}-options`}>
+                {discovered.map((model) => <option key={model} value={model} />)}
+              </datalist>
+              <small className="model-discovery" role="status">
+                {discovered.length === 1 && form.model === discovered[0]
+                  ? '已填入唯一型号，请核对或修改'
+                  : `已获取 ${discovered.length} 个型号，可以选择或手动填写`}
+              </small>
+            </>
           )}
           <div className="pi-model-advanced">
             <button
@@ -1307,12 +1313,14 @@ export function ModelSettings({
                       限定可用推理档位
                     </label>
                     <small className="pi-model-field-hint">
-                      按供应商说明选择用户可切换的档位。连接测试仅验证默认档位。
+                      按供应商说明选择可用档位。连接测试仅验证默认档位。
+                      {(form.api === 'openai-completions' || form.api === 'openai-responses') &&
+                        '仅在服务明确支持时勾选 ultra 或 persistent，将原样发送所选值。'}
                     </small>
                     {effortLevels !== undefined && (
                       <>
                         <div className="pi-model-effort-options" role="group" aria-label="可用推理档位">
-                          {effortOptions.map((effort) => {
+                          {configurableEfforts.map((effort) => {
                             const selected = effortLevels.includes(effort);
                             return (
                               <label className="pi-model-toggle" key={effort}>
@@ -1328,7 +1336,7 @@ export function ModelSettings({
                                     setField(
                                       'reasoningEffortLevels',
                                       event.target.checked
-                                        ? effortOptions.filter(
+                                        ? configurableEfforts.filter(
                                             (value) => value === effort || effortLevels.includes(value),
                                           )
                                         : effortLevels.filter((value) => value !== effort),
@@ -1423,7 +1431,11 @@ export function ModelSettings({
               </label>
             </div>
           </div>
-          <p className="pi-settings-hint">连接测试成功后保存配置，API Key 由系统密钥存储加密保护。</p>
+          {noticeElement}
+          <p className="pi-settings-hint model-scope">
+            只测试文本连接，图片和工具调用尚未验证。<br />
+            保存时会测试连接，通过后才写入配置。密钥由系统加密保护。
+          </p>
           <div className="pi-settings-form-actions">
             <button className="pi-button" type="button" onClick={closeModel} disabled={busy}>
               取消
@@ -1431,7 +1443,8 @@ export function ModelSettings({
             <button className="pi-button" type="button" onClick={testModel} disabled={busy}>
               测试连接
             </button>
-            <button className="pi-button pi-primary" type="submit" disabled={busy}>
+            <button className="pi-button pi-primary" type="submit"
+              disabled={busy || !form.model.trim() || !form.baseUrl.trim() || (!form.apiKey.trim() && !keepKey && !reuseKey)}>
               {busy ? '正在处理…' : '保存模型'}
             </button>
           </div>

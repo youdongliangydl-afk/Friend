@@ -1,0 +1,95 @@
+/* The message is the sole approval surface. The dock, focus bar and
+   call status can take the user back or stop an operation. */
+.ff-session, .ff-call-request, .ff-call-privacy, .ff-recheck,
+.ff-reading-tools, .ff-reminder-heading, .ff-reminder-actions, .ff-reminder footer {
+  display:flex; min-width:0; align-items:center; gap:8px;
+}
+.ff-session, .ff-call-request, .ff-call-privacy {
+  color:var(--pi-ink); font-size:13px; line-height:1.5;
+  flex-wrap:wrap; overflow-wrap:anywhere;
+}
+.ff-session {
+  padding:5px 11px; margin:0 0 6px; border-radius:10px; background:var(--pi-surface);
+  border:1px solid var(--pi-line); -webkit-app-region:no-drag;
+}
+.ff-session span, .ff-call-request span, .ff-call-privacy small { flex:1 1 160px; min-width:0; }
+.ff-session span {
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.ff-session svg, .ff-call-request svg { flex:none; }
+.ff-session button, .ff-call-request button, .ff-call-privacy button, .ff-return-latest, .ff-reading-tools button {
+  display:inline-flex; align-items:center; gap:5px; flex:none; padding:5px 4px; border-radius:5px;
+  font-size:13px; font-weight:500; background:transparent; border:0; color:var(--pi-brand);
+}
+.ff-session button,.ff-call-request button,.ff-call-privacy button,.ff-reminder footer button { margin-left:auto; }
+.ff-session button:focus-visible { outline:2px solid var(--pi-brand); }
+.ff-session [role=alert] { color:var(--pi-danger); }
+.ff-session button:hover, .ff-call-request button:hover, .ff-call-privacy button:hover,
+.ff-reading-tools button:hover, .ff-return-latest:hover { background:var(--pi-fill); }
+.ff-call-request, .ff-call-privacy {
+  border-top:1px solid var(--pi-line); margin-top:6px; padding-top:5px;
+}
+.ff-call-request > svg,.ff-reminder-heading > svg,.ff-recheck > svg { color:var(--pi-warning); flex:none; }
+.ff-call-request span { font-weight:550; }
+.pa-freefall, .ff-reminder { border:1px solid var(--pa-edge,var(--pi-line)); }
+[data-freefall-status]:empty,
+.pv-bar[data-voice=waiting]:has(.ff-call-request) .pv-caption { display:none; }
+.ff-recheck small,.ff-reminder-heading small { margin-left:auto; }
+.pa-freefall .ff-target strong { font-size:16px; line-height:1.45; }
+.pa-freefall .ff-target small { font-size:11px; }
+.pa-freefall .ff-target > svg { background:transparent; padding:0; }
+.pa-freefall .ff-duration { font-size:12px; }
+.pa-freefall .ff-preview {
+  padding:0; background:transparent; border-radius:0; gap:6px 10px;
+}
+.ff-preview > span,.ff-preview .ff-length { color:var(--pi-ink); font-size:14px; font-weight:550; }
+.ff-preview .ff-length { margin-left:0; }
+.ff-preview .ff-reading { color:var(--pi-secondary); font-weight:400; font-size:12px; }
+.ff-preview .ff-reading-tools { margin-left:auto; flex-wrap:wrap; gap:4px 10px; }
+.ff-preview bdi {
+  flex:1 0 calc(100% - 16px); max-width:calc(100% - 16px); box-sizing:border-box;
+  background:var(--pi-surface); border-radius:9px; scrollbar-gutter:stable;
+  font-size:15px; font-weight:400; line-height:1.6; max-height:5lh;
+  padding:0 4px; margin:8px; box-shadow:0 0 0 7px var(--pi-surface); word-break:break-word; overflow-wrap:anywhere;
+}
+.ff-preview[data-expanded=true] bdi { max-height:none; overflow:visible; }
+.ff-similar { display:grid; gap:4px; }
+.ff-similar label {
+  display:flex; align-items:center; width:fit-content; gap:8px; font-weight:550;
+  cursor:pointer; min-height:24px;
+}
+.ff-similar input { width:16px; height:16px; margin:0; accent-color:var(--pi-action,var(--pi-ink)); }
+.ff-similar small { margin-left:24px; }
+.pa-freefall[data-phase=confirm] { gap:9px; }
+.pa-freefall[data-phase=confirm] .pa-freefall-actions {
+  position:static; border-top:0; padding-top:1px;
+}
+.pa-freefall[data-phase=confirm] .pa-freefall-actions small { font-size:12px; }
+:root[data-appearance-style=neutral] .pi-app .pa-freefall .pa-freefall-allow,
+.pi-app .ff-reminder .ff-lookup {
+  color:var(--pi-paper); background:var(--pi-ink); border-color:transparent;
+}
+.ff-reminder {
+  display:flex; flex-direction:column; align-items:stretch; gap:6px; margin:0 0 7px;
+  padding:12px 16px; overflow:auto; max-height:min(40vh,310px); min-width:0;
+}
+.ff-reminder-heading { flex-wrap:wrap; }
+.ff-reminder-heading strong { font-size:15px; font-weight:600; }
+.ff-reminder-content { display:flex; gap:4px 16px; flex-wrap:wrap; align-items:center; font-size:14px; }
+.ff-reminder-content bdi { font-weight:550; overflow-wrap:anywhere; }
+.ff-reminder-content span, .ff-reminder small { color:var(--pi-secondary); }
+.ff-reminder small { font-size:12px; }
+.ff-reminder-actions { justify-content:flex-end; flex-wrap:wrap; }
+.ff-reminder-actions .ff-lookup { order:2; }
+.ff-reminder footer { border-top:1px solid var(--pi-line); padding-top:6px; flex-wrap:wrap; }
+/* Keep the original navigation handler and reading position. Only its
+   direction-specific link moves into the reminder; the “up” button stays. */
+.pi-assistant-page .pi-manager-chat:has(.ff-return-latest) .pi-jump-latest[aria-label="回到最新消息"],
+[data-freefall-dock]:has(.ff-ended) + .pv-note { display:none; }
+.pi-assistant-page .pi-manager-chat:has(.ff-return-latest) .pi-chat-scroll:focus-visible {
+  margin-bottom:0; clip-path:none;
+}
+@media (max-height:660px) {
+  .ff-reminder { gap:4px; padding:8px 12px; }
+  .pa-freefall[data-phase=confirm] { gap:6px; }
+}

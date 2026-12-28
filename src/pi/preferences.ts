@@ -1,4 +1,5 @@
 import { validateShortcutBindings, type ShortcutBindings } from './shortcuts';
+import { composerKeys, enterChords, validComposerKeys, type ComposerKeys } from './composer-keys';
 import { normalizeModelProxy } from './model-proxy-url';
 
 // Only the supplied values are persisted. Old profiles inherit future compatible defaults.
@@ -80,6 +81,7 @@ export type DesktopPreferences = {
 } & typeof appearanceDefaults &
   typeof modelDefaults & {
     shortcuts: ShortcutBindings;
+    composerKeys?: ComposerKeys;
     /** @deprecated Accepted only when reading old preferences. Ignored and never persisted. */
     programmaticTools?: boolean;
   };
@@ -212,6 +214,7 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
         throw Error('顾问审阅间隔或超时超出范围');
       continue;
     }
+    if (key === 'composerKeys' && validComposerKeys(value)) continue;
     if (key === 'shortcuts' && validateShortcutBindings(value)) continue;
     if (key === 'lightColors' || key === 'darkColors') {
       if (value === null) continue;
@@ -273,5 +276,5 @@ export function desktopPrefs(settings?: { desktop?: Partial<DesktopPreferences> 
   };
 }
 export function sendShortcut(settings?: { desktop?: Partial<DesktopPreferences> }) {
-  return settings?.desktop?.sendKey === 'modEnter' ? '⌘ Enter' : 'Enter';
+  return enterChords[composerKeys(settings).send];
 }

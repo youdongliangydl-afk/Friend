@@ -1,9 +1,10 @@
 import { CapabilityPanel } from './CapabilityPanel';
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, type ReactNode, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { CapabilitySummary, CapabilityDetail } from '../capability-types';
 import './capability-library.css';
 
 type Props = {
+  sources?: ReactNode;
   items: CapabilitySummary[];
   inspect: (id: string) => Promise<CapabilityDetail>;
   manage: (arg: {
@@ -94,7 +95,7 @@ function firstInput(detail: CapabilityDetail): string {
   return JSON.stringify(first.input, null, 2) ?? '';
 }
 
-export function CapabilityLibrary({ items, inspect, manage, run }: Props) {
+export function CapabilityLibrary({ items, inspect, manage, run, sources }: Props) {
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const mounted = useRef(true);
   const tokens = useRef(new Map<string, number>());
@@ -237,7 +238,8 @@ export function CapabilityLibrary({ items, inspect, manage, run }: Props) {
         {items.length > 0 && <span className="cap-count">{items.length}</span>}
       </header>
 
-      {items.length === 0 ? (
+      {sources}
+      {items.length === 0 ? sources ? null : (
         <p className="cap-empty" role="status">
           还没有能力。在创造模式生成后，会出现在这里。
         </p>

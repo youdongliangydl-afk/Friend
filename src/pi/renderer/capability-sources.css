@@ -1,0 +1,37 @@
+.pi-capability-sources {
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  padding: 0 18px;
+  border-radius: 15px;
+  container: capability-sources / inline-size;
+}
+.pi-capability-sources > div {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 10px 14px;
+  align-items: center;
+  padding-block: 20px;
+}
+.pi-capability-sources > div + div { border-top: 1px solid var(--pi-line) }
+.pi-capability-sources strong { font-size: 14px }
+.pi-capability-sources p {
+  font-size: 13px;
+  color: var(--pi-secondary);
+  margin: 5px 0 0;
+  line-height: 1.6;
+}
+.pi-capability-sources .pi-button {
+  min-width: 128px;
+  font-size: 13px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--pi-paper);
+}
+.pi-capability-sources .pi-button:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: 2px;
+}
+@container capability-sources (width < 440px) {
+  .pi-capability-sources > div { grid-template-columns: 22px minmax(0, 1fr) }
+  .pi-capability-sources .pi-button { grid-column: 2; justify-self: start; min-width: 0 }
+}

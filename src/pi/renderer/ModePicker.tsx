@@ -12,6 +12,7 @@ import {
 import { createPortal } from 'react-dom';
 import type { AgentMode } from '../mode-types';
 import './mode-picker.css';
+import './agent-overview.css';
 
 /* 内置只保留三项：标准 / PTC（默认）/ 创造。 */
 const BUILTIN_IDS = ['standard', 'ptc', 'create'] as const;
@@ -359,75 +360,6 @@ function NoticeLine({ notice }: { notice: Notice }) {
   );
 }
 
-type BuiltinCardProps = {
-  mode: AgentMode;
-  isDefault: boolean;
-  busy: boolean;
-  expanded: boolean;
-  panelId: string;
-  notice?: Notice;
-  onToggle: () => void;
-  onDefault: () => void;
-};
-
-function BuiltinCard({
-  mode,
-  isDefault,
-  busy,
-  expanded,
-  panelId,
-  notice,
-  onToggle,
-  onDefault,
-}: BuiltinCardProps) {
-  const usage = isBuiltin(mode.id) ? BUILTIN_USAGE[mode.id] : [];
-  return (
-    <li className={isDefault ? 'mp-card is-default' : 'mp-card'}>
-      <div className="mp-card-head">
-        <div className="mp-card-title">
-          <ModeIcon id={mode.id} />
-          <strong>{mode.name}</strong>
-          {isDefault && <span className="mp-pill">新任务默认</span>}
-        </div>
-        <code className="mp-id">{mode.id}</code>
-      </div>
-      <p className="mp-card-desc">{mode.description}</p>
-      {expanded && (
-        <div className="mp-usage" id={panelId}>
-          <p>在会话里这样说：</p>
-          <ul>
-            {usage.map((line) => (
-              <li key={line}>{`「${line}」`}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {notice && <NoticeLine notice={notice} />}
-      <div className="mp-card-foot">
-        <button
-          type="button"
-          className="mp-link"
-          aria-label={`设为默认 ${mode.name}`}
-          disabled={isDefault || busy}
-          onClick={onDefault}
-        >
-          {isDefault ? '已为默认' : '设为默认'}
-        </button>
-        <button
-          type="button"
-          className="mp-link"
-          aria-label={`如何使用 ${mode.name}`}
-          aria-expanded={expanded}
-          aria-controls={panelId}
-          onClick={onToggle}
-        >
-          {expanded ? '收起说明' : '如何使用'}
-        </button>
-      </div>
-    </li>
-  );
-}
-
 type CustomRowProps = {
   mode: AgentMode;
   isDefault: boolean;
@@ -527,7 +459,7 @@ type ModeSettingsProps = {
 export function ModeSettings({ modes, defaultId, onDefault, onRemove }: ModeSettingsProps) {
   const [busyId, setBusyId] = useState<string>();
   const [notice, setNotice] = useState<Notice>();
-  const [expanded, setExpanded] = useState<string>();
+  const [expanded, setExpanded] = useState(false);
   const [confirmId, setConfirmId] = useState<string>();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
@@ -572,27 +504,33 @@ export function ModeSettings({ modes, defaultId, onDefault, onRemove }: ModeSett
 
   return (
     <section className="mp-settings" aria-label="会话模式">
-      <div className="mp-head">
-        <h3>内置</h3>
-        <p>新任务启动时使用的模式。</p>
+      <div className="mode-default-line">
+        <strong>新任务默认模式</strong>
+        <div className="mode-default-options" role="group" aria-label="新任务默认模式">
+          {builtins.map((mode) => (
+            <button type="button" key={mode.id} aria-pressed={defaultId === mode.id}
+              aria-label={`设为默认 ${mode.name}`} disabled={!!busyId} onClick={() => void setDefault(mode)}>
+              <ModeIcon id={mode.id} />
+              {mode.name.replace(/模式$/, '').trim()}
+              {defaultId === mode.id && <span aria-hidden="true">✓</span>}
+            </button>
+          ))}
+        </div>
+        <button type="button" aria-expanded={expanded} aria-controls={uid + '-usage'}
+          onClick={() => setExpanded(!expanded)}>{expanded ? '收起说明' : '说明与示例'}</button>
       </div>
-      <ul className="mp-grid">
-        {builtins.map((mode) => (
-          <BuiltinCard
-            key={mode.id}
-            mode={mode}
-            isDefault={mode.id === defaultId}
-            busy={busyId === mode.id}
-            expanded={expanded === mode.id}
-            panelId={`${uid}-usage-${mode.id}`}
-            notice={noticeFor(mode.id)}
-            onToggle={() => setExpanded((value) => (value === mode.id ? undefined : mode.id))}
-            onDefault={() => {
-              void setDefault(mode);
-            }}
-          />
-        ))}
-      </ul>
+      {expanded && (
+        <div className="mp-usage" id={uid + '-usage'}>
+          {builtins.map((mode) => (
+            <div key={mode.id}>
+              <strong>{mode.name}</strong>
+              <p>{mode.description}</p>
+              {isBuiltin(mode.id) && <ul>{BUILTIN_USAGE[mode.id].map((line) => <li key={line}>{line}</li>)}</ul>}
+            </div>
+          ))}
+        </div>
+      )}
+      {notice?.id && isBuiltin(notice.id) && <NoticeLine notice={notice} />}
       {customs.length > 0 && (
         <>
           <div className="mp-head">

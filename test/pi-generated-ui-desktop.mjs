@@ -87,6 +87,12 @@ const chartButton = (kind) => table().locator(`[data-generated-view="${kind}"]`)
 const slider = (id) => calculator().locator(`[data-generated-slider="${id}"]`);
 const result = (index) => calculator().locator(`[data-generated-result="${index}"]`);
 const draftButton = (card) => card.locator('[data-generated-draft]');
+const draftCard = () => page.locator('.pi-card-draft');
+async function draftText() {
+  const prose = await input().inputValue();
+  const detail = await draftCard().locator('details pre').textContent();
+  return [prose, detail].join('\n');
+}
 const toggle = () => page.getByRole('switch', { name: '生成式 UI', exact: true });
 const settingRow = () => page.locator('[data-pref-anchor="生成式 UI"]');
 const check = (description) => {
@@ -244,7 +250,11 @@ try {
   const original = '请保留这段比较意见。';
   await input().fill(original);
   await draftButton(table()).click();
-  const tableDraft = await input().inputValue();
+  const tableDraft = await draftText();
+  assert.ok(!await draftCard().locator('pre').isVisible());
+  await draftCard().locator('summary').click();
+  assert.ok(await draftCard().locator('pre').isVisible());
+  await draftCard().locator('summary').click();
   assert.ok(tableDraft.startsWith(original) && tableDraft.length > original.length);
   assert.match(tableDraft, /方案比较/);
   assert.match(tableDraft, /120/);
@@ -252,7 +262,7 @@ try {
   assert.doesNotMatch(tableDraft, /\b80\b/);
   assert.equal(server.requests.length, tableRequests);
   assert.equal(await userCount(ordinary), tableUsers);
-  await shot('06-table-draft', input());
+  await shot('06-table-draft', draftCard());
   check(
     '普通会话由真实 Pi 模型请求主动调用 show_ui，表格数字升降序、筛选、行选择及柱折图切换正常，选中行追加到原草稿，未发送',
   );
@@ -280,7 +290,7 @@ try {
   const calcOriginal = '请进一步复核这个预算。';
   await input().fill(calcOriginal);
   await draftButton(calculator()).click();
-  const calcDraft = await input().inputValue();
+  const calcDraft = await draftText();
   assert.ok(calcDraft.startsWith(calcOriginal) && calcDraft.length > calcOriginal.length);
   assert.match(calcDraft, /月预算测算/);
   assert.match(calcDraft, /6[,]?000/);
@@ -288,7 +298,7 @@ try {
   assert.match(calcDraft, /452/);
   assert.equal(server.requests.length, calcRequests);
   assert.equal(await userCount(assistant), calcUsers);
-  await shot('09-calculator-draft', input());
+  await shot('09-calculator-draft', draftCard());
   check(
     '个人助理通过真实 show_ui 工具生成测算卡，操作两个原生滑杆即重算两项公式，当前输入与结果填入原草稿且未发送',
   );
@@ -296,16 +306,20 @@ try {
   await selectOrdinary(ordinary);
   await waitOrder(['1', '2', '0']);
   assert.ok((await row(1).isChecked()) && (await row(2).isChecked()));
-  assert.equal(await input().inputValue(), tableDraft);
+  assert.equal(await draftText(), tableDraft);
   await table().locator('[data-generated-edit]').click();
   const priceCell = table().locator('[data-generated-cell="2:1"]');
+  assert.deepEqual(await table().locator('[data-generated-cell$=":1"]').evaluateAll(nodes =>
+    nodes.map(n => n.dataset.generatedCell)), ['1:1', '2:1']);
   await priceCell.fill('99');
+  assert.match(await table().locator('.pi-generated-editor').innerText(), /原值 95/);
+  assert.match(await table().locator('[data-generated-summary]').innerText(), /215.*→.*219/s);
   await filter().fill('C');
   await chartButton('bar').click();
   await selectAssistant();
   await waitMetric(0, 410);
   await waitMetric(1, 452);
-  assert.equal(await input().inputValue(), calcDraft);
+  assert.equal(await draftText(), calcDraft);
   assert.equal(await slider('calls').inputValue(), '6000');
   await shot('14-assistant-roundtrip');
   await selectOrdinary(ordinary);
@@ -317,7 +331,7 @@ try {
   await waitOrder(['0', '1', '2']);
   assert.equal(await filter().inputValue(), '');
   assert.equal(await row(2).isChecked(), false);
-  assert.equal(await input().inputValue(), tableDraft);
+  assert.equal(await draftText(), tableDraft);
   await selectAssistant();
   await waitMetric(0, 410);
   assert.equal(server.requests.length, calcRequests);
@@ -325,6 +339,22 @@ try {
     '同一窗口切换会话保留表格排序、选中项、筛选、编辑值、图表和测算结果，重置只影响当前卡片，不会改写草稿或请求模型',
   );
 
+  await calculator().locator('[data-generated-reset]').click();
+  await waitMetric(1, 320);
+  assert.equal(await draftText(), calcDraft);
+  assert.equal(await button('发送').isDisabled(), true);
+  await draftCard().getByRole('button', { name: /保留 452/ }).click();
+  assert.equal(await draftText(), calcDraft);
+  assert.equal(await button('发送').isEnabled(), true);
+  await slider('calls').press('ArrowRight');
+  await waitMetric(1, 380);
+  await draftCard().getByRole('button', { name: /更新为 380/ }).click();
+  assert.ok((await input().inputValue()).startsWith(calcOriginal));
+  assert.match(await draftText(), /380/);
+  assert.doesNotMatch(await draftText(), /452/);
+  assert.equal(server.requests.length, calcRequests);
+  check('重置后原草稿保留，明确保留或更新后才可发送，不替换用户文字');
+  await draftCard().locator('.pi-card-remove').click();
   await lab();
   await toggle().uncheck();
   await eventually(
@@ -336,6 +366,7 @@ try {
   await send(assistant, assistantDisabledPrompt, disabledReply);
   await calculator().waitFor();
   await selectOrdinary(ordinary);
+  await draftCard().locator('.pi-card-remove').click();
   await send(ordinary, disabledPrompt, disabledReply);
   await table().waitFor();
   for (const prompt of [assistantDisabledPrompt, disabledPrompt]) {

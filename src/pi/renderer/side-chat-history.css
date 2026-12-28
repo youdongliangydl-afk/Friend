@@ -1,0 +1,67 @@
+.pi-side-chat .pi-side-origin {
+  display: flex;
+  flex: none;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  margin: 15px 14px 6px;
+  padding: 10px 14px;
+  font-size: 12px;
+  text-align: left;
+  color: var(--pi-secondary);
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+}
+.pi-side-chat .pi-side-origin > span:first-of-type {
+  min-width: 0;
+  flex: 1;
+}
+.pi-side-origin > span:last-of-type {
+  flex: none;
+  white-space: nowrap;
+}
+.pi-side-origin strong {
+  display: block;
+  color: var(--pi-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14px;
+}
+.pi-side-origin small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pi-side-origin:focus-visible {
+  outline: 2px solid var(--pi-brand);
+  outline-offset: -2px;
+}
+.pi-side-chat .pi-side-prompt {
+  margin: 24px 16px 12px;
+  font-weight: 500;
+  color: var(--pi-ink);
+}
+.pi-side-chat:has(> .pi-side-prompt) {
+  overflow-y: auto;
+}
+.pi-side-heading .pi-side-promote {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 12px;
+  padding: 5px;
+  white-space: nowrap;
+}
+@media (max-height: 600px) {
+  .pi-side-chat .pi-side-prompt { margin-top: 6px }
+  .pi-side-chat .pi-side-origin { margin-top: 5px; padding-block: 5px }
+}
+.pi-side-chat:has(> .pi-side-prompt) :is(.pi-compose-popover, .pi-mention-picker) {
+  top: calc(100% + 8px);
+  bottom: auto;
+  max-height: min(38vh, 300px);
+  overflow: auto;
+}

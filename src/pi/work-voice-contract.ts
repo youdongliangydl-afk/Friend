@@ -12,6 +12,7 @@ export type WorkVoiceRequest =
   | (WorkVoiceTarget & (
     | { op:'start'; scope: WorkVoiceScope; checkId?:string }
     | { op:'mute'|'resume'|'interrupt'|'finish'|'close'|'offline'|'online' }
+    | { op:'recheck'; turnId:string; requestId:string }
     | { op:'submit'; turnId:string; text:string }
     | { op:'discard'; turnId:string }
   ));
@@ -22,3 +23,5 @@ export type WorkVoiceEvent = Pick<WorkVoiceTarget,'sessionId'|'callId'> & (
   | { type:'locate'; turnId:string; text:string; checkId?:string; ambiguous:boolean }
   | { type:'receipt'; turnId:string; requestId:string; status:'queued'|'received'|'unknown' }
 );
+
+export type WorkVoiceStatus = Extract<WorkVoiceEvent, {type:'receipt'}>['status'];

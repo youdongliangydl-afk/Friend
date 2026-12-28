@@ -495,3 +495,91 @@ test('default assistant history stays null, legacy role history attributes all m
   assert.ok(forkedView.messages.slice(plainOldCount).every((m) => m.agentName === '调研员'));
   await assert.rejects(fx.coordinator.setSessionRole(forked, 'editor'), /仅可为本人可编辑的普通会话/);
 });
+
+test('restoring the general assistant clears the binding for future turns only', async (t) => {
+  const fx = await fixture(t);
+  const chat = fx.host.create({ workspace: fx.workspace });
+  const { id } = chat;
+  fx.host.update(id, { permission: 'ask' });
+  await fx.coordinator.setSessionRole(id, 'editor');
+  const first = await fx.run('整理提纲', [], id);
+  assert.match(first.request.system, /编辑工作说明/);
+  const oldCount = first.view.messages.length;
+  const history = fx.rawSession(id);
+  await assert.rejects(fx.coordinator.setSessionRole(id, ''), /请选择角色/);
+  await assert.rejects(fx.coordinator.setSessionRole(id, undefined as never), /请选择角色/);
+  assert.equal(fx.rawSession(id), history);
+  await fx.coordinator.setSessionRole(id, null);
+  const stored = fx.host.catalog.get(id);
+  assert.equal(stored.agent, undefined);
+  assert.equal(stored.permission, 'ask');
+  assert.equal(stored.roleHistory?.at(-1)?.to, null);
+  const releases = fx.releaseCalls.length;
+  await fx.coordinator.setSessionRole(id, null);
+  assert.equal(fx.releaseCalls.length, releases);
+  const second = await fx.run('继续', [], id);
+  assert.doesNotMatch(second.request.system, /编辑工作说明/);
+  assert.equal(second.request.model, 'fixture');
+  assert.equal(second.request.reasoningEffort, undefined);
+  const authors = second.view.messages.map((message) => message.agentName);
+  assert.ok(authors.length > oldCount);
+  assert.ok(authors.slice(0, oldCount).every((name) => name === '编辑'));
+  assert.ok(authors.slice(oldCount).every((name) => name === null));
+  await fx.restart();
+  assert.deepEqual(fx.host.view(id).messages.map((m) => m.agentName), authors);
+  const fork = await fx.host.fork(id);
+  assert.deepEqual(fx.host.view(fork).messages.map((m) => m.agentName), authors);
+  await assert.rejects(fx.coordinator.setSessionRole(fork, null), /仅可为本人可编辑/);
+  const assistant = fx.host.create({ kind: 'assistant' });
+  await assert.rejects(fx.coordinator.setSessionRole(assistant.id, null), /仅可为本人可编辑/);
+});
+
+test('a side fork anchors its own copied prefix, and does not import later root messages', async (t) => {
+  const { sideHistory } = await import('../src/pi/renderer/side-history');
+  const fx = await fixture(t);
+  const session = fx.host.create({ workspace: fx.workspace, title: '对照记录' });
+  const initial = await fx.run('核对原稿', [], session.id);
+  const fork = await fx.host.fork(session.id, undefined, true);
+  const root = initial.view.messages;
+  const side = fx.host.view(fork);
+  assert.equal(side.session.sideHistoryEnd, root.at(-1)?.entryId ?? root.at(-1)?.id);
+  assert.equal(side.session.permission, session.permission);
+  assert.deepEqual(sideHistory(side, [session]), { title: session.title, recent: [], empty: true });
+  const answer = await fx.run('请单独说明标题', [], fork);
+  await fx.run('补充主会话', [], session.id);
+  const newer = answer.view.messages.slice(root.length);
+  assert.ok(newer.some(m => m.text === '请单独说明标题'));
+  await fx.restart();
+  const again = fx.host.view(fork);
+  assert.deepEqual(sideHistory(again, [session])?.recent.map(m => m.text), newer.map(m => m.text));
+  assert.equal(sideHistory(again, [])?.title, undefined);
+  assert.equal(sideHistory(again, [{ ...session, managed: true }])?.title, undefined);
+  assert.equal(sideHistory({ ...again, messages: newer }, [session]), undefined);
+  assert.equal(sideHistory({ ...again, session: { ...again.session, isChild: true } }, [session]), undefined);
+  assert.equal(sideHistory(fx.host.view(session.id), [session]), undefined);
+  const ordinary = await fx.host.fork(session.id);
+  assert.equal(fx.host.view(ordinary).session.sideHistoryEnd, undefined);
+});
+
+test('pinning by drag survives a restart without switching workspace or permissions', async (t) => {
+  const { sessionDrop } = await import('../src/pi/renderer/session-drag');
+  const { readOrganization } = await import('../src/pi/renderer/sidebar-organization');
+  const fx = await fixture(t);
+  const original = fx.host.create({ workspace: fx.workspace });
+  const { id, workspace, permission } = original;
+  for (const pinned of [true, false]) {
+    const chat = fx.host.view(id).session;
+    const action = sessionDrop(chat, chat, false, readOrganization(undefined), { kind: 'pin' });
+    assert.ok(action?.type === 'update');
+    await fx.host.update(action.id, action.patch);
+    await fx.restart();
+    const stored = fx.host.view(id).session;
+    assert.equal(stored.workspace, workspace);
+    assert.equal(stored.pinned, pinned);
+    assert.equal(stored.permission, permission);
+    assert.equal(stored.kind, 'chat');
+    assert.equal(stored.managed, undefined);
+    assert.equal(stored.taskId, undefined);
+    assert.equal(fx.requests.length, 0);
+  }
+});

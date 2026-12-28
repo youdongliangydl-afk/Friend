@@ -16,6 +16,20 @@ function visible(text: string) {
   return text.trim().length > 0 && !/[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f]|(?:^|\s)(?:\/(?:Users|home|private|tmp)\/|[a-z]:\\|file:\/\/)|\b(?:task_(?:review|inspect|create|continue|request|run_once)|delegationId|sessionId|runId|taskId)\b/iu.test(text);
 }
 
+// A repeated excerpt cannot establish a location. Preserve physical CRLF
+// line numbers without guessing based on similarity to the published answer.
+function quotedLines(text: string | undefined, excerpt: string) {
+  if (!text || !excerpt.trim()) return;
+  const quote = excerpt.trim();
+  const start = text.indexOf(quote);
+  if (start < 0 || text.indexOf(quote, start + 1) !== -1) return;
+  const count = (s: string) => s.match(/\r\n?|\n/gu)?.length ?? 0;
+  const first = 1 + count(text.slice(0, start));
+  return Array.from({ length: count(quote) + 1 }, (_, index) => first + index);
+}
+
+const mergeLines = (a: number[], b: number[]) => [...new Set([...a, ...b])].sort((x, y) => x - y);
+
 function combinedSummaries(conclusion: string, report: PersonalDeliveryReport) {
   const compact = (s: string) => s.replace(/[\s\p{P}]/gu, '');
   const expected = compact(conclusion);
@@ -94,7 +108,32 @@ export function verifyPersonalDelivery(
       covered.add(taskId);
     }
     cited.add(key);
-    evidence.set(JSON.stringify([key, page]), page === undefined ? ref : { ...ref, page });
+    const link = JSON.stringify([key, page]);
+    const pin = evidence.get(link) ?? { ...ref, ...(page && { page }) };
+    const { disposition, limitationIndex, subject } = citation;
+    if (subject && ref.kind === 'input' && visible(subject) && !/[\\/\n\r]/u.test(subject)) pin.subject = subject.trim();
+    if (disposition || limitationIndex) {
+      if (ref.kind !== 'input' || !quote || page !== undefined)
+        return stop('请用本轮输入材料的原文说明采用情况或限制。');
+      if (disposition) {
+        if (!context.decided || (pin.disposition && pin.disposition !== disposition))
+          return stop('未取得本轮一致的决定依据，暂时无法确认采用情况。');
+        pin.disposition = disposition;
+      }
+      if (limitationIndex && !limitations[limitationIndex - 1]) return stop('请核对尚未确认的事项与原文。');
+    }
+    if (quote && ref.kind === 'input' && artifact.path && /\.(txt|md)$/iu.test(artifact.path) &&
+        !report.items.find(item => item.taskId === taskId)?.inputSources?.some(s => s.version === version && s.projection)) {
+      const lines = quotedLines(artifact.pages.get(0), quote);
+      if (lines && limitationIndex) {
+        const text = limitations[limitationIndex - 1];
+        const refs = pin.limitations ??= [];
+        const note = refs.find(row => row.text === text);
+        if (note) note.lines = mergeLines(note.lines, lines);
+        else refs.push({ text, lines });
+      } else if (lines) pin.lines = mergeLines(pin.lines ?? [], lines);
+    }
+    evidence.set(link, pin);
   }
 
   const { repair, conflicts, basis: checked } = compareFacts(facts);
@@ -150,6 +189,6 @@ export function verifyPersonalDelivery(
   const files = report.items.flatMap(i => i.files.map(file => ({ taskId: i.taskId, title: i.title, file })));
   if (deliveryDifferences(conclusion, files).length || !supportedNumbers(conclusion, extracts))
     return stop('整体结论中的数字缺少相符的本版依据，请先核对引用与结论。');
-  return { ...result, state: 'verified', conclusion: conclusion.trim(), limitations: unique(limitations),
+  return { ...result, state: 'verified', ...(context.decided && { decided: true }), conclusion: conclusion.trim(), limitations: unique(limitations),
     ...(nextStep && { nextStep: nextStep.trim() }), repairTaskIds: [] };
 }

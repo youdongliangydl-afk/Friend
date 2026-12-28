@@ -137,7 +137,8 @@ export class Coordinator {
       toolAuthority: (s) => this.manager.toolAuthority(s),
       canPublishProject: (s,changed,paths,fromFile) => this.manager.canPublishProject(s,changed,paths,fromFile),
       coordinated: (s) => this.manager.coordinated(s),
-      protectProject: (s) => s.kind !== 'assistant' && s.temporary === false && this.manager.managed(s),
+      protectProject: (s) => s.kind !== 'assistant' && this.manager.managed(s) &&
+        (s.temporary === false || !!this.manager.handoffPermissions(s)?.includes('execute')),
       // A scheduled run already has its own durable recovery and retry controls.
       quotaEligible: (s) =>
         !this.agents.reports.running(s.id) &&
@@ -147,6 +148,7 @@ export class Coordinator {
       pluginResources: (s, resources) => this.pluginResources(s, resources),
       unattended: (s) =>
         this.manager.managed(s) || !!this.schedule.describe(s.taskId ?? 'chat:' + s.id)?.activeRun,
+      handoffPermissions: s => this.manager.handoffPermissions(s),
       terminalBlocked: (s) => this.manager.terminalBlocked(s),
       authorize: (s, r) => this.manager.authorize(s, r),
       questionRedirect: (s,question) => this.manager.questionRedirect(s,question),
@@ -200,10 +202,10 @@ export class Coordinator {
     }
     return false;
   }
-  async setSessionRole(id: string, agentId: string) {
+  async setSessionRole(id: string, agentId: string | null) {
     if (this.closing) throw Error('应用正在退出');
     if (typeof id !== 'string' || !id) throw Error('会话标识无效');
-    if (typeof agentId !== 'string' || !agentId) throw Error('请选择角色');
+    if (agentId !== null && (typeof agentId !== 'string' || !agentId)) throw Error('请选择角色');
     const s = this.host.catalog.get(id);
     this.assertSessionEnabled(s);
     if (
@@ -310,7 +312,7 @@ export class Coordinator {
     );
     return resourceSignature(resources) !== resourceSignature(managed);
   }
-  async adopt(id: string, goal: string) {
+  async adopt(id: string, goal: string, permissions?: import('./adoption').HandoffPermission[]) {
     this.assertAssistantEnabled();
     // A previously selected advisor is scoped to the user's ordinary session.
     // Never reuse this worker for an assistant delegation, even with identical plugins.
@@ -320,7 +322,7 @@ export class Coordinator {
       this.host.catalog.get(id).agentMode === 'ptc'
     )
       await this.releasePluginWorkers([id]);
-    return this.manager.adopt(id, goal);
+    return this.manager.adopt(id, goal, permissions);
   }
   async reset(owner: string) {
     const id = await this.manager.reset(owner);
@@ -329,6 +331,13 @@ export class Coordinator {
   }
   async control(action: Extract<Action, { type: 'task' }>) {
     this.assertAssistantEnabled();
+    if (action.op === 'takeover' && this.manager.list().some(t => t.id === action.taskId && t.handoff)) {
+      // Revoke immediately. The handoff worker stays restricted until release
+      // and PiHost.open will replace it before allowing an ordinary turn.
+      this.manager.control(action);
+      this.host.refreshPersonalApprovals();
+      return;
+    }
     if ((action.op === 'return' || action.op === 'takeover') && this.changesTaskPlugins()) {
       const task = this.manager.list().find((item) => item.id === action.taskId);
       if (task && task.takeover !== (action.op === 'takeover')) {
@@ -369,6 +378,7 @@ export class Coordinator {
       sessions: this.host.catalog.list().map((s) => {
         const session = this.host.describe(s);
         if (children.has(s.id)) session.isChild = true;
+        if (s.parentId && s.takeover && this.manager.reclaimedFork(s)) session.reclaimedFork = true;
         if (s.id === owner) session.assistantPluginPolicy = policy;
         if (s.kind === 'assistant') session.availableSkills = s.id === owner ? assistantSkills : [];
         else if (this.manager.managed(s, true)) session.availableSkills = managedSkills;
@@ -378,7 +388,11 @@ export class Coordinator {
       tasks: this.manager.list(),
       matters: this.manager.listMatters(),
       ...(owner && this.assistantEnabled && this.manager.continuityViews?.(owner)),
-      ...(owner && this.assistantEnabled && { freefallActivity: this.freefallActivity(owner) }),
+      ...(owner && this.assistantEnabled && this.manager.mac?.paused?.(owner) && { computerPaused: true as const }),
+      ...(owner && this.assistantEnabled && {
+        freefallActivity: this.freefallActivity(owner),
+        freefallSession: this.manager.mac?.freefall?.session?.(owner),
+      }),
       assistantId: this.manager.id,
       doroBrief: owner && this.assistantEnabled ? this.manager.briefs.store.view(owner) : undefined,
       chatSchedules: this.chats.list(),

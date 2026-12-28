@@ -28,10 +28,15 @@ import { Icon } from '../../renderer/Icons';
 import type { Action, MatterRecord, Message, Mode, Session, Snapshot, Task, View } from '../shared';
 import { type Act, type ConversationReading, Conversation, isBusy, nameOf } from './Conversation';
 import type { TreeState } from './ProjectTree';
+import './handoff-review.css';
+import './handoff-receipt.css';
+import { HandoffReceipt, HandoffScope } from './HandoffReceipt';
+import { handoffId, handoffTimeline, mainIndex } from './handoff-projection';
 import { HandoffDialog } from './HandoffDialog';
 import { ProjectDialog } from './ProjectDialog';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { Composer } from './Composer';
+import { stoppedChat } from './stopped-chat';
 import { WaitResults } from './WaitResults';
 import { isWaitOwner, waitSummaryScope } from './work-wait';
 import { DraftBuffer, draftScope, draftToken, pendingDraft, type DraftNotice } from './draft-buffer';
@@ -53,6 +58,7 @@ import { useWallpaper } from './Wallpaper';
 import { FirstConnection } from './FirstConnection';
 import { QuitWaiting } from './QuitWaiting';
 import { Workbench, type WorkbenchSelection, type ReadingState } from './Workbench';
+import { OpenWorkPlan } from './WorkPlanDocument';
 import { WorkspaceTabs } from './WorkspaceTabs';
 import {
   workTab,
@@ -78,10 +84,13 @@ import {
 import { reportedFile } from './reported-file';
 import { usePersonalDecisionFeed } from './personal-decision-feed';
 import type { PersonalDecision } from '../personal-board-contract';
-import { canDraftAnswer, matchingQuestion, replyReference, usePersonalReply } from './personal-reply';
-import { PersonalReplyPrompt } from './PersonalReplyPrompt';
+import { canDraftAnswer, matchingQuestion, pendingChoice, replyReference, usePersonalReply } from './personal-reply';
+import { fileCitation, publishedTimes } from './personal-editions';
+import { ChoiceReminder, PersonalReplyPrompt } from './PersonalReplyPrompt';
 import { PersonalFollowups } from './PersonalContinuity';
 import { reportFileEntry } from './delivery-reader';
+import { SideChatHistory } from './SideChatHistory';
+import { deliveryReadingPage } from './delivery-reading-position';
 import { SessionRolePicker } from './SessionRolePicker';
 import { ProductModeSwitch } from './ProductModeSwitch';
 import {
@@ -102,13 +111,13 @@ import './ordinary-shell.css';
 import './assistant-shell.css';
 import '../../renderer/markdown-code.css';
 import './friend-brand.css';
-import { DeliveryReader, DeliveryBodies, deliveryNumbers, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
+import { DeliveryReader, DeliveryBodies, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
 import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
 import { useWorkCall } from './useWorkCall';
 import { workVoiceSession } from '../work-voice-policy';
 import { WorkSpeech } from './WorkSpeech';
-import { FreefallControls, FreefallMessageSlot, freefallMessage } from './FreefallControls';
+import { FreefallControls, FreefallMessageSlot, FreefallSessionDock, freefallMessage } from './FreefallControls';
 import { PersonalStatusStrip } from './PersonalStatusStrip';
 import { usePersonalSupply } from './useMatterSupply';
 import { matterBackground, personalMatterGroups } from './personal-matter-view';
@@ -122,11 +131,13 @@ import { PersonalProjectAccess } from './PersonalProjectAccess';
 import './personal-rail.css';
 import './personal-air.css';
 import './personal-evolution.css';
+import './personal-receipts.css';
 import './freefall.css';
+import './freefall-review.css';
 import { WorkTools, WorkOutput } from './WorkTools';
 import { WorkPagePreview } from './WorkPagePreview';
 import { WorkIssuePanel } from './WorkIssuePanel';
-import { htmlChanges, htmlPath, workProject } from './work-preview-model';
+import { htmlChanges, htmlPath, ordinaryWorkDisplay, workProject } from './work-preview-model';
 import { safeReadTargetPath } from '../shared';
 import './work-studio.css';
 import './work-polish.css';
@@ -544,10 +555,11 @@ function AdoptDialog({
 }: {
   view: View;
   scheduled: boolean;
-  submit: (goal: string) => Promise<void>;
+  submit: (goal: string, permissions: import('../adoption').HandoffPermission[]) => Promise<void>;
   onCancel: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [permissions, setPermissions] = useState<import('../adoption').HandoffPermission[]>([]);
   const [goal, setGoal] = useState(''),
     [sending, setSending] = useState(false),
     [failure, setFailure] = useState('');
@@ -579,7 +591,7 @@ function AdoptDialog({
           if (!goal.trim() || warning || sending) return;
           setSending(true);
           try {
-            await submit(goal.trim());
+            await submit(goal.trim(), permissions);
           } catch (error) {
             setFailure(messageError(error));
             setSending(false);
@@ -587,8 +599,10 @@ function AdoptDialog({
         }}
       >
         <h2>交给助理跟进</h2>
-        <strong>{view.session.title}</strong>
-        <p title={view.session.workspace}>{view.session.temporary ? '临时工作区' : view.session.workspace}</p>
+        <div className="pi-ho-project"><Icon name="folder" size={16}/>
+          {view.session.temporary ? '临时工作区' : nameOf(view.session.workspace)}
+          <span aria-hidden="true">›</span><strong>{view.session.title}</strong>
+        </div>
         {latest && (
           <blockquote>
             {latest.slice(0, 220)}
@@ -607,10 +621,8 @@ function AdoptDialog({
             rows={3}
           />
         </label>
-        <p>
-          助理将读取原会话和交付内容，并在此工作区自动批准已启用的工具操作，包括文件写入、命令及外部工具。你可以随时接管。
-        </p>
-        <p>确认后将返回个人助理主对话，原会话留在当前项目。</p>
+        <HandoffScope value={permissions} onChange={setPermissions} busy={sending}/>
+        <p>确认后进入个人助理主对话，原会话留在当前项目。</p>
         {(warning || failure) && (
           <div className="pi-danger" role="alert">
             {warning || failure}
@@ -625,7 +637,7 @@ function AdoptDialog({
             className="pi-button pi-primary"
             disabled={sending || !!warning || !goal.trim()}
           >
-            开始跟进
+            {permissions.length ? '开始跟进' : '开始只读跟进'}
           </button>
         </div>
       </form>
@@ -786,6 +798,7 @@ function App() {
     return binding ? ' · ' + binding : '';
   }
   const [maximized, setMaximized] = useState(false);
+  const [checkRequest, requestCheck] = useState<{ sessionId: string; workspace: string; id: string }>();
   const [workbenchOpen, setWorkbenchOpen] = useState(false);
   useEffect(() => {
     if (workbenchOpen) setCapSession(undefined);
@@ -954,6 +967,7 @@ function App() {
   const recoveredQuotes = useRef(new Map<string,MessageQuote>());
   const [draftNotices,setDraftNotices] = useState<Record<string,DraftNotice>>({});
   const [attachments, setAttachments] = useState<Record<string, string[]>>({});
+  const [verifiedCaptures, setVerifiedCaptures] = useState<Record<string, string[]>>({});
   const [restoredAttachments, setRestoredAttachments] =
     useState<Record<string, string[]>>(savedAttachmentDrafts);
   const [taskRefs, setTaskRefs] = useState<Record<string, string>>(() => savedRecord(TASK_REF_CACHE, {}));
@@ -983,11 +997,13 @@ function App() {
   const [resetOpen, setResetOpen] = useState(false);
   const supply = usePersonalSupply(ownerId, decisionFeed, ownerId ? attachments[ownerId] ?? [] : [],
     ownerId ? taskRefs[ownerId] : undefined, !!ownerId && !!drafts[ownerId]?.trim(), !!ownerId && !!quotes[ownerId], railGroups);
+  const [textJump, setTextJump] = useState<{ owner: string; id: string; textOnly: true }>();
   const [reportLocation, setReportLocation] = useState<{
     owner: string; id: string; modeToken: number; itemId: string; key: string; title: string; version?: number;
   }>();
   useLayoutEffect(() => {
     personalReading.current = undefined;
+    setTextJump(undefined);
     setFollowupId(undefined);
     setBrowse(undefined);
     setEditing(undefined);
@@ -1422,6 +1438,7 @@ function App() {
           action.type === 'assistantPlugin' ||
           action.type === 'assignmentModel' ||
           action.type === 'thinking' ||
+          action.type === 'sessionRole' ||
           (action.type === 'update' && action.patch.profileId !== undefined)
         )
           await refresh();
@@ -1471,6 +1488,7 @@ function App() {
     setSessionNotice('');
     modeToken.current++;
     modeRef.current = 'work';
+    setTextJump(undefined);
     setMode('work');
     setAssistantNav(undefined);
     const target = resolveWorkSession(scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions ?? [], {
@@ -1713,6 +1731,7 @@ function App() {
             : Promise.resolve<Record<string, string[]>>({}),
         ]);
         if (cancelled) return;
+        setVerifiedCaptures(captured);
         const recovered = new Map<string, Set<string>>();
         for (const [id, paths] of [...Object.entries(captured), ...Object.entries(external)]) {
           const restored = new Set(restoredAttachments[id] ?? []);
@@ -1796,6 +1815,8 @@ function App() {
       ...(waitSummary && { waitSummary }),
     });
     if (invalidSessions.current.has(id)) return;
+    if (personal && replying.live.current === reply)
+      replying.remember(pendingChoice(decisionFeed, cachedTask, reply));
     if (reply) {
       replying.sent(reply);
       return;
@@ -1933,6 +1954,11 @@ function App() {
     if (!selectedId) return;
     const field = document.querySelector<HTMLInputElement>('.pi-conversation-finder-bar input');
     if (field) {
+      if (field.closest('[data-scope="chat"]')) {
+        setTraceSession(undefined);
+        setMaximized(false);
+        if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+      }
       field.focus();
       field.select();
       return;
@@ -1944,6 +1970,7 @@ function App() {
     const startInFile =
       !!file && (narrow || maximized || !!document.activeElement?.closest('.pi-right-panel'));
     if (!startInFile) {
+      setTraceSession(undefined);
       setMaximized(false);
       if (narrow) setWorkbenchOpen(false);
     }
@@ -2049,6 +2076,7 @@ function App() {
       if (item.messageId && item.term) {
         if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
         setMaximized(false);
+        setTraceSession(undefined);
         setFinder({
           id: item.id,
           term: item.term,
@@ -2057,7 +2085,10 @@ function App() {
         });
       } else setFinder(undefined);
     }
-    if (item.type === 'matter' && mode === 'personal') chooseMatter(item.id);
+    if (item.type === 'matter' && mode === 'personal') {
+      if (item.reportId) locatePersonalText(item.reportId);
+      else browseMatter(item.id, true);
+    }
   }
   function locate(messageId: string) {
     const target = document.getElementById('msg-' + messageId);
@@ -2210,12 +2241,29 @@ function App() {
     ? undefined : snapshot?.sessions.find((session) => session.id === selectedId);
   const personalMessages = mode === 'personal' && selected?.kind === 'assistant' ? views[selected.id]?.messages : undefined;
   const reportTasks = snapshot?.tasks;
-  const reportTimes = useMemo(() => new Map(personalMessages?.filter(m => m.personalDelivery)
-    .map(m => [m.id, m.at])), [personalMessages]);
+  const reportTimes = useMemo(() => publishedTimes(personalMessages), [personalMessages]);
   const reports = useMemo(
     () => personalMessages && reportTasks ? reportCards(personalMessages, reportTasks) : undefined,
     [personalMessages, reportTasks],
   );
+  const receiptTimeline = useMemo(() => personalMessages && reportTasks ?
+    handoffTimeline(personalMessages, reportTasks) : undefined, [personalMessages, reportTasks]);
+  const readableText = useMemo(() => personalMessages && reports ?
+    mainIndex(personalMessages, reports, snapshot?.unavailableMatterIds) : undefined,
+    [personalMessages, reports, snapshot?.unavailableMatterIds]);
+  const canLocate = (id: string) => receiptTimeline?.cards.has(id) ||
+    readableText?.conversation.some(m => m.id === id);
+  function locatePersonalText(id: string) {
+    if (!ownerId || modeRef.current !== 'personal' || selectedRef.current !== ownerId ||
+        rawSnapshotRef.current?.assistantId !== ownerId || !canLocate(id)) {
+      setSessionNotice('这条主对话记录暂时无法查看。');
+      return;
+    }
+    deliveryReader.current?.close();
+    setReportLocation(undefined);
+    setTextJump({ owner: ownerId, id, textOnly: true });
+    if (!dockAssistantOnEntry()) setRailOpen(false);
+  }
   const voiceOwner=mode==='personal' && ownerId && selected?.id===ownerId && !selected.archived &&
     !settingsOpen && !connectionOpen && !inAssistantProject && prefs.assistantEnabled ? ownerId : undefined;
   const voiceRef=replying.active?replyReference(replying.active):voiceOwner?taskRefs[voiceOwner]:undefined;
@@ -2288,6 +2336,14 @@ function App() {
       modes={snapshot.modes}
       capabilities={snapshot.capabilities}
       defaultAgentMode={snapshot.defaultAgentMode}
+      onOpenCapabilitySession={(id) => {
+        if (!scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions.some(
+          session => session.id === id && session.agentMode === 'create' && workProject(session)))
+          throw Error('创造会话尚未就绪，请在 Work 的临时会话中查看。');
+        enterWork(id);
+        setWorkbenchOpen(false);
+        void refreshView(id);
+      }}
       onStartAgent={(agentId) => void create(undefined, false, agentId)}
       target={settingsTarget}
       settings={snapshot.settings}
@@ -2308,7 +2364,7 @@ function App() {
   const loadedSideView = sideId ? views[sideId] : undefined;
   const view = mode === 'work' ? scopeWorkView(loadedView) : loadedView;
   const workStudio = mode === 'work' && !!view && !!selected && view.session.id === selected.id &&
-    view.session.workspace === selected.workspace && workProject(view.session) && workProject(selected) &&
+    view.session.workspace === selected.workspace && ordinaryWorkDisplay(view.session) && ordinaryWorkDisplay(selected) && view.session.parentId === selected.parentId &&
     workIds.has(selected.id) && !inAssistantProject;
   const currentTool = workStudio && workbenchSessionId === selectedId ? fileSelection : undefined;
   function showWorkTool(tab: 'files'|'changes'|'render'|'checks') {
@@ -2318,6 +2374,11 @@ function App() {
       htmlPath(currentTool.path) ? currentTool.path :
       tab === 'render' ? htmlChanges(view.messages).keys().next().value : undefined;
     visit(workTab(view.session.id, tab === 'render' && page ? { tab, previewPath: page } : { tab }));
+  }
+  function inspectCheck(id: string) {
+    if (!workStudio || !view || selectedRef.current !== view.session.id) return;
+    requestCheck({ sessionId: view.session.id, workspace: view.session.workspace, id });
+    showWorkTool('checks');
   }
   function returnToWorkChat(id: string) {
     setMaximized(false);
@@ -2422,11 +2483,12 @@ function App() {
     updateTaskRef(ownerId, draftKey(group));
     focusPersonalDraft();
   }
-  function answerQuestion(decision: PersonalDecision) {
+  function answerQuestion(decision: PersonalDecision, text = '') {
     const issue = matterReferenceIssue(scopeSnapshot(rawSnapshotRef.current, 'personal'), decision.matterId ?? '');
     if (!ownerId || !view || modeRef.current !== 'personal' || selectedRef.current !== ownerId ||
         rawSnapshotRef.current?.assistantId !== ownerId || !decision.matterId || issue ||
-        !canDraftAnswer(decision) || decisionFeed.status !== 'ready' || !decisionFeed.decisions?.includes(decision)) {
+        !canDraftAnswer(decision) || decisionFeed.status !== 'ready' || !decisionFeed.decisions?.includes(decision) ||
+        (text && !decision.choices.some(choice => choice.label === text))) {
       setSessionNotice('待办或权限已变化，请重新查看。');
       return;
     }
@@ -2435,7 +2497,7 @@ function App() {
         return setSessionNotice('正在单独回复，请先发送或回到原稿。');
     } else if (!replying.start(attachmentProject(view.session), {
       kind: 'answer', id: decision.id, token: decision.token, matterId: decision.matterId,
-    })) return;
+    }, text)) return;
     setReportLocation(undefined);
     setFollowupId(undefined);
     setBrowseKey('matter:' + decision.matterId);
@@ -2524,13 +2586,26 @@ function App() {
         : undefined;
     const referenceInvalid = !!ref && (!!referenceIssue || (deliveryRef ? !draftDeliveryFile : !group));
     const question = reply && matchingQuestion(reply.target, decisionFeed);
+    const held = !reply && mainPersonal && replying.continued?.kind === 'answer' ? replying.continued : undefined;
+    const continuing = held && (!ref || ref === 'matter:' + held.matterId) && !matterReferenceIssue(snapshot, held.matterId)
+      ? matchingQuestion(held, decisionFeed) : undefined;
     const replyIssue = reply && (attachmentProject(current.session) !== reply.project ?
       '项目已切换，请回到原稿重新选择。' : referenceInvalid ? '引用已不可用，请重新选择。' :
       reply.target.kind === 'file' ? currentFileReply(reply.target.reference, reply.target.reportId) ?
         undefined : '这版文件暂时无法引用。' :
       question ? undefined : decisionFeed.status === 'loading' ? '正在核对待办…' : '待办已变化，请重新查看。');
     const leaveReply = () => { replying.close(); focusPersonalDraft(); };
-    const referenceMeta = draftDeliveryFile ? fileVersionLabel(draftDeliveryFile, draftDeliveryVersions) : undefined;
+    const citation = reply?.target.kind === 'file' && !replyIssue && draftDeliveryFile && draftDeliveryTask ?
+      fileCitation(draftDeliveryTask, draftDeliveryFile, reply.target.reportId, matterIndex.byTask.get(draftDeliveryTask.id),
+        reports, reportTimes) : undefined;
+    const originalFile = citation?.original;
+    const hasPriorDraft = !!((drafts[id] ?? current.session.draft) || attachments[id]?.length || quotes[id] || taskRefs[id]);
+    const reading = draftDeliveryFile && draftDeliveryTask && reports && reportFileEntry(
+      reports, draftDeliveryTask, draftDeliveryFile, reply?.target.kind === 'file' ? reply.target.reportId : undefined,
+    );
+    const lastPage = reading?.file && deliveryReadingPage(reading.reportId, reading.taskId, reading.file);
+    const referenceMeta = draftDeliveryFile ? fileVersionLabel(draftDeliveryFile, draftDeliveryVersions) +
+      (lastPage ? ' · 刚看到第 ' + lastPage + ' 页' : '') : undefined;
     const ordinary = !side && current.session.kind === 'chat' && !current.session.taskId;
     const workRoot = ordinary && mode === 'work' && waitOwner === id && selected?.id === id &&
       isWaitOwner(current.session) && isWaitOwner(selected) && current.session.workspace === selected.workspace &&
@@ -2554,10 +2629,19 @@ function App() {
       !current.queue.length &&
       !current.unresolved?.length;
     const locateReference = mainPersonal ? () => {
-      if (deliveryRef) openPersonalFile(draftDeliveryTask, draftDeliveryFile);
+      if (deliveryRef) openPersonalFile(draftDeliveryTask, draftDeliveryFile,
+        reply?.target.kind === 'file' && reply.target.reference === ref ? reply.target.reportId : undefined);
       else browseMatter(group?.key);
     } : undefined;
+    const openPlan = current.session.kind === 'chat' && mode === 'work' ? (version: string) => {
+      if (modeRef.current !== 'work' || !policy.current.workIds.has(id) || selectedRef.current !== selectedId) return;
+      visit(workTab(id, { tab: 'plan', messageId: version }));
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>('[data-plan-view="' + CSS.escape(version) + '"]')?.focus({ preventScroll: true });
+      });
+    } : undefined;
     return (
+      <OpenWorkPlan.Provider value={openPlan}>
       <div
         data-visible-session={id}
         className={
@@ -2569,6 +2653,28 @@ function App() {
         }
       >
         {workStudio && ordinary && id === selectedId ? <div className="work-nav">{chatTabs}</div> : chatTabs}
+        {!side && finder?.id === id && (
+          <ConversationFinder
+            key={JSON.stringify([id, current.session.workspace, finder.version])}
+            view={current}
+            initialQuery={finder.term}
+            initialMessageId={finder.messageId}
+            startInFile={finder.startInFile}
+            onRevealChat={() => {
+              setMaximized(false);
+              setTraceSession(undefined);
+              if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+            }}
+            onProjectMatch={(match) => {
+              setFileSpot(match);
+              if (match && selectedRef.current === id) {
+                setMaximized(false);
+                visit(workTab(id, { tab: 'files', path: match.path }));
+              }
+            }}
+            onClose={closeFinder}
+          />
+        )}
         {traceOpen && <TraceView key={id} sessionId={id} initialMessage={traceSession?.messageId} />}
         {!side && !traceOpen && activeReport && activeReport.owner === id && (
           <div className="pi-report-location" role="status">
@@ -2579,6 +2685,8 @@ function App() {
             <button type="button" aria-label="退出汇报定位" onClick={() => setReportLocation(undefined)}>×</button>
           </div>
         )}
+        {mainPersonal && snapshot?.freefallSession &&
+          <FreefallSessionDock ownerId={id} grant={snapshot.freefallSession}/>}
         {mainPersonal && snapshot?.freefallActivity &&
           <FreefallControls key={snapshot.freefallActivity.token} ownerId={id} activity={snapshot.freefallActivity}
             messages={current.messages} call={personalCall} />}
@@ -2596,11 +2704,15 @@ function App() {
             return replying.start(attachmentProject(current.session), { kind: 'file', reportId, reference });
           } : undefined}
           readOnly={!!current.session.archived}>
+        <SideChatHistory key={side ? id : undefined} active={side && !viewingChild}
+          view={current} parent={side ? view : undefined} sessions={snapshot!.sessions}>
+        {messageView => (
         <Conversation
           act={act}
           workReview={workStudio && ordinary && id === selectedId && !side ? {
             active: workbenchOpen ? currentTool?.tab : undefined,
-            checks: () => showWorkTool('checks'),
+            daily: prefs.displayMode === 'daily',
+            checks: inspectCheck,
             preview: (path) => visit(workTab(id, { tab: 'render', previewPath: path })),
           } : undefined}
           onTrace={ordinary && !side ? (messageId) => setTraceSession({ id, messageId }) : undefined}
@@ -2618,12 +2730,29 @@ function App() {
           }
           plainTextInput={prefs.plainTextInput}
           expandTools={snapshot!.settings.desktop?.expandTools}
-          view={current}
+          view={mainPersonal && receiptTimeline ? { ...messageView, messages: receiptTimeline.messages } : messageView}
           personalMainChat={mainPersonal}
+          handoffCards={mainPersonal ? receiptTimeline?.cards : undefined}
+          renderHandoff={mainPersonal ? task => <HandoffReceipt task={task}
+            browse={() => browseMatter('matter:' + task.matterId, true)}
+            reclaim={async () => {
+              const live = scopeSnapshot(rawSnapshotRef.current, 'personal');
+              if (modeRef.current !== 'personal' || live?.assistantId !== id ||
+                  !live.tasks.some(t => t.handoff && t.id === task.id && t.sessionId === task.sessionId)) {
+                setSessionNotice('交接状态已变化，请重新核对。');
+                return;
+              }
+              try {
+                await act({ type: 'task', taskId: task.id, op: 'takeover' });
+                setSessionNotice('已接管，可在 Work 原会话继续。');
+              } catch { /* act surfaces the original error. */ }
+            }}/> : undefined}
           readingMemory={mainPersonal ? personalReading : undefined}
           reportReceipts={assistantChat ? reports : undefined}
-          reportJump={!side && !traceOpen && activeReport?.owner === id ? activeReport : undefined}
+          reportJump={!side && !traceOpen ? activeReport?.owner === id ? activeReport :
+            textJump?.owner === id && canLocate(textJump.id) ? textJump : undefined : undefined}
           onReportMissing={() => {
+            setTextJump(undefined);
             setReportLocation(undefined);
             setError('未能定位这份汇报，请返回原事项检查历史版本。');
           }}
@@ -2710,7 +2839,6 @@ function App() {
           onNewProject={!side && !assistantChat ? () => void create(undefined, true) : undefined}
           sessions={snapshot!.sessions}
           onSelectSession={mainPersonal ? undefined : inspectSession}
-          renderMention={mainPersonal ? (message, text) => deliveryNumbers(message, reports?.get(message.id), text) : undefined}
           renderReference={mainPersonal ? reference => {
             const target = historicalMatter(matterIndex, reference);
             return (
@@ -2743,6 +2871,8 @@ function App() {
               : undefined
           }
         />
+        )}
+        </SideChatHistory>
         </DeliveryReader>
         {empty && !traceOpen && (
           <div className="pi-start-welcome">
@@ -2779,6 +2909,7 @@ function App() {
           <Composer
             workCall={workStudio && ordinary && !side && !voiceOnPanel && id===selectedId ? workCall : undefined}
             compactWork={workStudio && ordinary && id === selectedId}
+            onInspectCheck={workStudio && ordinary && id === selectedId ? inspectCheck : undefined}
             workRoot={workRoot && selected?.status === 'idle' && !selected.quota}
             onSelectSession={mainPersonal ? undefined : inspectSession}
             key={JSON.stringify([id, current.session.workspace])}
@@ -2797,6 +2928,8 @@ function App() {
             view={current}
             personalMain={mainPersonal}
             personalOperation={personalOperation}
+            onComputerSettings={mainPersonal && snapshot?.computerPaused ?
+              () => openSettings({ section: '助理工具', anchor: '电脑操作' }) : undefined}
             personalCall={mainPersonal&&voiceOwner?personalCall:undefined}
             personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
               {!!snapshot!.continuity?.length && (!reply || !!followupId) && (
@@ -2814,8 +2947,11 @@ function App() {
               )}
               {reply ?
               <PersonalReplyPrompt reply={reply} question={question} unavailable={replyIssue}
-                hasDraft={!!((drafts[id] ?? current.session.draft) || attachments[id]?.length || quotes[id] || taskRefs[id])}
-                fill={text => { replying.change({ text }); focusPersonalDraft(); }} close={leaveReply} /> : <>
+                hasDraft={hasPriorDraft}
+                fill={text => { replying.change({ text }); focusPersonalDraft(); }} close={leaveReply} /> :
+              continuing ? <ChoiceReminder question={continuing}
+                busy={decisionFeed.status !== 'ready' || decisionFeed.refreshing}
+                fill={text => answerQuestion(continuing, text)} later={() => replying.remember()} /> : <>
               <PersonalStatusStrip ownerId={id} reference={ref} feed={decisionFeed} groups={railGroups}
                 onAnswer={answerQuestion}
                 supplying={supply.pendingSupply()?.decisionId}
@@ -2844,9 +2980,9 @@ function App() {
                     setAttachments(a => ({ ...a, [id]:mergeDraftPaths(attachmentProject(current.session), [...(a[id] ?? []), ...paths]) }));
                   } catch (error) { setSessionNotice(String(error)); }
                 }} />
-              {supply.hint}
               </>}
             </div>}
+            supplyHint={mainPersonal && !reply ? supply.hint : undefined}
             replyMode={reply && (replyIssue ? 'unavailable' : reply.target.kind)}
             settings={snapshot!.settings}
             skillNames={snapshot!.sessions.find((s) => s.id === id)?.availableSkills}
@@ -2858,6 +2994,7 @@ function App() {
             draft={reply?.text ?? drafts[id] ?? current.session.draft ?? ''}
             setDraft={(text) => reply ? replying.change({ text }) : updateDraft(id, text)}
             attachments={reply?.paths ?? attachments[id] ?? []}
+            verifiedCaptures={verifiedCaptures[id]}
             setAttachments={reply ? replying.attach : (update) =>
               setAttachments((a) =>
                 invalidSessions.current.has(id)
@@ -2894,7 +3031,12 @@ function App() {
                     following: !reply && !deliveryRef && !referenceInvalid,
                     file: deliveryRef,
                     title: referenceTitle,
-                    meta: referenceMeta,
+                    meta: citation?.label ?? referenceMeta,
+                    fileReply: reply?.target.kind === 'file' && !replyIssue ? {
+                      exit: hasPriorDraft ? '回到原稿' : '取消追问',
+                      original: originalFile && { label: originalFile.label,
+                        open: () => openPersonalFile(originalFile.task, originalFile.file, originalFile.reportId) },
+                    } : undefined,
                     invalid: referenceInvalid,
                   }
                 : undefined
@@ -2938,32 +3080,6 @@ function App() {
             }}
           />
         )}
-        {empty &&
-          !traceOpen &&
-          !canPickAction &&
-          !current.session.agentModeDefinition &&
-          desktopPrefs(snapshot!.settings).examples && (
-            <div className="pi-examples">
-              {[
-                ['globe', '查资料', '检索这个主题的原始资料，核对后给出带链接的摘要。主题是'],
-                ['file', '整理材料', '阅读我提供的材料，按结论、依据和待办整理为一份 Markdown 文档。'],
-                ['swarm', '并行分析', '请安排两个子任务，分别梳理支持和反对的证据，核对来源后汇总。问题是'],
-              ].map(([icon, title, text]) => (
-                <button
-                  key={icon}
-                  title={text}
-                  onClick={() => {
-                    const before = draftValues.current[id] ?? current.session.draft ?? '';
-                    updateDraft(id, [before, text].filter(Boolean).join('\n'));
-                    setFocusVersions((v) => ({ ...v, [id]: (v[id] ?? 0) + 1 }));
-                  }}
-                >
-                  <Icon name={icon as 'globe' | 'file' | 'swarm'} size={16} />
-                  {title}
-                </button>
-              ))}
-            </div>
-          )}
         {!side && current.session.kind !== 'assistant' && !current.session.archived && (
           <TerminalPanel
             key={JSON.stringify(['terminal', id, current.session.workspace])}
@@ -2978,6 +3094,7 @@ function App() {
           />
         )}
       </div>
+      </OpenWorkPlan.Provider>
     );
   }
   // Only the persistent workspace occupies the window title row. The summary
@@ -3007,18 +3124,21 @@ function App() {
                 !selected.parentId &&
                 !selected.archived &&
                 snapshot.modes && (
-                  <ModePicker
-                    key={'mode:' + selected.id}
-                    modes={snapshot.modes}
-                    current={selected.agentMode ?? 'standard'}
-                    disabled={
-                      !!view &&
-                      (isBusy(view) || !!view.pending.length || !!view.queue.length || !!view.session.quota)
-                    }
-                    onSwitch={async (mode) => {
-                      await act({ type: 'agentMode', op: 'switch', id: selected.id, mode });
-                    }}
-                  />
+                  <>
+                    {workStudio && <span className="pi-role-tool-title">工具方式</span>}
+                    <ModePicker
+                      key={'mode:' + selected.id}
+                      modes={snapshot.modes}
+                      current={selected.agentMode ?? 'standard'}
+                      disabled={
+                        !!view &&
+                        (isBusy(view) || !!view.pending.length || !!view.queue.length || !!view.session.quota)
+                      }
+                      onSwitch={async (mode) => {
+                        await act({ type: 'agentMode', op: 'switch', id: selected.id, mode });
+                      }}
+                    />
+                  </>
                 )}
               {!personalMode && selected && (
                 <SessionRolePicker
@@ -3059,6 +3179,7 @@ function App() {
           key={JSON.stringify([mode, ownerId])}
           mode={mode}
           assistantWork={assistantWork}
+          readableText={readableText}
           decisions={personalMode && decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
           snapshot={snapshot}
           current={selected}
@@ -3233,7 +3354,7 @@ function App() {
                   你已接管 · 交还个人助理
                 </button>
               )}
-              {view && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' && (
+              {view && !stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' && (
                 <button
                   className="pi-button"
                   onClick={() => void act({ type: 'resume', id: view.session.id }).catch(() => {})}
@@ -3274,7 +3395,6 @@ function App() {
                       {workStudio && (
                         <div className="work-session-options">
                           <strong>{selected?.title}</strong>
-                          <span>{selected?.workspace}</span>
                           {sessionControls}
                         </div>
                       )}
@@ -3487,27 +3607,6 @@ function App() {
             act={act}
             openSession={(id) => select(id)}
           />
-          {view && finder?.id === view.session.id && (
-            <ConversationFinder
-              key={JSON.stringify([view.session.id, view.session.workspace, finder.version])}
-              view={view}
-              initialQuery={finder.term}
-              initialMessageId={finder.messageId}
-              startInFile={finder.startInFile}
-              onRevealChat={() => {
-                setMaximized(false);
-                if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
-              }}
-              onProjectMatch={(match) => {
-                setFileSpot(match);
-                if (match && selectedRef.current === view.session.id) {
-                  setMaximized(false);
-                  visit(workTab(view.session.id, { tab: 'files', path: match.path }));
-                }
-              }}
-              onClose={closeFinder}
-            />
-          )}
           {error && (
             <div className="pi-error" role="alert">
               {error}
@@ -3548,6 +3647,7 @@ function App() {
               </div>
             )}
             {showRail && ownerId && <MatterRail key={ownerId} groups={railGroups}
+              readableText={readableText} onLocate={locatePersonalText}
               unavailableMatterIds={snapshot.unavailableMatterIds}
               background={browseKey && railTab === 'matters'
                 ? matterBackground(matterIndex.byKey.get(browseKey), personalMessages, snapshot.unavailableMatterIds)
@@ -3569,6 +3669,7 @@ function App() {
                   return;
                 }
                 deliveryReader.current?.close();
+                setTextJump(undefined);
                 setReportLocation({ owner: ownerId, id, itemId: group.id, key: group.key,
                   title: matterLabel(group), version, modeToken: modeToken.current });
                 if (!dockAssistantOnEntry()) setRailOpen(false);
@@ -3684,11 +3785,12 @@ function App() {
                       <Icon name="chat" />
                       <strong>{viewingChild ? sideView.session.title : '侧边对话'}</strong>
                       <button
-                        className="pi-icon-button"
+                        className={viewingChild ? 'pi-icon-button' : 'pi-side-promote'}
                         aria-label={viewingChild ? '在主区域打开子任务' : '在主区域打开侧聊'}
                         title="在主区域打开"
                         onClick={() => select(sideId)}
                       >
+                        {!viewingChild && '在主区域打开'}
                         <Icon name="forward" />
                       </button>
                       <button
@@ -3711,6 +3813,9 @@ function App() {
                       <section className="work-diagnostics" aria-label="检查记录" key={JSON.stringify([view.session.id, view.session.workspace])}>
                         {voiceOnChecks && workCall && <WorkSpeech model={workCall} context="checks" onChat={()=>returnToWorkChat(view.session.id)} />}
                         <WorkIssuePanel voice={inspecting ? workCall : undefined} view={view} onLocate={showWorkFile} onContinue={continueWork}
+                          request={checkRequest?.sessionId === view.session.id && checkRequest.workspace === view.session.workspace ? checkRequest : undefined}
+                          onRequestShown={() => requestCheck(undefined)}
+                          onSnapshot={(path, line, messageId) => visit(workTab(view.session.id, { tab: 'files', path, line, messageId }))}
                           onTrace={(m) => showWorkTrace(m.entryId ?? m.id)} />
                       </section>
                     ) : (
@@ -3739,6 +3844,18 @@ function App() {
                       ])}
                       prefs={desktopPrefs(snapshot.settings)}
                       memory={readingMemory()}
+                      onPlanBack={() => {
+                        if (workbenchSessionId && workbenchSessionId !== selectedId) {
+                          visit(chatTab(workbenchSessionId, !!views[workbenchSessionId]?.session.isChild));
+                        } else {
+                          setMaximized(false);
+                          setWorkbenchOpen(false);
+                        }
+                        const version = fileSelection?.messageId;
+                        if (version) requestAnimationFrame(() => {
+                          document.querySelector<HTMLElement>('[data-plan-id="' + CSS.escape(version) + '"]')?.focus();
+                        });
+                      }}
                       tree={projectTree(workbenchSessionId ?? view.session.id)}
                       onMemoryChange={ordinaryOwner(selected) ? workspaceMemoryChanged : undefined}
                       navigate={(selection?: WorkbenchSelection, replace?: boolean) =>
@@ -3797,12 +3914,17 @@ function App() {
             view={view}
             scheduled={!!selectedSchedule}
             onCancel={() => setAdopting(false)}
-            submit={async (goal) => {
-              await bridge.act({ type: 'adopt', id: view.session.id, goal });
+            submit={async (goal, permissions) => {
+              const accepted = await bridge.act({ type: 'adopt', id: view.session.id, goal, permissions });
               setAdopting(false);
               await refresh();
-              // The session now belongs to the assistant, so the shell moves to Personal.
+              // Jump to this exact receipt, even if the user was reading older history.
               await enterPersonal();
+              const owner = rawSnapshotRef.current?.assistantId;
+              if (accepted.id && owner && modeRef.current === 'personal') {
+                setReportLocation(undefined);
+                setTextJump({ owner, id: handoffId({ id: accepted.id }), textOnly: true });
+              }
             }}
           />
         )}

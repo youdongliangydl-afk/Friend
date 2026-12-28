@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
-import { checkEvidence, workChecks } from './work-issue-model';
+import { checkAfterEdit, checkEvidence, retest, workChecks } from './work-issue-model';
 import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
@@ -40,7 +40,7 @@ export function WorkTools({
     [view.messages],
   );
   if (!active) return <>{children}</>;
-  const recent = workChecks(view).find((m) => m.tool === 'run_tests');
+  const recent = workChecks(view, true).find((m) => m.tool === 'run_tests');
   return (
     <div className="work-dock">
       <nav aria-label="项目工作台">
@@ -82,7 +82,6 @@ export function WorkTools({
             <Icon name="file" size={16} />
             交付
           </button>
-          <strong>最近打开的标签</strong>
           {children}
         </WorkMenu>
       </nav>
@@ -133,7 +132,8 @@ export function WorkOutput({ view, onTrace }: { view: View; onTrace: (id: string
 
 export interface ReviewActions {
   preview: (path: string) => void;
-  checks: () => void;
+  checks: (id: string) => void;
+  daily?: boolean;
   active?: WorkbenchSelection['tab'];
 }
 
@@ -155,18 +155,22 @@ export function WorkReview({
   grouped?: { file: ReactNode; openFile: () => void; changes?: () => void; rewind?: () => void };
 }) {
   const [details, expand] = useState(false);
+  const [code, reveal] = useState(false);
   const last = turn.changes.at(-1);
   if (!last || !isAppliedFileChange(last)) return null;
   const diff = last.truncated ? undefined : lookup(last);
   const excerpt = diff && 'parts' in diff ? diff.parts.filter((p) => p.added || p.removed).slice(0, 2) : [];
   const page = turn.changes.findLast((m) => htmlPath(m.file))?.file;
-  const run = latest ? workChecks(view)[0] : undefined;
-  const check =
-    run?.tool === 'run_tests' && view.messages.indexOf(run) > view.messages.indexOf(last)
-      ? checkEvidence(view, run)
-      : undefined;
-
-  const comparison = check?.comparison;
+  const run = checkAfterEdit(view, last);
+  const check = run && checkEvidence(view, run);
+  const recent = workChecks(view, true);
+  const previous = run && recent[recent.indexOf(run) + 1];
+  const match = actions.daily && run && previous && recent.includes(run) ? retest(view, previous, run) : undefined;
+  const editIndex = view.messages.indexOf(last);
+  const preview = page && !view.messages.some((m, index) => m.role === 'tool' &&
+    ((m.applied && m.file === page) || m.tool === 'run_shell') && index > editIndex);
+  const daily = actions.daily;
+  const comparison = check?.ambiguous ? undefined : check?.comparison;
   const result =
     check?.status === 'passed'
       ? '本次项目测试通过'
@@ -184,6 +188,7 @@ export function WorkReview({
   return (
     <section
       className="work-review"
+      data-daily={daily || undefined}
       data-work-change={grouped ? turn.id : undefined}
       aria-label={grouped ? '本轮文件与检查' : '最近一次修改与检查'}
     >
@@ -195,7 +200,10 @@ export function WorkReview({
           </button>
         </header>
       )}
-      {!!excerpt.length && (
+      {daily && match && match.after.path === last.file && (
+        <p className="wr-effect">第 {match.after.line} 行 · 实测从 {match.before.actual.value} {match.before.actual.unit} 变为 {match.after.actual.value} {match.after.actual.unit}</p>
+      )}
+      {!!excerpt.length && (!daily || code) && (
         <div className="work-snippet">
           {!grouped && <div title={last.file}>{last.file} · 最近改动节选</div>}
           {excerpt.map((part, i) => (
@@ -214,30 +222,33 @@ export function WorkReview({
         </div>
       )}
       <div className="work-review-actions">
-        {grouped && !details && (
+        {grouped && !daily && !details && (
           <button className="wf-file" onClick={grouped.openFile}>
             打开文件 ↗
           </button>
         )}
-        {check &&
-          (actions.active === 'checks' ? (
+        {check && run &&
+          (!recent.includes(run) ? (
             <span data-check={check.status}>
-              {result}
+              {!latest && '当时 · '}{result}
               {reason}
             </span>
           ) : (
-            <button onClick={actions.checks} data-check={check.status}>
-              {result}
+            <button onClick={() => actions.checks(run.id)} data-check={check.status}>
+              {!latest && '当时 · '}{result}
               {reason} ›
             </button>
           ))}
-        {latest && page && actions.active !== 'render' && !check?.problem && (
+        {daily && !!excerpt.length && <button aria-expanded={code} onClick={() => reveal(!code)}>
+          {code ? '收起代码差异' : '查看代码差异'}
+        </button>}
+        {preview && page && actions.active !== 'render' && (
           <button
             className="work-open-preview"
             onClick={() => actions.preview(page)}
             title="有完整快照时自动对照修改前后"
           >
-            查看预览
+            {daily ? '查看页面' : '查看预览'}
           </button>
         )}
       </div>

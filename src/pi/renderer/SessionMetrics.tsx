@@ -23,13 +23,13 @@ function compactNumber(value: number) {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-function compactTokens(value: number) {
+export function compactTokens(value: number) {
   if (value >= 1_000_000) return compactNumber(value / 1_000_000) + 'M';
   if (value >= 1_000) return compactNumber(value / 1_000) + 'k';
   return Math.round(value).toString();
 }
 
-function percentText(value: number, decimals = 1) {
+export function percentText(value: number, decimals = 1) {
   const clamped = Math.max(0, Math.min(100, value));
   const scale = 10 ** decimals;
   const rounded = Math.round(clamped * scale) / scale;
@@ -50,12 +50,12 @@ function requestCacheHitPercent(usage: ModelUsage | undefined): number | undefin
   return finite(percent) ? Math.min(100, Math.max(0, percent)) : undefined;
 }
 
-function speedText(value: number) {
+export function speedText(value: number) {
   const rounded = Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
-function GaugeIcon() {
+export function GaugeIcon() {
   return (
     <svg
       className="pi-metrics-icon"
@@ -74,7 +74,7 @@ function GaugeIcon() {
   );
 }
 
-function DatabaseIcon() {
+export function DatabaseIcon() {
   return (
     <svg
       className="pi-metrics-icon"

@@ -325,7 +325,7 @@ export function ConversationFinder({
   const focus = () => input.current?.focus({ preventScroll: true });
 
   const refresh = useCallback(() => {
-    const layout = bar.current?.parentElement?.querySelector<HTMLElement>(':scope > .pi-main-layout');
+    const layout = bar.current?.closest<HTMLElement>('.pi-main-layout');
     if (!layout) return;
     const latest = props.current;
     const page = visibleFile(layout);
@@ -430,6 +430,7 @@ export function ConversationFinder({
       focus();
       return;
     }
+    if (scope === 'chat') onRevealChat();
     const current = states.current[scope];
     if (!current.matches.length) return;
     current.initialMessageId = undefined;
@@ -438,6 +439,7 @@ export function ConversationFinder({
     schedule();
   }
   function chooseChat(key: string) {
+    onRevealChat();
     const current = states.current.chat;
     const index = current.matches.findIndex((match) => match.key === key);
     if (index < 0) return;
@@ -451,7 +453,7 @@ export function ConversationFinder({
   useLayoutEffect(() => {
     focus();
     input.current?.select();
-    const layout = bar.current?.parentElement?.querySelector<HTMLElement>(':scope > .pi-main-layout');
+    const layout = bar.current?.closest<HTMLElement>('.pi-main-layout');
     const onPanel = () => layout?.querySelector('.pi-right-panel');
     let observed = onPanel();
     const rightObserver = new MutationObserver(schedule);
@@ -570,78 +572,177 @@ export function ConversationFinder({
       aria-label="会话内查找"
       data-scope={scope}
     >
-      <div className="pi-finder-top">
-        {tabs.length > 1 && (
-          <div className="pi-finder-modes" role="group" aria-label="搜索范围">
-            {tabs.map((mode) => (
+      <div className="pi-finder-controls">
+        <div className="pi-finder-top">
+          {tabs.length > 1 && (
+            <div className="pi-finder-modes" role="group" aria-label="搜索范围">
+              {tabs.map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  title={modes[mode]}
+                  aria-label={modes[mode]}
+                  aria-pressed={scope === mode}
+                  onClick={() => changeScope(mode)}
+                >
+                  <Icon
+                    name={
+                      mode === 'chat' ? 'chat' : mode === 'file' ? (diffFile ? 'changes' : 'file') : 'folder'
+                    }
+                    size={17}
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+          <Icon name="search" size={15} />
+          <input
+            ref={input}
+            aria-label={id}
+            placeholder={modes[scope]}
+            value={draft}
+            spellCheck={false}
+            autoComplete="off"
+            aria-activedescendant={
+              inProject && project.expanded && project.cursor >= 0 ? 'pi-match-' + project.cursor : undefined
+            }
+            onChange={(event) => {
+              setDraft(event.target.value);
+              if (!composing.current) setQuery(event.target.value);
+            }}
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={(event) => {
+              composing.current = false;
+              setQuery(event.currentTarget.value);
+            }}
+            onKeyDown={(event) => {
+              if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              const arrows = inProject && ['ArrowUp', 'ArrowDown'].includes(event.key);
+              if (event.key !== 'Enter' && !arrows) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (arrows) project.step(event.key === 'ArrowUp' ? -1 : 1, true);
+              else if (inProject) project.submit(event.shiftKey);
+              else navigate(event.shiftKey ? -1 : 1);
+            }}
+          />
+          {draft && (
+            <button
+              type="button"
+              className="pi-finder-clear"
+              title="清空查找"
+              aria-label="清空查找"
+              onClick={() => {
+                setDraft('');
+                setQuery('');
+                focus();
+              }}
+            >
+              ×
+            </button>
+          )}
+        </div>
+        <div className="pi-finder-navigation" hidden={!chat && !term}>
+          {chat && (
+            <select
+              aria-label="会话内容筛选"
+              value={filter}
+              onChange={(event) => {
+                setFilter(event.target.value as ChatFilter);
+                focus();
+              }}
+            >
+              {(Object.keys(chatFilters) as ChatFilter[])
+                .filter((value) => canMark || value !== 'marked')
+                .map((value) => (
+                  <option key={value} value={value}>
+                    {chatFilters[value]}
+                  </option>
+                ))}
+            </select>
+          )}
+          <small aria-live="polite" aria-atomic="true" className="pi-finder-count">
+            {hasResults
+              ? inProject && project.busy
+                ? '搜索中…'
+                : (inProject && active.current === 0 ? '' : active.current + ' / ') +
+                  active.total +
+                  ((inProject ? project.truncated : scope === 'file' && active.total === 10000) ? '+' : '')
+              : ''}
+          </small>
+          {hasResults &&
+            [-1, 1].map((d) => (
               <button
+                key={d}
                 type="button"
-                key={mode}
-                title={modes[mode]}
-                aria-label={modes[mode]}
-                aria-pressed={scope === mode}
-                onClick={() => changeScope(mode)}
+                title={d < 0 ? '上一个结果（Shift+Enter）' : '下一个结果（Enter）'}
+                aria-label={d < 0 ? '上一个结果' : '下一个结果'}
+                onMouseDown={(e) => e.preventDefault()}
+                disabled={!active.total}
+                onClick={() => navigate(d)}
               >
-                <Icon
-                  name={
-                    mode === 'chat' ? 'chat' : mode === 'file' ? (diffFile ? 'changes' : 'file') : 'folder'
-                  }
-                  size={17}
-                />
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                  <path
+                    d={d < 0 ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5'}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
             ))}
-          </div>
-        )}
-        <Icon name="search" size={15} />
-        <input
-          ref={input}
-          aria-label={id}
-          placeholder={modes[scope]}
-          value={draft}
-          spellCheck={false}
-          autoComplete="off"
-          aria-activedescendant={
-            inProject && project.expanded && project.cursor >= 0 ? 'pi-match-' + project.cursor : undefined
-          }
-          onChange={(event) => {
-            setDraft(event.target.value);
-            if (!composing.current) setQuery(event.target.value);
-          }}
-          onCompositionStart={() => {
-            composing.current = true;
-          }}
-          onCompositionEnd={(event) => {
-            composing.current = false;
-            setQuery(event.currentTarget.value);
-          }}
-          onKeyDown={(event) => {
-            if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
-            const arrows = inProject && ['ArrowUp', 'ArrowDown'].includes(event.key);
-            if (event.key !== 'Enter' && !arrows) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (arrows) project.step(event.key === 'ArrowUp' ? -1 : 1, true);
-            else if (inProject) project.submit(event.shiftKey);
-            else navigate(event.shiftKey ? -1 : 1);
-          }}
-        />
-        {draft && (
-          <button
-            type="button"
-            className="pi-finder-clear"
-            title="清空查找"
-            aria-label="清空查找"
-            onClick={() => {
-              setDraft('');
-              setQuery('');
-              focus();
-            }}
-          >
-            ×
-          </button>
-        )}
+          {chat && hasResults && (
+            <button
+              className="pi-finder-disclose"
+              type="button"
+              aria-label="会话匹配列表"
+              aria-expanded={chatExpanded}
+              aria-controls={chatExpanded ? 'pi-chat-match-list' : undefined}
+              onClick={() => {
+                setChatExpanded(!chatExpanded);
+                focus();
+              }}
+            >
+              {chatExpanded ? '收起' : '列表'}
+            </button>
+          )}
+          {inProject && (
+            <>
+              <button
+                className="pi-finder-reload"
+                type="button"
+                aria-label="刷新项目搜索"
+                title="重新读取项目文件"
+                onClick={() => {
+                  project.reload();
+                  focus();
+                }}
+              >
+                ↻
+              </button>
+              {!!project.count && (
+                <button
+                  className="pi-finder-disclose"
+                  type="button"
+                  aria-expanded={project.expanded}
+                  onClick={() => {
+                    project.setExpanded(!project.expanded);
+                    focus();
+                  }}
+                >
+                  {project.expanded ? '收起列表' : '查看列表'}
+                </button>
+              )}
+            </>
+          )}
+        </div>
         <button
           type="button"
+          className="pi-finder-close"
           title="关闭查找（Esc）"
           aria-label="关闭查找"
           onMouseDown={(e) => e.preventDefault()}
@@ -657,103 +758,6 @@ export function ConversationFinder({
             />
           </svg>
         </button>
-      </div>
-      <div className="pi-finder-navigation" hidden={!chat && !term}>
-        {chat && (
-          <select
-            aria-label="会话内容筛选"
-            value={filter}
-            onChange={(event) => {
-              setFilter(event.target.value as ChatFilter);
-              focus();
-            }}
-          >
-            {(Object.keys(chatFilters) as ChatFilter[])
-              .filter((value) => canMark || value !== 'marked')
-              .map((value) => (
-                <option key={value} value={value}>
-                  {chatFilters[value]}
-                </option>
-              ))}
-          </select>
-        )}
-        {hasResults &&
-          [-1, 1].map((d) => (
-            <button
-              key={d}
-              type="button"
-              title={d < 0 ? '上一个结果（Shift+Enter）' : '下一个结果（Enter）'}
-              aria-label={d < 0 ? '上一个结果' : '下一个结果'}
-              onMouseDown={(e) => e.preventDefault()}
-              disabled={!active.total}
-              onClick={() => navigate(d)}
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                <path
-                  d={d < 0 ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5'}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          ))}
-        {chat && hasResults && (
-          <button
-            className="pi-finder-disclose"
-            type="button"
-            aria-label="会话匹配列表"
-            aria-expanded={chatExpanded}
-            aria-controls={chatExpanded ? 'pi-chat-match-list' : undefined}
-            onClick={() => {
-              setChatExpanded(!chatExpanded);
-              focus();
-            }}
-          >
-            {chatExpanded ? '收起' : '列表'}
-          </button>
-        )}
-        {inProject && (
-          <>
-            <button
-              className="pi-finder-reload"
-              type="button"
-              aria-label="刷新项目搜索"
-              title="重新读取项目文件"
-              onClick={() => {
-                project.reload();
-                focus();
-              }}
-            >
-              ↻
-            </button>
-            {!!project.count && (
-              <button
-                className="pi-finder-disclose"
-                type="button"
-                aria-expanded={project.expanded}
-                onClick={() => {
-                  project.setExpanded(!project.expanded);
-                  focus();
-                }}
-              >
-                {project.expanded ? '收起列表' : '查看列表'}
-              </button>
-            )}
-          </>
-        )}
-        <small aria-live="polite" aria-atomic="true" className="pi-finder-count">
-          {hasResults
-            ? inProject && project.busy
-              ? '搜索中…'
-              : (inProject && active.current === 0 ? '' : active.current + ' / ') +
-                active.total +
-                ((inProject ? project.truncated : scope === 'file' && active.total === 10000) ? '+' : '')
-            : ''}
-        </small>
-        {hasResults && !(inProject && project.busy) && <span>个结果</span>}
       </div>
       {chat && hasResults && chatExpanded && (
         <div className="pi-chat-finder-results">

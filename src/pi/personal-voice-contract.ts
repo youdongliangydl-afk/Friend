@@ -11,7 +11,7 @@ export type VoiceActionRequest = {
 } & (
   | {op:'start'|'context';reference?:VoiceReference}
   | {op:'mute'|'resume'|'interrupt'|'finish'|'close'|'offline'|'online'|'discard'|'manual'}
-  | {op:'navigated';ticket:string;result:'opened'|'ambiguous'|'missing'|'invalid'}
+  | {op:'navigated';ticket:string;result:'opened'|'ambiguous'|'missing'|'invalid'|'cancelled'}
 );
 export type VoiceMode = 'starting'|'listening'|'transcribing'|'waiting'|'speaking'|'muted'|'offline'|'reconnect'|'ending'|'ended'|'error';
 export type VoiceSignal = {ownerId:string;token:string} & (

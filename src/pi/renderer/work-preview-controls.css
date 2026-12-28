@@ -1,0 +1,34 @@
+.pi-app .pi-content[data-work-studio] .work-page .work-preview-bar > .work-menu-trigger[aria-haspopup=listbox] {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: var(--pi-surface);
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  color: var(--pi-ink);
+  padding: 5px 9px;
+  text-align: left;
+}
+.pi-app .pi-content[data-work-studio] .work-preview-bar .work-popup[role=listbox] {
+  width: fit-content; min-width: min(175px, 80vw);
+}
+.pi-app .pi-content[data-work-studio] .work-preview-bar .work-popup > button {
+  display: flex;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+  padding: 8px 10px;
+  gap: 10px;
+}
+.pi-app .pi-content[data-work-studio] .work-preview-bar .work-popup > button[role=option]::before {
+  content: ''; width: 14px; flex: none;
+}
+.pi-app .pi-content[data-work-studio] .work-preview-bar .work-popup > button[aria-selected=true] {
+  background: var(--work-tint); color: var(--pi-brand); font-weight: 550;
+}
+.pi-app .pi-content[data-work-studio] .work-preview-bar .work-popup > button[aria-selected=true]::before { content: '✓'; }
+.work-preview-bar .work-popup > p:nth-last-child(2) {
+  border-top: 1px solid var(--pi-line); padding-top: 10px; font-weight: 550; color: var(--pi-ink);
+}

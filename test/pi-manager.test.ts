@@ -715,7 +715,8 @@ test('adopting an ordinary session keeps its identity, history and model and sub
   assert.equal(sent.text, goal);
   assert.match(f.contexts.get(sent.requestId!)!, /原会话历史仍保留/);
   assert.equal(f.manager.managed(bound), true);
-  assert.equal(f.manager.authorize(bound, command()), true);
+  assert.deepEqual(f.manager.handoffPermissions(bound), []);
+  assert.equal(f.manager.authorize(bound, command()), false);
   assert.throws(() => f.manager.adopt(ordinary.id, '重复托管'), /未托管的普通会话/);
 
   f.settle(ordinary.id, 'idle', '已核实当前进度');
@@ -3359,4 +3360,159 @@ test('Doro pins the selected standard or PTC mode on immediate work, keeps restr
   await assert.rejects(f.create({ agentMode: 'ptc', noTerminal: true }), /脚本/);
   await assert.rejects(f.create({ agentMode: 'ptc', agentId: 'template' }), /模板/);
   await assert.rejects(f.create({ agentMode: 'ptc', schedule: interval }), /即时 task_create/);
+});
+
+test('an adopted ordinary Work fork survives restart and stays read-only without an observation or project grant', async t => {
+  const { AssistantWorkAccess, ordinarySearchAllowed } = await import('../src/pi/assistant-work-access');
+  const { PersonalBoardService } = await import('../src/pi/personal-board-service');
+  const { LocalReviewStore } = await import('../src/pi/local-review-store');
+  const { desktopSnapshot } = await import('../src/pi/desktop-visibility');
+  const { scopeProductSnapshot } = await import('../src/pi/renderer/product-workspace-mode');
+  const { handoffResult, handoffTimeline } = await import('../src/pi/renderer/handoff-projection');
+  const f = fixture(t);
+  const workspace = realpathSync(mkdtempSync(join(tmpdir(), 'friend-fork-')));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const ownerId = f.manager.ensure();
+  const root = f.host.create({ workspace, title: 'Ordinary' });
+  const fork = f.host.create({ workspace, title: 'Branch retained by name', parentId: root.id });
+  const sessionId = fork.id;
+  const ordinary = f.host.create({ workspace, title: 'Sibling', parentId: root.id });
+  f.message(fork.id, 'assistant', 'earlier answer');
+  const taskId = await f.coordinator.adopt(sessionId, 'Follow the thread without new operations');
+  const itemId = f.task(taskId).matterId;
+  const snapshot = () => f.coordinator.snapshot();
+  const readable = (id: string, session: string) => f.manager.desktopAssignmentReadable(id, session);
+  const personal = () => scopeProductSnapshot(desktopSnapshot(snapshot(), readable), 'personal')!;
+  const work = () => scopeProductSnapshot(desktopSnapshot(snapshot(), readable), 'work')!;
+  const board = new PersonalBoardService(new LocalReviewStore(f.host.root), {
+    enabled: () => true, snapshot, messages: id => f.messages(id), canReadAssignment: readable,
+    checkWorkProject: task => f.manager.workProjectReadable(task.id),
+  });
+  let threadReads = 0;
+  const reader = new AssistantWorkAccess({
+    catalogScope: f.host.root, snapshot, readable: () => false, handoffReadable: readable,
+    reports: () => [], temporaryMatters: () => new Set(), messages: id => { threadReads++; return f.messages(id); },
+    deliveryView: async () => assert.fail('No project grant'), archiveText: () => assert.fail('Not a project grant'),
+  });
+  const thread = () => reader.handle({ op: 'thread', ownerId, itemId, sessionId });
+  const list = () => reader.handle({ op: 'list', ownerId });
+  const boardItems = () => board.handle({ op: 'list', ownerId }).items;
+  assert.equal(f.manager.desktopAssignmentReadable(taskId, sessionId), true);
+  assert.equal(f.manager.desktopAssignmentReadable(taskId, ordinary.id), false);
+  f.settle(sessionId, 'idle', 'checked the earlier answer');
+  await f.review(taskId);
+  const check = async () => {
+    const tasks = personal().tasks;
+    assert.deepEqual(tasks.map(t => t.id), [taskId]);
+    assert.equal(tasks[0].handoff?.branch, true);
+    assert.equal(handoffResult(tasks[0])?.text, 'inspected evidence');
+    assert.equal(handoffTimeline([], tasks).cards.size, 1);
+    assert.equal(ordinarySearchAllowed(f.host.catalog.get(sessionId)), false);
+    assert.equal(boardItems()[0]?.handoff?.branch, true);
+    assert.equal(boardItems()[0].executionCount, 1);
+    assert.deepEqual(board.workExecutions(snapshot()), []);
+    const index = await list();
+    assert.equal(index.items[0]?.title, fork.title);
+    assert.deepEqual(index.items[0].executions[0].files, []);
+    assert.doesNotMatch(JSON.stringify(index), /earlier answer|inspected evidence|Follow the thread|Sibling/);
+    assert.equal(JSON.stringify(index).includes(workspace), false);
+    assert.equal(work().sessions.some(s => s.id === sessionId), false);
+    assert.equal(work().sessions.some(s => s.id === ordinary.id), true);
+    assert.equal((await thread()).messages[0].text, 'earlier answer');
+    await assert.rejects(reader.handle({ op: 'thread', ownerId, itemId, sessionId: ordinary.id }));
+    await assert.rejects(reader.handle({ op: 'thread', ownerId: 'unrelated', itemId, sessionId }));
+  };
+  await check();
+  await f.restart();
+  await check();
+  const before = f.sends.length;
+  f.manager.control({ type: 'task', taskId, op: 'takeover' });
+  assert.equal(personal().tasks.length, 0);
+  assert.equal(work().sessions.find(s => s.id === sessionId)?.reclaimedFork, true);
+  assert.deepEqual((await list()).items, []);
+  await assert.rejects(thread());
+  f.manager.control({ type: 'task', taskId, op: 'return' });
+  await check();
+  let excluded = '';
+  f.manager.setDecisionService(new PersonalDecisionService(id => id === ownerId), (_, id) => id === excluded);
+  const deny = async () => {
+    assert.equal(readable(taskId, sessionId), false);
+    assert.deepEqual(personal().tasks, []);
+    assert.deepEqual(boardItems(), []);
+    assert.deepEqual((await list()).items, []);
+    await assert.rejects(thread());
+    await assert.rejects(f.call('task_inspect', { taskId }));
+    assert.throws(() => f.manager.control({ type: 'task', taskId, op: 'takeover' }));
+  };
+  let permitted = false;
+  f.manager.setProjectAccess({ candidates: () => [], permitted: (_, path) => permitted && path === workspace });
+  await deny();
+  permitted = true;
+  excluded = root.id;
+  await deny();
+  excluded = fork.id;
+  await deny();
+  excluded = '';
+  const live = f.host.catalog.get(fork.id);
+  live.parentId = ordinary.id;
+  await deny();
+  live.parentId = root.id;
+  live.isChild = true;
+  await deny();
+  live.isChild = undefined;
+  const original = workspace + '-original';
+  renameSync(workspace, original);
+  t.after(() => rmSync(original, { recursive: true, force: true }));
+  mkdirSync(workspace);
+  await deny();
+  assert.equal(threadReads, 3);
+  assert.equal(f.sends.length, before);
+});
+
+test('handoff denies missing, archived, foreign, private and delegated ancestors before any admission', async t => {
+  const f = fixture(t);
+  const root = f.host.create();
+  const child = f.host.create({ workspace: root.workspace, parentId: root.id });
+  const sibling = f.host.create({ workspace: root.workspace, parentId: root.id });
+  const foreign = f.host.create({ parentId: root.id });
+  const adopt = (id: string) => f.manager.adopt(id, 'review');
+  assert.throws(() => adopt(foreign.id));
+  child.priorEntryIds = ['from-another-project'];
+  assert.throws(() => adopt(child.id), /多个项目/);
+  child.priorEntryIds = undefined;
+  assert.throws(() => f.manager.adopt(child.id, 'review', ['unknown'] as never));
+  for (const key of ['isChild', 'archived', 'projectDiagnosis', 'privateAssignmentHistory', 'detachedAssignment'] as const) {
+    root[key] = true;
+    assert.throws(() => adopt(child.id));
+    delete root[key];
+  }
+  root.archived = false;
+  for (const parentId of ['missing', child.id]) {
+    child.parentId = parentId;
+    assert.throws(() => adopt(child.id));
+  }
+  child.parentId = root.id;
+  sibling.parentId = child.id;
+  child.parentId = sibling.id;
+  assert.throws(() => adopt(child.id));
+  assert.equal(f.sends.length, 0);
+  assert.equal(f.manager.list().length, 0);
+});
+
+test('legacy explicit handoff receipts recover without granting prior tools, never from an unbound branch', async t => {
+  const f = fixture(t);
+  const root = f.host.create();
+  const fork = f.host.create({ workspace: root.workspace, parentId: root.id });
+  const id = f.manager.adopt(fork.id, 'review', ['write']);
+  f.settle(fork.id, 'idle', 'reviewed');
+  await f.review(id);
+  const db = f.host.catalog.db;
+  db.prepare("UPDATE assignments SET data=json_remove(data,'$.adoptionAccess') WHERE id=?").run(id);
+  await f.restart();
+  assert.equal(f.manager.desktopAssignmentReadable(id, fork.id), true);
+  assert.deepEqual(f.manager.handoffPermissions(f.host.catalog.get(fork.id)), []);
+  f.host.catalog.db.prepare("UPDATE assignments SET data=json_remove(data,'$.adoptionAccess','$.creationDelegationId') WHERE id=?").run(id);
+  await f.restart();
+  assert.equal(f.manager.desktopAssignmentReadable(id, fork.id), false);
+  assert.equal(f.manager.workProjectReadable(id), false);
 });

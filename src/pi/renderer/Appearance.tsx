@@ -15,6 +15,7 @@ import { PaletteSettings } from './PaletteSettings';
 import { customDefaults, paletteFor } from './appearance-palettes';
 import './appearance-palettes.css';
 import { Wallpaper } from './Wallpaper';
+import { ConversationSample } from './ConversationSample';
 
 let lastPalette: string | undefined;
 export function applyAppearance(prefs: DesktopPreferences): void {
@@ -386,7 +387,7 @@ export function Appearance({
       <div ref={colorSection} className="appearance-heading appearance-row-heading palette-heading">
         <div className="appearance-copy">
           <span>自定义配色</span>
-          <small>编辑后启用对应时段的配色，切换风格仍会保留。</small>
+          <small>编辑{night ? '夜间' : '日间'}色值 · 当前窗口{dark ? '夜间' : '日间'}。编辑后启用对应时段的自定义配色。</small>
         </div>
         <div className="palette-segments" role="group" aria-label="编辑自定义配色">
           {[false, true].map(d => <button type="button" key={String(d)} aria-pressed={night === d}
@@ -398,29 +399,32 @@ export function Appearance({
           前景色与背景色过于接近，已临时调整文字颜色。更改配色后会自动恢复。
         </p>
       )}
-      <div className="appearance-rows">
-        {colors.map(({ key, name }) => (
-          <ColorRow
-            key={key}
-            name={name}
-            value={current[key]}
-            resetValue={fallback[key]}
-            disabled={disabled}
-            update={(value) => change(editColors(prefs, night, key, value))}
-          />
-        ))}
-        <label className="appearance-row" data-pref-anchor="页面对比度">
-          <span>页面对比度</span>
-          <span className="appearance-slider">
-            <Slider
-              name="页面对比度"
-              value={prefs.contrast}
+      <div className="custom-colors-and-preview">
+        <div className="appearance-rows">
+          {colors.map(({ key, name }) => (
+            <ColorRow
+              key={key}
+              name={name}
+              value={current[key]}
+              resetValue={fallback[key]}
               disabled={disabled}
-              update={(value) => change({ contrast: value })}
+              update={(value) => change(editColors(prefs, night, key, value))}
             />
-            <span>{prefs.contrast}</span>
-          </span>
-        </label>
+          ))}
+          <label className="appearance-row" data-pref-anchor="页面对比度">
+            <span>页面对比度</span>
+            <span className="appearance-slider">
+              <Slider
+                name="页面对比度"
+                value={prefs.contrast}
+                disabled={disabled}
+                update={(value) => change({ contrast: value })}
+              />
+              <span>{prefs.contrast}</span>
+            </span>
+          </label>
+        </div>
+        <ConversationSample palette={paletteFor(prefs, night, 'custom')} period={night ? '夜间' : '日间'} />
       </div>
       <div className="appearance-actions" data-pref-anchor="主题导入">
         <input

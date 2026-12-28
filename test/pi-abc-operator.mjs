@@ -266,10 +266,10 @@ try {
   await page.getByRole('switch', { name: '共享桌面' }).waitFor();
   await page.screenshot({ path: join(output, 'mac-settings.png'), animations: 'disabled', scale: 'css' });
   await button('暂停电脑操作').click();
-  await button('恢复电脑操作').waitFor();
+  await button('解除暂停').waitFor();
   assert.equal((await readMac()).paused, true, '暂停后应保持暂停');
   await assertHidden('暂停电脑操作后');
-  await button('恢复电脑操作').click();
+  await button('解除暂停').click();
   await button('暂停电脑操作').waitFor();
   assert.equal((await readMac()).paused, false, '恢复后 paused 应为 false');
   assert.deepEqual((await readMac()).policy, OFF, '暂停恢复不应改变策略');

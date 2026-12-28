@@ -8,7 +8,7 @@ import { readWebSettings, saveWebSettings, publicWebSettings } from '../web/conf
 import type { WebSettings } from '../web/types';
 import type { Action, Settings } from './shared';
 import { createPiResources } from './resources';
-import type { McpServerStatus } from '../mcp/types';
+import type { McpReview, McpServerStatus } from '../mcp/types';
 
 import { desktopPatch, desktopPrefs, type DesktopPreferences } from './preferences';
 import {
@@ -185,7 +185,7 @@ export function createPiSettings(
 
   async function act(
     action: SettingsAction,
-  ): Promise<{ message?: string; models?: string[]; mcp?: McpServerStatus[] }> {
+  ): Promise<{ message?: string; models?: string[]; mcp?: McpServerStatus[]; review?: McpReview }> {
     let message: string;
     switch (action.type) {
       case 'settings': {
@@ -238,6 +238,12 @@ export function createPiSettings(
           case 'removeSkill':
             resourceStore.removeSkill(action.value);
             message = 'Skill 已移除';
+            break;
+          case 'previewMcp':
+            return { review: resourceStore.previewMcp(action.value, action.replace) };
+          case 'applyMcp':
+            resourceStore.applyMcp(action.value, action.reviewId, action.confirmReplace);
+            message = 'MCP 配置已保存';
             break;
           case 'saveMcp':
             resourceStore.saveMcp(action.value);

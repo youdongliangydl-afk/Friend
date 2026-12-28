@@ -77,25 +77,27 @@ export function ExperimentsSettings({ prefs, profiles, busy, change }: Props) {
             busy={busy}
             change={(compressionProfileId) => change({ compressionProfileId })}
           />
-          <label className="pref-row" data-pref-anchor="提前自动压缩">
-            <span>
-              提前自动压缩
-              <small>
-                把自动压缩的预留窗口提高到上下文窗口的至少约
-                25%，并适当减少压缩时保留的近期原文，让上下文最多在约 75%
-                时触发。开启后自动与手动压缩都使用这套保留量。只影响新建立或重新连接的会话。
-              </small>
-            </span>
+          <div className="pref-row" data-pref-anchor="提前自动压缩">
+            <div className="compression-explainer">
+              <label htmlFor="early-compression">提前自动压缩</label>
+              <p>长对话会更早压缩，为新消息留出空间，保留的近期原文会减少。</p>
+              <details>
+                <summary>触发阈值与生效范围</summary>
+                至少预留约 25% 的上下文窗口，最晚约在占用 75% 时自动压缩。
+                手动压缩也会减少保留的原文。只影响新建或重新连接的会话。
+              </details>
+            </div>
             <input
               type="checkbox"
               role="switch"
+              id="early-compression"
               aria-label="提前自动压缩"
               className="pref-switch"
               checked={prefs.earlyAutoCompaction}
               disabled={busy}
               onChange={(event) => change({ earlyAutoCompaction: event.target.checked })}
             />
-          </label>
+          </div>
           <label className="pref-row" data-pref-anchor="生成式 UI">
             <span>
               生成式 UI

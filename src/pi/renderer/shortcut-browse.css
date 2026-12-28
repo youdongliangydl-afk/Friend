@@ -1,0 +1,63 @@
+.pi-shortcut-settings .shortcut-more { position: relative; margin-top: 10px; }
+.shortcut-more > summary {
+  cursor: pointer;
+  margin-left: auto;
+  width: max-content;
+  border-radius: 8px;
+  padding: 6px 12px;
+  background: var(--pref-field-surface);
+  font-size: 13px;
+}
+.shortcut-more[open] > summary { margin-bottom: 6px; }
+.shortcut-more .shortcut-more-list {
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+  padding-inline: 14px;
+  background: var(--pi-card, var(--pi-paper));
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  box-shadow: 0 4px 12px #0001;
+}
+.shortcut-more-list .pref-row { align-items: center; flex-wrap: wrap; min-height: 38px; padding-block: 6px; }
+.shortcut-more-list .pref-row:not(:has(.pi-shortcut-confirm)) > span { display: none; }
+.shortcut-more-list .pi-shortcut-clear-panel { max-width: 100%; }
+.shortcut-more-list button[aria-label='清除所有快捷键'] { color: var(--pi-danger); }
+.pi-shortcut-settings .pi-shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 5px 0;
+}
+.pi-shortcut-row .shortcut-overview {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  display: flex;
+  gap: 9px;
+  text-align: start;
+  align-items: center;
+  border-radius: 9px;
+}
+.shortcut-overview .shortcut-name { flex: 1 1 auto; min-width: 0; }
+.shortcut-name small { display: block; font-size: 12px; margin-top: 4px; color: var(--pi-secondary); }
+.shortcut-overview-keys { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 6px; }
+.shortcut-overview .shortcut-edit, .shortcut-overview-keys kbd {
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  padding: 3px 7px;
+  line-height: 1.45;
+  border-radius: 6px;
+  white-space: nowrap;
+  font-family: inherit;
+  font-size: 12px;
+}
+.shortcut-overview .shortcut-edit { visibility: hidden; }
+.shortcut-overview:is(:hover,:focus,[aria-expanded=true]) .shortcut-edit { visibility: visible; }
+.shortcut-overview:is(:focus,[aria-expanded=true]) { background: var(--pi-paper); outline: 1px solid var(--pi-brand); }
+.pi-shortcut-row .pi-shortcut-controls { max-width: 100%; padding: 4px 8px; }
+@container (max-width: 460px) {
+  .pi-shortcut-row .shortcut-overview { flex-wrap: wrap; }
+  .shortcut-overview-keys { flex-basis: 100%; }
+  .shortcut-overview .shortcut-name { flex-basis: calc(100% - 80px); }
+}

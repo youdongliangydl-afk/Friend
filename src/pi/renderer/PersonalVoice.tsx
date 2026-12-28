@@ -2,7 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import type { VoiceActionRequest,VoiceSignal,VoiceReference,VoiceControlsResult } from '../personal-voice-contract';
 import type { DeliveryReaderHandle } from './DeliveryReader';
 import type { ReaderEntry } from './delivery-reader';
+import { VoicePrompt, returnToDraft } from './VoicePrompt';
+import { VoiceCaption } from './VoiceCaption';
 import './personal-voice.css';
+import './voice-reading.css';
 
 type UIState=Extract<VoiceSignal,{type:'state'}>;
 type Options={
@@ -33,20 +36,25 @@ export function usePersonalVoice(opts:Options) {
   const latest=useRef(opts);latest.current=opts;
   const current=useRef<Keys|undefined>(undefined);
   const pendingNav=useRef('');
+  const [lookup,checking]=useState<{ticket:string;title:string}>();
   const [reader,setReader]=useState<ReaderEntry>();
   const [state,set]=useState<UIState>();
   const [manual,setManual]=useState('');
   const [error,fail]=useState('');
   const [focus,setFocus]=useState(false);
   const [notice,setNotice]=useState(false);
-  const [ack,acknowledge]=useState(false);
+  // Omitting the displayed reference applies only to this call. The separate
+  // file reply and the original message draft remain editable when it ends.
+  const omitted=useRef<string | undefined>(undefined);
+  const reference=()=>omitted.current && omitted.current===latest.current.scopeKey ? {} : latest.current.scope();
   const level=useRef(0);
   const [startAt,setStartAt]=useState(0);
   const [seconds,elapsed]=useState(0);
   const [retry,retryText]=useState('');
   const scope=()=>{
-    const base=latest.current.scope();
-    if(!reader)return base;
+    const base=reference();
+    if(!reader || (base.fileRef && base.taskId===reader.taskId &&
+        base.fileRef.path===reader.file?.path && base.fileRef.version===reader.file.version))return base;
     return {taskId:reader.taskId};
   };
   const getScope=useRef(scope);getScope.current=scope;
@@ -58,7 +66,7 @@ export function usePersonalVoice(opts:Options) {
   };
   useLayoutEffect(()=>{
     const owner=opts.owner;
-    set(undefined);setManual('');fail('');setFocus(false);setNotice(false);setReader(undefined);retryText('');acknowledge(false);
+    set(undefined);setManual('');fail('');setFocus(false);setNotice(false);setReader(undefined);retryText('');omitted.current=undefined;
     if(!owner||!window.friendPi.voiceEvent)return;
     const release=()=>{
       const keys=current.current;current.current=undefined;
@@ -86,13 +94,15 @@ export function usePersonalVoice(opts:Options) {
           pendingNav.current=e.ticket;
           const valid=()=>pendingNav.current===e.ticket&&keys===current.current&&latest.current.owner===owner;
           const target=e.target;
-          let result:'opened'|'missing'|'invalid'|'ambiguous'='opened';
+          let result:'opened'|'missing'|'invalid'|'ambiguous'|'cancelled'='opened';
           try{
             setFocus(target.kind==='focus');
             if(target.kind==='focus')latest.current.reader.current?.close();
             if(target.kind!=='focus'&&target.kind!=='compact'){
-              const ref=latest.current.scope();
-              result=await latest.current.reader.current?.voiceNavigate(target,ref,valid)??'missing';
+              const ref=reference();
+              result=await latest.current.reader.current?.voiceNavigate(target,ref,valid,title=>{
+                if(valid()) checking(title?{ticket:e.ticket,title}:undefined);
+              })??'missing';
             }
           }catch{result='missing'}
           if(valid())await window.friendPi.personalVoice({...keys,op:'navigated',ticket:e.ticket,result});
@@ -112,7 +122,7 @@ export function usePersonalVoice(opts:Options) {
   const active=!!state&&state.ownerId===opts.owner&&state.mode!=='ended'&&state.mode!=='error';
   // Opening the requested reader changes the scope but must not invalidate
   // its own pending ticket. The reader cancels replaced or closed entries.
-  useLayoutEffect(()=>{pendingNav.current=''},[opts.scopeKey]);
+  useLayoutEffect(()=>{pendingNav.current='';omitted.current=undefined},[opts.scopeKey]);
   useLayoutEffect(()=>{
     const keys=current.current;
     if(!keys)return;
@@ -133,17 +143,17 @@ export function usePersonalVoice(opts:Options) {
     if(state?.mode!=='ended')return;
     const t=setTimeout(()=>set(undefined),6500);return ()=>clearTimeout(t);
   },[state]);
-  async function begin(){
+  async function begin(omitReference=false){
     const ownerId=opts.owner;
-    if(current.current||!ownerId||latest.current.owner!==ownerId)return;
-    if(!navigator.onLine){fail('网络未连接，请恢复后再开启。');return}
+    if(!notice||current.current||!ownerId||latest.current.owner!==ownerId||opts.scopeKey!==latest.current.scopeKey)return;
+    if(!navigator.onLine){setNotice(false);fail('网络未连接，请恢复后再开启。');return}
+    omitted.current=omitReference ? opts.scopeKey : undefined;
     const token=crypto.randomUUID();
     const keys=current.current={ownerId,token};
     fail('');setNotice(false);setStartAt(Date.now());elapsed(0);setFocus(false);
     set({...keys,type:'state',mode:'starting',label:'正在准备通话'});
     try{
       await window.friendPi.personalVoice({...keys,op:'start',reference:getScope.current()});
-      if(current.current===keys)acknowledge(true);
     }catch(e){
       if(keys===current.current){current.current=undefined;set(undefined);fail(message(e)??'请重新开始。')}
     }
@@ -156,13 +166,24 @@ export function usePersonalVoice(opts:Options) {
       else{retryText(result);fail('原草稿和附件已保留，请先处理原稿。')}
     }
   }
+  const opening=lookup && lookup.ticket===pendingNav.current ? {
+    title:lookup.title,
+    cancel:()=>{
+      const keys=current.current;
+      if (!keys || pendingNav.current!==lookup.ticket) return;
+      pendingNav.current='';
+      checking(undefined);
+      void window.friendPi.personalVoice({...keys,op:'navigated',ticket:lookup.ticket,result:'cancelled'}).catch(()=>{});
+    },
+  } : undefined;
   return {state,active,manual,focus,error,notice,retry,level,seconds,call,draft,
+    ...(opening && {opening}),
     revealChat() { latest.current.reader.current?.close(); setFocus(false); },
     setFocus: (value: boolean) => {
       if (value && reader) latest.current.reader.current?.close();
       setFocus(value);
     },
-    start:()=>ack?void begin():setNotice(true),begin,
+    start:()=>{if(!current.current)setNotice(true)},begin,
     dismiss:()=>{fail('');retryText('');setNotice(false);if(!active)set(undefined)},
     reader,setReader,settings:opts.settings};
 }
@@ -223,12 +244,47 @@ function Meter({call,big}:{call:CallModel;big:boolean}){
 }
 
 export function VoiceButton({call,disabled}:{call:CallModel;disabled:boolean}){
-  return !call.active?<button className="pv-dial" type="button" aria-label="语音通话" title="持续交流，听写草稿不会随通话发送" disabled={disabled} onClick={call.start}><Glyph icon="wave"/><span>语音通话</span></button>:null;
+  return !call.active&&!call.notice?<button className="pv-dial" type="button" aria-label="语音通话" title="持续交流，听写草稿不会随通话发送" disabled={disabled} onClick={call.start}><Glyph icon="wave"/><span>语音通话</span></button>:null;
 }
-export function VoiceBar({call,floating=false}:{call:CallModel;floating?:boolean}){
+type Prompt = {
+  model?:string;
+  draft:boolean;
+  attachments:number;
+  input:RefObject<HTMLTextAreaElement|null>;
+  reference?:{ id:string; title:string; meta?:string; invalid?:boolean; file?:boolean };
+  disabled:boolean;
+};
+
+function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
+  const [omit, withoutReference] = useState(false);
+  const reference = prompt?.reference;
+  const keep = [
+    prompt?.draft && '1 份草稿',
+    prompt?.attachments && prompt.attachments + ' 个附件',
+  ].filter(Boolean).join('和');
+  const model = prompt?.model || '当前模型';
+  const title = reference && !omit ? '通话里接着问' : keep ? '开始语音通话？' : '和个人助理通话';
+  return <VoicePrompt className="pv-notice" label={title}
+    disabled={prompt?.disabled || (!omit && reference?.invalid)}
+    cancel={()=>{call.dismiss();returnToDraft(prompt?.input.current ?? null)}}
+    cancelLabel={reference?'取消':keep?'暂不开启':'稍后再说'}
+    start={()=>void call.begin(omit)} startLabel="开始通话">
+    <header><Glyph icon="wave"/><strong>{title}</strong><small>尚未收音</small></header>
+    {reference && <div className="pv-preflight" data-file={reference.file || undefined}>
+      <b>{omit ? '本次通话不带引用' : reference.title}</b>
+      {!omit && reference.meta && <span>{reference.meta}</span>}
+      <button type="button" onClick={()=>withoutReference(!omit)}>{omit?'恢复引用':'不带引用'}</button>
+    </div>}
+    {keep && <div className="pv-preflight">{keep}留在输入框，不随通话发送。</div>}
+    <p>在本机转写。说完一句，文字{reference&&!omit?'会连同'+(reference.file?'这版文件':'事项')+'的引用':''}发给 {model}，回复会读出。<br/>挂断或锁屏后停止收音，原工作继续。</p>
+  </VoicePrompt>;
+}
+
+export function VoiceBar({call,floating=false,prompt}:{call:CallModel;floating?:boolean;prompt?:Prompt}){
   return <>
     {!floating && !call.focus && !call.reader && <div data-freefall-dock="" />}
-    <VoiceContent call={call} floating={floating}/>
+    {call.notice && !floating ? <PersonalPrompt key={prompt?.reference?.id} call={call} prompt={prompt}/> :
+      <VoiceContent call={call} floating={floating}/>}
   </>;
 }
 function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
@@ -241,31 +297,32 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
   if(!active&&!call.notice&&!error&&!state&&!call.retry)return null;
   if(!active&&floating&&state?.mode!=='ended')return null;
   const close=<button type="button" aria-label="收起语音提示" className="pv-icon" onClick={call.dismiss}><Glyph icon="x"/></button>;
-  if(call.notice)return <section className="pv-notice"><strong>开始持续语音通话？</strong>
-    <p>本机识别，完整文字会发给当前模型。回复会读出，请留意周围的人。挂断或锁屏即停止收音，原工作继续。</p>
-    <div><button onClick={call.dismiss}>暂不开启</button><button className="pv-primary" onClick={()=>void call.begin()}>开始通话</button></div></section>;
   if(!state||!active)return <div className="pv-note" role="status"><Glyph icon="muted"/><span>{error||state?.label} {state?.subtitle}</span>
     {state?.issue==='permission'&&<button type="button" onClick={()=>void window.friendPi.showMicrophonePrivacy()}>打开系统设置</button>}
     {state?.issue==='assets'&&<button type="button" onClick={call.settings}>打开设置</button>}{close}</div>;
   const controls = (
     <div className="pv-actions">
-      {speaking&&<button type="button" className="pv-icon" aria-label="只停播" title="只停播，不停止工作" onClick={()=>void call.call('interrupt')}><Glyph icon="pause"/></button>}
+      {speaking&&<button type="button" className="pv-icon" aria-label="只停播" title="只停播，不停止工作" onClick={()=>void call.call('interrupt')}><Glyph icon="pause"/>{big&&"只停播"}</button>}
       {!busy&&(muted?<button type="button" className="pv-resume" onClick={()=>void call.call('resume')}>恢复通话</button>:
-        <button type="button" className="pv-icon" aria-label="静音" title="静音并停止收音" onClick={()=>void call.call('mute')}><Glyph icon="mic"/></button>)}
-      <button type="button" className="pv-icon" aria-label={big?'收起专注':'专注模式'} title={big?'收起专注':'专注模式'} onClick={()=>call.setFocus(!big)}><Glyph icon={big?'compact':'expand'}/></button>
-      <button type="button" aria-label="结束通话" title="结束通话，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/></button>
+        <button type="button" className="pv-icon" aria-label="静音" title="静音并停止收音" onClick={()=>void call.call('mute')}><Glyph icon="mic"/>{big&&"静音"}</button>)}
+      <button type="button" className="pv-icon" aria-label={big?'收起专注':'专注模式'} title={big?'收起专注':'专注模式'} onClick={()=>call.setFocus(!big)}><Glyph icon={big?'compact':'expand'}/>{big&&'收起'}</button>
+      <button type="button" aria-label="结束通话" title="结束通话，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/>{big&&"挂断"}</button>
     </div>
   );
   return <section className={'pv-bar'+(big?' pv-focus':'')+(floating?' pv-float':'')} data-voice={state.mode} aria-label="持续语音">
     {big && <div data-freefall-focus="" />}
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
-      <strong>{state.label}</strong><time>{timeLabel(call.seconds)}</time>
-      {!big&&!floating&&state.mode==='transcribing'&&<small className="pv-wait">还没提交</small>}
+      <strong>{state.mode==='waiting'?'已听到你的请求':state.label}</strong><time>{timeLabel(call.seconds)}</time>
+      {state.mode==='transcribing'&&<small className="pv-wait">还没提交</small>}
       {!big && controls}
     </div>
+    {!big&&!floating&&<div data-freefall-status=""/>}
     {big&&!busy&&!muted&&<Meter call={call} big/>}
-    <div className="pv-caption" role="status">{error||state.subtitle||(speaking?'正在朗读…':muted?'麦克风已关。':'随时开口，或继续打字。')}</div>
+    {call.opening ? <div className="pv-lookup" role="status"><span>{call.opening.title}</span>
+      <button type="button" onClick={call.opening.cancel}>取消打开</button></div> :
+      <VoiceCaption key={state.mode} speaking={speaking} transcribing={state.mode==='transcribing'}
+      text={error||state.subtitle||(speaking?'正在朗读…':muted?'麦克风已关。':'随时开口，或继续打字。')}/>}
     {big&&!muted&&!busy&&<small className="pv-interrupt-hint">随时可以插话</small>}
     {big && controls}
     {(manual||call.retry)&&<div className="pv-check"><b>请在屏幕上核对 · 尚未执行</b><p>{manual||call.retry}</p>

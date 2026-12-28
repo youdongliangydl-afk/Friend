@@ -1,0 +1,28 @@
+.pi-ho-scope { margin: 16px 0; }
+.pi-ho-scope header, .pi-ho-receipt header, .pi-ho-receipt footer, .pi-ho-project,
+.pi-ho-scope strong, .pi-ho-scope label, .pi-ho-receipt footer :is(span,button) {
+  display: flex; align-items: center; gap: 6px;
+}
+.pi-ho-scope header { justify-content: space-between; margin-bottom: 9px; }
+.pi-ho-scope header span, .pi-ho-receipt header, .pi-ho-project {
+  color: var(--pi-secondary); font-size: 13px;
+}
+.pi-ho-project strong { color: var(--pi-ink); font-size: 14px; }
+.pi-ho-scope > div { border: 1px solid var(--pi-line); border-radius: 10px; overflow: hidden; }
+.pi-ho-scope strong, .pi-ho-receipt footer span {
+  color: color-mix(in srgb, #169573 73%, var(--pi-ink)); font-size: 13px;
+}
+.pi-ho-scope strong { padding: 11px 13px; background: color-mix(in srgb, currentColor 8%, transparent); }
+.pi-ho-scope > div > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 9px; padding: 10px 13px 3px; }
+.pi-ho-scope input[type=checkbox] { margin: 0; width: 15px; height: 15px; accent-color: var(--pi-brand); }
+.pi-ho-scope > div p { margin: 7px 13px 11px; }
+.pi-ho-receipt { margin: 16px 0; overflow-wrap: anywhere; }
+.pi-ho-receipt header { margin-bottom: 6px; gap: 5px; }
+.pi-ho-receipt header svg { margin-left: 7px; }
+.pi-ho-receipt > div { background: var(--pi-surface); border-radius: 12px 12px 12px 3px; padding: 14px 16px; width: fit-content; max-width: 100%; }
+.pi-ho-receipt p { margin: 4px 0; line-height: 1.55; white-space: pre-wrap; }
+.pi-ho-receipt footer { flex-wrap: wrap; gap: 9px; margin-top: 12px; }
+.pi-ho-receipt footer span { margin-right: auto; padding-right: 16px; }
+.pi-ho-receipt button { padding: 6px 11px; background: var(--pi-paper); font-size: 13px; border-radius: 8px; border: 1px solid var(--pi-line); }
+.pi-ho-receipt button:hover { background: var(--pi-accent-hover); }
+.pi-ho-receipt button:focus-visible, .pi-ho-scope input:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: 2px; }

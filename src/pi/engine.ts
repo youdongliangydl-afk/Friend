@@ -2,6 +2,7 @@ import { NestedBatchReads } from './delivery-batch-source';
 import { assertWorkMode, builtinMode, fullToolMode, modeRemoteAllowed, modeToolChoices } from './mode-types';
 import { compactCheckpointEvidence, compactReadEvidence } from './read-evidence';
 import { GoalProgress } from './goal-progress';
+import { planInstructions, WorkPlans } from './work-plan';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
@@ -18,6 +19,9 @@ import type {
 import type { TSchema } from 'typebox';
 import { displayMessage, latestCompaction, widgetQuestion } from './engine-history';
 import { ProviderUsage, withUsageSource } from './provider-usage';
+import { contextBinding, type ContextBinding } from './context-binding';
+import { takeContextStamp } from './context-capture';
+import { contextUsage } from './context-usage';
 import { sessionMetrics } from './session-metrics';
 import { connectSession, forkTranscript, openTranscript, type ForkSource, type Init } from './engine-session';
 import type { FromWorker, ToWorker } from './wire';
@@ -30,6 +34,7 @@ import { effectReceipt, type EffectCommand, type EffectReply } from './tool-effe
 import { ToolFailure, waitForHost } from './tool-execution';
 import { createPiTools, permittedInPlan } from './tools';
 import { createWidgetVerifier, widgetModelCheck } from './widget-review';
+import { handoffToolAllowed } from './adoption';
 import { workVoiceKind, workVoiceToolAllowed, type WorkVoiceKind } from './work-voice-policy';
 import { recoveryReviewTools } from './review-interruption';
 import { reviewContext } from './review-history';
@@ -50,7 +55,7 @@ type InputBinding = Pick<Send, 'mode' | 'text' | 'recall' | 'inputRevision' | 'i
   input: Send;
   cancelledBeforePrompt: boolean;
 };
-type TaskContext = { entryId: string; message: UserMessage; facts: string };
+type TaskContext = { entryId: string; message: UserMessage; facts: string; recall?: string };
 type QueueEdit = Extract<ToWorker, { type: 'queueEdit' }>;
 type Answer = Extract<ToWorker, { type: 'answer' }>;
 type Emit = (event: FromWorker) => void;
@@ -124,6 +129,7 @@ export class PiEngine {
   private userEntryId?: string;
   private spawnedThisTurn = new Set<string>();
   private taskContext?: TaskContext;
+  private windowBinding?: ContextBinding;
   private templateInput?: SessionMessageEntry['message'];
   private buffered = '';
   private lastPreview = 0;
@@ -141,16 +147,20 @@ export class PiEngine {
   private waitReport?: ReturnType<typeof isolateWaitReport>;
   private readonly planNames: Set<string>;
   private approvedPlanCall?: string;
+  private readonly plans?: WorkPlans;
   private readonly emit: Emit;
   private readonly loopGuard?: AssistantToolLoopGuard;
   private earlyAutoCompaction: boolean;
 
   private constructor(init: Init, send: Emit) {
     this.sid = init.id;
+    this.windowBinding = contextBinding(init.config);
     this.sessionCreated = init.sessionCreated;
     this.delegatedReads = init.readFiles;
     this.transcriptCwd = init.transcriptCwd;
     this.workMode = init.workMode ?? 'normal';
+    if (init.kind === 'chat' && !init.readFiles && !init.projectDiagnosis)
+      this.plans = new WorkPlans(init.dataDir, init.workspace);
     this.supportsImages = init.config.supportsImages !== false;
     this.disabledTools = new Set((init.disabledTools ?? []).filter((name) => typeof name === 'string'));
     this.loopGuard = init.kind === 'assistant' ? new AssistantToolLoopGuard() : undefined;
@@ -163,10 +173,10 @@ export class PiEngine {
         ? (builtinMode(init.agentMode.id) ?? init.agentMode)
         : undefined;
     assertWorkMode(mode?.id, this.workMode);
-    this.projectInstructions = !init.projectDiagnosis && fullToolMode(mode?.id);
+    this.projectInstructions = !init.handoffPermissions && !init.projectDiagnosis && fullToolMode(mode?.id);
     this.allowWaitReport = init.kind === 'chat' && this.projectInstructions && !init.readFiles;
     const scoped =
-      mode && !this.projectInstructions
+      mode && !init.handoffPermissions && !this.projectInstructions
         ? (mode.tools ?? []).filter((name) => modeToolChoices[mode.base].includes(name))
         : undefined;
     this.ptcRecovery = init.kind === 'chat' && mode?.id === 'ptc';
@@ -180,7 +190,9 @@ export class PiEngine {
       !this.disabledTools.has(codemodeName) &&
       this.workMode === 'normal' &&
       !workspaceIncludesSessionData(init.workspace, init.dataDir);
-    const servers = (this.projectInstructions ? (init.mcpServers ?? []) : []).filter(
+    const allowServers = init.handoffPermissions ?
+      handoffToolAllowed(init.handoffPermissions, 'mcp_call') : this.projectInstructions;
+    const servers = (allowServers ? (init.mcpServers ?? []) : []).filter(
       (s) => s.source === 'global',
     );
     const plugins = init.kind === 'assistant' && !this.disabledTools.has('tool_search') &&
@@ -195,7 +207,7 @@ export class PiEngine {
       if (this.workMode === 'normal') return base;
       const guidance =
         this.workMode === 'plan'
-          ? '当前处于计划模式。先只读调研，必要时联网或用 ask_user 澄清。用 confirm_plan 提交待确认步骤。只有该工具返回 approved 后才进入普通模式继续执行，文件与命令仍须遵循各自审批规则。拒绝或取消后保持只读。'
+          ? planInstructions
           : '当前处于目标模式。根据原始目标逐项完成交付并主动核验结果。尚有可行步骤时继续执行，不要只汇报计划。仅在所有交付已核验或出现需外部介入的阻塞时调用 finish_goal，填写核验依据或具体阻塞条件，随后给出简短总结。';
       const batch = this.workMode==='goal' && this.ptcRecovery && init.remote?.some(t=>t.name==='ptc_checkpoint')
         ? '目标模式仅提供直接调用的 ptc_checkpoint 进行受限批量读取。核对失败、缺失及截断项。不要把重复读取或文件状态当成已完成目标。'
@@ -237,7 +249,7 @@ export class PiEngine {
       captureBatchRead: this.delegatedBatch && this.sandboxEnabled
         ? this.batchReads.capture.bind(this.batchReads) : undefined,
       // A server's hint or a read-like tool name is not a recovery policy.
-      registeredMcpRead: (server, tool) => servers.some(s =>
+      registeredMcpRead: (server, tool) => !init.handoffPermissions && servers.some(s =>
         s.name === server && s.readOnlyTools?.includes(tool) && !s.writeTools?.includes(tool)),
       onReceipt: effect && (async receipt => {
         const result = effectReceipt(receipt);
@@ -294,10 +306,11 @@ export class PiEngine {
       },
       allowedTools:
         init.kind === 'assistant' ? assistantAllowedTools(init.generativeUI, academicSearch) : scoped,
-      authorize: async ({ callId, tool, title, detail, target, risk, before, after }, signal) => {
+      proposePlan: this.plans && (proposal => this.plans!.propose(this.sanitize(proposal))),
+      authorize: async ({ callId, tool, title, detail, target, risk, before, after, planDocument }, signal) => {
         if (this.workMode === 'plan' && risk !== 'plan') return false;
         const approved = await this.request(
-          { kind: 'approval', callId, tool, title, detail, target, risk, before, after },
+          { kind: 'approval', callId, tool, title, detail, target, risk, before, after, planDocument },
           signal,
         );
         if (approved === true && risk === 'plan' && this.workMode === 'plan' && !signal.aborted)
@@ -428,6 +441,11 @@ export class PiEngine {
         },
       });
     }
+    // An allowlist, after disabled tools and configured plugins. Even an
+    // undeclared call from the endpoint cannot reach an unselected tool.
+    if (init.handoffPermissions) {
+      this.tools = this.tools.filter(tool => handoffToolAllowed(init.handoffPermissions, tool.name));
+    }
     if (init.readFiles) this.tools = this.tools.filter((tool) => tool.name === 'read');
     // Keep tool declarations byte-stable when plugins or accounts are enumerated in a
     // different order. This does not reorder the user's actual calls or the history.
@@ -480,6 +498,7 @@ export class PiEngine {
       engine.projectInstructions,
       engine.ptcRecovery,
       engine.usage,
+      () => engine.taskContext,
     );
     engine.bind(session);
     const messages = manager
@@ -501,7 +520,12 @@ export class PiEngine {
   private refreshContext() {
     // Ask Pi for its own projection. The last provider response and context size are different metrics.
     const manager = this.session.sessionManager;
-    const metrics = sessionMetrics(manager.getEntries(), manager.getBranch());
+    const branch = manager.getBranch();
+    const metrics = sessionMetrics(manager.getEntries(), branch);
+    const model = this.session.model;
+    const binding = this.windowBinding;
+    const measured = contextUsage(branch,
+      model && binding?.model === model.id && binding.limit === model.contextWindow ? binding : undefined);
     let images: { count: number; bytes: number } | undefined;
     try {
       const projected = contextImageMediaUsage(manager.buildSessionProjection().messages);
@@ -511,7 +535,7 @@ export class PiEngine {
     }
     let compaction;
     try {
-      compaction = latestCompaction(manager.getBranch());
+      compaction = latestCompaction(branch);
     } catch {
       // A malformed optional marker must not break context updates.
     }
@@ -528,10 +552,10 @@ export class PiEngine {
               },
             }
           : {}),
-        metrics,
+        metrics, contextUsage: measured,
       });
     } catch {
-      this.emit({ type: 'context', metrics });
+      this.emit({ type: 'context', metrics, contextUsage: measured });
     }
   }
   private activeTools() {
@@ -645,6 +669,10 @@ export class PiEngine {
           const { batchEvidence: _, ...details } = message.details;
           return [{ ...message, details }];
         }
+        if (message.role === 'assistant' && 'forestContext' in message) {
+          const { forestContext: _, ...assistant } = message;
+          return [assistant];
+        }
         if (message.role !== 'user' || !('forestInput' in message)) return [message];
         const { forestInput, ...user } = message as UserMessage & { forestInput: InputStamp };
         return forestInput?.cancelled ? [] : [user];
@@ -682,6 +710,7 @@ export class PiEngine {
       if (cancelled) session.sessionManager.appendContextEdit(entry.id, null);
       const item = displayMessage(entry);
       if (item) this.emit({ type: 'message', message: item });
+      if (item && this.workMode === 'plan') this.plans?.observe(item);
       if (item && this.workMode === 'goal' && !this.aborting && this.goalProgress.observe(item)) {
         this.aborting = true;
         void this.session.abort();
@@ -722,6 +751,7 @@ export class PiEngine {
       }
       this.spawnedThisTurn.clear();
       this.userEntryId = entry.id;
+      this.plans?.begin(input?.internal ? undefined : this.redact(item?.text ?? ''));
       this.templateInput = message;
       this.delivery?.begin(entry.id);
       this.taskContext = undefined;
@@ -733,6 +763,7 @@ export class PiEngine {
           this.taskContext = {
             entryId: entry.id,
             message,
+            recall: input.recall,
             facts: [input.context, input.recall].filter(Boolean).join('\n\n'),
           };
         }
@@ -872,7 +903,8 @@ export class PiEngine {
         } else if (answer.outcome)
           reject(new ToolFailure(this.redact(answer.error ?? '审批已失效'), answer.outcome));
         else if (answer.error) reject(new Error(this.redact(answer.error)));
-        else if (event.type === 'request' && event.request.risk === 'plan' && !answer.confirmedBy)
+        else if (event.type === 'request' && event.request.risk === 'plan' &&
+            (!answer.confirmedBy || (this.workMode === 'plan' && answer.confirmedBy !== 'user')))
           resolve(false);
         else resolve(answer.value);
       };
@@ -975,7 +1007,16 @@ export class PiEngine {
         // An upstream error can echo an Authorization value. Pi appends this object after listeners run.
         Object.assign(message, this.sanitize(message));
         if (message.role === 'assistant') {
+          const stamp = takeContextStamp(message);
+          if (stamp) Object.assign(message, { forestContext: stamp });
           if (this.report) Object.assign(message, { forestChildReport: true });
+          if (this.plans && this.workMode === 'plan' && message.stopReason === 'stop' &&
+              !this.aborting && !this.report && !this.recoveryReview && !this.inputs.length &&
+              !message.content.some(part => part.type === 'toolCall')) {
+            const text = message.content.flatMap(p => p.type === 'text' ? [p.text] : []).join('');
+            const draft = this.plans.draft(this.redact(text));
+            if (draft) Object.assign(message, { forestPlanDraft: draft });
+          }
           this.emit({ type: 'modelActivity' });
           if (this.firstOutput?.timestamp === message.timestamp && this.firstOutput.elapsed >= 0)
             Object.assign(message, { forestFirstOutputMs: this.firstOutput.elapsed });
@@ -1429,6 +1470,7 @@ export class PiEngine {
           id: stamp.requestId, inputRevision: stamp.revision, inputOperation: stamp.operationId,
         });
         this.userEntryId = last.id;
+        this.plans?.begin(this.redact(displayMessage(last)?.text ?? ''));
         this.delivery?.begin(last.id);
         this.approvalRevision = input.revision;
         if (input.context && last.message.role === 'user')
@@ -1634,10 +1676,12 @@ export class PiEngine {
           this.projectInstructions,
           this.ptcRecovery,
           this.usage,
+          () => this.taskContext,
         );
         this.session.dispose();
         this.supportsImages = cmd.config.supportsImages !== false;
         this.bind(replacement);
+        this.windowBinding = contextBinding(cmd.config);
         this.refreshContext();
         this.emit({ type: 'ack', id: cmd.id, status: 'sent' });
       }

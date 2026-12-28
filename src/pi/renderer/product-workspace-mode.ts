@@ -42,7 +42,8 @@ export function parseSavedProductMode(value: unknown): SavedProductMode {
  * hand-back action leaves it, never a progress line or a count.
  */
 export function isUserOwnedTakeover(session: Session): boolean {
-  return !!session.takeover && !!session.taskId && !session.isChild && !session.parentId;
+  return !!session.takeover && !!session.taskId && !session.isChild &&
+    (!session.parentId || session.reclaimedFork === true);
 }
 
 /** Assistant-owned work never belongs to the Work list, unless the user took it back. */
@@ -136,6 +137,8 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
     !source.assistantId &&
     !source.continuity &&
     !source.personalRevisions &&
+    !source.freefallSession &&
+    !source.computerPaused &&
     !source.freefallActivity &&
     !source.doroBrief &&
     !source.workExecutions?.length &&
@@ -149,6 +152,8 @@ export function scopeSnapshot(source: Snapshot | undefined, mode: ProductMode): 
     assistantId: undefined,
     continuity: undefined,
     personalRevisions: undefined,
+    freefallSession: undefined,
+    computerPaused: undefined,
     freefallActivity: undefined,
     doroBrief: undefined,
     tasks: [],
@@ -196,7 +201,7 @@ export function scopeProductSnapshot(source: Snapshot | undefined, mode: Product
   if (sessions.length !== 1) {
     return { ...scoped, assistantId: undefined, doroBrief: undefined, workExecutions: undefined, continuity: undefined,
       personalRevisions: undefined,
-    freefallActivity: undefined, sessions: [], tasks: [], matters: [], terminalTasks: [], chatSchedules: [] };
+      freefallSession: undefined, computerPaused: undefined, freefallActivity: undefined, sessions: [], tasks: [], matters: [], terminalTasks: [], chatSchedules: [] };
   }
   const privateIds = new Set(scoped.sessions.filter((s) => s.privateAssignmentHistory || s.projectDiagnosis)
     .map((s) => s.id));

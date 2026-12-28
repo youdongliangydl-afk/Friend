@@ -1,13 +1,19 @@
+import { ReviewPause } from './WorkCheckParts';
+import { pendingCheck } from './work-issue-model';
 import type { DraftNotice } from './draft-buffer';
 import { toolName } from '../tool-labels';
 import { GoalPanel } from './GoalPanel';
 import { VoiceBar,VoiceButton,type CallModel } from './PersonalVoice';
 import { DoroVoice } from './DoroVoice';
 import { ModelPicker } from './ModelPicker';
+import { fullToolMode } from '../mode-types';
 import { canPreview, UserText } from './UserText';
 import { MessageQuoteCard } from './MessageQuoteCard';
 import { NextStep, NextSentence, useSuggestions } from './Suggestions';
-import { CaptureButton, DraftChip, isPicture } from './Capture';
+import { CaptureButton, CaptureSelection, DraftChip, isPicture } from './Capture';
+import { afterSelection, restoredCaptureSource, withCapture, type CaptureSource } from './composer-capture';
+import { composerKeys, enterChords, inputAction } from '../composer-keys';
+import './composer-toolbar.css';
 import type { CaptureRegion } from '../capture-cache';
 import type { MessageQuote, QueueItem, ProjectInstructionsStatus } from '../shared';
 import { desktopPrefs, sendShortcut } from '../preferences';
@@ -24,8 +30,16 @@ import { ConversationExcerpt } from './ConversationExcerpt';
 import type { MatterGroup } from './assistant-desk';
 import { type Act, isBusy, isManagedSession, nameOf, PendingRequests, SessionStatus } from './Conversation';
 import { WorkSpeech, WorkDeliveryWarnings } from './WorkSpeech';
+import { WorkQuestion, useWorkQuestions } from './WorkQuestion';
+import { CardDraftTray, useCardDraft } from './CardDraftTray';
+import { returnToDraft } from './VoicePrompt';
+import { adjustmentReview, voiceQueueText } from './voice-review';
+import { workVoiceKind } from '../work-voice-policy';
+import { voicePrefix } from '../personal-voice-contract';
 import type { FreefallActivity } from '../doro-mac-types';
+import { ComputerPauseHint } from './ComputerPauseHint';
 import type { WorkCall } from './useWorkCall';
+import { ContextUsage } from './ContextUsage';
 import { WorkUsage } from './WorkUsage';
 import { MetricsInline } from './SessionMetrics';
 import { conversationImageMediaUsage, IMAGE_MEDIA_BUDGET_BYTES, imageMediaMiB } from '../image-budget';
@@ -39,8 +53,20 @@ import {
 } from './ComposerCommands';
 import './session-metrics.css';
 import './queue-edit.css';
+import { stoppedChat, stoppedCount } from './stopped-chat';
+import './stopped-chat.css';
 import { waitSummaryScope } from './work-wait';
 import './work-wait.css';
+
+function VoiceMic() {
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+        <rect x="8" y="2.5" width="8" height="13" rx="4" />
+        <path d="M5 11.5a7 7 0 0 0 14 0M12 18.5v3"/>
+    </svg>
+  );
+}
 
 type QueueOp = 'edit' | 'remove' | 'steer' | 'acknowledge';
 type QueueEntry = {
@@ -70,8 +96,10 @@ const permissionNames: Record<Permission, string> = {
 };
 type Props = {
   personalOperation?: FreefallActivity['phase'];
+  onComputerSettings?: () => void;
   workCall?: WorkCall;
   compactWork?: boolean;
+  onInspectCheck?: (id: string) => void;
   workRoot?: boolean;
   allowSuggestions?: boolean;
   side?: boolean;
@@ -82,6 +110,7 @@ type Props = {
   draft: string;
   setDraft: (text: string) => void;
   attachments: string[];
+  verifiedCaptures?: readonly string[];
   setAttachments: (paths: string[] | ((current: string[]) => string[])) => void;
   onSettings: () => void;
   onAdopt?: () => void;
@@ -94,12 +123,14 @@ type Props = {
   personalMain?: boolean;
   personalCall?:CallModel;
   personalStatus?: React.ReactNode;
+  supplyHint?: React.ReactNode;
   replyMode?: 'answer' | 'file' | 'unavailable';
   taskReference?: {
     id: string;
     title: string;
     matter?: boolean;
     following?: boolean;
+    fileReply?: { exit: string; original?: { label: string; open: () => void } };
     file?: boolean;
     meta?: string;
     invalid?: boolean;
@@ -121,8 +152,10 @@ type Props = {
 };
 export function Composer({
   personalOperation,
+  onComputerSettings,
   workCall,
   compactWork,
+  onInspectCheck,
   workRoot = false,
   allowSuggestions = false,
   side = false,
@@ -130,9 +163,10 @@ export function Composer({
   settings,
   skillNames,
   act,
-  draft,
-  setDraft,
+  draft: rawDraft,
+  setDraft: updateDraft,
   attachments,
+  verifiedCaptures,
   setAttachments,
   onSettings,
   onAdopt,
@@ -145,6 +179,7 @@ export function Composer({
   personalMain,
   personalCall,
   personalStatus,
+  supplyHint,
   replyMode,
   taskReference,
   onClearTaskReference,
@@ -167,6 +202,10 @@ export function Composer({
   const composing = useRef(false);
   const caretRef = useRef(0);
   const session = view.session;
+  const links = useCardDraft(session.id, rawDraft, updateDraft);
+  const { body: draft, setBody: setDraft } = links;
+  const workQuestions = useWorkQuestions(view, isManagedSession(session));
+  const answering = workQuestions.answering && !workCall?.review;
   const fileProject = attachmentProject(session);
   const voiceDrafts = useRef(new Set<string>());
   useEffect(() => {
@@ -192,9 +231,18 @@ export function Composer({
   }>();
   const [processing, setProcessing] = useState(0);
   const [framing, setFraming] = useState(false);
+  const [selection, setSelection] = useState<{ id: string; replace?: string }>();
+  const [retryCapture, setRetryCapture] = useState<{ source: CaptureSource; replace?: string; message: string }>();
+  const sources = useRef(new Map<string, CaptureSource>());
+  useEffect(() => {
+    for (const path of sources.current.keys()) {
+      if (!attachments.includes(path)) sources.current.delete(path);
+    }
+  }, [attachments]);
+  const sourceOf = (path: string) => sources.current.get(path) ?? restoredCaptureSource(path, verifiedCaptures);
   const [error, setError] = useState('');
   const [dragging, setDragging] = useState(false);
-  const [picker, setPicker] = useState<'files' | 'model' | 'permission' | 'mode' | 'project' | 'work'>();
+  const [picker, setPicker] = useState<'files' | 'model' | 'permission' | 'voice' | 'project'>();
   const [mention, setMention] = useState<{ start: number; search: string; filesOnly?: boolean }>();
   const [mentionIndex, setMentionIndex] = useState(0);
   const [listing, setListing] = useState<{ dir?: string; paths: string[]; loading: boolean }>();
@@ -215,9 +263,8 @@ export function Composer({
   const queueEditButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = isBusy(view) || view.reloadingInstructions === true;
   const review = workCall?.review;
-  const hasContent = review ? !!review.text.trim() : !!draft.trim() || attachments.length > 0;
-  const voiceAvailable=workCall && !workCall.call && !workCall.consent && !queueEditing && !processing && !submitting;
-  const confirmVoice=()=>{if(review && hasContent && !processing && !submitting && !currentProfile?.unlocking)void workCall?.resolve(true)};
+  const hasContent = review ? !!review.text.trim() : !!rawDraft.trim() || attachments.length > 0;
+  const voiceAvailable = workCall && !workCall.call && !workCall.consent && !queueEditing && !processing && !submitting;
   const availableGroups = useMemo(() => unavailableMatterIds?.length
     ? (groups ?? []).filter(group => !unavailableMatterIds.includes(group.id)) : groups ?? [],
   [groups, unavailableMatterIds]);
@@ -262,12 +309,16 @@ export function Composer({
       };
     return conversationImageMediaUsage(view.messages);
   }, [view.messages, view.imageUsage]);
+  const stopped = stoppedChat(view);
+  const [resuming, setResuming] = useState(false);
   // Only the accepted, in-flight primary message moves up into the conversation.
-  const queued = view.submission
-    ? view.queue.filter((item) => item.status !== 'queued' || item.id !== view.submission?.id)
+  const received = workCall?.receipt?.status==='received' ? workCall.receipt.requestId : undefined;
+  const queued = view.submission || received
+    ? view.queue.filter((item) => item.status !== 'queued' || (item.id !== view.submission?.id && item.id!==received))
     : view.queue;
-  const [extraTools, setExtraTools] = useState(false);
   const ordinaryCommands = session.kind === 'chat' && !session.taskId && !isManagedSession(session);
+  const usageRow = !personalMain && !side && (compactWork || ordinaryCommands) &&
+    !session.isChild && !session.managed && !session.taskId && !session.takeover;
   const queueManageable =
     session.kind === 'chat' &&
     !session.isChild &&
@@ -318,6 +369,7 @@ export function Composer({
     };
   });
   const [skillQuery, setSkillQuery] = useState('');
+  const keys = composerKeys(settings);
   const keyLabel = sendShortcut(settings);
   const prefs = desktopPrefs(settings);
   const suggestion = useSuggestions({
@@ -363,16 +415,16 @@ export function Composer({
   const activeModel = settings.profiles.find((p) => p.active);
   const skills = skillNames ?? (session.kind === 'assistant' ? [] : (settings.resources?.skills ?? []));
   const workMode = session.workMode || 'normal';
-  const modeOptions = () => (['normal', 'plan', 'goal'] as const).map((mode) => (
+  function chooseMode(mode: typeof workMode) {
+    setPicker(undefined);
+    textarea.current?.focus();
+    void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch(e => setError(String(e)));
+  }
+  const modeOptions = () => (['plan', 'goal'] as const).map((mode) => (
       <button
         key={mode}
         disabled={busy}
-        onClick={() => {
-          setPicker(undefined);
-          void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch(
-            (e) => setError(String(e)),
-          );
-        }}
+        onClick={() => chooseMode(mode)}
       >
         <span>
           <strong>{workModeNames[mode]}模式</strong>
@@ -515,7 +567,8 @@ export function Composer({
   }, [prepareEligible, session.id, currentProfile?.id]);
   const needsVision = currentProfile?.supportsImages === false && attachments.some(isPicture);
   const canChooseAdvisor =
-    session.kind === 'chat' && !session.isChild && !session.managed && prefs.advisorEnabled;
+    session.kind === 'chat' && !session.taskId && !session.isChild && !session.managed &&
+    !session.projectDiagnosis && fullToolMode(session.agentMode) && prefs.advisorEnabled;
   const delegateSelected = draft.includes(delegateInstruction);
   const hasHistory = view.messages.some((message) => message.role === 'user' || message.role === 'assistant');
   function reloadInstructions() {
@@ -619,7 +672,7 @@ export function Composer({
         execute: () => onCommand('fork'),
       });
     }
-    for (const mode of ['goal', 'plan', 'normal'] as const) {
+    for (const mode of ['plan', 'goal', 'normal'] as const) {
       commands.push({
         key: mode,
         group: '命令',
@@ -629,10 +682,7 @@ export function Composer({
         description: workModeDescriptions[mode],
         checked: workMode === mode,
         disabled: busy,
-        execute: () =>
-          void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch((error) =>
-            setError(String(error)),
-          ),
+        execute: () => chooseMode(mode),
       });
     }
     if (onAdopt) {
@@ -673,7 +723,10 @@ export function Composer({
   }
   const slashQuery = slashCommandQuery(draft);
   const slashVisible = ordinaryCommands && slashOpen && slashQuery !== undefined && !picker;
-  const matchingCommands = slashVisible ? matchCommands(commands, slashQuery) : [];
+  const matchingCommands = slashVisible ? matchCommands(commands, slashQuery).filter(command =>
+    // Keep old typed shortcuts usable without listing settings or the default mode.
+    command.group !== '命令' || !['normal', 'mcp', 'agents'].includes(command.key) || command.key === slashQuery
+  ) : [];
   const enabledCommands = matchingCommands.filter((command) => !command.disabled);
   const selectedCommand = enabledCommands.length
     ? enabledCommands[slashIndex % enabledCommands.length]
@@ -703,6 +756,8 @@ export function Composer({
     setPicker(undefined);
     setMention(undefined);
     setListing(undefined);
+    setSelection(undefined);
+    setRetryCapture(undefined);
     setExcerpt(undefined);
     setError('');
     setSubmitting(false);
@@ -718,7 +773,7 @@ export function Composer({
       if (!current) return current;
       if (current.sessionId !== session.id || !queueManageable) return undefined;
       const item = view.queue.find((queuedItem) => queuedItem.id === current.id);
-      if (!item || !canManageQueueItem(item) || item.text !== current.original ||
+      if (!item || !canManageQueueItem(item) || voiceQueueText(item) !== current.original ||
           (item.revision ?? 0) !== current.revision) return undefined;
       return current;
     });
@@ -744,6 +799,9 @@ export function Composer({
     return () => window.removeEventListener('click', close);
   }, [slashOpen]);
   useEffect(() => {
+    if (picker === 'voice' && (!busy || !voiceAvailable)) setPicker(undefined);
+  }, [busy, picker, voiceAvailable]);
+  useEffect(() => {
     if (!picker || picker === 'model') return;
     function close(event: MouseEvent) {
       // A submenu may already have replaced its trigger by the time this bubbles to window.
@@ -759,6 +817,7 @@ export function Composer({
     function escape(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape') return;
       setPicker(undefined);
+      textarea.current?.focus();
     }
     window.addEventListener('click', close);
     window.addEventListener('keydown', escape);
@@ -784,7 +843,7 @@ export function Composer({
     el.style.height = '0px';
     el.style.height = Math.min(176, Math.max(session.kind === 'assistant' ? 32 : 64, el.scrollHeight)) + 'px';
     wrapper.style.minHeight = previous;
-  }, [draft, session.kind, preview]);
+  }, [draft, session.kind, preview, answering]);
   useEffect(() => {
     if (!mentionOpen || mattersOnly) return;
     let valid = true;
@@ -846,18 +905,62 @@ export function Composer({
       textarea.current?.focus();
     }
   }
-  function capture(region: CaptureRegion | 'system') {
+  function focusDraft() {
+    if (sessionIdRef.current === session.id && !document.querySelector('dialog[open]'))
+      textarea.current?.focus({ preventScroll: true });
+  }
+  function startCapture(source: CaptureSource, replace?: string) {
+    if (processing || selection || submitting) return;
     setPicker(undefined);
     setSlashOpen(false);
+    setMention(undefined);
     setPreview(false);
+    setError('');
+    setRetryCapture(undefined);
+    if (!replace && new Set([...attachments, ...restoredAttachments]).size >= 20) {
+      setError('截图未添加。最多添加 20 份附件。');
+      focusDraft();
+      return;
+    }
+    if (source === 'app') setSelection({ id: session.id, replace });
+    else void capture('system', replace);
+  }
+  async function capture(region?: CaptureRegion | 'system' | 'too-small', replace?: string) {
+    setSelection(undefined);
+    if (!region) return focusDraft();
+    const source = region === 'system' ? 'system' : 'app';
+    const width = innerWidth, height = innerHeight;
     setFraming(true);
-    void collect(async () => {
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    setProcessing(count => count + 1);
+    try {
+      if (region === 'too-small') throw Error('请拖动选取更大的区域。');
+      const path = await afterSelection(
+        () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())),
+        () => !!composeRoot.current && sessionIdRef.current === session.id &&
+          innerWidth === width && innerHeight === height && !document.querySelector('dialog[open], .pi-region'),
+        () => window.friendPi.captureRegion(session.id, region),
       );
-      const path = await window.friendPi.captureRegion(session.id, region);
-      return path ? [path] : [];
-    }).finally(() => setFraming(false));
+      if (!composeRoot.current || sessionIdRef.current !== session.id) return;
+      if (!path && source === 'app') throw Error('请确认会话后重试。');
+      if (!path) return;
+      sources.current.set(path, source);
+      setAttachments(current => {
+        const next = withCapture(current, path, replace);
+        if (new Set([...restoredAttachments, ...next]).size <= 20) return next;
+        queueMicrotask(() => setError('截图未添加。最多添加 20 份附件。'));
+        return current;
+      });
+    } catch (cause) {
+      if (!composeRoot.current || sessionIdRef.current !== session.id) return;
+      const detail = String(cause).replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, '');
+      const message = (replace ? '重截失败，原图已保留。' : '截图未添加。') + detail;
+      setError(message);
+      setRetryCapture({ source, replace, message });
+    } finally {
+      setFraming(false);
+      setProcessing(count => count - 1);
+      focusDraft();
+    }
   }
   function paste(files: File[]) {
     void collect(async () => {
@@ -1026,12 +1129,13 @@ export function Composer({
     });
   }
   async function send(alternate = false) {
+    if (answering || links.blocked) return;
     if (slashVisible && matchingCommands.length && !alternate) {
       if (selectedCommand) selectCommand(selectedCommand, true);
       return;
     }
     if (replyMode === 'unavailable' || dictating || sending.current || submitting || processing || needsVision || draftNotice?.restoring ||
-        draftNotice?.missing || (!draft.trim() && !attachments.length)) return;
+        draftNotice?.missing || (!rawDraft.trim() && !attachments.length)) return;
     if (currentProfile?.unlocking) return;
     if (restoredAttachments.length) {
       setError('请重新选择重启前的附件，或移除附件记录。');
@@ -1052,11 +1156,12 @@ export function Composer({
     setPicker(undefined);
     setMention(undefined);
     setSlashOpen(false);
-    const mode = alternate ? (settings.defaultMode === 'steer' ? 'followUp' : 'steer') : settings.defaultMode;
+    const mode = workQuestions.following ? 'followUp' : alternate ? (settings.defaultMode === 'steer' ? 'followUp' : 'steer') : settings.defaultMode;
     try {
-      const message = draft.trim();
+      const message = rawDraft.trim();
       const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
       await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments, waitSelected ? true : undefined);
+      if (workQuestions.following) workQuestions.switchTo(false);
       if (waitSelected) setWaitGrant((current) => current === waitGrant ? undefined : current);
     } catch (e) {
       if (claimedGrant.current === waitGrant) claimedGrant.current = undefined;
@@ -1069,7 +1174,18 @@ export function Composer({
     }
   }
   function keydown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    const action = inputAction(keys, event.nativeEvent);
+    if (action === 'newline') {
+      // Keep the native editing and undo path for ordinary Enter/Shift+Enter.
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        event.preventDefault();
+        const field = event.currentTarget;
+        field.setRangeText('\n', field.selectionStart, field.selectionEnd, 'end');
+        changeDraft(field.value, field.selectionStart);
+      }
+      return;
+    }
     if (!event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !event.currentTarget.value) {
       if (suggestion.sentence && ['Tab', 'ArrowRight', 'Enter'].includes(event.key)) {
         event.preventDefault();
@@ -1084,7 +1200,7 @@ export function Composer({
         return;
       }
     }
-    if (event.repeat && event.key === 'Enter' && !event.shiftKey) {
+    if (event.repeat && event.key === 'Enter') {
       event.preventDefault();
       return;
     }
@@ -1102,9 +1218,9 @@ export function Composer({
         setSlashIndex((index) => (index + direction + enabledCommands.length) % enabledCommands.length);
         return;
       }
-      if (matchingCommands.length && event.key === 'Enter' && !event.shiftKey && !event.altKey) {
+      if (matchingCommands.length && event.key === 'Enter') {
         event.preventDefault();
-        if (selectedCommand) selectCommand(selectedCommand, true);
+        if (selectedCommand && action !== 'alternate') selectCommand(selectedCommand, true);
         return;
       }
     }
@@ -1115,12 +1231,12 @@ export function Composer({
         setMention(undefined);
         return;
       }
-      const confirm = event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey && !event.altKey);
+      const confirm = event.key === 'Tab' || (event.key === 'Enter' && action !== 'alternate');
       if (!mentionReady) {
         // The directory listing is still in flight: never send or select a stale row.
         if (
           confirm ||
-          (event.key === 'Enter' && !event.shiftKey) ||
+          event.key === 'Enter' ||
           event.key === 'ArrowDown' ||
           event.key === 'ArrowUp'
         ) {
@@ -1145,12 +1261,12 @@ export function Composer({
           if (selected) selectMention(selected);
           return;
         }
-      } else if (event.key === 'Enter' && !event.shiftKey) {
+      } else if (event.key === 'Enter') {
         // Empty result: keep the draft instead of sending it.
         event.preventDefault();
         return;
       }
-      if (event.key === 'Tab') {
+      if (event.key === 'Tab' || event.key === 'Enter') {
         event.preventDefault();
         return;
       }
@@ -1160,15 +1276,9 @@ export function Composer({
       setPicker(undefined);
       return;
     }
-    if (busy && event.key === 'Enter' && event.shiftKey && (event.metaKey || event.ctrlKey)) {
+    if (event.key === 'Enter') {
       event.preventDefault();
-      void send(true);
-      return;
-    }
-    if (event.key === 'Enter' && !event.shiftKey) {
-      if (settings.desktop?.sendKey === 'modEnter' && !event.metaKey && !event.ctrlKey) return;
-      event.preventDefault();
-      void send(event.altKey);
+      if (action === 'send' || (action === 'alternate' && busy)) void send(action === 'alternate');
     }
   }
   const update = async (permission: Permission) => {
@@ -1179,21 +1289,14 @@ export function Composer({
       setError(String(e));
     }
   };
-  const selectMode = async (defaultMode: Mode) => {
-    setPicker(undefined);
-    try {
-      await act({ type: 'settings', patch: { defaultMode } });
-    } catch (e) {
-      setError(String(e));
-    }
-  };
   function startQueueEdit(item: QueueItem) {
     if (!canManageQueueItem(item) || queueEditing) return;
     if (queuePendingRef.current[queueKey(session.id, item.id)]) return;
     setQueueExpanded(true);
     queueComposing.current = false;
     setError('');
-    setQueueEditing({ sessionId: session.id, id: item.id, text: item.text, original: item.text, revision: item.revision ?? 0 });
+    const text = voiceQueueText(item);
+    setQueueEditing({ sessionId: session.id, id: item.id, text, original: text, revision: item.revision ?? 0 });
   }
   function cancelQueueEdit() {
     if (!queueEditing) return;
@@ -1228,7 +1331,9 @@ export function Composer({
     void request
       .then(() => {
         if (sessionIdRef.current !== requestSession || queuePendingRef.current[key]?.token !== token) return;
+        if (op === 'remove' && workVoiceKind(item.id)) workCall?.withdraw(item.id);
         if (op === 'edit') {
+          if (workVoiceKind(item.id)==='adjust') workCall?.revised(item.id,voiceQueueText({id:item.id,text:editText}));
           setQueueEditing((current) =>
             current && current.sessionId === requestSession && current.id === item.id ? undefined : current,
           );
@@ -1255,7 +1360,13 @@ export function Composer({
   function saveQueueEdit(item: QueueItem) {
     if (!queueEditing || queueEditing.sessionId !== session.id || queueEditing.id !== item.id) return;
     if (queueComposing.current) return;
-    queueAction(item, 'edit', queueEditing.text);
+    if (workVoiceKind(item.id)==='adjust') {
+      if (adjustmentReview(queueEditing.text).blocked) {
+        setError('请写清要调整的对象和范围，提问或敏感操作请分开处理。');
+        return;
+      }
+      queueAction(item,'edit',voicePrefix+queueEditing.text.trim());
+    } else queueAction(item, 'edit', queueEditing.text);
   }
   function queueEditKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (!queueEditing) return;
@@ -1277,62 +1388,32 @@ export function Composer({
       if (item) saveQueueEdit(item);
     }
   }
-  const captureControl = <CaptureButton key={session.id} onCapture={capture} disabled={!!processing || submitting} />;
-  const projectControl = onNewProject && (
-              <div className="pi-picker-anchor pi-ordinary-project">
-                <button
-                  className="pi-compact-button pi-project-button"
-                  aria-label="当前项目"
-                  title={session.workspace}
-                  onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}
-                >
-                  <Icon name="folder" size={16} />
-                  <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
-                  <span className="pi-chevron">⌄</span>
-                </button>
-                {picker === 'project' && (
-                  <div className="pi-popover pi-compose-popover pi-project-picker">
-                    <div className="pi-picker-title">当前项目</div>
-                    <div className="pi-project-picker-current" title={session.workspace}>
-                      <Icon name="folder" size={15} />
-                      <span>{session.temporary ? '临时工作区' : nameOf(session.workspace)}</span>
-                      <Icon name="check" size={14} />
-                    </div>
-                    {!!recentProjects?.some((workspace) => workspace !== session.workspace) && (
-                      <>
-                        <div className="pi-picker-title pi-picker-divider">在最近项目新建会话</div>
-                        {recentProjects
-                          .filter((workspace) => workspace !== session.workspace)
-                          .map((workspace) => (
-                            <button
-                              key={workspace}
-                              title={workspace}
-                              onClick={() => {
-                                setPicker(undefined);
-                                onNewProject(workspace);
-                              }}
-                            >
-                              <Icon name="folder" size={15} />
-                              <span>{nameOf(workspace)}</span>
-                            </button>
-                          ))}
-                      </>
-                    )}
-                    <button
-                      onClick={() => {
-                        setPicker(undefined);
-                        onNewProject();
-                      }}
-                    >
-                      <Icon name="plus" size={15} />
-                      选择项目并新建会话
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
+  const projectOptions = onNewProject && (
+    <details>
+      <summary><span title={session.workspace}>当前项目 · {session.temporary ? '临时工作区' : nameOf(session.workspace)}</span></summary>
+      {recentProjects?.filter(path => path !== session.workspace).map(path => (
+        <button type="button" key={path} title={path} onClick={() => {
+          setPicker(undefined);
+          onNewProject(path);
+        }}>
+          <Icon name="folder" size={15} />
+          <span>在 {nameOf(path)} 新建会话</span>
+        </button>
+      ))}
+      <button type="button" onClick={() => {
+        setPicker(undefined);
+        onNewProject();
+      }}>
+        <Icon name="plus" size={15} />
+        选择项目并新建会话
+      </button>
+    </details>
+  );
+  const runOptions = busy && hasContent && !review && (
+    <button type="button" className="pi-run-stop" onClick={stopCurrent}>停止当前执行，保留草稿</button>
+  );
   const modelControl = <ModelPicker
-              key={session.id}
+              key={'model-' + session.id}
               label="会话模型"
               profiles={settings.profiles}
               active={picker === 'model'}
@@ -1345,7 +1426,9 @@ export function Composer({
                 canChooseAdvisor
                   ? {
                       id: session.advisorProfileId || '',
-                      choose: (id) => act({ type: 'advisor', id: session.id, profileId: id }),
+                      choice: session.advisorThinkingChoice,
+                      stale: session.advisorStale,
+                      choose: (id, choice) => act({ type: 'advisor', id: session.id, profileId: id, choice }),
                     }
                   : undefined
               }
@@ -1354,8 +1437,18 @@ export function Composer({
 
   return (
     <div className="pi-compose-wrap" ref={composeRoot}>
+      {selection?.id === session.id && (
+        <CaptureSelection onFinish={region => void capture(region, selection.replace)} />
+      )}
       {personalStatus}
-      {personalCall&&<VoiceBar call={personalCall}/>}
+      {personalCall && <VoiceBar call={personalCall} prompt={{
+        model: session.model || currentProfile?.model,
+        draft: !!draft.trim() || !!messageQuote,
+        attachments: new Set([...attachments, ...restoredAttachments]).size,
+        reference: taskReference,
+        disabled: !!processing || submitting || !!queueEditing || dictating || !!currentProfile?.unlocking,
+        input: textarea,
+      }}/>}
       {excerpt && (
         <ConversationExcerpt
           sourceId={excerpt.sourceId}
@@ -1364,7 +1457,12 @@ export function Composer({
           onInsert={insertExcerpt}
         />
       )}
-      <PendingRequests view={view} act={act} />
+      <PendingRequests view={workQuestions.remaining} act={act} />
+      {workQuestions.current && !review && (
+        <WorkQuestion view={view} state={workQuestions} act={act} focus={!side} actionForKey={event => inputAction(keys, event)}
+          focusNext={() => textarea.current?.focus({ preventScroll: true })} stop={stopCurrent} />
+      )}
+      {answering && workCall && <WorkSpeech model={workCall} context="chat" hasDraft={!!rawDraft.trim()} />}
       {ordinaryCommands && !session.isChild && !session.takeover && workMode === 'goal' && (
         <GoalPanel
           key={session.id + session.goal?.version}
@@ -1376,45 +1474,66 @@ export function Composer({
           onError={setError}
         />
       )}
-      {currentProfile?.locked && (
+      {currentProfile?.unlocking && (
         <div className="pi-key-status" role="status">
           <Icon name="shield" size={15} />
-          {currentProfile.unlocking ? (
-            <span>正在解锁模型，可先查看会话或编辑草稿。</span>
-          ) : (
-            <span>当前模型尚未解锁。</span>
-          )}
-          <button type="button" onClick={onSettings}>
-            {currentProfile.unlocking ? '模型设置' : '前往解锁'}
-          </button>
+          <span>正在解锁模型，可先查看会话或编辑草稿。</span>
+          <button type="button" onClick={onSettings}>模型设置</button>
         </div>
       )}
       {!busy &&
-        view.unresolved?.map((call) => (
-          <div key={call.id} className="pi-pending-card pi-effect-check" role="status">
-            <div className="pi-pending-heading">
-              <Icon name="shield" size={16} />
-              <strong>操作待核实</strong>
-              <span title={call.target}>{toolName(call.target)}</span>
-              <time dateTime={new Date(call.at).toISOString()}>{new Date(call.at).toLocaleString()}</time>
+        view.unresolved?.map((call) => {
+          const row = onInspectCheck && pendingCheck(view, call);
+          if (row && onInspectCheck) return (
+            <ReviewPause key={call.id} view={view} row={row} onOpen={() => onInspectCheck(row.id)}
+              verify={async () => {
+                try { await act({ type: 'verified', id: session.id, requestId: call.id }); }
+                catch (e) { setError(String(e)); }
+              }} />
+          );
+          return (
+            <div key={call.id} className="pi-pending-card pi-effect-check" role="status">
+              <div className="pi-pending-heading">
+                <Icon name="shield" size={16} />
+                <strong>操作待核实</strong>
+                <span title={call.target}>{toolName(call.target)}</span>
+                <time dateTime={new Date(call.at).toISOString()}>{new Date(call.at).toLocaleString()}</time>
+              </div>
+              <div className="pi-pending-body">
+                <span>操作可能已生效，请核对实际文件或目标服务。确认后只解除暂停，不会重新提交。</span>
+                <button
+                  className="pi-button"
+                  onClick={() =>
+                    void act({ type: 'verified', id: session.id, requestId: call.id }).catch((e) =>
+                      setError(String(e)),
+                    )
+                  }
+                >
+                  我已核实结果
+                </button>
+              </div>
             </div>
-            <div className="pi-pending-body">
-              <span>操作可能已生效，请核对实际文件或目标服务。确认后只解除暂停，不会重新提交。</span>
-              <button
-                className="pi-button"
-                onClick={() =>
-                  void act({ type: 'verified', id: session.id, requestId: call.id }).catch((e) =>
-                    setError(String(e)),
-                  )
-                }
-              >
-                我已核实结果
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
+      {stopped && (
+        <div className="stopped-chat" role="status">
+          <strong>已停止</strong>
+          <span>·　{stoppedCount(queued)}</span>
+          {!queued.length && !(workMode === 'goal' && session.goal && session.goal.status !== 'completed') && (
+            <button type="button" className="pi-button" disabled={resuming || submitting || !!draftNotice?.restoring}
+              onClick={() => {
+                setResuming(true);
+                void act({ type: 'resume', id: session.id }).catch(e => setError(String(e)))
+                  .finally(() => setResuming(false));
+              }}>
+              <span aria-hidden="true">▷</span> 恢复执行
+            </button>
+          )}
+        </div>
+      )}
       {queued.length > 0 && (
-        <div className="pi-queue">
+        <div className="pi-queue" data-stopped={stopped || undefined}>
+          {!stopped && !(queued.length===1 && queued[0].status==='queued' && workVoiceKind(queued[0].id)==='adjust') &&
           <div className="pi-queue-heading">
             <Icon name="rounds" size={15} />
             {queueCollapsible ? (
@@ -1453,7 +1572,7 @@ export function Composer({
                 <span aria-hidden="true">{queueExpandedVisible ? '收起' : '展开'}</span>
               </button>
             )}
-          </div>
+          </div>}
           {queuePreview && (
             <button
               type="button"
@@ -1472,8 +1591,10 @@ export function Composer({
               <span className="pi-queue-preview-action" aria-hidden="true">编辑</span>
             </button>
           )}
-          <div className="pi-queue-items" id={queueListId}>
+          <div className="pi-queue-items" id={queueListId} tabIndex={-1}>
             {queueCollapsedEntries.map(({ item, pendingOp, manageable, editing }) => {
+              const voice = item.status==='queued' && workVoiceKind(item.id)==='adjust';
+              const shown=voiceQueueText(item);
               if (item.resumedQuestion) {
                 const noteId = queueListId + '-resumed-' + item.id;
                 return (
@@ -1491,15 +1612,14 @@ export function Composer({
                 <div
                   className={
                     'pi-queued-item' +
+                    (voice ? ' wf-queued' : '') +
                     (editing ? ' is-editing' : '') +
                     (item.status === 'uncertain' ? ' is-delivered' : '')
                   }
                   key={item.id}
                 >
-                  <span className="pi-queue-mode">
-                    {item.status === 'uncertain' ? '待核对' : modeName(item.mode)}
-                    {item.status==='queued' && workCall?.receipt?.requestId===item.id &&
-                      workCall.receipt.status==='queued' && ' · 已排队'}
+                  <span className="pi-queue-mode" role={voice ? "status" : undefined}>
+                    {voice ? '已排队，等待工作会话确认' : item.status === 'uncertain' ? item.unconsumed ? '未发出' : '待核对' : modeName(item.mode)}
                   </span>
                   {editing ? (
                     <>
@@ -1556,9 +1676,12 @@ export function Composer({
                     <>
                       <span
                         className={queueCollapsible && !manageable ? 'pi-queue-locked' : undefined}
-                        title={item.text}
+                        title={shown}
                       >
-                        {item.text || item.attachments.map(nameOf).join('、')}
+                        {shown || item.attachments.map(nameOf).join('、')}
+                        {stopped && !!item.text && !!item.attachments.length && (
+                          <small>附件 · {item.attachments.map(nameOf).join('、')}</small>
+                        )}
                         {queueCollapsible && !manageable && (
                           <small
                             className="pi-queue-notice"
@@ -1602,7 +1725,7 @@ export function Composer({
                             disabled={!!pendingOp}
                             onClick={() => queueAction(item, 'remove')}
                           >
-                            {pendingOp === 'remove' ? '移除中' : '移除'}
+                            {voice ? pendingOp==='remove'?'撤回中':'撤回' : pendingOp === 'remove' ? '移除中' : '移除'}
                           </button>
                         </>
                       )}
@@ -1647,7 +1770,9 @@ export function Composer({
       {error && (
         <div className="pi-compose-error" role="alert">
           {error}
-          <button onClick={() => setError('')} aria-label="关闭错误">
+          {retryCapture?.message === error && (!retryCapture.replace || attachments.includes(retryCapture.replace)) &&
+            <button type="button" onClick={() => startCapture(retryCapture.source, retryCapture.replace)}>重新截取</button>}
+          <button onClick={() => { setError(''); setRetryCapture(undefined); }} aria-label="关闭错误">
             ×
           </button>
         </div>
@@ -1663,6 +1788,8 @@ export function Composer({
       <section
         className={'pi-composer' + (dragging ? ' is-dragging' : '')}
         aria-label="消息输入框"
+        data-answering={answering || undefined}
+        inert={answering}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
@@ -1674,8 +1801,26 @@ export function Composer({
         }}
         onDrop={dropped}
       >
-        {workCall && <WorkDeliveryWarnings model={workCall} />}
-        {workCall && <WorkSpeech model={workCall} context="chat"
+        {session.kind === 'chat' && workMode !== 'normal' && (
+          <button type="button" className="pi-active-mode" disabled={busy}
+            title={busy ? workModeDescriptions[workMode] : '退出' + workModeNames[workMode] + '模式'}
+            aria-label={'退出' + workModeNames[workMode] + '模式'}
+            onClick={() => chooseMode('normal')}>
+            <Icon name={workMode === 'goal' ? 'goal' : 'plan'} size={14} />
+            {workModeNames[workMode]}模式
+            {!busy && <span aria-hidden="true">×</span>}
+          </button>
+        )}
+        {!review && <CardDraftTray links={links} error={setError} disabled={submitting || !!draftNotice?.restoring} />}
+        {workCall && <WorkDeliveryWarnings model={workCall} pending={()=> {
+          if(!queued.length) return false;
+          setQueueExpanded(true);
+          requestAnimationFrame(()=>document.getElementById(queueListId)?.focus());
+          return true;
+        }} />}
+        {workCall && !answering && <WorkSpeech model={workCall} context="chat"
+          disabled={!!processing || submitting || !!currentProfile?.unlocking || !!queueEditing}
+          onCancel={()=>{setPreview(false);returnToDraft(textarea.current)}}
           hasDraft={!!draft.trim() || !!attachments.length || !!messageQuote} />}
         {waitSelected && (
           <button
@@ -1740,7 +1885,26 @@ export function Composer({
             }}
           />
         )}
-        {taskReference &&
+        {taskReference?.fileReply ? (
+          <div className="pi-task-reference pa-version-pin" data-kind="file">
+            <button className="pi-reference-locate" type="button" onClick={onLocateTaskReference}
+              aria-label={'查看引用快照 ' + taskReference.title + ' · ' + taskReference.meta}>
+              <Icon name="file" size={15}/>
+              <strong>{taskReference.title}</strong>
+              <span>{taskReference.meta}</span>
+              <span>仅本次引用这版快照</span>
+            </button>
+            {taskReference.fileReply.original && <button type="button" onClick={taskReference.fileReply.original.open}>
+              <Icon name="eye" size={14}/>{taskReference.fileReply.original.label}
+            </button>}
+            <button type="button" className="pa-version-exit" onClick={() => {
+              onClearTaskReference?.();
+              textarea.current?.focus();
+            }}>
+              <Icon name="back" size={14}/>{taskReference.fileReply.exit}
+            </button>
+          </div>
+        ) : taskReference &&
           (() => {
             const kind = taskReference.file ? 'file' : personalMain || taskReference.matter ? 'matter' : 'task';
             const prefix = taskReference.following ? '持续引用' : kind === 'file' ? '引用文件' : kind === 'matter' ? '引用整个事项' : '引用任务';
@@ -1798,9 +1962,16 @@ export function Composer({
                 key={path}
                 id={session.id}
                 path={path}
+                source={sourceOf(path)}
+                retake={processing || submitting ? undefined : () => {
+                  const source = sourceOf(path);
+                  if (source) startCapture(source, path);
+                }}
+                onReturn={focusDraft}
                 onRemove={() => setAttachments((current) => current.filter((p) => p !== path))}
               />
             ))}
+            {supplyHint}
           </div>
         )}
         {mediaUsage.overBudget && (
@@ -1881,24 +2052,13 @@ export function Composer({
             </button>
           </div>
         )}
+        {onComputerSettings && !review && !replyMode && !session.archived &&
+          <ComputerPauseHint draft={draft} open={onComputerSettings}/>}
         {!review && preview && showPreview && (
           <div className="pi-draft-preview" aria-label="消息预览">
             <UserText text={draft} />
           </div>
         )}
-        {workCall && review && <div className="pi-compose-input wf-adjust">
-          <textarea key={review.turnId} aria-label="核对语音调整" autoFocus value={review.text}
-            maxLength={5000} disabled={workCall.posting} rows={2}
-            onChange={event=>workCall.edit(event.target.value)}
-            onKeyDown={event=>{
-              if (event.nativeEvent.isComposing) return;
-              if(event.key==='Escape'){event.preventDefault();void workCall.resolve(false)}
-              if(event.key==='Enter' && !event.shiftKey &&
-                (settings.desktop?.sendKey!=='modEnter'||event.metaKey||event.ctrlKey)){
-                event.preventDefault(); confirmVoice();
-              }
-            }} />
-        </div>}
         <div className="pi-compose-input" hidden={!!review || (preview && showPreview)}>
           <textarea
             ref={textarea}
@@ -1938,8 +2098,10 @@ export function Composer({
                 ? ''
                 : dragging
                   ? '将文件放在此处'
+                  : workQuestions.following ? '补充下一轮要求，当前任务完成后发送…'
                   : replyMode === 'answer' ? '说说你的选择，或先问我…'
-                  : replyMode === 'file' ? '想核对这版文件的哪一处？'
+                  : replyMode === 'file' ? '想问什么？'
+                  : supplyHint ? '补充说明…'
                   : messageQuote || taskReference
                     ? taskReference?.following && !messageQuote
                       ? '继续说说「' + taskReference.title + '」…'
@@ -1953,9 +2115,13 @@ export function Composer({
                         : session.kind === 'assistant'
                           ? '问任何问题，或交代一件事…'
                           : side
-                            ? '在侧栏会话中发消息…'
+                            ? '在侧边对话中提问…'
                             : ordinaryCommands
-                              ? '发送消息，输入 / 使用命令，@ 引用文件…'
+                              ? workMode === 'plan'
+                                ? '描述任务即可，先生成计划，等你批准后再执行…'
+                                : workMode === 'goal'
+                                  ? '描述目标和完成条件…'
+                                  : '描述要做的事，输入 / 使用命令，@ 引用文件…'
                               : '发送消息，或输入 @ 引用文件…'
             }
             onChange={(e) => changeDraft(e.target.value, e.target.selectionStart)}
@@ -1995,21 +2161,14 @@ export function Composer({
             />
           )}
         </div>
-        {compactWork && extraTools && <div className="work-extra-tools" role="group" aria-label="项目、截图与模型">
-          {voiceAvailable && <button className="pi-compact-button wf-voice-start" onClick={()=>{
-            setExtraTools(false);workCall.ask('conversation');
-          }}>语音通话</button>}
-          {captureControl}
-          {projectControl}
-          {modelControl}
-        </div>}
-        <div className="pi-composer-bar">
+        <div className="pi-composer-bar pi-input-tools">
           <div className="pi-composer-left">
             <div className="pi-picker-anchor">
               <button
                 className="pi-icon-button"
                 title="添加附件与工作模式"
                 aria-label="添加附件与工作模式"
+                aria-expanded={picker === 'files'}
                 onClick={() => {
                   setPreview(false);
                   setPicker((p) => (p === 'files' ? undefined : 'files'));
@@ -2020,6 +2179,8 @@ export function Composer({
               {picker === 'files' && ordinaryCommands && (
                 <ComposerCommands
                   commands={commands}
+                  runOptions={runOptions}
+                  projectOptions={projectOptions}
                   turnOptions={waitScope && (
                     <button
                       className="pi-wait-option"
@@ -2049,6 +2210,7 @@ export function Composer({
               )}
               {picker === 'files' && !ordinaryCommands && (
                 <div className="pi-popover pi-compose-popover pi-workmode-popover">
+                  {runOptions}
                   <div className="pi-picker-title">材料</div>
                   <button
                     onClick={() => {
@@ -2177,66 +2339,6 @@ export function Composer({
                 </div>
               )}
             </div>
-            {!compactWork && captureControl}
-            {session.kind === 'assistant' && (
-              <div className="pi-picker-anchor">
-                <button
-                  className="pi-compact-button pi-assignment-project"
-                  aria-label="默认项目"
-                  aria-expanded={picker === 'project'}
-                  aria-description={session.delegationRoot || '每个新事项使用独立的临时文件夹'}
-                  data-selected={session.delegationRoot ? '' : undefined}
-                  disabled={busy}
-                  title={session.delegationRoot || '设置新事项的默认文件夹'}
-                  onClick={() => setPicker((p) => (p === 'project' ? undefined : 'project'))}
-                >
-                  <Icon name="folder" size={16} />
-                  <span>{session.delegationRoot ? nameOf(session.delegationRoot) : '临时文件夹'}</span>
-                  <span className="pi-chevron">⌄</span>
-                </button>
-                {picker === 'project' && (
-                  <div className="pi-popover pi-compose-popover">
-                    <div className="pi-picker-title">新事项的默认文件夹，已有事项不变</div>
-                    <button
-                      onClick={() => {
-                        setPicker(undefined);
-                        void act({ type: 'assignmentProject', id: session.id }).catch((e) =>
-                          setError(String(e)),
-                        );
-                      }}
-                    >
-                      选择项目文件夹
-                    </button>
-                    <button
-                      onClick={() => {
-                        setPicker(undefined);
-                        void act({ type: 'assignmentProject', id: session.id, clear: true }).catch((e) =>
-                          setError(String(e)),
-                        );
-                      }}
-                    >
-                      使用临时文件夹{!session.delegationRoot && <Icon name="check" size={14} />}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            {!compactWork && projectControl}
-            {session.kind === 'chat' && (workMode !== 'normal' || (!side && !session.taskId && !session.isChild && !session.managed && !session.parentId)) && (
-              <div className="pi-picker-anchor work-mode-anchor">
-              <button
-                className="pi-compact-button pi-workmode-button pi-active-mode"
-                onClick={() => setPicker((p) => (p === 'work' ? undefined : 'work'))}
-                aria-expanded={picker==='work'}
-                aria-label="工作模式"
-                title={'工作模式 · ' + workModeNames[workMode]}
-              >
-                <Icon name={workMode === 'goal' ? 'goal' : 'plan'} size={15} />
-                <span>{workModeNames[workMode]}</span>
-              </button>
-              {picker==='work' && <div className="pi-popover pi-compose-popover pi-workmode-popover">{modeOptions()}</div>}
-              </div>
-            )}
             {delegateSelected && canDelegate && (
               <button
                 className="pi-compact-button pi-delegate-button"
@@ -2251,8 +2353,10 @@ export function Composer({
           </div>
           <div className="pi-composer-right">
             {!isManagedSession(session) && (
-              <div className="pi-picker-anchor">
+              <div className="pi-picker-anchor pi-permission-anchor">
                 <button
+                  aria-label={permissionNames[session.permission]}
+                  aria-expanded={picker === 'permission'}
                   className="pi-compact-button pi-permission-button"
                   onClick={() => setPicker((p) => (p === 'permission' ? undefined : 'permission'))}
                   title={permissionNames[session.permission]}
@@ -2274,42 +2378,54 @@ export function Composer({
                 )}
               </div>
             )}
-            {compactWork ? (
-              <button type="button" className="pi-compact-button work-options" aria-label="更多输入选项" aria-expanded={extraTools}
-                title={workCall?"语音通话、切换模型、选择项目或截图":"切换模型、选择项目或截图"} onClick={() => { setPicker(undefined); setExtraTools(!extraTools); }}>更多</button>
-            ) : modelControl}
-            {busy && (
-              <div className="pi-picker-anchor">
+            {prefs.showContext && <ContextUsage key={'usage-' + session.id} view={view} />}
+            {modelControl}
+            <CaptureButton key={'capture-' + session.id} onOpen={() => setPicker(undefined)}
+              onCapture={startCapture} disabled={!!processing || submitting || !!review} />
+            {workCall && !review && !workCall.call && !workCall.consent && (
+              <div className="pi-picker-anchor pi-voice-anchor">
                 <button
-                  className={ordinaryCommands && !side ? 'pi-compact-button work-steer-mode' : 'pi-icon-button'}
-                  title="运行中发送方式"
-                  aria-label="运行选项"
-                  aria-expanded={picker === 'mode'}
-                  onClick={() => setPicker((p) => (p === 'mode' ? undefined : 'mode'))}
+                  type="button"
+                  className="pi-icon-button wf-voice-start"
+                  aria-label={busy ? '语音' : '语音通话'}
+                  title={busy ? '持续通话或口述一次调整' : '语音通话'}
+                  aria-expanded={busy ? picker === 'voice' : undefined}
+                  disabled={!voiceAvailable}
+                  onClick={() => {
+                    if (busy) setPicker(previous => previous === 'voice' ? undefined : 'voice');
+                    else {
+                      setPicker(undefined);
+                      workCall.ask('conversation');
+                    }
+                  }}
                 >
-                  <Icon name="rounds" size={17} />
-                  {ordinaryCommands && !side && <span>{settings.defaultMode === 'steer' ? '现在调整' : '下一轮'}</span>}
+                  <VoiceMic />
                 </button>
-                {picker === 'mode' && (
-                  <div className="pi-popover pi-compose-popover right">
-                    {hasContent && (
-                      <button type="button" onClick={stopCurrent}>停止当前执行，保留草稿</button>
-                    )}
-                    {voiceAvailable && <button onClick={()=>{
-                      setPicker(undefined);workCall.ask('steer');
-                    }}>口述一次调整</button>}
-                    <div className="pi-picker-title">运行中发送方式</div>
-                    {(['steer', 'followUp'] as const).map((m) => (
-                      <button key={m} onClick={() => void selectMode(m)}>
-                        {modeName(m)}
-                        {settings.defaultMode === m && <Icon name="check" size={14} />}
-                      </button>
-                    ))}
+                {busy && picker === 'voice' && voiceAvailable && (
+                  <div className="pi-popover pi-compose-popover pi-workmode-popover right pi-voice-options">
+                    <div className="pi-picker-title">语音</div>
+                    <button type="button" aria-label="持续通话" aria-description="随时提问，切换会话会挂断" onClick={() => {
+                      setPicker(undefined);
+                      workCall.ask('conversation');
+                    }}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                        <path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 9v6"/>
+                      </svg>
+                      <span><strong>持续通话</strong><small>随时提问，切换会话会挂断</small></span>
+                    </button>
+                    <button type="button" aria-label="口述一次调整" aria-description="只录一句，确认后才会发送" onClick={() => {
+                      setPicker(undefined);
+                      workCall.ask('steer');
+                    }}>
+                      <VoiceMic />
+                      <span><strong>口述一次调整</strong><small>只录一句，确认后才会发送</small></span>
+                    </button>
                   </div>
                 )}
               </div>
             )}
-            {session.kind === 'assistant' && !session.archived && !personalCall?.active && (
+            {session.kind === 'assistant' && !session.archived && !personalCall?.active && !personalCall?.notice && (
               <DoroVoice
                 key={'voice-' + session.id}
                 ownerId={session.id}
@@ -2330,7 +2446,7 @@ export function Composer({
               />
             )}
             {personalCall&&<VoiceButton call={personalCall} disabled={!!processing||submitting||!!queueEditing||dictating}/>}
-            {showStop ? (
+            {!review && (showStop ? (
               <button
                 type="button"
                 key={pause?.ticket ?? 'stop'}
@@ -2350,11 +2466,10 @@ export function Composer({
                 type="button"
                 key="send"
                 className="pi-send-button"
-                title={review ? '发送本次调整 · ' + keyLabel : busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
+                title={workQuestions.following ? "发送 · 下一轮 · " + keyLabel : busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
                 aria-label="发送"
                 disabled={
-                  review ? !hasContent || workCall?.posting || submitting || !!processing || currentProfile?.unlocking :
-                  replyMode === 'unavailable' || dictating || submitting ||
+                  links.blocked || answering || replyMode === 'unavailable' || dictating || submitting ||
                   !!processing ||
                   needsVision ||
                   currentProfile?.unlocking ||
@@ -2362,7 +2477,7 @@ export function Composer({
                   !!restoredAttachments.length ||
                   !hasContent
                 }
-                onClick={() => review ? confirmVoice() : void send()}
+                onClick={() => void send()}
               >
                 <svg
                   width="18"
@@ -2378,7 +2493,7 @@ export function Composer({
                   <path d="M12 19V5m-7 7 7-7 7 7" />
                 </svg>
               </button>
-            )}
+            ))}
           </div>
         </div>
       </section>
@@ -2387,8 +2502,8 @@ export function Composer({
           <span role="status">正在暂停「{pauseRequest?.title}」…</span>
         ) : personalMain && !busy && !hasContent && pauseReceipt?.pausedByOwner && pauseReceipt.status === 'stopped' ? (
           <span role="status">「{pauseRequest?.title}」已暂停</span>
-        ) : currentProfile?.locked ? (
-          <span>{currentProfile.unlocking ? '等待系统解锁' : '模型未解锁'}</span>
+        ) : currentProfile?.unlocking ? (
+          <span>等待系统解锁</span>
         ) : tracking ? (
           <span className="pi-tracking" role="status">
             <button
@@ -2411,21 +2526,22 @@ export function Composer({
             <span className="pi-status-dot is-running" />
             助理仍在处理
           </span>
-        ) : !personalMain || session.status !== 'idle' || session.quota ? (
-          <SessionStatus view={view} />
-        ) : null}
-        {compactWork && !personalMain && <WorkUsage key={JSON.stringify([session.id,session.workspace])} view={view} showUsage={prefs.showUsage} showContext={prefs.showContext}/>}
-        {!personalMain && !compactWork && (
+        ) : stopped || (!busy && !!view.unresolved?.length) ? null
+          : (!personalMain && !usageRow) || session.status !== 'idle' || session.quota ? (
+            <SessionStatus view={view} />
+          ) : null}
+        {usageRow && prefs.showUsage && <WorkUsage key={JSON.stringify([session.id,session.workspace])} view={view} />}
+        {!personalMain && !usageRow && (
           <>
-            <MetricsInline view={view} showUsage={prefs.showUsage} showContext={prefs.showContext} />
+            <MetricsInline view={view} showUsage={prefs.showUsage} showContext={false} />
             <span className="pi-footer-shortcut">
               {session.kind === 'assistant' && !session.archived && '按住 ⌥ 空格录音 · '}
               {busy
-                ? keyLabel + ' 发送 · ⌥ ' + keyLabel +
+                ? keyLabel + ' 发送 · ' + enterChords[keys.alternate] +
                   (settings.defaultMode === 'steer' ? ' 排到下一轮' : ' 本轮优先')
                 : keyLabel +
                   ' 发送 · ' +
-                  (settings.desktop?.sendKey === 'modEnter' ? 'Enter' : 'Shift Enter') +
+                  enterChords[keys.newline] +
                   ' 换行'}
             </span>
           </>

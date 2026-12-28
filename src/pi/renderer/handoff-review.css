@@ -1,0 +1,30 @@
+.pi-assistant-work .pi-ho-review { --verified: color-mix(in srgb, #169573 70%, var(--pi-ink)); width: min(100%, 820px); }
+.pi-ho-review :is(p, strong, small, span) { min-width: 0; overflow-wrap: anywhere; }
+.pi-ho-review h2 { margin: 28px 0 10px; }
+.pi-ho-review small { color: var(--pi-secondary); font-size: .9rem; font-weight: 400; }
+.pi-ho-review h2 small { margin-left: 10px; }
+.pi-ho-verdict { margin: 17px 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 12px; line-height: 1.55; }
+.pi-ho-verdict b, .pi-ho-review .pi-ho-thread, .pi-ho-review button small { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pi-ho-verdict b, .pi-ho-review [data-choice=adopted] { color: var(--verified); }
+.pi-ho-verdict strong { flex: 1 1 13rem; }
+.pi-ho-verdict details { color: var(--pi-secondary); margin-left: auto; }
+.pi-ho-verdict details[open] { flex-basis: 100%; }
+.pi-ho-verdict summary { cursor: pointer; font-size: .92rem; }
+.pi-ho-verdict p { white-space: pre-wrap; padding: 12px; background: var(--pi-surface); border-radius: 8px; color: var(--pi-ink); }
+.pi-ho-review > button {
+  display: grid; width: 100%; align-items: start; gap: 12px;
+  padding: 18px 11px; text-align: left; grid-template-columns: auto minmax(0,1fr) auto;
+  border-top: 1px solid var(--pi-line); color: var(--pi-ink); line-height: 1.55;
+}
+.pi-ho-review > button:last-child { border-bottom: 1px solid var(--pi-line); }
+.pi-ho-review > button:hover { background: var(--pi-accent-hover); }
+.pi-ho-review > button > svg { margin-top: .2em; }
+.pi-ho-review [data-choice] { display: inline-block; border-left: 1px solid var(--pi-line); padding-left: 11px; margin-left: 11px; font-size: .93rem; }
+.pi-ho-review [data-choice=superseded] { color: color-mix(in srgb, #b67528 73%, var(--pi-ink)); }
+.pi-ho-summary { display: block; margin: 7px 0; white-space: pre-wrap; }
+.pi-ho-review button small { display: flex; margin-top: 6px; }
+.pi-ho-thread { color: var(--pi-secondary); align-self: center; font-size: .94rem; }
+@container assistant-work (max-width: 560px) {
+  .pi-ho-review > button { grid-template-columns: auto minmax(0,1fr); gap: 8px; }
+  .pi-ho-thread { grid-column: 2; }
+}
