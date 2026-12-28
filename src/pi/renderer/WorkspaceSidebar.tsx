@@ -42,6 +42,10 @@ import {
   type SessionDrop,
   SessionPointer,
 } from './session-drag';
+import {
+  insertionSide, moveSessionRow, orderedSessionRows, readSessionOrders, sessionOrderKey,
+  type RowList, type SessionOrders, type Side,
+} from './session-order';
 import './session-drag.css';
 import './workspace-sidebar.css';
 import './assistant-work-project.css';
@@ -308,9 +312,18 @@ export function WorkspaceSidebar({
   const assigned = (session: Session) => !!matterOf(session) || projectExecutions.has(session.id);
   // Project and section membership stay intact. Apply filters before lifting
   // ordinary Work rows so hidden or archived sessions cannot leak into the pins.
-  const pinned = mode === 'work' && browsing
+  const [rowOrders, setRowOrders] = useState<SessionOrders>(() => {
+    try { return readSessionOrders(localStorage.getItem(sessionOrderKey)); }
+    catch { return new Map(); }
+  });
+  const rowLists = new Map<string, RowList>();
+  const byOrder = (rows: Session[], key: string) =>
+    orderedSessionRows(rows, key, rowOrders, s => canDragSession(s, assigned(s)), rowLists);
+  const pinRows = mode === 'work' && browsing
     ? sessions.filter(session => session.pinned && canDragSession(session, assigned(session))) : [];
+  const pinned = byOrder(pinRows, 'pinned');
   const pinnedIds = new Set(pinned.map(session => session.id));
+  const flatRows = flat ? byOrder(sessions.filter(row => !pinnedIds.has(row.id)), 'flat') : [];
   const children = new Map<string, Session[]>();
   const projects = new Map<string, Session[]>();
   const recent = new Map<string, number>();
@@ -381,19 +394,22 @@ export function WorkspaceSidebar({
       sectionSessions.set(id, list);
       return false;
     });
+    const rows = flat ? remaining : byOrder(remaining, 'project:' + workspace);
     const id = projectSectionOf(workspace);
     if (id) {
       const list = sectionProjects.get(id) || [];
-      list.push([workspace, remaining]);
+      list.push([workspace, rows]);
       sectionProjects.set(id, list);
-    } else plainProjects.push([workspace, remaining]);
+    } else plainProjects.push([workspace, rows]);
   }
   // Direct members may come from different projects. Pin order is per visible list.
-  for (const list of sectionSessions.values()) list.sort(byPinAndRecency);
+  if (!flat) for (const [id, list] of sectionSessions)
+    sectionSessions.set(id, byOrder(list.sort(byPinAndRecency), 'section:' + id));
 
   const hasSource = (drag: SessionDrag) => {
     const live = visible.get(drag.id);
-    return mode === 'work' && !!live && !transferring.has(live.id) && canDragSession(live, assigned(live)) &&
+    return mode === 'work' && !!live && rowLists.get(live.id)?.key === drag.list &&
+      !transferring.has(live.id) && canDragSession(live, assigned(live)) &&
       live.workspace === drag.workspace && live.pinned === drag.pinned && live.permission === drag.permission &&
       live.previousWorkspace === drag.previousWorkspace && org.sessionSection[live.id] === drag.section;
   };
@@ -446,8 +462,18 @@ export function WorkspaceSidebar({
   function dragSource(session: Session): SessionDrag {
     return {
       id: session.id, workspace: session.workspace, pinned: session.pinned, permission: session.permission,
-      previousWorkspace: session.previousWorkspace, section: sessionSectionOf(session),
+      previousWorkspace: session.previousWorkspace, section: sessionSectionOf(session), list: rowLists.get(session.id)?.key,
     };
+  }
+
+  function reorderRow(session: Session, anchor: string, side: Side) {
+    const list = rowLists.get(session.id);
+    if (!list || rowLists.get(anchor) !== list || !hasSource(dragSource(session)) || transferring.has(anchor)) return;
+    const next = moveSessionRow(rowOrders, list, session.id, anchor, side);
+    if (next === rowOrders) return;
+    setRowOrders(next);
+    try { localStorage.setItem(sessionOrderKey, JSON.stringify([...next])); }
+    catch { setNotice('会话顺序仅在本次窗口生效，本机存储未能保存。'); }
   }
 
   function beginMove(event: PointerEvent<HTMLButtonElement>, session: Session) {
@@ -482,6 +508,18 @@ export function WorkspaceSidebar({
     if (!heading || !list || !sidebar || !element || !sidebar.contains(element) ||
       element.closest('dialog,.pi-popover,[aria-modal=true]') || !hasSource(drag)) return;
     const active = visible.get(drag.id)!;
+    const row = element.closest<HTMLElement>('.pi-session-row[data-session-id]');
+    const anchor = row?.dataset.sessionId;
+    const listRows = rowLists.get(drag.id);
+    if (row && anchor && listRows && rowLists.get(anchor) === listRows) {
+      if (anchor === drag.id || transferring.has(anchor)) return;
+      const rect = row.getBoundingClientRect();
+      const side = insertionSide(listRows, drag.id, anchor, y, rect.top, rect.height);
+      return {
+        action: { type: 'order', anchor, side } as const,
+        session: active, key: 'row:' + side + ':' + anchor,
+      };
+    }
     const node = element.closest('[data-session-drop]');
     const target = node ? zones.current.get(node) :
       inPinArea(x, y, sidebar.getBoundingClientRect(), heading.getBoundingClientRect().top,
@@ -495,7 +533,11 @@ export function WorkspaceSidebar({
   function movePointer(event: PointerEvent<HTMLButtonElement>) {
     const current = pointer.current;
     if (!current || current.pointer !== event.pointerId) return;
-    if (!(event.buttons & 1)) return endMove();
+    if (!(event.buttons & 1)) {
+      current.limitToRows();
+      setDropKey(undefined);
+      return;
+    }
     if (current.active) {
       const list = projectHeading.current?.parentElement;
       const box = list?.getBoundingClientRect();
@@ -541,6 +583,11 @@ export function WorkspaceSidebar({
     if (!outcome || !hit || event.button !== 0) return;
     event.preventDefault();
     const { action, session } = hit;
+    if (action.type === 'order') {
+      suppressClick.current = session.id;
+      reorderRow(session, action.anchor, action.side);
+      return;
+    }
     if (outcome === 'confirm-project') {
       if (action.type !== 'moveProject') return;
       suppressClick.current = session.id;
@@ -765,7 +812,9 @@ export function WorkspaceSidebar({
             ? '继续已暂停'
             : '';
     return (
-      <li className="pi-session-node" key={session.id} data-moving={moving?.id === session.id || transferringRow || undefined}>
+      <li className="pi-session-node" key={session.id} data-moving={moving?.id === session.id || transferringRow || undefined}
+        data-insert={eligible && dropKey === 'row:before:' + session.id ? 'before' :
+          eligible && dropKey === 'row:after:' + session.id ? 'after' : undefined}>
         <div
           className={'pi-session-row' + (selectedId === session.id ? ' is-active' : '')}
           data-session-id={session.id}
@@ -779,7 +828,26 @@ export function WorkspaceSidebar({
             data-session-drag={draggable || undefined}
             draggable={false}
             aria-busy={transferringRow || undefined}
-            aria-description={draggable ? '拖到本地项目上方置顶，或拖入分区和可用项目。会话菜单可取消置顶。' : undefined}
+            aria-description={draggable ? '拖动或按 Option 加上下箭头调整顺序。拖到本地项目上方置顶，或拖入分区和可用项目。' : undefined}
+            aria-keyshortcuts={draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+            onKeyDown={event => {
+              if (!draggable || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+                event.nativeEvent.isComposing || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              const ids = rowLists.get(session.id)?.ids;
+              const up = event.key === 'ArrowUp';
+              const anchor = ids?.[ids.indexOf(session.id) + (up ? -1 : 1)];
+              if (!anchor) return;
+              const button = event.currentTarget;
+              reorderRow(session, anchor, up ? 'before' : 'after');
+              requestAnimationFrame(() => {
+                if (button.isConnected && (document.activeElement === document.body || document.activeElement === button)) {
+                  button.focus({ preventScroll: true });
+                  button.scrollIntoView({ block: 'nearest' });
+                }
+              });
+            }}
             onDragStart={event => event.preventDefault()}
             onPointerDown={event => beginMove(event, session)}
             onPointerMove={movePointer}
@@ -1310,7 +1378,7 @@ export function WorkspaceSidebar({
           </p>
         )}
         {flat ? (
-          <ul className="pi-session-list pi-flat-session-list">{sessions.filter(s => !pinnedIds.has(s.id)).map(renderRow)}</ul>
+          <ul className="pi-session-list pi-flat-session-list">{flatRows.map(renderRow)}</ul>
         ) : (
           <>
             {org.sections.map((section) => {

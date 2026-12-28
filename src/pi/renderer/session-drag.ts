@@ -2,7 +2,7 @@ import type { Session } from '../shared';
 import { organize, type Organization } from './sidebar-organization';
 
 export type SessionDrag = Pick<Session, 'id' | 'workspace' | 'pinned' | 'permission' | 'previousWorkspace'> &
-  { section?: string };
+  { section?: string; list?: string };
 export type SessionDrop = { kind: 'pin' | 'home' | 'create' } | { kind: 'section'; id: string } |
   { kind: 'project'; workspace: string };
 type ProjectScope = { destinations: ReadonlySet<string>; scheduled: boolean };
@@ -87,6 +87,7 @@ export function byPinAndRecency(a: Session, b: Session) {
 export class SessionPointer {
   active = false;
   private ended = false;
+  private localOnly = false;
   private over?: string;
 
   constructor(readonly pointer: number, readonly source: SessionDrag, readonly selection: string | undefined,
@@ -100,10 +101,21 @@ export class SessionPointer {
     return true;
   }
 
+  // A move may report no pressed buttons just before pointerup. At that
+  // point allow only local ordering, never a project move, grouping or pin.
+  limitToRows() {
+    this.localOnly = true;
+    this.over = undefined;
+  }
+
   release(pointer: number, selection: string | undefined, key?: string, x = this.x, y = this.y) {
     if (this.ended || pointer !== this.pointer) return false;
     this.ended = true;
     if (this.selection !== selection || !key) return false;
+    // A same-list insertion has no host side effect. Revalidate the actual
+    // release row even if the OS coalesced the intermediate movement samples.
+    if (key.startsWith('row:')) return Math.hypot(x - this.x, y - this.y) >= 6;
+    if (this.localOnly) return false;
     if (this.active && key === this.over) return true;
     // A fast move can end inside another project before the next move event.
     // Such a release may request confirmation, never a grant or a direct move.

@@ -163,3 +163,18 @@
   padding: 12px 0 16px;
   background: var(--pi-paper);
 }
+
+/* An insertion mark must not move the hit rectangles while dragging. */
+.pi-sidebar .pi-session-node[data-insert] > .pi-session-row::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  inset-inline: 2px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--pi-brand);
+  box-shadow: 0 0 0 1px var(--pi-sidebar);
+}
+.pi-sidebar .pi-session-node[data-insert='before'] > .pi-session-row::after { top: -2px }
+.pi-sidebar .pi-session-node[data-insert='after'] > .pi-session-row::after { bottom: -2px }

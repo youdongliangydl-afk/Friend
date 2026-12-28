@@ -11,6 +11,7 @@ import type { Session, Settings, Snapshot, View } from '../src/pi/shared';
 import {
   byPinAndRecency, canDragSession, finishProjectMove, inPinArea, previousProjectName, projectDestinations, sessionDrop, SessionPointer,
 } from '../src/pi/renderer/session-drag';
+import { sessionOrderKey } from '../src/pi/renderer/session-order';
 import { sidebarKey } from '../src/pi/renderer/sidebar-view';
 import { readOrganization, organize, organizationKey } from '../src/pi/renderer/sidebar-organization';
 import { sideHistory } from '../src/pi/renderer/side-history';
@@ -333,6 +334,14 @@ test('Work lifts only filtered visible pins across projects, preserving the orig
   assert.doesNotMatch(render(rows), /置顶会话|行程安排/);
   prefs.delete(sidebarKey);
   assert.doesNotMatch(render(rows, 'personal'), /置顶会话|行程安排/);
+  const side = { ...chat, id: 'side', parentId: chat.id, title: '侧边会话', updated: 10 };
+  prefs.set(sessionOrderKey, JSON.stringify([['project', ['ordinary', 'side']], ['pinned', ['temporary', 'second', 'first']]]));
+  const restored = render([...rows, side]);
+  assert.match(restored, /临时笔记.*其他项目.*行程安排/);
+  assert.match(restored, /普通会话.*侧边会话/);
+  assert.match(restored, /aria-keyshortcuts="Alt\+ArrowUp Alt\+ArrowDown"/);
+  assert.doesNotMatch(restored, /私有记录|旧会话/);
+  prefs.delete(sessionOrderKey);
   const unpinned = render([chat, ordinary]);
   assert.doesNotMatch(unpinned, /置顶会话/);
   assert.match(unpinned, /data-section-id="review".*?pi-section-sessions.*?data-session-id="first"/);
