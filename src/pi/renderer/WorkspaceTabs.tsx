@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Session, View } from '../shared';
 import { homeId, workspaceViews, tabTitle, workTab, type Deck, type WorkspaceTab } from './workspace-tabs';
-import { recentWorkTabs } from './work-recent-tabs';
-import './work-recent-tabs.css';
 import { Icon } from '../../renderer/Icons';
 import { changeTurns } from './workbench-diff-model';
 export function WorkspaceTabs({
@@ -31,14 +29,6 @@ export function WorkspaceTabs({
   const bar = useRef<HTMLDivElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState('');
-  const [list, setList] = useState<'recent' | 'all' | 'manage'>('recent');
-  useEffect(() => {
-    if (!compact) return;
-    const menu = bar.current?.closest('.work-popup');
-    const reset = () => { if (!menu?.matches(':popover-open')) setList('recent'); };
-    menu?.addEventListener('toggle', reset);
-    return () => menu?.removeEventListener('toggle', reset);
-  }, [compact]);
   const dragged = useRef('');
   const fileMenu = useRef<HTMLDivElement>(null);
   const fileTrigger = useRef<HTMLButtonElement | null>(null);
@@ -79,11 +69,11 @@ export function WorkspaceTabs({
     };
   }, []);
   useLayoutEffect(() => {
-    if (compact && list === 'manage' && document.activeElement === document.body)
+    if (compact && document.activeElement === document.body)
       bar.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
     const el = bar.current?.querySelector('[aria-current="page"]');
     el?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [active, deck.tabs, list, compact]);
+  }, [active, deck.tabs, compact]);
   if (!deck.tabs.length) return null;
   function nameOfTab(tab: WorkspaceTab) {
     if (tab.selection?.tab === 'plan') {
@@ -98,19 +88,10 @@ export function WorkspaceTabs({
       changeTurns(views[tab.sessionId]?.messages ?? []).find((turn) => turn.id === tab.selection?.turnId);
     return tabTitle(tab, sessions.find((s) => s.id === tab.sessionId)?.title, turn ? turn.number : undefined);
   }
-  const recent = compact && list === 'recent';
-  const tabs = recent ? recentWorkTabs(deck, nameOfTab) : [workTab(owner), ...deck.tabs];
   return (
-    <div className="friend-tabs-head" data-wr-list={compact ? list : undefined}>
-      {compact && <div className="wr-tabs-heading">
-        <strong>{recent ? '最近的标签' : list === 'all' ? '全部标签' : '管理标签'}</strong>
-        <button data-keep-open onClick={() => setList(recent ? 'all' : 'recent')}>
-          {recent ? '查看全部' : '返回最近'}
-        </button>
-      </div>}
-      {recent && !tabs.length && <span className="wr-tab-empty">暂无其他标签</span>}
+    <div className="friend-tabs-head">
       <nav aria-label="已打开的工作台标签" className="friend-tabs" ref={bar}>
-        {tabs.map((t) => {
+        {[workTab(owner), ...deck.tabs].map((t) => {
           const name = nameOfTab(t);
           const full = t.selection?.path || t.selection?.url || t.selection?.previewPath || name;
           const revision = t.selection?.messageId;
@@ -127,7 +108,7 @@ export function WorkspaceTabs({
           return (
             <div
               key={t.id}
-              draggable={!recent && t.id !== homeId}
+              draggable={t.id !== homeId}
               onDragStart={(e) => {
                 dragged.current = t.id;
                 e.dataTransfer.effectAllowed = 'move';
@@ -201,13 +182,13 @@ export function WorkspaceTabs({
                 )}
                 {t.selection?.path && duplicate && <small>{tag}</small>}
               </button>
-              {compact && list === 'manage' && t.selection?.path && (
+              {compact && t.selection?.path && (
                 <button type="button" data-keep-open aria-label={(t.pinned ? '取消固定 ' : '固定 ') + name}
                   aria-pressed={!!t.pinned} onClick={() => pin(t.id)}>
                   <Icon name="pin" size={14} />
                 </button>
               )}
-              {t.id !== homeId && (!compact || list === 'manage') && (
+              {t.id !== homeId && (
                 <button
                   data-tab-close
                   aria-label={'关闭标签 ' + name}
@@ -221,10 +202,6 @@ export function WorkspaceTabs({
           );
         })}
       </nav>
-      {compact && list !== 'manage' && <button className="wr-manage-tabs" data-keep-open onClick={() => setList('manage')}>
-        管理标签 <Icon name="forward" size={15} />
-      </button>}
-      {compact && list === 'manage' && <small className="wr-tab-empty">拖动标签可排序，可固定文件或关闭标签。</small>}
       <div ref={fileMenu} popover="manual" id="friend-file-tab-menu" role="menu" aria-label="文件标签操作">
         <button
           role="menuitem"

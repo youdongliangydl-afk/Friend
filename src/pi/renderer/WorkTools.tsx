@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
 import { checkAfterEdit, checkEvidence, retest, workChecks } from './work-issue-model';
@@ -6,6 +6,7 @@ import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
 import { WorkMenu } from './WorkMenu';
+import './work-tab-manager.css';
 export type WorkTool = 'files' | 'changes' | 'render' | 'checks';
 const tabs = [
   ['files', 'folder', '文件'],
@@ -82,9 +83,33 @@ export function WorkTools({
             <Icon name="file" size={16} />
             交付
           </button>
-          {children}
+          <TabManager>{children}</TabManager>
         </WorkMenu>
       </nav>
+    </div>
+  );
+}
+
+// Keep the open-tab controls out of the tools menu until explicitly requested.
+function TabManager({ children }: { children: ReactNode }) {
+  const [expanded, expand] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const menu = toggle.current?.closest('.work-popup');
+    const reset = () => { if (!menu?.matches(':popover-open')) expand(false); };
+    menu?.addEventListener('toggle', reset);
+    return () => menu?.removeEventListener('toggle', reset);
+  }, []);
+  return (
+    <div className="wr-tab-manager">
+      <button type="button" ref={toggle} className="wr-manage-tabs" data-keep-open
+        aria-expanded={expanded} onClick={() => expand(open => !open)}>
+        管理标签 <Icon name="forward" size={15} />
+      </button>
+      {expanded && <>
+        {children}
+        <small>拖动标签可排序，可固定文件或关闭标签。</small>
+      </>}
     </div>
   );
 }

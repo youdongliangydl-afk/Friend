@@ -8,8 +8,7 @@ import { displayMessage } from '../src/pi/engine-history';
 import type { Message, Session, View } from '../src/pi/shared';
 import { checkAfterEdit, checkedSnapshot, checkEvidence, pendingCheck, retest, workChecks } from '../src/pi/renderer/work-issue-model';
 import { ordinaryWorkDisplay, workProject } from '../src/pi/renderer/work-preview-model';
-import { recentWorkTabs } from '../src/pi/renderer/work-recent-tabs';
-import { emptyDeck, tabTitle, visitTab, workTab } from '../src/pi/renderer/workspace-tabs';
+import { emptyDeck, visitTab, workTab } from '../src/pi/renderer/workspace-tabs';
 import { changeTurns, compareSnapshot, diffRows } from '../src/pi/renderer/workbench-diff-model';
 
 const style = registerHooks({
@@ -20,7 +19,7 @@ const style = registerHooks({
 const { WorkIssuePanel } = await import('../src/pi/renderer/WorkIssuePanel');
 const { WorkActivity, activityPairs } = await import('../src/pi/renderer/WorkActivity');
 const { ReviewPause } = await import('../src/pi/renderer/WorkCheckParts');
-const { WorkReview } = await import('../src/pi/renderer/WorkTools');
+const { WorkReview, WorkTools } = await import('../src/pi/renderer/WorkTools');
 const { Workbench } = await import('../src/pi/renderer/Workbench');
 const { WorkspaceTabs } = await import('../src/pi/renderer/WorkspaceTabs');
 const { WorkbenchDiff } = await import('../src/pi/renderer/WorkbenchDiff');
@@ -188,12 +187,7 @@ test('changes distinguish file count and edit count, folding older versions with
   assert.match(html,/第 2 轮 · 第 2 次修改.*展开变更 ui\/cards.html.*第 1 轮 · 第 1 次修改/s);
 });
 
-test('recent tabs follow visits, skip duplicate labels and tools and stop at three', () => {
-  const tabs = [workTab('w',{tab:'changes'}),workTab('w',{tab:'files',path:'a/n.txt'}),
-    workTab('w',{tab:'checks'}),workTab('w',{tab:'files',path:'b/n.txt'}),
-    workTab('w',{tab:'render'}),workTab('w',{tab:'browser'}),workTab('w',{tab:'activity'}),workTab('w',{tab:'delivery'})];
-  const deck = tabs.reduce((state, tab)=>visitTab(state,tab),emptyDeck);
-  assert.deepEqual(recentWorkTabs(deck, t=>tabTitle(t)), [tabs[4],tabs[3],tabs[2]]);
+test('preview options use a keyboard-accessible app selection list', () => {
   const html = render(h(WorkMenu,{name:'预览方式',label:'适应宽度',choice:true,children:'options'}));
   assert.match(html,/aria-haspopup="listbox".*role="listbox"/s);
 });
@@ -224,15 +218,35 @@ test('the progress panel places both actual runs together and keeps explicit fil
   assert.doesNotMatch(file, /margin: 28px/);
 });
 
-test('recent menu contains at most three unique jumps and a separate management path', () => {
+test('the tools menu exposes only fixed actions and the collapsed manager regardless of visit history', () => {
   const tabs = [workTab('work',{tab:'files',path:'one.txt'}), workTab('work',{tab:'activity'}),
     workTab('work',{tab:'render'}), workTab('work',{tab:'checks'}), workTab('work',{tab:'changes'})];
   const deck = tabs.reduce((d,t) => visitTab(d,t), emptyDeck);
-  const html = render(h(WorkspaceTabs, {compact:true, owner:session.id, deck, active:tabs[3].id,
+  const menu = (history: string[]) => render(h(WorkTools, {
+    active:true, view:scenario, open:noop, terminal:false, toggleTerminal:noop, extra:noop,
+    children:h(WorkspaceTabs,{compact:true, owner:session.id, deck:{...deck,history}, active:tabs[3].id,
+      sessions:[session], views:{work:scenario}, visit:noop, close:noop, move:noop, pin:noop}),
+  }));
+  const html = menu(deck.history);
+  assert.equal(menu([...deck.history].reverse()),html);
+  assert.match(html,/会话终端.*网页.*进度.*交付.*aria-expanded="false"[^>]*>管理标签/s);
+  assert.doesNotMatch(html,/最近的标签|最近打开的标签|查看全部|返回最近|切换到|关闭标签|one.txt/);
+});
+
+test('management retains switching, pinning, closing and manual order, including same-name files', () => {
+  const tabs = [workTab('work',{tab:'files',path:'a/n.txt'}), workTab('work',{tab:'activity'}),
+    workTab('work',{tab:'files',path:'b/n.txt'}), workTab('work',{tab:'checks'}), workTab('work',{tab:'render'})];
+  const deck = tabs.reduce((d,t) => visitTab(d,t), emptyDeck);
+  const pinned = {...deck, tabs:deck.tabs.map((t,i) => i === 0 ? {...t,pinned:true} : t)};
+  const markup = (compact:boolean) => render(h(WorkspaceTabs, {compact, owner:session.id, deck:pinned, active:tabs[3].id,
     sessions:[session], views:{work:scenario}, visit:noop, close:noop, move:noop, pin:noop}));
-  assert.equal((html.match(/aria-label="切换到/g) ?? []).length, 3);
-  assert.match(html,/最近的标签.*查看全部.*变更.*检查.*预览.*管理标签/s);
-  assert.doesNotMatch(html,/切换到进度|切换到one.txt|关闭标签/);
+  const html = markup(true);
+  assert.equal((html.match(/aria-label="切换到/g) ?? []).length,tabs.length + 1);
+  assert.equal((html.match(/aria-label="关闭标签 /g) ?? []).length,tabs.length);
+  assert.match(html,/a\/n.txt.*取消固定 n.txt.*切换到进度.*b\/n.txt.*aria-label="固定 n.txt".*切换到检查.*切换到预览/s);
+  assert.equal((html.match(/draggable="true"/g) ?? []).length,tabs.length);
+  assert.doesNotMatch(html,/最近的标签|查看全部|返回最近/);
+  assert.match(markup(false),/添加标签页/);
 });
 
 test('a stale pointer cannot select the newest run and ambiguous metrics never merge', () => {

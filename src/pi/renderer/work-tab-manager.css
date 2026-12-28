@@ -1,0 +1,22 @@
+.work-popup .wr-tab-manager {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--pi-line);
+}
+.work-popup .wr-manage-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 7px;
+  color: var(--pi-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+.work-popup .wr-manage-tabs[aria-expanded=true] .ui-icon { transform: rotate(90deg); }
+.wr-tab-manager > small { display: block; color: var(--pi-secondary); font-size: 12px; padding: 5px 10px; overflow-wrap: anywhere; }
+.wr-tab-manager .friend-tabs > .chosen > button:first-child { color: var(--pi-brand); }
+.wr-tab-manager .friend-tabs > .chosen > button:first-child::before { content: '✓'; font-weight: 600; }
+.wr-tab-manager .friend-tabs > .chosen > button:first-child > .ui-icon { display: none; }
+.wr-tab-manager .friend-tabs > div > button[aria-pressed=true] { color: var(--pi-brand); background: var(--pi-accent); }
