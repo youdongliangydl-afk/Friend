@@ -30,6 +30,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { PiHost, textError } from './host';
 import { active, PiCatalog } from './catalog';
+import { assertTransferPair } from './work-transfer-policy';
 import { ExecutionUpgradeBlocked } from './durable-storage';
 import { createPiSettings } from './settings';
 import { searchMessages } from './search';
@@ -695,6 +696,8 @@ async function act(
       // The renderer's view must describe the workspace that is actually recorded.
       if (session.workspace !== from) throw Error('会话项目已变化，请刷新后重试');
       if (a.workspace !== null && typeof a.workspace !== 'string') throw Error('请重新选择项目文件夹。');
+      if (a.retainSource !== undefined && a.retainSource !== true) throw Error('无效的项目移动请求。');
+      const retainSource = a.retainSource === true;
       const fromIdentity = directoryIdentity(from);
       let target: string | undefined;
       let temporary = false;
@@ -703,6 +706,7 @@ async function act(
       let createdIdentity: DirectoryIdentity | undefined;
       const validate = () => {
         const current = host.catalog.get(id);
+        if (retainSource) assertTransferPair(current, a.workspace, host.catalog.sessions.values(), root);
         if (current.workspace !== from || !sameDirectory(from, fromIdentity))
           throw Error('会话项目已变化，请刷新后重试');
         if (
@@ -767,7 +771,11 @@ async function act(
         desktop.previews.delete(id);
         suggestions.clear(id);
         validate();
-        await host.switchProject(id, { workspace: destination, temporary }, validate);
+        await host.switchProject(id, {
+          workspace: destination,
+          temporary,
+          ...(retainSource && { retainSource: true as const }),
+        }, validate);
         draftAttachments.forget(id);
         host.curation?.forget(id);
         keep = true;

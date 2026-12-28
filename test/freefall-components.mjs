@@ -104,8 +104,8 @@ try {
   checks.push('draft preserved and questions not interrupted');
   await see('waiting');
   await btn('查看请求').click();
-  const check = page.getByRole('checkbox',{name:'允许后续类似操作'});
-  assert.ok(await check.isChecked());
+  assert.equal(await page.getByRole('checkbox').count(),0);
+  assert.ok(await btn('允许后续操作').isEnabled());
   assert.equal(await page.locator('.pa-freefall-allow').count(),1);
   assert.doesNotMatch(await page.locator('.pa-freefall').innerText(),/两分钟/);
   await shot('waiting');
@@ -115,10 +115,9 @@ try {
   await btn('回原句核对').click();
   await btn('查看请求').waitFor();
   assert.deepEqual(await calls(),[]);
-  await check.uncheck();
   await btn('仅允许本次').click();
   assert.deepEqual(await calls(),[['freefallAllow',false]]);
-  checks.push('request, focus, original message, unchecked single use');
+  checks.push('request, focus, original message, explicit single use');
   await see('transcribing','active');
   await btn('立即停止').waitFor();
   assert.match(await page.locator('.ff-state').innerText(),/尚未停止/);
@@ -134,10 +133,10 @@ try {
   assert.match(await page.locator('.ff-state').innerText(),/已交还[\s\S]*通话继续/);
   checks.push('partial, stop, stopping, confirmed receipt, call continues');
   await see('muted','confirm',false,'recheck');
-  await btn('查看请求').click();
+  await page.locator('[data-phase=confirm] .ff-call-privacy').scrollIntoViewIfNeeded();
   await btn('单独恢复通话').waitFor();
   await shot('recheck');
-  await btn('确认允许').click();
+  await btn('允许后续操作').click();
   assert.deepEqual(await calls(),[['freefallAllow',true]]);
   await see('listening','active',false,'recheck');
   await btn('撤销授权').click();
@@ -173,7 +172,7 @@ try {
     assert.ok(await lines()>5);
     await btn('收起全文').click();
     assert.equal(await lines(),5);
-    assert.ok(await check.isChecked());
+    assert.ok(await btn('允许后续操作').isEnabled());
     assert.equal(await page.locator('.pa-freefall').evaluate(e=>e.scrollWidth<=e.clientWidth+1),true);
     assert.deepEqual(await calls(),[]);
     await btn('取消').click();

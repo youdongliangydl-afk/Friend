@@ -12,6 +12,7 @@ export type ToolAuthority = {
 };
 
 export type EffectSpec = {
+  previousProject?: true;
   tool: string;
   callId: string;
   target: string;
@@ -64,6 +65,9 @@ export function effectDigest(value: unknown) {
 
 export const localEffects = new Set(['write', 'edit', 'run_shell', 'run_tests', 'mcp_call']);
 
+export const fileEffectTarget = (path: string, previousProject?: true) =>
+  effectDigest([previousProject ? 'previous-file' : 'file', path]);
+
 export function effectSpec(tool: string, callId: string, args: Record<string, unknown>): EffectSpec {
   let input = args;
   let target: unknown = tool;
@@ -74,8 +78,11 @@ export function effectSpec(tool: string, callId: string, args: Record<string, un
           ? args.path
           : normalize(args.path)
         : '';
-    input = { ...args, path };
-    target = ['file', path];
+    const { project, ...fields } = args;
+    const previousProject = project === 'previous' ? true : undefined;
+    input = { ...fields, path, ...(previousProject && { project }) };
+    return { tool, callId, ...(previousProject && { previousProject }),
+      target: fileEffectTarget(path, previousProject), signature: effectDigest([tool, input]) };
   } else if (tool === 'start_job' || tool === 'run_shell') {
     // Changing timeout or foreground/background transport does not change
     // the command being executed.

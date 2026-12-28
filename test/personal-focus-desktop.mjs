@@ -119,7 +119,6 @@ const ready=async()=>{
   await select('Safari','com.apple.Safari','活动日历','private');
   await speak(calendar);
   await grant();
-  await page.getByRole('checkbox',{name:'允许后续类似操作'}).uncheck();
   await btn('仅允许本次').click();
   await phase('private').waitFor();
   await btn('恢复通话').waitFor();
@@ -149,8 +148,8 @@ try {
   const first=await grant();
   const details=await phase('confirm').innerText();
   check('授权前只查本地身份，展示真实动作、窗口、文字和范围',first.voice&&first.title===appMemo[2]&&first.input==='明日备忘'&&
-    details.includes(first.input)&&details.includes(first.bundle)&&details.includes(first.title)&&details.includes('本会话')&&
-    await page.getByRole('checkbox',{name:'允许后续类似操作'}).isChecked()&&!(await snapshot()).freefallSession&&
+    details.includes(first.input)&&await phase('confirm').locator('.ff-target strong').getAttribute('title')===first.bundle&&details.includes(first.title)&&details.includes('本会话')&&
+    await btn('仅允许本次').isEnabled()&&await btn('允许后续操作').isEnabled()&&!(await snapshot()).freefallSession&&
     !(await device()).desk.calls.some(x=>['inspect','foregroundInput'].includes(x)));
   await shot('P01-confirm');
   check('短文本不显示字数或滚动提示',!await page.locator('.ff-length').count());
@@ -161,7 +160,7 @@ try {
   await page.locator('.pv-focus').waitFor({state:'detached'});
   check('从专注回到原请求，不额外读取窗口',(await snapshot()).freefallActivity.token===first.token&&
     !(await device()).desk.calls.includes('inspect'));
-  await btn('确认允许').click();await phase('active').waitFor();
+  await btn('允许后续操作').click();await phase('active').waitFor();
   check('已点按后才允许同窗同类操作，随时可撤销',(await snapshot()).freefallSession?.title===appMemo[2]&&await btn('撤销授权').isVisible());
   await wait(()=>turn.opened,'inspect after consent');await shot('P02-active');
   await partial('我来接手。');await shot('P02-partial');
@@ -235,7 +234,7 @@ try {
     check(scheme+' 新申请从开头显示完整字数，滚动不作为允许条件',typed.token!==priorToken&&initial.start&&
       initial.period===scheme&&initial.scroll===0&&initial.chars===800&&!initial.end&&
       Math.abs(initial.lines-Math.round(initial.lines))<.01&&
-      (await hint.innerText()).includes('800 字')&&await btn('确认允许').isEnabled(),initial);
+      (await hint.innerText()).includes('800 字')&&await btn('允许后续操作').isEnabled(),initial);
     priorToken=typed.token;
     const scroll=page.locator('.pi-manager-chat .pi-chat-scroll').first();
     await scroll.evaluate(e=>{e.scrollTop=0});
@@ -258,7 +257,7 @@ try {
     const end=await bounds();
     await shot('P01-key-end'+suffixName);
     check(scheme+' 键盘到末尾可见真实尾句，未授予权限',end.remaining<=1&&end.end&&!end.start&&
-      (await snapshot()).freefallActivity.phase==='confirm'&&await btn('确认允许').isEnabled(),end);
+      (await snapshot()).freefallActivity.phase==='confirm'&&await btn('允许后续操作').isEnabled(),end);
     await text.press('Home');
     await wait(async()=>(await bounds()).start&&(await hint.innerText()).includes('向下滚动'),'keyboard returns');
     await text.hover();await page.mouse.wheel(0,170);

@@ -1,43 +1,139 @@
-/* Keep scrolled rows from peeking above the sticky heading through the
-   settings scrollport's padding. Only this Mac subpage needs it. */
-.pref-scroll:has(.ff-header) { padding-top:0; }
-.pref-scroll:has(.ff-header) .pref-assistant-tools > nav { margin-top:22px; }
-.doro-mac-settings .ff-header {
-  position:sticky; top:0; z-index:2; flex-flow:row wrap; padding:12px 0; gap:8px 12px;
-  background:var(--pi-paper); border-bottom:1px solid var(--pi-line);
+/* The pause action remains reachable above the nested controls. */
+.pref-scroll:has(.mac-preferences) { padding-top: 0; }
+.pref-scroll:has(.mac-preferences) .pref-assistant-tools > nav { margin-top: 16px; }
+.mac-preferences {
+  --mac-text: light-dark(#136e59, #9ee4ce);
+  --mac-tint: light-dark(#ecf7f3, #183931);
+  --mac-line: color-mix(in srgb, var(--mac-text) 25%, var(--pi-line));
 }
-.ff-header .ff-heading { flex:1 1 210px; min-width:0; }
-.ff-heading > div { display:flex; gap:6px 12px; align-items:center; flex-wrap:wrap; }
-.ff-heading h3 { font-size:17px; }
-.ff-heading .doro-mac-state { padding:3px 9px; background:var(--pi-surface); border-radius:6px; font-size:12px; }
-.ff-header .doro-mac-halt { color:var(--pi-ink); border-color:var(--pi-line); flex:none; min-height:38px; font-size:13px; }
-.ff-header .doro-mac-halt:focus-visible,.ff-system button:focus-visible { outline:2px solid var(--pi-brand); outline-offset:2px; }
-.doro-mac-settings .ff-heading p,.ff-header .ff-resume-note,.doro-mac-settings .ff-system p {
-  color:var(--pi-secondary); margin:5px 0 0; font-size:12px; line-height:1.6;
+.mac-preferences .ff-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  gap: 7px 12px;
+  align-items: start;
+  padding: 16px 18px 12px;
+  margin: 4px 0 0;
+  flex-flow: row wrap;
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-edge);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
 }
-.ff-header .ff-resume-note { flex-basis:100%; border-top:1px solid var(--pi-line); padding-top:7px; }
-.doro-mac-settings .doro-mac-intro { font-size:13px; margin:10px 0 14px; }
-.doro-mac-settings :is(.doro-mac-row,.ff-system) { scroll-margin-top:150px; }
-.doro-mac-settings .ff-system {
-  display:flex; align-items:center; flex-wrap:wrap; gap:9px 14px; padding:15px; margin-bottom:5px;
-  border-radius:12px; background:var(--pi-surface); font-size:13px;
+.mac-preferences .ff-header[data-overview] {
+  background: var(--mac-tint);
+  border-color: transparent;
+  border-radius: 13px;
 }
-.ff-system-copy { flex:1 1 285px; line-height:1.6; }
-.ff-system-copy strong { margin-right:10px; }
-.ff-system-copy span { color:var(--pi-warning); font-size:12px; }
-.ff-system-copy span[data-ready=true] { color:var(--doro-mac-green); }
-.ff-system-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
-.ff-system .pi-button { font-size:12px; gap:6px; background:var(--pi-paper); min-height:34px; }
-.doro-mac-row:has(> svg) { gap:12px; padding:17px 0; }
-.doro-mac-row > svg { flex:none; align-self:flex-start; margin-top:2px; }
-.doro-mac-row > svg + .doro-mac-description { flex:1; }
-.ff-switch { display:flex; align-items:center; gap:10px; flex:none; color:var(--pi-secondary); font-size:12px; }
-@container doro-mac (max-width:560px) {
-  .doro-mac-row:has(.doro-mac-choices) > svg { display:none; }
-  .ff-heading .doro-mac-eyebrow { display:none; }
-  .doro-mac-settings .ff-header { padding-block:8px; }
+.mac-preferences .ff-heading { flex: 1 1 182px; min-width: 0; }
+.ff-heading > div { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; }
+.mac-preferences .ff-heading h3 { font-size: 16px; font-weight: 600; }
+.mac-preferences .ff-header[data-overview] svg { color: var(--mac-text); }
+.mac-preferences .mac-open-settings {
+  color: var(--mac-text);
+  font-size: 14px;
+  padding: 0 4px;
+  min-height: 24px;
 }
-@container doro-mac (max-width:390px) {
-  .ff-switch { flex-direction:column-reverse; gap:4px; }
-  .doro-mac-settings :is(.doro-mac-row,.ff-system) { scroll-margin-top:216px; }
+.mac-preferences .doro-mac-state {
+  padding: 3px 9px;
+  background: var(--pi-surface);
+  border-radius: 7px;
+  font-size: 12px;
+  white-space: normal;
+}
+.mac-preferences .doro-mac-halt {
+  color: var(--pi-ink);
+  border-color: var(--pi-edge);
+  min-height: 38px;
+  padding-inline: 14px;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.mac-preferences .ff-heading p, .mac-preferences .ff-resume-note, .mac-preferences .mac-voice-option p {
+  color: var(--pi-secondary);
+  margin: 10px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.mac-preferences .ff-resume-note { flex-basis: 100%; margin-top: 0; }
+.mac-preferences .mac-computer-options, .mac-preferences .mac-other-options {
+  border: 1px solid var(--pi-edge);
+  border-radius: 16px;
+  padding: 0 18px;
+}
+.mac-preferences .mac-computer-options { border-top: 0; border-radius: 0 0 16px 16px; }
+.mac-preferences .mac-other-options { margin-top: 18px; }
+.mac-preferences .mac-option { border-top: 1px solid var(--pi-line); }
+.mac-preferences .mac-other-options > :first-child { border-top: 0; }
+.mac-option .mac-option-label {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  padding: 12px 2px;
+  min-height: 51px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  gap: 6px 12px;
+  color: var(--mac-text);
+}
+.mac-option-label strong { font-weight: 550; margin-right: auto; color: var(--pi-ink); }
+.mac-option-label [data-warning=true] { color: var(--pi-warning); font-size: 12px; }
+.mac-option-label .mac-option-chevron {
+  display: inline-block;
+  color: var(--pi-secondary);
+  font-size: 21px;
+  line-height: 1;
+}
+.mac-option-label[aria-expanded=true] .mac-option-chevron { transform: rotate(90deg); }
+.mac-preferences .mac-option-body[hidden] { display: none; }
+.mac-preferences .mac-option-body {
+  border-radius: 9px;
+  background: var(--pi-surface);
+  padding: 2px 14px;
+  margin: 0 0 12px;
+}
+.mac-option-body .doro-mac-row { padding: 12px 0; gap: 12px; }
+.mac-option-body .doro-mac-row:first-child { border-top: 0; }
+.mac-preferences .doro-mac-intro { font-size: 13px; margin: 3px 0 14px; }
+.mac-preferences .ff-system-actions-panel, .mac-preferences .mac-voice-option {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px 12px;
+  padding: 14px 2px;
+}
+.mac-preferences .mac-voice-option strong { font-weight: 550; margin-right: 10px; }
+.mac-preferences .mac-voice-option span {
+  font-size: 12px;
+  color: var(--pi-secondary);
+  background: var(--pi-surface);
+  border-radius: 8px;
+  padding: 3px 9px;
+}
+.mac-preferences .mac-voice-option p { margin-top: 6px; }
+.ff-system-copy { flex: 1 1 285px; line-height: 1.6; }
+.ff-system-copy span { color: var(--pi-warning); font-size: 12px; }
+.ff-system-copy span[data-ready=true] { color: var(--mac-text); }
+.ff-system-copy p { margin-top: 5px; color: var(--pi-secondary); font-size: 12px; }
+.ff-system-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ff-system .pi-button { font-size: 12px; gap: 6px; background: var(--pi-paper); min-height: 34px; }
+.mac-preferences :is(.mac-option,.mac-voice-option,.doro-mac-row) { scroll-margin-block: 140px 16px; }
+.mac-preferences .pref-search-highlight { animation: mac-locate 2.2s ease-out; border-radius: 10px; }
+@keyframes mac-locate {
+  0%, 42% { background: var(--mac-tint); box-shadow: 0 0 0 1px var(--mac-line); }
+  100% { background: transparent; box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mac-preferences .pref-search-highlight { animation: none; outline: 1px solid var(--mac-line); }
+}
+@container doro-mac (max-width: 470px) {
+  .mac-preferences .ff-header { padding: 12px; }
+  .mac-preferences .mac-computer-options, .mac-preferences .mac-other-options { padding-inline: 12px; }
+  .mac-preferences .ff-heading { flex-basis: 148px; }
+  .mac-preferences .doro-mac-halt { padding-inline: 8px; font-size: 13px; gap: 4px; }
+  .mac-preferences :is(.mac-option,.mac-voice-option,.doro-mac-row) { scroll-margin-top: 200px; }
 }

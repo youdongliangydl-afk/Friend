@@ -67,8 +67,66 @@ export function FreefallSessionDock({ ownerId, grant }: { ownerId: string; grant
   const { root, dock } = usePlacement();
   return <>
     <span ref={root} hidden/>
-    {dock && createPortal(<FreefallPermission key={grant.token} ownerId={ownerId} grant={grant}/>, dock)}
+    {dock && createPortal(<FreefallPermission key={grant.token} ownerId={ownerId} grant={grant} compact/>, dock)}
   </>;
+}
+
+function ControlIcon({ name }: { name: 'lock' | 'wave' | 'mic' | 'arrow' }) {
+  const path = {
+    lock: 'M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3 M12 15v2',
+    wave: 'M4 9v6 M8 4v16 M12 2v20 M16 5v14 M20 9v6',
+    mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0Z M5 11v1a7 7 0 0 0 14 0v-1 M12 19v3',
+    arrow: 'm9 6 6 6-6 6',
+  };
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d={path[name]}/></svg>;
+}
+
+/** Navigation never enters the decision path. */
+export function FreefallRequestRow({ target, rechecked, show }: {
+  target: string; rechecked?: boolean; show: () => void;
+}) {
+  return <div className="ff-call-request" role="status">
+    <ControlIcon name="lock"/><span>{rechecked ? '等你重新确认，尚未继续' : '等你确认，尚未操作'}「<bdi>{target}</bdi>」</span>
+    <button type="button" onClick={show}>查看请求<ControlIcon name="arrow"/></button>
+  </div>;
+}
+
+type Choice = 'cancel' | 'once' | 'session';
+export function FreefallChoices({ similarAction, rechecked, pending, blocked, description, choose }: {
+  similarAction?: string; rechecked?: boolean; pending: boolean; blocked: boolean;
+  description: string; choose: (choice: Choice) => void;
+}) {
+  const allow = (choice: 'once' | 'session', primary: boolean) =>
+    <button type="button" className={'pi-button' + (primary ? ' pa-freefall-allow' : '')}
+      disabled={pending || blocked} aria-describedby={description}
+      aria-description={choice === 'session' ? '仅限本会话中你再次明确要求的同一窗口「' + similarAction + '」，可随时撤销。' :
+        '仅限当前窗口的这一次操作，后续需再次确认。'}
+      onClick={() => choose(choice)}>{choice === 'session' ? '允许后续操作' : '仅允许本次'}</button>;
+  return <div className="pa-freefall-actions ff-choices">
+    <button type="button" className="pi-button" disabled={pending}
+      onClick={() => choose('cancel')}>{rechecked ? '到此为止' : '取消'}</button>
+    {allow('once', !similarAction)}
+    {similarAction && allow('session', true)}
+  </div>;
+}
+
+// Keep a single visible resume action while the original request is visible.
+// The call bar remains usable if the user scrolls past the recheck.
+function CallPrivacy({ resume }: { resume: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [visible, setVisible] = useState(false);
+  useLayoutEffect(() => {
+    const node = button.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.intersectionRatio >= .99), { threshold: .99 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return <div className="ff-call-privacy" data-resume-visible={visible}>
+    <ControlIcon name="mic"/><small>麦克风和播报仍关闭</small>
+    <button ref={button} type="button" onClick={resume}>单独恢复通话</button>
+  </div>;
 }
 
 function targetName(activity: FreefallActivity) {
@@ -110,10 +168,12 @@ function ActionPreview({ action, input }: { action: string; input?: string }) {
     node.focus({ preventScroll: true });
   }
   return <div className="ff-action ff-preview" data-expanded={expanded}>
-    <span>{action}</span>
-    {position && input && <small id={label} className="ff-length" role="status">
-      共 {Array.from(input).length} 字{!expanded && <span className="ff-reading"> · {position}</span>}
-    </small>}
+    <div className="ff-action-label">{action}
+      {position && input && <span id={label} className="ff-length" role="status">
+        <span aria-hidden> · </span>共 {Array.from(input).length} 字
+        {!expanded && <span className="ff-reading">{position}</span>}
+      </span>}
+    </div>
     {position && input && <div className="ff-reading-tools">
       <button type="button" aria-controls={contentId} onClick={() => jump(expanded || !atEnd)}>
         {!expanded && atEnd ? '跳到开头' : '跳到末尾'}
@@ -138,10 +198,9 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [expired, setExpired] = useState(false);
-  const [similar, setSimilar] = useState(true);
   const count = input ? Array.from(input).length : 0;
   const scopeId = useId();
-  const remember = similar && !!activity.similarAction;
+  const canRepeat = !!activity.similarAction;
   const mounted = useRef(false);
   const sending = useRef(false);
   const stopping = useRef(false);
@@ -173,9 +232,9 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
     };
   }, [ownerId, token]);
   useEffect(() => { setError(''); setPending(false); sending.current = false; stopping.current = false; }, [phase, token]);
-  async function respond(command: Command) {
+  async function respond(command: Command, scope: 'once' | 'session' = 'once') {
     if (sending.current || live.current !== phase) return;
-    if (command === 'freefallAllow' && (!pinned || !place.anchor?.isConnected || place.obscured ||
+    if (command === 'freefallAllow' && ((scope === 'session' && !canRepeat) || !pinned || !place.anchor?.isConnected || place.obscured ||
         uncertain || !action || expired || (expiresAt && Date.now() >= expiresAt))) {
       setError('无法核对原来的请求或授权已过期，请取消后重新发起。');
       return;
@@ -186,7 +245,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
     setPending(true);
     try {
       await window.friendPi.doroMac({ ownerId, action: command, token,
-        ...(command === 'freefallAllow' && remember && { allowSimilar: true }) });
+        ...(command === 'freefallAllow' && scope === 'session' && { allowSimilar: true }) });
     } catch {
       if (mounted.current && live.current === phase) {
         setError('操作状态已变化，请核对当前窗口。');
@@ -196,10 +255,11 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
       }
     }
   }
-  const button = (label: string, command: Command, primary = false, disabled = false) =>
+  const button = (label: string, command: Exclude<Command, 'freefallAllow'>, primary = false) =>
     <button type="button" className={'pi-button' + (primary ? ' pa-freefall-allow' : '')}
-      disabled={pending || disabled} onClick={() => void respond(command)}>
-      {phase === 'active' && command === 'freefallStop' && <svg width="16" height="16" viewBox="0 0 20 20"
+      disabled={pending} onClick={() => void respond(command)}
+      aria-description={phase === 'active' && command === 'freefallStop' ? '停止操作，同时撤销后续操作授权。' : undefined}>
+      {phase === 'active' && command === 'freefallStop' && label !== '立即停止' && <svg width="16" height="16" viewBox="0 0 20 20"
         fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
         <circle cx="10" cy="10" r="8"/><rect x="7" y="7" width="6" height="6" rx="1"/>
       </svg>}{label}
@@ -233,42 +293,33 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
       <p role="alert">无法核对发起操作的原句，请取消后重新发起。</p>{stop}
     </div>;
   } else if (phase === 'confirm') {
+    const scope = canRepeat ? '本会话 · 同一窗口同类操作' : '仅此窗口 · 最长两分钟';
+    const titleLine = <strong title={bundle} aria-description={bundle}>
+      <bdi>{app}</bdi>　/　<bdi>{title || '首个目标窗口'}</bdi>
+    </strong>;
+    const prompt = voice ? '模型可读控件与文字，不截图。' : '模型可读控件与文字。截图需另行授权。';
     content = <>
-      {rechecked && <div className="ff-recheck"><Icon name="shield" size={17}/>
-        <strong>请重新确认这一次操作</strong><small>原许可已结束</small>
-      </div>}
-      <header className="ff-target">
-        <Icon name="file" size={20}/>
-        <div><strong><bdi>{app}</bdi>　/　<bdi>{title || '首个目标窗口'}</bdi></strong><small>{bundle}</small></div>
-        <span className="ff-duration"><Icon name="shield" size={15}/> {remember ? '本会话 · 仅此窗口' : '仅此窗口 · 最长两分钟'}</span>
-      </header>
-      {action && <ActionPreview key={token} action={action} input={input}/>}
-      {rechecked && <p className="ff-warning">请先确认窗口里已没有私密内容。若操作已完成，请点「到此为止」。</p>}
-      <p>允许当前模型读取此窗口的控件和文字。{voice ? '语音请求不含截图。' : '截图还需单独开启并明确要求。'}
-        {count > 20 ? '滚动查看不会授权。' : null}</p>
+      {rechecked ? <>
+        <header className="ff-recheck"><ControlIcon name="lock"/>
+          <strong>请重新确认这一次操作</strong><small>原许可已结束</small>
+        </header>
+        <div className="ff-recheck-target">{titleLine}{!input && <span>{action}</span>}</div>
+      </> : <header className="ff-target">
+        <Icon name="file" size={20}/>{titleLine}
+        <span className="ff-duration">{scope}</span>
+      </header>}
+      {action && (!rechecked || input) && <ActionPreview key={token} action={action} input={input}/>}
+      <p className="ff-consent-scope" id={scopeId}>
+        {rechecked && scope + '。'}{prompt}{canRepeat && '后续需你明确提出。'}{count > 20 && '滚动不会授权。'}
+      </p>
+      {rechecked && <p className="ff-warning">请先确认窗口里已没有私密内容。</p>}
       {(expired || uncertain || !action) && <p role="alert">
         {expired ? '本次许可已过期。' : uncertain ? '上次操作结果不明，请先核实。' : '未能核对原指令，请取消后重新发起。'}
       </p>}
-      {action && !activity.similarAction && <div className="ff-similar">
-        <label><input type="checkbox" checked={false} disabled/>允许后续类似操作</label>
-        <small>尚未核实可复用的窗口或会话，仅可允许本次。</small>
-      </div>}
-      {activity.similarAction && <div className="ff-similar">
-        <label><input type="checkbox" checked={similar} disabled={pending || expired || uncertain || place.obscured}
-          aria-describedby={scopeId} onChange={e => setSimilar(e.target.checked)}/>允许后续类似操作</label>
-        <small id={scopeId}>{remember ?
-          <>仅限本会话、同一窗口的「{activity.similarAction}」。每次都需你明确提出，可随时撤销。</> :
-          '只允许本次操作。后续新请求仍需确认。'}</small>
-      </div>}
-      <div className="pa-freefall-actions">
-        <small><Icon name="shield" size={15}/> 需本人点按确认</small>
-        {rechecked ? button('到此为止', 'freefallStop') : stop}
-        {button(remember ? '确认允许' : '仅允许本次', 'freefallAllow', true, expired || place.obscured || uncertain || !action)}
-      </div>
-      {rechecked && muted && <div className="ff-call-privacy">
-        <small>麦克风和播报仍关闭。确认操作不会开麦。</small>
-        <button type="button" onClick={() => void call.call('resume')}>单独恢复通话</button>
-      </div>}
+      <FreefallChoices similarAction={activity.similarAction} rechecked={rechecked} pending={pending}
+        description={scopeId} blocked={expired || !!place.obscured || !!uncertain || !action}
+        choose={choice => void (choice === 'cancel' ? respond('freefallStop') : respond('freefallAllow', choice))}/>
+      {rechecked && muted && <CallPrivacy resume={() => void call.call('resume')}/>}
     </>;
   } else if (phase === 'private' || phase === 'checking') {
     content = <>
@@ -292,24 +343,25 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
         <small>{muted && '仍在静音，'}新操作需你重新提出。</small>{button('知道了', 'freefallDismiss')}
       </div>
     </>;
+  } else if (fragment) {
+    content = <div className="ff-state ff-takeover">
+      <header><ControlIcon name="wave"/><strong>听到「{fragment}」片段，尚未停止</strong>{stop}</header>
+      <p>可以点「立即停止」。确认操作已停止后再继续输入。</p>
+      <footer><ControlIcon name="mic"/><strong>通话中</strong>
+        <bdi>{app}　/　{title || '首个目标窗口'}</bdi>
+      </footer>
+    </div>;
   } else {
     const stopped = phase === 'stopped';
     content = <div className="ff-state">
-      <Icon name={stopped ? 'check' : fragment ? 'hand' : 'workbench'} size={20}/>
+      <Icon name={stopped ? 'check' : 'workbench'} size={20}/>
       <div>
-        {fragment ? <>
-          <strong className="ff-warning">听到「{fragment}」片段，尚未停止</strong>
-          <p>临时识别中，可点「立即停止」。请在确认操作已停止后再继续输入。</p>
-          <small>通话中　<bdi>{targetName(activity)}</bdi></small>
-        </> : <>
           <strong><span>{stopped ? '操作已停止' : phase === 'stopping' ? '正在停止操作' : '正在操作'}</span>　<bdi>{targetName(activity)}</bdi></strong>
           <p>{reason || (phase === 'stopping' ? '正在等待设备回报，尚未确认交还。' :
             uncertain ? '操作结果尚未确定，请先检查当前窗口，避免重复操作。' :
             stopped ? '键鼠已交还给你，请先核对窗口内容，避免重复操作。' :
             listening ? '说「我来接手」或接手键鼠即可停止操作。' : '接手键鼠即可停止电脑操作。')}</p>
           {call?.active && <small>{muted ? '通话已静音' : listening ? '通话继续' : call.state?.label}</small>}
-          {activity.reused && phase === 'active' && <small> · 已按本会话授权核对本次请求</small>}
-        </>}
       </div>
       {terminal ? button('知道了', 'freefallDismiss') : phase === 'active' ? stop : null}
     </div>;
@@ -319,7 +371,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   </section>;
   const target = inline && pinned ? place.anchor : place.dock;
   const waiting = phase === 'confirm' && pinned;
-  const audibleRequest = waiting && !place.obscured && call?.active && voice && place.status;
+  const audibleRequest = waiting && (!rechecked || place.outside) && !place.obscured && call?.active && voice && place.status;
   const ended = !call?.active && call?.state?.mode === 'ended' && !call.error;
   const shortAction = input && count && count <= 20 ? action + '「' + input + '」' :
     input ? (action === '输入一行' ? '输入' : action) + ' ' + count + ' 字' : action;
@@ -330,7 +382,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
         <div className="ff-reminder-heading">
           <Icon name="shield" size={16}/>
           <strong>{place.obscured ? input && action === '输入一行' ? '等待核对，尚未输入' : '等待核对，尚未操作' : '有一条操作还在等你确认'}</strong>
-          {place.obscured && <small>{remember ? '本会话 · 仅此窗口' : '仅此窗口 · 最长两分钟'}</small>}
+          {place.obscured && <small>{canRepeat ? '本会话 · 仅此窗口' : '仅此窗口 · 最长两分钟'}</small>}
         </div>
         <div className="ff-reminder-content">
           <bdi>{app}　/　{title || '首个目标窗口'}</bdi>
@@ -351,9 +403,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   return <>
     <span hidden ref={place.root}/>
     {target ? createPortal(card, target) : card}
-    {audibleRequest ? createPortal(<div className="ff-call-request" role="status">
-      <Icon name="shield" size={16}/><span>{rechecked ? '等你重新确认，尚未继续' : '等你确认，尚未操作'}「<bdi>{title || app}</bdi>」</span>
-      <button type="button" onClick={show}>查看请求<Icon name="forward" size={15}/></button>
-    </div>, audibleRequest) : marker && place.dock && createPortal(marker, place.dock)}
+    {audibleRequest ? createPortal(<FreefallRequestRow target={title || app} rechecked={rechecked} show={show}/>,
+      audibleRequest) : marker && place.dock && createPortal(marker, place.dock)}
   </>;
 }

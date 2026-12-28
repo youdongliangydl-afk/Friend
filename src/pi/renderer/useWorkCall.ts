@@ -101,7 +101,7 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
   const [locate, navigate] = useState<Notice<'locate'>>();
   const [record, bind] = useState<string>();
   const checkId = checking ? record : undefined;
-  const [notice, tell] = useState<string>();
+  const [notice, tell] = useState<string | { kind:'expired' }>();
   const [posting, post] = useState(false);
   const lock = useRef(false);
   const selection = useRef<string | undefined>(undefined);
@@ -113,9 +113,13 @@ export function useWorkCall(session: Session | undefined, checking: boolean) {
   }, [receipt]);
 
   useLayoutEffect(() => {
-    if (!expiredConsent(consent,session)) return;
-    ask(undefined);
-    tell('本轮任务已结束。已退出本次调整，未收音。原草稿已保留。');
+    if (expiredConsent(consent,session)) {
+      ask(undefined);
+      tell({ kind:'expired' });
+    } else if (session && !expiredConsent('steer',session)) {
+      // Do not leave the previous task's closure banner on a new run.
+      tell(previous=>typeof previous==='object' ? undefined : previous);
+    }
   }, [session?.status,consent]);
 
   function clear(keepReceipt=false) {

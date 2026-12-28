@@ -15,7 +15,7 @@ const css = registerHooks({
   },
 });
 const { Composer } = await import('../src/pi/renderer/Composer');
-const { ComposerCommands } = await import('../src/pi/renderer/ComposerCommands');
+const { ComposerCommands, ComposerOptions, commandMenuBounds, matchCommands, menuKeyIndex } = await import('../src/pi/renderer/ComposerCommands');
 const { ComposerKeySettings } = await import('../src/pi/renderer/ComposerKeySettings');
 const { DraftChip } = await import('../src/pi/renderer/Capture');
 css.deregister();
@@ -80,18 +80,59 @@ test('only a special mode creates a removable badge before the editor', () => {
   assert.doesNotMatch(compose({ workMode: 'normal' }), /pi-active-mode/);
 });
 
-test('the add menu pairs attachments and work modes, groups commands and omits settings and normal mode', () => {
-  const commands = ['file', 'project', 'plan', 'goal', 'normal', 'agents', 'mcp', 'side', 'compact', 'reload-instructions']
-    .map((key, i): ComposerCommand => ({
-      key, group: i < 2 ? '添加文件' : '命令', label: key, icon: 'file', execute: noop,
-    }));
+test('the add menu pairs files and modes, then lists every available command without folded or unrelated rows', () => {
+  const commands = [
+    'file', 'project', 'plan', 'goal', 'normal', 'agents', 'mcp', 'side', 'new', 'compact',
+    'reload-instructions', 'export', 'handoff', 'fork', 'delegate', 'new-project', 'delegate-options',
+  ].map((key, index): ComposerCommand => ({
+    key, group: index < 2 ? '添加文件' : '命令', label: key, icon: 'file', execute: noop,
+    slashOnly: key === 'delegate-options' || key === 'new-project',
+  }));
   const html = renderToStaticMarkup(h(ComposerCommands, { commands, onSelect: noop }));
   assert.equal(html.match(/pi-menu-pair/g)?.length, 2);
-  assert.match(html, /工作方式.*常用命令.*<details>.*更多命令.*\/reload-instructions/);
-  assert.doesNotMatch(html, /normal|agents|mcp/);
-  const slash = renderToStaticMarkup(h(ComposerCommands, { commands: [commands[2]], slash: true, onSelect: noop }));
-  assert.match(slash, /role="option".*\/plan/);
-  assert.doesNotMatch(slash, /<details>/);
+  assert.match(html, /工作方式.*常用命令/);
+  assert.doesNotMatch(html, /normal|agents|mcp|<details|<summary|更多命令|当前项目|重开后只读汇总|delegate-options|new-project/);
+  assert.deepEqual([...html.matchAll(/<small aria-hidden="true">\/([^<]+)/g)].map(match => match[1]), [
+    'file', 'project', 'plan', 'goal', 'side', 'new', 'compact', 'delegate',
+    'reload-instructions', 'export', 'handoff', 'fork',
+  ]);
+  for (const query of ['plan', 'delegate-options', 'new-project']) {
+    const results = matchCommands(commands, query);
+    assert.equal(results.length, 1);
+    const slash = renderToStaticMarkup(h(ComposerCommands, { commands: results, slash: true, onSelect: noop }));
+    assert.match(slash, /role="option"/);
+    assert.ok(slash.includes('/' + query));
+  }
+});
+
+test('long menu navigation wraps, skips unrelated keys and supports jumping to either end', () => {
+  assert.equal(menuKeyIndex('ArrowDown', 0, 36), 1);
+  assert.equal(menuKeyIndex('ArrowUp', 0, 36), 35);
+  assert.equal(menuKeyIndex('ArrowDown', 35, 36), 0);
+  assert.equal(menuKeyIndex('End', 2, 36), 35);
+  assert.equal(menuKeyIndex('Home', 35, 36), 0);
+  assert.equal(menuKeyIndex('ArrowDown', -1, 0), undefined);
+  for (const key of ['Enter', 'Escape', 'Tab', 'a']) assert.equal(menuKeyIndex(key, 2, 6), undefined);
+  const html = renderToStaticMarkup(h(ComposerOptions, {
+    label: '本轮委派选项', children: h('button', { type: 'button' }, '返回草稿'),
+  }));
+  assert.match(html, /role="group" aria-label="本轮委派选项"/);
+  assert.doesNotMatch(html, /aria-pressed="true"/);
+});
+
+test('a long command menu stays within the visible chat, including a narrow right-side conversation', () => {
+  const wide = commandMenuBounds({ left: 250, top: 785, bottom: 816 },
+    { left: 200, right: 1320, top: 104, bottom: 860 }, 1320, 860);
+  assert.deepEqual(wide, { left: 0, width: 356, height: 520, side: 'above' });
+  const narrow = commandMenuBounds({ left: 936, top: 234, bottom: 265 },
+    { left: 910, right: 1200, top: 65, bottom: 790 }, 1170, 700);
+  assert.equal(narrow.side, 'below');
+  assert.equal(narrow.width, 240);
+  assert.equal(narrow.height, 415);
+  assert.equal(936 + narrow.left + narrow.width, 1160);
+  const short = commandMenuBounds({ left: 14, top: 140, bottom: 172 }, undefined, 304, 240);
+  assert.equal(short.height, 118);
+  assert.equal(short.width, 284);
 });
 
 test('settings present editable send, reverse and newline commands with a choice of default mode', () => {

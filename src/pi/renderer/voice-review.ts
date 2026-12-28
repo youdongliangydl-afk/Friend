@@ -1,6 +1,7 @@
 import { voicePrefix } from '../personal-voice-contract';
 import { routeWorkVoice, workVoiceKind } from '../work-voice-policy';
-import type { QueueItem, Session } from '../shared';
+import type { Message, QueueItem, Session } from '../shared';
+import type { WorkCall } from './useWorkCall';
 import type { WorkVoiceScope } from '../work-voice-contract';
 
 export function expiredConsent(scope:WorkVoiceScope | undefined, session?:Pick<Session,'status'>) {
@@ -26,4 +27,26 @@ export function adjustmentReview(text:string) {
 export function voiceQueueText(item:Pick<QueueItem,'id'|'text'>) {
   return workVoiceKind(item.id)==='adjust' && item.text.startsWith(voicePrefix)
     ? item.text.slice(voicePrefix.length) : item.text;
+}
+
+// A queue row may outlive its call. Do not attach a different call's meter
+// or combine its controls with a previous or uncertain instruction.
+export function ownsQueuedCall(model:WorkCall | undefined, item:QueueItem) {
+  const receipt=model?.receipt;
+  const call=model?.call;
+  return item.status==='queued' && workVoiceKind(item.id)==='adjust' &&
+    !!call && call.scope==='conversation' && !model.review && !model.consent &&
+    receipt?.status==='queued' && receipt.requestId===item.id &&
+    receipt.callId===call.callId && receipt.sessionId===call.sessionId &&
+    call.sessionId===model.session.id && call.workspace===model.session.workspace;
+}
+
+export function endedWithCheck(messages: readonly Message[]) {
+  for(let i=messages.length-1;i>=0;i--) {
+    const message=messages[i];
+    if(message.priorWorkspace || message.role==='user') break;
+    if(message.role==='tool') return message.tool==='run_tests' && !message.running &&
+      (message.outcome==='ok' || message.outcome==='failed' || message.outcome==='error');
+  }
+  return false;
 }

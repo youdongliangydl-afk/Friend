@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { FreefallSession } from '../doro-mac-types';
 
-export function FreefallPermission({ ownerId, grant, onChange }: {
-  ownerId: string; grant: FreefallSession; onChange?: () => void;
+export function FreefallPermission({ ownerId, grant, onChange, compact }: {
+  ownerId: string; grant: FreefallSession; onChange?: () => void; compact?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
@@ -19,10 +19,10 @@ export function FreefallPermission({ ownerId, grant, onChange }: {
     }
     onChange?.();
   }
-  return <div className="ff-session" role="status">
-    <Icon name="shield" size={16}/>
-    <span title={scope}>本会话已允许 · <bdi>{scope}</bdi></span>
-    <button type="button" disabled={pending} onClick={() => void revoke()}>{pending ? '正在撤销…' : '撤销授权'}</button>
+  return <div className={compact ? 'ff-session ff-compact-permission' : 'ff-session'} role="status">
+    {!compact && <><Icon name="shield" size={16}/>
+      <span title={scope}>本会话已允许 · <bdi>{scope}</bdi></span></>}
+    <button type="button" title={scope} aria-description={scope} disabled={pending} onClick={() => void revoke()}>{pending ? '正在撤销…' : '撤销授权'}</button>
     {error && <small role="alert">{error}</small>}
   </div>;
 }

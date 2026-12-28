@@ -31,7 +31,16 @@ import {
   sidebarKey,
   type SidebarView,
 } from './sidebar-view';
-import { canDragSession, sessionDrop, byPinAndRecency, type SessionDrag, type SessionDrop } from './session-drag';
+import {
+  byPinAndRecency,
+  canDragSession,
+  inPinArea,
+  previousProjectName,
+  projectDestinations,
+  sessionDrop,
+  type SessionDrag,
+  type SessionDrop,
+} from './session-drag';
 import './session-drag.css';
 import './workspace-sidebar.css';
 import './assistant-work-project.css';
@@ -70,6 +79,7 @@ type Props = {
   onCopy: (session: Session, kind: 'id' | 'workspace' | 'export') => void;
   onHandoff: (session: Session) => void;
   onSwitchProject: (session: Session) => void;
+  onMoveSession?: (session: Session, workspace: string) => Promise<void>;
   onMarkRead: (id: string, replyId: string) => void;
   onMarkUnread: (id: string, replyId: string) => void;
 };
@@ -102,6 +112,7 @@ export function WorkspaceSidebar({
   onCopy,
   onHandoff,
   onSwitchProject,
+  onMoveSession,
   onMarkRead,
   onMarkUnread,
 }: Props) {
@@ -373,6 +384,8 @@ export function WorkspaceSidebar({
 
   const [moving, setMoving] = useState<SessionDrag & { token: string }>();
   const [dropKey, setDropKey] = useState<string>();
+  const [transferring, setTransferring] = useState<ReadonlySet<string>>(new Set());
+  const projectHeading = useRef<HTMLDivElement>(null);
   function endMove() {
     setMoving(undefined);
     setDropKey(undefined);
@@ -380,6 +393,10 @@ export function WorkspaceSidebar({
   const source = moving && visible.get(moving.id);
   const assigned = (session: Session) => !!matterOf(session) || projectExecutions.has(session.id);
   const eligible = mode === 'work' && !!source && canDragSession(source, assigned(source));
+  const projectScope = eligible && !flat && onMoveSession ? {
+    destinations: projectDestinations(sessions, assigned),
+    scheduled: !!snapshot.chatSchedules?.some(rule => rule.sessionId === source.id),
+  } : undefined;
   useEffect(() => {
     if (!moving) return;
     if (!eligible) return endMove();
@@ -392,26 +409,73 @@ export function WorkspaceSidebar({
   }, [moving, eligible]);
 
   function beginMove(event: DragEvent, session: Session) {
-    if (mode !== 'work' || !canDragSession(session, assigned(session))) return event.preventDefault();
+    if (mode !== 'work' || transferring.has(session.id) || !canDragSession(session, assigned(session)))
+      return event.preventDefault();
     // Never hand a title, path or session ID to another app during drag.
     const token = crypto.randomUUID();
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData(sessionTransfer, token);
     setMenu(undefined);
-    setMoving({ id: session.id, workspace: session.workspace, pinned: session.pinned,
-      section: sessionSectionOf(session), token });
+    setMoving({
+      id: session.id, workspace: session.workspace, pinned: session.pinned, permission: session.permission,
+      previousWorkspace: session.previousWorkspace,
+      section: sessionSectionOf(session), token,
+    });
+  }
+
+  function expandDestination(workspace: string, sectionId?: string) {
+    const section = sectionId ?? projectSectionOf(workspace);
+    const expand = { open: true, selection: selectedId };
+    setExpansion(previous => ({ ...previous,
+      ...(section && { ['section:' + section]: expand }),
+      ...(!sectionId && { ['project:' + workspace]: expand }),
+    }));
+  }
+
+  async function moveSession(session: Session, workspace: string, section?: string) {
+    if (!onMoveSession || transferring.has(session.id)) return;
+    setTransferring(previous => new Set(previous).add(session.id));
+    try {
+      // The host validates both roots. Never reuse the menu's single-project switch.
+      await onMoveSession(session, workspace);
+      organizer.movedToProject(session.id, section);
+      expandDestination(workspace);
+    } catch (error) {
+      setNotice((error instanceof Error && error.message.trim()) ||
+        '未能移动会话，请确认会话空闲且两个项目仍可用。');
+    } finally {
+      setTransferring(previous => {
+        const next = new Set(previous);
+        next.delete(session.id);
+        return next;
+      });
+    }
+  }
+
+  function aboveProjects(event: DragEvent) {
+    const heading = projectHeading.current;
+    const list = heading?.parentElement;
+    return !!heading && !!list && inPinArea(event.clientX, event.clientY,
+      event.currentTarget.getBoundingClientRect(), heading.getBoundingClientRect().top,
+      list.getBoundingClientRect().top);
   }
 
   function dropZone(target: SessionDrop) {
     if (!eligible || !moving || !source || (flat && target.kind !== 'pin')) return;
-    const action = sessionDrop(moving, source, assigned(source), org, target);
+    const action = sessionDrop(moving, source, assigned(source), org, target, projectScope);
     if (!action) return;
-    const key = target.kind === 'section' ? 'section:' + target.id : target.kind;
+    const key = target.kind === 'section' ? 'section:' + target.id :
+      target.kind === 'project' ? 'project:' + target.workspace : target.kind;
     return {
       'data-drop-active': dropKey === key,
       onDragOver(event: DragEvent) {
         if (!event.dataTransfer.types.includes(sessionTransfer)) return;
+        if (target.kind === 'pin' && !aboveProjects(event)) {
+          setDropKey(undefined);
+          return;
+        }
         event.preventDefault();
+        event.stopPropagation();
         event.dataTransfer.dropEffect = 'move';
         setDropKey(key);
       },
@@ -420,27 +484,31 @@ export function WorkspaceSidebar({
           setDropKey(previous => previous === key ? undefined : previous);
       },
       onDrop(event: DragEvent) {
-        if (event.dataTransfer.getData(sessionTransfer) !== moving.token) return;
+        if (event.dataTransfer.getData(sessionTransfer) !== moving.token ||
+            (target.kind === 'pin' && !aboveProjects(event))) return;
         event.preventDefault();
         event.stopPropagation();
         endMove();
-        if (action.type === 'update') {
+        if (action.type === 'moveProject') {
+          void moveSession(source, action.workspace, moving.section);
+        } else if (action.type === 'update') {
           void act(action).catch(() => setNotice('置顶状态未能保存，请重新操作'));
         } else if (action.type === 'create') {
           organizer.create(action.target);
         } else {
           organizer.moveSession(action.target.session, action.id);
-          const workspace = source.temporary ? '__forest-temporary__' : source.workspace;
-          const section = action.id ?? projectSectionOf(workspace);
-          const expand = { open: true, selection: selectedId };
-          setExpansion(previous => ({ ...previous,
-            ...(section && { ['section:' + section]: expand }),
-            ...(!action.id && { ['project:' + workspace]: expand }),
-          }));
+          expandDestination(source.temporary ? '__forest-temporary__' : source.workspace, action.id);
         }
       },
     };
   }
+
+  const hoveredProject = dropKey?.startsWith('project:') ? dropKey.slice('project:'.length) : undefined;
+  const destination = hoveredProject && projectScope?.destinations.has(hoveredProject)
+    ? organizationProjectName(org, hoveredProject) : undefined;
+  const dropHint = !eligible ? undefined : destination ? '移至「' + destination + '」' :
+    dropKey === 'pin' ? '松开置顶' : dropKey === 'home' ? '移回原项目' : dropKey === 'create' ? '新建分区' :
+    dropKey?.startsWith('section:') ? '移入分区' : undefined;
 
   function projectSessionId(workspace: string, group: Session[]) {
     return (
@@ -541,7 +609,9 @@ export function WorkspaceSidebar({
       !task &&
       !!session.workspace &&
       session.workspace !== '__forest-temporary__';
-    const draggable = mode === 'work' && canDragSession(session, assigned(session));
+    const transferringRow = transferring.has(session.id);
+    const draggable = mode === 'work' && !transferringRow && canDragSession(session, assigned(session));
+    const previous = menu === session.id ? previousProjectName(session, assigned(session)) : undefined;
     const switchable = independent && !session.managed && !session.takeover && !session.delegationRoot;
     const canHandoff =
       independent &&
@@ -558,7 +628,7 @@ export function WorkspaceSidebar({
             ? '继续已暂停'
             : '';
     return (
-      <li className="pi-session-node" key={session.id} data-moving={moving?.id === session.id || undefined}>
+      <li className="pi-session-node" key={session.id} data-moving={moving?.id === session.id || transferringRow || undefined}>
         <div
           className={'pi-session-row' + (selectedId === session.id ? ' is-active' : '')}
           data-session-id={session.id}
@@ -570,7 +640,8 @@ export function WorkspaceSidebar({
           <button
             title={session.title}
             draggable={draggable}
-            aria-description={draggable ? '拖动可调整置顶和分区，也可打开会话菜单操作' : undefined}
+            aria-busy={transferringRow || undefined}
+            aria-description={draggable ? '拖到本地项目上方置顶，或拖入分区和可用项目。会话菜单可取消置顶。' : undefined}
             onDragStart={event => beginMove(event, session)}
             onDragEnd={endMove}
             onClick={() => {
@@ -783,6 +854,11 @@ export function WorkspaceSidebar({
                   项目
                 </button>
               )}
+              {previous && (
+                <div className="pi-previous-project">
+                  还可读写 · <bdi>{previous}</bdi>
+                </div>
+              )}
               {canHandoff && (
                 <button
                   onClick={() => {
@@ -824,7 +900,9 @@ export function WorkspaceSidebar({
     const accessibleName = hint ? name + ' · ' + hint : name;
     const sessionId = temporary ? '' : projectSessionId(workspace, group);
     return (
-      <div className="pi-project" key={key}>
+      <div className="pi-project" key={key}
+        {...dropZone(source && (source.temporary ? temporary : source.workspace === workspace)
+          ? { kind: 'home' } : { kind: 'project', workspace })}>
         <div
           className={'pi-project-title' + (target === workspace ? ' pi-sort-target' : '')}
           onContextMenu={
@@ -838,7 +916,7 @@ export function WorkspaceSidebar({
                 }
           }
           onDragOver={(event) => {
-            if (!manual || !dragging.current) return;
+            if (!manual || !dragging.current || event.dataTransfer.types.includes(sessionTransfer)) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = 'move';
             setTarget(workspace);
@@ -847,7 +925,7 @@ export function WorkspaceSidebar({
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setTarget(undefined);
           }}
           onDrop={(event) => {
-            if (!dragging.current) return;
+            if (!dragging.current || event.dataTransfer.types.includes(sessionTransfer)) return;
             event.preventDefault();
             moveProject(dragging.current, workspace);
             setTarget(undefined);
@@ -997,7 +1075,7 @@ export function WorkspaceSidebar({
       </aside>
     );
   return (
-    <aside className="pi-sidebar" aria-label="会话导航">
+    <aside className="pi-sidebar" aria-label="会话导航" {...dropZone({ kind: 'pin' })}>
       <div className="pi-sidebar-top">
         <button
           className="pi-icon-button"
@@ -1011,18 +1089,6 @@ export function WorkspaceSidebar({
       </div>
       <div className="pa-brand"><FriendMark size={30} />Friend</div>
       {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
-      {eligible && moving && (
-        <div className="pi-drop-dock">
-          <div className="pi-session-drops" role="group" aria-label="拖动会话">
-            <div {...dropZone({ kind: 'pin' })}>
-              <Icon name="pin" size={15} />{moving.pinned ? '取消置顶' : '置顶'}
-            </div>
-            {!flat && (moving.section
-              ? <div {...dropZone({ kind: 'home' })}><Icon name="folder" size={15} />移回项目</div>
-              : <div {...dropZone({ kind: 'create' })}><Icon name="plus" size={15} />新建分区</div>)}
-          </div>
-        </div>
-      )}
       <div className="pi-sidebar-main">
         <button
           className="pi-nav-button pi-new-chat"
@@ -1066,14 +1132,15 @@ export function WorkspaceSidebar({
         </button>
         <TerminalTasksOverview snapshot={snapshot} selectedId={selectedId} onSelect={select} />
         </details>
-        <div className="pi-section-title">
+        <div className="pi-section-title" ref={projectHeading}>
           <span>{archived ? '已归档' : flat ? '本地任务' : '本地项目'}</span>
           <div className="pi-sidebar-controls">
             {browsing && (
               <SidebarMenu view={view} change={changeView} projects={projectKeys} filtered={filtered} />
             )}
             {browsing && !flat && (
-              <button aria-label="新建分区" title="新建分区" onClick={() => organizer.create()}>
+              <button aria-label="新建分区" title="新建分区" onClick={() => organizer.create()}
+                {...dropZone({ kind: 'create' })}>
                 <Icon name="folder" size={16} />
               </button>
             )}
@@ -1176,6 +1243,12 @@ export function WorkspaceSidebar({
         </div>
       )}
       <div className="pi-sidebar-foot">
+        {dropHint && (
+          <div className="pi-session-drop-feedback" role="status">
+            <strong>{dropHint}</strong>
+            {destination && <span>两项目可读写，跨项目操作需审批</span>}
+          </div>
+        )}
         <button
           className="pi-icon-button pi-sidebar-settings"
           aria-label="设置"

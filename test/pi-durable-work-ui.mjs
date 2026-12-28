@@ -131,6 +131,8 @@ await page.addInitScript(() => {
     },
     navigate: () => () => {},
     openSession: () => () => {},
+    // The current Work renderer subscribes on mount. This fixture never starts audio.
+    workVoiceEvent: () => () => {},
     snapshot: async () =>
       structuredClone({
         sessions,
@@ -228,6 +230,8 @@ const chat = (id) => page.locator('.pi-chat-area[data-visible-session="' + id + 
 const input = page.getByRole('textbox', { name: '输入消息', exact: true }).filter({ visible: true }).first();
 const option = btn('重开后只读汇总');
 const plus = btn('添加附件与工作模式');
+const addMenu = page.getByRole('group', { name: '添加附件与工作模式', exact: true });
+const command = page.getByRole('option', { name: '委派选项', exact: true });
 const chip = page.locator('[data-wait-summary-active]');
 const original = btn('查看原结果');
 const result = page.locator('[data-wait-result]');
@@ -255,8 +259,24 @@ async function check(name, fn) {
   proof.checks.push(name);
   console.log('ok', name);
 }
+async function openOptions(keyboard = false) {
+  // Slash completion consumes its own command. Never overwrite a draft to get there.
+  assert.equal(await input.inputValue(), '');
+  const before = await chip.count();
+  const sent = (await records()).actions.length;
+  await input.fill('/delegate-options');
+  await command.waitFor();
+  assert.equal(await option.count(), 0);
+  if (keyboard) await input.press('Enter');
+  else await command.click();
+  await option.waitFor();
+  assert.equal(await chip.count(), before);
+  assert.equal(await input.inputValue(), '');
+  assert.equal((await records()).actions.length, sent);
+  assert.ok(await btn('返回草稿').evaluate(button => button.matches(':focus')));
+}
 async function toggle(pressed = false) {
-  await plus.click();
+  await openOptions();
   assert.equal(await option.getAttribute('aria-pressed'), String(pressed));
   await option.click();
   await chip.waitFor({ state: pressed ? 'detached' : 'visible' });
@@ -266,17 +286,29 @@ try {
   await chat('A').waitFor();
   await check('PTC 初始关闭，开启和取消均不改输入', async () => {
     await plus.click();
+    await addMenu.waitFor();
+    assert.equal(await option.count(), 0);
+    assert.equal(await addMenu.locator('details,summary').count(), 0);
+    assert.doesNotMatch(await addMenu.innerText(), /当前项目|更多命令|重开后只读汇总/);
+    assert.match(await addMenu.innerText(), /重新读取项目说明[\s\S]*导出会话为 Markdown/);
+    await page.keyboard.press('End');
+    assert.ok(await addMenu.evaluate(menu => [...menu.querySelectorAll('button:enabled')].at(-1).matches(':focus')));
+    await page.keyboard.press('Home');
+    assert.ok(await addMenu.evaluate(menu => menu.querySelector('button:enabled').matches(':focus')));
+    await page.keyboard.press('Escape');
+    await addMenu.waitFor({ state: 'detached' });
+    await openOptions();
     assert.equal(await option.getAttribute('aria-pressed'), 'false');
     await shot('01-option');
     await option.click();
     await chip.waitFor();
     assert.equal(await input.inputValue(), '');
+    await toggle(true);
+    await toggle();
     await input.fill('我只输入这一句。');
     await shot('02-grant');
-    await toggle(true);
-    assert.equal(await input.inputValue(), '我只输入这一句。');
-    await toggle();
     await btn('取消本轮重开后只读汇总').click();
+    assert.equal(await input.inputValue(), '我只输入这一句。');
     assert.equal(await chip.count(), 0);
     assert.equal((await records()).actions.length, 0);
   });
@@ -286,7 +318,10 @@ try {
     await input.fill('/重开后只读汇总');
     assert.equal(await option.count(), 0);
     await input.fill(text);
+    assert.equal(await chip.count(), 0);
+    await input.fill('');
     await toggle();
+    await input.fill(text);
     await input.press('Enter');
     await chip.waitFor({ state: 'detached' });
     await input.fill(text);
@@ -305,8 +340,8 @@ try {
     );
   });
   await check('失败保留本轮选择，切换会话和模式后均清空，延迟成功不影响新会话', async () => {
-    await input.fill('本轮核对');
     await toggle();
+    await input.fill('本轮核对');
     await page.evaluate(() => window.testWork.fail());
     await input.press('Enter');
     await page.locator('.pi-compose-error').filter({ hasText: '受控拒绝' }).waitFor();
@@ -317,14 +352,22 @@ try {
     assert.equal(await chip.count(), 0);
     await select('A');
     assert.equal(await chip.count(), 0);
+    assert.equal(await input.inputValue(), '本轮核对');
+    await input.fill('');
     await toggle();
     await change({ session: { workMode: 'plan' } });
     await chip.waitFor({ state: 'detached' });
     await plus.click();
     assert.equal(await option.count(), 0);
     await plus.click();
+    await input.fill('/delegate-options');
+    await page.getByRole('listbox', { name: '命令选择' }).waitFor();
+    assert.equal(await command.count(), 0);
+    await input.press('Escape');
     await change({ session: { workMode: 'normal' } });
+    await btn('退出规划模式').waitFor({ state: 'detached' });
     await toggle();
+    await input.fill('延迟返回的独立核对');
     await page.evaluate(() => window.testWork.hold());
     await input.press('Enter');
     await page.waitForFunction(() => window.testWork.records.actions.length === 4);
@@ -550,8 +593,9 @@ try {
   await check('开启后草稿可恢复，授权不随重载保存，窄窗键盘开关可用', async () => {
     await page.setViewportSize({ width: 510, height: 785 });
     await change({ waits: [] });
-    await plus.click();
-    await option.focus();
+    await openOptions(true);
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await option.evaluate(button => button.matches(':focus')));
     await page.keyboard.press('Enter');
     await chip.waitFor();
     const draft = '仅恢复草稿，重开后只读汇总。';
@@ -567,13 +611,22 @@ try {
     assert.equal(await input.inputValue(), draft);
     assert.equal(await chip.count(), 0);
     await plus.click();
-    assert.equal(await option.getAttribute('aria-pressed'), 'false');
+    await addMenu.waitFor();
+    assert.equal(await option.count(), 0);
     await shot('10-reloaded');
-    await plus.click();
+    await page.keyboard.press('Escape');
+    assert.equal(await input.inputValue(), draft);
+    // Start a separate command after verifying the restored draft and the empty grant.
+    await input.fill('');
+    await openOptions(true);
+    assert.equal(await option.getAttribute('aria-pressed'), 'false');
+    await page.keyboard.press('Escape');
+    await option.waitFor({ state: 'detached' });
     assert.equal(await latestCalls(), 0);
   });
   await check('一次手动选择遇到同轮双击只能提交一个带授权的请求', async () => {
     await toggle();
+    await input.fill('只提交一次本次核对');
     await page.evaluate(() => {
       window.testWork.hold();
       const send = document.querySelector('.pi-send-button');
@@ -587,8 +640,8 @@ try {
     await chip.waitFor({ state: 'detached' });
   });
   await check('当前尝试失败后可手动重试，成功后原选择随本轮结束', async () => {
-    await input.fill('允许这轮重新提交');
     await toggle();
+    await input.fill('允许这轮重新提交');
     await page.evaluate(() => window.testWork.fail());
     await input.press('Enter');
     await page.locator('.pi-compose-error').filter({ hasText: '受控拒绝' }).waitFor();

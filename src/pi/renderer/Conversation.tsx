@@ -1,4 +1,5 @@
 import { DeliveryFigure, VerificationReceipt } from './DeliveryReader';
+import { SideChatMessages } from './SideChatHistory';
 import { DoroWelcome } from './DoroWelcome';
 import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
@@ -2040,6 +2041,8 @@ export function Conversation({
   sessions?: Session[];
   onSelectSession?: (id: string) => void;
 }) {
+  const sideChat = useContext(SideChatMessages);
+  const inlineReturn = sideChat || !!workReview;
   const scroll = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const lastJumpWasUp = useRef(false);
@@ -2321,12 +2324,12 @@ export function Conversation({
         session.workMode!=='plan' && session.goal?.status!=='active' && session.status==='idle' &&
         !session.quota && !view.queue.length && !view.pending.length
     }}>
-      <div className="pi-scroll-shell">
+      <div className="pi-scroll-shell" data-side-thread={sideChat || undefined}>
         <div
           className="pi-chat-scroll"
           ref={scroll}
           role="region"
-          aria-label="会话消息"
+          aria-label={sideChat ? '侧聊消息' : '会话消息'}
           tabIndex={0}
           onWheel={(e) => {
             const outer = e.currentTarget;
@@ -2346,7 +2349,7 @@ export function Conversation({
             if (e.target instanceof HTMLImageElement) syncPosition(e.currentTarget, 'layout');
           }}
         >
-          {empty ? (
+          {empty && !sideChat ? (
             <div className="pi-empty pi-chat-empty">
               {view.session.kind === 'assistant' ? (
                 <DoroWelcome
@@ -2544,7 +2547,7 @@ export function Conversation({
         {(scrolledAway || (longAnswer && !workReview)) && (
           <button
             type="button"
-            className={'pi-jump-latest' + (hasNews ? ' has-new' : '') + (workReview ? ' wr-return' : '')}
+            className={'pi-jump-latest' + (hasNews ? ' has-new' : '') + (inlineReturn ? ' wr-return' : '')}
             aria-label={
               scrolledAway ? '回到最新消息' : '回到回答开头'
             }
@@ -2567,7 +2570,9 @@ export function Conversation({
               }
             }}
           >
-            {workReview ? '↓　' + (hasNews ? news + ' · ' : '') + '回到最新消息' : scrolledAway ? (hasNews ? news + ' · 回到最新 ↓' : '↓') : '↑'}
+            {inlineReturn
+              ? scrolledAway ? '↓　' + (hasNews ? news + ' · ' : '') + '回到最新消息' : '↑　回到回答开头'
+              : scrolledAway ? (hasNews ? news + ' · 回到最新 ↓' : '↓') : '↑'}
           </button>
         )}
       </div>
@@ -2781,6 +2786,7 @@ export function PendingRequests({ view, act }: { view: View; act: Act }) {
     !view.session.isChild &&
     request.kind === 'approval' &&
     request.risk === 'write' &&
+    !request.previousProject &&
     (request.tool === 'write' || request.tool === 'edit');
   return pending.length ? (
     <div className="pi-pending-list" aria-live="polite">

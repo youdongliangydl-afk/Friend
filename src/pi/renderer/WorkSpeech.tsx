@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { WorkCall } from './useWorkCall';
+import { Icon } from '../../renderer/Icons';
 import { VoicePrompt } from './VoicePrompt';
 import { WorkAdjustment } from './WorkAdjustment';
 import './voice-work.css';
@@ -37,6 +38,8 @@ function Level({ id }: { id: string }) {
 export function WorkSpeech({
   model,
   context,
+  queued,
+  completedCheck,
   hasDraft,
   onCancel,
   disabled,
@@ -44,6 +47,8 @@ export function WorkSpeech({
 }: {
   model: WorkCall;
   context: 'checks' | 'chat' | 'panel';
+  queued?: boolean;
+  completedCheck?: boolean;
   hasDraft?: boolean;
   onCancel?:()=>void;
   disabled?:boolean;
@@ -55,6 +60,16 @@ export function WorkSpeech({
     once = scope !== 'conversation';
   const checking = context !== 'chat';
   if (!checking && local) return null;
+  if (!call && !consent && typeof notice==='object' && notice.kind==='expired') {
+    return <section className="wf-expired" role="status">
+      <Icon name="check" size={19}/>
+      <div><strong>{completedCheck ? '本轮检查已结束' : '本轮任务已结束'}</strong>
+        <p>已退出本次调整，未收音。{hasDraft && '下面的草稿已保留。'}</p>
+      </div>
+      <button type="button" onClick={model.dismiss} aria-label="关闭语音提示">×</button>
+    </section>;
+  }
+  const message=typeof notice==='string' ? notice : undefined;
   const name =
     (session.temporary ? '临时工作区' : session.workspace.split('/').filter(Boolean).at(-1)) +
     ' / ' +
@@ -65,7 +80,7 @@ export function WorkSpeech({
   if (!call && !consent && !notice && !status) return null;
   if (checking && !local && !call && !notice && !consent) return null;
   return (
-    <div className="wf-speech" data-place={context} data-local={local || undefined} aria-label="当前会话语音">
+    <div className="wf-speech" data-place={context} data-queued={queued || undefined} data-local={local || undefined} aria-label="当前会话语音">
       {consent ? (
         <VoicePrompt className="wf-consent" label={local?'只读定位':once?'口述一次调整':'通话前确认'}
           cancel={()=>{model.ask();onCancel?.()}} start={()=>void model.start()} disabled={disabled}
@@ -91,10 +106,10 @@ export function WorkSpeech({
                     ? '只读定位 · ' + (signal?.label ?? '准备中')
                     : (signal?.label ?? '正在连接')}
               </b>
-              {!once && <Clock key={call.callId} since={call.since} />}
-              <span className="wf-target" title={name}>
-                {hasDraft && !review ? '当前草稿单独保留' : name}
-              </span>
+              {!once && !queued && !review && <Clock key={call.callId} since={call.since} />}
+              {!review && <span className="wf-target" title={name}>
+                {hasDraft ? '当前草稿单独保留' : name}
+              </span>}
               {review && checking ? (
                 <button onClick={onChat}>回到对话核对</button>
               ) : once ? (
@@ -133,9 +148,9 @@ export function WorkSpeech({
           </>
         )
       )}
-      {(notice || (!checking && status)) && (
+      {(message || (!checking && status)) && (
         <div className="wf-feedback" role="status">
-          {notice ?? status}
+          {message ?? status}
           <button onClick={model.dismiss} aria-label="关闭语音提示">
             ×
           </button>

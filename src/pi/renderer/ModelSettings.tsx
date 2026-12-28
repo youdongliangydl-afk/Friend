@@ -24,10 +24,13 @@ import {
 } from './profile-labels';
 import './model-settings.css';
 import './connection-choices.css';
+import './model-editor.css';
 
 type ActResult = { id?: string; message?: string; models?: string[] };
 type Act = (action: Action) => Promise<ActResult>;
 type Editor = { profile?: Profile; sibling?: Profile };
+type Notice = { text: string; error?: boolean; field?: keyof Form };
+type Perform = (action: Action, done?: (result: ActResult) => void) => Promise<void>;
 type Form = {
   provider: string;
   baseUrl: string;
@@ -179,12 +182,7 @@ export function ModelSettings({
   searchSerial?: number;
 }) {
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [form, setForm] = useState<Form>(() => asForm());
-  const [template, setTemplate] = useState('');
-  const [advanced, setAdvanced] = useState(false);
   const [proxyInput, setProxyInput] = useState(settings.desktop?.modelProxy ?? '');
-  const [reuse, setReuse] = useState(false);
-  const [discovered, setDiscovered] = useState<string[]>([]);
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [searchCollapsed, setSearchCollapsed] = useState<string[]>([]);
@@ -203,8 +201,18 @@ export function ModelSettings({
   const [rowTestingId, setRowTestingId] = useState<string>();
   const [detailOpen, setDetailOpen] = useState<string>();
   const [importing, setImporting] = useState(false);
-  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
-  const formRef = useRef<HTMLFormElement>(null);
+  const [notice, setNotice] = useState<Notice>();
+  const library = useRef<HTMLElement>(null);
+  const origin = useRef<{ top: number; button?: string }>(undefined);
+  useLayoutEffect(() => {
+    if (editor || !origin.current || !library.current) return;
+    const scroll = library.current.closest('.pref-scroll');
+    if (scroll) scroll.scrollTop = origin.current.top;
+    const button = Array.from(library.current.querySelectorAll<HTMLButtonElement>('[data-model-origin]'))
+      .find(item => item.dataset.modelOrigin === origin.current?.button);
+    button?.focus({ preventScroll: true });
+    origin.current = undefined;
+  }, [editor]);
   const formId = useId();
   const active = settings.profiles.find((profile) => profile.active);
   const needle = query.trim().toLowerCase();
@@ -289,153 +297,21 @@ export function ModelSettings({
     }
   }
 
-  function setField<K extends keyof Form>(key: K, value: Form[K]) {
-    const identityChanged = key === 'provider' || key === 'baseUrl';
-    setForm((previous) => ({
-      ...previous,
-      [key]: value,
-      ...(identityChanged && { apiKey: '' }),
-    }));
-    if (identityChanged) {
-      setTemplate('');
-      setReuse(false);
-    }
-    if (['provider', 'baseUrl', 'api', 'apiKey'].includes(key)) setDiscovered([]);
-  }
-
-  function selectTemplate(id: string) {
-    const preset = providerTemplates.find((item) => item.provider === id);
-    setTemplate(id);
-    const empty = asForm();
-    setForm(
-      preset ? { ...empty, provider: preset.provider, baseUrl: preset.baseUrl, api: preset.api } : empty,
-    );
-    setReuse(false);
-    setDiscovered([]);
-    setNotice(undefined);
-  }
-
   function openModel(profile?: Profile, sibling?: Profile) {
     setConfirmRemove(undefined);
     setImporting(false);
     setNotice(undefined);
-    setEditor({ profile, sibling });
-    setForm(asForm(profile, sibling));
-    setTemplate('');
-    setAdvanced(false);
-    setReuse(!!sibling && sibling.id !== 'environment');
-    setDiscovered([]);
-    if (sibling) setCollapsed((previous) => previous.filter((value) => value !== modelGroupKey(sibling)));
-    // The form lives below the provider list, including at narrow window widths.
-    requestAnimationFrame(() => formRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
-  }
-
-  function closeModel() {
-    setEditor(null);
-    setForm(asForm());
-    setTemplate('');
-    setDiscovered([]);
-    setReuse(false);
-  }
-
-  const provider = form.provider.trim() || genericProvider;
-  const matchesConnection = (profile?: Profile) =>
-    !!profile &&
-    provider === providerOf(profile) &&
-    normalizeAddress(form.baseUrl) === normalizeAddress(profile.baseUrl) &&
-    form.api === apiOf(profile);
-  const keepKey = matchesConnection(editor?.profile);
-  const canReuse =
-    !!editor?.sibling && !editor.sibling.locked && !editor.sibling.unlocking &&
-    editor.sibling.id !== 'environment' && matchesConnection(editor.sibling);
-  const reuseKey = canReuse && reuse;
-  const modeOptions =
-    form.api === 'openai-completions' ? thinkingModes : (['default', 'reasoning-effort'] as const);
-  const effortLevels = form.reasoningEffortLevels;
-  const effortOptions = [
-    ...new Set([
-      ...protocolReasoningEfforts(form.api),
-      ...(effortLevels ?? []),
-      ...(validReasoningEffort(form.api, form.reasoningEffort) ? [form.reasoningEffort] : []),
-    ]),
-  ];
-  const configurableEfforts = configurableReasoningEfforts(form.api, effortOptions);
-  const customEffort = form.customEffort.trim();
-  const noticeElement = notice && (
-    <p
-      className={`pi-settings-notice pi-model-notice${notice.error ? ' is-error' : ''}`}
-      role={notice.error ? 'alert' : 'status'}
-    >
-      {notice.text}
-    </p>
-  );
-
-  function draft(op: 'testAndSave' | 'testDraft' | 'listModels'): Action {
-    return {
-      type: 'model',
-      op,
-      profileId: editor?.profile?.id,
-      provider,
-      baseUrl: form.baseUrl.trim(),
-      model: form.model.trim(),
-      apiKey: reuseKey ? undefined : form.apiKey.trim() || undefined,
-      reuseProfileId: reuseKey ? editor?.sibling?.id : undefined,
-      api: form.api,
-      contextWindow: optionalNumber(form.contextWindow),
-      maxOutputTokens: optionalNumber(form.maxOutputTokens),
-      supportsImages: form.supportsImages,
-      thinkingMode: form.thinkingMode,
-      reasoningEffort: form.thinkingMode === 'reasoning-effort' ? form.reasoningEffort.trim() : undefined,
-      reasoningEffortLevels:
-        form.thinkingMode === 'reasoning-effort' ? form.reasoningEffortLevels : undefined,
-      outputTokenField: form.api === 'openai-completions' ? form.outputTokenField || undefined : undefined,
-      timeoutMs: optionalNumber(form.timeoutMs),
-      headers: parseHeaderText(form.headersText),
+    origin.current = {
+      top: library.current?.closest('.pref-scroll')?.scrollTop ?? 0,
+      button: document.activeElement instanceof HTMLElement ? document.activeElement.dataset.modelOrigin : undefined,
     };
-  }
-
-  function draftOrNotice(op: 'testAndSave' | 'testDraft' | 'listModels'): Action | undefined {
-    try {
-      return draft(op);
-    } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : String(error), error: true });
-      return undefined;
-    }
-  }
-
-  function saveModel(event: FormEvent) {
-    event.preventDefault();
-    const action = draftOrNotice('testAndSave');
-    if (action) void perform(action, closeModel);
-  }
-
-  function testModel() {
-    if (!formRef.current?.reportValidity()) return;
-    const action = draftOrNotice('testDraft');
-    if (action) void perform(action);
-  }
-
-  function listModels() {
-    const action = draftOrNotice('listModels');
-    if (!action) return;
-    void perform(action, (result) => {
-      const { choices, single } = discoveredModels(result.models);
-      setDiscovered(choices);
-      if (single) setField('model', single);
-      requestAnimationFrame(() => {
-        const field = formRef.current?.querySelector<HTMLInputElement>('.pi-model-id-field input');
-        field?.focus({ preventScroll: true });
-        field?.scrollIntoView({ block: 'center' });
-      });
-      if (!choices.length) setNotice({ text: '服务未返回可选型号，可以手动填写型号 ID。' });
-    });
+    setEditor({ profile, sibling });
   }
 
   function modelAction(op: 'select' | 'remove', profile: Profile) {
     void perform({ type: 'model', op, profileId: profile.id }, () => {
       if (op === 'remove') {
         setConfirmRemove(undefined);
-        if (editor?.profile?.id === profile.id || editor?.sibling?.id === profile.id) closeModel();
       }
     });
   }
@@ -486,8 +362,13 @@ export function ModelSettings({
     }
   }
 
+  if (editor) return (
+    <ModelEditor editor={editor} busy={busy} notice={notice} setNotice={setNotice}
+      perform={perform} closeModel={() => setEditor(null)} />
+  );
+
   return (
-    <section className="pi-settings-section pi-model-settings" aria-label="模型" aria-busy={busy}>
+    <section ref={library} className="pi-settings-section pi-model-settings" aria-label="模型" aria-busy={busy}>
       <div className="pi-settings-section-heading pi-model-heading" data-pref-anchor="模型供应商">
         <div>
           <h2>模型供应商</h2>
@@ -496,57 +377,55 @@ export function ModelSettings({
             {active?.unlocking ? ' · 正在恢复连接' : active?.locked ? ' · 连接不可用' : ''}
           </p>
         </div>
-        <button className="pi-button" onClick={() => openModel()} disabled={busy || editor !== null}>
+        <button className="pi-button" data-model-origin="add" onClick={() => openModel()} disabled={busy}>
           <Icon name="plus" size={15} /> 添加供应商
         </button>
       </div>
 
-      {!editor && (
-        <div className="pi-model-proxy">
-          <label htmlFor="pi-model-proxy-input">模型请求代理</label>
-          <div>
-            <input
-              id="pi-model-proxy-input"
-              aria-label="模型请求代理"
-              placeholder="http://127.0.0.1:7890"
-              value={proxyInput}
-              disabled={busy}
-              onChange={(event) => setProxyInput(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  void perform(
-                    { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
-                    () =>
-                      setNotice({
-                        text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。',
-                      }),
-                  );
-                }
-              }}
-            />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
+      <div className="pi-model-proxy">
+        <label htmlFor="pi-model-proxy-input">模型请求代理</label>
+        <div>
+          <input
+            id="pi-model-proxy-input"
+            aria-label="模型请求代理"
+            placeholder="http://127.0.0.1:7890"
+            value={proxyInput}
+            disabled={busy}
+            onChange={(event) => setProxyInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
                 void perform(
                   { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
                   () =>
-                    setNotice({ text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。' }),
-                )
+                    setNotice({
+                      text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。',
+                    }),
+                );
               }
-            >
-              保存代理
-            </button>
-          </div>
-          <small>
-            留空直连。只作用于模型请求、连接测试和获取型号列表；localhost、127.0.0.1、::1
-            始终直连。之后的新连接生效。
-          </small>
+            }}
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void perform(
+                { type: 'settings', patch: { desktop: { modelProxy: proxyInput.trim() } } },
+                () =>
+                  setNotice({ text: '模型请求代理已保存；之后的新连接、连接测试和获取型号列表会使用它。' }),
+              )
+            }
+          >
+            保存代理
+          </button>
         </div>
-      )}
+        <small>
+          留空直连。只作用于模型请求、连接测试和获取型号列表；localhost、127.0.0.1、::1
+          始终直连。之后的新连接生效。
+        </small>
+      </div>
 
-      {!editor && noticeElement}
+      <ModelNotice notice={notice} />
 
       {settings.profiles.length > 0 && (
         <div className="pi-model-library-search">
@@ -582,11 +461,11 @@ export function ModelSettings({
         </p>
       )}
 
-      {!settings.profiles.length && editor === null && (
+      {!settings.profiles.length && (
         <div className="pi-settings-empty pi-model-empty">
           <strong>连接你的第一个模型</strong>
           <p>填写服务商的 API 地址、模型 ID 和 API Key，测试成功后保存。</p>
-          <button className="pi-button pi-primary" onClick={() => openModel()} disabled={busy}>
+          <button className="pi-button pi-primary" data-model-origin="configure" onClick={() => openModel()} disabled={busy}>
             配置模型
           </button>
         </div>
@@ -625,9 +504,9 @@ export function ModelSettings({
               </button>
               <div className="pi-model-group-actions">
                 <button
-                  className="pi-button pi-model-add-peer"
+                  className="pi-button pi-model-add-peer" data-model-origin={`add-${sibling.id}`}
                   onClick={() => openModel(undefined, sibling)}
-                  disabled={busy || editor !== null}
+                  disabled={busy}
                 >
                   <Icon name="plus" size={14} /> 添加模型
                 </button>
@@ -801,7 +680,7 @@ export function ModelSettings({
                       )}
                       {profile.id === 'environment' && canImport && !importing && (
                         <button
-                          disabled={busy || editor !== null}
+                          disabled={busy}
                           onClick={() => {
                             setImporting(true);
                             setNotice(undefined);
@@ -812,7 +691,7 @@ export function ModelSettings({
                       )}
                       {profile.id !== 'environment' && (
                         <>
-                          <button onClick={() => openModel(profile)} disabled={busy || profile.unlocking || editor !== null}>
+                          <button data-model-origin={`edit-${profile.id}`} onClick={() => openModel(profile)} disabled={busy || profile.unlocking}>
                             编辑
                           </button>
                           <button
@@ -1011,80 +890,285 @@ export function ModelSettings({
           </div>
         );
       })}
+    </section>
+  );
+}
 
-      {editor !== null && (
-        <form
-          className="pi-settings-form pi-model-form"
-          ref={formRef}
-          onSubmit={saveModel}
-          onChangeCapture={() => setNotice(undefined)}
-          onInvalidCapture={(event) => {
-            if (event.target instanceof HTMLElement && event.target.closest('.pi-model-advanced-fields'))
-              setAdvanced(true);
-          }}
-        >
-          <h3>{editor.profile ? '编辑模型' : editor.sibling ? '添加模型' : '添加供应商及首个模型'}</h3>
-          {!editor.profile && !editor.sibling && (
+function ModelNotice({ notice }: { notice?: Notice }) {
+  return notice ? (
+    <p className={`pi-settings-notice pi-model-notice${notice.error ? ' is-error' : ''}`}
+      role={notice.error ? 'alert' : 'status'}>
+      {notice.text}
+    </p>
+  ) : null;
+}
+
+export function modelErrorField(text: string): keyof Form | undefined {
+  if (/请求头/.test(text)) return 'headersText';
+  if (/供应商标识/.test(text)) return 'provider';
+  if (/推理档位/.test(text)) return 'reasoningEffort';
+  if (/思考参数/.test(text)) return 'thinkingMode';
+  if (/请求超时参数/.test(text)) return 'timeoutMs';
+  if (/模型地址|服务地址/.test(text)) return 'baseUrl';
+  if (/API Key|密钥/.test(text)) return 'apiKey';
+  if (/型号 ID|该型号已保存/.test(text)) return 'model';
+}
+
+export function modelLimitIssue(contextWindow: string, maxOutputTokens: string): Notice | undefined {
+  const limit = optionalNumber(contextWindow) ?? defaultContextWindow;
+  const output = optionalNumber(maxOutputTokens) ?? defaultMaxOutputTokens;
+  if (output >= limit) {
+    return {
+      text: '最大输出需小于上下文长度。', error: true,
+      field: maxOutputTokens ? 'maxOutputTokens' : 'contextWindow',
+    };
+  }
+}
+
+export function ModelEditor({
+  editor, busy, perform, closeModel, notice, setNotice,
+}: {
+  editor: Editor;
+  busy: boolean;
+  perform: Perform;
+  closeModel: () => void;
+  notice?: Notice;
+  setNotice: (notice?: Notice) => void;
+}) {
+  const [form, setForm] = useState(() => asForm(editor.profile, editor.sibling));
+  const [template, setTemplate] = useState('');
+  const [advanced, setAdvanced] = useState(false);
+  const [reuse, setReuse] = useState(!!editor.sibling && editor.sibling.id !== 'environment');
+  const [discovered, setDiscovered] = useState<string[]>([]);
+  const formRef = useRef<HTMLFormElement>(null);
+  const formId = useId();
+  const located = useRef<Notice>(undefined);
+  const problem = notice?.error ? notice.field ?? modelErrorField(notice.text) : undefined;
+  useLayoutEffect(() => {
+    const box = formRef.current;
+    const scroll = box?.closest('.pref-scroll');
+    if (scroll) scroll.scrollTop = 0;
+    box?.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+  }, []);
+  useLayoutEffect(() => {
+    const box = formRef.current;
+    if (!box || !problem || busy || located.current === notice) return;
+    const field = box.elements.namedItem(problem);
+    if (!(field instanceof HTMLElement)) return;
+    if (field.closest('[hidden]')) {
+      setAdvanced(true);
+      return;
+    }
+    located.current = notice;
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center' });
+  }, [notice, busy, problem, advanced]);
+
+  function setField<K extends keyof Form>(key: K, value: Form[K]) {
+    const identityChanged = key === 'provider' || key === 'baseUrl';
+    setForm((previous) => ({
+      ...previous,
+      [key]: value,
+      ...(identityChanged && { apiKey: '' }),
+    }));
+    if (identityChanged) {
+      setTemplate('');
+      setReuse(false);
+    }
+    if (['provider', 'baseUrl', 'api', 'apiKey'].includes(key)) setDiscovered([]);
+  }
+
+  function selectTemplate(id: string) {
+    const preset = providerTemplates.find((item) => item.provider === id);
+    setTemplate(id);
+    const empty = asForm();
+    setForm(
+      preset ? { ...empty, provider: preset.provider, baseUrl: preset.baseUrl, api: preset.api } : empty,
+    );
+    setReuse(false);
+    setDiscovered([]);
+    setNotice(undefined);
+  }
+
+  const provider = form.provider.trim() || genericProvider;
+  const matchesConnection = (profile?: Profile) =>
+    !!profile &&
+    provider === providerOf(profile) &&
+    normalizeAddress(form.baseUrl) === normalizeAddress(profile.baseUrl) &&
+    form.api === apiOf(profile);
+  const keepKey = matchesConnection(editor.profile);
+  const canReuse =
+    !!editor.sibling && !editor.sibling.locked && !editor.sibling.unlocking &&
+    editor.sibling.id !== 'environment' && matchesConnection(editor.sibling);
+  const reuseKey = canReuse && reuse;
+  const modeOptions =
+    form.api === 'openai-completions' ? thinkingModes : (['default', 'reasoning-effort'] as const);
+  const effortLevels = form.reasoningEffortLevels;
+  const effortOptions = [
+    ...new Set([
+      ...protocolReasoningEfforts(form.api),
+      ...(effortLevels ?? []),
+      ...(validReasoningEffort(form.api, form.reasoningEffort) ? [form.reasoningEffort] : []),
+    ]),
+  ];
+  const configurableEfforts = configurableReasoningEfforts(form.api, effortOptions);
+  const customEffort = form.customEffort.trim();
+  function draft(op: 'testAndSave' | 'testDraft' | 'listModels'): Action {
+    return {
+      type: 'model',
+      op,
+      profileId: editor.profile?.id,
+      provider,
+      baseUrl: form.baseUrl.trim(),
+      model: form.model.trim(),
+      apiKey: reuseKey ? undefined : form.apiKey.trim() || undefined,
+      reuseProfileId: reuseKey ? editor.sibling?.id : undefined,
+      api: form.api,
+      contextWindow: optionalNumber(form.contextWindow),
+      maxOutputTokens: optionalNumber(form.maxOutputTokens),
+      supportsImages: form.supportsImages,
+      thinkingMode: form.thinkingMode,
+      reasoningEffort: form.thinkingMode === 'reasoning-effort' ? form.reasoningEffort.trim() : undefined,
+      reasoningEffortLevels:
+        form.thinkingMode === 'reasoning-effort' ? form.reasoningEffortLevels : undefined,
+      outputTokenField: form.api === 'openai-completions' ? form.outputTokenField || undefined : undefined,
+      timeoutMs: optionalNumber(form.timeoutMs),
+      headers: parseHeaderText(form.headersText),
+    };
+  }
+
+  function draftOrNotice(op: 'testAndSave' | 'testDraft' | 'listModels'): Action | undefined {
+    const invalid = formRef.current?.querySelector<HTMLInputElement | HTMLSelectElement>(
+      op === 'listModels'
+        ? '[name="provider"]:invalid, [name="baseUrl"]:invalid, [name="apiKey"]:invalid'
+        : 'input:invalid, select:invalid',
+    );
+    if (invalid) {
+      setNotice({ text: invalid.validationMessage, field: invalid.name as keyof Form, error: true });
+      return;
+    }
+    const issue = op !== 'listModels' && modelLimitIssue(form.contextWindow, form.maxOutputTokens);
+    if (issue) {
+      setNotice(issue);
+      return;
+    }
+    try {
+      return draft(op);
+    } catch (error) {
+      setNotice({ text: error instanceof Error ? error.message : String(error), error: true });
+      return undefined;
+    }
+  }
+
+  function saveModel(event: FormEvent) {
+    event.preventDefault();
+    const action = draftOrNotice('testAndSave');
+    if (action) void perform(action, closeModel);
+  }
+
+  function testModel() {
+    const action = draftOrNotice('testDraft');
+    if (action) void perform(action);
+  }
+
+  function listModels() {
+    const action = draftOrNotice('listModels');
+    if (!action) return;
+    void perform(action, (result) => {
+      const { choices, single } = discoveredModels(result.models);
+      setDiscovered(choices);
+      if (single) setField('model', single);
+      requestAnimationFrame(() => {
+        const field = formRef.current?.querySelector<HTMLInputElement>('.pi-model-id-field input');
+        field?.focus({ preventScroll: true });
+        field?.scrollIntoView({ block: 'center' });
+      });
+      if (!choices.length) setNotice({ text: '服务未返回可选型号，可以手动填写型号 ID。' });
+    });
+  }
+
+  return (
+    <section className="pi-settings-section pi-model-settings" aria-label="模型" aria-busy={busy}>
+      <form
+        className="pi-settings-form pi-model-form"
+        ref={formRef}
+        onSubmit={saveModel}
+        onChangeCapture={() => setNotice(undefined)}
+        noValidate
+        aria-labelledby={`${formId}-title`}
+      >
+        <div className="me-heading">
+          <h3 id={`${formId}-title`} tabIndex={-1}>
+            {editor.profile ? '编辑模型' : editor.sibling ? '添加模型' : '添加供应商及首个模型'}
+          </h3>
+          {editor.profile && <span title={editor.profile.model}>{editor.profile.model}</span>}
+        </div>
+        <div className="me-connection" role="group" aria-label="基本连接">
+          <div className="me-provider-row">
+            {!editor.profile && !editor.sibling && (
+              <label>
+                选择供应商
+                <select
+                  value={template}
+                  disabled={busy}
+                  onChange={(event) => selectTemplate(event.target.value)}
+                >
+                  <option value="">自定义</option>
+                  {providerTemplates.map((item) => (
+                    <option key={item.provider} value={item.provider}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
-              选择供应商
-              <select
-                value={template}
+              供应商标识
+              <input
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={64}
+                pattern="[a-z0-9][a-z0-9._\-]{0,63}"
+                name="provider" aria-invalid={problem === 'provider' || undefined}
+                value={form.provider}
                 disabled={busy}
-                onChange={(event) => selectTemplate(event.target.value)}
+                title="留空使用 openai-compatible。可使用小写字母、数字、点、下划线和连字符"
+                placeholder="openai-compatible"
+                onChange={(event) => setField('provider', event.target.value)}
+              />
+            </label>
+            <label>
+              API 协议
+              <select
+                name="api" aria-invalid={problem === 'api' || undefined}
+                value={form.api}
+                disabled={busy}
+                onChange={(event) => {
+                  const api = event.target.value as ModelApi;
+                  setForm((previous) => ({
+                    ...previous,
+                    api,
+                    apiKey: '',
+                    thinkingMode: 'default',
+                    reasoningEffort: '',
+                    reasoningEffortLevels: undefined,
+                    customEffort: '',
+                    outputTokenField: '',
+                  }));
+                  setTemplate('');
+                  setReuse(false);
+                  setDiscovered([]);
+                }}
               >
-                <option value="">自定义</option>
-                {providerTemplates.map((item) => (
-                  <option key={item.provider} value={item.provider}>
-                    {item.label}
+                {(Object.keys(apiLabels) as ModelApi[]).map((api) => (
+                  <option key={api} value={api}>
+                    {apiLabels[api]}
                   </option>
                 ))}
               </select>
             </label>
-          )}
-          <label>
-            供应商标识
-            <input
-              autoComplete="off"
-              spellCheck={false}
-              maxLength={64}
-              pattern="[a-z0-9][a-z0-9._\-]{0,63}"
-              value={form.provider}
-              disabled={busy}
-              title="可使用小写字母、数字、点、下划线和连字符"
-              placeholder="例如 minimax，留空使用 openai-compatible"
-              onChange={(event) => setField('provider', event.target.value)}
-            />
-          </label>
-          <label>
-            API 协议
-            <select
-              value={form.api}
-              disabled={busy}
-              onChange={(event) => {
-                const api = event.target.value as ModelApi;
-                setForm((previous) => ({
-                  ...previous,
-                  api,
-                  apiKey: '',
-                  thinkingMode: 'default',
-                  reasoningEffort: '',
-                  reasoningEffortLevels: undefined,
-                  customEffort: '',
-                  outputTokenField: '',
-                }));
-                setTemplate('');
-                setReuse(false);
-                setDiscovered([]);
-              }}
-            >
-              {(Object.keys(apiLabels) as ModelApi[]).map((api) => (
-                <option key={api} value={api}>
-                  {apiLabels[api]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
+          </div>
+          <label className="me-line">
             服务地址
             <input
               required
@@ -1093,6 +1177,7 @@ export function ModelSettings({
               spellCheck={false}
               maxLength={2048}
               disabled={busy}
+              name="baseUrl" aria-invalid={problem === 'baseUrl' || undefined}
               value={form.baseUrl}
               placeholder="https://api.example.com/v1"
               onChange={(event) => setField('baseUrl', event.target.value)}
@@ -1113,7 +1198,7 @@ export function ModelSettings({
             </label>
           )}
           {!reuseKey && (
-            <label>
+            <label className="me-line">
               API Key
               <input
                 type="password"
@@ -1121,6 +1206,7 @@ export function ModelSettings({
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={8192}
+                name="apiKey" aria-invalid={problem === 'apiKey' || undefined}
                 value={form.apiKey}
                 disabled={busy}
                 placeholder={keepKey ? '留空以保留原密钥' : '粘贴服务商提供的密钥'}
@@ -1128,7 +1214,7 @@ export function ModelSettings({
               />
             </label>
           )}
-          <div className="pi-model-id-field">
+          <div className="pi-model-id-field me-line">
             <label htmlFor={`${formId}-model`}>型号 ID</label>
             <div>
               <input
@@ -1138,6 +1224,7 @@ export function ModelSettings({
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={256}
+                name="model" aria-invalid={problem === 'model' || undefined}
                 value={form.model}
                 disabled={busy}
                 placeholder="填写服务商提供的模型名或接入点 ID"
@@ -1165,81 +1252,93 @@ export function ModelSettings({
               </small>
             </>
           )}
-          <div className="pi-model-advanced">
-            <button
-              type="button"
-              className="pi-model-advanced-toggle"
-              aria-expanded={advanced}
-              aria-controls={`${formId}-advanced`}
-              onClick={() => setAdvanced(!advanced)}
-            >
-              <span className={`pi-model-chevron${advanced ? ' is-expanded' : ''}`} aria-hidden="true" />{' '}
-              高级设置
-            </button>
-            <div className="pi-model-advanced-fields" id={`${formId}-advanced`} hidden={!advanced}>
-              <div className="pi-model-field-pair">
-                <label>
-                  上下文长度（Token）
-                  <input
-                    type="number"
-                    min={2}
-                    step={1}
-                    placeholder="32768"
-                    value={form.contextWindow}
-                    disabled={busy}
-                    onChange={(event) => setField('contextWindow', event.target.value)}
-                  />
-                </label>
-                <label>
-                  最大输出（Token）
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    placeholder="4096"
-                    value={form.maxOutputTokens}
-                    disabled={busy}
-                    onChange={(event) => setField('maxOutputTokens', event.target.value)}
-                  />
-                </label>
-              </div>
-              <label className="pi-model-toggle" title="仅控制是否允许发送图片，不验证服务商是否支持">
+        </div>
+        <div className="pi-model-advanced">
+          <button
+            type="button"
+            className="pi-model-advanced-toggle"
+            aria-label="高级设置"
+            aria-expanded={advanced}
+            aria-controls={`${formId}-advanced`}
+            onClick={() => setAdvanced(!advanced)}
+          >
+            <span className={`pi-model-chevron${advanced ? ' is-expanded' : ''}`} aria-hidden="true" />{' '}
+            高级设置
+            <small aria-hidden="true">
+              {form.thinkingMode === 'reasoning-effort' && form.reasoningEffort
+                ? form.reasoningEffort : thinkingLabels[form.thinkingMode]}
+              {' · '}{formatTokenLimit(optionalNumber(form.contextWindow) ?? defaultContextWindow)} Token
+              {' · '}{form.supportsImages ? '允许图片' : '仅文本'}
+            </small>
+          </button>
+          <div className="pi-model-advanced-fields" id={`${formId}-advanced`} hidden={!advanced}>
+            <div className="me-limits">
+              <label>
+                上下文长度（Token）
+                <input
+                  type="number"
+                  min={2}
+                  step={1}
+                  placeholder="32768"
+                  name="contextWindow" aria-invalid={problem === 'contextWindow' || undefined}
+                  value={form.contextWindow}
+                  disabled={busy}
+                  onChange={(event) => setField('contextWindow', event.target.value)}
+                />
+              </label>
+              <label>
+                最大输出（Token）
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  placeholder="4096"
+                  name="maxOutputTokens" aria-invalid={problem === 'maxOutputTokens' || undefined}
+                  value={form.maxOutputTokens}
+                  disabled={busy}
+                  onChange={(event) => setField('maxOutputTokens', event.target.value)}
+                />
+              </label>
+              <label className="me-option" title="仅控制是否允许发送图片，不验证服务商是否支持">
+                允许图片输入
                 <input
                   type="checkbox"
+                  aria-label="允许发送图片输入"
+                  className="pref-switch"
                   checked={form.supportsImages}
                   disabled={busy}
                   onChange={(event) => setField('supportsImages', event.target.checked)}
-                />{' '}
-                允许发送图片输入
+                />
               </label>
-              <label>
-                思考模式
-                <select
-                  value={form.thinkingMode}
-                  disabled={busy}
-                  onChange={(event) => setField('thinkingMode', event.target.value as ThinkingMode)}
-                >
-                  {modeOptions.map((mode) => (
-                    <option key={mode} value={mode}>
-                      {thinkingLabels[mode]}
-                    </option>
-                  ))}
-                </select>
-                <small className="pi-model-field-hint">
-                  {thinkingHint(form.api, form.thinkingMode)} 根据供应商的模型说明调整。
-                </small>
-              </label>
-              {form.thinkingMode === 'reasoning-effort' && (
-                <>
+            </div>
+            <div className="me-reasoning">
+              <div className="me-pair">
+                <label>
+                  思考模式
+                  <select
+                    name="thinkingMode" aria-invalid={problem === 'thinkingMode' || undefined}
+                    value={form.thinkingMode}
+                    disabled={busy}
+                    onChange={(event) => setField('thinkingMode', event.target.value as ThinkingMode)}
+                  >
+                    {modeOptions.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {thinkingLabels[mode]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {form.thinkingMode === 'reasoning-effort' && (
                   <label>
                     推理档位
                     {form.api === 'anthropic-messages' ||
-                    form.api === 'google-generative-ai' ||
-                    effortLevels !== undefined ? (
+                      form.api === 'google-generative-ai' ||
+                      effortLevels !== undefined ? (
                       <select
                         aria-label="推理档位"
                         required
                         disabled={busy}
+                        name="reasoningEffort" aria-invalid={problem === 'reasoningEffort' || undefined}
                         value={form.reasoningEffort}
                         onChange={(event) => setField('reasoningEffort', event.target.value)}
                       >
@@ -1261,6 +1360,7 @@ export function ModelSettings({
                           maxLength={32}
                           pattern="[a-zA-Z][a-zA-Z0-9_.\-]{0,31}"
                           disabled={busy}
+                          name="reasoningEffort" aria-invalid={problem === 'reasoningEffort' || undefined}
                           value={form.reasoningEffort}
                           placeholder="选择或填写服务商支持的档位"
                           onChange={(event) => setField('reasoningEffort', event.target.value)}
@@ -1273,125 +1373,139 @@ export function ModelSettings({
                       </>
                     )}
                   </label>
-                  <div className="pi-model-effort-scope">
-                    <label className="pi-model-toggle">
-                      <input
-                        type="checkbox"
-                        checked={effortLevels !== undefined}
-                        disabled={busy}
-                        onChange={(event) =>
-                          setField('reasoningEffortLevels', event.target.checked ? effortOptions : undefined)
-                        }
-                      />
-                      限定可用推理档位
-                    </label>
-                    <small className="pi-model-field-hint">
-                      按供应商说明选择可用档位。连接测试仅验证默认档位。
-                      {(form.api === 'openai-completions' || form.api === 'openai-responses') &&
-                        '仅在服务明确支持时勾选 ultra 或 persistent，将原样发送所选值。'}
-                    </small>
-                    {effortLevels !== undefined && (
-                      <>
-                        <div className="pi-model-effort-options" role="group" aria-label="可用推理档位">
-                          {configurableEfforts.map((effort) => {
-                            const selected = effortLevels.includes(effort);
-                            return (
-                              <label className="pi-model-toggle" key={effort}>
-                                <input
-                                  type="checkbox"
-                                  checked={selected}
-                                  disabled={
-                                    busy ||
-                                    (selected &&
-                                      (effort === form.reasoningEffort || effortLevels.length === 1))
-                                  }
-                                  onChange={(event) => {
-                                    setField(
-                                      'reasoningEffortLevels',
-                                      event.target.checked
-                                        ? configurableEfforts.filter(
-                                            (value) => value === effort || effortLevels.includes(value),
-                                          )
-                                        : effortLevels.filter((value) => value !== effort),
-                                    );
-                                  }}
-                                />
-                                {effort}
-                              </label>
-                            );
-                          })}
+                )}
+              </div>
+              {form.thinkingMode !== 'default' && (
+                <small className="pi-model-field-hint">{thinkingHint(form.api, form.thinkingMode)}</small>
+              )}
+              {form.thinkingMode === 'reasoning-effort' && (
+                <div className="pi-model-effort-scope">
+                  <label className="me-option">
+                    限定可用推理档位
+                    <input
+                      type="checkbox"
+                      className="pref-switch"
+                      checked={effortLevels !== undefined}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setField('reasoningEffortLevels', event.target.checked ? effortOptions : undefined)
+                      }
+                    />
+                  </label>
+                  {effortLevels !== undefined && (
+                    <>
+                      <div className="pi-model-effort-options" role="group" aria-label="可用推理档位">
+                        {configurableEfforts.map((effort) => {
+                          const selected = effortLevels.includes(effort);
+                          return (
+                            <label className="me-level" key={effort}>
+                              <input
+                                type="checkbox"
+                                aria-label={effort}
+                                checked={selected}
+                                disabled={
+                                  busy ||
+                                  (selected &&
+                                    (effort === form.reasoningEffort || effortLevels.length === 1))
+                                }
+                                onChange={(event) => {
+                                  setField(
+                                    'reasoningEffortLevels',
+                                    event.target.checked
+                                      ? configurableEfforts.filter(
+                                        (value) => value === effort || effortLevels.includes(value),
+                                      )
+                                      : effortLevels.filter((value) => value !== effort),
+                                  );
+                                }}
+                              />
+                              <span>{effort}</span>
+                              {effort === form.reasoningEffort && <small aria-hidden="true">默认</small>}
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <small className="pi-model-field-hint">
+                        仅测试默认档位。{(form.api === 'openai-completions' || form.api === 'openai-responses') &&
+                          '仅在服务支持时选择 ultra 或 persistent，按原值发送。'}
+                      </small>
+                      {form.api !== 'anthropic-messages' && form.api !== 'google-generative-ai' && (
+                        <div className="pi-model-custom-effort">
+                          <input
+                            aria-label="自定义档位"
+                            placeholder="自定义档位"
+                            autoComplete="off"
+                            spellCheck={false}
+                            maxLength={32}
+                            value={form.customEffort}
+                            disabled={busy}
+                            onChange={(event) => setField('customEffort', event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="pi-button"
+                            disabled={
+                              busy ||
+                              !validReasoningEffort(form.api, customEffort) ||
+                              effortLevels.includes(customEffort)
+                            }
+                            onClick={() =>
+                              setForm((previous) => ({
+                                ...previous,
+                                reasoningEffortLevels: [...effortLevels, customEffort],
+                                customEffort: '',
+                              }))
+                            }
+                          >
+                            添加档位
+                          </button>
                         </div>
-                        {form.api !== 'anthropic-messages' && form.api !== 'google-generative-ai' && (
-                          <div className="pi-model-custom-effort">
-                            <input
-                              aria-label="自定义档位"
-                              placeholder="自定义档位"
-                              autoComplete="off"
-                              spellCheck={false}
-                              maxLength={32}
-                              value={form.customEffort}
-                              disabled={busy}
-                              onChange={(event) => setField('customEffort', event.target.value)}
-                            />
-                            <button
-                              type="button"
-                              className="pi-button"
-                              disabled={
-                                busy ||
-                                !validReasoningEffort(form.api, customEffort) ||
-                                effortLevels.includes(customEffort)
-                              }
-                              onClick={() =>
-                                setForm((previous) => ({
-                                  ...previous,
-                                  reasoningEffortLevels: [...effortLevels, customEffort],
-                                  customEffort: '',
-                                }))
-                              }
-                            >
-                              添加档位
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                </>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
-              {form.api === 'openai-completions' && (
+            </div>
+            <div className="me-transport">
+              <div className="me-pair">
+                {form.api === 'openai-completions' && (
+                  <label>
+                    最大输出参数
+                    <select
+                      disabled={busy}
+                      name="outputTokenField" aria-invalid={problem === 'outputTokenField' || undefined}
+                      value={form.outputTokenField}
+                      onChange={(event) =>
+                        setField('outputTokenField', event.target.value as Form['outputTokenField'])
+                      }
+                    >
+                      <option value="">自动</option>
+                      <option value="max_tokens">max_tokens</option>
+                      <option value="max_completion_tokens">max_completion_tokens</option>
+                    </select>
+                  </label>
+                )}
                 <label>
-                  最大输出参数
-                  <select
+                  请求超时（毫秒）
+                  <input
+                    type="number"
+                    min={1}
+                    max={2147483647}
+                    step={1}
+                    name="timeoutMs" aria-invalid={problem === 'timeoutMs' || undefined}
+                    value={form.timeoutMs}
+                    placeholder="90000"
                     disabled={busy}
-                    value={form.outputTokenField}
-                    onChange={(event) =>
-                      setField('outputTokenField', event.target.value as Form['outputTokenField'])
-                    }
-                  >
-                    <option value="">自动</option>
-                    <option value="max_tokens">max_tokens</option>
-                    <option value="max_completion_tokens">max_completion_tokens</option>
-                  </select>
+                    onChange={(event) => setField('timeoutMs', event.target.value)}
+                  />
                 </label>
-              )}
+              </div>
               <label>
-                请求超时（毫秒）
-                <input
-                  type="number"
-                  min={1}
-                  max={2147483647}
-                  step={1}
-                  value={form.timeoutMs}
-                  placeholder="90000"
-                  disabled={busy}
-                  onChange={(event) => setField('timeoutMs', event.target.value)}
-                />
-              </label>
-              <label>
-                自定义请求头（每行一条 Name: value）
+                自定义请求头
                 <textarea
                   aria-label="自定义请求头"
-                  rows={3}
+                  rows={2}
+                  name="headersText" aria-invalid={problem === 'headersText' || undefined}
                   value={form.headersText}
                   disabled={busy}
                   placeholder="X-Organization: team-a"
@@ -1399,30 +1513,34 @@ export function ModelSettings({
                   onChange={(event) => setField('headersText', event.target.value)}
                 />
                 <small className="pi-model-field-hint">
-                  连接测试、获取型号列表和对话请求都会附带这些请求头。会保存在本机模型设置文件中。
+                  每行填写一条，请求头随测试、获取模型和对话发送，并保存在本机。
                 </small>
               </label>
             </div>
           </div>
-          {noticeElement}
-          <p className="pi-settings-hint model-scope">
-            只测试文本连接，图片和工具调用尚未验证。<br />
-            保存时会测试连接，通过后才写入配置。密钥由系统加密保护。
-          </p>
-          <div className="pi-settings-form-actions">
-            <button className="pi-button" type="button" onClick={closeModel} disabled={busy}>
-              取消
-            </button>
-            <button className="pi-button" type="button" onClick={testModel} disabled={busy}>
-              测试连接
-            </button>
-            <button className="pi-button pi-primary" type="submit"
-              disabled={busy || !form.model.trim() || !form.baseUrl.trim() || (!form.apiKey.trim() && !keepKey && !reuseKey)}>
-              {busy ? '正在处理…' : '保存模型'}
-            </button>
+        </div>
+        <div className="me-footer">
+          <ModelNotice notice={notice} />
+          <div className="me-save">
+            <p className="pi-settings-hint model-scope">
+              文本连接测试通过后才保存，密钥由系统加密。<br />
+              测试不验证图片输入和工具调用。
+            </p>
+            <div className="pi-settings-form-actions">
+              <button className="pi-button" type="button" onClick={() => { setNotice(undefined); closeModel(); }} disabled={busy}>
+                取消
+              </button>
+              <button className="pi-button" type="button" onClick={testModel} disabled={busy}>
+                测试连接
+              </button>
+              <button className="pi-button pi-primary" type="submit"
+                disabled={busy || !form.model.trim() || !form.baseUrl.trim() || (!form.apiKey.trim() && !keepKey && !reuseKey)}>
+                {busy ? '正在处理…' : '保存模型'}
+              </button>
+            </div>
           </div>
-        </form>
-      )}
+        </div>
+      </form>
     </section>
   );
 }

@@ -31,6 +31,7 @@ export type ToWorker =
       disabledTools?: string[];
       /** Empty means the existing conversation only, with no tool calls. */
       handoffPermissions?: import('./adoption').HandoffPermission[];
+      projectTransfer?: import('./project-transfer').ProjectTransfer;
       config: OpenAIConfig;
       advisor?: AdvisorConfig;
       agentMode?: AgentMode;

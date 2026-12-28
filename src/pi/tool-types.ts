@@ -43,6 +43,7 @@ export interface PiToolsOptions {
   projectExecution?: ProjectExecution;
   projectCommit?: (signal: AbortSignal, source?: 'file') => (changed: boolean, paths?: readonly string[], review?: ProjectPublication) => Promise<boolean>;
   workspace: string;
+  projectTransfer?: import('./project-transfer').ProjectTransfer;
   allowedTools?: readonly string[];
   standardBatch?: boolean;
   captureBatchRead?: import('./delivery-batch-source').NestedBatchReads['capture'];

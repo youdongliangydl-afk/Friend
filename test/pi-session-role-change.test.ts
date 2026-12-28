@@ -561,7 +561,7 @@ test('a side fork anchors its own copied prefix, and does not import later root 
   assert.equal(fx.host.view(ordinary).session.sideHistoryEnd, undefined);
 });
 
-test('pinning by drag survives a restart without switching workspace or permissions', async (t) => {
+test('drag pins only once, menu can unpin, and both survive restarts without changing project rights', async (t) => {
   const { sessionDrop } = await import('../src/pi/renderer/session-drag');
   const { readOrganization } = await import('../src/pi/renderer/sidebar-organization');
   const fx = await fixture(t);
@@ -570,8 +570,15 @@ test('pinning by drag survives a restart without switching workspace or permissi
   for (const pinned of [true, false]) {
     const chat = fx.host.view(id).session;
     const action = sessionDrop(chat, chat, false, readOrganization(undefined), { kind: 'pin' });
-    assert.ok(action?.type === 'update');
-    await fx.host.update(action.id, action.patch);
+    if (pinned) {
+      assert.ok(action?.type === 'update');
+      assert.deepEqual(action.patch, { pinned: true });
+      await fx.host.update(action.id, action.patch);
+    } else {
+      assert.equal(action, undefined, 'a repeat drop cannot unpin');
+      assert.equal(fx.host.view(id).session.pinned, true);
+      await fx.host.update(id, { pinned: !chat.pinned });
+    }
     await fx.restart();
     const stored = fx.host.view(id).session;
     assert.equal(stored.workspace, workspace);

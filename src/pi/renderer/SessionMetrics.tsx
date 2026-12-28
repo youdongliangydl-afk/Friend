@@ -38,6 +38,12 @@ export function percentText(value: number, decimals = 1) {
   return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(decimals)) + '%';
 }
 
+export function cachePercentText(cache?: NonNullable<View['contextUsage']>['cache']) {
+  if (!cache || !tokenCount(cache.samples) || !cache.samples || !tokenCount(cache.input) ||
+    !cache.input || !tokenCount(cache.read) || cache.read > cache.input) return;
+  return percentText(cache.read * 100 / cache.input);
+}
+
 function tokenCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
 }

@@ -128,6 +128,8 @@ export function safeReadTargetPath(value: unknown): value is string {
 }
 
 export interface Pending {
+  /** Set by the host for a one-time write to the previous project. */
+  previousProject?: true;
   planDocument?: PlanDocument;
   recommendedOption?: string;
   automaticAnswerAllowed?: boolean;
@@ -194,6 +196,8 @@ export interface Session {
   kind: 'chat' | 'assistant' | 'task';
   title: string;
   workspace: string;
+  /** Display only. Access is checked by the host using both directory identities. */
+  previousWorkspace?: string;
   created: number;
   updated: number;
   model: string;
@@ -577,7 +581,7 @@ export type Action =
   | { type: 'handoff'; id: string; op: 'prepare'; focus?: string }
   | { type: 'handoff'; id: string; op: 'cancel' }
   | { type: 'handoff'; id: string; op: 'create'; text: string; revision: string; targetWorkspace?: string }
-  | { type: 'switchProject'; id: string; workspace: string | null; from: string }
+  | { type: 'switchProject'; id: string; workspace: string | null; from: string; retainSource?: true }
   | { type: 'assistant' }
   | { type: 'assistantPlugin'; id: string; kind: 'skill' | 'mcp'; name: string; enabled: boolean | null }
   | { type: 'edit'; id: string; messageId: string; text: string }

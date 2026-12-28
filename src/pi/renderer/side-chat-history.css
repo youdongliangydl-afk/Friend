@@ -1,11 +1,40 @@
-.pi-side-chat .pi-side-origin {
-  display: flex;
+/* The source and composer stay outside the side conversation's scrolling viewport. */
+.pi-side-chat:has(> .pi-side-source) {
+  min-height: 0;
+  min-width: 0;
+}
+.pi-side-chat > .pi-side-source {
   flex: none;
   min-width: 0;
+}
+.pi-side-chat > .pi-scroll-shell[data-side-thread] {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+.pi-side-chat > .pi-scroll-shell[data-side-thread] > .pi-chat-scroll {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.pi-side-chat:has(> .pi-side-source) > .pi-compose-wrap {
+  flex: none;
+  padding-block: 6px 9px;
+  padding-inline: clamp(12px, 3.2%, 42px);
+}
+.pi-side-chat:has(> .pi-side-source) > .pi-compose-wrap > .pi-composer-footer {
+  min-height: var(--side-footer-height, 23px);
+  padding-block: 3px 0;
+}
+.pi-side-chat .pi-side-origin {
+  display: flex;
+  width: calc(100% - 28px);
+  min-width: 0;
   align-items: center;
-  gap: 12px;
-  margin: 15px 14px 6px;
-  padding: 10px 14px;
+  gap: 10px;
+  margin: 12px 14px 6px;
+  padding: 9px 12px;
   font-size: 12px;
   text-align: left;
   color: var(--pi-secondary);
@@ -27,11 +56,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14px;
+  font-size: 13px;
 }
 .pi-side-origin small {
   display: block;
-  margin-top: 6px;
+  margin-top: 3px;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -40,12 +69,18 @@
   outline-offset: -2px;
 }
 .pi-side-chat .pi-side-prompt {
-  margin: 24px 16px 12px;
-  font-weight: 500;
-  color: var(--pi-ink);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 19px 18px 0;
+  color: var(--pi-muted);
+  font-size: 12px;
 }
-.pi-side-chat:has(> .pi-side-prompt) {
-  overflow-y: auto;
+.pi-side-prompt::before, .pi-side-prompt::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--pi-line);
 }
 .pi-side-heading .pi-side-promote {
   display: inline-flex;
@@ -56,12 +91,11 @@
   white-space: nowrap;
 }
 @media (max-height: 600px) {
-  .pi-side-chat .pi-side-prompt { margin-top: 6px }
-  .pi-side-chat .pi-side-origin { margin-top: 5px; padding-block: 5px }
+  .pi-side-chat .pi-side-prompt { margin-top: 6px; }
+  .pi-side-chat .pi-side-origin { margin-top: 5px; padding-block: 6px; }
+  .pi-side-chat .pi-side-origin small { display: none; }
 }
-.pi-side-chat:has(> .pi-side-prompt) :is(.pi-compose-popover, .pi-mention-picker) {
-  top: calc(100% + 8px);
-  bottom: auto;
-  max-height: min(38vh, 300px);
-  overflow: auto;
+@container (max-width: 355px) {
+  .pi-side-chat .pi-side-origin { gap: 7px; padding-inline: 9px; }
+  .pi-side-chat .pi-side-origin small { font-size: 11px; }
 }

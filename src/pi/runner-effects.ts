@@ -1,3 +1,4 @@
+import { relative } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { managementTools } from './management-tools';
 import { macTools } from './doro-mac-tools';
@@ -6,10 +7,11 @@ import type { PiHost } from './host';
 import { active, type StoredSession } from './catalog';
 import type { Pending } from './shared';
 import { ToolFailure } from './tool-execution';
-import { toolAuthorityDigest, type EffectScope } from './tool-effects';
+import { previousFileScope, toolAuthorityDigest, type EffectScope } from './tool-effects';
 import {
   effectDigest,
   effectSpec,
+  fileEffectTarget,
   localEffects,
   type EffectCommand,
   type EffectReply,
@@ -51,7 +53,7 @@ type RunnerState = {
   recoveryReview?: boolean;
 };
 
-type Binding = { operationId: string; scope: EffectScope; tool: string; callId: string };
+type Binding = { target: string; operationId: string; scope: EffectScope; tool: string; callId: string };
 const stale: EffectReply = {
   kind: 'blocked',
   status: 'superseded',
@@ -71,7 +73,7 @@ export class RunnerEffects {
     private original: BigIntStats,
   ) {}
 
-  private scope(tool: string, finishingJob = false): EffectScope | undefined {
+  private scope(tool: string, finishingJob = false, previousProject?: true): EffectScope | undefined {
     const s = this.session,
       r = this.runner;
     if (
@@ -103,15 +105,17 @@ export class RunnerEffects {
       internal && grant ? 'managed' : r.userRequestId,
       'execution',
     ]);
-    const authority = toolAuthorityDigest(s, grant, this.original);
+    const primary = toolAuthorityDigest(s, grant, this.original);
+    const files = previousProject ? previousFileScope(s, primary) : { workspace: s.workspace, authority: primary };
+    if (!files || (previousProject && (grant || (tool !== 'write' && tool !== 'edit') ||
+        this.host.extension.managed?.(s) || this.host.extension.isDelegatedChild?.(s)))) return;
     return {
       sid: s.id,
-      workspace: s.workspace,
+      ...files,
       intent,
-      authority,
       isolatedProject: r.protectedProject === s.workspace,
       personal: s.kind === 'assistant' || !!grant,
-      current: () => this.scope(tool, tool === 'start_job')?.authority === authority,
+      current: () => this.scope(tool, tool === 'start_job', previousProject)?.authority === files.authority,
     };
   }
 
@@ -131,6 +135,11 @@ export class RunnerEffects {
         AND state='running' AND approval IS NOT NULL AND origin=?`).get(current.sid, operationId, claim.callId);
   }
 
+  isPreviousProject(req: Pending) {
+    const claim = req.callId && this.claims.get(req.callId);
+    return !!claim && claim.tool === req.tool && claim.scope.previousProject === true;
+  }
+
   approval(req: Pending, accepted: boolean) {
     const claim = req.callId && this.claims.get(req.callId);
     if (!claim || claim.tool !== req.tool) {
@@ -138,7 +147,10 @@ export class RunnerEffects {
       return;
     }
     if (!accepted) return claim;
-    const current = this.scope(claim.tool);
+    if (claim.scope.previousProject && (!req.target || req.risk !== 'write' ||
+        fileEffectTarget(relative(claim.scope.workspace, req.target), true) !== claim.target))
+      throw Error('原项目写入位置已变化，请重新确认。');
+    const current = this.scope(claim.tool, false, claim.scope.previousProject);
     if (current?.authority !== claim.scope.authority || current.intent !== claim.scope.intent)
       throw Error('操作的原始权限已变化。');
     return claim;
@@ -146,7 +158,7 @@ export class RunnerEffects {
 
   private reserve(spec: EffectSpec, revision: number, opaque = false): EffectReply {
     if (this.runner.revision !== revision || this.claims.has(spec.callId)) return stale;
-    const scope = this.scope(spec.tool);
+    const scope = this.scope(spec.tool, false, spec.previousProject);
     if (!scope) return stale;
     const reply = this.host.catalog.effects.reserve(scope, spec, opaque);
     if (reply.kind === 'reserved')
@@ -154,6 +166,7 @@ export class RunnerEffects {
         tool: spec.tool,
         callId: spec.callId,
         operationId: reply.operationId,
+        target: spec.target,
         scope,
       });
     return reply;
@@ -167,7 +180,7 @@ export class RunnerEffects {
         ? [...this.claims.values()].find((item) => item.operationId === command.operationId)
         : this.claims.get(command.callId);
     if (!binding || command.operationId !== binding.operationId) return stale;
-    const current = this.scope(binding.tool);
+    const current = this.scope(binding.tool, false, binding.scope.previousProject);
     const authorized = !!current && current.authority === binding.scope.authority;
     if (command.phase === 'staged') {
       if (!authorized) return stale;

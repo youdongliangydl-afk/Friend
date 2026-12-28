@@ -4,10 +4,12 @@ import { lstatSync, realpathSync, type BigIntStats } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { confirmedProjectHold, supportsIsolatedBuild } from '../tools/project-integration';
 import { WorkspaceFiles, type FileEffectProof } from '../tools/files';
+import { currentTransfer, previousAvailable } from './project-transfer';
 import type { PiCatalog, StoredSession } from './catalog';
 import {
   effectDigest,
   effectSpec,
+  fileEffectTarget,
   type EffectReceipt,
   type EffectReply,
   type EffectSpec,
@@ -35,6 +37,7 @@ export function installToolEffects(db: DatabaseSync) {
 }
 
 export type EffectScope = {
+  previousProject?: true;
   sid: string;
   workspace: string;
   intent: string;
@@ -70,6 +73,15 @@ export function toolAuthorityDigest(s: StoredSession, grant?: ToolAuthority, ori
     s.disabledTools,
     grant,
   ]);
+}
+
+// Retained files have a distinct authority and target even if their relative
+// names (and bytes) happen to be identical in both projects.
+export function previousFileScope(s: StoredSession, primaryAuthority: string) {
+  const transfer = currentTransfer(s);
+  if (!transfer || !previousAvailable(transfer)) return;
+  return { previousProject: true as const, workspace: transfer.previous.path,
+    authority: effectDigest([primaryAuthority, 'previous', transfer]) };
 }
 
 type Row = {
@@ -331,7 +343,7 @@ export class ToolEffects {
       row.authority !== scope.authority ||
       row.intent !== scope.intent ||
       row.state !== 'prepared' ||
-      row.target !== effectDigest(['file', proof.path]) ||
+      row.target !== fileEffectTarget(proof.path, scope.previousProject) ||
       !hex.test(proof.afterHash) ||
       approvedFile(scope.workspace, proof) !== row.expected ||
       (row.tool === 'write' ? proof.beforeIdentity !== null : !proof.beforeIdentity) ||
@@ -347,7 +359,7 @@ export class ToolEffects {
     return updated.changes ? { kind: 'recorded' } : conflict();
   }
 
-  private observe(scope: Pick<EffectScope, 'workspace' | 'current'>, row: Row): EffectReply {
+  private observe(scope: Pick<EffectScope, 'workspace' | 'current' | 'previousProject'>, row: Row): EffectReply {
     const { workspace } = scope;
     if (row.state === 'done' && row.reported === 'conflict')
       return {
@@ -364,7 +376,7 @@ export class ToolEffects {
       const proof = JSON.parse(row.proof) as FileEffectProof;
       if (
         approvedFile(workspace, proof) !== row.expected ||
-        row.target !== effectDigest(['file', proof.path])
+        row.target !== fileEffectTarget(proof.path, scope.previousProject)
       )
         return unresolved();
       const version = new WorkspaceFiles(workspace, { canonicalRoot: true }).verifyEffect(proof);
@@ -425,15 +437,15 @@ export class ToolEffects {
     };
     const authority = binding();
     if (!authority) return;
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM pi_tool_effects
-      WHERE sid=? AND state='unknown' AND authority=? AND proof IS NOT NULL`,
-      )
-      .all(s.id, authority) as unknown as Row[];
-    for (const row of rows)
-      if (!s.disabledTools?.includes(row.tool))
-        this.observe({ workspace: s.workspace, current: () => binding() === authority }, row);
+    const pending = this.db.prepare(`SELECT * FROM pi_tool_effects
+      WHERE sid=? AND state='unknown' AND authority=? AND proof IS NOT NULL`);
+    const previous = previousFileScope(s, authority);
+    for (const scope of [{ workspace: s.workspace, authority, previousProject: undefined }, ...(previous ? [previous] : [])]) {
+      const current = () => binding() === authority &&
+        (!scope.previousProject || previousFileScope(s, authority)?.authority === scope.authority);
+      for (const row of pending.all(s.id, scope.authority) as unknown as Row[])
+        if (!s.disabledTools?.includes(row.tool)) this.observe({ ...scope, current }, row);
+    }
   }
 
   finish(scope: EffectScope, receipt: EffectReceipt, current = true): EffectReply {

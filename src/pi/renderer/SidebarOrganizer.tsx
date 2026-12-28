@@ -11,6 +11,7 @@ import {
   type OrganizationAction,
   type Target,
 } from './sidebar-organization';
+import { finishProjectMove } from './session-drag';
 import './sidebar-organizer.css';
 
 const TEMP_PROJECT = '__forest-temporary__';
@@ -694,5 +695,8 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
   function moveSession(session: string, id?: string) {
     apply({ type: 'move', target: { session }, id });
   }
-  return { state, move: openMove, moveSession, project, section, create, dialogs };
+  function movedToProject(session: string, originalSection?: string) {
+    setState(latest => finishProjectMove(latest, session, originalSection));
+  }
+  return { state, move: openMove, moveSession, movedToProject, project, section, create, dialogs };
 }

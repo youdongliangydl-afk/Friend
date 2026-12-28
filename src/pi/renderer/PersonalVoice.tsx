@@ -30,7 +30,7 @@ function Glyph({icon}:{icon:keyof typeof paths}){
 function message(error:unknown){
   return error instanceof Error ? error.message.split('Error: ').at(-1)?.slice(0,130) : '通话暂时不可用。';
 }
-function timeLabel(seconds:number){return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')}
+function timeLabel(seconds:number){return String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')}
 
 export function usePersonalVoice(opts:Options) {
   const latest=useRef(opts);latest.current=opts;
@@ -309,10 +309,11 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
       <button type="button" aria-label="结束通话" title="结束通话，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/>{big&&"挂断"}</button>
     </div>
   );
-  return <section className={'pv-bar'+(big?' pv-focus':'')+(floating?' pv-float':'')} data-voice={state.mode} aria-label="持续语音">
+  return <section className={'pv-bar'+(big?' pv-focus':'')+(floating?' pv-float':'')} data-voice={state.mode} data-call-error={!!error || undefined} aria-label="持续语音">
     {big && <div data-freefall-focus="" />}
     <div className="pv-row">
       {muted||busy?<Glyph icon="muted"/>:<Meter call={call} big={false}/>}
+      {state.mode==='waiting' && !big && !floating && <span hidden className="pv-request-wave"><Glyph icon="wave"/></span>}
       <strong>{state.mode==='waiting'?'已听到你的请求':state.label}</strong><time>{timeLabel(call.seconds)}</time>
       {state.mode==='transcribing'&&<small className="pv-wait">还没提交</small>}
       {!big && controls}

@@ -62,33 +62,56 @@
   .pi-icon-button:is(:hover, :focus-visible, [aria-expanded='true']):enabled {
     background: var(--pi-fill);
   }
-  .pi-voice-options {
-    min-width: min(218px, 86vw);
-    padding: 7px;
-    border-radius: 14px;
+  .pi-voice-anchor .wf-voice-start {
+    width:auto;
+    gap:5px;
+    padding-inline:8px;
+    font-size:13px;
+    font-weight:550;
+    white-space:nowrap;
   }
-  .pi-voice-options button {
-    padding: 9px;
-    justify-content: start;
-    gap: 10px;
-    white-space: normal;
-    line-height: 1.45;
+  .pi-voice-anchor .pi-voice-options {
+    left:auto;
+    right:0;
+    width:min(292px, calc(100cqi - 44px));
+    max-width:calc(100vw - 36px);
+    min-width:0;
+    max-height:min(55vh, 320px);
+    overflow:auto;
+    overscroll-behavior:contain;
+    padding:10px 14px 6px;
+    border-radius:15px;
+    border-color:var(--pi-line);
+    background:var(--pi-paper);
+    .pi-picker-title {
+      font-size:13px;
+      color:var(--pi-secondary);
+      padding:0 5px 3px;
+    }
+    button {
+      display:flex;
+      align-items:flex-start;
+      padding:10px 6px;
+      justify-content:start;
+      gap:12px;
+      white-space:normal;
+      line-height:1.45;
+      border-radius:9px;
+      &:hover { background:var(--pi-fill); }
+      &:focus-visible { outline:2px solid var(--pi-brand); outline-offset:-2px; }
+      > svg { flex:none; margin-top:4px; color:var(--pi-ink); }
+      > span { display:grid; gap:3px; }
+      strong { color:var(--pi-ink); font-size:15px; font-weight:600; }
+      small { color:var(--pi-secondary); font-size:12px; }
+    }
+    hr { border:0; border-top:1px solid var(--pi-line); margin:1px 0; }
   }
-  .pi-voice-options button > svg {
-    flex: none;
-    color: var(--pi-ink);
-  }
-  .pi-voice-options button + button {
-    margin-top: 4px;
-    border-top: 1px solid var(--pi-line);
-  }
-  .pi-voice-options button small {
-    font-size: 12px;
-    color: var(--pi-secondary);
-  }
-  .pi-voice-options button strong {
-    font-size: 13px;
-    color: var(--pi-ink);
+  @container composer-bar (width < 460px) {
+    .pi-voice-anchor .wf-voice-start {
+      width:31px;
+      padding-inline:4px;
+      > span, .wf-voice-chevron { display:none; }
+    }
   }
   @container composer-bar (width < 515px) {
     .pv-dictate-label,

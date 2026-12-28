@@ -299,6 +299,7 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     planSteps: extra.planSteps,
     ...(planDocument && { planDocument }),
     file: extra.file,
+    ...(extra.priorWorkspace === true && { priorWorkspace: true }),
     ...(failureTarget !== undefined && { targetPath: failureTarget }),
     before: extra.before,
     after: extra.after,

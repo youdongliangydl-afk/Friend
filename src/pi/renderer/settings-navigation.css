@@ -4,12 +4,6 @@
   padding-bottom: 40px;
   overscroll-behavior: contain;
 }
-.pref-results .settings-mac-choice { white-space: nowrap; margin-inline-start: auto; }
-.pref-results .pref-result:has(.settings-mac-choice) { gap: 4px; flex-wrap: wrap; }
-.pref-results .pref-result:has(.settings-mac-choice)[aria-selected=true] {
-  color: var(--pi-brand);
-  background: var(--pi-accent);
-}
 .pia-plugin-settings .settings-plugin-start {
   padding: 0 14px;
   border-radius: 13px;
@@ -35,3 +29,61 @@
   margin-top: 5px;
 }
 .compression-explainer summary { cursor: pointer; }
+
+/* The selected Mac destination, its status and its settings share the same title. */
+.pi-settings-panel[data-section="助理工具"] .pref-top {
+  padding-inline: clamp(20px, 4vw, 56px);
+}
+.pi-settings-panel[data-section="助理工具"] .pref-top h1 {
+  width: min(100%, 700px);
+  margin-inline: auto;
+  font-size: 18px;
+}
+.pref-results .pref-result[data-mac] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin-bottom: 7px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+}
+.pref-results .pref-result[data-mac] > svg { flex: none; }
+.pref-result[data-mac] .mac-entry-title { text-align: left; flex: 1 1 auto; min-width: 0; }
+.pref-result[data-mac] .mac-entry-title strong { font-weight: 560; line-height: 1.5; }
+.pref-result[data-mac] .mac-entry-title small { display: block; margin-top: 3px; }
+.pref-result[data-mac] small { font-size: 12px; line-height: 1.5; color: var(--pi-secondary); }
+.mac-entry-next { font-size: 19px; color: var(--pi-secondary); margin-left: 4px; }
+.mac-entry-choice { white-space: nowrap; }
+.pref-results .pref-result[data-mac]:is(:hover,[aria-selected=true]) {
+  box-shadow: inset 0 0 0 1px var(--pi-edge);
+}
+.pref-results .pref-result[data-mac][data-located=true] {
+  background: light-dark(#e1f0eb, #193f35);
+  color: light-dark(#106e57, #9ee4ce);
+  box-shadow: none;
+}
+.assistant-tools-start {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 18px;
+  background: var(--pi-surface);
+  border-radius: 13px;
+}
+.assistant-tools-start .pi-button { min-height: 38px; gap: 8px; }
+@media (max-width: 880px) {
+  .pi-settings-panel[data-section="助理工具"] .pref-top { padding-inline: 18px; }
+  .pref-results .pref-result[data-mac] { gap: 5px; padding: 8px 6px; }
+  .pref-result[data-mac] .mac-entry-next { margin: 0; }
+}
+@media (max-width: 600px) {
+  .pi-settings-panel[data-section="助理工具"] .pref-top { padding-inline: 12px; }
+  .pref-results .pref-result[data-mac] { display: grid; grid-template-columns: 18px minmax(0,1fr); }
+  .pref-results .pref-result[data-mac] .mac-entry-choice { grid-column: 2; }
+  .pref-results .pref-result[data-mac] .mac-entry-next { display: none; }
+}

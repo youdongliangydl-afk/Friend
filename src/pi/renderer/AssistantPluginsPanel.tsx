@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import './assistant-plugin-list.css';
 import './settings-navigation.css';
-import type { Session, Snapshot } from '../shared';
+import type { Snapshot } from '../shared';
+import { pluginsBusy, type ToolOwner } from './assistant-tool-owner';
 import type { Act } from './Conversation';
 
 type Plugin = { kind: 'skill' | 'mcp'; name: string; description?: string };
@@ -13,7 +14,7 @@ export function AssistantPluginsPanel({
   manage,
 }: {
   snapshot: Pick<Snapshot, 'sessions' | 'settings'>;
-  owner: Session;
+  owner: ToolOwner;
   act: Act;
   manage: (target?: 'Skill' | 'mcp') => void;
 }) {
@@ -31,9 +32,7 @@ export function AssistantPluginsPanel({
     })),
     ...(pluginCatalog?.servers ?? resources?.servers ?? []).map((name) => ({ name, kind: 'mcp' as const })),
   ];
-  const busy = snapshot.sessions.some(
-    (s) => (s.id === owner.id || s.managed) && ['running', 'waiting', 'starting'].includes(s.status),
-  );
+  const busy = owner.pluginsBusy ?? pluginsBusy(snapshot.sessions, owner.id);
   const policy = owner.assistantPluginPolicy;
   const normalized = query.trim().toLowerCase();
   const choice = (plugin: Plugin): boolean | undefined => {

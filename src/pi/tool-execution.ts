@@ -3,6 +3,7 @@ import { Type, type Static, type TSchema } from 'typebox';
 import { Check } from 'typebox/value';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { effectSpec, localEffects, type EffectReply, type StagedEffect } from './tool-effect-contract';
+import { previousAvailable } from './project-transfer';
 import { FileWriteNotApplied } from '../contracts';
 import type { PiApprovalRequest, PiToolReceipt, PiToolsOptions } from './tool-types';
 
@@ -92,6 +93,7 @@ export function toolFactory(
       async execute(callId, input, providedSignal) {
         const signal = providedSignal ?? new AbortController().signal;
         let receipt: PiToolReceipt;
+        let previous = false;
         let operationId: string | undefined;
         let usage: Usage | undefined;
         let message: string;
@@ -103,6 +105,8 @@ export function toolFactory(
           let replay: Outcome | undefined;
           let staged: StagedEffect | undefined;
           const args = input as Record<string, unknown>;
+          previous = !!options.projectTransfer && args.project === 'previous' &&
+            ['read', 'list', 'grep', 'write', 'edit'].includes(name);
           if (options.effect && localEffects.has(name) &&
               !(name === 'mcp_call' && options.registeredMcpRead?.(String(args.server), String(args.tool)))) {
             const claim = await options.effect({ phase: 'reserve', ...effectSpec(name, callId, args) }, signal);
@@ -118,6 +122,8 @@ export function toolFactory(
           }
           signal.throwIfAborted();
           const result = replay ?? await execute(callId, input, signal, staged, operationId);
+          if (previous && !operationId && !previousAvailable(options.projectTransfer!))
+            throw new ToolFailure('原项目目录已变化，无法显示结果。', 'conflict');
           receipt = { ...result.details, tool: name, callId, status: 'ok' };
           message = result.message;
           usage = result.usage;
@@ -137,6 +143,7 @@ export function toolFactory(
           receipt = { ...details, tool: name, callId, status, error: message };
         }
         try {
+          if (previous) receipt.priorWorkspace = true;
           if (operationId) receipt.operationId = operationId;
           const recorded = await options.onReceipt?.(structuredClone(receipt));
           if (recorded?.kind === 'observed') {
@@ -153,6 +160,12 @@ export function toolFactory(
             '宿主无法保存工具回执：' + (error instanceof Error ? error.message : String(error));
           receipt = { ...receipt, status: 'unknown', error: errorMessage };
           message = `${message}\n${errorMessage}`;
+        }
+        if (previous) {
+          // The old project's relative paths must never become links, rollback
+          // targets or evidence for same-named files in the current project.
+          receipt.priorWorkspace = true;
+          if (receipt.status === 'ok') message = JSON.stringify({ ...JSON.parse(message), project: 'previous' });
         }
         return {
           content: [

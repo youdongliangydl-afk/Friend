@@ -8,7 +8,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PiCatalog } from '../src/pi/catalog';
 import { defaultAgentProfiles } from '../src/pi/agent-profiles';
 import type { Session, Settings, Snapshot, View } from '../src/pi/shared';
-import { canDragSession, sessionDrop, byPinAndRecency } from '../src/pi/renderer/session-drag';
+import {
+  byPinAndRecency, canDragSession, finishProjectMove, inPinArea, previousProjectName, projectDestinations, sessionDrop,
+} from '../src/pi/renderer/session-drag';
 import { readOrganization, organize } from '../src/pi/renderer/sidebar-organization';
 import { sideHistory } from '../src/pi/renderer/side-history';
 import { scopeSnapshot } from '../src/pi/renderer/product-workspace-mode';
@@ -67,10 +69,103 @@ test('pin drag produces a single-field patch and ranks visible rows across proje
   const pinned = { ...chat, pinned: true };
   const other = { ...chat, workspace: '/project/plan', id: 'later', updated: 50 };
   assert.deepEqual([other, pinned].sort(byPinAndRecency), [pinned, other]);
-  assert.deepEqual(sessionDrop(pinned, pinned, false, folder, { kind: 'pin' }),
-    { type: 'update', id: chat.id, patch: { pinned: false } });
+  assert.equal(sessionDrop(pinned, pinned, false, folder, { kind: 'pin' }), undefined);
   assert.deepEqual([chat, other].sort(byPinAndRecency), [other, chat]);
   assert.equal(canDragSession({ ...chat, parentId: 'root' }, false), true);
+});
+
+test('pinning uses the live area above the local project heading, clipped to the sidebar', () => {
+  const rect = { left: 10, right: 210, top: 20, bottom: 800 };
+  assert.equal(inPinArea(35, 35, rect, 300, 210), true);
+  assert.equal(inPinArea(209, 299, rect, 300, 210), true);
+  assert.equal(inPinArea(35, 300, rect, 300, 210), false);
+  assert.equal(inPinArea(35, 350, rect, 300, 210), false);
+  assert.equal(inPinArea(35, 350, rect, 402, 210), true);
+  assert.equal(inPinArea(210, 120, rect, 300, 210), false);
+  assert.equal(inPinArea(9, 120, rect, 300, 210), false);
+  assert.equal(inPinArea(150, 19, rect, 300, 210), false);
+  assert.equal(inPinArea(150, 800, rect, 850, 210), false);
+  // Long lists can scroll their heading above the stationary mode switch.
+  assert.equal(inPinArea(110, 205, rect, -180, 210), true);
+  assert.equal(inPinArea(110, 212, rect, -180, 210), false);
+});
+
+test('cross-project drop selects one existing destination without copying permissions or a third root', () => {
+  const current = { ...chat, previousWorkspace: '/project/older', permission: 'auto' as const };
+  const other: Session = { ...chat, id: 'other', workspace: '/project/second', permission: 'allPermissions' };
+  const third: Session = { ...chat, id: 'third', workspace: '/project/third' };
+  const visible = [current, other, third];
+  const original = structuredClone(visible);
+  const scope = { destinations: projectDestinations(visible, () => false), scheduled: false };
+  const target = { kind: 'project', workspace: other.workspace } as const;
+  const expected = { type: 'moveProject', workspace: other.workspace };
+  assert.deepEqual(sessionDrop(current, current, false, folder, target, scope), expected);
+  assert.deepEqual(sessionDrop(current, { ...current, status: 'interrupted' }, false, folder, target, scope), expected);
+  assert.equal(sessionDrop(current, current, false, folder, { kind: 'project', workspace: current.workspace }, scope), undefined);
+  assert.equal(sessionDrop(current, current, false, folder, { kind: 'project', workspace: current.previousWorkspace }, scope), undefined);
+  for (const workspace of ['/project', current.workspace + '/nested']) {
+    const nested = { ...scope, destinations: new Set([workspace]) };
+    assert.equal(sessionDrop(current, current, false, folder, { kind: 'project', workspace }, nested), undefined);
+  }
+  assert.equal(sessionDrop(current, current, false, folder, target), undefined);
+  assert.equal(sessionDrop(current, current, false, folder, target, { ...scope, scheduled: true }), undefined);
+  assert.equal(sessionDrop(current, current, false, folder, target, { ...scope, destinations: new Set() }), undefined);
+  assert.equal(sessionDrop(current, current, true, folder, target, scope), undefined);
+  assert.equal(sessionDrop(current, chat, false, folder, target, scope), undefined);
+  assert.equal(sessionDrop(current, { ...current, permission: 'ask' }, false, folder, target, scope), undefined);
+  assert.equal(sessionDrop(current, { ...current, previousWorkspace: undefined }, false, folder, target, scope), undefined);
+  for (const status of ['starting', 'running', 'waiting'] as const)
+    assert.equal(sessionDrop(current, { ...current, status }, false, folder, target, scope), undefined);
+  assert.deepEqual(visible, original);
+});
+
+test('temporary, delegated and otherwise special roots are not project move sources or destinations', () => {
+  const target = { kind: 'project', workspace: '/project/target' } as const;
+  const scope = { destinations: new Set([target.workspace]), scheduled: false };
+  const blocked: Partial<Session>[] = [
+    { temporary: true }, { parentId: 'parent' }, { kind: 'assistant' }, { kind: 'task' },
+    { archived: true }, { isChild: true }, { projectDiagnosis: true }, { taskId: 't' },
+    { managed: true }, { takeover: true }, { privateAssignmentHistory: true },
+    { delegationRoot: '/private' }, { detachedAssignment: true }, { reclaimedFork: true },
+    { workspace: 'relative' }, { workspace: '/project/../private' }, { workspace: '__forest-temporary__' },
+  ];
+  for (const extra of blocked) {
+    const source = { ...chat, ...extra };
+    assert.equal(projectDestinations([source], () => false).size, 0);
+    assert.equal(sessionDrop(source, source, false, folder, target, scope), undefined);
+  }
+  assert.equal(projectDestinations([chat], () => true).size, 0);
+  const paused = { ...chat, quota: { resetAt: 12, queuedAt: 1, state: 'waiting' as const } };
+  assert.equal(sessionDrop(paused, paused, false, folder, target, scope), undefined);
+  // Temporary chats and plain forks retain non-authorizing pin and section controls.
+  for (const source of [{ ...chat, temporary: true }, { ...chat, parentId: 'fork-root' }]) {
+    assert.equal(sessionDrop(source, source, false, folder, { kind: 'pin' })?.type, 'update');
+    assert.equal(sessionDrop(source, source, false, folder, { kind: 'section', id: 'draft' })?.type, 'move');
+  }
+});
+
+test('successful project move releases only the original grouping, respecting edits made while waiting', () => {
+  const target = { session: chat.id };
+  const draft = organize(folder, { type: 'move', id: 'draft', target });
+  const newer = organize(draft, { type: 'move', id: 'review', target: { session: 'another' } });
+  const done = finishProjectMove(newer, chat.id, 'draft');
+  assert.deepEqual(done.sessionSection, { another: 'review' });
+  assert.deepEqual(done.projectSection, folder.projectSection);
+  assert.deepEqual(newer.sessionSection, { first: 'draft', another: 'review' });
+  const regrouped = organize(newer, { type: 'move', id: 'review', target });
+  assert.equal(finishProjectMove(regrouped, chat.id, 'draft'), regrouped);
+  assert.equal(finishProjectMove(newer, chat.id, undefined), newer);
+});
+
+test('the previous project hint requires the current eligible session to carry its own explicit grant', () => {
+  const moved = { ...chat, previousWorkspace: '/private/previous' };
+  assert.equal(previousProjectName(moved, false), 'previous');
+  assert.equal(previousProjectName(chat, false), undefined);
+  assert.equal(previousProjectName(moved, true), undefined);
+  assert.equal(previousProjectName({ ...moved, managed: true }, false), undefined);
+  assert.equal(previousProjectName({ ...moved, parentId: 'root' }, false), undefined);
+  assert.equal(previousProjectName({ ...moved, previousWorkspace: chat.workspace }, false), undefined);
+  assert.equal(previousProjectName({ ...moved, previousWorkspace: 'legacy-label' }, false), undefined);
 });
 
 test('stale, revoked, assigned, personal and hidden rows cannot be drag sources or drop payloads', () => {

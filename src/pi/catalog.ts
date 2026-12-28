@@ -1,3 +1,4 @@
+import { currentTransfer, previousAvailable, type ProjectTransfer } from './project-transfer';
 import type { RestoredDraft } from './draft-restore';
 import { migrateExecution } from './durable-storage';
 import { persistMaterials, type PreparedMaterials } from './durable-materials';
@@ -19,6 +20,8 @@ export interface QuotaProcessingBinding {
   authority: number;
 }
 export interface StoredSession extends Session {
+  /** An explicit move binds two directory identities to this Work session only. */
+  projectTransfer?: ProjectTransfer;
   // Main-process directory identity, never part of a renderer snapshot.
   personalHome?: import('./project-target').ProjectCertificate & {
     previous?: import('./project-target').ProjectCertificate;
@@ -51,6 +54,7 @@ export interface StoredSession extends Session {
   roleHistory?: RoleBoundary[];
 }
 export function publicSession({
+  projectTransfer,
   personalHome,
   draftRestore,
   effectEpoch,
@@ -67,6 +71,8 @@ export function publicSession({
   roleHistory,
   ...summary
 }: StoredSession): Session {
+  if (projectTransfer && currentTransfer({ ...summary, projectTransfer, personalHome }) && previousAvailable(projectTransfer))
+    Object.assign(summary, { previousWorkspace: projectTransfer.previous.path });
   return draftRestore ? { ...summary, restoredDraft: true } : summary;
 }
 export function active(s: Session) {

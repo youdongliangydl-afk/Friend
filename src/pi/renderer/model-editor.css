@@ -1,0 +1,242 @@
+/* The settings column can be much narrower than the window. Keep every field
+   in the same scrolling surface and reserve space for the action row. */
+.pi-model-settings .pi-model-form {
+  --me-accent: light-dark(#176cc0, #8fc7ff);
+  --me-gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--me-gap);
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.pi-model-form .me-heading,
+.pi-model-form .me-save,
+.pi-model-form .me-option {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.pi-model-form .me-heading { padding-inline: 16px; }
+.pi-model-form .me-heading h3 {
+  font-size: 15px;
+  font-weight: 590;
+  line-height: 1.5;
+  flex: none;
+  outline: none;
+}
+.pi-model-form .me-heading span,
+.pi-model-form .pi-model-advanced-toggle small {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--pi-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pi-model-form .me-connection,
+.pi-model-form .pi-model-advanced {
+  min-width: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--pref-group-surface);
+}
+.pi-model-form .me-connection,
+.pi-model-form .pi-model-advanced-fields:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
+  gap: var(--me-gap);
+}
+.pi-model-form .me-provider-row,
+.pi-model-form .me-limits,
+.pi-model-form .me-pair {
+  display: grid;
+  min-width: 0;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--me-gap);
+  align-items: end;
+}
+.pi-model-form .me-line {
+  grid-template-columns: 82px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 10px;
+}
+.pi-model-form :is(label, .pi-model-id-field, .pi-model-id-field > div) {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.pi-model-form .me-connection :is(input:not([type=checkbox]), select),
+.pi-model-form .pi-model-advanced-fields :is(input:not([type=checkbox]), select, textarea) {
+  min-width: 0;
+  min-height: 34px;
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--pi-ink) 10%, transparent);
+  border-radius: 8px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  scroll-margin-block: 12px 100px;
+}
+.pi-model-form :is(select, input, textarea):focus-visible {
+  outline: 2px solid var(--me-accent);
+  outline-offset: 1px;
+}
+.pi-model-form :is(select, input, textarea)[aria-invalid=true] {
+  outline: 2px solid var(--pi-danger);
+  outline-offset: 0;
+}
+.pi-model-form .me-connection .model-discovery { margin-left: 92px; }
+.pi-model-form .me-connection > .pi-model-toggle { margin-left: 92px; }
+.pi-model-form .pi-model-advanced-toggle {
+  padding: 14px 16px;
+  min-height: 46px;
+  justify-content: start;
+  background: var(--pref-group-surface);
+  border-radius: 16px;
+  color: var(--pi-ink);
+  font-size: 14px;
+  font-weight: 550;
+  gap: 10px;
+}
+.pi-model-form .pi-model-advanced-toggle:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--me-accent);
+}
+.pi-model-form .pi-model-advanced-toggle small { margin-left: auto; }
+.pi-model-form .pi-model-advanced-toggle[aria-expanded=true] { padding-bottom: 9px; }
+.pi-model-form .pi-model-advanced-fields:not([hidden]) { padding-top: 6px; }
+.pi-model-form .me-limits .me-option {
+  min-height: 34px;
+  margin-bottom: 1px;
+}
+.pi-model-form .me-reasoning,
+.pi-model-form .me-transport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: var(--me-gap);
+  border-top: 1px solid var(--pref-divider);
+}
+.pi-model-form .pi-model-field-hint {
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pi-model-form .pi-model-effort-scope {
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pi-model-form .pi-model-effort-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.pi-model-form label.me-level {
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+  gap: 8px;
+  min-height: 34px;
+  font-weight: 450;
+  border: 1px solid var(--pref-divider);
+  background: var(--pi-paper);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.pi-model-form .me-level input[type=checkbox] {
+  flex: none;
+  margin: 0;
+  padding: 0;
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  accent-color: var(--me-accent);
+}
+.pi-model-form .me-level span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.pi-model-form .me-level:has(:checked) {
+  background: color-mix(in srgb, var(--me-accent) 8%, var(--pi-paper));
+  border-color: color-mix(in srgb, var(--me-accent) 26%, transparent);
+}
+.pi-model-form .me-level:has(:disabled) { cursor: default; }
+.pi-model-form .me-level:has(:focus-visible) { outline: 2px solid var(--me-accent); }
+.pi-model-form .me-level:hover:has(:enabled) { border-color: var(--me-accent); }
+.pi-model-form .me-level small {
+  flex: none;
+  margin-left: auto;
+  font-weight: 500;
+  font-size: 11px;
+  color: var(--me-accent);
+}
+.pi-model-form .pi-model-custom-effort input { min-width: 0; }
+.pi-model-form .me-transport textarea { resize: vertical; }
+.pi-model-form .me-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  padding: 12px 0 10px;
+  border-top: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+}
+.pi-model-form .me-save .model-scope { line-height: 1.6; }
+.pi-model-form .me-save .pi-settings-form-actions { flex: none; }
+.pi-model-form .pi-button { min-height: 34px; font-size: 13px; }
+@container (max-width: 600px) {
+  .pi-model-form .me-provider-row:has(> :nth-child(3)),
+  .pi-model-form .me-limits {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pi-model-form .me-provider-row > :nth-child(3),
+  .pi-model-form .me-limits .me-option { grid-column: 1 / -1; }
+  .pi-model-form .me-save { flex-wrap: wrap; gap: 8px; }
+  .pi-model-form .me-save .pi-settings-form-actions {
+    flex: 1 1 100%;
+  }
+}
+@container (max-width: 480px) {
+  .pi-model-settings .pi-model-form { --me-gap: 10px; }
+  .pi-model-form .me-connection,
+  .pi-model-form .pi-model-advanced-fields:not([hidden]) { padding-inline: 12px; }
+  .pi-model-form .me-line { grid-template-columns: minmax(0, 1fr); }
+  .pi-model-form .me-connection .model-discovery,
+  .pi-model-form .me-connection > .pi-model-toggle { margin-left: 0; }
+  .pi-model-form .me-provider-row,
+  .pi-model-form .me-provider-row:has(> :nth-child(3)),
+  .pi-model-form .me-pair {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pi-model-form .pi-model-effort-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pi-model-form .pi-model-advanced-toggle { flex-wrap: wrap; row-gap: 3px; }
+  .pi-model-form .pi-model-advanced-toggle small {
+    flex-basis: 100%;
+    margin-left: 17px;
+  }
+  .pi-model-form .me-footer { position: static; padding-top: 9px; }
+  .pi-model-form .me-save .pi-button { padding-inline: 8px; }
+}
+@container (max-width: 315px) {
+  .pi-model-form .me-limits,
+  .pi-model-form .pi-model-effort-options { grid-template-columns: minmax(0, 1fr); }
+  .pi-model-form .pi-model-id-field > div,
+  .pi-model-form .pi-model-custom-effort { flex-direction: column; }
+  .pi-model-form .pi-model-custom-effort input,
+  .pi-model-form .pi-model-id-field > div > input { flex: none; }
+}
+@media (max-height: 500px) {
+  .pi-model-form .me-footer { position: static; }
+}

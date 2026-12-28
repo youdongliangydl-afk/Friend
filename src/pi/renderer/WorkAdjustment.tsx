@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WorkCall } from './useWorkCall';
 import { adjustmentReview } from './voice-review';
+import { Icon } from '../../renderer/Icons';
+import { VoiceWave } from './WorkVoicePicker';
 
 export function WorkAdjustment({model, name, disabled}: {model: WorkCall; name:string; disabled?:boolean}) {
   const {review,posting}=model;
@@ -13,7 +15,11 @@ export function WorkAdjustment({model, name, disabled}: {model: WorkCall; name:s
   },[editing]);
   if (!review) return null;
   return <section className="wf-adjust" aria-label="核对这次调整">
-    <header><strong>核对这次调整</strong><span title={name}>{name}</span><small>未发送</small></header>
+    <header>
+      <strong><VoiceWave/>核对这次调整</strong>
+      <span title={name}>{name}</span>
+      <small>{posting?'处理中':'未发送'}</small>
+    </header>
     {editing ? <div className="wf-adjust-text">
       <textarea ref={edit} aria-label="核对语音调整" value={review.text}
         maxLength={5000} disabled={posting} rows={2}
@@ -29,10 +35,12 @@ export function WorkAdjustment({model, name, disabled}: {model: WorkCall; name:s
     </div>}
     {blocked && <p role="alert">请先写清要调整的对象和范围，提问或敏感操作请分开处理。</p>}
     <footer>
-      <small>原草稿和附件单独保留，不随调整发出。</small>
-      <button type="button" disabled={posting} onClick={()=>void model.resolve(false)}>放弃口述</button>
-      <button type="button" className="wf-primary" disabled={posting||disabled||blocked||editing}
-        onClick={()=>void model.resolve(true)}>{posting?'核对中…':'发送调整'}</button>
+      <small><Icon name="file" size={16}/>原草稿和附件单独保留，不随调整发出</small>
+      <div>
+        <button type="button" disabled={posting} onClick={()=>void model.resolve(false)}>放弃口述</button>
+        <button type="button" className="wf-primary" disabled={posting||disabled||blocked||editing}
+          onClick={()=>void model.resolve(true)}>发送调整</button>
+      </div>
     </footer>
   </section>;
 }

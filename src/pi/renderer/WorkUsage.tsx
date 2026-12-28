@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { SessionMetrics, View } from '../shared';
-import { compactTokens, DatabaseIcon, GaugeIcon, percentText, speedText } from './SessionMetrics';
+import { compactTokens, DatabaseIcon, GaugeIcon, cachePercentText, speedText } from './SessionMetrics';
 import './work-usage.css';
 
 type Cache = { read: number; input: number; samples: number; missing: number };
@@ -27,9 +27,7 @@ function readings(metrics: SessionMetrics, cache?: Cache) {
   ].filter(Boolean).join(' ');
   const rate = nonnegative(metrics.tokensPerSecond);
   const speed = rate !== undefined ? speedText(rate) + ' tok/s' : undefined;
-  const cacheRate = cache && cache.samples > 0 && Number.isSafeInteger(cache.input) && cache.input > 0 &&
-    Number.isSafeInteger(cache.read) && cache.read >= 0 && cache.read <= cache.input
-    ? percentText(cache.read * 100 / cache.input) : undefined;
+  const cacheRate = cachePercentText(cache);
   const total = Number.isSafeInteger(metrics.total) ? nonnegative(metrics.total) : undefined;
   return { counts, speed, cacheRate, total };
 }

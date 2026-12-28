@@ -8,7 +8,7 @@ import {
 } from './verification-receipt';
 import { Type } from 'typebox';
 import { reviewShell } from './shell-review';
-import { extname, isAbsolute, resolve } from 'node:path';
+import { basename, extname, isAbsolute, resolve } from 'node:path';
 import { extractOfficeText } from '../desktop/office-text';
 import { pdfReceiptExcerpt, PdfVerificationLimit, verifyPdfDelivery } from './delivery-pdf';
 import {
@@ -24,6 +24,7 @@ import { executeProject, projectChangeSummary, projectRecovery, type ProjectSand
 import { runShell, SHELL_MAX_TIMEOUT_MS, SHELL_TIMEOUT_MS, shellRisk } from '../tools/shell';
 import { authorize, params, path, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
 import { documentPreviewKind, safeReadTargetPath, type DocumentPreviewKind } from './shared';
+import { currentAvailable, previousAvailable } from './project-transfer';
 import type { StagedEffect } from './tool-effect-contract';
 import type { PiToolsOptions } from './tool-types';
 
@@ -98,12 +99,30 @@ function readSnapshot(files: WorkspaceFiles, target: string, expectedHash?: stri
 }
 
 export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: WorkspaceFiles): void {
+  const transfer = options.projectTransfer;
+  const previous = transfer && !options.readFiles && !options.projectExecution &&
+    new WorkspaceFiles(transfer.previous.path, { canonicalRoot: true });
+  const projectField = { project: Type.Optional(Type.String({
+    enum: ['current', 'previous'], description: 'Default current. Use previous only for the project before this move.',
+  })) };
+  // Ordinary sessions keep their exact schemas, with no project selector.
+  if (!previous) Reflect.deleteProperty(projectField, 'project');
+  function fileRoot(project?: string) {
+    if (project === undefined || project === 'current') {
+      if (transfer && !currentAvailable(transfer)) throw new ToolFailure('当前项目目录已变化。', 'conflict');
+      return files;
+    }
+    if (project !== 'previous' || !previous || !transfer || transfer.current.path !== files.root || !previousAvailable(transfer))
+      throw new ToolFailure('原项目权限或目录已变化，请重新核对。', 'rejected');
+    return previous;
+  }
   add(
     'read',
     'Read one UTF-8 file or extract DOCX/XLSX/PPTX/PDF text (2 MiB limit, no OCR or visual verification). documentText identifies extracted content. size and sha256 always refer to original bytes. For truncated reads continue with nextOffset and sha256 as expectedHash. For grep hits use 1-based inclusive startLine/endLine.',
     params(
       {
         path: options.readFiles ? Type.String({ enum: [...options.readFiles] }) : path,
+        ...projectField,
         offset: Type.Optional(Type.Integer({ minimum: 0 })),
         startLine: Type.Optional(Type.Integer({ minimum: 1 })),
         endLine: Type.Optional(Type.Integer({ minimum: 1 })),
@@ -119,7 +138,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
         throw new ToolFailure('当前子任务只允许读取分配的文件。', 'rejected');
       try {
         let identity: string | undefined;
-        const snapshot = readSnapshot(files, target, input.expectedHash,
+        const snapshot = readSnapshot(fileRoot(input.project), target, input.expectedHash,
           options.captureBatchRead ? value => { identity = value; } : undefined);
         signal.throwIfAborted();
         const source = snapshot.content;
@@ -175,26 +194,27 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   add(
     'list',
     'List files and directories inside the workspace. Results can be truncated.',
-    params({ path: Type.Optional(path) }, strict),
+    params({ path: Type.Optional(path), ...projectField }, strict),
     async (_id, input, signal) => {
-      const message = await files.list(checkedPath(input.path ?? '.'), signal);
+      const message = await fileRoot(input.project).list(checkedPath(input.path ?? '.'), signal);
       return { message, details: JSON.parse(message) };
     },
   );
   add(
     'grep',
     'Find literal text in one relative file or a directory tree (path defaults to "."). Returns paths and 1-based line numbers for read.',
-    params({ query: text(256), path: Type.Optional(path) }, strict),
+    params({ query: text(256), path: Type.Optional(path), ...projectField }, strict),
     async (_id, input, signal) => {
-      const message = await files.search(input.query, checkedPath(input.path ?? '.'), signal);
+      const message = await fileRoot(input.project).search(input.query, checkedPath(input.path ?? '.'), signal);
       return { message, details: JSON.parse(message) };
     },
   );
 
-  async function write(call: FileWriteCall, tool: string, signal: AbortSignal, staged?: StagedEffect) {
+  async function write(call: FileWriteCall, tool: string, signal: AbortSignal, staged?: StagedEffect, project?: string) {
+    const selected = fileRoot(project);
     checkedPath(call.path);
     const canCommit = options.projectCommit?.(signal,'file');
-    const proposal = await files.propose(call, signal);
+    const proposal = await selected.propose(call, signal);
     const detail = {
       file: proposal.path,
       before: proposal.before,
@@ -209,8 +229,8 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
           callId: call.id,
           tool,
           risk: 'write',
-          title: `写入 ${proposal.path}`,
-          target: resolve(files.root, proposal.path),
+          title: project === 'previous' ? `写入原项目「${basename(selected.root)}」 · ${proposal.path}` : `写入 ${proposal.path}`,
+          target: resolve(selected.root, proposal.path),
           detail: proposal.diff,
           before: proposal.before,
           after: proposal.after,
@@ -227,7 +247,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       if (canCommit && !await canCommit(true,[proposal.path]))
         throw new FileWriteNotApplied('交付版本或托管权限已变化，旧文件提案未提交。','conflict');
       let afterIdentity: string | undefined;
-      const result = await files.execute(proposal, signal, staged, identity => {
+      const result = await selected.execute(proposal, signal, staged, identity => {
         afterIdentity = createHash('sha256').update(identity).digest('hex');
       });
       return {
@@ -238,7 +258,7 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
       if (error instanceof FileWriteNotApplied)
         throw new ToolFailure(error.message, error.code, { ...detail, applied: false });
       // An I/O error after atomic publication does not establish that a write failed.
-      const observation = await files.observe(proposal);
+      const observation = await selected.observe(proposal);
       throw new ToolFailure(error instanceof Error ? error.message : String(error), 'unknown', {
         ...detail,
         observation,
@@ -248,14 +268,16 @@ export function addFileTools(add: ToolFactory, options: PiToolsOptions, files: W
   add(
     'write',
     'Create a new UTF-8 workspace file with user approval. Use edit for existing files.',
-    params({ path, content: text(2 * 1024 * 1024, 0) }, strict),
-    (id, input, signal, staged) => write({ id, name: 'create_file', ...input }, 'write', signal, staged),
+    params({ path, content: text(2 * 1024 * 1024, 0), ...projectField }, strict),
+    (id, { project, ...input }, signal, staged) =>
+      write({ id, name: 'create_file', ...input }, 'write', signal, staged, project),
   );
   add(
     'edit',
     'Replace an exact unique text span in an existing workspace file with user approval.',
-    params({ path, oldText: text(2 * 1024 * 1024), newText: text(2 * 1024 * 1024, 0) }, strict),
-    (id, input, signal, staged) => write({ id, name: 'edit_file', ...input }, 'edit', signal, staged),
+    params({ path, oldText: text(2 * 1024 * 1024), newText: text(2 * 1024 * 1024, 0), ...projectField }, strict),
+    (id, { project, ...input }, signal, staged) =>
+      write({ id, name: 'edit_file', ...input }, 'edit', signal, staged, project),
   );
 
   add(

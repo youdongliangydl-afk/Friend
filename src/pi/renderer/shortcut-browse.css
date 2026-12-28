@@ -1,33 +1,107 @@
-.pi-shortcut-settings .shortcut-more { position: relative; margin-top: 10px; }
-.shortcut-more > summary {
-  cursor: pointer;
-  margin-left: auto;
-  width: max-content;
-  border-radius: 8px;
-  padding: 6px 12px;
-  background: var(--pref-field-surface);
-  font-size: 13px;
+.pi-settings-panel[data-section="输入与快捷键"] .pref-scroll { padding-top: 0; }
+.pi-settings-panel[data-section="输入与快捷键"] .pref-top { height: 44px; }
+.pi-settings-panel .pi-shortcut-settings { margin-top: 0; }
+.shortcut-browser-top {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding-block: 10px 14px;
+  background: var(--pi-paper);
 }
-.shortcut-more[open] > summary { margin-bottom: 6px; }
+.shortcut-browser-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.shortcut-browser-heading h1 { font-size: 16px; font-weight: 620; margin: 0; }
+.shortcut-browser-heading .pi-shortcut-count { margin: 0 auto 0 0; }
+.shortcut-browser-heading .shortcut-input-toggle,
+.shortcut-more > summary {
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--pi-secondary);
+}
+.shortcut-input-toggle[aria-expanded=true], .shortcut-more > summary { background: var(--pi-surface); }
+.shortcut-more > summary {
+  width: max-content;
+  cursor: pointer;
+  list-style: none;
+  color: var(--pi-ink);
+}
+.shortcut-more > summary::-webkit-details-marker { display: none; }
+.shortcut-more > summary::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px 3px 10px;
+  border-bottom: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+.shortcut-more[open] > summary::after { transform: rotate(225deg); margin-bottom: 0; }
 .shortcut-more .shortcut-more-list {
-  width: fit-content;
-  max-width: 100%;
-  margin-left: auto;
-  padding-inline: 14px;
+  position: absolute;
+  inset-inline-end: 0;
+  z-index: 2;
+  width: min(100%, 210px);
+  margin-top: 5px;
+  padding: 4px 12px;
+  overflow: auto;
+  max-height: min(55vh, 410px);
   background: var(--pi-card, var(--pi-paper));
   border: 1px solid var(--pi-line);
   border-radius: 12px;
-  box-shadow: 0 4px 12px #0001;
+  box-shadow: 0 5px 18px #0002;
 }
-.shortcut-more-list .pref-row { align-items: center; flex-wrap: wrap; min-height: 38px; padding-block: 6px; }
+.shortcut-more-list:has(.pi-shortcut-confirm, [aria-label='撤销清除']) { width: min(100%, 390px); }
+.shortcut-more-list .pref-row { align-items: center; flex-wrap: wrap; min-height: 42px; padding-block: 6px; gap: 8px; }
 .shortcut-more-list .pref-row:not(:has(.pi-shortcut-confirm)) > span { display: none; }
 .shortcut-more-list .pi-shortcut-clear-panel { max-width: 100%; }
+.shortcut-more-list .pi-button { font-size: 13px; border: 0; background: transparent; padding-inline: 7px; }
 .shortcut-more-list button[aria-label='清除所有快捷键'] { color: var(--pi-danger); }
+.shortcut-browser-top .pi-shortcut-filters {
+  margin: 12px 0 0;
+  background: none;
+  padding: 0;
+  border: 0;
+}
+.shortcut-browser-top .pi-shortcut-search {
+  border: 1px solid var(--pi-edge);
+  background: var(--pi-surface);
+  min-height: 36px;
+  box-shadow: none;
+}
+.shortcut-browser-top .pi-shortcut-search:focus-within {
+  background: var(--pi-paper);
+  border-color: transparent;
+  outline: 2px solid var(--pi-ink);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+/* Only the shell owns the keyboard focus indicator, including the search icon. */
+.pi-settings-panel .pi-shortcut-search .pi-shortcut-search-input,
+.pi-settings-panel .pi-shortcut-search .pi-shortcut-search-input:focus {
+  appearance: none;
+  border: 0;
+  padding: 7px 0;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+}
+.shortcut-browser-top .pi-shortcut-custom-toggle { min-height: 36px; }
+.pi-shortcut-settings :is(.pi-shortcut-row, #shortcut-input-fields .pref-row) { scroll-margin-top: 120px; }
+#shortcut-input-fields:not([hidden]) { margin-bottom: 20px; }
+.pi-shortcut-settings .pref-block-rows { padding-inline: 6px; }
+.pi-shortcut-settings #shortcut-input-fields .pref-block-rows { padding-inline: 14px; }
+.pi-shortcut-settings .pref-block h2 { margin: 8px 16px 14px; font-size: 14px; font-weight: 600; }
 .pi-shortcut-settings .pi-shortcut-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  padding: 5px 0;
+  padding: 3px 0;
 }
 .pi-shortcut-row .shortcut-overview {
   width: 100%;
@@ -54,9 +128,21 @@
 }
 .shortcut-overview .shortcut-edit { visibility: hidden; }
 .shortcut-overview:is(:hover,:focus,[aria-expanded=true]) .shortcut-edit { visibility: visible; }
-.shortcut-overview:is(:focus,[aria-expanded=true]) { background: var(--pi-paper); outline: 1px solid var(--pi-brand); }
+.pi-shortcut-row .shortcut-overview:is(:hover,:focus,[aria-expanded=true]) {
+  background: var(--pi-paper);
+  outline: 1px solid var(--pi-secondary);
+  outline-offset: -1px;
+}
+.shortcut-overview:is(:focus,[aria-expanded=true]) .shortcut-name { font-weight: 600; }
+.shortcut-name small { font-weight: 400; }
+.pi-shortcut-row .shortcut-overview-keys kbd { font-weight: 600; color: var(--pi-ink); font-size: 13px; }
 .pi-shortcut-row .pi-shortcut-controls { max-width: 100%; padding: 4px 8px; }
-@container (max-width: 460px) {
+@container (max-width: 475px) {
+  .shortcut-browser-heading { gap: 4px 8px; }
+  .shortcut-browser-heading .shortcut-input-toggle, .shortcut-more > summary { padding: 6px; }
+  .pi-shortcut-settings :is(.pi-shortcut-row, #shortcut-input-fields .pref-row) { scroll-margin-top: 175px; }
+}
+@container (max-width: 370px) {
   .pi-shortcut-row .shortcut-overview { flex-wrap: wrap; }
   .shortcut-overview-keys { flex-basis: 100%; }
   .shortcut-overview .shortcut-name { flex-basis: calc(100% - 80px); }

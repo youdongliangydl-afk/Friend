@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { View } from '../shared';
 import { contextKeys } from '../context-usage';
+import { cachePercentText } from './SessionMetrics';
 
 const labels = {
   messages: '消息', tools: '工具', skills: '技能', system: '系统提示词', memory: '记忆', other: '其他',
@@ -28,7 +29,7 @@ export function contextReadings(usage: Usage) {
   return {
     fraction: used === undefined ? undefined : Math.min(1, used),
     context: percent(used),
-    hit: percent(cache && cache.read / cache.input),
+    hit: cachePercentText(cache) ?? '未知',
   };
 }
 

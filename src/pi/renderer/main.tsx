@@ -46,6 +46,7 @@ import { WorkspaceSidebar, manualUnreadMark } from './WorkspaceSidebar';
 import ChatSchedule from './ChatSchedule';
 import { TerminalPanel } from './Terminal';
 import { SettingsPanel, type SettingsTarget } from './SettingsPanel';
+import { assistantToolOwner } from './assistant-tool-owner';
 import { GlobalSearch, type PaletteAction, type SearchTab } from './GlobalSearch';
 import { pruneWidgetStates } from './WidgetFrame';
 import { pruneTrials } from './GeneratedUI';
@@ -1447,7 +1448,8 @@ function App() {
           throw Error('未能确认暂停，请核对当前进度。');
         }
         // These forms keep the input and present failures next to the control.
-        if (action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff' ||
+        if ((action.type === 'switchProject' && action.retainSource) ||
+            action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff' ||
             (action.type === 'send' && (action.personalChat || ('waitSummary' in action && action.waitSummary === true))))
           throw Error(messageError(e));
         if (!resettingAssistant.current && (!('id' in action) || !invalidSessions.current.has(action.id)))
@@ -1876,13 +1878,14 @@ function App() {
     setMaximized(false);
     visit(workTab(id, { tab: 'browser', url }));
   }
-  async function switchProject(session: Session, target: string | null) {
+  async function switchProject(session: Session, target: string | null, retainSource = false) {
     const id = session.id;
     await act({
       type: 'switchProject',
       id,
       from: session.workspace,
       workspace: target,
+      ...(retainSource && { retainSource: true as const }),
     });
     // Same session keeps its draft, selection and messages. Everything tied to the old project resets.
     viewSequences.current[id] = (viewSequences.current[id] || 0) + 1;
@@ -1907,9 +1910,11 @@ function App() {
       delete next[id];
       return next;
     });
-    setFinder(undefined);
-    setFileSpot(undefined);
-    setTerminalState('closed');
+    if (selectedRef.current === id) {
+      setFinder(undefined);
+      setFileSpot(undefined);
+      setTerminalState('closed');
+    }
     workspaceMemoryChanged();
     await refresh();
     await refreshView(id);
@@ -2328,6 +2333,11 @@ function App() {
     );
   const preferences = settingsOpen && (
     <SettingsPanel
+      toolOwner={assistantToolOwner(personalScope, rawSnapshot?.sessions ?? [])}
+      onOpenPersonal={() => {
+        leaveSettings();
+        void enterPersonal();
+      }}
       modes={snapshot.modes}
       capabilities={snapshot.capabilities}
       defaultAgentMode={snapshot.defaultAgentMode}
@@ -3233,6 +3243,7 @@ function App() {
           onCopy={copySession}
           onHandoff={setHandoff}
           onSwitchProject={setProjectDialog}
+          onMoveSession={(session, workspace) => switchProject(session, workspace, true)}
           onMarkRead={markSessionRead}
           onMarkUnread={markSessionUnread}
         />

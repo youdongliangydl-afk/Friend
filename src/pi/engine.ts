@@ -256,6 +256,9 @@ export class PiEngine {
         if (result) return effect({ phase: 'receipt', ...result });
       }),
       workspace: init.workspace,
+      projectTransfer: init.kind === 'chat' && !init.readFiles && !init.handoffPermissions &&
+        init.projectTransfer?.sessionId === init.id && init.projectTransfer.current.path === init.workspace ?
+        init.projectTransfer : undefined,
       readFiles: init.readFiles,
       verifyWidget: init.widgetCheck ? createWidgetVerifier({
         predict:true,

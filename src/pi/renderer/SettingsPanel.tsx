@@ -9,6 +9,8 @@ import type { McpServerStatus } from '../../mcp/types';
 import { agentFields } from '../agent-profiles';
 import { AgentsSettings } from './AgentsSettings';
 import { AssistantPluginsPanel } from './AssistantPluginsPanel';
+import type { ToolOwner } from './assistant-tool-owner';
+import { AssistantToolsStart, MacSearchEntry } from './MacSettingsEntry';
 import { DoroMacSettings } from './DoroMacSettings';
 import './assistant-settings.css';
 import { BrowserSettings } from './BrowserSettings';
@@ -37,6 +39,8 @@ type Props = {
   settings: Settings;
   sessions: Session[];
   onOpenSession: (id: string) => void;
+  toolOwner?: ToolOwner;
+  onOpenPersonal: () => void;
   onStartAgent: (id: string) => void;
   onOpenCapabilitySession: (id: string) => void;
   act: typeof window.friendPi.act;
@@ -156,6 +160,8 @@ export const searchableFields: SearchResult[] = [
   { section: '个性化', label: '自定义指令', terms: '风格' },
   { section: '个性化', label: '关于你', terms: '背景 偏好' },
   { section: '个性化', label: '记忆', terms: '文字记忆 自动整理 偏好 查看 修改' },
+  { section: '输入与快捷键', label: '搜索快捷键', terms: '查键位 仅看自定义 仅看未绑定' },
+  { section: '输入与快捷键', label: '输入偏好', anchor: '启用应用快捷键', terms: '输入框设置' },
   { section: '输入与快捷键', label: '发送快捷键', terms: 'Enter 发送消息' },
   { section: '输入与快捷键', label: '换行快捷键', terms: 'Shift Enter' },
   { section: '输入与快捷键', label: '临时切换跟进方式', terms: '反向发送 快捷键 Command Shift Enter' },
@@ -247,6 +253,8 @@ export function SettingsPanel({
   target,
   sessions,
   onOpenSession,
+  toolOwner: owner,
+  onOpenPersonal,
   onStartAgent,
   onOpenCapabilitySession,
 }: Props) {
@@ -256,7 +264,6 @@ export function SettingsPanel({
   const [macLabels, setMacLabels] = useState<Record<string, string>>({});
   const navItems = useRef<HTMLDivElement>(null);
   const macRevision = useRef(0);
-  const owner = sessions.find((session) => session.kind === 'assistant' && !session.archived);
   const [section, go] = useState<Section>(
     typeof target === 'object'
       ? target.section
@@ -423,7 +430,9 @@ export function SettingsPanel({
     if (visit.section === '助理工具') setLocalTools(macAnchor(visit.anchor));
     go(visit.section);
     setDestination((previous) =>
-      !restore && visit.anchor ? { anchor: visit.anchor, serial: (previous?.serial ?? 0) + 1 } : undefined,
+      visit.anchor && (!restore || visit.section === '助理工具')
+        ? { anchor: visit.anchor, serial: (previous?.serial ?? 0) + 1 }
+        : undefined,
     );
     if (restore || !visit.anchor) {
       requestAnimationFrame(() => main.current?.scrollTo(0, restore ? visit.scroll : 0));
@@ -514,7 +523,12 @@ export function SettingsPanel({
       );
     };
     const reveal = (item: HTMLElement) => {
-      item.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      const mac = section === '助理工具' && macAnchor(destination.anchor);
+      if (mac && ['电脑操作', '本机 Mac'].includes(destination.anchor)) {
+        main.current?.scrollTo(0, 0);
+        return;
+      }
+      item.scrollIntoView({ block: mac ? 'nearest' : 'center', behavior: mac ? 'instant' : 'smooth' });
       item.classList.remove('pref-search-highlight');
       void item.offsetWidth;
       item.classList.add('pref-search-highlight');
@@ -816,9 +830,13 @@ export function SettingsPanel({
                   }}
                   tabIndex={-1}
                   className="pref-result"
+                  data-mac={result.section === '助理工具' && macAnchor(result.anchor) || undefined}
+                  data-located={section === '助理工具' && result.anchor === destination?.anchor && !!result.anchor || undefined}
                   aria-label={result.section === '助理工具' ? result.label : undefined}
                 >
-                  {normalizedQuery && matches(result.label) ? (
+                  {result.section === '助理工具' && macAnchor(result.anchor) ? (
+                    <MacSearchEntry label={result.label} status={macLabels[result.label]} />
+                  ) : normalizedQuery && matches(result.label) ? (
                     <span>
                       {result.label.slice(0, result.label.toLowerCase().indexOf(normalizedQuery))}
                       <mark>
@@ -836,9 +854,6 @@ export function SettingsPanel({
                       {result.label}
                       {showingRecent && result.label !== result.section && <small> · {result.section}{result.section === '助理工具' && macAnchor(result.anchor) && ' / 本机 Mac'}</small>}
                     </span>
-                  )}
-                  {result.section === '助理工具' && macAnchor(result.anchor) && (
-                    <small className="settings-mac-choice">{macLabels[result.label]} ›</small>
                   )}
                 </button>
               </div>
@@ -859,9 +874,9 @@ export function SettingsPanel({
           </div>
         )}
       </nav>
-      <main className="pi-settings-panel" aria-label="设置">
+      <main className="pi-settings-panel" aria-label="设置" data-section={section}>
         <header className="pref-top">
-          <h1>{section}</h1>
+          {section !== '输入与快捷键' && <h1>{section}</h1>}
         </header>
         <div className="pref-scroll" ref={main}>
           <div className="pref-center">
@@ -883,16 +898,17 @@ export function SettingsPanel({
             {section === '助理工具' && (
               prefs.assistantEnabled && owner ? (
                 <section className="pia-assistant-settings pref-assistant-tools" aria-label="个人助理工具">
-                  <nav aria-label="助理工具分类">
+                  <nav aria-label="助理工具分类" data-pref-anchor="本机 Mac">
                     <button type="button" aria-pressed={!localTools} onClick={() => navigate('助理工具', '插件')}>插件</button>
-                    <button type="button" aria-pressed={localTools} onClick={() => navigate('助理工具', '电脑操作')}>本机 Mac</button>
+                    <button type="button" aria-pressed={localTools} onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac</button>
                   </nav>
                   {localTools ? (
                     <DoroMacSettings key={owner.id} ownerId={owner.id}
-                      {...{ onStateChange: (state: import('../doro-mac-types').MacState) => {
+                      searchAnchor={destination?.anchor} searchSerial={destination?.serial}
+                      onStateChange={(state) => {
                         macRevision.current++;
                         setMacLabels(macChoiceLabels(state));
-                      } }} />
+                      }} />
                   ) : (
                     <AssistantPluginsPanel
                       snapshot={{ settings, sessions }}
@@ -903,7 +919,8 @@ export function SettingsPanel({
                   )}
                 </section>
               ) : (
-                <p className="pi-settings-notice">{prefs.assistantEnabled ? '首次打开个人助理后可管理工具。' : '请先在实验室启用助理协作。'}</p>
+                <AssistantToolsStart enabled={prefs.assistantEnabled} open={onOpenPersonal}
+                  configure={() => navigate('实验室', '启用助理协作')} />
               )
             )}
             {section === '存储空间' && (
@@ -1140,8 +1157,8 @@ export function SettingsPanel({
             </div>
             {section === '输入与快捷键' && (
               <>
-                <Group title="输入框">{inputBoxFields}</Group>
                 <ShortcutSettings
+                  inputFields={inputBoxFields}
                   prefs={prefs}
                   change={change}
                   disabled={busy}
