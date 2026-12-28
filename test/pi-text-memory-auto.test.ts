@@ -465,7 +465,7 @@ test('remember queues urgent extraction asynchronously without switches or appro
   const queued = controller.remember(s);
   assert.deepEqual(queued, {
     status: 'queued',
-    message: '已安排后台整理，结果可在个性化的记忆中查看。',
+    message: '已安排后台整理，结果可在「关于你」中查看。',
   });
   const row = turnRows(db)[0]!;
   assert.equal(row.urgent, 1);

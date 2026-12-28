@@ -145,6 +145,11 @@ if (isMainThread) {
       (text) => parentPort!.postMessage({ text }),
       () => parentPort!.postMessage({ error: '生成交接草稿失败，请检查模型连接后重试' }),
     );
+} else if (workerData.companion) {
+  void import('./companion-work-worker').then(
+    ({ runCompanionWorker }) => runCompanionWorker(parentPort!, workerData.companion),
+    () => parentPort!.postMessage({ type: 'error' }),
+  );
 } else {
   void copy(workerData).catch(() =>
     parentPort!.postMessage({

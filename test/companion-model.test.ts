@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DataClass } from '../src/pi/companion-contract';
+import { PiHost } from '../src/pi/host';
+import type { Settings } from '../src/pi/shared';
+
+async function until(predicate: () => boolean) {
+  const end = Date.now() + 8000;
+  while (!predicate()) {
+    if (Date.now() > end) throw Error('等待执行进程超时');
+    await delay(10);
+  }
+}
+
+function fixture(t: TestContext, tool?: string) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-companion-model-')));
+  const script = join(root, 'worker.mjs');
+  const calls = join(root, 'requests.jsonl');
+  const pause = join(root, 'pause');
+  const pending = join(root, 'pending');
+  const limit = join(root, 'limit');
+  writeFileSync(calls, '');
+  writeFileSync(script, `
+    import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+    import ${JSON.stringify(import.meta.resolve('tsx/esm'))};
+    await import(${JSON.stringify(new URL('../src/pi/worker.ts', import.meta.url).href)});
+    const send = process.send.bind(process);
+    process.send = (...args) => {
+      if (args[0]?.type !== 'modelDispatch' || !existsSync(${JSON.stringify(pause)})) return send(...args);
+      writeFileSync(${JSON.stringify(pending)}, JSON.stringify(args[0].classes));
+      const timer = setInterval(() => {
+        if (existsSync(${JSON.stringify(pause)})) return;
+        clearInterval(timer);
+        send(...args);
+      }, 10);
+      return true;
+    };
+    globalThis.fetch = async (input, options) => {
+      const request = JSON.parse(typeof options?.body === 'string' ? options.body : await input.text());
+      const first = !readFileSync(${JSON.stringify(calls)}, 'utf8');
+      appendFileSync(${JSON.stringify(calls)}, JSON.stringify(request) + '\\n');
+      if (existsSync(${JSON.stringify(limit)})) return new Response(JSON.stringify({ error: { message: 'Synthetic quota' } }), {
+        status: 429, headers: { 'content-type': 'application/json', 'x-ratelimit-reset-requests': '60s' },
+      });
+      const fixtureTool = ${JSON.stringify(tool)};
+      const delta = first && fixtureTool
+        ? { role: 'assistant', tool_calls: [{ index: 0, id: 'synthetic_tool', type: 'function',
+            function: { name: fixtureTool, arguments: '{}' } }] }
+        : { role: 'assistant', content: '合成答复' };
+      const chunks = [
+        { id: 'sample', model: request.model, choices: [{ index: 0, delta, finish_reason: null }] },
+        { id: 'sample', model: request.model, choices: [{ index: 0, delta: {}, finish_reason: first && fixtureTool ? 'tool_calls' : 'stop' }] },
+      ];
+      const body = chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\\n\\n').join('') + 'data: [DONE]\\n\\n';
+      return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    };
+  `);
+  const profile = { id: 'local-profile', model: 'test-model', baseUrl: 'https://first.invalid/v1', active: true, locked: false };
+  const settings: Settings = {
+    defaultMode: 'followUp', permission: 'ask', profiles: [profile],
+    webProvider: 'duckduckgo', webConfigured: false,
+    personalization: { about: 'legacy-raw-profile', instructions: 'configured-work-instructions' },
+  };
+  const host = new PiHost(root, script, {
+    get: () => settings,
+    model: () => ({ model: profile.model, baseUrl: profile.baseUrl, apiKey: 'test-only' }),
+    web: () => ({ provider: 'duckduckgo' }),
+  }, () => {});
+  const allows = new Set<DataClass>();
+  host.companionAllows = (_session, id, classes) => id === profile.id && classes.every(type => allows.has(type));
+  t.after(async () => {
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const personal = host.catalog.create(settings, { kind: 'assistant' });
+  return {
+    host, settings, personal, profile, allows, pause, pending, limit,
+    requests: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)),
+  };
+}
+
+test('未授权的 Personal、委派与子任务不能发送，独立 Work 仍使用自己的工作偏好', async t => {
+  const { host, settings, personal, requests } = fixture(t);
+  const assignment = host.catalog.create(settings, { kind: 'task', taskId: 'synthetic-assignment' });
+  const child = host.catalog.create(settings, { parentId: assignment.id });
+  for (const session of [personal, assignment, child]) {
+    assert.throws(() => host.send({ type: 'send', id: session.id, text: '合成消息' }), /外部模型.*对话与附件/);
+    assert.equal(host.catalog.queue(session.id).length, 0);
+  }
+  assert.equal(requests().length, 0);
+  const work = host.catalog.create(settings);
+  host.send({ type: 'send', id: work.id, text: '独立 Work' });
+  await until(() => work.status === 'idle');
+  assert.equal(requests().length, 1);
+  assert.match(JSON.stringify(requests()[0]), /configured-work-instructions/);
+  assert.doesNotMatch(JSON.stringify(requests()[0]), /legacy-raw-profile/);
+});
+
+test('按类别投影会话、一次性应用上下文和偏好，应用原文不写入本机会话', async t => {
+  const { host, personal, allows, requests } = fixture(t);
+  allows.add('chat');
+  allows.add('apps');
+  const context = new Map([['one', { text: 'one-use-application-context', classes: ['apps' as const] }]]);
+  host.transientContext = (_session, id) => {
+    const result = context.get(id);
+    context.delete(id);
+    return result;
+  };
+  host.send({ type: 'send', id: personal.id, requestId: 'one', text: '总结' }, 'task-context');
+  await until(() => personal.status === 'idle');
+  assert.match(JSON.stringify(requests()[0]), /one-use-application-context/);
+  assert.match(JSON.stringify(requests()[0]), /task-context/);
+  assert.doesNotMatch(JSON.stringify(requests()[0]), /legacy-raw-profile|configured-work-instructions/);
+  assert.doesNotMatch(readFileSync(personal.file!, 'utf8'), /one-use-application-context/);
+  assert.equal(context.size, 0);
+
+  allows.add('memory');
+  host.send({ type: 'send', id: personal.id, text: '继续总结' });
+  await until(() => personal.status === 'idle');
+  assert.match(JSON.stringify(requests()[1]), /configured-work-instructions/);
+  assert.doesNotMatch(JSON.stringify(requests()[1]), /legacy-raw-profile|one-use-application-context/);
+});
+
+test('发送到子进程后撤销感知范围，实际模型请求在发送前被拒绝', async t => {
+  const { host, personal, allows, requests, pause, pending } = fixture(t);
+  allows.add('chat');
+  allows.add('context');
+  host.transientContext = () => ({ text: 'one-use-window-content', classes: ['context'] });
+  writeFileSync(pause, '');
+  host.send({ type: 'send', id: personal.id, text: '检查当前窗口' });
+  await until(() => existsSync(pending));
+  assert.deepEqual(JSON.parse(readFileSync(pending, 'utf8')), ['chat', 'context']);
+  allows.delete('context');
+  rmSync(pause);
+  await until(() => personal.status === 'failed');
+  assert.match(personal.error ?? '', /外部模型.*电脑感知/);
+  assert.equal(requests().length, 0);
+  assert.doesNotMatch(readFileSync(personal.file!, 'utf8'), /one-use-window-content/);
+});
+
+test('发送到子进程后引用失效，已有模型权限也不会发送旧内容', async t => {
+  const { host, personal, allows, requests, pause, pending } = fixture(t);
+  allows.add('chat');
+  allows.add('apps');
+  let current = true;
+  host.transientContext = () => ({
+    text: 'revoked-reference-body', classes: ['apps'], current: () => current,
+  });
+  writeFileSync(pause, '');
+  host.send({ type: 'send', id: personal.id, text: '核对所选事项' });
+  await until(() => existsSync(pending));
+  current = false;
+  rmSync(pause);
+  await until(() => personal.status === 'failed');
+  assert.match(personal.error ?? '', /引用或感知范围已变化/);
+  assert.equal(requests().length, 0);
+});
+
+test('模型配置端点变更后，同一个 profile ID 不能沿用旧进程请求', async t => {
+  const { host, personal, profile, allows, requests, pause, pending } = fixture(t);
+  allows.add('chat');
+  writeFileSync(pause, '');
+  host.send({ type: 'send', id: personal.id, text: '旧配置' });
+  await until(() => existsSync(pending));
+  profile.baseUrl = 'https://second.invalid/v1';
+  rmSync(pause);
+  await until(() => personal.status === 'failed');
+  assert.match(personal.error ?? '', /模型服务配置已变化/);
+  assert.equal(requests().length, 0);
+});
+
+test('限流恢复不重放上次的一次性感知原文', async t => {
+  const { host, personal, allows, requests, limit } = fixture(t);
+  allows.add('chat');
+  allows.add('context');
+  host.transientContext = () => ({ text: 'private-resume-context', classes: ['context'] });
+  writeFileSync(limit, '');
+  host.send({ type: 'send', id: personal.id, text: '检查当前窗口' });
+  await until(() => personal.quota?.state === 'waiting');
+  assert.match(JSON.stringify(requests()[0]), /private-resume-context/);
+  assert.equal(personal.quotaScope?.context, undefined);
+  assert.doesNotMatch(readFileSync(personal.file!, 'utf8'), /private-resume-context/);
+
+  rmSync(limit);
+  allows.delete('context');
+  host.resumeQuota(personal.id);
+  await until(() => personal.status === 'idle');
+  assert.doesNotMatch(JSON.stringify(requests().at(-1)), /private-resume-context/);
+});
+
+test('工具调用后撤销应用范围，本轮停止向模型发结果且后续聊天不回放原文', async t => {
+  const { host, personal, allows, requests, pause, pending } = fixture(t, 'task_list');
+  allows.add('chat');
+  allows.add('apps');
+  host.extension.tools = () => [{
+    name: 'task_list', description: 'Synthetic work summary', schema: { type: 'object', properties: {} },
+  }];
+  host.extension.call = async () => {
+    writeFileSync(pause, '');
+    return { text: 'private-tool-output' };
+  };
+  host.send({ type: 'send', id: personal.id, text: '查看事项' });
+  await until(() => existsSync(pending));
+  assert.deepEqual(JSON.parse(readFileSync(pending, 'utf8')), ['chat', 'apps']);
+  allows.delete('apps');
+  rmSync(pause);
+  await until(() => personal.status === 'failed');
+  assert.match(personal.error ?? '', /外部模型.*应用信息/);
+  assert.equal(requests().length, 1);
+
+  host.send({ type: 'send', id: personal.id, text: '只聊天' });
+  await until(() => personal.status === 'idle');
+  assert.equal(requests().length, 2);
+  assert.doesNotMatch(JSON.stringify(requests()[1]), /private-tool-output/);
+});

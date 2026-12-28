@@ -1,0 +1,148 @@
+import { accessSync, constants, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { SourceSample } from './companion-contract';
+import { larkTargets } from './companion-sources-scope';
+import { callSourceProcess, sourceDigest, sourceRecord, sourceText, sourceTime, type CheckSource } from './companion-sources-process';
+
+export type CompanionLarkCli = (args: string[], signal: AbortSignal, failure: string) => Promise<unknown>;
+const signIn = '请先安装飞书官方 lark-cli 并确认已登录用户身份。';
+const chatDenied = '飞书会话读取失败，请核对会话 ID、当前账号的成员权限和 lark-cli 消息读取权限。';
+const docDenied = '飞书文档读取失败，请核对链接、当前账号的文档权限和 lark-cli 文档读取权限。';
+
+export const runCompanionLarkCli: CompanionLarkCli = (args, signal, failure) => {
+  let executable: string | undefined;
+  for (const prefix of ['/opt/homebrew', '/usr/local']) {
+    try {
+      const launcher = realpathSync.native(join(prefix, 'bin', 'lark-cli'));
+      // This npm launcher can auto-install a missing binary and doesn't forward
+      // process cancellation. Run its installed native executable directly.
+      const file = /\/node_modules\/@larksuite\/cli\/scripts\/run\.js$/.test(launcher)
+        ? join(dirname(launcher), '..', 'bin', 'lark-cli') : launcher;
+      accessSync(file, constants.X_OK);
+      executable = file;
+      break;
+    } catch { /* Try the next standard installation location. */ }
+  }
+  if (!executable) throw Error(signIn);
+  return callSourceProcess(executable, args, signal, { timeout: 18_000, maxBuffer: 2 * 1024 * 1024, failure });
+};
+
+export async function companionLarkUser(cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource) {
+  check();
+  const result = sourceRecord(await cli(['auth', 'status', '--json'], signal, signIn));
+  check();
+  const user = sourceRecord(sourceRecord(result.identities).user);
+  if (result.ok === false || user.available !== true || typeof user.openId !== 'string' ||
+      !/^ou_[A-Za-z0-9_-]{4,128}$/.test(user.openId) || typeof result.appId !== 'string' || !result.appId)
+    throw Error(signIn);
+  return {
+    identity: sourceDigest(result.brand, result.appId, user.openId),
+    openId: user.openId,
+    name: sourceText(user.userName, 160),
+  };
+}
+
+export async function companionLarkAccount(cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource) {
+  return (await companionLarkUser(cli, signal, check)).identity;
+}
+
+function larkData(value: unknown, failure: string) {
+  const result = sourceRecord(value);
+  if (result.ok !== true || result.identity !== 'user') throw Error(failure);
+  return sourceRecord(result.data);
+}
+
+function messageContent(value: unknown): string {
+  if (typeof value !== 'string') return sourceText(sourceRecord(value).text, 900);
+  if (value.startsWith('{')) {
+    try {
+      const parsed = sourceRecord(JSON.parse(value));
+      if (typeof parsed.text === 'string') return sourceText(parsed.text, 900);
+    } catch { /* Recent CLI versions already render plain text. */ }
+  }
+  return sourceText(value, 900);
+}
+
+async function readChat(id: string, cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource): Promise<SourceSample | undefined> {
+  check();
+  const data = larkData(await cli([
+    'im', '+chat-messages-list', '--as', 'user', '--chat-id', id, '--order', 'desc',
+    '--page-size', '12', '--no-reactions', '--format', 'json',
+  ], signal, chatDenied), chatDenied);
+  check();
+  if ((data.chat_id !== undefined && data.chat_id !== id) || !Array.isArray(data.messages)) throw Error(chatDenied);
+  const lines: string[] = [];
+  let latest = 0;
+  for (const item of data.messages.slice(0, 12)) {
+    const message = sourceRecord(item);
+    if (message.chat_id !== undefined && message.chat_id !== id) throw Error(chatDenied);
+    if (message.deleted === true || !['text', 'post'].includes(String(message.msg_type))) continue;
+    const at = sourceTime(message.update_time) ?? sourceTime(message.create_time);
+    const text = messageContent(message.content);
+    if (!at || !text) continue;
+    const sender = sourceText(sourceRecord(message.sender).name, 80).replace(/\s+/g, ' ');
+    lines.push((sender && !/^ou_/.test(sender) ? sender + ' · ' : '') + text);
+    latest = Math.max(latest, at);
+  }
+  if (!lines.length) return;
+  return {
+    kind: 'lark', key: sourceDigest('chat', id), title: sourceText(data.chat_name, 150) || '飞书会话 · ' + id.slice(-8),
+    text: lines.reverse().join('\n'), at: latest, categories: ['apps'],
+  };
+}
+
+type DocumentTarget = Extract<ReturnType<typeof larkTargets>[number], { type: 'document' }>;
+
+async function readDocument(target: DocumentTarget, cli: CompanionLarkCli, signal: AbortSignal, check: CheckSource): Promise<SourceSample | undefined> {
+  check();
+  const requestUrl = target.block ? target.url.split('#')[0] : target.url;
+  const data = larkData(await cli([
+    'docs', '+fetch', '--as', 'user', '--doc', requestUrl, '--doc-format', 'markdown',
+    '--detail', 'simple', '--format', 'json',
+    ...(target.block ? ['--scope', 'range', '--start-block-id', target.block, '--end-block-id', target.block] : []),
+  ], signal, docDenied), docDenied);
+  check();
+  const document = sourceRecord(data.document);
+  if (document.document_id !== target.id || typeof document.content !== 'string') throw Error(docDenied);
+  const text = sourceText(document.content, 6_000);
+  if (!text) return;
+  const heading = text.match(/^\s*#\s+([^\n]+)/)?.[1];
+  return {
+    kind: 'lark', key: sourceDigest('document', target.url), title: sourceText(document.title ?? heading, 150) || '飞书文档',
+    text, at: sourceTime(document.updated_at) ?? Date.now(), url: target.url, categories: ['apps'],
+  };
+}
+
+export async function readCompanionLark(
+  scope: string,
+  bound: string,
+  cli: CompanionLarkCli,
+  signal: AbortSignal,
+  check: CheckSource,
+  onIssue?: (message: string) => void,
+): Promise<SourceSample[]> {
+  const verifyAccount = async () => {
+    if (await companionLarkAccount(cli, signal, check) !== bound)
+      throw Error('飞书登录账号已变化，请重新确认读取范围。');
+    check();
+  };
+  const samples: SourceSample[] = [];
+  const issues = new Set<string>();
+  await verifyAccount();
+  for (const target of larkTargets(scope)) {
+    check();
+    try {
+      const sample = target.type === 'chat' ? await readChat(target.id, cli, signal, check)
+        : await readDocument(target, cli, signal, check);
+      if (sample) samples.push(sample);
+    } catch {
+      check();
+      issues.add(target.type === 'chat' ? chatDenied : docDenied);
+    }
+    await verifyAccount();
+  }
+  check();
+  if (issues.size && !samples.length) throw Error([...issues].join(' '));
+  if (issues.size) onIssue?.([...issues].join(' '));
+  return samples;
+}

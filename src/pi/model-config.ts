@@ -326,6 +326,7 @@ export async function streamConfiguredModel(
   captureQuota?: (at: number | undefined) => void,
   modelProxy?: string,
   attempts?: import('./provider-usage').ProviderAttempts,
+  authorize?: (signal?: AbortSignal) => Promise<void>,
 ) {
   captureQuota?.(undefined);
   const upstreamFetch = withModelProxy(modelProxy, options?.fetch ?? globalThis.fetch);
@@ -333,6 +334,11 @@ export async function streamConfiguredModel(
     ...options,
     fetch: async (input, init) => {
       captureQuota?.(undefined);
+      if (authorize) {
+        const signal = init?.signal ?? options?.signal ?? undefined;
+        await authorize(signal);
+        signal?.throwIfAborted();
+      }
       const send = upstreamFetch(input, { ...init, redirect: 'manual' });
       attempts?.start();
       try {

@@ -1,22 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { NoteKind, NoteScope, TextNote } from '../text-memory-types';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Icon } from '../../renderer/Icons';
+import {
+  noteOrigin,
+  type NoteAction,
+  type NoteKind,
+  type NoteOrigin,
+  type NoteResult,
+  type NoteSourceDetail,
+  type TextNote,
+} from '../text-memory-types';
 import './memory-settings.css';
 
-const textMemory = (action: import('../text-memory-types').NoteAction) => window.friendPi.textMemory(action);
-
 const MAX_LENGTH = 4000;
-/** 条目达到这个数量才出现搜索与筛选，默认保持简洁。 */
-const SEARCH_THRESHOLD = 6;
-/** 检查点超过更新时间 7 天就不再参与召回。 */
-const CHECKPOINT_TTL = 7 * 24 * 60 * 60 * 1000;
-
-const SCOPE_LABEL: Record<TextNote['scope'], string> = {
-  global: '全局',
-  project: '项目',
-  session: '会话',
-};
-
-const KIND_LABEL: Record<TextNote['kind'], string> = {
+const SCOPE_LABEL = { global: '全局', project: '项目', session: '会话' };
+const KIND_LABEL: Record<NoteKind, string> = {
   fact: '事实',
   preference: '偏好',
   procedure: '流程',
@@ -25,491 +22,384 @@ const KIND_LABEL: Record<TextNote['kind'], string> = {
   commitment: '承诺',
   waiting: '待跟进',
 };
-
-const SCOPE_USAGE: Record<NoteScope, string> = {
-  global: '适用于所有项目和会话',
-  project: '仅适用于当前项目',
-  session: '仅适用于当前会话',
+const ORIGIN_LABEL: Record<NoteOrigin, string> = {
+  explicit: '你明确说过',
+  corrected: '你已修正',
+  inferred: '助理推测',
 };
+const ADD_KINDS = ['preference', 'fact', 'procedure', 'person'] as const;
+const day = 86_400_000;
+const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
 
-const SCOPE_OPTIONS: readonly NoteScope[] = ['global', 'project', 'session'];
-const KIND_OPTIONS: readonly NoteKind[] = [
-  'fact',
-  'preference',
-  'procedure',
-  'checkpoint',
-  'person',
-  'commitment',
-  'waiting',
-];
-const FOLLOW_UP_FILTER = 'follow-up';
-type KindFilter = NoteKind | typeof FOLLOW_UP_FILTER | '';
+type Notice = { text: string; error?: boolean };
+type Draft = { topic: string; text: string; kind: typeof ADD_KINDS[number] };
+type Manage = { note: TextNote; text: string; confirm?: 'forget' | 'forbidNote' };
+const emptyDraft: Draft = { topic: '', text: '', kind: 'preference' };
 
-/** 折叠时不挂载来源原文，全文检索仍只命中记忆正文。 */
-function EvidenceDetails({ note }: { note: TextNote }) {
-  const [open, setOpen] = useState(false);
-  const quotes = [...new Set(note.evidence.map((item) => item.text.replace(/\s+/g, ' ').trim()))];
+function describeError(error: unknown) {
+  return error instanceof Error
+    ? error.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+    : '操作失败，请重试';
+}
+
+function sourceDate(at: number | undefined): string {
+  return at !== undefined && Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? date.format(at) : '';
+}
+
+function SourceList({ note }: { note: TextNote }) {
+  const [sources, setSources] = useState<NoteSourceDetail[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    window.friendPi.textMemory({ op: 'sources', id: note.id, version: note.version })
+      .then(({ sourceDetails }) => {
+        if (alive) setSources(sourceDetails ?? []);
+      }, (error: unknown) => {
+        if (alive) setError(describeError(error));
+      });
+    return () => { alive = false; };
+  }, [note.id, note.version]);
+
   return (
-    <details className="memory-row-evidence" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>查看来源文本（{quotes.length}）</summary>
-      {open && (
-        <div>
-          {quotes.map((text) => (
-            <p key={text}>{`${text.slice(0, 400)}${text.length > 400 ? '…' : ''}`}</p>
-          ))}
-        </div>
-      )}
-    </details>
+    <div className="memory-source-panel">
+      {error ? <p role="alert">{error}</p> : sources === undefined ? <p role="status">正在查看来源…</p>
+        : sources.length === 0 ? <p>没有保存来源。</p> : sources.map((source, index) => (
+          <div className="memory-source" key={String(source.entryId ?? source.name) + index}>
+            <div className="memory-source-meta">
+              <span>{[sourceDate(source.at), source.name].filter(Boolean).join(' · ')}</span>
+              {source.unavailable ? <span>来源已不可用</span> : source.target && (
+                <button type="button" className="memory-link" onClick={() => {
+                  window.dispatchEvent(new CustomEvent('friend:memory-source', { detail: source.target }));
+                }}>定位原文</button>
+              )}
+            </div>
+            {source.text && <p>{source.text}</p>}
+          </div>
+        ))}
+    </div>
   );
 }
 
-function isScope(value: string): value is NoteScope {
-  return value === 'global' || value === 'project' || value === 'session';
+function NoteBadge({ note }: { note: TextNote }) {
+  const origin = noteOrigin(note);
+  return <span className="memory-badge" data-origin={origin}>{ORIGIN_LABEL[origin]}</span>;
 }
 
-function isKind(value: string): value is NoteKind {
-  return KIND_OPTIONS.some((kind) => kind === value);
+function NoteRow({
+  note, expanded, changeExpanded, onManage,
+}: { note: TextNote; expanded: boolean; changeExpanded: () => void; onManage: () => void }) {
+  const age = Date.now() - (note.sourceAt ?? note.updatedAt);
+  return (
+    <article className="memory-row">
+      <div className="memory-row-main">
+        <div className="memory-row-info">
+          <div className="memory-row-meta">
+            <span>{note.topic}</span><NoteBadge note={note} />
+          </div>
+          <p className="memory-row-text">{note.text}</p>
+          <small className="memory-row-scope">
+            {KIND_LABEL[note.kind]} · {SCOPE_LABEL[note.scope]}
+            {note.kind === 'checkpoint' && age >= 7 * day && ' · 已过期'}
+            {note.kind === 'preference' && noteOrigin(note) === 'inferred' && age >= 180 * day &&
+              ' · 较早的推测，降低召回优先级'}
+          </small>
+        </div>
+        <div className="memory-buttons">
+          <button type="button" className="memory-link" aria-expanded={expanded}
+            aria-label={`查看来源 ${note.topic}`} onClick={changeExpanded}>{expanded ? '收起来源' : '查看来源'}</button>
+          <button type="button" className="pi-button" aria-label={`管理记忆 ${note.topic}`} onClick={onManage}>管理</button>
+        </div>
+      </div>
+      {expanded && <SourceList note={note} />}
+    </article>
+  );
 }
 
-function isKindFilter(value: string): value is KindFilter {
-  return value === FOLLOW_UP_FILTER || isKind(value);
-}
-
-function message(error: unknown, fallback: string): string {
-  if (!(error instanceof Error)) return fallback;
-  return error.message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '') || fallback;
-}
-
-/** 只给固定日期，不做动态倒计时，列表刷新前后读起来一致。 */
-function formatDate(at: number): string {
-  const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return '';
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-export function MemorySettings() {
-  const [notes, setNotes] = useState<TextNote[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string>();
-  const [editingId, setEditingId] = useState<string>();
-  const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string>();
+export function MemorySettings({ profile, excluded, setExcluded }: {
+  profile: ReactNode;
+  excluded: string[];
+  setExcluded: (topic: string, excluded: boolean) => Promise<void>;
+}) {
+  const [data, setData] = useState<NoteResult>();
+  const [loadError, setLoadError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [notice, setNotice] = useState<Notice>();
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [tab, setTab] = useState<'notes' | 'forbidden'>('notes');
+  const [draft, setDraft] = useState<Draft>();
+  const [manage, setManage] = useState<Manage>();
+  const [expanded, setExpanded] = useState<string>();
   const [query, setQuery] = useState('');
-  const [scopeFilter, setScopeFilter] = useState<NoteScope | ''>('');
-  const [kindFilter, setKindFilter] = useState<KindFilter>('');
-  const [profileOnly, setProfileOnly] = useState(false);
-  const [confirmForget, setConfirmForget] = useState<string>();
+  const [search, setSearch] = useState(false);
+  const [scope, setScope] = useState<TextNote['scope'] | ''>('');
+  const [kind, setKind] = useState<NoteKind | ''>('');
+  const [newTopic, setNewTopic] = useState('');
+  const [confirmTopic, setConfirmTopic] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
-  const editButtons = useRef(new Map<string, HTMLButtonElement>());
 
   useEffect(() => {
     let alive = true;
-    textMemory({ op: 'list' })
-      .then((result) => {
-        if (!alive) return;
-        setNotes(result.notes);
-        setLoadError(undefined);
-      })
-      .catch((error: unknown) => {
-        if (alive) setLoadError(message(error, '记忆读取失败，请稍后重试'));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const focusEditButton = useCallback((id: string) => {
-    editButtons.current.get(id)?.focus();
-  }, []);
-
-  const startEdit = useCallback((note: TextNote) => {
-    setEditingId(note.id);
-    setDraft(note.text);
-    setConfirmForget(undefined);
-    setSaveError(undefined);
-  }, []);
-
-  const cancel = useCallback(() => {
-    if (!editingId) return;
-    const id = editingId;
-    setEditingId(undefined);
-    setDraft('');
-    setSaveError(undefined);
-    focusEditButton(id);
-  }, [editingId, focusEditButton]);
-
-  const commit = useCallback(async () => {
-    const note = notes.find((item) => item.id === editingId);
-    const text = draft.trim();
-    if (saving || !text || text.length > MAX_LENGTH) return;
-    if (!note) {
-      // 数据刷新后这条不在了：草稿原样留在输入框里，不清空。
-      setSaveError('这条记忆已不在列表中，暂时无法保存');
-      return;
-    }
-    setSaving(true);
-    setSaveError(undefined);
-    try {
-      const result = await textMemory({ op: 'edit', id: note.id, version: note.version, text });
-      setNotes(result.notes);
-      setEditingId(undefined);
-      setDraft('');
-      focusEditButton(note.id);
-    } catch (error) {
-      // 输入原样保留，方便改完再试一次。
-      setSaveError(message(error, '保存失败，请重试'));
-    } finally {
-      setSaving(false);
-    }
-  }, [draft, editingId, focusEditButton, notes, saving]);
-
-  const forget = useCallback(
-    async (note: TextNote) => {
-      if (saving) return;
-      setSaving(true);
-      setSaveError(undefined);
-      try {
-        const result = await textMemory({ op: 'forget', id: note.id, version: note.version });
-        setNotes(result.notes);
-        setConfirmForget(undefined);
-        heading.current?.focus();
-      } catch (error) {
-        setSaveError(message(error, '忘记失败，请重试'));
-      } finally {
-        setSaving(false);
+    window.friendPi.textMemory({ op: 'list' }).then((result) => {
+      if (alive) {
+        setData(result);
+        setLoadError('');
       }
-    },
-    [saving],
-  );
-
-  const onKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLElement>) => {
-      const native = event.nativeEvent;
-      if (native.isComposing || native.keyCode === 229) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        cancel();
-      } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        void commit();
-      }
-    },
-    [cancel, commit],
-  );
-
-  const onSearchKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLInputElement>) => {
-      const native = event.nativeEvent;
-      if (native.isComposing || native.keyCode === 229) return;
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (query !== '') {
-        setQuery('');
-        return;
-      }
-      // 搜索词已经空了，再按一次把范围和类型一起放回「全部」。
-      setScopeFilter('');
-      setKindFilter('');
-    },
-    [query],
-  );
-
-  const now = Date.now();
-  const keyword = query.trim().toLowerCase();
-  const hasFilter = keyword !== '' || scopeFilter !== '' || kindFilter !== '' || profileOnly;
-  const profileCount = notes.filter((note) => note.profile).length;
-  const commitmentCount = notes.filter((note) => note.kind === 'commitment').length;
-  const waitingCount = notes.filter((note) => note.kind === 'waiting').length;
-  const followUpOnly = kindFilter === FOLLOW_UP_FILTER;
-
-  const matched = useMemo(() => {
-    if (!hasFilter) return notes;
-    return notes.filter((note) => {
-      if (profileOnly && !note.profile) return false;
-      if (scopeFilter && note.scope !== scopeFilter) return false;
-      if (kindFilter === FOLLOW_UP_FILTER) {
-        if (note.kind !== 'commitment' && note.kind !== 'waiting') return false;
-      } else if (kindFilter && note.kind !== kindFilter) {
-        return false;
-      }
-      if (!keyword) return true;
-      return note.topic.toLowerCase().includes(keyword) || note.text.toLowerCase().includes(keyword);
+    }, (error: unknown) => {
+      if (alive) setLoadError(describeError(error));
     });
-  }, [hasFilter, keyword, kindFilter, notes, profileOnly, scopeFilter]);
+    return () => { alive = false; };
+  }, [reload]);
 
-  // 正在编辑的那条永远留在列表里，筛选和刷新都不会把输入框连同草稿一起卸载。
-  const visible = useMemo(() => {
-    if (!editingId || matched.length === notes.length) return matched;
-    const matchedIds = new Set(matched.map((note) => note.id));
-    if (matchedIds.has(editingId)) return matched;
-    if (!notes.some((note) => note.id === editingId)) return matched;
-    return notes.filter((note) => note.id === editingId || matchedIds.has(note.id));
-  }, [editingId, matched, notes]);
+  async function execute(work: () => Promise<void>, success: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setNotice(undefined);
+    try {
+      await work();
+      setNotice({ text: success });
+    } catch (error) {
+      setNotice({ text: describeError(error), error: true });
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
 
-  const showToolbar = notes.length >= SEARCH_THRESHOLD;
-  const countText = hasFilter ? `匹配 ${matched.length} / ${notes.length} 条` : `共 ${notes.length} 条`;
+  function act(action: NoteAction, success: string, after?: () => void) {
+    return execute(async () => {
+      setData(await window.friendPi.textMemory(action));
+      after?.();
+    }, success);
+  }
+
+  function finishManage() {
+    setManage(undefined);
+    setDraft(undefined);
+    setExpanded(undefined);
+    requestAnimationFrame(() => heading.current?.focus());
+  }
+
+  function saveDraft(event: FormEvent) {
+    event.preventDefault();
+    if (!draft?.topic.trim() || !draft.text.trim()) return;
+    void act({ op: 'add', topic: draft.topic, text: draft.text, kind: draft.kind }, '已保存记忆', () => {
+      setDraft(undefined);
+      setTab('notes');
+      setSearch(false);
+      setQuery('');
+      setScope('');
+      setKind('');
+    });
+  }
+
+  function saveEdit(event: FormEvent) {
+    event.preventDefault();
+    if (!manage?.text.trim()) return;
+    void act({ op: 'edit', id: manage.note.id, version: manage.note.version, text: manage.text }, '已修正记忆', finishManage);
+  }
+
+  function confirmRemoval() {
+    if (!manage?.confirm) return;
+    const { note, confirm } = manage;
+    void act({ op: confirm, id: note.id, version: note.version },
+      confirm === 'forbidNote' ? '禁记已生效' : '已删除记忆', () => {
+        finishManage();
+        if (confirm === 'forbidNote') setTab('forbidden');
+      });
+  }
+
+  const keyword = query.normalize('NFKC').trim().toLowerCase();
+  const notes = (data?.notes ?? []).filter((note) =>
+    (!scope || note.scope === scope) &&
+    (!kind || note.kind === kind) &&
+    (!keyword || (note.topic + '\n' + note.text).normalize('NFKC').toLowerCase().includes(keyword)));
+  const noticeLine = notice && <p className={`memory-notice${notice.error ? ' is-error' : ''}`}
+    role={notice.error ? 'alert' : 'status'}>{notice.text}</p>;
+
+  const addForm = draft && (
+    <form className="memory-card memory-form" onSubmit={saveDraft}>
+      <h3>补充一条记忆</h3>
+      <label>记忆内容
+        <textarea value={draft.text} required autoFocus={!manage} rows={3} maxLength={MAX_LENGTH}
+          disabled={busy} onChange={(event) => setDraft({ ...draft, text: event.target.value })} />
+      </label>
+      <div className="memory-form-fields">
+        <label>主题
+          <input value={draft.topic} required maxLength={120} disabled={busy}
+            onChange={(event) => setDraft({ ...draft, topic: event.target.value })} />
+        </label>
+        <label>类型
+          <select value={draft.kind} disabled={busy}
+            onChange={(event) => setDraft({ ...draft, kind: event.target.value as Draft['kind'] })}>
+            {ADD_KINDS.map((item) => <option key={item} value={item}>{KIND_LABEL[item]}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="memory-buttons memory-align-end">
+        {!manage && <button type="button" className="pi-button" disabled={busy} onClick={() => setDraft(undefined)}>取消</button>}
+        <button type="submit" className="pi-button" disabled={busy || !draft.topic.trim() || !draft.text.trim()}>确认补充</button>
+      </div>
+    </form>
+  );
+
+  if (manage) {
+    const excludedTopic = excluded.some((topic) => topic.toLowerCase() === manage.note.topic.toLowerCase());
+    return (
+      <section className="memory-settings">
+        <header className="memory-header">
+          <div><h2>管理记忆</h2><p>{SCOPE_LABEL[manage.note.scope]} / {manage.note.topic}</p></div>
+          <button type="button" className="pi-button" disabled={busy} onClick={finishManage}>返回关于你</button>
+        </header>
+        {noticeLine}
+        <form className="memory-card memory-form" onSubmit={saveEdit}>
+          <div className="memory-original"><NoteBadge note={manage.note} /><span>{manage.note.text}</span></div>
+          <label>我希望你这样理解
+            <textarea value={manage.text} maxLength={MAX_LENGTH} required rows={3} autoFocus disabled={busy}
+              onChange={(event) => setManage({ ...manage, text: event.target.value })} />
+          </label>
+          <p className="memory-hint">保存后，这条记忆会标为「你已修正」，优先用于之后的对话。</p>
+          {manage.confirm ? (
+            <div className="memory-confirm">
+              <p>{manage.confirm === 'forbidNote'
+                ? '删除这个主题已有的记忆，并阻止从后续对话和资料中学习该主题。'
+                : '删除当前这条记忆。以后的新内容仍可用于学习。'}</p>
+              <div className="memory-buttons memory-align-end">
+                <button type="button" className="pi-button" disabled={busy}
+                  onClick={() => setManage({ ...manage, confirm: undefined })}>取消</button>
+                <button type="button" className="pi-button pi-primary" disabled={busy}
+                  onClick={confirmRemoval}>{manage.confirm === 'forbidNote' ? '确认以后不记' : '确认删除'}</button>
+              </div>
+            </div>
+          ) : (
+            <div className="memory-manage-actions">
+              <div className="memory-buttons">
+                <button type="button" className="pi-button memory-danger" disabled={busy}
+                  onClick={() => setManage({ ...manage, confirm: 'forget' })}>删除这条</button>
+                <button type="button" className="pi-button" disabled={busy}
+                  onClick={() => setManage({ ...manage, confirm: 'forbidNote' })}>以后不记这类</button>
+                <button type="button" className="memory-link" disabled={busy} onClick={() => {
+                  void execute(() => setExcluded(manage.note.topic, !excludedTopic), excludedTopic ? '已恢复推荐' : '已停止推荐');
+                }}>{excludedTopic ? '恢复推荐' : '停止推荐'}</button>
+              </div>
+              <div className="memory-buttons">
+                <button type="button" className="memory-link memory-muted-link" disabled={busy} onClick={finishManage}>取消</button>
+                <button type="submit" className="pi-button pi-primary" disabled={busy || !manage.text.trim() ||
+                  (manage.text.trim() === manage.note.text && noteOrigin(manage.note) !== 'inferred')}>保存修改</button>
+              </div>
+            </div>
+          )}
+        </form>
+        {addForm}
+      </section>
+    );
+  }
 
   return (
-    <section className="memory-settings pref-block" data-pref-anchor="记忆">
-      <h2 ref={heading} tabIndex={-1}>
-        记忆
-      </h2>
-      <p className="memory-settings-hint">
-        新记忆经模型认可后立即在当前会话生效；适合更广范围时，模型也可能将其扩大到项目或全局。也可以直接告诉
-        Friend 想记住什么。
-      </p>
-
-      {(profileCount > 0 || profileOnly) && !loading && !loadError && (
-        <div className="memory-profile">
-          <div>
-            <h3>全局偏好画像</h3>
-            <p>{profileCount} 项全局偏好 · 适用于所有项目和会话</p>
-          </div>
-          <button
-            type="button"
-            className="memory-row-edit"
-            aria-pressed={profileOnly}
-            onClick={() => setProfileOnly((value) => !value)}
-          >
-            {profileOnly ? '显示全部记忆' : '仅显示画像偏好'}
-          </button>
+    <section className="memory-settings">
+      <header className="memory-header">
+        <div>
+          <h2 ref={heading} tabIndex={-1}>助理对你的了解</h2>
+          <p>你可以补充或纠正记忆，也可以指定哪些内容以后不记。</p>
+        </div>
+        <button type="button" className="pi-button pi-primary" disabled={busy} onClick={() => {
+          setDraft(emptyDraft);
+          setNotice(undefined);
+        }}><Icon name="plus" size={16} /> 补充记忆</button>
+      </header>
+      {noticeLine}
+      {addForm}
+      <div className="memory-toolbar">
+        <div className="memory-tabs" role="group" aria-label="记忆管理">
+          <button type="button" aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>助理的了解</button>
+          <button type="button" aria-pressed={tab === 'forbidden'} onClick={() => setTab('forbidden')}>以后不记</button>
+        </div>
+        {tab === 'notes' && <button type="button" className="pi-button" aria-expanded={search} onClick={() => {
+          setSearch(!search);
+          if (search) { setQuery(''); setScope(''); setKind(''); }
+        }}><Icon name="search" size={16} /> 搜索记忆</button>}
+      </div>
+      {tab === 'notes' && search && (
+        <div className="memory-search">
+          <input type="search" autoFocus aria-label="搜索记忆主题或正文" placeholder="搜索主题或正文"
+            value={query} onChange={(event) => setQuery(event.target.value)} />
+          <select value={scope} aria-label="记忆范围" onChange={(event) => setScope(event.target.value as typeof scope)}>
+            <option value="">全部范围</option>
+            {Object.entries(SCOPE_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+          <select value={kind} aria-label="记忆类型" onChange={(event) => setKind(event.target.value as typeof kind)}>
+            <option value="">全部类型</option>
+            {Object.entries(KIND_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
         </div>
       )}
-
-      {(commitmentCount + waitingCount > 0 || followUpOnly) && !loading && !loadError && (
-        <div className="memory-profile">
-          <div>
-            <h3>承诺与待跟进</h3>
-            <p>
-              {commitmentCount} 项承诺 · {waitingCount} 项待跟进
-            </p>
-          </div>
-          <button
-            type="button"
-            className="memory-row-edit"
-            aria-pressed={followUpOnly}
-            onClick={() => setKindFilter(followUpOnly ? '' : FOLLOW_UP_FILTER)}
-          >
-            {followUpOnly ? '显示全部记忆' : '查看承诺与待跟进'}
-          </button>
+      {loadError && (
+        <div className="memory-state memory-danger">
+          <p role="alert">{loadError}</p>
+          <button type="button" className="pi-button" onClick={() => { setLoadError(''); setReload(reload + 1); }}>重试读取</button>
         </div>
       )}
-
-      {loading ? (
-        <p className="memory-settings-state" role="status">
-          正在读取记忆…
-        </p>
-      ) : loadError ? (
-        <p className="memory-settings-state is-error" role="status">
-          {loadError}
-        </p>
-      ) : notes.length === 0 ? (
-        <p className="memory-settings-state" role="status">
-          还没有记忆。在会话里告诉我你的偏好，它会出现在这里。
-        </p>
-      ) : (
-        <>
-          {showToolbar && (
-            <div className="memory-settings-toolbar">
-              <input
-                type="search"
-                className="memory-settings-search"
-                aria-label="搜索记忆"
-                placeholder="搜索主题或正文"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={onSearchKeyDown}
-              />
-              <select
-                className="memory-settings-filter"
-                aria-label="按范围筛选记忆"
-                value={scopeFilter}
-                onChange={(event) => setScopeFilter(isScope(event.target.value) ? event.target.value : '')}
-              >
-                <option value="">全部范围</option>
-                {SCOPE_OPTIONS.map((scope) => (
-                  <option key={scope} value={scope}>
-                    {SCOPE_LABEL[scope]}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="memory-settings-filter"
-                aria-label="按类型筛选记忆"
-                value={kindFilter}
-                onChange={(event) =>
-                  setKindFilter(isKindFilter(event.target.value) ? event.target.value : '')
-                }
-              >
-                <option value="">全部类型</option>
-                {KIND_OPTIONS.map((kind) => (
-                  <option key={kind} value={kind}>
-                    {KIND_LABEL[kind]}
-                  </option>
-                ))}
-                <option value={FOLLOW_UP_FILTER}>承诺与待跟进</option>
-              </select>
-              <p className="memory-settings-count" role="status">
-                {countText}
-              </p>
-            </div>
-          )}
-
-          {visible.length === 0 ? (
-            <p className="memory-settings-state" role="status">
-              没有匹配的记忆。换一个关键词，或把筛选改回「全部」。
-            </p>
-          ) : (
-            <div className="memory-settings-list">
-              {visible.map((note) => {
-                const editing = note.id === editingId;
-                const updated = formatDate(note.updatedAt);
-                const expired =
-                  note.kind === 'checkpoint' && now - (note.sourceAt ?? note.updatedAt) >= CHECKPOINT_TTL;
-                return (
-                  <article className="memory-row" key={note.id}>
-                    <div className="memory-row-head">
-                      <strong className="memory-row-topic">{note.topic}</strong>
-                      {!editing && (
-                        <div className="memory-row-tools">
-                          <button
-                            type="button"
-                            className="memory-row-edit"
-                            aria-label={`编辑记忆 ${note.topic}`}
-                            ref={(node) => {
-                              if (node) editButtons.current.set(note.id, node);
-                              else editButtons.current.delete(note.id);
-                            }}
-                            onClick={() => startEdit(note)}
-                          >
-                            编辑
-                          </button>
-                          <button
-                            type="button"
-                            className="memory-row-edit"
-                            aria-label={`忘记记忆 ${note.topic}`}
-                            onClick={() => {
-                              setConfirmForget(note.id);
-                              setSaveError(undefined);
-                            }}
-                          >
-                            忘记
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {editing ? (
-                      <div className="memory-row-editor" onKeyDown={onKeyDown}>
-                        <textarea
-                          aria-label="记忆内容"
-                          value={draft}
-                          maxLength={MAX_LENGTH}
-                          rows={Math.min(8, Math.max(2, draft.split('\n').length))}
-                          autoFocus
-                          disabled={saving}
-                          onChange={(event) => {
-                            setDraft(event.target.value);
-                            setSaveError(undefined);
-                          }}
-                        />
-                        <div className="memory-row-actions">
-                          <small className="memory-row-count">
-                            {draft.length} / {MAX_LENGTH}
-                          </small>
-                          {saveError && (
-                            <span className="memory-row-error" role="status">
-                              {saveError}
-                            </span>
-                          )}
-                          <button type="button" className="pi-button" onClick={cancel} disabled={saving}>
-                            取消
-                          </button>
-                          <button
-                            type="button"
-                            className="pi-button pi-primary"
-                            onClick={() => void commit()}
-                            disabled={saving || !draft.trim() || draft.trim() === note.text}
-                          >
-                            {saving ? '保存中…' : '保存'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <p className="memory-row-text">{note.text}</p>
-                        <small className="memory-row-meta">
-                          <span className="memory-row-scope">{SCOPE_LABEL[note.scope]}</span>
-                          <span className="memory-row-scope-usage">{SCOPE_USAGE[note.scope]}</span>
-                          {' · '}
-                          {KIND_LABEL[note.kind]}
-                          {updated && <> · 修改于 {updated}</>}
-                          {note.kind === 'checkpoint' && (
-                            <>
-                              {' · '}
-                              <span className={expired ? 'memory-row-flag is-expired' : 'memory-row-flag'}>
-                                {expired ? '已过期，不再召回，仍可查看编辑' : '有效，仅原会话召回'}
-                              </span>
-                            </>
-                          )}
-                          {note.profile && (
-                            <>
-                              {' · '}
-                              <span className="memory-row-profile">
-                                偏好画像 ·{' '}
-                                {note.profile.assistant ? '来源含个人助理对话' : '来源不含个人助理对话'}
-                              </span>
-                            </>
-                          )}
-                        </small>
-                        {note.evidence.length > 0 && <EvidenceDetails note={note} />}
-                        {confirmForget === note.id && (
-                          <div className="memory-row-confirm">
-                            <span>忘记后不再用于对话，且无法恢复。</span>
-                            {saveError && (
-                              <span className="memory-row-error" role="status">
-                                {saveError}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              className="pi-button"
-                              disabled={saving}
-                              onClick={() => {
-                                setConfirmForget(undefined);
-                                setSaveError(undefined);
-                                focusEditButton(note.id);
-                              }}
-                            >
-                              取消
-                            </button>
-                            <button
-                              type="button"
-                              className="pi-button pi-primary"
-                              aria-label="确认忘记"
-                              disabled={saving}
-                              onClick={() => void forget(note)}
-                            >
-                              {saving ? '忘记中…' : '确认忘记'}
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </>
+      {!data && !loadError && <p className="memory-state" role="status">正在读取记忆…</p>}
+      {data && tab === 'notes' && (
+        <div className="memory-list">
+          {notes.length === 0 ? <p className="memory-state" role="status">
+            {data.notes.length ? '没有匹配的记忆。' : '还没有记忆。你可以补充一条，或在主对话中告诉我。'}
+          </p> : notes.map((note) => (
+            <NoteRow key={note.id} note={note} expanded={expanded === note.id}
+              changeExpanded={() => setExpanded((current) => current === note.id ? undefined : note.id)}
+              onManage={() => {
+                setManage({ note, text: note.text });
+                setNotice(undefined);
+                setDraft(emptyDraft);
+              }} />
+          ))}
+        </div>
       )}
+      {data && tab === 'forbidden' && (
+        <div className="memory-forbidden">
+          <form className="memory-search" onSubmit={(event) => {
+            event.preventDefault();
+            if (newTopic.trim()) setConfirmTopic(newTopic.trim());
+          }}>
+            <input value={newTopic} maxLength={120} onChange={(event) => {
+              setNewTopic(event.target.value);
+              setConfirmTopic('');
+            }} aria-label="禁记主题" placeholder="输入要禁止记忆的主题" disabled={busy} />
+            <button type="submit" className="pi-button" disabled={busy || !newTopic.trim()}>添加禁记主题</button>
+          </form>
+          {confirmTopic && (
+            <div className="memory-confirm">
+              <p>删除「{confirmTopic}」的现有记忆，并停止以后学习这个主题。</p>
+              <div className="memory-buttons memory-align-end">
+                <button type="button" className="pi-button" disabled={busy} onClick={() => setConfirmTopic('')}>取消</button>
+                <button type="button" className="pi-button pi-primary" disabled={busy}
+                  onClick={() => void act({ op: 'forbid', topic: confirmTopic }, '禁记已生效', () => {
+                    setConfirmTopic('');
+                    setNewTopic('');
+                  })}>确认以后不记</button>
+              </div>
+            </div>
+          )}
+          {data.forbidden.map((rule) => (
+            <article className="memory-card memory-rule" key={rule.id}>
+              <div className="memory-rule-header">
+                <h3><Icon name="shield" size={20} /> {rule.topic}</h3>
+                <span className="memory-badge" data-origin="explicit">已生效</span>
+              </div>
+              <p>对话和资料中的相关内容将跳过记忆整理。当前任务仍可按你的要求使用相关资料。</p>
+              <div className="memory-manage-actions">
+                <span className="memory-hint">解除限制仅适用于之后的新内容。</span>
+                <button type="button" className="pi-button" disabled={busy}
+                  onClick={() => void act({ op: 'allow', id: rule.id }, '已解除限制')}>解除限制</button>
+              </div>
+            </article>
+          ))}
+          {data.forbidden.length === 0 && <p className="memory-state">还没有禁记主题。</p>}
+          <p className="memory-notice">在设置的「电脑感知」和「应用与服务」中可以停止读取相关资料。</p>
+        </div>
+      )}
+      {profile}
     </section>
   );
 }

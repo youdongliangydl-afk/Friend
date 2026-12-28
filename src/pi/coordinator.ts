@@ -398,6 +398,7 @@ export class Coordinator {
       chatSchedules: this.chats.list(),
     };
   }
+  companionTick?: (owner:string, recovery?:'startup'|'resume') => void;
   tick(recovery?: 'startup' | 'resume') {
     this.recovery.run(recovery, cause => this.advance(cause));
   }
@@ -425,9 +426,9 @@ export class Coordinator {
     if (recovery) this.manager.kick();
     this.manager.reconcileDeliveries();
     if (this.manager.id && this.assistantEnabled) {
-      this.manager.mac.tick(this.manager.id);
+      // Legacy subscriptions cannot silently take over the new proactive grant.
       this.manager.tickContinuity?.(this.manager.id);
-      void this.manager.secretary.tick(this.manager.id).catch(() => {});
+      this.companionTick?.(this.manager.id,recovery);
     }
   }
   suspend = () => {

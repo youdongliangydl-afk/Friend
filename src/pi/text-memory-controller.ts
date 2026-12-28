@@ -14,6 +14,8 @@ import type {
   NoteProposal,
   NoteResult,
   NoteScope,
+  NoteSource,
+  NoteSourceDetail,
   NoteTurn,
   TextNote,
 } from './text-memory-types';
@@ -54,6 +56,7 @@ interface CleanProposal {
   replaces?: string;
   reinforces?: string;
   promotes?: string;
+  origin?: NoteProposal['origin'];
 }
 
 function topicFingerprint(scope: NoteScope, scopeId: string, topic: string) {
@@ -102,6 +105,8 @@ function cleanProposal(value: unknown): CleanProposal | undefined {
   // New personal kinds default to the current session when scope is omitted.
   const scope = raw.scope === undefined && isSessionKind(kind) ? 'session' : raw.scope;
   if (!isScope(scope)) return;
+  const origin = raw.origin;
+  if (origin !== undefined && origin !== 'explicit' && origin !== 'inferred') return;
   const topic = raw.topic.trim();
   const text = raw.text.trim();
   if (!topic || topic.length > MAX_TOPIC || topic.includes('\0')) return;
@@ -150,6 +155,7 @@ function cleanProposal(value: unknown): CleanProposal | undefined {
     text,
     entryIds,
     scope,
+    ...(origin && { origin }),
     ...(replaces && { replaces }),
   };
 }
@@ -201,6 +207,9 @@ type Job = { sid: string; cancelled: boolean; worker?: Worker; urgent: boolean }
 type Extractor = (input: NoteInput, config: ModelConfig) => Promise<NoteProposal[]>;
 
 const projectOf = (s: Session) => (s.kind === 'assistant' ? (s.delegationRoot ?? s.workspace) : s.workspace);
+const sourceName = (s: Session) => s.kind === 'assistant'
+  ? '主对话'
+  : s.title?.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Work 对话';
 const validText = (m: Message) =>
   m.text &&
   !m.error &&
@@ -216,9 +225,20 @@ const validText = (m: Message) =>
   !SECRET.test(m.text) &&
   !ATTACHMENT_MARK.test(m.text);
 
+function joinProvenance(note: TextNote, evidence: NoteEvidence[], sources: NoteSource[]) {
+  const same = (a: NoteSource, b: NoteSource) => a.sid === b.sid && a.entryId === b.entryId;
+  const prior = note.sources ?? [];
+  return {
+    evidence: [...note.evidence, ...evidence.filter((entry) =>
+      !note.evidence.some((old) => old.sid === entry.sid && old.entryId === entry.entryId))].slice(-50),
+    sources: [...prior, ...sources.filter((entry) => !prior.some((old) => same(old, entry)))].slice(-50),
+  };
+}
+
 // Keep a cursor into the original Pi transcript. No copied chat body, model secret or prompt
 // is stored in the queue. Only actual foreground inputs acknowledged by Pi can get a cursor.
 export class TextMemoryController {
+  allowLearning?: (s: Session) => boolean;
   private readonly last = new Map<string, string>();
   private running?: Job;
   private timer?: NodeJS.Timeout;
@@ -237,48 +257,78 @@ export class TextMemoryController {
     this.db.exec(
       'CREATE TABLE IF NOT EXISTS memory_forgotten(topic_hash TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;',
     );
-    if (!this.db.prepare("SELECT 1 FROM memory_forgotten WHERE topic_hash='legacy-summary'").get())
-      this.importSummary();
+    this.importLegacyPreferences();
   }
-  private importSummary() {
-    // The old, already enabled preference summary remains editable. Never accept an old pending draft.
+  private importLegacyPreferences() {
+    // Import existing user data once. A subsequent removal must not replay the old preferences file.
     try {
       const file = join(this.host.root, 'pi-settings', 'preferences.json');
-      if (!lstatSync(file).isFile()) return;
-      const old = JSON.parse(readFileSync(file, 'utf8')).memory;
-      if (
-        old?.enabled !== true ||
-        typeof old.summary !== 'string' ||
-        !old.summary.trim() ||
-        SECRET.test(old.summary)
-      )
-        return;
-      if (!this.book.get('forest_summary_v1'))
-        this.book.apply({
-          id: 'forest_summary_v1',
-          manual: true,
-          topic: '个人偏好',
-          text: old.summary.trim(),
-          scope: 'global',
-          scopeId: '*',
-          kind: 'preference',
-          state: 'accepted',
-          evidence: [],
-        });
+      const stats = lstatSync(file);
+      if (!stats.isFile()) return;
+      const { memory, personalization } = JSON.parse(readFileSync(file, 'utf8'));
+      const entries = [
+        { key: 'legacy-summary', id: 'forest_summary_v1', topic: '个人偏好', kind: 'preference',
+          body: memory?.enabled === true ? memory.summary : undefined, name: '原记忆设置' },
+        { key: 'legacy-about', id: 'personalization_about_v1', topic: '个人背景', kind: 'fact',
+          body: personalization?.about, name: '原个性化设置' },
+      ] as const;
+      for (const { key, id, topic, kind, body, name } of entries) {
+        if (typeof body !== 'string' || !body.trim() || this.db.prepare('SELECT 1 FROM memory_forgotten WHERE topic_hash=?').get(key))
+          continue;
+        const text = body.trim();
+        const sourceAt = Math.trunc(stats.mtimeMs);
+        if (!this.book.get(id) && !SECRET.test(text) && text.length <= MAX_TEXT && this.book.canStore({ topic, text, sourceAt })) {
+          this.book.apply({
+            id,
+            manual: true,
+            origin: 'explicit',
+            topic,
+            text,
+            scope: 'global',
+            scopeId: '*',
+            kind,
+            state: 'accepted',
+            evidence: [],
+            sourceAt,
+            sources: [{ name, at: sourceAt }],
+          });
+        }
+        this.db.prepare('INSERT OR IGNORE INTO memory_forgotten(topic_hash,at) VALUES(?,?)').run(key, this.now());
+      }
     } catch {
       /* There may be no preferences on first launch. */
     }
   }
   async act(action: NoteAction): Promise<NoteResult> {
     if (this.closed) throw Error('记忆服务已关闭');
+    let sourceDetails: NoteSourceDetail[] | undefined;
     if (action?.op === 'edit') {
       const current = this.book.get(action.id);
       if (!current || current.state !== 'accepted') throw Error('记忆不存在');
       if (current.version !== action.version) throw Error('记忆已有更新，请重新打开设置后编辑。');
       const text = cleanText(action.text, MAX_TEXT, '记忆内容');
       if (SECRET.test(text)) throw Error('请不要把凭据保存为记忆');
-      if (current.text !== text)
-        this.book.apply({ ...current, text, manual: true, sourceAt: this.now(), evidence: [] });
+      if (current.text !== text || (!current.manual && current.origin === 'inferred')) {
+        const sourceAt = this.now();
+        this.book.apply({
+          ...current, text, manual: true, origin: 'corrected', sourceAt, evidence: [],
+          sources: [{ name: '你在关于你中修正', at: sourceAt }],
+        });
+      }
+    } else if (action?.op === 'add') {
+      const topic = cleanText(action.topic, MAX_TOPIC, '记忆主题');
+      const text = cleanText(action.text, MAX_TEXT, '记忆内容');
+      if (!isKind(action.kind) || action.kind === 'checkpoint') throw Error('记忆类型无效');
+      if (SECRET.test(topic) || SECRET.test(text)) throw Error('请不要把凭据保存为记忆');
+      const sourceAt = this.now();
+      const current = this.book.list().find((note) => note.scope === 'global' && note.kind === action.kind &&
+        normalizeText(note.topic) === normalizeText(topic));
+      this.book.apply({
+        ...(current && { id: current.id, version: current.version }),
+        topic, text, kind: action.kind, scope: 'global', scopeId: '*', state: 'accepted', manual: true,
+        origin: current ? 'corrected' : 'explicit', sourceAt, evidence: [],
+        sources: [{ name: current ? '你在关于你中修正' : '你在关于你中补充', at: sourceAt }],
+      });
     } else if (action?.op === 'forget') {
       const current = this.book.get(action.id);
       if (!current || current.state !== 'accepted' || current.version !== action.version)
@@ -286,9 +336,23 @@ export class TextMemoryController {
       // Do not let an earlier, delayed extraction recreate a forgotten entry.
       const mark = this.db.prepare('INSERT OR REPLACE INTO memory_forgotten(topic_hash,at) VALUES(?,?)');
       mark.run(topicFingerprint(current.scope, current.scopeId, current.topic), this.now());
-      if (current.id === 'forest_summary_v1') mark.run('legacy-summary', this.now());
       this.book.remove(current.id, current.version);
-    } else if (action?.op !== 'list') throw Error('仅支持查看、编辑和忘记已有记忆');
+    } else if (action?.op === 'forbidNote') {
+      this.book.forbidNote(action.id, action.version);
+      if (this.running) this.cancel(this.running);
+    } else if (action?.op === 'forbid') {
+      const topic = cleanText(action.topic, MAX_TOPIC, '禁记主题');
+      if (SECRET.test(topic)) throw Error('请使用主题名称');
+      this.book.forbid(topic);
+      if (this.running) this.cancel(this.running);
+    } else if (action?.op === 'allow') {
+      this.book.allow(action.id);
+    } else if (action?.op === 'sources') {
+      const current = this.book.get(action.id);
+      if (!current || current.state !== 'accepted' || current.version !== action.version)
+        throw Error('记忆已更新或不存在，请重新打开。');
+      sourceDetails = this.sourceDetails(current);
+    } else if (action?.op !== 'list') throw Error('不支持的记忆操作');
     const assistants = new Set(
       [...this.host.catalog.sessions.values()].filter((s) => s.kind === 'assistant').map((s) => s.id),
     );
@@ -300,7 +364,41 @@ export class TextMemoryController {
           const profile = preferenceProfile(n, assistants);
           return profile ? { ...n, profile } : n;
         }),
+      forbidden: this.book.forbiddenRules().filter(({ releasedAt }) => releasedAt === undefined)
+        .map(({ id, topic, at }) => ({ id, topic, at })),
+      ...(sourceDetails && { sourceDetails }),
     };
+  }
+
+  private sourceDetails(note: TextNote): NoteSourceDetail[] {
+    const sources = [...(note.sources ?? [])];
+    for (const { sid, entryId } of note.evidence) {
+      if (sources.some((source) => source.sid === sid && source.entryId === entryId)) continue;
+      const session = this.host.catalog.sessions.get(sid);
+      sources.push({ sid, entryId, name: session ? sourceName(session) : '对话记录' });
+    }
+    const views = new Map<string, Message[]>();
+    return sources.map((source) => {
+      if (!source.sid || !source.entryId || source.unavailable) return source;
+      const { sid, entryId } = source;
+      const session = this.host.catalog.sessions.get(sid);
+      if (!canRemember(this.host, session) || session.privateAssignmentHistory) return { ...source, unavailable: true };
+      let messages = views.get(sid);
+      if (!messages) {
+        try {
+          messages = this.host.view(sid).messages;
+        } catch {
+          messages = [];
+        }
+        views.set(sid, messages);
+      }
+      const item = messages.findLast((message) => message.entryId === entryId && message.role === 'user');
+      const evidence = note.evidence.find((entry) => entry.sid === sid && entry.entryId === entryId);
+      if (!item || !evidence || !validText(item) || this.host.catalog.eventIds(sid).has(entryId) ||
+          item.text.trim() !== evidence.text || this.book.blocked(item.text))
+        return { ...source, unavailable: true };
+      return { ...source, at: source.at ?? item.at, text: evidence.text, target: { sid, entryId, messageId: item.id } };
+    });
   }
   consumed(s: Session, entry?: string) {
     this.last.delete(s.id);
@@ -313,7 +411,7 @@ export class TextMemoryController {
       // Even an ineligible attachment starts a new quiet period. Do not allow an
       // earlier ordinary input to be mistaken for this turn by the remember tool.
       this.last.set(s.id, entry);
-      if (!validText(m)) return;
+      if (!validText(m) || this.book.blocked(m.text)) return;
       this.db
         .prepare('INSERT OR IGNORE INTO memory_turns(sid,entry,project,profile,created) VALUES(?,?,?,?,?)')
         .run(s.id, entry, projectOf(s), s.profileId ?? '', this.now());
@@ -324,6 +422,7 @@ export class TextMemoryController {
   remember(s: Session) {
     if (this.closed || !canRemember(this.host, s) || s.status !== 'running')
       throw Error('当前没有可整理的用户发言');
+    if (this.allowLearning?.(s) === false) throw Error('当前模型未获准整理记忆');
     const entry = this.last.get(s.id);
     if (!entry) throw Error('本轮没有可用的用户原话');
     const result = this.db
@@ -333,7 +432,7 @@ export class TextMemoryController {
       .run(this.now(), s.id, entry, projectOf(s), s.profileId ?? '');
     if (!result.changes) throw Error('该条消息已处理或不适合保存');
     this.resume();
-    return { status: 'queued', message: '已安排后台整理，结果可在个性化的记忆中查看。' };
+    return { status: 'queued', message: '已安排后台整理，结果可在「关于你」中查看。' };
   }
   settled(s: Session) {
     if (this.closed) return;
@@ -456,6 +555,7 @@ export class TextMemoryController {
       let chars = 0,
         used = 0;
       const userText = new Map<string, string>();
+      const sourceTimes = new Map<string, number>();
       for (const candidate of batch) {
         const at = messages.findIndex((m) => m.role === 'user' && m.entryId === candidate.entry);
         if (at < 0 || !validText(messages[at])) {
@@ -464,12 +564,14 @@ export class TextMemoryController {
         }
         const body = messages[at].text.trim();
         // A cut-off instruction can lose a later negation, qualification or correction.
-        if (!body || body.length > MAX_EVIDENCE_TEXT) {
+        if (!body || body.length > MAX_EVIDENCE_TEXT ||
+            !this.book.canStore({ topic: '', text: body, sourceAt: candidate.created })) {
           used++;
           continue;
         }
         if (chars + body.length > 15000) break;
         userText.set(candidate.entry, body);
+        sourceTimes.set(candidate.entry, messages[at].at);
         turns.push({ role: 'user', text: body, entryId: candidate.entry });
         chars += body.length;
         used++;
@@ -479,7 +581,8 @@ export class TextMemoryController {
           if (messages[i].role === 'assistant' && messages[i].entryId && validText(messages[i]))
             reply = messages[i];
         }
-        if (reply?.entryId && chars < 15000) {
+        if (reply?.entryId && chars < 15000 &&
+            this.book.canStore({ topic: '', text: reply.text, sourceAt: candidate.created })) {
           const text = stripThinking(reply.text)
             .trim()
             .slice(0, Math.min(15000 - chars, 1200));
@@ -506,13 +609,17 @@ export class TextMemoryController {
         turns,
         existing: existing
           .slice(0, MAX_EXISTING)
-          .map(({ id, topic, text, scope, kind, manual }) => ({ id, topic, text, scope, kind, manual })),
+          .map(({ id, topic, text, scope, kind, manual, origin }) => ({ id, topic, text, scope, kind, manual, origin })),
         ...(job.urgent && { explicitEntryId: row.entry }),
       };
+      if (this.allowLearning?.(s) === false) {
+        this.consume(batch);
+        return;
+      }
       const proposals = await (this.extractor?.(input, config) ?? this.runWorker(job, input, config));
       if (this.closed || job.cancelled) return;
       const current = this.host.catalog.sessions.get(row.sid);
-      if (!this.matches(current, row)) {
+      if (!this.matches(current, row) || this.allowLearning?.(current) === false) {
         this.consume(batch);
         return;
       }
@@ -525,10 +632,17 @@ export class TextMemoryController {
         this.consume(batch);
         return;
       }
+      const oldestTurn = Math.min(...batch.map((turn) => turn.created));
+      if (existing.slice(0, MAX_EXISTING).some((note) => !this.book.canStore(note)) || input.turns.some((turn) =>
+        turn.role === 'assistant' && !this.book.canStore({ topic: '', text: turn.text, sourceAt: oldestTurn }))) {
+        this.defer(batch, false);
+        return;
+      }
       // A transcript edit, removal or reclassification while the worker was busy
       // invalidates its evidence. Never persist the cached earlier body.
       const liveMessages = this.host.view(row.sid).messages;
       const internal = this.host.catalog.eventIds(row.sid);
+      const queuedAt = new Map(batch.map((turn) => [turn.entry, turn.created]));
       for (const [entry, body] of userText) {
         const message = liveMessages.findLast((m) => m.entryId === entry);
         if (
@@ -536,11 +650,12 @@ export class TextMemoryController {
           internal.has(entry) ||
           message.role !== 'user' ||
           !validText(message) ||
-          message.text.trim() !== body
+          message.text.trim() !== body ||
+          !this.book.canStore({ topic: '', text: body, sourceAt: queuedAt.get(entry) })
         )
           userText.delete(entry);
       }
-      this.applyProposals(row, existing, userText, proposals, batch);
+      this.applyProposals(row, existing, userText, proposals, queuedAt, sourceTimes, sourceName(current));
       this.consume(batch);
     } catch {
       if (!job.cancelled && !this.closed) this.defer(batch, true);
@@ -565,16 +680,21 @@ export class TextMemoryController {
     snapshot: TextNote[],
     source: Map<string, string>,
     proposals: NoteProposal[],
-    batch: PendingTurn[],
+    times: Map<string, number>,
+    sourceTimes: Map<string, number>,
+    name: string,
   ) {
-    const times = new Map(batch.map((turn) => [turn.entry, turn.created]));
     const allowed = new Map(snapshot.slice(0, MAX_EXISTING).map((n) => [n.id, n]));
     for (const raw of proposals.slice(0, MAX_PROPOSALS)) {
       const p = cleanProposal(raw);
       if (!p || p.entryIds.some((id) => !source.has(id)) || (row.urgent && !p.entryIds.includes(row.entry)))
         continue;
       if (p.kind === 'checkpoint' && p.scope !== 'session') continue;
-      const sourceAt = Math.max(...p.entryIds.map((id) => times.get(id)!));
+      const evidenceTimes = p.entryIds.map((id) => times.get(id)!);
+      const sourceAt = Math.max(...evidenceTimes);
+      const evidence: NoteEvidence[] = p.entryIds.map((entryId) => ({ sid: row.sid, entryId, text: source.get(entryId)! }));
+      if (!this.book.canStore({ topic: p.topic, text: p.text, evidence, sourceAt: Math.min(...evidenceTimes) })) continue;
+      const provenance: NoteSource[] = p.entryIds.map((entryId) => ({ sid: row.sid, entryId, name, at: sourceTimes.get(entryId) }));
       const scopeId = p.scope === 'global' ? '*' : p.scope === 'session' ? row.sid : row.project;
       const same = (n: TextNote) => n.scope === p.scope && n.scopeId === scopeId;
       const current = this.visibleNotes(row);
@@ -590,6 +710,8 @@ export class TextMemoryController {
           !prior ||
           prior.version !== expected.version ||
           prior.manual ||
+          prior.origin === 'corrected' ||
+          (prior.origin === 'explicit' && !row.urgent && p.origin !== 'explicit') ||
           prior.topic !== p.topic ||
           prior.kind !== p.kind ||
           !(
@@ -600,10 +722,7 @@ export class TextMemoryController {
           (prior.sourceAt ?? prior.updatedAt) >= sourceAt
         )
           continue;
-        const evidence = [...prior.evidence];
-        for (const entryId of p.entryIds)
-          if (!evidence.some((e) => e.sid === row.sid && e.entryId === entryId))
-            evidence.push({ sid: row.sid, entryId, text: source.get(entryId)! });
+        const merged = joinProvenance(prior, evidence, provenance);
         // Only the new grounded statement is visible in the expanded scope.
         this.book.apply({
           ...prior,
@@ -611,7 +730,8 @@ export class TextMemoryController {
           scopeId,
           text: p.text,
           sourceAt,
-          evidence: evidence.slice(-50),
+          ...merged,
+          ...(row.urgent || p.origin === 'explicit' ? { origin: 'explicit' as const } : {}),
         });
         continue;
       }
@@ -629,14 +749,11 @@ export class TextMemoryController {
           (prior.sourceAt ?? prior.updatedAt) >= sourceAt
         )
           continue;
-        const evidence = [...prior.evidence];
-        for (const entryId of p.entryIds) {
-          if ((times.get(entryId) ?? 0) <= (prior.sourceAt ?? prior.updatedAt)) continue;
-          if (!evidence.some((e) => e.sid === row.sid && e.entryId === entryId))
-            evidence.push({ sid: row.sid, entryId, text: source.get(entryId)! });
-        }
-        if (evidence.length === prior.evidence.length) continue;
-        this.book.apply({ ...prior, sourceAt, evidence: evidence.slice(-50) });
+        const fresh = evidence.filter(({ entryId }) => (times.get(entryId) ?? 0) > (prior.sourceAt ?? prior.updatedAt) &&
+          !prior.evidence.some((item) => item.sid === row.sid && item.entryId === entryId));
+        if (!fresh.length) continue;
+        const merged = joinProvenance(prior, fresh, provenance.filter(({ entryId }) => fresh.some((item) => item.entryId === entryId)));
+        this.book.apply({ ...prior, sourceAt, ...merged });
         continue;
       }
       if (current.some((n) => same(n) && normalizeText(n.text) === normalizeText(p.text))) continue;
@@ -651,7 +768,8 @@ export class TextMemoryController {
           !same(target) ||
           target.kind !== p.kind ||
           normalizeText(target.topic) !== normalizeText(p.topic) ||
-          (target.manual && !row.urgent) ||
+          (!row.urgent && (target.manual || target.origin === 'corrected' ||
+            (target.origin === 'explicit' && p.origin !== 'explicit'))) ||
           (target.sourceAt ?? target.updatedAt) >= sourceAt
         )
           continue;
@@ -663,11 +781,6 @@ export class TextMemoryController {
         )
       )
         continue;
-      const evidence: NoteEvidence[] = p.entryIds.map((entryId) => ({
-        sid: row.sid,
-        entryId,
-        text: source.get(entryId)!,
-      }));
       this.book.apply({
         ...(target && { id: target.id, version: target.version }),
         topic: p.topic,
@@ -677,8 +790,10 @@ export class TextMemoryController {
         text: p.text,
         state: 'accepted',
         sourceAt,
+        origin: row.urgent || p.origin === 'explicit' ? (target ? 'corrected' : 'explicit') : 'inferred',
         // Superseded evidence lives on the previous version only.
         evidence,
+        sources: provenance,
       });
     }
   }

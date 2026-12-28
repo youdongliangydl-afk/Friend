@@ -104,7 +104,7 @@ private func firstNonEmpty(_ values: [String]) -> String {
 
 // MARK: - AX 读取工具
 
-private func axCopy(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
+func axCopy(_ el: AXUIElement, _ attr: String) -> CFTypeRef? {
     var raw: CFTypeRef?
     guard AXUIElementCopyAttributeValue(el, attr as CFString, &raw) == .success else { return nil }
     return raw
@@ -114,14 +114,14 @@ private func axElement(_ raw: CFTypeRef) -> AXUIElement {
     unsafeBitCast(raw, to: AXUIElement.self)
 }
 
-private func axString(_ el: AXUIElement, _ attr: String) -> String? {
+func axString(_ el: AXUIElement, _ attr: String) -> String? {
     guard let raw = axCopy(el, attr) else { return nil }
     if let s = raw as? String { return s }
     if let n = raw as? NSNumber { return n.stringValue }
     return nil
 }
 
-private func axBool(_ el: AXUIElement, _ attr: String) -> Bool? {
+func axBool(_ el: AXUIElement, _ attr: String) -> Bool? {
     guard let raw = axCopy(el, attr) else { return nil }
     if let n = raw as? NSNumber { return n.boolValue }
     return nil
@@ -132,14 +132,14 @@ private func axChildren(_ el: AXUIElement) -> [AXUIElement] {
     return (raw as? [AXUIElement]) ?? []
 }
 
-private func axPoint(_ el: AXUIElement, _ attr: String) -> CGPoint? {
+func axPoint(_ el: AXUIElement, _ attr: String) -> CGPoint? {
     guard let raw = axCopy(el, attr), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
     let v = unsafeBitCast(raw, to: AXValue.self)
     var p = CGPoint.zero
     return AXValueGetValue(v, .cgPoint, &p) ? p : nil
 }
 
-private func axSize(_ el: AXUIElement, _ attr: String) -> CGSize? {
+func axSize(_ el: AXUIElement, _ attr: String) -> CGSize? {
     guard let raw = axCopy(el, attr), CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
     let v = unsafeBitCast(raw, to: AXValue.self)
     var s = CGSize.zero
@@ -181,7 +181,7 @@ private struct WindowInfo {
     let number: CGWindowID?
 }
 
-private func isBlockedApp(bundleId: String, name: String, url: URL?) -> Bool {
+func isBlockedApp(bundleId: String, name: String, url: URL?) -> Bool {
     let bid = bundleId.lowercased()
     let nm = name.lowercased()
     let path = url?.resolvingSymlinksInPath().path.lowercased() ?? ""
@@ -235,13 +235,13 @@ private func targetApp(expectedPid: pid_t?) throws -> TargetApp {
     return TargetApp(pid: pid, bundleId: bid, name: name)
 }
 
-private func isSheetLike(_ role: String, _ subrole: String) -> Bool {
+func isSheetLike(_ role: String, _ subrole: String) -> Bool {
     if role == "AXSheet" || role == "AXDialog" { return true }
     if subrole == "AXSheet" || subrole == "AXDialog" || subrole == "AXSystemDialog" { return true }
     return false
 }
 
-private func isSecureElement(_ el: AXUIElement, role: String, subrole: String) -> Bool {
+func isSecureElement(_ el: AXUIElement, role: String, subrole: String) -> Bool {
     let r = role.lowercased()
     let s = subrole.lowercased()
     if r == "axsecuretextfield" || s == "axsecuretextfield" { return true }
@@ -1235,6 +1235,8 @@ private func handle(_ req: Request) throws -> [String: Any] {
     switch req.action {
     case "status":
         return permissionStatus()
+    case "companionSenseApps", "companionSenseStatus", "companionSenseCapture", "companionSenseWindows":
+        return try companionSense(req.action, request: req.input, checkHost: checkHost)
     case "chatWindows":
         guard let app=req.input["channel"] as? String, ["feishuWindow","wechat"].contains(app)
         else { throw fail("不支持的消息来源") }

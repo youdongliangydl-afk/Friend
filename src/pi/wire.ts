@@ -3,6 +3,7 @@ import type { InstalledSkill } from '../core/skills';
 import type { McpServerConfig } from '../mcp/types';
 import type { OpenAIConfig } from './model-config';
 import type { WebSettings } from '../web/types';
+import type { DataClass } from './companion-contract';
 import type { AgentMode, AdvisorReview, Message, Pending, View } from './shared';
 
 export interface AdvisorConfig {
@@ -33,6 +34,8 @@ export type ToWorker =
       handoffPermissions?: import('./adoption').HandoffPermission[];
       projectTransfer?: import('./project-transfer').ProjectTransfer;
       config: OpenAIConfig;
+      /** Reconfirm the live route and categories immediately before provider requests. */
+      companionModelGuard?: true;
       advisor?: AdvisorConfig;
       agentMode?: AgentMode;
       disableSandbox?: boolean;
@@ -66,6 +69,9 @@ export type ToWorker =
       inputRevision?: number;
       inputOperation?: string;
       context?: string;
+      transientContext?: string;
+      recheckContext?: true;
+      companionData?: DataClass[];
       recall?: string;
       text: string;
       mode: 'steer' | 'followUp';
@@ -121,7 +127,7 @@ export type ToWorker =
 export type FromWorker =
   | ({ type: 'advisor'; userEntryId?: string } & Pick<AdvisorReview, 'status' | 'text'>)
   | { type: 'context'; usage?: View['context']; contextUsage?: View['contextUsage']; metrics?: View['metrics'] }
-  | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
+  | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; companionModelGuard?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
   | { type: 'mode'; mode: 'normal'; tools: string[] }
   | { type: 'tools'; tools: string[] }
   | { type: 'message'; message: Message }
@@ -129,6 +135,7 @@ export type FromWorker =
   | { type: 'widgetPreview'; widget: NonNullable<View['widgetPreview']> }
   | { type: 'modelActivity'; at?: number }
   | { type: 'modelUsage'; event: import('./provider-usage').UsageEvent }
+  | { type: 'modelDispatch'; id: string; profileId: string; route: string; classes: DataClass[]; contextRequestId?: string }
   | { type: 'suggestedTitle'; title: string }
   | {
       type: 'settled';

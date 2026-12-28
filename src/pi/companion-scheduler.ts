@@ -1,0 +1,287 @@
+import { randomUUID } from 'node:crypto';
+import { sources, sourceLabels, type CompanionAlert, type CompanionPrefs, type DataClass, type ProfileOption,
+  type SourceKind, type SourceSample, type Preparation } from './companion-contract';
+import type { CompanionEvents, WorkOrigin } from './companion-events';
+import type { CompanionGoals, GoalClaim } from './companion-goals';
+import type { Preparations } from './companion-preparations';
+import type { CompanionPolicy } from './companion-policy';
+import { permits, shouldNotify } from './companion-policy';
+import { compact, dailySlots, digest, omitted, opportunities, type Opportunity } from './companion-opportunities';
+import type { PrivateWorkInput, PrivateWorkResult } from './companion-work';
+
+type Guard = { signal: AbortSignal; check:()=>void };
+type Options = {
+  policy:CompanionPolicy; events:CompanionEvents; goals:CompanionGoals; preparations:Preparations;
+  current:(owner:string)=>boolean; changed:()=>void; urgent:(owner:string,event:CompanionAlert)=>void;
+  profile:(owner:string,prefs:CompanionPrefs)=>ProfileOption|undefined;
+  read:(owner:string, kind:SourceKind, guard:Guard)=>Promise<SourceSample[]>;
+  interests:(owner:string,prefs:CompanionPrefs)=>string[];
+  rank?:(owner:string,prefs:CompanionPrefs,options:Opportunity[],guard:Guard)=>Promise<void>;
+  work:(input:Omit<PrivateWorkInput,'host'>)=>Promise<PrivateWorkResult>;
+  clean:(owner:string,sessionId:string,matterId:string)=>boolean;
+  atomic:<T>(fn:()=>T)=>T;
+  now?:()=>number;
+};
+
+function errorMessage(e:unknown) {
+  return e instanceof Error && /[\u3400-\u9fff]/u.test(e.message) ? e.message.slice(0,160) : '本次没有取得可核对的结果。已保留之前的成果。';
+}
+const superseded = () => Error('本次授权或工作条件已变化，已停止处理。');
+const noModel = '尚未连接可用的模型，请在设置中检查。';
+const noScope = '请先在「外部模型」确认主动工作需要的数据范围。';
+const quota = '今天的主动工作额度不足。已保留成果，明确交办仍可使用。';
+
+export class CompanionScheduler {
+  private readonly now:()=>number;
+  private nextScan=0;
+  private nextExpiry=0;
+  private active?: {owner:string; cancel:AbortController; goalId?:string; sessionId?:string};
+  private owner?:string;
+  private ownerStatus?:string;
+  private details:Partial<Record<SourceKind,string>>={};
+  private pending?:string;
+  private closing=false;
+  private completion?:Promise<void>;
+  constructor(private opt:Options) { this.now=opt.now??Date.now; }
+  get busy(){return !!this.active;}
+  status(owner:string){return this.owner===owner ? this.ownerStatus:undefined;}
+  sourceStatus(owner:string){return this.owner===owner ? {...this.details}:{};}
+  updateStatus(owner:string,kind:SourceKind,text:string) {
+    this.enter(owner);this.details[kind]=text;
+  }
+  private enter(owner:string) {
+    if (this.owner===owner) return;
+    this.invalidate();
+    this.owner=owner;this.ownerStatus=undefined;this.details={};this.nextExpiry=0;
+  }
+  invalidate(goalId?:string) {
+    if (!goalId || this.active?.goalId===goalId) this.active?.cancel.abort();
+    this.nextScan=0;
+    if(!goalId) {this.details={};this.ownerStatus=undefined;}
+  }
+  async close() { this.closing=true;this.invalidate();await this.completion; }
+  private alert(owner:string, alert:CompanionAlert, scene?:'work'|'life') {
+    const {policy,events,urgent}=this.opt;
+    if (!shouldNotify(policy.get(owner),alert.priority,this.now(),scene)) return;
+    if (events.add(owner,alert)) {
+      this.opt.changed();
+      if(alert.priority==='urgent') urgent(owner,alert);
+    }
+  }
+  private async sweep(owner:string) {
+    const {preparations,goals,events}=this.opt;
+    const expired=preparations.expire(owner);
+    events.prune(owner,new Set([...preparations.list(owner),...goals.list(owner)].map(x=>x.id)));
+    if(expired) this.opt.changed();
+    await preparations.cleanup(owner,(o,s,id)=>this.active?.sessionId===s ? false : this.opt.clean(o,s,id));
+  }
+  // Coordinator owns the clock. No independent watcher survives assistant disable, quit or suspend.
+  tick(owner:string,force=false) {
+    if(this.closing || !this.opt.current(owner))return;
+    this.enter(owner);
+    if(this.active) {if (force) this.pending=owner;return;}
+    const now=this.now();
+    const {policy,goals}=this.opt;
+    if(force||now>=this.nextExpiry) {
+      this.nextExpiry=now+60_000;
+      void this.sweep(owner).catch(()=>{this.nextExpiry=0;});
+    }
+    const stamp=()=>goals.list(owner).map(g=>[g.id,g.version].join('/')).join('|');
+    const before=stamp();
+    for(const event of goals.tick(owner))this.alert(owner,{...event,category:'goal'});
+    if(before!==stamp())this.opt.changed();
+    const prefs=policy.get(owner);
+    const due=goals.due(owner);
+    const scan=prefs.proactive && (force||now>=this.nextScan);
+    if(!scan && !due.length)return;
+    if(scan)this.nextScan=now+({light:60,balanced:20,active:5}[prefs.mode])*60_000;
+    if(!due.length && !prefs.focus.length && !prefs.recentGoal && !prefs.sensing &&
+      !Object.values(prefs.grants).some(g=>g.watch) && !this.opt.interests(owner,prefs).length) {
+      if(force){this.ownerStatus='没有新的关注方向或可用的资料。';this.opt.changed();}
+      return;
+    }
+    this.completion=this.cycle(owner,scan);
+  }
+  async settled() { await this.completion; }
+  private async cycle(owner:string,scan:boolean) {
+    const {policy,goals,preparations}=this.opt;
+    const revision=policy.revision(owner);
+    const cancel=new AbortController();
+    this.active={owner,cancel};
+    this.ownerStatus='正在核对可用资料';this.opt.changed();
+    try {
+      const prefs=policy.get(owner);
+      const model=this.opt.profile(owner,prefs);
+      const check=()=>{
+        if(cancel.signal.aborted||!this.opt.current(owner)||policy.revision(owner)!==revision||this.closing||
+          this.opt.profile(owner,prefs)?.identity!==model?.identity) throw superseded();
+      };
+      const guard={signal:cancel.signal,check};
+      const available=()=>prefs.dailyLimit===undefined ? Infinity : Math.max(0,prefs.dailyLimit-preparations.used(owner));
+      let count=0;
+      for(const goal of goals.due(owner)) {
+        check();
+        const claim=goals.claim(owner,goal.id);
+        if(!claim) continue;
+        this.active.goalId=goal.id;
+        try {
+          if(!model||!permits(prefs,model.identity,['chat'])||available()<=0) {
+            const reason=!model?noModel:available()<=0?quota:noScope;
+            goals.fail(owner,claim,{kind:'blocked',reason});
+            this.ownerStatus=reason;continue;
+          }
+          const item=await this.prepare(owner,prefs,model,guard,{
+            task:claim.task, kind:'work', label:'长期目标', categories:['chat'], priority:'normal', score:0,
+            key:'goal:'+goal.id, fingerprint:digest(goal.id,claim.id), materials:[],
+          },claim);
+          if (!item) goals.fail(owner,claim,{kind:'blocked',reason:quota});
+          else {
+            this.ownerStatus='长期目标有新进展，已放入原事项。';
+          }
+        }catch(e){
+          goals.fail(owner,claim,{kind:'retryable',reason:errorMessage(e)});
+        }finally{goals.settle(owner,claim);this.active.goalId=undefined;this.opt.changed();}
+      }
+      for(const event of goals.tick(owner))this.alert(owner,{...event,category:'goal'});
+      if(!scan) return;
+      check();
+      if(!model) throw Error(noModel);
+      if(available()<=0) throw Error(quota);
+      const samples:SourceSample[]=[];
+      let restricted=false;
+      for(const kind of sources) {
+        const grant=prefs.grants[kind];
+        if(!grant.enabled||!grant.watch) continue;
+        if(!permits(prefs,model.identity,['apps'])) {restricted=true;this.details[kind]=noScope;continue;}
+        check();
+        try{
+          const items=await this.opt.read(owner,kind,guard);
+          check();
+          samples.push(...items);
+          this.details[kind]='刚刚核对 · '+items.length+' 条资料';
+        }catch(e){check();this.details[kind]=errorMessage(e);}
+      }
+      const interests=permits(prefs,model.identity,['memory']) ? this.opt.interests(owner,prefs) : [];
+      if((prefs.focus.length||prefs.recentGoal)&&!interests.length&&!permits(prefs,model.identity,['memory'])) restricted=true;
+      const work=opportunities(prefs,samples,interests,this.now());
+      if(prefs.sensing&&!prefs.suspended&&permits(prefs,model.identity,['context'])&&work.length)
+        await this.opt.rank?.(owner,prefs,work,guard);
+      let failed='';
+      for(const opportunity of work) {
+        check();
+        if(available()<=0) {failed=quota;break;}
+        if(count>=dailySlots[prefs.mode]) break;
+        if(!permits(prefs,model.identity,opportunity.categories)) {restricted=true;continue;}
+        try{
+          const item=await this.prepare(owner,prefs,model,guard,opportunity);
+          if(!item)continue;
+          count++;
+          this.alert(owner,{category:'reminder',id:'prepared:'+item.id+':'+item.version,
+            title:item.title,text:item.reason,at:this.now(),priority:item.priority,target:item.id},opportunity.scene);
+        }catch(e){check();failed=errorMessage(e);break;}
+      }
+      this.ownerStatus=failed || (count ? '已核对并准备 '+count+' 项成果。' : restricted ? noScope : '已检查，没有需要重复推荐的内容。');
+    }catch(e){if(!cancel.signal.aborted)this.ownerStatus=errorMessage(e);}
+    finally{
+      if(!this.closing && this.opt.current(owner)) await this.sweep(owner).catch(()=>{this.nextExpiry=0;});
+      this.active=undefined;
+      if(!this.closing) {
+        this.opt.changed();
+        if(this.pending){const next=this.pending;this.pending=undefined;this.tick(next,true);}
+      }
+    }
+  }
+  private async prepare(owner:string,prefs:CompanionPrefs,model:ProfileOption,guard:Guard,op:Opportunity,goal?:GoalClaim) {
+    const {preparations,goals,events,policy}=this.opt;
+    const free=prefs.dailyLimit===undefined ? 64_000 : prefs.dailyLimit-preparations.used(owner);
+    if(free<=0) return;
+    const origin:WorkOrigin={categories:op.categories,sources:[...new Set(op.materials.map(s=>s.kind))].map(kind=>({
+      kind,binding:events.binding(owner,kind),epoch:prefs.grants[kind].updatedAt,
+    }))};
+    const binding={trigger:digest(op.key,op.fingerprint),grant:digest(owner,model.identity,policy.revision(owner),origin)};
+    const estimate=Math.min(free,64_000);
+    const lease=preparations.claim(owner,{
+      ...binding, id:randomUUID(), sessionId:randomUUID(), kind:op.kind,
+      key:op.key,fingerprint:op.fingerprint,mode:prefs.mode,modeLimit:dailySlots[prefs.mode],
+      estimate,dailyLimit:prefs.dailyLimit,validUntil:op.validUntil,goalId:goal?.goal.id,
+    });
+    if(!lease)return;
+    if(this.active)this.active.sessionId=lease.sessionId;
+    const check=()=>{
+      guard.check();
+      if(!preparations.check(lease,binding)||!this.validOrigin(owner,origin)||
+        (goal&&!goals.isCurrent(owner,goal)))throw superseded();
+    };
+    const timer=setInterval(()=>{if(!preparations.renew(lease,binding))this.active?.cancel.abort();},30_000);
+    let consumed:number|undefined;
+    try {
+      check();
+      const r=await this.opt.work({owner,sessionId:lease.sessionId,task:op.task,materials:op.materials,
+        signal:guard.signal,check,profileId:model.id,maxTokens:prefs.dailyLimit===undefined?undefined:estimate});
+      consumed=r.usageMeasured?r.usage:undefined;check();
+      if(!goal&&omitted(policy.get(owner),r.title+' '+r.body)){
+        preparations.finish(lease,{used:consumed});return;
+      }
+      return this.opt.atomic(()=>{
+        const item=preparations.finish(lease,{result:{
+        title:r.title,reason:r.reason,body:r.body,priority:op.priority,
+        source:op.materials.length ? sourceLabels[op.kind]+' · '+op.label : op.label,
+        },used:consumed,binding});
+        if(item&&goal&&!goals.complete(owner,goal,item.body,{title:item.title,reason:item.reason,sessionId:item.sessionId,version:item.version}))
+          throw superseded();
+        if(item&&!goal)events.saveOrigin(owner,item.id,origin);
+        return item;
+      });
+    }catch(e){
+      const usage=e && typeof e==='object' && 'usage' in e && (!('usageMeasured' in e)||e.usageMeasured===true) && typeof e.usage==='number' ? e.usage:consumed;
+      preparations.finish(lease,{used:usage,retryable:true});
+      throw e;
+    }finally{clearInterval(timer);if(this.active)this.active.sessionId=undefined;}
+  }
+  validOrigin(owner:string,origin:WorkOrigin){
+    const prefs=this.opt.policy.get(owner);
+    return origin.sources.every(({kind,binding,epoch})=>{
+      const grant=prefs.grants[kind];
+      return !!binding && grant.enabled && grant.updatedAt===epoch && this.opt.events.binding(owner,kind)===binding;
+    });
+  }
+  reference(owner:string,entry:Preparation):DataClass[] {
+    const origin=this.opt.events.origin(owner,entry.id);
+    if(!origin || !this.validOrigin(owner,origin))throw Error('原始授权已变化，请重新核对资料范围。');
+    return [...new Set<DataClass>(['chat',...origin.categories])];
+  }
+  async revise(owner:string,id:string,version:number,text:string) {
+    const {policy,preparations}=this.opt;
+    if(this.active)throw Error('助理正在核对其他成果，请稍后再试。');
+    if(typeof text!=='string'||!text.trim()||text.length>2000)throw Error('请用 1～2000 字说明需要完善的内容。');
+    const item=preparations.get(owner,id);
+    if(!item||item.state!=='adopted'||item.version!==version)throw superseded();
+    const prefs=policy.get(owner),model=this.opt.profile(owner,prefs);
+    if(!model)throw Error(noModel);
+    const cancel=new AbortController();
+    this.active={owner,cancel,sessionId:item.sessionId};
+    const revision=policy.revision(owner);
+    const check=()=>{
+      if(!this.opt.current(owner)||this.closing||cancel.signal.aborted||revision!==policy.revision(owner)||
+        this.opt.profile(owner,prefs)?.identity!==model.identity||preparations.get(owner,id)?.version!==version)throw superseded();
+      if(!permits(prefs,model.identity,this.reference(owner,item))) throw Error(noScope);
+    };
+    try{
+      check();
+      const result=await this.opt.work({owner,profileId:model.id,sessionId:item.sessionId,task:text,materials:[],followup:true,check,signal:cancel.signal});
+      check();
+      const updated=preparations.updateAdopted(owner,id,version,result);
+      if(!updated) throw superseded();
+      this.opt.events.add(owner,{id:'revision:'+id+':'+updated.version,at:this.now(),title:'已更新「'+updated.title+'」',
+        text:'已按你的要求完善，保留原事项与工作会话。',priority:'normal',target:id,category:'goal'});
+    }finally{this.active=undefined;this.opt.changed();}
+  }
+}
+
+export function rankByCurrentActivity(text:string, work:Opportunity[]) {
+  const page=compact(text);
+  for(const item of work){
+    if(page.includes(compact(item.label))||item.materials.some(s=>page.includes(compact(s.title))))item.score+=18;
+  }
+  work.sort((a,b)=>b.score-a.score);
+}

@@ -12,7 +12,17 @@ import {
 import { dirname, join } from 'node:path';
 import type { Dirent } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
-import type { NoteEvidence, NoteKind, NotePatch, NoteScope, TextNote } from './text-memory-types';
+import {
+  noteOrigin,
+  type ForbiddenTopicRule,
+  type NoteEvidence,
+  type NoteKind,
+  type NoteOrigin,
+  type NotePatch,
+  type NoteScope,
+  type NoteSource,
+  type TextNote,
+} from './text-memory-types';
 
 const SCOPES: readonly NoteScope[] = ['global', 'project', 'session'];
 const KINDS: readonly NoteKind[] = [
@@ -30,6 +40,7 @@ const MAX_TEXT = 4000;
 const MAX_SCOPE_ID = 1024;
 const MAX_EVIDENCE = 50;
 const MAX_EVIDENCE_TEXT = 4000;
+const MAX_SOURCE_NAME = 200;
 const MAX_QUERY = 4000;
 const DEFAULT_SEARCH = 10;
 const MAX_SEARCH = 50;
@@ -89,7 +100,15 @@ type NoteRow = {
   updated_at: number;
   source_at: number | null;
   manual: number;
+  origin: NoteOrigin | null;
+  sources: string | null;
 };
+
+type RestrictionCandidate = Pick<NotePatch, 'topic' | 'text' | 'sourceAt' | 'evidence' | 'sources'> & {
+  updatedAt?: number;
+};
+
+type ForbiddenRow = { id: string; topic: string; at: number; released_at: number | null; fingerprints: string };
 
 function fail(message: string): never {
   throw new Error(message);
@@ -188,6 +207,51 @@ function parseEvidence(raw: string): NoteEvidence[] {
   }
 }
 
+function cleanSources(value: unknown): NoteSource[] {
+  if (!Array.isArray(value) || value.length > MAX_EVIDENCE) fail('记忆出处无效');
+  return value.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) fail('记忆出处无效');
+    const { name, sid, entryId, at, unavailable } = entry as Record<string, unknown>;
+    if (at !== undefined && (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0))
+      fail('记忆出处时间无效');
+    if ((sid === undefined) !== (entryId === undefined)) fail('记忆出处定位无效');
+    return {
+      name: cleanLine(name, MAX_SOURCE_NAME, '记忆出处名称'),
+      ...(at !== undefined && { at }),
+      ...(sid !== undefined && {
+        sid: cleanLine(sid, 200, '记忆出处会话'),
+        entryId: cleanLine(entryId, 200, '记忆出处条目'),
+      }),
+      ...(unavailable === true && { unavailable }),
+    };
+  });
+}
+
+function parseSources(raw: string | null): NoteSource[] {
+  if (!raw) return [];
+  try {
+    return cleanSources(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function hideSource(row: NoteRow, sid: string): { evidence: NoteEvidence[]; sources: NoteSource[] } | undefined {
+  const evidence = parseEvidence(row.evidence);
+  const sources = parseSources(row.sources);
+  const remaining = evidence.filter((item) => item.sid !== sid);
+  if (remaining.length === evidence.length && !sources.some((source) => source.sid === sid)) return;
+  if (remaining.length < evidence.length && !sources.some((source) => source.sid === sid)) {
+    sources.push({ name: '对话记录', unavailable: true });
+  }
+  return {
+    evidence: remaining,
+    sources: sources.slice(-MAX_EVIDENCE).map((source) => source.sid === sid
+      ? { name: source.name, at: source.at, unavailable: true }
+      : source),
+  };
+}
+
 function toNote(row: NoteRow): TextNote {
   return {
     id: row.id,
@@ -202,6 +266,8 @@ function toNote(row: NoteRow): TextNote {
     updatedAt: Number(row.updated_at),
     ...(row.source_at != null && { sourceAt: Number(row.source_at) }),
     ...(row.manual && { manual: true }),
+    ...(row.origin && { origin: row.origin }),
+    ...(row.sources && { sources: parseSources(row.sources) }),
   };
 }
 
@@ -211,6 +277,104 @@ function hashName(value: string): string {
 
 function topicKey(topic: string): string {
   return topic.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+const restrictionSegmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+const topicStopWords = new Set([
+  ...STOPWORDS, 'i', 'me', 'my', 'our', 'a', 'an', 'of', 'to', 'in', 'on', 'at', 'is', 'be', 'it',
+  'prefer', 'prefers', 'like', 'likes', 'preference', 'preferences', 'remember', 'always', 'usually',
+  '我', '你', '的', '了', '把', '将', '都', '也', '在', '到', '是', '更', '更喜欢', '喜欢', '爱', '偏好',
+  '喜好', '习惯', '希望', '请', '记住', '以后', '每次', '尽量', '经常', '通常', '一般', '安排', '优先',
+]);
+
+// Normalize common source vocabulary before comparing locally. Raw excerpts from
+// deleted notes are not needed to recognize the same subject again.
+const topicSynonyms: readonly [RegExp, string][] = [
+  [/会议|會議|开会|開會|例会|例會|(?:把|将)会(?=放|排|改|挪|定)|\b(?:meetings?|stand-?ups?)\b/gu, 'meeting'],
+  [/时间段|時段|时段|时间点|時間|时间|上午|下午|早上|早晨|中午|傍晚|晚上|\b(?:time\s*slots?|timings?|scheduling|times?|mornings?|afternoons?|evenings?)\b|(?:\d{1,2}|[一二三四五六七八九十两]{1,3})[点時时](?:半|整)?/gu, 'time'],
+  [/电邮|電子郵件|电子邮件|邮箱|郵箱|\b(?:e-?mails?)\b/gu, 'email'],
+  [/联系电话|手机号码|手機號碼|手机号|電話號碼|电话号码|\b(?:telephone|phone|mobile)(?: number)?\b/gu, 'phone'],
+  [/配色|颜色|顏色|\bcolou?rs?\b/gu, 'color'],
+];
+
+function subjectWords(value: string): string[] {
+  let normalized = value.normalize('NFKC').toLowerCase().replace(/\p{Cf}/gu, '');
+  for (const [pattern, canonical] of topicSynonyms) normalized = normalized.replace(pattern, ` ${canonical} `);
+  const words = [...restrictionSegmenter.segment(normalized)]
+    .filter(({ isWordLike, segment }) => isWordLike && !topicStopWords.has(segment))
+    .map(({ segment }) => hashName(segment));
+  if (words.length) return [...new Set(words)].sort();
+  const fallback = normalized.replace(/[^\p{L}\p{N}]/gu, '');
+  return fallback ? [hashName(fallback)] : [];
+}
+
+function fingerprint(value: string, topic = false): ForbiddenTopicRule['fingerprints'][number] | undefined {
+  const words = subjectWords(value);
+  if (!words.length || (!topic && words.length < 2)) return;
+  return { words, minimum: words.length <= 3 ? words.length : Math.ceil(words.length * 0.75) };
+}
+
+function sameSubject(
+  rule: ForbiddenTopicRule,
+  values: Iterable<string>,
+  words: ReadonlySet<string>,
+): boolean {
+  for (const value of values) if (topicKey(value) === topicKey(rule.topic)) return true;
+  return rule.fingerprints.some((profile) => {
+    let count = 0;
+    for (const word of profile.words) if (words.has(word) && ++count >= profile.minimum) return true;
+    return false;
+  });
+}
+
+function matchingRule(rules: ForbiddenTopicRule[], values: string[]): ForbiddenTopicRule | undefined {
+  if (!rules.length) return;
+  const words = new Set(values.flatMap(subjectWords));
+  return rules.find((rule) => sameSubject(rule, values, words));
+}
+
+function candidateText(note: RestrictionCandidate): string[] {
+  return [note.topic, note.text, ...(note.evidence ?? []).map(({ text }) => text)];
+}
+
+function storageRestriction(
+  rules: ForbiddenTopicRule[],
+  note: RestrictionCandidate,
+): ForbiddenTopicRule | undefined {
+  const recordedAt = note.sourceAt ?? note.updatedAt;
+  const sources = (note.sources ?? []).flatMap(({ at }) => typeof at === 'number' && Number.isSafeInteger(at) ? [at] : []);
+  const at = recordedAt === undefined ? undefined : Math.min(recordedAt, ...sources);
+  const relevant = rules.filter((rule) => rule.releasedAt === undefined ||
+    typeof at !== 'number' || !Number.isSafeInteger(at) || at <= rule.releasedAt);
+  return matchingRule(relevant, candidateText(note));
+}
+
+function cleanRule(value: ForbiddenTopicRule): ForbiddenTopicRule {
+  const topic = cleanLine(value?.topic, MAX_TOPIC, '禁记主题');
+  const { at, releasedAt } = value;
+  if (!Number.isSafeInteger(at) || at < 0 || (releasedAt !== undefined && (!Number.isSafeInteger(releasedAt) || releasedAt < at)))
+    fail('禁记生效时间无效');
+  if (!Array.isArray(value.fingerprints)) fail('禁记范围无效');
+  const profiles = value.fingerprints.map((profile) => {
+    if (
+      !profile || !Array.isArray(profile.words) || !profile.words.every((word) => typeof word === 'string' && SAFE_HASH_DIR.test(word)) ||
+      !Number.isInteger(profile.minimum) || profile.minimum < 1 || profile.minimum > new Set(profile.words).size
+    ) fail('禁记范围无效');
+    return { words: [...new Set(profile.words)].sort(), minimum: profile.minimum };
+  });
+  const primary = fingerprint(topic, true);
+  return {
+    id: hashName(topicKey(topic)), topic, at,
+    fingerprints: mergeFingerprints(primary ? [primary] : [], profiles),
+    ...(releasedAt !== undefined && { releasedAt }),
+  };
+}
+
+function mergeFingerprints(
+  first: ForbiddenTopicRule['fingerprints'],
+  second: ForbiddenTopicRule['fingerprints'],
+): ForbiddenTopicRule['fingerprints'] {
+  return [...new Map([...first, ...second].map((item) => [JSON.stringify(item), item])).values()];
 }
 
 function briefLine(value: string, max: number): string {
@@ -360,6 +524,13 @@ export class TextMemoryBook {
         ON text_memory_fragments(sid);
       CREATE INDEX IF NOT EXISTS text_memory_fragments_note
         ON text_memory_fragments(note_id, version);
+      CREATE TABLE IF NOT EXISTS text_memory_forbidden(
+        id TEXT PRIMARY KEY,
+        topic TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        released_at INTEGER,
+        fingerprints TEXT NOT NULL
+      ) STRICT;
     `);
     // Legacy edits had no origin marker. Protect revised entries conservatively.
     this.transaction(() => {
@@ -373,9 +544,12 @@ export class TextMemoryBook {
           this.db.exec(`ALTER TABLE ${table} ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;
             UPDATE ${table} SET manual=1 WHERE version>1 OR id='forest_summary_v1'`);
         }
+        if (!columns.includes('origin')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN origin TEXT`);
+        if (!columns.includes('sources')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN sources TEXT`);
       }
+      this.purgeRestricted();
     });
-    this.safeSyncMirror();
+    this.refreshMirror();
   }
 
   apply(input: NotePatch): TextNote {
@@ -393,6 +567,12 @@ export class TextMemoryBook {
     )
       fail('记忆版本无效');
     const rawEvidence = input.evidence === undefined ? undefined : cleanEvidence(input.evidence);
+    const sources = input.sources === undefined ? undefined : cleanSources(input.sources);
+    const origin = input.origin;
+    if (origin !== undefined && origin !== 'explicit' && origin !== 'corrected' && origin !== 'inferred')
+      fail('记忆来源类型无效');
+    if (input.sourceAt !== undefined && (!Number.isSafeInteger(input.sourceAt) || input.sourceAt < 0))
+      fail('记忆出处时间无效');
     let result: TextNote | undefined;
 
     this.transaction(() => {
@@ -406,6 +586,8 @@ export class TextMemoryBook {
       const id = existing ? existing.id : (inputId ?? randomUUID());
       const evidence =
         rawEvidence === undefined ? (existing ? parseEvidence(existing.evidence) : []) : rawEvidence;
+      const restricted = storageRestriction(this.forbiddenRules(), { topic, text, evidence, sources, sourceAt: input.sourceAt });
+      if (restricted) fail(restricted.releasedAt === undefined ? '该主题已设为以后不记' : '该记忆早于禁记解除时间');
       const updatedAt = Math.max(Date.now(), existing ? Number(existing.updated_at) + 1 : 0);
       const version = existing ? Number(existing.version) + 1 : 1;
       const note: TextNote = {
@@ -421,18 +603,20 @@ export class TextMemoryBook {
         updatedAt,
         ...(input.sourceAt !== undefined && { sourceAt: input.sourceAt }),
         ...(input.manual && { manual: true }),
+        ...(origin && { origin }),
+        ...(sources && { sources }),
       };
 
       this.db
         .prepare(
           `INSERT INTO text_memory_notes
-            (id,version,scope,scope_id,topic,kind,text,state,evidence,updated_at,source_at,manual)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+            (id,version,scope,scope_id,topic,kind,text,state,evidence,updated_at,source_at,manual,origin,sources)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(id) DO UPDATE SET
              version=excluded.version, scope=excluded.scope, scope_id=excluded.scope_id,
              topic=excluded.topic, kind=excluded.kind, text=excluded.text,
              state=excluded.state, evidence=excluded.evidence, updated_at=excluded.updated_at,
-             source_at=excluded.source_at, manual=excluded.manual`,
+             source_at=excluded.source_at, manual=excluded.manual, origin=excluded.origin, sources=excluded.sources`,
         )
         .run(
           note.id,
@@ -447,12 +631,14 @@ export class TextMemoryBook {
           note.updatedAt,
           note.sourceAt ?? null,
           note.manual ? 1 : 0,
+          note.origin ?? null,
+          note.sources ? JSON.stringify(note.sources) : null,
         );
       this.db
         .prepare(
           `INSERT INTO text_memory_versions
-            (id,version,scope,scope_id,topic,kind,text,state,evidence,updated_at,source_at,manual)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+            (id,version,scope,scope_id,topic,kind,text,state,evidence,updated_at,source_at,manual,origin,sources)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           note.id,
@@ -467,6 +653,8 @@ export class TextMemoryBook {
           note.updatedAt,
           note.sourceAt ?? null,
           note.manual ? 1 : 0,
+          note.origin ?? null,
+          note.sources ? JSON.stringify(note.sources) : null,
         );
       this.db
         .prepare('DELETE FROM text_memory_fragments WHERE note_id=? AND version=?')
@@ -480,8 +668,80 @@ export class TextMemoryBook {
     });
 
     if (!result) fail('记忆保存失败');
-    this.safeSyncMirror();
+    this.refreshMirror();
     return result;
+  }
+
+  blocked(text: string): boolean {
+    if (typeof text !== 'string' || !text.trim()) return false;
+    return !!matchingRule(this.forbiddenRules().filter((rule) => rule.releasedAt === undefined), [text]);
+  }
+
+  canStore(note: RestrictionCandidate): boolean {
+    return !storageRestriction(this.forbiddenRules(), note);
+  }
+
+  forbid(text: string): void {
+    const topic = cleanLine(text, MAX_TOPIC, '禁记主题');
+    this.transaction(() => this.addForbidden(topic));
+    this.refreshMirror();
+  }
+
+  forbidNote(id: string, version: number): void {
+    const noteId = cleanId(id);
+    this.transaction(() => {
+      const row = this.noteRow(noteId);
+      if (!row || row.state !== 'accepted' || row.version !== version)
+        fail('记忆已更新或不存在，请重新打开。');
+      const previous = this.db.prepare('SELECT topic,text FROM text_memory_versions WHERE id=?').all(noteId) as unknown as
+        Pick<NoteRow, 'topic' | 'text'>[];
+      const context = previous.filter((entry) => topicKey(entry.topic) === topicKey(row.topic)).map((entry) => entry.text);
+      this.addForbidden(row.topic, [row.text, ...context]);
+    });
+    this.refreshMirror();
+  }
+
+  allow(id: string): void {
+    const ruleId = cleanId(id);
+    const result = this.db.prepare(`UPDATE text_memory_forbidden SET released_at=MAX(at,?) WHERE id=? AND released_at IS NULL`)
+      .run(Date.now(), ruleId);
+    if (!result.changes) fail('这条禁记已解除或不存在');
+  }
+
+  forbiddenRules(): ForbiddenTopicRule[] {
+    const rows = this.db.prepare('SELECT * FROM text_memory_forbidden ORDER BY at DESC, id').all() as unknown as ForbiddenRow[];
+    return rows.map((row) => ({
+      id: row.id,
+      topic: row.topic,
+      at: row.at,
+      fingerprints: JSON.parse(row.fingerprints) as ForbiddenTopicRule['fingerprints'],
+      ...(row.released_at != null && { releasedAt: row.released_at }),
+    }));
+  }
+
+  restoreForbiddenRules(rules: readonly ForbiddenTopicRule[]): void {
+    const incoming = rules.map(cleanRule);
+    this.transaction(() => {
+      const existing = new Map(this.forbiddenRules().map((rule) => [rule.id, rule]));
+      for (const rule of incoming) {
+        const prior = existing.get(rule.id);
+        let merged = rule;
+        if (prior) {
+          // Restoring an older backup cannot lift an active local rule or undo a later release.
+          const keepPrior = prior.releasedAt === undefined
+            ? rule.releasedAt !== undefined || prior.at >= rule.at
+            : prior.releasedAt >= (rule.releasedAt ?? rule.at);
+          merged = {
+            ...(keepPrior ? prior : rule),
+            fingerprints: mergeFingerprints(prior.fingerprints, rule.fingerprints),
+          };
+        }
+        this.writeRule(merged);
+        existing.set(merged.id, merged);
+      }
+      this.purgeRestricted();
+    });
+    this.refreshMirror();
   }
 
   remove(id: string, version: number): void {
@@ -493,20 +753,20 @@ export class TextMemoryBook {
       if (Number(existing.version) !== version) fail('版本冲突：记忆已被更新');
       this.deleteNote(noteId);
     });
-    this.safeSyncMirror();
+    this.refreshMirror();
   }
 
   list(): TextNote[] {
     const rows = this.db
       .prepare('SELECT * FROM text_memory_notes ORDER BY updated_at DESC, id ASC')
       .all() as unknown as NoteRow[];
-    return rows.map(toNote);
+    return this.permittedNotes(rows);
   }
 
   get(id: string): TextNote | undefined {
     const noteId = cleanId(id);
     const row = this.noteRow(noteId);
-    return row ? toNote(row) : undefined;
+    return row ? this.permittedNotes([row])[0] : undefined;
   }
 
   history(id: string): TextNote[] {
@@ -514,7 +774,7 @@ export class TextMemoryBook {
     const rows = this.db
       .prepare('SELECT * FROM text_memory_versions WHERE id=? ORDER BY version ASC')
       .all(noteId) as unknown as NoteRow[];
-    return rows.map(toNote);
+    return this.permittedNotes(rows);
   }
 
   search(query: string, sid: string, workspace: string, limit = DEFAULT_SEARCH): TextNote[] {
@@ -568,7 +828,7 @@ export class TextMemoryBook {
          ORDER BY updated_at DESC, id ASC`,
       )
       .all(workspace, sid) as unknown as NoteRow[];
-    const notes = rows.map(toNote).filter((note) => isActiveNote(note, now));
+    const notes = this.permittedNotes(rows).filter((note) => isActiveNote(note, now));
     if (notes.length === 0) return [];
 
     // A narrower scope overrides a broader note on the same topic, mirroring recall.
@@ -579,8 +839,8 @@ export class TextMemoryBook {
       const prior = byTopic.get(key);
       if (prior) {
         const priority =
+          Number(noteOrigin(note) !== 'inferred') - Number(noteOrigin(prior) !== 'inferred') ||
           specificity[note.scope] - specificity[prior.scope] ||
-          Number(!!note.manual) - Number(!!prior.manual) ||
           note.updatedAt - prior.updatedAt;
         if (priority <= 0) continue;
       }
@@ -629,31 +889,29 @@ export class TextMemoryBook {
 
       const currentRows = this.db.prepare('SELECT * FROM text_memory_notes').all() as unknown as NoteRow[];
       for (const row of currentRows) {
-        const evidence = parseEvidence(row.evidence);
-        const filtered = evidence.filter((item) => item.sid !== sid);
-        if (filtered.length === evidence.length) continue;
-        if (row.state === 'pending' && filtered.length === 0) {
+        const remaining = hideSource(row, sid);
+        if (!remaining) continue;
+        if (row.state === 'pending' && remaining.evidence.length === 0) {
           this.deleteNote(row.id);
           continue;
         }
         this.db
-          .prepare('UPDATE text_memory_notes SET evidence=? WHERE id=?')
-          .run(JSON.stringify(filtered), row.id);
+          .prepare('UPDATE text_memory_notes SET evidence=?,sources=? WHERE id=?')
+          .run(JSON.stringify(remaining.evidence), JSON.stringify(remaining.sources), row.id);
       }
 
       const versionRows = this.db
-        .prepare('SELECT id, version, evidence FROM text_memory_versions')
-        .all() as unknown as { id: string; version: number; evidence: string }[];
+        .prepare('SELECT * FROM text_memory_versions')
+        .all() as unknown as NoteRow[];
       for (const row of versionRows) {
-        const evidence = parseEvidence(row.evidence);
-        const filtered = evidence.filter((item) => item.sid !== sid);
-        if (filtered.length === evidence.length) continue;
+        const remaining = hideSource(row, sid);
+        if (!remaining) continue;
         this.db
-          .prepare('UPDATE text_memory_versions SET evidence=? WHERE id=? AND version=?')
-          .run(JSON.stringify(filtered), row.id, Number(row.version));
+          .prepare('UPDATE text_memory_versions SET evidence=?,sources=? WHERE id=? AND version=?')
+          .run(JSON.stringify(remaining.evidence), JSON.stringify(remaining.sources), row.id, row.version);
       }
     });
-    this.safeSyncMirror();
+    this.refreshMirror();
   }
 
   clear(): void {
@@ -662,7 +920,7 @@ export class TextMemoryBook {
         'DELETE FROM text_memory_fragments; DELETE FROM text_memory_versions; DELETE FROM text_memory_notes;',
       );
     });
-    this.safeSyncMirror();
+    this.refreshMirror();
   }
 
   private rank(query: string, sid: string, workspace: string, recall = false): TextNote[] {
@@ -681,7 +939,8 @@ export class TextMemoryBook {
     if (terms.length === 0) return [];
 
     const now = Date.now();
-    let notes = rows.map(toNote).filter((n) => isActiveNote(n, now));
+    let notes = this.permittedNotes(rows).filter((n) => isActiveNote(n, now));
+    if (!notes.length) return [];
     // Resolve project/session exceptions before scoring in both search and recall, so a
     // query mentioning the overridden global value cannot revive it.
     const specificity = { global: 0, project: 1, session: 2 };
@@ -691,8 +950,8 @@ export class TextMemoryBook {
       const prior = winners.get(key);
       if (prior) {
         const priority =
+          Number(noteOrigin(note) !== 'inferred') - Number(noteOrigin(prior) !== 'inferred') ||
           specificity[note.scope] - specificity[prior.scope] ||
-          Number(!!note.manual) - Number(!!prior.manual) ||
           (note.sourceAt ?? note.updatedAt) - (prior.sourceAt ?? prior.updatedAt);
         if (priority <= 0) continue;
       }
@@ -752,9 +1011,10 @@ export class TextMemoryBook {
         const idf = Math.log(1 + (total - docs + 0.5) / (docs + 0.5));
         score += (idf * (freq * (k1 + 1))) / (freq + k1 * (1 - b + (b * lengths[index]) / average));
       }
-      if (recall && score > 0 && notes[index].kind === 'preference' && notes[index].manual) score *= 1.25;
+      const explicit = noteOrigin(notes[index]) !== 'inferred';
+      if (recall && score > 0 && notes[index].kind === 'preference' && explicit) score *= 1.25;
       // Stale inferred preferences fade gradually so newer or local ones win ties.
-      if (score > 0 && notes[index].kind === 'preference' && !notes[index].manual) {
+      if (score > 0 && notes[index].kind === 'preference' && !explicit) {
         const ageDays = Math.max(0, now - (notes[index].sourceAt ?? notes[index].updatedAt)) / 86400000;
         score *= Math.max(0.25, 1 / (1 + ageDays / 180));
       }
@@ -770,14 +1030,15 @@ export class TextMemoryBook {
   }
 
   private transaction<T>(work: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
+    const nested = this.db.isTransaction;
+    this.db.exec(nested ? 'SAVEPOINT text_memory_change' : 'BEGIN IMMEDIATE');
     try {
       const value = work();
-      this.db.exec('COMMIT');
+      this.db.exec(nested ? 'RELEASE text_memory_change' : 'COMMIT');
       return value;
     } catch (error) {
       try {
-        this.db.exec('ROLLBACK');
+        this.db.exec(nested ? 'ROLLBACK TO text_memory_change; RELEASE text_memory_change;' : 'ROLLBACK');
       } catch {
         // ignore rollback failure after a failed transaction
       }
@@ -792,13 +1053,53 @@ export class TextMemoryBook {
     return row ?? undefined;
   }
 
+  private permittedNotes(rows: NoteRow[]): TextNote[] {
+    const rules = this.forbiddenRules();
+    return rows.map(toNote).filter((note) => !storageRestriction(rules, note));
+  }
+
+  private addForbidden(topic: string, priorText: string[] = []): void {
+    const id = hashName(topicKey(topic));
+    const previous = this.forbiddenRules().find((rule) => rule.id === id);
+    const profiles = [fingerprint(topic, true), ...[...new Set(priorText)].map((text) => fingerprint(text))]
+      .filter((item): item is ForbiddenTopicRule['fingerprints'][number] => !!item);
+    this.writeRule({
+      id, topic,
+      at: Math.max(Date.now(), previous?.releasedAt ?? previous?.at ?? 0),
+      fingerprints: mergeFingerprints(previous?.fingerprints ?? [], profiles),
+    });
+    this.purgeRestricted();
+  }
+
+  private writeRule(rule: ForbiddenTopicRule): void {
+    this.db.prepare(
+      `INSERT INTO text_memory_forbidden(id,topic,at,released_at,fingerprints) VALUES(?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET topic=excluded.topic, at=excluded.at,
+         released_at=excluded.released_at, fingerprints=excluded.fingerprints`,
+    ).run(rule.id, rule.topic, rule.at, rule.releasedAt ?? null, JSON.stringify(rule.fingerprints));
+  }
+
+  private purgeRestricted(): void {
+    const rules = this.forbiddenRules();
+    if (!rules.length) return;
+    const notes = this.db.prepare('SELECT * FROM text_memory_notes').all() as unknown as NoteRow[];
+    for (const row of notes) if (storageRestriction(rules, toNote(row))) this.deleteNote(row.id);
+    const versions = this.db.prepare('SELECT * FROM text_memory_versions').all() as unknown as NoteRow[];
+    for (const row of versions) {
+      if (!storageRestriction(rules, toNote(row))) continue;
+      this.db.prepare('DELETE FROM text_memory_fragments WHERE note_id=? AND version=?').run(row.id, row.version);
+      this.db.prepare('DELETE FROM text_memory_versions WHERE id=? AND version=?').run(row.id, row.version);
+    }
+  }
+
   private deleteNote(id: string): void {
     this.db.prepare('DELETE FROM text_memory_fragments WHERE note_id=?').run(id);
     this.db.prepare('DELETE FROM text_memory_versions WHERE id=?').run(id);
     this.db.prepare('DELETE FROM text_memory_notes WHERE id=?').run(id);
   }
 
-  private safeSyncMirror(): void {
+  refreshMirror(): void {
+    if (this.db.isTransaction) return;
     try {
       this.syncMirror();
     } catch {
@@ -813,8 +1114,7 @@ export class TextMemoryBook {
       .prepare('SELECT * FROM text_memory_notes ORDER BY id ASC')
       .all() as unknown as NoteRow[];
     const groups = new Map<string, { scope: NoteScope; scopeId: string; topic: string; notes: TextNote[] }>();
-    for (const row of rows) {
-      const note = toNote(row);
+    for (const note of this.permittedNotes(rows)) {
       const key = `${note.scope}\u0000${note.scopeId}\u0000${topicKey(note.topic)}`;
       const group = groups.get(key);
       if (group) group.notes.push(note);

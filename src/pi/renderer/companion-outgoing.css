@@ -1,0 +1,136 @@
+.companion-outgoing {
+  width: 100%;
+  min-width: 0;
+  color: var(--pi-ink);
+  font-size: 13px;
+}
+.companion-outgoing-card {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 14px;
+  background: var(--pi-paper);
+}
+.companion-outgoing-card > header,
+.companion-outgoing-card > footer,
+.companion-outgoing-receipt > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.companion-outgoing-card > header {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--pi-line);
+}
+.companion-outgoing-card > footer {
+  color: var(--pi-muted);
+}
+.companion-outgoing-card h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.companion-outgoing-chip {
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--pi-warning);
+  background: color-mix(in srgb, var(--pi-warning) 10%, var(--pi-paper));
+}
+.companion-outgoing-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+}
+.companion-outgoing-fields dt {
+  color: var(--pi-muted);
+}
+.companion-outgoing-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+.companion-outgoing-body {
+  max-height: min(24vh, 260px);
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--pi-surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+  line-height: 1.6;
+}
+.companion-outgoing-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.companion-outgoing .companion-button svg {
+  flex-shrink: 0;
+}
+.companion-outgoing-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 8px 12px;
+}
+.companion-outgoing-form label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--pi-secondary);
+}
+.companion-outgoing-form .companion-outgoing-text {
+  grid-column: 1 / -1;
+}
+.companion-outgoing-form :is(input, select, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 1px solid var(--pi-line);
+  border-radius: 7px;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  font: inherit;
+}
+.companion-outgoing-form textarea {
+  min-height: 60px;
+  max-height: min(24vh, 260px);
+  resize: vertical;
+}
+.companion-outgoing :is(input, select, textarea, .companion-outgoing-body):focus-visible {
+  outline: 2px solid var(--pi-blue-ink, var(--pi-ink));
+  outline-offset: 1px;
+}
+.companion-outgoing-ledger {
+  display: grid;
+  max-height: min(34vh, 310px);
+  gap: 7px;
+  overflow: auto;
+  margin-top: 7px;
+  padding: 3px;
+}
+.companion-outgoing-receipt {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--pi-line);
+  border-radius: 9px;
+  background: var(--pi-surface);
+}
+.companion-outgoing :is(p, time) {
+  margin: 0;
+  color: var(--pi-muted);
+}
+.companion-outgoing .companion-outgoing-error {
+  margin-top: 6px;
+  color: var(--pi-warning);
+}

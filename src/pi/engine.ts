@@ -6,7 +6,7 @@ import { planInstructions, WorkPlans } from './work-plan';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import type { ImageContent } from '@earendil-works/pi-ai';
+import type { ImageContent, TranscriptContext } from '@earendil-works/pi-ai';
 import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
 import { getCurrentSystemMessage, normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { convertToLlm, estimateTokens } from '@earendil-works/pi-coding-agent';
@@ -47,6 +47,10 @@ import { addModelSecrets, sessionSecrets } from './session-secrets';
 import { SHELL_TIMEOUT_MS } from '../tools/shell';
 import { AssistantToolLoopGuard, assistantToolLoopExtension } from './round-budget';
 import { contextImageMediaUsage } from './image-budget';
+import {
+  companionData, companionModelRoute, companionRouteChanged, companionToolContext, companionToolHistory,
+} from './companion-model';
+import type { DataClass } from './companion-contract';
 
 type Send = Extract<ToWorker, { type: 'send' }>;
 type UserMessage = Extract<SessionMessageEntry['message'], { role: 'user' }>;
@@ -129,6 +133,9 @@ export class PiEngine {
   private userEntryId?: string;
   private spawnedThisTurn = new Set<string>();
   private taskContext?: TaskContext;
+  private companionData: DataClass[] = [];
+  private companionContextRequestId?: string;
+  private readonly authorizeModel?: (config: Init['config'], context: TranscriptContext) => (signal?: AbortSignal) => Promise<void>;
   private windowBinding?: ContextBinding;
   private templateInput?: SessionMessageEntry['message'];
   private buffered = '';
@@ -195,7 +202,7 @@ export class PiEngine {
     const servers = (allowServers ? (init.mcpServers ?? []) : []).filter(
       (s) => s.source === 'global',
     );
-    const plugins = init.kind === 'assistant' && !this.disabledTools.has('tool_search') &&
+    const plugins = !init.companionModelGuard && init.kind === 'assistant' && !this.disabledTools.has('tool_search') &&
       !this.disabledTools.has('mcp_call') && assistantMcpHint(servers);
     const instructions = mode
       ? ['当前 Agent 模式：' + mode.name + '。遵守会话权限，以实际启用的工具为准。', mode.prompt, init.system]
@@ -221,6 +228,13 @@ export class PiEngine {
       (s) => s.enabled && isSkillName(s.name) && isSkillRef(s) && s.instructions?.trim(),
     );
     this.emit = (event) => send(this.sanitize(event));
+    if (init.companionModelGuard) {
+      this.authorizeModel = (config, context) => {
+        const classes = companionData(['chat'], this.companionData, companionToolContext(context));
+        const contextRequestId = this.companionContextRequestId;
+        return signal => this.checkModelData(config, classes, signal, contextRequestId);
+      };
+    }
     if (init.usageReceipts) this.usage = new ProviderUsage(event => this.emit({ type: 'modelUsage', event }));
     if (this.projectInstructions && init.kind === 'chat' && init.advisor) {
       this.advisor = new AdvisorRuntime(
@@ -301,11 +315,15 @@ export class PiEngine {
           }
         : undefined,
       mcp: mcp && {
-        tools: () => {
+        tools: async () => {
           const signal = this.session.agent.signal;
+          if (this.authorizeModel) await this.checkModelData(init.config, ['chat', 'apps'], signal, this.companionContextRequestId);
           return signal ? waitForHost(() => mcp.tools(), signal) : mcp.tools();
         },
-        call: (server, tool, args, signal) => mcp.call(server, tool, args, signal),
+        call: async (server, tool, args, signal) => {
+          if (this.authorizeModel) await this.checkModelData(init.config, ['chat', 'apps'], signal, this.companionContextRequestId);
+          return mcp.call(server, tool, args, signal);
+        },
       },
       allowedTools:
         init.kind === 'assistant' ? assistantAllowedTools(init.generativeUI, academicSearch) : scoped,
@@ -502,6 +520,7 @@ export class PiEngine {
       engine.ptcRecovery,
       engine.usage,
       () => engine.taskContext,
+      engine.authorizeModel,
     );
     engine.bind(session);
     const messages = manager
@@ -511,6 +530,7 @@ export class PiEngine {
       type: 'ready',
       inputReceipts: true,
       effectReceipts: init.durableEffects,
+      companionModelGuard: init.companionModelGuard,
       file: manager.getSessionFile()!,
       piSessionId: manager.getSessionId(),
       messages,
@@ -625,6 +645,10 @@ export class PiEngine {
       let clock = this.sessionCreated;
       const templateInput = this.templateInput ? messages.lastIndexOf(this.templateInput) : -1;
       const projected = messages.flatMap((m, index): typeof messages => {
+        if (this.authorizeModel && m.role === 'toolResult' && (templateInput < 0 || index < templateInput)) {
+          const projected = companionToolHistory(m);
+          if (projected !== m) return [projected];
+        }
         // Keep the real Pi receipt locally. Only this tool's old results are hidden from later model turns.
         if (m.role === 'toolResult' && m.toolName === 'doro_task_template' &&
             (templateInput < 0 || index < templateInput)) {
@@ -758,16 +782,18 @@ export class PiEngine {
       this.templateInput = message;
       this.delivery?.begin(entry.id);
       this.taskContext = undefined;
+      this.companionData = input?.companionData ?? [];
+      this.companionContextRequestId = input?.recheckContext ? input.id : undefined;
       if (input) {
         this.applyToolScope(input);
         // A queued follow-up can have arrived before a steer. Never roll the version back.
         this.approvalRevision = Math.max(this.approvalRevision, input.revision ?? 0);
-        if (input.context || input.recall) {
+        if (input.context || input.recall || input.transientContext) {
           this.taskContext = {
             entryId: entry.id,
             message,
             recall: input.recall,
-            facts: [input.context, input.recall].filter(Boolean).join('\n\n'),
+            facts: [input.context, input.recall, input.transientContext].filter(Boolean).join('\n\n'),
           };
         }
         this.ackInput(input, 'consumed', entry.id);
@@ -893,7 +919,7 @@ export class PiEngine {
     );
   }
 
-  private waitForAnswer(event: Extract<FromWorker, { type: 'request' | 'remote' | 'projectCommit' | 'toolEffect' }>, signal?: AbortSignal) {
+  private waitForAnswer(event: Extract<FromWorker, { type: 'request' | 'remote' | 'projectCommit' | 'toolEffect' | 'modelDispatch' }>, signal?: AbortSignal) {
     const id = event.type === 'request' ? event.request.id : event.id;
     return new Promise<unknown>((resolve, reject) => {
       const cancel = () => finish();
@@ -916,6 +942,14 @@ export class PiEngine {
       signal?.addEventListener('abort', cancel, { once: true });
       this.emit(event);
     });
+  }
+
+  private async checkModelData(config: Init['config'], classes: DataClass[], signal?: AbortSignal, contextRequestId?: string) {
+    const profileId = config.modelProfileId;
+    if (!profileId || (await this.waitForAnswer({
+      type: 'modelDispatch', id: randomUUID(), profileId,
+      route: companionModelRoute(config, profileId), classes, contextRequestId,
+    }, signal)) !== true) throw Error(companionRouteChanged);
   }
 
   private onEvent(event: AgentSessionEvent) {
@@ -1373,7 +1407,7 @@ export class PiEngine {
     return {
       quotaResetAt: this.quotaResetAt,
       entryId: this.userEntryId,
-      context: this.taskContext?.facts,
+      context: this.authorizeModel ? undefined : this.taskContext?.facts,
       noTerminal: this.noTerminal,
     };
   }
@@ -1436,6 +1470,8 @@ export class PiEngine {
     // follow-up takes ownership only when its own entry is consumed.
     this.usage?.bind(input.type === 'send' ? input : undefined);
     this.captureQuota();
+    this.companionData = input.type === 'send' ? input.companionData ?? [] : [];
+    this.companionContextRequestId = input.type === 'send' && input.recheckContext ? input.id : undefined;
     this.autoCompacted = false;
     this.settled = false;
     this.failure = undefined;
@@ -1514,6 +1550,8 @@ export class PiEngine {
       this.waitReport = undefined;
       if (this.report || this.recoveryReview || this.workVoice) this.applyToolScope({});
       this.taskContext = undefined;
+      this.companionData = [];
+      this.companionContextRequestId = undefined;
       this.templateInput = undefined;
       await this.queueLock(async () => {
         this.session.clearQueue();
@@ -1680,6 +1718,7 @@ export class PiEngine {
           this.ptcRecovery,
           this.usage,
           () => this.taskContext,
+          this.authorizeModel,
         );
         this.session.dispose();
         this.supportsImages = cmd.config.supportsImages !== false;

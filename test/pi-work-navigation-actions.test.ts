@@ -30,7 +30,7 @@ function sidebar(data: Partial<Snapshot> = {}, mode: 'work' | 'personal' = 'work
   const snapshot: Snapshot = { sessions: [], tasks: [], settings, ...data };
   return renderToStaticMarkup(h(WorkspaceSidebar, {
     snapshot, mode, personalPage: 'chat', act: async () => ({}), seen: {}, select: noop, onNew: noop,
-    onMainChat: noop, onTaskBoard: noop, onResources: noop, onStartAgent: noop, onSchedules: noop,
+    onPersonalPage: noop, unreadCompanionAlerts: 0, onResources: noop, onStartAgent: noop, onSchedules: noop,
     onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop, onFork: noop,
     onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
   }));

@@ -396,6 +396,7 @@ if (process.platform === 'darwin') {
                 'src/pi/native/Computer.swift',
                 'src/pi/native/Bridge.swift',
                 'src/pi/native/Foreground.swift',
+                'src/pi/native/CompanionSense.swift',
                 'src/pi/native/Freefall/InputTap.swift',
                 'src/pi/native/Freefall/Keys.swift',
                 'src/pi/native/Freefall/Commands.swift',

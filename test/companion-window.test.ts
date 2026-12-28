@@ -1,0 +1,322 @@
+import { strict as assert } from 'node:assert';
+import { EventEmitter } from 'node:events';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { createAppPresence } from '../src/pi/app-presence';
+import { sources, type CompanionPrefs } from '../src/pi/companion-contract';
+import { CompanionWindow, type CompanionWindowOptions, type CompanionWindowSend } from '../src/pi/companion-window';
+import { normalizeCompanionShortcut } from '../src/pi/companion-window-contract';
+import type { ContinuousAudioEvent } from '../src/pi/continuous-audio';
+import type { Message } from '../src/pi/shared';
+
+const entry = '/synthetic/Friend Desktop/index.html';
+const target = { bundle: 'test.notes', pid: 341, token: 'sensitive-token', name: '示例应用', title: '示例窗口' };
+const firstOwner = 'personal-owner';
+
+function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
+  const prefs: CompanionPrefs = {
+    welcome: 'complete', name: '', role: '', focus: [], exclude: [], proactive: true, mode: 'balanced', modelId: '',
+    important: true, urgent: true, sensing: true, suspended: false, autoContext: true,
+    apps: [{ bundle: 'test.notes', name: '示例应用', level: 'content', vision: true }],
+    grants: Object.fromEntries(sources.map(kind => [kind, { enabled: false, scope: '', updatedAt: 0 }])) as CompanionPrefs['grants'],
+    modelGrants: {}, shortcut: 'Alt+Space', login: false,
+  };
+  const state = { owner: firstOwner, available: true, voiceBlocked: false, workReadable: true, openedMain: 0 };
+  const events: string[] = [];
+  const signals: unknown[] = [];
+  const submissions: CompanionWindowSend[] = [];
+  const messages: Message[] = [
+    { id: 'message-one', role: 'user', at: 1, text: '之前的对话' },
+    { id: 'message-tool', role: 'tool', at: 2, text: '不公开的工具运行日志' },
+  ];
+  let win: FakeWindow | undefined;
+  let audio: ((event: ContinuousAudioEvent) => void) | undefined;
+  let closes = 0;
+  const controls = { closes: () => closes, audio: (event: ContinuousAudioEvent) => audio?.(event) };
+  class FakeContents extends EventEmitter {
+    mainFrame = { url: '' };
+    session = { setPermissionCheckHandler() {}, setPermissionRequestHandler() {} };
+    isDestroyed() { return false; }
+    send(channel: string, signal?: unknown) {
+      if (channel === 'pi:companionWindowVoiceEvent') signals.push(signal);
+    }
+    setWindowOpenHandler() {}
+  }
+  class FakeWindow extends EventEmitter {
+    webContents = new FakeContents();
+    visible = false;
+    focused = false;
+    destroyed = false;
+    constructor() { super(); win = this; events.push('construct'); }
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    isDestroyed() { return this.destroyed; }
+    isVisible() { return this.visible; }
+    isFocused() { return this.focused; }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+    hide() { this.visible = false; this.focused = false; this.emit('hide'); }
+    async loadFile(path: string, options: { query: Record<string, string> }) {
+      const url = pathToFileURL(path);
+      url.search = new URLSearchParams(options.query).toString();
+      this.webContents.mainFrame.url = url.href;
+    }
+    setBounds() {}
+    show() { this.visible = true; events.push('show'); }
+    focus() { this.focused = true; events.push('focus'); }
+  }
+  const shortcuts = new Map<string, () => void>();
+  const runtime = {
+    BrowserWindow: FakeWindow,
+    globalShortcut: {
+      register(key: string, handler: () => void) {
+        if (key === 'Command+X') return false;
+        shortcuts.set(key, handler);
+        return true;
+      },
+      unregister(key: string) { shortcuts.delete(key); },
+    },
+    screen: {
+      getCursorScreenPoint: () => ({ x: 0, y: 0 }),
+      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 900 } }),
+    },
+  } as unknown as ConstructorParameters<typeof CompanionWindow>[1];
+  const popup = new CompanionWindow({
+    entry, preload: '/synthetic/preload.cjs',
+    available: () => state.available,
+    owner: () => state.owner,
+    preferences: () => prefs,
+    messages: owner => { assert.equal(owner, state.owner); return messages; },
+    send: turn => { submissions.push(turn); messages.push({ id: turn.requestId, role: 'user', at: Date.now(), text: turn.text }); },
+    capture: async input => {
+      input.check();
+      events.push(input.manual ? 'capture manual' : 'capture automatic');
+      if (input.manual) assert.deepEqual(input.target, target);
+      assert.equal(input.textOnly, true);
+      return { bundle: target.bundle, name: target.name, title: target.title, text: '合成的选中文字', image: 'never projected', at: Date.now() };
+    },
+    listWindows: async input => { input.check(); events.push('list'); return [target]; },
+    voiceDevice: emit => {
+      audio = emit;
+      return { async start() {}, close() { closes++; }, async finish() {}, mute() {}, async resume() {}, stopSpeaking() {}, speak() {} };
+    },
+    voiceBlocked: () => state.voiceBlocked,
+    openMain: () => { state.openedMain++; },
+    references: (_owner, kind) => kind === 'work' && state.workReadable ? [{ key: 'private-task', title: '已授权的会话', reference: { taskId: 'private-task' } }] : [],
+    pickFiles: async () => ['/synthetic/材料.txt'],
+    ...overrides,
+  }, runtime);
+  const sender = () => ({ sender: win!.webContents, senderFrame: win!.webContents.mainFrame }) as unknown as Parameters<CompanionWindow['command']>[0];
+  const request = (command: unknown) => popup.command(sender(), command);
+  const view = async () => (await request({ op: 'view' })).view;
+  return { popup, prefs, state, sender, request, view, events, messages, submissions, signals, shortcuts, controls };
+}
+
+test('global accelerator rebind keeps the previous registration when occupied and cleans up on quit', async () => {
+  const { popup, shortcuts, view, events } = fixture();
+  assert.equal(normalizeCompanionShortcut(' Ctrl + Option + P '), 'Control+Alt+P');
+  for (const invalid of ['Space', 'Shift+Space', 'Alt+Option+X', 'Command+B+A', 'Macro+F1']) {
+    assert.throws(() => normalizeCompanionShortcut(invalid), /快捷键/u);
+  }
+  popup.updateShortcut('OptION+Space');
+  assert.throws(() => popup.updateShortcut('Cmd+X'), /已被占用/u);
+  assert.deepEqual([...shortcuts.keys()], ['Alt+Space']);
+  shortcuts.get('Alt+Space')!();
+  await delay(0);
+  assert.equal((await view()).open, true);
+  assert.deepEqual(events.slice(0, 4), ['capture automatic', 'construct', 'show', 'focus']);
+  popup.updateShortcut('Cmd+Shift+F5');
+  assert.deepEqual([...shortcuts.keys()], ['Shift+Command+F5']);
+  popup.dispose();
+  assert.equal(shortcuts.size, 0);
+});
+
+test('dedicated renderer uses the Personal owner, one-shot context and isolated sender validation', async () => {
+  const { popup, prefs, request, view, sender, submissions } = fixture();
+  await popup.open();
+  const { generation, messages, reference } = await view();
+  assert.deepEqual(messages.map(message => message.id), ['message-one']);
+  assert.equal(reference?.excerpt, '合成的选中文字');
+  assert.doesNotMatch(JSON.stringify(reference), /never projected|test.notes/u);
+  const actual = sender();
+  await assert.rejects(popup.command({ ...actual, sender: {} as typeof actual.sender }, { op: 'view' }), /悬浮窗来源/u);
+  await assert.rejects(popup.command({ ...actual, senderFrame: { url: actual.senderFrame?.url } as typeof actual.senderFrame }, { op: 'view' }), /悬浮窗来源/u);
+  const original = actual.senderFrame!.url;
+  Object.assign(actual.senderFrame!, { url: pathToFileURL(entry).href });
+  await assert.rejects(request({ op: 'view' }), /悬浮窗来源/u);
+  Object.assign(actual.senderFrame!, { url: original });
+  await assert.rejects(request({ op: 'send', generation, text: '伪造会话', ownerId: 'another-owner' }), /无效/u);
+  const text = '给我一段开场白';
+  await request({ op: 'draft', generation, text });
+  await request({ op: 'send', generation, text, referenceId: reference?.id });
+  assert.equal(submissions[0].ownerId, firstOwner);
+  assert.equal(submissions[0].text, text);
+  assert.deepEqual(submissions[0].context?.categories, ['apps', 'context']);
+  assert.match(submissions[0].context?.text ?? '', /合成的选中文字/u);
+  assert.equal((await view()).reference, undefined);
+  assert.equal((await view()).draft, '');
+  await assert.rejects(request({ op: 'send', generation, text, referenceId: reference?.id }), /草稿已变化/u);
+  popup.close();
+  assert.equal(submissions[0].context?.current(), true);
+  prefs.apps[0].level = 'deny';
+  assert.equal(submissions[0].context?.current(), false);
+  popup.dispose();
+});
+
+test('manual lookup binds an opaque ID and window content is loaded only after confirmation', async () => {
+  const { popup, prefs, request, view, events, state } = fixture();
+  prefs.autoContext = false;
+  await popup.open();
+  const { generation, reference } = await view();
+  assert.equal(reference, undefined);
+  const listed = await request({ op: 'choices', generation, kind: 'window' });
+  assert.doesNotMatch(JSON.stringify(listed.choices), /sensitive-token|test.notes|合成的选中文字/u);
+  assert.equal(events.includes('capture manual'), false);
+  const selected = (await request({ op: 'choose', generation, id: listed.choices![0].id })).view.reference;
+  assert.equal(selected?.excerpt, '合成的选中文字');
+  assert.equal(events.includes('capture manual'), true);
+  await request({ op: 'remove', generation });
+  assert.equal((await view()).reference, undefined);
+  const work = await request({ op: 'choices', generation, kind: 'work' });
+  assert.doesNotMatch(JSON.stringify(work.choices), /private-task/u);
+  state.workReadable = false;
+  await assert.rejects(request({ op: 'choose', generation, id: work.choices![0].id }), /引用已变化/u);
+  popup.dispose();
+});
+
+test('a dismissed picker aborts the outstanding selected-window read', async () => {
+  let readSignal: AbortSignal | undefined;
+  let release: (() => void) | undefined;
+  const { popup, prefs, request, view } = fixture({ capture: async input => {
+    readSignal = input.signal;
+    await new Promise<void>(done => { release = done; });
+    return { bundle: target.bundle, name: target.name, text: '过期的内容', at: Date.now() };
+  } });
+  prefs.autoContext = false;
+  await popup.open();
+  const { generation } = await view();
+  const listed = await request({ op: 'choices', generation, kind: 'window' });
+  const choosing = request({ op: 'choose', generation, id: listed.choices![0].id });
+  await request({ op: 'cancelChoices', generation });
+  assert.equal(readSignal?.aborted, true);
+  release?.();
+  await assert.rejects(choosing, /悬浮窗或引用已变化/u);
+  assert.equal((await view()).reference, undefined);
+  popup.dispose();
+});
+
+test('a grant change while taking the pre-focus snapshot discards the pending context', async () => {
+  let release: (() => void) | undefined;
+  const { popup, prefs, view, events } = fixture({ capture: async () => {
+    await new Promise<void>(done => { release = done; });
+    return { bundle: target.bundle, name: target.name, text: '已经撤回的内容', at: Date.now() };
+  } });
+  const opening = popup.open();
+  assert.equal(events.includes('focus'), false);
+  prefs.apps[0].level = 'deny';
+  release?.();
+  await opening;
+  assert.equal((await view()).open, true);
+  assert.equal((await view()).reference, undefined);
+  popup.dispose();
+});
+
+test('closing stops the native voice session synchronously and preserves the unsent draft', async () => {
+  const { popup, request, view, sender, controls, state, submissions, signals } = fixture();
+  await popup.open();
+  const { generation, reference } = await view();
+  const text = '未发送的输入';
+  await request({ op: 'draft', generation, text });
+  const identity = { ownerId: firstOwner, generation, token: randomUUID() };
+  state.voiceBlocked = true;
+  await assert.rejects(popup.voiceCommand(sender(), { ...identity, op: 'start' }), /结束已有语音/u);
+  state.voiceBlocked = false;
+  await popup.voiceCommand(sender(), { ...identity, op: 'start', referenceId: reference?.id });
+  controls.audio({ type: 'final', id: 'one', text: '把这些整理成一句开场白' });
+  await delay(760);
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].voice, true);
+  assert.match(submissions[0].context?.text ?? '', /合成的选中文字/u);
+  assert.equal((await view()).reference, undefined);
+  controls.audio({ type: 'final', id: 'two', text: '将这句话也放在明天的开场白' });
+  await delay(760);
+  assert.equal(submissions.length, 2);
+  assert.equal(submissions[1].context, undefined);
+  controls.audio({ type: 'partial', text: '我正在说' });
+  await request({ op: 'close', generation });
+  controls.audio({ type: 'final', id: 'three', text: '挂断后的音频' });
+  assert.equal(controls.closes(), 1);
+  assert.equal(popup.isVoiceActive, false);
+  assert.equal(submissions.length, 2);
+  assert.match(JSON.stringify(signals), /麦克风已关/u);
+  await popup.open();
+  assert.equal((await view()).draft, text);
+  state.owner = 'replacement-owner';
+  popup.changed();
+  assert.equal((await view()).open, false);
+  await popup.open();
+  assert.equal((await view()).draft, '');
+  popup.dispose();
+});
+
+test('an explicitly selected file survives hide without leaking its local path to the renderer', async () => {
+  const { popup, request, view, submissions, state } = fixture();
+  await popup.open();
+  const generation = (await view()).generation;
+  const selection = (await request({ op: 'pickFile', generation })).view.reference;
+  assert.equal(selection?.title, '材料.txt');
+  assert.doesNotMatch(JSON.stringify(selection), /synthetic/u);
+  await request({ op: 'openMain', generation });
+  assert.equal(state.openedMain, 1);
+  assert.deepEqual(popup.draftFiles(firstOwner), ['/synthetic/材料.txt']);
+  assert.deepEqual(popup.draftFiles('unrelated-owner'), []);
+  await popup.open();
+  const reopened = await view();
+  assert.equal(reopened.reference?.id, selection?.id);
+  await request({ op: 'send', generation: reopened.generation, text: '', referenceId: selection?.id });
+  assert.deepEqual(submissions[0].attachments, ['/synthetic/材料.txt']);
+  assert.deepEqual(popup.draftFiles(firstOwner), []);
+  popup.dispose();
+});
+
+test('menu bar actions pause sensing and computer operations independently', () => {
+  const monitor = Object.assign(new EventEmitter(), { isOnBatteryPower: () => false });
+  const actions: string[] = [];
+  let menu: Electron.MenuItemConstructorOptions[] = [];
+  class Tray extends EventEmitter {
+    setToolTip() {}
+    setContextMenu() {}
+    destroy() { actions.push('destroy'); }
+  }
+  const runtime = {
+    Tray, powerMonitor: monitor,
+    Menu: { buildFromTemplate(template: Electron.MenuItemConstructorOptions[]) { menu = template; return {}; } },
+    nativeImage: { createFromBitmap: () => ({ isEmpty: () => false, setTemplateImage() {} }) },
+    powerSaveBlocker: {},
+  } as unknown as Parameters<typeof createAppPresence>[1];
+  const presence = createAppPresence({
+    show: () => { actions.push('show'); }, assistant() {}, settings() {}, quit: () => { actions.push('quit'); },
+    overlay: () => { actions.push('overlay'); }, sensing: pause => { actions.push(`sensing:${pause}`); },
+    operations: pause => { actions.push(`operations:${pause}`); },
+  }, runtime);
+  const working = { menuBar: true, keepAwake: false, running: 1, waiting: 0, scheduled: false };
+  const click = (label: string) => {
+    const item = menu.find(item => item.label === label);
+    assert.ok(item?.click);
+    (item.click as () => void)();
+  };
+  presence.update({ ...working, sensing: 'active', operationsPaused: false, activity: { title: '示例任务' } });
+  assert.match(menu[0].label ?? '', /后台运行中/u);
+  assert.ok(menu.some(item => item.label === '示例任务'));
+  click('暂停主动感知');
+  click('暂停电脑操作');
+  click('打开主窗口');
+  click('打开悬浮窗');
+  presence.update({ ...working, sensing: 'paused', operationsPaused: true });
+  click('恢复主动感知');
+  click('恢复电脑操作');
+  click('退出 Friend');
+  presence.dispose();
+  assert.deepEqual(actions, ['sensing:true', 'operations:true', 'show', 'overlay', 'sensing:false', 'operations:false', 'quit', 'destroy']);
+});

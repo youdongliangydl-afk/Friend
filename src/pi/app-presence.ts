@@ -1,6 +1,14 @@
 import * as electron from 'electron';
 
-type Actions = { show: () => void; assistant: () => void; settings: () => void; quit: () => void };
+type Actions = {
+  show: () => void;
+  assistant: () => void;
+  settings: () => void;
+  quit: () => void;
+  overlay?: () => void;
+  sensing?: (pause: boolean) => void;
+  operations?: (pause: boolean) => void;
+};
 type State = {
   menuBar: boolean;
   keepAwake: boolean;
@@ -8,6 +16,9 @@ type State = {
   waiting: number;
   scheduled: boolean;
   assistantEnabled?: boolean;
+  sensing?: 'off' | 'active' | 'paused';
+  operationsPaused?: boolean;
+  activity?: { title: string; detail?: string };
 };
 type Runtime = Pick<typeof electron, 'Tray' | 'Menu' | 'nativeImage' | 'powerMonitor' | 'powerSaveBlocker'>;
 
@@ -73,17 +84,37 @@ export function createAppPresence(actions: Actions, runtime: Runtime = electron)
       tray.setToolTip('Friend');
       tray.on('click', actions.show);
     }
-    tray.setContextMenu(
-      runtime.Menu.buildFromTemplate([
-        { label: `运行中 ${state.running} · 待处理 ${state.waiting}`, enabled: false },
-        { type: 'separator' },
-        { label: '打开 Friend', click: actions.show },
-        ...(state.assistantEnabled === false ? [] : [{ label: '个人助理', click: actions.assistant }]),
-        { label: '设置', click: actions.settings },
-        { type: 'separator' },
-        { label: '退出', click: actions.quit },
+    const controls: Electron.MenuItemConstructorOptions[] = [];
+    if (state.assistantEnabled !== false && actions.sensing && state.sensing) {
+      const sensing = state.sensing;
+      controls.push({
+        label: sensing === 'off' ? '主动感知已关闭' : sensing === 'active' ? '暂停主动感知' : '恢复主动感知',
+        enabled: sensing !== 'off',
+        click: () => actions.sensing?.(sensing === 'active'),
+      });
+    }
+    if (actions.operations && state.operationsPaused !== undefined) {
+      const paused = state.operationsPaused;
+      controls.push({ label: paused ? '恢复电脑操作' : '暂停电脑操作', click: () => actions.operations?.(!paused) });
+    }
+    const status = `运行中 ${state.running} · 待处理 ${state.waiting}`;
+    const name = actions.overlay ? 'Friend · 后台运行中 · ' + status : status;
+    const label = (value: string) => value.replace(/[\r\n\t]/gu, ' ').trim().slice(0, 100);
+    tray.setContextMenu(runtime.Menu.buildFromTemplate([
+      { label: name, enabled: false },
+      ...(state.activity?.title ? [{ label: label(state.activity.title), sublabel: state.activity.detail && label(state.activity.detail), enabled: false }] : []),
+      { type: 'separator' },
+      ...controls,
+      ...(controls.length ? [{ type: 'separator' as const }] : []),
+      { label: actions.overlay ? '打开主窗口' : '打开 Friend', click: actions.show },
+      ...(state.assistantEnabled === false ? [] : [
+        { label: '个人助理', click: actions.assistant },
+        ...(actions.overlay ? [{ label: '打开悬浮窗', click: actions.overlay }] : []),
       ]),
-    );
+      { label: '设置', click: actions.settings },
+      { type: 'separator' },
+      { label: actions.overlay ? '退出 Friend' : '退出', click: actions.quit },
+    ]));
   }
   const onAc = () => {
     battery = false;
@@ -113,7 +144,9 @@ export function createAppPresence(actions: Actions, runtime: Runtime = electron)
         next.menuBar !== state.menuBar ||
         next.running !== state.running ||
         next.waiting !== state.waiting ||
-        next.assistantEnabled !== state.assistantEnabled;
+        next.assistantEnabled !== state.assistantEnabled ||
+        next.sensing !== state.sensing || next.operationsPaused !== state.operationsPaused ||
+        next.activity?.title !== state.activity?.title || next.activity?.detail !== state.activity?.detail;
       state = { ...next };
       battery = runtime.powerMonitor.isOnBatteryPower();
       reconcilePower();

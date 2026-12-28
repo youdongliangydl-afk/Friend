@@ -124,7 +124,7 @@ if (executablePath) {
       return h(WorkspaceSidebar, {
         assistantWork: useAssistantWork(snapshot),
         snapshot, modeSwitch, act, seen: {}, mode: 'work', personalPage: 'chat', selectedId: view.session.id,
-        select: noop, onMainChat: noop, onTaskBoard: noop, onNew: noop, onResources: noop, onStartAgent: noop,
+        select: noop, onPersonalPage: noop, unreadCompanionAlerts: 0, onNew: noop, onResources: noop, onStartAgent: noop,
         onSchedules: noop, onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop,
         onFork: noop, onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
       });

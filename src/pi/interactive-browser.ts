@@ -212,6 +212,7 @@ export async function loadPageGuarded(options: GuardedPageLoad): Promise<void> {
 async function readVisiblePage(
   contents: WebContents,
   url: string,
+  companionCheck?: () => void,
 ): Promise<{ text: string; links: { text: string; url: string }[] }> {
   const debuggerApi = contents.debugger;
   if (debuggerApi.isAttached()) throw new Error('页面正在被其他调试会话使用');
@@ -221,6 +222,7 @@ async function readVisiblePage(
     const data = (await debuggerApi.sendCommand('DOMSnapshot.captureSnapshot', {
       computedStyles: ['visibility'],
     })) as DomSnapshotData;
+    companionCheck?.();
     if (contents.getURL() !== url) throw new Error('页面已变化，请重新读取');
     const doc = data.documents[0];
     if (!doc) throw new Error('无法读取页面');
@@ -228,6 +230,28 @@ async function readVisiblePage(
       index === undefined || index < 0 ? '' : data.strings[index] || '';
     const isVisible = (i: number) =>
       string(doc.layout.styles[i]?.[0]) !== 'hidden' && string(doc.layout.styles[i]?.[0]) !== 'collapse';
+    if (companionCheck) {
+      let text = '';
+      for (let i = 0; i < Math.min(doc.layout.text.length, 30_000) && text.length < 9000; i++) {
+        if (!isVisible(i)) continue;
+        const value = string(doc.layout.text[i]).slice(0, 9000 - text.length);
+        if (!value.trim()) continue;
+        let form = false;
+        for (let node = doc.layout.nodeIndex[i] ?? -1; node >= 0; node = doc.nodes.parentIndex[node] ?? -1) {
+          const name = string(doc.nodes.nodeName[node]).toLowerCase();
+          const attributes = doc.nodes.attributes[node] || [];
+          const editable = attributes.some((attribute, index) =>
+            index % 2 === 0 && string(attribute).toLowerCase() === 'contenteditable' &&
+            string(attributes[index + 1]).toLowerCase() !== 'false');
+          if (name === 'input' || name === 'textarea' || name === 'select' || editable) {
+            form = true;
+            break;
+          }
+        }
+        if (!form) text += value + ' ';
+      }
+      return { text: text.trim().slice(0, 9000), links: [] };
+    }
     const visible = new Set(doc.layout.nodeIndex.filter((_node, i) => isVisible(i)));
     const visibleText = doc.layout.text
       .map((value, i) => (isVisible(i) ? string(value) : ''))
@@ -271,7 +295,7 @@ async function readVisiblePage(
     }
     return { text: visibleText, links };
   } finally {
-    if (debuggerApi.isAttached()) debuggerApi.detach();
+    if (!contents.isDestroyed() && debuggerApi.isAttached()) debuggerApi.detach();
   }
 }
 
@@ -514,6 +538,34 @@ export function createInteractivePiBrowser(_settings?: BrowserSettingsStore) {
       links: page.links.map((link, index) => ({ index, ...link })),
     };
   }
+  async function readCompanionPage(id: string, url: string, check: () => void) {
+    check();
+    const entry = entries.get(id);
+    const contents = entry && !entry.window.isDestroyed() ? entry.window.webContents : undefined;
+    if (!contents) throw Error('请在个人助理的 Friend 内置浏览器中打开获准页面。');
+    let navigated = false;
+    const markNavigation = () => { navigated = true; };
+    const verify = () => {
+      check();
+      if (navigated || entries.get(id) !== entry || contents.isDestroyed() ||
+          contents.isLoading() || contents.getURL() !== url)
+        throw Error('内置浏览器页面已变化，请打开获准页面后重试。');
+    };
+    verify();
+    contents.on('did-start-navigation', markNavigation);
+    try {
+      const page = await waitGuarded(
+        readVisiblePage(contents, url, verify),
+        10_000,
+        '内置浏览器读取超时，请在获准页面加载完成后重试。',
+        verify,
+      );
+      verify();
+      return { url, title: contents.getTitle().slice(0, 200), text: page.text };
+    } finally {
+      contents.off('did-start-navigation', markNavigation);
+    }
+  }
   async function find(id: string, query: string, guard: () => void) {
     const entry = entries.get(id);
     if (!entry || entry.window.isDestroyed() || !entry.pageUrl) throw Error('请先打开或读取网页。');
@@ -666,7 +718,7 @@ export function createInteractivePiBrowser(_settings?: BrowserSettingsStore) {
   function dispose() {
     for (const id of [...entries.keys()]) close(id);
   }
-  return { open, snapshot, clickLink, find, form, target, close, clearData, dispose };
+  return { open, snapshot, readCompanionPage, clickLink, find, form, target, close, clearData, dispose };
 }
 
 /** Host must gate each operation using the session permission policy before dispatch. */

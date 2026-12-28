@@ -168,8 +168,8 @@ function rail(view: ReturnType<typeof personal>, browseKey?: string, reference?:
 test('read-only partial matter has no quote button or active quote marker in either list or detail', () => {
   const view = personal(assignment('a','m',true), assignment('b','m'), assignment('c','other'));
   const list = rail(view, undefined, 'matter:m');
-  assert.match(list, /aria-label="查看事项 · /);
-  assert.match(list, /aria-label="引用事项 · /);
+  assert.equal(list.match(/aria-label="查看事项 · /g)?.length, 2);
+  assert.doesNotMatch(list, /引用事项|在主对话引用/);
   assert.match(list, /仅查看/);
   assert.doesNotMatch(list, /data-selected="true"|内部工作/);
   for (const reference of ['matter:m', 'matter:other', undefined]) {
@@ -178,7 +178,7 @@ test('read-only partial matter has no quote button or active quote marker in eit
     assert.doesNotMatch(detail, /在主对话引用|主对话持续引用中|data-linked="true"|内部工作/);
   }
   assert.match(rail(view, 'matter:other', 'matter:other'), /主对话持续引用中/);
-  assert.match(rail(view, 'matter:other'), /在主对话引用/);
+  assert.match(rail(view, 'matter:other'), /<button type="button" class="pa-quote">.*?在主对话引用<\/button>/s);
 });
 
 test('rail distinguishes a pending pause from a confirmed pause, an unrelated stop and a new run', () => {

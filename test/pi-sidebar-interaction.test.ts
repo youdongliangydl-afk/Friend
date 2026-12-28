@@ -221,7 +221,7 @@ test('Work includes draggable ordinary rows only, and the Personal sidebar never
   } as Snapshot, 'work')!;
   const render = (mode: 'work' | 'personal') => renderToStaticMarkup(h(WorkspaceSidebar, {
     snapshot, mode, personalPage: 'chat', act, seen: {}, selectedId: chat.id, select: noop, onNew: noop,
-    onMainChat: noop, onTaskBoard: noop, onResources: noop, onStartAgent: noop, onSchedules: noop,
+    onPersonalPage: noop, unreadCompanionAlerts: 0, onResources: noop, onStartAgent: noop, onSchedules: noop,
     onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop, onFork: noop,
     onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
   }));
@@ -307,7 +307,7 @@ test('Work lifts only filtered visible pins across projects, preserving the orig
     const snapshot = scopeSnapshot({ settings, tasks: [], sessions } as Snapshot, 'work')!;
     return renderToStaticMarkup(h(WorkspaceSidebar, {
       snapshot, mode, personalPage: 'chat', act, seen: {}, selectedId: first.id, select: noop, onNew: noop,
-      onMainChat: noop, onTaskBoard: noop, onResources: noop, onStartAgent: noop, onSchedules: noop,
+      onPersonalPage: noop, unreadCompanionAlerts: 0, onResources: noop, onStartAgent: noop, onSchedules: noop,
       onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop, onFork: noop,
       onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
       onMoveSession: async () => { assert.fail('rendering cannot move a project'); },

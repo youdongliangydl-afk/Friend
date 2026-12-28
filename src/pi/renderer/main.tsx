@@ -20,6 +20,7 @@ import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { desktopPrefs } from '../preferences';
 import { isQuote, quoteMessage } from '../message-quote';
+import type { CompanionProps, CompanionRef, Goal, Preparation } from '../companion-contract';
 import type { MessageQuote } from '../shared';
 import { matchShortcut, shortcutLabel, type ShortcutId } from '../shortcuts';
 import { applyAppearance } from './Appearance';
@@ -116,6 +117,14 @@ import './friend-brand.css';
 import { DeliveryReader, DeliveryBodies, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
 import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
+import { CompanionAbout } from './CompanionAbout';
+import { CompanionChat, CompanionPrepared } from './CompanionPages';
+import { CompanionWelcome, companionWelcomeStep } from './CompanionSettings';
+import { CompanionSearch, CompanionTimelineCard, CompanionUnavailable } from './CompanionShell';
+import {
+  companionChatEntries, companionEntryText, companionReference, mergeCompanionEntries, parseCompanionReference,
+  personalPages, resolveCompanionReference, useCompanion, type PersonalDestination, type PersonalSearchRecord,
+} from './useCompanion';
 import { useWorkCall } from './useWorkCall';
 import { workVoiceSession } from '../work-voice-policy';
 import { WorkSpeech } from './WorkSpeech';
@@ -134,6 +143,9 @@ import './personal-rail.css';
 import './personal-air.css';
 import './personal-evolution.css';
 import './personal-receipts.css';
+import './companion-shell.css';
+import './companion-pages.css';
+import './companion-outgoing.css';
 import './freefall.css';
 import './freefall-review.css';
 import { WorkTools, WorkOutput } from './WorkTools';
@@ -187,7 +199,8 @@ try {
 const QUOTE_CACHE = 'friend-pi-draft-quotes';
 const DRAFT_CACHE = 'friend-pi-draft-pending',
   ATTACHMENT_CACHE = 'friend-pi-draft-attachments',
-  TASK_REF_CACHE = 'friend-pi-task-refs';
+  TASK_REF_CACHE = 'friend-pi-task-refs',
+  COMPANION_REF_CACHE = 'friend-pi-companion-refs';
 const savedSelection = () => {
   try {
     return localStorage.getItem('friend-pi-session') || undefined;
@@ -670,7 +683,6 @@ function App() {
   const [rawSnapshot, setSnapshot] = useState<Snapshot>();
   const savedMode = useRef(parseSavedProductMode(savedRecord(productModeKey, null)));
   const [mode, setMode] = useState<ProductMode>(savedMode.current.mode ?? 'work');
-  // Old persisted board locations now open the main conversation and its read-only rail.
   const assistantWork = useAssistantWork(mode === 'work' ? rawSnapshot : undefined);
   const closeAssistantWork = assistantWork.close;
   const inAssistantProject = mode === 'work' && !!assistantWork.target;
@@ -764,6 +776,22 @@ function App() {
   const panelVisibility = useRef(new Map<string, boolean>());
   const prefs = desktopPrefs(snapshot?.settings);
   const ownerId = rawSnapshot?.assistantId;
+  const companion = useCompanion(prefs.assistantEnabled ? ownerId : undefined);
+  const [personalPage, setPersonalPage] = useState<PersonalDestination>('chat');
+  const [personalSearchOpen, setPersonalSearchOpen] = useState(false);
+  const [companionFocus, setCompanionFocus] = useState<{ owner: string; id: string }>();
+  const [creatingGoalFor, setCreatingGoalFor] = useState<string>();
+  const [pendingAlert, setPendingAlert] = useState<{ owner: string; id: string }>();
+  const [pendingWorkSource, setPendingWorkSource] = useState<{ session: string; id: string; entry: string; token: number }>();
+  const [pendingPersonalFile, setPendingPersonalFile] = useState<{ owner: string; task: string; file: TaskFile; report?: string }>();
+  const [modelGrantNotice, setModelGrantNotice] = useState<{ owner: string; profile?: string }>();
+  const [companionRefs, setCompanionRefs] = useState<Record<string, unknown>>(() => savedRecord(COMPANION_REF_CACHE, {}));
+  const companionRefsLive = useRef(companionRefs);
+  const companionDraftRef = ownerId ? parseCompanionReference(companionRefs[ownerId]) : undefined;
+  const companionDraftItem = resolveCompanionReference(companion.view, companionDraftRef);
+  const welcomeStep = companion.view && companionWelcomeStep(companion.view.prefs);
+  const companionEntries = useMemo(() => companionChatEntries(companion.view), [companion.view]);
+  const companionEntriesById = useMemo(() => new Map(companionEntries.map(entry => [entry.id, entry])), [companionEntries]);
   const personalReading = useRef<ConversationReading | undefined>(undefined);
   const deliveryReader = useRef<DeliveryReaderHandle>(null);
   const railGroups = useMemo(() => mode === 'personal' && snapshot && ownerId
@@ -1030,6 +1058,7 @@ function App() {
   const [scheduleId, setScheduleId] = useState<string>();
   const [scheduleDirectory, setScheduleDirectory] = useState(false);
   const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>();
+  const [settingsModelRequest, setSettingsModelRequest] = useState<string>();
   const invalidSessions = useRef(new Set<string>());
   const resettingAssistant = useRef(false);
   const [rewind, setRewind] = useState<{ session: Session; message: Message }>();
@@ -1370,6 +1399,7 @@ function App() {
     taskRefsLive.current = refs;
     setTaskRefs(refs);
     saveRecord(TASK_REF_CACHE, refs);
+    if (id in companionRefsLive.current) updateCompanionRef(id);
     setViews((current) => {
       if (!(id in current)) return current;
       const next = { ...current };
@@ -1500,6 +1530,7 @@ function App() {
     modeToken.current++;
     modeRef.current = 'work';
     setTextJump(undefined);
+    setPersonalSearchOpen(false);
     setMode('work');
     setAssistantNav(undefined);
     const target = resolveWorkSession(scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions ?? [], {
@@ -1549,6 +1580,9 @@ function App() {
     const token = ++modeToken.current;
     modeRef.current = 'personal';
     setPalette(undefined);
+    setPersonalPage('chat');
+    setPersonalSearchOpen(false);
+    setCompanionFocus(undefined);
     setError('');
     setSessionNotice('');
     setWaitOwner(undefined);
@@ -1565,6 +1599,7 @@ function App() {
     select(id, false, true);
     setAssistantNav(true);
     void refreshView(id);
+    return id;
   }
 
   useEffect(() => {
@@ -1578,6 +1613,14 @@ function App() {
     taskRefsLive.current = refs;
     setTaskRefs(refs);
     saveRecord(TASK_REF_CACHE, refs);
+  }
+  function updateCompanionRef(owner: string, reference?: CompanionRef) {
+    const refs = { ...companionRefsLive.current };
+    if (reference) refs[owner] = reference;
+    else delete refs[owner];
+    companionRefsLive.current = refs;
+    setCompanionRefs(refs);
+    saveRecord(COMPANION_REF_CACHE, refs);
   }
   async function resetAssistant() {
     resettingAssistant.current = true;
@@ -1605,6 +1648,7 @@ function App() {
         ...Object.keys(viewSequences.current),
         ...Object.keys(draftValues.current),
         ...Object.keys(taskRefsLive.current),
+        ...Object.keys(companionRefsLive.current),
         ...Object.keys(quotesLive.current),
         ...Object.keys(savedRecord(ATTACHMENT_CACHE, {})),
         ...Object.keys(savedRecord(DRAFT_CACHE, {})),
@@ -1627,6 +1671,15 @@ function App() {
       clearAssistantDesk();
       setBrowse(undefined);
       setReportLocation(undefined);
+      setPendingAlert(undefined);
+      setCreatingGoalFor(undefined);
+      setCompanionFocus(undefined);
+      setPersonalPage('chat');
+      if (id in companionRefsLive.current) updateCompanionRef(id);
+      const retainedCompanionRefs = prune(companionRefsLive.current);
+      companionRefsLive.current = retainedCompanionRefs;
+      setCompanionRefs(retainedCompanionRefs);
+      saveRecord(COMPANION_REF_CACHE, retainedCompanionRefs);
       personalReading.current = undefined;
       for (const id of stale) {
         trees.current.delete(id);
@@ -1799,6 +1852,12 @@ function App() {
       (modeRef.current === 'work' && !policy.current.workIds.has(id)))
       throw Error('当前会话已切换，请返回原对话后再发送。');
     if (personal && replying.live.current !== reply) throw Error('草稿已变化，请查看当前输入后再发送。');
+    const companionRef = personal && !reply ? parseCompanionReference(companionRefsLive.current[id]) : undefined;
+    if (companionRef) {
+      const item = resolveCompanionReference(companion.view, companionRef);
+      if (companion.view?.owner !== id || !item || item.version !== companionRef.version || cachedTask)
+        throw Error('事项引用已变化，请核对或移除后再发送。');
+    }
     if (reply) {
       if (!personal || selectedRef.current !== id || !views[id] || attachmentProject(views[id].session) !== reply.project)
         throw Error('项目已切换，请回到原稿再重新选择。');
@@ -1808,24 +1867,32 @@ function App() {
         throw Error('这版文件暂时无法引用，请重新选择。');
     }
     const draftPaths = attachments[id] ?? [];
-    const hint = personal && !reply && paths.length && cachedTask === taskRefs[id] &&
+    const hint = personal && !reply && !companionRef && paths.length && cachedTask === taskRefs[id] &&
       paths.length === draftPaths.length && paths.every((path, i) => path === draftPaths[i])
       ? supply.pendingSupply() : undefined;
     const context = personal
       ? personalSendContext(scopeSnapshot(rawSnapshotRef.current, 'personal'), id, cachedTask, hint) : {};
-    await act({
-      type: 'send',
-      id,
-      text,
-      mode,
-      attachments: paths,
-      ...(paths.some(p => !p.startsWith('/') && !draftToken(p)) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
-      replyTo,
-      ...context,
-      requestId: crypto.randomUUID(),
-      ...(waitSummary && { waitSummary }),
-    });
+    try {
+      await act({
+        type: 'send',
+        id,
+        text,
+        mode,
+        attachments: paths,
+        ...(paths.some(p => !p.startsWith('/') && !draftToken(p)) && views[id] && {attachmentProject: attachmentProject(views[id].session)}),
+        replyTo,
+        ...context,
+        ...(companionRef && { companionRef }),
+        requestId: crypto.randomUUID(),
+        ...(waitSummary && { waitSummary }),
+      });
+    } catch (error) {
+      if (personal && /模型.*(?:对话与附件|数据使用范围)/u.test(messageError(error)))
+        setModelGrantNotice({ owner: id, profile: companion.view?.mainProfileId });
+      throw error;
+    }
     if (invalidSessions.current.has(id)) return;
+    if (personal) setModelGrantNotice(previous => previous?.owner === id ? undefined : previous);
     if (personal && replying.live.current === reply)
       replying.remember(pendingChoice(decisionFeed, cachedTask, reply));
     if (reply) {
@@ -1933,26 +2000,51 @@ function App() {
   }
   function openSessionSearch(tab: SearchTab = 'all') {
     setSessionMenuOpen(false);
+    if (modeRef.current === 'personal') {
+      setPalette(undefined);
+      setPersonalPage('chat');
+      setWorkbenchOpen(false);
+      setFinder(undefined);
+      setReportLocation(undefined);
+      setTextJump(undefined);
+      setPersonalSearchOpen(true);
+      document.querySelector<HTMLInputElement>('.companion-search-input input')?.focus();
+      return;
+    }
     setPalette(tab);
   }
-  function openSettings(target?: SettingsTarget) {
+  function openSettings(target?: SettingsTarget, modelRequest?: string) {
     settingsOpenedWide.current = dockAssistantOnEntry();
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setSettingsTarget(target);
+    setSettingsTarget(target ?? (modeRef.current === 'personal' ? { section: '主动工作' } : undefined));
+    setSettingsModelRequest(modelRequest);
     setSessionMenuOpen(false);
     document.querySelector<HTMLElement>('#friend-tab-picker:popover-open')?.hidePopover();
     setSettingsOpen(true);
   }
   useEffect(
     () =>
-      bridge.navigate((target) => {
+      bridge.navigate((target, alertId) => {
         if (document.querySelector('dialog[open],.pi-modal-backdrop')) return;
         setConnectionOpen(false);
         if (target === 'settings') openSettings();
-        else void enterPersonal();
+        else {
+          if (settingsOpen) leaveSettings();
+          void enterPersonal().then(id => {
+            if (id && alertId) setPendingAlert({ owner: id, id: alertId });
+          });
+        }
       }),
-    [prefs.assistantEnabled],
+    [prefs.assistantEnabled, settingsOpen, maximized],
   );
+  useEffect(() => {
+    function authorizeModel(event: Event) {
+      const profile = event instanceof CustomEvent && event.detail?.id;
+      if (typeof profile === 'string' && profile) openSettings({ section: '外部模型' }, profile);
+    }
+    window.addEventListener('friend:authorize-model', authorizeModel);
+    return () => window.removeEventListener('friend:authorize-model', authorizeModel);
+  }, []);
   function leaveSettings() {
     // A docked inspector becomes an overlay in a compact window. Preserve intentional drawer navigation.
     if (
@@ -1966,6 +2058,7 @@ function App() {
   }
   function doFind() {
     if (!selectedId) return;
+    if (modeRef.current === 'personal' && !workbenchOpen) return openSessionSearch('chat');
     const field = document.querySelector<HTMLInputElement>('.pi-conversation-finder-bar input');
     if (field) {
       if (field.closest('[data-scope="chat"]')) {
@@ -2038,8 +2131,10 @@ function App() {
       else setSidebarHidden((x) => !x);
     } else if (action === 'rightPanel') {
       if (modeRef.current === 'personal') {
+        setPersonalPage('chat');
+        setPersonalSearchOpen(false);
         setWorkbenchOpen(false);
-        setRailOpen(open => !open);
+        setRailOpen(open => personalPage !== 'chat' || !open);
       }
       else if (workStudio && !terminalOpen && !workbenchOpen && !deck.tabs.length) showWorkTool('files');
       else setWorkbenchOpen((x) => !x);
@@ -2170,6 +2265,8 @@ function App() {
     terminalState,
     inAssistantProject,
     mode,
+    personalPage,
+    workbenchOpen,
   ]);
   useEffect(() => {
     if (!sessionMenuOpen) return;
@@ -2199,7 +2296,8 @@ function App() {
   const sideSnapshotReply = snapshotReply(visibleSideId);
   useEffect(() => {
     function acknowledge() {
-      if (inAssistantProject || settingsOpen || connectionOpen || document.hidden || !document.hasFocus()) return;
+      if (inAssistantProject || settingsOpen || connectionOpen || document.hidden || !document.hasFocus() ||
+        (mode === 'personal' && (personalPage !== 'chat' || personalSearchOpen || welcomeStep === 'questionnaire'))) return;
       setSeen((prev) => {
         const mainReply = selectedSnapshotReply ?? visibleReply;
         const sideTargetReply = sideSnapshotReply ?? sideReply;
@@ -2233,6 +2331,10 @@ function App() {
     inAssistantProject,
     settingsOpen,
     connectionOpen,
+    mode,
+    personalPage,
+    personalSearchOpen,
+    welcomeStep,
   ]);
   const previousSelection = useRef(selectedId);
   const pendingEntry = useRef<string | undefined>(undefined);
@@ -2263,7 +2365,33 @@ function App() {
   const readableText = useMemo(() => personalMessages && reports ?
     mainIndex(personalMessages, reports, snapshot?.unavailableMatterIds) : undefined,
     [personalMessages, reports, snapshot?.unavailableMatterIds]);
-  const canLocate = (id: string) => receiptTimeline?.cards.has(id) ||
+  const companionMessages = useMemo(() => receiptTimeline && companionEntries.length
+    ? mergeCompanionEntries(receiptTimeline.messages, companionEntries) : undefined, [receiptTimeline, companionEntries]);
+  const searchRecords = useMemo(() => {
+    const messages = new Map(personalMessages?.map(message => [message.id, message]));
+    const rows: PersonalSearchRecord[] = (readableText?.conversation ?? []).map(hit => {
+      const message = messages.get(hit.id);
+      const report = reports?.get(hit.id);
+      const firstTask = report?.[0]?.task;
+      const taskGroup = firstTask && report?.every(card => card.task.matterId === firstTask.matterId)
+        ? matterIndex.byTask.get(firstTask.id) : undefined;
+      const reference = message?.taskReference ? historicalMatter(matterIndex, message.taskReference) : undefined;
+      const group = taskGroup ?? reference;
+      const companionItem = resolveCompanionReference(companion.view, message?.companionRef);
+      const version = report?.[0]?.deliveryVersion;
+      return { ...hit, report: !!report?.length, version: report?.every(card => card.deliveryVersion === version) ? version : undefined,
+        matter: group ? { id: group.key, label: matterLabel(group) } : companionItem ? {
+          id: 'companion:' + companionItem.id, label: companionItem.title,
+        } : undefined };
+    });
+    for (const entry of companionEntries) {
+      const target = entry.kind === 'adoption' ? entry.item : companion.view?.goals.find(goal => goal.id === entry.alert.target);
+      rows.push({ id: entry.id, at: entry.at, text: companionEntryText(entry), report: entry.kind === 'adoption',
+        matter: target ? { id: 'companion:' + target.id, label: target.title } : undefined });
+    }
+    return rows.sort((left, right) => right.at - left.at);
+  }, [personalMessages, readableText, reports, matterIndex, companion.view, companionEntries]);
+  const canLocate = (id: string) => companionEntriesById.has(id) || receiptTimeline?.cards.has(id) ||
     readableText?.conversation.some(m => m.id === id);
   function locatePersonalText(id: string) {
     if (!ownerId || modeRef.current !== 'personal' || selectedRef.current !== ownerId ||
@@ -2272,11 +2400,74 @@ function App() {
       return;
     }
     deliveryReader.current?.close();
+    setPersonalPage('chat');
+    setPersonalSearchOpen(false);
     setReportLocation(undefined);
     setTextJump({ owner: ownerId, id, textOnly: true });
     if (!dockAssistantOnEntry()) setRailOpen(false);
   }
-  const voiceOwner=mode==='personal' && ownerId && selected?.id===ownerId && !selected.archived &&
+  useEffect(() => {
+    if (!pendingAlert || pendingAlert.owner !== ownerId || selectedId !== ownerId || mode !== 'personal' ||
+      !personalMessages || welcomeStep === 'questionnaire') return;
+    const alert = companion.view?.alerts.find(item => item.id === pendingAlert.id);
+    const alertId = 'companion-alert-' + pendingAlert.id;
+    const id = companionEntriesById.has(alertId) ? alertId : alert?.category === 'adoption' && alert.target
+      ? 'companion-adoption-' + alert.target : undefined;
+    if (!id || !companionEntriesById.has(id)) return;
+    setPendingAlert(undefined);
+    locatePersonalText(id);
+  }, [pendingAlert, ownerId, selectedId, mode, personalMessages, companion.view, companionEntriesById, welcomeStep]);
+  useEffect(() => {
+    function openAbout() {
+      if (settingsOpen) leaveSettings();
+      if (modeRef.current === 'personal' && rawSnapshotRef.current?.assistantId === selectedRef.current) showPersonalPage('about');
+      else void enterPersonal().then(id => { if (id) showPersonalPage('about'); });
+    }
+    function openMemorySource(event: Event) {
+      if (!(event instanceof CustomEvent)) return;
+      const { sid, messageId, entryId } = event.detail ?? {};
+      if (typeof sid !== 'string' || typeof messageId !== 'string' || typeof entryId !== 'string') return;
+      if (sid === ownerId && modeRef.current === 'personal') {
+        const original = personalMessages?.find(message => message.id === messageId && message.entryId === entryId);
+        if (original) locatePersonalText(original.id);
+        else setSessionNotice('这条主对话记录暂时无法查看。');
+        return;
+      }
+      if (!scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions.some(session => session.id === sid && !session.archived)) {
+        setSessionNotice('来源会话暂时无法查看。');
+        return;
+      }
+      enterWork(sid);
+      setWorkbenchOpen(false);
+      setTraceSession(undefined);
+      setPendingWorkSource({ session: sid, id: messageId, entry: entryId, token: modeToken.current });
+    }
+    window.addEventListener('friend:about', openAbout);
+    window.addEventListener('friend:memory-source', openMemorySource);
+    return () => {
+      window.removeEventListener('friend:about', openAbout);
+      window.removeEventListener('friend:memory-source', openMemorySource);
+    };
+  }, [ownerId, settingsOpen, mode, personalMessages, readableText, receiptTimeline, companionEntriesById, maximized]);
+  useEffect(() => {
+    if (mode !== 'work' || !pendingWorkSource || pendingWorkSource.session !== selectedId ||
+      pendingWorkSource.token !== modeToken.current || !workIds.has(selectedId)) return;
+    const original = views[selectedId]?.messages.find(message => message.id === pendingWorkSource.id &&
+      message.entryId === pendingWorkSource.entry);
+    if (!original) return;
+    locate(original.id);
+    setPendingWorkSource(undefined);
+  }, [pendingWorkSource, selectedId, views, workIds, mode]);
+  useEffect(() => {
+    if (!pendingPersonalFile || pendingPersonalFile.owner !== ownerId || selectedId !== ownerId ||
+      mode !== 'personal' || personalPage !== 'chat' || !deliveryReader.current) return;
+    const task = snapshot?.tasks.find(item => item.id === pendingPersonalFile.task);
+    setPendingPersonalFile(undefined);
+    if (!task || !matterIndex.byTask.has(task.id) || !deliveryReader.current.onFile(task, pendingPersonalFile.file, pendingPersonalFile.report))
+      setSessionNotice('暂时无法查看这版交付文件。');
+  }, [pendingPersonalFile, ownerId, selectedId, mode, personalPage, snapshot?.tasks, matterIndex, welcomeStep]);
+  const voiceOwner=mode==='personal' && personalPage === 'chat' && welcomeStep !== 'questionnaire' &&
+    ownerId && selected?.id===ownerId && !selected.archived &&
     !settingsOpen && !connectionOpen && !inAssistantProject && prefs.assistantEnabled ? ownerId : undefined;
   const voiceRef=replying.active?replyReference(replying.active):voiceOwner?taskRefs[voiceOwner]:undefined;
   const workOwner=mode==='work' && selected && workIds.has(selected.id) &&
@@ -2310,6 +2501,28 @@ function App() {
     mode === 'personal' && reportLocation.owner === ownerId && selectedId === ownerId &&
     matterIndex.byKey.has(reportLocation.key) && reports?.get(reportLocation.id)?.some(card =>
       matterIndex.byTask.get(card.task.id)?.key === reportLocation.key) ? reportLocation : undefined;
+  const companionProps: CompanionProps | undefined = companion.view ? {
+    view: companion.view,
+    run: async command => {
+      const next = await companion.run(command);
+      if (command.op === 'goalUpdate' || command.op === 'revise') {
+        const ref = parseCompanionReference(companionRefsLive.current[next.owner]);
+        const kind = command.op === 'goalUpdate' ? 'goal' : 'preparation';
+        if (ref?.kind === kind && ref.id === command.id && ref.version === command.version) {
+          const item = resolveCompanionReference(next, ref);
+          if (item) updateCompanionRef(next.owner, companionReference(item));
+        }
+      }
+      if (command.op === 'data' && (command.action === 'clear' || command.action === 'delete')) {
+        const ref = parseCompanionReference(companionRefsLive.current[next.owner]);
+        if (ref && !resolveCompanionReference(next, ref)) updateCompanionRef(next.owner);
+        await refresh();
+        if (modeRef.current === 'personal') await refreshView(next.owner);
+      }
+      return next;
+    },
+    onChat: openCompanionChat,
+  } : undefined;
   if (!snapshot)
     return (
       <div className="pi-loading">
@@ -2343,7 +2556,19 @@ function App() {
     );
   const preferences = settingsOpen && (
     <SettingsPanel
+      key={JSON.stringify([settingsTarget, settingsModelRequest])}
       toolOwner={assistantToolOwner(personalScope, rawSnapshot?.sessions ?? [])}
+      companionAvailable={!!ownerId && prefs.assistantEnabled}
+      companionError={companion.error}
+      onCompanionRetry={() => void companion.refresh()}
+      modelRequest={settingsModelRequest}
+      companion={companionProps && { ...companionProps, onChat: item => {
+        leaveSettings();
+        if (modeRef.current === 'personal' && ownerId === selectedRef.current) {
+          if (item) openCompanionChat(item);
+          else showPersonalPage('chat');
+        } else void enterPersonal();
+      } }}
       onOpenPersonal={() => {
         leaveSettings();
         void enterPersonal();
@@ -2448,8 +2673,8 @@ function App() {
   const cited = assistantPage && ownerId ? draftMatter(matterIndex, activeReference) : undefined;
   const editable = cited && rawSnapshot ? editableMatter(cited, rawSnapshot) : undefined;
   const personalMode = mode === 'personal';
-  const canShowRail = personalMode && assistantPage && !!ownerId && view?.session.id === ownerId &&
-    !workbenchOpen && !showingCapability;
+  const canShowRail = personalMode && personalPage === 'chat' && !personalSearchOpen && !welcomeStep &&
+    assistantPage && !!ownerId && view?.session.id === ownerId && !workbenchOpen && !showingCapability;
   const showRail = canShowRail && railOpen;
   // Archived sessions cannot be entered, so they never count as something to open.
   const workEmpty = mode === 'work' && enterableWorkSessions(workScope?.sessions ?? []).length === 0;
@@ -2464,10 +2689,58 @@ function App() {
       pendingDecisions={decisionFeed.status === 'unavailable' ? undefined :
         (decisionFeed.count ?? 0) + (personalScope?.continuity?.filter(p => p.status === 'proposed').length ?? 0)}
       decisionsUnavailable={decisionFeed.status === 'unavailable'}
-      onOpenDecisions={personalMode ? () => showPersonalRail('matters') : undefined}
+      onOpenDecisions={personalMode ? () => showPersonalPage('matters') : undefined}
       onChange={(next) => (next === 'work' ? enterWork() : void enterPersonal())}
     />
   );
+  function showPersonalPage(page: PersonalDestination, target?: string) {
+    if (modeRef.current !== 'personal') return;
+    setPersonalPage(page);
+    setPersonalSearchOpen(false);
+    setFinder(undefined);
+    setSessionMenuOpen(false);
+    setWorkbenchOpen(false);
+    if (page === 'matters') {
+      setRailTab('matters');
+      setBrowseKey(undefined);
+    }
+    const live = rawSnapshotRef.current?.assistantId;
+    setCompanionFocus(target && live ? { owner: live, id: target } : undefined);
+    if (page !== 'chat') {
+      deliveryReader.current?.close();
+      setTextJump(undefined);
+      setReportLocation(undefined);
+    }
+  }
+  function openCompanionChat(item?: Preparation | Goal) {
+    if (!ownerId || modeRef.current !== 'personal' || ownerId !== selectedRef.current ||
+      rawSnapshotRef.current?.assistantId !== ownerId) return;
+    if (replying.live.current) {
+      showPersonalPage('chat');
+      setSessionNotice('正在单独回复，请先发送或回到原稿。');
+      return;
+    }
+    showPersonalPage('chat');
+    if (!item) {
+      setCreatingGoalFor(ownerId);
+      return;
+    }
+    if ('sessionId' in item && item.state !== 'adopted') return;
+    setCreatingGoalFor(undefined);
+    setReportLocation(undefined);
+    if ('sessionId' in item) setTextJump({ owner: ownerId, id: 'companion-adoption-' + item.id, textOnly: true });
+    updateTaskRef(ownerId);
+    updateCompanionRef(ownerId, companionReference(item));
+    focusPersonalDraft();
+  }
+  function openCompanionTarget(target: string) {
+    if (companion.view?.goals.some(item => item.id === target) ||
+      companion.view?.preparations.some(item => item.id === target && item.state === 'adopted'))
+      showPersonalPage('matters', target);
+    else if (companion.view?.preparations.some(item => item.id === target && item.state === 'ready'))
+      showPersonalPage('prepared');
+    else setSessionNotice('这件事暂时无法查看。');
+  }
   function showPersonalRail(tab: 'matters' | 'files' | 'history', key?: string) {
     if (modeRef.current !== 'personal' || !ownerId || rawSnapshotRef.current?.assistantId !== ownerId) return;
     setWorkbenchOpen(false);
@@ -2512,6 +2785,8 @@ function App() {
       }
     }
     browseMatter(group.key, true);
+    showPersonalPage('chat');
+    updateCompanionRef(ownerId);
     updateTaskRef(ownerId, draftKey(group));
     focusPersonalDraft();
   }
@@ -2533,6 +2808,7 @@ function App() {
     setReportLocation(undefined);
     setFollowupId(undefined);
     setBrowseKey('matter:' + decision.matterId);
+    showPersonalPage('chat');
     focusPersonalDraft();
   }
   function currentFileReply(reference: string, reportId: string) {
@@ -2546,8 +2822,15 @@ function App() {
     return exact && reportFileEntry(reports, task, exact, reportId);
   }
   function openPersonalFile(task: Task | undefined, file?: TaskFile, reportId?: string) {
-    if (!task || !file || !matterIndex.byTask.has(task.id) ||
-      !deliveryReader.current?.onFile(task, file, reportId)) setSessionNotice('暂时无法查看这版交付文件。');
+    if (!task || !file || !ownerId || !matterIndex.byTask.has(task.id)) {
+      setSessionNotice('暂时无法查看这版交付文件。');
+      return;
+    }
+    if (personalPage !== 'chat' || personalSearchOpen) {
+      showPersonalPage('chat');
+      if (!dockAssistantOnEntry()) setRailOpen(false);
+      setPendingPersonalFile({ owner: ownerId, task: task.id, file, report: reportId });
+    } else if (!deliveryReader.current?.onFile(task, file, reportId)) setSessionNotice('暂时无法查看这版交付文件。');
   }
   function inspectSession(id: string) {
     if (modeRef.current !== 'work' || inAssistantProjectRef.current || !policy.current.workIds.has(id)) return;
@@ -2584,6 +2867,11 @@ function App() {
     const id = current.session.id,
       assistantChat = current.session.kind === 'assistant';
     const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
+    const searching = mainPersonal && personalSearchOpen && welcomeStep !== 'questionnaire';
+    const questionnaire = mainPersonal && welcomeStep === 'questionnaire';
+    const showWelcome = mainPersonal && !!welcomeStep && !searching;
+    const consentOnly = showWelcome && !questionnaire && !current.messages.length &&
+      !companionEntries.length && !isBusy(current) && !current.queue.length;
     // A completed handoff card can outlive its request. Never apply its
     // status to the next message or a different owner.
     const operation = mainPersonal ? snapshot?.freefallActivity : undefined;
@@ -2631,7 +2919,8 @@ function App() {
       fileCitation(draftDeliveryTask, draftDeliveryFile, reply.target.reportId, matterIndex.byTask.get(draftDeliveryTask.id),
         reports, reportTimes) : undefined;
     const originalFile = citation?.original;
-    const hasPriorDraft = !!((drafts[id] ?? current.session.draft) || attachments[id]?.length || quotes[id] || taskRefs[id]);
+    const hasPriorDraft = !!((drafts[id] ?? current.session.draft) || attachments[id]?.length || quotes[id] || taskRefs[id] ||
+      (mainPersonal && companionDraftRef));
     const reading = !replyIssue && draftDeliveryFile && draftDeliveryTask && reports &&
       (!reply || (reply.target.kind === 'file' && reply.target.reference === ref && reply.target.reportId)) ?
         reportFileEntry(reports, draftDeliveryTask, draftDeliveryFile,
@@ -2723,7 +3012,13 @@ function App() {
         {mainPersonal && snapshot?.freefallActivity &&
           <FreefallControls key={snapshot.freefallActivity.token} ownerId={id} activity={snapshot.freefallActivity}
             messages={current.messages} call={personalCall} />}
-        <DeliveryReader reports={mainPersonal ? reports : undefined}
+        {showWelcome && companionProps && <div className="companion-welcome-slot" data-step={welcomeStep}
+          data-with-history={!questionnaire && !consentOnly || undefined}>
+          <CompanionWelcome key={id} {...companionProps} onClose={focusPersonalDraft} />
+        </div>}
+        {searching && <CompanionSearch records={searchRecords} onLocate={locatePersonalText}
+          onClose={() => { setPersonalSearchOpen(false); focusPersonalDraft(); }} />}
+        {!searching && !questionnaire && !consentOnly && <DeliveryReader reports={mainPersonal ? reports : undefined}
           readerRef={mainPersonal ? deliveryReader : undefined}
           voiceBar={mainPersonal && personalCall.active ? <VoiceBar call={personalCall} floating/> : undefined}
           onVoiceFile={mainPersonal?personalCall.setReader:undefined}
@@ -2765,6 +3060,13 @@ function App() {
           expandTools={snapshot!.settings.desktop?.expandTools}
           view={mainPersonal && receiptTimeline ? { ...messageView, messages: receiptTimeline.messages } : messageView}
           personalMainChat={mainPersonal}
+          companionTimeline={mainPersonal && companionMessages && companionProps ? {
+            messages: companionMessages,
+            render: messageId => {
+              const entry = companionEntriesById.get(messageId);
+              return entry ? <CompanionTimelineCard entry={entry} run={companionProps.run} onView={openCompanionTarget} /> : undefined;
+            },
+          } : undefined}
           handoffCards={mainPersonal ? receiptTimeline?.cards : undefined}
           renderHandoff={mainPersonal ? task => <HandoffReceipt task={task}
             browse={() => browseMatter('matter:' + task.matterId, true)}
@@ -2872,6 +3174,14 @@ function App() {
           onNewProject={!side && !assistantChat ? () => void create(undefined, true) : undefined}
           sessions={snapshot!.sessions}
           onSelectSession={mainPersonal ? undefined : inspectSession}
+          renderCompanionReference={mainPersonal ? reference => {
+            const item = resolveCompanionReference(companion.view, reference);
+            return <button type="button" className="pi-quoted-task" disabled={!item}
+              title="查看事项" onClick={() => item && openCompanionTarget(item.id)}>
+              <Icon name="reply" size={14} />{item ? item.title : '引用事项暂不可查看'}
+              {item?.version !== reference.version && item && ' · 第 ' + reference.version + ' 版'}
+            </button>;
+          } : undefined}
           renderReference={mainPersonal ? reference => {
             const target = historicalMatter(matterIndex, reference);
             return (
@@ -2906,7 +3216,7 @@ function App() {
         />
         )}
         </SideChatHistory>
-        </DeliveryReader>
+        </DeliveryReader>}
         {empty && !traceOpen && (
           <div className="pi-start-welcome">
             <FriendMark size={36} />
@@ -2927,7 +3237,7 @@ function App() {
           />
         )}
         {workRoot && !traceOpen && <WaitResults view={current} />}
-        {current.session.archived ? (
+        {!questionnaire && (current.session.archived ? (
           <div className="pi-archived-notice">
             <Icon name="archive" size={16} />
             此会话已归档
@@ -2965,6 +3275,26 @@ function App() {
               () => openSettings({ section: '助理工具', anchor: '电脑操作' }) : undefined}
             personalCall={mainPersonal&&voiceOwner?personalCall:undefined}
             personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
+              {modelGrantNotice?.owner === id && <div className="companion-model-request" role="status">
+                <span>本轮发送等待模型数据授权。</span>
+                <button type="button" className="pi-button" onClick={() =>
+                  openSettings({ section: '外部模型' }, modelGrantNotice.profile)}>确认模型数据范围</button>
+              </div>}
+              {!reply && !searching && !welcomeStep && companionProps && <>
+                {companionDraftRef && (!companionDraftItem || companionDraftItem.version !== companionDraftRef.version) &&
+                <div className="companion-draft-issue" role="status">
+                  <span>{companionDraftItem ? '引用版本已更新' : '引用事项暂不可查看'}</span>
+                  {companionDraftItem && <button type="button" className="pi-button" onClick={() =>
+                    openCompanionChat(companionDraftItem)}>引用最新版本</button>}
+                  {!companionDraftItem && <button type="button" className="pi-button" onClick={() => updateCompanionRef(id)}>移除引用</button>}
+                </div>}
+                <CompanionChat key={id} {...companionProps} item={companionDraftItem} createGoal={creatingGoalFor === id}
+                  onDismiss={() => {
+                    if (creatingGoalFor === id) setCreatingGoalFor(undefined);
+                    else updateCompanionRef(id);
+                    focusPersonalDraft();
+                  }} />
+              </>}
               {!!snapshot!.continuity?.length && (!reply || !!followupId) && (
                 <PersonalFollowups ownerId={id} plans={snapshot!.continuity}
                   selected={followupId} show={setFollowupId}
@@ -3096,10 +3426,10 @@ function App() {
               if (paths.length)
                 setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), ...paths]) }));
             }}
-            focusVersion={!side && finder?.id === id ? 0 : focusVersions[id] || 0}
+            focusVersion={!side && (finder?.id === id || searching) ? 0 : focusVersions[id] || 0}
             onSend={(text, mode, paths, waitSummary) => send(id, text, mode, paths, waitSummary)}
           />
-        )}
+        ))}
         {!traceOpen && empty && canPickAction && currentMode && (
           <ModeActions
             sessionId={id}
@@ -3213,6 +3543,44 @@ function App() {
                 />
               )}
   </>;
+  const personalTitle = personalPages.find(page => page.id === personalPage)!;
+  const unreadCompanionAlerts = companionEntries.filter(entry => entry.kind === 'alert' && !entry.alert.read).length;
+  function renderMatterRail(standalone: boolean) {
+    if (!ownerId) return;
+    return <MatterRail key={ownerId} groups={railGroups} standalone={standalone}
+      companion={companionProps} companionFocus={companionFocus?.owner === ownerId ? companionFocus.id : undefined}
+      onCompanionSettings={() => openSettings({ section: '主动工作' })}
+      readableText={readableText} onLocate={locatePersonalText}
+      unavailableMatterIds={snapshot!.unavailableMatterIds}
+      background={browseKey && railTab === 'matters'
+        ? matterBackground(matterIndex.byKey.get(browseKey), personalMessages, snapshot!.unavailableMatterIds)
+        : undefined}
+      tab={railTab} setTab={setRailTab} activeReport={activeReport?.id}
+      reportTimes={reportTimes} reports={reports} reference={activeReference} replying={!!replying.active}
+      onAnswer={answerQuestion}
+      continuity={snapshot!.continuity} revisions={snapshot!.personalRevisions}
+      onFollowup={plan => {
+        showPersonalPage('chat');
+        setFollowupId(plan.id);
+        focusPersonalDraft();
+      }}
+      browseKey={browseKey} onBrowse={setBrowseKey} expanded={railWide}
+      decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
+      onQuote={group => chooseMatter(group.key)}
+      onOpenReport={(id, group, version) => {
+        if (!reports?.get(id)?.some(card => matterIndex.byTask.get(card.task.id)?.key === group.key)) {
+          setSessionNotice('暂时无法查看这份汇报。');
+          return;
+        }
+        deliveryReader.current?.close();
+        showPersonalPage('chat');
+        setTextJump(undefined);
+        setReportLocation({ owner: ownerId, id, itemId: group.id, key: group.key,
+          title: matterLabel(group), version, modeToken: modeToken.current });
+        if (!dockAssistantOnEntry()) setRailOpen(false);
+      }}
+      onFile={openPersonalFile} onExpand={() => setRailWide(v => !v)} onClose={() => setRailOpen(false)} />;
+  }
   return (
     <BrowserLinkContext.Provider value={followLink}>
       {quitNotice}
@@ -3275,19 +3643,13 @@ function App() {
           select={select}
           onNew={(workspace, choose) => void create(workspace, choose)}
           mode={mode}
-          personalPage={showRail && railTab === 'matters' && !!browseKey ? 'board' : 'chat'}
+          personalPage={personalPage}
           modeSwitch={collapsed ? undefined : modeSwitch}
-          onMainChat={() => {
-            setWorkbenchOpen(false);
-            setRailTab('matters');
-            setBrowseKey(undefined);
-            focusPersonalDraft();
+          onPersonalPage={page => {
+            showPersonalPage(page);
+            if (page === 'chat') focusPersonalDraft();
           }}
-          onTaskBoard={() => showPersonalRail('matters')}
-          onPersonalFiles={() => showPersonalRail('files')}
-          onPersonalHistory={() => showPersonalRail('history')}
-          viewingHistory={!!showRail && railTab === 'history'}
-          viewingFiles={!!showRail && railTab === 'files'}
+          unreadCompanionAlerts={unreadCompanionAlerts}
           onResources={() => openSettings('Skill')}
           onStartAgent={(agentId) => void create(undefined, false, agentId)}
           onSchedules={() => setScheduleDirectory(true)}
@@ -3329,8 +3691,8 @@ function App() {
             {collapsed && (
               <button
                 className="pi-icon-button"
-                aria-label={personalMode ? '搜索事项' : '搜索会话'}
-                title={(personalMode ? '搜索事项' : '搜索会话') + keyHint('search')}
+                aria-label={personalMode ? '搜索主对话' : '搜索会话'}
+                title={(personalMode ? '搜索主对话' : '搜索会话') + keyHint('search')}
                 onClick={() => openSessionSearch()}
               >
                 <Icon name="search" size={18} />
@@ -3338,10 +3700,10 @@ function App() {
             )}
             <span
               className="pi-title-project"
-              title={personalMode ? '个人助理' : selected?.temporary ? '临时工作区' : selected?.workspace}
+              title={personalMode ? personalPage === 'chat' ? '个人助理' : personalTitle.label : selected?.temporary ? '临时工作区' : selected?.workspace}
             >
-              {assistantPage ? (
-                <FriendMark size={22} />
+              {personalMode ? (
+                personalPage === 'chat' ? <FriendMark size={22} /> : <Icon name={personalTitle.icon} size={22} />
               ) : (
                 !selected?.temporary && <Icon name="folder" size={19} />
               )}
@@ -3350,9 +3712,9 @@ function App() {
               )}
               <span
                 className="pi-title"
-                title={personalMode ? '个人助理' : selected?.title}
+                title={personalMode ? personalPage === 'chat' ? '个人助理' : personalTitle.label : selected?.title}
                 onContextMenu={
-                  assistantPage
+                  assistantPage && personalPage === 'chat'
                     ? (e) => {
                         e.preventDefault();
                         setResetOpen(true);
@@ -3360,7 +3722,7 @@ function App() {
                     : undefined
                 }
               >
-                {selected?.kind === 'assistant' ? '个人助理' : selected?.title || 'Friend'}
+                {personalMode ? personalPage === 'chat' ? '个人助理' : personalTitle.label : selected?.title || 'Friend'}
               </span>
               {personalMode&&personalCall.active&&<span className="pv-live-badge">
                 {['muted','offline','reconnect','ending'].includes(personalCall.state!.mode)?'麦克风已关':'语音通话中'}
@@ -3417,7 +3779,7 @@ function App() {
                   </span>
                 </button>
               )}
-              {view && (
+              {view && (!personalMode || personalPage === 'chat') && (
                 <div className="pi-session-actions">
                   <button
                     className="pi-icon-button pi-session-actions-button"
@@ -3665,7 +4027,14 @@ function App() {
             </div>
           )}
           <div className={'pi-main-layout' + (showRail ? ' has-personal-rail' + (railWide ? ' pa-wide' : '') : '') + (maximized && workbenchOpen ? ' is-maximized' : '')}>
-            {view ? (
+            {personalMode && personalPage !== 'chat' ? (
+              <div className="companion-destination" data-page={personalPage}>
+                {personalPage === 'matters' ? renderMatterRail(true) : companionProps ? (
+                  personalPage === 'prepared' ? <CompanionPrepared {...companionProps}
+                    onMatters={() => showPersonalPage('matters')} /> : <CompanionAbout {...companionProps} />
+                ) : <CompanionUnavailable error={companion.error} retry={() => void companion.refresh()} />}
+              </div>
+            ) : view ? (
               renderChat(view)
             ) : (
               <div className="pi-empty">
@@ -3695,36 +4064,7 @@ function App() {
                 </div>
               </div>
             )}
-            {showRail && ownerId && <MatterRail key={ownerId} groups={railGroups}
-              readableText={readableText} onLocate={locatePersonalText}
-              unavailableMatterIds={snapshot.unavailableMatterIds}
-              background={browseKey && railTab === 'matters'
-                ? matterBackground(matterIndex.byKey.get(browseKey), personalMessages, snapshot.unavailableMatterIds)
-                : undefined}
-              tab={railTab} setTab={setRailTab} activeReport={activeReport?.id}
-              reportTimes={reportTimes} reports={reports} reference={activeReference} replying={!!replying.active}
-              onAnswer={answerQuestion}
-              continuity={snapshot.continuity} revisions={snapshot.personalRevisions}
-              onFollowup={plan => {
-                setFollowupId(plan.id);
-                focusPersonalDraft();
-              }}
-              browseKey={browseKey} onBrowse={setBrowseKey} expanded={railWide}
-              decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
-              onQuote={group => chooseMatter(group.key)}
-              onOpenReport={(id, group, version) => {
-                if (!reports?.get(id)?.some(card => matterIndex.byTask.get(card.task.id)?.key === group.key)) {
-                  setSessionNotice('暂时无法查看这份汇报。');
-                  return;
-                }
-                deliveryReader.current?.close();
-                setTextJump(undefined);
-                setReportLocation({ owner: ownerId, id, itemId: group.id, key: group.key,
-                  title: matterLabel(group), version, modeToken: modeToken.current });
-                if (!dockAssistantOnEntry()) setRailOpen(false);
-              }}
-              onFile={openPersonalFile} onExpand={() => setRailWide(v => !v)}
-              onClose={() => setRailOpen(false)} />}
+            {showRail && renderMatterRail(false)}
             {view && showingCapability && (
               <CapabilityDock
                 key={view.session.id}
@@ -4062,4 +4402,6 @@ function App() {
   );
 }
 const root = document.getElementById('root');
-if (root) createRoot(root).render(<App />);
+if (new URLSearchParams(window.location.search).get('companion') === 'overlay') {
+  void import('./CompanionWindow').then(module => module.mountCompanionWindow());
+} else if (root) createRoot(root).render(<App />);

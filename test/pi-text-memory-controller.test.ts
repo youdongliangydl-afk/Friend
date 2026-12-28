@@ -78,7 +78,7 @@ test('native list and edit only operate on accepted notes and reject save and st
       kind: 'fact',
       state: 'accepted',
     } as unknown as NoteAction),
-    /仅支持查看、编辑和忘记已有记忆/,
+    /不支持的记忆操作/,
   );
   await assert.rejects(
     controller.act({ op: 'edit', id: accepted.id, version: accepted.version, text: '   ' }),

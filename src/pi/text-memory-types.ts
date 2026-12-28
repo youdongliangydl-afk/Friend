@@ -8,6 +8,21 @@ export type NoteKind =
   | 'commitment'
   | 'waiting';
 export type NoteEvidence = { sid: string; entryId: string; text: string };
+export type NoteOrigin = 'explicit' | 'corrected' | 'inferred';
+export type NoteSource = {
+  name: string;
+  at?: number;
+  sid?: string;
+  entryId?: string;
+  unavailable?: true;
+};
+export type NoteSourceLocation = { sid: string; entryId: string; messageId: string };
+export type NoteSourceDetail = NoteSource & { text?: string; target?: NoteSourceLocation };
+export type ForbiddenTopic = { id: string; topic: string; at: number };
+export type ForbiddenTopicRule = ForbiddenTopic & {
+  fingerprints: { words: string[]; minimum: number }[];
+  releasedAt?: number;
+};
 export type TextNote = {
   id: string;
   version: number;
@@ -21,19 +36,28 @@ export type TextNote = {
   updatedAt: number;
   sourceAt?: number;
   manual?: boolean;
+  origin?: NoteOrigin;
+  sources?: NoteSource[];
   profile?: {
     sources: number;
     conversations: number;
     assistant: boolean;
   };
 };
-export type NotePatch = Omit<TextNote, 'id' | 'version' | 'updatedAt'> & { id?: string; version?: number };
+export function noteOrigin(note: Pick<TextNote, 'origin' | 'manual' | 'version'>): NoteOrigin {
+  return note.origin ?? (note.manual ? (note.version > 1 ? 'corrected' : 'explicit') : 'inferred');
+}
+export type NotePatch = Omit<TextNote, 'id' | 'version' | 'updatedAt' | 'evidence'> & {
+  id?: string;
+  version?: number;
+  evidence?: NoteEvidence[];
+};
 export type NoteTurn = { entryId: string; role: 'user' | 'assistant'; text: string };
 export type NoteInput = {
   explicitEntryId?: string;
   turns: NoteTurn[];
   existing: (Pick<TextNote, 'id' | 'topic' | 'text'> &
-    Partial<Pick<TextNote, 'scope' | 'kind' | 'manual'>>)[];
+    Partial<Pick<TextNote, 'scope' | 'kind' | 'manual' | 'origin'>>)[];
 };
 export type NoteProposal = {
   topic: string;
@@ -44,9 +68,15 @@ export type NoteProposal = {
   replaces?: string;
   promotes?: string;
   reinforces?: string;
+  origin?: 'explicit' | 'inferred';
 };
 export type NoteAction =
   | { op: 'list' }
+  | { op: 'sources'; id: string; version: number }
+  | { op: 'add'; topic: string; text: string; kind: NoteKind }
   | { op: 'forget'; id: string; version: number }
-  | { op: 'edit'; id: string; version: number; text: string };
-export type NoteResult = { notes: TextNote[] };
+  | { op: 'edit'; id: string; version: number; text: string }
+  | { op: 'forbidNote'; id: string; version: number }
+  | { op: 'forbid'; topic: string }
+  | { op: 'allow'; id: string };
+export type NoteResult = { notes: TextNote[]; forbidden: ForbiddenTopic[]; sourceDetails?: NoteSourceDetail[] };

@@ -1997,6 +1997,8 @@ export function Conversation({
   onNewProject,
   renderExtra,
   renderReference,
+  renderCompanionReference,
+  companionTimeline,
   renderMention,
   renderRelated,
   reportReceipts,
@@ -2029,6 +2031,8 @@ export function Conversation({
   onOpenUrl: (url: string) => void;
   onNewProject?: () => void;
   renderExtra?: (message: Message) => ReactNode;
+  renderCompanionReference?: (ref: NonNullable<Message['companionRef']>) => ReactNode;
+  companionTimeline?: { messages: Message[]; render: (id: string) => ReactNode };
   renderRelated?: (message: Message) => ReactNode;
   renderMention?: (message: Message, part: string) => ReactNode;
   reportReceipts?: ReadonlyMap<string, ReceiptCard[]>;
@@ -2054,6 +2058,7 @@ export function Conversation({
   const [unread, setUnread] = useState(0);
   const [longAnswer, setLongAnswer] = useState(false);
   const [currentTurn, setCurrentTurn] = useState(-1);
+  const displayMessages = personalMainChat && companionTimeline ? companionTimeline.messages : view.messages;
   const newest = view.messages.at(-1);
   const lastUser = view.messages.findLast((message) => message.role === 'user');
   const submitting =
@@ -2111,10 +2116,10 @@ export function Conversation({
       ? lastUser
       : undefined;
   const awaitingRetry = !!session.quota || isBusy(view);
-  const groups = useMemo(() => timeline(view.messages, awaitingRetry).filter(group =>
+  const groups = useMemo(() => timeline(displayMessages, awaitingRetry).filter(group =>
     !(group.kind === 'message' && group.message.role === 'assistant' && reportReceipts &&
       group.message.personalDelivery?.id === group.message.id && !reportReceipts.has(group.message.id))),
-  [view.messages, awaitingRetry, reportReceipts]);
+  [displayMessages, awaitingRetry, reportReceipts]);
   const replies = useMemo(() => groups.flatMap(group =>
     group.kind === 'message' && group.message.role === 'assistant' ? [group.message] : []), [groups]);
   const cardLinks = useMemo(() => cardReplies(view.messages), [view.messages]);
@@ -2260,7 +2265,7 @@ export function Conversation({
       outer.removeEventListener('pi-quote-located', navigate);
       resize.disconnect();
     };
-  }, [session.id, !!view.messages.length, !!view.delta, session.status]);
+  }, [session.id, !!displayMessages.length, !!view.delta, session.status]);
   function jumpTo(outer: HTMLDivElement, node?: Element) {
     outer.scrollTop = node
       ? outer.scrollTop + node.getBoundingClientRect().top - outer.getBoundingClientRect().top - 14
@@ -2279,7 +2284,7 @@ export function Conversation({
     }
     if (!outer || !personalMainChat || reportJump.owner !== session.id || lastReportJump.current === reportJump) return;
     const { id } = reportJump;
-    const message = view.messages.find((m) => m.id === id &&
+    const message = displayMessages.find((m) => m.id === id &&
       ((reportJump.textOnly && m.role !== 'tool' && !m.running && !m.error) ||
         m.personalDelivery?.id === id || m.localDeliveryReport?.id === id || (m.role === 'assistant' && reportReceipts?.has(id))));
     const node = message && outer.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]');
@@ -2298,7 +2303,7 @@ export function Conversation({
       { outline: '2px solid #2988e3', outlineOffset: '4px', offset: 0.75 },
       { outline: '2px solid transparent', outlineOffset: '4px' },
     ], { duration: 2200 });
-  }, [reportJump, personalMainChat, view.session.id, view.messages, reportReceipts, onReportMissing]);
+  }, [reportJump, personalMainChat, view.session.id, displayMessages, reportReceipts, onReportMissing]);
   function jumpToQuestion(id: string) {
     const outer = scroll.current;
     const node = outer?.querySelector('#msg-' + CSS.escape(id));
@@ -2311,7 +2316,7 @@ export function Conversation({
   const compaction = personalMainChat && view.compaction?.reason !== 'manual' ? undefined : view.compaction;
   const showQuota = !!session.quota && (personalMainChat || !view.hidePersonalActivity);
   const showSessionError = !stoppedChat(view) && conversationNotice(view, !!personalMainChat, reportReceipts);
-  const empty = !view.messages.length && !view.delta && !isBusy(view) && !compaction && !showQuota && !showSessionError;
+  const empty = !displayMessages.length && !view.delta && !isBusy(view) && !compaction && !showQuota && !showSessionError;
   return (
     <DeliverySession.Provider value={{
       onTrace,
@@ -2386,7 +2391,10 @@ export function Conversation({
             </div>
           ) : (
             <div className="pi-message-column" ref={column}>
-              {foldReplies(view, groups.map((group) =>
+              {foldReplies(view, groups.map((group) => {
+                const companion = personalMainChat && group.kind === 'message' && companionTimeline?.render(group.message.id);
+                if (companion && group.kind === 'message') return <Fragment key={group.message.id}>{companion}</Fragment>;
+                return (
                 group.kind === 'tools' ? (
                   <ToolTrace
                     cardAnswers={cardLinks.byTool}
@@ -2419,7 +2427,8 @@ export function Conversation({
                       renderMention={renderMention}
                       allowSideFork={allowSideFork}
                       reference={
-                        group.message.taskReference && renderReference?.(group.message.taskReference)
+                        group.message.companionRef ? renderCompanionReference?.(group.message.companionRef) :
+                          group.message.taskReference && renderReference?.(group.message.taskReference)
                       }
                       message={personalMainChat
                         ? personalReportMessage(group.message, reportReceipts?.get(group.message.id))
@@ -2467,8 +2476,9 @@ export function Conversation({
                       <AdvisorNotes reviews={view.reviews?.[group.message.id]} />
                     )}
                   </Fragment>
-                ),
-              ))}
+                )
+                );
+              }))}
               {compaction && <CompactionCard compaction={compaction} />}
               {submitting && (
                 <article className="pi-message pi-message-user pi-submitting" aria-label="正在发送的消息">

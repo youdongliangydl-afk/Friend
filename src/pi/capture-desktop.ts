@@ -45,6 +45,7 @@ export function registerCaptures(
   host: PiHost,
   userSession: (id: string) => string,
   project: (id: string) => WorkspaceFiles,
+  overlayDraftFiles?: (owner: string) => readonly string[],
 ) {
   function ready(id: string) {
     if (host.catalog.get(userSession(id)).archived) throw Error('请先恢复会话。');
@@ -125,6 +126,13 @@ export function registerCaptures(
     );
     const allowed = Object.fromEntries(Object.entries(clean).filter(([id]) => visible(id)));
     const result = cache.sync(draftAttachments.verify(allowed));
+    if (overlayDraftFiles) {
+      for (const session of host.catalog.sessions.values()) {
+        if (session.kind !== 'assistant' || session.archived) continue;
+        const paths = overlayDraftFiles(session.id);
+        if (paths.length) clean[session.id] = [...(clean[session.id] ?? []), ...paths];
+      }
+    }
     // A consumed/removed draft must not leave a reusable external-file authorization behind.
     draftAttachments.retain(clean);
     return result;

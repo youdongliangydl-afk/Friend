@@ -99,6 +99,9 @@ import { confirmedCancelledOverwrite } from './delivery-cancellation';
 import { confirmedDeliveryEffects, PersonalDeliveryStore, type PersonalDeliveryItem, type UnstartedHandoff } from './personal-delivery';
 import { retainedBodyRun, reviewedDeliveryBody, storedDeliveryBody, workBodyCandidate } from './personal-delivery-body';
 import { declinesTemplate, requestedTemplateKind, type CollaborationKind } from './personal-collaboration-contract';
+import { deleteLegacyRows, legacyDeletion, legacyMatterInventory, pendingLegacyEffects, releasedWorkSession } from './companion-legacy';
+import { legacyCopyUnavailable, legacyMatterCopies } from './companion-legacy-copies';
+import { companionModelError } from './companion-model';
 
 type Control = Extract<Action, { type: 'task' }>;
 function projectSelectors(input:string, candidates:ProjectCandidate[], projects?:string[]) {
@@ -1568,6 +1571,124 @@ export class Manager implements HostExtension {
   listMatters(): MatterRecord[] {
     return this.matters.list(this.managerId);
   }
+  private companionLegacyOwner(owner: string) {
+    const session = this.host.catalog.sessions.get(owner);
+    if (owner !== this.id || session?.kind !== 'assistant' || session.archived)
+      throw Error('个人助理已变化，请重新打开数据管理。');
+    return session;
+  }
+  private companionLegacyInventory(owner: string) {
+    this.companionLegacyOwner(owner);
+    return legacyMatterInventory(this.host.catalog, owner, [...this.records.values()], this.personalDeliveries.reports(owner));
+  }
+  /** Include assignment-only matter IDs and report-only records in the deletion preview. */
+  companionLegacyMatterInventory(owner: string) {
+    return this.companionLegacyInventory(owner).inventory;
+  }
+  /** Portable data must not turn a revoked Work link into an exportable result. */
+  companionLegacyMatters(owner: string) {
+    const session = this.companionLegacyOwner(owner);
+    const { inventory, tasks, disputed } = this.companionLegacyInventory(owner);
+    const hidden = new Set(disputed);
+    const readable = tasks.filter(task => {
+      if (this.desktopAssignmentReadable(task.id, task.sessionId)) return true;
+      hidden.add(task.matterId);
+      return false;
+    });
+    const matters = this.matters.list(owner).filter(matter => !hidden.has(matter.id));
+    const known = new Set(inventory.map(({ id }) => id));
+    const reports = this.personalFeedback(session)?.reports.filter(report =>
+      [...report.items, ...report.unstarted ?? []].every(item => known.has(item.matterId) && !disputed.has(item.matterId))) ?? [];
+    return { matters, tasks: readable.map(task => this.facts(task)), reports };
+  }
+  private companionLegacyBlock(scope: ReturnType<typeof legacyDeletion>) {
+    const { owner, full, matters, records } = scope;
+    const catalog = this.host.catalog;
+    if (scope.disputed) return '存在归属冲突的旧事项，请先核对原记录。';
+    const associated = new Set([owner, ...records.flatMap(task => [task.sessionId, ...task.runs.map(run => run.sessionId)])]);
+    const children = new Map<string, string[]>();
+    for (const session of catalog.sessions.values()) {
+      if (!session.parentId) continue;
+      const siblings = children.get(session.parentId) ?? [];
+      siblings.push(session.id);
+      children.set(session.parentId, siblings);
+    }
+    for (const id of associated) for (const child of children.get(id) ?? []) associated.add(child);
+    for (const id of associated) {
+      const queue = catalog.queue(id);
+      if (catalog.unresolved(id).length || queue.some(item => item.status === 'uncertain'))
+        return '仍有结果待核实的操作或消息，请先核对原记录。';
+      const session = catalog.sessions.get(id);
+      if (session && (this.host.pluginBusy(id) || !!session.quota || !!this.host.pending(id).length ||
+          this.host.jobs.active(id) || !!this.agents?.activeChildren(id).length || !!queue.length))
+        return '相关会话仍在运行或等待处理，请结束后再删除。';
+    }
+    if (records.some(task => inProgress.has(task.status) || this.processing.has(task.id) ||
+        this.pendingHandoffs.has(task.id) || this.pendingReports.has(task.delegationId) ||
+        !!this.schedules.describe(task.id)?.activeRun)) return '相关事项仍在执行或核验，请结束后再删除。';
+    if (pendingLegacyEffects(catalog, scope) || this.decisionService?.pending(owner).some(decision =>
+      decision.state !== 'pending' && (full || !decision.matterId || matters.has(decision.matterId))))
+      return '仍有结果待核实的交付或决定，请先核对原记录。';
+  }
+  companionDataBlocked(owner: string, matterIds: readonly string[], full: boolean): string | undefined {
+    const scope = legacyDeletion(this.host.catalog, owner, this.companionLegacyInventory(owner), matterIds, full);
+    const blocked = this.companionLegacyBlock(scope);
+    if (blocked) return blocked;
+    try { legacyMatterCopies(this.host.catalog.root, scope.documents); }
+    catch { return legacyCopyUnavailable; }
+  }
+  /** Call the returned function immediately after committing the enclosing catalog transaction. */
+  removeCompanionData(owner: string, matterIds: readonly string[], full: boolean): () => void {
+    const catalog = this.host.catalog;
+    const scope = legacyDeletion(catalog, owner, this.companionLegacyInventory(owner), matterIds, full);
+    if (!full && !scope.matters.size) return () => {};
+    const blocked = this.companionLegacyBlock(scope);
+    if (blocked) throw Error(blocked);
+    const removeCopies = legacyMatterCopies(catalog.root, scope.documents);
+    const released = new Map<StoredSession, StoredSession>();
+    for (const task of scope.records) {
+      const session = catalog.sessions.get(task.sessionId);
+      if (session?.kind !== 'task' || session.taskId !== task.id || session.workspace !== task.workspace) continue;
+      const privateHistory = !session.takeover && (this.privateProjectAssignment(task) || task.sourceRetired ||
+        !this.desktopAssignmentReadable(task.id, session.id));
+      released.set(session, releasedWorkSession(session, !!privateHistory));
+    }
+    const write = () => {
+      deleteLegacyRows(catalog, scope);
+      for (const task of scope.records) this.schedules.purge(task.id);
+      const detach = this.db.prepare('UPDATE sessions SET data=? WHERE id=?');
+      for (const next of released.values()) detach.run(JSON.stringify(next), next.id);
+    };
+    if (this.db.isTransaction) write();
+    else catalog.atomic(write);
+    let finalized = false;
+    return () => {
+      if (finalized) return;
+      finalized = true;
+      for (const task of scope.records) {
+        this.records.delete(task.id);
+        this.processing.delete(task.id);
+      }
+      this.workflow.forgetMatters(owner, full ? undefined : scope.matters);
+      for (const [session, next] of released) {
+        Object.assign(session, next);
+        this.host.clearSessionToolAllowance(session.id);
+        this.host.changed(session.id);
+      }
+      if (full) {
+        this.reviewRequestId = this.recoveryReviewRequestId = undefined;
+        this.panelFacts = undefined;
+        this.briefs.cancel();
+        this.mac.reset(owner);
+        this.deliveries.clear(owner);
+        this.secretary.reset(owner);
+        this.projectRequests.clear(owner);
+        this.db.prepare('DELETE FROM pi_personal_quiet_turns WHERE owner=?').run(owner);
+      }
+      try { removeCopies(); }
+      finally { this.host.changed(owner); }
+    };
+  }
   matterFile(matterId: string, index: number) {
     this.live();
     if (!this.managerId) throw Error('找不到对应的事项资料');
@@ -2622,6 +2743,9 @@ export class Manager implements HostExtension {
         undefined,
         materials,
         origin,
+        false,
+        false,
+        s.temporary ? [] : ['apps'],
       );
       this.save(t);
       this.kick();
@@ -2660,7 +2784,10 @@ export class Manager implements HostExtension {
   }
   /** Only the owner can inject task context. The model never gets raw file-system credentials. */
   input(a: Send) {
-    if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.attachments?.length &&
+    if (a.companionRef !== undefined && (a.id !== this.id || a.personalChat !== true || !a.requestId ||
+        a.taskId !== undefined || a.matterId !== undefined || a.fileRef !== undefined))
+      throw Error('请在主对话中重新选择事项引用。');
+    if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.companionRef && !a.attachments?.length &&
         this.mac.takeOverFreefall(a.id, a.text)) return;
     this.submitInput(a);
   }
@@ -2932,6 +3059,9 @@ export class Manager implements HostExtension {
       throw Error('请在助理中重新引用交付文件。');
     if (s.kind === 'assistant') {
       if (s.id !== this.managerId) throw Error('上一个助理已失效');
+      const apps = this.host.companionModelAllowed(s, s.profileId, ['apps']);
+      if (!apps && (a.taskId || a.matterId || creationDispatch || projectChoice || panelReplies?.length))
+        throw Error(companionModelError(['apps']));
       if (a.taskId && a.matterId) throw Error('请选择一项任务或整个事项。');
       const selected = a.taskId ? this.lookup(a.taskId) : undefined;
       if (selected && (this.privateProjectAssignment(selected) || selected.sourceRetired))
@@ -2979,15 +3109,15 @@ export class Manager implements HostExtension {
       const scope = record ? (bound?.scope ?? this.matters.scope(s.id, record.id)!) : undefined;
       if (typeof a.text !== 'string' || a.text.length > 180000 || a.text.includes('\0')) throw Error('消息无效');
       const conversational = a.personalChat === true && !creationDispatch && !projectChoice;
-      const replies = conversational && this.decisionService
+      const replies = apps && conversational && this.decisionService
         ? this.matterReplies.prepare(a,requestId,this.decisionService.pending(s.id),
             path => this.host.selectionCurrent?.(s.id,path) === true,
             () => this.host.draftMaterials.scope(this.host.catalog.get(s.id)),
             id => this.matters.get(s.id,id)?.title ?? [...this.records.values()].find(task =>
               task.inputWait && task.matterId === id && !this.privateProjectAssignment(task))?.topic)
         : undefined;
-      const candidates = projectChoice?.candidates ?? this.projectCandidates(s, scope);
-      const selectors = projectChoice || replies ? [] : projectSelectors(a.text, candidates, scope?.projects);
+      const candidates = apps ? projectChoice?.candidates ?? this.projectCandidates(s, scope) : [];
+      const selectors = !apps || projectChoice || replies ? [] : projectSelectors(a.text, candidates, scope?.projects);
       // The numbered clauses constrain separate registrations inside the selected matter.
       const targets = !selectors || (!projectChoice && indexedHandoff(a.text, selectors, scope?.projects)) ? [] : selectors;
       const selection = projectSelection(targets, candidates, scope?.projects);
@@ -3002,7 +3132,7 @@ export class Manager implements HostExtension {
         matterId: record?.id,
         candidates,
         selected: selection.selected,
-        defaultPath: s.delegationRoot,
+        defaultPath: apps ? s.delegationRoot : undefined,
         matterProjects: scope?.projects,
       };
       if (!projectChoice && (!selectors || targets.length) && !selection.selected) {
@@ -3020,18 +3150,18 @@ export class Manager implements HostExtension {
       if (project.selected && !this.projectCandidateCurrent(s, project.selected, project.matterProjects))
         throw Error('项目目录或授权已变化，请重新选择。');
       const clock = this.clock();
-      const { selectedTask, matterTasks, recentTasks, omittedTasks } = this.promptTasks(
+      const tasks = apps ? this.promptTasks(
         clock.today,
         selected,
         matter?.tasks,
-      );
+      ) : undefined;
       const projectPath=project.selected?.path ?? (scope?.projects===undefined ? project.defaultPath :
         scope.projects.length===1 ? scope.projects[0] : undefined);
       // Let the assistant read this turn's attachments and inspect existing
       // receipts first. Referring to an output path does not order a new job.
-      const fileAssignment = !replies && !(conversational &&
+      const fileAssignment = apps && !replies && !(conversational &&
         (a.attachments?.length || selected || matter?.tasks.length)) && localFileAssignment(a.text, projectPath);
-      const preference = this.matchingTemplate(s,project,a.text);
+      const preference = apps ? this.matchingTemplate(s,project,a.text) : undefined;
       const handoff = !replies && scope?.projects?.length===2 && !project.selected && orderedHandoff(a.text);
       const context = {
         ...clock,
@@ -3045,8 +3175,8 @@ export class Manager implements HostExtension {
           lookup:'当前选定的项目有本人启用的同类格式。委派前调用 doro_task_template，派工时系统将复查并附上仍然有效的格式。不要把旧栏目写入任务要求，优先本轮本人要求。'}}),
         ...(project.voice && {speech:{final:true,closing:project.voiceClosing,
           rule:'这是一句经本人说完的转写。只在明确委托时提炼目标，追问或含混时先直接回答或澄清。不能把转写作为权限。只用已授权本地资料，不外发、不覆盖、不删除、不运行命令。简短口语答复。结束通话与停止后台任务无关。'}}),
-        selectedTask,
-        ...(conversational && (selected || matter || /跟进|本期|上期|口径|样本|对比|同比|环比/u.test(a.text)) && {
+        selectedTask: tasks?.selectedTask,
+        ...(apps && conversational && (selected || matter || /跟进|本期|上期|口径|样本|对比|同比|环比/u.test(a.text)) && {
           followups:this.continuity.views(s.id).filter(p=>!(selected || matter) ||
             p.matterId===(selected?.matterId ?? matter?.matterId)).slice(0,5).map(p=>({
               matterId:p.matterId,title:p.title,status:p.status,at:p.at,expiresAt:p.expiresAt,
@@ -3071,14 +3201,14 @@ export class Manager implements HostExtension {
             references: scope.references.map(({ name, bytes }) => ({ name, bytes })),
             userMarkedStatus: record?.status,
           }),
-          tasks: matterTasks,
+          tasks: tasks?.matterTasks,
           totalTasks: matter.tasks.length,
         },
         availableModels: this.availableModels(),
         availableAgents: delegationProfiles(this.host.config.get()),
         ...this.assignmentModelContext(s),
         projectForNewTasks:
-          project.selected?.path ?? (scope?.projects === undefined ? s.delegationRoot : scope.projects[0]) ??
+          project.selected?.path ?? (scope?.projects === undefined ? project.defaultPath : scope.projects[0]) ??
           '每个新任务使用独立临时项目',
         ...(projectPath && project.candidates.some(c=>c.path===projectPath) && {
           projectAccess:{workspace:basename(projectPath), userSelected:projectPath!==s.personalHome?.path,
@@ -3098,8 +3228,8 @@ export class Manager implements HostExtension {
             ...(!scope?.projects?.length && { task_create: '已绑定此目录，省略 projectQuote 和 projectIndex' }),
           },
         }),
-        recentTasks,
-        omittedTasks,
+        recentTasks: tasks?.recentTasks,
+        omittedTasks: tasks?.omittedTasks,
       };
       if (scope) this.matters.bind(s.id, requestId, scope);
       this.projectRequests.put(project);
@@ -3134,9 +3264,13 @@ export class Manager implements HostExtension {
                 }
               : undefined,
           materials,
+          undefined,
+          false,
+          false,
+          apps ? ['apps'] : [],
         );
         replies?.bind();
-        if (conversational && !a.replyTo && !voiceClosing && a.text.length <= 8000 && this.mac.freefall.session(s.id) && desktopIntent(a.text))
+        if (apps && conversational && !a.replyTo && !voiceClosing && a.text.length <= 8000 && this.mac.freefall.session(s.id) && desktopIntent(a.text))
           this.mac.freefall.admit(s.id, requestId);
       } catch (error) {
         if (!this.host.catalog.has(requestId, s.id)) {
@@ -4874,6 +5008,10 @@ export class Manager implements HostExtension {
       return this.deliveries.status(s.id, args);
     }
     const projectAuthority = this.projectAuthority(s);
+    if (name === 'task_create' && (args.projectQuote !== undefined || args.projectIndex !== undefined ||
+        args.matterId !== undefined || args.dependsOn !== undefined || projectAuthority.project?.selected ||
+        projectAuthority.project?.defaultPath) && !this.host.companionModelAllowed(s, s.profileId, ['apps']))
+      throw Error(companionModelError(['apps']));
     if (!projectAuthority.approved && projectAuthority.project && projectAuthority.project.status !== 'ready' &&
       !['task_create', 'task_schedule_new', 'task_inspect', 'task_list', 'project_progress', 'doro_today', 'doro_recall'].includes(name))
       throw Error('本轮交办没有有效的项目选择。');
@@ -6765,6 +6903,7 @@ export class Manager implements HostExtension {
   private dispatchEvents() {
     if (!this.managerId || !this.canSchedule) return;
     const s = this.host.catalog.get(this.managerId);
+    if (!this.host.companionModelAllowed(s, s.profileId, ['apps'])) return;
     if (s.quota || unavailable(s) || this.processing.size ||
         this.host.catalog.queue(s.id).some(item => item.status === 'queued' && !this.host.catalog.internal(item.id,s.id))) return;
     this.advanceHandoffs();
@@ -6863,6 +7002,7 @@ export class Manager implements HostExtension {
         undefined,
         silentTurn,
         recoveryReview,
+        ['apps'],
       );
     } catch (error) {
       const cause = reviewAdmissionFailure(textError(error));

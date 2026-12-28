@@ -69,3 +69,26 @@
 .personalization-actions {
   justify-content: flex-end;
 }
+
+.personalization-memory-link {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--pref-group-surface);
+}
+
+.personalization-memory-link h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.personalization-memory-link p {
+  margin: 4px 0 0;
+  color: var(--pi-secondary);
+  font-size: 13px;
+}

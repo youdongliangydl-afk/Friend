@@ -31,6 +31,9 @@ import { Appearance } from './Appearance';
 import { Personalization } from './Personalization';
 import { ShortcutSettings } from './ShortcutSettings';
 import { bindingLabel, effectiveBindings, shortcutActions } from '../shortcuts';
+import type { CompanionProps } from '../companion-contract';
+import { CompanionSettings, companionSettingsSections } from './CompanionSettings';
+import { CompanionUnavailable } from './CompanionShell';
 
 type Props = {
   capabilities?: import('../capability-types').CapabilitySummary[];
@@ -46,8 +49,14 @@ type Props = {
   act: typeof window.friendPi.act;
   onClose: () => void;
   target?: SettingsTarget;
+  companion?: CompanionProps;
+  companionAvailable?: boolean;
+  companionError?: string;
+  onCompanionRetry?: () => void;
+  modelRequest?: string;
 };
 export const sections = [
+  ...companionSettingsSections,
   ['偏好', '通用', 'settings'],
   ['偏好', '实验室', 'settings'],
   ['偏好', '顾问', 'plan'],
@@ -77,6 +86,15 @@ const RECENT_LIMIT = 8;
 const HISTORY_LIMIT = 60;
 
 export const searchableFields: SearchResult[] = [
+  { section: '主动工作', label: '模型与资源', terms: '主动服务 推荐节奏 节制 均衡 积极 额度 token 预算' },
+  { section: '主动偏好', label: '重点和不推荐', terms: '关注 排除 停止推荐' },
+  { section: '主动提醒', label: '免打扰', terms: '通知 重要 紧急 已读' },
+  { section: '应用与服务', label: '服务授权', terms: '飞书 本地文件 浏览器 系统日历 电子邮件 Work' },
+  { section: '电脑感知', label: '应用与视觉权限', terms: '窗口 屏幕 允许 禁止 暂停 选区' },
+  { section: '电脑感知', label: '感知记录', anchor: '感知记录', terms: '历史 来源' },
+  { section: '外部模型', label: '模型与数据', terms: '使用范围 授权 对话与附件 记忆与画像 应用信息' },
+  { section: '数据管理', label: '数据导出与迁移', terms: '导出 删除 清空 备份 恢复' },
+  { section: '快捷键与后台', label: '全局唤起', terms: '悬浮窗 菜单栏 登录开机 自启动' },
   {
     section: '存储空间',
     label: '存储详情',
@@ -257,6 +275,11 @@ export function SettingsPanel({
   onOpenPersonal,
   onStartAgent,
   onOpenCapabilitySession,
+  companion,
+  companionAvailable,
+  companionError,
+  onCompanionRetry,
+  modelRequest,
 }: Props) {
   const [localTools, setLocalTools] = useState(
     typeof target === 'object' && target.section === '助理工具' && macAnchor(target.anchor),
@@ -277,6 +300,9 @@ export function SettingsPanel({
               ? '输入与快捷键'
               : '通用',
   );
+  const companionSection = companionSettingsSections.find(([, name]) => name === section)?.[1];
+  const navSections = companionAvailable ? sections : sections.filter(([, name]) =>
+    !companionSettingsSections.some(([, companionName]) => name === companionName));
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);
@@ -594,14 +620,14 @@ export function SettingsPanel({
   const results: SearchResult[] = normalizedQuery
     ? [
         ...itemResults.filter((item) => matches(item.label + ' ' + (item.terms ?? ''))),
-        ...sections.filter(([, name]) => matches(name)).map(([, name]) => ({ section: name, label: name })),
+        ...navSections.filter(([, name]) => matches(name)).map(([, name]) => ({ section: name, label: name })),
       ]
     : [];
   const showingRecent = !normalizedQuery && searchFocused && recentOpen && recent.length > 0;
   const orderedResults = normalizedQuery
-    ? sections.flatMap(([, name]) => results.filter((result) => result.section === name))
+    ? navSections.flatMap(([, name]) => results.filter((result) => result.section === name))
     : showingRecent
-      ? recent
+      ? recent.filter(item => navSections.some(([, name]) => name === item.section))
       : [];
 
   function selectResult(result: SearchResult) {
@@ -862,9 +888,9 @@ export function SettingsPanel({
         ) : null}
         {!normalizedQuery && (
           <div className="pref-items settings-navigation-rows" ref={navItems}>
-            {sections.map(([group, name, icon], i) => (
+            {navSections.map(([group, name, icon], i) => (
               <div key={name}>
-                {group !== sections[i - 1]?.[0] && <div className="pref-group">{group}</div>}
+                {group !== navSections[i - 1]?.[0] && <div className="pref-group">{group}</div>}
                 <button aria-current={name === section ? 'page' : undefined} onClick={() => navigate(name)}>
                   <Icon name={icon} size={16} />
                   {name}
@@ -875,11 +901,18 @@ export function SettingsPanel({
         )}
       </nav>
       <main className="pi-settings-panel" aria-label="设置" data-section={section}>
-        <header className="pref-top">
+        {!companionSection && <header className="pref-top">
           {section !== '输入与快捷键' && <h1>{section}</h1>}
-        </header>
+        </header>}
         <div className="pref-scroll" ref={main}>
           <div className="pref-center">
+            {companionSection && (companion ? <>
+              <CompanionSettings {...companion} section={companionSection} modelRequest={modelRequest}
+                searchAnchor={destination?.anchor} />
+              {companionSection === '电脑感知' && owner && <div className="companion-legacy-settings">
+                <button type="button" className="pi-button" onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac 代办设置</button>
+              </div>}
+            </> : <CompanionUnavailable error={companionError} retry={() => onCompanionRetry?.()} />)}
             {notice && (
               <p
                 role={notice.error ? 'alert' : 'status'}

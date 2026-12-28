@@ -283,6 +283,7 @@ export class DeliveryWorkflow {
     for (const row of this.journal.current()) if (row.hold) this.publish(row);
   }
   clear(owner: string) { this.journal.clear(owner); }
+  forgetMatters(owner: string, matters?: ReadonlySet<string>) { this.journal.forget(owner, matters); }
   discardRollback(id: string) { this.journal.discardRollback(id); }
   row(t: Assignment) {
     const row = this.journal.get(t.deliveryId);

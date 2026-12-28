@@ -10,10 +10,9 @@ import { type Act } from './Conversation';
 import { groupTasksByMatter } from './assistant-desk';
 import {
   isUserOwnedTakeover,
-  personalEntryLabels,
-  type PersonalPage,
   type ProductMode,
 } from './product-workspace-mode';
+import { personalPages, type PersonalDestination } from './useCompanion';
 import { SidebarMenu } from './SidebarMenu';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { useSidebarOrganizer } from './SidebarOrganizer';
@@ -61,15 +60,11 @@ type Props = {
   select: (id: string) => void;
   onNew: (workspace?: string, choose?: boolean) => void;
   mode: ProductMode;
-  personalPage: PersonalPage;
+  personalPage: PersonalDestination;
   modeSwitch?: ReactNode;
-  onMainChat: () => void;
-  onTaskBoard: () => void;
+  onPersonalPage: (page: PersonalDestination) => void;
+  unreadCompanionAlerts: number;
   assistantWork?: AssistantWorkController;
-  onPersonalHistory?: () => void;
-  viewingHistory?: boolean;
-  onPersonalFiles?: () => void;
-  viewingFiles?: boolean;
   onResources: () => void;
   onStartAgent: (id: string) => void;
   onSchedules: () => void;
@@ -96,13 +91,9 @@ export function WorkspaceSidebar({
   mode,
   personalPage,
   modeSwitch,
-  onMainChat,
-  onTaskBoard,
+  onPersonalPage,
+  unreadCompanionAlerts,
   assistantWork,
-  onPersonalHistory,
-  viewingHistory,
-  onPersonalFiles,
-  viewingFiles,
   onResources,
   onStartAgent,
   onSchedules,
@@ -1221,7 +1212,6 @@ export function WorkspaceSidebar({
       </div>
     );
   }
-  // Personal replaces the project list with chat, tasks and the delivery index.
   if (mode === 'personal')
     return (
       <aside className="pi-sidebar pi-personal-sidebar" aria-label="个人助理导航">
@@ -1236,8 +1226,8 @@ export function WorkspaceSidebar({
           </button>
           <button
             className="pi-icon-button"
-            aria-label="搜索事项"
-            title={hint('搜索事项', 'search')}
+            aria-label="搜索主对话"
+            title={hint('搜索主对话', 'search')}
             onClick={onSearch}
           >
             <Icon name="search" size={16} />
@@ -1246,35 +1236,19 @@ export function WorkspaceSidebar({
         <div className="pa-brand"><FriendMark size={30} />Friend</div>
         {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
         <div className="pi-sidebar-main">
-          <div className="pa-workspace-label">工作空间</div>
-          <button
-            className="pi-nav-button pi-personal-entry"
-            aria-label={personalEntryLabels.chat}
-            aria-current={personalPage === 'chat' && !viewingFiles && !viewingHistory}
-            onClick={onMainChat}
-          >
-            <Icon name="chat" size={16} />
-            <span className="pi-label">{personalEntryLabels.chat}</span>
-          </button>
-          <button
-            className="pi-nav-button pi-personal-entry"
-            aria-label="我的事项"
-            aria-current={personalPage === 'board'}
-            onClick={onTaskBoard}
-          >
-            <Icon name="plan" size={16} />
-            <span className="pi-label">我的事项</span>
-          </button>
-          {onPersonalFiles && <button type="button" className="pi-nav-button pi-personal-entry" aria-label="交付文件"
-            aria-current={viewingFiles} onClick={onPersonalFiles}>
-            <Icon name="folder" size={16} /><span className="pi-label">交付文件</span>
-          </button>}
-          {onPersonalHistory && (
-            <button type="button" className="pi-nav-button pi-personal-entry" aria-label="历史汇报"
-              aria-current={viewingHistory} onClick={onPersonalHistory}>
-              <Icon name="history" size={16} /><span className="pi-label">历史汇报</span>
+          <div className="pa-workspace-label">个人助理</div>
+          {personalPages.map(({ id, label, icon }) => (
+            <button key={id} type="button" className="pi-nav-button pi-personal-entry"
+              aria-label={label} aria-current={personalPage === id}
+              aria-description={id === 'chat' && unreadCompanionAlerts ? `${unreadCompanionAlerts} 条未读提醒` : undefined}
+              onClick={() => onPersonalPage(id)}>
+              <Icon name={icon} size={16} />
+              <span className="pi-label">{label}</span>
+              {id === 'chat' && unreadCompanionAlerts > 0 && <span className="companion-nav-unread" aria-hidden="true">
+                {unreadCompanionAlerts}
+              </span>}
             </button>
-          )}
+          ))}
         </div>
         {notice && (
           <div className="pi-sidebar-notice" role="alert">

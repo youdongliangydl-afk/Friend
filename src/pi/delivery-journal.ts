@@ -294,6 +294,10 @@ export class DeliveryJournal {
     this.db.prepare(`DELETE FROM pi_delivery_commands WHERE delivery_id IN
       (SELECT delivery_id FROM pi_delivery_revisions WHERE owner=?)`).run(owner);
     this.db.prepare('DELETE FROM pi_delivery_revisions WHERE owner=?').run(owner);
-    for (const [key, row] of this.latest) if (row.owner === owner) this.latest.delete(key);
+    this.forget(owner);
+  }
+  forget(owner: string, matters?: ReadonlySet<string>) {
+    for (const [key, row] of this.latest)
+      if (row.owner === owner && (!matters || matters.has(row.matter))) this.latest.delete(key);
   }
 }

@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import type { StoredSession } from '../src/pi/catalog';
+import { dataKinds, type DataCommand } from '../src/pi/companion-contract';
+import { CompanionDataService, type CompanionDataOptions } from '../src/pi/companion-data';
+import { CompanionGoals } from '../src/pi/companion-goals';
+import { Preparations } from '../src/pi/companion-preparations';
+import { PiHost } from '../src/pi/host';
+import { Manager, type Assignment } from '../src/pi/manager';
+import { PiSchedule } from '../src/pi/schedule';
+import type { Settings } from '../src/pi/shared';
+
+const settings: Settings = {
+  profiles: [], defaultMode: 'steer', permission: 'ask',
+  webProvider: 'duckduckgo', webConfigured: true,
+};
+const sampleKey = 'fixture-credential-to-be-redacted';
+const baseAt = Date.parse('2026-06-12T12:00:00Z');
+const all = () => [...dataKinds];
+
+function fixture(t: TestContext, name: string, legacy = false) {
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-companion-data-')));
+  const root = join(base, 'app');
+  const host = new PiHost(root, '', {
+    get: () => settings, model: () => { throw Error('No model should run'); },
+    web: () => ({provider: 'duckduckgo', apiKey: sampleKey}),
+  }, () => {});
+  const db = host.catalog.db;
+  const owner = host.catalog.get(host.create({kind:'assistant'}).id);
+  const workspace = join(base, name);
+  mkdirSync(workspace);
+  const original = join(workspace, 'original.txt');
+  writeFileSync(original, 'Original Work file');
+  const taskId = randomUUID();
+  const matterId = randomUUID();
+  const work = host.catalog.get(host.create({workspace, ...(legacy && {kind:'task', taskId})}).id);
+  if (legacy) {
+    db.exec('CREATE TABLE assignments(id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT');
+    const record: Assignment = {
+      id: taskId, sessionId: work.id, matterId, delegationId: randomUUID(), topic: '旧事项',
+      title: '旧分工', goal: '旧目标', workspace, status: 'done', summary: '已交付内容',
+      created: baseAt, updated: baseAt + 2, takeover: false, files: [],
+      revisions: 0, authority: 0,
+      runs: [{id: randomUUID(), at: baseAt + 1, status: 'done', summary: '历史执行', sessionId: work.id}],
+    };
+    db.prepare('INSERT INTO assignments VALUES(?,?)').run(taskId, JSON.stringify(record));
+  }
+  const manager = new Manager(host, new PiSchedule(db));
+  const goals = new CompanionGoals(db, () => baseAt + 20);
+  const preparations = new Preparations(db, () => baseAt + 20);
+  let fileToOpen: string | undefined;
+  let fileToSave = join(base, name + '.json');
+  let clears = 0;
+  const options: CompanionDataOptions = {
+    now: () => baseAt + 1_000,
+    goals, preparations, afterClear: () => { clears++; },
+    files: {open: async () => fileToOpen, save: async () => fileToSave},
+    legacy: {
+      read: id => manager.companionLegacyMatters(id),
+      inventory: id => manager.companionLegacyMatterInventory(id),
+      blocked: (id, ids, full) => manager.companionDataBlocked(id, ids, full),
+      remove: (id, ids, full) => manager.removeCompanionData(id, ids, full),
+    },
+  };
+  const data = new CompanionDataService(host, options);
+  t.after(async () => {
+    manager.close();
+    await host.close();
+    rmSync(base, {recursive:true, force:true});
+  });
+  return {
+    host, root, base, manager, db, owner, original, matterId, work, goals, preparations, data,
+    clears: () => clears,
+    open: (path: string) => { fileToOpen = path; },
+    save: (path: string) => { fileToSave = path; },
+    path: () => fileToSave,
+    run: (cmd: Omit<DataCommand, 'op'>) => data.run(owner.id, {op:'data', ...cmd}),
+  };
+}
+
+function transcript(host: PiHost, session: StoredSession, texts: {id:string; at:number; role:'user'|'assistant'; text:string}[]) {
+  const dir = host.catalog.dir(session.id);
+  mkdirSync(dir, {recursive:true});
+  session.piSessionId = randomUUID();
+  session.file = join(dir, 'fixture_' + session.piSessionId + '.jsonl');
+  const header = {type:'session', version:3, id:session.piSessionId, timestamp:new Date(baseAt).toISOString(), cwd: session.workspace};
+  const entries = texts.map((item, index) => ({
+    id: item.id, parentId: texts[index - 1]?.id ?? null, timestamp: new Date(item.at).toISOString(),
+    type: 'message', message: {role:item.role, timestamp:item.at, content:[{type:'text', text:item.text}]},
+  }));
+  writeFileSync(session.file, [header, ...entries].map(item => JSON.stringify(item)).join('\n') + '\n');
+  host.catalog.save(session);
+  return session.file;
+}
+
+function note(host: PiHost, input: {id:string; topic:string; text:string; scopeId?:string}) {
+  const {id, topic, text, scopeId} = input;
+  return host.textMemory.apply({
+    id, topic, text, scope: scopeId ? 'session' : 'global', scopeId: scopeId ?? '*',
+    kind: 'preference', state: 'accepted', sourceAt: baseAt, evidence: [],
+  });
+}
+
+test('selective deletion is scoped to whole Personal turns and rechecks confirmation', async t => {
+  const f = fixture(t, 'selective');
+  const old = transcript(f.host, f.owner, [
+    {id:'a1', at:baseAt, role:'user', text:'original request'},
+    {id:'a2', at:baseAt + 1, role:'assistant', text:'answer to delete'},
+    {id:'b1', at:baseAt + 2, role:'user', text:'later request'},
+    {id:'b2', at:baseAt + 3, role:'assistant', text:'later answer'},
+  ]);
+  const workHistory = transcript(f.host, f.work, [{id:'w1', at:baseAt, role:'user', text:'Work conversation'}]);
+  const range = {kinds:['conversation'] as const, since:baseAt + 1, until:baseAt + 1};
+  const select = {...range, kinds:[...range.kinds]};
+  const preview = await f.run({action:'preview', ...select});
+  assert.equal(preview.dataPreview?.counts.conversation, 2);
+  assert.equal(existsSync(old), true);
+  assert.match(readFileSync(old, 'utf8'), /answer to delete/);
+  const ticket = preview.dataPreview?.ticket;
+  await assert.rejects(f.run({action:'delete', kinds:['memories'], ticket}), /确认信息已失效/);
+  await f.run({action:'delete', ...select, ticket});
+  assert.equal(existsSync(old), false);
+  const next = f.host.catalog.get(f.owner.id).file!;
+  assert.doesNotMatch(readFileSync(next, 'utf8'), /answer to delete|original request/);
+  assert.deepEqual(f.host.view(f.owner.id).messages.map(m => m.text), ['later request','later answer']);
+  assert.match(readFileSync(workHistory,'utf8'), /Work conversation/);
+  assert.equal(readFileSync(f.original, 'utf8'), 'Original Work file');
+  await assert.rejects(f.run({action:'delete', ...select, ticket}), /确认信息已失效/);
+
+  const memory = note(f.host, {id:'memory', topic:'旅行住宿偏好', text:'靠近公共交通'});
+  const stale = await f.run({action:'preview', kinds:['memories']});
+  f.host.textMemory.apply({...memory, text:'更靠近公共交通'});
+  await assert.rejects(f.run({action:'delete', kinds:['memories'], ticket:stale.dataPreview?.ticket}), /已有变化/);
+  assert.equal(f.host.textMemory.get(memory.id)?.text, '更靠近公共交通');
+});
+
+test('backup restores safe matter history, conversation and paused goals without overwriting Work', async t => {
+  const source = fixture(t, 'source', true);
+  assert.equal(source.manager.listMatters().length, 0);
+  assert.equal(source.manager.list().length, 1);
+  const goal = source.goals.act(source.owner.id, {op:'goalCreate', title:'长期学习', cadenceDays:7, stages:['读文档']});
+  source.goals.act(source.owner.id, {op:'goalUpdate', action:'progress', id:goal.id, version:goal.version, progress:'已经完成一节'});
+  transcript(source.host, source.owner, [{id:'first', at:baseAt, role:'user', text:'移交这段历史 ' + sampleKey}]);
+  note(source.host, {id:'seat', topic:'座位偏好', text:'靠窗'});
+  note(source.host, {id:'weekend', topic:'周末饮食', text:'周日吃面'});
+  note(source.host, {id:'work-memory', topic:'Work 私有主题', text:'Work 私有内容', scopeId:source.work.id});
+  await source.run({action:'backup', kinds:all()});
+  const raw = readFileSync(source.path(), 'utf8');
+  assert.ok(!raw.includes(sampleKey));
+  assert.ok(!raw.includes('Work 私有内容'));
+  assert.ok(!raw.includes(source.work.workspace));
+  assert.match(raw, /历史执行/);
+  assert.equal(readFileSync(source.original, 'utf8'), 'Original Work file');
+
+  const target = fixture(t, 'target');
+  target.host.textMemory.forbid('周末饮食');
+  note(target.host, {id:'local', topic:'本机偏好', text:'本机记录'});
+  target.open(source.path());
+  const pending = await target.run({action:'restore', kinds:all()});
+  assert.deepEqual(pending.dataPreview?.counts, {memories:1, conversation:1, matters:2});
+  assert.deepEqual(target.data.restoredMatters(target.owner.id), []);
+  await target.run({action:'restore', kinds:all(), ticket:pending.dataPreview?.ticket});
+  const history = target.data.restoredMatters(target.owner.id);
+  assert.equal(history[0].id, source.matterId);
+  assert.equal(history[0].tasks[0].summary, '已交付内容');
+  assert.equal(history[0].tasks[0].runs[0].summary, '历史执行');
+  assert.equal(target.goals.get(target.owner.id, goal.id)?.state, 'paused');
+  assert.equal(target.goals.get(target.owner.id, goal.id)?.progress, '已经完成一节');
+  assert.equal(target.goals.get(target.owner.id, goal.id)?.progressLog?.[0].text, '已经完成一节');
+  assert.equal(target.host.textMemory.get('local')?.text, '本机记录');
+  assert.equal(target.host.textMemory.get('seat')?.text, '靠窗');
+  assert.equal(target.host.textMemory.get('weekend'), undefined);
+  assert.match(target.host.view(target.owner.id).messages[0].text, /已脱敏/);
+  assert.equal(target.manager.list().length, 0);
+  assert.equal(readFileSync(target.original, 'utf8'), 'Original Work file');
+  const repeat = await target.run({action:'restore', kinds:all()});
+  assert.deepEqual(repeat.dataPreview?.counts, {memories:0, conversation:0, matters:0});
+});
+
+test('full clear retains Work and restrictions and blocks replay from an older backup', async t => {
+  const f = fixture(t, 'clear', true);
+  const old = transcript(f.host, f.owner, [{id:'erase', at:baseAt, role:'user', text:'旧主对话'}]);
+  const workHistory = transcript(f.host, f.work, [{id:'work', at:baseAt, role:'user', text:'保留原 Work 记录'}]);
+  note(f.host, {id:'forget', topic:'接送时间', text:'下午三点'});
+  f.host.textMemory.forbid('付款记录');
+  f.goals.act(f.owner.id, {op:'goalCreate', title:'复习手账', cadenceDays:7});
+  await f.run({action:'backup', kinds:all()});
+  const preview = await f.run({action:'preview', previewFor:'clear', kinds:all()});
+  assert.deepEqual(preview.dataPreview?.counts, {memories:1, conversation:1, matters:2});
+  await f.run({action:'clear', kinds:all(), ticket:preview.dataPreview?.ticket});
+  assert.equal(f.clears(), 1);
+  assert.equal(f.manager.id, f.owner.id);
+  assert.equal(f.host.textMemory.get('forget'), undefined);
+  assert.equal(f.host.textMemory.blocked('付款记录'), true);
+  assert.deepEqual(f.goals.list(f.owner.id), []);
+  assert.deepEqual(f.manager.list(), []);
+  assert.equal(f.host.catalog.get(f.work.id).kind, 'chat');
+  assert.equal(existsSync(old), false);
+  assert.match(readFileSync(workHistory, 'utf8'), /保留原 Work 记录/);
+  assert.equal(readFileSync(f.original, 'utf8'), 'Original Work file');
+
+  f.open(f.path());
+  const restore = await f.run({action:'restore', kinds:all()});
+  assert.deepEqual(restore.dataPreview?.counts, {memories:0, conversation:0, matters:0});
+  await f.run({action:'restore', kinds:all(), ticket:restore.dataPreview?.ticket});
+  assert.deepEqual(f.host.view(f.owner.id).messages, []);
+  assert.deepEqual(f.data.restoredMatters(f.owner.id), []);
+});
+
+test('clear refuses unknown external effects and export refuses to overwrite a selected file', async t => {
+  const f = fixture(t, 'safe');
+  const notePath = f.path();
+  writeFileSync(notePath, 'user content');
+  await assert.rejects(f.run({action:'export', kinds:['memories']}), /文件已存在/);
+  assert.equal(readFileSync(notePath, 'utf8'), 'user content');
+  f.save(join(f.root, 'unsafe.json'));
+  await assert.rejects(f.run({action:'backup', kinds:all()}), /资料目录以外/);
+  const current = transcript(f.host, f.owner, [{id:'live', at:baseAt, role:'user', text:'待核对'}]);
+  const runId = randomUUID();
+  f.db.prepare('INSERT INTO external_calls VALUES(?,?,?,?,?)')
+    .run(runId, f.owner.id, randomUUID(), 'fixture.external', baseAt);
+  const preview = await f.run({action:'preview', previewFor:'clear', kinds:all()});
+  assert.match(preview.dataPreview?.blocked ?? '', /待核实/);
+  await assert.rejects(f.run({action:'clear', kinds:all(), ticket:preview.dataPreview?.ticket}), /已失效/);
+  assert.equal(f.clears(), 0);
+  assert.ok(existsSync(current));
+  assert.equal(f.db.prepare('SELECT id FROM external_calls WHERE id=?').get(runId)?.id, runId);
+});
+
+test('time-scoped matter deletion follows the goal and its derived preparations', async t => {
+  const f = fixture(t, 'goal-range');
+  const goal = f.goals.act(f.owner.id, {op:'goalCreate', title:'本周复习', cadenceDays:7});
+  const otherGoals = new CompanionGoals(f.db, () => baseAt + 1);
+  const other = otherGoals.act(f.owner.id, {op:'goalCreate', title:'之前建立的目标', cadenceDays:7});
+  const result = (goalId: string, at: number) => ({
+    id: randomUUID(), sessionId: randomUUID(), goalId, title:'准备成果', body:'历史记录', reason:'例行准备',
+    source:'长期目标', state:'ready' as const, priority:'normal' as const, created:at, published:at,
+    expires: at + 60_000, version:1,
+  });
+  const derived = result(goal.id, baseAt + 60);
+  const protectedResult = result(other.id, goal.created!);
+  assert.equal(f.preparations.restoreData(f.owner.id, [derived, protectedResult]), 2);
+  const range = {kinds:['matters'] as ['matters'], since:goal.created!, until:goal.created!};
+  const preview = await f.run({action:'preview', ...range});
+  assert.equal(preview.dataPreview?.counts.matters, 1);
+  await f.run({action:'delete', ...range, ticket:preview.dataPreview?.ticket});
+  assert.equal(f.goals.get(f.owner.id, goal.id), undefined);
+  assert.ok(f.goals.get(f.owner.id, other.id));
+  assert.deepEqual(f.preparations.exportData(f.owner.id).map(item => item.id), [protectedResult.id]);
+});

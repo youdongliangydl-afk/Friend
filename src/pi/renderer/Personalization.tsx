@@ -1,20 +1,17 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Settings } from '../shared';
-import { MemorySettings } from './MemorySettings';
 import './personalization.css';
 
 export function Personalization({ settings, act }: { settings: Settings; act: typeof window.friendPi.act }) {
   const savedInstructions = settings.personalization?.instructions ?? '';
   const savedAbout = settings.personalization?.about ?? '';
   const [instructions, setInstructions] = useState(savedInstructions);
-  const [about, setAbout] = useState(savedAbout);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
 
   useEffect(() => {
     setInstructions(savedInstructions);
-    setAbout(savedAbout);
-  }, [savedInstructions, savedAbout]);
+  }, [savedInstructions]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -22,7 +19,7 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
     setBusy(true);
     setNotice(undefined);
     try {
-      await act({ type: 'settings', patch: { personalization: { instructions, about } } });
+      await act({ type: 'settings', patch: { personalization: { instructions, about: savedAbout } } });
       setNotice({ text: '已保存' });
     } catch (error) {
       setNotice({
@@ -58,26 +55,11 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
           />
           <small className="personalization-count">{instructions.length} / 4000</small>
         </label>
-        <label className="personalization-field" data-pref-anchor="关于你">
-          <span>关于你</span>
-          <small>分享有助于 Pi 理解你的背景和偏好。</small>
-          <textarea
-            value={about}
-            maxLength={4000}
-            disabled={busy}
-            onChange={(e) => {
-              setAbout(e.target.value);
-              setNotice(undefined);
-            }}
-            placeholder="例如：我的工作背景和常用语言"
-          />
-          <small className="personalization-count">{about.length} / 4000</small>
-        </label>
         <div className="personalization-actions">
           <button
             className="pi-button pi-primary"
             type="submit"
-            disabled={busy || (instructions === savedInstructions && about === savedAbout)}
+            disabled={busy || instructions === savedInstructions}
           >
             {busy ? '保存中…' : '保存'}
           </button>
@@ -88,7 +70,14 @@ export function Personalization({ settings, act }: { settings: Settings; act: ty
           )}
         </div>
       </form>
-      <MemorySettings />
+      <section className="personalization-memory-link" data-pref-anchor="记忆">
+        <div data-pref-anchor="关于你">
+          <h2>记忆</h2>
+          <p>在「关于你」查看来源、修改记忆和管理禁记主题。</p>
+        </div>
+        <button type="button" className="pi-button"
+          onClick={() => window.dispatchEvent(new Event('friend:about'))}>打开关于你</button>
+      </section>
     </>
   );
 }

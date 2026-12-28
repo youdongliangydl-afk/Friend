@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { CompanionProps } from '../companion-contract';
 import type { PersonalDecision } from '../personal-board-contract';
 import type { Task } from '../shared';
 import { Icon } from '../../renderer/Icons';
@@ -14,6 +15,7 @@ import {
 } from './personal-matter-view';
 
 import { reportEdition, reportOrigin } from './personal-editions';
+import { CompanionMatters, CompanionUsage, companionMatterCount } from './CompanionPages';
 
 type Tab = 'matters' | 'files' | 'history';
 type Props = {
@@ -43,9 +45,12 @@ type Props = {
   onFile?: (task: Task, file: TaskFile, reportId: string) => void;
   onClose: () => void;
   onExpand: () => void;
+  standalone?: boolean;
+  companion?: CompanionProps;
+  companionFocus?: string;
+  onCompanionSettings?: () => void;
 };
 
-const tabs = { matters: '助理工作台', files: '文件', history: '历史汇报' } as const;
 const reportDate = (at?: number) => at === undefined ? '' :
   new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
@@ -94,7 +99,8 @@ export function MatterRail(props: Props) {
   const visible = items.filter(item => item.found || personalMatches(query, item.name, item.status.label, item.status.text,
     item.transfer?.handoff?.project ?? '',
     ...item.asks.map(decisionSummary), ...item.versions.flatMap(v => v.files.map(({ file }) => displayName(file.path)))));
-  const fallback = visible.length ? [] : textHits(props.readableText, query);
+  const companionCount = props.companion ? companionMatterCount(props.companion.view, query) : 0;
+  const fallback = visible.length || companionCount ? [] : textHits(props.readableText, query);
   const buckets = [
     { label: '等你处理', rows: visible.filter(i => i.asks.length || i.proposal) },
     { label: '近期事项', rows: visible.filter(i => !i.asks.length && !i.proposal) },
@@ -102,10 +108,6 @@ export function MatterRail(props: Props) {
   const versions = items.flatMap(item => item.versions.map(report => ({ item, report })))
     .sort((a, b) => (b.report.at ?? 0) - (a.report.at ?? 0));
 
-  const select = (group: MatterGroup, readOnly: boolean) => {
-    browse(group.key);
-    if (!readOnly) onQuote(group);
-  };
   function openTab(next: Tab) {
     browse(undefined);
     setSearch(false);
@@ -249,15 +251,13 @@ export function MatterRail(props: Props) {
     </>;
   }
 
+  const backToMatters = <button type="button" className="pa-rail__back" onClick={() => openTab('matters')}>
+    <Icon name="back" size={15}/>返回我的事项
+  </button>;
   return (
-    <aside className="pa-rail" aria-label="助理工作台">
-      <header className="pa-rail__header">
-        <div className="pa-rail__tabs" aria-label="工作台页面">
-          {(Object.keys(tabs) as Tab[]).map(key =>
-            <button type="button" key={key} aria-pressed={tab === key} onClick={() => openTab(key)}>
-              {key === 'matters' && <FriendMark size={16} />}{tabs[key]}
-            </button>)}
-        </div>
+    <aside className="pa-rail" aria-label={props.standalone ? '我的事项' : '助理工作台'}>
+      {!props.standalone && <header className="pa-rail__header">
+        <h2><FriendMark size={16} />助理工作台</h2>
         <div className="pa-rail__actions">
           <button type="button" aria-label={props.expanded ? '还原工作台' : '放大工作台'} title="调整工作台宽度" onClick={props.onExpand}>
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
@@ -266,11 +266,12 @@ export function MatterRail(props: Props) {
           </button>
           <button type="button" aria-label="收起助理工作台" title="收起" onClick={props.onClose}><Icon name="sidebar" /></button>
         </div>
-      </header>
+      </header>}
       {reading !== undefined ? (
         <div className="pa-rail__body pa-rail__body--detail pa-detail" key={reading}>{detail()}</div>
       ) : tab === 'history' ? (
         <div className="pa-rail__body pa-history" key="history">
+          {backToMatters}
           <div className="pa-rail__title"><h2>历史汇报</h2></div>
           {versions.filter(({report}) => !!report.at).map(({ item, report }) => reportRow(item.group, report, true))}
           {versions.some(({report}) => !report.at) && <section className="pa-undated">
@@ -281,6 +282,7 @@ export function MatterRail(props: Props) {
         </div>
       ) : tab === 'files' ? (
         <div className="pa-rail__body" key="files">
+          {backToMatters}
           <div className="pa-rail__title"><h2>交付文件</h2></div>
           {[...new Set(versions.filter(({report}) => report.files.length).map(({item}) => item))].map(item => (
             <section className="pa-files pa-file-group" key={item.group.key}>
@@ -306,6 +308,7 @@ export function MatterRail(props: Props) {
                 }
               }} placeholder="搜索事项" aria-label="搜索事项" />
           </label>}
+          {props.companion && !query.trim() && <CompanionUsage view={props.companion.view} onSettings={props.onCompanionSettings} />}
           {buckets.map(({ label, rows }) => rows.length ? <section className="pa-group" key={label}>
             <h3>{label} · {rows.length}</h3>
             {rows.map(({ group, name, status, readOnly, proposal, asks, plans, transfer, original, found }) =>
@@ -322,8 +325,8 @@ export function MatterRail(props: Props) {
                 </button>
               </article> : (
               <article className="pa-matter" key={group.key} data-selected={!readOnly && reference === group.key || undefined}>
-                <button type="button" className="pa-matter__open" aria-label={(readOnly ? '查看事项 · ' : '引用事项 · ') + name}
-                  onClick={() => select(group, readOnly)}>
+                <button type="button" className="pa-matter__open" aria-label={'查看事项 · ' + name}
+                  onClick={() => browse(group.key)}>
                   <span className="pa-matter__head">
                     <span className="pa-matter__title"><Highlight text={name} query={query}/></span><Status label={!asks.length && proposal ? '待授权' : status.label} />
                   </span>
@@ -337,6 +340,8 @@ export function MatterRail(props: Props) {
               </article>
             ))}
           </section> : null)}
+          {props.companion && <CompanionMatters key={props.companionFocus} {...props.companion} query={query}
+            focusedId={props.companionFocus} onSettings={props.onCompanionSettings} hideUsage />}
           {!!fallback.length && props.onLocate && <section className="pa-ho-fallback">
             <b>没有匹配的事项</b>
             <p>主对话里有相关记录</p>
@@ -345,10 +350,14 @@ export function MatterRail(props: Props) {
               <span>定位原文 <Icon name="forward" size={14}/></span>
             </button>)}
           </section>}
-          {!visible.length && !fallback.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
+          {!visible.length && !companionCount && !fallback.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
             <div className="pa-empty"><Icon name="chat" size={24} />
               <h3>还没有事项</h3><p>在主对话告诉我你想做什么。</p>
             </div>)}
+          <nav className="pa-rail__links" aria-label="事项资料">
+            <button type="button" onClick={() => openTab('files')}><Icon name="folder" size={17}/>交付文件<Icon name="forward" size={14}/></button>
+            <button type="button" onClick={() => openTab('history')}><Icon name="history" size={17}/>历史汇报<Icon name="forward" size={14}/></button>
+          </nav>
         </div>
       )}
     </aside>

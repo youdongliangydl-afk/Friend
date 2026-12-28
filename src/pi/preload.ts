@@ -3,6 +3,12 @@ import type { Bridge } from './shared';
 import { widgetURL, widgetLimit, widgetProbe } from './widget';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('pi:' + name, ...args);
 const api: Bridge = {
+  companion: request => invoke('companion',request),
+  companionChanged: cb => {
+    const listener = () => cb();
+    ipcRenderer.on('pi:companionChanged',listener);
+    return () => ipcRenderer.removeListener('pi:companionChanged',listener);
+  },
   restoreDraft: (id, request, link) => invoke('restoreDraft', id, request, link),
   readDraft: (id, opId, link) => invoke('readDraft', id, opId, link),
   saveDraft: (id, input, link) => invoke('saveDraft', id, input, link),
@@ -92,7 +98,7 @@ const api: Bridge = {
     return () => ipcRenderer.removeListener('pi:openSession', listener);
   },
   navigate: (cb) => {
-    const listener = (_event: unknown, target: 'assistant' | 'settings') => cb(target);
+    const listener = (_event: unknown, target: 'assistant' | 'settings', alertId?: string) => cb(target,alertId);
     ipcRenderer.on('pi:navigate', listener);
     return () => ipcRenderer.removeListener('pi:navigate', listener);
   },
@@ -121,11 +127,28 @@ const api: Bridge = {
   browserOpen: (id, url) => invoke('browserOpen', id, url),
   rewind: (id, messageId) => invoke('rewind', id, messageId),
 };
-contextBridge.exposeInMainWorld('friendPi', api);
+const isCompanion = process.argv.includes('--friend-companion=overlay');
+if (isCompanion && process.isMainFrame) {
+  const overlay: import('./companion-window-contract').CompanionWindowBridge = {
+    command: request => invoke('companionWindow', request),
+    personalVoice: request => invoke('companionWindowVoice', request),
+    onChange: cb => {
+      const listener = () => cb();
+      ipcRenderer.on('pi:companionWindowChanged',listener);
+      return () => ipcRenderer.removeListener('pi:companionWindowChanged',listener);
+    },
+    voiceEvent: cb => {
+      const listener = (_event: unknown, signal: import('./personal-voice-contract').VoiceSignal) => cb(signal);
+      ipcRenderer.on('pi:companionWindowVoiceEvent',listener);
+      return () => ipcRenderer.removeListener('pi:companionWindowVoiceEvent',listener);
+    },
+  };
+  contextBridge.exposeInMainWorld('friendCompanionWindow',overlay);
+} else if (!isCompanion) contextBridge.exposeInMainWorld('friendPi',api);
 
 // Test only in an opaque-origin iframe. Never evaluate generated code in the
 // application window or preload. A transferred port is good for one check.
-if (process.isMainFrame)
+if (process.isMainFrame && !isCompanion)
   ipcRenderer.on('pi:test-widget', (event, html: unknown) => {
     const result = event.ports[0];
     if (!result || typeof html !== 'string' || html.length > widgetLimit) return;

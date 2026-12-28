@@ -42,6 +42,7 @@ export interface PlanDocument {
   stored: boolean;
 }
 export interface Message {
+  companionRef?: import('./companion-contract').CompanionRef;
   planDocument?: PlanDocument;
   widget?: import('./widget').WidgetSpec;
   widgetReview?: import('./widget').WidgetReviewResult;
@@ -271,6 +272,7 @@ export interface DraftSnapshot {
   missing: number;
 }
 export interface QueueItem {
+  companionRef?: import('./companion-contract').CompanionRef;
   /** A revision-bound worker rejection. A crash or missing receipt alone never sets this. */
   unconsumed?: true;
   /** Absent on legacy rows. Independent of tool approval generations. */
@@ -623,6 +625,7 @@ export type Action =
     }
   | {
       type: 'send';
+       companionRef?: import('./companion-contract').CompanionRef;
       waitSummary?: true;
       id: string;
       text: string;
@@ -779,6 +782,8 @@ export interface ShellJobOutput extends ShellJob {
 }
 
 export interface Bridge {
+  companion(request: import('./companion-contract').CompanionRequest): Promise<import('./companion-contract').CompanionView>;
+  companionChanged(cb: () => void): () => void;
   assistantWork<R extends import('./assistant-work-access').AssistantWorkRequest>(
     request: R,
   ): Promise<import('./assistant-work-access').AssistantWorkResultMap[R['op']]>;
@@ -875,7 +880,7 @@ export interface Bridge {
     review?: import('../mcp/types').McpReview;
   }>;
   openSession(cb: (id: string) => void): () => void;
-  navigate(cb: (target: 'assistant' | 'settings') => void): () => void;
+  navigate(cb: (target: 'assistant' | 'settings', alertId?: string) => void): () => void;
   changed(cb: (id?: string) => void): () => void;
   image(id: string, path: string, expectedHash?: string): Promise<string>;
   browserOpen(id: string, url: string): Promise<void>;

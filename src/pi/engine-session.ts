@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { InMemoryCredentialStore, lazyStream } from '@earendil-works/pi-ai';
+import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript';
 import {
   createAgentSession,
@@ -18,6 +19,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { nativeModel, streamConfiguredModel, type OpenAIConfig } from './model-config';
 import { contextBinding } from './context-binding';
+import { companionToolHistory } from './companion-model';
 import { captureContext, type InjectedFacts } from './context-capture';
 import { readTranscript } from './engine-history';
 import { editBoundary } from './edit-input';
@@ -35,6 +37,7 @@ import type { ToWorker } from './wire';
 
 export type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 export type Init = Extract<ToWorker, { type: 'init' }>;
+type ModelAuthorization = (config: OpenAIConfig, context: TranscriptContext) => (signal?: AbortSignal) => Promise<void>;
 
 function ensureDirectory(dir: string) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -146,6 +149,7 @@ export async function connectModelRuntime(
   usage?: ProviderUsage,
   source?: UsageSource,
   injected?: () => InjectedFacts | undefined,
+  authorize?: ModelAuthorization,
 ) {
   const { model: selectedModel, thinkingLevel } = nativeModel(config);
   const { id, provider, api, baseUrl } = selectedModel;
@@ -164,9 +168,10 @@ export async function connectModelRuntime(
       const attempts = usage?.stream(source);
       const capture = injected && captureContext(model, context, injected(), binding?.service);
       const streamOptions = capture?.options(options) ?? options;
+      const authorizeDispatch = authorize?.(config, context);
       return lazyStream(
         model,
-        () => streamConfiguredModel(model, context, streamOptions, captureQuota, config.modelProxy, attempts),
+        () => streamConfiguredModel(model, context, streamOptions, captureQuota, config.modelProxy, attempts, authorizeDispatch),
         capture && { onEvent: event => {
           if (event.type === 'done') capture.finish(event.message);
         } },
@@ -181,13 +186,22 @@ export async function connectModelRuntime(
   return { modelRuntime, model, thinkingLevel };
 }
 
-function compressionExtension(config: OpenAIConfig, usage?: ProviderUsage): ExtensionFactory {
+const companionCompaction: ExtensionFactory = pi => {
+  pi.on('session_before_compact', ({ preparation }) => {
+    // Native compaction builds a new prompt from these entries without the turn projection.
+    preparation.messagesToSummarize = preparation.messagesToSummarize.map(companionToolHistory);
+    preparation.turnPrefixMessages = preparation.turnPrefixMessages.map(companionToolHistory);
+  });
+};
+
+function compressionExtension(config: OpenAIConfig, usage?: ProviderUsage, authorize?: ModelAuthorization): ExtensionFactory {
   return (pi) => {
     pi.on('session_before_compact', async (event, ctx) => {
       const { preparation, customInstructions, signal } = event;
       if (signal.aborted) return { cancel: true };
       try {
-        const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config, undefined, usage, 'compression');
+        const { modelRuntime, model, thinkingLevel } =
+          await connectModelRuntime(config, undefined, usage, 'compression', undefined, authorize);
         try {
           signal.throwIfAborted();
           const compaction = await compact(
@@ -266,13 +280,15 @@ export async function connectSession(
   ptcRecovery = false,
   usage?: ProviderUsage,
   injected?: () => InjectedFacts | undefined,
+  authorize?: ModelAuthorization,
 ) {
   const names = tools.map((t) => t.name);
   if (sandboxEnabled) names.push(codemodeName);
   if (new Set(names).size !== names.length || names.some((name) => !/^[a-zA-Z_][\w-]*$/.test(name))) {
     throw new Error('工具名重复或无效');
   }
-  const { modelRuntime, model, thinkingLevel } = await connectModelRuntime(config, captureQuota, usage, undefined, injected);
+  const { modelRuntime, model, thinkingLevel } =
+    await connectModelRuntime(config, captureQuota, usage, undefined, injected, authorize);
   const { id, provider, api, baseUrl, contextWindow, maxTokens } = model;
   const { timeoutMs = 90_000 } = config;
   const settingsManager = SettingsManager.inMemory(
@@ -288,7 +304,11 @@ export async function connectSession(
   );
   // Native Pi compaction uses a standalone summary prompt with cacheRetention "none".
   // Auto uses the selected chat model; prior cache hits cannot prove this summary can reuse one.
-  const factories = compression ? [...extensions, compressionExtension(compression, usage)] : [...extensions];
+  const factories = [
+    ...extensions,
+    ...(authorize ? [companionCompaction] : []),
+    ...(compression ? [compressionExtension(compression, usage, authorize)] : []),
+  ];
   if (sandboxEnabled) factories.push(friendCodemodeExtension(ptcRecovery));
   const { session, modelFallbackMessage } = await createAgentSession({
     cwd: manager.getCwd(),
