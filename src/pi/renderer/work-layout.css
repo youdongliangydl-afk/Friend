@@ -1,0 +1,78 @@
+/* The Work header has two disjoint regions. The native window drag surface
+   must never overlap the two controls, including when the strip overflows. */
+.studio-head-pass { display: contents; }
+.pi-app[data-workspace-mode='work'] .pi-content[data-work-studio] {
+  .studio-head {
+    display: flex;
+    order: -1;
+    align-items: center;
+    flex: none;
+    height: var(--work-head, 48px);
+    padding: 0 9px 0 8px;
+    gap: 5px;
+    border-bottom: 1px solid var(--pi-line);
+    background: var(--pi-paper);
+    min-width: 0;
+    -webkit-app-region: no-drag;
+  }
+  .studio-head .work-content-dock {
+    flex: 1 1 0;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    -webkit-app-region: no-drag;
+  }
+  .studio-head .studio-actions {
+    display: flex;
+    gap: 4px;
+    flex: none;
+    margin-left: auto;
+    position: relative;
+    -webkit-app-region: no-drag;
+  }
+  .studio-actions > .pi-icon-button {
+    position: static;
+    display: inline-flex;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    padding: 5px;
+    cursor: pointer;
+    border-radius: 8px;
+    -webkit-app-region: no-drag;
+  }
+  .studio-actions > button > svg { pointer-events: none; }
+  .studio-actions > button:hover { background: var(--pi-fill); color: var(--pi-ink); }
+  .studio-actions > button:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: 1px; }
+  .studio-locate { align-self: flex-end; margin: 10px; }
+  .pi-right-panel > .pi-terminal:not([hidden]) {
+    flex: 1 1 0;
+    max-height: none;
+    min-height: 0;
+    border-top: 0;
+  }
+  .pi-right-panel[hidden], .pi-right-panel > .pi-terminal[hidden] { display: none; }
+  &[data-studio-expanded] > .pi-titlebar { display: none; }
+  &[data-studio-expanded] > .pi-main-layout > .pi-right-panel:not([hidden]) {
+    display: flex;
+    position: relative;
+    margin: 0;
+    inset: auto;
+    padding: 0;
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    border: 0;
+  }
+  &[data-studio-expanded] .pi-main-layout:not(:has(> .pi-chat-area > .pi-conversation-finder-bar)) > .pi-chat-area,
+  &[data-studio-expanded] .pi-main-layout > .pi-turn-rail { display: none; }
+}
+.pi-app.pi-sidebar-hidden[data-workspace-mode='work'] .pi-content[data-studio-expanded] .studio-head {
+  padding-left: 85px;
+}
+@media (max-width: 950px) {
+  .pi-app[data-workspace-mode='work'] .pi-content[data-work-studio] .studio-head:empty { display: none; }
+}

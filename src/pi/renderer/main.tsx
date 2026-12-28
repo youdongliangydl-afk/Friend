@@ -61,6 +61,8 @@ import { QuitWaiting } from './QuitWaiting';
 import { Workbench, type WorkbenchSelection, type ReadingState } from './Workbench';
 import { OpenWorkPlan } from './WorkPlanDocument';
 import { WorkspaceTabs } from './WorkspaceTabs';
+import { contentForWork, workRoute } from './work-content';
+import { isAppliedFileChange } from './workbench-diff-model';
 import {
   workTab,
   chatTab,
@@ -142,6 +144,7 @@ import { safeReadTargetPath } from '../shared';
 import './work-studio.css';
 import './work-polish.css';
 import './work-focus.css';
+import './work-layout.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -832,6 +835,8 @@ function App() {
   const [decks, setDecks] = useState<Record<string, Deck>>({});
   const [workspaceWidths, setWorkspaceWidths] = useState<Record<string, number>>({});
   const reading = useRef(new Map<string, ReadingState>());
+  const [, signalContent] = useState(0);
+  const onPanelContent = useCallback(() => signalContent(epoch => epoch + 1), []);
   const trees = useRef(new Map<string, TreeState>());
   function projectTree(id: string) {
     const key =
@@ -896,7 +901,12 @@ function App() {
   const deck = mode === 'work'
     ? { ...storedDeck, tabs: storedDeck.tabs.filter((tab) => workIds.has(tab.sessionId)) }
     : storedDeck;
-  const activeTab = currentTab(deck, selectedId ?? '');
+  const selected = inAssistantProject || (mode === 'personal' && selectedId !== ownerId)
+    ? undefined : snapshot?.sessions.find((session) => session.id === selectedId);
+  const ordinaryDeck = mode === 'work' && selected && ordinaryWorkDisplay(selected) && !inAssistantProject;
+  const activeTab = ordinaryDeck
+    ? workRoute(deck, selected.id, !!scopeWorkView(views[selected.id])?.messages.some(isAppliedFileChange))
+    : currentTab(deck, selectedId ?? '');
   // A tab never surfaces a session the current mode does not show.
   const tabVisible = !inAssistantProject && (mode === 'work' ? workIds.has(activeTab.sessionId)
     : activeTab.sessionId === ownerId && activeTab.type === 'work' && activeTab.selection?.tab === 'browser');
@@ -909,6 +919,7 @@ function App() {
     if (!selectedId || inAssistantProjectRef.current) return;
     if (modeRef.current === 'personal' &&
       (tab.sessionId !== rawSnapshotRef.current?.assistantId || tab.type !== 'work' || tab.selection?.tab !== 'browser')) return;
+    if (modeRef.current === 'work' && terminalOpen && ordinaryDeck) setTerminalState('hidden');
     setDecks((existing) => ({
       ...existing,
       [selectedId]: visitTab(
@@ -922,6 +933,7 @@ function App() {
   }
   function closeWorkspaceTab(id: string) {
     if (!selectedId) return;
+    if (ordinaryDeck && activeTab.id === id && deck.tabs.length <= 1 && !terminalOpen) setWorkbenchOpen(false);
     reading.current.delete(JSON.stringify([selectedId, id]));
     setDecks((existing) => ({ ...existing, [selectedId]: closeTab(existing[selectedId] ?? emptyDeck, id) }));
   }
@@ -2029,7 +2041,7 @@ function App() {
         setWorkbenchOpen(false);
         setRailOpen(open => !open);
       }
-      else if (workStudio && !workbenchOpen && !deck.tabs.length) showWorkTool('files');
+      else if (workStudio && !terminalOpen && !workbenchOpen && !deck.tabs.length) showWorkTool('files');
       else setWorkbenchOpen((x) => !x);
     }
     else if (session && session.kind !== 'assistant') {
@@ -2038,8 +2050,8 @@ function App() {
       else if (action === 'openFile' || action === 'browser')
         visit(workTab(session.id, { tab: action === 'openFile' ? 'files' : 'browser' }));
       else if (action === 'terminal' && !session.archived) {
-        if (workStudio) returnToWorkChat(session.id);
-        toggleTerminal();
+        if (workStudio) toggleStudioTerminal();
+        else toggleTerminal();
       }
       else if (action === 'pin')
         void act({ type: 'toggleSessionFlag', id: session.id, flag: 'pinned' }).catch(() => {});
@@ -2239,8 +2251,6 @@ function App() {
       return { ...previous, [id]: replyId };
     });
   }, [selectedId, snapshot, views, inAssistantProject]);
-  const selected = inAssistantProject || (mode === 'personal' && selectedId !== ownerId)
-    ? undefined : snapshot?.sessions.find((session) => session.id === selectedId);
   const personalMessages = mode === 'personal' && selected?.kind === 'assistant' ? views[selected.id]?.messages : undefined;
   const reportTasks = snapshot?.tasks;
   const reportTimes = useMemo(() => publishedTimes(personalMessages), [personalMessages]);
@@ -2273,7 +2283,7 @@ function App() {
     !settingsOpen && !connectionOpen && !inAssistantProject && workVoiceSession(selected) &&
     views[selected.id]?.session.workspace===selected.workspace && workVoiceSession(views[selected.id]?.session)
     ? selected : undefined;
-  const inspecting=workbenchOpen && !!workOwner && workbenchSessionId===workOwner.id && fileSelection?.tab==='checks';
+  const inspecting=workbenchOpen && !terminalOpen && !!workOwner && workbenchSessionId===workOwner.id && fileSelection?.tab==='checks';
   const workCall=useWorkCall(workOwner,inspecting);
   const voiceOnPanel = workbenchOpen && (maximized || narrowWork);
   const voiceOnChecks = inspecting &&
@@ -2372,9 +2382,26 @@ function App() {
     view.session.workspace === selected.workspace && ordinaryWorkDisplay(view.session) && ordinaryWorkDisplay(selected) && view.session.parentId === selected.parentId &&
     workIds.has(selected.id) && !inAssistantProject;
   const currentTool = workStudio && workbenchSessionId === selectedId ? fileSelection : undefined;
+  const studioTerminal = workStudio && terminalOpen;
+  function toggleStudioTerminal() {
+    if (!workStudio || !view || view.session.archived) return;
+    if (terminalOpen && workbenchOpen) {
+      setTerminalState('hidden');
+      if (!deck.tabs.length) setWorkbenchOpen(false);
+    } else {
+      setTerminalState('open');
+      setWorkbenchOpen(true);
+    }
+  }
+  const workItems = workStudio && view && workbenchOpen ? contentForWork({
+    view, deck, current:activeTab, terminal:terminalState,
+    memory:id => reading.current.get(JSON.stringify([view.session.id,id])),
+    showTerminal:()=>setTerminalState('open'),
+    visit:tab=>visit(tab), close:closeWorkspaceTab,
+  }) : [];
   function showWorkTool(tab: 'files'|'changes'|'render'|'checks') {
     if (!workStudio || !view) return;
-    if (workbenchOpen && currentTool?.tab === tab && !(tab === 'files' && currentTool.path)) return;
+    if (!studioTerminal && workbenchOpen && currentTool?.tab === tab && !(tab === 'files' && currentTool.path)) return;
     const page = currentTool?.tab === 'files' && !currentTool.messageId &&
       htmlPath(currentTool.path) ? currentTool.path :
       tab === 'render' ? htmlChanges(view.messages).keys().next().value : undefined;
@@ -3086,7 +3113,7 @@ function App() {
             }}
           />
         )}
-        {!side && current.session.kind !== 'assistant' && !current.session.archived && (
+        {!workStudio && !side && current.session.kind !== 'assistant' && !current.session.archived && (
           <TerminalPanel
             key={JSON.stringify(['terminal', id, current.session.workspace])}
             sessionId={id}
@@ -3103,6 +3130,36 @@ function App() {
       </OpenWorkPlan.Provider>
     );
   }
+  const fitPanel = (
+    <button
+      aria-label={maximized ? '还原工作台' : '放大工作台'}
+      className="pi-icon-button pi-fit-panel"
+      title={maximized ? '还原工作台' : '放大工作台'}
+      aria-pressed={maximized}
+      type="button"
+      onClick={() => { setSessionMenuOpen(false); setMaximized((v) => !v); }}
+    >
+      <svg
+        aria-hidden="true"
+        width="17"
+        height="17"
+        viewBox="0 0 20 20"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.5"
+      >
+        <path
+          d={
+            maximized
+              ? 'M2 8h6V2m4 16v-6h6M8 8 2 2m10 10 6 6'
+              : 'M2 8V2h6m4 16h6v-6M2 2l6 6m10 10-6-6'
+          }
+        />
+      </svg>
+    </button>
+  );
   // Only the persistent workspace occupies the window title row. The summary
   // card and narrow-screen drawer stay below it.
   const docked =
@@ -3110,7 +3167,7 @@ function App() {
     view &&
     !error &&
     !maximized &&
-    deck.tabs.length > 0;
+    (workStudio || deck.tabs.length > 0);
   const sizeKey = assistantPage ? 'assistant' : 'ordinary';
   const ownerSize = ordinaryOwner(selected) ? selected.id : undefined;
   const storedWidth = ownerSize ? workspaceWidths[ownerSize] : sizes[sizeKey];
@@ -3253,6 +3310,7 @@ function App() {
         ) : (
         <main
           data-work-studio={workStudio || undefined}
+          data-studio-expanded={(workStudio && workbenchOpen && maximized) || undefined}
           className={docked ? 'pi-content has-desk' : 'pi-content'}
           style={{ '--pane-width': ratio + '%' } as React.CSSProperties}
         >
@@ -3327,34 +3385,7 @@ function App() {
                   <Icon name="skills" size={17} />
                 </button>
               )}
-              {workbenchOpen && (
-                <button
-                  aria-label={maximized ? '还原工作台' : '放大工作台'}
-                  className="pi-icon-button pi-fit-panel"
-                  title={maximized ? '还原工作台' : '放大工作台'}
-                  onClick={() => setMaximized((v) => !v)}
-                >
-                  <svg
-                    aria-hidden="true"
-                    width="17"
-                    height="17"
-                    viewBox="0 0 20 20"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth="1.5"
-                  >
-                    <path
-                      d={
-                        maximized
-                          ? 'M2 8h6V2m4 16v-6h6M8 8 2 2m10 10 6 6'
-                          : 'M2 8V2h6m4 16h6v-6M2 2l6 6m10 10-6-6'
-                      }
-                    />
-                  </svg>
-                </button>
-              )}
+              {workbenchOpen && !workStudio && fitPanel}
               {prefs.assistantEnabled && mode === 'work' && selected?.taskId && selected.takeover && (
                 <button className="pi-owner-button"
                   onClick={() => void act({ type: 'task', taskId: selected.taskId!, op: 'return' }).catch(() => {})}>
@@ -3404,6 +3435,17 @@ function App() {
                           <strong>{selected?.title}</strong>
                           {sessionControls}
                         </div>
+                      )}
+                      {workStudio && !view.session.archived && (
+                        <button onClick={() => { setSessionMenuOpen(false); toggleStudioTerminal(); }}>
+                          <Icon name="terminal" size={16} />
+                          {studioTerminal && workbenchOpen ? '隐藏终端' : '打开终端'}
+                        </button>
+                      )}
+                      {workStudio && (
+                        <button onClick={() => { setSessionMenuOpen(false); visit(workTab(view.session.id,{tab:'browser'})); }}>
+                          <Icon name="globe" size={16} />打开网页
+                        </button>
                       )}
                       {selected && selected.kind !== 'assistant' && (
                         <button
@@ -3591,14 +3633,14 @@ function App() {
               {canShowRail && <button className="pi-icon-button" title={railOpen ? '隐藏我的事项' : '显示我的事项'}
                 aria-label={railOpen ? '隐藏我的事项' : '显示我的事项'} aria-pressed={railOpen}
                 onClick={() => setRailOpen(v => !v)}><Icon name="sidebar" /></button>}
-              {!personalMode && (
+              {!personalMode && (!workStudio || !workbenchOpen || narrowWork) && (
                   <button
                     className="pi-icon-button pi-workbench-toggle"
                     aria-label={workbenchOpen ? '关闭工作台' : '工作台'}
                     title={(workbenchOpen ? '关闭工作台' : '工作台') + keyHint('rightPanel')}
                     aria-pressed={workbenchOpen}
                     onClick={() => {
-                      if (workStudio && !workbenchOpen && !deck.tabs.length) showWorkTool('files');
+                      if (workStudio && !terminalOpen && !workbenchOpen && !deck.tabs.length) showWorkTool('files');
                       else setWorkbenchOpen((x) => !x);
                     }}
                   >
@@ -3706,7 +3748,7 @@ function App() {
                 onClick={() => setWorkbenchOpen(false)}
               />
             )}
-            {view && workbenchOpen && (!personalMode || workbenchSessionId === ownerId) && (
+            {view && (workbenchOpen || (workStudio && terminalState !== 'closed')) && (!personalMode || workbenchSessionId === ownerId) && (
               <aside className="pi-right-panel" hidden={!workbenchOpen}>
                 {docked && (
                   <div
@@ -3750,18 +3792,23 @@ function App() {
                     <button className="pi-icon-button" aria-label="关闭网页预览" onClick={() => setWorkbenchOpen(false)}>×</button>
                   </div>
                 )}
-                {voiceOnPanel && workCall && !inspecting && (workCall.call || workCall.consent) &&
-                  <WorkSpeech model={workCall} context="panel" onChat={()=>returnToWorkChat(workCall.session.id)} />}
-                {!assistantPage && (
-                  <WorkTools key={view.session.id} active={workStudio && !!deck.tabs.length} view={view} current={currentTool}
-                    onListen={inspecting && workCall?.checkId && !workCall.call && !workCall.consent ?
-                      () => workCall.ask('locate') : undefined}
-                    open={showWorkTool} terminal={terminalOpen}
-                    toggleTerminal={() => {
-                      returnToWorkChat(view.session.id);
-                      toggleTerminal();
+                {workStudio && !view.session.archived && terminalState !== 'closed' && (
+                  <TerminalPanel
+                    key={JSON.stringify(['terminal', view.session.id, view.session.workspace])}
+                    sessionId={view.session.id} shortcut={keyHint('terminal')}
+                    codeFont={prefs.codeFont} codeSize={prefs.codeSize}
+                    open hidden={!studioTerminal || !workbenchOpen}
+                    onHide={toggleStudioTerminal}
+                    onClose={() => {
+                      setTerminalState('closed');
+                      if (!deck.tabs.length) setWorkbenchOpen(false);
                     }}
-                    extra={(tab) => visit(workTab(view.session.id, { tab }))}>
+                  />
+                )}
+                {workbenchOpen && <>
+                {!assistantPage && (
+                  <div className={workStudio ? 'studio-head' : 'studio-head-pass'}>
+                  <WorkTools key={view.session.id} active={workStudio} items={workItems}>
                   <WorkspaceTabs
                     compact={workStudio && !!deck.tabs.length}
                     owner={view.session.id}
@@ -3785,7 +3832,21 @@ function App() {
                     }
                   />
                   </WorkTools>
+                  {workStudio && (!narrowWork || maximized) && (
+                    <div className="studio-actions">
+                      {fitPanel}
+                      <button type="button" className="pi-icon-button pi-workbench-toggle"
+                        aria-label="关闭工作台" title={'关闭工作台' + keyHint('rightPanel')}
+                        aria-pressed="true" onClick={()=>setWorkbenchOpen(false)}>
+                        <Icon name="workbench" />
+                      </button>
+                    </div>
+                  )}
+                  </div>
                 )}
+                {voiceOnPanel && workCall && !inspecting && (workCall.call || workCall.consent) &&
+                  <WorkSpeech model={workCall} context="panel" onChat={()=>returnToWorkChat(workCall.session.id)} />}
+                {!studioTerminal && <>
                 {sideId ? (
                   <>
                     <div className="pi-side-heading">
@@ -3818,6 +3879,8 @@ function App() {
                     !currentTool ? <div className="pi-loading">请重新打开当前项目会话</div> :
                     currentTool.tab === 'checks' ? (
                       <section className="work-diagnostics" aria-label="检查记录" key={JSON.stringify([view.session.id, view.session.workspace])}>
+                        {inspecting && workCall?.checkId && !workCall.call && !workCall.consent &&
+                          <button className="pi-button studio-locate" onClick={()=>workCall.ask('locate')}>语音定位</button>}
                         {voiceOnChecks && workCall && <WorkSpeech model={workCall} context="checks" onChat={()=>returnToWorkChat(view.session.id)} />}
                         <WorkIssuePanel voice={inspecting ? workCall : undefined} view={view} onLocate={showWorkFile} onContinue={continueWork}
                           request={checkRequest?.sessionId === view.session.id && checkRequest.workspace === view.session.workspace ? checkRequest : undefined}
@@ -3864,6 +3927,7 @@ function App() {
                         });
                       }}
                       tree={projectTree(workbenchSessionId ?? view.session.id)}
+                      onContentChange={workStudio ? onPanelContent : undefined}
                       onMemoryChange={ordinaryOwner(selected) ? workspaceMemoryChanged : undefined}
                       navigate={(selection?: WorkbenchSelection, replace?: boolean) =>
                         visit(workTab(selection ? activeTab.sessionId : view.session.id, selection), replace)
@@ -3884,6 +3948,8 @@ function App() {
                     />
                   ))}
               {currentTool?.tab === 'changes' && <WorkOutput view={view} onTrace={showWorkTrace} />}
+                </>}
+                </>}
               </aside>
             )}
           </div>

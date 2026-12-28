@@ -28,6 +28,7 @@ export interface WorkbenchSelection {
   line?: number;
 }
 export interface ReadingState {
+  directoryHasFiles?: boolean;
   collapsedChanges?: string[];
   overviewCollapsed?: string[];
   changeScope?: DiffScope;
@@ -54,6 +55,7 @@ export interface WorkbenchProps {
   onSelectSession?: (id: string) => void;
   onLocate?: (messageId: string) => void;
   onMemoryChange?: () => void;
+  onContentChange?: () => void;
 }
 type Tab = NonNullable<WorkbenchSelection['tab']>;
 type OverviewKey = 'environment' | 'progress' | 'subagents';
@@ -104,6 +106,7 @@ export function Workbench({
   onPlanBack,
   onLocate,
   onMemoryChange,
+  onContentChange,
   sessions = [],
   onSelectSession,
 }: WorkbenchProps) {
@@ -247,10 +250,12 @@ export function Workbench({
   }, []);
   useEffect(() => {
     memory.dir = dir;
+    const webChanged = !!memory.url !== !!url || memory.page?.title !== page?.title;
     memory.url = url;
     memory.page = page;
+    if (webChanged) onContentChange?.();
     onMemoryChange?.();
-  }, [memory, dir, url, page, onMemoryChange]);
+  }, [memory, dir, url, page, onMemoryChange, onContentChange]);
   useEffect(() => {
     if (!expanded || tab !== 'files' || path) return;
     let live = true;
@@ -259,6 +264,11 @@ export function Workbench({
       .then((x) => {
         if (live) {
           setFiles(x);
+          const hasFiles = x.length > 0 || !!dir;
+          if (memory.directoryHasFiles !== hasFiles) {
+            memory.directoryHasFiles = hasFiles;
+            onContentChange?.();
+          }
           setError('');
         }
       })
@@ -268,7 +278,7 @@ export function Workbench({
     return () => {
       live = false;
     };
-  }, [id, dir, expanded, tab, path]);
+  }, [id, dir, expanded, tab, path, memory, onContentChange]);
   useLayoutEffect(() => {
     if (spot && spot !== loadSpot) {
       setLoading(true);

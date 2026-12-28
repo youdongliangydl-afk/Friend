@@ -139,9 +139,6 @@
 }
 @media (max-width: 950px) {
   .pi-app[data-workspace-mode='work'] .pi-content[data-work-studio] {
-    .pi-right-panel:has(> .work-page[data-slim]:not([data-tools])) > .work-dock {
-      display: none;
-    }
     .work-page[data-slim] {
       .work-preview-bar {
         min-height: 48px;
