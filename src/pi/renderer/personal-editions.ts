@@ -1,7 +1,8 @@
 import type { Message, Task } from '../shared';
 import { fileKey, fileVersionLabel, taskFileVersions, type MatterGroup, type ReceiptCard, type TaskFile } from './assistant-desk';
 import { matterName, matterReports, reportTime, type MatterReport } from './personal-matter-view';
-import { reportFileEntry } from './delivery-reader';
+import { reportFileEntry, type ReaderEntry } from './delivery-reader';
+import { deliveryReadingPage } from './delivery-reading-position';
 
 /** Earlier handoffs have a reviewed assistant reply but no consolidated report.
  * Use that reply itself, never a worker start, file mtime, or the current clock. */
@@ -57,4 +58,14 @@ export function fileCitation(task: Task, file: TaskFile, reportId: string, group
     ? { reportId:prior.id, task, file:candidates[0].file, label:'查看汇报 ' + (edition!.rank - 1) + ' 原件' }
     : undefined;
   return { label, original };
+}
+
+/** A richer citation still needs the reading position during call confirmation.
+ * Only a previously resolved receipt can provide this display-only page. */
+export function fileReferenceLabel(version: string, citation: string | undefined,
+    reading: ReaderEntry | undefined, confirmingCall: boolean) {
+  const label = citation ?? version;
+  if (!reading?.file || (citation && !confirmingCall)) return label;
+  const page = deliveryReadingPage(reading.reportId, reading.taskId, reading.file);
+  return page ? label + ' · 刚看到第 ' + page + ' 页' : label;
 }

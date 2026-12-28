@@ -85,12 +85,11 @@ import { reportedFile } from './reported-file';
 import { usePersonalDecisionFeed } from './personal-decision-feed';
 import type { PersonalDecision } from '../personal-board-contract';
 import { canDraftAnswer, matchingQuestion, pendingChoice, replyReference, usePersonalReply } from './personal-reply';
-import { fileCitation, publishedTimes } from './personal-editions';
+import { fileCitation, fileReferenceLabel, publishedTimes } from './personal-editions';
 import { ChoiceReminder, PersonalReplyPrompt } from './PersonalReplyPrompt';
 import { PersonalFollowups } from './PersonalContinuity';
 import { reportFileEntry } from './delivery-reader';
 import { SideChatHistory } from './SideChatHistory';
-import { deliveryReadingPage } from './delivery-reading-position';
 import { SessionRolePicker } from './SessionRolePicker';
 import { ProductModeSwitch } from './ProductModeSwitch';
 import {
@@ -2600,12 +2599,13 @@ function App() {
         reports, reportTimes) : undefined;
     const originalFile = citation?.original;
     const hasPriorDraft = !!((drafts[id] ?? current.session.draft) || attachments[id]?.length || quotes[id] || taskRefs[id]);
-    const reading = draftDeliveryFile && draftDeliveryTask && reports && reportFileEntry(
-      reports, draftDeliveryTask, draftDeliveryFile, reply?.target.kind === 'file' ? reply.target.reportId : undefined,
-    );
-    const lastPage = reading?.file && deliveryReadingPage(reading.reportId, reading.taskId, reading.file);
-    const referenceMeta = draftDeliveryFile ? fileVersionLabel(draftDeliveryFile, draftDeliveryVersions) +
-      (lastPage ? ' · 刚看到第 ' + lastPage + ' 页' : '') : undefined;
+    const reading = !replyIssue && draftDeliveryFile && draftDeliveryTask && reports &&
+      (!reply || (reply.target.kind === 'file' && reply.target.reference === ref && reply.target.reportId)) ?
+        reportFileEntry(reports, draftDeliveryTask, draftDeliveryFile,
+          reply?.target.kind === 'file' ? reply.target.reportId : undefined) : undefined;
+    const referenceMeta = draftDeliveryFile ? fileReferenceLabel(
+      fileVersionLabel(draftDeliveryFile, draftDeliveryVersions), citation?.label, reading, personalCall.notice,
+    ) : undefined;
     const ordinary = !side && current.session.kind === 'chat' && !current.session.taskId;
     const workRoot = ordinary && mode === 'work' && waitOwner === id && selected?.id === id &&
       isWaitOwner(current.session) && isWaitOwner(selected) && current.session.workspace === selected.workspace &&
@@ -3031,7 +3031,7 @@ function App() {
                     following: !reply && !deliveryRef && !referenceInvalid,
                     file: deliveryRef,
                     title: referenceTitle,
-                    meta: citation?.label ?? referenceMeta,
+                    meta: referenceMeta,
                     fileReply: reply?.target.kind === 'file' && !replyIssue ? {
                       exit: hasPriorDraft ? '回到原稿' : '取消追问',
                       original: originalFile && { label: originalFile.label,
