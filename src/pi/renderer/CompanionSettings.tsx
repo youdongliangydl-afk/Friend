@@ -76,10 +76,8 @@ function Switch({ label, checked, disabled, change }: {
   change: (checked: boolean) => void;
 }) {
   return (
-    <button type="button" className="cmp-switch" role="switch" aria-label={label} aria-checked={checked}
-      disabled={disabled} onClick={() => change(!checked)}>
-      <span aria-hidden="true" />
-    </button>
+    <button type="button" className="pref-switch cmp-switch" role="switch" aria-label={label} aria-checked={checked}
+      disabled={disabled} onClick={() => change(!checked)} />
   );
 }
 
@@ -93,7 +91,7 @@ function Row({ icon, title, subtitle, children, accent, anchor }: {
   icon?: IconName; title: ReactNode; subtitle?: ReactNode; children?: ReactNode; accent?: boolean; anchor?: string;
 }) {
   return (
-    <div className="cmp-row" data-pref-anchor={anchor ?? (typeof title === 'string' ? title : undefined)}>
+    <div className="pref-row cmp-row" data-pref-anchor={anchor ?? (typeof title === 'string' ? title : undefined)}>
       {icon && <span className="cmp-icon" data-accent={accent || undefined}><Icon name={icon} size={18} /></span>}
       <div className="cmp-row-copy">
         <strong>{title}</strong>
@@ -106,9 +104,9 @@ function Row({ icon, title, subtitle, children, accent, anchor }: {
 
 function Group({ title, children }: {title?:string; children:ReactNode}) {
   return (
-    <section className="cmp-group">
+    <section className="pref-block cmp-group">
       {title && <h2>{title}</h2>}
-      <div className="cmp-card">{children}</div>
+      <div className="pref-block-rows cmp-card">{children}</div>
     </section>
   );
 }
@@ -197,7 +195,7 @@ function ProactiveWork({ view, disabled, update, ...rest }: PageProps) {
         </Row>
         <DailyLimit key={limit} view={view} disabled={disabled} update={update} {...rest} />
       </Group>
-      <section className="cmp-card cmp-usage" aria-label="今日已用资源">
+      <section className="pref-block-rows cmp-card cmp-usage" aria-label="今日已用资源">
         <h2>今日已用</h2>
         <p><strong>{formatTokens.format(used / tokenUnit)}</strong> 万 tokens
           {limit !== undefined && <> / {formatTokens.format(limit / tokenUnit)} 万上限</>}</p>
@@ -721,7 +719,7 @@ function ModelData({ view, disabled, send, requested }: PageProps & {requested?:
             </Row>
           ))}
         </Group>
-        <section className="cmp-group">
+        <section className="pref-block cmp-group">
           <h2>管理模型授权</h2>
           <div className="cmp-callout">
             {view.profiles.length > 0 ? (
@@ -839,13 +837,13 @@ function Desktop({ view, disabled, send, update }: PageProps) {
 }
 
 export function CompanionSettings({
-  view, run, onChat, section = '主动工作', modelRequest, searchAnchor,
-}: CompanionProps & {section?:CompanionSettingsSection; modelRequest?:string; searchAnchor?:string}) {
-  return <SettingsContent key={view.owner + '/' + section} {...{ view, run, onChat, section, modelRequest, searchAnchor }} />;
+  view, run, onChat, section = '主动工作', modelRequest, searchAnchor, embedded,
+}: CompanionProps & {section?:CompanionSettingsSection; modelRequest?:string; searchAnchor?:string; embedded?:boolean}) {
+  return <SettingsContent key={view.owner + '/' + section} {...{ view, run, onChat, section, modelRequest, searchAnchor, embedded }} />;
 }
 
-function SettingsContent({ view, run, onChat, section, modelRequest, searchAnchor }: CompanionProps & {
-  section: CompanionSettingsSection; modelRequest?: string; searchAnchor?: string;
+function SettingsContent({ view, run, onChat, section, modelRequest, searchAnchor, embedded }: CompanionProps & {
+  section: CompanionSettingsSection; modelRequest?: string; searchAnchor?: string; embedded?: boolean;
 }) {
   const { busy, notice, send, update } = useSettingsAction(run);
   const [confirmProactive, setConfirmProactive] = useState(false);
@@ -855,7 +853,7 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
   return (
     <div className="companion-settings" aria-label={title} aria-busy={busy || undefined}>
       <header className="cmp-heading">
-        <div><h1>{title}</h1><p>{descriptions[section]}</p></div>
+        <div>{!embedded && <h1>{title}</h1>}<p>{descriptions[section]}</p></div>
         {section === '主动工作' && (
           <div className="cmp-row-actions">
             <Badge tone={proactive ? 'green' : 'muted'} dot>{proactive ? '已启用' : '未启用'}</Badge>

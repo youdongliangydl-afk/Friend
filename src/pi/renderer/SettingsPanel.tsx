@@ -56,7 +56,6 @@ type Props = {
   modelRequest?: string;
 };
 export const sections = [
-  ...companionSettingsSections,
   ['偏好', '通用', 'settings'],
   ['偏好', '实验室', 'settings'],
   ['偏好', '顾问', 'plan'],
@@ -73,6 +72,7 @@ export const sections = [
   ['管理', '模型', 'context'],
   ['管理', '存储空间', 'folder'],
   ['归档', '已归档任务', 'archive'],
+  ...companionSettingsSections,
 ] as const satisfies readonly (readonly [string, string, IconName])[];
 type Section = (typeof sections)[number][1];
 export type SettingsTarget = 'Skill' | 'model' | 'keys' | 'mcp' | { section: Section; anchor?: string };
@@ -901,13 +901,13 @@ export function SettingsPanel({
         )}
       </nav>
       <main className="pi-settings-panel" aria-label="设置" data-section={section}>
-        {!companionSection && <header className="pref-top">
-          {section !== '输入与快捷键' && <h1>{section}</h1>}
-        </header>}
+        <header className="pref-top">
+          {section !== '输入与快捷键' && <h1>{section === '外部模型' ? '外部模型数据' : section}</h1>}
+        </header>
         <div className="pref-scroll" ref={main}>
           <div className="pref-center">
             {companionSection && (companion ? <>
-              <CompanionSettings {...companion} section={companionSection} modelRequest={modelRequest}
+              <CompanionSettings {...companion} embedded section={companionSection} modelRequest={modelRequest}
                 searchAnchor={destination?.anchor} />
               {companionSection === '电脑感知' && owner && <div className="companion-legacy-settings">
                 <button type="button" className="pi-button" onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac 代办设置</button>
