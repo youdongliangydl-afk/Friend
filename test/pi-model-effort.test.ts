@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PiHost } from '../src/pi/host';
 import { nativeModel, streamConfiguredModel, validateModelConfig } from '../src/pi/model-config';
 import { aliasKey } from '../src/pi/renderer/profile-labels';
-import { effortPreview, levelLabel, matchingModels } from '../src/pi/renderer/model-picker-options';
+import { effortHue, effortPreview, levelLabel, matchingModels } from '../src/pi/renderer/model-picker-options';
 import {
   configurableReasoningEfforts,
   protocolReasoningEfforts,
@@ -30,19 +30,39 @@ const profile: Profile = {
   reasoningEffort: 'medium', reasoningEffortLevels: levels,
 };
 
-test('the picker keeps the configured order, previews the literal tier and only turns purple for Persistent', () => {
+test('the picker keeps the configured order, previews the literal tier and grades each level from cool to warm', () => {
   assert.deepEqual(thinkingChoices(profile), levels);
-  const { value, title, tone } = effortPreview(profile, 'max');
-  assert.deepEqual({ value, title, tone }, { value: 4, title: 'Max', tone: 'blue' });
+  const { value, title, hue } = effortPreview(profile, 'max');
+  assert.deepEqual({ value, title, hue }, { value: 4, title: 'Max', hue: 85 });
   assert.equal(effortPreview(profile, 'max', 5).title, 'Ultra');
-  assert.equal(effortPreview(profile, 'max', 5).tone, 'blue');
+  assert.equal(effortPreview(profile, 'max', 5).hue, 54);
   assert.equal(effortPreview(profile, 'max', 6).title, 'Persistent');
-  assert.equal(effortPreview(profile, 'max', 6).tone, 'persistent');
+  assert.equal(effortPreview(profile, 'max', 6).hue, 30);
   assert.equal(effortPreview(profile, 'discontinued').stale, true);
   assert.equal(effortPreview(profile).title, 'Medium');
   assert.equal(levelLabel(profile), 'Default');
   assert.equal(levelLabel({ ...profile, thinkingMode: 'enable-thinking', reasoningEffort: undefined }, 'disabled'), '关闭');
   assert.equal(profile.reasoningEffort, 'medium');
+});
+
+test('slider and advisor share distinct hues for every configured rank, without grading binary modes', () => {
+  for (const size of [2, 3, 4, 6, 7, 9, 13, 32]) {
+    const ranks = Array.from({ length: size }, (_, i) => 'custom-' + i);
+    const settings = { ...profile, reasoningEffortLevels: ranks };
+    const colors = ranks.map((value, i) => {
+      const hue = effortPreview(settings, value).hue;
+      assert.equal(hue, effortHue(i, ranks.length));
+      assert.equal(hue, effortPreview(settings, ranks[0], i).hue);
+      return hue!;
+    });
+    assert.equal(new Set(colors).size, size);
+    assert.equal(colors[0], 264);
+    assert.equal(colors.at(-1), 30);
+    assert.ok(colors.every((hue, i) => !i || hue < colors[i - 1]));
+  }
+  assert.equal(effortPreview(profile, 'removed').hue, undefined);
+  assert.equal(effortHue(0, 1), undefined);
+  assert.equal(effortPreview({ ...profile, thinkingMode: 'enable-thinking' }, 'enabled').hue, undefined);
 });
 
 test('grouped search matches provider, alias and model together, preserves same-name services and hidden rules', () => {
@@ -100,7 +120,7 @@ test('Work and Personal render the same graded model selector and only eligible 
       disabled: false, adjust: unexpected, choose: unexpected, manage: unexpected,
       advisor: label === '会话模型' ? { id: profile.id, choice: 'max', choose: unexpected } : undefined,
     }));
-    assert.match(html, /data-tone="persistent"/);
+    assert.match(html, /--effort-hue:30/);
     assert.match(html, /aria-valuetext="Persistent"/);
     assert.match(html, /aria-label="恢复默认"/);
     assert.equal(html.includes('pi-advisor-entry'), label === '会话模型');
@@ -114,6 +134,7 @@ test('Work and Personal render the same graded model selector and only eligible 
   assert.equal(menu.match(/aria-checked="true"/g)?.length, 1);
   assert.match(menu, /aria-checked="true" title="max"/);
   assert.match(menu, />Default</);
+  assert.deepEqual(Array.from(menu.matchAll(/--effort-hue:([0-9.]+)/g), m => Number(m[1])), [264,235,184,139,85,54,30]);
 });
 
 async function wire(api: ModelApi, choice: string) {

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Profile } from '../shared';
 import { thinkingChoices } from '../session-thinking';
-import { levelLabel, usesLevels } from './model-picker-options';
+import { effortHue, levelLabel, usesLevels } from './model-picker-options';
 
 type Props = {
   anchor: HTMLButtonElement;
@@ -49,6 +49,7 @@ export function AdvisorLevelMenu({ anchor, profile, choice, focus, disabled, onB
     if (!focus) return;
     ref.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus();
   }, [focus]);
+  const graded = usesLevels(profile) && levels.length > 2;
   const label = usesLevels(profile) ? '推理等级' : '思考模式';
   return (
     <div
@@ -79,17 +80,23 @@ export function AdvisorLevelMenu({ anchor, profile, choice, focus, disabled, onB
       <button type="button" className="pmp-level-back" aria-label="返回选择顾问" onClick={onBack}>
         <Icon name="back" size={14} />{label}
       </button>
-      {levels.map((value) => (
+      {levels.map((value, index) => (
         <button
           type="button"
           role="menuitemradio"
           key={value ?? ''}
+          data-graded={!!value && graded || undefined}
+          style={value && graded
+            ? { '--effort-hue': effortHue(index, levels.length - 1) } as React.CSSProperties : undefined}
           aria-checked={(choice || undefined) === value}
           disabled={disabled}
           onClick={() => onSelect(value)}
           title={value || '跟随此顾问模型的默认设置'}
         >
-          <span className="pmp-tick">{(choice || undefined) === value && <Icon name="check" size={16} />}</span>
+          <span className="pmp-tick" aria-hidden="true">
+            {(choice || undefined) === value ? <Icon name="check" size={16} /> :
+              value && graded ? <i className="pmp-effort-dot" /> : null}
+          </span>
           <span>{levelLabel(profile, value)}</span>
         </button>
       ))}

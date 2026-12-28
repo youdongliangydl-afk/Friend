@@ -80,7 +80,7 @@ function Effort({
 }) {
   const [trial, setTrial] = useState<number>();
   const dragging = useRef(false);
-  const { levels, effective, stale, index, value, title, tone } = effortPreview(profile, choice, trial);
+  const { levels, effective, stale, index, value, title, hue } = effortPreview(profile, choice, trial);
   const graded = usesLevels(profile);
   const isFixed = levels.length < 2;
   // Pointer motion previews locally. Only the release event changes Pi's model.
@@ -92,7 +92,12 @@ function Effort({
     if (index !== at && levels[at]) commit(levels[at]);
   }
   return (
-    <section className="pmp-effort" data-tone={tone} data-choice={choice ?? ''}>
+    <section
+      className="pmp-effort"
+      data-graded={hue !== undefined || undefined}
+      style={{ '--effort-hue': hue } as React.CSSProperties}
+      data-choice={choice ?? ''}
+    >
       <div className="pmp-effort-title">
         <button
           ref={button}

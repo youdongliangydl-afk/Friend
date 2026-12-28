@@ -27,6 +27,17 @@ export function levelLabel(profile: Profile, value?: string) {
   if (!usesLevels(profile)) return flags[value] || value;
   return value[0].toUpperCase() + value.slice(1);
 }
+// Hue angles in OKLCH, ordered from cool blue to warm vermilion. Distribute
+// the actual configured levels across the scale without changing wire values.
+const effortHues = [264, 235, 184, 139, 85, 54, 30] as const;
+export function effortHue(index: number, count: number) {
+  if (count < 2 || index < 0 || index >= count) return undefined;
+  const position = index * (effortHues.length - 1) / (count - 1);
+  const left = Math.floor(position);
+  const start = effortHues[left], end = effortHues[left + 1] ?? start;
+  return start + (end - start) * (position - left);
+}
+
 export function effortPreview(profile: Profile, choice?: string, trial?: number) {
   const levels = thinkingChoices(profile);
   const effective = choice || defaultValue(profile);
@@ -35,8 +46,8 @@ export function effortPreview(profile: Profile, choice?: string, trial?: number)
   const value = trial !== undefined && levels[trial] ? trial : index;
   const preview = levels[value];
   const title = stale ? '档位已失效' : preview ? levelLabel(profile, preview) : '服务商默认';
-  const tone = preview?.toLowerCase() === 'persistent' ? 'persistent' : 'blue';
-  return { levels, effective, stale, index, value, title, tone };
+  const hue = usesLevels(profile) && !stale ? effortHue(value, levels.length) : undefined;
+  return { levels, effective, stale, index, value, title, hue };
 }
 
 // Input order already includes the user's saved ordering within each provider.

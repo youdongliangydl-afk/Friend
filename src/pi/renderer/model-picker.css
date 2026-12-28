@@ -193,9 +193,19 @@
   --level-color: light-dark(#087fd9, #71bafa);
   --slider-color: #64aff7;
 }
-.pmp-effort[data-tone='persistent'] {
-  --level-color: light-dark(#9e51cb, #d496fb);
-  --slider-color: #bb83dd;
+.pmp-effort[data-graded],
+.pmp-review-levels [role='menuitemradio'][data-graded] {
+  --level-color: light-dark(oklch(49% .15 var(--effort-hue)), oklch(80% .13 var(--effort-hue)));
+  --slider-color: light-dark(oklch(68% .16 var(--effort-hue)), oklch(73% .15 var(--effort-hue)));
+}
+.pmp-review-levels [role='menuitemradio'] .pmp-tick {
+  color: var(--level-color, currentColor);
+}
+.pmp-review-levels .pmp-effort-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--slider-color);
 }
 .pmp-effort-title {
   position: relative;
@@ -238,7 +248,7 @@
   height: 21px;
   margin: 14px 5px 0;
   border-radius: 7px;
-  background: var(--pi-surface);
+  background: color-mix(in oklab, var(--slider-color) 10%, var(--pi-surface));
 }
 .pmp-track::before {
   content: '';
