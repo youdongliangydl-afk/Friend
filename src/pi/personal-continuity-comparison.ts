@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sourceRows } from './delivery-source-rows';
-import type { PersonalComparison, PersonalContinuityView } from './personal-continuity-contract';
+import type { PersonalComparison, PersonalCondition, PersonalContinuityView } from './personal-continuity-contract';
 import { exactFields, validId } from './personal-continuity-revision';
 import { validScheduleSpec } from './schedule';
 import { safeReadTargetPath } from './shared';
@@ -20,6 +20,8 @@ export interface Followup {
   title: string;
   at: number;
   expiresAt: number;
+  repeatMinutes?: number;
+  condition?: PersonalCondition;
   sources: Source[];
 }
 
@@ -55,22 +57,45 @@ function parseSource(raw: unknown): Source {
   };
 }
 
+export function parseCondition(raw: unknown): PersonalCondition {
+  if (!exactFields(raw,['operator','threshold']) ||
+      typeof raw.operator !== 'string' || !['gt','gte','lt','lte'].includes(raw.operator) ||
+      typeof raw.threshold !== 'number' || !Number.isFinite(raw.threshold) ||
+      total([String(raw.threshold)]) !== raw.threshold)
+    throw Error('请指定明确的比较条件及有效阈值，最多六位小数。');
+  return {operator:raw.operator as PersonalCondition['operator'],threshold:raw.threshold};
+}
+
 export function parseFollowup(raw: unknown): Followup {
-  if (!exactFields(raw,['taskId','title','at','expiresAt','sources']) || !validId(raw.taskId) ||
+  if (!exactFields(raw,['taskId','title','at','expiresAt','sources','repeatMinutes','condition']) || !validId(raw.taskId) ||
       !field(raw.title) || typeof raw.at !== 'number' || typeof raw.expiresAt !== 'number' ||
       !validScheduleSpec({ kind: 'once', at: raw.at }) || !validScheduleSpec({ kind: 'once', at: raw.expiresAt }) ||
       raw.expiresAt <= raw.at || !Array.isArray(raw.sources) || !raw.sources.length || raw.sources.length > 8)
-    throw Error('请指定一个项目任务、资料、单次检查时间和有效期限。');
+    throw Error('请指定一个项目任务、资料、首次检查时间和有效期限。');
   const sources = Array.from(raw.sources,parseSource);
   if (new Set(sources.map(s => s.label)).size !== sources.length) throw Error('请为每项核对使用不同的名称。');
-  return { taskId:raw.taskId,title:raw.title,at:raw.at,expiresAt:raw.expiresAt,sources };
+  const plan: Followup = { taskId:raw.taskId,title:raw.title,at:raw.at,expiresAt:raw.expiresAt,sources };
+  if (raw.repeatMinutes !== undefined) {
+    const minutes = raw.repeatMinutes;
+    if (typeof minutes !== 'number' || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > 525600 ||
+        raw.expiresAt - raw.at <= minutes * 60_000 || raw.expiresAt - raw.at > minutes * 60_000 * 10_000)
+      throw Error('请明确周期与截止时间，至少相隔一分钟，共核对 2 至 10000 次。');
+    plan.repeatMinutes = minutes;
+  }
+  if (raw.condition !== undefined) {
+    if (!plan.repeatMinutes || sources.length !== 1 || sources[0].sampleColumn || sources[0].previousPath)
+      throw Error('条件跟进需要指定核对周期及一个未分组的本期指标。');
+    plan.condition = parseCondition(raw.condition);
+  }
+  return plan;
 }
 
-export function describeSource(s: Source): PersonalContinuityView['sources'][number] {
+export function describeSource(s: Source, absolute = false): PersonalContinuityView['sources'][number] {
   const measure = s.operation === 'count' ? '统计数据行数' :
     s.operation === 'sum' ? '合计「' + s.column + '」' : '按「' + s.column + '」去重计数';
   const basis = [measure, s.sampleColumn && '按「' + s.sampleColumn + '」分组',
-    !s.previousPath ? '仅看新增样本' : s.basisColumns ? '核对口径「' + s.basisColumns.join('、') + '」' : '缺少口径字段，不比较增减',
+    absolute ? '只判断本期数值' : !s.previousPath ? '仅看新增样本' : !s.basisColumns && '缺少口径字段，不比较增减',
+    s.basisColumns && '核对口径「' + s.basisColumns.join('、') + '」',
   ].filter(Boolean).join('，');
   return { label:s.label,path:s.path,previousPath:s.previousPath,basis };
 }

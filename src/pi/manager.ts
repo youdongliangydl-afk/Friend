@@ -735,7 +735,7 @@ export class Manager implements HostExtension {
       if (owner !== this.managerId || task?.matterId !== matter || !task?.projectParticipation ||
           task.projectParticipation.ownerId !== owner || !this.workProjectReadable(id) ||
           !this.desktopAssignmentReadable(id,task.sessionId) || !this.projectAccess?.permitted(owner,task.workspace)) return;
-      return { workspace: task.workspace, project: basename(task.workspace),
+      return { workspace: task.workspace, project: basename(task.workspace), taskTitle: task.title,
         authority: JSON.stringify([task.sessionId, task.authority, task.projectSource, task.projectCertificate]) };
     }, () => this.now(), (owner, matter) => this.matterControls.current(owner, matter).phase !== 'active');
     this.dependencies = new ProjectDependencies({
@@ -3289,6 +3289,7 @@ export class Manager implements HostExtension {
           followups:this.continuity.views(s.id).filter(p=>!(selected || matter) ||
             p.matterId===(selected?.matterId ?? matter?.matterId)).slice(0,5).map(p=>({
               matterId:p.matterId,title:p.title,status:p.status,at:p.at,expiresAt:p.expiresAt,
+              repeatMinutes:p.repeatMinutes,condition:p.condition,nextAt:p.nextAt,triggeredAt:p.triggeredAt,
               sources:p.sources.map(source=>({label:source.label,basis:source.basis})),
               summary:p.summary,comparisons:p.comparisons.slice(0,12),
               hasMore:p.comparisons.length>12,
@@ -5374,13 +5375,23 @@ export class Manager implements HostExtension {
           throw Error('请仅提炼本项变更和约束，不要转发主对话原文。');
         return this.revisePersonal(s,request,authored,args,task);
       }
-      if (/[?？]$|别跟进|不用跟|不要|不需要|先别|取消|撤销|假如|如果|只问/u.test(authored.trim()) ||
-          !/(跟进|跟踪|下(?:期|次|周|月|季|个)|明天|定期|到时|届时|重新核对|再(?:查|看|算|比|核)|follow.up|next|tomorrow)/iu.test(authored))
-        throw Error('只有本人明确要求后续对比，才能提议跟进。');
+      // A recurring proposal must itself come from a recurring instruction.
+      // No tool call can approve it, reuse an earlier approval, or alter a running plan.
+      const monitoring = /(?:帮我盯|盯住|持续|监控|定期|周期|每(?:隔|天|日|周|月|季度|年|小时|分钟|个|\s*[一二三四五六七八九十两0-9])|every\s|daily|weekly|monitor)/iu.test(authored);
+      const alert = /(?:提醒|通知|告诉我|alert|notify)/iu.test(authored);
+      const conditional = alert && /(?:超过|高于|低于|小于|大于|至少|至多|达到|多于|少于|[<>≥≤]|above|below|exceeds?)/iu.test(authored);
+      const onceOnly = /(?:只|仅)(?:需|要)?(?:核对|检查|查|执行|跟进)?一次|once only/iu.test(authored);
+      if (/[?？]$|别跟进|不用跟|不要|不需要|先别|取消|撤销|假如|只问|例如|举例|能否/u.test(authored.trim()) ||
+          (/如果/u.test(authored) && !conditional) ||
+          (!monitoring && !conditional && !/(跟进|跟踪|下(?:期|次|周|月|季|个)|明天|定期|到时|届时|重新核对|再(?:查|看|算|比|核)|follow.up|next|tomorrow)/iu.test(authored)) ||
+          (args.repeatMinutes !== undefined && ((!monitoring && !conditional) || onceOnly)) ||
+          (args.condition !== undefined && !conditional) ||
+          (args.condition === undefined && conditional))
+        throw Error('只有本人明确要求后续核对，才能按指定的次数和条件提议跟进。');
       const plan=this.continuity.propose({ownerId:s.id,matterId:task.matterId,requestId:request},args);
       this.host.changed(s.id);
-      const {status,title,at,expiresAt,sources}=plan;
-      return {status,title,at,expiresAt,sources};
+      const {status,title,at,expiresAt,sources,repeatMinutes,condition}=plan;
+      return {status,title,at,expiresAt,sources,repeatMinutes,condition};
     }
     if (['task_create','task_run_once','task_continue'].includes(name) && projectAuthority.project?.conversation &&
         (projectAuthority.project.referenceMatterId || projectAuthority.project.matterId) &&

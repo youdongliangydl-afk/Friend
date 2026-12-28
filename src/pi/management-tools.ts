@@ -125,7 +125,7 @@ export const managementTools: RemoteTool[] = [
   },
   {
     name: 'personal_followup', schema: continuityFollowupSchema,
-    description: '仅在本人明确要求跨期跟进后，为已核对的原项目资料提议一次只读对比。列明基准、口径、时间与截止，必须等本人确认，不能自行启动或外发。',
+    description: '仅在本人明确要求跨期跟进后，为已核对的原项目资料提议只读跟进。默认单次。明确周期才加 repeatMinutes，条件另给 condition，仅核对单一未分组指标，首次满足就提醒并停止。列明口径、首次时间与截止，缺范围先问。须本人单独确认，不能自行启动或外发。',
   },
   tool(
     'task_create',

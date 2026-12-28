@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { WorkspaceFiles } from '../tools/files';
 import { projectCertificate, projectDirectoryCurrent, type ProjectCertificate } from './project-target';
-import { captureBaseline, compareSources, describeSource, parseFollowup, type Capture, type Followup, type Observation } from './personal-continuity-comparison';
+import { captureBaseline, compareSources, describeSource, parseCondition, parseFollowup, type Capture, type Followup, type Observation } from './personal-continuity-comparison';
 import type { PersonalComparison, PersonalContinuityRequest, PersonalContinuityView } from './personal-continuity-contract';
 import { exactFields, PersonalRevisions, validId, validateContext, type ContinuityContext, type ContinuityImpact } from './personal-continuity-revision';
 
@@ -12,13 +12,14 @@ export { continuityChangeSchema, continuityFollowupSchema } from './personal-con
 export type { ContinuityTask, ContinuityImpact, ContinuityContext } from './personal-continuity-revision';
 export type { PersonalContinuityView, PersonalContinuityRequest } from './personal-continuity-contract';
 
-type Binding = { workspace: string; authority: number | string; project?: string };
+type Binding = { workspace: string; authority: number | string; project?: string; taskTitle?: string };
 type ProjectResolver = (ownerId: string, matterId: string, taskId: string) => Binding | undefined;
 type Status = PersonalContinuityView['status'];
 interface Plan extends ContinuityContext {
   id: string;
   token: string;
   project: string;
+  taskTitle?: string;
   directory: ProjectCertificate;
   authority: Binding['authority'];
   input: Followup;
@@ -29,12 +30,21 @@ interface Plan extends ContinuityContext {
   summary?: string;
   approvedAt?: number;
   checkedAt?: number;
+  nextAt?: number;
+  triggeredAt?: number;
+  read?: boolean;
+  conditionBasis?: string;
 }
 
 function projectView(plan: Plan): PersonalContinuityView {
   const {id,token,matterId,project,status,comparisons,summary,input} = plan;
-  return {id,token,matterId,project,status,comparisons:comparisons ?? [],summary,
-    title:input.title,at:input.at,expiresAt:input.expiresAt,sources:input.sources.map(describeSource)};
+  return {id,token,matterId,project,taskTitle:plan.taskTitle,status,comparisons:comparisons ?? [],summary,
+    title:input.title,at:input.at,expiresAt:input.expiresAt,sources:input.sources.map(source=>describeSource(source,!!input.condition)),
+    ...(input.repeatMinutes && {
+      repeatMinutes:input.repeatMinutes,condition:input.condition,
+      nextAt:status==='scheduled' ? plan.nextAt ?? input.at : undefined,
+      checkedAt:plan.checkedAt,triggeredAt:plan.triggeredAt,read:plan.read,
+    })};
 }
 
 const revoked = '原项目、资料范围或授权已变化，已停止跟进。';
@@ -99,7 +109,7 @@ export class PersonalContinuity extends PersonalRevisions {
           throw Error(stale);
         return projectView(prior);
       }
-      if (input.at <= this.now()) throw Error('请为单次检查指定未来时间。');
+      if (input.at <= this.now()) throw Error('请为首次检查指定未来时间。');
       const binding = this.resolveProject(ownerId,matterId,input.taskId);
       if (!binding || !(Number.isSafeInteger(binding.authority) ||
           (typeof binding.authority === 'string' && binding.authority.trim()))) throw Error(revoked);
@@ -108,7 +118,7 @@ export class PersonalContinuity extends PersonalRevisions {
       const project = basename(binding.project?.trim() || binding.workspace);
       if (!project) throw Error('请明确要跟进的项目。');
       const plan: Plan = {ownerId,matterId,requestId,id:randomUUID(),token:randomUUID(),status:'proposed',
-        project,directory,authority:binding.authority,input};
+        project,taskTitle:binding.taskTitle?.slice(0,120),directory,authority:binding.authority,input};
       if (!this.accessible(plan)) throw Error(revoked);
       this.db.prepare('INSERT INTO pi_personal_followups(id,owner,request,token,status,data) VALUES (?,?,?,?,?,?)')
         .run(plan.id,ownerId,requestId,plan.token,plan.status,JSON.stringify(plan));
@@ -128,7 +138,7 @@ export class PersonalContinuity extends PersonalRevisions {
   private fresh(plan: Plan, confirming: boolean) {
     const now = this.now();
     return !this.suspended(plan.ownerId, plan.matterId) &&
-      (confirming ? now < plan.input.at : now >= plan.input.at && now < plan.input.expiresAt) &&
+      (confirming ? now < plan.input.at : now >= (plan.nextAt ?? plan.input.at) && now < plan.input.expiresAt) &&
       this.accessible(plan) && !!this.db.prepare('SELECT 1 FROM pi_personal_followups WHERE id=? AND owner=? AND token=?')
         .get(plan.id,plan.ownerId,plan.token);
   }
@@ -160,15 +170,30 @@ export class PersonalContinuity extends PersonalRevisions {
 
   /** Called only from the main process after it validates the active owner. */
   act(input: PersonalContinuityRequest): void {
-    if (!exactFields(input,['op','ownerId','id','token']) || ![input.ownerId,input.id,input.token].every(validId) ||
-        !['confirm','dismiss','revoke'].includes(input.op)) throw Error(stale);
+    const fields = ['op','ownerId','id','token'];
+    if (input?.op === 'edit') fields.push('condition');
+    if (!exactFields(input,fields) || ![input.ownerId,input.id,input.token].every(validId) ||
+        !['confirm','dismiss','revoke','edit','ack'].includes(input.op)) throw Error(stale);
     const row = this.db.prepare('SELECT data FROM pi_personal_followups WHERE owner=? AND id=? AND token=?')
       .get(input.ownerId,input.id,input.token);
     if (!row) throw Error(stale);
     const plan = JSON.parse(String(row.data)) as Plan;
+    if (input.op === 'ack') {
+      if (plan.status !== 'completed' || !plan.triggeredAt || plan.read || !this.accessible(plan) ||
+          !this.transition({...plan,read:true},'completed',plan.summary)) throw Error(stale);
+      return;
+    }
     if (plan.status !== (input.op === 'revoke' ? 'scheduled' : 'proposed')) throw Error(stale);
     if (input.op === 'confirm' && this.suspended(plan.ownerId,plan.matterId)) throw Error('该事项已暂停或取消。');
     if (this.invalidate(plan)) throw Error(stale);
+    if (input.op === 'edit') {
+      if (!plan.input.condition || this.suspended(plan.ownerId,plan.matterId)) throw Error(stale);
+      // Editing may change only the comparison, never the project, frequency or data scope.
+      const condition = parseCondition(input.condition);
+      const title = plan.input.sources[0].label.slice(0,75) + '的条件提醒';
+      if (!this.transition({...plan,input:{...plan.input,condition,title}},'proposed')) throw Error(stale);
+      return;
+    }
     if (input.op !== 'confirm') {
       const cancel = input.op === 'revoke';
       if (!this.transition(plan,cancel ? 'revoked' : 'dismissed',cancel ? '已撤销，后续不会再读取资料。' : '未授权，不会执行。'))
@@ -209,20 +234,29 @@ export class PersonalContinuity extends PersonalRevisions {
         continue;
       }
       if (plan.status !== 'scheduled' || this.suspended(ownerId, plan.matterId) ||
-          this.now() < plan.input.at || !plan.baseline || plan.approvedAt === undefined) continue;
+          this.now() < (plan.nextAt ?? plan.input.at) || !plan.baseline || plan.approvedAt === undefined) continue;
       const claim = this.transition(plan,'blocked',interrupted);
       if (!claim) continue;
       try {
-        const result = compareSources(claim.input,plan.baseline,this.capture(claim,false));
+        // For regular checks compare against the preceding observation, not an
+        // older number rescued from before a missing period. A threshold is
+        // always absolute. It never compares a delta or a subset of a group.
+        const prior = !claim.input.condition && claim.input.repeatMinutes && claim.observations
+          ? claim.observations : plan.baseline;
+        const result = compareSources(claim.input,prior,this.capture(claim,false));
         if (!this.fresh(claim,false)) continue;
-        const checked = {...claim,...result,checkedAt:this.now()};
+        const checkedAt = this.now();
+        if (checkedAt < (claim.nextAt ?? claim.input.at) || checkedAt >= claim.input.expiresAt) continue;
+        const checked: Plan = {...claim,...result,checkedAt};
         const gaps = result.comparisons.filter(item => ['missing','incomparable','unchanged'].includes(item.status)).length;
         const additions = result.comparisons.filter(item => item.status === 'new').length;
         const comparable = result.comparisons.length - additions - gaps;
         const summary = result.comparisons.length === 1 ? result.comparisons[0].detail :
           [comparable && comparable + ' 项可按同口径比较', additions && additions + ' 项新增样本已单列',
             gaps && gaps + ' 项缺少可比依据，未推算变化'].filter(Boolean).join('，') + '。';
-        const done = this.transition(checked,'completed',summary);
+        const done = claim.input.repeatMinutes
+          ? this.finishRecurring(checked,claim.input.repeatMinutes,summary)
+          : this.transition(checked,'completed',summary);
         if (done) changes.push(projectView(done));
       } catch {
         // A revoked/expired check or interrupted claim cannot publish partial observations.
@@ -230,6 +264,43 @@ export class PersonalContinuity extends PersonalRevisions {
       }
     }
     return changes;
+  }
+
+  private finishRecurring(plan: Plan, minutes: number, summary: string) {
+    const {at,expiresAt,condition,sources} = plan.input;
+    const period = minutes * 60_000;
+    const now = plan.checkedAt!;
+    // Align to the approved first time even when waking up after multiple ticks.
+    // Read once, then move directly to the next future slot.
+    const due = plan.nextAt ?? at;
+    const elapsed = Math.floor((now - due) / period) + 1;
+    const next = due + elapsed * period;
+    const again = next < expiresAt;
+    const merged = elapsed > 1 ? '已合并 ' + elapsed + ' 个周期。' : '';
+    if (condition) {
+      const group = plan.observations?.[0]?.groups[0];
+      const value = group?.value;
+      const validBasis = !sources[0].basisColumns ||
+        (!!group?.basis && (!plan.conditionBasis || group.basis === plan.conditionBasis));
+      if (value === undefined || !validBasis) {
+        summary = '本次缺少可核实的同口径数值，未判断条件。';
+        plan.comparisons = [{label:sources[0].label,path:sources[0].path,status:validBasis?'missing':'incomparable',detail:summary}];
+      } else {
+        plan.conditionBasis ??= group?.basis;
+        const {operator,threshold} = condition;
+        const triggered = operator === 'gt' ? value > threshold : operator === 'gte' ? value >= threshold :
+          operator === 'lt' ? value < threshold : value <= threshold;
+        summary = sources[0].label + '为 ' + value + (triggered ? '，已达到提醒条件，跟进结束。' : '，尚未达到提醒条件。');
+        if (triggered) {
+          plan.triggeredAt = now;
+          plan.read = false;
+          return this.transition(plan,'completed',merged + summary);
+        }
+      }
+    }
+    plan.nextAt = again ? next : undefined;
+    return this.transition(plan,again ? 'scheduled' : 'completed',
+      merged + summary + (again ? '' : '截止前的核对已结束。'));
   }
 
   clear(ownerId: string) {

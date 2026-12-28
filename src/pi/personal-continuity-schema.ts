@@ -18,9 +18,19 @@ export const continuityFollowupSchema = {
   type: 'object', additionalProperties: false, required: ['taskId','title','at','expiresAt','sources'],
   properties: {
     taskId,
-    title: { ...field, description: 'Question for this one-time local check. No actions are granted by the title.' },
-    at: { type: 'integer', minimum: 1, description: 'Requested check time as Unix milliseconds, once only.' },
+    title: { ...field, description: 'Question for this local check. No actions are granted by the title.' },
+    at: { type: 'integer', minimum: 1, description: 'First check time as Unix milliseconds. Without repeatMinutes this is one check only.' },
     expiresAt: { type: 'integer', minimum: 1, description: 'Exclusive permission deadline in Unix milliseconds, after at. Never infer indefinite consent.' },
+    repeatMinutes: { type:'integer', minimum:1, maximum:525600,
+      description:'Only for explicitly requested recurring checks. Propose a fixed interval ending before expiresAt, between two and 10000 checks.' },
+    condition: {
+      type:'object', additionalProperties:false, required:['operator','threshold'],
+      description:'With repeatMinutes and exactly one ungrouped current source. Stop at the first verified match. Never infer zero from missing data.',
+      properties:{
+        operator:{type:'string',enum:['gt','gte','lt','lte']},
+        threshold:{type:'number',description:'Explicit absolute threshold. Up to six decimal places.'},
+      },
+    },
     sources: { type: 'array', minItems: 1, maxItems: 8, items: {
       type: 'object', additionalProperties: false, required: ['label','path','operation'],
       properties: {
