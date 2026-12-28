@@ -9,9 +9,10 @@ import { PiCatalog } from '../src/pi/catalog';
 import { defaultAgentProfiles } from '../src/pi/agent-profiles';
 import type { Session, Settings, Snapshot, View } from '../src/pi/shared';
 import {
-  byPinAndRecency, canDragSession, finishProjectMove, inPinArea, previousProjectName, projectDestinations, sessionDrop,
+  byPinAndRecency, canDragSession, finishProjectMove, inPinArea, previousProjectName, projectDestinations, sessionDrop, SessionPointer,
 } from '../src/pi/renderer/session-drag';
-import { readOrganization, organize } from '../src/pi/renderer/sidebar-organization';
+import { sidebarKey } from '../src/pi/renderer/sidebar-view';
+import { readOrganization, organize, organizationKey } from '../src/pi/renderer/sidebar-organization';
 import { sideHistory } from '../src/pi/renderer/side-history';
 import { scopeSnapshot } from '../src/pi/renderer/product-workspace-mode';
 
@@ -224,10 +225,95 @@ test('Work includes draggable ordinary rows only, and the Personal sidebar never
     onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
   }));
   const work = render('work');
-  assert.match(work, /data-session-id="first"><button[^>]*draggable="true"/);
+  assert.match(work, /data-session-id="first"><button[^>]*data-session-drag="true"[^>]*draggable="false"/);
   assert.doesNotMatch(work, /不应出现/);
-  assert.equal(work.match(/draggable="true"/g)?.length, 1);
-  assert.doesNotMatch(render('personal'), /draggable="true"|行程安排/);
+  assert.equal(work.match(/data-session-drag="true"/g)?.length, 1);
+  assert.doesNotMatch(render('personal'), /data-session-drag="true"|行程安排/);
+});
+
+test('an internal session drag consumes one matching release, rejecting clicks, cancelled and changed targets', () => {
+  const begin = () => new SessionPointer(3, chat, 'selected', 10, 20);
+  const click = begin();
+  assert.equal(click.move(3, 13, 24, 'pin'), false);
+  assert.equal(click.release(3, 'selected', 'pin'), false);
+  assert.equal(click.move(3, 90, 30, 'pin'), false);
+  const first = begin();
+  assert.equal(first.move(3, 10, 14, 'pin'), true);
+  assert.equal(first.release(7, 'selected', 'pin'), false);
+  assert.equal(first.release(3, 'selected', 'pin'), true);
+  assert.equal(first.release(3, 'selected', 'pin'), false);
+  for (const key of ['pin', 'project:/other', 'section:work']) {
+    const cancel = begin();
+    cancel.move(3, 120, 35, key);
+    cancel.cancel();
+    assert.equal(cancel.release(3, 'selected', key), false);
+    const switched = begin();
+    switched.move(3, 120, 35, key);
+    assert.equal(switched.release(3, 'another', key), false);
+    const outside = begin();
+    outside.move(3, 120, 35, key);
+    assert.equal(outside.release(3, 'selected'), false);
+    const changed = begin();
+    changed.move(3, 120, 35, key);
+    assert.equal(changed.release(3, 'selected', 'new-target'), false);
+    const moved = begin();
+    moved.move(3, 120, 35);
+    moved.move(3, 130, 40, key);
+    assert.equal(moved.release(3, 'selected', key), true);
+  }
+});
+
+test('Work lifts only filtered visible pins across projects, preserving the original section for unpin', t => {
+  const existing = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prefs = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => prefs.get(key) } });
+  t.after(() => {
+    if (existing) Object.defineProperty(globalThis, 'localStorage', existing);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  const grouped = organize(folder, { type: 'move', target: { session: chat.id }, id: 'review' });
+  prefs.set(organizationKey, JSON.stringify(grouped));
+  const first = { ...chat, pinned: true };
+  const second = { ...first, workspace: '/project/second', title: '其他项目', id: 'second', updated: 6 };
+  const ordinary = { ...chat, title: '普通会话', id: 'ordinary' };
+  const hidden = { ...first, title: '私有记录', id: 'private', managed: true };
+  const expired = { ...first, title: '旧会话', id: 'archived', archived: true };
+  const temporary = { ...first, title: '临时笔记', id: 'temporary', temporary: true, workspace: '/tmp/note' };
+  function render(sessions: Session[], mode: 'work' | 'personal' = 'work') {
+    const snapshot = scopeSnapshot({ settings, tasks: [], sessions } as Snapshot, 'work')!;
+    return renderToStaticMarkup(h(WorkspaceSidebar, {
+      snapshot, mode, personalPage: 'chat', act, seen: {}, selectedId: first.id, select: noop, onNew: noop,
+      onMainChat: noop, onTaskBoard: noop, onResources: noop, onStartAgent: noop, onSchedules: noop,
+      onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop, onFork: noop,
+      onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
+      onMoveSession: async () => { assert.fail('rendering cannot move a project'); },
+    }));
+  }
+  const rows = [first, second, ordinary, hidden, expired, temporary];
+  for (const display of ['project', 'task']) {
+    prefs.set(sidebarKey, JSON.stringify({ display }));
+    const html = render(rows);
+    const [pins, regular] = html.split('class="pi-section-title"');
+    assert.match(pins, /aria-label="置顶会话"/);
+    assert.match(pins, /pi-pinned-heading" aria-expanded="true"/);
+    assert.match(pins, /其他项目.*行程安排.*临时笔记/);
+    assert.match(regular, /普通会话/);
+    assert.doesNotMatch(regular, /行程安排|其他项目|临时笔记/);
+    assert.doesNotMatch(html, /私有记录|旧会话/);
+    assert.equal(html.match(/data-session-id="first"/g)?.length, 1);
+  }
+  prefs.set(sidebarKey, JSON.stringify({ type: 'project' }));
+  assert.doesNotMatch(render(rows), /临时笔记/);
+  prefs.set(sidebarKey, JSON.stringify({ type: 'pinned' }));
+  assert.doesNotMatch(render(rows), /普通会话/);
+  prefs.set(sidebarKey, JSON.stringify({ status: 'running' }));
+  assert.doesNotMatch(render(rows), /置顶会话|行程安排/);
+  prefs.delete(sidebarKey);
+  assert.doesNotMatch(render(rows, 'personal'), /置顶会话|行程安排/);
+  const unpinned = render([chat, ordinary]);
+  assert.doesNotMatch(unpinned, /置顶会话/);
+  assert.match(unpinned, /data-section-id="review".*?pi-section-sessions.*?data-session-id="first"/);
+  assert.equal(prefs.get(organizationKey), JSON.stringify(grouped));
 });
 
 test('role picker explains the built-in choices and enables an explicit return to the general assistant', () => {

@@ -81,3 +81,32 @@ export function finishProjectMove(current: Organization, session: string, sectio
 export function byPinAndRecency(a: Session, b: Session) {
   return Number(b.pinned) - Number(a.pinned) || b.updated - a.updated;
 }
+
+/** Keep internal session moves separate from native project/file drags. A drop
+ * must match the last highlighted target and consume the same pointer once. */
+export class SessionPointer {
+  active = false;
+  private ended = false;
+  private over?: string;
+
+  constructor(readonly pointer: number, readonly source: SessionDrag, readonly selection: string | undefined,
+    private x: number, private y: number) {}
+
+  move(pointer: number, x: number, y: number, key?: string) {
+    if (this.ended || pointer !== this.pointer) return false;
+    if (!this.active && Math.hypot(x - this.x, y - this.y) < 6) return false;
+    this.active = true;
+    this.over = key;
+    return true;
+  }
+
+  release(pointer: number, selection: string | undefined, key?: string) {
+    if (this.ended || pointer !== this.pointer) return false;
+    this.ended = true;
+    return this.active && this.selection === selection && !!key && key === this.over;
+  }
+
+  cancel() {
+    this.ended = true;
+  }
+}
