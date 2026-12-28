@@ -210,6 +210,16 @@ export class ComposerMaterials {
     this.db.close();
   }
 
+  /** Pin bytes without parsing or storing content while a native file picker closes. */
+  selectionDigest(path: string, applicationData: string) {
+    if (!isAbsolute(path) || realpathSync.native(path) !== path) throw Error('请选择真实的普通文件。');
+    this.assertAllowed(path);
+    if (inDirectory(applicationData, path)) throw Error('应用数据不能作为面板文件凭据。');
+    const snapshot = new WorkspaceFiles(dirname(path), {canonicalRoot:true}).readPreviewSnapshot(basename(path), MAX_MATERIAL_BYTES);
+    if (realpathSync.native(path) !== path) throw Error('附件路径已变化，请重新选择。');
+    return snapshot.hash;
+  }
+
   /** Read the same bounded material snapshots used by draft staging, without retaining a draft copy. */
   freeze(paths: readonly string[], options: MaterialReadOptions = {}): FrozenMaterial[] {
     if (!Array.isArray(paths) || paths.length > MAX_MATERIALS) throw new Error(batchError);

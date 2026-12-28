@@ -1509,8 +1509,11 @@ function register() {
       // The matter picker is separate from a session's draft grants.
       for (const path of r.filePaths) files.add(path);
     } else {
-      if (token !== host.draftMaterials.scope(host.catalog.get(userSession(id)))) throw Error('会话已变化，请重新选择附件。');
-      draftAttachments.remember(id,r.filePaths);
+      const current = () => token === host.draftMaterials.scope(host.catalog.get(userSession(id)));
+      if (!current()) throw Error('会话已变化，请重新选择附件。');
+      if (process.platform === 'darwin') await draftAttachments.rememberPanel(id, r.filePaths, current,
+        path => host.materials.selectionDigest(path, host.root));
+      else draftAttachments.remember(id,r.filePaths);
     }
     return r.filePaths;
   });

@@ -1,5 +1,8 @@
 import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { MAX_MATERIALS, MAX_MATERIAL_BYTES, MAX_TOTAL_MATERIAL_BYTES } from '../contracts';
+type PickerDigest = (path: string) => string;
 
 type SavedIdentity = { dev: string; ino: string; size: string; mtimeNs: string; ctimeNs: string; kind: 'file' | 'directory' };
 type SavedEntry = { sid: string; scope: string; path: string; identity: SavedIdentity; expiresAt: number };
@@ -34,6 +37,20 @@ function identity(path: string): SavedIdentity | undefined {
   } catch {
     return undefined;
   }
+}
+
+// Native selection can finish before macOS has written its access metadata.
+// A changed ctime during the panel handoff needs an independent proof of the
+// exact bytes, path, owner, mode and directory. No proof is stored or replayed.
+function pickerIdentity(path: string, expected: SavedIdentity) {
+  const stat = lstatSync(path, { bigint:true });
+  if (!stat.isFile() || stat.nlink !== 1n || String(stat.dev) !== expected.dev || String(stat.ino) !== expected.ino ||
+      String(stat.size) !== expected.size || String(stat.mtimeNs) !== expected.mtimeNs ||
+      String(stat.ctimeNs) !== expected.ctimeNs) throw Error('请选择原文件。');
+  const parent = lstatSync(dirname(path), { bigint:true });
+  if (!parent.isDirectory()) throw Error('附件目录已变化。');
+  return [stat.dev, stat.ino, stat.birthtimeNs, stat.size, stat.mtimeNs, stat.uid, stat.gid, stat.mode,
+    parent.dev, parent.ino, parent.birthtimeNs].join(':');
 }
 
 function sameIdentity(a: SavedIdentity, b: SavedIdentity) {
@@ -92,6 +109,50 @@ export class DraftAttachmentStore {
       changed = true;
     }
     if (changed) this.save();
+  }
+
+  /** Only for a trusted macOS open-panel result, before paths reach the draft.
+   * After registration, all callers (including ordinary attachments) still
+   * require exact ctime and session identity on every read. */
+  async rememberPanel(sid: string, paths: readonly string[], current: () => boolean,
+    fingerprint: PickerDigest, settle: () => Promise<void> = () => delay(250)) {
+    const stale = '附件已变化或找不到，请重新选择。';
+    const scope = this.scopeFor(sid, false);
+    if (!current()) throw Error('会话已变化，请重新选择附件。');
+    if (paths.length > MAX_MATERIALS) throw Error('最多添加 20 份附件。');
+    let remaining = MAX_TOTAL_MATERIAL_BYTES;
+    const picks = paths.map(path => {
+      const initial = validDraftAttachmentPath(path) && identity(path);
+      if (!initial) throw Error(stale);
+      let proof: {object: string; digest: string} | undefined;
+      const size = Number(initial.size);
+      if (initial.kind === 'file' && size <= Math.min(remaining, MAX_MATERIAL_BYTES)) {
+        remaining -= size;
+        try {
+          const object = pickerIdentity(path, initial);
+          const digest = fingerprint(path);
+          if (/^[a-f0-9]{64}$/u.test(digest)) proof = {object, digest};
+        }
+        catch { /* Unreadable or noncanonical selections get no metadata tolerance. */ }
+      }
+      return {path, initial, proof};
+    });
+    if (picks.some(pick => pick.proof)) await settle();
+    if (!current() || this.scopeFor(sid, false) !== scope) throw Error('会话已变化，请重新选择附件。');
+    const accepted = picks.map(({path, initial, proof}) => {
+      const stamp = identity(path);
+      if (!stamp) throw Error(stale);
+      if (!sameIdentity(stamp, initial)) {
+        // Reject a replacement before attempting any second read.
+        if (!proof || stamp.ctimeNs === initial.ctimeNs || pickerIdentity(path, stamp) !== proof.object ||
+            fingerprint(path) !== proof.digest) throw Error(stale);
+        const checked = identity(path);
+        if (!checked || !sameIdentity(checked, stamp)) throw Error(stale);
+      }
+      return {sid, path, scope, identity:stamp, expiresAt:this.now()+lifetime};
+    });
+    for (const item of accepted) this.entries.set(key(sid,item.path),item);
+    if (accepted.length) this.save();
   }
 
   retain(drafts: Record<string, string[]>) {
