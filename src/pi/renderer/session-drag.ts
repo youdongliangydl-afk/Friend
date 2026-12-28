@@ -100,10 +100,16 @@ export class SessionPointer {
     return true;
   }
 
-  release(pointer: number, selection: string | undefined, key?: string) {
+  release(pointer: number, selection: string | undefined, key?: string, x = this.x, y = this.y) {
     if (this.ended || pointer !== this.pointer) return false;
     this.ended = true;
-    return this.active && this.selection === selection && !!key && key === this.over;
+    if (this.selection !== selection || !key) return false;
+    if (this.active && key === this.over) return true;
+    // A fast move can end inside another project before the next move event.
+    // Such a release may request confirmation, never a grant or a direct move.
+    if (key.startsWith('project:') && Math.hypot(x - this.x, y - this.y) >= 6)
+      return 'confirm-project' as const;
+    return false;
   }
 
   cancel() {

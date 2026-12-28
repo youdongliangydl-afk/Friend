@@ -405,6 +405,10 @@ export function WorkspaceSidebar({
   const [dropKey, setDropKey] = useState<string>();
   const [transferring, setTransferring] = useState<ReadonlySet<string>>(new Set());
   const [transfer, setTransfer] = useState<{ source: SessionDrag; destination?: string }>();
+  const [pendingDrop, setPendingDrop] = useState<{
+    source: SessionDrag; destination: string; selection?: string;
+  }>();
+  const confirmDrop = useRef<HTMLDialogElement>(null);
   const projectHeading = useRef<HTMLDivElement>(null);
   const zones = useRef(new WeakMap<Element, SessionDrop>());
   const pointer = useRef<SessionPointer | undefined>(undefined);
@@ -509,15 +513,41 @@ export function WorkspaceSidebar({
     setDropKey(hit?.key);
   }
 
+  function confirmedTarget() {
+    if (!pendingDrop || flat || pendingDrop.selection !== selectedId || !hasSource(pendingDrop.source)) return;
+    const session = visible.get(pendingDrop.source.id)!;
+    const target = { kind: 'project' as const, workspace: pendingDrop.destination };
+    const result = sessionDrop(pendingDrop.source, session, assigned(session), org, target, projectScope(session));
+    return result?.type === 'moveProject' ? session : undefined;
+  }
+  const candidate = confirmedTarget();
+  useLayoutEffect(() => {
+    if (!pendingDrop) return;
+    if (!candidate) {
+      setPendingDrop(undefined);
+      return;
+    }
+    const dialog = confirmDrop.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { dialog?.close(); };
+  }, [pendingDrop, candidate?.id]);
+
   function releasePointer(event: PointerEvent<HTMLButtonElement>) {
     const current = pointer.current;
     if (!current || current.pointer !== event.pointerId) return;
-    const hit = current.active ? pointerTarget(event, current.source) : undefined;
-    const accepted = current.release(event.pointerId, selectedId, hit?.key);
+    const hit = pointerTarget(event, current.source);
+    const outcome = current.release(event.pointerId, selectedId, hit?.key, event.clientX, event.clientY);
     endMove();
-    if (!accepted || !hit || event.button !== 0) return;
+    if (!outcome || !hit || event.button !== 0) return;
     event.preventDefault();
     const { action, session } = hit;
+    if (outcome === 'confirm-project') {
+      if (action.type !== 'moveProject') return;
+      suppressClick.current = session.id;
+      setMenu(undefined);
+      setPendingDrop({ source: current.source, destination: action.workspace, selection: selectedId });
+      return;
+    }
     if (action.type === 'moveProject') {
       void moveSession(session, action.workspace, current.source.section);
     } else if (action.type === 'update') {
@@ -655,13 +685,14 @@ export function WorkspaceSidebar({
       setNotice('无法打开文件夹');
     }
   }
+  const projectLabel = (path: string) =>
+    [organizationProjectName(org, path), pathHints.get(path)].filter(Boolean).join(' · ');
   function projectControl(session: Session) {
     const travel = transfer?.source.id === session.id ? transfer : undefined;
     const basis = travel?.source ?? dragSource(session);
     const scope = projectScope(session);
     const choices = scope && hasSource(basis) ? [...scope.destinations].filter(workspace =>
       sessionDrop(basis, session, assigned(session), org, { kind: 'project', workspace }, scope)) : [];
-    const name = (path: string) => [organizationProjectName(org, path), pathHints.get(path)].filter(Boolean).join(' · ');
     const selected = choices.find(path => path === travel?.destination);
     return (
       <>
@@ -686,7 +717,7 @@ export function WorkspaceSidebar({
             <select aria-label="目标项目" value={selected ?? ''} onChange={event =>
               setTransfer({ source: basis, destination: event.target.value })}>
               <option value="" disabled>选择目标项目</option>
-              {choices.map(path => <option value={path} key={path}>{name(path)}</option>)}
+              {choices.map(path => <option value={path} key={path}>{projectLabel(path)}</option>)}
             </select>
             <small>可读写原项目和目标项目，跨项目操作需审批。</small>
             <button type="button" disabled={!selected} onClick={() => {
@@ -1332,6 +1363,22 @@ export function WorkspaceSidebar({
         {browsing && assistantWork?.enabled && <AssistantWorkNav controller={assistantWork} recent />}
       </div>
       {organizer.dialogs}
+      {pendingDrop && candidate && (
+        <dialog ref={confirmDrop} className="pi-confirm-project-drop" aria-label="确认移动会话"
+          onCancel={event => { event.preventDefault(); setPendingDrop(undefined); }}>
+          <h2>移动会话到「<bdi>{projectLabel(pendingDrop.destination)}</bdi>」？</h2>
+          <p>将「<bdi>{candidate.title}</bdi>」从「<bdi>{projectLabel(candidate.workspace)}</bdi>」移至目标项目。</p>
+          <p>此会话可读写原项目和目标项目，跨项目操作需审批。</p>
+          <footer>
+            <button type="button" className="pi-button" onClick={() => setPendingDrop(undefined)}>取消</button>
+            <button type="button" className="pi-button pi-primary" onClick={() => {
+              const session = confirmedTarget();
+              setPendingDrop(undefined);
+              if (session) void moveSession(session, pendingDrop.destination, pendingDrop.source.section);
+            }}>确认移动</button>
+          </footer>
+        </dialog>
+      )}
       {notice && (
         <div className="pi-sidebar-notice" role="alert">
           <span>{notice}</span>

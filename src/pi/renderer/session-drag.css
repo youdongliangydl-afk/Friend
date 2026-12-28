@@ -133,3 +133,33 @@
   outline: 2px solid var(--pi-brand);
   outline-offset: -2px;
 }
+.pi-confirm-project-drop {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(390px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  padding: 20px 20px 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  border: 1px solid var(--pi-line);
+  border-radius: 15px;
+  box-shadow: var(--pi-shadow);
+  -webkit-app-region: no-drag;
+}
+.pi-confirm-project-drop::backdrop { background: #0004 }
+.pi-confirm-project-drop h2 { font-size: 16px; margin: 0 0 12px }
+.pi-confirm-project-drop p { margin: 6px 0; font-size: 13px; color: var(--pi-secondary); line-height: 1.6 }
+.pi-confirm-project-drop footer {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0 16px;
+  background: var(--pi-paper);
+}

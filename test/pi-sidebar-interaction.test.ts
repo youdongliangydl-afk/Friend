@@ -263,6 +263,29 @@ test('an internal session drag consumes one matching release, rejecting clicks, 
   }
 });
 
+test('sparse pointer releases on a valid project need confirmation, never silent movement', () => {
+  const start = () => new SessionPointer(2, chat, chat.id, 10, 10);
+  const project = 'project:/project/destination';
+  const sparse = start();
+  sparse.move(2, 10, 50);
+  assert.equal(sparse.release(2, chat.id, project, 10, 82), 'confirm-project');
+  assert.equal(sparse.release(2, chat.id, project, 10, 82), false);
+  const changed = start();
+  changed.move(2, 10, 45, 'project:/project/another');
+  assert.equal(changed.release(2, chat.id, project, 10, 90), 'confirm-project');
+  assert.equal(start().release(2, chat.id, project, 12, 12), false);
+  assert.equal(start().release(2, chat.id, project, 10, 90), 'confirm-project');
+  assert.equal(start().release(2, 'elsewhere', project, 10, 90), false);
+  assert.equal(start().release(2, chat.id, undefined, 10, 90), false);
+  assert.equal(start().release(2, chat.id, 'pin', 10, 90), false);
+  const cancelled = start();
+  cancelled.cancel();
+  assert.equal(cancelled.release(2, chat.id, project, 10, 90), false);
+  const precise = start();
+  precise.move(2, 10, 80, project);
+  assert.equal(precise.release(2, chat.id, project, 10, 82), true);
+});
+
 test('Work lifts only filtered visible pins across projects, preserving the original section for unpin', t => {
   const existing = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const prefs = new Map<string, string>();
