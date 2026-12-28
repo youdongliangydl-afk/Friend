@@ -3808,7 +3808,7 @@ function App() {
                 {workbenchOpen && <>
                 {!assistantPage && (
                   <div className={workStudio ? 'studio-head' : 'studio-head-pass'}>
-                  <WorkTools key={view.session.id} active={workStudio} items={workItems}>
+                  <WorkTools key={view.session.id} sessionId={view.session.id} active={workStudio} items={workItems}>
                   <WorkspaceTabs
                     compact={workStudio && !!deck.tabs.length}
                     owner={view.session.id}

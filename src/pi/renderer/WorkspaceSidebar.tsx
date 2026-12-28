@@ -482,8 +482,14 @@ export function WorkspaceSidebar({
       event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || dragging.current) return;
     const drag = dragSource(session);
     if (!hasSource(drag)) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
     pointer.current = new SessionPointer(event.pointerId, drag, selectedId, event.clientX, event.clientY);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A very quick release can already be queued. The sidebar can still
+      // handle that release, but only for a move inside the original list.
+      pointer.current.limitToRows();
+    }
   }
 
   function targetKey(target: SessionDrop) {
@@ -499,7 +505,7 @@ export function WorkspaceSidebar({
     };
   }
 
-  function pointerTarget(event: PointerEvent<HTMLButtonElement>, drag: SessionDrag) {
+  function pointerTarget(event: PointerEvent<HTMLElement>, drag: SessionDrag) {
     const heading = projectHeading.current;
     const list = heading?.parentElement;
     const sidebar = list?.closest<HTMLElement>('.pi-sidebar');
@@ -508,9 +514,22 @@ export function WorkspaceSidebar({
     if (!heading || !list || !sidebar || !element || !sidebar.contains(element) ||
       element.closest('dialog,.pi-popover,[aria-modal=true]') || !hasSource(drag)) return;
     const active = visible.get(drag.id)!;
-    const row = element.closest<HTMLElement>('.pi-session-row[data-session-id]');
-    const anchor = row?.dataset.sessionId;
     const listRows = rowLists.get(drag.id);
+    const rowSelector = '.pi-session-row[data-session-id]';
+    let row = element.closest<HTMLElement>(rowSelector);
+    // The insertion line sits in the 2px gap between rows. Releasing on
+    // that gap should use the neighbouring row, not the project behind it.
+    if (!row && listRows && element.matches('.pi-session-list, .pi-session-node')) {
+      for (const dy of [-2, 2]) {
+        const near = document.elementFromPoint(x, y + dy)?.closest<HTMLElement>(rowSelector);
+        const id = near?.dataset.sessionId;
+        if (id && id !== drag.id && rowLists.get(id) === listRows) {
+          row = near;
+          break;
+        }
+      }
+    }
+    const anchor = row?.dataset.sessionId;
     if (row && anchor && listRows && rowLists.get(anchor) === listRows) {
       if (anchor === drag.id || transferring.has(anchor)) return;
       const rect = row.getBoundingClientRect();
@@ -530,7 +549,7 @@ export function WorkspaceSidebar({
     if (action) return { action, session: active, key: targetKey(target) };
   }
 
-  function movePointer(event: PointerEvent<HTMLButtonElement>) {
+  function movePointer(event: PointerEvent<HTMLElement>) {
     const current = pointer.current;
     if (!current || current.pointer !== event.pointerId) return;
     if (!(event.buttons & 1)) {
@@ -574,7 +593,7 @@ export function WorkspaceSidebar({
     return () => { dialog?.close(); };
   }, [pendingDrop, candidate?.id]);
 
-  function releasePointer(event: PointerEvent<HTMLButtonElement>) {
+  function releasePointer(event: PointerEvent<HTMLElement>) {
     const current = pointer.current;
     if (!current || current.pointer !== event.pointerId) return;
     const hit = pointerTarget(event, current.source);
@@ -850,9 +869,6 @@ export function WorkspaceSidebar({
             }}
             onDragStart={event => event.preventDefault()}
             onPointerDown={event => beginMove(event, session)}
-            onPointerMove={movePointer}
-            onPointerUp={releasePointer}
-            onPointerCancel={event => { if (event.pointerId === pointer.current?.pointer) endMove(); }}
             onLostPointerCapture={event => { if (event.pointerId === pointer.current?.pointer) endMove(); }}
             onClick={event => {
               if (event.detail && suppressClick.current === session.id) {
@@ -1283,6 +1299,10 @@ export function WorkspaceSidebar({
     );
   return (
     <aside className="pi-sidebar" aria-label="会话导航" data-session-moving={eligible || undefined}
+      onPointerDownCapture={event => { if (event.isPrimary && pointer.current) endMove(); }}
+      onPointerMoveCapture={movePointer}
+      onPointerUpCapture={releasePointer}
+      onPointerCancelCapture={event => { if (event.pointerId === pointer.current?.pointer) endMove(); }}
       data-drop-active={eligible ? dropKey === 'pin' : undefined}>
       <div className="pi-sidebar-top">
         <button

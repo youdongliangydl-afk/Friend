@@ -9,6 +9,18 @@ export type Side = 'before' | 'after';
 // only category and opaque session IDs, never a folder path or group title.
 function category(key: string) { return key.split(':', 1)[0]; }
 
+// Lists of the same kind share one immutable order. Reuse its index while
+// rendering multiple projects or receiving progress updates.
+const ranks = new WeakMap<string[], Map<string, number>>();
+function rankOf(ids: string[]) {
+  let rank = ranks.get(ids);
+  if (!rank) {
+    rank = new Map(ids.map((id, index) => [id, index]));
+    ranks.set(ids, rank);
+  }
+  return rank;
+}
+
 export function readSessionOrders(raw: string | null): SessionOrders {
   const result: SessionOrders = new Map();
   if (!raw) return result;
@@ -30,12 +42,15 @@ export function orderedSessionRows(
   lists: Map<string, RowList>,
 ) {
   const allowed = rows.filter(canOrder);
-  const index = new Map((orders.get(category(key)) ?? []).map((id, i) => [id, i]));
-  if (index.size) allowed.sort((a, b) => (index.get(a.id) ?? -1) - (index.get(b.id) ?? -1));
+  const order = orders.get(category(key));
+  if (order && allowed.length > 1) {
+    const index = rankOf(order);
+    allowed.sort((a, b) => (index.get(a.id) ?? -1) - (index.get(b.id) ?? -1));
+  }
   const list = { key, ids: allowed.map(row => row.id) };
   for (const row of allowed) lists.set(row.id, list);
   let position = 0;
-  return index.size ? rows.map(row => canOrder(row) ? allowed[position++] : row) : rows;
+  return order ? rows.map(row => canOrder(row) ? allowed[position++] : row) : rows;
 }
 
 export function insertionSide(list: RowList, from: string, target: string, y: number, top: number, height: number): Side {
