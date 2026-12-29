@@ -245,6 +245,7 @@ export function Composer({
   }>();
   const [processing, setProcessing] = useState(0);
   const [error, setError] = useState('');
+  const [reviewModel, setReviewModel] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<'files' | 'model' | 'permission' | 'voice' | 'project' | 'delegation'>();
   const [mention, setMention] = useState<{ start: number; search: string; filesOnly?: boolean }>();
@@ -1211,7 +1212,12 @@ export function Composer({
     } catch (e) {
       if (attachments.length) files.recheck();
       if (claimedGrant.current === waitGrant) claimedGrant.current = undefined;
-      setError(e instanceof Error ? e.message : String(e));
+      const detail = e instanceof Error ? e.message : String(e);
+      if (personalMain && modelPermissions && !busy && !session.quota &&
+          /当前模型可以使用对话与附件|这次模型选择或附件已变化/u.test(detail)) {
+        setReviewModel(true);
+        setPicker('model');
+      } else setError(detail);
     } finally {
       sending.current = false;
       setSubmitting(false);
@@ -1439,7 +1445,8 @@ export function Composer({
               label="会话模型"
               profiles={settings.profiles}
               active={picker === 'model'}
-              onOpen={(v) => setPicker(v ? 'model' : undefined)}
+              onOpen={(v) => { setReviewModel(false); setPicker(v ? 'model' : undefined); }}
+              reviewCurrent={reviewModel}
               disabled={busy || !!session.quota}
               binding={{ profileId: session.profileId, model: session.model, choice: session.thinkingChoice }}
               boundary={{
@@ -1449,8 +1456,15 @@ export function Composer({
                 attachments,
                 fileNames: attachments.map(nameOf),
               }}
-              choose={(profile, chatOnce) => act({ type: 'update', id: session.id, patch: { profileId: profile.id },
-                ...(chatOnce && { chatOnce }) })}
+              choose={async (profile, chatOnce) => {
+                await act({ type: 'update', id: session.id, patch: { profileId: profile.id },
+                  ...(chatOnce && { chatOnce }) });
+                if (reviewModel) {
+                  setReviewModel(false);
+                  setPicker(undefined);
+                  textarea.current?.focus({ preventScroll: true });
+                }
+              }}
               adjust={(choice, p) => act({ type: 'thinking', id: session.id, profileId: p.id, choice })}
               advisor={
                 canChooseAdvisor
@@ -1467,6 +1481,7 @@ export function Composer({
                 : { reason: '仅普通 Work 对话可用' }}
               context={{
                 usage: view.contextUsage,
+                showUsage: prefs.showContext,
                 advanced: () => onModelOptions ? onModelOptions('压缩模型') : onSettings(),
                 compact: hasHistory ? () => act({ type: 'compact', id: session.id }) : undefined,
               }}

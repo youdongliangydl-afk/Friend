@@ -214,7 +214,7 @@ try {
   assert.match(await modelButton().getAttribute('title'), /我的测试模型/);
   await openPicker(modelButton());
   assert.equal(await option(customId).getAttribute('aria-selected'), 'true');
-  assert.deepEqual(await pickerOrder(), sortedOrder);
+  assert.deepEqual(await pickerOrder(), [customId, peerId], '当前或最近使用的型号应先于服务内排序');
   await option(customId).getByText('我的测试模型', { exact: true }).waitFor();
   await shot('02-bound-hidden-model');
   await closePicker();
@@ -228,6 +228,7 @@ try {
   await eventually(async () => (await chat()).status === 'idle', '会话未完成');
   await openPicker(modelButton());
   await option(primaryId).click();
+  await button('确认切换').click();
   await eventually(async () => (await chat()).profileId === primaryId, '会话未切换型号');
   await closePicker();
   await openPicker(modelButton());
@@ -285,13 +286,13 @@ try {
   await row(customId).getByText(customModel, { exact: true }).waitFor();
   await button('返回会话').click();
   await openPicker(modelButton());
-  assert.deepEqual(await pickerOrder(), sortedOrder);
+  assert.deepEqual(await pickerOrder(), [customId, peerId], '当前或最近使用的型号应先于服务内排序');
   await pickerSearch().fill(customModel);
   await option(customId).getByText(customModel, { exact: true }).waitFor();
   await shot('06-restored');
   await pickerSearch().press('Escape');
   await closePicker();
-  proof.checks.push('重启保留隐藏、别名及同组顺序，窄窗深色布局，重新显示并恢复原型号 ID，选择器与设置同序');
+  proof.checks.push('重启保留隐藏、别名及同组顺序，窄窗深色布局，重新显示并恢复原型号 ID，选择器置顶最近使用');
 
   for (const endpoint of [base, custom, peer, primary]) {
     assert.deepEqual(endpoint.errors, []);

@@ -31,11 +31,13 @@ type Props = {
   active?: boolean;
   onOpen?: (value: boolean) => void;
   boundary?: ModelBoundary;
+  reviewCurrent?: boolean;
   choose: (profile: Profile, chatOnce?: ModelSelection) => Promise<unknown>;
   adjust: (choice: string, profile: Profile) => Promise<unknown>;
   manage: () => void;
   context?: {
     usage: View['contextUsage'];
+    showUsage?: boolean;
     compact?: () => Promise<unknown>;
     advanced: () => void;
   };
@@ -336,6 +338,7 @@ function PickerPanel({
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   const [confirm, setConfirm] = useState<ModelDifference>();
+  const recheck = useRef(props.reviewCurrent);
   const [alias, setAlias] = useState('');
   const panel = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLButtonElement>(null);
@@ -535,6 +538,18 @@ function PickerPanel({
       rememberModel(target, current);
     });
   }
+  useEffect(() => {
+    if (!recheck.current || !current || !props.boundary?.owner) return;
+    recheck.current = false;
+    // A rejected send keeps its draft. Offer another one-turn choice without
+    // replaying the rejected message or opening the persistent grant editor.
+    try {
+      const diff = modelDifference(props.boundary, current, current, false, review);
+      if (diff?.once) setConfirm(diff);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+    }
+  }, [current, props.boundary, review]);
   const preview = mode === 'advisor' && advisor ? { ...advisor, stale: reviewStale } : undefined;
   return (
     <div
@@ -600,7 +615,9 @@ function PickerPanel({
         </button>}
         {props.context && <button type="button" className="pmp-action" onClick={() => change('context')}>
           <Icon name="context" size={16} />上下文空间
-          <small>{props.context.usage?.window ? contextReadings(props.context.usage).context + ' 已用' : '暂无读数'}</small>
+          {props.context.showUsage !== false && <small>
+            {props.context.usage?.window ? contextReadings(props.context.usage).context + ' 已用' : '暂无读数'}
+          </small>}
           <Chevron />
         </button>}
         <button type="button" className="pmp-action" onClick={action}>
@@ -706,7 +723,8 @@ function PickerPanel({
         </form>
       ) : null}
       </div>}
-      {confirm && <ModelSwitchConfirmation change={confirm} onCancel={() => setConfirm(undefined)}
+      {confirm && <ModelSwitchConfirmation change={confirm} retry={props.reviewCurrent}
+        onCancel={() => { setConfirm(undefined); if (props.reviewCurrent) close(); }}
         onConfirm={() => {
           setConfirm(undefined);
           pick(confirm.profile, confirm.choice, confirm);

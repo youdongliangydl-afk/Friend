@@ -50,8 +50,9 @@ export function modelDifference(
   };
 }
 
-export function ModelSwitchConfirmation({ change, onCancel, onConfirm }: {
+export function ModelSwitchConfirmation({ change, retry, onCancel, onConfirm }: {
   change: ModelDifference;
+  retry?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -89,7 +90,7 @@ export function ModelSwitchConfirmation({ change, onCancel, onConfirm }: {
       <p>{once
         ? '仅允许 5 分钟内在主对话中主动发送的下一轮。附件变化需重新确认，其他数据仍需已有授权。'
         : '仅确认本次选择。所选服务将用于本会话的后续' + (advisor ? '审阅，顾问用量另计。' : '对话。')}
-        长期授权保持不变。</p>
+        长期授权保持不变。{retry && '草稿已保留，确认后请再次发送。'}</p>
       <div className="pmp-actions">
         <button type="button" className="pmp-outlined" onClick={onCancel}>保留原模型</button>
         <button type="button" className="pmp-primary" onClick={onConfirm}>{once ? '仅本次允许' : '确认切换'}</button>
