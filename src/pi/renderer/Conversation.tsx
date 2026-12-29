@@ -62,7 +62,7 @@ import { reconcileReading, unreadReplies, type ConversationReading, type Reading
 export type { ConversationReading } from './conversation-reading';
 import type { ReceiptCard } from './assistant-desk';
 import { FeedbackButtons, ReactionBadges, ReactionPicker } from './MessageReactions';
-import { QuestionCountdown } from './QuestionCountdown';
+import { AutomaticAnswer, QuestionCountdown } from './QuestionCountdown';
 import { Icon } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
 import { DisplayCard, delegatedReceipts, type DelegatedReceipt } from './DisplayCards';
@@ -1905,6 +1905,8 @@ function ToolTrace({
         ) : <p key={m.id}>{m.text}</p>)}
       {ordinary && !personal && messages.map(m => m.tool === 'confirm_plan' && !m.running && m.planDocument &&
         <PlanSummary key={m.id} document={m.planDocument} receipt={m} />)}
+      {messages.map(m => m.tool === 'ask_user' && !m.running && !m.error && m.automaticChoice &&
+        <AutomaticAnswer key={m.id} choice={m.automaticChoice} onDraft={onDraft} />)}
       {!personal && live && <LivePlan messages={messages} />}
       {messages.some((m) => m.resultStatus === 'empty' && (m.searchAttempts?.length ?? 0) < 2) && (
         <small className="pi-net-notice">本轮有检索未命中结果</small>

@@ -123,6 +123,7 @@ export type ToWorker =
       error?: string;
       outcome?: 'superseded' | 'rejected' | 'unknown' | 'conflict';
       confirmedBy?: 'user' | 'manager';
+      automaticChoice?: string;
       acknowledge?: true;
     };
 

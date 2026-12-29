@@ -86,14 +86,11 @@ try {
   await button('设置').click();
   await page
     .getByRole('navigation', { name: '设置导航' })
-    .getByRole('button', { name: '实验室', exact: true })
+    .getByRole('button', { name: '对话与输入', exact: true })
     .click();
-  const option = (group, label) =>
-    page
-      .getByRole('radiogroup', { name: group, exact: true })
-      .getByRole('radio', { name: label, exact: true });
-  assert.equal(await option('全局默认', '手动回答').isChecked(), true);
-  assert.equal(await option('全局默认', '自动回答').isChecked(), false);
+  const toggle = page.getByRole('switch', { name: '倒计时后自动代答', exact: true });
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await page.getByRole('spinbutton', { name: '等待秒数' }).count(), 0);
   assert.equal(await page.getByRole('radiogroup', { name: '目标模式', exact: true }).count(), 0);
   assert.equal(await page.getByRole('radiogroup', { name: '计划模式', exact: true }).count(), 0);
   await shot('01-lab-defaults');
@@ -121,13 +118,14 @@ try {
   );
   await shot('02-auto-countdown');
   await done('AUTO', true);
+  await page.locator('.pi-auto-answer').filter({ hasText: '系统已代选 A · 中文简报' }).waitFor();
   const early = await send('EARLY');
   assert.equal(early.questionPolicy, 'auto');
   await button(choices[1]).click();
   await done('EARLY', false, choices[1]);
   const wait = await send('WAIT');
   assert.equal(wait.questionPolicy, 'auto');
-  await button('改为等待').click();
+  await button('改为手动').click();
   await eventually(
     async () => (await view()).pending.find((item) => item.id === wait.id)?.questionDeadline === undefined,
     '倒计时没有取消',
@@ -135,7 +133,7 @@ try {
   await shot('03-manual-wait');
   await button(choices[1]).click();
   await done('WAIT', false, choices[1]);
-  result.checks.push('自动只在模型显式声明且推荐有效时等待 10 秒继续，可提前回答或改为等待');
+  result.checks.push('自动只在模型显式声明且推荐有效时等待 10 秒继续，可提前回答或改为手动');
 
   await mode('plan');
   const plan = await send('PLAN');

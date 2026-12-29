@@ -3280,6 +3280,7 @@ function App() {
             onPersonalGoal={canAddPersonal ? () => openCompanionChat() : undefined}
             onPersonalMaterials={canPickMaterials ? () => setMaterialsFor(id) : undefined}
             personalOperation={personalOperation}
+            onQuestionSettings={() => openSettings({ section: '通用', anchor: '倒计时后自动代答' })}
             onComputerSettings={mainPersonal && snapshot?.computerPaused ?
               () => openSettings({ section: '助理工具', anchor: '电脑操作' }) : undefined}
             personalCall={mainPersonal&&voiceOwner?personalCall:undefined}

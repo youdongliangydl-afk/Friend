@@ -42,6 +42,8 @@ export interface PlanDocument {
   stored: boolean;
 }
 export interface Message {
+  /** Set only by ask_user after an automatic host decision, never inferred from reply text. */
+  automaticChoice?: { question: string; option: string };
   companionRef?: import('./companion-contract').CompanionRef;
   planDocument?: PlanDocument;
   widget?: import('./widget').WidgetSpec;

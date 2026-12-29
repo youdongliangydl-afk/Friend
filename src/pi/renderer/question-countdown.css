@@ -1,17 +1,28 @@
-.pi-question-policy {
+.pi-question-policy, .pi-auto-answer {
   width: 100%;
   margin: 3px 0;
-  padding: 8px 10px;
-  border: 1px solid var(--pi-line);
-  background: var(--pi-paper);
-  border-radius: 6px;
-  color: var(--pi-muted);
+  padding: 6px 10px;
+  background: var(--pi-surface);
+  border-radius: 10px;
+  color: var(--pi-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
   display: grid;
   gap: 5px;
 }
 
-.pi-question-policy strong {
+.pi-auto-answer {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+}
+.pi-question-policy strong, .pi-auto-answer strong {
   color: var(--pi-ink);
+}
+.pi-question-policy-countdown button, .pi-work-question .pi-question-options small {
+  color: var(--pi-brand);
 }
 
 .pi-question-policy-countdown {

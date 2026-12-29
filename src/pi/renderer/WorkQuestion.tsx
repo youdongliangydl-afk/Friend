@@ -20,8 +20,9 @@ export function useWorkQuestions(view: View, managed: boolean) {
 }
 
 type KeyAction = (event: KeyboardEvent) => 'send' | 'alternate' | 'newline' | undefined;
-export function WorkQuestion({ view, state, act, focus, focusNext, stop, actionForKey }: {
+export function WorkQuestion({ view, state, act, focus, focusNext, stop, actionForKey, onQuestionSettings }: {
   actionForKey?: KeyAction;
+  onQuestionSettings?: () => void;
   view: View;
   state: ReturnType<typeof useWorkQuestions>;
   act: Act;
@@ -47,6 +48,7 @@ export function WorkQuestion({ view, state, act, focus, focusNext, stop, actionF
         </nav>
       )}
       <Answer key={JSON.stringify([sessionId, current.id, current.revision])} pending={current}
+        onQuestionSettings={onQuestionSettings}
         sessionId={sessionId} actionForKey={actionForKey} memory={memory} act={act} focus={focus} following={state.following}
         switchInput={() => {
           state.switchTo(!state.following);
@@ -56,8 +58,9 @@ export function WorkQuestion({ view, state, act, focus, focusNext, stop, actionF
   );
 }
 
-function Answer({ pending, sessionId, memory, act, focus, following, switchInput, stop, actionForKey }: {
+function Answer({ pending, sessionId, memory, act, focus, following, switchInput, stop, actionForKey, onQuestionSettings }: {
   actionForKey?: KeyAction;
+  onQuestionSettings?: () => void;
   pending: Pending;
   sessionId: string;
   memory: ReturnType<typeof questionMemory>;
@@ -103,7 +106,6 @@ function Answer({ pending, sessionId, memory, act, focus, following, switchInput
     <>
       <h3 ref={heading} tabIndex={-1}>{pending.title}</h3>
       {pending.detail && pending.detail !== pending.title && <p>{pending.detail}</p>}
-      <QuestionCountdown pending={pending} sessionId={sessionId} act={act} />
       {!following && (
         <div className="pi-question-options">
           {confirm && !changing ? (
@@ -126,10 +128,12 @@ function Answer({ pending, sessionId, memory, act, focus, following, switchInput
               <button type="button" disabled={submitting} onClick={() => setChanging(false)}>返回确认</button>
             </>
           ) : (
-            pending.options?.map(option => (
-              <button type="button" key={option} className="pi-button" disabled={submitting}
+            pending.options?.map((option, index) => (
+              <button type="button" key={option} className="pi-button" disabled={submitting} aria-label={option}
                 onClick={() => void answer(option, { options: pending.options!, value: option })}>
+                {pending.questionDeadline && <b>{String.fromCharCode(65 + index)}　</b>}
                 {option}
+                {pending.questionDeadline && index === 0 && <small>　推荐</small>}
               </button>
             ))
           )}
@@ -139,12 +143,16 @@ function Answer({ pending, sessionId, memory, act, focus, following, switchInput
           )}
         </div>
       )}
+      <QuestionCountdown pending={pending} sessionId={sessionId} act={act} onSettings={onQuestionSettings} />
       {showText && (
         <div className="pi-work-answer">
           <textarea ref={field} maxLength={4000} rows={1} aria-label="直接回复这个问题"
             placeholder={changing ? '输入新的选择…' : '直接回复这个问题…'}
             value={reply} disabled={submitting}
             onChange={e => {
+              if (pending.questionDeadline && !reply && e.currentTarget.value)
+                void act({ type: 'waitQuestion', id: sessionId, requestId: pending.id })
+                  .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
               setReply(e.currentTarget.value);
               memory.replies.set(pending.id, e.currentTarget.value);
             }}

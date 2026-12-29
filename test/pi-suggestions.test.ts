@@ -150,7 +150,7 @@ test('suggestions respect Personal model grants and do not dispatch after a pref
     view.hidePersonalActivity = true;
     assert.equal(await get(), undefined);
     assert.equal(dispatched, 0);
-    view.hidePersonalActivity = false;
+    delete view.hidePersonalActivity;
     service.settled(view.session);
     await assert.rejects(get(), /dispatch/);
     assert.equal(dispatched, 1);
