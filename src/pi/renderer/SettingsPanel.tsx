@@ -201,7 +201,9 @@ export const searchableFields: SearchResult[] = [
   { section: '文件预览', label: 'Markdown 默认排版阅读', terms: '源码' },
   { section: '技能', label: '创建新能力', terms: '进入创造模式 我的能力' },
   { section: '技能', label: '安装本地技能', anchor: '安装 Skill', terms: '选择 SKILL.md 安装 Skill' },
-  { section: 'MCP', label: '添加一个服务', terms: '添加 MCP 工具 服务' },
+  { section: 'Agents', label: '职责与范围', terms: '协作角色 智能体 适用项目 角色指令 添加角色' },
+  { section: 'MCP', label: '本机服务', terms: '添加 MCP 工具 服务 配置本机 启动方式 命令 参数 本地 stdio' },
+  { section: 'MCP', label: '远程服务', terms: '添加 MCP 工具 服务 配置远程 服务地址 HTTP' },
   { section: 'MCP', label: '导入配置', terms: '导入 MCP' },
   { section: 'MCP', label: '完整 MCP JSON 配置', terms: '高级设置 替换全局配置' },
   { section: '联网', label: '搜索服务', terms: 'DuckDuckGo Tavily Brave' },
@@ -1327,8 +1329,7 @@ export function SettingsPanel({
               <section className="pi-settings-section" aria-label="MCP">
                 <div className="pi-settings-section-heading">
                   <div>
-                    <h2>MCP 服务</h2>
-                    <p>全局服务，可为会话提供额外工具。</p>
+                    <p className="pref-intro">通过 MCP 连接外部工具，让 Friend 按需查询资料或执行操作。</p>
                   </div>
                   {mcpServers.length > 0 && (
                     <button

@@ -123,6 +123,7 @@ test('MCP starts in overview and compression explains content destination before
     h(McpEditor, { empty: true, busy: false, perform: async () => true, saved: () => {} }),
   );
   assert.match(overview, /添加一个服务.*导入配置.*高级设置.*替换全局配置需单独确认/);
+  assert.match(overview, /选择连接方式.*本机服务.*启动命令和参数.*配置本机.*远程服务.*服务地址和授权.*配置远程.*从已有配置导入/);
   assert.doesNotMatch(overview, /<textarea|保存并授权/);
   const experiments = render(h(ExperimentsSettings, { prefs, profiles: [], busy: false, change: () => {} }));
   assert.match(
