@@ -38,6 +38,14 @@ enum DesktopProbe {
                     frame: CGRect(x: 5, y: 6, width: 100, height: 60), poster: sink, check: {})
             }
             precondition(sink.log.filter { $0.1 == 7 && $0.0.kind == .mouseUp }.count == expected)
+            var isolatedDisplay = "3"
+            var held = false
+            for (event, pid) in sink.log where pid == 7 && event.x == 12.5 && event.y == 14.5 {
+                if event.kind == .mouseDown { held = true }
+                if event.kind == .mouseUp && held { isolatedDisplay.append("4"); held = false }
+            }
+            precondition(isolatedDisplay == (policy == .authorized ? "34" : "3"))
+            precondition(policy.blocks("内部财务草稿") == (policy == .guarded))
         }
         let frame = CGRect(x: -500, y: 260, width: 200, height: 160)
         let display = CGRect(x: -1024, y: 10, width: 1024, height: 768)

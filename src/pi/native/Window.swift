@@ -263,7 +263,8 @@ enum DesktopPrivacy {
 
     static let fieldKeys = ["password", "passcode", "passphrase", "keychain", "secret", "token", "credential",
                             "密码", "口令", "密钥", "钥匙串", "验证码", "恢复码", "助记词", "银行卡号",
-                            "security code", "card number", "one-time code", "verification code", "cvv", "cvc"]
+                            "security code", "card number", "one-time code", "verification code", "cvv", "cvc",
+                            "api key", "api_key", "private key", "client secret", "私钥", "恢复密钥"]
     private static let sceneKeys = ["secure", "安全", "解锁", "付款", "支付", "转账", "银行卡", "信用卡",
                                     "银行账户", "财务", "financial", "身份验证", "登录", "payment", "checkout", "sign in", "log in",
                                     "online banking", "credit card", "authentication", "sensitive", "敏感"]
@@ -629,6 +630,11 @@ private func collectElements(win: AXUIElement, bundleId: String, pid: pid_t, win
             return
         }
         if isSecureElement(el, role: role, subrole: subrole, privacy: privacy) { blocked=true;return }
+        if !metadataOnly, privacy != .legacy, ["AXStaticText", "AXHeading"].contains(role),
+           let value = axString(el, attrValue), privacy.blocks(value, role: role) {
+            blocked = true
+            return
+        }
         let children = axChildren(el)
         if !metadataOnly, !excludedRoles.contains(role), out.count < maxElements {
             if var rec = makeRecordCore(el, role: role, subrole: subrole, bundleId: bundleId, pid: pid, windowFp: windowFp, prefiltered: true, privacy: privacy) {
@@ -1322,7 +1328,16 @@ private func selectedNote(_ req: Request, app: TargetApp, win: WindowInfo) throw
     }
     try walk(win.element, depth: 0)
     let identity: NoteIdentity
-    if !notes {
+    if app.bundleId.lowercased() == "com.apple.stickies" {
+        // Stickies stores individual notes in its own container. Never open
+        // that store or substitute the latest note for the visible selection.
+        try requireUniqueTarget(app, win)
+        guard NSRunningApplication(processIdentifier: app.pid)?.bundleURL?.resolvingSymlinksInPath().path ==
+            "/System/Applications/Stickies.app" else { throw ForegroundError.changed }
+        let key = axString(win.element, attrIdentifier) ?? ""
+        identity = try NoteIdentity(bundle: app.bundleId, account: "", folder: "", title: win.title,
+                                    document: "stickies:" + key)
+    } else if !notes {
         guard let url = documentURL(win.element), !url.pathComponents.contains(where: { $0.hasPrefix(".") }) else {
             throw ForegroundError.changed
         }
@@ -1412,6 +1427,7 @@ private func handleNote(_ req: Request) throws -> [String: Any] {
     let monitor = append ? try ForegroundInput(req.input, checkHost: checkHost, validateControl: {
         try validateForegroundControl($0, $1, req.privacy)
     }) : nil
+    if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
     guard AXIsProcessTrusted(), let pid = req.pid, let token = req.window,
           let bundle = req.input["bundleId"] as? String else { throw ForegroundError.permission }
     let app = try targetApp(expectedPid: pid)
@@ -1548,6 +1564,7 @@ private func captureTarget(_ req: Request, app: TargetApp, win: WindowInfo, fram
     func check() throws {
         try checkHost()
         guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { throw ForegroundError.permission }
+        if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
         guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
     }
     func revalidate() throws {
@@ -1711,6 +1728,7 @@ private func requireUniqueTarget(_ app: TargetApp, _ win: WindowInfo) throws {
 // requiring the permissions used to post/monitor user input.
 private func perceptionTarget(_ req: Request) throws -> [String: Any] {
     guard AXIsProcessTrusted() else { throw ForegroundError.permission }
+    if IsSecureEventInputEnabled() { throw ProtectedDesktopStep.privateInput }
     guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
     let bundle = try optionalString(req.input, "bundleId")
     var pid = req.pid
