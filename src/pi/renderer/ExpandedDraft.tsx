@@ -1,5 +1,34 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
+// Changing the editor's height can leave the caret outside the textarea even
+// though it still owns focus. Scroll only the editor, never the reading lane.
+function revealDraftLine(input: HTMLTextAreaElement) {
+  if (!input.clientHeight || input.scrollHeight <= input.clientHeight) return;
+  const caret = input.selectionDirection === 'backward' ? input.selectionStart : input.selectionEnd;
+  if (caret === 0 || caret === input.value.length) {
+    input.scrollTop = caret === 0 ? 0 : input.scrollHeight;
+    return;
+  }
+
+  // Measure wrapped lines at the new width without touching selection or undo.
+  const measure = input.cloneNode(false) as HTMLTextAreaElement;
+  Object.assign(measure.style, {
+    position: 'fixed', visibility: 'hidden', top: '0', left: '0', width: input.clientWidth + 'px',
+    minHeight: '0', height: '0', overflow: 'hidden',
+  });
+  measure.value = input.value.slice(0, caret);
+  input.after(measure);
+  const bottom = measure.scrollHeight;
+  measure.remove();
+  // Leave one adjacent line in view. A word spanning the caret can wrap
+  // differently from the measured prefix when it reaches the right edge.
+  const line = parseFloat(getComputedStyle(input).lineHeight);
+  const margin = Math.min(line, Math.max(0, (input.clientHeight - line) / 2));
+  if (bottom - line - margin < input.scrollTop) input.scrollTop = Math.floor(bottom - line - margin);
+  else if (bottom + margin > input.scrollTop + input.clientHeight)
+    input.scrollTop = Math.ceil(bottom + margin - input.clientHeight);
+}
+
 // Promote the existing editor into the top layer. Keeping one textarea preserves
 // the IME, selection, undo history, mentions and the session's original draft.
 export function useExpandedDraft(field: RefObject<HTMLTextAreaElement | null>, unavailable: boolean) {
@@ -8,7 +37,12 @@ export function useExpandedDraft(field: RefObject<HTMLTextAreaElement | null>, u
   const expanded = reserved > 0;
   function close() {
     reserve(0);
-    requestAnimationFrame(() => field.current?.focus({ preventScroll: true }));
+    requestAnimationFrame(() => {
+      const input = field.current;
+      if (!input || box.current?.matches(':popover-open')) return;
+      input.focus({ preventScroll: true });
+      revealDraftLine(input);
+    });
   }
   useLayoutEffect(() => {
     const panel = box.current;
@@ -18,7 +52,10 @@ export function useExpandedDraft(field: RefObject<HTMLTextAreaElement | null>, u
       return;
     }
     panel.showPopover();
-    field.current?.focus({ preventScroll: true });
+    if (field.current) {
+      field.current.focus({ preventScroll: true });
+      revealDraftLine(field.current);
+    }
     function outside(event: Event) {
       if (!panel || event.composedPath().includes(panel) ||
           (event.target instanceof Element && event.target.closest('dialog[open],:popover-open'))) return;
