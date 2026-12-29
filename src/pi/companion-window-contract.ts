@@ -1,5 +1,5 @@
 import type { appearanceValues } from './preferences';
-import type { FreefallActivity, VoiceAction } from './doro-mac-types';
+import type { FreefallActivity, FreefallSession, VoiceAction } from './doro-mac-types';
 import type { VoiceActionRequest, VoiceControlsResult, VoiceSignal } from './personal-voice-contract';
 
 export const companionWindowModes = ['window', 'file', 'work', 'matter'] as const;
@@ -14,7 +14,10 @@ export type CompanionWindowMessage = { id: string; role: 'user' | 'assistant'; t
 export type OverlayDraft = {
   ticket: string; owner: string; text: string; attachments: string[]; reference?: CompanionWindowReference;
 };
-export type OverlayOperation = Pick<FreefallActivity, 'phase'|'token'|'app'|'title'|'action'|'uncertain'>;
+export type OverlayOperation = Pick<FreefallActivity,
+  'phase'|'token'|'app'|'title'|'action'|'uncertain'|'reason'|'expiresAt'|'voice'|
+  'taskLabel'|'scopeLabel'|'modelLabel'|'allowOnce'|'input'|'allowSensitive'|
+  'perception'|'perceptionOnly'|'perceptionRegion'>;
 export type CompanionWindowView = {
   generation: number;
   privacyRevision?: number;
@@ -27,13 +30,14 @@ export type CompanionWindowView = {
   reference?: CompanionWindowReference;
   attachments?: CompanionWindowChoice[];
   operation?: OverlayOperation;
+  session?: FreefallSession;
 };
 
 export type CompanionWindowCommand = { op: 'view' } | ({ generation: number } & (
   | { op: 'draft'; text: string }
   | { op: 'send'; text: string; referenceId?: string; attachmentIds?: string[] }
   | { op: 'resize'; height: number; layout: 'editor'|'call'|'compact' }
-  | { op: 'stopOperation'; token: string }
+  | { op: 'stopOperation' | 'reviewOperation' | 'allowOperation' | 'allowPerception' | 'revokeSession'; token: string }
   | { op: 'detach'; id: string }
   | { op: 'pasteImage'; data: Uint8Array; mime: string }
   | { op: 'choices'; kind: Exclude<CompanionWindowMode, 'file'> }
