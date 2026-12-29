@@ -103,8 +103,8 @@
 :root[data-wallpaper='true'] .pi-app {
   background-image:
     linear-gradient(
-      color-mix(in srgb, var(--pi-paper) 76%, transparent),
-      color-mix(in srgb, var(--pi-paper) 76%, transparent)
+      color-mix(in srgb, var(--pi-paper) 45%, transparent),
+      color-mix(in srgb, var(--pi-paper) 45%, transparent)
     ),
     var(--wallpaper-image);
   background-size: cover;
@@ -113,10 +113,20 @@
 }
 .wallpaper-preview .wallpaper-preview-navigation,
 :root[data-wallpaper='true'] .pi-app > .pi-sidebar {
-  background: color-mix(in srgb, var(--pi-sidebar) 90%, transparent);
+  background: color-mix(in srgb, var(--pi-sidebar) 65%, transparent);
 }
 @media (max-width: 600px) {
   .wallpaper-card {
     padding: 12px;
   }
+}
+
+/* Preserve a single cover image and focal point across the whole window.
+   Text sits on top of the same high-opacity reading layer as the preview. */
+.wallpaper-preview .settings-chat-sample,
+:root[data-wallpaper='true'] .pi-app > .pi-content {
+  background-color: color-mix(in srgb, var(--pi-paper) 89%, transparent);
+}
+:root[data-wallpaper='true'] .pi-app > .pi-sidebar {
+  background-image: none;
 }

@@ -1,11 +1,11 @@
 import { AssistantWorkNav, type AssistantWorkController } from './AssistantWorkProject';
-import { FriendMark } from './FriendMark';
+import { NavigationGlyph, SidebarChrome } from './SidebarChrome';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { desktopPrefs } from '../preferences';
-import { getAgentProfiles } from '../agent-profiles';
+import { getAgentProfiles, roleAvailableIn } from '../agent-profiles';
 import { shortcutLabel, type ShortcutId } from '../shortcuts';
-import type { Session, Snapshot, Task } from '../shared';
+import type { Session, Snapshot, Task, View } from '../shared';
 import { type Act } from './Conversation';
 import { groupTasksByMatter } from './assistant-desk';
 import {
@@ -13,6 +13,7 @@ import {
   type ProductMode,
 } from './product-workspace-mode';
 import { personalPages, type PersonalDestination } from './useCompanion';
+import { newChatWorkspace, sidebarStatus, sidebarTime } from './sidebar-row';
 import { SidebarMenu } from './SidebarMenu';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { useSidebarOrganizer } from './SidebarOrganizer';
@@ -56,6 +57,7 @@ type Props = {
   snapshot: Snapshot;
   seen: Record<string, string>;
   selectedId?: string;
+  currentView?: View;
   act: Act;
   select: (id: string) => void;
   onNew: (workspace?: string, choose?: boolean) => void;
@@ -64,6 +66,8 @@ type Props = {
   modeSwitch?: ReactNode;
   onPersonalPage: (page: PersonalDestination) => void;
   unreadCompanionAlerts: number;
+  hasNewPreparations?: boolean;
+  confirmationCount?: number;
   assistantWork?: AssistantWorkController;
   onResources: () => void;
   onStartAgent: (id: string) => void;
@@ -85,6 +89,7 @@ export function WorkspaceSidebar({
   snapshot,
   seen,
   selectedId,
+  currentView,
   act,
   select,
   onNew,
@@ -93,6 +98,8 @@ export function WorkspaceSidebar({
   modeSwitch,
   onPersonalPage,
   unreadCompanionAlerts,
+  hasNewPreparations,
+  confirmationCount = 0,
   assistantWork,
   onResources,
   onStartAgent,
@@ -180,7 +187,7 @@ export function WorkspaceSidebar({
   const [target, setTarget] = useState<string>();
   const [today, setToday] = useState(() => new Date());
   useEffect(() => {
-    if (view.time === 'all') return;
+    if (mode !== 'work') return;
     const refresh = () => setToday(new Date());
     const timer = setInterval(refresh, 60000);
     window.addEventListener('focus', refresh);
@@ -188,7 +195,7 @@ export function WorkspaceSidebar({
       clearInterval(timer);
       window.removeEventListener('focus', refresh);
     };
-  }, [view.time]);
+  }, [mode]);
   function changeView(next: SidebarView) {
     setView(next);
     setMenu(undefined);
@@ -234,6 +241,7 @@ export function WorkspaceSidebar({
     snapshot.chatSchedules?.filter((rule) => rule.enabled).map((rule) => rule.sessionId),
   );
   const prefs = desktopPrefs(snapshot.settings);
+  const selectedWorkspace = snapshot.sessions.find(s => s.id === selectedId)?.workspace;
   const hint = (label: string, id: ShortcutId) => {
     const shortcut = shortcutLabel(id, prefs);
     return shortcut ? label + ' · ' + shortcut : label;
@@ -301,7 +309,7 @@ export function WorkspaceSidebar({
 
   const visible = new Map(sessions.map((session) => [session.id, session]));
   const assigned = (session: Session) => !!matterOf(session) || projectExecutions.has(session.id);
-  // Project and section membership stay intact. Apply filters before lifting
+  // Project membership stays intact. Apply filters before lifting
   // ordinary Work rows so hidden or archived sessions cannot leak into the pins.
   const [rowOrders, setRowOrders] = useState<SessionOrders>(() => {
     try { return readSessionOrders(localStorage.getItem(sessionOrderKey)); }
@@ -354,7 +362,14 @@ export function WorkspaceSidebar({
     projects.set(project, group);
   }
   const org = organizer.state;
-  const sectionIds = new Set(org.sections.map((section) => section.id));
+  const current = snapshot.sessions.find(session => session.id === selectedId);
+  const currentProject = newChatWorkspace(current);
+  const listScroll = useRef(0);
+  const hidden = !modeSwitch;
+  useLayoutEffect(() => {
+    const list = projectHeading.current?.parentElement;
+    if (mode === 'work' && !hidden && list) list.scrollTop = listScroll.current;
+  }, [mode, hidden]);
   const pinnedProjects = new Set(org.pinned);
   const ordered = orderedProjects(projects, view, recent);
   const projectRows = [
@@ -363,46 +378,17 @@ export function WorkspaceSidebar({
   ];
   const projectKeys = projectRows.map(([key]) => key);
   const pathHints = projectPathHints(org,projectKeys);
-  const projectSectionOf = (workspace: string) => {
-    if (workspace === '__forest-temporary__') return undefined;
-    const id = org.projectSection[workspace];
-    return id && sectionIds.has(id) ? id : undefined;
-  };
-  const sessionSectionOf = (session: Session) => {
-    if (session.isChild || matterOf(session)) return undefined;
-    const id = org.sessionSection[session.id];
-    return id && sectionIds.has(id) ? id : undefined;
-  };
-  const sectionSessions = new Map<string, Session[]>();
-  const sectionProjects = new Map<string, Array<[string, Session[]]>>();
-  const plainProjects: Array<[string, Session[]]> = [];
-  for (const [workspace, group] of projectRows) {
-    const remaining = group.filter((session) => {
-      const id = sessionSectionOf(session);
-      if (!id) return true;
-      const list = sectionSessions.get(id) || [];
-      list.push(session);
-      sectionSessions.set(id, list);
-      return false;
-    });
-    const rows = flat ? remaining : byOrder(remaining, 'project:' + workspace);
-    const id = projectSectionOf(workspace);
-    if (id) {
-      const list = sectionProjects.get(id) || [];
-      list.push([workspace, rows]);
-      sectionProjects.set(id, list);
-    } else plainProjects.push([workspace, rows]);
-  }
-  // Direct members may come from different projects. Pin order is per visible list.
-  if (!flat) for (const [id, list] of sectionSessions)
-    sectionSessions.set(id, byOrder(list.sort(byPinAndRecency), 'section:' + id));
+  // Ignore legacy group membership. The scoped snapshots above are the
+  // only authority for workspace membership, including after an unpin.
+  const plainProjects = projectRows.map(([workspace, rows]): [string, Session[]] =>
+    [workspace, flat ? rows : byOrder(rows, 'project:' + workspace)]);
 
   const hasSource = (drag: SessionDrag) => {
     const live = visible.get(drag.id);
     return mode === 'work' && !!live && rowLists.get(live.id)?.key === drag.list &&
       !transferring.has(live.id) && canDragSession(live, assigned(live)) &&
       live.workspace === drag.workspace && live.pinned === drag.pinned && live.permission === drag.permission &&
-      live.previousWorkspace === drag.previousWorkspace && org.sessionSection[live.id] === drag.section;
+      live.previousWorkspace === drag.previousWorkspace;
   };
   const projectScope = (session: Session) => onMoveSession ? {
     destinations: projectDestinations(sessions, assigned),
@@ -453,7 +439,7 @@ export function WorkspaceSidebar({
   function dragSource(session: Session): SessionDrag {
     return {
       id: session.id, workspace: session.workspace, pinned: session.pinned, permission: session.permission,
-      previousWorkspace: session.previousWorkspace, section: sessionSectionOf(session), list: rowLists.get(session.id)?.key,
+      previousWorkspace: session.previousWorkspace, list: rowLists.get(session.id)?.key,
     };
   }
 
@@ -484,8 +470,7 @@ export function WorkspaceSidebar({
   }
 
   function targetKey(target: SessionDrop) {
-    return target.kind === 'section' ? 'section:' + target.id :
-      target.kind === 'project' ? 'project:' + target.workspace : target.kind;
+    return target.kind === 'project' ? 'project:' + target.workspace : target.kind;
   }
 
   function dropZone(target: SessionDrop) {
@@ -535,7 +520,7 @@ export function WorkspaceSidebar({
       inPinArea(x, y, sidebar.getBoundingClientRect(), heading.getBoundingClientRect().top,
         list.getBoundingClientRect().top) ? { kind: 'pin' } as const : undefined;
     if (!target || (flat && target.kind !== 'pin')) return;
-    const action = sessionDrop(drag, active, assigned(active), org, target,
+    const action = sessionDrop(drag, active, assigned(active), target,
       target.kind === 'project' ? projectScope(active) : undefined);
     if (action) return { action, session: active, key: targetKey(target) };
   }
@@ -569,7 +554,7 @@ export function WorkspaceSidebar({
     if (!pendingDrop || flat || pendingDrop.selection !== selectedId || !hasSource(pendingDrop.source)) return;
     const session = visible.get(pendingDrop.source.id)!;
     const target = { kind: 'project' as const, workspace: pendingDrop.destination };
-    const result = sessionDrop(pendingDrop.source, session, assigned(session), org, target, projectScope(session));
+    const result = sessionDrop(pendingDrop.source, session, assigned(session), target, projectScope(session));
     return result?.type === 'moveProject' ? session : undefined;
   }
   const candidate = confirmedTarget();
@@ -606,33 +591,22 @@ export function WorkspaceSidebar({
       return;
     }
     if (action.type === 'moveProject') {
-      void moveSession(session, action.workspace, current.source.section);
+      void moveSession(session, action.workspace);
     } else if (action.type === 'update') {
       patch(session, 'pinned');
-    } else if (action.type === 'create') {
-      organizer.create(action.target);
-    } else {
-      organizer.moveSession(action.target.session, action.id);
-      expandDestination(session.temporary ? '__forest-temporary__' : session.workspace, action.id);
     }
   }
 
-  function expandDestination(workspace: string, sectionId?: string) {
-    const section = sectionId ?? projectSectionOf(workspace);
-    const expand = { open: true, selection: selectedId };
-    setExpansion(previous => ({ ...previous,
-      ...(section && { ['section:' + section]: expand }),
-      ...(!sectionId && { ['project:' + workspace]: expand }),
-    }));
+  function expandDestination(workspace: string) {
+    setExpansion(previous => ({ ...previous, ['project:' + workspace]: { open: true, selection: selectedId } }));
   }
 
-  async function moveSession(session: Session, workspace: string, section?: string) {
+  async function moveSession(session: Session, workspace: string) {
     if (!onMoveSession || transferring.has(session.id)) return;
     setTransferring(previous => new Set(previous).add(session.id));
     try {
       // The host validates both roots. Never reuse the menu's single-project switch.
       await onMoveSession(session, workspace);
-      organizer.movedToProject(session.id, section);
       expandDestination(workspace);
     } catch (error) {
       setNotice((error instanceof Error && error.message.trim()) ||
@@ -650,8 +624,8 @@ export function WorkspaceSidebar({
   const destination = hoveredProject && source && projectScope(source)?.destinations.has(hoveredProject)
     ? organizationProjectName(org, hoveredProject) : undefined;
   const dropHint = !eligible ? undefined : destination ? '移至「' + destination + '」' :
-    dropKey === 'pin' ? '松开置顶' : dropKey === 'home' ? '移回原项目' : dropKey === 'create' ? '新建分区' :
-    dropKey?.startsWith('section:') ? '移入分区' : undefined;
+    dropKey === 'pin' ? '置顶后仍属于原项目，列表只显示一次' :
+    dropKey?.startsWith('row:') ? '松开调整顺序，当前会话保持打开' : undefined;
 
   function projectSessionId(workspace: string, group: Session[]) {
     return (
@@ -726,7 +700,7 @@ export function WorkspaceSidebar({
     setMenu(undefined);
     void act({ type: 'update', id: session.id, patch: { [key]: !session[key] } }).then(() => {
       if (key !== 'pinned') return;
-      if (session.pinned) expandDestination(session.temporary ? '__forest-temporary__' : session.workspace, sessionSectionOf(session));
+      if (session.pinned) expandDestination(session.temporary ? '__forest-temporary__' : session.workspace);
       else {
         setExpansion(state => ({ ...state, [pinKey]: { open: true, selection: selectedId } }));
         projectHeading.current?.parentElement?.scrollTo({ top: 0 });
@@ -749,7 +723,7 @@ export function WorkspaceSidebar({
     const basis = travel?.source ?? dragSource(session);
     const scope = projectScope(session);
     const choices = scope && hasSource(basis) ? [...scope.destinations].filter(workspace =>
-      sessionDrop(basis, session, assigned(session), org, { kind: 'project', workspace }, scope)) : [];
+      sessionDrop(basis, session, assigned(session), { kind: 'project', workspace }, scope)) : [];
     const selected = choices.find(path => path === travel?.destination);
     return (
       <>
@@ -780,7 +754,7 @@ export function WorkspaceSidebar({
             <button type="button" disabled={!selected} onClick={() => {
               if (!selected || !hasSource(basis)) return;
               setMenu(undefined);
-              void moveSession(session, selected, basis.section);
+              void moveSession(session, selected);
             }}>确认移动</button>
           </div>
         )}
@@ -813,14 +787,26 @@ export function WorkspaceSidebar({
       session.status === 'idle' &&
       handoffEnabled &&
       childSessions.length === 0;
-    const quotaLabel =
-      session.quota?.state === 'waiting'
-        ? '额度等待'
-        : session.quota?.state === 'confirm'
-          ? '待确认继续'
-          : session.quota?.state === 'blocked'
-            ? '继续已暂停'
-            : '';
+    const followUp = sidebarStatus(session, currentView) ||
+      (review ? '待核验' : pending(session) ? '待确认' : projectExecution ? '助理跟进' : '');
+    const waiting = session.quota || pending(session) || session.status === 'waiting' || session.status === 'interrupted';
+    const lifted = pinnedIds.has(session.id);
+    const project = session.temporary ? '临时会话' : organizationProjectName(org, session.workspace);
+    const meta = lifted ? project : sidebarTime(session.updated, today);
+    const listIds = rowLists.get(session.id)?.ids;
+    const rowIndex = listIds?.indexOf(session.id) ?? -1;
+    function nudge(up: boolean, button?: HTMLButtonElement) {
+      const anchor = listIds?.[rowIndex + (up ? -1 : 1)];
+      if (!anchor) return;
+      setMenu(undefined);
+      reorderRow(session, anchor, up ? 'before' : 'after');
+      requestAnimationFrame(() => {
+        if (button?.isConnected && (document.activeElement === document.body || document.activeElement === button)) {
+          button.focus({ preventScroll: true });
+          button.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    }
     return (
       <li className="pi-session-node" key={session.id} data-moving={moving?.id === session.id || transferringRow || undefined}
         data-insert={eligible && dropKey === 'row:before:' + session.id ? 'before' :
@@ -838,25 +824,14 @@ export function WorkspaceSidebar({
             data-session-drag={draggable || undefined}
             draggable={false}
             aria-busy={transferringRow || undefined}
-            aria-description={draggable ? '拖动或按 Option 加上下箭头调整顺序。拖到本地项目上方置顶，或拖入分区和可用项目。' : undefined}
+            aria-description={draggable ? '拖动或按 Option 加上下箭头调整顺序。拖到置顶区或其他可用项目。' : undefined}
             aria-keyshortcuts={draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
             onKeyDown={event => {
               if (!draggable || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
                 event.nativeEvent.isComposing || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
               event.preventDefault();
               event.stopPropagation();
-              const ids = rowLists.get(session.id)?.ids;
-              const up = event.key === 'ArrowUp';
-              const anchor = ids?.[ids.indexOf(session.id) + (up ? -1 : 1)];
-              if (!anchor) return;
-              const button = event.currentTarget;
-              reorderRow(session, anchor, up ? 'before' : 'after');
-              requestAnimationFrame(() => {
-                if (button.isConnected && (document.activeElement === document.body || document.activeElement === button)) {
-                  button.focus({ preventScroll: true });
-                  button.scrollIntoView({ block: 'nearest' });
-                }
-              });
+              nudge(event.key === 'ArrowUp', event.currentTarget);
             }}
             onDragStart={event => event.preventDefault()}
             onPointerDown={event => beginMove(event, session)}
@@ -872,74 +847,34 @@ export function WorkspaceSidebar({
             }}
             aria-current={selectedId === session.id}
           >
-            {pinnedIds.has(session.id) ? <span className="pi-pinned-mark" aria-hidden="true" /> :
-              (session.pinned || session.taskId || session.isChild) && (
-              <Icon
-                name={
-                  session.pinned
-                    ? 'pin'
-                    : session.isChild
-                      ? 'swarm'
-                      : isUserOwnedTakeover(session) || projectExecution
-                        ? 'chat'
-                        : 'smart'
-                }
-                size={14}
-              />
-            )}
-            {projectExecution ? (
-              <span className="pi-sidebar-two-lines">
+            <span className="pi-session-summary">
+              <span className="pi-session-first-line">
+                {!lifted && (session.pinned || session.taskId || session.isChild) && (
+                  <Icon size={14} name={session.pinned ? 'pin' : session.isChild ? 'swarm' :
+                    isUserOwnedTakeover(session) || projectExecution ? 'chat' : 'smart'} />
+                )}
                 <span className="pi-label">{session.title || '新会话'}</span>
-                <span className="pi-session-following">助理跟进</span>
+                {scheduled.has(session.id) && (
+                  <span className="pi-session-schedule-mark" title="定时任务已启用">
+                    <Icon name="schedule" size={13} />
+                  </span>
+                )}
+                {unread(session) && (
+                  <span className="pi-unread"
+                    aria-label={manualUnread(session) ? '已标为未读' : '有新回复'}
+                    title={manualUnread(session) ? '已标为未读' : '有新回复'} />
+                )}
+                <small className="pi-session-meta" title={lifted && !session.temporary ? projectLabel(session.workspace) : meta}>
+                  {meta}
+                </small>
               </span>
-            ) : <span className="pi-label">{session.title || '新会话'}</span>}
-            {snapshot.chatSchedules?.some(
-              (schedule) => schedule.sessionId === session.id && schedule.enabled,
-            ) && (
-              <span className="pi-session-schedule-mark" title="定时任务已启用">
-                <Icon name="schedule" size={13} />
-              </span>
-            )}
-            {quotaLabel ? (
-              <span className="pi-sidebar-waiting" title={session.quota?.reason || quotaLabel}>
-                {quotaLabel}
-              </span>
-            ) : (
-              pending(session) && <span className="pi-sidebar-waiting">{review ? '待核验' : '待决定'}</span>
-            )}
-            {unread(session) && (
-              <span
-                className="pi-unread"
-                aria-label={manualUnread(session) ? '已标为未读' : '有新回复'}
-                title={manualUnread(session) ? '已标为未读' : '有新回复'}
-              />
-            )}
-            {!quotaLabel && session.status !== 'idle' && session.status !== 'waiting' && (
-              <span
-                className={
-                  'pi-status-dot ' +
-                  (session.status === 'interrupted'
-                    ? 'is-warning'
-                    : session.status === 'failed'
-                      ? 'is-error'
-                      : 'is-running')
-                }
-                title={
-                  session.status === 'interrupted'
-                    ? '已中断'
-                    : session.status === 'failed'
-                      ? '执行失败'
-                      : '正在执行'
-                }
-                aria-label={
-                  session.status === 'interrupted'
-                    ? '已中断'
-                    : session.status === 'failed'
-                      ? '执行失败'
-                      : '正在执行'
-                }
-              />
-            )}
+              {followUp && (
+                <span className="pi-session-progress" title={session.quota?.reason || followUp}
+                  data-tone={waiting ? 'waiting' : session.status === 'failed' ? 'failed' : 'normal'}>
+                  <span className="pi-label">{followUp}</span>
+                </span>
+              )}
+            </span>
           </button>
           {childSessions.length > 0 && (
             <button
@@ -961,10 +896,35 @@ export function WorkspaceSidebar({
             aria-expanded={menu === session.id}
             onClick={() => setMenu(menu === session.id ? undefined : session.id)}
           >
-            ···
+            <NavigationGlyph name="more" />
           </button>
           {menu === session.id && (
             <div className="pi-popover pi-row-popover" ref={rowMenu}>
+              <div className="pi-row-quick-actions" role="group" aria-label="常用操作">
+                <button title={hint('复制会话链接', 'copyId')}
+                  onClick={() => { setMenu(undefined); onCopy(session, 'id'); }}>
+                  <NavigationGlyph name="link" size={17} />复制会话链接
+                </button>
+                <button onClick={() => { setMenu(undefined); onRename(session); }}>
+                  <Icon name="compose" size={17} />重命名
+                </button>
+                <button onClick={() => patch(session, 'pinned')}>
+                  <Icon name="pin" size={17} />{session.pinned ? '取消置顶' : '置顶'}
+                </button>
+              </div>
+              <hr />
+              {switchable && projectControl(session)}
+              {draggable && (listIds?.length ?? 0) > 1 && (
+                <>
+                  <button disabled={rowIndex <= 0} onClick={() => nudge(true)}>
+                    <NavigationGlyph name="up" />向上移动<kbd>⌥ ↑</kbd>
+                  </button>
+                  <button disabled={rowIndex >= (listIds?.length ?? 0) - 1} onClick={() => nudge(false)}>
+                    <NavigationGlyph name="down" />向下移动<kbd>⌥ ↓</kbd>
+                  </button>
+                </>
+              )}
+              {(switchable || (listIds?.length ?? 0) > 1) && <hr />}
               {session.status === 'idle' &&
                 session.lastReplyId &&
                 (unread(session) ? (
@@ -1012,19 +972,6 @@ export function WorkspaceSidebar({
                   取消自动继续
                 </button>
               )}
-              <button
-                onClick={() => {
-                  onRename(session);
-                  setMenu(undefined);
-                }}
-              >
-                <Icon name="compose" size={15} />
-                重命名
-              </button>
-              <button onClick={() => patch(session, 'pinned')}>
-                <Icon name="pin" size={15} />
-                {session.pinned ? '取消置顶' : '置顶'}
-              </button>
               {!projectExecution && (
                 <button
                   onClick={() => {
@@ -1054,18 +1001,6 @@ export function WorkspaceSidebar({
                   onCopy(session, kind);
                 }}
               />
-              {independent && (
-                <button
-                  onClick={() => {
-                    setMenu(undefined);
-                    organizer.move({ session: session.id });
-                  }}
-                >
-                  <Icon name="folder" size={15} />
-                  移动到分区
-                </button>
-              )}
-              {switchable && projectControl(session)}
               {previous && (
                 <div className="pi-previous-project">
                   还可读写 · <bdi>{previous}</bdi>
@@ -1086,6 +1021,7 @@ export function WorkspaceSidebar({
                 <Icon name="folder" size={15} />
                 在文件夹中显示
               </button>
+              {!session.taskId && <hr />}
               {!session.taskId && (
                 <button onClick={() => patch(session, 'archived')}>
                   <Icon name="archive" size={15} />
@@ -1113,8 +1049,7 @@ export function WorkspaceSidebar({
     const sessionId = temporary ? '' : projectSessionId(workspace, group);
     return (
       <div className="pi-project" key={key}
-        {...dropZone(source && (source.temporary ? temporary : source.workspace === workspace)
-          ? { kind: 'home' } : { kind: 'project', workspace })}>
+        {...dropZone({ kind: 'project', workspace })}>
         <div
           className={'pi-project-title' + (target === workspace ? ' pi-sort-target' : '')}
           onContextMenu={
@@ -1165,7 +1100,7 @@ export function WorkspaceSidebar({
             onClick={() => toggleGroup(key, open)}
             aria-expanded={open}
           >
-            <Icon name="folder" size={16} />
+            <Icon name="folder" size={17} />
             {hint ? (
               <span className="pi-sidebar-two-lines">
                 <span className="pi-label">{name}</span>
@@ -1178,9 +1113,9 @@ export function WorkspaceSidebar({
               </span>
             )}
             {!open && groupStatus(members)}
-            <span className="pi-group-arrow">{open ? '⌄' : '›'}</span>
+            <NavigationGlyph name={open ? 'down' : 'right'} size={13} />
           </button>
-          {!temporary && (
+          {!temporary && current?.workspace === workspace && (
             <button
               className="pi-project-menu-trigger"
               title="项目操作"
@@ -1195,7 +1130,7 @@ export function WorkspaceSidebar({
                 organizer.project(workspace, sessionId, event.currentTarget);
               }}
             >
-              ···
+              <NavigationGlyph name="more" />
             </button>
           )}
           <button
@@ -1203,49 +1138,33 @@ export function WorkspaceSidebar({
             aria-label={temporary ? '新建临时会话' : '新建项目会话 ' + accessibleName}
             onClick={() => onNew(temporary ? undefined : workspace)}
           >
-            <Icon name="plus" size={16} />
+            <Icon name="plus" size={17} />
           </button>
         </div>
         {open && <ul className="pi-session-list">{group.map(renderRow)}</ul>}
-        {open && !group.length && pinned.some(item => item.workspace === workspace) &&
-          <p className="pi-pinned-empty">暂无任务</p>}
       </div>
     );
   }
   if (mode === 'personal')
     return (
       <aside className="pi-sidebar pi-personal-sidebar" aria-label="个人助理导航">
-        <div className="pi-sidebar-top">
-          <button
-            className="pi-icon-button"
-            aria-label="收起侧栏"
-            title={hint('收起侧栏', 'leftPanel')}
-            onClick={onCollapse}
-          >
-            <Icon name="sidebar" size={16} />
-          </button>
-          <button
-            className="pi-icon-button"
-            aria-label="搜索主对话"
-            title={hint('搜索主对话', 'search')}
-            onClick={onSearch}
-          >
-            <Icon name="search" size={16} />
-          </button>
-        </div>
-        <div className="pa-brand"><FriendMark size={30} />Friend</div>
-        {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
+        <SidebarChrome onCollapse={onCollapse} title={hint('收起侧栏', 'leftPanel')}>{modeSwitch}</SidebarChrome>
         <div className="pi-sidebar-main">
-          <div className="pa-workspace-label">个人助理</div>
           {personalPages.map(({ id, label, icon }) => (
             <button key={id} type="button" className="pi-nav-button pi-personal-entry"
               aria-label={label} aria-current={personalPage === id}
-              aria-description={id === 'chat' && unreadCompanionAlerts ? `${unreadCompanionAlerts} 条未读提醒` : undefined}
+              aria-description={id === 'chat' && unreadCompanionAlerts ? `${unreadCompanionAlerts} 条未读提醒` :
+                id === 'prepared' && hasNewPreparations ? '有新成果' :
+                id === 'matters' && confirmationCount > 0 ? `${confirmationCount} 待确认` : undefined}
               onClick={() => onPersonalPage(id)}>
               <Icon name={icon} size={16} />
               <span className="pi-label">{label}</span>
               {id === 'chat' && unreadCompanionAlerts > 0 && <span className="companion-nav-unread" aria-hidden="true">
                 {unreadCompanionAlerts}
+              </span>}
+              {id === 'prepared' && hasNewPreparations && <span className="gallery-dot" aria-hidden="true" />}
+              {id === 'matters' && confirmationCount > 0 && <span className="gallery-confirm-count" aria-hidden="true">
+                {confirmationCount} 待确认
               </span>}
             </button>
           ))}
@@ -1265,8 +1184,7 @@ export function WorkspaceSidebar({
             title={hint('设置', 'settings')}
             onClick={() => onSettings()}
           >
-            <Icon name="settings" size={16} />
-            <span className="pa-settings-label">设置与快捷键</span>
+            <NavigationGlyph name="settings" size={18} />设置
           </button>
         </div>
       </aside>
@@ -1278,26 +1196,16 @@ export function WorkspaceSidebar({
       onPointerUpCapture={releasePointer}
       onPointerCancelCapture={event => { if (event.pointerId === pointer.current?.pointer) endMove(); }}
       data-drop-active={eligible ? dropKey === 'pin' : undefined}>
-      <div className="pi-sidebar-top">
-        <button
-          className="pi-icon-button"
-          aria-label="收起侧栏"
-          title={hint('收起侧栏', 'leftPanel')}
-          onClick={onCollapse}
-        >
-          <Icon name="sidebar" size={16} />
-        </button>
-
-      </div>
-      <div className="pa-brand"><FriendMark size={30} />Friend</div>
-      {modeSwitch && <div className="pi-sidebar-mode">{modeSwitch}</div>}
-      <div className="pi-sidebar-main">
-        <WorkNavigationActions
-          snapshot={snapshot} selectedId={selectedId} onSelect={select} hint={hint}
-          onNew={onNew} onSearch={onSearch} onResources={onResources} onSchedules={onSchedules}
-        />
+      <SidebarChrome onCollapse={onCollapse} title={hint('收起侧栏', 'leftPanel')}>{modeSwitch}</SidebarChrome>
+      <WorkNavigationActions
+        snapshot={snapshot} selectedId={selectedId} onSelect={select} hint={hint}
+        onNew={() => onNew(currentProject)} onSearch={onSearch} onResources={onResources} onSchedules={onSchedules}
+      />
+      <div className="pi-sidebar-main" onScroll={event => {
+        if (event.currentTarget.clientHeight > 0) listScroll.current = event.currentTarget.scrollTop;
+      }}>
         {getAgentProfiles(snapshot.settings)
-          .filter((item) => item.pinned)
+          .filter((item) => item.pinned && roleAvailableIn(item, selectedWorkspace))
           .map((item) => (
             <button
               key={item.id}
@@ -1310,30 +1218,18 @@ export function WorkspaceSidebar({
               <span className="pi-label">{item.name}</span>
             </button>
           ))}
-        {pinned.length > 0 && (
-          <section className="pi-pinned-sessions" aria-label="置顶会话" {...dropZone({ kind: 'pin' })}>
+        <div className="pi-section-title" ref={projectHeading}>
+          {browsing ? (
             <button type="button" className="pi-pinned-heading" aria-expanded={pinnedOpen}
-              onClick={() => toggleGroup(pinKey, pinnedOpen)}>
-              置顶
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-              </svg>
+              {...dropZone({ kind: 'pin' })} onClick={() => toggleGroup(pinKey, pinnedOpen)}>
+              <Icon name="pin" size={15} />置顶
+              <NavigationGlyph name={pinnedOpen ? 'down' : 'right'} size={13} />
               {!pinnedOpen && groupStatus(withChildren(pinned))}
             </button>
-            {pinnedOpen && <ul className="pi-session-list pi-pinned-list">{pinned.map(renderRow)}</ul>}
-          </section>
-        )}
-        <div className="pi-section-title" ref={projectHeading}>
-          <span>{archived ? '已归档' : flat ? '本地任务' : '本地项目'}</span>
+          ) : <span>已归档</span>}
           <div className="pi-sidebar-controls">
             {browsing && (
               <SidebarMenu view={view} change={changeView} projects={projectKeys} filtered={filtered} />
-            )}
-            {browsing && !flat && (
-              <button aria-label="新建分区" title="新建分区" onClick={() => organizer.create()}
-                {...dropZone({ kind: 'create' })}>
-                <Icon name="folder" size={16} />
-              </button>
             )}
             <button
               title={archived ? '回到会话' : '查看归档'}
@@ -1352,6 +1248,12 @@ export function WorkspaceSidebar({
             )}
           </div>
         </div>
+        {pinned.length > 0 && pinnedOpen && (
+          <section className="pi-pinned-sessions" aria-label="置顶会话" {...dropZone({ kind: 'pin' })}>
+            <ul className="pi-session-list pi-pinned-list">{pinned.map(renderRow)}</ul>
+          </section>
+        )}
+        {browsing && flat && <span className="pi-flat-label">本地任务</span>}
         {filtered && (
           <button
             className="pi-filter-summary"
@@ -1375,48 +1277,6 @@ export function WorkspaceSidebar({
           <ul className="pi-session-list pi-flat-session-list">{flatRows.map(renderRow)}</ul>
         ) : (
           <>
-            {org.sections.map((section) => {
-              const sessionsInSection = sectionSessions.get(section.id) || [];
-              const projectsInSection = (sectionProjects.get(section.id) || []).filter(
-                ([, group]) => !filtered || group.length > 0,
-              );
-              const members = [...sessionsInSection, ...projectsInSection.flatMap(([, group]) => group)];
-              const count = members.length;
-              if (filtered && count === 0) return null;
-              const key = 'section:' + section.id;
-              const open = isExpanded(key, withChildren(members), true);
-              return (
-                <div className="pi-section-group" data-section-id={section.id} key={key}>
-                  <div className="pi-project-title pi-section-heading" {...dropZone({ kind: 'section', id: section.id })}>
-                    <button title={section.name} aria-expanded={open} onClick={() => toggleGroup(key, open)}>
-                      <Icon name="folder" size={16} />
-                      <span className="pi-label">{section.name}</span>
-                      {!open && groupStatus(withChildren(members))}
-                      <span className="pi-matter-count">{count}</span>
-                      <span className="pi-group-arrow">{open ? '⌄' : '›'}</span>
-                    </button>
-                    <button
-                      className="pi-section-menu-trigger"
-                      title="分区操作"
-                      aria-label={'分区操作 ' + section.name}
-                      onClick={(event) => organizer.section(section.id, event.currentTarget)}
-                    >
-                      ···
-                    </button>
-                  </div>
-                  {open && (
-                    <div className="pi-section-body">
-                      {sessionsInSection.length > 0 && (
-                        <ul className="pi-session-list pi-section-sessions" {...dropZone({ kind: 'section', id: section.id })}>
-                          {sessionsInSection.map(renderRow)}
-                        </ul>
-                      )}
-                      {projectsInSection.map((row) => renderProject(row))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
             {plainProjects
               .filter(([, group]) => !filtered || group.length > 0)
               .map((row) => renderProject(row))}
@@ -1436,7 +1296,7 @@ export function WorkspaceSidebar({
             <button type="button" className="pi-button pi-primary" onClick={() => {
               const session = confirmedTarget();
               setPendingDrop(undefined);
-              if (session) void moveSession(session, pendingDrop.destination, pendingDrop.source.section);
+              if (session) void moveSession(session, pendingDrop.destination);
             }}>确认移动</button>
           </footer>
         </dialog>
@@ -1462,7 +1322,7 @@ export function WorkspaceSidebar({
           title={hint('设置', 'settings')}
           onClick={() => onSettings()}
         >
-          <Icon name="settings" size={16} />
+          <NavigationGlyph name="settings" size={18} />设置
         </button>
       </div>
     </aside>

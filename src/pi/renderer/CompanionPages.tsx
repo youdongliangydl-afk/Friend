@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
 import type { CompanionProps, CompanionView, Goal, PortableMatter, Preparation } from '../companion-contract';
@@ -8,7 +8,9 @@ import { CompanionOutgoing } from './CompanionOutgoing';
 import { errorText } from './personal-bridge';
 import { personalMatches } from './personal-matter-view';
 
-type PreparedProps = CompanionProps & { onMatters?: () => void };
+import { coverFor, day, usePreparationGallery, visiblePreparations } from './preparation-gallery';
+
+type PreparedProps = CompanionProps & { onMatters?: () => void; gallery?: ReturnType<typeof usePreparationGallery> };
 type MattersProps = CompanionProps & { query?: string; onSettings?: () => void; focusedId?: string; hideUsage?: boolean };
 type ChatProps = CompanionProps & { onGoalHandled?:()=>void; goalRequest?: import('./goal-proposal').GoalRequest; materials?: ReactNode; item?: Preparation | Goal; createGoal?: boolean; onDismiss: () => void };
 const archivedLabels = { todo: '待开始', doing: '进行中', done: '已完成' };
@@ -16,7 +18,6 @@ const dateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 const timeOfDay = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const tokenCount = new Intl.NumberFormat('zh-CN');
 
 function when(at: number | undefined) {
   return at && Number.isFinite(new Date(at).getTime()) ? dateTime.format(at) : '';
@@ -32,7 +33,7 @@ function shortWhen(at: number, now: number) {
 }
 
 function atLimit({ prefs, used }: CompanionView) {
-  return prefs.dailyLimit !== undefined && prefs.dailyLimit > 0 && used >= prefs.dailyLimit;
+  return prefs.monthlyLimit !== undefined && used >= prefs.monthlyLimit;
 }
 
 function useAction() {
@@ -91,121 +92,157 @@ function PreparationBody({ item }: { item: Preparation }) {
 }
 
 function LimitNotice() {
-  return <p className="companion-limit" role="status">已达到今日主动工作上限。已准备的成果仍可查看，明确交办的工作独立处理。</p>;
+  return <p className="companion-limit" role="status">本月主动工作预算已用完。已有成果仍可查看，明确交办的任务另计。</p>;
 }
 
 export function CompanionPrepared(props: PreparedProps) {
   return <PreparedPage key={props.view.owner} {...props} />;
 }
 
-function PreparedPage({ view, run, onChat, onMatters }: PreparedProps) {
-  const [selected, setSelected] = useState<string>();
-  const [, tick] = useState(0);
+function PreparedPage(props: PreparedProps) {
+  if (props.gallery) return <Gallery {...props} gallery={props.gallery} />;
+  return <LocalGallery {...props} />;
+}
+
+function LocalGallery(props: PreparedProps) {
+  const gallery = usePreparationGallery(props.view, props.run);
+  return <Gallery {...props} gallery={gallery} />;
+}
+
+function Gallery({ view, run, onChat, onMatters, gallery }: PreparedProps & { gallery: ReturnType<typeof usePreparationGallery> }) {
+  const [selected, setSelected] = useState<{ id: string; version: number }>();
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
   const action = useAction();
-  const page = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const listPosition = useRef(0);
-  const now = Date.now();
-  const ready = view.preparations.filter(item => item.state === 'ready' && !item.goalId && item.expires > now)
-    .sort((a, b) => b.published - a.published);
-  const nextExpiry = ready.reduce((next, item) => Math.min(next, item.expires), Infinity);
-  useEffect(() => {
-    if (!Number.isFinite(nextExpiry)) return;
-    const timer = setTimeout(() => tick(value => value + 1), Math.max(1, nextExpiry - Date.now()));
-    return () => clearTimeout(timer);
-  }, [nextExpiry]);
-  useEffect(() => {
-    if (page.current) page.current.scrollTop = selected ? 0 : listPosition.current;
-    if (selected) heading.current?.focus({ preventScroll: true });
+  const { now, hidden, unread } = gallery;
+  const ready = visiblePreparations(view.preparations, now).filter(row => row !== hidden);
+  const visible = ready.filter(row => personalMatches(query, row.title, row.source, row.reason, when(row.published)));
+  // Pin the reviewed edition. Never let an in-place refresh approve an unseen replacement.
+  const item = ready.find(row => row.id === selected?.id && row.version === selected.version);
+  useLayoutEffect(() => {
+    if (selected) {
+      heading.current?.focus({ preventScroll: true });
+      trigger.current?.scrollIntoView({ block: 'nearest' });
+    } else if (page.current && trigger.current) {
+      page.current.scrollTop = listPosition.current;
+      trigger.current.focus({ preventScroll: true });
+      trigger.current = null;
+    }
   }, [selected]);
 
-  function choose(id?: string) {
-    if (id) listPosition.current = page.current?.scrollTop ?? 0;
+  function choose(row: Preparation, button: HTMLButtonElement) {
+    if (row.expires <= Date.now()) return;
+    if (!selected) listPosition.current = page.current?.scrollTop ?? 0;
+    trigger.current = button;
     action.setError('');
-    setSelected(id);
+    setSelected({ id: row.id, version: row.version });
+    gallery.markRead(row);
   }
 
-  function decide(item: Preparation, op: 'adopt' | 'ignore') {
+  function close() {
+    action.setError('');
+    setSelected(undefined);
+  }
+
+  function adopt(row: Preparation) {
     void action.submit(async () => {
-      if (item.expires <= Date.now()) throw new Error('这条推荐已过期。');
-      const next = await run({ op, id: item.id, version: item.version });
-      const saved = next.preparations.find(candidate => candidate.id === item.id);
-      if (next.owner !== view.owner || (op === 'adopt'
-        ? saved?.state !== 'adopted' || saved.sessionId !== item.sessionId
-        : saved !== undefined)) throw new Error('推荐状态已变化，请返回列表查看。');
+      if (row.expires <= Date.now()) throw new Error('这条推荐已过期。');
+      const next = await run({ op: 'adopt', id: row.id, version: row.version });
+      const saved = next.preparations.find(candidate => candidate.id === row.id);
+      if (next.owner !== view.owner || saved?.state !== 'adopted' || saved.sessionId !== row.sessionId)
+        throw new Error('推荐状态已变化，请返回列表查看。');
       return saved;
     }, saved => {
-      setSelected(undefined);
-      if (op === 'adopt' && saved) onChat(saved);
+      close();
+      onChat(saved);
     });
   }
-
-  function decisions(item: Preparation) {
-    return <div className="companion-actions">
-      <button type="button" className="companion-button is-plain" disabled={action.pending}
-        onClick={() => decide(item, 'ignore')}>忽略</button>
-      <button type="button" className="companion-button is-primary" disabled={action.pending}
-        onClick={() => decide(item, 'adopt')}>采用</button>
-    </div>;
+  function date(row: Preparation, preview = false) {
+    const soon = row.expires - now <= day;
+    return <span className={soon ? 'gallery-expiring' : 'gallery-date'} title={when(row.expires) + ' 到期'}>
+      {soon || preview ? shortWhen(row.expires, now) + ' 到期' : shortWhen(row.published, now)}
+    </span>;
   }
 
-  const item = ready.find(candidate => candidate.id === selected);
-  return <section className="companion-prepared" aria-label="为你准备" aria-busy={action.pending} ref={page}>
-    <div className="companion-prepared__inner">
-      {selected ? <>
-        <div className="companion-preview-bar">
-          <button type="button" className="companion-button is-plain" disabled={action.pending} onClick={() => choose()}>
-            <Icon name="back" size={16} />返回推荐列表
-          </button>
-          {item && <span>{when(item.published)} 首次推荐</span>}
-        </div>
-        <h1 tabIndex={-1} ref={heading}>{item?.title ?? '推荐暂不可用'}</h1>
-        {item ? <>
-          {item.reason && <p className="companion-prepared__description">{item.reason}</p>}
-          <div className="companion-preview"><PreparationBody item={item} /></div>
-          <Message error={action.error} />
-          <div className="companion-preview-footer">
-            <p>采用后转入「我的事项」，在主对话继续。</p>{decisions(item)}
+  return <section className="companion-prepared" aria-label="为你准备" aria-busy={action.pending}
+    onKeyDown={event => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || action.pending) return;
+      if (selected) close();
+      else if (searching) { setSearching(false); setQuery(''); }
+      else return;
+      event.stopPropagation();
+    }}>
+    <div className="gallery-scroll" ref={page}>
+      <div className="companion-prepared__inner">
+        <header className="gallery-heading">
+          <div><h1>为你准备</h1>
+            <p className="companion-prepared__description">未采用的成果最多保留 7 天，预览不延长保留时间。</p>
           </div>
-        </> : <p className="companion-prepared__description" role="status">这条推荐已过期或已从列表移除。</p>}
-      </> : <>
-        <h1>为你准备</h1>
-        <p className="companion-prepared__description">{ready.length
-          ? '未采用的推荐最多保留 7 天。预览不会延长保留时间。'
-          : '根据你允许的关注范围，优先展示值得现在看的结果。'}</p>
+          {!!ready.length && <button type="button" className="pi-icon-button" aria-label={searching ? '关闭搜索' : '搜索为你准备'}
+            aria-expanded={searching} onClick={() => { setSearching(!searching); setQuery(''); }}>
+            <Icon name="search" size={17} />
+          </button>}
+        </header>
+        {searching && <label className="pa-search"><Icon name="search" size={17} />
+          <input autoFocus type="search" maxLength={200} value={query} aria-label="查找为你准备" placeholder="搜索标题、来源或日期"
+            onChange={event => setQuery(event.target.value)} />
+        </label>}
         {atLimit(view) ? <LimitNotice /> : view.status && <p className="companion-page-status" role="status">{view.status}</p>}
-        <Message error={action.error} />
-        {ready.length ? <div className="companion-prepared__list">
-          {ready.map(item => <article className="companion-preparation" key={item.id}>
-            <Art icon={item.source.startsWith('系统日历') ? 'schedule' : 'file'}
-              tone={item.source.startsWith('系统日历') ? 'green' : undefined} />
-            <div className="companion-preparation__content">
-              <div className="companion-preparation__meta">
-                {item.source && <span><Icon name="smart" size={16} />{item.source}</span>}
-                <span title={when(item.expires) + ' 移除'}>{item.expires - now <= 86_400_000
-                  ? shortWhen(item.expires, now) + ' 移除' : shortWhen(item.published, now)}</span>
-              </div>
-              <h2>{item.title}</h2>
-              {item.reason && <p>{item.reason}</p>}
-              <div className="companion-preparation__actions">
-                <button type="button" className="companion-button is-link" aria-label={'预览成果 · ' + item.title}
-                  disabled={action.pending} onClick={() => choose(item.id)}>预览成果<Icon name="forward" size={15} /></button>
-                {decisions(item)}
-              </div>
-            </div>
-          </article>)}
-        </div> : <>
+        {hidden && <div className="gallery-undo" role="status"><span>已忽略「{hidden.title}」</span>
+          <button type="button" className="companion-button is-link" onClick={gallery.undo}>撤回</button>
+        </div>}
+        <Message error={gallery.issue} />
+        {!!visible.length && <div className="gallery-grid">
+          {visible.map(row => <button type="button" key={row.id} className="gallery-tile"
+            aria-label={'预览成果 · ' + row.title} aria-pressed={row === item}
+            aria-description={unread.has(row.id) ? '未读' : undefined}
+            disabled={action.pending} onClick={event => choose(row, event.currentTarget)}>
+            <span className="preparation-cover" data-cover={coverFor(row.id)} aria-hidden="true" />
+            <strong>{unread.has(row.id) && <i className="gallery-dot" aria-label="未读" />}{row.title}</strong>
+            <span className="gallery-source" title={row.source}>{row.source}</span>
+            <span className="gallery-meta">{date(row)}<span>预览 <Icon name="forward" size={13} /></span></span>
+          </button>)}
+        </div>}
+        {!visible.length && (ready.length ? <p role="status">没有匹配的成果。</p> :
           <div className="companion-prepared__empty">
             <EmptyArt />
             <h2>{view.busy ? '正在核对资料' : '暂时没有新推荐'}</h2>
             <p>{view.busy || view.prefs.proactive
-              ? '有值得看的成果时，我会放在这里。' : '启用主动服务后，值得看的成果会显示在这里。'}</p>
+              ? '有值得看的成果时，我会放在这里。' : '启用主动工作后，值得看的成果会显示在这里。'}</p>
             {onMatters && <button type="button" className="companion-button" onClick={onMatters}>查看我的事项</button>}
-          </div>
-          <p className="companion-prepared__footnote">已采用的成果可以在「我的事项」查看。可以在设置中调整关注方向。</p>
-        </>}
-      </>}
+          </div>)}
+      </div>
     </div>
+    {selected && <aside className="gallery-reader" aria-label="成果预览">
+      <header><b>成果预览</b>
+        <button type="button" className="pi-icon-button" aria-label="关闭预览" disabled={action.pending} onClick={close}>×</button>
+      </header>
+      <article key={JSON.stringify(selected)}>
+        {item && <span className="preparation-cover" data-cover={coverFor(item.id)} aria-hidden="true" />}
+        <h2 ref={heading} tabIndex={-1}>{item?.title ?? '推荐暂不可用'}</h2>
+        {item ? <>
+          <div className="gallery-basis">
+            <details><summary><Icon name="source" size={15} />准备依据</summary>
+              <div>{item.reason && <p>{item.reason}</p>}<span>{item.source}</span></div>
+            </details>
+            {date(item, true)}
+          </div>
+          <div className="companion-doc">{item.body.trim() ? <Markdown text={item.body} /> :
+            <p role="status">这份成果的正文暂不可用。</p>}</div>
+        </> : <p role="status">成果已更新、到期或移除。请在画廊中重新选择。</p>}
+        <Message error={action.error} />
+      </article>
+      {item && <footer>
+        <button type="button" className="companion-button" disabled={action.pending || !!hidden}
+          onClick={() => { gallery.ignore(item); close(); }}>忽略</button>
+        <button type="button" className="companion-button is-primary" disabled={action.pending}
+          onClick={() => adopt(item)}>采用并回到主对话</button>
+      </footer>}
+    </aside>}
   </section>;
 }
 
@@ -248,26 +285,6 @@ function MatterRow({ icon, title, summary, badge, children, focused }: {
   </details>;
 }
 
-export function CompanionUsage({ view, onSettings }: Pick<MattersProps, 'view' | 'onSettings'>) {
-  const limit = view.prefs.dailyLimit;
-  const capped = limit !== undefined && limit > 0;
-  if (!capped && !view.used) return null;
-  const exhausted = atLimit(view);
-  return <section className="companion-usage" aria-label="今日工作与用量">
-    <div className="companion-usage__heading">
-      <h3>今日工作与用量</h3>
-      {onSettings && <button type="button" className="companion-button" onClick={onSettings}>管理资源限制</button>}
-    </div>
-    {exhausted && <LimitNotice />}
-    <div className="companion-usage__card" data-exhausted={exhausted || undefined}>
-      <div className="companion-usage__heading"><strong>主动工作用量</strong>{exhausted && <Badge tone="amber">已到上限</Badge>}</div>
-      <p className="companion-usage__amount">{tokenCount.format(view.used)}{capped && ' / ' + tokenCount.format(limit)}</p>
-      <p className="companion-muted">Token · {capped ? '仅用于主动工作' : '未设置每日上限'}</p>
-      {capped && <progress aria-label="今日主动工作用量" max={limit} value={Math.min(view.used, limit)} />}
-    </div>
-  </section>;
-}
-
 function ArchiveFile({ file }: { file: import('../companion-contract').PortableFile }) {
   return <details>
     <summary>{file.name}{file.version && <small title={file.version}> · {file.version.replace(/^delivery-/, '').slice(0, 10)}</small>}</summary>
@@ -300,10 +317,9 @@ function ArchiveDetails({ item }: { item: PortableMatter }) {
   </div>;
 }
 
-export function CompanionMatters({ view, onChat, query = '', onSettings, focusedId, hideUsage }: MattersProps) {
+export function CompanionMatters({ view, onChat, query = '', focusedId }: MattersProps) {
   const { goals, adopted, archives } = matterEntries(view, query);
   return <div className="companion-matters" key={view.owner}>
-    {!hideUsage && !query.trim() && <CompanionUsage view={view} onSettings={onSettings} />}
     {!!goals.length && <section className="companion-matters__group">
       <h3>长期目标</h3>
       {goals.sort((a, b) => b.updated - a.updated).map(goal => <MatterRow key={goal.id} icon="goal" title={goal.title} focused={focusedId === goal.id}
@@ -314,11 +330,12 @@ export function CompanionMatters({ view, onChat, query = '', onSettings, focused
       </MatterRow>)}
     </section>}
     {!!adopted.length && <section className="companion-matters__group">
-      <h3>已采用的成果</h3>
+      <h3>已采用</h3>
       {adopted.sort((a, b) => (b.adoptedAt ?? b.published) - (a.adoptedAt ?? a.published)).map(item =>
         <MatterRow key={item.id} icon="file" title={item.title} focused={focusedId === item.id}
-          summary={['来自为你准备', when(item.adoptedAt)].filter(Boolean).join(' · ')}
+          summary={['来自「为你准备」', when(item.adoptedAt)].filter(Boolean).join(' · ')}
           badge={<Badge tone="green"><Icon name="check" size={15} />已采用</Badge>}>
+          <span className="preparation-cover adopted-cover" data-cover={coverFor(item.id)} aria-hidden="true" />
           <PreparationBody item={item} />
           <button type="button" className="companion-button is-link" onClick={() => onChat(item)}>回主对话继续<Icon name="forward" size={15} /></button>
         </MatterRow>)}
@@ -402,12 +419,10 @@ function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' 
 }
 
 export function CompanionChat(props: ChatProps) {
-  const { item, createGoal, view, onChat, onDismiss } = props;
+  const { item, createGoal, view, onDismiss } = props;
   let content: ReactNode;
   if (createGoal) content = <GoalCreation key={props.goalRequest?.id ?? view.owner} {...props} />;
-  else if (!item) content = <button type="button" className="companion-button is-plain companion-chat-new" onClick={() => onChat()}>
-    <Icon name="plus" size={16} />建立长期目标
-  </button>;
+  else if (!item) content = <></>;
   else if ('sessionId' in item) {
     const preparation = view.preparations.find(candidate => candidate.id === item.id && candidate.state === 'adopted');
     if (preparation) content = <ChatPreparation key={preparation.id} {...props} item={preparation} />;

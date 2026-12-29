@@ -33,13 +33,14 @@ export function contextReadings(usage: Usage) {
   };
 }
 
-export function ContextDetails({ usage }: { usage: Usage }) {
+export function ContextDetails({ usage, fullWindow = false }: { usage: Usage; fullWindow?: boolean }) {
   const [expanded, expand] = useState(true);
   const id = useId();
   const { context, fraction, hit } = contextReadings(usage);
   const window = usage?.window;
   const cache = usage?.cache;
   const parts = window?.parts;
+  const remaining = window && Math.max(0, window.limit - window.tokens);
   const source = window ? `最近一次请求及回复 · ${tokens(window.tokens)} / ${tokens(window.limit)} Token` :
     '尚无当前窗口的用量回执';
   const cacheSource = cache
@@ -47,7 +48,12 @@ export function ContextDetails({ usage }: { usage: Usage }) {
     : '主模型尚未提供缓存读数';
   return (
     <>
-      <button type="button" className="cu-heading" aria-expanded={expanded} aria-controls={id}
+      {fullWindow ? (
+        <div className="cu-summary">
+          <strong>{window && remaining !== undefined ? '还剩 ' + percent(remaining / window.limit) + ' 可用' : '上下文用量未知'}</strong>
+          <small>{source}</small>
+        </div>
+      ) : <button type="button" className="cu-heading" aria-expanded={expanded} aria-controls={id}
         onClick={() => expand(!expanded)}>
         上下文窗口
         <span>{context}</span>
@@ -55,7 +61,7 @@ export function ContextDetails({ usage }: { usage: Usage }) {
           <path d="M3 9l4-4 4 4" fill="none" stroke="currentColor" strokeWidth="1.3"
             strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-      </button>
+      </button>}
       <div className="cu-track" aria-hidden="true">
         {fraction !== undefined && (
           <div className="cu-fill" style={{ width: fraction * 100 + '%' }}>
@@ -66,18 +72,25 @@ export function ContextDetails({ usage }: { usage: Usage }) {
       </div>
       <div id={id} hidden={!expanded}>
         <dl className="cu-list">
-          {contextKeys.map(key => {
+          {fullWindow && window && !parts && <div><dt><i data-category="total" />已用空间</dt><dd>{context}</dd></div>}
+          {(!fullWindow || parts) && contextKeys.map(key => {
             const count = parts?.[key];
-            const share = window && count !== undefined ? 100 * count / window.tokens : undefined;
+            const base = fullWindow ? window?.limit : window?.tokens;
+            const share = base && count !== undefined ? count / base : undefined;
             return (
               <div key={key} title={count !== undefined ? '本地估算约 ' + tokens(count) + ' Token' : undefined}>
                 <dt><i data-category={key} />{labels[key]}</dt>
-                <dd>{share === undefined ? '未知' : share.toFixed(1) + '%'}</dd>
+                <dd>{share === undefined ? '未知' : fullWindow ? percent(share) : (100 * share).toFixed(1) + '%'}</dd>
               </div>
             );
           })}
+          {fullWindow && window && remaining !== undefined && <div>
+            <dt><i data-category="remaining" />可用空间</dt><dd>{percent(remaining / window.limit)}</dd>
+          </div>}
         </dl>
-        <div className="cu-source">{source}{parts && ' · 分项为本地估算'}</div>
+        {fullWindow
+          ? window && <div className="cu-source">{parts ? '分项为本地估算，占比按整个窗口计算' : '本次没有分类估算'}</div>
+          : <div className="cu-source">{source}{parts && ' · 分项为本地估算'}</div>}
       </div>
       <div className="cu-cache" title={cacheSource} aria-description={cacheSource}>
         <span>缓存命中率</span>

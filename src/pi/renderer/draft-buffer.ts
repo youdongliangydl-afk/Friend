@@ -213,7 +213,7 @@ export class DraftBuffer {
   }
 
   async restore(item: QueueItem) {
-    if (this.closed || this.opId || item.status !== 'uncertain' || item.resumedQuestion) return;
+    if (this.closed || this.opId || item.resumedQuestion) return;
     clearTimeout(this.timer);
     this.opId = crypto.randomUUID();
     this.state = { ...this.state, restoring: item.id, message: '正在取回，请稍候。' };
@@ -227,12 +227,13 @@ export class DraftBuffer {
         opId,
         requestId: item.id,
         queueRevision: item.revision ?? 0,
+        ...(item.status === 'queued' && { withdraw: true as const }),
         draftRevision: this.remote.revision,
         draft: this.text,
       };
       this.cache();
       const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(Error('取回结果待核对。')), 8000);
+        timer = setTimeout(() => reject(Error('取回结果待核对。')), item.status === 'queued' ? 38000 : 8000);
       });
       const result = await Promise.race([this.bridge.restoreDraft(this.id, input, this.link), timeout]).catch(
         async (error) => {

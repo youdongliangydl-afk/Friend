@@ -93,7 +93,7 @@ const back = async () => {
 const pick = async () => {
   await page.locator('.pi-model-button').click();
   await page.locator('.pi-advisor-entry').click();
-  await page.getByText('选择顾问', { exact: true }).waitFor();
+  await page.getByText('选择顾问模型', { exact: true }).waitFor();
 };
 const opt = (label) => page.locator('.pi-advisor-options button').filter({ hasText: label });
 const reviewCalls = () => reviewer.requests.filter((r) => lastUser(r.body) !== 'Reply with OK.');
@@ -133,6 +133,8 @@ try {
   await pick();
   await shot('03-choose');
   await opt('Friend-Review').click();
+  assert.ok(!(await view(first)).session.advisorProfileId);
+  await b('启用顾问').click();
   await page.locator('.pi-advisor-entry').filter({ hasText: 'Friend-Review' }).waitFor();
   await shot('04-selected');
   await page.keyboard.press('Escape');
@@ -155,7 +157,7 @@ try {
   await shot('05-advice');
   proof.checks.push('两个模型独立请求，顾问读取多轮材料，不持有工具，建议交回原对话');
   await pick();
-  await opt(/^无$/).click();
+  await opt('关闭顾问').click();
   await page.locator('.pi-advisor-entry').waitFor();
   await page.keyboard.press('Escape');
   await send('请确认这轮的常规状态。');

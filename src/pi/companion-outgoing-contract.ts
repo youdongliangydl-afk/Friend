@@ -4,11 +4,24 @@ export type CompanionOutgoingDraft =
   | { kind: 'mail'; to: string; subject: string; body: string; from?: string }
   | { kind: 'lark'; to: string; body: string };
 
+export interface SavedOutgoingDraft {
+  anchor: string;
+  version: number;
+  updated: number;
+  draft: CompanionOutgoingDraft;
+  receipt?: string;
+}
+
+export type DraftLocation = { anchor: string; version: number };
+
 export type CompanionOutgoingCommand =
-  | { op: 'outgoingPreview'; draft: CompanionOutgoingDraft }
+  | { op: 'outgoingSave'; location: DraftLocation; draft: CompanionOutgoingDraft }
+  | { op: 'outgoingRevise'; location: DraftLocation; body: string; instruction: string }
+  | { op: 'outgoingPreview'; location?: DraftLocation; draft: CompanionOutgoingDraft }
   | { op: 'outgoingConfirm' | 'outgoingCancel' | 'outgoingVerify' | 'outgoingStop'; id: string };
 
 export interface CompanionOutgoingPreview {
+  anchor?: string;
   id: string;
   draft: CompanionOutgoingDraft;
   sender: string;
@@ -28,6 +41,9 @@ export interface CompanionOutgoingReceipt {
 }
 
 export interface CompanionOutgoingView {
+  drafts?: SavedOutgoingDraft[];
+  /** Returned only to the initiating editor, never included in a refresh. */
+  revisionText?: string;
   available: CompanionOutgoingKind[];
   larkChats: string[];
   mailScope?: string;

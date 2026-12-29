@@ -1,14 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import {
-  evaluateGeneratedCalculator,
   formatGeneratedNumber,
   generatedCellText,
   generatedTotals,
   MAX_GENERATED_CELL_CHARS,
-  parseGeneratedNumber,
   readGeneratedUI,
-  validSliderValue,
   visibleGeneratedRows,
   type GeneratedCalculator,
   type GeneratedColumn,
@@ -28,6 +25,12 @@ import './generated-ui.css';
 import { pruneQuestionMemory } from './card-question';
 import { excludedLabel, lineChartFrame } from './line-chart';
 import './card-focus.css';
+import {
+  applyTrial, changeTrial, initialTrial, restoreTrial, sliderNumber, trialDelta, trialPreview,
+  type CalculationTrial, type SliderInput,
+} from './card-trial';
+import { TrialChart } from './TrialChart';
+import './card-trial.css';
 
 type Draft = (text: string) => void;
 
@@ -87,7 +90,7 @@ interface TableState {
   chartOrder: boolean;
   edits: CellEdits;
 }
-type Trial = { table: TableState; inputs?: never } | { inputs: SliderInput[]; table?: never };
+type Trial = { table: TableState; calculation?: never } | { calculation: CalculationTrial; table?: never };
 // Temporary what-if values belong to the window and never become tool receipts.
 // A branch can share the original Pi entry id and still have different edits.
 const trials = new Map<string, Trial>();
@@ -617,23 +620,15 @@ function TableCard({ card, onDraft, trialKey, reply }: {
   );
 }
 
-interface SliderInput {
-  raw: string;
-  value: number;
-}
-
-function sliderNumber(slider: GeneratedSlider, raw: string) {
-  const parsed = parseGeneratedNumber(raw);
-  return validSliderValue(slider, parsed) ? parsed : undefined;
-}
-
 function Slider({
   slider,
   input,
+  original,
   update,
 }: {
   slider: GeneratedSlider;
   input: SliderInput;
+  original: number;
   update: (raw: string) => void;
 }) {
   const id = useId();
@@ -643,6 +638,21 @@ function Slider({
     <div className="pi-generated-slider">
       <div className="pi-generated-slider-heading">
         <label htmlFor={id}>{slider.label}</label>
+        <span>原值 {valueWithUnit(formatGeneratedNumber(original), slider.unit)}</span>
+      </div>
+      <div className="pi-trial-control">
+        <input
+          id={id}
+          type="range"
+          data-generated-slider={slider.id}
+          min={slider.min}
+          max={slider.max}
+          step={slider.step}
+          value={input.value}
+          aria-label={slider.label}
+          aria-valuetext={valueWithUnit(formatGeneratedNumber(input.value), slider.unit)}
+          onChange={(event) => update(event.currentTarget.value)}
+        />
         <label className="pi-generated-number-input">
           <input
             type="number"
@@ -659,20 +669,6 @@ function Slider({
           {slider.unit && <span>{slider.unit}</span>}
         </label>
       </div>
-      <input
-        id={id}
-        type="range"
-        data-generated-slider={slider.id}
-        min={slider.min}
-        max={slider.max}
-        step={slider.step}
-        value={issue?.bound ?? input.value}
-        onChange={(event) => update(event.currentTarget.value)}
-      />
-      <div className="pi-generated-range-limits">
-        <span>{formatGeneratedNumber(slider.min)}</span>
-        <span>{formatGeneratedNumber(slider.max)}</span>
-      </div>
       {issue && (
         <div className="pi-generated-validation" id={id + '-issue'} role="status">
           {issue.reason && <strong>{issue.reason}</strong>}
@@ -686,16 +682,6 @@ function Slider({
   );
 }
 
-type Metric = GeneratedCalculator['metrics'][number];
-function estimate(value: number | null, metric: Metric) {
-  return value === null ? '不可计算' : valueWithUnit(formatGeneratedNumber(value, metric.decimals), metric.unit);
-}
-function difference(value: number | null, base: number | null, metric: Metric) {
-  if (value === null || base === null) return '';
-  if (estimate(value, metric) === estimate(base, metric)) return '未变化';
-  return (value > base ? '多 ' : '少 ') + estimate(Math.abs(value - base), metric);
-}
-
 function CalculatorCard({
   card,
   onDraft,
@@ -705,72 +691,97 @@ function CalculatorCard({
   onDraft?: Draft;
   trialKey: string;
 }) {
-  const initialInputs = () =>
-    card.sliders.map((slider) => ({ raw: String(slider.value), value: slider.value }));
-  const [inputs, setInputs] = useState<SliderInput[]>(() => trials.get(trialKey)?.inputs ?? initialInputs());
-  const values = inputs.map((input) => input.value);
-  const invalid = inputs.some((input, index) => sliderNumber(card.sliders[index], input.raw) === undefined);
-  const results = invalid ? card.metrics.map(() => null) : evaluateGeneratedCalculator(card, values);
-  const baseline = useMemo(() => evaluateGeneratedCalculator(card, card.sliders.map(s => s.value)), [card]);
-  const ready = !invalid && results.every(n => n !== null);
-  const changed = inputs.some((input, index) => input.raw !== String(card.sliders[index].value));
+  const [trial, setTrial] = useState(() => trials.get(trialKey)?.calculation ?? initialTrial(card));
+  const { inputs, baseline, applied } = trial;
+  const { values, results, original, invalid, ready, changed, canApply } = trialPreview(card, trial);
+  const restorable = invalid || changed;
+  const pointOnly = card.trend && card.sliders.length === 1 && card.metrics.length === 1 &&
+    card.metrics[0].formula.trim() === card.sliders[0].id && card.metrics[0].unit === card.sliders[0].unit;
   useLayoutEffect(() => {
-    remember(trialKey, changed ? { inputs } : undefined);
+    // Restoring a proposed value to its original must also survive a session switch.
+    const edited = applied || inputs.some((input, i) =>
+      input.raw !== String(card.sliders[i].trial ?? card.sliders[i].value));
+    remember(trialKey, edited ? { calculation: trial } : undefined);
     publishCalculation(trialKey, ready ? calculatorSnapshot(trialKey, card, values) : undefined);
-  }, [trialKey, changed, inputs, card, ready]);
-  function update(index: number, raw: string) {
-    setInputs((previous) =>
-      previous.map((input, i) =>
-        i === index ? { raw, value: sliderNumber(card.sliders[i], raw) ?? input.value } : input,
-      ),
-    );
-  }
+  }, [trialKey, trial, card]);
   return (
     <section className="pi-generated-ui" data-generated-ui="calculator" aria-label={card.title}>
       <CardHeading card={card} />
-      <div className="pi-generated-calculator">
+      {card.trend && <TrialChart card={card} values={values} baseline={baseline} />}
+      <div className="pi-generated-calculator" data-single-point={pointOnly || undefined}>
         <div className="pi-generated-sliders">
           {card.sliders.map((slider, index) => (
             <Slider
               key={slider.id}
               slider={slider}
               input={inputs[index]}
-              update={(raw) => update(index, raw)}
+              original={baseline[index]}
+              update={(raw) => setTrial(previous => changeTrial(card, previous, index, raw))}
             />
           ))}
         </div>
-        <strong className="pi-card-amount-label">{changed ? '当前试算' : '初始估算'}</strong>
         <dl className="pi-generated-results" aria-live="polite">
-          {card.metrics.map((metric, index) => (
+          {card.metrics.map(({ label, unit, decimals, formula }, index) => (
             <div className="pi-generated-result" key={index}>
-              <dt>{metric.label}</dt>
-              <dd data-generated-result={index}>
+              <dt>{label}</dt>
+              <dd>
+                <span>{pointOnly ? '原值' : '原方案'}</span>
                 <strong>
-                  {results[index] === null ? '—' : formatGeneratedNumber(results[index], metric.decimals)}
+                  {original[index] === null ? '—' : formatGeneratedNumber(original[index], decimals)}
                 </strong>
-                {!!metric.unit && <small> {metric.unit}</small>}
+                {unit && <small> {unit}</small>}
               </dd>
-              <dd className="pi-generated-formula">{invalid ? '请先修正参数' : numericFormula(card, index, values)}</dd>
-              {changed && !invalid && (
-                <dd className="pi-card-estimate">
-                  初始估算 {estimate(baseline[index], metric)}　{difference(results[index], baseline[index], metric)}
-                </dd>
+              <dd data-generated-result={index}>
+                <span>{invalid ? '上次有效试算' : '试算'}</span>
+                <strong>
+                  {results[index] === null ? '—' : formatGeneratedNumber(results[index], decimals)}
+                </strong>
+                {unit && <small> {unit}</small>}
+              </dd>
+              <dd className="pi-trial-delta" aria-label="差额">
+                {trialDelta(original[index], results[index], unit, decimals)}
+              </dd>
+              {!card.sliders.some(s => s.id === formula.trim()) && (
+                <dd className="pi-generated-formula">{numericFormula(card, index, values)}</dd>
               )}
             </div>
           ))}
         </dl>
-        {!invalid && results.some((value) => value === null) && (
+        {!invalid && !ready && (
           <p className="pi-generated-validation" role="status">
             部分算式在当前参数下不可计算。
           </p>
         )}
       </div>
-      <CardActions
-        reset={() => setInputs(initialInputs())}
-        changed={changed}
-        canDraft={!!onDraft && ready}
-        draft={() => onDraft && ready && attachCard(calculatorSnapshot(trialKey, card, values), onDraft)}
-      />
+      <footer className="pi-generated-actions pi-trial-actions">
+        <span role="status">
+          {invalid ? '请修正参数，已保留上次有效值' :
+            applied && !changed ? '已应用到当前卡片' : '试算不会修改原方案'}
+        </span>
+        {onDraft && (
+          <button
+            type="button"
+            className="pi-generated-draft"
+            data-generated-draft
+            disabled={!ready}
+            onClick={() => ready && attachCard(calculatorSnapshot(trialKey, card, values), onDraft)}
+          >
+            <Icon name="compose" size={14} /> 填入草稿
+          </button>
+        )}
+        <button type="button" data-generated-reset disabled={!restorable} onClick={() => setTrial(restoreTrial)}>
+          恢复
+        </button>
+        <button
+          type="button"
+          data-generated-apply
+          disabled={!canApply}
+          title="仅更新当前卡片的原方案，不发送消息或修改文件"
+          onClick={() => setTrial(previous => applyTrial(card, previous))}
+        >
+          应用这组数值
+        </button>
+      </footer>
     </section>
   );
 }

@@ -190,7 +190,8 @@ test('a confirmed goal stores the private outcome under its original matter alon
   assert.equal(current.progress, '');
   assert.deepEqual(f.preparations.list(OWNER), []);
   assert.deepEqual(f.events.list(OWNER), []);
-  assert.equal(f.preparations.used(OWNER), 25);
+  assert.equal(f.preparations.used(OWNER), 0);
+  assert.equal(f.work[0].maxTokens, undefined);
 });
 
 test('invalid model envelope retains usage without committing an orphan goal artifact', async t => {
@@ -200,7 +201,10 @@ test('invalid model envelope retains usage without committing an orphan goal art
   await f.tick();
   assert.equal(f.work.length, 1);
   assert.deepEqual(f.goals.get(OWNER, goal.id)?.results, []);
-  assert.equal(f.preparations.used(OWNER), WORK.usage);
+  assert.equal(f.preparations.used(OWNER), 0);
+  const goalAttempt = f.catalog.db.prepare('SELECT used FROM pi_companion_preparation_attempts WHERE owner=? AND is_goal=1')
+    .get(OWNER);
+  assert.equal(goalAttempt?.used, WORK.usage);
   assert.equal(f.preparations.dataSessions(OWNER).some(session => session.state === 'goal'), false);
   assert.deepEqual(f.cleaned, [f.work[0].sessionId]);
 });
@@ -260,10 +264,10 @@ test('pause invalidates a goal run and the accepted work remains resumable', asy
   assert.deepEqual(f.preparations.list(OWNER), []);
 });
 
-test('model reservations enforce the remaining daily quota and renew on the next local day', async t => {
+test('model reservations enforce the remaining monthly quota and renew only on a local month boundary', async t => {
   const f = fixture(t, { work: async input => ({ ...WORK, usage: input.maxTokens ?? 25 }) });
   watched(f);
-  f.policy.update(OWNER, { dailyLimit: 100 });
+  f.policy.update(OWNER, { monthlyLimit: 100 });
   f.setSamples([
     { ...SAMPLE, priority: 'important' },
     { ...SAMPLE, key: 'file:next', title: '另一份材料', priority: 'important' },
@@ -278,10 +282,14 @@ test('model reservations enforce the remaining daily quota and renew on the next
 
   f.setTime(START + DAY);
   await f.tick();
+  assert.equal(f.work.length, 1);
+  f.setTime(new Date(2026, 10, 1).getTime());
+  f.scheduler.tick(OWNER);
+  await f.scheduler.settled();
   assert.equal(f.work.length, 2);
   assert.notEqual(f.work[1].materials[0].key, f.work[0].materials[0].key);
   assert.equal(f.preparations.used(OWNER), 100);
-  assert.equal(f.preparations.list(OWNER).length, 2);
+  assert.equal(f.preparations.list(OWNER).length, 1);
 });
 
 test('a deadline alert honors quiet hours and repeated ticks only publish after quiet hours once', async t => {
@@ -304,4 +312,70 @@ test('a deadline alert honors quiet hours and repeated ticks only publish after 
   assert.equal(event.target, goal.id);
   assert.match(event.text, /截止时间/);
   assert.deepEqual(f.notifications, []);
+});
+
+test('zero budget blocks even forced exploration and leaves confirmed goal rounds available', async t => {
+  const f = fixture(t);
+  watched(f);
+  f.policy.update(OWNER, { monthlyLimit: 0 });
+  const goal = longTerm(f);
+  await f.tick();
+  assert.equal(f.work.length, 1);
+  assert.equal(f.work[0].goalReview, true);
+  assert.equal(f.work[0].maxTokens, undefined);
+  assert.equal(f.goals.get(OWNER, goal.id)?.results.length, 1);
+  assert.equal(f.preparations.used(OWNER), 0);
+  assert.deepEqual(f.reads, []);
+  f.policy.update(OWNER, {monthlyLimit: 200_000});
+  f.scheduler.invalidate();
+  f.scheduler.tick(OWNER);
+  await f.scheduler.settled();
+  assert.equal(f.work.length, 2);
+  assert.equal(f.preparations.used(OWNER), WORK.usage);
+  const [ready] = f.preparations.list(OWNER);
+  const item = f.preparations.adopt(OWNER,ready.id,ready.version);
+  assert.ok(item);
+  f.policy.update(OWNER, {monthlyLimit: 0});
+  await f.scheduler.revise(OWNER,item.id,item.version,'补充标题');
+  assert.equal(f.work[2].followup, true);
+  assert.equal(f.work[2].maxTokens, undefined);
+  assert.equal(f.preparations.used(OWNER), WORK.usage);
+});
+
+test('unreported usage remains reserved, never shown as measured or spent twice on retry', async t => {
+  const f = fixture(t, {work:async ()=>({...WORK, usageMeasured:false})});
+  watched(f);
+  f.policy.update(OWNER,{monthlyLimit: 12_000});
+  await f.tick();
+  f.setSamples([{...SAMPLE,key:'next'}]);
+  await f.tick();
+  assert.equal(f.work.length,1);
+  assert.equal(f.preparations.used(OWNER),0);
+  assert.equal(f.preparations.monthlyUsage(OWNER).reserved,12_000);
+  assert.match(f.scheduler.status(OWNER)??'', /本月主动工作可用额度不足/);
+});
+
+test('leap day exhaustion pauses autonomous work only and reopens without a manual refresh at midnight', async t => {
+  const reset = new Date(2028,2,1).getTime();
+  const f = fixture(t, {start:reset-60_000});
+  watched(f);
+  f.policy.update(OWNER, {monthlyLimit: 25});
+  f.setSamples([{...SAMPLE, at:reset-60_000}]);
+  await f.tick();
+  assert.equal(f.preparations.used(OWNER), 25);
+  const goal = longTerm(f);
+  f.setSamples([{...SAMPLE,key:'next',at:reset-60_000}]);
+  await f.tick();
+  assert.equal(f.work.length, 2);
+  assert.ok(f.work[1].goalReview);
+  assert.equal(f.goals.get(OWNER, goal.id)?.results.length, 1);
+  assert.equal(f.preparations.used(OWNER), 25);
+  assert.equal(f.preparations.monthlyUsage(OWNER).resetAt, reset);
+  f.setTime(reset);
+  f.scheduler.tick(OWNER);
+  await f.scheduler.settled();
+  assert.equal(f.work.length, 3);
+  assert.equal(f.work[2].materials[0].key, 'next');
+  assert.equal(f.preparations.used(OWNER), 25);
+  assert.equal(f.preparations.monthlyUsage(OWNER).resetAt, new Date(2028,3,1).getTime());
 });

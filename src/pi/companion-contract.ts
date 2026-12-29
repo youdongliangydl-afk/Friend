@@ -5,13 +5,16 @@ export const dataClasses = ['chat','memory','apps','context','vision'] as const;
 export type DataClass = typeof dataClasses[number];
 export type Priority = 'normal'|'important'|'urgent';
 export type LarkSource = 'document' | 'chat';
-export type Grant = { pausedLark?:LarkSource[]; enabled:boolean; watch?:boolean; workFiles?:boolean; scope:string; updatedAt:number };
+export type Grant = { watchOnly?:string[]; pausedLark?:LarkSource[]; enabled:boolean; watch?:boolean; workFiles?:boolean; scope:string; updatedAt:number };
 export type SenseRule = { bundle:string; name:string; level:'deny'|'app'|'window'|'content'; vision:boolean };
+// Indexed against the corresponding current list. Old profiles lack source metadata.
+export type PreferenceOrigin = { field: 'focus' | 'exclude'; index: number; at: number; quote?: string };
 export interface CompanionPrefs {
+  preferenceOrigins?: PreferenceOrigin[];
   welcome:'new'|'skipped'|'complete'; name:string; role:string; focus:string[]; exclude:string[];
   proactiveConsent?:'declined'|'granted'; recentGoal?:string; suspendedUntil?:number;
   sceneReminders?:Partial<Record<'work'|'life','default'|'urgent'|'none'>>;
-  proactive:boolean; mode:'light'|'balanced'|'active'; modelId:string; dailyLimit?:number;
+  proactive:boolean; modelId:string; monthlyLimit?:number;
   important:boolean; urgent:boolean; quietStart?:number; quietEnd?:number;
   sensing:boolean; suspended:boolean; autoContext:boolean; apps:SenseRule[];
   grants:Record<SourceKind,Grant>;
@@ -48,6 +51,8 @@ export interface Goal {
 export type CompanionRef = {kind:'preparation'|'goal';id:string;version:number};
 export type ConflictDecision = 'manual'|'draft'|'snooze';
 export type ScheduleConflict = {
+  /** Candidate from the last calendar scan. Other participants' availability is unknown. */
+  suggestion?:{start:number;end:number};
   slots:{start:number;end:number;source?:'work'|'life'|'lark'|'mail'}[];
   until:number;
   grants:{kind:SourceKind;epoch:number}[];
@@ -60,7 +65,7 @@ export type CompanionAlert = {goalRecap?:GoalRecap; conflict?:ScheduleConflict;c
 export type ContextSnippet = {bundle:string; name:string; title?:string; text?:string; image?:string; at:number};
 export type MaterialPreview = {
   token:string; expires:number; model:string;
-  items:{id:string; kind:SourceKind; title:string; summary:string; canExcerpt?:true}[];
+  items:{id:string; kind:SourceKind; title:string; summary:string; canExcerpt?:true; workExcerpt?:true}[];
 };
 export type MaterialSelection = {
   owner:string; revision:number; token:string; labels:string[]; expires:number; model:string;
@@ -77,12 +82,13 @@ export type SensePreviewCommand = {op:'sensePreview'} & (
 export interface CompanionView {
   senseEpoch?:number; sensePreview?:SensePreview;
   materials?:MaterialPreview; selection?:MaterialSelection;
-  owner:string; revision:number; prefs:CompanionPrefs; profiles:ProfileOption[]; used:number;
+  owner:string; revision:number; prefs:CompanionPrefs; profiles:ProfileOption[]; used:number; reserved?:number; resetAt?:number;
   preparations:Preparation[]; goals:Goal[]; alerts:CompanionAlert[]; busy:boolean;
   senseStatus?:{app:boolean;window:boolean;content:boolean;vision:boolean;locked:boolean};
   sensingHistory?:{bundle?:string;name:string;at:number;level?:'app'|'window'|'content';vision?:true;skipped?:true}[];
   outgoing?:import('./companion-outgoing-contract').CompanionOutgoingView;
   pickedScope?:{kind:'files'|'work';scope:string}; trayActive?:boolean; mainProfileId?:string;
+  sourceChecks?:Partial<Record<SourceKind,{checked:number[]; failed:number[]}>>;
   status?:string; apps?:{name:string;bundle:string}[]; sourceStatus?:Partial<Record<SourceKind,string>>;
   message?:string; contexts?:ContextSnippet[];
   dataPreview?: CompanionDataPreview;
@@ -96,10 +102,13 @@ export type DataKind = typeof dataKinds[number];
 export type DataCommand = {
   op: 'data'; action: 'preview'|'export'|'delete'|'backup'|'restore'|'clear';
   kinds: DataKind[]; since?: number; until?: number; ticket?: string; previewFor?: 'delete'|'clear';
+  includeProfile?: true;
+  readable?: true;
 };
 export interface CompanionDataPreview {
   ticket: string; action: 'delete'|'clear'|'restore'; counts: Record<DataKind, number>;
   details: string[]; blocked?: string;
+  profileCounts?: {fields:number; rules:number};
 }
 export interface PortableFile {name: string; at: number; version?: string; body?: string}
 export interface PortableMatter {
@@ -117,7 +126,8 @@ export interface PortableMatter {
   }[];
 }
 export type CompanionCommand =
- | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'>>}
+ | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'|'preferenceOrigins'>>}
+ | {op:'watchObjects';kind:SourceKind;scope:string;objects:string[]}
  | {op:'larkWatch';target:LarkSource;paused:boolean}
  | {op:'source';kind:SourceKind;enabled:boolean;scope:string;watch?:boolean;workFiles?:boolean}
  | {op:'model';identity:string;allow:DataClass[]}

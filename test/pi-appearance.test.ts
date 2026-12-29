@@ -72,7 +72,7 @@ test('export and import round-trip only appearance settings', () => {
   assert.equal(recovered.widthPosition, 75);
   assert.equal(recovered.contrast, 65);
   assert.equal(recovered.childLimit, undefined);
-  assert.deepEqual(importAppearance(exportAppearance(desktopDefaults)).theme, 'system');
+  assert.deepEqual(importAppearance(exportAppearance(desktopDefaults)).theme, 'light');
   assert.throws(() => importAppearance('{"version":1,"appearance":{"childLimit":10}}'));
   assert.throws(() => importAppearance('{"version":1,"appearance":{"fontSize":200}}'));
 });
@@ -179,4 +179,21 @@ test('new appearance options round-trip and restore legacy defaults', () => {
   assert.equal(restored.codeSize, 13);
   assert.equal(restored.widthPosition, 0);
   assert.equal(restored.contrast, 50);
+});
+
+
+test('reading typography is independent from UI and code size and survives import', () => {
+  const prefs = desktopPrefs({desktop:{fontSize:13,codeSize:15}});
+  assert.equal(prefs.messageSize,16);
+  assert.equal(prefs.messageLeading,1.7);
+  for (const [messageSize,messageLeading] of [[14,1.4],[17,1.8],[20,2]]) {
+    const patch = desktopPatch({messageSize,messageLeading});
+    const saved = importAppearance(exportAppearance({...prefs,...patch}));
+    assert.equal(saved.messageSize,messageSize);
+    assert.equal(saved.messageLeading,messageLeading);
+    assert.equal(saved.fontSize,13);
+    assert.equal(saved.codeSize,15);
+  }
+  for (const invalid of [{messageLeading:'1.7'},{messageLeading:1.45},{messageLeading:2.1},{messageSize:13},{messageSize:21}])
+    assert.throws(() => desktopPatch(invalid));
 });

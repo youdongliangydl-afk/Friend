@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 448">
+  <defs>
+    <linearGradient id="petal" x1="0" x2="1" y1="1" y2="0">
+      <stop stop-color="#ecb2e4" stop-opacity="0"/>
+      <stop offset=".4" stop-color="#a284f9" stop-opacity=".25"/>
+      <stop offset=".7" stop-color="#ffccdf" stop-opacity=".65"/>
+      <stop offset="1" stop-color="white"/>
+    </linearGradient>
+    <path id="curve" d="M-70 38C95 115 68 354 276 173L274 352C68 453 26 151-70 90Z"
+          stroke="white" stroke-opacity=".66" stroke-width=".8" fill="url(#petal)"/>
+  </defs>
+  <use href="#curve"/>
+  <use href="#curve" transform="translate(0 42) rotate(6 80 190)"/>
+  <use href="#curve" transform="translate(0 68) rotate(12 80 190)"/>
+</svg>

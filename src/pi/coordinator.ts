@@ -375,7 +375,7 @@ export class Coordinator {
       scopedResources(resources, 'managed', policy).skills?.map((skill) => skill.name) ?? [];
     return {
       capabilities: this.host.capabilities.list(),
-      modes: this.host.catalog.modes.list(),
+      modes: this.host.catalog.modes.list().filter(mode => mode.id !== 'create'),
       defaultAgentMode: this.host.catalog.modes.defaultId,
       sessions: this.host.catalog.list().map((s) => {
         const session = this.host.describe(s);

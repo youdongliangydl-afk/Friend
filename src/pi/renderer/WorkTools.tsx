@@ -6,6 +6,7 @@ import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
 import { moveTab, orderedTabs, readTabOrder, saveTabOrder, startTabDrag } from './work-tab-order';
+import { WorkMenu } from './WorkMenu';
 import './work-tab-manager.css';
 export type WorkTool = 'files' | 'changes' | 'render' | 'checks';
 const contentKinds = {
@@ -20,6 +21,7 @@ export interface WorkContentTab {
   id: string;
   kind: keyof typeof contentKinds;
   title?: string;
+  path?: string;
   selected: boolean;
   onSelect: () => void;
   onClose?: () => void;
@@ -63,7 +65,12 @@ export function watchWorkTabs(strip: HTMLElement) {
   };
 }
 
-function ContentTabs({ items: source, sessionId }: { items: WorkContentTab[]; sessionId?: string }) {
+function ContentTabs({ items: source, sessionId, browse }: {
+  items: WorkContentTab[];
+  sessionId?: string;
+  browse?: () => void;
+}) {
+  const [query, filter] = useState('');
   const [order, setOrder] = useState(() => readTabOrder(sessionId));
   const items = orderedTabs(source, order);
   const cancelDrag = useRef<(() => void) | undefined>(undefined);
@@ -100,7 +107,7 @@ function ContentTabs({ items: source, sessionId }: { items: WorkContentTab[]; se
     <div className="work-dock work-content-dock">
       <nav
         ref={strip}
-        aria-label="项目工作台"
+        aria-label={browse ? "已打开的文件" : "项目工作台"}
         className="work-content-strip"
         onPointerDownCapture={() => {
           cancelDrag.current?.();
@@ -155,14 +162,14 @@ function ContentTabs({ items: source, sessionId }: { items: WorkContentTab[]; se
                   cancelDrag.current = startTabDrag(strip.current!, button, e.nativeEvent,
                     () => { blockClick.current = true; }, (from, to) => reorder(from, to, button));
                 }}
-                title={name}
+                title={item.path ?? name}
                 aria-label={name}
                 aria-pressed={item.selected}
                 onClick={() => item.onSelect()}
               >
-                <Icon name={icon} size={15} />
-                <span>{label}</span>
-                {detail && <span className="work-tab-title">· {detail}</span>}
+                <Icon name={browse && item.kind === 'files' ? 'file' : icon} size={15} />
+                {(!browse || !detail) && <span>{label}</span>}
+                {detail && <span className="work-tab-title">{!browse && '· '}{detail}</span>}
               </button>
               {item.onClose && (
                 <button
@@ -179,17 +186,57 @@ function ContentTabs({ items: source, sessionId }: { items: WorkContentTab[]; se
           );
         })}
       </nav>
+      {browse && <>
+        {items.length > 2 && <WorkMenu name="全部打开的文件" label={'全部 ' + items.length}>
+          <input type="search" placeholder="查找打开的文件" aria-label="查找打开的文件"
+            value={query} onChange={e => filter(e.target.value)} />
+          {items.filter(t => (t.path || t.title || '').toLowerCase().includes(query.trim().toLowerCase())).map(t =>
+            <button key={t.id} aria-pressed={t.selected} onClick={() => { filter(''); t.onSelect(); }}>
+              {t.path || t.title || contentKinds[t.kind][1]}
+            </button>)}
+        </WorkMenu>}
+        <button className="pi-icon-button" type="button" onClick={browse} aria-label="浏览项目文件" title="浏览项目文件">
+          <Icon name="folder" size={17} />
+        </button>
+      </>}
     </div>
   );
 }
 
-export function WorkTools({ active, items, children, sessionId }: {
+export interface WorkDockControls {
+  selected: 'files' | 'changes' | 'terminal' | 'side';
+  browse: () => void;
+  changes: () => void;
+  terminal: () => void;
+  side: () => void;
+  sidePending: boolean;
+}
+
+export function WorkTools({ active, items, children, sessionId, controls }: {
+  controls?: WorkDockControls;
   sessionId?: string;
   active: boolean;
   items: WorkContentTab[];
   children: ReactNode;
 }) {
   if (!active) return <>{children}</>;
+  if (controls) {
+    const files = items.filter(t => t.kind === 'browser' || (t.kind === 'files' && !!t.title));
+    const sides = items.filter(t => t.kind === 'side');
+    const row = controls.selected === 'files' ? files : controls.selected === 'side' && sides.length > 1 ? sides : [];
+    return <>
+      <nav className="studio-tools" aria-label="工作台工具">
+        {(['files', 'changes', 'terminal', 'side'] as const).map(kind =>
+          <button key={kind} type="button" data-studio-tool={kind}
+            disabled={kind === 'side' && controls.sidePending}
+            aria-pressed={controls.selected === kind} onClick={kind === 'files' ? controls.browse : controls[kind]}>
+            {contentKinds[kind][1]}
+          </button>)}
+      </nav>
+      {!!row.length && <ContentTabs key={sessionId + ':' + controls.selected} items={row} sessionId={sessionId}
+        browse={controls.selected === 'files' ? controls.browse : undefined} />}
+    </>;
+  }
   return items.length ? <ContentTabs key={sessionId} items={items} sessionId={sessionId} /> : null;
 }
 

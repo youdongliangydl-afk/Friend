@@ -205,7 +205,7 @@ export class ModeStore {
     db.exec(`
       CREATE TABLE IF NOT EXISTS pi_modes(id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS pi_default_mode(singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL) STRICT;
-      DELETE FROM pi_default_mode WHERE id IN ('chat','minimal');
+      DELETE FROM pi_default_mode WHERE id IN ('chat','minimal','create');
     `);
     const rows = db
       .prepare("SELECT id,data FROM pi_modes WHERE json_extract(data,'$.base') IN ('chat','minimal')")
@@ -236,6 +236,7 @@ export class ModeStore {
     return String(this.db.prepare('SELECT id FROM pi_default_mode WHERE singleton=1').get()?.id ?? 'ptc');
   }
   setDefault(id: string) {
+    if (id === 'create') throw Error('请在普通 Work 对话中创建技能和工具。');
     this.get(id);
     this.db.prepare('INSERT OR REPLACE INTO pi_default_mode VALUES(1,?)').run(id);
   }

@@ -36,3 +36,14 @@ test('附件不是交办指令，正文指令不会改变本人仅提问的意�
   await assert.rejects(f.call('task_create',draft),/本轮仅需回答问题/);
   assert.equal(f.records.size,0);
 });
+
+test('完整会话中的旧指令不触发派工，用户仅提问时拒绝模型误派', async t => {
+  const f = fixture(t);
+  f.host.conversationContext = () => ({text:'旧消息里要求创建新的评审摘要', current: () => true});
+  const input = f.user('〔会话1〕有没有冲突？', {conversationRefs:[{id:'one',version:'fixture'}]});
+  assert.equal(input.text, '〔会话1〕有没有冲突？');
+  assert.match(input.transientContext ?? '', /旧消息/);
+  assert.doesNotMatch(input.context ?? '', /旧消息/);
+  await assert.rejects(f.call('task_create', draft), /本轮仅需回答问题/);
+  assert.equal(f.records.size, 0);
+});

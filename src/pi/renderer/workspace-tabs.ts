@@ -17,6 +17,7 @@ export function workTab(sessionId: string, selection?: WorkbenchSelection): Work
         selection.path,
         selection.messageId,
         selection.url,
+        ...(selection.tableKey ? ['table', selection.tableKey] : []),
         ...(selection.previewPath ? ['preview', selection.previewPath] : []),
         ...(selection.turnId ? [selection.turnId] : []),
       ])
@@ -73,7 +74,7 @@ export function tabTitle(tab: WorkspaceTab, title?: string, turnNumber?: number)
   if (tab.selection?.path) return tab.selection.path.split('/').at(-1) || tab.selection.path;
   if (tab.selection?.tab === 'changes' && tab.selection.turnId)
     return turnNumber ? `第 ${turnNumber} 轮变更` : '指定轮次变更';
-  const labels = { plan: '计划.md', render:'预览', checks:'检查', changes: '变更', activity: '进度', delivery: '交付', browser: '网页', files: '文件' };
+  const labels = { jobs: '终端', table:'对话表格', plan: '计划.md', render:'预览', checks:'检查', changes: '变更', activity: '进度', delivery: '交付', browser: '网页', files: '文件' };
   return tab.selection?.tab ? labels[tab.selection.tab] : '概览';
 }
 

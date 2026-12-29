@@ -3,6 +3,9 @@ import './doro-voice.css';
 
 type Props = {
   ownerId: string;
+  inline?: boolean;
+  onCall?: () => void;
+  invoke?: (request: import('../doro-mac-types').VoiceAction) => Promise<{ text?: string }>;
   disabled: boolean;
   onText: (text: string) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
@@ -30,7 +33,10 @@ function messageOf(error: unknown) {
   return message.replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, '').trim();
 }
 
-export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }: Props) {
+export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange, inline, onCall, invoke }: Props) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const record: NonNullable<Props['invoke']> = invoke ?? (request => window.friendPi.doroVoice(request));
   const [session, setSession] = useState<Session>();
   const [elapsed, setElapsed] = useState(0);
   const [error, setError] = useState('');
@@ -39,7 +45,15 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
   const timeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const clock = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const mic = useRef<HTMLButtonElement>(null);
-  const cancelButton = useRef<HTMLButtonElement>(null);
+  const press = useRef<number | string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => {
+      if (!active.current && !root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', outside, true);
+    return () => window.removeEventListener('pointerdown', outside, true);
+  }, [open]);
   const panelId = useId();
   const latest = useRef({ ownerId, onText, onBusyChange });
   latest.current = { ownerId, onText, onBusyChange };
@@ -54,6 +68,7 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
   function close(current: Session) {
     if (active.current?.token !== current.token) return;
     active.current = undefined;
+    press.current = null;
     clearTimers();
     setSession(undefined);
     setElapsed(0);
@@ -61,20 +76,13 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
   }
 
   function notify(action: 'stop' | 'cancel', current: Session) {
-    void window.friendPi
-      .doroVoice({ ownerId: current.ownerId, action, token: current.token })
+    void record({ ownerId: current.ownerId, action, token: current.token })
       .then(() => {})
       .catch((reason: unknown) => {
         if (action !== 'stop' || active.current?.token !== current.token) return;
-        if (current.source === 'shortcut') {
-          close(current);
-          notify('cancel', current);
-          setError('未能正常结束录音，已请求取消。' + messageOf(reason));
-          return;
-        }
-        current.stopping = false;
-        setSession({ ...current });
-        setError('未能停止录音，请重试。' + (messageOf(reason) ? ' ' + messageOf(reason) : ''));
+        close(current);
+        notify('cancel', current);
+        setError('未能正常结束录音，已请求取消。' + messageOf(reason));
       });
   }
 
@@ -114,14 +122,16 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
     setElapsed(0);
     setError('');
     // Keep this exact promise: it resolves after stop with the recognition result.
-    void window.friendPi.doroVoice({ ownerId: current.ownerId, action: 'start', token: current.token }).then(
+    void record({ ownerId: current.ownerId, action: 'start', token: current.token }).then(
       (result) => {
         if (active.current?.token !== current.token || latest.current.ownerId !== current.ownerId) return;
         const text = typeof result?.text === 'string' ? result.text : '';
         close(current);
         // Clear the token before giving control to the consumer, preventing duplicate delivery.
-        if (text.trim()) latest.current.onText(text);
-        if (current.source === 'button') mic.current?.focus();
+        if (text.trim()) {
+          latest.current.onText(text);
+          setOpen(false);
+        }
       },
       (reason: unknown) => {
         if (active.current?.token !== current.token || latest.current.ownerId !== current.ownerId) return;
@@ -141,13 +151,14 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
   }
 
   const shortcutDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === 'Escape' && active.current) {
+    if (event.key === 'Escape' && (active.current || open)) {
       event.preventDefault();
       event.stopPropagation();
-      cancel();
+      if (active.current) cancel();
+      else { setOpen(false); mic.current?.focus(); }
       return;
     }
-    if (event.target !== inputRef.current || event.code !== 'Space' || event.isComposing ||
+    if (inline || event.target !== inputRef.current || event.code !== 'Space' || event.isComposing ||
         event.keyCode === 229 || event.defaultPrevented || disabled || document.hidden) return;
     if (event.repeat && heldSpace.current) {
       event.preventDefault();
@@ -169,7 +180,7 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
   });
   const cancelHold = useEffectEvent(() => {
     heldSpace.current = false;
-    if (active.current?.source === 'shortcut' && !active.current.stopping) cancel(false);
+    if (active.current && !active.current.stopping) cancel(false);
   });
   useEffect(() => {
     const input = inputRef.current;
@@ -177,13 +188,14 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
     window.addEventListener('keydown', shortcutDown, true);
     window.addEventListener('keyup', shortcutUp, true);
     window.addEventListener('blur', cancelHold);
-    input?.addEventListener('blur', cancelHold);
+    const inputBlur = () => { if (active.current?.source === 'shortcut') cancelHold(); };
+    input?.addEventListener('blur', inputBlur);
     document.addEventListener('visibilitychange', visibility);
     return () => {
       window.removeEventListener('keydown', shortcutDown, true);
       window.removeEventListener('keyup', shortcutUp, true);
       window.removeEventListener('blur', cancelHold);
-      input?.removeEventListener('blur', cancelHold);
+      input?.removeEventListener('blur', inputBlur);
       document.removeEventListener('visibilitychange', visibility);
     };
   }, [inputRef]);
@@ -199,8 +211,7 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
       active.current = undefined;
       latest.current.onBusyChange(false);
       clearTimers();
-      void window.friendPi
-        .doroVoice({ ownerId: current.ownerId, action: 'cancel', token: current.token })
+      void record({ ownerId: current.ownerId, action: 'cancel', token: current.token })
         .then(() => {})
         .catch(() => {});
     },
@@ -210,102 +221,58 @@ export function DoroVoice({ ownerId, disabled, onText, inputRef, onBusyChange }:
   const endingSoon = !!session && !session.stopping && elapsed >= MAX_RECORDING_MS - ENDING_SOON_MS;
   const remainingSeconds = Math.max(0, Math.ceil((MAX_RECORDING_MS - elapsed) / 1000));
 
-  return (
-    <div className="doro-voice">
-      {session && (
-        <section className="doro-voice-panel" id={panelId} aria-label="语音输入">
-          <div className="doro-voice-heading">
-            <span
-              className={'doro-voice-indicator' + (session.stopping ? ' is-stopping' : '')}
-              aria-hidden="true"
-            />
-            <span className="doro-voice-status" role="status" aria-live="polite">
-              {session.stopping ? '正在识别' : '录音中'}
-            </span>
-            <time
-              className={'doro-voice-time' + (endingSoon ? ' is-ending-soon' : '')}
-              aria-label={`录音时长 ${formatTime(elapsed)} / ${formatTime(MAX_RECORDING_MS)}`}
-              title={endingSoon ? `还剩 ${remainingSeconds} 秒` : undefined}
-            >
-              {formatTime(elapsed)} / {formatTime(MAX_RECORDING_MS)}
-            </time>
-            <div className="doro-voice-actions">
-              <button
-                ref={cancelButton}
-                type="button"
-                className="doro-voice-cancel"
-                aria-label="取消语音输入"
-                title="取消语音输入（Esc）"
-                onClick={() => cancel()}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                className="doro-voice-stop"
-                aria-label="停止语音输入"
-                title="停止并识别语音"
-                disabled={session.stopping}
-                onClick={stop}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="2.5" y="2.5" width="7" height="7" rx="1.2" fill="currentColor" />
-                </svg>
-                {session.stopping ? '识别中' : '停止'}
-              </button>
-            </div>
-          </div>
-          <p className="doro-voice-hint" role={endingSoon ? 'status' : undefined}>
-            {session.stopping
-              ? '录音已结束，正在使用 SenseVoice 本机识别，请稍候。'
-              : endingSoon
-                ? `还剩 ${remainingSeconds} 秒，到点自动结束并开始识别。`
-                : session.source === 'shortcut'
-                  ? '松开 ⌥ 空格结束录音，转写将追加到草稿。'
-                  : 'SenseVoice 本机识别，最长 5 分钟，到点自动结束。'}
-          </p>
-        </section>
-      )}
-      {error && (
-        <div className="doro-voice-error" role="alert">
-          <span>{error}</span>
-          <button type="button" aria-label="关闭语音输入错误" onClick={() => setError('')}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <path d="m4 4 8 8m0-8-8 8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-            </svg>
-          </button>
-        </div>
-      )}
-      <button
-        ref={mic}
-        type="button"
-        className={'doro-voice-mic' + (session ? ' is-recording' : '')}
-        aria-label="开始语音输入"
-        aria-keyshortcuts="Alt+Space"
-        title={disabled ? '当前无法使用语音输入' : '语音输入 · 在输入框按住 ⌥ 空格录音，松开转写'}
-        aria-controls={session ? panelId : undefined}
-        disabled={disabled || !!session}
-        onClick={() => {
-          start('button');
-          requestAnimationFrame(() => (cancelButton.current || mic.current)?.focus());
-        }}
-      >
-        <svg
-          width="19"
-          height="19"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.55"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="8.25" y="2.75" width="7.5" height="12.5" rx="3.75" />
-          <path d="M5.75 11.25v.5a6.25 6.25 0 0 0 12.5 0v-.5M12 18v3.25M8.75 21.25h6.5" />
-        </svg>
-        <span className="pv-dictate-label">听写</span>
-      </button>
-    </div>
-  );
+  function release(key: number | string) {
+    if (press.current !== key) return;
+    press.current = null;
+    stop();
+  }
+  const panel = inline || open || !!session || !!error;
+  return <div ref={root} className={'doro-voice' + (inline ? ' is-inline' : '')}>
+    {!inline && <button ref={mic} type="button" className="doro-voice-mic" aria-label="语音输入或持续通话"
+      title="语音输入或持续通话" aria-controls={panel ? panelId : undefined} aria-expanded={panel}
+      disabled={disabled || !!session} onClick={() => { setError(''); setOpen(!panel); }}>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <path d="M4 9v6M8 5v14M12 2v20M16 6v12M20 8v8"/>
+      </svg>
+    </button>}
+    {panel && <section className="doro-voice-panel" id={panelId} aria-label="语音输入">
+      <div className="doro-voice-heading">
+        <button type="button" className={'doro-voice-hold' + (session ? ' is-recording' : '')}
+          aria-label="按住听写" disabled={disabled} aria-pressed={!!session && !session.stopping}
+          onPointerDown={event => {
+            if (event.button !== 0 || !event.isPrimary || active.current) return;
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            press.current = event.pointerId;
+            start('button');
+          }}
+          onPointerUp={event => release(event.pointerId)}
+          onLostPointerCapture={event => { if (press.current === event.pointerId) cancel(false); }}
+          onPointerCancel={() => cancel(false)}
+          onKeyDown={event => {
+            if (!['Enter', ' '].includes(event.key) || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat && !active.current) { press.current = event.key; start('button'); }
+          }}
+          onKeyUp={event => release(event.key)}
+          onBlur={() => { if (typeof press.current === 'string') cancel(false); }}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true">
+            <rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/>
+          </svg>
+          <span>{!session ? '按住听写' : session.stopping ? '正在转写…' : '松开转写'}</span>
+        </button>
+        {session ? <>
+          <time className={'doro-voice-time' + (endingSoon ? ' is-ending-soon' : '')}>{formatTime(elapsed)}</time>
+          <button type="button" aria-label="取消语音输入" onClick={() => cancel()}>取消</button>
+        </> : onCall && <button type="button" className="doro-voice-call" disabled={disabled}
+          onClick={() => {setOpen(false); onCall();}}>持续通话…</button>}
+      </div>
+      <p className="doro-voice-hint" role="status">{endingSoon ? '还剩 ' + remainingSeconds + ' 秒，到点自动结束。'
+        : session?.stopping ? '已停止录音，正在本机识别。'
+        : '松开后先核对转写，确认后手动发送。'}</p>
+      {error && <div role="alert" className="doro-voice-issue">{error}
+        <button type="button" onClick={() => setError('')}>知道了</button></div>}
+    </section>}
+  </div>;
 }

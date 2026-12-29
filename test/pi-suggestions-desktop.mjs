@@ -29,6 +29,8 @@ const server = await fixture(
     if (input.question.includes('延迟'))
       return { hold: delayed.promise, content: JSON.stringify({ sentence: '过期建议' }) };
     if (input.question.includes('格式错误')) return 'not valid';
+    if (!input.question.includes('助手') && !input.question.includes('我来决定格式'))
+      return JSON.stringify({ sentence, card: null });
     return JSON.stringify({
       sentence,
       card: input.question.includes('助手')
@@ -62,13 +64,18 @@ const step = (text) => {
 const turn = async (i, question) => {
   await send(question);
   await eventually(() => server.requests.length === i, '要发送的用户轮次不匹配');
-  await fill().waitFor({ timeout: 20000 });
+  if (i === 4) {
+    await b(card.options[0]).waitFor({ timeout: 20000 });
+    assert.equal(await fill().count(), 0);
+  } else {
+    await fill().waitFor({ timeout: 20000 });
+    assert.equal(await page.locator('.pi-next-step').count(), 0);
+  }
 };
 try {
   await launches();
   const id = (await state()).sessions.find((s) => s.kind === 'chat').id;
   await turn(1, '把三条会议记录整理为待办，分别注明进度。');
-  await b(card.options[1]).waitFor();
   const reply = await page.evaluate(async (id) => (await window.friendPi.view(id)).session.lastReplyId, id);
   assert.equal(
     (await page.evaluate(([id, r]) => window.friendPi.suggestions(id, r), [id, reply])).sentence,
@@ -118,29 +125,43 @@ try {
   await send('这是新一轮');
   await fill().waitFor();
   assert.equal(await page.getByText('过期建议', { exact: true }).count(), 0);
-  assert.equal(await page.locator('.pi-next-step').count(), 1);
+  assert.equal(await page.locator('.pi-next-step').count(), 0);
   await send('格式错误时保持安静');
   await eventually(() => server.suggestions.length === 8, '无效输出测试未收到请求');
   await page.waitForTimeout(250);
   assert.equal(await fill().count(), 0);
   assert.equal(await page.locator('.pi-compose-error').count(), 0);
   step('延迟回复不覆盖新草稿，过期和格式错误的结果不占用正常输入');
-  await b('个人助理').click();
+  await b('Personal Agent').click();
   await page.locator('.pi-manager-chat').waitFor();
+  if (await b('跳过问卷').isVisible()) await b('跳过问卷').click();
+  if (await b('暂不开启').isVisible()) await b('暂不开启').click();
+  // The fixture owns an isolated profile and a loopback-only model server.
+  // Personal replies (and the optional suggestion) need that service's chat grant.
+  await page.evaluate(async origin => {
+    const api = window.friendPi;
+    const owner = (await api.snapshot()).sessions.find(s => s.kind === 'assistant').id;
+    const view = await api.companion({ owner, command: { op: 'view' } });
+    const profile = view.profiles.find(p => p.id === view.mainProfileId);
+    const active = (await api.snapshot()).settings.profiles.find(p => p.id === profile.id);
+    if (new URL(active.baseUrl).origin !== origin) throw Error('需要独立的回环模型。');
+    await api.companion({ owner, revision: view.revision, command: { op: 'model', identity: profile.identity, allow: ['chat'] } });
+  }, server.origin);
   await send('助手，请整理会议资料的分类。');
   await b('按项目查看').waitFor();
+  assert.equal(await fill().count(), 0);
   await shot('03-manager');
   await b('按项目查看').click();
   assert.equal(await input().inputValue(), '按项目查看');
   await input().fill('');
   if (await b('展开侧栏').isVisible()) await b('展开侧栏').click();
   await b('设置').click();
-  await prefs().getByRole('button', { name: '实验室', exact: true }).click();
+  await prefs().getByRole('button', { name: '对话与输入', exact: true }).click();
   await shot('04-lab');
   const toggle = (label) => page.getByRole('switch', { name: label, exact: true });
-  await toggle('下一步卡片').click();
+  await toggle('下一步建议卡片').click();
   await eventually(async () => (await state()).settings.desktop.nextStepCard === false, '没有保存卡片开关');
-  await b('返回会话').click();
+  await b('关闭设置').click();
   await send('助手，请先列出议程。');
   await fill().waitFor();
   assert.equal(await page.locator('.pi-next-step').count(), 0);
@@ -149,7 +170,7 @@ try {
   await input().fill('');
   if (await b('展开侧栏').isVisible()) await b('展开侧栏').click();
   await b('设置').click();
-  await prefs().getByRole('button', { name: '实验室', exact: true }).click();
+  await prefs().getByRole('button', { name: '对话与输入', exact: true }).click();
   await toggle('下一句建议').click();
   await eventually(async () => (await state()).settings.desktop.nextSentence === false, '没有保存下一句开关');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(670, 540));

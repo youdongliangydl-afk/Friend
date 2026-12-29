@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -327,4 +327,51 @@ test('permanent deletion refuses a missing id without touching unrelated session
   const survivor = host.create();
   await assert.rejects(host.deleteArchivedSession(randomUUID()), /会话不存在或已删除/);
   assert.ok(host.catalog.sessions.has(survivor.id));
+});
+
+test('归档恢复保留同一历史，目录不可用时仅经核对重选，权限回到询问', async (t) => {
+  const { host, root } = fixture(t);
+  const source = join(root, 'source'), destination = join(root, 'target');
+  mkdirSync(source);
+  mkdirSync(destination);
+  const chat = host.create({ workspace: source });
+  const file = writeTranscript(host, patch(host, chat.id, { permission:'auto', draft:'留存草稿' }), '历史正文');
+  const original = readFileSync(file);
+  const move = (workspace: string, check = () => {}) =>
+    host.switchProject(chat.id, { workspace, temporary:false, restoreArchived:true }, check);
+  archive(host, chat.id);
+  await assert.rejects(move(destination), /恢复到原项目/);
+  host.update(chat.id, {archived:false});
+  assert.equal(host.catalog.get(chat.id).workspace, source);
+  archive(host, chat.id);
+  const epoch = host.catalog.get(chat.id).effectEpoch;
+  renameSync(source, source + '-moved');
+  assert.throws(() => host.update(chat.id, {archived:false}), /原项目目录不可用/);
+  await assert.rejects(move(source), /有效的项目文件夹/);
+  symlinkSync(destination, source, 'dir');
+  assert.throws(() => host.update(chat.id, {archived:false}), /原项目目录不可用/);
+  await assert.rejects(move(source), /有效的项目文件夹/);
+  await assert.rejects(host.switchProject(chat.id, {workspace:destination, temporary:false}, () => {}), /不支持/);
+  let checks = 0;
+  await assert.rejects(move(destination, () => {
+    if (++checks === 2) {
+      renameSync(destination, destination + '-moved');
+      mkdirSync(destination);
+    }
+  }), /项目目录已变化/);
+  assert.equal(host.catalog.get(chat.id).archived, true);
+  assert.equal(host.catalog.get(chat.id).workspace, source);
+  await move(destination);
+  const current = host.catalog.get(chat.id);
+  assert.equal(current.archived, false);
+  assert.equal(current.workspace, destination);
+  assert.equal(current.permission, 'ask');
+  assert.equal(current.effectEpoch, (epoch ?? 0) + 1);
+  assert.equal(current.projectTransfer, undefined);
+  assert.equal(current.transcriptCwd, source);
+  assert.equal(current.draft, '留存草稿');
+  assert.equal(current.file, file);
+  assert.deepEqual(readFileSync(file), original);
+  assert.match(JSON.stringify(host.view(chat.id).messages), /历史正文/);
+  await assert.rejects(move(destination), /不支持/);
 });

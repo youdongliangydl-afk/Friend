@@ -145,8 +145,8 @@ export const shortcutActions = [
   {
     id: 'copyId',
     group: '管理当前任务',
-    label: '复制会话 ID',
-    hint: '复制当前任务的唯一 ID。',
+    label: '复制会话链接',
+    hint: '粘贴到输入框，按原访问权限引用完整会话。',
     defaults: ['Mod+Alt+KeyC'],
   },
   {

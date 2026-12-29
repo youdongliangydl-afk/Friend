@@ -1,6 +1,7 @@
 import { CompanionService } from './companion-service';
 import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
+import { closeDecision, currentNotice, urgentNotice } from './desktop-notices';
 import { captureContext, listSenseWindows } from './companion-sense';
 import { WorkVoiceService } from './work-voice-service';
 import { readWorkVoiceReceipt, workVoiceBinding } from './work-voice-host';
@@ -33,10 +34,11 @@ import { basename, dirname, join, isAbsolute, relative } from 'node:path';
 import { mkdirSync, mkdtempSync, realpathSync, lstatSync, statSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { PiHost, textError } from './host';
+import { PiHost, archivedProjectAvailable, textError } from './host';
 import { active, PiCatalog } from './catalog';
 import { assertTransferPair } from './work-transfer-policy';
 import { ExecutionUpgradeBlocked } from './durable-storage';
+import { WorkSkillService } from './work-skill-service';
 import { createPiSettings } from './settings';
 import { searchMessages } from './search';
 import { searchProject } from './project-search';
@@ -46,10 +48,10 @@ import { createAppPresence } from './app-presence';
 import { createPiBrowser } from './browser';
 import { createBrowserSettings, validateBrowserClearOptions } from './browser-settings';
 import { buildSessionMarkdown, sessionExportFilename } from './session-export';
-import { scanStorage, canArchiveStorageSession } from './storage';
+import { scanStorage, canArchiveStorageSession, PreviewCache } from './storage';
 import { CaptureCache } from './capture-cache';
 import { DraftAttachmentStore } from './draft-attachments';
-import { registerCaptures } from './capture-desktop';
+import { pastePicture, registerCaptures } from './capture-desktop';
 import { SuggestionService } from './suggestion-service';
 import { PiTerminals } from './terminal';
 import { Coordinator } from './coordinator';
@@ -57,6 +59,8 @@ import { LocalDeskService } from './local-desk-service';
 import { LocalReviewStore } from './local-review-store';
 import { localDeliveryActivity } from './mac-delivery';
 import { PersonalBoardService } from './personal-board-service';
+import { ConversationSources } from './conversation-sources';
+import { requireReferenceQuestion } from './conversation-reference';
 import { AssistantWorkAccess, assertAssignmentRead, ordinarySearchAllowed } from './assistant-work-access';
 import { PersonalDecisionService } from './personal-decision-service';
 import { ProjectFollowupService, type FollowupDecision } from './project-followup-service';
@@ -70,6 +74,7 @@ import { createInteractivePiBrowser } from './interactive-browser';
 import { installVoiceAssets, voiceAssetsReady } from './voice-assets';
 import { rasterMime } from '../desktop/media';
 import { WorkspaceFiles } from '../tools/files';
+import { readWorkPdfPage } from './work-pdf';
 import { readWorkspaceDocument } from './document-preview';
 import { assertPublicUrl, parseWebUrl } from '../web/fetch';
 import type { Action, Snapshot } from './shared';
@@ -150,7 +155,7 @@ function audioVisible() {
     win.isVisible() && !win.isMinimized();
 }
 const workCalls:WorkVoiceService = new WorkVoiceService({
-  available:()=>!overlay?.isVoiceActive && audioVisible() && !!win?.isFocused() && !calls.active && !doroVoice.active,
+  available:()=>!overlay?.isVoiceActive && audioVisible() && !!win?.isFocused() && !calls.active && !doroVoice.active && !privateOperation(),
   current:(id,workspace)=>{
     if (!audioVisible() || !coordinator || switching.has(id) || desktop.busy(id) ||
         coordinator.schedule.describe('chat:'+id)?.activeRun || coordinator.agents.childIds().has(id)) return;
@@ -193,7 +198,7 @@ const calls:PersonalVoiceService = new PersonalVoiceService({
     win.isVisible() && !win.isMinimized() && !!coordinator && coordinator.assistantEnabled &&
     owner===coordinator.manager.id && host.catalog.sessions.get(owner)?.kind==='assistant' &&
     !host.catalog.get(owner).archived,
-  startAllowed: () => !!win?.isFocused(),
+  startAllowed: () => !!win?.isFocused() && !privateOperation(),
   takeOver:(owner,text)=>{
     const mac=coordinator.manager.mac;
     return 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner,text)===true;
@@ -238,6 +243,10 @@ function liveOwner() {
   const s=id ? host.catalog.sessions.get(id) : undefined;
   return coordinator.assistantEnabled && s?.kind==='assistant' && !s.archived ? id : undefined;
 }
+function privateOperation() {
+  const owner = liveOwner();
+  return !!owner && ['private','checking','stopping'].includes(coordinator.manager.mac.freefall.activity(owner)?.phase??'');
+}
 function endOverlay() {
   overlay?.close();
   if(companion && liveOwner())companion.outgoing.clearDraft(liveOwner()!);
@@ -258,13 +267,10 @@ function attachCompanion() {
   companion=new CompanionService(host,coordinator.manager,{
     afterClear:owner=>{
       captures.forget(owner);draftAttachments.forget(owner);suggestions.clear(owner);host.curation?.forget(owner);
-      overlay.close();changed(owner);
+      overlay.clearDrafts();changed(owner);
     },
     owner:liveOwner,available,locked:()=>screenLocked,changed:companionChanged,
-    privateDesktop:()=>{
-      const owner=liveOwner();
-      return !!owner && ['private','checking','stopping'].includes(coordinator.manager.mac.freefall.activity(owner)?.phase??'');
-    },
+    privateDesktop: privateOperation,
     saveSense:async extension=>{
       if(!win?.isFocused()||screenLocked||!available())return;
       const result=await dialog.showSaveDialog(win,{title:'将本次预览另存到本机',
@@ -294,11 +300,10 @@ function attachCompanion() {
     },
     urgent:(owner,event)=>{
       if(hiddenTest||!Notification.isSupported()||!available()||owner!==liveOwner())return;
-      const n=new Notification({title:'Friend · 紧急提醒',body:'有一件时间紧迫的事需要你确认。打开主对话查看。'});
+      const n=new Notification(urgentNotice(event));
       n.once('click',()=>{
         if(!available()||screenLocked||owner!==liveOwner()||
-          !companion.events.list(owner,companion.policy.get(owner)).some(a=>a.id===event.id&&a.at===event.at&&
-            (!a.conflict || (!a.conflict.decision && a.conflict.until>Date.now()))))return;
+          !currentNotice(event,companion.events.list(owner,companion.policy.get(owner))))return;
         openFromMenu('assistant',event.id);
       });
       n.show();
@@ -354,7 +359,15 @@ function attachCompanion() {
     voiceDevice:emit=>new ContinuousAudio(emit),voiceBlocked:activeVoice,
     voiceMessages:personalVoiceMessages,voiceVerify:verifyVoiceReference,
     voiceTakeOver:(id,text)=>coordinator.manager.mac.takeOverFreefall(id,text),
-    openMain:()=>openFromMenu('assistant'),
+    openMain:draft=>openFromMenu('assistant', undefined, draft),
+    operation:owner=>hiddenTest ? undefined : coordinator.manager.mac.freefall.activity(owner),
+    stopOperation:(owner,token)=>{
+      const activity = coordinator.manager.mac.freefall.activity(owner);
+      if (!activity || activity.token !== token || owner !== liveOwner()) throw Error('操作已变化，请重新核对。');
+      coordinator.manager.mac.freefall.answer(owner, token, activity.phase === 'active' ? 'freefallStop' : 'freefallDismiss');
+    },
+    dictate:(action, current)=>doroVoice.change(action, () => current() && !privateOperation()),
+    pasteImage:(owner,data,mime)=>pastePicture(captures,draftAttachments,owner,data,mime),
     pickFiles:async(id,parent)=>{
       const token=host.draftMaterials.scope(host.catalog.get(id),true);
       const r=await dialog.showOpenDialog(parent,{properties:['openFile','multiSelections'],title:'选择引用资料'});
@@ -377,10 +390,10 @@ function attachCompanion() {
 function refreshPresence() {
   presenceTimer = undefined;
   if (!presence || closing) return;
-  const { menuBar: pinned = false, keepAwake = false, assistantEnabled = true } = settings.desktop();
+  const { menuBar: pinned = false, keepAwake = false, assistantEnabled = true, keepAlive = true } = settings.desktop();
   const owner=liveOwner();
   const prefs=owner&&companion ? companion.policy.get(owner):undefined;
-  const menuBar=pinned||!!owner;
+  const menuBar=pinned||!!owner||!!win && !win.isVisible();
   let running = 0,
     waiting = 0;
   if (menuBar || keepAwake) {
@@ -392,19 +405,20 @@ function refreshPresence() {
   }
   const scheduled = keepAwake && !running && coordinator.schedule.hasUpcoming();
   const busy=companion?.scheduler.busy;
-  presence.update({ menuBar, keepAwake, running:running+Number(!!busy), waiting, scheduled, assistantEnabled,
+  presence.update({ menuBar, keepAlive, keepAwake, running:running+Number(!!busy), waiting, scheduled, assistantEnabled,
     sensing:!prefs?.sensing?'off':prefs.suspended||screenLocked||suspended?'paused':'active',
     operationsPaused:owner?coordinator.manager.mac.paused(owner):undefined,
     activity:busy?{title:'正在主动准备'}:undefined });
 }
-function openFromMenu(target: 'assistant' | 'settings', alertId?:string) {
+function openFromMenu(target: 'assistant' | 'settings', alertId?:string, draft?:import('./companion-window-contract').OverlayDraft) {
   if (closing) return;
   if (target === 'assistant' && !coordinator.assistantEnabled) return;
   show();
   const contents = win?.webContents;
   if (!contents || contents.isDestroyed()) return;
   const navigate = () => {
-    if (!closing && !contents.isDestroyed()) contents.send('pi:navigate', target, alertId);
+    if (!closing && !contents.isDestroyed() && (!draft || (!screenLocked && !privateOperation() && draft.owner === liveOwner())))
+      contents.send('pi:navigate', target, alertId, draft);
   };
   if (contents.isLoadingMainFrame()) contents.once('did-finish-load', navigate);
   else navigate();
@@ -476,6 +490,29 @@ function waitToQuit(credentialIdle: Promise<void>) {
   }
 }
 
+let explainingClose = false;
+async function closeMain(exit = false) {
+  const parent = win;
+  if (explainingClose || !parent || closing || quitWait) return;
+  if (hiddenTest) { parent.hide(); return; }
+  explainingClose = true;
+  try {
+    const decision = await closeDecision(settings.desktop(), {
+      valid: () => parent === win && !parent.isDestroyed() && !closing && !screenLocked && !quitWait,
+      running: [...host.catalog.sessions.values()].filter(s => !s.archived && active(s)).length,
+      save: async desktop => { await settings.act({ type: 'settings', patch: { desktop } }); },
+      prompt: options => parent.isVisible() && !parent.isMinimized()
+        ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options),
+    }, exit);
+    if (decision === 'quit') app.quit();
+    if (decision === 'hide') {
+      if (companion && liveOwner()) companion.outgoing.clearDraft(liveOwner()!);
+      parent.hide();
+    }
+  } catch {
+    if (!closing) dialog.showErrorBox('未关闭窗口', '请检查设置是否可以保存，再重试。');
+  } finally { explainingClose = false; }
+}
 function show() {
   // A late Dock or second-instance activation must never revive a closed Pi host.
   if (closing) return;
@@ -527,15 +564,16 @@ function show() {
       if (isMainFrame && !isSameDocument) releaseControl();
     });
     win.on('hide',releaseVoice);
+    win.on('hide',refreshPresence);
+    win.on('show',refreshPresence);
     win.on('minimize',releaseVoice);
     win.webContents.on('render-process-gone',releaseVoice);
     win.webContents.on('did-start-navigation',({isMainFrame,isSameDocument})=>{if(isMainFrame&&!isSameDocument)releaseVoice()});
     win.on('close', (e) => {
       releaseVoice();
       if (!closing) {
-        if(companion && liveOwner())companion.outgoing.clearDraft(liveOwner()!);
         e.preventDefault();
-        win?.hide();
+        void closeMain();
       }
     });
     win.on('closed', () => {
@@ -653,12 +691,7 @@ async function act(
     case 'cancelQuit':
       cancelQuit();
       return {};
-    case 'newCapabilitySession':
-      // Do not inherit the active project's folder, unattended follow-up or a custom default mode.
-      return { id: host.create({ capabilitySession: true, title: '创建新能力' }).id };
     case 'new': {
-      const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId);
-      if (agent) settings.model(agent.profileId);
       let path = a.workspace;
       if (a.choose) {
         const result = await dialog.showOpenDialog(win!, {
@@ -670,9 +703,14 @@ async function act(
         projects.add(path);
       } else if (path && !projects.has(path) && !host.catalog.list().some((s) => s.workspace === path))
         throw Error('请在系统窗口中选择工作区');
-      else if (!path && workspace && isAbsolute(workspace)) path = workspace;
+      // Explicit Work creation without an active project means an isolated
+      // temporary chat. The process startup folder only seeds legacy callers.
+      else if (!path && !a.fromWork && workspace && isAbsolute(workspace)) path = workspace;
+      const project = path ? projectAllowed(path) : undefined;
+      const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId, project);
+      if (agent) settings.model(agent.profileId);
       const session = host.create({
-        workspace: path ? projectAllowed(path) : undefined,
+        workspace: project,
         title: typeof a.title === 'string' ? a.title : undefined,
         agent,
         profileId: agent?.profileId,
@@ -815,17 +853,33 @@ async function act(
       }
       if (a.attachments?.some((p) => isAbsolute(p) && !host.selectionCurrent?.(owner,p)))
         throw Error('附件已变化或找不到，请重新选择。');
+      if (a.conversationRefs !== undefined) {
+        const target = host.catalog.get(owner);
+        if (!a.requestId || !Array.isArray(a.conversationRefs) || !a.conversationRefs.length ||
+            a.companionRef || a.materialToken !== undefined || a.taskId || a.matterId || a.supply ||
+            a.fileRef || a.workExecution || a.waitSummary || a.deliveryEdit || target.taskId ||
+            (target.kind === 'assistant' ? owner !== liveOwner() || !a.personalChat : target.kind !== 'chat'))
+          throw Error('请在普通 Work 会话或 Personal 主对话中单独引用会话。');
+        requireReferenceQuestion(a.text);
+      }
       if(a.materialToken!==undefined && (owner!==liveOwner() || a.personalChat!==true || !a.requestId ||
           typeof a.materialToken!=='string'||!a.materialToken||a.companionRef||a.replyTo||a.taskId||a.matterId||
           a.supply||a.fileRef||a.attachments?.length||a.workExecution||a.waitSummary))
         throw Error('请单独在主对话中发送本次资料，先移除其他引用和附件。');
       if(a.companionRef && owner!==liveOwner())throw Error('请从原主对话引用。');
+      if (a.overlayReference !== undefined && (a.conversationRefs || typeof a.overlayReference !== 'string' || !a.overlayReference ||
+          owner !== liveOwner() || !a.personalChat || a.materialToken || a.companionRef || a.taskId || a.matterId ||
+          a.replyTo || a.supply || a.fileRef || a.workExecution || a.waitSummary))
+        throw Error('悬浮窗引用只能在原主对话单独使用，请先移除其他引用。');
       if(owner===liveOwner()){
         const requestId=a.requestId??randomUUID();
-        const input = {...a,requestId};
+        const {overlayReference, ...rest} = a;
+        const selected = overlayReference ? overlay.mainReference(owner,overlayReference) : undefined;
+        const input = {...rest,requestId,...selected?.reference};
         companion.send(owner,requestId,a.text,()=>coordinator.manager.input(input),{
-          ref:a.companionRef,materialToken:a.materialToken,allowPreference:!!a.personalChat&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
+          chip:selected?.context,ref:a.companionRef,materialToken:a.materialToken,allowPreference:!selected&&!a.conversationRefs&&!!a.personalChat&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
         });
+        if (overlayReference) overlay.releaseReference(owner, overlayReference);
       } else coordinator.manager.input(a);
       suggestions.clear(owner);
       return { id: a.id };
@@ -879,7 +933,10 @@ async function act(
       if (requestedWorkspace !== null && typeof requestedWorkspace !== 'string') throw Error('请重新选择项目文件夹。');
       if (a.retainSource !== undefined && a.retainSource !== true) throw Error('无效的项目移动请求。');
       const retainSource = a.retainSource === true;
-      const fromIdentity = directoryIdentity(from);
+      const restoreArchived = a.restoreArchived === true;
+      if (restoreArchived && (retainSource || !requestedWorkspace || !session.archived))
+        throw Error('请重新选择归档会话的恢复位置。');
+      const fromIdentity = restoreArchived ? undefined : directoryIdentity(from);
       let target: string | undefined;
       let temporary = false;
       let targetIdentity: DirectoryIdentity | undefined;
@@ -888,11 +945,13 @@ async function act(
       const validate = () => {
         const current = host.catalog.get(id);
         if (retainSource) assertTransferPair(current, requestedWorkspace, host.catalog.sessions.values(), root);
-        if (current.workspace !== from || !sameDirectory(from, fromIdentity))
+        if (restoreArchived && (current !== session || archivedProjectAvailable(from)))
+          throw Error('会话或原项目已变化，请重新核对恢复位置。');
+        if (current.workspace !== from || (fromIdentity && !sameDirectory(from, fromIdentity)))
           throw Error('会话项目已变化，请刷新后重试');
         if (
           current.kind !== 'chat' ||
-          current.archived ||
+          !!current.archived !== restoreArchived ||
           current.taskId ||
           current.takeover ||
           current.managed ||
@@ -956,6 +1015,7 @@ async function act(
           workspace: destination,
           temporary,
           ...(retainSource && { retainSource: true as const }),
+          ...(restoreArchived && { restoreArchived: true as const }),
         }, validate);
         draftAttachments.forget(id);
         host.curation?.forget(id);
@@ -1070,7 +1130,14 @@ async function act(
           filters: [{ name: 'Skill', extensions: ['md'] }],
         });
         if (result.canceled || !result.filePaths.length) return {};
-        a = { ...a, value: result.filePaths[0] };
+        const skill = settings.selectedSkill(result.filePaths[0]);
+        const review = await dialog.showMessageBox(win!, {
+          type: 'question', title: '确认安装技能', message: skill.name,
+          detail: skill.description + '\n\n请仅安装可信的本地技能包。安装后可在 Work 中使用，不授予额外权限。',
+          buttons: ['取消', '确认安装'], defaultId: 0, cancelId: 0,
+        });
+        if (review.response !== 1) return {};
+        a = { ...a, value: result.filePaths[0], expectedHash: skill.sha256 };
       }
       if (
         a.type === 'settings' &&
@@ -1080,9 +1147,14 @@ async function act(
         coordinator.assertAssistantCanDisable();
       if (a.type === 'model' && !['listModels', 'testDraft', 'test'].includes(a.op))
         coordinator.manager.mac.freefall.end();
+      if (a.type === 'settings' && a.patch.desktop?.compressionProfileId) {
+        const owner = liveOwner();
+        if (!owner || !companion.allows(host.catalog.get(owner), a.patch.desktop.compressionProfileId, ['chat']))
+          throw Error('请先核对压缩模型的「对话与附件」授权。');
+      }
       const result = await settings.act(a);
       if (a.type === 'resource' && (a.op === 'testMcp' || a.op === 'previewMcp')) return result;
-      if (a.type === 'resource') coordinator.pruneAssistantPlugins();
+      if (a.type === 'resource' && a.op !== 'toggleSkill') coordinator.pruneAssistantPlugins();
       if (a.type === 'settings' && a.patch.desktop) {
         const patch = a.patch.desktop;
         if (patch.autoResumeQuota === false) coordinator.quota.disable();
@@ -1093,7 +1165,7 @@ async function act(
           invalidateProjectFollowup();
           if (coordinator.manager.id) suggestions.clear(coordinator.manager.id);
         }
-        if (Object.hasOwn(patch, 'questionMode')) host.questionPreferencesChanged();
+        if ('questionMode' in patch || 'questionWaitSeconds' in patch) host.questionPreferencesChanged();
         if ('nextSentence' in patch || 'nextStepCard' in patch) suggestions.clear();
       }
       if (a.type === 'model' && ['listModels', 'testDraft'].includes(a.op)) return result;
@@ -1110,6 +1182,8 @@ async function act(
         a.type !== 'settings' ||
         a.patch.personalization !== undefined ||
         'compressionProfileId' in desktop ||
+        'compactionThreshold' in desktop ||
+        'earlyAutoCompaction' in desktop ||
         'teamEnabled' in desktop ||
         'childDepth' in desktop ||
         'generativeUI' in desktop;
@@ -1146,6 +1220,7 @@ function register() {
     // A finished worker may be waiting for permission to report its result.
     // Only wake the coordinator. It rechecks current permissions and run IDs.
     const command = request.command;
+    if (command.op === 'model' && coordinator.manager.id) suggestions.clear(coordinator.manager.id);
     if (command.op === 'model' && !closing && !quitWait && !screenLocked && !suspended &&
         response.owner === liveOwner() && response.profiles.some(p =>
           p.id === response.mainProfileId && p.identity === command.identity &&
@@ -1155,6 +1230,12 @@ function register() {
   });
   ipcMain.handle('pi:companionWindow',(e,raw)=>overlay.command(e,raw));
   ipcMain.handle('pi:companionWindowVoice',(e,raw)=>overlay.voiceCommand(e,raw));
+  ipcMain.handle('pi:companionWindowDictate',(e,raw)=>overlay.dictate(e,raw));
+  on('acceptOverlayDraft',(owner:string,ticket:string)=>{
+    if (!win?.isFocused() || screenLocked || privateOperation()) throw Error('请回到主窗口后重试。');
+    overlay.acceptDraft(owner, ticket);
+  });
+  on('removeOverlayReference',(owner:string,id:string)=>overlay.releaseReference(owner,id));
   on('chatWindows', async (a:{ownerId:string;channel:'feishuWindow'|'wechat'})=>{
     const valid=()=>!closing && win && !win.isDestroyed() && a?.ownerId && a.ownerId===coordinator.manager.id
       && coordinator.assistantEnabled && coordinator.manager.mac.canReadChat(a.ownerId);
@@ -1197,15 +1278,21 @@ function register() {
       throw Error('请先结束已有语音输入。');
     return calls.command(a);
   });
+  on('workDictation', (a: import('./doro-mac-types').VoiceAction, workspace: string) => {
+    if (a.action !== 'start') return doroVoice.change(a, () => false);
+    const current = () => audioVisible() && win?.isFocused() && !privateOperation() && !overlay.isVoiceActive && !calls.active &&
+      !workCalls.active && !switching.has(a.ownerId) && !desktop.busy(a.ownerId) &&
+      !coordinator.schedule.describe('chat:'+a.ownerId)?.activeRun && !coordinator.agents.childIds().has(a.ownerId)
+      ? workVoiceBinding(host, a.ownerId, workspace)?.identity : undefined;
+    const identity = current();
+    if (!identity) throw Error('请先回到当前工作会话，结束其他语音输入。');
+    return doroVoice.change(a, () => current() === identity);
+  });
   on('doroVoice', (a: import('./doro-mac-types').VoiceAction) =>
     calls.active || workCalls.active || overlay?.isVoiceActive ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
       a,
       () =>
-        !closing &&
-        !!win &&
-        !win.isDestroyed() &&
-        win.isVisible() &&
-        !win.isMinimized() &&
+        audioVisible() && !!win?.isFocused() && !privateOperation() &&
         coordinator.manager.id === a.ownerId &&
         coordinator.assistantEnabled,
     ),
@@ -1498,6 +1585,16 @@ function register() {
       host.notify();
     return result;
   });
+  const workSkills = new WorkSkillService(host, settings, id => {
+    if (closing || quitWait || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
+    userSession(id);
+  });
+  on('workSkill', async (arg: import('./work-skill').WorkSkillRequest) => {
+    if (closing || quitWait || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
+    const result = await workSkills.handle(arg);
+    if (result.status === 'saved') coordinator.pruneAssistantPlugins();
+    return result;
+  });
   on('inspectCapability', (id: string) => host.capabilities.inspect(id));
   on('runCapability', (arg: unknown) => host.capabilities.run(arg));
   on('manageCapability', (arg: unknown) => {
@@ -1510,7 +1607,7 @@ function register() {
     if (closing) throw Error('应用正在退出');
     if (!host.curation) throw Error('本地记忆暂不可用');
     return host.curation.act(action).then(result=>{
-      if(action.op!=='list'&&action.op!=='sources') {
+      if(action.op!=='list'&&action.op!=='sources'&&action.op!=='previewForbid') {
         const owner=liveOwner();
         if(owner && ['forbid','forbidNote','allow'].includes(action.op))companion.scrub(owner);
         else companion.invalidate();
@@ -1528,9 +1625,10 @@ function register() {
     return personalPauseSnapshot(visible, coordinator.manager);
   });
   on('suggestions', (id: string, reply: string) => {
-    if (!win?.isVisible() || win.isMinimized()) return;
-    coordinator.assertSessionEnabled(host.catalog.get(id));
-    if(id===coordinator.manager.id)return;
+    if (closing || quitWait || suspended || screenLocked || !win?.isVisible() || win.isMinimized()) return;
+    const session = host.catalog.get(id);
+    coordinator.assertSessionEnabled(session);
+    if (session.kind === 'assistant' && id !== liveOwner()) return;
     return suggestions.get(id, reply);
   });
   on('dismissSuggestions', (id: string, reply: string) => suggestions.clear(id, reply));
@@ -1630,10 +1728,24 @@ function register() {
     return userSession(id);
   }
   on('readDraft', (id: string, opId?: string, link?: unknown) => host.readDraft(draftSession(id,link),opId));
-  on('restoreDraft', (id: string, request: import('./shared').DraftRestoreRequest, link?: unknown) =>
-    host.restoreDraft(draftSession(id,link),request));
+  on('restoreDraft', async (id: string, request: import('./shared').DraftRestoreRequest, link?: unknown) => {
+    if (request?.withdraw === true) await host.withdrawQueuedDraft(draftSession(id,link),request);
+    // Re-check access after the native queue acknowledgement.
+    return host.restoreDraft(draftSession(id,link),request);
+  });
   on('saveDraft', (id: string, input: import('./shared').DraftSave, link?: unknown) =>
     host.saveDraft(draftSession(id,link),input));
+  const references = new ConversationSources(host, {
+    personal: target => companion.workReferenceScope(target),
+    visible: id => {
+      try { return !coordinator.agents.childIds().has(id) && userSession(id, 'search') === id; }
+      catch { return false; }
+    },
+  });
+  host.conversationContext = (id, refs) => references.resolve(id, refs);
+  on('conversationSources', (id: string) => references.list(userSession(id)));
+  on('conversationPreview', (id: string, ref: import('./conversation-reference').ConversationRef) =>
+    references.preview(userSession(id), ref));
   on('view', (id: string, workExecution?: unknown) => {
     if (workExecution !== undefined) personalBoard.assertWorkExecution(id, workExecution);
     const raw = host.view(userSession(id));
@@ -1698,10 +1810,10 @@ function register() {
     for (const path of chosen) projects.add(path);
     return chosen;
   });
-  on('pickHandoffProject', async () => {
+  on('pickHandoffProject', async (purpose?: 'restore') => {
     const result = await dialog.showOpenDialog(win!, {
       properties: ['openDirectory'],
-      title: '选择交接项目',
+      title: purpose === 'restore' ? '选择归档会话的恢复位置' : '选择交接项目',
       buttonLabel: '使用此项目',
     });
     if (result.canceled || !result.filePaths[0]) return undefined;
@@ -1747,18 +1859,36 @@ function register() {
     const s = host.catalog.get(userSession(id));
     return new WorkspaceFiles((s.kind === 'assistant' && s.delegationRoot) || s.workspace);
   };
-  registerCaptures(on, captures, draftAttachments, () => win!, host, userSession, project, id=>overlay.draftFiles(id));
+  registerCaptures(on, captures, draftAttachments, host, userSession, project, id=>overlay.draftFiles(id));
+  const previewCache = new PreviewCache(session.defaultSession);
   let scan: ReturnType<typeof scanStorage> | undefined;
+  on('clearPreviewCache', async (expected: number) => {
+    if (closing || scan) throw Error('请等待统计完成后再清理。');
+    await previewCache.clear(expected);
+  });
   on(
     'storage',
     () =>
-      (scan ??= scanStorage(root).finally(() => {
+      (scan ??= scanStorage(root).then(async report => {
+        report.previewBytes = await previewCache.measure().catch(() => undefined);
+        return report;
+      }).finally(() => {
         scan = undefined;
       })),
   );
   on('openStorageFolder', async () => {
     const error = await shell.openPath(root);
     if (error) throw Error('无法打开存储文件夹。');
+  });
+  on('archivedUnavailable', () => {
+    const missing: string[] = [];
+    const available = new Map<string, boolean>();
+    for (const s of desktopSnapshot(coordinator.snapshot(), canReadAssignment).sessions) {
+      if (!s.archived || s.kind !== 'chat' || s.taskId) continue;
+      if (!available.has(s.workspace)) available.set(s.workspace, archivedProjectAvailable(s.workspace));
+      if (!available.get(s.workspace)) missing.push(s.id);
+    }
+    return missing;
   });
   on('storageArchive', async (id: string) => {
     const state = coordinator.snapshot();
@@ -1861,6 +1991,14 @@ function register() {
     checkFile(path);
     const { content, hash } = project(id).readText(path);
     return { path, text: content, hash };
+  });
+  on('workPdfPage', (id: string, request: import('./shared').WorkPdfRequest) => {
+    checkFile(request?.path);
+    return readWorkPdfPage(request, () => {
+      if (switching.has(id) || host.catalog.get(userSession(id)).kind !== 'chat')
+        throw Error('请从当前 Work 会话重新打开 PDF。');
+      return project(id);
+    }, () => host.view(userSession(id)).messages);
   });
   on('documentPreview', (id: string, path: string) => {
     checkFile(path);
@@ -2067,7 +2205,11 @@ async function setup() {
             .then(()=>refreshPresence()).catch(()=>openFromMenu('settings'));
         },
         settings: () => openFromMenu('settings'),
-        quit: () => app.quit(),
+        keepAlive: keepAlive => {
+          if (!closing && !screenLocked) void settings.act({ type:'settings',patch:{desktop:{keepAlive}} })
+            .then(refreshPresence).catch(()=>openFromMenu('settings'));
+        },
+        quit: () => { void closeMain(true); },
       });
     refreshPresence();
     app.on('activate', show);

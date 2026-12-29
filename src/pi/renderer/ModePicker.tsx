@@ -14,8 +14,7 @@ import type { AgentMode } from '../mode-types';
 import './mode-picker.css';
 import './agent-overview.css';
 
-/* 内置只保留三项：标准 / PTC（默认）/ 创造。 */
-const BUILTIN_IDS = ['standard', 'ptc', 'create'] as const;
+const BUILTIN_IDS = ['standard', 'ptc'] as const;
 type BuiltinId = (typeof BUILTIN_IDS)[number];
 
 /* 旧会话沿用的模式 id：能力等同标准模式，但权限受限。 */
@@ -30,10 +29,7 @@ const BUILTIN_USAGE: Record<BuiltinId, string[]> = {
     '统计 logs 目录最近七天的错误行，按类型分组并给出表格。',
     '把这份 CSV 按月份汇总，并把结果写成文件。',
   ],
-  create: ['做一个把会议纪要整理成待办清单的能力。', '把刚才那个能力改成先给表格，再写结论。'],
 };
-
-const CREATE_EXAMPLE = '做一个报价计算器，输入数量和单价后显示总价';
 
 const LIMITED_NAME = '标准模式 · 受限';
 const LIMITED_NOTE = '此会话沿用创建时的原有权限，部分新能力受限。主动切换到其他模式后取消限制。';
@@ -48,7 +44,7 @@ function isLegacy(id: string): boolean {
 
 /* 自定义能力：既不是内置，也不是已下线项或旧会话项。 */
 function customModes(modes: AgentMode[]): AgentMode[] {
-  return modes.filter((mode) => !isBuiltin(mode.id) && !isLegacy(mode.id));
+  return modes.filter((mode) => mode.id !== 'create' && !isBuiltin(mode.id) && !isLegacy(mode.id));
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -92,13 +88,6 @@ function ModeIcon({ id }: { id: string }) {
         <Glyph>
           <rect x="2" y="3" width="12" height="10" rx="2" />
           <path d="M5 6.4 7 8 5 9.6M8.8 10h2.4" />
-        </Glyph>
-      );
-    case 'create':
-      return (
-        <Glyph>
-          <rect x="2.4" y="2.4" width="11.2" height="11.2" rx="3" />
-          <path d="M8 5.7v4.6M5.7 8h4.6" />
         </Glyph>
       );
     default:
@@ -535,7 +524,7 @@ export function ModeSettings({ modes, defaultId, onDefault, onRemove }: ModeSett
         <>
           <div className="mp-head">
             <h3>自定义能力</h3>
-            <p>由创造模式创建，可随时删除。</p>
+            <p>选择已保存的工作流预设。</p>
           </div>
           <ul className="mp-customs">
             {customs.map((mode) => (
@@ -631,21 +620,6 @@ export function ModeActions({ mode, onPick, sessionId }: ModeActionsProps) {
             {action.label}
           </button>
         ))}
-      </div>
-    );
-  }
-  if (mode.id === 'create') {
-    return (
-      <div className="mp-actions" role="group" aria-label="创建示例">
-        <button
-          type="button"
-          className="mp-action is-example"
-          aria-label={`创建示例：${CREATE_EXAMPLE}`}
-          onClick={() => onPick(CREATE_EXAMPLE)}
-        >
-          <ModeIcon id="create" />
-          {`示例：${CREATE_EXAMPLE}`}
-        </button>
       </div>
     );
   }

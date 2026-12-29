@@ -14,7 +14,8 @@ export function workRoute(deck: Deck, owner: string, hasChanges: boolean) {
   const usable = (t: WorkspaceTab) => t.type !== 'work' ||
     (!!t.selection?.tab && !['delivery', 'activity'].includes(t.selection.tab) &&
       (t.selection.tab !== 'changes' || t.sessionId !== owner || hasChanges));
-  if (usable(active)) return active;
+  // An explicit click on the fixed Changes tool must reach its empty state too.
+  if (active.selection?.tab === 'changes' || usable(active)) return active;
   for (let i = deck.history.length - 1; i >= 0; i--) {
     const candidate = deck.tabs.find(t => t.id === deck.history[i]);
     if (candidate && usable(candidate)) return candidate;
@@ -23,7 +24,7 @@ export function workRoute(deck: Deck, owner: string, hasChanges: boolean) {
 }
 
 export function contentForWork(args: {
-  view: View; deck: Deck; current: WorkspaceTab;
+  view: View; deck: Deck; current: WorkspaceTab; titles?: ReadonlyMap<string,string>;
   memory: (id:string) => ReadingState | undefined;
   terminal: 'open' | 'hidden' | 'closed';
   showTerminal: () => void;
@@ -36,6 +37,7 @@ export function contentForWork(args: {
     if (items.some(t => t.id === item.id)) return;
     items.push({
       id:item.id, kind, title,
+      path:item.selection?.path ?? item.selection?.previewPath,
       selected:terminal !== 'open' && current.id === item.id,
       onSelect:()=>visit(item),
       onClose:closable ? ()=>close(item.id) : undefined,
@@ -49,7 +51,7 @@ export function contentForWork(args: {
   const fileName = (path?:string) => path?.split('/').pop();
   for (const t of tabs) {
     if (t.type !== 'work') {
-      add(t,'side');
+      add(t,'side',args.titles?.get(t.sessionId));
       continue;
     }
     const s = t.selection;
@@ -67,6 +69,9 @@ export function contentForWork(args: {
       case 'files':
         if (s.path) add(t,'files',fileName(s.path));
         else if (m?.directoryHasFiles) add(t,'files',undefined,false);
+        break;
+      case 'table':
+        if (s.messageId && s.tableKey) add(t,'files','对话表格');
         break;
       case 'plan':
         if (s.messageId) add(t,'files','计划.md');

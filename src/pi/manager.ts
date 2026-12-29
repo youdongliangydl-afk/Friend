@@ -1,3 +1,4 @@
+import { referenceQuestion } from './conversation-reference';
 import { bindPersonalHome } from './personal-home';
 import { ordinaryLineage, requestedPermissions, handoffOptions, handoffToolAllowed, type HandoffPermission } from './adoption';
 import { desktopIntent, voiceDesktopTools } from './freefall';
@@ -2893,7 +2894,7 @@ export class Manager implements HostExtension {
     if (a.companionRef !== undefined && (a.id !== this.id || a.personalChat !== true || !a.requestId ||
         a.taskId !== undefined || a.matterId !== undefined || a.fileRef !== undefined))
       throw Error('请在主对话中重新选择事项引用。');
-    if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.companionRef && !a.materialToken && !a.attachments?.length &&
+    if (a.id === this.managerId && a.personalChat && !a.replyTo && !a.companionRef && !a.materialToken && !a.conversationRefs && !a.attachments?.length &&
         this.mac.takeOverFreefall(a.id, a.text)) return;
     this.submitInput(a);
   }
@@ -3168,7 +3169,7 @@ export class Manager implements HostExtension {
       if (s.id !== this.managerId) throw Error('上一个助理已失效');
       // A one-turn selection supplies its exact rows through transientContext.
       // Don't add unrelated project history, pending replies or desktop intent.
-      const apps = !a.materialToken && this.host.companionModelAllowed(s, s.profileId, ['apps']);
+      const apps = !a.materialToken && !a.conversationRefs && this.host.companionModelAllowed(s, s.profileId, ['apps']);
       if (!apps && (a.taskId || a.matterId || creationDispatch || projectChoice || panelReplies?.length))
         throw Error(companionModelError(['apps']));
       if (a.taskId && a.matterId) throw Error('请选择一项任务或整个事项。');
@@ -3235,8 +3236,8 @@ export class Manager implements HostExtension {
         requestId,
         inputDigest: projectInputDigest(a.text),
         ...(a.personalChat === true && {conversation:true as const,referenceMatterId:selected?.matterId ?? matter?.matterId}),
-        ...(a.personalChat === true && (a.materialToken || a.companionRef || a.attachments?.length || a.replyTo) &&
-          this.materialQuestion(a.text) && {referenceInquiry:true as const}),
+        ...(a.personalChat === true && (a.conversationRefs || a.materialToken || a.companionRef || a.attachments?.length || a.replyTo) &&
+          this.materialQuestion(a.conversationRefs ? referenceQuestion(a.text) : a.text) && {referenceInquiry:true as const}),
         ...(voiceTurnId(requestId) && {voice:true as const, voiceClosing}),
         status: 'ready',
         target: targets.length === 1 ? targets[0] : selection.selected?.path,
@@ -3317,7 +3318,8 @@ export class Manager implements HostExtension {
           totalTasks: matter.tasks.length,
         },
         availableModels: this.availableModels(),
-        availableAgents: delegationProfiles(this.host.config.get()),
+        availableAgents: delegationProfiles(this.host.config.get(),
+          project.selected?.path ?? (scope?.projects === undefined ? project.defaultPath : scope.projects[0])),
         ...this.assignmentModelContext(s),
         projectForNewTasks:
           project.selected?.path ?? (scope?.projects === undefined ? project.defaultPath : scope.projects[0]) ??
@@ -4027,12 +4029,12 @@ export class Manager implements HostExtension {
     const usesDefault =
       owner.assignmentFollowsDefault &&
       args.profileId === undefined &&
-      !delegationProfiles(settings).find((a) => a.id === args.agentId)?.profileId;
+      !delegationProfiles(settings, workspace).find((a) => a.id === args.agentId)?.profileId;
     if (usesDefault) {
       const error = this.defaultAssignmentModelError(defaultProfile);
       if (error) throw Error(error);
     }
-    const agent = delegationProfile(settings, args, fallback);
+    const agent = delegationProfile(settings, args, fallback, workspace);
     const profileId =
       agent?.profileId ?? (args.profileId === undefined ? fallback : text(args.profileId, 160));
     const modelBinding =

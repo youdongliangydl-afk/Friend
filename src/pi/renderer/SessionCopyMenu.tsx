@@ -31,7 +31,7 @@ export function SessionCopyMenu({
 
   const items: readonly { kind: CopyKind; label: string; shortcut: string }[] = [
     { kind: 'workspace', label: '复制工作目录', shortcut: shortcutLabel('copyPath', prefs) },
-    { kind: 'id', label: '复制会话 ID', shortcut: shortcutLabel('copyId', prefs) },
+    { kind: 'id', label: '复制会话链接', shortcut: shortcutLabel('copyId', prefs) },
     { kind: 'export', label: '导出会话为 Markdown…', shortcut: '' },
   ];
 

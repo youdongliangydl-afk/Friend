@@ -1,37 +1,68 @@
-.pi-capability-sources {
-  background: var(--pi-surface);
+.ws-library, .ws-card, .ws-note {
   color: var(--pi-ink);
-  padding: 0 18px;
-  border-radius: 15px;
-  container: capability-sources / inline-size;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
-.pi-capability-sources > div {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  gap: 10px 14px;
-  align-items: center;
-  padding-block: 20px;
-}
-.pi-capability-sources > div + div { border-top: 1px solid var(--pi-line) }
-.pi-capability-sources strong { font-size: 14px }
-.pi-capability-sources p {
-  font-size: 13px;
-  color: var(--pi-secondary);
-  margin: 5px 0 0;
-  line-height: 1.6;
-}
-.pi-capability-sources .pi-button {
-  min-width: 128px;
-  font-size: 13px;
-  padding: 8px 12px;
-  border-radius: 8px;
+dialog.ws-library {
   background: var(--pi-paper);
+  width: min(590px, 94vw);
+  max-height: 86vh;
+  overflow: hidden;
+  padding: 0;
+  box-shadow: 0 18px 84px #0824462c, 0 2px 14px #122d4b0d;
+  border: 1px solid var(--pi-line);
+  border-radius: 20px;
 }
-.pi-capability-sources .pi-button:focus-visible {
-  outline: 2px solid var(--pi-brand);
-  outline-offset: 2px;
+dialog.ws-library[open] { display: flex; flex-direction: column; }
+dialog.ws-library::backdrop { background: #0c20342e; }
+.ws-library header, .ws-library .ws-row, .ws-query, .ws-actions,
+.pi-capability-sources, .ws-card header, .ws-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
-@container capability-sources (width < 440px) {
-  .pi-capability-sources > div { grid-template-columns: 22px minmax(0, 1fr) }
-  .pi-capability-sources .pi-button { grid-column: 2; justify-self: start; min-width: 0 }
+.ws-library header { padding: 20px 22px 12px 26px; justify-content: space-between; }
+.ws-library h2 { font-weight: 600; font-size: 20px; margin: 0; }
+.ws-library .ws-body { overflow: auto; min-height: 0; }
+dialog.ws-library .ws-body { padding: 3px 26px 22px; }
+section.ws-library .ws-body { max-height: 52vh; }
+.ws-library footer { padding: 15px 0; border-top: 1px solid var(--pi-line); }
+dialog.ws-library footer { padding-inline: 26px; }
+.ws-library :is(footer, .ws-note), .ws-query, .ws-note, .ws-row:hover {
+  background: color-mix(in srgb, var(--pi-ink) 4%, transparent);
 }
+.ws-query { padding: 10px 14px; border-radius: 11px; color: var(--pi-muted); margin: 3px 0 14px; }
+.ws-query:focus-within { outline: 1px solid var(--pi-brand); }
+.ws-library .ws-query input { background: none; flex: 1; min-width: 0; color: var(--pi-ink); font-size: 15px;
+  outline: none; padding: 0; line-height: 24px; border: 0; box-shadow: none; }
+.ws-library h3, .ws-card h3 { font-size: 13px; font-weight: 500; color: var(--pi-secondary); margin: 11px 0 4px; }
+.ws-row { padding: 14px 12px; border-radius: 11px; }
+.ws-row .ws-mark { color: var(--pi-brand); background: color-mix(in srgb, var(--pi-brand) 9%, transparent);
+  display: grid; place-items: center; width: 35px; height: 35px; border-radius: 10px; flex-shrink: 0; }
+.ws-row .ws-name, .ws-link { text-align: left; line-height: 1.55; border: none; background: none; padding: 0; }
+.ws-row .ws-name { min-width: 0; flex: 1; font-size: 15px; font-weight: 500; color: inherit; overflow-wrap: anywhere; }
+.ws-row .ws-name:hover, .ws-link { color: var(--pi-brand); }
+.ws-link { font-size: 13px; }
+.ws-library small, .ws-card small { display: block; font-size: 12.5px; color: var(--pi-secondary); font-weight: 400; margin-top: 3px; }
+.ws-row .ws-switch { display: grid; align-items: center; width: 34px; height: 20px; padding: 0 3px;
+  border: 0; border-radius: 30px; flex-shrink: 0; background: color-mix(in srgb, var(--pi-muted) 40%, var(--pi-paper)); }
+.ws-switch i { width: 15px; height: 15px; background: white; border-radius: 50%; box-shadow: 0 1px 3px #0e203425; }
+.ws-row .ws-switch[aria-checked=true] { background: var(--pi-brand); }
+.ws-switch[aria-checked=true] i { justify-self: end; }
+.ws-actions, .pi-capability-sources, .ws-note { flex-wrap: wrap; }
+.ws-actions > :first-child, .pi-capability-sources > :first-child { margin-right: auto; }
+.ws-note { margin: 12px 0; padding: 13px 16px; border-radius: 10px; color: var(--pi-secondary); }
+.ws-note > span { flex: 1 1 160px; }
+.ws-card { border-radius: 15px; border: 1px solid var(--pi-line); padding: 19px 21px; margin: 16px 0 10px;
+  background: var(--pi-surface); overflow: hidden; }
+.ws-card header { font-size: 16px; justify-content: space-between; }
+.ws-card header span { font-size: 12px; color: var(--pi-brand); border-radius: 7px; padding: 3px 8px;
+  background: color-mix(in srgb, var(--pi-brand) 9%, transparent); flex-shrink: 0; }
+.ws-card textarea { display: block; background: var(--pi-paper); color: var(--pi-ink); font: inherit;
+  border: 1px solid var(--pi-line); border-radius: 8px; padding: 9px; width: 100%; resize: vertical; }
+.ws-card pre, .ws-library pre { white-space: pre-wrap; width: 100%; font: inherit; margin: 4px 0 12px;
+  overflow-wrap: anywhere; overflow: auto; max-height: 240px; }
+.ws-card footer { margin-top: 14px; }

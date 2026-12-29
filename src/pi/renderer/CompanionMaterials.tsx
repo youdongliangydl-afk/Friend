@@ -7,6 +7,7 @@ import { errorText } from './personal-bridge';
 import './CompanionMaterials.css';
 
 type Props = {
+  onClose?: () => void;
   view: CompanionView;
   run: CompanionRun;
   selection?: MaterialSelection;
@@ -49,10 +50,10 @@ export function CompanionMaterials(props: Props) {
       <button type="button" className="companion-button is-plain" onClick={() => onSelect()}>移除本次资料</button>
     </div>;
   }
-  if (scope !== key) return <button type="button" className="companion-button is-plain companion-materials"
+  if (!props.onClose && scope !== key) return <button type="button" className="companion-button is-plain companion-materials"
     onClick={() => setScope(key)}><Icon name="folder" size={16} />本次资料</button>;
   return <Picker key={key} {...props} model={identity} modelLabel={current?.label}
-    allowed={allowed} close={() => setScope(undefined)} />;
+    allowed={allowed} close={props.onClose ?? (() => setScope(undefined))} />;
 }
 
 function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, allowed, close }: Props & {
@@ -148,7 +149,9 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
             <label>
               <input type="checkbox" disabled={pending || (!ids.includes(item.id) && ids.length >= 8)}
                 checked={ids.includes(item.id)} onChange={() => setIds(toggle(ids, item.id))} />
-              <span>{sourceLabels[item.kind]} · {item.title}<small>{item.summary}</small></span>
+              <span>{sourceLabels[item.kind]} · {item.title}
+                  {item.workExcerpt && ' · 用户摘录'}
+                  <small>{item.summary}</small></span>
             </label>
             {item.canExcerpt && <button type="button" className="companion-button is-link"
               aria-label={'预览会话摘录 ' + item.title} disabled={pending}

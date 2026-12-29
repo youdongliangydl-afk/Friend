@@ -119,8 +119,9 @@ export async function readCompanionLark(
   cli: CompanionLarkCli,
   signal: AbortSignal,
   check: CheckSource,
-  onIssue?: (message: string) => void,
+  onIssue?: (message: string, failed: number[]) => void,
   paused: readonly ('document'|'chat')[] = [],
+  watchOnly?: readonly string[],
 ): Promise<SourceSample[]> {
   const verifyAccount = async () => {
     if (await companionLarkAccount(cli, signal, check) !== bound)
@@ -130,8 +131,9 @@ export async function readCompanionLark(
   const samples: SourceSample[] = [];
   const issues = new Set<string>();
   await verifyAccount();
-  for (const target of larkTargets(scope)) {
-    if (paused.includes(target.type)) continue;
+  const failed: number[] = [];
+  for (const [index, target] of larkTargets(scope).entries()) {
+    if (paused.includes(target.type) || (watchOnly && !watchOnly.includes(target.type === 'chat' ? target.id : target.url))) continue;
     check();
     try {
       const sample = target.type === 'chat' ? await readChat(target.id, cli, signal, check)
@@ -139,12 +141,13 @@ export async function readCompanionLark(
       if (sample) samples.push(sample);
     } catch {
       check();
+      failed.push(index);
       issues.add(target.type === 'chat' ? chatDenied : docDenied);
     }
     await verifyAccount();
   }
   check();
   if (issues.size && !samples.length) throw Error([...issues].join(' '));
-  if (issues.size) onIssue?.([...issues].join(' '));
+  if (issues.size) onIssue?.([...issues].join(' '), failed);
   return samples;
 }

@@ -99,6 +99,7 @@ export class PiEngine {
   private readonly usage?: ProviderUsage;
   private readonly delivery?: DeliveryReview;
   private readonly compression?: Init['compression'];
+  private readonly authorizeCompression?: PiEngine['authorizeModel'];
   private readonly sandboxEnabled: boolean;
   private readonly ptcRecovery: boolean;
   private readonly delegatedBatch: boolean;
@@ -157,7 +158,7 @@ export class PiEngine {
   private readonly plans?: WorkPlans;
   private readonly emit: Emit;
   private readonly loopGuard?: AssistantToolLoopGuard;
-  private earlyAutoCompaction: boolean;
+  private compactionThreshold: Init['compactionThreshold'];
 
   private constructor(init: Init, send: Emit) {
     this.sid = init.id;
@@ -171,7 +172,7 @@ export class PiEngine {
     this.supportsImages = init.config.supportsImages !== false;
     this.disabledTools = new Set((init.disabledTools ?? []).filter((name) => typeof name === 'string'));
     this.loopGuard = init.kind === 'assistant' ? new AssistantToolLoopGuard() : undefined;
-    this.earlyAutoCompaction = init.earlyAutoCompaction === true;
+    this.compactionThreshold = init.compactionThreshold;
     if (!['normal', 'plan', 'goal'].includes(this.workMode)) throw new Error('会话模式无效');
     const mode =
       (init.kind === 'chat' ||
@@ -234,6 +235,9 @@ export class PiEngine {
         const contextRequestId = this.companionContextRequestId;
         return signal => this.checkModelData(config, classes, signal, contextRequestId);
       };
+    }
+    if (init.compressionGuard) {
+      this.authorizeCompression = config => signal => this.checkModelData(config, ['chat'], signal);
     }
     if (init.usageReceipts) this.usage = new ProviderUsage(event => this.emit({ type: 'modelUsage', event }));
     if (this.projectInstructions && init.kind === 'chat' && init.advisor) {
@@ -352,8 +356,12 @@ export class PiEngine {
           },
           signal,
         );
-        if (typeof answer !== 'string') throw new ToolFailure('用户已取消回答', 'rejected');
-        return answer;
+        if (typeof answer === 'string') return answer;
+        if (answer && typeof answer === 'object' && 'automaticChoice' in answer &&
+            typeof answer.automaticChoice === 'string' && answer.automaticChoice === recommendedOption &&
+            'message' in answer && typeof answer.message === 'string')
+          return { message: answer.message, automaticChoice: answer.automaticChoice };
+        throw new ToolFailure('用户已取消回答', 'rejected');
       },
     });
     if (this.disabledTools.size) this.tools = this.tools.filter((tool) => !this.disabledTools.has(tool.name));
@@ -515,12 +523,14 @@ export class PiEngine {
       engine.compression,
       engine.sandboxEnabled,
       engine.captureQuota,
-      engine.earlyAutoCompaction,
+      engine.compactionThreshold,
       engine.projectInstructions,
       engine.ptcRecovery,
       engine.usage,
       () => engine.taskContext,
       engine.authorizeModel,
+      engine.authorizeCompression,
+      engine.authorizeReference,
     );
     engine.bind(session);
     const messages = manager
@@ -531,6 +541,7 @@ export class PiEngine {
       inputReceipts: true,
       effectReceipts: init.durableEffects,
       companionModelGuard: init.companionModelGuard,
+      compressionGuard: init.compressionGuard,
       file: manager.getSessionFile()!,
       piSessionId: manager.getSessionId(),
       messages,
@@ -932,6 +943,9 @@ export class PiEngine {
         } else if (answer.outcome)
           reject(new ToolFailure(this.redact(answer.error ?? '审批已失效'), answer.outcome));
         else if (answer.error) reject(new Error(this.redact(answer.error)));
+        else if (event.type === 'request' && event.request.kind === 'question' &&
+            event.request.tool === 'ask_user' && answer.automaticChoice)
+          resolve({ message: answer.value, automaticChoice: answer.automaticChoice });
         else if (event.type === 'request' && event.request.risk === 'plan' &&
             (!answer.confirmedBy || (this.workMode === 'plan' && answer.confirmedBy !== 'user')))
           resolve(false);
@@ -943,6 +957,12 @@ export class PiEngine {
       this.emit(event);
     });
   }
+
+  // Capture the request identity before provider retries. Ordinary Work sends need no IPC.
+  private authorizeReference = (config: Init['config']) => {
+    const id = this.companionContextRequestId;
+    return (signal?: AbortSignal) => id ? this.checkModelData(config, ['chat'], signal, id) : Promise.resolve();
+  };
 
   private async checkModelData(config: Init['config'], classes: DataClass[], signal?: AbortSignal, contextRequestId?: string) {
     const profileId = config.modelProfileId;
@@ -1262,7 +1282,12 @@ export class PiEngine {
     if (!target || !this.queuedIds.has(target.id)) throw Error('该消息已开始处理或不在排队中');
     if (target.inputRevision !== undefined && cmd.inputRevision !== target.inputRevision + 1)
       throw Error('排队消息版本已变化，请刷新后重试');
-    if (!PiEngine.pureQueueText(target)) throw Error('仅可修改纯文字排队消息');
+    if (cmd.withdraw) {
+      if (cmd.op !== 'remove' || !cmd.editId.startsWith('draft:') || !cmd.inputRevision ||
+          target.internal || target.childReport || target.recoveryReview || target.taskOrigin ||
+          target.taskReference || target.personalTurn === 'coordination')
+        throw Error('只能取回本人尚未送达的普通消息。');
+    } else if (!PiEngine.pureQueueText(target)) throw Error('仅可修改纯文字排队消息');
     if (cmd.op === 'edit') {
       if (
         typeof cmd.text !== 'string' ||
@@ -1407,7 +1432,7 @@ export class PiEngine {
     return {
       quotaResetAt: this.quotaResetAt,
       entryId: this.userEntryId,
-      context: this.authorizeModel ? undefined : this.taskContext?.facts,
+      context: this.authorizeModel || this.companionContextRequestId ? undefined : this.taskContext?.facts,
       noTerminal: this.noTerminal,
     };
   }
@@ -1698,7 +1723,7 @@ export class PiEngine {
           piSessionId: copy.getSessionId(),
         });
       } else if (cmd.type === 'model') {
-        if (typeof cmd.earlyAutoCompaction === 'boolean') this.earlyAutoCompaction = cmd.earlyAutoCompaction;
+        if (cmd.compactionThreshold !== undefined) this.compactionThreshold = cmd.compactionThreshold;
         addModelSecrets(this.secrets, cmd.config);
         const replacement = await connectSession(
           manager,
@@ -1713,12 +1738,14 @@ export class PiEngine {
           this.compression,
           this.sandboxEnabled,
           this.captureQuota,
-          this.earlyAutoCompaction,
+          this.compactionThreshold,
           this.projectInstructions,
           this.ptcRecovery,
           this.usage,
           () => this.taskContext,
           this.authorizeModel,
+          this.authorizeCompression,
+          this.authorizeReference,
         );
         this.session.dispose();
         this.supportsImages = cmd.config.supportsImages !== false;

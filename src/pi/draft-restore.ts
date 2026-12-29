@@ -143,17 +143,21 @@ export function saveDraft(owner: DraftOwner, s: StoredSession, input: DraftSave)
   return readDraft(owner, s);
 }
 
+export function validateRestore(input: DraftRestoreRequest) {
+  checkId(input?.opId);
+  checkId(input.requestId);
+  checkRevision(input.queueRevision);
+  checkRevision(input.draftRevision);
+  checkDraft(input.draft);
+}
+
 export function restoreDraft(
   owner: DraftOwner,
   s: StoredSession,
   input: DraftRestoreRequest,
   resumedQuestion: (id: string) => boolean,
 ): DraftSnapshot {
-  checkId(input?.opId);
-  checkId(input.requestId);
-  checkRevision(input.queueRevision);
-  checkRevision(input.draftRevision);
-  checkDraft(input.draft);
+  validateRestore(input);
   const { requestId, opId, queueRevision } = input;
   const catalog = owner.catalog;
   const prior = catalog.db
@@ -201,7 +205,8 @@ export function restoreDraft(
     appendAt: draft.length - item.text.length,
     attachments,
     replyTo: recovered.replyTo ?? existing?.replyTo,
-    missing: (previous?.missing ?? 0) + (existing?.missing ?? 0) + recovered.missing,
+    // Only the user's request survives. Original conversation text was transient.
+    missing: (previous?.missing ?? 0) + (existing?.missing ?? 0) + recovered.missing + (item.conversationReference ? 1 : 0),
   };
   const revision = input.draftRevision + 1;
   const next = { ...s, draft, draftRestore, draftRevision: revision, draftEditId: undefined };

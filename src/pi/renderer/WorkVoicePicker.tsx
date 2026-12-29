@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 
 export function VoiceWave() {
   return (
@@ -22,25 +22,27 @@ function VoiceMic() {
 type Scope = 'conversation' | 'steer';
 
 // Both choices request a confirmation. Neither choice starts capture.
-export function WorkVoicePicker({busy, disabled, open, toggle, choose}: {
+export function WorkVoicePicker({busy, disabled, open, toggle, choose, dictate, dictating}: {
+  dictate?: ReactNode; dictating?: boolean;
   busy:boolean; disabled:boolean; open:boolean; toggle:()=>void; choose:(scope:Scope)=>void;
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
-  const expanded = busy && open && !disabled;
+  const hasMenu = busy || !!dictate;
+  const expanded = hasMenu && open && !disabled;
   return (
     <div className="pi-picker-anchor pi-voice-anchor">
       <button
         type="button"
         className="pi-icon-button wf-voice-start"
-        aria-label={busy ? '语音' : '语音通话'}
-        title={busy ? '持续通话或口述一次调整' : '语音通话'}
-        aria-expanded={busy ? expanded : undefined}
+        aria-label={hasMenu ? '语音输入或持续通话' : '语音通话'}
+        title={busy ? '按住听写、持续通话或口述一次调整' : '语音输入或持续通话'}
+        aria-expanded={hasMenu ? expanded : undefined}
         aria-controls={expanded ? id : undefined}
         disabled={disabled}
-        onClick={()=>busy ? toggle() : choose('conversation')}
+        onClick={()=>hasMenu ? toggle() : choose('conversation')}
         onKeyDown={event=>{
-          if (!busy || event.key!=='ArrowDown') return;
+          if (!hasMenu || event.key!=='ArrowDown') return;
           event.preventDefault();
           if (!expanded) toggle();
           requestAnimationFrame(()=>menu.current?.querySelector('button')?.focus());
@@ -57,21 +59,23 @@ export function WorkVoicePicker({busy, disabled, open, toggle, choose}: {
           onKeyDown={event=>{
             if(event.key!=='ArrowUp' && event.key!=='ArrowDown') return;
             event.preventDefault();
-            const choices=event.currentTarget.querySelectorAll('button');
-            choices[event.target===choices[0]?1:0]?.focus();
+            const choices=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'));
+            const i=choices.indexOf(event.target as HTMLButtonElement);
+            choices[(i+(event.key==='ArrowUp'?-1:1)+choices.length)%choices.length]?.focus();
           }}>
           <div className="pi-picker-title">语音</div>
-          <button type="button" aria-label="持续通话" aria-description="随时提问，切换会话会挂断"
+          {dictate && <>{dictate}<hr/></>}
+          <button type="button" disabled={dictating} aria-label="持续通话" aria-description="随时提问，切换会话会挂断"
             onClick={()=>choose('conversation')}>
             <VoiceWave/>
             <span><strong>持续通话</strong><small>随时提问，切换会话会挂断</small></span>
           </button>
-          <hr/>
-          <button type="button" aria-label="口述一次调整" aria-description="只录一句，确认后才会发送"
+          {busy && <><hr/>
+          <button type="button" disabled={dictating} aria-label="口述一次调整" aria-description="只录一句，确认后才会发送"
             onClick={()=>choose('steer')}>
             <VoiceMic/>
             <span><strong>口述一次调整</strong><small>只录一句，确认后才会发送</small></span>
-          </button>
+          </button></>}
         </div>
       )}
     </div>

@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseSuggestions, suggestionInput } from '../src/pi/suggestions';
+import { SuggestionService } from '../src/pi/suggestion-service';
+import type { PiHost } from '../src/pi/host';
 import type { View } from '../src/pi/shared';
 import { desktopPatch, desktopPrefs } from '../src/pi/preferences';
 
@@ -80,7 +82,11 @@ test('untrusted suggested responses cannot invoke a command or invent options af
   const input = suggestionInput(context(), 'answer', desktopPrefs())!;
   const card = { question: '希望查看哪个范围？', options: ['只看摘要', '查看完整表格'] };
   const sentence = '请列出三项重点。';
-  assert.deepEqual(parseSuggestions(JSON.stringify({ card, sentence }), input), { card, sentence });
+  assert.deepEqual(parseSuggestions(JSON.stringify({ card, sentence }), input), { card });
+  const step = { question: '整理主持手卡', options: ['请根据这份流程表整理手卡。'] };
+  assert.deepEqual(parseSuggestions(JSON.stringify({ card: step }), input), { card: step });
+  assert.deepEqual(parseSuggestions(JSON.stringify({ card: null, sentence }), input), { sentence });
+  assert.deepEqual(parseSuggestions(JSON.stringify({ card: null, sentence: null }), input), {});
   assert.deepEqual(parseSuggestions(JSON.stringify({ card, sentence }), { ...input, sentence: false }), {
     card,
   });
@@ -99,5 +105,54 @@ test('untrusted suggested responses cannot invoke a command or invent options af
     '{"card":{"question":"选择","options":["一",false]}}',
   ]) {
     assert.deepEqual(parseSuggestions(bad, input), {});
+  }
+});
+
+test('suggestions respect Personal model grants and do not dispatch after a preference change', async () => {
+  for (const kind of ['assistant', 'chat'] as const) {
+    const view = context();
+    view.session.kind = kind;
+    view.session.model = 'example';
+    const desktop = desktopPrefs();
+    let allow = kind !== 'assistant';
+    let dispatched = 0;
+    const host = {
+      config: {
+        get: () => ({ desktop, profiles: [{ id: 'p', active: true, model: 'example' }] }),
+        model: () => { dispatched++; throw Error('dispatch'); },
+      },
+      view: () => view,
+      extension: {},
+      catalog: { get: () => view.session },
+      companionAllows: () => allow,
+      companionModelAllowed: () => allow,
+    };
+    const service = new SuggestionService(host as unknown as PiHost);
+    const get = () => service.get(view.session.id, 'answer');
+    if (!allow) {
+      service.settled(view.session);
+      allow = true;
+      assert.equal(await get(), undefined, 'historical chat cannot gain permission retroactively');
+    }
+    service.settled(view.session);
+    allow = false;
+    assert.equal(await get(), undefined);
+    allow = true;
+    service.settled(view.session);
+    desktop.nextStepCard = false;
+    assert.equal(await get(), undefined);
+    desktop.nextSentence = false;
+    service.settled(view.session);
+    assert.equal(await get(), undefined);
+    desktop.nextSentence = true;
+    assert.equal(await get(), undefined);
+    service.settled(view.session);
+    view.hidePersonalActivity = true;
+    assert.equal(await get(), undefined);
+    assert.equal(dispatched, 0);
+    delete view.hidePersonalActivity;
+    service.settled(view.session);
+    await assert.rejects(get(), /dispatch/);
+    assert.equal(dispatched, 1);
   }
 });

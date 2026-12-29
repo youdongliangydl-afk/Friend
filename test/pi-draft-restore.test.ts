@@ -420,3 +420,13 @@ test('A03 lost debounce reply is reconciled before a restore and an expired owne
   assert.equal(shown, 'second');
   assert.equal(catalog.sessions.has(id), false);
 });
+
+test('取回完整会话引用只保留本人的问题，提示重新选择来源', t => {
+  const {host, id, request} = setup(t, {
+    text: '请概括〔会话1〕', conversationReference:true, attachments:[], replyTo: undefined,
+  });
+  const result = host.restoreDraft(id, request);
+  assert.equal(result.missing, 1);
+  assert.equal(result.draft, '未保存内容\n\n请概括〔会话1〕');
+  assert.deepEqual(host.readDraft(id, request.opId), result);
+});

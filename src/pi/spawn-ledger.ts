@@ -183,7 +183,7 @@ export class SpawnLedger {
     const grant = this.host.extension.toolAuthority?.(s);
     if (grant === false || (s.taskId && !s.takeover && !grant)) return invalid();
     return digest([this.profile(s), s.piSessionId, s.file, s.transcriptCwd, grant,
-      delegationProfile(this.host.config.get(), args, s.profileId)]);
+      delegationProfile(this.host.config.get(), args, s.profileId, s.workspace)]);
   }
 
   private original(s: StoredSession, turn: string, call: string, row?: Row) {

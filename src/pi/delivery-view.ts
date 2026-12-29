@@ -1,4 +1,4 @@
-import { deliveryPdfCount, voicePageImage } from './delivery-pdf';
+import { deliveryPdfCount, deliveryPdfPage } from './delivery-pdf';
 import { deliveryTableSummary } from './delivery-table-summary';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
@@ -385,12 +385,14 @@ export async function loadDeliveryView(
           continue;
         }
         const result = await deliveryRows(path, bytes);
-        const preview=(request as {preview?:{version:string;page:number}}).preview;
+        const preview=(request as {preview?:{version:string;page:number;thumbnails?:boolean}}).preview;
         const page=preview?.page;
-        const data=source===binding && preview?.version===version && /\.pdf$/i.test(path) && page &&
+        const raster=source===binding && preview?.version===version && /\.pdf$/i.test(path) && page &&
           Number.isSafeInteger(page) && page>0 && page<=(result.pageCount??0) && valid()
-          ? await voicePageImage(bytes,page).catch(()=>undefined) : undefined;
-        append({ ...base, ...result, sha256: sha(bytes),...(data&&page&&{pageImage:{page,data}}) });
+          ? await deliveryPdfPage(bytes, page, preview.thumbnails === true).catch(()=>undefined) : undefined;
+        append({ ...base, ...result, sha256: sha(bytes),
+          ...(raster && { pageImage: { page: raster.page, data: raster.data } }),
+          ...(raster?.thumbnails && { thumbnails: raster.thumbnails }) });
       } catch {
         append({ ...base, rows: [], complete: false, reason: '该版本没有可验证的预览，请查看原始记录。' });
       }

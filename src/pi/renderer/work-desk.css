@@ -1,0 +1,240 @@
+/* Two independent rows. A long filename can shrink or scroll only in the second row. */
+.pi-app[data-workspace-mode='work'] .pi-content[data-work-studio] {
+  .pi-right-panel {
+    background: var(--pi-paper);
+    container: frienddesk / inline-size;
+  }
+  .studio-head {
+    display: grid;
+    height: auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 60px auto;
+    padding: 0 15px 0 21px;
+    gap: 0 5px;
+  }
+  .studio-tools {
+    display: flex;
+    align-items: stretch;
+    gap: 12px;
+    height: 100%;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .studio-tools button {
+    position: relative;
+    flex: none;
+    color: var(--pi-secondary);
+    background: transparent;
+    font-size: 14px;
+    font-weight: 500;
+    padding: 0 5px;
+    border: 0;
+    white-space: nowrap;
+  }
+  .studio-tools button:hover, .studio-tools button[aria-pressed=true] { color: var(--pi-brand); }
+  .studio-tools button[aria-pressed=true] {
+    font-weight: 600;
+    &::after {
+      content: '';
+      position: absolute;
+      inset: auto 4px 4px;
+      height: 2px;
+      border-radius: 4px;
+      background: currentColor;
+    }
+  }
+  .studio-actions {
+    grid-area: 1 / 2;
+    & > .pi-icon-button {
+      position: static;
+      color: var(--pi-secondary);
+      background: transparent;
+      font-size: 21px;
+      font-weight: 400;
+    }
+  }
+  .studio-head .work-content-dock {
+    grid-area: 2 / 1 / auto / -1;
+    min-height: 0;
+    height: 50px;
+    padding: 5px 0 13px;
+    gap: 7px;
+    & > .work-content-strip { padding: 1px 2px; gap: 7px; }
+    & > .pi-icon-button, & > .work-menu-trigger { flex: none; font-size: 12px; }
+  }
+  .work-content-tab {
+    color: var(--pi-secondary);
+    background: var(--pi-surface);
+    max-width: min(174px, 100%);
+    & > [data-work-tool] {
+      min-height: 30px;
+      padding-block: 3px;
+      font-size: 12px;
+    }
+    &[data-current] { background: var(--work-tint, var(--pi-accent)); color: var(--pi-brand); }
+    &:not([data-moving]) > [data-tab-close] { opacity: 1; pointer-events: auto; }
+  }
+  .work-content-dock .work-popup {
+    & input { width: 100%; margin-bottom: 6px; }
+    & button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+    & button[aria-pressed=true] { background: var(--pi-accent); color: var(--pi-brand); }
+  }
+  .pi-workbench {
+    border: none;
+    flex: 1 1 0;
+    background: color-mix(in srgb, var(--pi-surface) 73%, var(--pi-paper));
+  }
+  .pi-workbench .pwb-body { padding: 21px 20px; }
+  .pwb-document .file-reading, .pwb-document .file-source {
+    background: var(--pi-paper);
+    border-radius: 13px;
+    border: 1px solid var(--pi-line);
+    box-shadow: 0 4px 14px #0a356109;
+  }
+  .pwb-document .file-reading { padding: 24px; }
+  .desk-files {
+    padding: 8px 14px 15px;
+    background: var(--pi-paper);
+    border: 1px solid var(--pi-line);
+    border-radius: 13px;
+    font-size: 14px;
+    & footer, & small { font-size: 12px; color: var(--pi-muted); }
+    & footer { margin: 16px 8px 6px; overflow-wrap: anywhere; }
+    & input { width: 100%; margin-block-end: 10px; }
+    .pwb-row {
+      padding: 14px 10px;
+      gap: 12px;
+      & strong { font-weight: 550; }
+      & > span { min-width: 0; flex: 1; }
+      & > span small { display: block; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; }
+      & > svg:first-child { color: var(--pi-brand); }
+    }
+    .pwb-path { margin: 10px 4px; }
+    .pwb-path span { flex: 1; overflow-wrap: anywhere; }
+    .pwb-empty { display: grid; justify-items: center; gap: 10px; padding: 35px 5px; }
+  }
+  .desk-scopes {
+    display: flex;
+    border-bottom: 1px solid var(--pi-line);
+    margin-bottom: 8px;
+    & button { height: 46px; color: var(--pi-secondary); font-weight: 500; padding: 0 7px; }
+    & button[aria-pressed=true] { border-radius: 0; border-bottom: 2px solid; color: var(--pi-brand); }
+    & button[aria-label] { margin-left: auto; border: none; }
+  }
+  .desk-jobs header { display: flex; justify-content: space-between; align-items: center; }
+  .desk-jobs .pwb-jobs ~ .pwb-empty { display: none; }
+  .desk-job {
+    background: var(--pi-paper);
+    margin-block: 14px;
+    border-radius: 12px;
+    padding: 12px;
+    overflow-wrap: anywhere;
+    & summary { cursor: pointer; }
+    & pre { white-space: pre-wrap; line-height: 1.65; max-height: 340px; overflow: auto; }
+  }
+  @container frienddesk (width <= 435px) {
+    .studio-head { padding-inline: 13px; }
+    .studio-tools { gap: 7px; }
+    .pi-workbench .pwb-body { padding: 17px 14px; }
+  }
+  @container frienddesk (width < 336px) {
+    .studio-tools { gap: 1px; }
+    .studio-tools button { font-size: 12px; padding-inline: 3px; }
+    .studio-head { padding-inline: 7px; }
+    .studio-actions { gap: 0; }
+  }
+}
+
+/* Keep the original transcript mounted at the same width underneath the drawer. */
+@media (max-width: 1140px) {
+  .pi-app[data-workspace-mode='work'] .pi-content[data-work-studio]:not([data-studio-expanded]) {
+    position: relative;
+    .pi-main-layout:has(> .pi-right-panel:not([hidden])) {
+      position: static;
+      &:not(:has(> .pi-chat-area > .pi-conversation-finder-bar)) > .pi-chat-area { display: flex; }
+      & > .pi-right-panel:not([hidden]) {
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: min(100%, max(485px, 62vw));
+        max-width: none;
+        z-index: 21;
+        margin: 0;
+        padding: 0;
+        border-left: 1px solid var(--pi-line);
+        box-shadow: -18px 0 42px #143a6217;
+      }
+      & > .pi-workbench-shade {
+        display: block;
+        position: absolute;
+        z-index: 20;
+        inset: 0;
+        background: transparent;
+      }
+      & > .pi-resizer { display: none; }
+      &:has(> .pi-chat-area > .pi-conversation-finder-bar) {
+        flex-direction: column;
+        position: relative;
+        & > .pi-chat-area {
+          display: contents;
+          & > :not(.pi-conversation-finder-bar) { display: none; }
+        }
+        & > .pi-workbench-shade { display: none; }
+        & > .pi-right-panel:not([hidden]) { position: relative; width: 100%; flex: 1; }
+      }
+    }
+    .studio-actions .pi-fit-panel { display: inline-flex; }
+    .wf-speech[data-place='panel'] { display: flex; }
+  }
+}
+
+.desk-stop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  background: var(--pi-surface);
+  font-size: 13px;
+  & span { flex: 1 1 130px; }
+  & button:last-child { color: var(--pi-danger); }
+}
+.desk-terminal-tip { color: var(--pi-muted); padding: 6px 16px 16px; font-size: 12px; }
+.pi-right-panel .pi-terminal {
+  padding: 8px;
+  & .pi-terminal-header { flex-wrap: wrap; padding-block: 8px; }
+  & .pi-terminal-content { border-radius: 13px; }
+  & .pi-terminal-actions button:nth-last-child(2) { color: var(--pi-danger); }
+}
+
+::highlight(desk-excerpt) { color: var(--pi-brand); background: var(--pi-accent); }
+.pi-side-chat .desk-excerpt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  padding: 8px 16px;
+  font-size: 13px;
+  & small { flex: 1; color: var(--pi-secondary); }
+  & button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 10px;
+    border: 1px solid var(--pi-line);
+    border-radius: 9px;
+    color: var(--pi-brand);
+  }
+  & button:disabled { opacity: .55; }
+}
+
+.pi-workbench .pwd-root {
+  .desk-explanation { color: var(--pi-secondary); line-height: 1.75; font-size: 14px; margin: 8px 0 14px; }
+  .desk-original { float: right; color: var(--pi-brand); font-size: 13px; margin-block: 6px; }
+  .pwd-card-body details { clear: both; }
+  .pwd-gutter:is(button) { cursor: pointer; color: var(--pi-brand); font: inherit; padding-block: 0; }
+  .pwd-gutter:is(button):hover { text-decoration: underline; }
+  .wr-file-group { padding: 16px; border-radius: 13px; }
+  .pwd-turn-heading strong { font-size: 14px; }
+  .wr-show-context { margin-top: 4px; color: var(--pi-brand); }
+}

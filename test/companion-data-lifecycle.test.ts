@@ -7,6 +7,7 @@ import test, { type TestContext } from 'node:test';
 import type { StoredSession } from '../src/pi/catalog';
 import { dataKinds, type DataCommand } from '../src/pi/companion-contract';
 import { CompanionDataService, type CompanionDataOptions } from '../src/pi/companion-data';
+import { CompanionPolicy } from '../src/pi/companion-policy';
 import { CompanionGoals } from '../src/pi/companion-goals';
 import { Preparations } from '../src/pi/companion-preparations';
 import { PiHost } from '../src/pi/host';
@@ -55,7 +56,9 @@ function fixture(t: TestContext, name: string, legacy = false) {
   let fileToOpen: string | undefined;
   let fileToSave = join(base, name + '.json');
   let clears = 0;
+  const policy = new CompanionPolicy(db);
   const options: CompanionDataOptions = {
+    policy,
     now: () => baseAt + 1_000,
     goals, preparations, afterClear: () => { clears++; },
     files: {open: async () => fileToOpen, save: async () => fileToSave},
@@ -73,7 +76,7 @@ function fixture(t: TestContext, name: string, legacy = false) {
     rmSync(base, {recursive:true, force:true});
   });
   return {
-    host, root, base, manager, db, owner, original, matterId, work, goals, preparations, data,
+    host, root, base, manager, db, policy, owner, original, matterId, work, goals, preparations, data,
     clears: () => clears,
     open: (path: string) => { fileToOpen = path; },
     save: (path: string) => { fileToSave = path; },
@@ -162,6 +165,7 @@ test('backup restores safe matter history, conversation and paused goals without
   target.open(source.path());
   const pending = await target.run({action:'restore', kinds:all()});
   assert.deepEqual(pending.dataPreview?.counts, {memories:1, conversation:1, matters:2});
+  assert.match(pending.dataPreview!.details[0], /预计新增 4 条，跳过 1 条/);
   assert.deepEqual(target.data.restoredMatters(target.owner.id), []);
   await target.run({action:'restore', kinds:all(), ticket:pending.dataPreview?.ticket});
   const history = target.data.restoredMatters(target.owner.id);
@@ -251,4 +255,76 @@ test('time-scoped matter deletion follows the goal and its derived preparations'
   assert.equal(f.goals.get(f.owner.id, goal.id), undefined);
   assert.ok(f.goals.get(f.owner.id, other.id));
   assert.deepEqual(f.preparations.exportData(f.owner.id).map(item => item.id), [protectedResult.id]);
+});
+
+test('阅读副本按范围输出脱敏文本与关注规则，副本不能作为备份导入', async t => {
+  const f = fixture(t, 'copy');
+  const {host, owner, work, policy} = f;
+  const path = join(f.base, 'records.txt');
+  f.save(path);
+  transcript(host, owner, [{id:'request', at:baseAt, role:'user', text:'请留存本条 ' + sampleKey}]);
+  transcript(host, work, [{id:'work', at:baseAt, role:'user', text:'Work 私有内容'}]);
+  note(host, {id:'personal', topic:'交通', text:'选择高铁'});
+  note(host, {id:'workonly', topic:'内部信息', text:'不应导出', scopeId:work.id});
+  policy.update(owner.id, {name:'小林', focus:['读书会',sampleKey], exclude:['足球'], modelId:'not-shared'});
+  f.goals.act(owner.id, {op:'goalCreate', title:'学习计划', cadenceDays:7});
+  await f.run({action:'export', kinds:all(), readable:true, includeProfile:true});
+  const text = readFileSync(path, 'utf8');
+  for (const expected of ['请留存本条', '高铁', '重点关注 · 读书会', '不再推荐 · 足球', '称呼 · 小林', '学习计划', '[已脱敏]'])
+    assert.ok(text.includes(expected), expected);
+  for (const excluded of [sampleKey, 'Work 私有内容', '不应导出', 'not-shared'])
+    assert.equal(text.includes(excluded), false);
+  f.open(path);
+  await assert.rejects(f.run({action:'restore', kinds:all()}), /备份/);
+  await assert.rejects(f.run({action:'backup', kinds:all(), readable:true}), /不能用作备份/);
+  await assert.rejects(f.run({action:'export', kinds:['memories'], since:baseAt, includeProfile:true}), /全部时间/);
+  f.save(join(f.base,'selected.json'));
+  await f.run({action:'export', kinds:['conversation']});
+  const selected = JSON.parse(readFileSync(f.path(), 'utf8'));
+  assert.equal(selected.format, 'friend-personal-export');
+  assert.equal(selected.profile, undefined);
+  assert.equal(selected.memories.length, 0);
+  assert.equal(selected.conversation.length, 1);
+  f.open(f.path());
+  await assert.rejects(f.run({action:'restore', kinds:all()}), /备份/);
+});
+
+test('个人清除只处理记忆、个人资料及规则。预览不写入，范围和规则有变化时必须重核', async t => {
+  const f = fixture(t, 'narrow');
+  const {host, policy, owner, work} = f;
+  const history = transcript(host, owner, [{id:'m1', at:baseAt, role:'user', text:'保留的主对话'}]);
+  const other = transcript(host, work, [{id:'w1', at:baseAt, role:'user', text:'保留的工作记录'}]);
+  note(host, {id:'short', topic:'上班习惯', text:'骑车'});
+  note(host, {id:'project', topic:'资料位置', text:'本地', scopeId:work.id});
+  host.textMemory.forbid('报销单');
+  policy.update(owner.id, {name:'小林', role:'设计师', focus:['新产品','读书会'], exclude:['资讯'], urgent:false});
+  const goal = f.goals.act(owner.id, {op:'goalCreate', title:'保留目标', cadenceDays:7});
+  const scope = {kinds:['memories'] as ['memories'], includeProfile:true as const};
+  const preview = await f.run({action:'preview', ...scope});
+  assert.deepEqual(preview.dataPreview?.counts, {memories:1, conversation:0, matters:0});
+  assert.deepEqual(preview.dataPreview?.profileCounts, {fields:2, rules:3});
+  assert.equal(policy.get(owner.id).name, '小林');
+  assert.equal(host.textMemory.get('short')?.text, '骑车');
+  await assert.rejects(f.run({action:'delete', kinds:['memories'], ticket:preview.dataPreview!.ticket}), /确认信息已失效/);
+  policy.update(owner.id, {exclude:['最新规则']});
+  await assert.rejects(f.run({action:'delete', ...scope, ticket:preview.dataPreview!.ticket}), /已有变化/);
+  assert.equal(host.textMemory.get('short')?.text, '骑车');
+  assert.deepEqual(policy.get(owner.id).exclude, ['最新规则']);
+  const next = await f.run({action:'preview', ...scope});
+  await f.run({action:'delete', ...scope, ticket:next.dataPreview!.ticket});
+  await assert.rejects(f.run({action:'delete', ...scope, ticket:next.dataPreview!.ticket}), /已失效/);
+  const prefs = policy.get(owner.id);
+  assert.equal(prefs.name, '');
+  assert.equal(prefs.role, '');
+  assert.equal(prefs.urgent, false);
+  assert.deepEqual(prefs.focus, []);
+  assert.deepEqual(prefs.exclude, []);
+  assert.equal(f.clears(), 0);
+  assert.equal(host.textMemory.get('short'), undefined);
+  assert.equal(host.textMemory.get('project')?.text, '本地');
+  assert.equal(host.textMemory.blocked('报销单'), true);
+  assert.equal(f.goals.get(owner.id, goal.id)?.title, '保留目标');
+  assert.match(readFileSync(history,'utf8'), /保留的主对话/);
+  assert.match(readFileSync(other,'utf8'), /保留的工作记录/);
+  assert.equal(readFileSync(f.original, 'utf8'), 'Original Work file');
 });

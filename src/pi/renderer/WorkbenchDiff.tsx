@@ -165,8 +165,10 @@ const DiffPreview = memo(function DiffPreview({
   layout,
   activeHunk,
   context,
+  onLine,
 }: {
   context: boolean;
+  onLine?: (line: number) => void;
   diff: DiffResult;
   layout: DiffLayout;
   activeHunk?: number;
@@ -188,7 +190,10 @@ const DiffPreview = memo(function DiffPreview({
       data-current={hunk !== undefined && hunk === activeHunk ? 'true' : undefined}
     >
       <span className="pwd-gutter">{before?.number}</span>
-      <span className="pwd-gutter">{after?.number}</span>
+      {after && onLine ?
+        <button className="pwd-gutter" title="在此版本查看上下文"
+          aria-label={'查看第 ' + after.number + ' 行'} onClick={() => onLine(after.number)}>{after.number}</button>
+        : <span className="pwd-gutter">{after?.number}</span>}
       <span className="pwd-mark" aria-hidden="true">
         {kind === 'added' ? '+' : kind === 'removed' ? '−' : ''}
       </span>
@@ -255,6 +260,23 @@ function Snapshot({ label, text }: { label: string; text: string }) {
   );
 }
 
+// Describe only what a pair of snapshots proves. A later test does not
+// establish the author's reason for a change or its effect at runtime.
+export function changeExplanation(diff: DiffResult) {
+  if ('reason' in diff || (!diff.plus && !diff.minus)) return;
+  const rows = previewRows(diff);
+  const first = rows.find(row => row.kind === 'change');
+  if (!first || first.kind !== 'change') return;
+  const n = first.after?.number ?? first.before?.number;
+  if (!n) return;
+  const setting = (line?: DiffLine) => line?.text.trim().match(/^([\w-]{1,45})\s*:\s*([+-]?[.\d]+[a-z%]{0,6});?$/i);
+  const old = setting(first.before), next = setting(first.after);
+  if (old && next && old[1] === next[1] && diff.plus === 1 && diff.minus === 1)
+    return '第 ' + n + ' 行的 ' + next[1] + ' 从 ' + old[2] + ' 调整为 ' + next[2] + '。';
+  return (first.after ? '从第 ' : '从修改前第 ') + n + ' 行起，' +
+    [diff.minus && '移除 ' + diff.minus + ' 行', diff.plus && '新增 ' + diff.plus + ' 行'].filter(Boolean).join('，') + '。';
+}
+
 const ChangeCard = memo(function ChangeCard({
   message,
   sequence,
@@ -264,6 +286,7 @@ const ChangeCard = memo(function ChangeCard({
   current,
   activeHunk,
   onToggle,
+  onOriginal,
   onSelect,
 }: {
   message: Message;
@@ -274,7 +297,8 @@ const ChangeCard = memo(function ChangeCard({
   current: boolean;
   activeHunk?: number;
   onToggle: () => void;
-  onSelect?: () => void;
+  onOriginal?: () => void;
+  onSelect?: (line?: number) => void;
 }) {
   const [context, setContext] = useState(false);
   return (
@@ -306,7 +330,7 @@ const ChangeCard = memo(function ChangeCard({
       </div>
       <div className="pwd-card-meta">
         {onSelect ? (
-          <button className="pwb-link" onClick={onSelect}>
+          <button className="pwb-link" onClick={() => onSelect()}>
             查看此版本 ›
           </button>
         ) : (
@@ -332,15 +356,18 @@ const ChangeCard = memo(function ChangeCard({
       </div>
       {!collapsed && (
         <div className="pwd-card-body">
+          {diff && onOriginal && !message.truncated && <p className="desk-explanation">{changeExplanation(diff)}</p>}
           {diff ? (
-            <DiffPreview diff={diff} layout={layout} activeHunk={activeHunk} context={context} />
+            <DiffPreview diff={diff} layout={layout} activeHunk={activeHunk} context={context}
+              onLine={message.truncated ? undefined : onSelect} />
           ) : (
             <div className="pwd-unavailable">正在计算差异…</div>
           )}
           {diff && 'parts' in diff && diff.parts.some(p => !p.added && !p.removed) &&
             <button className="wr-show-context" aria-expanded={context} onClick={() => setContext(!context)}>
-              {context ? '收起未变更的代码' : '展开未变更的代码'}
+              {context ? '收起上下文' : '查看上下文'}
             </button>}
+          {onOriginal && <button className="desk-original" onClick={onOriginal}>打开原文件 ↗</button>}
           {message.before !== undefined && <Snapshot label="查看变更前" text={message.before} />}
           {message.after !== undefined && <Snapshot label="查看变更后" text={message.after} />}
         </div>
@@ -401,7 +428,8 @@ type Props = {
   onTree: () => void;
   folded: string[];
   onFold: (ids: string[]) => void;
-  onSelect: (path: string, id: string) => void;
+  onOriginal?: (path: string) => void;
+  onSelect: (path: string, id: string, line?: number) => void;
 };
 
 export function WorkbenchDiff({
@@ -416,6 +444,7 @@ export function WorkbenchDiff({
   onTree,
   folded,
   onFold,
+  onOriginal,
   onSelect,
 }: Props) {
   const [query, setQuery] = useState('');
@@ -532,8 +561,9 @@ export function WorkbenchDiff({
             if (foldedIds.has(message.id)) reveal([message.id]);
             onFold(foldedIds.has(message.id) ? folded.filter(id => id !== message.id) : [...folded, message.id]);
           }}
+          onOriginal={applied && onOriginal ? () => onOriginal(message.file!) : undefined}
           onSelect={
-            applied && message.after !== undefined ? () => onSelect(message.file!, message.id) : undefined
+            applied && message.after !== undefined ? line => onSelect(message.file!, message.id, line) : undefined
           }
         />
       ));
@@ -566,7 +596,7 @@ export function WorkbenchDiff({
             ) : (
               <>
                 <button aria-pressed={scope === 'latest'} onClick={() => changeScope('latest')}>
-                  上轮对话
+                  本轮
                 </button>
                 <button aria-pressed={scope === 'all'} onClick={() => changeScope('all')}>
                   全部
@@ -664,7 +694,7 @@ export function WorkbenchDiff({
         )}
         <div className="pwd-list" data-read-file="diff:visible" data-review-diff="">
           {!!scoped.length && !scoped[0].changes.length && (
-            <p className="pwd-empty">{turnId ? '该轮' : '上轮'}没有文件修改</p>
+            <p className="pwd-empty">{turnId ? '该轮' : '本轮'}没有文件修改</p>
           )}
           {!!records.length && !visible.length && <p className="pwd-empty">无匹配的文件变更</p>}
           {[...byFile].map(([path, edits]) => (

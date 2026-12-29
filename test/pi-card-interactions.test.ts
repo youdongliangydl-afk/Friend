@@ -11,6 +11,7 @@ import { attachCard, linkedDraft, pruneCardLinks, publishCalculation } from '../
 import { confirmChoice, pruneQuestionMemory, questionMemory, reselectAnswer } from '../src/pi/renderer/card-question';
 import { reconcileReading } from '../src/pi/renderer/conversation-reading';
 import type { Message, Pending, Session, Settings, View } from '../src/pi/shared';
+import { desktopPrefs } from '../src/pi/preferences';
 
 const styles = registerHooks({
   load(url, context, next) {
@@ -19,6 +20,7 @@ const styles = registerHooks({
   },
 });
 const { Conversation } = await import('../src/pi/renderer/Conversation');
+const { SuggestionSettings } = await import('../src/pi/renderer/SuggestionSettings');
 const { InteractiveCard } = await import('../src/pi/renderer/GeneratedUI');
 const { Composer } = await import('../src/pi/renderer/Composer').finally(() => styles.deregister());
 
@@ -264,12 +266,39 @@ test('two pending questions keep independent text and ordinary countdown control
   const html = composer('保留下一轮原话', [{ ...question, recommendedOption: question.options![0],
     questionDeadline: Date.now() + 10000, questionPolicy: 'auto' }, second]);
   assert.match(html, /仅给第一条/);
-  assert.match(html, /改为等待/);
+  assert.match(html, /届时系统将选 A.*改为手动/s);
   assert.match(html, /其他时间/);
   assert.doesNotMatch(html, /仅给第二条/);
   assert.match(composer('留在原处', [second]), /仅给第二条/);
   assert.equal(memory.replies.get(question.id), '仅给第一条');
   assert.equal(questionMemory('another', 'other').replies.size, 0);
+});
+
+test('suggestion search exposes independent switches, while countdown stays opt-in and configurable', () => {
+  const prefs = desktopPrefs();
+  const initial = render(h(SuggestionSettings, { prefs, busy: false, change: noop }));
+  assert.match(initial, /下一句建议.*下一步建议卡片.*倒计时后自动代答/s);
+  assert.doesNotMatch(initial, /等待秒数/);
+  const enabled = render(h(SuggestionSettings, {
+    prefs: { ...prefs, questionMode: 'auto', questionWaitSeconds: 37 }, busy: false, change: noop,
+  }));
+  assert.match(enabled, /等待秒数[^>]*value="37"/);
+  const filtered = render(h(SuggestionSettings, {
+    prefs: { ...prefs, nextSentence: false, nextStepCard: false }, busy: false, change: noop, onlySuggestions: true,
+  }));
+  assert.match(filtered, /已停止生成建议/);
+  assert.doesNotMatch(filtered, /自动代答/);
+  assert.equal(filtered.match(/role="switch"/g)?.length, 2);
+});
+
+test('automatic choices appear beneath the original question outside the folded execution history', () => {
+  const receipt: Message = {
+    id: 'auto', role: 'tool', at: 1, tool: 'ask_user', text: '系统已代选 A',
+    automaticChoice: { question: '本页如何排序？', option: '按时间' },
+  };
+  const html = conversation([receipt, output]);
+  assert.match(html, /<\/details>.*系统代选记录.*本页如何排序？.*系统已代选 A · 按时间/s);
+  assert.doesNotMatch(conversation([{ ...receipt, automaticChoice: undefined }, output]), /系统代选记录/);
 });
 
 test('inline edits preserve original rows, flag invalid numbers and undo only the selected changes', () => {

@@ -28,7 +28,6 @@ export function omitted(prefs: CompanionPrefs, text: string) {
 }
 
 const urgency = {urgent: 100,important: 60,normal: 0};
-export const dailySlots = {light: 2, balanced: 5, active: 12};
 
 export function opportunities(
   prefs: CompanionPrefs, samples: readonly SourceSample[], interests: readonly string[], now: number,
@@ -48,7 +47,7 @@ export function opportunities(
     const score = urgency[priority] + (match.length ? 32 : 0)
       + (s.validUntil && s.validUntil - now <= 86_400_000 ? 15 : 0)
       + (s.at <= now && s.at >= now - 86_400_000 ? 8 : 0);
-    if (!score && prefs.mode !== 'active' || score < 30 && prefs.mode === 'light') continue;
+    if (!score) continue;
     out.push({
       kind:s.kind, key:s.key, fingerprint:digest(s.key, seen), materials:[s],
       priority, score, scene:s.scene, validUntil:s.validUntil, label:s.title,
@@ -71,7 +70,7 @@ export function opportunities(
   }
   const seen = new Set<string>();
   return out.sort((a,b) => b.score-a.score).filter(x => {
-    if (seen.has(x.key) || prefs.mode==='light' && x.score<20) return false;
+    if (seen.has(x.key)) return false;
     seen.add(x.key);
     return true;
   });
@@ -83,12 +82,14 @@ export function preferenceDirective(message: string) {
   const value = message.trim().replace(/^(?:请|麻烦)(?:你)?/u,'').replace(/[。!！]$/u,'').trim();
   if (!value || value.length > 140 || /[\n\r?？；;"'“”「」‘’<>《》：:]|如果|假如|他说|她说|例如|比如|能否|是否|不要忘记|同时|然后/u.test(value)) return;
   const actions = [
-    ['exclude',/^(?:以后|今后)?(?:不要|别|不用)(?:再)?(?:给我|向我)?推荐(?:关于)?(.+?)(?:的内容)?$/u],
+    ['exclude',/^(?:以后|今后)?(?:不要|别|不用|不)(?:再)?(?:给我|向我)?推荐(?:关于)?(.+?)(?:的内容)?$/u],
+    ['name',/^(?:以后|今后)?(?:叫我|称呼我)([\p{L}\p{M}][\p{L}\p{M}\d ·-]{0,31})$/u],
     ['forbid',/^(?:以后|今后)?(?:不要|别|禁止)(?:再)?(?:记住|记忆|记录)(?:关于)?(.+?)(?:的信息)?$/u],
-    ['focus',/^(?:以后|今后)?(?:帮我)?(?:重点关注|多关注|多留意)(?:一下)?(.+)$/u],
+    ['focus',/^(?:以后|今后)?(?:帮我)?(?:重点关注|重点留意|多关注|多留意)(?:一下)?(.+)$/u],
   ] as const;
   for (const [action,pattern] of actions) {
     const topic = pattern.exec(value)?.[1]?.trim();
+    if (action === 'name' && topic && /(?:不要|可以|好吗|行吗|叫我|以后|帮忙|帮我|一下|一起|提醒|开会|起床|的时候|做什么|什么|吗$|呢$|吧$|来$|去$)/u.test(topic)) continue;
     if (topic && topic.length<=80 && !/[,，、。!！]|^(?:这|那|它|以上|所有|全部|我$)/u.test(topic)) return {action,topic};
   }
 }

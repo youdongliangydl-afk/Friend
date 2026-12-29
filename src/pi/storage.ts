@@ -10,6 +10,8 @@ export interface StorageReport {
   durationMs: number;
   totalBytes: number;
   categories: Record<StorageCategory, number>;
+  details: Record<StorageCategory, { name: string; bytes: number; count: number }[]>;
+  previewBytes?: number;
   sessionBytes: Record<string, number>;
   fileCount: number;
   skippedLinks: number;
@@ -27,6 +29,18 @@ function categoryOf(path: string[]): StorageCategory {
   return 'other';
 }
 
+function detailName([top, child]: string[]) {
+  if (top === 'pi-sessions') return '会话目录';
+  if (top === 'staging') return '附件暂存';
+  if (top === 'captures') return '截图与粘贴内容';
+  if (top === 'workspaces') return '临时工作区';
+  if (top === 'matters') return '事项资料';
+  if (top === 'chromium') return '应用浏览环境';
+  if (top === 'pi-settings') return child === 'browser-settings.json' ? '浏览器偏好' : '应用设置';
+  if (/\.sqlite(?:-wal|-shm)?$/.test(top)) return '数据库与日志';
+  return '其他应用文件';
+}
+
 /** Sum apparent file lengths under the canonical app root. No transcript/file contents
  * are opened. Symlinks, mounted volumes and special files are excluded. A report is
  * a point-in-time estimate because Chromium and Pi may still be writing. */
@@ -42,6 +56,7 @@ export async function scanStorage(root: string): Promise<StorageReport> {
     browser: 0,
     other: 0,
   };
+  const details: StorageReport['details'] = { conversations:[], cache:[], files:[], browser:[], other:[] };
   const sessionBytes: StorageReport['sessionBytes'] = {};
   const errors: string[] = [];
   let fileCount = 0,
@@ -96,7 +111,16 @@ export async function scanStorage(root: string): Promise<StorageReport> {
               skippedLinks++;
               continue;
             }
-            categories[categoryOf(path)] += info.size;
+            const category = categoryOf(path);
+            categories[category] += info.size;
+            const name = detailName(path);
+            let item = details[category].find(entry => entry.name === name);
+            if (!item) {
+              item = { name, bytes:0, count:0 };
+              details[category].push(item);
+            }
+            item.bytes += info.size;
+            item.count++;
             fileCount++;
             const id = path[1];
             if (path[0] === 'pi-sessions' && path.length > 2 && /^[0-9a-f-]{36}$/i.test(id))
@@ -112,12 +136,14 @@ export async function scanStorage(root: string): Promise<StorageReport> {
       error(parts, value);
     }
   }
+  for (const list of Object.values(details)) list.sort((a,b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
   const calculatedAt = Date.now();
   return {
     calculatedAt,
     durationMs: calculatedAt - started,
     totalBytes: Object.values(categories).reduce((sum, bytes) => sum + bytes, 0),
     categories,
+    details,
     sessionBytes,
     fileCount,
     skippedLinks,
@@ -125,4 +151,32 @@ export async function scanStorage(root: string): Promise<StorageReport> {
     errorCount,
     errors,
   };
+}
+
+// Only the application's HTTP cache is reconstructible. Never use the filesystem
+// report to guess which files in a live Chromium profile may be removed.
+export class PreviewCache {
+  private cleaning = false;
+  constructor(private readonly cache: {
+    getCacheSize(): Promise<number>;
+    clearCache(): Promise<void>;
+  }) {}
+
+  async measure() {
+    const bytes = await this.cache.getCacheSize();
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw Error('无法统计网页预览缓存。');
+    return bytes;
+  }
+
+  async clear(expected: number) {
+    if (this.cleaning) throw Error('正在清理网页预览缓存。');
+    if (!Number.isSafeInteger(expected) || expected <= 0) throw Error('请重新统计网页预览缓存。');
+    this.cleaning = true;
+    try {
+      if (await this.measure() !== expected) throw Error('缓存占用已变化，请重新统计后确认。');
+      await this.cache.clearCache();
+    } finally {
+      this.cleaning = false;
+    }
+  }
 }

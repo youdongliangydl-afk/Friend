@@ -216,9 +216,10 @@ try {
     await shot('01-seeded-archived');
   });
 
-  await check('已归档任务行显示永久删除，确认框说明不可恢复且取消保留会话', async () => {
+  await check('永久删除收在归档会话的更多操作中，确认框说明不可恢复且取消保留会话', async () => {
     await openArchivedSettings();
-    await archiveRegion().getByRole('button', { name: '永久删除 ' + TARGET_TITLE, exact: true }).waitFor();
+    assert.equal(await archiveRegion().getByRole('button', { name: '永久删除 ' + TARGET_TITLE, exact: true }).count(), 0);
+    await archiveRegion().getByRole('button', { name: '更多操作 ' + TARGET_TITLE, exact: true }).click();
     await shot('02-archived-row-delete');
     await archiveRegion()
       .getByRole('button', { name: '永久删除 ' + TARGET_TITLE, exact: true })
@@ -237,6 +238,7 @@ try {
 
   await check('确认永久删除后行、快照、目录、搜索与本地状态全部消失', async () => {
     const captureInfoBefore = await page.evaluate(() => window.friendPi.captureInfo());
+    await archiveRegion().getByRole('button', { name: '更多操作 ' + TARGET_TITLE, exact: true }).click();
     await archiveRegion()
       .getByRole('button', { name: '永久删除 ' + TARGET_TITLE, exact: true })
       .click();
@@ -319,6 +321,7 @@ try {
 
   await check('有子会话的父会话拒绝永久删除并在确认框显示原因', async () => {
     await archiveSession(parentId);
+    await archiveRegion().getByRole('button', { name: '更多操作 ' + PARENT_TITLE, exact: true }).click();
     await archiveRegion().getByRole('button', { name: '永久删除 ' + PARENT_TITLE, exact: true }).click();
     const dialog = deleteDialog();
     await dialog.waitFor();
@@ -467,6 +470,7 @@ try {
 
   await check('被任务引用（含已取消任务）的归档会话拒绝永久删除并显示原因', async () => {
     await openArchivedSettings();
+    await archiveRegion().getByRole('button', { name: '更多操作 ' + TASK_REF_TITLE, exact: true }).click();
     await archiveRegion()
       .getByRole('button', { name: '永久删除 ' + TASK_REF_TITLE, exact: true })
       .click();

@@ -202,6 +202,8 @@ try {
     const pendingMessage = (await view(A.id)).messages.find(
       (item) => item.tool === 'run_shell' && item.running === true && item.callId === calls.a,
     );
+    await eventually(async () => (await trigger().getAttribute('aria-description'))?.includes('等待批准'), '未提示等待批准');
+    assert.equal(await trigger().locator('.pi-terminal-overview-count').isVisible(), false);
     assert.ok(pendingMessage, '等待批准时 view 应有 callId 对应的 run_shell 消息');
     assert.equal(observed.task.messageId, pendingMessage.id);
     assert.equal(observed.task.startedAt, pendingMessage.startedAt);
@@ -226,7 +228,7 @@ try {
     mark('approval-running');
   });
 
-  await step('02 新建 B 并批准：快照有 2 条运行中任务，侧栏有数量 badge', async () => {
+  await step('02 新建 B 并批准：快照有 2 条运行中任务，侧栏有运行蓝点', async () => {
     B = await newChat();
     proof.sessionB = B.id;
     mkdirSync(join(B.workspace, cwd), { recursive: true });
@@ -288,7 +290,9 @@ try {
     assert.equal(await trigger().getAttribute('aria-expanded'), 'false');
     const badge = trigger().locator('.pi-terminal-overview-count');
     await badge.waitFor();
-    assert.equal((await badge.innerText()).trim(), '2');
+    assert.equal(await badge.getAttribute('data-running'), '2');
+    const dot = await badge.boundingBox();
+    assert.ok(dot && dot.width === 6 && dot.height === 6, '运行状态应为 6px 蓝点');
     assert.equal(await badge.getAttribute('aria-label'), '2 个运行中');
     assert.equal(await page.locator('[aria-label="2 个运行中"]').count(), 1);
     mark('sidebar-badge');
@@ -331,8 +335,11 @@ try {
       viewport: window.innerWidth,
     }));
     proof.dialogWidth = width;
-    assert.ok(width > 500, 'dialog 宽度应大于 500（旧 CSS 为 430），实际 ' + width);
-    assert.ok(width <= Math.min(660, viewport - 32) + 1, 'dialog 宽度不应超过可用宽度');
+    assert.ok(Math.abs(width - Math.min(349, viewport - 24)) <= 1, '就地概览宽度异常 ' + width);
+    const source = await trigger().boundingBox();
+    const box = await panel.boundingBox();
+    assert.ok(source && box && box.x <= source.x && box.x + box.width >= source.x + source.width &&
+      box.y >= source.y + source.height && box.y <= source.y + source.height + 10, '弹层应紧邻终端入口');
     mark('dialog-width');
 
     await shot('04-overview-two-running');
@@ -350,7 +357,7 @@ try {
     await trigger().click();
     panel = dialog();
     await panel.waitFor();
-    assert.match(await panel.innerText(), /2 个正在跨会话运行/);
+    assert.match(await panel.innerText(), /2 个运行中/);
     assert.equal(await panel.locator('.pi-terminal-overview-row').count(), 2);
 
     for (const [side, session] of [
@@ -455,7 +462,7 @@ try {
     }
     await eventually(
       async () => (await trigger().locator('.pi-terminal-overview-count').count()) === 0,
-      '停止后侧栏数量 badge 未消失',
+      '停止后侧栏蓝点未消失',
     );
     assert.equal(await page.locator('[aria-label="2 个运行中"]').count(), 0);
     mark('stopped-clears-summary');

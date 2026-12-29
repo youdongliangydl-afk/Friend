@@ -3,6 +3,9 @@ import type { CompanionProps } from '../companion-contract';
 import type { PersonalDecision } from '../personal-board-contract';
 import type { Task } from '../shared';
 import { Icon } from '../../renderer/Icons';
+import type { OutgoingItem } from './outgoing-drafts';
+import { statusAnchor } from './PersonalMatterStatus';
+import { localReminderText } from './ConflictChoice';
 import { handoffId, handoffResult, textHits, excerpt, type MainIndex } from './handoff-projection';
 import { FriendMark } from './FriendMark';
 import { canDraftAnswer } from './personal-reply';
@@ -15,7 +18,7 @@ import {
 } from './personal-matter-view';
 
 import { reportEdition, reportOrigin } from './personal-editions';
-import { CompanionMatters, CompanionUsage, companionMatterCount } from './CompanionPages';
+import { CompanionMatters, companionMatterCount } from './CompanionPages';
 
 type Tab = 'matters' | 'files' | 'history';
 type Props = {
@@ -46,6 +49,9 @@ type Props = {
   onClose: () => void;
   onExpand: () => void;
   standalone?: boolean;
+  statusCards?: ReadonlyMap<string, unknown>;
+  onHistory?: () => void;
+  outgoing?: OutgoingItem[];
   companion?: CompanionProps;
   companionFocus?: string;
   onCompanionSettings?: () => void;
@@ -84,7 +90,7 @@ export function MatterRail(props: Props) {
     const versions = history.get(group.key) ?? [];
     const plans = readOnly ? [] : props.continuity?.filter(p => group.key === 'matter:' + p.matterId) ?? [];
     const revision = !readOnly && props.revisions?.find(r => group.key === 'matter:' + r.matterId);
-    const proposal = plans.find(p => p.status === 'proposed');
+    const proposal = plans.find(p => p.status === 'proposed' && p.expiresAt > Date.now());
     const status = matterProgress(group, asks, versions.find(v => !v.archived) ?? versions[0]);
     const transfer = !readOnly && group.tasks.length === 1 && group.tasks[0].handoff ? group.tasks[0] : undefined;
     const result = transfer && handoffResult(transfer);
@@ -100,10 +106,19 @@ export function MatterRail(props: Props) {
     item.transfer?.handoff?.project ?? '',
     ...item.asks.map(decisionSummary), ...item.versions.flatMap(v => v.files.map(({ file }) => displayName(file.path)))));
   const companionCount = props.companion ? companionMatterCount(props.companion.view, query) : 0;
-  const fallback = visible.length || companionCount ? [] : textHits(props.readableText, query);
+  const outgoing = props.outgoing?.filter(row => personalMatches(query, row.title, row.status, row.summary)) ?? [];
+  const conflicts = props.companion?.view.alerts.filter(a => a.conflict && a.conflict.until > Date.now() &&
+    a.conflict.decision !== 'draft' && a.conflict.decision !== 'manual' && personalMatches(query, a.title, localReminderText(a.text))) ?? [];
+  const hasItems = !!(visible.length || companionCount || outgoing.length || conflicts.length);
+  const fallback = hasItems ? [] : textHits(props.readableText, query);
+  const closed = (row: OutgoingItem) => row.status === '已接收' || row.status === '已停止跟进';
   const buckets = [
-    { label: '等你处理', rows: visible.filter(i => i.asks.length || i.proposal) },
-    { label: '近期事项', rows: visible.filter(i => !i.asks.length && !i.proposal) },
+    { label: '待你处理', rows: visible.filter(i => i.asks.length || i.proposal),
+      mail: outgoing.filter(row => !closed(row) && row.status !== '已提交'), conflicts: [] },
+    { label: '跟进中', rows: visible.filter(i => !i.asks.length && !i.proposal && i.status.label !== '已完成'),
+      mail: outgoing.filter(row => row.status === '已提交'), conflicts },
+    { label: '最近完成', rows: visible.filter(i => !i.asks.length && !i.proposal && i.status.label === '已完成'),
+      mail: outgoing.filter(closed), conflicts: [] },
   ];
   const versions = items.flatMap(item => item.versions.map(report => ({ item, report })))
     .sort((a, b) => (b.report.at ?? 0) - (a.report.at ?? 0));
@@ -200,6 +215,10 @@ export function MatterRail(props: Props) {
             <Icon name="reply" size={15} />在主对话引用
           </button>}
       </section>
+      {!readOnly && props.statusCards?.has(statusAnchor(group.key)) && props.onLocate &&
+        <button type="button" className="pa-to-chat" onClick={() => props.onLocate?.(statusAnchor(group.key))}>
+          <Icon name="chat" size={15} />回到交办消息<Icon name="forward" size={14} />
+        </button>}
       {background && <section className="pa-detail__section">
         <h3>{background.label}</h3><p className="pa-detail__goal pa-background">{background.text}</p>
       </section>}
@@ -251,6 +270,59 @@ export function MatterRail(props: Props) {
     </>;
   }
 
+  function renderBucket({ label, rows, mail, conflicts }: typeof buckets[number]) {
+    return rows.length || mail.length || conflicts.length ? (
+      <section className="pa-group" key={label} data-matter-group={label}>
+      <h3>{label}</h3>
+      {mail.map(row => <button key={row.id} type="button" className="personal-matter-link" disabled={!props.onLocate}
+        onClick={() => props.onLocate?.(row.id)}>
+        <span className="companion-art"><Icon name="compose" size={18} /></span>
+        <span><strong>{row.title}</strong><small>{row.summary}</small></span>
+        <Status label={row.status} /><Icon name="forward" size={14} />
+      </button>)}
+      {conflicts.map(alert => <button key={alert.id} type="button" className="personal-matter-link" disabled={!props.onLocate}
+        onClick={() => props.onLocate?.('companion-alert-' + alert.id)}>
+        <span className="companion-art" data-tone="calendar"><Icon name="schedule" size={18} /></span>
+        <span><strong>{alert.title}</strong><small>{localReminderText(alert.text)}</small></span>
+        <Icon name="forward" size={14} />
+      </button>)}
+      {rows.map(({ group, name, status, readOnly, proposal, asks, plans, transfer, original, found }) =>
+        transfer && props.onLocate ? <article className="pa-matter" key={group.key}>
+          <button type="button" className="pa-matter__open pa-ho-match"
+            onClick={() => props.onLocate?.(original?.id ?? handoffId(transfer))}>
+            <span className="pa-matter__head">
+              <span className="pa-matter__title"><Highlight text={name} query={query}/></span>
+              <Status label={status.label}/>
+            </span>
+            <small><Icon name="folder" size={14}/>{transfer.handoff?.project} · 来自 Work {transfer.handoff?.branch ? '会话分支' : '会话'}</small>
+            <span className="pa-matter__progress"><Highlight text={status.text} query={query}/></span>
+            <span className="pa-ho-locate"><Icon name="chat" size={14}/>{original ? '定位原汇报' : '定位交接消息'}</span>
+          </button>
+        </article> : (
+        <article className="pa-matter" key={group.key} data-selected={!readOnly && reference === group.key || undefined}>
+          <button type="button" className="pa-matter__open" aria-label={'查看事项 · ' + name}
+            onClick={() => browse(group.key)}>
+            {props.standalone && <span className="companion-art"><Icon name={status.label === '已完成' ? 'file' : 'plan'} size={18} /></span>}
+            <span className="pa-matter__head">
+              <span className="pa-matter__title"><Highlight text={name} query={query}/></span><Status label={!asks.length && proposal ? '待授权' : status.label} />
+            </span>
+            <span className="pa-matter__progress">{readOnly ? '仅查看 · 部分项目授权已变化' :
+              !asks.length && proposal ? proposal.title : found ?
+                <Highlight text={excerpt(found.text, query)} query={query}/> : status.text}</span>
+            {!proposal && plans.some(p => p.status === 'scheduled') && <small>已安排单次跟进</small>}
+            {plans[0]?.status === 'completed' && !proposal &&
+              <small className="pa-matter__progress">跟进结果 · {plans[0].summary || plans[0].title}</small>}
+          </button>
+          {!readOnly && props.statusCards?.has(statusAnchor(group.key)) && props.onLocate &&
+            <button type="button" className="personal-matter-return" onClick={() => props.onLocate?.(statusAnchor(group.key))}>
+              回到交办消息<Icon name="forward" size={14} />
+            </button>}
+        </article>
+      ))}
+    </section>
+    ) : null;
+  }
+
   const backToMatters = <button type="button" className="pa-rail__back" onClick={() => openTab('matters')}>
     <Icon name="back" size={15}/>返回我的事项
   </button>;
@@ -295,9 +367,12 @@ export function MatterRail(props: Props) {
       ) : (
         <div className="pa-rail__body" key="matters">
           <div className="pa-rail__title"><h2>我的事项</h2>
+            {props.standalone && props.companion && <button type="button" className="pa-create-goal"
+              onClick={() => props.companion?.onChat()}><Icon name="plus" size={16} />长期目标</button>}
             <button type="button" aria-label={search ? '关闭搜索' : '搜索事项'} aria-expanded={search}
               onClick={() => { setSearch(!search); setQuery(''); }}><Icon name="search" size={16}/></button>
           </div>
+          {props.standalone && <p className="personal-matters-lead">跟进交办、长期目标和已采用的成果。</p>}
           {search && <label className="pa-search"><Icon name="search" />
             <input autoFocus type="search" maxLength={200} value={query} onChange={event => setQuery(event.target.value)}
               onKeyDown={event => {
@@ -308,40 +383,11 @@ export function MatterRail(props: Props) {
                 }
               }} placeholder="搜索事项" aria-label="搜索事项" />
           </label>}
-          {props.companion && !query.trim() && <CompanionUsage view={props.companion.view} onSettings={props.onCompanionSettings} />}
-          {buckets.map(({ label, rows }) => rows.length ? <section className="pa-group" key={label}>
-            <h3>{label} · {rows.length}</h3>
-            {rows.map(({ group, name, status, readOnly, proposal, asks, plans, transfer, original, found }) =>
-              transfer && props.onLocate ? <article className="pa-matter" key={group.key}>
-                <button type="button" className="pa-matter__open pa-ho-match"
-                  onClick={() => props.onLocate?.(original?.id ?? handoffId(transfer))}>
-                  <span className="pa-matter__head">
-                    <span className="pa-matter__title"><Highlight text={name} query={query}/></span>
-                    <Status label={status.label}/>
-                  </span>
-                  <small><Icon name="folder" size={14}/>{transfer.handoff?.project} · 来自 Work {transfer.handoff?.branch ? '会话分支' : '会话'}</small>
-                  <span className="pa-matter__progress"><Highlight text={status.text} query={query}/></span>
-                  <span className="pa-ho-locate"><Icon name="chat" size={14}/>{original ? '定位原汇报' : '定位交接消息'}</span>
-                </button>
-              </article> : (
-              <article className="pa-matter" key={group.key} data-selected={!readOnly && reference === group.key || undefined}>
-                <button type="button" className="pa-matter__open" aria-label={'查看事项 · ' + name}
-                  onClick={() => browse(group.key)}>
-                  <span className="pa-matter__head">
-                    <span className="pa-matter__title"><Highlight text={name} query={query}/></span><Status label={!asks.length && proposal ? '待授权' : status.label} />
-                  </span>
-                  <span className="pa-matter__progress">{readOnly ? '仅查看 · 部分项目授权已变化' :
-                    !asks.length && proposal ? proposal.title : found ?
-                      <Highlight text={excerpt(found.text, query)} query={query}/> : status.text}</span>
-                  {!proposal && plans.some(p => p.status === 'scheduled') && <small>已安排单次跟进</small>}
-                  {plans[0]?.status === 'completed' && !proposal &&
-                    <small className="pa-matter__progress">跟进结果 · {plans[0].summary || plans[0].title}</small>}
-                </button>
-              </article>
-            ))}
-          </section> : null)}
+          {renderBucket(buckets[0])}
+          {renderBucket(buckets[1])}
           {props.companion && <CompanionMatters key={props.companionFocus} {...props.companion} query={query}
             focusedId={props.companionFocus} onSettings={props.onCompanionSettings} hideUsage />}
+          {renderBucket(buckets[2])}
           {!!fallback.length && props.onLocate && <section className="pa-ho-fallback">
             <b>没有匹配的事项</b>
             <p>主对话里有相关记录</p>
@@ -350,10 +396,15 @@ export function MatterRail(props: Props) {
               <span>定位原文 <Icon name="forward" size={14}/></span>
             </button>)}
           </section>}
-          {!visible.length && !companionCount && !fallback.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
+          {!hasItems && !fallback.length && (query ? <p className="pa-empty">没有匹配的事项</p> :
             <div className="pa-empty"><Icon name="chat" size={24} />
               <h3>还没有事项</h3><p>在主对话告诉我你想做什么。</p>
             </div>)}
+          {props.onHistory && <button type="button" className="personal-matter-link personal-history-entry" onClick={props.onHistory}>
+            <span className="companion-art"><Icon name="history" size={18}/></span>
+            <span><strong>查找历史成果</strong><small>按文件名、版本或交付时间查找</small></span>
+            <Icon name="forward" size={14}/>
+          </button>}
           <nav className="pa-rail__links" aria-label="事项资料">
             <button type="button" onClick={() => openTab('files')}><Icon name="folder" size={17}/>交付文件<Icon name="forward" size={14}/></button>
             <button type="button" onClick={() => openTab('history')}><Icon name="history" size={17}/>历史汇报<Icon name="forward" size={14}/></button>

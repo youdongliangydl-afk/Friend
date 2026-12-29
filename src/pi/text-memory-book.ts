@@ -690,19 +690,32 @@ export class TextMemoryBook {
     return !storageRestriction(this.forbiddenRules(), note);
   }
 
-  forbid(text: string): void {
+  previewForbid(text: string) {
+    const rule = this.proposedRule(cleanLine(text, MAX_TOPIC, '禁记主题'));
+    return this.restrictionScope(rule);
+  }
+
+  private restrictionScope(rule: ForbiddenTopicRule) {
+    const notes = this.list().filter(note => storageRestriction([rule], note));
+    return {
+      ids: notes.filter(note => note.state === 'accepted').map(note => note.id),
+      preview: hashName(JSON.stringify([rule.topic, rule.fingerprints, notes.map(note => [note.id, note.version])])),
+    };
+  }
+
+  forbid(text: string, preview?: string): void {
     const topic = cleanLine(text, MAX_TOPIC, '禁记主题');
-    this.transaction(() => this.addForbidden(topic));
+    this.transaction(() => this.addForbidden(topic, preview));
     this.refreshMirror();
   }
 
-  forbidNote(id: string, version: number): void {
+  forbidNote(id: string, version: number, preview?: string): void {
     const noteId = cleanId(id);
     this.transaction(() => {
       const row = this.noteRow(noteId);
       if (!row || row.state !== 'accepted' || row.version !== version)
         fail('记忆已更新或不存在，请重新打开。');
-      this.addForbidden(row.topic);
+      this.addForbidden(row.topic, preview);
     });
     this.refreshMirror();
   }
@@ -1064,7 +1077,7 @@ export class TextMemoryBook {
     return rows.map(toNote).filter((note) => !storageRestriction(rules, note));
   }
 
-  private addForbidden(topic: string): void {
+  private proposedRule(topic: string): ForbiddenTopicRule {
     const id = hashName(topicKey(topic));
     const previous = this.forbiddenRules().find((rule) => rule.id === id);
     // A topic entered directly in chat must protect the same wording as the
@@ -1075,11 +1088,18 @@ export class TextMemoryBook {
     const priorText = versions.filter(v => topicKey(v.topic) === key).map(v => v.text);
     const profiles = [fingerprint(topic, true), ...[...new Set(priorText)].map((text) => fingerprint(text))]
       .filter((item): item is ForbiddenTopicRule['fingerprints'][number] => !!item);
-    this.writeRule({
+    return {
       id, topic,
       at: Math.max(Date.now(), previous?.releasedAt ?? previous?.at ?? 0),
       fingerprints: mergeFingerprints(previous?.fingerprints ?? [], profiles),
-    });
+    };
+  }
+
+  private addForbidden(topic: string, preview?: string): void {
+    const rule = this.proposedRule(topic);
+    if (preview !== undefined && preview !== this.restrictionScope(rule).preview)
+      fail('相关记忆已变化，请重新查看范围后确认。');
+    this.writeRule(rule);
     this.purgeRestricted();
   }
 

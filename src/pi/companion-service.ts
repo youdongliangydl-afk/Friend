@@ -11,8 +11,10 @@ import { CompanionMaterials } from './companion-materials';
 import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
+import { reviseOutgoingBody } from './companion-outgoing-revision';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
 import { workReference } from './companion-work-reference';
+import { sourceObjects, validWatchSelection, watchedObjects } from './companion-source-access';
 import { validateSourceScope } from './companion-sources-scope';
 import { bindCompanionSource, companionSourceStillBound, readCompanionSource, type CompanionSourceArgs } from './companion-sources';
 import { CompanionSensePreview } from './companion-sense-preview';
@@ -90,6 +92,25 @@ export class CompanionService {
       work:input=>runPrivateWork({host,...input}),
     });
     this.outgoing=new CompanionOutgoing(db,{
+      messageTime:(owner,anchor)=>{
+        if(!this.current(owner)||dep.locked()||this.deleting)return;
+        if(anchor.startsWith('companion-alert-'))return this.events.list(owner,this.policy.get(owner))
+          .find(item=>'companion-alert-'+item.id===anchor&&item.conflict?.decision==='draft')?.at;
+        return host.view(owner).messages.find(item=>item.id===anchor&&item.role==='assistant'&&!item.running&&!item.error)?.at;
+      },
+      revise:(owner,anchor,body,instruction)=>{
+        const revision=this.policy.revision(owner), profile=host.catalog.get(owner).profileId;
+        const identity=modelIdentity(host,profile);
+        const check=()=>{
+          this.check(owner,revision);
+          const session=host.catalog.get(owner);
+          if(this.deleting||dep.locked()||session.profileId!==profile||modelIdentity(host,profile)!==identity)throw changed();
+          if(!this.allows(session,profile,['chat']))throw Error(modelHelp);
+          if(anchor.startsWith('companion-alert-')&&!this.allows(session,profile,['apps']))
+            throw Error('改写协调消息需要当前模型已获准使用应用资料。也可以直接修改正文。');
+        };
+        return reviseOutgoingBody(host,owner,profile,body,instruction,check);
+      },
       grant:(owner,kind)=>{
         if(!this.current(owner)||dep.locked())return;
         const grant=this.policy.get(owner).grants[kind];
@@ -98,6 +119,7 @@ export class CompanionService {
       },
     });
     this.data=new CompanionDataService(host,{
+      policy:this.policy,
       preparations:this.preparations,goals:this.goals,
       legacy:{
         read:owner=>manager.companionLegacyMatters(owner),
@@ -165,6 +187,14 @@ export class CompanionService {
     return !!owner&&this.current(owner)&&!s.archived&&!s.privateAssignmentHistory&&
       !(s.kind==='assistant'&&s.id!==owner)&&permits(this.policy.get(owner),modelIdentity(this.host,profileId),classes);
   };
+  workReferenceScope(s:Session) {
+    if (s.kind !== 'assistant' || this.deleting || this.dep.locked() || !this.current(s.id) ||
+        !this.allows(s, s.profileId, ['chat', 'apps'])) return;
+    const grant = this.policy.get(s.id).grants.work;
+    const binding = this.events.binding(s.id, 'work');
+    if (!binding || !this.validSource(s.id, 'work', grant.scope, binding)) return;
+    return { workspace: grant.scope, revision: this.policy.revision(s.id) };
+  }
   transient=(s:Session,request:string)=>{
     const pending=this.contexts.get(request);
     if(!pending||pending.owner!==s.id)return;
@@ -203,18 +233,23 @@ export class CompanionService {
         this.host.textMemory.forbid(directive.topic);
         this.scrub(owner);
       }
+      else if(directive.action==='name'){
+        assertProfileUpdate({name:directive.topic},this.host.textMemory);
+        this.policy.update(owner,{name:directive.topic});
+      }
       else{
         const key=directive.action;
         const opposite=key==='focus'?'exclude':'focus';
         const p=this.policy.get(owner);
         const without=(words:string[])=>words.filter(t=>compact(t)!==compact(directive.topic));
         if(key==='focus')assertProfileUpdate({focus:[directive.topic]},this.host.textMemory);
-        this.policy.update(owner,{[key]:[directive.topic,...without(p[key])],[opposite]:without(p[opposite])});
+        this.policy.update(owner,{[key]:[directive.topic,...without(p[key])],[opposite]:without(p[opposite])},text);
       }
       this.invalidate();
-      const title=directive.action==='forbid'?'已设为以后不记':directive.action==='exclude'?'以后不再推荐这个方向':'已更新重点关注';
+      const title=directive.action==='name'?'已更新称呼':directive.action==='forbid'?'已设为以后不记':directive.action==='exclude'?'以后不再推荐这个方向':'已更新重点关注';
       this.events.add(owner,{id:'directive:'+requestId,at:Date.now(),priority:'normal',category:'setting',title,
-        text:directive.action==='forbid'?'你可以到「关于你」管理禁记规则。':'已同步到推荐偏好，可在设置中修改。'});
+        text:directive.action==='forbid'?'你可以到「关于你」管理禁记规则。':
+          directive.action==='name'?'可以在「关于你」修改。':'可在「关于你」的「关注偏好」中查看和修改。'});
       this.dep.changed();
       return;
     }
@@ -252,7 +287,7 @@ export class CompanionService {
     this.suspendSensing();
   }
   clear(owner:string) {
-    this.invalidate();this.events.clear(owner);this.policy.clear(owner);
+    this.invalidate();this.outgoing.beforeClear(owner);this.events.clear(owner);this.policy.clear(owner);
     this.boundOwner=undefined;this.picked.clear();this.senses=[];this.apps=undefined;
   }
   private sourceArgs(owner:string,kind:SourceKind,scope:string,guard:{signal:AbortSignal;check:()=>void}):CompanionSourceArgs{
@@ -275,12 +310,17 @@ export class CompanionService {
       if(this.dep.locked()&&['mail','browser'].includes(kind))throw Error('锁屏时已停止读取，解锁后再试。');
       if(!this.current(owner)||this.events.binding(owner,kind)!==binding)throw changed();
     };
+    const targets=sourceObjects(kind,grant.scope);
+    const watchOnly=auto ? watchedObjects(kind,grant) : undefined;
+    const failed:number[]=[];
     const issues:string[]=[];
     const samples=await readCompanionSource({...this.sourceArgs(owner,kind,grant.scope,{...guard,check}),binding,workFiles:grant.workFiles,
-      pausedLark:auto ? grant.pausedLark : undefined,
-      onIssue:message=>issues.push(message)});
+      watchOnly, onIssue:(message,indices)=>{ issues.push(message);failed.push(...indices); }});
     check();
-    if(issues.length) this.scheduler.updateStatus(owner,kind,'部分来源不可用 · '+issues[0]);
+    const checked=targets.flatMap((target,index)=>(!watchOnly||watchOnly.includes(target))&&!failed.includes(index)?[index]:[]);
+    const status=issues.length?'部分来源不可用 · '+issues[0]:auto?'刚刚核对 · '+samples.length+' 条资料':
+      '已核对 '+samples.length+' 条可读取的资料，未发给模型。';
+    this.scheduler.updateStatus(owner,kind,status,{checked,failed});
     return classifySamples(samples,Date.now());
   }
   private async connect(owner:string,kind:SourceKind,enabled:boolean,scope:string,watch?:boolean,workFiles?:boolean) {
@@ -350,10 +390,11 @@ export class CompanionService {
     const list=profiles(this.host);
     const muted=new Set(this.preparations.list(owner).filter(item=>item.state==='ready'&&
       omitted(prefs,[item.title,item.reason,item.body].join(' '))).map(item=>item.id));
-    return {owner,revision:this.policy.revision(owner),prefs,profiles:list,used:this.preparations.used(owner),
+    return {owner,revision:this.policy.revision(owner),prefs,profiles:list,...this.preparations.monthlyUsage(owner),
       preparations:this.visible(owner),goals:this.goals.list(owner,true),restoredMatters:this.data.restoredMatters(owner),
       alerts:this.events.list(owner,prefs).filter(a=>!a.target||!muted.has(a.target)),busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
-      sourceStatus:this.scheduler.sourceStatus(owner),apps:this.apps,senseStatus:this.status,senseEpoch:this.senseEpoch,sensingHistory:this.senses,
+      sourceChecks:this.scheduler.sourceChecks(owner),sourceStatus:this.scheduler.sourceStatus(owner),
+      apps:this.apps,senseStatus:this.status,senseEpoch:this.senseEpoch,sensingHistory:this.senses,
       mainProfileId:this.host.catalog.get(owner).profileId||list.find(p=>p.active)?.id,
       outgoing:this.outgoing.view(owner),trayActive:this.dep.tray()};
   }
@@ -369,6 +410,24 @@ export class CompanionService {
         check();this.settings(owner,c.patch);
         if(c.patch.proactive===true)this.scheduler.tick(owner,true);
         break;
+      case 'watchObjects': {
+        check();
+        const grant=this.policy.get(owner).grants[c.kind];
+        if(!sources.includes(c.kind)||!grant?.enabled||grant.scope!==c.scope||!validWatchSelection(c.kind,c.scope,c.objects))
+          throw invalid();
+        const previous=watchedObjects(c.kind,grant);
+        // Stopping an object never requires a live connection. Expanding the
+        // set rechecks the existing binding and cannot approve a replacement.
+        if(c.objects.some(item=>!previous.includes(item))) {
+          const binding=this.events.binding(owner,c.kind);
+          const args=this.sourceArgs(owner,c.kind,c.scope,{check,signal:AbortSignal.timeout(25_000)});
+          if(!binding||await bindCompanionSource(args)!==binding)throw changed();
+          check();
+        }
+        this.policy.watchObjects(owner,c.kind,c.scope,c.objects);
+        this.invalidate();
+        break;
+      }
       case 'larkWatch':
         check();this.policy.larkWatch(owner,c.target,c.paused);this.invalidate();break;
       case 'source':
@@ -456,10 +515,16 @@ export class CompanionService {
       case 'sample':{
         check();
         if(!sources.includes(c.kind))throw invalid();
-        const items=await this.read(owner,c.kind,{check,signal:AbortSignal.timeout(30_000)});
-        check();
-        extra.message='已核对 '+items.length+' 条可读取的资料，未发给模型。';
-        this.scheduler.updateStatus(owner,c.kind,extra.message);
+        try {
+          await this.read(owner,c.kind,{check,signal:AbortSignal.timeout(30_000)});
+          check();
+          extra.message=this.scheduler.sourceStatus(owner)[c.kind];
+        } catch(error) {
+          check();
+          this.scheduler.sourceError(owner,c.kind,error);
+          this.dep.changed();
+          throw error;
+        }
         break;
       }
       case 'run':
@@ -507,7 +572,15 @@ export class CompanionService {
         }finally{this.deleting=false;}
         break;
       }
-      case 'outgoingPreview':case 'outgoingConfirm':case 'outgoingCancel':case 'outgoingVerify':case 'outgoingStop':
+      case 'outgoingRevise': {
+        check();
+        const revisionText=await this.outgoing.command(owner,c);
+        check();
+        if(!revisionText)throw changed();
+        const view=this.view(owner);
+        return {...view,outgoing:{...view.outgoing!,revisionText}};
+      }
+      case 'outgoingSave':case 'outgoingPreview':case 'outgoingConfirm':case 'outgoingCancel':case 'outgoingVerify':case 'outgoingStop':
         check();await this.outgoing.command(owner,c);break;
       default:throw invalid();
     }

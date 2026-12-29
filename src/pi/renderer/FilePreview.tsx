@@ -5,11 +5,15 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
 import type { FileSpot } from './ProjectMatches';
+import { WorkPdfDialog } from './PdfReader';
+import { ResultsTable } from './ResultsTable';
+import { sourceRows } from '../delivery-source-rows';
 import { Markdown } from '../../renderer/ui';
 import type { DesktopPreferences } from '../preferences';
 import './file-preview.css';
@@ -55,8 +59,8 @@ export function FilePreview({
   const raw = useRef<HTMLPreElement>(null);
   const fileKey = JSON.stringify([sessionId, path, version]);
   useLayoutEffect(() => {
-    if (spot) setMode(true);
-  }, [spot]);
+    if (spot || issueLine) setMode(true);
+  }, [spot, issueLine]);
   useLayoutEffect(() => {
     const pre = raw.current;
     if (!pre || !spot) return;
@@ -92,9 +96,12 @@ export function FilePreview({
   }
   const [locationHint, setLocationHint] = useState('');
   useLayoutEffect(() => {
-    if (!issueLine || spot || !source || !Number.isSafeInteger(issueLine) || !raw.current) return;
+    if (!issueLine || spot || !source || !Number.isSafeInteger(issueLine) || !raw.current) {
+      setLocationHint('');
+      return;
+    }
     const mark = raw.current.querySelector<HTMLElement>(`.pi-code-line[data-n="${issueLine}"]`);
-    setLocationHint(mark ? `检查记录指向第 ${issueLine} 行 · ${version ? '本次编辑快照' : '当前磁盘内容'}` : `当前文件无法定位第 ${issueLine} 行`);
+    setLocationHint(mark ? `已定位到第 ${issueLine} 行 · ${version ? '本次编辑快照' : '当前磁盘内容'}` : `当前文件无法定位第 ${issueLine} 行`);
     if (!mark) return;
     mark.classList.add('work-issue-line');
     const frame = requestAnimationFrame(() => mark.scrollIntoView({ block: 'center' }));
@@ -104,6 +111,7 @@ export function FilePreview({
     };
   }, [text, issueLine, source, spot, version]);
   const [notice, tell] = useState('');
+  const csv = useMemo(() => /\.(csv|tsv)$/i.test(path) ? sourceRows(path, text) : undefined, [path, text]);
   const rich = /\.(?:md|markdown|mdown)$/i.test(path) && text.length <= 180000;
   useEffect(() => {
     if (notice) {
@@ -119,12 +127,19 @@ export function FilePreview({
       tell('复制失败，请手动选择');
     }
   }
+  const [openPdf, setOpenPdf] = useState(false);
+  if (version && /\.pdf$/iu.test(path)) return <div className="file-reading-tools">
+    {location}
+    <button type="button" onClick={() => setOpenPdf(true)}><Icon name="eye" size={16} /> 阅读这版 PDF</button>
+    {treeButton}
+    {openPdf && <WorkPdfDialog sessionId={sessionId} path={path} version={version} close={() => setOpenPdf(false)} />}
+  </div>;
   return (
     <>
       <div className="file-reading-tools">
         {location}
         <span role="status">{notice}</span>
-        {rich && (
+        {(rich || csv?.complete) && (
           <div role="group" aria-label="阅读方式">
             <button title="预览" aria-label="预览" aria-pressed={!source} onClick={() => setSource(false)}>
               <Icon name="eye" size={17} />
@@ -155,7 +170,12 @@ export function FilePreview({
           文件已更新，显示当前内容。请刷新搜索结果后重新定位。
         </span>
       )}
-      {rich && !source ? (
+      {csv && !csv.complete && <small role="status">{csv.reason} 已切换至原文。</small>}
+      {csv?.complete && !source ? (
+        <div data-read-file={fileKey} className="rt-file">
+          <ResultsTable key={fileKey} name={path} rows={csv.rows} />
+        </div>
+      ) : rich && !source ? (
         <div data-read-file={fileKey} className={'file-reading ' + (className ?? '')}>
           {text ? (
             <Markdown

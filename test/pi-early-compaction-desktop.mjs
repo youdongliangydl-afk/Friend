@@ -1,4 +1,4 @@
-// Real Electron acceptance for the experimental early auto-compaction switch.
+// Real Electron acceptance for the Auto and percentage-based compaction controls.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -20,8 +20,9 @@ const button = (name) => page.getByRole('button', { name, exact: true });
 const settings = () => page.getByRole('main', { name: '设置', exact: true });
 const settingsNav = () => page.getByRole('navigation', { name: '设置导航' });
 const search = () => page.getByRole('combobox', { name: '搜索设置', exact: true });
-const toggle = () => page.getByRole('switch', { name: '提前自动压缩', exact: true });
-const stored = async () => (await snapshot()).settings.desktop?.earlyAutoCompaction ?? false;
+const slider = () => page.getByRole('slider', { name: '自动压缩阈值滑杆' });
+const value = () => page.getByRole('spinbutton', { name: '自动压缩阈值百分比' });
+const stored = async () => (await snapshot()).settings.desktop?.compactionThreshold ?? 'auto';
 const shot = async (name) => {
   await page.screenshot({ path: join(output, name + '.png'), animations: 'disabled' });
   result.screenshots.push(name + '.png');
@@ -36,12 +37,13 @@ async function openSettings() {
   await button('设置').click();
   await settings().waitFor();
 }
-async function lab() {
-  await settingsNav().getByRole('button', { name: '实验室', exact: true }).click();
-  await toggle().waitFor();
+async function modelSettings() {
+  await settingsNav().getByRole('button', { name: '模型设置', exact: true }).click();
+  await button('高级设置').click();
+  await button('Auto').waitFor();
 }
 async function closeSettings() {
-  await button('返回会话').click();
+  await button('关闭设置').click();
   await settings().waitFor({ state: 'hidden' });
 }
 
@@ -52,66 +54,53 @@ try {
 
   await openSettings();
   await search().fill('提前自动压缩');
-  const found = page.getByRole('option', { name: '提前自动压缩', exact: true });
-  await found.waitFor();
-  assert.equal(await found.isVisible(), true);
-  await shot('01-settings-search');
-  await found.click();
-  await toggle().waitFor();
-  result.checks.push('设置搜索可定位实验室的「提前自动压缩」开关');
-  assert.equal(await toggle().isChecked(), false, '默认应关闭提前自动压缩');
-  assert.equal(await stored(), false, '默认设置应关闭提前自动压缩');
-  await page.getByRole('button', { name: '清除搜索', exact: true }).click();
-  await shot('02-default-off');
+  await page.getByRole('option', { name: /自动压缩阈值/ }).click();
+  await button('Auto').waitFor();
+  assert.equal(await button('Auto').getAttribute('aria-pressed'), 'true');
+  assert.equal(await slider().count(), 0);
+  assert.equal(await stored(), 'auto');
+  await shot('01-default-auto');
+  result.checks.push('旧设置名称可直达模型高级页，默认 Auto 并隐藏滑杆');
 
-  await toggle().click();
-  await eventually(async () => (await stored()) === true, '提前自动压缩开关未保存');
-  assert.equal((await snapshot()).settings.desktop?.earlyAutoCompaction, true);
-  assert.equal(await toggle().isChecked(), true);
-  await shot('03-enabled');
-  result.checks.push('默认关闭；点击开关后 snapshot.settings.desktop.earlyAutoCompaction 为 true');
-
-  await closeSettings();
-  assert.equal(await stored(), true, '重开设置前偏好丢失');
-  await button('设置').click();
-  await settings().waitFor();
-  await lab();
-  assert.equal(await toggle().isChecked(), true, '重开设置后开关未回显');
-  assert.equal(await stored(), true);
-  await shot('04-reopened-enabled');
-  result.checks.push('重开设置后仍为开启，snapshot 读取仍为 true');
-
-  await client.closeWindow();
-  await launch();
-  assert.equal(await stored(), true, '重启后提前自动压缩偏好丢失');
-  await openSettings();
-  await lab();
-  assert.equal(await toggle().isChecked(), true, '重启后开关未回显');
-  await shot('05-restart-enabled');
-  result.checks.push('关闭窗口并重新启动后仍为开启');
-
-  await toggle().click();
-  await eventually(async () => (await stored()) === false, '提前自动压缩关闭未保存');
-  assert.equal((await snapshot()).settings.desktop?.earlyAutoCompaction, false);
-  assert.equal(await toggle().isChecked(), false);
-  await shot('06-disabled');
-  result.checks.push('再次点击开关后 snapshot.settings.desktop.earlyAutoCompaction 为 false');
+  await button('自定义').click();
+  await value().fill('69');
+  assert.equal(await slider().inputValue(), '69');
+  await value().press('Enter');
+  await eventually(async () => (await stored()) === 69, '阈值未保存');
+  await shot('02-custom');
+  await slider().press('ArrowRight');
+  await eventually(async () => (await stored()) === 70 && (await value().inputValue()) === '70',
+    '滑杆调整后的数值未保存');
+  await value().fill('101');
+  await value().press('Enter');
+  await page.getByRole('alert').filter({ hasText: '1 至 100' }).waitFor();
+  assert.equal(await stored(), 70);
+  result.checks.push('输入、滑杆双向联动，超过 100 不写入配置');
 
   await closeSettings();
-  await button('设置').click();
-  await settings().waitFor();
-  await lab();
-  assert.equal(await toggle().isChecked(), false, '重开设置后关闭状态未回显');
-  assert.equal(await stored(), false);
-
+  await openSettings();
+  await modelSettings();
+  assert.equal(await value().inputValue(), '70');
   await client.closeWindow();
   await launch();
-  assert.equal(await stored(), false, '重启后关闭状态丢失');
   await openSettings();
-  await lab();
-  assert.equal(await toggle().isChecked(), false, '重启后开关应保持关闭');
-  await shot('07-restart-disabled');
-  result.checks.push('关闭后重开设置及重启仍为关闭');
+  await modelSettings();
+  assert.equal(await slider().inputValue(), '70');
+  assert.equal(await stored(), 70);
+  await shot('03-restarted');
+  result.checks.push('重开设置和重启后均保留 70%');
+
+  await button('Auto').click();
+  await eventually(async () => (await stored()) === 'auto', '没有恢复自动判断');
+  await slider().waitFor({ state: 'hidden' });
+  await client.closeWindow();
+  await launch();
+  await openSettings();
+  await modelSettings();
+  assert.equal(await button('Auto').getAttribute('aria-pressed'), 'true');
+  assert.equal(await value().count(), 0);
+  await shot('04-restart-auto');
+  result.checks.push('恢复 Auto 后重启仍隐藏自定义数值');
 
   assert.deepEqual(server.errors, []);
   assert.deepEqual(server.blocked, []);

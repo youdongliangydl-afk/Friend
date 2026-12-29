@@ -20,7 +20,7 @@ export function defaultValue(p: Profile) {
 }
 export function strength(p: Profile, choice?: string) {
   const value = choice || defaultValue(p);
-  return !value ? '' : usesLevels(p) ? value : (flags[value] ?? value);
+  return !value ? '' : usesLevels(p) ? levelLabel(p, value) : (flags[value] ?? value);
 }
 export function levelLabel(profile: Profile, value?: string) {
   if (!value) return 'Default';
@@ -68,4 +68,42 @@ export function matchingModels(
     groups.set(key, group);
   }
   return groups;
+}
+
+const recentModelsKey = 'friend-pi-recent-models';
+export const recentGroup = '当前和最近使用';
+
+export function recentModels(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(recentModelsKey) || '[]');
+    return Array.isArray(parsed) ? parsed.filter(id => typeof id === 'string').slice(0, 3) : [];
+  } catch {
+    return [];
+  }
+}
+
+// Only remember successful choices. Never persist endpoint URLs, aliases or draft contents.
+export function rememberModel(profile: Profile, previous?: Profile) {
+  try {
+    const ids = [profile.id, ...(previous ? [previous.id] : []), ...recentModels()];
+    localStorage.setItem(recentModelsKey, JSON.stringify([...new Set(ids)].slice(0, 3)));
+  } catch {
+    // Private storage can be unavailable. The underlying selection already succeeded.
+  }
+}
+
+export function prioritizedModels(groups: Map<string, Profile[]>, current?: string,
+  primary?: string, recent = recentModels()) {
+  const visible = new Map([...groups.values()].flat().map(profile => [profile.id, profile]));
+  const pinned = [...new Set([current, primary, ...recent])]
+    .map(id => id && visible.get(id))
+    .filter((profile): profile is Profile => !!profile)
+    .slice(0, current && primary && current !== primary ? 4 : 3);
+  const next = new Map<string, Profile[]>();
+  if (pinned.length) next.set(recentGroup, pinned);
+  for (const [key, items] of groups) {
+    const rest = items.filter(item => !pinned.includes(item));
+    if (rest.length) next.set(key, rest);
+  }
+  return next;
 }

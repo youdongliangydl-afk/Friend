@@ -134,3 +134,130 @@
   margin-top: 6px;
   color: var(--pi-warning);
 }
+
+.companion-outgoing {
+  --companion-link: var(--pa-accent, var(--pi-brand));
+  --companion-card: var(--pa-card, var(--pi-paper));
+  --companion-edge: var(--pa-edge, var(--pi-line));
+  --companion-tint: var(--pa-light, var(--pi-accent));
+  overflow-wrap: anywhere;
+}
+.companion-outgoing-origin { font-size: 13px; margin: 4px 0 10px; }
+.companion-outgoing-origin summary { cursor: pointer; color: var(--pi-secondary); }
+.companion-outgoing-card {
+  gap: 12px;
+  padding: 16px 18px;
+  border-color: var(--companion-edge);
+  border-radius: 12px;
+  background: var(--companion-card);
+  font-size: var(--appearance-size, 14px);
+}
+.companion-outgoing-card > header { border-bottom: 0; padding: 0; }
+.companion-outgoing-card > header h3 { min-width: 0; flex: 1; }
+.companion-outgoing-contact, .companion-conflict-plot figcaption {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.companion-outgoing-contact { color: var(--pi-secondary); font-size: 13px; }
+.companion-outgoing-state {
+  color: var(--companion-link);
+  background: var(--companion-tint);
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.companion-outgoing-form textarea.companion-outgoing-text {
+  line-height: 1.65;
+  color: var(--pi-ink);
+  padding: 12px 14px;
+  border-radius: 9px;
+  border-color: var(--companion-edge);
+  unicode-bidi: plaintext;
+}
+.companion-outgoing-note, .companion-outgoing-revise p { font-size: 12px; }
+.companion-outgoing-revise { display: grid; gap: 7px; }
+.companion-outgoing-revise input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  background: var(--pi-paper);
+  border: 1px solid var(--companion-edge);
+  border-radius: 8px;
+  font: inherit;
+  color: var(--pi-ink);
+}
+.companion-outgoing-revise .companion-outgoing-actions { justify-content: flex-end; }
+.pi-manager-chat:has(> .companion-outgoing-panel) {
+  --outgoing-width: min(44%, 560px);
+  padding-right: var(--outgoing-width);
+}
+.pi-manager-chat > .companion-outgoing-panel {
+  position: absolute;
+  z-index: 4;
+  inset: 0 0 0 auto;
+  width: var(--outgoing-width);
+  box-sizing: border-box;
+  padding: 10px 8px;
+  overflow: auto;
+  background: var(--pi-paper);
+  border-left: 1px solid var(--companion-edge);
+  box-shadow: -12px 0 35px color-mix(in srgb, var(--pi-ink) 5%, transparent);
+}
+.companion-outgoing-panel .companion-outgoing-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  border: none;
+  box-sizing: border-box;
+}
+.companion-outgoing-panel .companion-outgoing-form {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.companion-outgoing-panel .companion-outgoing-form textarea.companion-outgoing-text {
+  flex: 1;
+  min-height: 140px;
+  max-height: none;
+  resize: none;
+}
+@media (max-width: 1080px) {
+  .pi-manager-chat:has(> .companion-outgoing-panel) { padding-right: 0; --outgoing-width: min(100%, 490px); }
+}
+
+.companion-conflict-plot { margin: 8px 0 12px; }
+.companion-conflict-hours { position: relative; height: 20px; margin-top: 12px; font-variant-numeric: tabular-nums; }
+.companion-conflict-hours > span {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.companion-conflict-hours > span:first-child { transform: none; }
+.companion-conflict-hours > span:last-child { transform: translateX(-100%); }
+.companion-conflict-ranges {
+  display: grid;
+  gap: 4px;
+  position: relative;
+  padding: 5px 0;
+  background: var(--pi-surface);
+  border-radius: 6px;
+}
+.companion-conflict-ranges > div { height: 14px; position: relative; }
+.companion-conflict-ranges > div > i, .companion-conflict-ranges > b {
+  position: absolute;
+  inset-block: 0;
+  min-width: 2px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--pa-accent, var(--pi-brand)) 52%, transparent);
+}
+.companion-conflict-ranges > div + div > i { background: color-mix(in srgb, var(--pi-success) 60%, transparent); }
+.companion-conflict-ranges > b {
+  background: color-mix(in srgb, var(--pi-warning) 24%, transparent);
+  border-inline: 1px solid var(--pi-warning);
+}
+.companion-conflict-suggestion { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--pi-line); }

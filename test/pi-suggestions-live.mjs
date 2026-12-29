@@ -26,7 +26,7 @@ try {
     ['assistant', '线上', '线下', '周末读书会的举办方式'],
   ]) {
     if (kind === 'assistant') {
-      await b('个人助理').click();
+      await b('Personal Agent').click();
       await page.locator('.pi-manager-chat').waitFor();
     }
     const id = await page.evaluate(
@@ -61,13 +61,14 @@ try {
     };
     result.steps.push(row);
     const card = page.locator('.pi-next-step');
-    const line = page.locator('.pi-next-sentence>span');
+    const line = page.locator('.pi-next-sentence button span');
     await eventually(
       async () => (await card.isVisible()) || (await line.isVisible()),
       '模型未提供可用建议',
       35000,
     );
     row.sentence = (await line.count()) ? await line.innerText() : '';
+    assert.equal(await page.locator('.pi-next-step, .pi-next-sentence').count(), 1);
     row.options = await card.locator('div button').allTextContents();
     row.question = (await card.count()) ? await card.locator('strong').innerText() : '';
     await page.screenshot({ path: join(out, kind + '.png'), scale: 'css', animations: 'disabled' });

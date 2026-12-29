@@ -155,3 +155,26 @@
   color: var(--pi-danger);
   overflow-wrap: anywhere;
 }
+
+.pref-archive-note,
+.pref-archive-inset small {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pi-secondary);
+}
+.pref-archive-inset {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--pref-divider);
+}
+.pref-archive-inset small { flex: 1 1 220px; }
+.pref-archive-inset[role="group"] small { flex-basis: 100%; }
+.pref-archive-inset select { flex: 1 1 175px; min-width: 0; max-width: 100%; }
+.pref-archive-row .pref-archive-more { padding-inline: 8px; letter-spacing: 1px; }
+@container (max-width: 450px) {
+  .pref-archives .pref-archive-row { flex-wrap: wrap; justify-content: end; }
+  .pref-archives .pref-archive-name { flex-basis: calc(100% - 32px); }
+}

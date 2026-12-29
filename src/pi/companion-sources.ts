@@ -31,7 +31,8 @@ export interface CompanionSourceArgs {
   pausedLark?: ('document'|'chat')[];
   projectCurrent?: (workspace: string) => boolean;
   workVisible?: (sessionId: string) => boolean;
-  onIssue?: (message: string) => void;
+  watchOnly?: readonly string[];
+  onIssue?: (message: string, failed: number[]) => void;
 }
 
 export function companionSourceBinding(owner: string, kind: SourceKind, scope: string, identity: string) {
@@ -143,7 +144,7 @@ export function createCompanionSourceReader(dependencies: { lark?: CompanionLark
     let samples: SourceSample[];
     switch (target.kind) {
       case 'lark':
-        samples = await readCompanionLark(scope, target.identity, lark, args.signal, check, args.onIssue, args.pausedLark);
+        samples = await readCompanionLark(scope, target.identity, lark, args.signal, check, args.onIssue, args.pausedLark, args.watchOnly);
         break;
       case 'files':
         samples = await readCompanionFiles(scope, target.dataRoot, target.directory, check, args.signal);
@@ -177,7 +178,7 @@ export function createCompanionSourceReader(dependencies: { lark?: CompanionLark
       }
       case 'calendar':
       case 'mail':
-        samples = await readCompanionMac(target.kind, scope, target.identity, mac, args.signal, check);
+        samples = await readCompanionMac(target.kind, scope, target.identity, mac, args.signal, check, args.watchOnly);
         break;
     }
     check();

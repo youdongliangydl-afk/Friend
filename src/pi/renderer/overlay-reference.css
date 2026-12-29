@@ -1,0 +1,40 @@
+.companion-overlay-reference {
+  padding: 7px 10px 10px 15px;
+  border-radius: 12px;
+  min-width: 0;
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+}
+.companion-overlay-reference > div { display: flex; align-items: center; gap: 9px; }
+.companion-overlay-reference > div button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  font-size: 14px;
+  color: inherit;
+}
+.companion-overlay-reference > div button:first-child { margin-right: auto; }
+.companion-overlay-reference > div button:disabled { opacity: 1; }
+.companion-overlay-reference > div button:last-child { font-size: 20px; line-height: 16px; padding-inline: 7px; }
+.companion-overlay-reference :is(strong, small) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.companion-overlay-reference small { font-size: 12px; color: var(--pi-secondary); }
+.companion-overlay-reference > div > small { flex-shrink: 0; color: var(--pi-brand); }
+.companion-overlay-reference p {
+  margin: 3px 8px 0 4px;
+  line-height: 1.6;
+  color: var(--pi-secondary);
+  font-size: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.companion-overlay-reference p[data-expanded=true] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 145px;
+  overflow: auto;
+}

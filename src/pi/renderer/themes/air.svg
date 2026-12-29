@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 352">
+  <defs>
+    <linearGradient id="wave" x1=".5" x2=".45" y1="0" y2="1">
+      <stop stop-color="#5b9fe9" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#93ccff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M-50 115Q30 48 155 181T367 111V363H-50Z" fill="url(#wave)"/>
+  <path d="M-50 292Q40 147 105 175T302 55V361H-50Z" fill="url(#wave)"/>
+  <g fill="none" stroke="white">
+    <path d="M-56 161C48 40 96 300 251 127" opacity=".28"/>
+    <path d="M-56 167C48 53 96 292 251 129" opacity=".265"/>
+    <path d="M-56 173C48 66 96 284 251 131" opacity=".25"/>
+    <path d="M-56 179C48 79 96 276 251 133" opacity=".235"/>
+    <path d="M-56 185C48 92 96 268 251 135" opacity=".22"/>
+    <path d="M-56 191C48 105 96 260 251 137" opacity=".205"/>
+    <path d="M-56 197C48 118 96 252 251 139" opacity=".19"/>
+    <path d="M-56 203C48 131 96 244 251 141" opacity=".175"/>
+    <path d="M-56 209C48 144 96 236 251 143" opacity=".16"/>
+    <path d="M-56 215C48 157 96 228 251 145" opacity=".145"/>
+    <path d="M-56 221C48 170 96 220 251 147" opacity=".13"/>
+    <path d="M-56 227C48 183 96 212 251 149" opacity=".115"/>
+    <path d="M-56 233C48 196 96 204 251 151" opacity=".1"/>
+    <path d="M-24 156C40 85 145 241 246 125" opacity=".9"/>
+  </g>
+  <circle cx="109" cy="158" r="3" fill="white"/>
+</svg>

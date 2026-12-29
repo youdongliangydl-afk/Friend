@@ -1,0 +1,139 @@
+.companion-settings .cmp-time-band {
+  --quiet: color-mix(in srgb, var(--pi-line) 64%, var(--pi-muted));
+  padding-block: 4px 16px;
+}
+.companion-settings .cmp-timeline {
+  position: relative;
+  height: 26px;
+  background: var(--pi-brand);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.companion-settings .cmp-timeline > i {
+  position: absolute;
+  inset-block: 0;
+  background: var(--quiet);
+}
+.companion-settings .cmp-timeline::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to right, transparent, transparent calc(100% / 24 - 1px),
+    #fff4 calc(100% / 24 - 1px), #fff4 calc(100% / 24));
+}
+.companion-settings .cmp-scale {
+  display: flex;
+  justify-content: space-between;
+  margin-block: 6px 16px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pi-secondary);
+}
+.companion-settings .cmp-time-legend { gap: 12px; font-size: 13px; color: var(--pi-secondary); }
+.companion-settings .cmp-time-legend button { margin-left: auto; }
+.companion-settings .cmp-time-legend > span::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--quiet);
+}
+.companion-settings .cmp-time-legend > span + span::before { background: var(--pi-brand); }
+
+.companion-settings .cmp-source-picker { justify-content: space-between; margin-inline: 16px; }
+.companion-settings .cmp-source-picker > select { min-height: 34px; font-weight: 550; }
+.companion-settings .cmp-source-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-block: 12px;
+}
+.companion-settings .cmp-source-controls > span { min-width: 0; flex: 1 1 145px; }
+.companion-settings :is(.cmp-source-controls, .cmp-watch-item + .cmp-watch-item) {
+  border-top: 1px solid var(--pref-divider);
+}
+.companion-settings :is(.cmp-source-error, .cmp-access-review) {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.55;
+  margin-bottom: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--pi-accent);
+}
+.companion-settings :is(.cmp-source-error, .cmp-access-review) p {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--pi-secondary);
+}
+.companion-settings .cmp-access-review .cmp-form-actions { justify-self: end; }
+.companion-settings .cmp-source-error {
+  background: color-mix(in srgb, var(--pi-danger) 7%, transparent);
+}
+.companion-settings .cmp-source-error > strong { color: var(--pi-danger); }
+.companion-settings .cmp-app-picker { justify-content: space-between; }
+.companion-settings .cmp-access-hint {
+  margin: 0 0 8px;
+  background: var(--pi-accent);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.companion-settings .cmp-service-fields { border-top: 1px solid var(--pref-divider); }
+.companion-settings .cmp-matrix-scroll { overflow-x: auto; }
+.companion-settings .cmp-access-matrix {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: auto;
+  font-size: 13px;
+}
+.companion-settings .cmp-access-matrix :is(th, td) {
+  min-width: 120px;
+  text-align: center;
+  padding: 9px 5px;
+  font-weight: 450;
+}
+.companion-settings .cmp-access-matrix tbody :is(th, td) {
+  border-top: 1px solid var(--pref-divider);
+}
+.companion-settings .cmp-access-matrix th:first-child {
+  text-align: left;
+  min-width: 88px;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--pi-paper);
+}
+.companion-settings .cmp-access-matrix button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px;
+  gap: 5px;
+  width: 100%;
+  font: inherit;
+  border-radius: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--pi-secondary);
+}
+.companion-settings .cmp-access-matrix th button {
+  display: block;
+  font-weight: 550;
+  color: var(--pi-brand);
+}
+.companion-settings .cmp-access-matrix th small {
+  display: block;
+  margin-top: 4px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.companion-settings .cmp-access-matrix [data-allowed="true"] { color: var(--pi-brand); }
+.companion-settings .cmp-access-matrix button:is(:hover, :focus-visible) { background: var(--pi-accent); }

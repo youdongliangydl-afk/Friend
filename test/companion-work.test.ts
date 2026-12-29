@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import type { SourceSample } from '../src/pi/companion-contract';
 import { cleanupPrivateWork, PrivateWorkError, runPrivateWork, type PrivateWorkInput } from '../src/pi/companion-work';
 import { PiHost } from '../src/pi/host';
+import { reviseOutgoingBody } from '../src/pi/companion-outgoing-revision';
 import { searchMessages } from '../src/pi/search';
 import type { Profile } from '../src/pi/shared';
 
@@ -236,4 +237,21 @@ test('the selected transport refuses redirects and checks authorization again be
   })), (error: PrivateWorkError) => error.usage === 115 && error.usageMeasured);
   assert.equal(f.requests.length, 2);
   assert.equal(existsSync(join(f.root, 'companion-work', 'revoked-after-completion')), false);
+});
+
+test('a requested outgoing rewrite uses the main chat model without tools and removes the temporary worker transcript', async t => {
+  const f = await fixture(t);
+  f.actions.push(completion({ ...good, body: '改到明天上午方便吗？', evidence: [] }));
+  const result = await reviseOutgoingBody(f.host, 'owner-1', 'ordinary', '我们改到明天上午可以吗？', '简洁一点', () => {});
+  assert.equal(result, '改到明天上午方便吗？');
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].body.model, 'ordinary-model');
+  assert.match(f.requests[0].raw, /简洁一点/);
+  assert.match(f.requests[0].raw, /我们改到明天上午可以吗/);
+  assert.ok(!f.requests[0].body.tools || !Object.keys(f.requests[0].body.tools).length);
+  assert.deepEqual(readdirSync(join(f.root, 'companion-work')), []);
+  await assert.rejects(reviseOutgoingBody(f.host, 'owner-1', 'ordinary', '拒绝的请求', '简洁一点', () => {
+    throw Error('模型未授权');
+  }), /模型未授权/);
+  assert.equal(f.requests.length, 1);
 });

@@ -1,4 +1,4 @@
-import { CapabilitySources } from './CapabilitySources';
+import { SkillLibrary } from './SkillLibrary';
 import { CapabilityLibrary } from './CapabilityLibrary';
 import { ModeSettings } from './ModePicker';
 import type { AgentMode } from '../mode-types';
@@ -34,6 +34,8 @@ import { bindingLabel, effectiveBindings, shortcutActions } from '../shortcuts';
 import type { CompanionProps } from '../companion-contract';
 import { CompanionSettings, companionSettingsSections } from './CompanionSettings';
 import { CompanionUnavailable } from './CompanionShell';
+import { SuggestionSettings } from './SuggestionSettings';
+import './settings-window.css';
 
 type Props = {
   capabilities?: import('../capability-types').CapabilitySummary[];
@@ -41,11 +43,13 @@ type Props = {
   defaultAgentMode?: string;
   settings: Settings;
   sessions: Session[];
+  roleProjects?: string[];
+  currentSession?: Session;
   onOpenSession: (id: string) => void;
   toolOwner?: ToolOwner;
   onOpenPersonal: () => void;
-  onStartAgent: (id: string) => void;
-  onOpenCapabilitySession: (id: string) => void;
+  onStartAgent: (id: string, workspace?: string) => void;
+  onSkillDraft: (text: string) => Promise<void>;
   act: typeof window.friendPi.act;
   onClose: () => void;
   target?: SettingsTarget;
@@ -79,6 +83,50 @@ export type SettingsTarget = 'Skill' | 'model' | 'keys' | 'mcp' | { section: Sec
 
 type SearchResult = { section: Section; label: string; anchor?: string; terms?: string };
 type SettingsVisit = { section: Section; anchor?: string; scroll: number };
+type NavigationRow = { group: string; section: Section; label: string; icon: IconName; anchor?: string };
+// Keep stored destinations and links independent of visible names. Additional desktop tools
+// stay reachable after the four primary groups, including on installations without Personal.
+const primaryNavigation: NavigationRow[] = [
+  { group: '常用', section: '通用', label: '对话与输入', icon: 'chat' },
+  { group: '常用', section: '外观', label: '外观', icon: 'appearance' },
+  { group: '常用', section: '主动提醒', label: '提醒与免打扰', icon: 'schedule' },
+  { group: '常用', section: '输入与快捷键', label: '快捷键', icon: 'keyboard' },
+  { group: '个人助理', section: '主动工作', label: '主动工作', icon: 'smart' },
+  { group: '个人助理', section: '应用与服务', label: '资料来源', icon: 'folder' },
+  { group: '个人助理', section: '电脑感知', label: '电脑感知', icon: 'eye' },
+  { group: '模型与工具', section: '模型', label: '模型设置', icon: 'smart' },
+  { group: '模型与工具', section: '外部模型', label: '数据授权', icon: 'shield' },
+  { group: '模型与工具', section: 'Agents', label: '协作角色', icon: 'agent' },
+  { group: '模型与工具', section: 'MCP', label: 'MCP 工具', icon: 'swarm' },
+  { group: '数据管理', section: '已归档任务', label: '归档会话', icon: 'archive' },
+  { group: '数据管理', section: '存储空间', label: '存储空间', icon: 'workbench' },
+  { group: '数据管理', section: '数据管理', label: '导出与迁移', icon: 'archive', anchor: '导出与迁移' },
+  { group: '数据管理', section: '数据管理', label: '清除个人数据', icon: 'archive', anchor: '清除个人数据' },
+];
+
+export function settingsNavigation(available: readonly (typeof sections)[number][]): NavigationRow[] {
+  const primary = primaryNavigation.filter(row => available.some(([, section]) => section === row.section));
+  return primary.concat(available.filter(([, name]) => !primary.some(row => row.section === name))
+    .map(([, section, icon]) => ({ group: '更多设置', section, label: section, icon })));
+}
+
+function NavigationIcon({ item }: { item: NavigationRow }) {
+  const paths: Partial<Record<string, string>> = {
+    '提醒与免打扰': 'M5 16h14l-1.6-2.8V10a5.4 5.4 0 0 0-10.8 0v3.2L5 16ZM10 19a2.5 2.5 0 0 0 4 0M12 3v1',
+    'MCP 工具': 'm8 11-2 2a4 4 0 0 0 5.7 5.7l2-2M10.3 7.3l2-2A4 4 0 0 1 18 11l-2 2M9 15l6-6',
+    '清除个人数据': 'M4 6h16M9 6V3h6v3m-9 0 1 14h10l1-14M10 10v6m4-6v6',
+    '导出与迁移': 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  };
+  const path = paths[item.label];
+  return path ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"
+    stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d={path} />
+  </svg> : <Icon name={item.icon} size={17} />;
+}
+
+export function suggestionQuery(query: string) {
+  return ['建议', '下一句', '下一步', '下一句建议', '下一步建议', '下一步卡片', '下一步建议卡片'].includes(query.trim());
+}
 // Window lifetime only; never retain user-entered queries or dynamic resource names.
 let recentSettings: SearchResult[] = [];
 const RECENT_LIMIT = 8;
@@ -86,21 +134,22 @@ const RECENT_LIMIT = 8;
 const HISTORY_LIMIT = 60;
 
 export const searchableFields: SearchResult[] = [
-  { section: '主动工作', label: '模型与资源', terms: '主动服务 推荐节奏 节制 均衡 积极 额度 token 预算' },
-  { section: '主动偏好', label: '重点和不推荐', terms: '关注 排除 停止推荐' },
+  { section: '主动工作', label: '每月总预算', terms: '主动服务 主动工作 模型 额度 百万 token 预算 已用 剩余 用量 重置' },
   { section: '主动提醒', label: '免打扰', terms: '通知 重要 紧急 已读' },
   { section: '应用与服务', label: '服务授权', terms: '飞书 本地文件 浏览器 系统日历 电子邮件 Work' },
   { section: '电脑感知', label: '应用与视觉权限', terms: '窗口 屏幕 允许 禁止 暂停 选区' },
   { section: '电脑感知', label: '感知记录', anchor: '感知记录', terms: '历史 来源' },
   { section: '外部模型', label: '模型与数据', terms: '使用范围 授权 对话与附件 记忆与画像 应用信息' },
-  { section: '数据管理', label: '数据导出与迁移', terms: '导出 删除 清空 备份 恢复' },
-  { section: '快捷键与后台', label: '全局唤起', terms: '悬浮窗 菜单栏 登录开机 自启动' },
+  { section: '数据管理', label: '导出与迁移', terms: '数据导出 备份 恢复 副本' },
+  { section: '数据管理', label: '清除个人数据', terms: '定向删除 删除 清空 记忆 规则' },
+  { section: '快捷键与后台', label: '全局唤起', anchor: '全局快捷键', terms: '悬浮窗 录入 全局快捷键' },
+  { section: '快捷键与后台', label: '登录时自动启动', terms: '菜单栏 登录开机 自启动' },
   {
     section: '存储空间',
     label: '存储详情',
     terms: '占用 缓存 我的文件 对话记录 查看对话 归档 文件夹 磁盘 重新统计',
   },
-  { section: '通用', label: '截图', terms: '截屏 粘贴图片 截图缓存 清理 复制到剪贴板' },
+  { section: '通用', label: '图片缓存', terms: '粘贴图片 历史截图 缓存 清理' },
   { section: '助理工具', label: '插件', terms: '个人助理 助理插件 添加技能 添加 MCP' },
   ...macSettings,
   { section: '浏览器', label: '允许应用操作内置浏览器', terms: 'Agent 访问网页 权限' },
@@ -118,26 +167,20 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '保持唤醒', terms: '电源 休眠 睡眠 定时' },
   { section: '通用', label: '启动时打开', terms: '上次会话 个人助理 新建任务 首页' },
   { section: '通用', label: '恢复工作台', terms: '启动 文件 标签页 目录' },
-  {
-    section: '实验室',
-    label: '压缩模型',
-    terms: 'Agent 执行设置 Beta Auto 上下文压缩 模型回退 compaction compression',
-  },
-  {
-    section: '实验室',
-    label: '提前自动压缩',
-    terms: 'Agent 执行设置 上下文压缩 compaction threshold 75% 提前 自动',
-  },
+  { section: '模型', label: '压缩模型', terms: '模型设置 高级设置 跟随主模型 模型回退 compression' },
+  { section: '模型', label: '自动压缩阈值', terms: '模型设置 高级设置 Auto 自定义 上下文压缩 提前自动压缩 compaction threshold' },
+  { section: '模型', label: '手动压缩', terms: '模型设置 高级设置 上下文溢出保护' },
   {
     section: 'Agents',
     label: '会话模式',
-    terms: '新任务默认 标准 聊天 极简 创造模式 PTC 程序化工具 调用 自定义',
+    terms: '新任务默认 标准 聊天 极简 PTC 程序化工具 调用 自定义',
   },
   { section: '实验室', label: '生成式 UI', terms: 'generative UI interactive chart 交互 图表 界面' },
   { section: '实验室', label: '启用助理协作', terms: '个人助理 我的助理 Bunny 助理协作 后台整理 定时任务' },
-  { section: '实验室', label: '全局默认', terms: '提问设置 手动回答 自动回答' },
-  { section: '实验室', label: '下一步卡片', terms: '建议 推荐' },
-  { section: '实验室', label: '下一句建议', terms: '建议 推荐' },
+  { section: '通用', label: '倒计时后自动代答', terms: '提问设置 手动回答 自动回答 等待时间 等待秒数' },
+  { section: '通用', label: '下一步建议卡片', terms: '建议 推荐 下一步卡片' },
+  { section: '通用', label: '下一句建议', terms: '建议 推荐' },
+  { section: '通用', label: '关闭主窗口后继续在后台运行', terms: '关窗 关闭窗口 后台运行 退出 菜单栏' },
   { section: '顾问', label: '启用顾问', anchor: '顾问', terms: '顾问开关 Beta advisor 顾问与默认模型' },
   { section: '顾问', label: '默认顾问模型', terms: '顾问与默认模型 无 配置 连接不可用 缺失 新建普通对话' },
   {
@@ -156,6 +199,9 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '普通会话默认权限', terms: '审批 授权' },
   { section: '通用', label: '按任务分组' },
   { section: '通用', label: 'Friend', terms: '关于 版本' },
+  { section: '外观', label: '主题', terms: '轻透蓝 松间 鸢尾 夜航 试用 还原' },
+  { section: '外观', label: '正文字号', terms: '文字大小 阅读字号' },
+  { section: '外观', label: '行高', terms: '行距 文字与行距' },
   { section: '外观', label: '主题模式', terms: '明暗 浅色 深色 系统' },
   { section: '外观', label: '配色风格', terms: '日间 夜间 纸白 石墨 燕麦 暖灰 薄荷 松绿 清透蓝 深海蓝 自定义 恢复推荐配色' },
   { section: '外观', label: 'UI 字号' },
@@ -170,15 +216,15 @@ export const searchableFields: SearchResult[] = [
   { section: '外观', label: '强调色', terms: '配色' },
   { section: '外观', label: '前景色', terms: '正文 颜色 配色' },
   { section: '外观', label: '背景色', terms: '颜色 配色' },
-  { section: '外观', label: '壁纸', terms: '桌面 背景图片 构图 自定义 墙纸' },
+  { section: '外观', label: '壁纸', terms: '高级设置 桌面 背景图片 构图 自定义 墙纸' },
   { section: '外观', label: '页面对比度', terms: '明暗 对比度 描边' },
   { section: '外观', label: '主题导入', terms: '导入主题' },
   { section: '外观', label: '主题复制', terms: '复制主题 导出' },
   { section: '外观', label: '恢复默认外观', terms: '重置主题 还原配色' },
   { section: '个性化', label: '自定义指令', terms: '风格' },
-  { section: '个性化', label: '关于你', terms: '背景 偏好' },
+  { section: '个性化', label: '关于你', terms: '背景 关注偏好 重点关注 排除 停止推荐 不推荐' },
   { section: '个性化', label: '记忆', terms: '文字记忆 自动整理 偏好 查看 修改' },
-  { section: '输入与快捷键', label: '搜索快捷键', terms: '查键位 仅看自定义 仅看未绑定' },
+  { section: '输入与快捷键', label: '搜索快捷键', terms: '录入 键盘 冲突 查键位 仅看自定义 仅看未绑定' },
   { section: '输入与快捷键', label: '输入偏好', anchor: '启用应用快捷键', terms: '输入框设置' },
   { section: '输入与快捷键', label: '发送快捷键', terms: 'Enter 发送消息' },
   { section: '输入与快捷键', label: '换行快捷键', terms: 'Shift Enter' },
@@ -198,9 +244,11 @@ export const searchableFields: SearchResult[] = [
   { section: '文件预览', label: '在新标签页打开文件', terms: '固定 复用' },
   { section: '文件预览', label: '文件预览自动换行', terms: '源码' },
   { section: '文件预览', label: 'Markdown 默认排版阅读', terms: '源码' },
-  { section: '技能', label: '创建新能力', terms: '进入创造模式 我的能力' },
+  { section: '技能', label: '创建新能力', terms: '在对话中创建 技能 我的能力' },
   { section: '技能', label: '安装本地技能', anchor: '安装 Skill', terms: '选择 SKILL.md 安装 Skill' },
-  { section: 'MCP', label: '添加一个服务', terms: '添加 MCP 工具 服务' },
+  { section: 'Agents', label: '职责与范围', terms: '协作角色 智能体 适用项目 角色指令 添加角色' },
+  { section: 'MCP', label: '本机服务', terms: '添加 MCP 工具 服务 配置本机 启动方式 命令 参数 本地 stdio' },
+  { section: 'MCP', label: '远程服务', terms: '添加 MCP 工具 服务 配置远程 服务地址 HTTP' },
   { section: 'MCP', label: '导入配置', terms: '导入 MCP' },
   { section: 'MCP', label: '完整 MCP JSON 配置', terms: '高级设置 替换全局配置' },
   { section: '联网', label: '搜索服务', terms: 'DuckDuckGo Tavily Brave' },
@@ -209,7 +257,7 @@ export const searchableFields: SearchResult[] = [
   {
     section: '模型',
     label: '模型供应商',
-    terms: '接口地址 推理 思考模式 密钥 恢复连接 API Key 测试连接 模型连通性 协议 上下文 tokens',
+    terms: '模型设置 模型服务 检查连接 管理数据授权 核对权限 接口地址 推理 思考模式 密钥 恢复连接 API Key 测试连接 模型连通性 协议 上下文 tokens',
   },
 ];
 
@@ -270,11 +318,13 @@ export function SettingsPanel({
   onClose,
   target,
   sessions,
+  roleProjects,
+  currentSession,
   onOpenSession,
   toolOwner: owner,
   onOpenPersonal,
   onStartAgent,
-  onOpenCapabilitySession,
+  onSkillDraft,
   companion,
   companionAvailable,
   companionError,
@@ -303,6 +353,7 @@ export function SettingsPanel({
   const companionSection = companionSettingsSections.find(([, name]) => name === section)?.[1];
   const navSections = companionAvailable ? sections : sections.filter(([, name]) =>
     !companionSettingsSections.some(([, companionName]) => name === companionName));
+  const navigation = settingsNavigation(navSections);
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);
@@ -327,10 +378,14 @@ export function SettingsPanel({
     typeof target === 'object' && target.anchor ? { anchor: target.anchor, serial: 1 } : undefined,
   );
   const normalizedQuery = query.trim().toLowerCase();
+  const directSuggestions = suggestionQuery(query);
+  const listSearch = !!normalizedQuery && !directSuggestions;
+  const displaySection = directSuggestions ? '通用' : section;
+  const activeRow = navigation.find(row => row.section === displaySection && row.anchor === destination?.anchor)
+    ?? navigation.find(row => row.section === displaySection);
   const [provider, setProvider] = useState(settings.webProvider);
   const [webKey, setWebKey] = useState('');
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus[]>();
-  const [removeSkill, setRemoveSkill] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [login, setLogin] = useState<Awaited<ReturnType<typeof window.friendPi.loginItem>>>();
@@ -403,7 +458,7 @@ export function SettingsPanel({
     void perform({ type: 'web', provider, apiKey: webKey.trim() || undefined }, () => setWebKey(''));
   }
 
-  const installedSkills = settings.resources?.skills ?? [];
+  const installedSkills = settings.skillLibrary?.map(skill => skill.name) ?? settings.resources?.skills ?? [];
   const mcpServers = settings.resources?.servers ?? [];
 
   const change = async (patch: Partial<DesktopPreferences>) => {
@@ -421,6 +476,7 @@ export function SettingsPanel({
       | 'autoResumeQuota'
       | 'restoreWorkbench'
       | 'keepAwake'
+      | 'keepAlive'
       | 'menuBar'
       | 'showContext'
       | 'showUsage'
@@ -450,22 +506,23 @@ export function SettingsPanel({
   function showVisit(visit: SettingsVisit, restore = false) {
     if (visit.section !== section) {
       setWebKey('');
-      setRemoveSkill(undefined);
       setNotice(undefined);
     }
     if (visit.section === '助理工具') setLocalTools(macAnchor(visit.anchor));
     go(visit.section);
     setDestination((previous) =>
-      visit.anchor && (!restore || visit.section === '助理工具')
+      visit.anchor && (!restore || visit.section === '助理工具' || visit.section === '数据管理')
         ? { anchor: visit.anchor, serial: (previous?.serial ?? 0) + 1 }
         : undefined,
     );
-    if (restore || !visit.anchor) {
+    if ((restore && visit.section !== '数据管理') || !visit.anchor) {
       requestAnimationFrame(() => main.current?.scrollTo(0, restore ? visit.scroll : 0));
     }
   }
 
   function navigate(name: Section, anchor?: string) {
+    setQuery('');
+    setRecentOpen(false);
     // Navigating collapses 最近访问; focusing the search box again reopens it.
     setSearchFocused(false);
     const current = history.current[historyIndex.current];
@@ -501,6 +558,8 @@ export function SettingsPanel({
   }
 
   function moveHistory(direction: -1 | 1) {
+    setQuery('');
+    setRecentOpen(false);
     const stack = history.current;
     const current = stack[historyIndex.current];
     const next = historyIndex.current + direction;
@@ -522,7 +581,6 @@ export function SettingsPanel({
   function clearSearch() {
     setQuery('');
     setSelected(0);
-    setDestination(undefined);
     setSearchFocused(true);
     // Esc clears the query only: 最近访问 must stay closed so a second Esc leaves settings.
     setRecentOpen(false);
@@ -536,9 +594,15 @@ export function SettingsPanel({
   useEffect(() => {
     if (!destination) return;
     let observer: MutationObserver | undefined;
+    let highlighted: HTMLElement | undefined;
     let cancelled = false;
     const locate = () => {
       const anchors = Array.from(main.current?.querySelectorAll<HTMLElement>('[data-pref-anchor]') ?? []);
+      if (section === '外观') {
+        const group = anchors.find(item => item.dataset.prefAnchor === destination.anchor)
+          ?.closest<HTMLDetailsElement>('details.appearance-group');
+        if (group) group.open = true;
+      }
       const findAnchor = (anchor: string) =>
         anchors.find((element) => element.dataset.prefAnchor === anchor && element.getClientRects().length);
       return (
@@ -554,10 +618,11 @@ export function SettingsPanel({
         main.current?.scrollTo(0, 0);
         return;
       }
-      item.scrollIntoView({ block: mac ? 'nearest' : 'center', behavior: mac ? 'instant' : 'smooth' });
+      item.scrollIntoView({ block: mac ? 'nearest' : 'center', behavior: mac || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
       item.classList.remove('pref-search-highlight');
       void item.offsetWidth;
       item.classList.add('pref-search-highlight');
+      highlighted = item;
     };
     const frame = requestAnimationFrame(() => {
       const item = locate();
@@ -582,6 +647,7 @@ export function SettingsPanel({
       cancelled = true;
       cancelAnimationFrame(frame);
       observer?.disconnect();
+      highlighted?.classList.remove('pref-search-highlight');
     };
   }, [section, destination]);
 
@@ -617,21 +683,25 @@ export function SettingsPanel({
     ...mcpServers.map((name): SearchResult => ({ section: 'MCP', label: name, anchor: `mcp-${name}` })),
   ];
   const matches = (value: string) => value.toLowerCase().includes(normalizedQuery);
-  const results: SearchResult[] = normalizedQuery
+  const visibleSections = [...new Set(navigation.map(row => row.section))];
+  const results: SearchResult[] = listSearch
     ? [
         ...itemResults.filter((item) => matches(item.label + ' ' + (item.terms ?? ''))),
-        ...navSections.filter(([, name]) => matches(name)).map(([, name]) => ({ section: name, label: name })),
+        ...navigation.filter(row => (matches(row.section) || matches(row.label)) &&
+          !itemResults.some(item => item.section === row.section && item.label === row.label))
+          .map(({ section, label, anchor }) => ({ section, label, anchor })),
       ]
     : [];
   const showingRecent = !normalizedQuery && searchFocused && recentOpen && recent.length > 0;
-  const orderedResults = normalizedQuery
-    ? navSections.flatMap(([, name]) => results.filter((result) => result.section === name))
+  const orderedResults = listSearch
+    ? visibleSections.flatMap(name => results.filter(result => result.section === name))
     : showingRecent
-      ? recent.filter(item => navSections.some(([, name]) => name === item.section))
+      ? recent.filter(item => visibleSections.includes(item.section))
       : [];
 
   function selectResult(result: SearchResult) {
-    navigate(result.section, result.anchor ?? (result.label === result.section ? undefined : result.label));
+    const page = navigation.find(row => row.section === result.section && row.label === result.label);
+    navigate(result.section, result.anchor ?? (page || result.label === result.section ? undefined : result.label));
     if (!normalizedQuery) setRecentOpen(false);
   }
 
@@ -706,9 +776,73 @@ export function SettingsPanel({
     </>
   );
 
-  return (
+  const resultList = listSearch || showingRecent ? (
     <div
-      className="pi-preferences"
+      className="pref-items pref-results"
+      role="listbox"
+      aria-label={showingRecent ? '最近访问的设置' : '搜索结果'}
+      id="pref-search-results"
+      ref={resultsRef}
+    >
+      {showingRecent && <div className="pref-group">最近访问</div>}
+      {!orderedResults.length && (
+        <p className="pi-settings-hint" role="status">
+          没有找到相关设置，试试「建议」「预算」或「压缩」。
+        </p>
+      )}
+      {orderedResults.map((result, i) => (
+        <div key={`${result.section}-${result.label}-${i}`}>
+          {!showingRecent && (result.section !== orderedResults[i - 1]?.section ||
+            (result.section === '助理工具' && macAnchor(result.anchor) !== macAnchor(orderedResults[i - 1]?.anchor))) && (
+            <div className="pref-group">{navigation.find(row => row.section === result.section)?.label ?? result.section}{result.section === '助理工具' && macAnchor(result.anchor) && ' / 本机 Mac'}</div>
+          )}
+          <button
+            id={`pref-search-result-${i}`}
+            role="option"
+            aria-selected={i === selected}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setSelected(i);
+              selectResult(result);
+              focusSearchQuietly();
+            }}
+            tabIndex={-1}
+            className="pref-result"
+            data-mac={result.section === '助理工具' && macAnchor(result.anchor) || undefined}
+            data-located={section === '助理工具' && result.anchor === destination?.anchor && !!result.anchor || undefined}
+            aria-label={result.section === '助理工具' ? result.label : undefined}
+          >
+            {result.section === '助理工具' && macAnchor(result.anchor) ? (
+              <MacSearchEntry label={result.label} status={macLabels[result.label]} />
+            ) : normalizedQuery && matches(result.label) ? (
+              <span>
+                {result.label.slice(0, result.label.toLowerCase().indexOf(normalizedQuery))}
+                <mark>
+                  {result.label.slice(
+                    result.label.toLowerCase().indexOf(normalizedQuery),
+                    result.label.toLowerCase().indexOf(normalizedQuery) + normalizedQuery.length,
+                  )}
+                </mark>
+                {result.label.slice(
+                  result.label.toLowerCase().indexOf(normalizedQuery) + normalizedQuery.length,
+                )}
+              </span>
+            ) : (
+              <span>
+                {result.label}
+                {showingRecent && result.label !== result.section && <small> · {navigation.find(row => row.section === result.section)?.label ?? result.section}{result.section === '助理工具' && macAnchor(result.anchor) && ' / 本机 Mac'}</small>}
+              </span>
+            )}
+          </button>
+        </div>
+      ))}
+    </div>
+  ) : null;
+
+  return (
+    <div className="pref-modal-layer">
+    <div
+      className="pi-preferences" role="dialog" aria-modal="true" aria-label="设置"
       onKeyDown={(e) => {
         if (
           e.altKey &&
@@ -738,11 +872,9 @@ export function SettingsPanel({
           navPointer.current = true;
         }}
       >
-        <button className="pref-back" onClick={onClose}>
-          <Icon name="back" size={16} />
-          返回会话
-        </button>
-        <div className="pref-history" aria-label="设置页历史">
+        <div className="pref-nav-heading">
+        <h2>设置</h2>
+        {history.current.length > 1 && <div className="pref-history" aria-label="设置页历史">
           <button
             type="button"
             aria-label="设置后退"
@@ -761,19 +893,20 @@ export function SettingsPanel({
           >
             →
           </button>
+        </div>}
         </div>
         <div className="pi-settings-search">
           <Icon name="search" size={16} />
           <input
             ref={search}
             type="search"
-            placeholder="搜索设置…"
+            placeholder="搜索设置"
             value={query}
             aria-label="搜索设置"
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={!!normalizedQuery || showingRecent}
-            aria-controls={normalizedQuery || showingRecent ? 'pref-search-results' : undefined}
+            aria-expanded={listSearch || showingRecent}
+            aria-controls={listSearch || showingRecent ? 'pref-search-results' : undefined}
             aria-activedescendant={orderedResults[selected] ? `pref-search-result-${selected}` : undefined}
             onFocus={() => {
               navPointer.current = false;
@@ -824,91 +957,36 @@ export function SettingsPanel({
             </button>
           )}
         </div>
-        {normalizedQuery || showingRecent ? (
-          <div
-            className="pref-items pref-results"
-            role="listbox"
-            aria-label={showingRecent ? '最近访问的设置' : '搜索结果'}
-            id="pref-search-results"
-            ref={resultsRef}
-          >
-            {showingRecent && <div className="pref-group">最近访问</div>}
-            {!orderedResults.length && (
-              <p className="pi-settings-hint" role="status">
-                未找到相关设置
-              </p>
-            )}
-            {orderedResults.map((result, i) => (
-              <div key={`${result.section}-${result.label}-${i}`}>
-                {!showingRecent && (result.section !== orderedResults[i - 1]?.section ||
-                  (result.section === '助理工具' && macAnchor(result.anchor) !== macAnchor(orderedResults[i - 1]?.anchor))) && (
-                  <div className="pref-group">{result.section}{result.section === '助理工具' && macAnchor(result.anchor) && ' / 本机 Mac'}</div>
-                )}
-                <button
-                  id={`pref-search-result-${i}`}
-                  role="option"
-                  aria-selected={i === selected}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setSelected(i);
-                    selectResult(result);
-                    search.current?.focus();
-                  }}
-                  tabIndex={-1}
-                  className="pref-result"
-                  data-mac={result.section === '助理工具' && macAnchor(result.anchor) || undefined}
-                  data-located={section === '助理工具' && result.anchor === destination?.anchor && !!result.anchor || undefined}
-                  aria-label={result.section === '助理工具' ? result.label : undefined}
-                >
-                  {result.section === '助理工具' && macAnchor(result.anchor) ? (
-                    <MacSearchEntry label={result.label} status={macLabels[result.label]} />
-                  ) : normalizedQuery && matches(result.label) ? (
-                    <span>
-                      {result.label.slice(0, result.label.toLowerCase().indexOf(normalizedQuery))}
-                      <mark>
-                        {result.label.slice(
-                          result.label.toLowerCase().indexOf(normalizedQuery),
-                          result.label.toLowerCase().indexOf(normalizedQuery) + normalizedQuery.length,
-                        )}
-                      </mark>
-                      {result.label.slice(
-                        result.label.toLowerCase().indexOf(normalizedQuery) + normalizedQuery.length,
-                      )}
-                    </span>
-                  ) : (
-                    <span>
-                      {result.label}
-                      {showingRecent && result.label !== result.section && <small> · {result.section}{result.section === '助理工具' && macAnchor(result.anchor) && ' / 本机 Mac'}</small>}
-                    </span>
-                  )}
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {!normalizedQuery && (
-          <div className="pref-items settings-navigation-rows" ref={navItems}>
-            {navSections.map(([group, name, icon], i) => (
-              <div key={name}>
-                {group !== navSections[i - 1]?.[0] && <div className="pref-group">{group}</div>}
-                <button aria-current={name === section ? 'page' : undefined} onClick={() => navigate(name)}>
-                  <Icon name={icon} size={16} />
-                  {name}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+        {showingRecent && resultList}
+        <div className="pref-items settings-navigation-rows" ref={navItems}>
+          {navigation.map((row, i) => (
+            <div key={row.label}>
+              {row.group !== navigation[i - 1]?.group && <div className="pref-group">{row.group}</div>}
+              <button aria-current={row === activeRow ? 'page' : undefined}
+                onClick={() => navigate(row.section, row.anchor)}>
+                <NavigationIcon item={row} />
+                {row.label}
+              </button>
+            </div>
+          ))}
+        </div>
       </nav>
-      <main className="pi-settings-panel" aria-label="设置" data-section={section}>
+      <main className="pi-settings-panel" aria-label="设置" data-section={displaySection}>
         <header className="pref-top">
-          {section !== '输入与快捷键' && <h1>{section === '外部模型' ? '外部模型数据' : section}</h1>}
+          <h1>{listSearch ? '搜索结果' : activeRow?.label ?? displaySection}</h1>
+          <button type="button" className="pref-back" onClick={onClose} aria-label="关闭设置" title="返回会话">×</button>
         </header>
-        <div className="pref-scroll" ref={main}>
+        {listSearch && <div className="pref-scroll">{resultList}</div>}
+        {directSuggestions && <div className="pref-scroll">
+          {notice?.error && <p className="pi-settings-notice is-error" role="alert">{notice.text}</p>}
+          <SuggestionSettings prefs={prefs} busy={busy} change={change} onlySuggestions />
+        </div>}
+        <div className="pref-scroll" ref={main} hidden={!!normalizedQuery}>
           <div className="pref-center">
             {companionSection && (companion ? <>
-              <CompanionSettings {...companion} embedded section={companionSection} modelRequest={modelRequest}
-                searchAnchor={destination?.anchor} />
+              <CompanionSettings {...companion} embedded section={companionSection}
+                modelRequest={destination?.anchor.startsWith('grant-') ? destination.anchor.slice(6) : modelRequest}
+                openScope={navigate} searchAnchor={destination?.anchor} />
               {companionSection === '电脑感知' && owner && <div className="companion-legacy-settings">
                 <button type="button" className="pi-button" onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac 代办设置</button>
               </div>}
@@ -963,12 +1041,24 @@ export function SettingsPanel({
                 archiveSession={window.friendPi.storageArchive}
                 openStorageFolder={window.friendPi.openStorageFolder}
                 getStorage={window.friendPi.storage}
-              >
-                <CaptureSettings />
-              </StorageSettings>
+                onExport={() => navigate('数据管理', '导出与迁移')}
+              />
             )}
             {section === '已归档任务' && (
               <ArchivedSessions sessions={sessions} open={onOpenSession} act={act} />
+            )}
+            {section === 'Agents' && (
+              <AgentsSettings
+                settings={settings}
+                act={act}
+                projects={roleProjects}
+                onStartAgent={onStartAgent}
+                onSources={companionAvailable ? () => navigate('应用与服务') : undefined}
+                sessions={sessions}
+                onOpenSession={onOpenSession}
+                searchAnchor={destination?.anchor}
+                searchSerial={destination?.serial}
+              />
             )}
             {section === 'Agents' && modes && (
               <div className="pref-block" data-pref-anchor="会话模式">
@@ -984,19 +1074,11 @@ export function SettingsPanel({
                 />
               </div>
             )}
-            {section === 'Agents' && (
-              <AgentsSettings
-                settings={settings}
-                act={act}
-                onStartAgent={onStartAgent}
-                sessions={sessions}
-                onOpenSession={onOpenSession}
-                searchAnchor={destination?.anchor}
-                searchSerial={destination?.serial}
-              />
-            )}
             {section === '模型' && (
               <ModelSettings
+                currentSession={currentSession}
+                access={companion?.view}
+                reviewAccess={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
                 settings={settings}
                 act={act}
                 searchAnchor={destination?.anchor}
@@ -1005,6 +1087,10 @@ export function SettingsPanel({
             )}
             {section === '通用' && (
               <>
+                <SuggestionSettings prefs={prefs} busy={busy} change={change} />
+                <Group title="关闭窗口">
+                  {switcher('keepAlive', '关闭主窗口后继续在后台运行', '可从菜单栏重新打开 Friend 或完全退出。')}
+                </Group>
                 <div data-pref-anchor="模式" className="pref-block">
                   <h2>模式</h2>
                   <div className="pref-modes" role="group" aria-label="显示模式">
@@ -1264,67 +1350,20 @@ export function SettingsPanel({
             )}
             {section === '技能' && (
               <section className="pi-settings-section" aria-label="Skill">
+                <SkillLibrary installed={settings.skillLibrary ?? []} act={act} onDraft={onSkillDraft} />
                 <CapabilityLibrary
-                  sources={<CapabilitySources
-                    busy={busy}
-                    create={() => void perform({ type: 'newCapabilitySession' }, ({ id }) => {
-                      if (!id) throw Error('未能进入创造模式，请重试。');
-                      onOpenCapabilitySession(id);
-                      onClose();
-                    })}
-                    install={() => void perform({ type: 'resource', op: 'installSkill' })}
-                  />}
                   items={capabilities ?? []}
                   inspect={window.friendPi.inspectCapability}
                   manage={window.friendPi.manageCapability}
                   run={window.friendPi.runCapability}
                 />
-                {!!installedSkills.length && (
-                  <>
-                    <h2>已安装的本地技能</h2>
-                    <ul className="pi-settings-resources">
-                      {installedSkills.map((name) => (
-                        <li key={name} data-pref-anchor={`skill-${name}`}>
-                          <strong>{name}</strong>
-                          {removeSkill === name ? (
-                            <div className="pi-settings-resource-actions">
-                              <button disabled={busy} onClick={() => setRemoveSkill(undefined)}>
-                                取消
-                              </button>
-                              <button
-                                className="pi-settings-danger"
-                                disabled={busy}
-                                onClick={() =>
-                                  void perform({ type: 'resource', op: 'removeSkill', value: name }, () =>
-                                    setRemoveSkill(undefined),
-                                  )
-                                }
-                              >
-                                确认移除
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              className="pi-settings-danger"
-                              disabled={busy}
-                              onClick={() => setRemoveSkill(name)}
-                            >
-                              移除
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
               </section>
             )}
             {section === 'MCP' && (
               <section className="pi-settings-section" aria-label="MCP">
                 <div className="pi-settings-section-heading">
                   <div>
-                    <h2>MCP 服务</h2>
-                    <p>全局服务，可为会话提供额外工具。</p>
+                    <p className="pref-intro">通过 MCP 连接外部工具，让 Friend 按需查询资料或执行操作。</p>
                   </div>
                   {mcpServers.length > 0 && (
                     <button
@@ -1375,6 +1414,7 @@ export function SettingsPanel({
           </div>
         </div>
       </main>
+    </div>
     </div>
   );
 }

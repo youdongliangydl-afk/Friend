@@ -1,8 +1,12 @@
 import { validateShortcutBindings, type ShortcutBindings } from './shortcuts';
 import { composerKeys, enterChords, validComposerKeys, type ComposerKeys } from './composer-keys';
+import { isCompactionThreshold, type CompactionThreshold } from './compaction-timing';
 import { normalizeModelProxy } from './model-proxy-url';
+import { defaultQuestionWaitSeconds, validQuestionWait } from './question-policy';
 
 // Only the supplied values are persisted. Old profiles inherit future compatible defaults.
+export const messageSizes = [16, 14, 15, 17, 18, 19, 20] as const;
+export const messageLeadings = [1.7, 1.4, 1.5, 1.6, 1.8, 1.9, 2] as const;
 const choices = {
   displayMode: ['development', 'daily'],
   startupView: ['last', 'assistant', 'new'],
@@ -15,10 +19,14 @@ const choices = {
   collapseOnAssistant: [true, false],
   showAssistantTasks: [false, true],
   menuBar: [false, true],
+  keepAlive: [true, false],
+  closeExplained: [false, true],
   keepAwake: [false, true],
-  theme: ['system', 'light', 'dark'],
-  lightPalette: ['neutral', 'sand', 'jade', 'blue', 'custom'],
-  darkPalette: ['neutral', 'sand', 'jade', 'blue', 'custom'],
+  theme: ['light', 'system', 'dark'],
+  lightPalette: ['air', 'pine', 'iris', 'neutral', 'sand', 'jade', 'blue', 'custom'],
+  darkPalette: ['night', 'neutral', 'sand', 'jade', 'blue', 'custom'],
+  messageSize: messageSizes,
+  messageLeading: messageLeadings,
   fontSize: [14, 13, 15, 16],
   bodyFont: ['system', 'native', 'avenir', 'charter', 'serif', 'sans'],
   codeSize: [13, 12, 14, 15, 16],
@@ -46,7 +54,6 @@ const choices = {
   groupChildren: [true, false],
   examples: [true, false],
   shortcutsEnabled: [true, false],
-  earlyAutoCompaction: [false, true],
 } as const;
 const reviewLimits = {
   advisorSteps: [1, 100],
@@ -59,6 +66,7 @@ const modelDefaults = {
   advisorSeconds: 120,
   advisorTimeoutSeconds: 300,
   compressionProfileId: '',
+  compactionThreshold: 'auto' as CompactionThreshold,
   modelProxy: '',
 };
 export type CustomColors = {
@@ -80,16 +88,20 @@ export type DesktopPreferences = {
   -readonly [K in keyof typeof choices]: (typeof choices)[K][number];
 } & typeof appearanceDefaults &
   typeof modelDefaults & {
+    questionWaitSeconds: number;
     shortcuts: ShortcutBindings;
     composerKeys?: ComposerKeys;
     /** @deprecated Accepted only when reading old preferences. Ignored and never persisted. */
     programmaticTools?: boolean;
+    /** @deprecated Read old profiles as 75% or Auto. Never save the old switch. */
+    earlyAutoCompaction?: boolean;
   };
 const outdatedDesktopKeys = new Set(['notifications', 'progressNotifications', 'programmaticTools']);
 export const desktopDefaults = {
   ...Object.fromEntries(Object.entries(choices).map(([key, values]) => [key, values[0]])),
   ...appearanceDefaults,
   ...modelDefaults,
+  questionWaitSeconds: defaultQuestionWaitSeconds,
   shortcuts: {},
 } as DesktopPreferences;
 const colorKeys = ['accentColor', 'foregroundColor', 'backgroundColor'];
@@ -101,6 +113,8 @@ const appearanceKeys = [
   'darkPalette',
   'lightColors',
   'darkColors',
+  'messageSize',
+  'messageLeading',
   'fontSize',
   'bodyFont',
   'codeFont',
@@ -187,8 +201,17 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
   let legacyQuestionRestriction = false;
   for (const [key, value] of Object.entries(input)) {
     if (outdatedDesktopKeys.has(key)) continue;
+    if (key === 'earlyAutoCompaction' && typeof value === 'boolean') continue;
+    if (key === 'compactionThreshold') {
+      if (!isCompactionThreshold(value)) throw Error('自动压缩阈值需为 Auto 或 1 至 100 的整数');
+      continue;
+    }
     if (key === 'modelProxy') {
       modelProxy = normalizeModelProxy(value);
+      continue;
+    }
+    if (key === 'questionWaitSeconds') {
+      if (!validQuestionWait(value)) throw Error('等待时间应为 1 至 3600 秒的整数');
       continue;
     }
     if (key === 'questionMode') {
@@ -243,6 +266,10 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {
     if (key === 'questionMode' || key === 'questionGoal' || key === 'questionPlan') continue;
+    if (key === 'earlyAutoCompaction') {
+      if (!Object.hasOwn(input, 'compactionThreshold')) result.compactionThreshold = value ? 75 : 'auto';
+      continue;
+    }
     if (!outdatedDesktopKeys.has(key)) result[key] = value;
   }
   if (modelProxy !== undefined) result.modelProxy = modelProxy;
@@ -261,15 +288,26 @@ export function desktopPrefs(settings?: { desktop?: Partial<DesktopPreferences> 
       desktop.questionMode = value === 'auto' ? 'auto' : 'ask';
       continue;
     }
+    if (key === 'earlyAutoCompaction') {
+      desktop.compactionThreshold ??= value === true ? 75 : 'auto';
+      continue;
+    }
     if (!outdatedDesktopKeys.has(key)) (desktop as Record<string, unknown>)[key] = value;
   }
   if (legacyRestriction && desktop.questionMode === 'auto') desktop.questionMode = 'ask';
+  if ('questionWaitSeconds' in desktop && !validQuestionWait(desktop.questionWaitSeconds)) {
+    delete desktop.questionWaitSeconds;
+    desktop.questionMode = 'ask';
+  }
   // A saved custom scheme remains active until the owner chooses another
   // style for that time of day. Reading a profile never rewrites its file.
   if (hasCustomColors(desktop)) {
     desktop.lightPalette ??= 'custom';
     desktop.darkPalette ??= 'custom';
   }
+  // Previous versions omitted theme for the default system setting, including
+  // when an owner explicitly saved one or both per-period palettes.
+  if (!desktop.theme && (desktop.lightPalette || desktop.darkPalette)) desktop.theme = 'system';
   return {
     ...desktopDefaults,
     ...desktop,

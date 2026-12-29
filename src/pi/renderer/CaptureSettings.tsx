@@ -8,7 +8,7 @@ function bytes(n: number) {
   return (n / 1024 ** 2).toFixed(1) + ' MB';
 }
 
-export function CaptureSettings() {
+export function CaptureSettings({onClean}: {onClean?: () => void}) {
   const [info, setInfo] = useState<CaptureInfo>();
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState('');
@@ -19,7 +19,10 @@ export function CaptureSettings() {
     try {
       const next = await read();
       setInfo(next);
-      if (cleanup) setMessage('已清理未使用的截图和粘贴图片。');
+      if (cleanup) {
+        onClean?.();
+        setMessage('已处理未使用的历史截图和粘贴缓存，草稿及修改过的文件保留。');
+      }
     } catch (error) {
       setMessage(String(error));
     } finally {
@@ -31,37 +34,20 @@ export function CaptureSettings() {
     void run(window.friendPi.captureInfo);
   }, []);
   return (
-    <section className="pref-block pi-capture-settings" data-pref-anchor="截图">
-      <h2>截图</h2>
+    <section className="pref-block pi-capture-settings" data-pref-anchor="图片缓存">
+      <h2>图片缓存</h2>
       <div className="pref-block-rows">
-        <label className="pref-row">
-          <span>
-            将截图复制到剪贴板<small>截图会添加到当前草稿，发送前可以预览或移除。</small>
-          </span>
-          <input
-            className="pref-switch"
-            role="switch"
-            aria-label="将截图复制到剪贴板"
-            type="checkbox"
-            disabled={!info || busy}
-            checked={info?.copy ?? false}
-            onChange={(e) => {
-              const value = e.currentTarget.checked;
-              void run(() => window.friendPi.captureCopy(value));
-            }}
-          />
-        </label>
         <div className="pref-row">
           <span>
-            截图缓存{info && <em>{bytes(info.bytes)}</em>}
-            <small>截图和粘贴图片缓存保留 30 天，最多 2 GB。草稿中的图片和已发送的快照会保留。</small>
+            图片缓存{info && <em>{bytes(info.bytes)}</em>}
+            <small>历史截图、粘贴图片与长文本缓存保留 30 天，最多 2 GB。草稿中的内容和已发送的快照会保留。</small>
           </span>
           <div className="pi-capture-actions">
             <button
               type="button"
               onClick={() => void window.friendPi.openCaptures().catch((e) => setMessage(String(e)))}
             >
-              打开截图文件夹
+              打开图片缓存文件夹
             </button>
             <button
               type="button"
@@ -71,15 +57,15 @@ export function CaptureSettings() {
                 setConfirm(true);
               }}
             >
-              清理截图缓存
+              清理图片缓存
             </button>
           </div>
         </div>
         {confirm && info && (
-          <div className="pref-row" role="group" aria-label="确认清理截图缓存">
+          <div className="pref-row" role="group" aria-label="确认清理图片缓存">
             <span>
-              清理 {info.count - info.kept} 张缓存图片？
-              <small>预计释放 {bytes(info.removableBytes)}。不会改动你添加的原文件。</small>
+              清理 {info.count - info.kept} 份截图或粘贴缓存？
+              <small>预计释放 {bytes(info.removableBytes)}。未另存的缓存无法恢复。不会改动你添加的原文件。</small>
             </span>
             <div className="pi-capture-actions">
               <button type="button" disabled={busy} onClick={() => setConfirm(false)}>

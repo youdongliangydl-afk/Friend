@@ -27,7 +27,7 @@ function fixture(t: TestContext) {
   const events = new CompanionEvents(db);
   const goals = new CompanionGoals(db, now);
   const preparations = new Preparations(db, now);
-  policy.update(owner, { proactive: true, mode: 'balanced' });
+  policy.update(owner, { proactive: true });
   policy.model(owner, profile.identity, ['apps', 'chat']);
   policy.source(owner, 'files', true, '/synthetic', true);
   events.setBinding(owner, 'files', 'synthetic');
@@ -104,7 +104,7 @@ test('a real A to B to A change refreshes the visible card without renewing or r
   await f.scheduler.close();
 });
 
-test('balanced days can have zero, three or five useful cards. A one-time grant never permits watching', async t => {
+test('work is paced across scans without a daily count limit. A one-time grant never permits watching', async t => {
   const f = fixture(t);
   const tasks = (n: number) => Array.from({ length: n }, (_, i) => f.file('需准备资料', String(i)));
   f.policy.source(owner, 'files', true, '/synthetic', false);
@@ -112,14 +112,13 @@ test('balanced days can have zero, three or five useful cards. A one-time grant 
   assert.equal(f.runs.length, 0);
   f.policy.source(owner, 'files', true, '/synthetic', true);
   assert.equal((await f.scan(tasks(3))).length, 3);
-  f.clock.at += day;
-  assert.equal((await f.scan(tasks(12))).length, 8);
-  assert.equal((await f.scan(tasks(12))).length, 8);
-  assert.equal(f.preparations.used(owner), 100);
-  f.clock.at += day;
+  assert.equal((await f.scan(tasks(12))).length, 6);
+  assert.equal((await f.scan(tasks(12))).length, 9);
+  assert.equal((await f.scan(tasks(12))).length, 12);
+  assert.equal(f.preparations.used(owner), 240);
   f.policy.source(owner, 'files', false, '/synthetic', false);
-  await f.scan(tasks(12));
-  assert.equal(f.runs.length, 8);
+  await f.scan(tasks(14));
+  assert.equal(f.runs.length, 12);
   await f.scheduler.close();
 });
 
@@ -141,5 +140,6 @@ test('withdrawn source bindings and files replaced during generation cannot publ
   assert.equal(f.runs.length, 2);
   assert.deepEqual([...f.cleaned].sort(), [...f.runs].sort());
   assert.equal(f.preparations.used(owner), 40);
+  assert.equal(f.preparations.monthlyUsage(owner).reserved, 0);
   await f.scheduler.close();
 });

@@ -76,12 +76,14 @@ async function openSettings() {
   await button('设置').click();
   await page
     .getByRole('navigation', { name: '设置导航' })
-    .getByRole('button', { name: '实验室', exact: true })
+    .getByRole('button', { name: '模型设置', exact: true })
     .click();
+  await button('高级设置').click();
   await select().waitFor();
 }
 async function chooseCompression(id) {
   await select().selectOption(id);
+  if (id) await button('确认更换').click();
   await eventually(
     async () => (await snapshot()).settings.desktop?.compressionProfileId === id,
     '压缩模型偏好未保存',
@@ -158,9 +160,17 @@ async function compressConversation({ profileId, prefix, endpoint, summary, scre
 
   const beforePrimary = summaryRequests(normal).length;
   const beforeCompact = summaryRequests(compact).length;
-  // Click the real command through the composer's slash menu (the call goes to Pi's native compact()).
-  await input().fill('/compact');
-  await page.getByRole('option', { name: '压缩上下文', exact: true }).click();
+  if (endpoint === normal) {
+    await input().fill('/compact');
+    await page.getByRole('option', { name: /压缩上下文|压缩对话/ }).click();
+  } else {
+    await openSettings();
+    await button('手动压缩').click();
+    await page.getByRole('group', { name: '压缩当前对话' }).filter({ hasText: compactModel }).waitFor();
+    assert.equal(summaryRequests(compact).length, beforeCompact);
+    await button('确认压缩').click();
+    await button('关闭设置').click();
+  }
   const request = await eventually(
     () =>
       summaryRequests(endpoint)
@@ -218,8 +228,9 @@ try {
   await launch();
   await act({
     type: 'settings',
-    patch: { desktop: { nextSentence: false, nextStepCard: false, assistantEnabled: false } },
+    patch: { desktop: { nextSentence: false, nextStepCard: false, assistantEnabled: true } },
   });
+  await act({ type: 'assistant' });
   for (const [endpoint, name, contextWindow] of [
     [normal, model, 16384],
     [compact, compactModel, 32768],
@@ -247,11 +258,11 @@ try {
   await act({ type: 'model', op: 'select', profileId: primary.id });
   await openSettings();
   assert.equal(await select().inputValue(), '');
-  assert.equal(await select().locator('option:checked').textContent(), 'Auto');
+  assert.equal(await select().locator('option:checked').textContent(), '跟随主模型');
   assert.equal((await snapshot()).settings.desktop?.compressionProfileId ?? '', '');
   await shot('01-default-auto');
-  proof.checks.push('实验室默认压缩模型为 Auto，普通会话可继续使用已配置主模型');
-  await button('返回会话').click();
+  proof.checks.push('模型高级设置默认跟随主模型，普通会话可继续使用已配置主模型');
+  await button('关闭设置').click();
 
   await compressConversation({
     profileId: primary.id,
@@ -263,9 +274,23 @@ try {
   proof.checks.push('默认 Auto 经真实 /compact 命令调用主模型生成 Pi 摘要，原始记录保留，下一轮收到摘要');
 
   await openSettings();
+  await select().selectOption(independent.id);
+  assert.equal(await button('确认更换').isDisabled(), true);
+  assert.equal((await snapshot()).settings.desktop?.compressionProfileId ?? '', '');
+  await assert.rejects(act({ type: 'settings', patch: { desktop: { compressionProfileId: independent.id } } }),
+    /对话与附件/);
+  await button('核对授权').click();
+  const scope = page.getByRole('group', { name: new RegExp(compactModel + '.*数据用途') });
+  await scope.getByRole('switch', { name: '对话与附件', exact: true }).click();
+  await button('核对授权').click();
+  await button('确认授权').click();
+  await page.getByRole('table', { name: '各服务的五类数据授权' }).waitFor();
+  await button('关闭设置').click();
+  await openSettings();
   await chooseCompression(independent.id);
+  proof.checks.push('独立模型无授权时 UI 与主进程均拦截，核对合成服务后才允许确认选择');
   await shot('03-independent-model');
-  await button('返回会话').click();
+  await button('关闭设置').click();
   const independentChat = await compressConversation({
     profileId: primary.id,
     prefix: 'INDEPENDENT',

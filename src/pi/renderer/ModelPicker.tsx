@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from '../../renderer/Icons';
-import type { Profile } from '../shared';
+import type { Profile, View } from '../shared';
 import { thinkingChoices, thinkingProfile } from '../session-thinking';
 import {
   aliasKey,
@@ -14,8 +14,10 @@ import {
   readModelOrder,
   saveAlias,
 } from './profile-labels';
-import { AdvisorHint, AdvisorLevelMenu } from './AdvisorLevelMenu';
-import { effortPreview, flags, levelLabel, matchingModels, strength, usesLevels } from './model-picker-options';
+import { AdvisorLevelMenu, PickerHeader } from './AdvisorLevelMenu';
+import { ContextDetails, contextReadings } from './ContextDetails';
+import { PickerStrength } from './PickerStrength';
+import { levelLabel, matchingModels, prioritizedModels, recentGroup, rememberModel, strength } from './model-picker-options';
 import './model-picker.css';
 
 type Binding = { profileId?: string; model?: string; choice?: string };
@@ -29,6 +31,12 @@ type Props = {
   choose: (profile: Profile) => Promise<unknown>;
   adjust: (choice: string, profile: Profile) => Promise<unknown>;
   manage: () => void;
+  context?: {
+    usage: View['contextUsage'];
+    compact?: () => Promise<unknown>;
+    advanced: () => void;
+  };
+  advisorUnavailable?: { reason: string; manage?: () => void };
   advisor?: {
     id: string;
     choice?: string;
@@ -37,7 +45,7 @@ type Props = {
   };
   follow?: { enabled: boolean; select: () => Promise<unknown> };
 };
-type Mode = 'quick' | 'profiles' | 'advisor' | 'alias';
+type Mode = 'quick' | 'profiles' | 'advisor' | 'alias' | 'context';
 function Chevron({ down = false }: { down?: boolean }) {
   return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
     <path d={down ? 'M3 6l5 5 5-5' : 'M6 3l5 5-5 5'} stroke="currentColor" strokeWidth="1.45"
@@ -51,156 +59,13 @@ function place(panel: HTMLElement, trigger: HTMLElement, above: boolean) {
     top = rect.top - padding - 6;
   const naturalHeight = panel.scrollHeight + 2;
   const upwards = above ? top >= naturalHeight || top > bottom : bottom < naturalHeight && top > bottom;
-  panel.style.maxHeight = Math.max(104, upwards ? top : bottom) + 'px';
+  const errorHeight = panel.querySelector<HTMLElement>('.pmp-error')?.offsetHeight ?? 0;
+  panel.style.setProperty('--pmp-space', Math.max(96, (upwards ? top : bottom) - errorHeight - 14) + 'px');
   panel.style.left =
     Math.max(padding, Math.min(innerWidth - padding - panel.offsetWidth, rect.right - panel.offsetWidth)) +
     'px';
   const y = upwards ? rect.top - panel.offsetHeight - 6 : rect.bottom + 6;
   panel.style.top = Math.min(innerHeight - padding - panel.offsetHeight, Math.max(padding, y)) + 'px';
-}
-
-function Effort({
-  profile,
-  choice,
-  locked,
-  commit,
-  name,
-  button,
-  openList,
-  busy,
-}: {
-  name: string;
-  button: RefObject<HTMLButtonElement | null>;
-  openList: () => void;
-  busy: boolean;
-  profile: Profile;
-  choice?: string;
-  locked: boolean;
-  commit: (next: string) => void;
-}) {
-  const [trial, setTrial] = useState<number>();
-  const dragging = useRef(false);
-  const { levels, effective, stale, index, value, title, hue } = effortPreview(profile, choice, trial);
-  const graded = usesLevels(profile);
-  const isFixed = levels.length < 2;
-  // Pointer motion previews locally. Only the release event changes Pi's model.
-  function end(input: HTMLInputElement) {
-    if (!dragging.current) return;
-    dragging.current = false;
-    setTrial(undefined);
-    const at = input.valueAsNumber;
-    if (index !== at && levels[at]) commit(levels[at]);
-  }
-  return (
-    <section
-      className="pmp-effort"
-      data-graded={hue !== undefined || undefined}
-      style={{ '--effort-hue': hue } as React.CSSProperties}
-      data-choice={choice ?? ''}
-    >
-      <div className="pmp-effort-title">
-        <button
-          ref={button}
-          type="button"
-          disabled={busy}
-          className="pi-choose-profile"
-          aria-haspopup="listbox"
-          aria-label={'选择模型 · ' + name + ' · ' + title}
-          title={profile.model + ' · ' + modelProvider(profile)}
-          onClick={openList}
-          onKeyDown={(event) => {
-            if (event.key === 'ArrowRight') {
-              event.preventDefault();
-              openList();
-            }
-            if (event.key === 'ArrowDown') {
-              const adjust = event.currentTarget.closest('.pmp-effort')
-                ?.querySelector<HTMLElement>('input:enabled, .pmp-flags button:enabled');
-              if (!adjust) return;
-              event.preventDefault();
-              adjust.focus();
-            }
-          }}
-        >
-          <span>
-            {levels.length > 0 && <strong aria-live="polite">{title}</strong>}
-            {name}
-          </span>
-          <Chevron />
-        </button>
-        {choice && (
-          <button
-            type="button"
-            className="pmp-default"
-            disabled={locked}
-            onClick={() => commit('')}
-            title="恢复默认"
-            aria-label="恢复默认"
-          >
-            <Icon name="history" size={14} />
-          </button>
-        )}
-      </div>
-      {stale ? (
-        <p role="alert">原配置已变更，请恢复默认后重新选择。</p>
-      ) : graded && !isFixed ? (
-        <div
-          className="pmp-track"
-          style={{ '--pmp-fill': value / (levels.length - 1) } as React.CSSProperties}
-        >
-          <div aria-hidden="true">
-            {levels.map((level, i) => (
-              <i key={level} data-filled={i <= value} />
-            ))}
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={levels.length - 1}
-            step={1}
-            value={value}
-            disabled={locked}
-            aria-label="推理等级"
-            title={title}
-            aria-valuetext={title}
-            data-levels={JSON.stringify(levels)}
-            onPointerDown={(e) => {
-              if (e.button === 0) {
-                dragging.current = true;
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }
-            }}
-            onPointerCancel={() => {
-              dragging.current = false;
-              setTrial(undefined);
-            }}
-            onLostPointerCapture={(e) => end(e.currentTarget)}
-            onPointerUp={(e) => end(e.currentTarget)}
-            onChange={(e) => {
-              const at = e.currentTarget.valueAsNumber;
-              if (dragging.current) setTrial(at);
-              else if (levels[at] && at !== index) commit(levels[at]);
-            }}
-          />
-        </div>
-      ) : !graded && levels.length > 0 ? (
-        <div className="pmp-flags" role="group" aria-label="思考模式">
-          {levels.map((v) => (
-            <button
-              key={v}
-              type="button"
-              disabled={locked}
-              aria-pressed={effective === v}
-              onClick={() => commit(v)}
-            >
-              {flags[v]}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {isFixed && !stale && <p>{graded ? '当前配置只允许这一档。' : '此模型由服务商控制思考方式。'}</p>}
-    </section>
-  );
 }
 
 function ModelList({
@@ -215,8 +80,12 @@ function ModelList({
   onBack,
   manage,
   tools,
+  primary,
+  onClose,
 }: {
   tools?: React.ReactNode;
+  primary: { id?: string; label: string };
+  onClose: () => void;
   profiles: Profile[];
   aliases: Record<string, string>;
   hidden: ReadonlySet<string>;
@@ -234,21 +103,16 @@ function ModelList({
   const list = useRef<HTMLDivElement>(null);
   const uid = useId();
   const needle = query.trim().toLowerCase();
-  const [submenu, setSubmenu] = useState<{ id: string; anchor: HTMLButtonElement; focus: boolean }>();
-  const groups = matchingModels(profiles, aliases, hidden, current, needle);
-  const active = profiles.find((p) => p.active);
-  const candidate = [...groups.values()].flat().find((p) => p.id === submenu?.id);
-  const canGrade = (p: Profile) => advisor && !p.locked && !p.unlocking && thinkingChoices(p).length > 0;
-  function chooseRow(p?: Profile) {
-    if (p && canGrade(p)) {
-      const row = document.getElementById(uid + '-' + p.id);
-      if (row instanceof HTMLButtonElement) setSubmenu({ id: p.id, anchor: row, focus: true });
-      return;
-    }
-    onPick(p);
+  const [candidateKey, setCandidateKey] = useState<string>();
+  const groups = prioritizedModels(matchingModels(profiles, aliases, hidden, current, needle), current, primary.id);
+  const active = profiles.find(p => p.active);
+  const candidate = profiles.find(p => aliasKey(p) === candidateKey);
+  function chooseRow(profile?: Profile) {
+    if (advisor && profile) setCandidateKey(aliasKey(profile));
+    else onPick(profile);
   }
   function backToList() {
-    setSubmenu(undefined);
+    setCandidateKey(undefined);
     field.current?.focus({ preventScroll: true });
   }
   const choices = [...groups.values()]
@@ -257,7 +121,8 @@ function ModelList({
     .map((p) => p.id);
   const special = !needle && (advisor || follow);
   // The first entry clears a reviewer or follows the global model. Include it in keyboard navigation too.
-  if (special) choices.unshift('');
+  if (special && follow) choices.unshift('');
+  if (special && advisor?.id) choices.push('');
   const preferred = follow?.enabled || !current ? '' : current;
   const selected =
     cursor !== undefined && choices.includes(cursor)
@@ -267,22 +132,40 @@ function ModelList({
         : choices[0];
   useLayoutEffect(() => {
     field.current?.focus({ preventScroll: true });
-  }, []);
+  }, [candidate]);
   useLayoutEffect(() => {
     const active = list.current?.querySelector<HTMLElement>('[data-keyboard="true"]');
     if (!active || !list.current) return;
     const rect = active.getBoundingClientRect(),
       bounds = list.current.getBoundingClientRect();
     if (rect.top < bounds.top || rect.bottom > bounds.bottom) active.scrollIntoView({ block: 'nearest' });
-  }, [selected, needle]);
+  }, [selected, needle, candidate]);
+  if (advisor && candidate) return (
+    <div onKeyDown={event => {
+      if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        backToList();
+      }
+    }}>
+      <AdvisorLevelMenu
+        key={candidateKey}
+        profile={candidate}
+        name={displayName(candidate, aliases)}
+        primary={primary.label}
+        choice={candidate.id === current && !advisor.stale ? advisor.choice : undefined}
+        enabled={!!advisor.id}
+        disabled={disabled || !!candidate.locked || !!candidate.unlocking}
+        onBack={backToList}
+        onClose={onClose}
+        onSelect={value => onPick(candidate, value)}
+      />
+    </div>
+  );
   return (
     <>
-      {advisor && (
-        <div className="pmp-pagehead">
-          <strong>选择顾问</strong>
-          <span>建议选更强的模型</span>
-        </div>
-      )}
+      <PickerHeader title={advisor ? '选择顾问模型' : '更换主模型'} onBack={onBack} onClose={onClose} />
+      {advisor && <p className="pmp-hint">顾问只读，用量另计。主模型仍为 {primary.label}。</p>}
       <div className="pmp-search">
         <Icon name="search" size={16} />
         <input
@@ -295,21 +178,14 @@ function ModelList({
           aria-controls={uid}
           aria-autocomplete="list"
           aria-activedescendant={selected === undefined ? undefined : uid + '-' + selected}
-          placeholder="搜索"
+          placeholder="搜索模型或服务"
           value={query}
           onChange={(e) => {
-            setSubmenu(undefined);
             setQuery(e.target.value);
             setCursor(undefined);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Escape' && submenu) {
-              e.preventDefault();
-              e.stopPropagation();
-              backToList();
-              return;
-            }
             if (e.key === 'Escape' && query) {
               e.preventDefault();
               e.stopPropagation();
@@ -320,12 +196,11 @@ function ModelList({
             if (selected === undefined || disabled) return;
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
-              setSubmenu(undefined);
               const i = choices.indexOf(selected);
               setCursor(choices[(i + (e.key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length]);
             }
             const profile = profiles.find((p) => p.id === selected);
-            const right = e.key === 'ArrowRight' && profile && canGrade(profile) &&
+            const right = e.key === 'ArrowRight' && profile && advisor &&
               e.currentTarget.selectionStart === query.length;
             if (e.key === 'Enter' || right) {
               e.preventDefault();
@@ -347,9 +222,6 @@ function ModelList({
             ×
           </button>
         )}
-        <button type="button" className="pmp-back" onClick={onBack} aria-label="返回推理设置" title="返回">
-          <Icon name="back" size={15} />
-        </button>
         {tools}
         {!advisor && (
           <button type="button" className="pmp-link" onClick={manage} aria-label="模型设置" title="模型设置">
@@ -361,27 +233,9 @@ function ModelList({
         id={uid}
         role="listbox"
         ref={list}
-        onScroll={() => {
-          if (submenu && !submenu.focus) setSubmenu(undefined);
-        }}
         aria-label={advisor ? '可选顾问' : '可选模型'}
         className={'pmp-options' + (advisor ? ' pi-advisor-options' : '')}
       >
-        {!needle && advisor && (
-          <button
-            type="button"
-            role="option"
-            id={uid + '-'}
-            data-keyboard={selected === ''}
-            disabled={disabled}
-            aria-selected={!current}
-            onPointerEnter={() => setSubmenu(undefined)}
-            onClick={() => onPick()}
-          >
-            <span className="pmp-tick">{!current && <Icon name="check" size={17} />}</span>
-            <span>无</span>
-          </button>
-        )}
         {!needle && follow && (
           <button
             type="button"
@@ -403,7 +257,8 @@ function ModelList({
         {[...groups].map(([key, items]) => {
           const provider = providerLabel(items[0]);
           const host = modelProvider(items[0]);
-          const name = provider === host ? provider : provider + ' · ' + host;
+          const name = key === recentGroup ? recentGroup
+            : provider === host ? provider : provider + ' · ' + host;
           return (
             <div key={key} role="group" aria-label={name}>
               <div className="pmp-provider" title={name}>
@@ -411,7 +266,7 @@ function ModelList({
               </div>
               {items.map((profile) => {
                 const chosen = profile.id === current && !follow?.enabled && !advisor?.stale;
-                const expandable = canGrade(profile);
+
                 return (
                   <button
                     key={profile.id}
@@ -421,33 +276,21 @@ function ModelList({
                     aria-selected={chosen}
                     className="pmp-option"
                     disabled={disabled || profile.locked || profile.unlocking}
-                    aria-haspopup={expandable ? 'menu' : undefined}
-                    aria-expanded={expandable ? submenu?.id === profile.id : undefined}
+                    aria-haspopup={advisor ? 'dialog' : undefined}
                     data-keyboard={selected === profile.id}
                     data-profile-id={profile.id}
-                    title={profile.model + ' · ' + name}
-                    onPointerEnter={(event) => {
-                      if (!advisor || disabled || event.pointerType !== 'mouse') return;
-                      const row = event.currentTarget;
-                      if (!profile.locked && !profile.unlocking) setCursor(profile.id);
-                      const bounds = row.getBoundingClientRect();
-                      if (Math.max(bounds.left, innerWidth - bounds.right) < 170 || !expandable) {
-                        setSubmenu(undefined);
-                        return;
-                      }
-                      setSubmenu({ id: profile.id, anchor: row, focus: false });
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key !== 'ArrowRight' || !expandable) return;
+                    title={profile.model + ' · ' + modelProvider(profile)}
+                    onKeyDown={event => {
+                      if (event.key !== 'ArrowRight' || !advisor) return;
                       event.preventDefault();
                       chooseRow(profile);
                     }}
                     onClick={() => chooseRow(profile)}
                   >
-                    <span className="pmp-tick">{chosen && <Icon name="check" size={17} />}</span>
+                    <span className="pmp-tick"><Icon name={chosen ? "check" : "smart"} size={16} /></span>
                     <span className="pi-model-option-label">{displayName(profile, aliases)}</span>
-                    {profile.unlocking ? <small>恢复中</small> : profile.locked ? <small>连接不可用</small> : null}
-                    {expandable && <Chevron />}
+                    <small title={modelProvider(profile)}>{profile.unlocking ? '恢复中' : profile.locked ? '连接不可用'
+                      : providerLabel(profile)}</small>
                   </button>
                 );
               })}
@@ -455,23 +298,11 @@ function ModelList({
           );
         })}
         {!groups.size && <p className="pmp-empty">{needle ? '没有匹配的模型' : '尚未配置模型'}</p>}
+        {advisor?.id && !needle && <button type="button" role="option" id={uid + '-'}
+          data-keyboard={selected === ''} disabled={disabled} aria-selected={false}
+          className="pmp-link" onClick={() => onPick()}>关闭顾问</button>}
       </div>
-      {advisor && <p className="pmp-hint">顾问只读，会收到对话、工具结果和支持的附件，另计用量。</p>}
-      {advisor && submenu && candidate && canGrade(candidate) && (
-        <AdvisorLevelMenu
-          key={candidate.id}
-          profile={candidate}
-          anchor={submenu.anchor}
-          focus={submenu.focus}
-          disabled={disabled}
-          choice={candidate.id === current && !advisor.stale ? advisor.choice : undefined}
-          onBack={backToList}
-          onSelect={(value) => {
-            backToList();
-            onPick(candidate, value);
-          }}
-        />
-      )}
+      {advisor && <p className="pmp-hint">只读顾问会收到对话、工具结果和支持的附件。</p>}
     </>
   );
 }
@@ -509,7 +340,6 @@ function PickerPanel({
   const canChange = !disabled && !busy;
   const followed = props.follow?.enabled;
   const locked = disabled || current?.locked || current?.unlocking;
-  const [hint, setHint] = useState<HTMLButtonElement>();
   const reviewStale = !!advisor?.stale ||
     !!(advisor?.choice && review && !thinkingChoices(review).includes(advisor.choice));
   const reviewName = !advisor?.id ? '' : !review || reviewStale ? '配置已变更，请重选'
@@ -518,7 +348,6 @@ function PickerPanel({
     : displayName(review, aliases, true) + ' ' + levelLabel(review, advisor.choice);
   useEffect(() => {
     if (mode === 'advisor' && !advisor) setMode('quick');
-    if (mode !== 'quick') setHint(undefined);
   }, [mode, advisor]);
   const [pending, setPendingState] = useState<{ profileId: string; value: string }>();
   const pendingRef = useRef<{ profileId: string; value: string } | undefined>(undefined);
@@ -526,6 +355,9 @@ function PickerPanel({
   // The first successful adjustment may itself create the session binding.
   // Keep the selected ID stable across that transition and any delayed echo.
   const effectiveId = followed ? undefined : current?.id;
+  const mainChoice = pending && pending.profileId === effectiveId ? pending.value : props.binding.choice;
+  const mainStrength = current ? strength(current, mainChoice) : '';
+  const primary = { id: current?.id, label: name + (mainStrength ? ' · ' + mainStrength : '') };
   const bindingId = useRef(effectiveId);
   bindingId.current = effectiveId;
   function setPending(next: { profileId: string; value: string } | undefined) {
@@ -601,12 +433,16 @@ function PickerPanel({
     box.showPopover();
     function fit() {
       if (!panel.current || !trigger.current) return;
+      const container = trigger.current.closest('.pi-compose-wrap');
+      panel.current.toggleAttribute('data-wide', (container?.clientWidth ?? innerWidth) >= 702);
       place(panel.current, trigger.current, composer);
     }
     fit();
     const watch = new ResizeObserver(fit);
     watch.observe(box);
     watch.observe(btn);
+    const container = btn.closest('.pi-compose-wrap');
+    if (container) watch.observe(container);
     function outside(e: Event) {
       if (!box || !btn || e.composedPath().includes(box) || e.composedPath().includes(btn)) return;
       exit.current(false);
@@ -627,7 +463,8 @@ function PickerPanel({
   useLayoutEffect(() => {
     if (panel.current && trigger.current) place(panel.current, trigger.current, composer);
     if (mode === 'quick') main.current?.focus({ preventScroll: true });
-    else panel.current?.querySelector('input')?.focus({ preventScroll: true });
+    else if (mode === 'context') panel.current?.querySelector<HTMLElement>('.pmp-back')?.focus({ preventScroll: true });
+    else panel.current?.querySelector<HTMLInputElement>('.pmp-search input, .pmp-alias-form input')?.focus({ preventScroll: true });
   }, [mode, composer, trigger]);
   function change(next: Mode) {
     setMode(next);
@@ -674,9 +511,85 @@ function PickerPanel({
         else goBack();
       }}
     >
-      {mode === 'profiles' || mode === 'advisor' ? (
+      {(mode === 'quick' || mode === 'advisor') && <div className="pmp-sheet pmp-quick-sheet">
+        {!current || followed ? (
+          <button ref={main} type="button" disabled={busy} className="pi-choose-profile"
+            aria-haspopup="listbox" onClick={() => change('profiles')}>
+            <span>{followed ? '跟随默认 · ' : ''}{name}</span>
+            <Chevron />
+          </button>
+        ) : <>
+          <div className="pmp-model-head">
+            <strong title={current.model}>{name}</strong>
+            <small title={modelProvider(current)}>{providerLabel(current)}</small>
+            <button ref={main} type="button" className="pi-choose-profile" disabled={busy}
+              aria-haspopup="listbox" title={current.model + ' · ' + modelProvider(current)}
+              aria-label={'选择模型 · ' + primary.label}
+              onClick={() => change('profiles')}
+              onKeyDown={event => {
+                if (event.key === 'ArrowRight') {
+                  event.preventDefault();
+                  change('profiles');
+                }
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  panel.current?.querySelector<HTMLElement>('.pmp-effort input:enabled, .pmp-flags button:enabled')?.focus();
+                }
+              }}>更换模型 <Chevron down /></button>
+          </div>
+          <PickerStrength key={current.id} profile={current} choice={mainChoice} disabled={!!locked || !effectiveId}
+            commit={choice => void adjust(choice, current)} />
+        </>}
+        {followed && <p className="pmp-hint">新任务会跟随默认模型和思考设置。选定具体型号可单独调整。</p>}
+        {current?.unlocking ? <p className="pmp-hint" role="status">正在恢复模型连接。</p>
+          : current?.locked && <p className="pmp-hint">连接不可用。请测试连接、编辑配置或选择其他型号。</p>}
+        {disabled && <p className="pmp-hint">当前操作结束后可以切换。</p>}
+        {advisor && (
+          <button type="button" disabled={busy} className="pi-advisor-entry pmp-action" aria-haspopup="dialog"
+            title="让更强的模型担任顾问，审阅主模型的工作并给出建议"
+            onClick={() => change(mode === 'advisor' ? 'quick' : 'advisor')}>
+            <Icon name="agent" size={16} />顾问
+            <small title={reviewName}>{reviewName || '未启用'}</small><Chevron />
+          </button>
+        )}
+        {!advisor && props.advisorUnavailable && <button type="button" className="pmp-action"
+          disabled={!props.advisorUnavailable.manage}
+          onClick={() => { close(false); props.advisorUnavailable?.manage?.(); }}>
+          <Icon name="agent" size={16} />顾问
+          <small>{props.advisorUnavailable.reason}</small>{props.advisorUnavailable.manage && <Chevron />}
+        </button>}
+        {props.context && <button type="button" className="pmp-action" onClick={() => change('context')}>
+          <Icon name="context" size={16} />上下文空间
+          <small>{props.context.usage?.window ? contextReadings(props.context.usage).context + ' 已用' : '暂无读数'}</small>
+          <Chevron />
+        </button>}
+        <button type="button" className="pmp-action" onClick={action}>
+          <Icon name="settings" size={16} />模型设置 <Chevron />
+        </button>
+      </div>}
+      {mode !== 'quick' && <div className="pmp-sheet pmp-side-sheet">
+      {mode === 'context' && props.context ? (
+        <>
+          <PickerHeader title="上下文空间" onBack={goBack} onClose={() => close()} />
+          <div className="cu-dialog cu-inline">
+            <ContextDetails usage={props.context.usage} fullWindow />
+          </div>
+          <div className="pmp-actions">
+            <button type="button" className="pmp-link" onClick={() => { close(false); props.context?.advanced(); }}>
+              压缩设置
+            </button>
+            <button type="button" className="pmp-outlined" disabled={!canChange || !props.context.compact}
+              onClick={() => {
+                const run = props.context?.compact;
+                if (run) void apply(run, 'context');
+              }}>立即压缩</button>
+          </div>
+        </>
+      ) : mode === 'profiles' || mode === 'advisor' ? (
         <ModelList
           key={mode}
+          primary={primary}
+          onClose={() => close()}
           profiles={props.profiles}
           aliases={aliases}
           hidden={hidden}
@@ -686,13 +599,19 @@ function PickerPanel({
           follow={preview ? undefined : props.follow}
           onPick={(profile, choice) => {
             if (mode === 'advisor') {
-              if (preview) void apply(() => preview.choose(profile?.id ?? '', choice));
+              if (preview) void apply(async () => {
+                await preview.choose(profile?.id ?? '', choice);
+                if (profile) rememberModel(profile, review);
+              });
               return;
             }
             if (!profile && props.follow) return void apply(props.follow.select);
             if (!profile) return;
             if (profile.id === props.binding.profileId && profile.id === current?.id && !followed) return goBack();
-            void apply(() => props.choose(profile));
+            void apply(async () => {
+              await props.choose(profile);
+              rememberModel(profile, current);
+            });
           }}
           onBack={() => (current ? goBack() : close())}
           manage={action}
@@ -760,72 +679,8 @@ function PickerPanel({
             </button>
           </div>
         </form>
-      ) : (
-        <>
-          {!current || followed ? (
-            <button
-              ref={main}
-              type="button"
-              disabled={busy}
-              className="pi-choose-profile"
-              aria-haspopup="listbox"
-              onClick={() => change('profiles')}
-            >
-              <span>{followed ? '跟随默认 · ' : ''}{name}</span>
-              <Chevron />
-            </button>
-          ) : (
-            <Effort
-              key={current.id}
-              profile={current}
-              name={name}
-              button={main}
-              busy={busy}
-              openList={() => change('profiles')}
-              choice={
-                pending && pending.profileId === effectiveId ? pending.value : props.binding.choice
-              }
-              locked={!!locked || !effectiveId}
-              commit={(choice) => void adjust(choice, current)}
-            />
-          )}
-          {followed && <p className="pmp-hint">新任务会跟随默认模型和思考设置。选定具体型号可单独调整。</p>}
-          {current?.unlocking ? (
-            <p className="pmp-hint" role="status">正在恢复模型连接。</p>
-          ) : current?.locked && (
-            <>
-              <p className="pmp-hint">连接不可用。请测试连接、编辑配置或选择其他型号。</p>
-              <button type="button" className="pmp-link" onClick={action}>模型设置</button>
-            </>
-          )}
-          {disabled && <p className="pmp-hint">当前操作结束后可以切换。</p>}
-          {advisor && (
-            <div className="pmp-review">
-              <button
-                type="button"
-                disabled={busy}
-                className="pi-advisor-entry"
-                aria-haspopup="listbox"
-                aria-description="让更强的模型担任顾问，审阅主模型的工作并给出建议"
-                onMouseEnter={(event) => setHint(event.currentTarget)}
-                onMouseLeave={() => setHint(undefined)}
-                onFocus={(event) => {
-                  if (event.currentTarget.matches(':focus-visible')) setHint(event.currentTarget);
-                }}
-                onBlur={() => setHint(undefined)}
-                onClick={() => change('advisor')}
-              >
-                <span>
-                  顾问
-                  {reviewName && <small title={reviewName}>{reviewName}</small>}
-                </span>
-                <Chevron />
-              </button>
-              {hint && <AdvisorHint anchor={hint} />}
-            </div>
-          )}
-        </>
-      )}
+      ) : null}
+      </div>}
       {error && (
         <p className="pmp-error" role="alert">
           {error}
@@ -884,14 +739,8 @@ export function ModelPicker(props: Props) {
         onClick={() => setOpen(!open)}
       >
         <span className="pmp-label">{description}</span>
-        {open && profile && (
-          <span className="pmp-adjust">
-            {follow?.enabled || thinkingChoices(profile).length < 2
-              ? '选择模型'
-              : usesLevels(profile) ? '选择推理强度' : '选择思考模式'}
-          </span>
-        )}
         {effort && <small className="pi-current-effort">{effort}</small>}
+        {props.advisor?.id && !props.advisor.stale && <Icon name="agent" size={15} />}
         <span className="pi-chevron" aria-hidden="true">
           <Chevron down />
         </span>

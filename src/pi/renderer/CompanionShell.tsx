@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { CompanionRun, Goal } from '../companion-contract';
 import { excerpt } from './handoff-projection';
+import { coverFor } from './preparation-gallery';
 import { personalChatSearch, type CompanionEntry, type PersonalSearchRecord } from './useCompanion';
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' });
@@ -79,9 +80,17 @@ export function CompanionTimelineCard({ entry, run, onView, onGoal }: {
   const [error, setError] = useState(false);
   return <article id={'msg-' + entry.id} data-message-id={entry.id} className="companion-timeline-entry">
     {entry.kind === 'adoption' ? <>
-      <h3 className="companion-adoption-title"><Icon name="check" size={16} />{entry.item.title}已加入「我的事项」</h3>
-      <details><summary>查看保留的成果</summary><p>{entry.item.body}</p><small>{entry.item.source}</small></details>
-      <button className="pi-button" type="button" onClick={() => onView(entry.item.id)}>查看事项</button>
+      <div className="adoption-receipt">
+        <Icon name="check" size={18} /><span>已采用，已加入「我的事项」。</span>
+        <button type="button" onClick={() => onView(entry.item.id)}>查看事项<Icon name="forward" size={14} /></button>
+      </div>
+      <details className="adoption-document">
+        <summary><span className="preparation-cover" data-cover={coverFor(entry.item.id)} aria-hidden="true" />
+          <span><strong>{entry.item.title}</strong><small>来自「为你准备」 · 查看保留的成果</small></span>
+          <Icon name="forward" size={15} />
+        </summary>
+        <p>{entry.item.body}</p><small>{entry.item.source}</small>
+      </details>
     </> : <>
       <div className="companion-timeline-priority" data-unread={!entry.alert.read || undefined}>
         <Icon name="schedule" size={16} />

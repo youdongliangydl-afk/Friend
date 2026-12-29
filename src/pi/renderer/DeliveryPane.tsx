@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { DeliveryView } from '../delivery-view-contract';
+import { PdfSpread, turnPdf } from './PdfReader';
 import { rememberDeliveryPage } from './delivery-reading-position';
 import { originalPage, previewRequest, useDeliveryPage } from './use-delivery-page';
 import { PDF_VERIFICATION_MAX_PAGES } from '../verification-receipt';
@@ -8,7 +9,7 @@ import type { ReceiptCard } from './assistant-desk';
 import {
   bodyTarget, deliveryVersionLabel, savedOffset, targetLabel, type Body, type ReaderEntry, type Target,
 } from './delivery-reader';
-import { DeliveryDocumentPage, DeliveryPageControls, fileTarget, positionFor, sourceTable, type Position } from './DeliveryDocumentPage';
+import { DeliveryDocumentPage, DeliveryPageControls, fileTarget, positionFor, sheetPreview, sourceTable, type Position } from './DeliveryDocumentPage';
 import { DeliveryReworkDialog } from './DeliveryReworkDialog';
 
 import { CopyText, readBody, SourceExcerpts } from './PersonalMaterials';
@@ -55,8 +56,9 @@ type PaneProps = { voiceBar?:React.ReactNode; onReady?:(visible:boolean)=>void; 
   askAboutFile?: (file: NonNullable<ReaderEntry['file']>) => void;
 };
 
-function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat, askAboutFile, voiceBar, onReady, unavailable }:
-    PaneProps & { view: DeliveryView; unavailable: () => void }) {
+function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnToChat, askAboutFile, voiceBar, onReady, unavailable, setPdf, pageKeys }:
+    PaneProps & { view: DeliveryView; unavailable: () => void; setPdf: (active: boolean) => void;
+      pageKeys: React.RefObject<React.KeyboardEventHandler<HTMLDialogElement> | null> }) {
   const { body, documents, previous } = view;
   const file = entry.file;
   const first = entry.source ? documents.findIndex(d => d.role === 'source' && d.path === entry.source?.path &&
@@ -72,7 +74,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
   const [rework, setRework] = useState<Target>();
   const [sent, setSent] = useState(false);
   const doc = documents[at.index];
-  const { pdf, image, loading, fail, denied } = useDeliveryPage(entry, doc, at.page);
+  const { pdf, image, loading, fail, denied, thumbnails } = useDeliveryPage(entry, doc, at.page, !voiceBar);
   const withCall = !!voiceBar;
   useLayoutEffect(() => {
     if (denied) unavailable();
@@ -90,6 +92,13 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
     setPosition(next);
     select(undefined);
   };
+  const spread = !!pdf && !withCall && !!doc?.pageCount;
+  const turn = (page: number) => move({ index: at.index, page });
+  useLayoutEffect(() => {
+    setPdf(spread);
+    if (spread) pageKeys.current = e => turnPdf(e, at.page, doc!.pageCount!, turn);
+    return () => { pageKeys.current = null; };
+  }, [at, spread, doc, pageKeys, setPdf]);
   const name = doc?.path ?? (body ? ['交付正文', entry.material?.subject].filter(Boolean).join(' · ') : '交付文件');
   const currentRun = card.task.currentRunId;
   const canEdit = !readOnly && !sent && view.canRework && card.task.status === 'done' &&
@@ -120,7 +129,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
       </select>
     </div>
   );
-  const navigation = doc && <DeliveryPageControls doc={doc} at={at} move={move} />;
+  const navigation = doc && <DeliveryPageControls doc={doc} at={at} move={move} continuous={!table && sheetPreview(doc)} />;
   const chatReturn = returnToChat && (
     <footer className="fr-footer fr-chat-return">
       <span>{doc?.earlier ? '前轮读取，仅供查看。' : doc?.role === 'source' ? '来源只读。' :
@@ -135,6 +144,24 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
     </footer>
   );
   if (denied) return null;
+  const pageBody = (
+      <div className="fr-page" key={JSON.stringify([at.index, at.sheet, at.page, extract])}>
+        {view.limitation && <p className="fr-warning">{view.limitation}</p>}
+        {pdf && loading ? <p role="status">正在读取第 {at.page} 页…</p> :
+          pdf && !extract && image ? <img className="pv-pdf-page" src={image} alt={name + ' 第 ' + at.page + ' 页'}
+            onLoad={event => {
+              if (!event.currentTarget.closest('dialog[open]') || !doc?.pageCount) return;
+              rememberDeliveryPage(entry.reportId, entry.taskId, doc, at.page, doc.pageCount);
+              onReady?.(true);
+            }} onError={() => { fail(); onReady?.(false); }} /> :
+          doc ? <>
+            {pdf && !extract && <p className="fr-warning" role="status">无法显示这版原页。下方仅为已提取的文字。</p>}
+            <DeliveryDocumentPage doc={doc} at={at} move={move} previous={previous} sourceToolbar={table} />
+          </> :
+            body ? <BodyPage {...{documents, entry}} body={body} initial={selection} select={select} previous={previous?.body} /> :
+              <p className="fr-empty">本版没有可读取的正文或文件。</p>}
+      </div>
+  );
   const closeButton = <button type="button" onClick={close} aria-label="关闭交付预览">×</button>;
   return (
     <>
@@ -169,22 +196,9 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
         </header>
         <div className="fr-preview-row">{tabs}{navigation}</div>
       </>}
-      <div className="fr-page" key={JSON.stringify([at.index, at.sheet, at.page, extract])}>
-        {view.limitation && <p className="fr-warning">{view.limitation}</p>}
-        {pdf && loading ? <p role="status">正在读取第 {at.page} 页…</p> :
-          pdf && !extract && image ? <img className="pv-pdf-page" src={image} alt={name + ' 第 ' + at.page + ' 页'}
-            onLoad={event => {
-              if (!event.currentTarget.closest('dialog[open]') || !doc?.pageCount) return;
-              rememberDeliveryPage(entry.reportId, entry.taskId, doc, at.page, doc.pageCount);
-              onReady?.(true);
-            }} onError={() => { fail(); onReady?.(false); }} /> :
-          doc ? <>
-            {pdf && !extract && <p className="fr-warning" role="status">无法显示这版原页。下方仅为已提取的文字。</p>}
-            <DeliveryDocumentPage doc={doc} at={at} move={move} previous={previous} sourceToolbar={table} />
-          </> :
-            body ? <BodyPage {...{documents, entry}} body={body} initial={selection} select={select} previous={previous?.body} /> :
-              <p className="fr-empty">本版没有可读取的正文或文件。</p>}
-      </div>
+      {spread ? <PdfSpread count={doc!.pageCount!} page={at.page} move={turn} thumbnails={thumbnails}
+        titles={Array.from({length: Math.min(doc!.pageCount!, PDF_VERIFICATION_MAX_PAGES)}, (_, i) =>
+          doc!.rows.find(row => row.page === i + 1 && row.cells[0]?.trim())?.cells[0] ?? '')}>{pageBody}</PdfSpread> : pageBody}
       {!withCall && chatReturn}
       {!returnToChat && (
         <footer className="fr-footer">
@@ -211,6 +225,9 @@ export function DeliveryPane(props: PaneProps) {
   const { reportId, taskId, runId } = entry;
   const node = useRef<HTMLDialogElement>(null);
   const [preview] = useState(() => previewRequest(entry));
+  const [asPdf, setPdf] = useState(!!preview);
+  const pageKeys = useRef<React.KeyboardEventHandler<HTMLDialogElement>>(null);
+  const modalPdf = asPdf && !props.voiceBar;
   const [view, setView] = useState<DeliveryView>();
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
@@ -220,7 +237,7 @@ export function DeliveryPane(props: PaneProps) {
     function fit() {
       // Keep the voice preview in the conversation column so the read-only
       // workbench and its progress stay visible during page turns.
-      const narrow = host.getBoundingClientRect().width < (props.voiceBar ? 520 : 830);
+      const narrow = modalPdf || host.getBoundingClientRect().width < (props.voiceBar ? 520 : 830);
       if (dialog.open && narrow === dialog.matches(':modal')) return;
       if (dialog.open) dialog.close();
       if (narrow) dialog.showModal();
@@ -230,13 +247,13 @@ export function DeliveryPane(props: PaneProps) {
     const observer = new ResizeObserver(fit);
     observer.observe(host);
     return () => { observer.disconnect(); dialog.close(); };
-  }, [!!props.voiceBar]);
+  }, [!!props.voiceBar, modalPdf]);
   useEffect(() => {
     let live = true;
     setFailed(false);
     // A spoken edit cannot start before the original preview has arrived.
     // Fetch its first bitmap under the same version check as the text.
-    window.friendPi.deliveryView({ reportId, taskId, runId, ...(preview&&{preview}) }).then(result => {
+    window.friendPi.deliveryView({ reportId, taskId, runId, ...(preview && {preview: {...preview, thumbnails:!props.voiceBar}}) }).then(result => {
       const file = entry.file;
       const source = entry.source;
       const segment = entry.selection;
@@ -267,16 +284,17 @@ export function DeliveryPane(props: PaneProps) {
     // For PDF, only the expected image's load event can release a pending edit.
   }, [view, failed, entry, preview, props.onReady]);
   return (
-    <dialog className="fr-reader" data-voice-reader={props.voiceBar ? true : undefined} data-delivery-reader aria-label="交付预览" ref={node}
+    <dialog className="fr-reader" data-pdf-reader={modalPdf || undefined} data-voice-reader={props.voiceBar ? true : undefined} data-delivery-reader aria-label="交付预览" ref={node}
       onCancel={e => { e.preventDefault(); if (e.target === e.currentTarget) close(); }}
       onKeyDown={e => {
         e.stopPropagation();
+        pageKeys.current?.(e);
         if (e.key === 'Escape' && !e.nativeEvent.isComposing && !(e.target as HTMLElement).closest('.fr-rework')) {
           e.preventDefault();
           close();
         }
       }}>
-      {view ? <ReaderContents {...props} view={view} unavailable={() => { setView(undefined); setFailed(true); }} /> : (
+      {view ? <ReaderContents {...props} view={view} setPdf={setPdf} pageKeys={pageKeys} unavailable={() => { setView(undefined); setFailed(true); }} /> : (
         <>
           <header className="fr-title">
             <strong>交付预览</strong>

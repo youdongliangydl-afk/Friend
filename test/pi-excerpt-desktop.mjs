@@ -35,7 +35,7 @@ let page;
 const chat = () => page.locator('.pi-ordinary-chat').first();
 const input = () => chat().getByRole('textbox', { name: '输入消息', exact: true });
 const refs = () => chat().getByRole('listbox', { name: '选择引用', exact: true });
-const refOption = () => refs().getByRole('option', { name: '年度沟通', exact: true });
+const refOption = () => refs().getByRole('option', { name: '摘录答复 年度沟通', exact: true });
 const dialog = () => page.getByRole('dialog', { name: '引用对话', exact: true });
 const act = (args) => page.evaluate((args) => window.friendPi.act(args), args);
 const snapshot = () => page.evaluate(() => window.friendPi.snapshot());
@@ -254,6 +254,47 @@ try {
       await shot('04-actual-reply');
     },
   );
+  await step('full conversation mention, inspect and return to the same unsent draft', async () => {
+    await input().fill('请概括 @年度');
+    await refs().getByRole('option', { name: '年度沟通', exact: true }).click();
+    const tag = () => chat().getByRole('button', { name: /检查完整会话.*年度沟通/ });
+    await tag().click();
+    const review = page.getByRole('dialog', { name: '本次引用' });
+    await review.getByText('完整会话', {exact:true}).waitFor();
+    await review.getByRole('button', { name: '核对原文' }).click();
+    await review.getByText(firstReply, { exact:false }).waitFor();
+    await review.getByText(secondReply, { exact:false }).waitFor();
+    await shot('05-whole-conversation');
+    await review.getByRole('button', { name: '打开原会话' }).click();
+    await page.locator(`[data-session-id="${source.id}"] button[aria-current="true"]`).waitFor();
+    await activate(target.id, '核对目标');
+    await tag().waitFor();
+    await chat().getByRole('button', { name:'检查范围' }).click();
+    await review.getByRole('button', {name:'移除'}).click();
+    await eventually(async () => (await input().inputValue()).trim() === '请概括', '移除引用时正文丢失');
+    assert.equal(endpoint.requests.length, 3);
+  });
+  await step('paste a link, reject a reference alone, then send full text as one-turn context', async () => {
+    await input().fill('');
+    await input().evaluate((node, id) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', 'friend://conversation/' + id);
+      node.dispatchEvent(new ClipboardEvent('paste', {clipboardData, bubbles:true, cancelable:true}));
+    }, source.id);
+    await chat().getByRole('button', { name: /检查完整会话.*年度沟通/ }).waitFor();
+    await input().press('Enter');
+    await chat().getByText(/引用只提供资料/).waitFor();
+    assert.equal(endpoint.requests.length, 3);
+    await input().press('End');
+    await page.keyboard.insertText('请概括前两次讨论');
+    await input().press('Enter');
+    const sent = await endpoint.waitFor(body => lastUser(body).includes('请概括前两次讨论'), '完整会话未随本轮发出');
+    const full = JSON.stringify(sent.body.messages);
+    for (const phrase of [firstPrompt, secondPrompt, firstReply, secondReply]) assert.ok(full.includes(phrase));
+    assert.ok(!lastUser(sent.body).includes(firstPrompt));
+    await eventually(async () => (await view(target.id)).session.status === 'idle', '引用后会话未结束');
+    assert.ok(!JSON.stringify((await view(target.id)).messages).includes(firstPrompt));
+  });
   await step('archiving excludes the source session from the sidebar list', async () => {
     await act({ type: 'toggleSessionFlag', id: source.id, flag: 'archived' });
     await eventually(
@@ -268,8 +309,9 @@ try {
     await input().fill('@年度');
     await chat().locator('.pi-mention-picker:not([aria-busy="true"])').waitFor();
     assert.equal(await refOption().count(), 0);
+    assert.equal(await refs().getByRole('option', {name:'年度沟通', exact:true}).count(), 0);
     await input().press('Escape');
-    assert.equal(endpoint.requests.length, 3);
+    assert.equal(endpoint.requests.length, 4);
   });
   for (const error of endpoint.errors) proof.errors.push('fixture: ' + error);
   assert.deepEqual(proof.errors, []);

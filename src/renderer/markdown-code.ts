@@ -10,15 +10,16 @@ export interface MarkdownFence {
   kind: 'code';
   source: string;
   language: string;
+  info?: string;
   closed: boolean;
 }
 
 type MarkdownBlock = MarkdownFence | { kind: 'markdown'; text: string };
 
-export function splitMarkdownFences(text: string): MarkdownBlock[] {
+export function splitMarkdownFences(text: string, withInfo = false): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = [];
   let proseStart = 0;
-  let fence: { width: number; body: number; language: string } | undefined;
+  let fence: { width: number; body: number; language: string; info?: string } | undefined;
   for (const line of text.matchAll(/([^\r\n]*)(?:\r\n|\r|\n|$)/g)) {
     const marker = /^[ \t]*(`{3,})([^`]*)$/.exec(line[1]);
     if (!marker) continue;
@@ -27,12 +28,13 @@ export function splitMarkdownFences(text: string): MarkdownBlock[] {
     const info = marker[2].trim();
     if (fence) {
       if (info || width < fence.width) continue;
-      blocks.push({ kind: 'code', source: text.slice(fence.body, line.index), language: fence.language, closed: true });
+      blocks.push({ kind: 'code', source: text.slice(fence.body, line.index), language: fence.language, ...(fence.info && { info: fence.info }), closed: true });
       fence = undefined;
       proseStart = end;
     } else {
       if (line.index > proseStart) blocks.push({ kind: 'markdown', text: text.slice(proseStart, line.index) });
-      fence = { width, body: end, language: info.split(/\s+/, 1)[0] };
+      const language = info.split(/\s+/, 1)[0];
+      fence = { width, body: end, language, info: withInfo ? info.slice(language.length).trim() : undefined };
     }
   }
   if (fence) blocks.push({ kind: 'code', source: text.slice(fence.body), language: fence.language, closed: false });
@@ -93,4 +95,23 @@ export function highlightMarkdownCode(source: string, filename: string | undefin
   });
   if (cursor < source.length || tokens.length === 0) tokens.push({ text: source.slice(cursor) });
   return tokens;
+}
+
+// Split highlighted tokens, not the source, to keep multi-line strings and
+// comments coloured. The original fence remains the sole clipboard payload.
+export function codeTokenLines(tokens: MarkdownCodeToken[]) {
+  const rows: MarkdownCodeToken[][] = [];
+  let row: MarkdownCodeToken[] = [];
+  for (const token of tokens) {
+    for (const chunk of token.text.matchAll(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g)) {
+      row.push({ ...token, text: chunk[0] });
+      if (/[\r\n]$/.test(chunk[0])) {
+        rows.push(row);
+        row = [];
+        if (rows.length > 2000) return;
+      }
+    }
+  }
+  if (row.length) rows.push(row);
+  return rows.length ? rows : undefined;
 }

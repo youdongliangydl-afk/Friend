@@ -39,7 +39,9 @@ const api: Bridge = {
     return ()=>ipcRenderer.removeListener('pi:personalVoiceEvent',listener);
   },
   doroVoice: (arg) => invoke('doroVoice', arg),
+  workDictation: (arg, workspace) => invoke('workDictation', arg, workspace),
   spaceRecords: (arg) => invoke('spaceRecords', arg),
+  workSkill: (request) => invoke('workSkill', request),
   inspectCapability: (id) => invoke('inspectCapability', id),
   manageCapability: (arg) => invoke('manageCapability', arg),
   runCapability: (arg) => invoke('runCapability', arg),
@@ -50,8 +52,10 @@ const api: Bridge = {
   suggestions: (id, reply) => invoke('suggestions', id, reply),
   dismissSuggestions: (id, reply) => invoke('dismissSuggestions', id, reply),
   storage: () => invoke('storage'),
+  clearPreviewCache: (expected) => invoke('clearPreviewCache', expected),
   openStorageFolder: () => invoke('openStorageFolder'),
   storageArchive: (id) => invoke('storageArchive', id),
+  archivedUnavailable: () => invoke('archivedUnavailable'),
   revealDelivery: (id, version) => invoke('revealDelivery', id, version),
   openDelivery: (id, version) => invoke('openDelivery', id, version),
   browserSettings: () => invoke('browserSettings'),
@@ -60,15 +64,14 @@ const api: Bridge = {
   exportWidget: (id, message, values, format) => invoke('exportWidget', id, message, values, format),
   exportSession: (id) => invoke('exportSession', id),
   browserFollow: (id, url) => invoke('browserFollow', id, url),
-  captureRegion: (id, region) => invoke('captureRegion', id, region),
   pasteImage: (id, data, mime) => invoke('pasteImage', id, data, mime),
   pasteText: (id, text) => invoke('pasteText', id, text),
+  unavailableDraftFiles: (id, paths) => invoke('unavailableDraftFiles', id, paths),
   attachmentImage: (id, path) => invoke('attachmentImage', id, path),
   syncCaptures: (drafts) => invoke('syncCaptures', drafts),
   verifyDraftAttachments: (drafts) => invoke('verifyDraftAttachments', drafts),
   captureInfo: () => invoke('captureInfo'),
   captureClean: () => invoke('captureClean'),
-  captureCopy: (enabled) => invoke('captureCopy', enabled),
   openCaptures: () => invoke('openCaptures'),
   listJobs: (id) => invoke('listJobs', id),
   readJob: (id, jobId) => invoke('readJob', id, jobId),
@@ -85,6 +88,8 @@ const api: Bridge = {
     return () => ipcRenderer.removeListener('pi:terminalEvent', listener);
   },
   snapshot: () => invoke('snapshot'),
+  conversationSources: id => invoke('conversationSources', id),
+  conversationPreview: (id, ref) => invoke('conversationPreview', id, ref),
   waitResult: (input) => invoke('waitResult', input),
   view: (id, workExecution) => invoke('view', id, workExecution),
   retryCheckpoint: (id, entryId, paths) => invoke('retryCheckpoint', id, entryId, paths),
@@ -98,10 +103,12 @@ const api: Bridge = {
     return () => ipcRenderer.removeListener('pi:openSession', listener);
   },
   navigate: (cb) => {
-    const listener = (_event: unknown, target: 'assistant' | 'settings', alertId?: string) => cb(target,alertId);
+    const listener = (_event: unknown, target: 'assistant' | 'settings', alertId?: string, draft?: import('./companion-window-contract').OverlayDraft) => cb(target,alertId,draft);
     ipcRenderer.on('pi:navigate', listener);
     return () => ipcRenderer.removeListener('pi:navigate', listener);
   },
+  acceptOverlayDraft: (owner, ticket) => invoke('acceptOverlayDraft', owner, ticket),
+  removeOverlayReference: (owner, id) => invoke('removeOverlayReference', owner, id),
   changed: (cb) => {
     const listener = (_event: unknown, id?: string) => cb(id);
     ipcRenderer.on('pi:changed', listener);
@@ -109,7 +116,7 @@ const api: Bridge = {
   },
   pickFiles: (id) => invoke('pick', id),
   pickMatterProjects: () => invoke('pickMatterProjects'),
-  pickHandoffProject: () => invoke('pickHandoffProject'),
+  pickHandoffProject: (purpose) => invoke('pickHandoffProject', purpose),
   matterPreview: (id, index) => invoke('matterPreview', id, index),
   loginItem: (enabled) => invoke('loginItem', enabled),
   systemSettings: (section) => invoke('systemSettings', section),
@@ -121,6 +128,7 @@ const api: Bridge = {
   list: (id, dir) => invoke('list', id, dir),
   image: (id, path, expectedHash) => invoke('image', id, path, expectedHash),
   read: (id, path) => invoke('read', id, path),
+  workPdfPage: (id, request) => invoke('workPdfPage', id, request),
   documentPreview: (id, path) => invoke('documentPreview', id, path),
   open: (id, path) => invoke('open', id, path),
   browserFetch: (id, url) => invoke('browserFetch', id, url),
@@ -132,6 +140,7 @@ if (isCompanion && process.isMainFrame) {
   const overlay: import('./companion-window-contract').CompanionWindowBridge = {
     command: request => invoke('companionWindow', request),
     personalVoice: request => invoke('companionWindowVoice', request),
+    dictate: request => invoke('companionWindowDictate', request),
     onChange: cb => {
       const listener = () => cb();
       ipcRenderer.on('pi:companionWindowChanged',listener);

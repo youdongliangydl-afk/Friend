@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Action } from '../shared';
 import { MCP_NAME_PATTERN, type McpReview } from '../../mcp/types';
+import { Icon } from '../../renderer/Icons';
 import './mcp-editor.css';
 
 type Panel = '添加一个服务' | '导入配置' | '完整 MCP JSON 配置';
@@ -50,7 +51,7 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
         })
       : json;
 
-  function open(next?: Panel) {
+  function open(next?: Panel, remote = false) {
     imported.current = undefined;
     setPanel(next);
     setReview(undefined);
@@ -60,11 +61,12 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
     setArgs('');
     setCommand('');
     setName('');
-    setHttp(false);
+    setHttp(remote);
   }
   useEffect(() => {
-    if (!panel && (anchor === '完整 MCP JSON 配置' || anchor === '添加一个服务' || anchor === '导入配置'))
-      open(anchor);
+    if (panel) return;
+    if (anchor === '本机服务' || anchor === '远程服务') open('添加一个服务', anchor === '远程服务');
+    else if (anchor === '完整 MCP JSON 配置' || anchor === '添加一个服务' || anchor === '导入配置') open(anchor);
   }, [anchor, serial]);
 
   function preview(value: string) {
@@ -116,45 +118,55 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
 
   return (
     <section className="mcp-editor" aria-label="管理 MCP 服务">
+      {!panel && <>
+      <div className="mcp-paths" data-pref-anchor="添加一个服务">
+        <h2>{empty ? '选择连接方式' : '添加一个服务'}</h2>
+        <div className="mcp-tiles">
+          <button type="button" disabled={disabled} data-pref-anchor="本机服务"
+            onClick={() => open('添加一个服务')}>
+            <Icon name="terminal" size={24} />
+            <strong>本机服务</strong>
+            <small>需要启动命令和参数。</small>
+            <span>配置本机 ›</span>
+          </button>
+          <button type="button" disabled={disabled} data-pref-anchor="远程服务"
+            onClick={() => open('添加一个服务', true)}>
+            <Icon name="globe" size={24} />
+            <strong>远程服务</strong>
+            <small>需要服务地址和授权。</small>
+            <span>配置远程 ›</span>
+          </button>
+        </div>
+      </div>
       <div className="mcp-start">
-        <strong>{empty ? '尚未添加服务' : '管理服务'}</strong>
         <button
           type="button"
-          className="pi-button pi-primary"
-          disabled={disabled || !!panel}
-          data-pref-anchor="添加一个服务"
-          aria-label="添加一个服务"
-          onClick={() => open('添加一个服务')}
-        >
-          ＋ 添加一个服务
-        </button>
-        <button
-          type="button"
-          className="pi-button"
-          disabled={disabled || !!panel}
+          className="pref-block-action"
+          disabled={disabled}
           data-pref-anchor="导入配置"
           onClick={() => open('导入配置')}
         >
-          导入配置
+          从已有配置导入 ›
         </button>
       </div>
-      <p className="pi-settings-hint">导入只会预览配置，不会运行命令。请先审阅变更和启动命令，再授权。</p>
       <button
         type="button"
         data-pref-anchor="完整 MCP JSON 配置"
         className="mcp-advanced"
         aria-expanded={replace}
-        disabled={disabled || !!panel}
+        disabled={disabled}
         onClick={() => open('完整 MCP JSON 配置')}
       >
         <strong>高级设置</strong>
         <span>编辑完整 JSON</span>
         <span>替换全局配置需单独确认</span>
       </button>
+      </>}
       {panel && !review && (
         <form
           className="pi-settings-form is-plain"
           aria-label={panel}
+          data-pref-anchor={panel === '添加一个服务' ? http ? '远程服务' : '本机服务' : panel}
           onSubmit={(event) => {
             event.preventDefault();
             if (!disabled) {
@@ -163,7 +175,8 @@ export function McpEditor({ empty, busy, anchor, serial, perform, saved }: Props
             }
           }}
         >
-          <h3>{panel}</h3>
+          <h3>{panel === '添加一个服务' ? http ? '远程服务' : '本机服务' : panel}</h3>
+          <p className="pi-settings-hint">预览不会运行命令或连接服务。请先核对配置和来源，再授权。</p>
           {panel === '添加一个服务' ? (
             <>
               <label>

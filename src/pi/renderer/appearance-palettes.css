@@ -260,3 +260,120 @@
   /* The general app rule keeps a 1 ms transition for other components. */
   .palette-settings, .palette-settings * { transition: none !important; }
 }
+
+/* The four primary themes lead. Existing color slots remain available in
+   the separate day/night editor, with room for each legacy preset. */
+.appearance-settings {
+  container: appearance / inline-size;
+}
+.appearance-settings .featured-themes .palette-options {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 15px;
+}
+.appearance-settings .featured-themes .palette-name {
+  justify-content: flex-start;
+  gap: 7px;
+}
+.featured-themes .palette-heading, .appearance-reading-heading {
+  min-height: 24px;
+  margin-bottom: 10px;
+  font-size: 15px;
+}
+.featured-themes .palette-heading small {
+  font-size: 13px;
+  color: var(--pi-muted);
+}
+.featured-themes .palette-sample {
+  aspect-ratio: 1.56;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+}
+.featured-themes .palette-sample-rail {
+  width: 29%;
+  padding-top: 9%;
+}
+.featured-themes .palette-sample-rail i:not(:first-child) { display: none; }
+.featured-themes .palette-sample-rail i:first-child { width: 75%; margin: auto; height: 6%; }
+.featured-themes .palette-choice[aria-pressed=true] .palette-sample { outline-color: var(--pi-action); }
+.palette-settings .palette-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(96px, 100%), 1fr));
+}
+.appearance-reading-heading { margin-top: 25px; }
+.appearance-settings .appearance-reading {
+  background: var(--pi-card);
+  border: 1px solid var(--pi-line);
+  border-radius: 14px;
+}
+.appearance-reading .appearance-row { min-height: 54px; }
+.appearance-reading-sample {
+  padding: 13px 15px;
+  margin: 0 0 14px;
+  background: var(--pi-surface);
+  border-radius: 10px;
+}
+.appearance-reading-sample p { margin: 7px 0 0; color: var(--pi-secondary); }
+.appearance-group { margin-top: 22px; }
+.appearance-group > summary {
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  width: fit-content;
+}
+.appearance-group[open] > summary { margin-bottom: 12px; }
+.appearance-group .wallpaper-settings .appearance-heading {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.appearance-group .wallpaper-hint { font-weight: normal; }
+@container appearance (max-width: 400px) {
+  .appearance-settings .featured-themes .palette-options { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+
+.appearance-preview, .appearance-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  flex-wrap: wrap;
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 64;
+  width: max-content;
+  max-width: 94vw;
+  padding: 11px 14px 11px 17px;
+  border: 1px solid var(--pi-line);
+  border-radius: 17px;
+  color: var(--pi-ink);
+  background: var(--pi-card);
+  box-shadow: 0 8px 45px #10294a21, 0 1px 5px #10294a12;
+  -webkit-app-region: no-drag;
+}
+.appearance-preview { bottom: 14px; }
+.appearance-preview i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--pi-action);
+}
+.appearance-preview button {
+  font-size: 13px;
+  padding: 7px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--pi-line);
+}
+.appearance-preview button:first-of-type { border-color: transparent; color: var(--pi-brand); }
+.appearance-preview .pi-primary { border-color: transparent; }
+.appearance-preview [role=alert] { color: var(--pi-danger); }
+.appearance-preview ~ .pi-app > .pi-content { padding-bottom: var(--preview-space); }
+.appearance-feedback {
+  top: 66px;
+  pointer-events: none;
+  padding: 9px 15px;
+  border-radius: 12px;
+  color: var(--pi-paper);
+  background: var(--pi-ink);
+}

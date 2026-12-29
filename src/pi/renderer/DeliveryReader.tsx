@@ -1,5 +1,7 @@
 import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Icon } from '../../renderer/Icons';
+import { MarkdownTableContext } from '../../renderer/MarkdownTable';
+import { ChatTable, type OpenTable } from './ChatTable';
 import { Markdown } from '../../renderer/ui';
 import { parseMarkdownBlocks } from '../../renderer/markdown-blocks';
 import { splitMarkdownFences } from '../../renderer/markdown-code';
@@ -33,7 +35,8 @@ type Reader = {
 const Reading = createContext<Reader | undefined>(undefined);
 
 /** One reader per main chat, outside its scrolling message list. Dropping a receipt also drops its reader. */
-export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, onAskVersion, voiceBar, onVoiceFile }: {
+export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, onAskVersion, voiceBar, onVoiceFile, onOpenTable }: {
+  onOpenTable?: OpenTable;
   voiceBar?:ReactNode;
   onVoiceFile?:(entry?:ReaderEntry)=>void;
   reports?: Reports; readOnly: boolean; children: ReactNode;
@@ -129,9 +132,13 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, 
       else if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     });
   };
+  const wrapTable = useMemo(() => (table: Parameters<typeof ChatTable>[0]['table'], content: ReactNode) =>
+    <ChatTable table={table} open={onOpenTable}>{content}</ChatTable>, [onOpenTable]);
   return (
     <Reading.Provider value={reader}>
-      <PersonalReceiptContext.Provider value={!!reader}>{children}</PersonalReceiptContext.Provider>
+      <MarkdownTableContext.Provider value={wrapTable}>
+        <PersonalReceiptContext.Provider value={!!reader}>{children}</PersonalReceiptContext.Provider>
+      </MarkdownTableContext.Provider>
       {active && receipt && (
         <DeliveryPane voiceBar={voiceBar} key={sequence.current} onPreview={setPreview} entry={active} card={receipt} readOnly
           onReady={visible=>{if(opening.current?.entry===active)opening.current.complete(visible)}}

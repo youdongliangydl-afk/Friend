@@ -9,7 +9,7 @@ import { validDiscoveryPath, type PlanStep } from '../contracts';
 import type { AgentProfile } from './agent-profiles';
 import type { BrowserClearOptions, BrowserPreferences, BrowserSettingsState } from './browser-settings';
 import type { StorageReport } from './storage';
-import type { CaptureInfo, CaptureRegion } from './capture-cache';
+import type { CaptureInfo } from './capture-cache';
 import type { ReplySuggestions } from './suggestions';
 import type { McpServerStatus } from '../mcp/types';
 // Only public, serializable values cross the desktop bridge.
@@ -42,6 +42,8 @@ export interface PlanDocument {
   stored: boolean;
 }
 export interface Message {
+  /** Set only by ask_user after an automatic host decision, never inferred from reply text. */
+  automaticChoice?: { question: string; option: string };
   companionRef?: import('./companion-contract').CompanionRef;
   planDocument?: PlanDocument;
   widget?: import('./widget').WidgetSpec;
@@ -248,6 +250,7 @@ export interface MessageQuote {
   clipped?: boolean;
 }
 export interface DraftRestoreRequest {
+  withdraw?: true;
   opId: string;
   requestId: string;
   queueRevision: number;
@@ -272,8 +275,10 @@ export interface DraftSnapshot {
   missing: number;
 }
 export interface QueueItem {
+  /** Content is transient and will need a fresh selection if this message is taken back. */
+  conversationReference?: true;
   companionRef?: import('./companion-contract').CompanionRef;
-  /** A revision-bound worker rejection. A crash or missing receipt alone never sets this. */
+  /** A revision-bound rejection or native withdrawal. Missing receipts never set this. */
   unconsumed?: true;
   /** Absent on legacy rows. Independent of tool approval generations. */
   revision?: number;
@@ -424,6 +429,7 @@ export interface Profile extends ModelOptions {
 }
 export interface Settings {
   agents?: AgentProfile[];
+  skillLibrary?: import('./work-skill').LibrarySkill[];
   pluginCatalog?: { skills: { name: string; description: string }[]; servers: string[] };
   personalization?: { instructions: string; about: string };
   desktop?: Partial<import('./preferences').DesktopPreferences>;
@@ -576,7 +582,6 @@ export type Action =
   | { type: 'waitQuestion'; id: string; requestId: string }
   | ChatScheduleAction
   | { type: 'cancelQuit' }
-  | { type: 'newCapabilitySession' }
   | { type: 'new'; workspace?: string; choose?: boolean; title?: string; agentId?: string; fromWork?: true }
   | { type: 'sessionRole'; id: string; agentId: string | null }
   | { type: 'agentProfile'; op: 'save'; agent: AgentProfile }
@@ -584,7 +589,7 @@ export type Action =
   | { type: 'handoff'; id: string; op: 'prepare'; focus?: string }
   | { type: 'handoff'; id: string; op: 'cancel' }
   | { type: 'handoff'; id: string; op: 'create'; text: string; revision: string; targetWorkspace?: string }
-  | { type: 'switchProject'; id: string; workspace: string | null; from: string; retainSource?: true }
+  | { type: 'switchProject'; id: string; workspace: string | null; from: string; retainSource?: true; restoreArchived?: true }
   | { type: 'assistant' }
   | { type: 'assistantPlugin'; id: string; kind: 'skill' | 'mcp'; name: string; enabled: boolean | null }
   | { type: 'edit'; id: string; messageId: string; text: string }
@@ -627,6 +632,8 @@ export type Action =
   | {
       type: 'send';
       materialToken?: string;
+      conversationRefs?: import('./conversation-reference').ConversationRef[];
+      overlayReference?: string;
       companionRef?: import('./companion-contract').CompanionRef;
       waitSummary?: true;
       id: string;
@@ -701,9 +708,11 @@ export type Action =
       provider?: string;
       reuseProfileId?: string;
     })
+  | { type: 'resource'; op: 'toggleSkill'; name: string; hash: string; enabled: boolean }
   | {
       type: 'resource';
       op: 'installSkill' | 'removeSkill' | 'saveMcp' | 'testMcp';
+      expectedHash?: string;
       value?: string;
     }
   | { type: 'resource'; op: 'previewMcp'; value: string; replace: boolean }
@@ -727,7 +736,12 @@ export interface DocumentSection {
   title: string;
   blocks: DocumentBlock[];
 }
+export type WorkPdfRequest = { path: string; version?: string; page: number; hash?: string; thumbnails?: boolean };
+export type WorkPdfPage = {
+  page: number; pageCount: number; data: string; hash: string; thumbnails?: Record<number, string>;
+};
 export interface DocumentPreviewResult {
+  hash?: string;
   path: string;
   name: string;
   kind: DocumentPreviewKind;
@@ -790,7 +804,7 @@ export interface Bridge {
   assistantWork<R extends import('./assistant-work-access').AssistantWorkRequest>(
     request: R,
   ): Promise<import('./assistant-work-access').AssistantWorkResultMap[R['op']]>;
-  deliveryView(input: import('./delivery-view-contract').DeliveryRef & {preview?:{version:string;page:number}; summaryOnly?: boolean}): Promise<import('./delivery-view-contract').DeliveryView>;
+  deliveryView(input: import('./delivery-view-contract').DeliveryRef & {preview?:{version:string;page:number;thumbnails?: boolean}; summaryOnly?: boolean}): Promise<import('./delivery-view-contract').DeliveryView>;
   reworkDelivery(input: import('./delivery-view-contract').DeliveryReworkInput): Promise<void>;
   waitResult(input: import('./wait-view').WaitResultInput): Promise<import('./wait-view').WaitPeek>;
   restoreDraft(id: string, request: DraftRestoreRequest, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
@@ -818,9 +832,11 @@ export interface Bridge {
   personalVoice(request: import('./personal-voice-contract').VoiceActionRequest): Promise<import('./personal-voice-contract').VoiceControlsResult>;
   voiceEvent(cb: (event: import('./personal-voice-contract').VoiceSignal)=>void):()=>void;
   doroVoice(arg: import('./doro-mac-types').VoiceAction): Promise<{ text?: string }>;
+  workDictation(arg: import('./doro-mac-types').VoiceAction, workspace: string): Promise<{ text?: string }>;
   spaceRecords(
     arg: import('./capability-types').SpaceRecordsArg,
   ): Promise<import('./capability-types').SpaceRecordsResponse>;
+  workSkill(request: import('./work-skill').WorkSkillRequest): Promise<import('./work-skill').WorkSkillResponse>;
   inspectCapability(id: string): Promise<import('./capability-types').CapabilityDetail>;
   manageCapability(arg: import('./capability-types').CapabilityManagement): Promise<unknown>;
   runCapability(
@@ -839,7 +855,9 @@ export interface Bridge {
   suggestions(id: string, reply: string): Promise<ReplySuggestions | undefined>;
   dismissSuggestions(id: string, reply: string): Promise<void>;
   storage(): Promise<StorageReport>;
+  clearPreviewCache(expected: number): Promise<void>;
   storageArchive(id: string): Promise<void>;
+  archivedUnavailable(): Promise<string[]>;
   openStorageFolder(): Promise<void>;
   revealDelivery(id: string, version: string): Promise<void>;
   openDelivery(id: string, version: string): Promise<void>;
@@ -849,15 +867,14 @@ export interface Bridge {
   exportWidget(sessionId: string, messageId: string, values: unknown, format?: 'html' | 'copy' | 'png' | 'svg'): Promise<{canceled: boolean}>;
   exportSession(id: string): Promise<{ canceled?: boolean; path?: string }>;
   browserFollow(id: string, url: string): Promise<'preview' | 'internal' | 'system'>;
-  captureRegion(id: string, region: CaptureRegion | 'system'): Promise<string | undefined>;
   pasteImage(id: string, data: Uint8Array, mime: string): Promise<string>;
   pasteText(id: string, text: string): Promise<string>;
+  unavailableDraftFiles(id: string, paths: string[]): Promise<string[]>;
   attachmentImage(id: string, path: string): Promise<string>;
   syncCaptures(drafts: Record<string, string[]>): Promise<Record<string, string[]>>;
   verifyDraftAttachments(drafts: Record<string, string[]>): Promise<Record<string, string[]>>;
   captureInfo(): Promise<CaptureInfo>;
   captureClean(): Promise<CaptureInfo>;
-  captureCopy(enabled: boolean): Promise<CaptureInfo>;
   openCaptures(): Promise<void>;
   searchMessages(query: string, ids: string[]): Promise<SearchPage>;
   terminal(
@@ -870,6 +887,9 @@ export interface Bridge {
   terminalEvent(cb: (id: string, kind: 'data' | 'exit', data: string) => void): () => void;
   snapshot(): Promise<Snapshot>;
   retryCheckpoint(id:string, entryId:string, paths:string[]):Promise<string>;
+  conversationSources(target: string): Promise<import('./conversation-reference').ConversationSource[]>;
+  conversationPreview(target: string, ref: import('./conversation-reference').ConversationRef):
+    Promise<import('./conversation-reference').ConversationLine[]>;
   view(id: string, workExecution?: import('./personal-board-contract').WorkExecutionLink): Promise<View>;
   trajectory(id: string): Promise<TraceRow[]>;
   /** Warm code for an existing session. Only the session id crosses the bridge. */
@@ -883,7 +903,9 @@ export interface Bridge {
     review?: import('../mcp/types').McpReview;
   }>;
   openSession(cb: (id: string) => void): () => void;
-  navigate(cb: (target: 'assistant' | 'settings', alertId?: string) => void): () => void;
+  navigate(cb: (target: 'assistant' | 'settings', alertId?: string, draft?: import('./companion-window-contract').OverlayDraft) => void): () => void;
+  acceptOverlayDraft(owner: string, ticket: string): Promise<void>;
+  removeOverlayReference(owner: string, id: string): Promise<void>;
   changed(cb: (id?: string) => void): () => void;
   image(id: string, path: string, expectedHash?: string): Promise<string>;
   browserOpen(id: string, url: string): Promise<void>;
@@ -897,13 +919,14 @@ export interface Bridge {
   ): Promise<{ url: string; finalUrl: string; title: string; text: string; truncated: boolean }>;
   pickFiles(sessionId?: string): Promise<string[]>;
   pickMatterProjects(): Promise<string[]>;
-  pickHandoffProject(): Promise<string | undefined>;
+  pickHandoffProject(purpose?: 'restore'): Promise<string | undefined>;
   matterPreview(matterId: string, index: number): Promise<{ name: string; text?: string; image?: string }>;
   loginItem(enabled?: boolean): Promise<'on' | 'off' | 'approval' | 'unsupported'>;
   systemSettings(section: 'login'): Promise<void>;
   filePath(file: File, sessionId?: string): string;
   list(id: string, dir?: string): Promise<string[]>;
   read(id: string, path: string): Promise<FileResult>;
+  workPdfPage(id: string, request: WorkPdfRequest): Promise<WorkPdfPage>;
   documentPreview(id: string, path: string): Promise<DocumentPreviewResult>;
   open(id: string, path: string): Promise<void>;
 }

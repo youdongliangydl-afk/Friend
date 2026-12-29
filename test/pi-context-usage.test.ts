@@ -252,6 +252,12 @@ test('context detail renders measured totals, six local shares and partial-cache
   assert.match(html, /50\.0%/);
   assert.match(html, /width:32%/);
   assert.match(html, /75%/);
+  const detail = renderToStaticMarkup(createElement(ContextDetails, { usage, fullWindow: true }));
+  assert.match(detail, /还剩 68% 可用/);
+  assert.match(detail, /可用空间/);
+  assert.match(detail, /16%/);
+  assert.match(detail, /width:32%/);
+  assert.doesNotMatch(detail, /50.0%/);
   const unknown = renderToStaticMarkup(createElement(ContextDetails, { usage: undefined }));
   assert.match(unknown, /未知/);
   assert.doesNotMatch(unknown, /[0-9]%|估算约/);

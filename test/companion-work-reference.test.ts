@@ -126,3 +126,47 @@ test('Work 撤销来源后不能引用，不读取隐藏或未选会话', async 
   await assert.rejects(expand(request));
   assert.deepEqual(reads, []);
 });
+
+test('完整会话只列授权内的元数据，读取全文不含附件、工具及旧工作区，撤权使本轮失效', async t => {
+  const { run, service, session, chat, reads } = await fixture(t);
+  chat.lastReplyId = 'two';
+  const { ConversationSources } = await import('../src/pi/conversation-sources');
+  const refs = new ConversationSources(service.host, {
+    personal: target => service.workReferenceScope(target), visible: () => true,
+  });
+  const list = refs.list(session.id);
+  assert.equal(list.length, 1);
+  assert.deepEqual(reads, []);
+  const ref = list[0];
+  const preview = refs.preview(session.id, ref);
+  assert.equal(preview.length, 4);
+  const turn = refs.resolve(session.id, [ref]);
+  assert.match(turn.text, /超出三条/);
+  assert.match(turn.text, /最后一条/);
+  assert.match(turn.text, /已脱敏/);
+  assert.doesNotMatch(turn.text, /排除|附件不发送|敏感样例|未选中/);
+  assert.ok(turn.current());
+  await run({ op:'source', kind:'work', scope:'', enabled:false });
+  assert.deepEqual(refs.list(session.id), []);
+  assert.equal(turn.current(), false);
+  assert.throws(() => refs.preview(session.id, ref));
+  assert.throws(() => refs.resolve(session.id, [ref]));
+  assert.deepEqual(reads, [chat.id, chat.id]);
+});
+
+test('完整 Work 引用不接受被撤销的模型范围', async t => {
+  const { run, service, session, chat, reads } = await fixture(t);
+  chat.lastReplyId = 'two';
+  const { ConversationSources } = await import('../src/pi/conversation-sources');
+  const refs = new ConversationSources(service.host, {
+    personal: target => service.workReferenceScope(target), visible: () => true,
+  });
+  const [ref] = refs.list(session.id);
+  const identity = modelIdentity(service.host, session.profileId);
+  await run({ op: 'model', identity, allow: ['chat'] });
+  assert.deepEqual(refs.list(session.id), []);
+  assert.throws(() => refs.preview(session.id, ref));
+  await run({ op: 'model', identity, allow: ['chat', 'apps'] });
+  assert.throws(() => refs.resolve(session.id, [ref]));
+  assert.deepEqual(reads, []);
+});

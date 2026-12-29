@@ -5,24 +5,25 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { appearanceValues, customColors, desktopDefaults, desktopPatch, desktopPrefs, editColors, exportAppearance, importAppearance } from '../src/pi/preferences';
 import { createPiSettings } from '../src/pi/settings';
-import { contrast, paletteFor, presets } from '../src/pi/renderer/appearance-palettes';
+import { contrast, featured, paletteFor, presets, themePatch } from '../src/pi/renderer/appearance-palettes';
 
-test('the new default keeps paper, panes, selection, composer and message backgrounds neutral', () => {
+test('fresh profiles start in light blue, with the classic presets still available', () => {
   const prefs = desktopPrefs();
-  assert.equal(prefs.theme, 'system');
+  assert.equal(prefs.theme, 'light');
+  assert.equal(prefs.lightPalette, 'air');
+  assert.equal(prefs.darkPalette, 'night');
+  const p = paletteFor(prefs, false);
+  assert.equal(p.ink, '#192c46');
+  assert.equal(p.bubble, '#eaf3ff');
+  assert.equal(p.onBubble, p.ink);
   for (const night of [false, true]) {
-    const p = paletteFor(prefs, night);
-    for (const c of [p.paper, p.panel, p.card, p.sidebar, p.surface, p.fill, p.accent, p.bubble]) {
-      assert.equal(c.slice(1, 3), c.slice(3, 5));
-      assert.equal(c.slice(3, 5), c.slice(5));
-    }
     assert.equal(new Set(presets.map(name => paletteFor(prefs, night, name).sidebar)).size, 4);
     assert.equal(new Set(presets.map(name => paletteFor(prefs, night, name).bubble)).size, 4);
   }
 });
 
 test('all built-in palettes retain readable text, status cues, selections and action labels', () => {
-  for (const name of presets) for (const dark of [true, false]) {
+  for (const name of [...featured, ...presets]) for (const dark of [true, false]) {
     const p = paletteFor(desktopDefaults, dark, name);
     for (const [ink, base] of [
       ['ink', 'paper'], ['ink', 'card'], ['ink', 'sidebar'], ['secondary', 'surface'],
@@ -32,6 +33,27 @@ test('all built-in palettes retain readable text, status cues, selections and ac
     ] as const) assert.ok(contrast(p[ink], p[base]) >= 4.5, [name, dark, ink, base].join(' / '));
     assert.notEqual(p.success, p.danger);
   }
+});
+
+test('trying successive themes does not mutate the saved periods or unrelated preferences', () => {
+  const saved = desktopPrefs({desktop:{lightPalette:'blue', darkPalette:'jade', sendKey:'modEnter'}});
+  assert.equal(saved.theme, 'system');
+  for (const name of featured) {
+    const patch = desktopPatch(themePatch(name));
+    const draft = {...saved, ...patch};
+    assert.equal(draft.theme, name === 'night' ? 'dark' : 'light');
+    assert.equal(draft.darkPalette, name === 'night' ? 'night' : 'jade');
+    assert.equal(draft.lightPalette, name === 'night' ? 'blue' : name);
+    assert.equal(draft.sendKey, 'modEnter');
+    assert.deepEqual(importAppearance(exportAppearance(draft)), appearanceValues(draft));
+  }
+  assert.equal(saved.lightPalette, 'blue');
+  assert.equal(saved.darkPalette, 'jade');
+  assert.throws(() => desktopPatch({darkPalette:'iris'}));
+  assert.throws(() => desktopPatch({lightPalette:'night'}));
+  assert.equal(paletteFor(saved, true, 'night').action, '#f3c47c');
+  assert.equal(paletteFor(saved, false, 'pine').paper, '#fcfbf5');
+  assert.equal(paletteFor(saved, false, 'iris').onBubble, '#272c52');
 });
 
 test('a legacy custom palette remains selected and survives switching and editing the other period', () => {

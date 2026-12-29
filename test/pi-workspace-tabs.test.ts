@@ -59,7 +59,7 @@ test('single-preview mode reuses the latest unpinned file while pinned versions 
 });
 test('old settings keep defaults and malformed preferences cannot be passed through IPC', () => {
   assert.equal(desktopPrefs().sendKey, 'enter');
-  assert.equal(desktopPrefs().theme, 'system');
+  assert.equal(desktopPrefs().theme, 'light');
   assert.deepEqual(desktopPatch({ notifications: 'main', progressNotifications: true, childLimit: 3 }), {
     childLimit: 3,
   });

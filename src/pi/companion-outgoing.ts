@@ -3,8 +3,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   companionOutgoingBodyLimit, companionOutgoingSubjectLimit,
   type CompanionOutgoingCommand, type CompanionOutgoingDraft, type CompanionOutgoingKind,
-  type CompanionOutgoingPreview, type CompanionOutgoingReceipt, type CompanionOutgoingView,
+  type CompanionOutgoingPreview, type DraftLocation, type CompanionOutgoingReceipt, type CompanionOutgoingView,
 } from './companion-outgoing-contract';
+import { OutgoingDraftStore, draftText } from './companion-outgoing-drafts';
 import { companionOutgoingMail, outgoingEmail } from './companion-outgoing-mail';
 import {
   companionOutgoingLark, outgoingFingerprint, outgoingLarkChats, outgoingSender, outgoingTarget,
@@ -15,7 +16,7 @@ import { sourceDigest } from './companion-sources-process';
 import { validateSourceScope } from './companion-sources-scope';
 
 const previewLifetime = 10 * 60_000;
-const operations = ['outgoingPreview', 'outgoingConfirm', 'outgoingCancel', 'outgoingVerify', 'outgoingStop'] as const;
+const operations = ['outgoingSave', 'outgoingRevise', 'outgoingPreview', 'outgoingConfirm', 'outgoingCancel', 'outgoingVerify', 'outgoingStop'] as const;
 const invalid = '外发请求无效，请重新预览。';
 const expired = '这次预览已失效，请重新核对并确认。';
 const authorizationChanged = '连接范围或发送身份已变化，请重新预览。';
@@ -26,7 +27,7 @@ const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u
 const chatId = /^oc_[A-Za-z0-9_-]{4,125}$/;
 const token = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
-type Preview = { view: CompanionOutgoingPreview; grant: OutgoingGrant; actor: OutgoingActor };
+type Preview = { location?: DraftLocation; view: CompanionOutgoingPreview; grant: OutgoingGrant; actor: OutgoingActor };
 type ReceiptRow = OutgoingAttempt & {
   binding: string;
   mailAccount: string | null;
@@ -42,6 +43,8 @@ export interface CompanionOutgoingOptions {
   grant: (owner: string, kind: CompanionOutgoingKind) => OutgoingGrant | undefined;
   transports?: Partial<Record<CompanionOutgoingKind, OutgoingTransport>>;
   now?: () => number;
+  messageTime?: (owner: string, anchor: string) => number | undefined;
+  revise?: (owner: string, anchor: string, body: string, instruction: string) => Promise<string>;
 }
 
 export function isCompanionOutgoingCommand(command: { op?: unknown }): command is CompanionOutgoingCommand {
@@ -99,6 +102,7 @@ function publicReceipt(row: ReceiptRow): CompanionOutgoingReceipt {
 
 /** Only the explicitly confirmed Personal main-chat command calls a transport's send. */
 export class CompanionOutgoing {
+  private readonly drafts: OutgoingDraftStore;
   private readonly previews = new Map<string, Preview>();
   private readonly operations = new Map<string, { controller: AbortController; kind: CompanionOutgoingKind }>();
   private readonly now: () => number;
@@ -106,6 +110,7 @@ export class CompanionOutgoing {
 
   constructor(private readonly db: DatabaseSync, private readonly opts: CompanionOutgoingOptions) {
     this.now = opts.now ?? Date.now;
+    this.drafts = new OutgoingDraftStore(db, this.now, opts.messageTime);
     this.transports = {
       mail: opts.transports?.mail ?? companionOutgoingMail(),
       lark: opts.transports?.lark ?? companionOutgoingLark(),
@@ -153,11 +158,12 @@ export class CompanionOutgoing {
     // Older unresolved operations still need their verify and stop controls.
     const receipts = this.db.prepare(`SELECT * FROM pi_companion_outgoing
       WHERE owner=? AND hidden=0 AND (
-        (stopped=0 AND status IN ('sending','queued','unknown')) OR rowid IN (
+        (stopped=0 AND status IN ('sending','queued','unknown')) OR
+        id IN (SELECT receipt FROM pi_companion_outgoing_drafts WHERE owner=?) OR rowid IN (
           SELECT rowid FROM pi_companion_outgoing WHERE owner=? AND hidden=0 ORDER BY at DESC, rowid DESC LIMIT 24
         )
-      ) ORDER BY at DESC, rowid DESC`).all(owner, owner) as unknown as ReceiptRow[];
-    return { available, larkChats, ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
+      ) ORDER BY at DESC, rowid DESC`).all(owner, owner, owner) as unknown as ReceiptRow[];
+    return { available, larkChats, drafts: this.drafts.list(owner), ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
       receipts: receipts.map(publicReceipt) };
   }
 
@@ -195,7 +201,8 @@ export class CompanionOutgoing {
     finally { this.operations.delete(owner); }
   }
 
-  private async preview(owner: string, draft: CompanionOutgoingDraft) {
+  private async preview(owner: string, draft: CompanionOutgoingDraft, source?: DraftLocation) {
+    if (source) this.drafts.check(owner, source);
     const grant = this.grant(owner, draft.kind);
     if (!grant) throw Error(revoked);
     const fingerprint = outgoingFingerprint(draft);
@@ -204,8 +211,9 @@ export class CompanionOutgoing {
       const context = this.context(owner, draft.kind, grant, signal);
       const actor = await this.transports[draft.kind].actor(draft, context);
       context.checkActor(actor);
-      this.previews.set(owner, { grant, actor, view: {
-        id: randomUUID(), draft, sender: actor.sender, senderLabel: actor.label, expires: this.now() + previewLifetime,
+      const location = source && this.drafts.save(owner, source, draft);
+      this.previews.set(owner, { location, grant, actor, view: {
+        ...(location && { anchor: location.anchor }), id: randomUUID(), draft, sender: actor.sender, senderLabel: actor.label, expires: this.now() + previewLifetime,
       } });
     });
   }
@@ -229,10 +237,19 @@ export class CompanionOutgoing {
       }
       const fingerprint = outgoingFingerprint(draft);
       if (this.unresolved(owner, draft.kind, fingerprint)) throw Error(duplicate);
-      this.db.prepare(`INSERT INTO pi_companion_outgoing
-        (id, owner, kind, binding, fingerprint, target, sender, status, at, mailAccount) VALUES (?,?,?,?,?,?,?,'sending',?,?)`)
-        .run(id, owner, draft.kind, preview.grant.binding, fingerprint, outgoingTarget(draft.to),
-          outgoingSender(actor.sender), this.now(), draft.kind === 'mail' ? mailAccount(owner, actor.identity) : null);
+      if (preview.location) this.drafts.check(owner, preview.location);
+      this.db.exec('SAVEPOINT submit_outgoing');
+      try {
+        this.db.prepare(`INSERT INTO pi_companion_outgoing
+          (id, owner, kind, binding, fingerprint, target, sender, status, at, mailAccount) VALUES (?,?,?,?,?,?,?,'sending',?,?)`)
+          .run(id, owner, draft.kind, preview.grant.binding, fingerprint, outgoingTarget(draft.to),
+            outgoingSender(actor.sender), this.now(), draft.kind === 'mail' ? mailAccount(owner, actor.identity) : null);
+        if (preview.location) this.drafts.submitted(owner, preview.location, id);
+        this.db.exec('RELEASE submit_outgoing');
+      } catch (error) {
+        this.db.exec('ROLLBACK TO submit_outgoing; RELEASE submit_outgoing');
+        throw error;
+      }
       this.previews.delete(owner);
       const sendContext = this.context(owner, draft.kind, preview.grant, signal);
       let status: CompanionOutgoingReceipt['status'] = 'unknown';
@@ -274,11 +291,27 @@ export class CompanionOutgoing {
     });
   }
 
-  async command(owner: string, command: CompanionOutgoingCommand): Promise<void> {
+  async command(owner: string, command: CompanionOutgoingCommand): Promise<string | void> {
     if (!isCompanionOutgoingCommand(command)) throw Error(invalid);
+    if (command.op === 'outgoingSave' || command.op === 'outgoingRevise') {
+      if (this.operations.has(owner)) throw Error(actionRunning);
+      const location = command.location;
+      this.drafts.check(owner, location);
+      if (this.previews.get(owner)?.view.anchor === location.anchor) this.previews.delete(owner);
+      if (command.op === 'outgoingSave') {
+        onlyFields(command, ['op', 'draft', 'location']);
+        this.drafts.save(owner, location, command.draft);
+        return;
+      }
+      onlyFields(command, ['op', 'body', 'instruction', 'location']);
+      if (!this.opts.revise) throw Error('当前无法改写，请检查主对话模型。');
+      const next = await this.opts.revise(owner, location.anchor, draftText(command.body), draftText(command.instruction, 1000));
+      this.drafts.check(owner, location);
+      return draftText(next);
+    }
     if (command.op === 'outgoingPreview') {
-      onlyFields(command, ['op', 'draft']);
-      await this.preview(owner, normalizeDraft(command.draft));
+      onlyFields(command, ['op', 'draft', 'location']);
+      await this.preview(owner, normalizeDraft(command.draft), command.location);
       return;
     }
     onlyFields(command, ['op', 'id']);
@@ -306,6 +339,7 @@ export class CompanionOutgoing {
     this.clearDraft(owner);
     this.db.exec('SAVEPOINT clear_companion_outgoing');
     try {
+      this.drafts.clear(owner, since, until);
       this.db.prepare(`DELETE FROM pi_companion_outgoing WHERE owner=? AND at BETWEEN ? AND ?
         AND status IN ('accepted','rejected')`).run(owner, since, until);
       this.db.prepare(`UPDATE pi_companion_outgoing SET hidden=1, stopped=1, providerId=NULL, checkedAt=NULL,

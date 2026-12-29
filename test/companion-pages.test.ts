@@ -9,7 +9,7 @@ const now = Date.now();
 const day = 86_400_000;
 const grant = { enabled: false, scope: '', updatedAt: 0 };
 const prefs: CompanionPrefs = {
-  welcome: 'skipped', name: '', role: '', focus: [], exclude: [], proactive: false, mode: 'balanced', modelId: '',
+  welcome: 'skipped', name: '', role: '', focus: [], exclude: [], proactive: false, modelId: '',
   important: false, urgent: false, sensing: false, suspended: false, autoContext: false, apps: [],
   grants: { lark: grant, files: grant, browser: grant, calendar: grant, mail: grant, work: grant },
   modelGrants: {}, shortcut: '', login: false,
@@ -55,8 +55,10 @@ test('the recommendation list only includes current standalone preparations and 
   assert.match(html, /下次例会的提纲/);
   assert.match(html, /本地文件 · 已授权目录/);
   assert.match(html, /预览成果/);
-  assert.match(html, /忽略<\/button>/);
-  assert.match(html, /采用<\/button>/);
+  assert.match(html, /class="preparation-cover"/);
+  assert.match(html, /aria-description="未读"/);
+  assert.match(html, /class="gallery-expiring"/);
+  assert.doesNotMatch(html, /忽略<\/button>|采用并回到主对话|准备依据/);
   assert.doesNotMatch(html, /已过期资料|已采用材料|归入目标的资料|这份成果只在预览中显示|private-session|<textarea/);
 });
 
@@ -101,15 +103,13 @@ test('goal details distinguish verified assistant outputs from the user’s reco
   assert.doesNotMatch(html, /已实现|更新进展|取消目标|调整目标/);
 });
 
-test('the usage card reports real thresholds without removing adopted work', () => {
-  const current = view({ used: 401_000, prefs: { ...prefs, dailyLimit: 400_000 }, preparations: [preparation({ state: 'adopted' })] });
-  const html = renderToStaticMarkup(createElement(CompanionMatters, { view: current, run, onChat, onSettings: onChat }));
-  assert.match(html, /已到上限/);
-  assert.match(html, /401,000 \/ 400,000/);
-  assert.match(html, /<progress[^>]+max="400000"[^>]+value="400000"/);
-  assert.match(html, /明确交办的工作独立处理/);
+test('matters retain adopted work without showing a usage report after the monthly budget runs out', () => {
+  const current = view({ used: 401_000, prefs: { ...prefs, monthlyLimit: 400_000 }, preparations: [preparation({ state: 'adopted' })] });
+  const html = renderToStaticMarkup(createElement(CompanionMatters, { view: current, run, onChat }));
   assert.match(html, /下次例会的提纲/);
-  assert.match(html, /管理资源限制/);
+  assert.doesNotMatch(html, /今日工作与用量|主动工作用量|管理资源限制|401,000|上限/);
+  const prepared = renderToStaticMarkup(createElement(CompanionPrepared, { view: current, run, onChat }));
+  assert.match(prepared, /本月主动工作预算已用完.*明确交办的任务另计/);
 });
 
 test('the main-chat goal controls reflect current state and keep setup separate from approval', () => {
@@ -141,11 +141,11 @@ test('the chat reference only exposes a currently adopted result and offers expl
   }
 });
 
-test('the explicit outgoing entry is mounted only at the main chat surface', () => {
+test('the main chat and read-only pages have no blank outgoing composer', () => {
   const current = view({ outgoing: { available: ['mail'], larkChats: [], receipts: [] } });
   const props = { view: current, run, onChat };
   const chat = renderToStaticMarkup(createElement(CompanionChat, { ...props, onDismiss }));
-  assert.match(chat, /建立长期目标.*拟消息/);
+  assert.doesNotMatch(chat, /拟消息|邮件正文|核对发送内容/);
   assert.doesNotMatch(chat, /确认发送<\/button>/);
   for (const readonly of [CompanionMatters, CompanionPrepared]) {
     assert.doesNotMatch(renderToStaticMarkup(createElement(readonly, props)), /拟消息|确认发送/);

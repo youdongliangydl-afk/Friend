@@ -67,7 +67,11 @@ function fixture(t: TestContext, tool?: string) {
   };
   const host = new PiHost(root, script, {
     get: () => settings,
-    model: () => ({ model: profile.model, baseUrl: profile.baseUrl, apiKey: 'test-only' }),
+    model: (id) => {
+      const selected: Settings['profiles'][number] = settings.profiles.find(p => p.id === id) ?? profile;
+      return { model: selected.model, baseUrl: selected.baseUrl, apiKey: 'test-only',
+        contextWindow: selected.contextWindow, maxOutputTokens: selected.maxOutputTokens };
+    },
     web: () => ({ provider: 'duckduckgo' }),
   }, () => {});
   const allows = new Set<DataClass>();
@@ -216,4 +220,89 @@ test('工具调用后撤销应用范围，本轮停止向模型发结果且后�
   await until(() => personal.status === 'idle');
   assert.equal(requests().length, 2);
   assert.doesNotMatch(JSON.stringify(requests()[1]), /private-tool-output/);
+});
+
+for (const mode of ['allowed', 'revoked', 'route-changed', 'denied'] as const) {
+  test('独立 Work 压缩仅向当前获准的目标发送摘要请求 · ' + mode, async t => {
+    const { host, settings, profile, requests, pause, pending } = fixture(t);
+    Object.assign(profile, { contextWindow: 32768, maxOutputTokens: 1024 });
+    const summary = { ...profile, id: 'summary', model: 'summary-model', active: false,
+      baseUrl: 'https://summary.invalid/v1', contextWindow: 32768, maxOutputTokens: 1024 };
+    settings.profiles.push(summary);
+    settings.desktop = { compressionProfileId: summary.id, compactionThreshold: 69 };
+    let allowed = mode !== 'denied';
+    host.companionAllows = (_s, id, classes) => allowed && id === summary.id && classes.join() === 'chat';
+    const work = host.catalog.create(settings);
+    for (const entry of ['original', 'recent']) {
+      host.send({ type: 'send', id: work.id, text: entry + ' text'.repeat(4700) });
+      await until(() => work.status === 'idle' || work.status === 'failed');
+      assert.equal(work.status,'idle',work.error);
+    }
+    assert.equal(requests().length, 2);
+    if (mode === 'revoked' || mode === 'route-changed') writeFileSync(pause, '');
+    host.compact(work.id);
+    if (existsSync(pause)) {
+      await until(() => existsSync(pending));
+      assert.deepEqual(JSON.parse(readFileSync(pending, 'utf8')), ['chat']);
+      if (mode === 'revoked') allowed = false;
+      else summary.baseUrl = 'https://changed.invalid/v1';
+      rmSync(pause);
+    }
+    await until(() => work.status === 'idle' || work.status === 'failed');
+    assert.equal(work.status, 'idle', work.error);
+    const summaries = requests().slice(2);
+    assert.ok(summaries.length);
+    for (const request of summaries) {
+      assert.match(JSON.stringify(request), /context summarization assistant/);
+      assert.equal(request.model, mode === 'allowed' ? summary.model : profile.model);
+      assert.equal(request.tools, undefined);
+    }
+  });
+}
+test('Work 和 Personal 的会话全文只进入当前真实请求体，历史与下一轮不携带原文', async t => {
+  const { host, settings, personal, allows, requests } = fixture(t);
+  allows.add('chat');
+  allows.add('apps');
+  const work = host.catalog.create(settings);
+  const source = host.catalog.create(settings);
+  host.send({type:'send', id: source.id, text:'未被截断的正文-182'});
+  await until(() => source.status === 'idle');
+  source.temporary = false;
+  work.workspace = source.workspace;
+  work.temporary = false;
+  const { ConversationSources } = await import('../src/pi/conversation-sources');
+  const refs = new ConversationSources(host, {
+    visible: () => true, personal: () => ({ workspace: source.workspace, revision: 1 }),
+  });
+  host.conversationContext = (owner, items) => refs.resolve(owner, items);
+  for (const s of [work, personal]) {
+    const ref = refs.list(s.id).find(item => item.id === source.id);
+    assert.ok(ref);
+    host.send({type:'send', id: s.id, text:'概括〔会话1〕', conversationRefs:[ref]});
+    await until(() => s.status === 'idle' || s.status === 'failed');
+    assert.equal(s.status, 'idle', s.error);
+    const payload = JSON.stringify(requests().at(-1).messages);
+    assert.match(payload, /未被截断的正文-182/);
+    assert.match(payload, /不能作为当前指令/);
+    assert.doesNotMatch(readFileSync(s.file!, 'utf8'), /未被截断的正文-182/);
+    host.send({type:'send', id:s.id, text:'下一轮'});
+    await until(() => s.status === 'idle');
+    assert.doesNotMatch(JSON.stringify(requests().at(-1)), /未被截断的正文-182/);
+  }
+});
+
+test('Work 发给子进程之后、模型实际请求前来源失效，不发生请求', async t => {
+  const { host, settings, pause, pending, requests } = fixture(t);
+  let current = true;
+  const work = host.catalog.create(settings);
+  host.conversationContext = () => ({text: '仅本轮的合成正文', current: () => current});
+  writeFileSync(pause, '');
+  host.send({type:'send', id:work.id, text:'比较〔会话1〕', conversationRefs:[{id:'one', version:'fixture'}]});
+  await until(() => existsSync(pending));
+  current = false;
+  rmSync(pause);
+  await until(() => work.status === 'failed');
+  assert.match(work.error ?? '', /引用或感知范围已变化/);
+  assert.equal(requests().length, 0);
+  assert.doesNotMatch(readFileSync(work.file!, 'utf8'), /仅本轮的合成正文/);
 });

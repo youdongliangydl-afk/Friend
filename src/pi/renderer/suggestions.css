@@ -1,6 +1,10 @@
 .pi-next-step-slot:empty {
   display: none;
 }
+.pi-suggestion-icon {
+  color: var(--pi-brand);
+  flex: none;
+}
 .pi-next-step-slot {
   display: block;
   width: 100%;
@@ -14,6 +18,12 @@
   padding: 11px 14px;
   max-width: 660px;
   font-size: 13px;
+}
+.pi-next-step[data-single] {
+  max-width: 545px;
+}
+.pi-next-step[data-single] header > span {
+  display: none;
 }
 .pi-next-step header,
 .pi-next-step > div {
@@ -39,6 +49,23 @@
   margin-left: auto;
   font-size: 16px;
 }
+.pi-next-step header .pi-next-fill {
+  width: auto;
+  height: auto;
+  border-radius: 7px;
+  color: var(--pi-brand);
+  font-size: 13px;
+  padding: 4px 7px;
+}
+.pi-next-fill + button { margin-left: 0; }
+.pi-next-step > small {
+  display: block;
+  margin-top: 4px;
+  color: var(--pi-muted);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  padding-left: 24px;
+}
 .pi-next-step > div {
   flex-wrap: wrap;
   margin-top: 9px;
@@ -59,12 +86,10 @@
   color: var(--pi-ink);
 }
 .pi-next-sentence {
-  position: absolute;
-  inset: 2px 3px auto 4px;
   display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  pointer-events: none;
+  align-items: center;
+  gap: 3px;
+  margin: 0 0 9px 2px;
   color: var(--pi-muted);
   font-size: 15px;
   line-height: 1.6;
@@ -78,36 +103,37 @@
   min-width: 0;
 }
 .pi-next-sentence button {
-  pointer-events: auto;
   white-space: nowrap;
   flex: none;
   color: var(--pi-secondary);
-  padding: 2px 7px;
+  padding: 6px 9px;
   font-size: 12px;
-  background: var(--pi-surface);
-  border-radius: 6px;
+  background: transparent;
+  border-radius: 8px;
   line-height: 1.5;
+}
+.pi-next-sentence button:first-child {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 8px;
+  align-items: center;
+  white-space: normal;
+  text-align: left;
+  font-size: 13px;
 }
 .pi-next-sentence kbd {
   font: inherit;
+  font-size: 11px;
+  padding: 0 4px;
+  border: 1px solid var(--pi-line);
+  border-radius: 4px;
 }
 .pi-next-sentence .pi-suggestion-dismiss {
-  opacity: 0;
   font-size: 16px;
   line-height: 20px;
   padding: 0 5px;
   background: transparent;
-  margin-left: auto;
-}
-.pi-composer:hover .pi-suggestion-dismiss,
-.pi-composer:focus-within .pi-suggestion-dismiss {
-  opacity: 1;
-}
-.pi-manager-chat .pi-next-sentence {
-  inset: 3px 6px auto 7px;
-}
-.pi-manager-chat .pi-composer textarea.has-suggestion {
-  min-height: 56px;
 }
 @container (max-width:430px) {
   .pi-next-sentence {
@@ -123,7 +149,6 @@
 }
 @media (max-height: 570px) {
   .pi-next-step {
-    max-height: 100px;
     padding: 7px 10px;
   }
   .pi-next-step > div {

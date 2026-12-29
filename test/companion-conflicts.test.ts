@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
+import { CompanionEvents } from '../src/pi/companion-events';
 import type { CompanionPrefs, SourceKind, SourceSample } from '../src/pi/companion-contract';
 import { classifySamples, conflictOpportunities } from '../src/pi/companion-conflicts';
 
@@ -68,6 +70,7 @@ test('absolute dated Lark or mail time can raise a single tentative notice again
   const [candidate] = conflictOpportunities([booked, lark, mail], prefs(), now);
   assert.equal(conflictOpportunities([booked, lark, mail], prefs(), now).length, 1);
   assert.equal(candidate.priority, 'important');
+  assert.equal(candidate.notice.suggestion, undefined);
   assert.match(candidate.notice.text, /重叠 17 分钟/);
   assert.deepEqual(candidate.materials.map((s) => s.key), ['event', 'lark-1']);
   assert.doesNotMatch(JSON.stringify(candidate), /产品评审|私人安排|合成发送方/);
@@ -106,6 +109,7 @@ test('work and life can share notice settings without revealing whether a privat
   assert.match(result.notice.title, /截止时间可能/);
   assert.equal(result.priority, 'important');
   assert.equal(result.validUntil, now + 25 * minute);
+  assert.equal(result.notice.suggestion, undefined);
   assert.deepEqual(result.notice.scenes, ['life', 'work']);
   assert.doesNotMatch(JSON.stringify(result), /私人聚餐|未公开事项/);
   assert.deepEqual(conflictOpportunities([due], prefs(), now), []);
@@ -149,4 +153,65 @@ test('only the recent adapter-marked Work receipt gets priority', () => {
   assert.equal(old.priority, undefined);
   assert.equal(plain.priority, undefined);
   assert.equal(fake.priority, 'urgent');
+});
+
+const afternoon = new Date(2026, 11, 28, 14).getTime();
+function slot(key: string, start: number, end: number, scene: SourceSample['scene'] = 'work'): SourceSample {
+  return { ...event(key, '保密安排' + key, start, end, scene),
+    at: afternoon + start * minute, validUntil: afternoon + end * minute };
+}
+const pair = [slot('A', 0, 30), slot('B', 15, 45)];
+const candidate = (minutes: number) => ({ start: afternoon + minutes * minute, end: afternoon + (minutes + 30) * minute });
+
+test('a calendar-only half-hour suggestion skips other busy slots and never adds them to the model input', () => {
+  const other = slot('other', 61, 92, 'life');
+  const [first] = conflictOpportunities(pair, prefs(), afternoon);
+  assert.deepEqual(first.notice.suggestion, candidate(60));
+  const [later] = conflictOpportunities([other, ...pair, slot('adjacent', 150, 180)], prefs(), afternoon);
+  assert.deepEqual(later.notice.suggestion, candidate(120));
+  assert.equal(later.fingerprint, first.fingerprint);
+  assert.deepEqual(later.materials, first.materials);
+  assert.equal(later.task, first.task);
+  assert.doesNotMatch(JSON.stringify(later), /保密安排|other|adjacent/);
+});
+
+test('no proposed time when a calendar is truncated, unreliable, excluded or busy until midnight', () => {
+  const uncertain = slot('hidden', 60, 90);
+  const full = Array.from({ length: 10 }, (_, i) => slot('brief-' + i, 45 + i, 46 + i));
+  for (const extra of [
+    [{ ...uncertain, text: '全天事项。合成样本' }],
+    [{ ...uncertain, title: '暂定' }],
+    [{ ...uncertain, validUntil: undefined }],
+    [uncertain],
+    [slot('late', 60, 600)],
+  ]) {
+    const [choice] = conflictOpportunities([...pair, ...extra], prefs({exclude:['hidden']}), afternoon);
+    assert.equal(choice.notice.suggestion, undefined);
+  }
+  const capped = [...pair, ...full];
+  const [choice] = conflictOpportunities(capped, prefs(), afternoon);
+  assert.equal(choice.notice.suggestion, undefined);
+});
+
+test('re-scanning refreshes or withdraws a suggestion silently and invalidates a stale choice', t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const events = new CompanionEvents(db);
+  const owner = 'personal';
+  const settings = prefs({urgent: true});
+  const scan = (extra: SourceSample[], at: number) =>
+    events.recordConflicts(owner, conflictOpportunities([...pair, ...extra], settings, at), settings, at);
+  const [first] = scan([], afternoon);
+  assert.deepEqual(first.conflict?.suggestion, candidate(60));
+  events.mark(owner, first.id);
+  assert.deepEqual(scan([slot('busy', 60, 90)], afternoon + minute), []);
+  const [updated] = events.list(owner, settings);
+  assert.equal(updated.id, first.id);
+  assert.equal(updated.read, true);
+  assert.deepEqual(updated.conflict?.suggestion, candidate(90));
+  assert.throws(() => events.decide(owner, updated.id, first.conflict!.version, 'draft', settings, afternoon + minute));
+  assert.deepEqual(scan([slot('busy', 60, 600)], afternoon + 2 * minute), []);
+  assert.equal(events.list(owner, settings)[0].conflict?.suggestion, undefined);
+  settings.grants.calendar.watch = false;
+  assert.deepEqual(events.list(owner, settings), []);
 });
