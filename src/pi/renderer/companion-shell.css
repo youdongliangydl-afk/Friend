@@ -136,3 +136,27 @@
 .companion-welcome-slot[data-with-history] { flex: 0 0 auto; max-height: 52%; }
 .companion-model-request { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 .companion-legacy-settings { padding: 0 20px 18px; }
+
+.companion-conflict { margin: 10px 0; }
+.companion-conflict > div:not(.companion-timeline-actions) {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  padding: 5px 0;
+  font-size: var(--appearance-size, 14px);
+}
+.companion-conflict > div > span { color: var(--pi-secondary); }
+.companion-conflict strong { font-weight: 500; font-variant-numeric: tabular-nums; }
+.companion-conflict textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 2px 0 8px;
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--pi-line);
+  border-radius: 8px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font: inherit;
+}

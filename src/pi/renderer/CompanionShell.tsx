@@ -1,3 +1,4 @@
+import { ConflictChoice } from './ConflictChoice';
 import { useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { CompanionRun } from '../companion-contract';
@@ -88,6 +89,7 @@ export function CompanionTimelineCard({ entry, run, onView }: {
       </div>
       <h3>{entry.alert.title}</h3>
       <p>{entry.alert.text}</p>
+      {entry.alert.conflict && <ConflictChoice key={entry.id} id={entry.alert.id} conflict={entry.alert.conflict} run={run} />}
       <div className="companion-timeline-actions">
         {entry.alert.target && <button className="pi-button" type="button" onClick={() => onView(entry.alert.target!)}>查看相关事项</button>}
         {!entry.alert.read && <button className="pi-button" type="button" disabled={marking} onClick={async () => {

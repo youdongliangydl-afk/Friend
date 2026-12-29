@@ -4,7 +4,7 @@ import { compact, digest, omitted, type Opportunity } from './companion-opportun
 type Scene = NonNullable<SourceSample['scene']>;
 export type ConflictOpportunity = Opportunity & {
   /** Use this text for alerts. Check every scene against the current notification preferences. */
-  notice: { title: string; text: string; scenes: Scene[] };
+  notice: { title: string; text: string; scenes: Scene[]; slots?: Times[] };
 };
 
 const minute = 60_000;
@@ -187,14 +187,14 @@ function duration(ms: number) {
 
 function opportunity(
   key: string, fingerprint: string, samples: SourceSample[], priority: 'important' | 'urgent', validUntil: number,
-  title: string, text: string, score: number,
+  title: string, text: string, score: number, slots?: Times[],
 ): ConflictOpportunity {
   const scenes = scenesFor(samples);
   return {
     key, fingerprint, kind: 'calendar', label: title, materials: samples, categories: [
       ...new Set<DataClass>(samples.flatMap(sample => sample.categories ?? ['apps'])),
     ], priority, validUntil, score, scene: scenes.length === 1 ? scenes[0] : undefined,
-    notice: { title, text, scenes },
+    notice: { title, text, scenes, ...(slots && { slots }) },
     task: title + '。' + text + '整理给用户核对的时间依据和可行安排。'
       + '只依据给出的时段，区分日历记录和消息中的时间。对外协调只可表述时段已有安排，请勿披露另一项安排的内容、修改日历或外发。',
   };
@@ -268,6 +268,7 @@ export function conflictOpportunities(samples: SourceSample[], prefs: CompanionP
       '有两项日历安排重叠',
       '重叠 ' + duration(end - start) + '，从 ' + clock(start) + ' 开始。请核对两项安排的参加要求，再决定是否协调。',
       priority === 'urgent' ? 135 : 96,
+      [{start:first.start,end:first.end},{start:second.start,end:second.end}],
     ));
   }
 
@@ -299,7 +300,7 @@ export function conflictOpportunities(samples: SourceSample[], prefs: CompanionP
       (stated.deadline ? clock(start) + ' 处于已有日历安排时段内。' :
         '消息所述时段与已有日历安排重叠 ' + duration(end - start) + '。') +
         '请先确认发来的时间是否有效。',
-      78,
+      78, [{start:event.start,end:event.end},{start:stated.start,end:stated.end}],
     ));
   }
   return choices.sort((a, b) => b.score - a.score || (a.validUntil ?? now) - (b.validUntil ?? now));
