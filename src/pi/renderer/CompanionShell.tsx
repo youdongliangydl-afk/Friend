@@ -1,7 +1,7 @@
 import { ConflictChoice, localReminderText } from './ConflictChoice';
 import { useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
-import type { CompanionRun } from '../companion-contract';
+import type { CompanionRun, Goal } from '../companion-contract';
 import { excerpt } from './handoff-projection';
 import { coverFor } from './preparation-gallery';
 import { personalChatSearch, type CompanionEntry, type PersonalSearchRecord } from './useCompanion';
@@ -70,10 +70,11 @@ export function CompanionSearch({ records, onLocate, onClose }: {
   </section>;
 }
 
-export function CompanionTimelineCard({ entry, run, onView }: {
+export function CompanionTimelineCard({ entry, run, onView, onGoal }: {
   entry: CompanionEntry;
   run: CompanionRun;
   onView: (target: string) => void;
+  onGoal?: (goal: Goal) => void;
 }) {
   const [marking, setMarking] = useState(false);
   const [error, setError] = useState(false);
@@ -93,18 +94,23 @@ export function CompanionTimelineCard({ entry, run, onView }: {
     </> : <>
       <div className="companion-timeline-priority" data-unread={!entry.alert.read || undefined}>
         <Icon name="schedule" size={16} />
-        {entry.alert.priority === 'urgent' ? '紧急提醒' : entry.alert.priority === 'important' ? '重要提醒' : '助理提醒'}
+        {entry.recap ? '长期目标' : entry.alert.priority === 'urgent' ? '紧急提醒' : entry.alert.priority === 'important' ? '重要提醒' : '助理提醒'}
         {!entry.alert.read && ' · 未读'}
       </div>
       <h3>{entry.alert.title}</h3>
-      <p>{entry.alert.id.startsWith('conflict:') ? localReminderText(entry.alert.text) : entry.alert.text}</p>
+      {entry.recap ? entry.recap.rows.map(({goal, summary}) => <div className="goal-recap" key={goal.id}>
+        <p><strong>{goal.title}</strong>　{summary}</p>
+        <button type="button" className="pi-button" onClick={() => onGoal ? onGoal(goal) : onView(goal.id)}>
+          {onGoal ? '回到目标继续' : '查看相关事项'}
+        </button>
+      </div>) : <p>{entry.alert.id.startsWith('conflict:') ? localReminderText(entry.alert.text) : entry.alert.text}</p>}
       {entry.alert.conflict && <ConflictChoice key={entry.id} id={entry.alert.id} conflict={entry.alert.conflict} run={run} />}
       <div className="companion-timeline-actions">
-        {entry.alert.target && <button className="pi-button" type="button" onClick={() => onView(entry.alert.target!)}>查看相关事项</button>}
+        {!entry.recap && entry.alert.target && <button className="pi-button" type="button" onClick={() => onView(entry.alert.target!)}>查看相关事项</button>}
         {!entry.alert.read && <button className="pi-button" type="button" disabled={marking} onClick={async () => {
           setMarking(true);
           setError(false);
-          try { await run({ op: 'read', id: entry.alert.id }); }
+          try { for (const id of entry.recap?.unread ?? [entry.alert.id]) await run({ op: 'read', id }); }
           catch { setError(true); }
           finally { setMarking(false); }
         }}>标为已读</button>}

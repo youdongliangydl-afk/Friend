@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
-import type { CompanionProps, CompanionView, Goal, GoalCommand, GoalFollowup, PortableMatter, Preparation } from '../companion-contract';
+import type { CompanionProps, CompanionView, Goal, PortableMatter, Preparation } from '../companion-contract';
+import { GoalCreation, GoalControls } from './CompanionGoalChat';
+import { GoalDetails, goalLabels, goalSummary, goalTones } from './GoalDetails';
 import { CompanionOutgoing } from './CompanionOutgoing';
 import { errorText } from './personal-bridge';
 import { personalMatches } from './personal-matter-view';
@@ -10,16 +12,8 @@ import { coverFor, day, usePreparationGallery, visiblePreparations } from './pre
 
 type PreparedProps = CompanionProps & { onMatters?: () => void; gallery?: ReturnType<typeof usePreparationGallery> };
 type MattersProps = CompanionProps & { query?: string; onSettings?: () => void; focusedId?: string; hideUsage?: boolean };
-type ChatProps = CompanionProps & { materials?: ReactNode; item?: Preparation | Goal; createGoal?: boolean; onDismiss: () => void };
-type GoalUpdate = Extract<GoalCommand, { op: 'goalUpdate' }>;
-type GoalEdit = Omit<GoalUpdate, 'op' | 'id' | 'version'>;
-type GoalDraft = Extract<GoalCommand, { op: 'goalCreate' }>;
-
-const goalLabels: Record<Goal['state'], string> = {
-  active: '推进中', paused: '已暂停', cancelled: '已取消', completed: '已实现',
-};
+type ChatProps = CompanionProps & { onGoalHandled?:()=>void; goalRequest?: import('./goal-proposal').GoalRequest; materials?: ReactNode; item?: Preparation | Goal; createGoal?: boolean; onDismiss: () => void };
 const archivedLabels = { todo: '待开始', doing: '进行中', done: '已完成' };
-const goalTones = { active: 'blue', paused: 'amber', cancelled: 'muted', completed: 'green' } as const;
 const dateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
@@ -38,29 +32,8 @@ function shortWhen(at: number, now: number) {
   return when(at);
 }
 
-function deadlineField(at: number | undefined) {
-  if (at === undefined || !when(at)) return '';
-  const date = new Date(at);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
-function parseDeadline(value: string) {
-  if (!value) return undefined;
-  const date = new Date(value).getTime();
-  if (date <= 0 || deadlineField(date) !== value) throw new Error('请输入有效的截止时间。');
-  return date;
-}
-
 function atLimit({ prefs, used }: CompanionView) {
   return prefs.monthlyLimit !== undefined && used >= prefs.monthlyLimit;
-}
-
-function underway(goal: Goal) {
-  return goal.state === 'active' || goal.state === 'paused';
-}
-
-function currentStage(goal: Goal) {
-  return underway(goal) ? goal.stages.find(stage => !stage.done) : undefined;
 }
 
 function useAction() {
@@ -312,93 +285,6 @@ function MatterRow({ icon, title, summary, badge, children, focused }: {
   </details>;
 }
 
-function followupLabel(mode: Goal['followup'], days: number) {
-  if (mode === 'once') return '只跟进一次，完成后暂停';
-  if (mode === 'progress') return '仅在我更新实际进展时跟进';
-  return '每 ' + days + ' 天回顾';
-}
-
-function GoalSchedule({ mode, setMode, cadence, setCadence }: {
-  mode: GoalFollowup; setMode: (value: GoalFollowup) => void;
-  cadence: string; setCadence: (value: string) => void;
-}) {
-  return <>
-    <label>跟进方式<select value={mode} onChange={event => setMode(event.target.value as GoalFollowup)}>
-      <option value="periodic">定期回顾</option>
-      <option value="once">只跟进一次</option>
-      <option value="progress">我更新实际进展时</option>
-    </select></label>
-    {mode === 'periodic' && <label>回顾间隔（天）<input type="number" required min={1} max={3650}
-      value={cadence} onChange={event => setCadence(event.target.value)} /></label>}
-  </>;
-}
-
-function GoalDetails({ goal }: { goal: Goal }) {
-  const stage = currentStage(goal);
-  const deadline = when(goal.deadline);
-  const created = when(goal.created);
-  return <div className="companion-goal-detail">
-    <div className="companion-goal-meta">
-      {created && <span>{created} 建立</span>}
-      <span><Icon name="schedule" size={15} />{deadline ? '截止于 ' + deadline : '未指定截止时间'}</span>
-      {underway(goal) && <span>{followupLabel(goal.followup, goal.cadenceDays)}</span>}
-    </div>
-    <div className="companion-goal-sections">
-      <section className="companion-goal-panel">
-        <h4>阶段计划</h4>
-        {goal.stages.length ? <ol className="companion-stages">
-          {goal.stages.map((step, index) => <li key={step.id} data-current={step === stage || undefined}>
-            <span className="companion-stages__dot" aria-hidden="true">{step.done ? <Icon name="check" size={15} /> : index + 1}</span>
-            <div><strong>{step.title}</strong>
-              <small>{step.done ? '阶段已完成' : step === stage ? '当前阶段' : '未完成'}</small>
-              {step.tasks.length > 0 && <ul>{step.tasks.map((task, taskIndex) => <li key={taskIndex}>{task}</li>)}</ul>}
-            </div>
-          </li>)}
-        </ol> : <p className="companion-muted">还没有阶段计划。</p>}
-      </section>
-      <section className="companion-goal-panel">
-        <h4>本人进展</h4>
-        <p className="companion-protected-text">{goal.progress || '还没有记录本人进展。'}</p>
-        {goal.next && underway(goal) && <><h4>下一步</h4><p className="companion-protected-text">{goal.next}</p></>}
-        {goal.lastNote && <><h4>跟进状态</h4><p className="companion-goal-note">{goal.lastNote}</p></>}
-        {!!goal.progressLog?.length && <details>
-          <summary>进展记录</summary>
-          <ul className="companion-goal-log">
-            {goal.progressLog.map(entry => <li key={entry.id}>
-              <small>{[when(entry.at), entry.stageTitle].filter(Boolean).join(' · ')}</small>
-              <p className="companion-protected-text">{entry.text}</p>
-            </li>)}
-          </ul>
-        </details>}
-      </section>
-    </div>
-    {!!goal.planChanges?.length && <section className="companion-goal-panel">
-      <h4>计划调整</h4>
-      <ul className="companion-goal-log">
-        {goal.planChanges.map(change => <li key={change.id}>
-          <small>{when(change.at)}</small><strong>{change.summary}</strong><p>{change.reason}</p>
-        </li>)}
-      </ul>
-    </section>}
-    {!!goal.scheduleLog?.length && <details className="companion-goal-panel">
-      <summary>执行记录</summary>
-      <ul className="companion-goal-log">
-        {goal.scheduleLog.map(entry => <li key={entry.id}>
-          <small>{when(entry.at)}</small><strong>{entry.kind === 'coalesced' ? '合并周期' : '跳过执行'} · {entry.count} 次</strong>
-          <p>{entry.reason}</p>
-        </li>)}
-      </ul>
-    </details>}
-    <section>
-      <h4>助理成果</h4>
-      {goal.results.length ? goal.results.map(result => <details className="companion-document-row" key={result.id}>
-        <summary><Art icon="file" /><span><strong>{result.title}</strong><small>{[when(result.at), result.evidence?.stageTitle].filter(Boolean).join(' · ')}</small></span></summary>
-        <div className="companion-doc">{result.body.trim() ? <Markdown text={result.body} /> : <p role="status">这份成果的正文暂不可用。</p>}</div>
-      </details>) : <p className="companion-muted">还没有助理成果。</p>}
-    </section>
-  </div>;
-}
-
 function ArchiveFile({ file }: { file: import('../companion-contract').PortableFile }) {
   return <details>
     <summary>{file.name}{file.version && <small title={file.version}> · {file.version.replace(/^delivery-/, '').slice(0, 10)}</small>}</summary>
@@ -437,7 +323,7 @@ export function CompanionMatters({ view, onChat, query = '', focusedId }: Matter
     {!!goals.length && <section className="companion-matters__group">
       <h3>长期目标</h3>
       {goals.sort((a, b) => b.updated - a.updated).map(goal => <MatterRow key={goal.id} icon="goal" title={goal.title} focused={focusedId === goal.id}
-        summary={(goal.state === 'paused' && goal.lastNote) || currentStage(goal)?.title || goal.lastNote || goal.progress || when(goal.deadline)}
+        summary={goalSummary(goal)}
         badge={<Badge tone={goalTones[goal.state]}>{goalLabels[goal.state]}</Badge>}>
         <GoalDetails goal={goal} />
         <button type="button" className="companion-button is-link" onClick={() => onChat(goal)}>回主对话继续<Icon name="forward" size={15} /></button>
@@ -468,221 +354,6 @@ function ReferenceChip({ title, onDismiss }: { title: string; onDismiss: () => v
   return <div className="companion-reference"><Icon name="reply" size={15} /><strong>{title}</strong>
     <button type="button" aria-label="移除引用" title="移除引用" onClick={onDismiss}>×</button>
   </div>;
-}
-
-function GoalCreation({ view, run, onChat, onDismiss }: ChatProps) {
-  const [title, setTitle] = useState('');
-  const [deadline, setDeadline] = useState('');
-  const [cadence, setCadence] = useState('7');
-  const [mode, setMode] = useState<GoalFollowup>('periodic');
-  const [stages, setStages] = useState('');
-  const [proposal, setProposal] = useState<GoalDraft>();
-  const action = useAction();
-
-  function review(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    action.setError('');
-    const names = stages.split(/\r?\n/).map(stage => stage.trim()).filter(Boolean);
-    const days = mode === 'periodic' ? Number(cadence) : 7;
-    try {
-      if (!title.trim()) throw new Error('请填写目标。');
-      if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error('回顾间隔须为 1 到 3650 天。');
-      if (names.length > 12 || names.some(name => name.length > 120)) throw new Error('最多填写 12 个阶段，每个阶段不超过 120 字。');
-      setProposal({ op: 'goalCreate', confirmationId: crypto.randomUUID(), title: title.trim(), deadline: parseDeadline(deadline), cadenceDays: days, followup: mode, stages: names });
-    } catch (cause) {
-      action.setError(errorText(cause));
-    }
-  }
-
-  function confirm(draft: GoalDraft) {
-    const existing = new Set(view.goals.map(goal => goal.id));
-    void action.submit(async () => {
-      const next = await run(draft);
-      const matches = next.goals.filter(goal => !existing.has(goal.id) && goal.title === draft.title &&
-        goal.deadline === draft.deadline && goal.cadenceDays === draft.cadenceDays && goal.followup === draft.followup);
-      if (next.owner !== view.owner || matches.length !== 1) throw new Error('暂未能确认新目标，请查看「我的事项」。');
-      return matches[0];
-    }, onChat);
-  }
-
-  return <section className="companion-chat-card" aria-label="建立长期目标" aria-busy={action.pending}>
-    <h3>{proposal ? proposal.title : '建立长期目标'}</h3>
-    <p className="companion-muted">确认后，助理会按你选择的方式跟进这个目标。</p>
-    {proposal ? <>
-      <div className="companion-confirm-summary">
-        <p>{when(proposal.deadline) ? '截止于 ' + when(proposal.deadline) : '未指定截止时间'} · {followupLabel(proposal.followup, proposal.cadenceDays)}</p>
-        {!!proposal.stages?.length && <ol>{proposal.stages.map((stage, index) => <li key={index}>{stage}</li>)}</ol>}
-      </div>
-      <Message error={action.error} />
-      <div className="companion-actions">
-        <button type="button" className="companion-button is-primary" disabled={action.pending} onClick={() => confirm(proposal)}>确认建立目标</button>
-        <button type="button" className="companion-button" disabled={action.pending} onClick={() => { action.setError(''); setProposal(undefined); }}>调整计划</button>
-        <button type="button" className="companion-button is-plain" disabled={action.pending} onClick={onDismiss}>关闭</button>
-      </div>
-    </> : <form className="companion-goal-form" onSubmit={review}>
-      <label>目标<input type="text" value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} /></label>
-      <div className="companion-fields">
-        <label>截止时间（可选）<input type="datetime-local" step="60" value={deadline} onChange={event => setDeadline(event.target.value)} /></label>
-        <GoalSchedule mode={mode} setMode={setMode} cadence={cadence} setCadence={setCadence} />
-      </div>
-      <label>阶段（可选，每行一个）<textarea rows={2} maxLength={1452} value={stages} onChange={event => setStages(event.target.value)} /></label>
-      <Message error={action.error} />
-      <div className="companion-actions">
-        <button type="submit" className="companion-button is-primary">查看方案</button>
-        <button type="button" className="companion-button is-plain" onClick={onDismiss}>关闭</button>
-      </div>
-    </form>}
-  </section>;
-}
-
-const decisions = {
-  stopRound: ['只停止正在进行的这轮跟进。已有成果不变，下次仍按计划继续。', '确认停止本轮'],
-  pause: ['暂停整个目标的后续跟进。恢复后可以继续，已保存的成果仍可查看。', '确认暂停'],
-  resume: ['按当前目标、回顾间隔和授权恢复跟进。', '确认恢复'],
-  cancel: ['停止这个目标的后续工作，保留已有成果。', '确认取消目标'],
-  complete: ['确认你已经实现这个目标。已有成果会保留。', '确认目标已实现'],
-} as const;
-
-type GoalPanel = keyof typeof decisions | 'progress' | 'change';
-
-function GoalChanges({ goal, send, dismiss, pending }: {
-  goal: Goal; send: (edit: GoalEdit) => void; dismiss: () => void; pending: boolean;
-}) {
-  const [title, setTitle] = useState(goal.title);
-  const [deadline, setDeadline] = useState(deadlineField(goal.deadline));
-  const [cadence, setCadence] = useState(String(goal.cadenceDays));
-  const [mode, setMode] = useState<GoalFollowup>(goal.followup ?? 'periodic');
-  const [error, setError] = useState('');
-  const [proposal, setProposal] = useState<GoalEdit>();
-  function review(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    try {
-      const name = title.trim();
-      if (!name) throw new Error('请填写目标。');
-      const edit: GoalEdit = { action: 'change' };
-      if (name !== goal.title) edit.title = name;
-      if (deadline !== deadlineField(goal.deadline)) edit.deadline = parseDeadline(deadline) ?? 0;
-      const days = mode === 'periodic' ? Number(cadence) : goal.cadenceDays;
-      if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error('回顾间隔须为 1 到 3650 天。');
-      if (days !== goal.cadenceDays) edit.cadenceDays = days;
-      if (mode !== (goal.followup ?? 'periodic')) edit.followup = mode;
-      if (edit.title === undefined && edit.deadline === undefined && edit.cadenceDays === undefined && !edit.followup)
-        throw new Error('请修改目标、截止时间、跟进方式或回顾间隔。');
-      setError('');
-      setProposal(edit);
-    } catch (cause) {
-      setError(errorText(cause));
-    }
-  }
-
-  return proposal ? <div className="companion-goal-form">
-    <div className="companion-confirm-summary">
-      <strong>确认更改</strong>
-      {proposal.title !== undefined && <p>目标改为 {proposal.title}</p>}
-      {proposal.followup ? <p>跟进方式改为{followupLabel(proposal.followup, proposal.cadenceDays ?? goal.cadenceDays)}</p>
-        : proposal.cadenceDays !== undefined && <p>回顾间隔改为每 {proposal.cadenceDays} 天</p>}
-      {proposal.deadline !== undefined && <p>{proposal.deadline ? '截止时间改为 ' + when(proposal.deadline) : '移除截止时间'}</p>}
-    </div>
-    <div className="companion-actions">
-      <button type="button" className="companion-button is-primary" disabled={pending} onClick={() => send(proposal)}>确认更改</button>
-      <button type="button" className="companion-button" disabled={pending} onClick={() => setProposal(undefined)}>返回编辑</button>
-      <button type="button" className="companion-button is-plain" disabled={pending} onClick={dismiss}>关闭</button>
-    </div>
-  </div> : <form className="companion-goal-form" onSubmit={review}>
-    <label>目标<input type="text" value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} /></label>
-    <div className="companion-fields">
-      <label>截止时间（可选）<input type="datetime-local" step="60" value={deadline} onChange={event => setDeadline(event.target.value)} /></label>
-      <GoalSchedule mode={mode} setMode={setMode} cadence={cadence} setCadence={setCadence} />
-    </div>
-    <Message error={error} />
-    <div className="companion-actions">
-      <button type="submit" className="companion-button is-primary">查看更改</button>
-      <button type="button" className="companion-button is-plain" onClick={dismiss}>关闭</button>
-    </div>
-  </form>;
-}
-
-function GoalProgress({ goal, send, dismiss, pending }: {
-  goal: Goal; send: (edit: GoalEdit) => void; dismiss: () => void; pending: boolean;
-}) {
-  const [progress, setProgress] = useState('');
-  const [stageId, setStageId] = useState('');
-  const selectedStage = goal.stages.find(stage => stage.id === stageId);
-  return <form className="companion-goal-form" onSubmit={event => {
-    event.preventDefault();
-    if (progress.trim()) send({ action: 'progress', progress: progress.trim(), stageId: stageId || undefined });
-  }}>
-    <label>本人实际进展<textarea rows={2} required maxLength={4000} value={progress} disabled={pending}
-      onChange={event => setProgress(event.target.value)} /></label>
-    {!!goal.stages.length && <label>对应阶段（可选）<select value={stageId} disabled={pending} onChange={event => setStageId(event.target.value)}>
-      <option value="">整个目标</option>{goal.stages.map(stage => <option key={stage.id} value={stage.id}>{stage.title}</option>)}
-    </select></label>}
-    <div className="companion-actions">
-      <button type="submit" className="companion-button is-primary" disabled={pending || !progress.trim()}>保存进展</button>
-      {selectedStage && !selectedStage.done && <button type="button" className="companion-button" disabled={pending}
-        onClick={() => send({ action: 'complete', stageId: selectedStage.id, progress: progress.trim() || undefined })}>确认已完成此阶段</button>}
-      <button type="button" className="companion-button is-plain" disabled={pending} onClick={dismiss}>关闭</button>
-    </div>
-  </form>;
-}
-
-function GoalControls({ goal, view, run, onDismiss }: ChatProps & { goal: Goal }) {
-  const [panel, setPanel] = useState<{ type: GoalPanel; version: number; roundId?: string }>();
-  const [showDetails, setShowDetails] = useState(false);
-  const action = useAction();
-  const outdated = panel && (panel.version !== goal.version ||
-    (panel.type === 'stopRound' && panel.roundId !== goal.activeRound));
-
-  function open(type?: GoalPanel) {
-    action.setError('');
-    setPanel(type ? { type, version: goal.version, roundId: goal.activeRound } : undefined);
-  }
-
-  function send(edit: GoalEdit) {
-    if (!panel || outdated) return;
-    void action.submit(async () => {
-      const next = await run({ op: 'goalUpdate', id: goal.id, version: panel.version, ...edit });
-      const saved = next.goals.find(candidate => candidate.id === goal.id);
-      if (next.owner !== view.owner || !saved || saved.version <= panel.version) throw new Error('暂未能确认更改，请查看当前目标状态。');
-    }, () => setPanel(undefined));
-  }
-
-  return <section className="companion-chat-card" aria-label="当前目标" aria-busy={action.pending}>
-    <div className="companion-chat-heading">
-      <ReferenceChip title={goal.title} onDismiss={onDismiss} />
-      <Badge tone={goalTones[goal.state]}>{goalLabels[goal.state]}</Badge>
-      <button type="button" className="companion-button is-link" aria-expanded={showDetails}
-        onClick={() => setShowDetails(value => !value)}>{showDetails ? '收起详情' : '查看目标'}</button>
-    </div>
-    {goal.lastNote && !showDetails && <p className="companion-muted" role="status">{goal.lastNote}</p>}
-    {showDetails && <GoalDetails goal={goal} />}
-    <Message error={action.error} />
-    {panel ? <>
-      {outdated ? <div className="companion-actions">
-        <p className="companion-muted" role="status">事项状态已更新，请重新打开操作。</p>
-        <button type="button" className="companion-button" disabled={action.pending} onClick={() => open()}>返回目标</button>
-      </div> : panel.type === 'progress' ? <GoalProgress goal={goal} send={send} dismiss={() => open()} pending={action.pending} />
-        : panel.type === 'change' ? <GoalChanges goal={goal} send={send} dismiss={() => open()} pending={action.pending} />
-          : <div className="companion-goal-form">
-            <p>{panel.type === 'resume' ? '确认恢复跟进。' + followupLabel(goal.followup, goal.cadenceDays) + '。'
-              : panel.type === 'stopRound' && goal.followup === 'once' ? '停止单次跟进，已有成果保留。'
-              : decisions[panel.type][0]}</p>
-            <div className="companion-actions">
-              <button type="button" className={'companion-button ' + (panel.type === 'cancel' ? 'is-danger' : 'is-primary')}
-                disabled={action.pending} onClick={() => send({ action: panel.type, ...(panel.type === 'stopRound' && { roundId: panel.roundId }) })}>{decisions[panel.type][1]}</button>
-              <button type="button" className="companion-button is-plain" disabled={action.pending} onClick={() => open()}>返回</button>
-            </div>
-          </div>}
-    </> : underway(goal) && <div className="companion-actions companion-goal-actions">
-      {goal.state === 'paused' && <button type="button" className="companion-button is-primary" onClick={() => open('resume')}>恢复跟进</button>}
-      <button type="button" className="companion-button" onClick={() => open('progress')}>更新进展</button>
-      <button type="button" className="companion-button" onClick={() => open('change')}>调整目标</button>
-      {goal.activeRound && <button type="button" className="companion-button" onClick={() => open('stopRound')}>停止本轮</button>}
-      {goal.state === 'active' && <button type="button" className="companion-button" onClick={() => open('pause')}>暂停跟进</button>}
-      <button type="button" className="companion-button is-plain" onClick={() => open('complete')}>标记目标已实现</button>
-      <button type="button" className="companion-button is-plain is-danger" onClick={() => open('cancel')}>取消目标</button>
-    </div>}
-  </section>;
 }
 
 function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' | 'run' | 'onDismiss'> & { item: Preparation }) {
@@ -750,14 +421,14 @@ function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' 
 export function CompanionChat(props: ChatProps) {
   const { item, createGoal, view, onDismiss } = props;
   let content: ReactNode;
-  if (createGoal) content = <GoalCreation key={view.owner} {...props} />;
+  if (createGoal) content = <GoalCreation key={props.goalRequest?.id ?? view.owner} {...props} />;
   else if (!item) content = <></>;
   else if ('sessionId' in item) {
     const preparation = view.preparations.find(candidate => candidate.id === item.id && candidate.state === 'adopted');
     if (preparation) content = <ChatPreparation key={preparation.id} {...props} item={preparation} />;
   } else {
     const goal = view.goals.find(candidate => candidate.id === item.id);
-    if (goal) content = <GoalControls key={goal.id} {...props} goal={goal} />;
+    if (goal) content = <GoalControls key={props.goalRequest?.id ?? goal.id} {...props} goal={goal} />;
   }
   return <div className="companion-chat" key={view.owner}>
     {content ?? <div className="companion-chat-unavailable">

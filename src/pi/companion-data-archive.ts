@@ -157,8 +157,17 @@ export function readPortableGoal(value: unknown, redact: Redact): Goal {
       (value.followup !== undefined && value.followup !== 'periodic' && value.followup !== 'once' && value.followup !== 'progress') ||
       (value.state !== 'active' && value.state !== 'paused' && value.state !== 'cancelled' && value.state !== 'completed'))
     return invalidBackup();
+  const reps = value.repetitions;
+  let repetitions: Goal['repetitions'];
+  if (reps !== undefined) {
+    if (!record(reps) || !timestamp(reps.target) || reps.target < 1 || reps.target > 99 ||
+      !timestamp(reps.completed) || reps.completed > reps.target) return invalidBackup();
+    repetitions = {target: reps.target, completed: reps.completed};
+  }
   return {
     id: value.id, title: redact(value.title), state: value.state,
+    ...(value.calendarSchedule === true && {calendarSchedule: true}),
+    ...(repetitions && {repetitions}),
     progress: redact(value.progress), next: redact(value.next), updated: value.updated,
     version: value.version, cadenceDays: value.cadenceDays, due: value.due,
     ...(value.followup !== undefined && {followup: value.followup}),

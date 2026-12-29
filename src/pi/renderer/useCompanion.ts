@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CompanionAlert, CompanionRef, CompanionRun, CompanionView, Goal, Preparation } from '../companion-contract';
 import type { Message } from '../shared';
 import type { MainHit } from './handoff-projection';
+import { goalRecaps, type RecapEntry } from './goal-recap';
 import { personalMatches } from './personal-matter-view';
 
 export const personalPages = [
@@ -85,7 +86,7 @@ export function useCompanion(owner?: string) {
 
 export type CompanionEntry =
   | { kind: 'adoption'; id: string; item: Preparation; at: number }
-  | { kind: 'alert'; id: string; alert: CompanionAlert; at: number };
+  | { kind: 'alert'; id: string; alert: CompanionAlert; at: number; recap?:RecapEntry['recap'] };
 
 export function companionChatEntries(view?: CompanionView): CompanionEntry[] {
   if (!view) return [];
@@ -94,7 +95,10 @@ export function companionChatEntries(view?: CompanionView): CompanionEntry[] {
   const entries: CompanionEntry[] = adopted.map(item => ({
     kind: 'adoption', id: 'companion-adoption-' + item.id, item, at: item.adoptedAt ?? item.published,
   }));
+  const recaps = goalRecaps(view);
+  entries.push(...recaps.entries);
   for (const alert of view.alerts) {
+    if (alert.goalRecap || recaps.folded.has(alert.id)) continue;
     if (alert.category === 'adoption' && alert.target && ids.has(alert.target)) continue;
     entries.push({ kind: 'alert', id: 'companion-alert-' + alert.id, alert, at: alert.at });
   }

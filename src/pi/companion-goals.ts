@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CompanionAlert, Goal, GoalCommand, Milestone, Outcome } from './companion-contract';
 
-const DAY = 86_400_000;
+import { DAY_MS, nextGoalDate } from './goal-calendar';
 const LEASE_MS = 5 * 60_000;
 const RETRY_DELAYS = [60_000, 5 * 60_000];
 const MAX_DATE = 8_640_000_000_000_000;
@@ -71,6 +71,19 @@ function deadline(value?: number): number | undefined {
   return value;
 }
 
+function firstDue(value: number, mode: Goal['followup'], end: number | undefined, now: number) {
+  if (mode === 'progress' || !timestamp(value) || value <= now || value > MAX_DATE - 3651 * DAY_MS)
+    throw Error('请确认一个将来的跟进时间。');
+  if (end !== undefined && value >= end) throw Error('首次跟进时间必须早于截止时间。');
+  return value;
+}
+
+function repetitions(target: number, completed = 0) {
+  if (!Number.isInteger(target) || target < 1 || target > 99 || !Number.isInteger(completed) || completed < 0 || completed > target)
+    throw Error('目标次数须为 1 至 99 的整数，且不能少于已完成次数。');
+  return {target, completed};
+}
+
 function firstStage(goal: Goal): Milestone | undefined {
   return goal.stages.find(stage => !stage.done);
 }
@@ -83,10 +96,11 @@ function stageNext(goal: Goal): string {
 
 function cyclesThrough(goal: Goal, at: number): Cycle | undefined {
   if (followup(goal.followup) !== 'periodic' || goal.due > at) return;
-  const period = goal.cadenceDays * DAY;
-  const count = 1 + Math.floor((at - goal.due) / period);
-  const through = goal.due + (count - 1) * period;
-  return { from: goal.due, through, count, next: through + period };
+  let count = 1 + Math.floor((at - goal.due) / (goal.cadenceDays * DAY_MS));
+  // A local day can span 23 or 25 hours.
+  if (count > 1 && nextGoalDate(goal, count - 1) > at) count--;
+  if (nextGoalDate(goal, count) <= at) count++;
+  return { from: goal.due, through: nextGoalDate(goal, count - 1), count, next: nextGoalDate(goal, count) };
 }
 
 function scheduleEntry(goal: Goal, cycle: Cycle, kind: 'coalesced' | 'skipped', at: number, reason: string) {
@@ -160,6 +174,7 @@ function reviewTask(goal: Goal, cycle?: Cycle): string {
     priorAssistantOutcomes: goal.results.slice(-3).map(result => ({ title: result.title, at: result.at })),
     stages: goal.stages,
     latestUserProgress: goal.progress,
+    repetitions: goal.repetitions,
     recentUserProgress: goal.progressLog?.slice(-3),
     scheduledPeriods: cycle?.count ?? 0,
     previousNextStep: goal.next,
@@ -331,6 +346,11 @@ export class CompanionGoals {
       id: randomUUID(), title, deadline: deadline(cmd.deadline), cadenceDays, followup: followup(cmd.followup), due: at, stages,
       state: 'active', progress: '', next: '', results: [], created: at, updated: at, version: 1,
     };
+    if (cmd.due !== undefined) {
+      goal.due = firstDue(cmd.due, goal.followup, goal.deadline, at);
+      goal.calendarSchedule = true;
+    }
+    if (cmd.targetCount !== undefined) goal.repetitions = repetitions(cmd.targetCount);
     goal.next = stageNext(goal);
     if (goal.followup === 'progress') goal.lastNote = '你更新实际进展后，助理才会跟进。';
     if (this.insert(owner, { goal, creationConfirmation: confirmationId })) return goal;
@@ -358,6 +378,35 @@ export class CompanionGoals {
     const stage = cmd.stageId === undefined ? undefined : goal.stages.find(item => item.id === cmd.stageId);
     if (cmd.stageId !== undefined && !stage) throw Error('找不到这个阶段。');
     switch (cmd.action) {
+      case 'skipNext': {
+        if (goal.state !== 'active' || goal.followup === 'progress' || goal.followup === 'once' ||
+            saved.lease || overdue(goal, at) || cmd.due !== goal.due || goal.due <= at)
+          throw Error('本次跟进已开始或安排已变化，请核对最新状态。');
+        const next = nextGoalDate(goal);
+        if (!timestamp(next) || (goal.deadline !== undefined && next >= goal.deadline))
+          throw Error('这是截止前最后一次跟进，可以暂停或结束目标。');
+        scheduleEntry(goal, { from: goal.due, through: goal.due, count: 1, next }, 'skipped', at, '已按你的要求跳过一次跟进。');
+        goal.due = next;
+        goal.lastNote = '已跳过这一次，后续仍按原节奏跟进。';
+        break;
+      }
+      case 'increment': {
+        if (!goal.repetitions || goal.repetitions.completed >= goal.repetitions.target)
+          throw Error('请核对目标次数与本人进展。');
+        const { target } = goal.repetitions;
+        const count = ++goal.repetitions.completed;
+        userProgress(goal, `我又完成了一次，累计完成 ${count} / ${target} 次。`, at);
+        if (count === target) {
+          goal.state = 'completed';
+          goal.next = '目标已完成，已有成果仍可查看。';
+          goal.lastNote = '已达到你确认的目标次数，停止后续跟进。';
+          delete saved.notice;
+        } else {
+          goal.lastNote = '已记录一次本人进展。';
+          if (!goal.calendarSchedule) saved.replan = true;
+        }
+        break;
+      }
       case 'stopRound': {
         const lease = this.liveLease(saved, at);
         if (!lease || lease.id !== cmd.roundId) throw Error('本轮跟进已结束或已变更，请查看最新状态。');
@@ -386,7 +435,7 @@ export class CompanionGoals {
           if (!this.save(owner, row, saved)) throw conflict();
           return goal;
         }
-        if (goal.followup !== 'progress' && (saved.hold === 'restored' || saved.hold === 'blocked' || saved.hold === 'deadline'))
+        if (!goal.calendarSchedule && goal.followup !== 'progress' && (saved.hold === 'restored' || saved.hold === 'blocked' || saved.hold === 'deadline'))
           saved.replan = true;
         goal.state = 'active';
         goal.lastNote = goal.followup === 'once' ? '已确认跟进一次。'
@@ -408,7 +457,7 @@ export class CompanionGoals {
           throw Error('这条进展已记录，请填写新的实际进展。');
         userProgress(goal, message, at, stage);
         goal.lastNote = stage ? `已记录「${stage.title}」的实际进展。` : '已记录你确认的实际进展。';
-        saved.replan = true;
+        if (!goal.calendarSchedule) saved.replan = true;
         break;
       }
       case 'complete':
@@ -420,7 +469,7 @@ export class CompanionGoals {
           stage.done = true;
           goal.next = stageNext(goal);
           goal.lastNote = `阶段「${stage.title}」已完成。`;
-          saved.replan = true;
+          if (!goal.calendarSchedule) saved.replan = true;
         } else {
           goal.state = 'completed';
           goal.next = '目标已完成，已有成果仍可查看。';
@@ -434,8 +483,17 @@ export class CompanionGoals {
         const cadenceDays = cmd.cadenceDays === undefined ? goal.cadenceDays : cadence(cmd.cadenceDays);
         const mode = followup(cmd.followup === undefined ? goal.followup : cmd.followup);
         const switched = mode !== followup(goal.followup);
-        if (!switched && title === goal.title && nextDeadline === goal.deadline && cadenceDays === goal.cadenceDays) return goal;
-        if (switched || cadenceDays !== goal.cadenceDays || (saved.hold === 'deadline' && nextDeadline !== goal.deadline)) goal.due = at;
+        const counts = cmd.targetCount === undefined ? goal.repetitions : repetitions(cmd.targetCount, goal.repetitions?.completed);
+        if (!switched && title === goal.title && nextDeadline === goal.deadline && cadenceDays === goal.cadenceDays &&
+            counts?.target === goal.repetitions?.target && (cmd.due === undefined || cmd.due === goal.due)) return goal;
+        if (cmd.due !== undefined) {
+          goal.due = firstDue(cmd.due, mode, nextDeadline, at);
+          goal.calendarSchedule = true;
+        } else if (switched || cadenceDays !== goal.cadenceDays || (saved.hold === 'deadline' && nextDeadline !== goal.deadline)) {
+          goal.due = at;
+          delete goal.calendarSchedule;
+        }
+        if (counts) goal.repetitions = counts;
         goal.title = title;
         goal.deadline = nextDeadline;
         goal.cadenceDays = cadenceDays;
@@ -445,7 +503,8 @@ export class CompanionGoals {
           delete saved.notice;
           delete saved.hold;
         }
-        if (mode !== 'progress') saved.replan = true;
+        if (goal.calendarSchedule) delete saved.replan;
+        else if (mode !== 'progress') saved.replan = true;
         else if (switched) delete saved.replan;
         break;
       }
@@ -456,6 +515,26 @@ export class CompanionGoals {
     changed(goal, at);
     if (!this.save(owner, row, saved)) throw conflict();
     return goal;
+  }
+
+  /** Startup/wake receipts carry scheduling facts only. No work or authorization
+   * is implied. Reopening before the same cycle settles reuses its event ID. */
+  recoveryReceipts(owner: string): CompanionAlert[] {
+    const at = this.now();
+    const batch = randomUUID();
+    return this.rows(owner).flatMap(row => {
+      const saved = this.decode(row);
+      const {goal} = saved;
+      const expired = overdue(goal, at);
+      if (goal.state !== 'active' || saved.lease || saved.retry ||
+          (!expired && (goal.followup === 'progress' || goal.due >= at))) return [];
+      const cycle = cyclesThrough(goal, expired ? goal.deadline! - 1 : at);
+      return [{
+        id: `goal-recap:${goal.id}:${goal.version}:${goal.due}`, target: goal.id,
+        at, category: 'goal', priority: 'normal', title: '错过的跟进', text: '',
+        goalRecap: {batch, version:goal.version, due:goal.due, count:cycle?.count ?? (expired ? 0 : 1), expired},
+      }];
+    });
   }
 
   due(owner: string): Goal[] {
@@ -641,6 +720,8 @@ export class CompanionGoals {
       updated: snapshot.updated,
       version: snapshot.version,
       due: snapshot.due,
+      ...(snapshot.calendarSchedule === true && {calendarSchedule: true}),
+      ...(snapshot.repetitions && {repetitions: repetitions(snapshot.repetitions.target, snapshot.repetitions.completed)}),
       lastNote: snapshot.lastNote,
       created: snapshot.created ?? snapshot.updated,
       progressLog: snapshot.progressLog,
@@ -655,7 +736,7 @@ export class CompanionGoals {
     goal.state = 'paused';
     goal.version += 1;
     goal.lastNote = '目标已从备份恢复。请在主对话确认后再跟进。';
-    goal.due = this.now();
+    if (!goal.calendarSchedule) goal.due = this.now();
     return this.insert(owner, { goal, hold: 'restored' });
   }
 }

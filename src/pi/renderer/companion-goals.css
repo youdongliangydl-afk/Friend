@@ -1,0 +1,49 @@
+.companion-chat .goal-chat {
+  min-width: 0;
+  gap: 12px;
+  padding: clamp(12px, 2vw, 20px);
+  border-radius: 16px;
+  font-size: var(--appearance-size, 14px);
+  line-height: 1.6;
+}
+.goal-chat .companion-chat-heading h3 { min-width: 0; max-width: 78%; font-size: 16px; overflow-wrap: anywhere; }
+.goal-chat .companion-chat-heading > .companion-button.is-link { min-width: 28px; font-size: 19px; color: var(--pi-secondary); }
+.goal-chat .companion-confirm-summary, .companion-goal-detail .goal-personal {
+  padding: 14px 16px;
+  border: none;
+  border-radius: 12px;
+  color: var(--pi-ink);
+  background: var(--pi-surface);
+}
+.goal-personal > progress { width: 100%; height: 8px; accent-color: var(--companion-link); }
+.goal-personal > .companion-actions { margin-top: 4px; }
+.companion-goal-proposal, .goal-chat .companion-goal-form { display: grid; min-width: 0; gap: 12px; }
+.goal-chat .goal-time-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 182px), 1fr)); }
+.goal-chat .goal-request { justify-self: end; max-width: 90%; padding: 9px 14px; white-space: pre-wrap; background: var(--companion-tint); border-radius: 14px; }
+.goal-chat .goal-spacer { flex: 1; }
+.goal-chat .goal-management > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--companion-edge);
+  color: var(--pi-secondary);
+}
+.goal-management .companion-button { flex: none; }
+.goal-chat .goal-management > button { margin-top: 8px; }
+.companion-goal-detail > details.companion-goal-panel { padding: 6px 0; border: none; }
+.companion-goal-detail > details > summary, .goal-personal summary { color: var(--pi-secondary); font-size: 13px; }
+.goal-chat .companion-goal-actions { padding-top: 10px; border-top: 1px solid var(--companion-edge); }
+
+.companion-timeline-entry .goal-recap { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px 0; }
+.companion-timeline-entry .goal-recap > p { flex: 1 1 240px; overflow-wrap: anywhere; margin: 0; }
+.companion-timeline-entry .goal-recap + .goal-recap { border-top: 1px solid var(--pi-line); }
+.companion-chat:has(> .goal-chat) { scroll-padding-block: 12px 72px; }
+.goal-chat .companion-goal-actions, .goal-chat .companion-goal-proposal > .companion-actions {
+  position: sticky;
+  bottom: 0;
+  padding-block: 10px 6px;
+  background: var(--companion-card);
+  box-shadow: 0 5px var(--companion-card);
+}

@@ -281,6 +281,16 @@ export class CompanionService {
     this.bind(owner);
     this.materials.prune();
     for(const [id,item] of this.contexts)if(item.expires<Date.now())this.contexts.delete(id);
+    if (recovery) {
+      let added = false;
+      for (const receipt of this.goals.recoveryReceipts(owner)) {
+        if (this.events.add(owner, receipt)) {
+          this.events.mark(owner, receipt.id);
+          added = true;
+        }
+      }
+      if (added) this.dep.changed();
+    }
     this.scheduler.tick(owner,!!recovery);
   }
   invalidate(){
