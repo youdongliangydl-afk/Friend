@@ -57,7 +57,8 @@ export function inspect(root: string, fixture?: string): Finding[] {
   function declaration(node: ts.Node) {
     let symbol = checker.getSymbolAtLocation(node);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-    return symbol?.valueDeclaration;
+    // Pick/Partial preserve the SDK declarations but may have no valueDeclaration.
+    return symbol?.valueDeclaration ?? symbol?.declarations?.find(piSource);
   }
 
   // Keep provenance across a local alias or an assertion such as (session.agent as any).
@@ -149,12 +150,13 @@ export function inspect(root: string, fixture?: string): Finding[] {
       }
       for (const value of new Set([unwrap(target), original])) {
         const type = checker.getNonNullableType(checker.getTypeAtLocation(value));
-        const symbol = type.getSymbol();
-        const declared = symbol?.declarations?.find(piSource);
-        if (!symbol || !declared) continue;
         const field = type.getProperty(name);
-        const flags = field?.valueDeclaration && ts.getCombinedModifierFlags(field.valueDeclaration);
-        const detail = symbol.name + '.' + name;
+        const fieldDecl = field?.declarations?.find(piSource);
+        const declared = type.getSymbol()?.declarations?.find(piSource) ?? fieldDecl?.parent;
+        if (!declared) continue;
+        const flags = fieldDecl && ts.getCombinedModifierFlags(fieldDecl);
+        const owner = ts.isClassDeclaration(declared) ? declared.name?.text : type.getSymbol()?.name;
+        const detail = owner + '.' + name;
         if ((flags && flags & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) ||
           (!field && ts.isClassDeclaration(declared) && !type.getConstructSignatures().length))
           add(target, 'privateMember', detail);
@@ -162,7 +164,7 @@ export function inspect(root: string, fixture?: string): Finding[] {
         if (ts.isSourceFile(declared) || type.getConstructSignatures().length) {
           add(target, 'globalWrite', detail);
         } else if (ts.isClassDeclaration(declared)) {
-          add(target, field && field.flags & ts.SymbolFlags.Method ? 'instanceMethod' : 'hookWrite', detail);
+          add(target, fieldDecl && ts.isMethodDeclaration(fieldDecl) ? 'instanceMethod' : 'hookWrite', detail);
         }
         return;
       }

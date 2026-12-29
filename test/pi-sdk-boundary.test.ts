@@ -15,6 +15,10 @@ test('recognizes SDK mutations by type across aliases, assertions, reflection an
     import { join } from 'node:path';
     import { install as replaceFetch, setGlobalDispatcher, setGlobalOrigin } from 'undici';
     declare const session: AgentSession;
+    declare const limited: Pick<AgentSession, 'setCacheWarmingMode'>;
+    limited.setCacheWarmingMode('off');
+    declare const mapped: Pick<Agent, 'abort'>;
+    mapped.abort = () => {};
     const a = session.agent;
     const b = a as any;
     b.prompt = () => {};
@@ -52,13 +56,13 @@ test('recognizes SDK mutations by type across aliases, assertions, reflection an
     // a.prompt = a.prompt;
   `);
   const list = (category: string) => findings.filter(f => f.category === category).map(f => f.detail).sort();
-  assert.deepEqual(list('instanceMethod'), ['Agent.continue', 'Agent.followUp', 'Agent.prompt', 'Agent.reset', 'Agent.steer']);
+  assert.deepEqual(list('instanceMethod'), ['Agent.abort', 'Agent.continue', 'Agent.followUp', 'Agent.prompt', 'Agent.reset', 'Agent.steer']);
   assert.deepEqual(list('hookWrite'), ['Agent.streamFunction', 'Agent.transformContext']);
   assert.deepEqual(list('privateMember'), ['Agent._state', 'Agent.activeRun', 'Agent.followUpQueue', 'Agent.steeringQueue']);
   assert.deepEqual(list('globalWrite'), ['Agent.prototype.prompt', 'resetApiProviders']);
   assert.deepEqual(list('httpGlobal'), ['undici.install', 'undici.setGlobalDispatcher', 'undici.setGlobalOrigin']);
   assert.deepEqual(list('dependencyWrite'), ['chmod', 'open', 'writeFile']);
-  assert.deepEqual(list('configuration'), ['setAutoRetryEnabled']);
+  assert.deepEqual(list('configuration'), ['setAutoRetryEnabled', 'setCacheWarmingMode']);
   assert.deepEqual(list('publicHook'), ['subscribe']);
   assert.deepEqual(list('privateImport'), [
     '@earendil-works/pi-coding-agent -> ./secret.js',
