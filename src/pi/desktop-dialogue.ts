@@ -62,7 +62,7 @@ function datum(snapshot: Snapshot, value: number, now: number, taskId: string): 
   const { request, input, calculation, state } = snapshot;
   const unit = calculation?.split ? state.total!.unit : unitOf(input);
   const kind = input.match(group)?.at(-1)?.replace(/^个人$/u, '人') ?? '份';
-  const label = calculation?.split ? '每' + kind + '分摊' : unit ? '总额' : '总数';
+  const label = !calculation ? '显示值' : calculation.split ? '每' + kind + '分摊' : unit ? '总额' : '总数';
   return { request, at: now, value, label, unit, taskId,
     ...(calculation && { expression: expression(calculation) }),
     ...(calculation?.split && { divisor: calculation.right }) };
@@ -91,6 +91,7 @@ function formInstruction(raw: string, portion?: Datum) {
  * Resolution is read-only; a late result cannot overwrite a later turn. */
 export class DesktopDialogue {
   private turns = new WeakMap<DesktopTurn, Snapshot>();
+  private awaitingDispatch = new Map<string, symbol>();
   private quotes = new Map<string, { route: string; at: number; items: string[] }>();
 
   constructor(private db: DatabaseSync, private now: () => number = Date.now) {
@@ -203,12 +204,20 @@ export class DesktopDialogue {
     const snapshot = this.turns.get(turn);
     if (!snapshot || turn.note || turn.work) return;
     const { value, subtotal, bundleId, pid, window, title } = reading;
-    const previous = turn.expectedTarget;
     const { calculation, state } = snapshot;
+    // One explicit key sequence can produce several verified displays in
+    // the same turn. Pin the first readback and advance only by one digit.
+    const prior = !calculation && state.total?.request === snapshot.request ? state.total.value : undefined;
+    const previous = prior !== undefined ? state.target : turn.expectedTarget;
     if (!Number.isFinite(value) || !Number.isSafeInteger(pid) || pid < 1 || !bundleId || !window ||
         (calculation && (calculation.expected !== value || calculation.subtotal !== subtotal)) ||
         (previous && (previous.pid !== pid || previous.window !== window || previous.title !== title ||
           previous.bundleId !== bundleId))) throw Error('无法核实同一窗口的结果，请先核对显示值。');
+    if (prior !== undefined) {
+      if (prior === value) return;
+      if (!Number.isSafeInteger(value) || value < 0 || Math.trunc(value / 10) !== prior)
+        throw Error('同一窗口的连续按键读数与上一项不符，请核实。');
+    }
     const next = datum(snapshot, subtotal ?? value, this.now(), turn.taskId);
     const portion = calculation?.groups && subtotal !== undefined
       ? { ...next, value, label: '每份分摊', expression: subtotal + '÷' + calculation.groups, divisor: calculation.groups }
@@ -216,7 +225,7 @@ export class DesktopDialogue {
     this.save(snapshot, { target: { bundleId, pid, window, title },
       total: calculation?.split ? state.total : next, portion,
       ...(state.note?.state === 'unknown' && { note: state.note }) });
-    this.turns.delete(turn);
+    if (calculation) this.turns.delete(turn);
   }
 
   beginNote(turn: DesktopTurn) {
@@ -235,9 +244,16 @@ export class DesktopDialogue {
   }
 
   observe(turn: DesktopTurn, result: unknown) {
+    this.stageObservation(turn, result)?.();
+  }
+
+  /** A visual receipt is not yet authorized for reuse. Manager calls the
+   * publication closure only once its delivery ticket passes the final check. */
+  stageObservation(turn: DesktopTurn, result: unknown): (() => void) | undefined {
     const snapshot = this.turns.get(turn);
     if (!snapshot) return;
-    this.forgetObservation(snapshot.owner);
+    const { owner, route } = snapshot;
+    this.forgetObservation(owner);
     if (!snapshot.observedQuote || !result || typeof result !== 'object' ||
         !('elements' in result) || !Array.isArray(result.elements)) return;
     const lines: unknown[] = [];
@@ -250,10 +266,21 @@ export class DesktopDialogue {
       lines.push(pair ? label + ' ' + value : value || label);
     }
     const items = quoteItems(lines);
-    if (items.length) this.quotes.set(snapshot.owner, { route: snapshot.route, at: this.now(), items });
+    if (!items.length) return;
+    const ticket = Symbol();
+    const at = this.now();
+    this.awaitingDispatch.set(owner, ticket);
+    return () => {
+      if (this.awaitingDispatch.get(owner) !== ticket) return;
+      this.awaitingDispatch.delete(owner);
+      this.quotes.set(owner, { route, at, items });
+    };
   }
 
-  forgetObservation(owner: string) { this.quotes.delete(owner); }
+  forgetObservation(owner: string) {
+    this.awaitingDispatch.delete(owner);
+    this.quotes.delete(owner);
+  }
 
   clear(owner: string) {
     this.forgetObservation(owner);
