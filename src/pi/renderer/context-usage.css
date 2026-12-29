@@ -98,3 +98,43 @@ button.cu-ring:focus-visible,
   overflow-wrap: anywhere;
 }
 .cu-dialog .cu-cache { margin-top: 12px; }
+
+.pmp-panel .cu-dialog.cu-inline {
+  position: static;
+  width: auto;
+  padding: 7px 12px 13px;
+  border: 0;
+  border-bottom: 1px solid var(--pi-line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  --cu-rest: color-mix(in srgb, var(--pi-muted) 19%, var(--pi-paper));
+}
+.cu-inline .cu-summary strong {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 600;
+  letter-spacing: -.35px;
+  font-size: 21px;
+}
+.cu-inline .cu-track {
+  height: 17px;
+  margin-block: 17px 12px;
+  background: var(--cu-rest);
+  border-radius: 6px;
+}
+.cu-inline .cu-fill {
+  height: 100%;
+  border-radius: 0;
+  border-right: 2px solid var(--pi-paper);
+}
+.cu-inline .cu-fill i + i { box-shadow: inset 2px 0 var(--pi-paper); }
+.cu-inline .cu-list i { width: 9px; height: 9px; border-radius: 50%; }
+.cu-inline .cu-list dt { gap: 8px; }
+.cu-inline .cu-list > div { min-height: 27px; color: var(--pi-secondary); }
+.cu-inline [data-category=messages] { background: #4283ee; }
+.cu-inline [data-category=tools] { background: #9983dc; }
+.cu-inline [data-category=other] { background: #50baa6; }
+.cu-inline [data-category=remaining] { background: var(--cu-rest); }
+.cu-inline [data-category=total] { background: var(--pi-secondary); }

@@ -105,6 +105,7 @@ type Props = {
   verifiedCaptures?: readonly string[];
   setAttachments: (paths: string[] | ((current: string[]) => string[])) => void;
   onSettings: () => void;
+  onModelOptions?: (section: '顾问' | '压缩模型') => void;
   onAdopt?: () => void;
   onCommand?: (name: DesktopCommand) => void;
   recentProjects?: string[];
@@ -163,6 +164,7 @@ export function Composer({
   verifiedCaptures,
   setAttachments,
   onSettings,
+  onModelOptions,
   onAdopt,
   onCommand,
   recentProjects,
@@ -553,9 +555,10 @@ export function Composer({
     };
   }, [prepareEligible, session.id, currentProfile?.id]);
   const needsVision = currentProfile?.supportsImages === false && attachments.some(isPicture);
-  const canChooseAdvisor =
+  const eligibleForAdvisor =
     session.kind === 'chat' && !session.taskId && !session.isChild && !session.managed &&
-    !session.projectDiagnosis && fullToolMode(session.agentMode) && prefs.advisorEnabled;
+    !session.projectDiagnosis && fullToolMode(session.agentMode);
+  const canChooseAdvisor = eligibleForAdvisor && prefs.advisorEnabled;
   const delegateSelected = draft.includes(delegateInstruction);
   const hasHistory = view.messages.some((message) => message.role === 'user' || message.role === 'assistant');
   function reloadInstructions() {
@@ -1393,6 +1396,14 @@ export function Composer({
                     }
                   : undefined
               }
+              advisorUnavailable={eligibleForAdvisor
+                ? { reason: '尚未启用', manage: onModelOptions && (() => onModelOptions('顾问')) }
+                : { reason: '仅普通 Work 对话可用' }}
+              context={{
+                usage: view.contextUsage,
+                advanced: () => onModelOptions ? onModelOptions('压缩模型') : onSettings(),
+                compact: hasHistory ? () => act({ type: 'compact', id: session.id }) : undefined,
+              }}
               manage={onSettings}
             />;
 

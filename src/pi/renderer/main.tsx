@@ -3374,6 +3374,8 @@ function App() {
                   }
                 : undefined
             }
+            onModelOptions={section => openSettings(section === '顾问'
+              ? { section } : { section: '模型', anchor: '压缩模型' })}
             onSettings={() =>
               needsFirstConnection(snapshot!.settings) ? setConnectionOpen(true) : openSettings('model')
             }
