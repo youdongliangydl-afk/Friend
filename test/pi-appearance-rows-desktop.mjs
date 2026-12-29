@@ -23,6 +23,19 @@ try {
     .getByRole('navigation', { name: '设置导航' })
     .getByRole('button', { name: '外观', exact: true })
     .click();
+  await page.getByText('更多配色与字体', {exact:true}).click();
+  assert.equal(await input('正文字号').inputValue(), '16');
+  assert.equal(await input('行高').inputValue(), '1.7');
+  await input('正文字号').selectOption('20');
+  await input('行高').selectOption('2');
+  await eventually(async () => (await page.evaluate(() => window.friendPi.snapshot())).settings.desktop?.messageLeading === 2,
+    '正文行高未保存');
+  assert.equal(await page.locator('.appearance-reading-sample').evaluate(element => getComputedStyle(element).lineHeight), '40px');
+  await button('恢复默认').click();
+  await eventually(async () => (await page.evaluate(() => window.friendPi.snapshot())).settings.desktop?.messageSize === 16,
+    '正文排版未恢复');
+  assert.equal(await input('行高').inputValue(), '1.7');
+  result.checks.push('reading size and leading change and reset independently');
   for (const [width, height, name] of [
     [1200, 900, 'wide'],
     [650, 800, 'narrow'],
@@ -98,6 +111,7 @@ try {
     .getByRole('navigation', { name: '设置导航' })
     .getByRole('button', { name: '外观', exact: true })
     .click();
+  await reopened.page.getByText('更多配色与字体', {exact:true}).click();
   assert.equal(await reopened.page.getByLabel('UI 字号', { exact: true }).inputValue(), '16');
   assert.deepEqual(server.errors, []);
   assert.deepEqual(server.blocked, []);

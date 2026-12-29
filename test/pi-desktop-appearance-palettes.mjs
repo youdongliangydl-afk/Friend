@@ -11,12 +11,13 @@ await run('integrated-appearance',()=>{throw Error('no model needed')},async q=>
    await btn('设置').click();
    await q.page.locator('.pref-nav').getByRole('button',{name:'外观',exact:true}).click();
    await q.page.locator('.appearance-settings').waitFor();
+   await q.page.getByText('更多配色与字体',{exact:true}).click();
  };
  const select=async(period,key)=>{
    const b=btn(period+' · '+key);await b.click();
    await wait(async()=>await b.getAttribute('aria-pressed')==='true'&&await b.isEnabled(),'choice '+key);await delay(90)
  };
- const back=async()=>{await btn('返回会话').click();await delay(250)};
+ const back=async()=>{await q.page.locator('.pref-back').click();await delay(250)};
  const on=key=>btn(key).getAttribute('aria-pressed');
  const measure=async(name,sels)=>{
   const result=await q.page.evaluate(sels=>{
@@ -44,11 +45,31 @@ await run('integrated-appearance',()=>{throw Error('no model needed')},async q=>
   const rgb=s=>'rgb('+[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)).join(', ')+')';
   return dial&&dial.fill===rgb(r.colors.action)&&dial.color===rgb(r.colors.onAction);
  };
- await expect('light','neutral');const b=await measure('01-paper',entry);
- check('默认纸白上的语音通话使用当前主题按钮',fit(b),b);
+ await expect('light','air');const b=await measure('01-paper',entry);
+ check('默认轻透蓝上的语音通话使用当前主题按钮',fit(b),b);
  await q.input().fill('今天要核对的资料');
  await settings();
- await select('夜间','松绿');await expect('light','neutral');
+ const savedTheme=()=>q.page.evaluate(async()=>{
+   const {theme,lightPalette,darkPalette}=(await window.friendPi.snapshot()).settings.desktop??{};
+   return JSON.stringify({theme,lightPalette,darkPalette});
+ });
+ const saved=await savedTheme();
+ await btn('试用夜航').click();await expect('dark','night');
+ check('预览夜航没有落盘',await savedTheme()===saved);
+ await btn('外观').click();await btn('试用松间').click();await expect('light','pine');
+ await btn('外观').click();await btn('试用鸢尾').click();await expect('light','iris');
+ await btn('还原').click();await expect('light','air');
+ check('连续试用后回到原主题并保留输入',await savedTheme()===saved&&(await q.input().inputValue())==='今天要核对的资料');
+ await settings();await btn('试用夜航').click();await expect('dark','night');
+ await btn('保留').click();await q.page.locator('.appearance-feedback').waitFor();
+ const placement=await q.page.evaluate(()=>{
+   const feedback=document.querySelector('.appearance-feedback').getBoundingClientRect();
+   const composer=document.querySelector('.pi-composer').getBoundingClientRect();
+   return {bottom:feedback.bottom,top:composer.top};
+ });
+ check('保留外观写入偏好，短提示避开输入工具行',placement.bottom<placement.top&&(await savedTheme())!==saved,placement);
+ await settings();await btn('跟随系统').click();await expect('light','air');
+ await select('夜间','松绿');await expect('light','air');
  await select('日间','燕麦');await expect('light','sand');
  await shot('02-select');await back();
  const s=await measure('03-sand',entry);

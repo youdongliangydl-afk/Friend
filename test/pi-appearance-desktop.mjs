@@ -36,6 +36,7 @@ const open = async () => {
     .getByRole('navigation', { name: '设置导航' })
     .getByRole('button', { name: '外观', exact: true })
     .click();
+  await page.getByText('更多配色与字体', {exact:true}).click();
 };
 const hex = async (name, key, value) => {
   await input(name).fill(value);

@@ -115,5 +115,19 @@ test('the real settings store reads two styles and both custom palettes after re
     assert.equal(prefs.darkPalette,'sand');
     assert.equal(customColors(prefs,false).backgroundColor,'#F1EEE8');
     assert.equal(customColors(prefs,true).backgroundColor,'#101919');
+    await next.act({type:'settings',patch:{desktop:{...themePatch('pine'),messageSize:18,messageLeading:1.9}}});
+    await next.act({type:'settings',patch:{desktop:themePatch('night')}});
   } finally { await next.close(); }
+  const reopened=open();
+  try {
+    const prefs=desktopPrefs({desktop:reopened.desktop()});
+    assert.equal(prefs.theme,'dark');
+    assert.equal(prefs.lightPalette,'pine');
+    assert.equal(prefs.darkPalette,'night');
+    assert.equal(prefs.messageSize,18);
+    assert.equal(prefs.messageLeading,1.9);
+    assert.equal(prefs.sendKey,'modEnter');
+    assert.equal(customColors(prefs,true).backgroundColor,'#101919');
+    assert.equal(customColors(prefs,false).backgroundColor,'#F1EEE8');
+  } finally { await reopened.close(); }
 });
