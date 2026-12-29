@@ -1,4 +1,5 @@
 import type { appearanceValues } from './preferences';
+import type { FreefallActivity, VoiceAction } from './doro-mac-types';
 import type { VoiceActionRequest, VoiceControlsResult, VoiceSignal } from './personal-voice-contract';
 
 export const companionWindowModes = ['window', 'file', 'work', 'matter'] as const;
@@ -10,6 +11,10 @@ export type CompanionWindowReference = CompanionWindowChoice & {
   excerpt?: string;
 };
 export type CompanionWindowMessage = { id: string; role: 'user' | 'assistant'; text: string; running?: boolean };
+export type OverlayDraft = {
+  ticket: string; owner: string; text: string; attachments: string[]; reference?: CompanionWindowReference;
+};
+export type OverlayOperation = Pick<FreefallActivity, 'phase'|'token'|'app'|'title'|'action'|'uncertain'>;
 export type CompanionWindowView = {
   generation: number;
   privacyRevision?: number;
@@ -20,11 +25,17 @@ export type CompanionWindowView = {
   draft: string;
   messages: CompanionWindowMessage[];
   reference?: CompanionWindowReference;
+  attachments?: CompanionWindowChoice[];
+  operation?: OverlayOperation;
 };
 
 export type CompanionWindowCommand = { op: 'view' } | ({ generation: number } & (
   | { op: 'draft'; text: string }
-  | { op: 'send'; text: string; referenceId?: string }
+  | { op: 'send'; text: string; referenceId?: string; attachmentIds?: string[] }
+  | { op: 'resize'; height: number; layout: 'editor'|'call'|'compact' }
+  | { op: 'stopOperation'; token: string }
+  | { op: 'detach'; id: string }
+  | { op: 'pasteImage'; data: Uint8Array; mime: string }
   | { op: 'choices'; kind: Exclude<CompanionWindowMode, 'file'> }
   | { op: 'choose'; id: string }
   | { op: 'pickFile' }
@@ -39,11 +50,25 @@ export interface CompanionWindowBridge {
   command(request: CompanionWindowCommand): Promise<CompanionWindowReply>;
   onChange(listener: () => void): () => void;
   personalVoice(request: CompanionWindowVoiceCommand): Promise<VoiceControlsResult>;
+  dictate(request: VoiceAction & { generation: number }): Promise<{ text?: string }>;
   voiceEvent(listener: (event: VoiceSignal) => void): () => void;
 }
 
 export const companionShortcut = 'Alt+Space';
 export const companionDraftLimit = 180_000;
+
+/** Keep the bottom edge stationary as new lines and references expand above it. */
+export function overlayBounds(area: { x:number; y:number; width:number; height:number },
+    layout: 'editor'|'call'|'compact', height: number) {
+  const width = Math.min(layout === 'compact' ? 400 : layout === 'call' ? 568 : 720, Math.max(1, area.width - 32));
+  const space = Math.round(Math.min(185, area.height * (layout === 'compact' ? .07 : .18)));
+  const h = Math.min(Math.max(60, Math.ceil(height)), Math.max(1, area.height - space - 12));
+  return {x: area.x + Math.round((area.width - width) / 2), y: area.y + area.height - space - h, width, height:h};
+}
+
+export function overlayExcerpt(text: string) {
+  return text.trim().split(/(?<=[。！？!?])|\n/u, 1)[0];
+}
 
 const modifiers = new Map([
   ['command', 'Command'], ['cmd', 'Command'], ['meta', 'Command'], ['super', 'Command'],

@@ -99,10 +99,12 @@ const api: Bridge = {
     return () => ipcRenderer.removeListener('pi:openSession', listener);
   },
   navigate: (cb) => {
-    const listener = (_event: unknown, target: 'assistant' | 'settings', alertId?: string) => cb(target,alertId);
+    const listener = (_event: unknown, target: 'assistant' | 'settings', alertId?: string, draft?: import('./companion-window-contract').OverlayDraft) => cb(target,alertId,draft);
     ipcRenderer.on('pi:navigate', listener);
     return () => ipcRenderer.removeListener('pi:navigate', listener);
   },
+  acceptOverlayDraft: (owner, ticket) => invoke('acceptOverlayDraft', owner, ticket),
+  removeOverlayReference: (owner, id) => invoke('removeOverlayReference', owner, id),
   changed: (cb) => {
     const listener = (_event: unknown, id?: string) => cb(id);
     ipcRenderer.on('pi:changed', listener);
@@ -133,6 +135,7 @@ if (isCompanion && process.isMainFrame) {
   const overlay: import('./companion-window-contract').CompanionWindowBridge = {
     command: request => invoke('companionWindow', request),
     personalVoice: request => invoke('companionWindowVoice', request),
+    dictate: request => invoke('companionWindowDictate', request),
     onChange: cb => {
       const listener = () => cb();
       ipcRenderer.on('pi:companionWindowChanged',listener);

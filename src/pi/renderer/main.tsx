@@ -1,4 +1,6 @@
 import { usePersonalVoice,VoiceBar } from './PersonalVoice';
+import type { OverlayDraft, CompanionWindowReference } from '../companion-window-contract';
+import { OverlayReference } from './OverlayReference';
 import { attachmentProject, mergeDraftPaths } from './mention-options';
 import { FriendMark } from './FriendMark';
 import { restoreBrandPreferences } from './brand-storage';
@@ -783,6 +785,8 @@ function App() {
   const [companionFocus, setCompanionFocus] = useState<{ owner: string; id: string }>();
   const [creatingGoalFor, setCreatingGoalFor] = useState<string>();
   const [pendingAlert, setPendingAlert] = useState<{ owner: string; id: string }>();
+  const [incomingOverlay, setIncomingOverlay] = useState<OverlayDraft>();
+  const [overlayRef, setOverlayRef] = useState<{owner:string; reference:CompanionWindowReference}>();
   const [pendingWorkSource, setPendingWorkSource] = useState<{ session: string; id: string; entry: string; token: number }>();
   const [pendingPersonalFile, setPendingPersonalFile] = useState<{ owner: string; task: string; file: TaskFile; report?: string }>();
   const [modelGrantNotice, setModelGrantNotice] = useState<{ owner: string; profile?: string }>();
@@ -1884,6 +1888,9 @@ function App() {
       throw Error('当前会话已切换，请返回原对话后再发送。');
     if (personal && replying.live.current !== reply) throw Error('草稿已变化，请查看当前输入后再发送。');
     const companionRef = personal && !reply ? parseCompanionReference(companionRefsLive.current[id]) : undefined;
+    const overlayReference = personal && !reply && overlayRef?.owner === id ? overlayRef.reference.id : undefined;
+    if (overlayReference && (companionRef || cachedTask || replyTo || materialsLive.current))
+      throw Error('本次悬浮窗引用不能和其他引用合用，请先移除其中一项。');
     if (personal && preferenceConflict) throw Error('先移除引用和附件，再修改主动偏好。');
     const once = personal && !reply ? materialsLive.current : undefined;
     if (once && (once.owner !== id || once.token !== materials?.token || companionRef || cachedTask ||
@@ -1920,6 +1927,7 @@ function App() {
         replyTo,
         ...context,
         ...(companionRef && { companionRef }),
+        ...(overlayReference && { overlayReference }),
         ...(once && {materialToken:once.token}),
         requestId: crypto.randomUUID(),
         ...(waitSummary && { waitSummary }),
@@ -1930,6 +1938,7 @@ function App() {
       throw error;
     }
     if (once && once.token === materialsLive.current?.token) chooseMaterials();
+    if (overlayReference) setOverlayRef(prev => prev?.reference.id === overlayReference ? undefined : prev);
     if (invalidSessions.current.has(id)) return;
     if (personal) setModelGrantNotice(previous => previous?.owner === id ? undefined : previous);
     if (personal && replying.live.current === reply)
@@ -2063,7 +2072,7 @@ function App() {
   }
   useEffect(
     () =>
-      bridge.navigate((target, alertId) => {
+      bridge.navigate((target, alertId, draft) => {
         if (document.querySelector('dialog[open],.pi-modal-backdrop')) return;
         setConnectionOpen(false);
         if (target === 'settings') openSettings();
@@ -2071,11 +2080,38 @@ function App() {
           if (settingsOpen) leaveSettings();
           void enterPersonal().then(id => {
             if (id && alertId) setPendingAlert({ owner: id, id: alertId });
+            if (id && draft?.owner === id) setIncomingOverlay(draft);
           });
         }
       }),
     [prefs.assistantEnabled, settingsOpen, maximized],
   );
+  useEffect(() => {
+    if (overlayRef && overlayRef.owner !== ownerId) setOverlayRef(undefined);
+    if (!incomingOverlay) return;
+    const {owner, ticket, text, reference, attachments: files} = incomingOverlay;
+    if (owner !== ownerId || mode !== 'personal' || selectedId !== owner) {
+      setIncomingOverlay(undefined);
+      return;
+    }
+    const buffer = draftBuffers.current.get(owner);
+    if (!buffer || !views[owner]) return;
+    setIncomingOverlay(undefined);
+    if (replying.live.current || materialsLive.current || taskRefsLive.current[owner] || companionRefsLive.current[owner] ||
+        quotesLive.current[owner] || overlayRef || buffer.restoring || invalidSessions.current.has(owner) ||
+        [buffer.text, text].filter(Boolean).join('\n').length > 180000 ||
+        new Set([...(attachments[owner] ?? []), ...(restoredAttachments[owner] ?? []), ...files]).size > 20) {
+      setSessionNotice('请先处理主对话中的草稿或引用。原稿仍在悬浮窗中。');
+      return;
+    }
+    void bridge.acceptOverlayDraft(owner, ticket).then(() => {
+      if (invalidSessions.current.has(owner) || rawSnapshotRef.current?.assistantId !== owner) return;
+      if (reference) setOverlayRef({owner, reference});
+      if (files.length) setAttachments(prev => ({...prev, [owner]: [...new Set([...(prev[owner] ?? []), ...files])]}));
+      if (text) updateDraft(owner, [draftValues.current[owner] ?? buffer.text, text].filter(Boolean).join('\n'));
+      setFocusVersions(prev => ({...prev,[owner]:(prev[owner] ?? 0)+1}));
+    }).catch(() => setSessionNotice('悬浮窗或权限已变化，请重新打开悬浮窗核对原稿。'));
+  }, [incomingOverlay, ownerId, selectedId, mode, views, overlayRef]);
   useEffect(() => {
     function authorizeModel(event: Event) {
       const profile = event instanceof CustomEvent && event.detail?.id;
@@ -3317,6 +3353,11 @@ function App() {
               () => openSettings({ section: '助理工具', anchor: '电脑操作' }) : undefined}
             personalCall={mainPersonal&&voiceOwner?personalCall:undefined}
             personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
+              {!reply && overlayRef?.owner === id && <OverlayReference key={overlayRef.reference.id}
+                reference={overlayRef.reference} remove={() => {
+                  void bridge.removeOverlayReference(id, overlayRef.reference.id).catch(() => {});
+                  setOverlayRef(undefined);
+                }}/>}
               {preferenceConflict && <div className="companion-model-request" role="alert">
                 <span>先移除引用和附件，再修改主动偏好。</span>
                 <button type="button" className="pi-button" onClick={() => setEditingPreferenceFor(undefined)}>继续原对话</button>

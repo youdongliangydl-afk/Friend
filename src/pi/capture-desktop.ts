@@ -37,6 +37,17 @@ async function systemRegion() {
   }
 }
 type Register = (name: string, fn: (...args: any[]) => unknown) => void;
+export function pastePicture(cache: CaptureCache, attachments: DraftAttachmentStore, id: string, data: Uint8Array, mime: string) {
+  if (!(data instanceof Uint8Array) || data.length > MAX_MATERIAL_BYTES)
+    throw Error('每张图片最多 10 MiB。');
+  const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  validatePicture(bytes, mime);
+  if ((mime === 'image/png' || mime === 'image/jpeg') && nativeImage.createFromBuffer(bytes).isEmpty())
+    throw Error('无法识别这张图片。');
+  const path = cache.add(id, bytes, mime, '粘贴图片');
+  attachments.remember(id, [path]);
+  return path;
+}
 export function registerCaptures(
   on: Register,
   cache: CaptureCache,
@@ -79,13 +90,7 @@ export function registerCaptures(
   });
   on('pasteImage', (id: string, data: Uint8Array, mime: string) => {
     ready(id);
-    if (!(data instanceof Uint8Array) || data.length > MAX_MATERIAL_BYTES)
-      throw Error('每张图片最多 10 MiB。');
-    const bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-    validatePicture(bytes, mime);
-    if ((mime === 'image/png' || mime === 'image/jpeg') && nativeImage.createFromBuffer(bytes).isEmpty())
-      throw Error('无法识别这张图片。');
-    return remember(id,cache.add(id, bytes, mime, '粘贴图片'));
+    return pastePicture(cache, draftAttachments, id, data, mime);
   });
   on('pasteText', (id: string, text: string) => {
     ready(id);
@@ -125,16 +130,20 @@ export function registerCaptures(
       Object.entries(drafts).filter(([id, paths]) => host.catalog.sessions.has(id) && Array.isArray(paths)),
     );
     const allowed = Object.fromEntries(Object.entries(clean).filter(([id]) => visible(id)));
-    const result = cache.sync(draftAttachments.verify(allowed));
     if (overlayDraftFiles) {
       for (const session of host.catalog.sessions.values()) {
         if (session.kind !== 'assistant' || session.archived) continue;
         const paths = overlayDraftFiles(session.id);
-        if (paths.length) clean[session.id] = [...(clean[session.id] ?? []), ...paths];
+        if (paths.length) {
+          clean[session.id] = [...(clean[session.id] ?? []), ...paths];
+          allowed[session.id] = [...(allowed[session.id] ?? []), ...paths];
+        }
       }
     }
     // A consumed/removed draft must not leave a reusable external-file authorization behind.
+    const result = cache.sync(draftAttachments.verify(allowed));
     draftAttachments.retain(clean);
+    for (const [id, paths] of Object.entries(result)) result[id] = paths.filter(path => drafts[id]?.includes(path));
     return result;
   });
   on('verifyDraftAttachments', (drafts: Record<string, unknown>) => {
