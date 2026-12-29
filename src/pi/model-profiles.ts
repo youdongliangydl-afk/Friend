@@ -638,6 +638,11 @@ export function createModelProfiles(options: Options) {
       previous?.baseUrl === url && previous.provider === provider ? previous.options : undefined;
     const requestedOptions = modelOptions(data);
     const settings = { ...previousOptions, ...requestedOptions };
+    // Electron preserves own undefined fields when the editor clears an override.
+    // Partial updates omit unchanged fields entirely.
+    for (const key of ['contextWindow', 'maxOutputTokens', 'timeoutMs', 'outputTokenField'] as const) {
+      if (Object.hasOwn(data, key) && data[key] === undefined) delete settings[key];
+    }
     // An explicitly empty headers object clears the previously saved extra headers.
     if (requestedOptions.headers && !Object.keys(requestedOptions.headers).length) delete settings.headers;
     if (modelApi(previousOptions ?? {}) !== modelApi(settings)) {

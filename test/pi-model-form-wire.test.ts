@@ -18,7 +18,7 @@ import { effortPreview } from '../src/pi/renderer/model-picker-options';
 import { editReasoning, switchReasoning, type ReasoningSelection } from '../src/pi/renderer/reasoning-levels';
 import { sessionMode, thinkingChoices } from '../src/pi/session-thinking';
 import { createPiSettings } from '../src/pi/settings';
-import type { ModelApi } from '../src/pi/shared';
+import { defaultContextWindow, defaultMaxOutputTokens, type ModelApi } from '../src/pi/shared';
 
 const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const localName = 'LocalOnlyLabel';
@@ -44,6 +44,7 @@ async function setup(t: TestContext) {
   const probe = randomUUID();
   const calls: {
     effort?: string; thinking?: object; flag?: boolean; authenticated: boolean; tagged: boolean; leakedName: boolean;
+    maxTokens?: number; maxCompletionTokens?: number;
   }[] = [];
   const server = createServer(async (req, res) => {
     let raw = '';
@@ -51,6 +52,7 @@ async function setup(t: TestContext) {
     const body = JSON.parse(raw);
     calls.push({
       effort: body.reasoning_effort, thinking: body.thinking, flag: body.enable_thinking,
+      maxTokens: body.max_tokens, maxCompletionTokens: body.max_completion_tokens,
       authenticated: req.headers.authorization === 'Bearer ' + apiKey,
       tagged: req.headers['x-probe'] === probe,
       leakedName: [raw, req.url, ...req.rawHeaders].some(field => field?.includes(localName)),
@@ -206,6 +208,53 @@ test('renaming a provider stays local and does not retarget a saved key, permiss
   assert.equal(reopened.get().profiles[0].providerName, profile.providerName);
   await reopened.act({ ...edit, providerName: '' });
   assert.equal(reopened.get().profiles[0].providerName, undefined);
+});
+
+test('editing can clear model overrides without erasing values omitted by partial updates', async t => {
+  const f = await setup(t);
+  const { settings, form, calls } = f;
+  const overrides = {
+    contextWindow: 65536, maxOutputTokens: 8192, timeoutMs: 60000, outputTokenField: 'max_completion_tokens' as const,
+  };
+  await settings.act({
+    ...form, ...overrides, thinkingMode: 'reasoning-effort', reasoningEffort: 'max', reasoningEffortLevels: ['low', 'max'],
+  });
+  const edit = {
+    type: 'model' as const, op: 'testAndSave' as const, profileId: settings.model().modelProfileId,
+    baseUrl: form.baseUrl, model: form.model,
+  };
+  const reset = {
+    contextWindow: undefined, maxOutputTokens: undefined, timeoutMs: undefined, outputTokenField: undefined,
+  };
+  const limits = () => {
+    const { contextWindow, maxOutputTokens, timeoutMs, outputTokenField } = settings.model();
+    return { contextWindow, maxOutputTokens, timeoutMs, outputTokenField };
+  };
+  await settings.act({ ...edit, providerName: 'rename only' });
+  assert.deepEqual(limits(), overrides);
+  await settings.act({ ...edit, ...reset, op: 'testDraft' });
+  assert.deepEqual(limits(), overrides, 'draft test must not change a saved profile');
+  await assert.rejects(settings.act({ ...edit, ...reset, model: 'rejected' }), /HTTP 401/);
+  assert.deepEqual(limits(), overrides, 'failed save must keep every existing override');
+  await settings.act({ ...edit, timeoutMs: undefined });
+  assert.deepEqual(limits(), { ...overrides, timeoutMs: undefined });
+  await settings.act({ ...edit, ...reset });
+  assert.deepEqual(limits(), reset);
+  const restored = await f.reopen();
+  const config = restored.model();
+  for (const key of Object.keys(overrides)) {
+    assert.ok(!Object.hasOwn(config, key), key);
+    assert.ok(!Object.hasOwn(restored.get().profiles[0], key), key);
+  }
+  assert.equal(nativeModel(config).model.contextWindow, defaultContextWindow);
+  assert.equal(nativeModel(config).model.maxTokens, defaultMaxOutputTokens);
+  assert.deepEqual(thinkingChoices(config), ['low', 'max']);
+  assert.deepEqual(calls.map(c => [c.maxTokens, c.maxCompletionTokens]), [
+    [undefined, 8192], [undefined, 8192], // connect, rename
+    [defaultMaxOutputTokens, undefined], [defaultMaxOutputTokens, undefined], // draft, rejected save
+    [undefined, 8192], [defaultMaxOutputTokens, undefined], // timeout only, clear all
+  ]);
+  assert.ok(calls.every(c => c.authenticated && c.tagged && c.effort === 'max'));
 });
 
 test('failed first connection and edits cannot install a model or overwrite a previously tested default', async t => {
