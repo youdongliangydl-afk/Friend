@@ -33,7 +33,7 @@ import { basename, dirname, join, isAbsolute, relative } from 'node:path';
 import { mkdirSync, mkdtempSync, realpathSync, lstatSync, statSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { PiHost, textError } from './host';
+import { PiHost, archivedProjectAvailable, textError } from './host';
 import { active, PiCatalog } from './catalog';
 import { assertTransferPair } from './work-transfer-policy';
 import { ExecutionUpgradeBlocked } from './durable-storage';
@@ -879,7 +879,10 @@ async function act(
       if (requestedWorkspace !== null && typeof requestedWorkspace !== 'string') throw Error('请重新选择项目文件夹。');
       if (a.retainSource !== undefined && a.retainSource !== true) throw Error('无效的项目移动请求。');
       const retainSource = a.retainSource === true;
-      const fromIdentity = directoryIdentity(from);
+      const restoreArchived = a.restoreArchived === true;
+      if (restoreArchived && (retainSource || !requestedWorkspace || !session.archived))
+        throw Error('请重新选择归档会话的恢复位置。');
+      const fromIdentity = restoreArchived ? undefined : directoryIdentity(from);
       let target: string | undefined;
       let temporary = false;
       let targetIdentity: DirectoryIdentity | undefined;
@@ -888,11 +891,13 @@ async function act(
       const validate = () => {
         const current = host.catalog.get(id);
         if (retainSource) assertTransferPair(current, requestedWorkspace, host.catalog.sessions.values(), root);
-        if (current.workspace !== from || !sameDirectory(from, fromIdentity))
+        if (restoreArchived && (current !== session || archivedProjectAvailable(from)))
+          throw Error('会话或原项目已变化，请重新核对恢复位置。');
+        if (current.workspace !== from || (fromIdentity && !sameDirectory(from, fromIdentity)))
           throw Error('会话项目已变化，请刷新后重试');
         if (
           current.kind !== 'chat' ||
-          current.archived ||
+          !!current.archived !== restoreArchived ||
           current.taskId ||
           current.takeover ||
           current.managed ||
@@ -956,6 +961,7 @@ async function act(
           workspace: destination,
           temporary,
           ...(retainSource && { retainSource: true as const }),
+          ...(restoreArchived && { restoreArchived: true as const }),
         }, validate);
         draftAttachments.forget(id);
         host.curation?.forget(id);
@@ -1698,10 +1704,10 @@ function register() {
     for (const path of chosen) projects.add(path);
     return chosen;
   });
-  on('pickHandoffProject', async () => {
+  on('pickHandoffProject', async (purpose?: 'restore') => {
     const result = await dialog.showOpenDialog(win!, {
       properties: ['openDirectory'],
-      title: '选择交接项目',
+      title: purpose === 'restore' ? '选择归档会话的恢复位置' : '选择交接项目',
       buttonLabel: '使用此项目',
     });
     if (result.canceled || !result.filePaths[0]) return undefined;
@@ -1759,6 +1765,16 @@ function register() {
   on('openStorageFolder', async () => {
     const error = await shell.openPath(root);
     if (error) throw Error('无法打开存储文件夹。');
+  });
+  on('archivedUnavailable', () => {
+    const missing: string[] = [];
+    const available = new Map<string, boolean>();
+    for (const s of desktopSnapshot(coordinator.snapshot(), canReadAssignment).sessions) {
+      if (!s.archived || s.kind !== 'chat' || s.taskId) continue;
+      if (!available.has(s.workspace)) available.set(s.workspace, archivedProjectAvailable(s.workspace));
+      if (!available.get(s.workspace)) missing.push(s.id);
+    }
+    return missing;
   });
   on('storageArchive', async (id: string) => {
     const state = coordinator.snapshot();

@@ -584,7 +584,7 @@ export type Action =
   | { type: 'handoff'; id: string; op: 'prepare'; focus?: string }
   | { type: 'handoff'; id: string; op: 'cancel' }
   | { type: 'handoff'; id: string; op: 'create'; text: string; revision: string; targetWorkspace?: string }
-  | { type: 'switchProject'; id: string; workspace: string | null; from: string; retainSource?: true }
+  | { type: 'switchProject'; id: string; workspace: string | null; from: string; retainSource?: true; restoreArchived?: true }
   | { type: 'assistant' }
   | { type: 'assistantPlugin'; id: string; kind: 'skill' | 'mcp'; name: string; enabled: boolean | null }
   | { type: 'edit'; id: string; messageId: string; text: string }
@@ -840,6 +840,7 @@ export interface Bridge {
   dismissSuggestions(id: string, reply: string): Promise<void>;
   storage(): Promise<StorageReport>;
   storageArchive(id: string): Promise<void>;
+  archivedUnavailable(): Promise<string[]>;
   openStorageFolder(): Promise<void>;
   revealDelivery(id: string, version: string): Promise<void>;
   openDelivery(id: string, version: string): Promise<void>;
@@ -897,7 +898,7 @@ export interface Bridge {
   ): Promise<{ url: string; finalUrl: string; title: string; text: string; truncated: boolean }>;
   pickFiles(sessionId?: string): Promise<string[]>;
   pickMatterProjects(): Promise<string[]>;
-  pickHandoffProject(): Promise<string | undefined>;
+  pickHandoffProject(purpose?: 'restore'): Promise<string | undefined>;
   matterPreview(matterId: string, index: number): Promise<{ name: string; text?: string; image?: string }>;
   loginItem(enabled?: boolean): Promise<'on' | 'off' | 'approval' | 'unsupported'>;
   systemSettings(section: 'login'): Promise<void>;
