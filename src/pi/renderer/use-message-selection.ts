@@ -13,7 +13,8 @@ export function messageSelection(body: HTMLElement | null) {
   const text = selection.toString();
   if (!text.trim()) return;
   const rect = selection.getRangeAt(0).getBoundingClientRect();
-  return { text, x: rect.left + rect.width / 2, y: rect.top >= 56 ? rect.top - 48 : rect.bottom + 5 };
+  const y = rect.top >= 56 ? rect.top - 48 : rect.bottom + 5;
+  return { text, x: rect.left + rect.width / 2, y: Math.max(5, Math.min(y, innerHeight - 50)) };
 }
 
 // A selection is ephemeral, scoped to one rendered message and never restored

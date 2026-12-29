@@ -43,3 +43,18 @@ test('an assistant workspace prefix must match the recorded worker and a deliver
   assert.equal(reportedFile(view, [task], 'another/note.md'), undefined);
   assert.equal(reportedFile(view, [task], 'worker/../note.md'), undefined);
 });
+
+test('a workspace move never gives a new line reference an old same-name snapshot', () => {
+  const path = 'src/demo.ts';
+  const view = {
+    session: { id: 'owner', kind: 'chat' },
+    messages: [
+      { id: 'old', role: 'tool', file: path, applied: true, priorWorkspace: true, at: 1, text: 'data' },
+      { id: 'past', role: 'assistant', priorWorkspace: true, at: 2, text: 'old answer' },
+      { id: 'current', role: 'assistant', at: 3, text: 'current answer' },
+    ],
+  } as View;
+  assert.equal(reportedFile(view, [], path, 'past'), undefined);
+  assert.equal(reportedFile(view, [], path, 'old')?.version, 'old');
+  assert.deepEqual(reportedFile(view, [], path, 'current'), {sessionId:'owner',path,version:undefined});
+});

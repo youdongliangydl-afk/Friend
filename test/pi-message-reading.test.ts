@@ -5,6 +5,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { codeTokenLines, highlightMarkdownCode } from '../src/renderer/markdown-code';
 import { codeLocation, lineTarget } from '../src/renderer/markdown-location';
 import { Markdown } from '../src/renderer/ui';
+import { matchSnippet, replySources } from '../src/pi/renderer/code-receipts';
+import type { Message } from '../src/pi/shared';
 
 function answer(text: string, canOpen = true) {
   return renderToStaticMarkup(createElement(Markdown, {
@@ -56,8 +58,6 @@ test('numbered code preserves highlighting, empty lines and literal newline type
   assert.equal(codeTokenLines([{ text: '\n'.repeat(2001) }]), undefined);
 });
 
-import { matchSnippet, replySources } from '../src/pi/renderer/code-receipts';
-import type { Message } from '../src/pi/shared';
 
 test('a unique applied snapshot supplies the range when the model omits a path, with no cross-turn guesses', () => {
   const snippet = 'function example() {\n  return 42;\n}\n';
