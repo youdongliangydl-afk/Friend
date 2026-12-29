@@ -22,6 +22,7 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
   const state = {
     screen: true, control: true, sensitive: true, protected: false, foreground: false, reads: 0,
     captures: 0, posts: 0, display: '0', field: '', muted: 0, route: true, changed: false,
+    onStatus: undefined as (() => void) | undefined,
     wrong: false, title: 'original-title', fields: ['', ''],
   };
   const verified: number[] = [];
@@ -37,6 +38,7 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
       ...(state.changed && { window:'replacement' }), bounds: { width: 400, height: 300 } };
     if (action === 'status') {
       assert.deepEqual(args, {});
+      state.onStatus?.();
       return { freefall: { revision:freefallRevision, native:true, ready:true },
         accessibility:true, inputPosting:state.control, inputMonitoring:true, screenCapture:state.screen };
     }
@@ -294,4 +296,30 @@ test('An explicit second application requires its own approval after a verified 
   await f.mac.settings({ownerId,action:'freefallStop',token:grant?.token});
   await assert.rejects(second);
   assert.equal(f.state.posts,1);
+});
+
+test('A stop while rechecking input permission prevents the dispatch, even with a late positive status',async t => {
+  const f = await fixture(t,{allowSensitive:true});
+  const token = await f.begin();
+  f.state.onStatus = () => {
+    f.state.onStatus = undefined;
+    assert.equal(f.mac.takeOverFreefall(ownerId,'我来接手'),true);
+  };
+  await assert.rejects(f.run('mac_input',digit));
+  assert.equal(f.mac.activity(ownerId)?.phase,'stopped');
+  assert.ok(!f.mac.activity(ownerId)?.uncertain);
+  await assert.rejects(f.mac.settings({ownerId,action:'freefallAllow',token}));
+  await assert.rejects(f.run('mac_input',digit));
+  assert.equal(f.state.posts,0);
+});
+
+test('Neither a matching request id nor a delegated caller may bypass the approved plan',async t => {
+  const f = await fixture(t,{allowSensitive:true});
+  await f.begin();
+  for (const delegated of [false,true])
+    await assert.rejects(f.mac.call(ownerId,'turn','mac_input',digit,new AbortController().signal,() => true,delegated));
+  assert.equal(f.state.posts,0);
+  await f.run('mac_input',digit);
+  await f.inspect();
+  assert.deepEqual(f.verified,[7]);
 });
