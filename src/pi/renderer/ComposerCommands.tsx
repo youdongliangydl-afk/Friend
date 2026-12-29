@@ -17,7 +17,7 @@ export type ComposerCommand = {
   execute: (text: string) => void;
 };
 
-const groups: ComposerCommand['group'][] = ['添加文件', '命令', '技能'];
+
 const help: Record<string, string> = {
   side: '在右侧独立追问',
   new: '开始空白对话',
@@ -36,12 +36,34 @@ export function slashCommandQuery(draft: string) {
   return /^\/[^\s/]*$/.test(draft) ? draft.slice(1).toLowerCase() : undefined;
 }
 
-export function matchCommands(commands: ComposerCommand[], query: string) {
-  return commands.filter((command) =>
-    [command.key, command.label, ...(command.aliases ?? [])].some((name) =>
-      name.toLowerCase().includes(query),
-    ),
-  );
+export const commandId = (command: ComposerCommand) => command.group + ':' + command.key;
+
+// The order on screen and the keyboard cursor share the very same list.
+// A skill and a command with identical names remain distinct.
+export function matchCommands(commands: ComposerCommand[], query: string, recent: readonly string[] = []) {
+  const rows = commands.filter(command =>
+    [command.key, command.label, ...(command.aliases ?? []), command.description ?? '', help[command.key] ?? '']
+      .some(name => name.toLowerCase().includes(query)));
+  const skills = rows.filter(command => command.group === '技能');
+  const tools = rows.filter(command => command.group !== '技能');
+  const mixed: ComposerCommand[] = [];
+  for (let i = 0; i < Math.max(skills.length, tools.length); i++) {
+    if (tools[i]) mixed.push(tools[i]);
+    if (skills[i]) mixed.push(skills[i]);
+  }
+  const rank = (row: ComposerCommand) => {
+    const index = recent.indexOf(commandId(row));
+    return index < 0 ? recent.length : index;
+  };
+  return mixed.sort((a,b) => rank(a) - rank(b));
+}
+
+export function stagedCommand(draft: string, selected: string | undefined, commands: ComposerCommand[]) {
+  if (!selected) return;
+  const command = commands.find(command => commandId(command) === selected);
+  if (!command || command.group === '技能') return;
+  const token = '/' + command.key + ' ';
+  if (draft.startsWith(token)) return { command, rest: draft.slice(token.length) };
 }
 
 export function commandMenuBounds(
@@ -92,8 +114,9 @@ function MenuFrame({ slash, label, children }: { slash?: boolean; label: string;
     if (!menu.current) return;
     const element = menu.current;
     function fitMenu() {
-      const input = element.parentElement?.getBoundingClientRect();
-      const chat = element.closest('.pi-chat-area')?.getBoundingClientRect();
+      const expanded = element.closest('.pi-composer[data-expanded]');
+      const input = (slash && expanded ? expanded.querySelector('.pi-composer-bar') : element.parentElement)?.getBoundingClientRect();
+      const chat = expanded?.getBoundingClientRect() ?? element.closest('.pi-chat-area')?.getBoundingClientRect();
       if (!input) return;
       const bounds = commandMenuBounds(input, chat, innerWidth, innerHeight);
       element.dataset.side = bounds.side;
@@ -144,6 +167,7 @@ export function ComposerCommands({
   skillQuery,
   onSkillQuery,
   runOptions,
+  hasRecent,
 }: {
   commands: ComposerCommand[];
   slash?: boolean;
@@ -152,6 +176,7 @@ export function ComposerCommands({
   skillQuery?: string;
   onSkillQuery?: (query: string) => void;
   runOptions?: ReactNode;
+  hasRecent?: boolean;
 }) {
   const active = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -159,7 +184,7 @@ export function ComposerCommands({
   }, [slash, selected?.key, selected?.group]);
   const row = (command: ComposerCommand) => (
     <button
-      key={command.key}
+      key={commandId(command)}
       ref={selected === command ? active : undefined}
       type="button"
       role={slash ? 'option' : undefined}
@@ -171,61 +196,49 @@ export function ComposerCommands({
       onMouseDown={event => event.preventDefault()}
       onClick={() => onSelect(command)}
     >
-      <Icon name={command.icon} size={16} />
+      <Icon name={command.icon} size={!slash && command.group === '添加文件' ? 20 : 16} />
       <span>
         {command.label}
-        {slash && command.key === 'reload-instructions' && command.description && (
-          <span aria-hidden="true" className="pi-command-note">{command.description}</span>
-        )}
-        {slash && command.key !== 'reload-instructions' && command.group === '命令' && help[command.key] && (
-          <span aria-hidden="true" className="pi-command-note">{help[command.key]}</span>
+        {slash && (command.description || (command.group !== '技能' && help[command.key])) && (
+          <span aria-hidden="true" className="pi-command-note">{command.description ?? help[command.key]}</span>
         )}
       </span>
-      {command.checked ? <Icon name="check" size={14} /> : <small aria-hidden="true">/{command.key}</small>}
+      {!slash && command.checked ? <Icon name="check" size={14} /> :
+        <small>{command.group === '技能' ? '技能' : '/' + command.key}</small>}
     </button>
   );
-  const commandItems = commands.filter(item => item.group === '命令' && !item.slashOnly);
-  const modes = commandItems.filter(item => ['plan', 'goal'].includes(item.key));
-  const common = commandItems.filter(item => ['side', 'new', 'compact', 'delegate'].includes(item.key));
-  const rest = commandItems.filter(item => !common.includes(item) && !modes.includes(item)
-    && !['normal', 'mcp', 'agents'].includes(item.key));
+  if (slash) return (
+    <MenuFrame slash label="命令选择">
+      <div className="pi-picker-title">{hasRecent ? '最近使用与其他命令' : '命令与技能'}</div>
+      {commands.map(row)}
+      {!commands.length && <span className="pi-picker-empty">没有匹配项，换个关键词试试</span>}
+      <div className="pi-command-help">↑ ↓ 选择　回车填入　Esc 关闭</div>
+    </MenuFrame>
+  );
+  const files = commands.filter(c => c.group === '添加文件');
+  const common = commands.filter(c => c.group === '命令' && !c.slashOnly &&
+    !['normal', 'mcp', 'agents'].includes(c.key));
+  const ways = common.filter(c => ['plan', 'side', 'personal-goal'].includes(c.key));
+  const list = [...common.filter(c => !ways.includes(c)), ...commands.filter(c => c.group === '技能')];
+  const filtered = matchCommands(list, skillQuery?.trim().toLowerCase() ?? '');
   return (
-    <MenuFrame slash={slash} label={slash ? '命令选择' : '添加附件与工作模式'}>
-      {groups.map(group => {
-        const items = commands.filter(command => command.group === group);
-        if (!items.length) return null;
-        if (!slash && group === '命令') return (
-          <div key={group} className="pi-command-sections">
-            {runOptions}
-            {modes.length > 0 && <>
-              <div className="pi-picker-title">工作方式</div>
-              <div className="pi-menu-pair">{modes.map(row)}</div>
-            </>}
-            {(common.length > 0 || rest.length > 0) && <div className="pi-picker-title">常用命令</div>}
-            {[...common, ...rest].map(row)}
-          </div>
-        );
-        return (
-          <div key={group} role={slash ? 'group' : undefined} aria-label={group}>
-            <div className="pi-picker-title">{group}</div>
-            {group === '技能' && !slash && (
-              <input
-                className="pi-skill-filter"
-                value={skillQuery}
-                type="search"
-                placeholder="搜索已安装的技能"
-                aria-label="搜索已安装的技能"
-                onChange={event => onSkillQuery?.(event.target.value)}
-              />
-            )}
-            {group === '添加文件' && !slash
-              ? <div className="pi-menu-pair">{items.map(row)}</div>
-              : items.filter(command => group !== '技能' || slash ||
-                  matchCommands([command], skillQuery?.trim().toLowerCase() ?? '').length).map(row)}
-          </div>
-        );
-      })}
-      {!commands.length && <span className="pi-picker-empty">没有匹配的命令</span>}
+    <MenuFrame label="添加附件与工作模式">
+      <div className="pi-command-files" role="group" aria-label="文件与引用">{files.map(row)}</div>
+      {ways.length > 0 && <div className="pi-command-ways">
+        <span>工作方式</span>
+        {ways.map(row)}
+      </div>}
+      {runOptions}
+      {!!list.length && <>
+        <div className="pi-picker-title">命令与技能</div>
+        {list.some(c => c.group === '技能') && (
+          <input className="pi-skill-filter" type="search" value={skillQuery ?? ''}
+            placeholder="搜索命令与技能" aria-label="搜索命令与技能"
+            onChange={event => onSkillQuery?.(event.target.value)} />
+        )}
+        {filtered.map(row)}
+        {!filtered.length && <span className="pi-picker-empty">没有匹配项，换个关键词试试</span>}
+      </>}
     </MenuFrame>
   );
 }

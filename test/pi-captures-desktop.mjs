@@ -1,4 +1,4 @@
-// Real window-region capture, dropped pixels and Pi requests, no screen permission or system clipboard required.
+// Pasted pixels and Pi requests, no screen permission or system clipboard required.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
@@ -24,7 +24,6 @@ const step = (title) => {
 };
 const b = (name) => page.getByRole('button', { name, exact: true });
 const box = () => page.getByRole('textbox', { name: '输入消息', exact: true });
-const menu = () => page.getByRole('menuitem', { name: '截取窗口区域' });
 const stat = () => page.evaluate(() => window.friendPi.captureInfo());
 const clip = () => page.locator('.pi-draft-thumb img');
 async function launch() {
@@ -63,40 +62,18 @@ async function pasteImage() {
 try {
   await launch();
   await box().fill('本周读书会的签到时间需要调整，请按图片里的内容整理。');
-  await b('截图').click();
-  await menu().waitFor();
-  await shot('01-entry');
-  await menu().click();
-  await page.locator('dialog.pi-region[open]').waitFor();
-  await page.keyboard.press('Escape');
-  await page.locator('.pi-region').waitFor({ state: 'detached' });
-  assert.equal((await stat()).count, 0);
-  await b('设置').click();
-  await page.getByRole('switch', { name: '将截图复制到剪贴板' }).click();
-  await eventually(async () => (await stat()).copy, '截图偏好未保存');
-  await b('返回会话').click();
-  await b('截图').click();
-  await menu().click();
-  await page.locator('dialog.pi-region[open]').waitFor();
-  const bounds = await box().boundingBox();
-  const x = Math.round(bounds.x) - 8,
-    y = Math.round(bounds.y) - 8;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + 410, y + 105, { steps: 12 });
-  await shot('02-selection');
-  await page.mouse.up();
+  assert.equal(await b('截图').count(), 0);
+  assert.equal(await page.evaluate(() => 'captureRegion' in window.friendPi), false);
+  await pasteImage();
   await clip().first().waitFor();
   const path = await page.locator('.pi-draft-chip').first().getAttribute('title');
   assert.ok(path.startsWith(join(client.data, 'captures') + '/'));
-  const shape = await app.evaluate(() => globalThis.capturedShape);
-  assert.ok(shape.width >= 410 && shape.height >= 105);
-  proof.actualPixels = shape;
   await page.locator('.pi-draft-thumb').click();
   await page.getByRole('dialog', { name: '待发送图片' }).waitFor();
   await shot('03-preview');
   await b('关闭图片预览').click();
-  step('窗口区域框选、取消、预览与剪贴板写入参数');
+  assert.equal(await app.evaluate(() => globalThis.capturedShape), undefined);
+  step('没有截图入口，粘贴图片可预览且不改剪贴板');
   await pasteImage();
   await clip().nth(1).waitFor();
   assert.match(await box().inputValue(), /^本周读书会/);
@@ -106,7 +83,6 @@ try {
   await launch();
   await clip().nth(1).waitFor();
   assert.match(await box().inputValue(), /^本周读书会/);
-  assert.equal((await stat()).copy, true);
   await pasteImage();
   await clip().nth(2).waitFor();
   await page.locator('.pi-chip-close').last().click();
@@ -115,18 +91,18 @@ try {
     '未使用的图片应可以清理',
   );
   await b('设置').click();
-  await b('清理截图缓存').click();
+  await b('清理图片缓存').click();
   await shot('05-clean');
   await b('取消').click();
   assert.equal((await stat()).count, 3);
-  await b('清理截图缓存').click();
+  await b('清理图片缓存').click();
   await b('确认清理').click();
   await eventually(async () => (await stat()).count === 2, '清理未生效');
   assert.ok(existsSync(path));
-  await b('打开截图文件夹').click();
+  await b('打开图片缓存文件夹').click();
   await eventually(
     async () => (await app.evaluate(() => globalThis.captureFolder)) === join(client.data, 'captures'),
-    '打开的不是截图缓存目录',
+    '打开的不是图片缓存目录',
   );
   await b('返回会话').click();
   step('粘贴保留文字、重启恢复、移除、清理确认与跳过草稿');

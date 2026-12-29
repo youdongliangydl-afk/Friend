@@ -5,7 +5,6 @@ import {
   type EnterChord,
 } from '../src/pi/composer-keys';
 import { desktopPatch, desktopPrefs, sendShortcut } from '../src/pi/preferences';
-import { afterSelection, captureArea, withCapture } from '../src/pi/renderer/composer-capture';
 
 const enter = {
   key: 'Enter', keyCode: 13, altKey: false, shiftKey: false, ctrlKey: false, metaKey: false,
@@ -53,30 +52,7 @@ test('legacy input preferences are inherited, invalid and ambiguous custom profi
     assert.throws(() => desktopPatch({ composerKeys: custom }));
 });
 
-test('retaking a screenshot replaces only the intended live draft item, even after reordering', () => {
-  const files = ['original.png', 'notes.md'];
-  assert.deepEqual(withCapture(files, 'new.png', 'original.png'), ['new.png', 'notes.md']);
-  assert.deepEqual(withCapture([...files].reverse(), 'new.png', 'original.png'), ['notes.md', 'new.png']);
-  assert.equal(withCapture(files, 'new.png', 'already-removed.png'), files);
-  assert.deepEqual(withCapture(files, 'new.png'), ['original.png', 'notes.md', 'new.png']);
-  assert.deepEqual(files, ['original.png', 'notes.md']);
-});
-
-test('window screenshot normalizes either drag direction and waits for a clean paint before requesting pixels', async () => {
-  const a = { x: 309, y: 418 }, b = { x: 57, y: 112 };
-  assert.deepEqual(captureArea(a, b), { x: 57, y: 112, width: 252, height: 306 });
-  assert.deepEqual(captureArea(a, b), captureArea(b, a));
-  let frames = 0;
-  const calls: string[] = [];
-  const paint = async () => { frames++; };
-  const capture = async () => { calls.push('capture'); return 'result.png'; };
-  assert.equal(await afterSelection(paint, () => frames === 2, capture), 'result.png');
-  await assert.rejects(afterSelection(paint, () => false, capture), /重新截取/);
-  assert.deepEqual(calls, ['capture']);
-  await assert.rejects(afterSelection(paint, () => true, async () => { throw Error('read failed'); }), /read failed/);
-});
-
-test('retake survives a session switch or restart only for verified screenshot cache entries', async t => {
+test('legacy screenshot labels survive a session switch or restart only for verified screenshot cache entries', async t => {
   const { CaptureCache } = await import('../src/pi/capture-cache');
   const { restoredCaptureSource } = await import('../src/pi/renderer/composer-capture');
   const { mkdtempSync, realpathSync, rmSync } = await import('node:fs');

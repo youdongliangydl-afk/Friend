@@ -15,7 +15,7 @@ const css = registerHooks({
   },
 });
 const { Composer } = await import('../src/pi/renderer/Composer');
-const { ComposerCommands, ComposerOptions, commandMenuBounds, matchCommands, menuKeyIndex } = await import('../src/pi/renderer/ComposerCommands');
+const { ComposerCommands, ComposerOptions, commandMenuBounds, matchCommands, menuKeyIndex, commandId, stagedCommand } = await import('../src/pi/renderer/ComposerCommands');
 const { ComposerKeySettings } = await import('../src/pi/renderer/ComposerKeySettings');
 const { DraftChip } = await import('../src/pi/renderer/Capture');
 css.deregister();
@@ -50,18 +50,18 @@ function compose(patch: Partial<View['session']>, draft = '', attachments: strin
   }));
 }
 
-test('one ordinary toolbar keeps model, capture, voice and primary action in the same order across states', () => {
+test('one ordinary toolbar keeps model, voice and primary action in the same order across states', () => {
   for (const status of ['idle', 'running'] as const) for (const draft of ['', '补充说明']) {
     const html = compose({ status }, draft);
     const one = (pattern: RegExp) => assert.equal(html.match(pattern)?.length, 1, String(pattern));
-    one(/aria-label="截图"/g);
-    one(/aria-label="选择截图范围"/g);
+    assert.doesNotMatch(html, /aria-label="截图"|选择截图范围/);
     one(/wf-voice-start/g);
     one(/pi-model-button/g);
     one(/pi-(?:stop|send)-button/g);
     const primary = status === 'running' && !draft ? 'pi-stop-button' : 'pi-send-button';
     assert.match(html, new RegExp(primary));
-    const positions = ['pi-permission-button', 'pi-model-button', 'aria-label="截图"', 'wf-voice-start', primary]
+    assert.doesNotMatch(html, /pi-permission-button/);
+    const positions = ['添加附件与工作模式', 'pi-model-button', 'wf-voice-start', primary]
       .map(label => html.indexOf(label));
     assert.ok(positions[0] > 0);
     assert.deepEqual([...positions].sort((a,b) => a-b), positions);
@@ -89,12 +89,11 @@ test('the add menu pairs files and modes, then lists every available command wit
     slashOnly: key === 'delegate-options' || key === 'new-project',
   }));
   const html = renderToStaticMarkup(h(ComposerCommands, { commands, onSelect: noop }));
-  assert.equal(html.match(/pi-menu-pair/g)?.length, 2);
-  assert.match(html, /工作方式.*常用命令/);
+  assert.match(html, /pi-command-files.*pi-command-ways.*工作方式.*命令与技能/);
   assert.doesNotMatch(html, /normal|agents|mcp|<details|<summary|更多命令|当前项目|重开后只读汇总|delegate-options|new-project/);
-  assert.deepEqual([...html.matchAll(/<small aria-hidden="true">\/([^<]+)/g)].map(match => match[1]), [
-    'file', 'project', 'plan', 'goal', 'side', 'new', 'compact', 'delegate',
-    'reload-instructions', 'export', 'handoff', 'fork',
+  assert.deepEqual([...html.matchAll(/<small>\/([^<]+)/g)].map(match => match[1]), [
+    'file', 'project', 'plan', 'side', 'goal', 'new', 'compact',
+    'reload-instructions', 'export', 'handoff', 'fork', 'delegate',
   ]);
   for (const query of ['plan', 'delegate-options', 'new-project']) {
     const results = matchCommands(commands, query);
@@ -147,10 +146,12 @@ test('settings present editable send, reverse and newline commands with a choice
   assert.match(html, /恢复输入快捷键/);
 });
 
-test('only an actual screenshot source offers retake, never a filename lookalike', () => {
+test('legacy pictures can be removed but never retaken', () => {
   const props = { id: 's', path: '截图-2026-01-05-bcdfe001.png', onRemove: noop };
   assert.doesNotMatch(renderToStaticMarkup(h(DraftChip, props)), /重新截取/);
-  assert.match(renderToStaticMarkup(h(DraftChip, { ...props, source: 'app', retake: noop })), /窗口截图.*重新截取/);
+  const legacy = renderToStaticMarkup(h(DraftChip, { ...props, source: 'app' }));
+  assert.match(legacy, /窗口截图.*移除/);
+  assert.doesNotMatch(legacy, /重新截取/);
 });
 
 test('restoring a connection keeps the draft visible without a manual step or an error', () => {
@@ -162,4 +163,22 @@ test('restoring a connection keeps the draft visible without a manual step or an
   assert.match(pending, /保留草稿/);
   assert.match(pending, /class="pi-send-button"[^>]*disabled/);
   assert.doesNotMatch(pending, /解锁|连接不可用|连接失败/);
+});
+
+test('slash completion mixes skills, orders recently used identities and stages without executing', () => {
+  let calls = 0;
+  const rows: ComposerCommand[] = [
+    { key: 'plan', group: '命令', label: '规划', icon: 'plan', execute: () => calls++ },
+    { key: 'side', group: '命令', label: '侧边对话', icon: 'sidebar', execute: () => calls++ },
+    { key: 'plan', group: '技能', label: 'plan', icon: 'skills', execute: () => calls++ },
+  ];
+  const [plan, side, skill] = rows;
+  assert.deepEqual(matchCommands(rows, ''), [plan, skill, side]);
+  assert.deepEqual(matchCommands(rows, 'plan', [commandId(skill)]), [skill, plan]);
+  assert.deepEqual(matchCommands(rows, '侧边'), [side]);
+  assert.deepEqual(stagedCommand('/plan 做一页提纲', commandId(plan), rows), {command: plan, rest: '做一页提纲'});
+  assert.equal(stagedCommand('/plan ', commandId(skill), rows), undefined);
+  assert.equal(stagedCommand('/plan ', undefined, rows), undefined);
+  assert.equal(stagedCommand('/side ', commandId(plan), rows), undefined);
+  assert.equal(calls, 0);
 });

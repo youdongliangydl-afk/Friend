@@ -100,7 +100,7 @@ export const searchableFields: SearchResult[] = [
     label: '存储详情',
     terms: '占用 缓存 我的文件 对话记录 查看对话 归档 文件夹 磁盘 重新统计',
   },
-  { section: '通用', label: '截图', terms: '截屏 粘贴图片 截图缓存 清理 复制到剪贴板' },
+  { section: '通用', label: '图片缓存', terms: '粘贴图片 历史截图 缓存 清理' },
   { section: '助理工具', label: '插件', terms: '个人助理 助理插件 添加技能 添加 MCP' },
   ...macSettings,
   { section: '浏览器', label: '允许应用操作内置浏览器', terms: 'Agent 访问网页 权限' },
