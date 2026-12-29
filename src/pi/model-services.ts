@@ -55,11 +55,12 @@ for (const service of services) {
 
 export function serviceCompany(provider?: string, baseUrl?: string): ServiceCompany | undefined {
   if (baseUrl) {
-    const host = URL.parse(baseUrl)?.hostname.toLowerCase().replace(/\.$/,'');
+    const endpoint = URL.parse(baseUrl);
+    if (!endpoint || endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.port) return;
+    const host = endpoint.hostname.toLowerCase();
     if (!host) return;
     if (/^ark\.[a-z0-9-]+\.volces\.com$/.test(host)) return 'ark';
-    const known = operators.get(host);
-    if (known) return known;
+    return operators.get(host);
   }
   return aliases.get(provider?.trim().toLowerCase() ?? '');
 }
@@ -77,4 +78,13 @@ export function occupiedAccount(bindings: readonly AccountBinding[], company: st
   const accounts = new Set(bindings.filter(b=>b.company===company).map(b=>b.accountId));
   if (accounts.size>1 || accounts.has('')) throw Error('该服务存在冲突的账号绑定，请重新连接。');
   return accounts.values().next().value;
+}
+
+// The company slot does not grant access to each of its endpoints. Reuse
+// requires the exact operator, account generation, route and protocol.
+export interface AccountRoute extends AccountBinding { baseUrl: string; api: ModelApi; provider: string }
+export function sameAccountRoute(a: AccountRoute, b: AccountRoute) {
+  return !!a.accountId && a.accountId===b.accountId && a.company===b.company &&
+    a.company===companyKey(a.provider,a.baseUrl) && a.provider===b.provider &&
+    a.api===b.api && a.baseUrl===b.baseUrl;
 }
