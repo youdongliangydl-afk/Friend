@@ -218,9 +218,9 @@ export function readWorkspaceDocument(ws: WorkspaceFiles, path: string): Documen
   const kind = documentPreviewKind(canonicalPath);
   if (!kind || kind !== requestedKind) throw new Error('仅支持预览工作区内的 PDF、DOCX、XLSX、PPTX 文档。');
 
-  let bytes: Buffer;
+  let bytes: Buffer, hash: string;
   try {
-    bytes = ws.readPreviewSnapshot(canonicalPath, MAX_DOCUMENT_PREVIEW_BYTES).bytes;
+    ({ bytes, hash } = ws.readPreviewSnapshot(canonicalPath, MAX_DOCUMENT_PREVIEW_BYTES));
   } catch (error) {
     throw new Error(errorMessage(error, '无法安全读取这份文档。'));
   }
@@ -251,6 +251,7 @@ export function readWorkspaceDocument(ws: WorkspaceFiles, path: string): Documen
 
   const clipped = truncateSections(sections, MAX_DOCUMENT_PREVIEW_CHARS);
   return {
+    ...(kind === 'pdf' && { hash }),
     path: canonicalPath,
     name: basename(canonicalPath),
     kind,

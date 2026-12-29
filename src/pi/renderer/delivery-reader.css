@@ -1,3 +1,4 @@
+@import './pdf-reader.css';
 @import "./results-table.css";
 @import './delivery-file-preview.css';
 /* Keep the chat, source locations and an explicit revision tied to the same paper. */

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { WorkPdfDialog } from './PdfReader';
 import { ResultsTable } from './ResultsTable';
 import { Icon } from '../../renderer/Icons';
 import type { DocumentBlock, DocumentPreviewResult } from '../shared';
@@ -90,11 +91,13 @@ export function DocumentPreview({
   const [section, setSection] = useState(0);
   const [query, setQuery] = useState('');
   const [jumpedFor, setJumpedFor] = useState('');
+  const [openPdf, setOpenPdf] = useState(false);
   const [actionError, setActionError] = useState('');
 
   useEffect(() => {
     let live = true;
     setLoading(true);
+    setOpenPdf(false);
     setError('');
     setActionError('');
     setResult(undefined);
@@ -167,6 +170,11 @@ export function DocumentPreview({
       <div className="file-reading-tools dp-tools">
         {location}
         <span className="dp-tools-spacer" />
+        {/\.pdf$/iu.test(path) && !loading && <button type="button" onClick={() => setOpenPdf(true)}>
+          <Icon name="eye" size={16} /> 阅读原页
+        </button>}
+        {openPdf && <WorkPdfDialog key={path} sessionId={sessionId} path={path} hash={result?.hash}
+          initial={section > 0 ? section + 1 : undefined} close={() => setOpenPdf(false)} />}
         {result && (
           <input
             className="dp-search"

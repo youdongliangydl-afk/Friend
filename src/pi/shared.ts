@@ -727,7 +727,12 @@ export interface DocumentSection {
   title: string;
   blocks: DocumentBlock[];
 }
+export type WorkPdfRequest = { path: string; version?: string; page: number; hash?: string; thumbnails?: boolean };
+export type WorkPdfPage = {
+  page: number; pageCount: number; data: string; hash: string; thumbnails?: Record<number, string>;
+};
 export interface DocumentPreviewResult {
+  hash?: string;
   path: string;
   name: string;
   kind: DocumentPreviewKind;
@@ -790,7 +795,7 @@ export interface Bridge {
   assistantWork<R extends import('./assistant-work-access').AssistantWorkRequest>(
     request: R,
   ): Promise<import('./assistant-work-access').AssistantWorkResultMap[R['op']]>;
-  deliveryView(input: import('./delivery-view-contract').DeliveryRef & {preview?:{version:string;page:number}; summaryOnly?: boolean}): Promise<import('./delivery-view-contract').DeliveryView>;
+  deliveryView(input: import('./delivery-view-contract').DeliveryRef & {preview?:{version:string;page:number;thumbnails?: boolean}; summaryOnly?: boolean}): Promise<import('./delivery-view-contract').DeliveryView>;
   reworkDelivery(input: import('./delivery-view-contract').DeliveryReworkInput): Promise<void>;
   waitResult(input: import('./wait-view').WaitResultInput): Promise<import('./wait-view').WaitPeek>;
   restoreDraft(id: string, request: DraftRestoreRequest, link?: import('./personal-board-contract').WorkExecutionLink): Promise<DraftSnapshot>;
@@ -904,6 +909,7 @@ export interface Bridge {
   filePath(file: File, sessionId?: string): string;
   list(id: string, dir?: string): Promise<string[]>;
   read(id: string, path: string): Promise<FileResult>;
+  workPdfPage(id: string, request: WorkPdfRequest): Promise<WorkPdfPage>;
   documentPreview(id: string, path: string): Promise<DocumentPreviewResult>;
   open(id: string, path: string): Promise<void>;
 }

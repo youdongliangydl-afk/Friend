@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { FileSpot } from './ProjectMatches';
+import { WorkPdfDialog } from './PdfReader';
 import { ResultsTable } from './ResultsTable';
 import { sourceRows } from '../delivery-source-rows';
 import { Markdown } from '../../renderer/ui';
@@ -123,6 +124,13 @@ export function FilePreview({
       tell('复制失败，请手动选择');
     }
   }
+  const [openPdf, setOpenPdf] = useState(false);
+  if (version && /\.pdf$/iu.test(path)) return <div className="file-reading-tools">
+    {location}
+    <button type="button" onClick={() => setOpenPdf(true)}><Icon name="eye" size={16} /> 阅读这版 PDF</button>
+    {treeButton}
+    {openPdf && <WorkPdfDialog sessionId={sessionId} path={path} version={version} close={() => setOpenPdf(false)} />}
+  </div>;
   return (
     <>
       <div className="file-reading-tools">

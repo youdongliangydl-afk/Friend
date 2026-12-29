@@ -114,6 +114,7 @@ import './ordinary-shell.css';
 import './assistant-shell.css';
 import '../../renderer/markdown-code.css';
 import './friend-brand.css';
+import { useWorkPdf } from './PdfReader';
 import { DeliveryReader, DeliveryBodies, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
 import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
@@ -719,6 +720,8 @@ function App() {
   const [capSession, setCapSession] = useState<string>();
   const [traceSession, setTraceSession] = useState<{id: string; messageId?: string}>();
   const [views, setViews] = useState<Record<string, View>>({});
+  const [workPdf, openWorkPdf] = useWorkPdf(mode === 'work' ? selectedId : undefined,
+    selectedId ? views[selectedId]?.session.workspace : undefined);
   // A cached conversation is enough to start reading chat history. Waits require a current lookup.
   const [waitOwner, setWaitOwner] = useState<string>();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -3209,6 +3212,7 @@ function App() {
               openPersonalFile(task, exact, messageId && reports?.has(messageId) ? messageId : undefined);
               return;
             }
+            if (workStudio && !side && openWorkPdf(file.sessionId, file.path, file.version)) return;
             if (file.sessionId !== id) void refreshView(file.sessionId);
             openFile(file.sessionId, file.path, file.version);
           }}
@@ -3259,6 +3263,7 @@ function App() {
         )}
         </SideChatHistory>
         </DeliveryReader>}
+        {workStudio && !side && workPdf}
         {empty && !traceOpen && (
           <div className="pi-start-welcome">
             <FriendMark size={36} />

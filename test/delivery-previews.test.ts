@@ -237,6 +237,11 @@ if (executablePath) test('Personal opens and resumes the real page, Work reads b
   await snap('cards');
   await page.locator('[data-file-path="products.pdf"]').click();
   await paper(1).waitFor();
+  assert.equal(await page.locator('dialog:modal [aria-label="PDF 缩略图"] img').count(), 2);
+  await button('转到第 2 页').click();
+  await paper(2).waitFor();
+  await page.keyboard.press('ArrowLeft');
+  await paper(1).waitFor();
   await button('下一页').click();
   await paper(2).waitFor();
   await paper(2).evaluate(e => (e as HTMLImageElement).decode());
