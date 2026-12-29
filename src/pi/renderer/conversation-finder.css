@@ -2,12 +2,12 @@
   flex: none;
   position: relative;
   align-self: center;
-  width: min(860px, calc(100% - clamp(24px, 4.6vw, 68px)));
-  margin: 10px auto 6px;
+  width: calc(100% - clamp(24px, 4.6vw, 44px));
+  margin: 4px auto 12px;
   container: conversation-find / inline-size;
   border: 1px solid var(--pi-line);
   border-radius: 10px;
-  background: var(--pi-paper);
+  background: var(--pi-surface);
   color: var(--pi-secondary);
   z-index: 5;
   -webkit-app-region: no-drag;
@@ -185,10 +185,13 @@
   border-radius: 2px;
 }
 ::highlight(pi-finder-matches) {
-  background: #c9e4ff;
-  color: #152738;
+  background: #ffe9b6;
+  color: #66431c;
 }
-::highlight(pi-finder-current),
+::highlight(pi-finder-current) {
+  background: #ffc35b;
+  color: #402f0a;
+}
 ::highlight(pi-project-current) {
   background: #187ddc;
   color: #fff;
@@ -281,6 +284,7 @@
   color: var(--pi-secondary);
 }
 .pi-finder-controls .pi-finder-navigation select {
+  background: var(--pi-surface);
   padding: 2px;
   border: none;
   max-width: 102px;
