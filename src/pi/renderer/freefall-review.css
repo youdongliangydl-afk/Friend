@@ -1,3 +1,4 @@
+@import './desktop-scope.css';
 /* The message is the sole approval surface. The dock, focus bar and
    call status can take the user back or stop an operation. */
 .ff-session, .ff-call-request, .ff-call-privacy, .ff-recheck,
@@ -175,3 +176,10 @@
   .ff-reminder { gap:4px; padding:8px 12px; }
   .pa-freefall[data-phase=confirm] { gap:10px; padding:13px 16px; }
 }
+
+.ff-session time { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pa-freefall .ff-perception { display:grid; gap:8px; }
+.ff-perception > .ff-state {
+  position:sticky; top:0; z-index:1; background:var(--pi-card,var(--pi-paper));
+}
+.ff-perception .ff-state strong { flex:1; min-width:0; }

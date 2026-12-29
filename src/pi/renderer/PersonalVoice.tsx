@@ -277,7 +277,7 @@ function PersonalPrompt({call,prompt}:{call:CallModel;prompt?:Prompt}) {
       <button type="button" onClick={()=>withoutReference(!omit)}>{omit?'恢复引用':'不带引用'}</button>
     </div>}
     {keep && <div className="pv-preflight">{keep}留在输入框，不随通话发送。</div>}
-    <p>在本机转写。说完一句，文字{reference&&!omit?'会连同'+(reference.file?'这版文件':'事项')+'的引用':''}发给 {model}，回复会读出。<br/>挂断或锁屏后停止收音，原工作继续。</p>
+    <p>在本机转写。说完一句，文字{reference&&!omit?'会连同'+(reference.file?'这版文件':'事项')+'的引用':''}发给 {model}，回复会读出。<br/>操作电脑需单独授权。挂断后停止收音和前台操作，后台工作继续。</p>
   </VoicePrompt>;
 }
 
@@ -311,7 +311,7 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
       {!busy&&(muted?<button type="button" className="pv-resume" onClick={()=>void call.call('resume')}>恢复通话</button>:
         <button type="button" className="pv-icon" aria-label="静音" title="静音并停止收音" onClick={()=>void call.call('mute')}><Glyph icon="mic"/>{big&&"静音"}</button>)}
       <button type="button" className="pv-icon" aria-label={big?'收起专注':'专注模式'} title={big?'收起专注':'专注模式'} onClick={()=>call.setFocus(!big)}><Glyph icon={big?'compact':'expand'}/>{big&&'收起'}</button>
-      <button type="button" aria-label="结束通话" title="结束通话，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/>{big&&"挂断"}</button>
+      <button type="button" aria-label="结束通话" title="结束通话并停止前台操作，后台工作继续" className="pv-icon pv-end" onClick={()=>void call.call('finish')}><Glyph icon="hang"/>{big&&"挂断"}</button>
     </div>
   );
   return <section className={'pv-bar'+(big?' pv-focus':'')+(floating?' pv-float':'')} data-voice={state.mode} data-call-error={!!error || undefined} aria-label="持续语音">
