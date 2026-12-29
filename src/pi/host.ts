@@ -332,6 +332,7 @@ export class PiHost {
   readonly draftMaterials: DurableMaterials;
   // Desktop rechecks native selections after bounded extraction, before retaining any bytes.
   selectionCurrent?: (sid: string, path: string) => boolean;
+  preservePastes?: (s: StoredSession) => (() => void) | undefined;
   modelTurn?: ModelTurn;
   companionAllows?: (session: StoredSession, profileId: string | undefined, classes: DataClass[]) => boolean;
   conversationContext?: (id: string, refs: import('./conversation-reference').ConversationRef[]) =>
@@ -4138,9 +4139,12 @@ export class PiHost {
       if (running) running.titleCandidate = undefined;
     }
     if (patch.workspace && patch.workspace !== s.workspace) throw Error('请选择新项目创建会话');
+    let commitPastes: (() => void) | undefined;
     if (patch.archived !== undefined) {
       if (active(s) || s.taskId || s.kind === 'assistant') throw Error('请先结束运行或解除托管再归档');
       if (patch.archived === true && s.quota) this.cancelQuota(id);
+      if (Object.keys(patch).length === 1 && typeof patch.archived === 'boolean' && s.archived !== patch.archived)
+        commitPastes = this.preservePastes?.(s);
       if (s.archived !== (patch.archived === true)) s.effectEpoch = (s.effectEpoch ?? 0) + 1;
       s.archived = patch.archived === true;
       if (s.archived) this.extension.invalidateReports?.(id);
@@ -4171,6 +4175,7 @@ export class PiHost {
       return this.release(s.id);
     }
     this.save(s);
+    commitPastes?.();
   }
   async queueEdit(id: string, requestId: string, op: 'edit' | 'remove' | 'steer', text?: string, revision?: number, withdraw = false) {
     this.ensureOpen();

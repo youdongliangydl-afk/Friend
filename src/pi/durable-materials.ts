@@ -236,7 +236,16 @@ export class DurableMaterials {
   // External picks and queued snapshots share a host-owned generation. A caller cannot
   // reissue it by replaying a cached renderer path after a move, deletion or re-grant.
   scope(s: StoredSession, issue = false): string {
-    if (this.catalog.sessions.get(s.id) !== s || s.archived || s.projectDiagnosis) throw Error(unavailable);
+    if (s.archived) throw Error(unavailable);
+    return this.pasteScope(s, issue);
+  }
+
+  // A closed session cannot read files or issue picker grants. The desktop can
+  // bind its own verified pasted images across the archive boundary. The same
+  // database guard still rotates this generation on every scope change.
+  pasteScope(s: StoredSession, issue = false): string {
+    if (this.catalog.sessions.get(s.id) !== s || s.projectDiagnosis ||
+        (s.archived && (s.kind !== 'chat' || s.taskId || s.privateAssignmentHistory))) throw Error(unavailable);
     const saved = this.db.prepare('SELECT token,identity FROM pi_material_scopes WHERE sid=?').get(s.id);
     if (!saved && !issue) throw Error(unavailable);
     let identity: string;

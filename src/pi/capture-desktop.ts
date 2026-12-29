@@ -2,6 +2,7 @@ import { nativeImage, shell } from 'electron';
 import { dirname, isAbsolute, join } from 'node:path';
 import { lstatSync } from 'node:fs';
 import { MAX_MATERIAL_BYTES } from '../contracts';
+import { archivedDraftPastes } from './archive-draft-images';
 import { longPasteDecision } from './long-paste';
 import { plainTextAttachmentError } from '../desktop/composer-materials';
 import type { WorkspaceFiles } from '../tools/files';
@@ -109,9 +110,13 @@ export function registerCaptures(
     }
     // A consumed/removed draft must not leave a reusable external-file authorization behind.
     const verified = draftAttachments.verify(allowed);
-    const result = cache.sync(verified);
+    // Keep archived draft images out of eviction without exposing a preview
+    // or granting the renderer access to an archived file.
+    const parked = archivedDraftPastes(host, cache, draftAttachments, clean);
+    const result = cache.sync({ ...verified, ...parked });
+    for (const id of Object.keys(parked)) delete result[id];
     for (const id of Object.keys(allowed)) clean[id] = verified[id] ?? [];
-    draftAttachments.retain(clean);
+    draftAttachments.retain(clean, parked);
     for (const [id, paths] of Object.entries(result)) result[id] = paths.filter(path => drafts[id]?.includes(path));
     return result;
   });
