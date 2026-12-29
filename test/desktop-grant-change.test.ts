@@ -29,7 +29,9 @@ function setup() {
   const route = companionModelRoute(model, 'first');
   const r = { ready:true, userRequestId:'request-1', revision:1, companionProfileId:'first',
     companionRoutes:new Map([['first',route]]) };
-  const gate = Promise.withResolvers<boolean>();
+  let release!: (value: boolean) => void;
+  const promise = new Promise<boolean>(resolve => { release = resolve; });
+  const gate = { promise, resolve: release };
   const checks: unknown[][] = [], answers: {value:boolean;error?:string}[] = [];
   const host = Object.assign(Object.create(PiHost.prototype), {
     live: new Map([[s.id,r]]), catalog:{ sessions:new Map([[s.id,s]]) },
