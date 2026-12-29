@@ -15,7 +15,7 @@ const css = registerHooks({
   },
 });
 const { Composer } = await import('../src/pi/renderer/Composer');
-const { ComposerCommands, ComposerOptions, commandMenuBounds, matchCommands, menuKeyIndex, commandId, stagedCommand } = await import('../src/pi/renderer/ComposerCommands');
+const { ComposerCommands, ComposerOptions, commandMenuBounds, matchCommands, menuKeyIndex, commandId, slashCommandQuery, stagedCommand } = await import('../src/pi/renderer/ComposerCommands');
 const { ComposerKeySettings } = await import('../src/pi/renderer/ComposerKeySettings');
 const { DraftFileProblems, replaceDraftFile } = await import('../src/pi/renderer/DraftFiles');
 const { DraftChip } = await import('../src/pi/renderer/Capture');
@@ -215,4 +215,13 @@ test('expand only appears for long or multiline drafts, and usage stays out of t
     onSettings: noop, onQuoteChange: noop, onSend: async () => {},
   }));
   assert.doesNotMatch(html, /运行统计|Token 用量/);
+});
+
+test('an inline slash affects only the active token, never a URL or project path', () => {
+  assert.deepEqual(slashCommandQuery('草稿 /P 后文', 5), { start: 3, query: 'p' });
+  assert.deepEqual(slashCommandQuery('请/规划'), { start: 1, query: '规划' });
+  assert.equal(slashCommandQuery('https://example.com/plan'), undefined);
+  assert.equal(slashCommandQuery('src/plan'), undefined);
+  const plan: ComposerCommand = { key: 'plan', label: '规划', group: '命令', icon: 'plan', execute: noop };
+  assert.deepEqual(stagedCommand('草稿 /plan 后文', commandId(plan), [plan], 3), { command: plan, rest: '草稿 后文' });
 });

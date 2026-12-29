@@ -16,7 +16,7 @@ import { NextStep, NextSentence, useSuggestions } from './Suggestions';
 import { DraftChip, isPicture } from './Capture';
 import { DraftFileProblems, replaceDraftFile, useDraftFiles } from './DraftFiles';
 import { restoredCaptureSource } from './composer-capture';
-import { composerKeys, enterChords, inputAction } from '../composer-keys';
+import { composerKeys, draftAction, enterChords, inputAction } from '../composer-keys';
 import './composer-toolbar.css';
 import type { MessageQuote, QueueItem, ProjectInstructionsStatus } from '../shared';
 import { desktopPrefs, sendShortcut } from '../preferences';
@@ -252,7 +252,7 @@ export function Composer({
   const [listing, setListing] = useState<{ dir?: string; paths: string[]; loading: boolean }>();
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
-  const [selectedShortcut, setSelectedShortcut] = useState<string>();
+  const [selectedShortcut, setSelectedShortcut] = useState<{id: string; at: number}>();
   const [recentCommands, setRecentCommands] = useState<string[]>([]);
   const [queueEditing, setQueueEditing] = useState<{
     sessionId: string;
@@ -391,7 +391,7 @@ export function Composer({
   });
   const [skillQuery, setSkillQuery] = useState('');
   const keys = composerKeys(settings);
-  const keyLabel = sendShortcut(settings);
+  const keyLabel = editor.expanded ? enterChords.modEnter : sendShortcut(settings);
   const prefs = desktopPrefs(settings);
   const suggestion = useSuggestions({
     id: session.id,
@@ -770,7 +770,8 @@ export function Composer({
         setDraft([text, '请使用「' + name + '」技能。'].filter(Boolean).join('\n')),
     })),
   );
-  const slashQuery = slashCommandQuery(draft);
+  const shortcut = slashOpen ? slashCommandQuery(draft, caretRef.current) : undefined;
+  const slashQuery = shortcut?.query;
   const slashVisible = slashOpen && slashQuery !== undefined && !picker;
   const matchingCommands = slashVisible ? matchCommands(commands, slashQuery, recentCommands).filter(command =>
     // Keep old typed shortcuts usable without listing settings or the default mode.
@@ -780,7 +781,7 @@ export function Composer({
   const selectedCommand = enabledCommands.length
     ? enabledCommands[slashIndex % enabledCommands.length]
     : undefined;
-  const staged = stagedCommand(draft, selectedShortcut, commands);
+  const staged = stagedCommand(draft, selectedShortcut?.id, commands, selectedShortcut?.at);
   function selectCommand(command: ComposerCommand, fromSlash: boolean) {
     if (command.disabled) return;
     setPreview(false);
@@ -792,13 +793,14 @@ export function Composer({
     setRecentCommands(previous => [id, ...previous.filter(value => value !== id)].slice(0, 8));
     setSelectedShortcut(undefined);
     textarea.current?.focus({ preventScroll: true });
-    if (fromSlash && command.group !== '技能') {
+    if (fromSlash && shortcut) {
       // Completing a shortcut cannot open files, start actions, or change permissions.
-      const token = '/' + command.key + ' ';
-      setDraft(token);
-      setSelectedShortcut(id);
-      requestAnimationFrame(() => textarea.current?.setSelectionRange(token.length, token.length));
-    } else command.execute(fromSlash ? '' : draft);
+      const token = command.group === '技能' ? '请使用「' + command.key + '」技能。' : '/' + command.key + ' ';
+      const position = shortcut.start + token.length;
+      setDraft(draft.slice(0, shortcut.start) + token + draft.slice(caretRef.current));
+      if (command.group !== '技能') setSelectedShortcut({ id, at: shortcut.start });
+      requestAnimationFrame(() => textarea.current?.setSelectionRange(position, position));
+    } else if (!fromSlash) command.execute(draft);
   }
   function toggleDelegate() {
     setPicker(undefined);
@@ -1036,8 +1038,8 @@ export function Composer({
     setPicker(undefined);
     caretRef.current = position;
     const prefix = text.slice(0, position);
-    if (selectedShortcut && !stagedCommand(text, selectedShortcut, commands)) setSelectedShortcut(undefined);
-    setSlashOpen(slashCommandQuery(text) !== undefined);
+    if (selectedShortcut && !stagedCommand(text, selectedShortcut.id, commands, selectedShortcut.at)) setSelectedShortcut(undefined);
+    setSlashOpen(slashCommandQuery(text, position) !== undefined);
     setSlashIndex(0);
     // Keep email addresses out; an @ opened right after Chinese text is a mention.
     const found = /(?:^|[\s\u3400-\u9fff])@([^\s@]*)$/.exec(prefix);
@@ -1220,7 +1222,7 @@ export function Composer({
   function keydown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
     if (references.count && references.erase(event.key)) { event.preventDefault(); return; }
-    const action = inputAction(keys, event.nativeEvent);
+    const action = draftAction(keys, event.nativeEvent, editor.expanded, slashVisible || !!mention);
     if (action === 'newline') {
       // Keep the native editing and undo path for ordinary Enter/Shift+Enter.
       if (event.metaKey || event.ctrlKey || event.altKey) {
@@ -2204,6 +2206,7 @@ export function Composer({
             onKeyDown={keydown}
             onSelect={(e) => {
               if (mention && e.currentTarget.selectionStart !== caretRef.current) setMention(undefined);
+              if (slashOpen && e.currentTarget.selectionStart !== caretRef.current) setSlashOpen(false);
             }}
             onCompositionStart={() => {
               composing.current = true;

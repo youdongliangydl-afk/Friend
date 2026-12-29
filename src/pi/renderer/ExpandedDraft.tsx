@@ -45,7 +45,7 @@ export function DraftSizeControl({ draft, editor }: {
 }) {
   if (editor.expanded) return <div className="pi-large-heading">
     <strong>编辑草稿</strong>
-    <small>{Array.from(draft).length.toLocaleString()} 字</small>
+    <small>Enter 换行　⌘ Enter 发送　·　{Array.from(draft).length.toLocaleString()} 字</small>
     <button type="button" onClick={editor.close} title="收回 · Esc">
       <svg viewBox="0 0 20 20" width="16" height="16" stroke="currentColor" strokeWidth="1.6" fill="none">
         <path d="M11 3v6h6M3 11h6v6M11 9l6-6M9 11l-6 6"/>
