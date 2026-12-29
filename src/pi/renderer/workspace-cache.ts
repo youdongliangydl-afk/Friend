@@ -74,6 +74,12 @@ function restoreTab(value: unknown, owner: string, sessions: Map<string, Session
   if (type !== 'work') return;
   const { tab, path, messageId, turnId } = object(selection);
   switch (tab) {
+    case 'table': {
+      const { tableKey } = object(selection);
+      if (sessionId !== owner || !identifier(messageId) || typeof tableKey !== 'string' ||
+          !/^[a-f0-9]{16}$/u.test(tableKey)) return;
+      return workTab(sessionId, { tab, messageId, tableKey });
+    }
     case 'plan':
       if (typeof messageId !== 'string' || !/^[a-f0-9-]{36}$/.test(messageId)) return;
       return workTab(sessionId, { tab, messageId });

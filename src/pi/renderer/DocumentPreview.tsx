@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { WorkPdfDialog } from './PdfReader';
+import { PDF_VERIFICATION_MAX_PAGES } from '../verification-receipt';
 import { ResultsTable } from './ResultsTable';
 import { Icon } from '../../renderer/Icons';
 import type { DocumentBlock, DocumentPreviewResult } from '../shared';
@@ -170,7 +171,14 @@ export function DocumentPreview({
       <div className="file-reading-tools dp-tools">
         {location}
         <span className="dp-tools-spacer" />
-        {/\.pdf$/iu.test(path) && !loading && <button type="button" onClick={() => setOpenPdf(true)}>
+        {/\.pdf$/iu.test(path) && !loading && <button type="button" onClick={() => {
+          if (section >= PDF_VERIFICATION_MAX_PAGES) {
+            setActionError('仅支持在前 ' + PDF_VERIFICATION_MAX_PAGES + ' 页查看原页，当前页仍可阅读提取文字。');
+            return;
+          }
+          setActionError('');
+          setOpenPdf(true);
+        }}>
           <Icon name="eye" size={16} /> 阅读原页
         </button>}
         {openPdf && <WorkPdfDialog key={path} sessionId={sessionId} path={path} hash={result?.hash}
@@ -232,7 +240,7 @@ export function DocumentPreview({
                 type="button"
                 aria-pressed={index === section}
                 className={index === section ? 'dp-section-tab dp-active' : 'dp-section-tab'}
-                onClick={() => setSection(index)}
+                onClick={() => {setSection(index); setActionError('');}}
               >
                 {item.title}
                 {needle && perSection[index] > 0 && <small>{perSection[index]}</small>}
