@@ -81,13 +81,23 @@ test('expanding and closing a long draft preserves the current paragraph and off
     return { top: s.scrollTop, max: s.scrollHeight - s.clientHeight, anchor: p.innerText, offset: p.getBoundingClientRect().top - y };
   });
   const long = '草稿起点。' + '请保留春汛记录的完整顺序和原来阅读的位置。'.repeat(48) + '草稿终点。';
+  // Editing position and the transcript are two independent scroll surfaces.
+  // An unchanged selection alone does not prove the line is still visible.
+  const expectEnd = async () => {
+    const actual = await field.evaluate((el: HTMLTextAreaElement) => ({
+      start: el.selectionStart, end: el.selectionEnd, focused: document.activeElement === el,
+      distance: el.scrollHeight - el.clientHeight - el.scrollTop,
+    }));
+    assert.deepEqual(actual, { start: long.length, end: long.length, focused: true, distance: 0 });
+  };
+  assert.equal(long.length, 1018);
   await field.fill(long);
   for (const files of [false, true]) {
     if (files) {
       await click('合成附件');
       await page.locator('.pi-draft-thumb img').nth(1).waitFor();
     }
-    for (const [width, height] of [[1280, 800], [1440, 900]]) {
+    for (const [width, height] of [[1312, 880], [1280, 800], [1440, 900]]) {
       await page.setViewportSize({ width, height });
       await frame();
       for (const [distance, button] of [[60, false], [0, false], [180, false], [180, true]] as const) {
@@ -97,11 +107,13 @@ test('expanding and closing a long draft preserves the current paragraph and off
         assert.equal(before.max - before.top, distance);
         await click('展开编辑');
         assert.deepEqual(await read(), before);
+        await expectEnd();
         if (button) await click('收回');
         else await page.keyboard.press('Escape');
         await frame();
         assert.deepEqual(await read(), before, JSON.stringify({ files, width, distance, button }));
         assert.equal(await field.inputValue(), long);
+        await expectEnd();
         assert.deepEqual(await page.locator('.pi-draft-chip').evaluateAll(nodes => nodes.map(n => n.getAttribute('title'))),
           files ? ['a.png','b.png','fixture.txt'] : []);
       }
@@ -148,5 +160,43 @@ test('expanding and closing a long draft preserves the current paragraph and off
   await field.fill(long);
   await frame();
   assert.deepEqual(await read(), middle);
+  // The active edge, rather than the furthest endpoint or the end of the
+  // draft, must remain visible when the user moves or edits inside the popup.
+  const lines = Array.from({length: 50}, (_, i) => '第' + (i + 1) + '行').join('\n');
+  await field.fill(lines);
+  await frame();
+  const anchor = await read();
+  const line = (n: number) => lines.indexOf('第' + n + '行');
+  const selection = () => field.evaluate((el: HTMLTextAreaElement) => ({
+    start: el.selectionStart, end: el.selectionEnd, direction: el.selectionDirection, focused: document.activeElement === el,
+    top: el.scrollTop, height: el.clientHeight, line: parseFloat(getComputedStyle(el).lineHeight),
+  }));
+  for (const direction of ['backward', 'forward'] as const) {
+    await click('展开编辑');
+    const start = line(13), end = line(36);
+    await field.evaluate((el: HTMLTextAreaElement, r) => {
+      el.setSelectionRange(r.start, r.end, r.direction);
+      el.scrollTop = r.direction === 'backward' ? el.scrollHeight : 0;
+    }, { start, end, direction });
+    await click('收回');
+    await frame();
+    const s = await selection();
+    assert.deepEqual([s.start, s.end, s.direction, s.focused], [start, end, direction, true]);
+    const row = direction === 'backward' ? 13 : 36;
+    assert.ok(s.top <= (row - 1) * s.line + 1 && s.top + s.height >= row * s.line - 1, JSON.stringify(s));
+    assert.deepEqual(await read(), anchor);
+  }
+  await click('展开编辑');
+  const position = line(24);
+  await field.evaluate((el: HTMLTextAreaElement, index) => el.setSelectionRange(index, index), position);
+  await page.keyboard.insertText('改');
+  await page.keyboard.press('Escape');
+  await frame();
+  const edited = await selection();
+  assert.equal(edited.start, position + 1);
+  assert.equal(edited.end, edited.start);
+  assert.ok(edited.top <= 23 * edited.line + 1 && edited.top + edited.height >= 24 * edited.line - 1);
+  assert.equal(await field.inputValue(), lines.slice(0, position) + '改' + lines.slice(position));
+  assert.deepEqual(await read(), anchor);
   assert.deepEqual(errors, []);
 });
