@@ -1525,7 +1525,7 @@ function App() {
           throw Error('未能确认暂停，请核对当前进度。');
         }
         // These forms keep the input and present failures next to the control.
-        if ((action.type === 'switchProject' && action.retainSource) ||
+        if (action.type === 'switchProject' ||
             action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff' ||
             (action.type === 'send' && (action.personalChat || ('waitSummary' in action && action.waitSummary === true))))
           throw Error(messageError(e));
@@ -3428,7 +3428,10 @@ function App() {
         )}
         {empty && !traceOpen && workStudio && canSwitchProject && (
           <StartProjectPicker key={id} session={current.session} sessions={snapshot!.sessions}
-            change={switchProject} browse={setProjectDialog} />
+            change={async (session, next) => {
+              try { await switchProject(session, next); }
+              catch (error) { setError(messageError(error)); }
+            }} browse={setProjectDialog} />
         )}
         {!traceOpen && canPickAction && currentMode && !empty && (
           <ModeActions

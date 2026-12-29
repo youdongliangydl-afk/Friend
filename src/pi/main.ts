@@ -752,9 +752,9 @@ async function act(
       host.react(a.id, a.messageId, a.emoji);
       return {};
     case 'adopt': {
-      const { id, goal } = a;
+      const { id, goal, permissions } = a;
       if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
-      return { id: await terminalTransition.run(id, () => coordinator.adopt(id, goal, a.permissions)) };
+      return { id: await terminalTransition.run(id, () => coordinator.adopt(id, goal, permissions)) };
     }
     case 'assistantPlugin':
       await coordinator.setAssistantPlugin(a);
@@ -1096,8 +1096,9 @@ async function act(
         coordinator.manager.mac.freefall.end();
       if (a.chatOnce !== undefined && (a.id !== liveOwner() || !a.patch.profileId || closing || suspended || screenLocked))
         throw Error('请回到当前主对话核对模型选择。');
-      const update = () => host.update(a.id, a.patch, a.chatOnce === undefined
-        ? undefined : companion.selectChatOnce(a.id, a.patch.profileId!, a.chatOnce));
+      const { id, patch, chatOnce } = a;
+      const update = async () => host.update(id, patch, chatOnce === undefined
+        ? undefined : companion.selectChatOnce(id, patch.profileId!, chatOnce));
       if (a.patch.archived) await terminalTransition.run(a.id, update);
       else await update();
       // Personal keeps the current model and its data grants in a separate, subscribed view.
@@ -1137,7 +1138,8 @@ async function act(
     }
     case 'rewind': {
       if (switching.has(a.id)) throw Error('会话正在切换项目，请稍后重试');
-      const result = await terminalTransition.run(a.id, () => desktop.rewind(a));
+      const request = a;
+      const result = await terminalTransition.run(request.id, () => desktop.rewind(request));
       interactive.close(a.id);
       coordinator.chats.pauseForArchive(a.id);
       return result;
