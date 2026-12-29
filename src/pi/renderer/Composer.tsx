@@ -1469,7 +1469,12 @@ export function Composer({
         if (sessionIdRef.current !== session.id) return;
         const next = [draftRef.current, text].filter(Boolean).join('\n\n');
         setDraft(next);
-        focusAt(next.length);
+        requestAnimationFrame(() => {
+          const input = textarea.current;
+          if (!input?.isConnected || input.value !== next) return;
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(next.length, next.length);
+        });
       } : undefined} />
       {workQuestions.current && !review && (
         <WorkQuestion view={view} state={workQuestions} act={act} focus={!side} actionForKey={event => inputAction(keys, event)}
