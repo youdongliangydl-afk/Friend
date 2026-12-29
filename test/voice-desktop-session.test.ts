@@ -70,6 +70,29 @@ test('synthetic PCM and a controlled decoder preserve a correction across a paus
   f.voice.close();
 });
 
+test('a correction split across recognition boundaries supersedes the original, replayed finals cannot add a second action',async()=>{
+  const f=await call();
+  f.say('请分七组，等等。');
+  f.push({type:'speech'});
+  f.say('五组。');
+  f.say('五组。');
+  await settle();
+  assert.deepEqual(f.turns.map(t=>t.text),['【语音转写】请分五组。']);
+  f.say('点 8');
+  f.say('点 8');
+  await settle();
+  assert.equal(f.turns.at(-1)?.text,'【语音转写】点 8');
+  f.push({type:'speech'});
+  f.say('点 8');
+  await settle();
+  assert.equal(f.turns.length,3);
+  assert.notEqual(f.turns[1].requestId,f.turns[2].requestId);
+  f.say('点 9，等一下。');
+  await settle();
+  assert.equal(f.turns.length,3);
+  f.voice.close();
+});
+
 test('corrections retain one operand only when unambiguous and never override negation or a quoted instruction',()=>{
   assert.equal(spokenTurn('分三组等等四组').text,'分四组');
   assert.equal(spokenTurn('点3，等一下，改成4').text,'点4');
@@ -99,6 +122,7 @@ test('muting and stopping playback preserve the desktop scope, a final takeover 
   assert.equal(f.turns.length,1);
   f.say('把文件发给同事');f.say('停止电脑操作。');
   assert.equal(f.stops.length,2);assert.equal(f.turns.length,1);
+  assert.equal(f.seen.filter(e=>e.type==='manual').at(-1)?.text,undefined);
   assert.ok(f.voice.active);
   f.voice.close();
 });
