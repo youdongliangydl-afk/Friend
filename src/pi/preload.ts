@@ -40,6 +40,7 @@ const api: Bridge = {
   },
   doroVoice: (arg) => invoke('doroVoice', arg),
   spaceRecords: (arg) => invoke('spaceRecords', arg),
+  workSkill: (request) => invoke('workSkill', request),
   inspectCapability: (id) => invoke('inspectCapability', id),
   manageCapability: (arg) => invoke('manageCapability', arg),
   runCapability: (arg) => invoke('runCapability', arg),

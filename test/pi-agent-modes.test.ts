@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PiCatalog, active } from '../src/pi/catalog';
+import { workPreview } from '../src/pi/work-skill';
+import { WorkSkillService } from '../src/pi/work-skill-service';
+import { createPiResources } from '../src/pi/resources';
 import { PiHost } from '../src/pi/host';
 import { Coordinator } from '../src/pi/coordinator';
 import type { DesktopActions } from '../src/pi/desktop-actions';
@@ -204,7 +207,7 @@ test('real Pi switches tool registration on one transcript, rejects fabricated c
   const { host, coordinator, chat, workspace, change, run } = await workerFixture(t);
   const id = chat.id;
   assert.equal(coordinator.snapshot().defaultAgentMode, 'ptc');
-  assert.equal(coordinator.snapshot().modes?.length, 3);
+  assert.equal(coordinator.snapshot().modes?.length, 2);
   assert.ok((await run('initial')).requests[0].tools.includes('codemode'));
   const { file, piSessionId } = chat;
   await change('standard');
@@ -215,7 +218,7 @@ test('real Pi switches tool registration on one transcript, rejects fabricated c
   await host.update(id, { workMode: 'plan' });
   await change('ptc');
   assert.equal(chat.workMode, 'plan');
-  await assert.rejects(change('create'), /计划/);
+  await assert.rejects(change('create'), /普通 Work/);
   const planning = (await run('plan')).requests[0].tools;
   assert.ok(
     planning.includes('confirm_plan') && !planning.includes('run_shell') && !planning.includes('codemode'),
@@ -270,25 +273,56 @@ test('real Pi switches tool registration on one transcript, rejects fabricated c
   assert.doesNotMatch(minimal.messages, /PRIVATE_PROJECT_INSTRUCTION/);
 });
 
-test('real Pi creates, inspects and revises a custom mode, then runs its pinned prompt and only its tools', async (t) => {
-  const { host, coordinator, chat, workspace, change, run } = await workerFixture(t);
-  await change('create');
-  const first = await run('create', [{ name: 'define_mode', args: definition }]);
-  assert.ok(first.requests[0].tools.includes('codemode') && first.requests[0].tools.includes('define_mode'));
+test('real Pi previews drafts inside ordinary Work, trials with the bound model and saves only the tested revision', async t => {
+  const { host, coordinator, chat, change, run, workspace } = await workerFixture(t);
+  await assert.rejects(change('create'), /普通 Work/);
+  const resources = createPiResources(join(workspace, 'fixture'));
+  t.after(() => resources.close());
+  const service = new WorkSkillService(host, resources, () => {});
+  const recipe = {name: 'row-count', description: '统计行数', instructions: '按行计数', sample: 'a\nb'};
+  const first = await run('请创建统计行数技能', [{name:'preview_skill',args:recipe}]);
+  assert.ok(first.requests[0].tools.includes('preview_tool'));
+  assert.ok(!first.requests[0].tools.includes('define_capability'));
+  const draft = workPreview(host.view(chat.id));
+  assert.ok(draft?.kind === 'skill');
+  const context = { id: chat.id, reply: first.messages.at(-1)!.id };
+  assert.deepEqual(resources.library(), []);
+  await assert.rejects(service.handle({...context, op:'save', ticket:'fake'}), /试跑/);
+  const trial = await service.handle({...context, op:'trial', draft});
+  assert.ok(trial.status === 'trial');
+  assert.equal(trial.output, 'done');
+  assert.deepEqual(resources.library(), []);
+  draft.recipe.instructions = 'different rule';
+  await assert.rejects(service.handle({...context, reply:'stale', op:'save', ticket:trial.ticket}), /变化/);
+  await service.handle({...context, op:'save', ticket:trial.ticket});
+  assert.equal(resources.read().skills![0].instructions, recipe.instructions);
+  await assert.rejects(service.handle({...context, op:'save', ticket:trial.ticket}), /试跑/);
+  assert.equal(coordinator.snapshot().modes?.some(mode => mode.id === 'create'), false);
+  const tool = {id:'twice', name:'双倍', description:'乘二', code:'return input * 2;',
+    tests:[{input:1,expected:2},{input:0,expected:0}]};
+  const next = await run('请制作双倍工具', [{name:'preview_tool',args:tool}]);
+  const proposed = workPreview(host.view(chat.id));
+  assert.ok(proposed?.kind === 'tool');
+  const source = {id:chat.id,reply:next.messages.at(-1)!.id};
+  const verified = await service.handle({...source,op:'trial',draft:proposed});
+  assert.ok(verified.status === 'trial');
+  assert.match(verified.output,/用例 2 通过/);
+  assert.deepEqual(host.capabilities.list(),[]);
+  await service.handle({...source,op:'save',ticket:verified.ticket});
+  assert.equal((await host.capabilities.run({id:tool.id,input:5})).output,10);
+  const invalid = {...tool, expectedVersion:1, code:'return 0;'};
+  await assert.rejects(service.handle({...source,op:'trial',draft:{kind:'tool',tool:invalid}}), /failed/);
+  assert.equal(host.capabilities.inspect(tool.id).version,1);
+});
+
+test('real Pi runs only the pinned prompt and selected tools of existing custom modes', async (t) => {
+  const { host, coordinator, workspace, change, run } = await workerFixture(t);
+  host.catalog.modes.define(definition);
   assert.equal(coordinator.snapshot().modes?.find((m) => m.id === definition.id)?.version, 1);
-  assert.equal(chat.agentMode, 'create');
   await coordinator.agentMode({ type: 'agentMode', op: 'default', mode: definition.id });
   const pinned = host.create({ workspace });
-  const revised = await run('revise', [
-    { name: 'inspect_mode', args: { id: definition.id } },
-    {
-      name: 'define_mode',
-      args: { ...definition, expectedVersion: 1, prompt: '新版工作流程', tools: ['fetch_url'] },
-    },
-  ]);
-  assert.ok(
-    revised.messages.some((m) => m.tool === 'inspect_mode' && !m.error && m.text.includes('核对摘要')),
-  );
+  assert.match(JSON.stringify(host.catalog.modes.inspect({id:definition.id})), /核对摘要/);
+  host.catalog.modes.define({...definition, expectedVersion:1, prompt:'新版工作流程', tools:['fetch_url']});
   assert.equal(coordinator.snapshot().modes?.find((m) => m.id === definition.id)?.version, 2);
   assert.equal(pinned.agentModeDefinition?.version, 1);
   const old = (await run(definition.actions[0].prompt, [], pinned.id)).requests[0];

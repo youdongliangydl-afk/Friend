@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { validateRecipe, type SkillRecipe } from './work-skill';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -35,7 +37,7 @@ export function createPiResources(dir: string) {
     return new SkillStore(database);
   }
 
-  function installSkill(value: unknown) {
+  function selectedSkill(value: unknown) {
     if (
       typeof value !== 'string' ||
       value.length > 4096 ||
@@ -44,16 +46,51 @@ export function createPiResources(dir: string) {
     ) {
       throw new Error('请选择实际的 SKILL.md 文件');
     }
-    const skill = readSkillPackage(dirname(value));
+    return readSkillPackage(dirname(value));
+  }
+
+  function installSkill(value: unknown, expectedHash?: string) {
+    const skill = selectedSkill(value);
+    if (expectedHash !== undefined && expectedHash !== skill.sha256) throw Error('技能包已变化，请重新选择。');
     skillStore(true)!.install('', skill);
   }
 
-  function removeSkill(value: unknown) {
+  function library() { return skillStore()?.library() ?? []; }
+
+  function skillDetail(name: string, hash: string) {
+    const entry = library().find(skill => skill.name === name && skill.sha256 === hash);
+    const instructions = entry && skillStore()?.read('', entry);
+    if (!instructions) throw Error('技能已变化，请刷新后再查看。');
+    return instructions;
+  }
+
+  function toggleSkill(name: string, hash: string, enabled: boolean) {
+    const store = skillStore();
+    if (!store || !isSkillName(name) || typeof enabled !== 'boolean' || typeof hash !== 'string')
+      throw Error('未找到对应技能。');
+    store.toggle(name, hash, enabled);
+  }
+
+  function checkRecipe(recipe: SkillRecipe) {
+    validateRecipe(recipe);
+    const previous = library().find(item => item.name === recipe.name);
+    if (previous && !previous.editable) throw Error('同名技能来自本地包，请另取名称。');
+    if (previous?.sha256 !== recipe.expectedHash) throw Error('技能版本已变化或名称已使用，请重新预览。');
+  }
+
+  function saveRecipe(recipe: SkillRecipe) {
+    checkRecipe(recipe);
+    const { name, description, instructions, expectedHash } = recipe;
+    const sha256 = createHash('sha256').update(JSON.stringify([name, description, instructions])).digest('hex');
+    return skillStore(true)!.install('', { name, description, instructions, sha256, source: 'friend:work' }, expectedHash);
+  }
+
+  function removeSkill(value: unknown, expectedHash?: string) {
     if (!isSkillName(value)) throw new Error('Skill 名称无效');
     const store = skillStore();
     const skill = store?.installed().find((item) => item.name === value);
     if (!skill || !store) throw new Error('找不到已安装的 Skill');
-    store.remove('', skill.name, skill.sha256);
+    store.remove('', skill.name, expectedHash ?? skill.sha256);
   }
 
   function saveMcp(value: unknown) {
@@ -154,7 +191,13 @@ export function createPiResources(dir: string) {
   }
 
   return {
+    selectedSkill,
     installSkill,
+    library,
+    toggleSkill,
+    skillDetail,
+    checkRecipe,
+    saveRecipe,
     removeSkill,
     saveMcp,
     ...createMcpReview(dir, saveMcp),

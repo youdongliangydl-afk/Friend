@@ -51,11 +51,25 @@ export class SkillStore {
     `).all(projectId).map(info);
   }
 
+  library() {
+    return this.db.prepare(`
+      SELECT name, description, sha256, enabled, source='friend:work' AS editable
+      FROM desktop_skills WHERE projectId='' ORDER BY enabled DESC, name
+    `).all().map(row => ({ ...info(row), editable: row.editable === 1 }));
+  }
+
+  toggle(name: string, hash: string, enabled: boolean) {
+    const changed = this.db.prepare(`
+      UPDATE desktop_skills SET enabled=? WHERE projectId='' AND name=? AND sha256=?
+    `).run(Number(enabled), name, hash);
+    if (!changed.changes) throw Error('技能已变化，请刷新列表。');
+  }
+
   available(): InstalledSkill[] {
     return this.installed().filter(skill => skill.enabled);
   }
 
-  install(projectId: '' = '', skill: SkillPackage): InstalledSkill {
+  install(projectId: '' = '', skill: SkillPackage, expectedHash?: string): InstalledSkill {
     const saved = this.db.prepare(`
       INSERT INTO desktop_skills (projectId, name, description, sha256, instructions, source)
       SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM desktop_skills WHERE projectId=?) < ?
@@ -63,9 +77,10 @@ export class SkillStore {
       ON CONFLICT (projectId, name) DO UPDATE SET
         description=excluded.description, sha256=excluded.sha256, instructions=excluded.instructions
       WHERE desktop_skills.source=excluded.source
+        AND (excluded.source <> 'friend:work' OR desktop_skills.sha256=?)
       RETURNING name, description, sha256, enabled
     `).get(projectId, skill.name, skill.description, skill.sha256, skill.instructions, skill.source,
-      projectId, maxInstalledPerScope, projectId, skill.name);
+      projectId, maxInstalledPerScope, projectId, skill.name, expectedHash ?? null);
     if (!saved) {
       if (this.installed(projectId).some(row => row.name === skill.name)) throw new Error('此作用域已安装另一个同名 Skill');
       throw new Error('每个作用域最多安装 16 个 Skill');

@@ -1,4 +1,4 @@
-import { CapabilitySources } from './CapabilitySources';
+import { SkillLibrary } from './SkillLibrary';
 import { CapabilityLibrary } from './CapabilityLibrary';
 import { ModeSettings } from './ModePicker';
 import type { AgentMode } from '../mode-types';
@@ -45,7 +45,7 @@ type Props = {
   toolOwner?: ToolOwner;
   onOpenPersonal: () => void;
   onStartAgent: (id: string) => void;
-  onOpenCapabilitySession: (id: string) => void;
+  onSkillDraft: (text: string) => Promise<void>;
   act: typeof window.friendPi.act;
   onClose: () => void;
   target?: SettingsTarget;
@@ -131,7 +131,7 @@ export const searchableFields: SearchResult[] = [
   {
     section: 'Agents',
     label: '会话模式',
-    terms: '新任务默认 标准 聊天 极简 创造模式 PTC 程序化工具 调用 自定义',
+    terms: '新任务默认 标准 聊天 极简 PTC 程序化工具 调用 自定义',
   },
   { section: '实验室', label: '生成式 UI', terms: 'generative UI interactive chart 交互 图表 界面' },
   { section: '实验室', label: '启用助理协作', terms: '个人助理 我的助理 Bunny 助理协作 后台整理 定时任务' },
@@ -198,7 +198,7 @@ export const searchableFields: SearchResult[] = [
   { section: '文件预览', label: '在新标签页打开文件', terms: '固定 复用' },
   { section: '文件预览', label: '文件预览自动换行', terms: '源码' },
   { section: '文件预览', label: 'Markdown 默认排版阅读', terms: '源码' },
-  { section: '技能', label: '创建新能力', terms: '进入创造模式 我的能力' },
+  { section: '技能', label: '创建新能力', terms: '在对话中创建 技能 我的能力' },
   { section: '技能', label: '安装本地技能', anchor: '安装 Skill', terms: '选择 SKILL.md 安装 Skill' },
   { section: 'MCP', label: '添加一个服务', terms: '添加 MCP 工具 服务' },
   { section: 'MCP', label: '导入配置', terms: '导入 MCP' },
@@ -274,7 +274,7 @@ export function SettingsPanel({
   toolOwner: owner,
   onOpenPersonal,
   onStartAgent,
-  onOpenCapabilitySession,
+  onSkillDraft,
   companion,
   companionAvailable,
   companionError,
@@ -330,7 +330,6 @@ export function SettingsPanel({
   const [provider, setProvider] = useState(settings.webProvider);
   const [webKey, setWebKey] = useState('');
   const [mcpStatus, setMcpStatus] = useState<McpServerStatus[]>();
-  const [removeSkill, setRemoveSkill] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
   const [login, setLogin] = useState<Awaited<ReturnType<typeof window.friendPi.loginItem>>>();
@@ -403,7 +402,7 @@ export function SettingsPanel({
     void perform({ type: 'web', provider, apiKey: webKey.trim() || undefined }, () => setWebKey(''));
   }
 
-  const installedSkills = settings.resources?.skills ?? [];
+  const installedSkills = settings.skillLibrary?.map(skill => skill.name) ?? settings.resources?.skills ?? [];
   const mcpServers = settings.resources?.servers ?? [];
 
   const change = async (patch: Partial<DesktopPreferences>) => {
@@ -450,7 +449,6 @@ export function SettingsPanel({
   function showVisit(visit: SettingsVisit, restore = false) {
     if (visit.section !== section) {
       setWebKey('');
-      setRemoveSkill(undefined);
       setNotice(undefined);
     }
     if (visit.section === '助理工具') setLocalTools(macAnchor(visit.anchor));
@@ -1264,59 +1262,13 @@ export function SettingsPanel({
             )}
             {section === '技能' && (
               <section className="pi-settings-section" aria-label="Skill">
+                <SkillLibrary installed={settings.skillLibrary ?? []} act={act} onDraft={onSkillDraft} />
                 <CapabilityLibrary
-                  sources={<CapabilitySources
-                    busy={busy}
-                    create={() => void perform({ type: 'newCapabilitySession' }, ({ id }) => {
-                      if (!id) throw Error('未能进入创造模式，请重试。');
-                      onOpenCapabilitySession(id);
-                      onClose();
-                    })}
-                    install={() => void perform({ type: 'resource', op: 'installSkill' })}
-                  />}
                   items={capabilities ?? []}
                   inspect={window.friendPi.inspectCapability}
                   manage={window.friendPi.manageCapability}
                   run={window.friendPi.runCapability}
                 />
-                {!!installedSkills.length && (
-                  <>
-                    <h2>已安装的本地技能</h2>
-                    <ul className="pi-settings-resources">
-                      {installedSkills.map((name) => (
-                        <li key={name} data-pref-anchor={`skill-${name}`}>
-                          <strong>{name}</strong>
-                          {removeSkill === name ? (
-                            <div className="pi-settings-resource-actions">
-                              <button disabled={busy} onClick={() => setRemoveSkill(undefined)}>
-                                取消
-                              </button>
-                              <button
-                                className="pi-settings-danger"
-                                disabled={busy}
-                                onClick={() =>
-                                  void perform({ type: 'resource', op: 'removeSkill', value: name }, () =>
-                                    setRemoveSkill(undefined),
-                                  )
-                                }
-                              >
-                                确认移除
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              className="pi-settings-danger"
-                              disabled={busy}
-                              onClick={() => setRemoveSkill(name)}
-                            >
-                              移除
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
               </section>
             )}
             {section === 'MCP' && (

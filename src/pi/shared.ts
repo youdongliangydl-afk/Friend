@@ -424,6 +424,7 @@ export interface Profile extends ModelOptions {
 }
 export interface Settings {
   agents?: AgentProfile[];
+  skillLibrary?: import('./work-skill').LibrarySkill[];
   pluginCatalog?: { skills: { name: string; description: string }[]; servers: string[] };
   personalization?: { instructions: string; about: string };
   desktop?: Partial<import('./preferences').DesktopPreferences>;
@@ -576,7 +577,6 @@ export type Action =
   | { type: 'waitQuestion'; id: string; requestId: string }
   | ChatScheduleAction
   | { type: 'cancelQuit' }
-  | { type: 'newCapabilitySession' }
   | { type: 'new'; workspace?: string; choose?: boolean; title?: string; agentId?: string; fromWork?: true }
   | { type: 'sessionRole'; id: string; agentId: string | null }
   | { type: 'agentProfile'; op: 'save'; agent: AgentProfile }
@@ -701,9 +701,11 @@ export type Action =
       provider?: string;
       reuseProfileId?: string;
     })
+  | { type: 'resource'; op: 'toggleSkill'; name: string; hash: string; enabled: boolean }
   | {
       type: 'resource';
       op: 'installSkill' | 'removeSkill' | 'saveMcp' | 'testMcp';
+      expectedHash?: string;
       value?: string;
     }
   | { type: 'resource'; op: 'previewMcp'; value: string; replace: boolean }
@@ -821,6 +823,7 @@ export interface Bridge {
   spaceRecords(
     arg: import('./capability-types').SpaceRecordsArg,
   ): Promise<import('./capability-types').SpaceRecordsResponse>;
+  workSkill(request: import('./work-skill').WorkSkillRequest): Promise<import('./work-skill').WorkSkillResponse>;
   inspectCapability(id: string): Promise<import('./capability-types').CapabilityDetail>;
   manageCapability(arg: import('./capability-types').CapabilityManagement): Promise<unknown>;
   runCapability(

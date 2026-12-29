@@ -36,7 +36,7 @@ const noAction = () => assert.fail('viewing settings must not execute an action'
 const renderSettings = (toolOwner?: ToolOwner, anchor?: string, section: '助理工具' | '输入与快捷键' = '助理工具',
   config = settings, sessions: Session[] = []) => render(h(SettingsPanel, {
   settings: config, sessions, target: { section, anchor }, toolOwner,
-  onOpenPersonal: noAction, onOpenSession: noAction, onStartAgent: noAction, onOpenCapabilitySession: noAction,
+  onOpenPersonal: noAction, onOpenSession: noAction, onStartAgent: noAction, onSkillDraft: noAction,
   onClose: noAction, act: noAction,
 }));
 
