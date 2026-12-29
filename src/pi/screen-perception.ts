@@ -73,12 +73,17 @@ export function isPerceptionIntent(input: string) {
   // action planner and its separate foreground consent.
   if (!text || text.length > 8000 || /[\r\n]/u.test(text)) return false;
   const order = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, '');
-  if (/不要|不许|不用|不必|禁止|请勿|停止|取消|暂停|别(?:再|帮|看|读|截|去)|没让|并非|假如|假设|如果|比如|例如|引用|转述|复述|有人说|[他她]说|这句话|怎么(?:用|让|开|关)|如何|能不能|能否|设置|教程|发送|付款|提交|删除|写入|追加|填写|输入|键入|点击|点按|点一下|按下|点(?=\d)|拖动|打开|启动|滚动|切换|操作电脑|控制电脑|\b(?:if|never|don't|do not|example|quote|open|click|press|drag|type|append|write|send|scroll)\b/iu.test(order))
+  const refusal = /不要|不许|不用|不必|禁止|请勿|拒绝|停止|取消|暂停|不能|别(?:再|帮|看|读|截|去)|没让|并非|不想|先不|没说|没要求|无需|不需要|不允许|不是让/iu;
+  const indirect = /假如|假设|如果|比如|例如|引用|转述|复述|(?:文章|用户|文档|网页|别人|有人|他|她)说|这句话|怎么(?:用|让|开|关)|如何|能不能|能否|设置|教程|说过|举例|解释|翻译|建议|[“「『]|^[>"'#]/iu;
+  const action = /发送|付款(?!页|界面|窗口)|提交|删除|写入|追加|填写|输入|键入|点击|点按|点一下|按下|点(?=\d)|拖动|打开|启动|滚动|切换|操作电脑|控制电脑/iu;
+  if (refusal.test(order) || indirect.test(order) || action.test(order) ||
+      /\b(?:if|never|don't|do not|example|quote|open|click|press|drag|type|append|write|send|scroll)\b/iu.test(order))
     return false;
   const surface = /屏幕|画面|当前窗口|前台|这个窗口|屏上|桌面|截图|截取|跨窗|两个窗口|\b(?:screen|window|screenshot|display)\b/iu;
-  const read = /查看|看看|看一下|看一眼|对比|比较|读出|读一下|读取|识别|核对|检查|观察|截取|截图|\b(?:read|inspect|check|look at|screenshot)\b/iu;
-  return surface.test(order) && (read.test(order) || /什么|哪[个里]|多少|[吗呢]|\bwhat\b/iu.test(order)) ||
-    read.test(order) && /这[份张个页]|当前|眼前|窗口|应用|[里中]的|页[眉脚]|图[中上]|文档[中里]/u.test(order);
+  const read = /查看|看看|看一下|看一眼|(?:只|仅)(?:看|读|截)|对比|比较|读出|读一下|读取|识别|核对|检查|观察|截取|截图|\b(?:read|inspect|check|look at|screenshot)\b/iu;
+  const visible = /屏幕上|画面[中里上]|当前窗口|这个窗口|桌面上|\bon (?:the |my )?screen\b/iu;
+  return (visible.test(order) && /什么|哪[个里]|多少|[吗呢]|\bwhat\b/iu.test(order)) ||
+    (read.test(order) && (surface.test(order) || /这[份张个页]|当前|眼前|窗口|应用|[里中]的|页[眉脚]|图[中上]|文档[中里]/u.test(order)));
 }
 
 export function isPerceptionRequest(text: string, name: string, _args: Fields) {
@@ -115,9 +120,15 @@ function checkedCapture(args: Fields, target: Target, direct: boolean, text: str
       throw Error('局部超出了目标窗口，请用窗口内的逻辑坐标。');
     if ((!direct || regionOnly(text)) && region.width * region.height > bounds.width * bounds.height / 2)
       throw Error('局部过大。请缩小到所需内容，最多取窗口面积的一半。');
+    if (regionOnly(text) && ((/页脚|下半|底部/u.test(text) && region.y < bounds.height / 2) ||
+        (/页眉|上半|顶部/u.test(text) && region.y + region.height > bounds.height / 2) ||
+        (/左半/u.test(text) && region.x + region.width > bounds.width / 2) ||
+        (/右半/u.test(text) && region.x < bounds.width / 2)))
+      throw Error('该局部超出本人指定的位置，未读取画面。');
   } else if (!direct || regionOnly(text)) {
     throw Error('仅可申请明确的局部。请按已核对的窗口尺寸提供 scope=region 和 region，不能截取整窗或屏幕。');
-  } else if (capture.scope === 'screen' && /(?:只|仅).{0,20}窗口/u.test(text)) {
+  } else if (capture.scope === 'screen' && /(?:只|仅).{0,20}窗口|(?:当前|这个|该)窗口/u.test(text) &&
+      !/整个屏幕|跨窗|所有窗口|两个窗口|同时对比/u.test(text)) {
     throw Error('本人限定了窗口，不可改看屏幕。');
   }
   return { ...capture, scope: capture.scope ?? 'window' as const };
@@ -432,6 +443,7 @@ export class ScreenPerception {
     turn.reading = true;
     try {
       await this.permission(turn, input);
+      if (turn.target) await this.target(turn, input, turn.target);
       this.check(turn, input);
       turn.pending = undefined;
       this.changed?.(owner);

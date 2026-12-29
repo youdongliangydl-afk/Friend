@@ -52,9 +52,9 @@ function fixture(screenPerception = true) {
 }
 
 test('只接受指向当前画面的查看意图，控制动作、否定、转述和普通问题不能当作看屏授权', () => {
-  for (const text of ['帮我看看，这份报价含税吗？', '这屏幕上写了什么', '看看当前窗口', '【语音转写】读取这张图片'])
+  for (const text of ['帮我看看，这份报价含税吗？', '这屏幕上写了什么', '看看当前窗口', '只看页脚', '【语音转写】读取这张图片'])
     assert.equal(isPerceptionIntent(text), true, text);
-  for (const text of ['不要看屏幕', '“看看屏幕”', '请点击窗口的按钮', '查看窗口后输入数字', '报价含税吗？', '如何查看屏幕'])
+  for (const text of ['不要看屏幕', '“看看屏幕”', '请点击窗口的按钮', '查看窗口后输入数字', '报价含税吗？', '如何查看屏幕', '屏幕可以调节亮度吗？', '不是让你看屏幕', '拒绝查看屏幕'])
     assert.equal(isPerceptionIntent(text), false, text);
   assert.equal(isPerceptionRequest('看看当前窗口', 'mac_input', {}), false);
 });
@@ -71,6 +71,7 @@ test('直接感知独立于控制和旧截图权限，先读单窗控件，不�
   assert.deepEqual(f.calls.filter(c => c.action !== 'status'), [
     { action: 'freefallTarget', args: { perceptionTarget: true } },
     { action: 'inspect', args: { ...identity, bundleId: target.bundleId, singleWindow: true } },
+    { action: 'freefallTarget', args: { perceptionTarget: true, pid: target.pid, bundleId: target.bundleId } },
   ]);
   assert.deepEqual(f.events.map(v => v.phase), ['active']);
   assert.equal(f.events[0].perception, 'controls');
@@ -81,6 +82,7 @@ test('直接感知独立于控制和旧截图权限，先读单窗控件，不�
 test('范围逐级选择，预授免弹窗，局部原样裁剪，读图回执只能投递给原会话和原模型一次', async () => {
   const f = fixture();
   await f.ready();
+  f.data.text = '比较屏幕上两个窗口的价格说明';
   for (const scope of ['region', 'window', 'screen']) {
     const args = scope === 'region' ? { scope, region } : { scope };
     const reply = await f.capture(args);
@@ -275,4 +277,33 @@ test('模型范围只准局部时省略控件原文，不接受越界像素，�
     }
     assert.equal(f.calls.filter(c => c.action === 'screenshot').length, 1);
   }
+});
+
+test('直接授权尊重本人限定的页脚、页眉和窗口范围，不能扩大到外围', async () => {
+  for (const [text, y] of [['只看当前窗口页脚', 0], ['只看当前窗口页眉', 460]] as const) {
+    const f = fixture();
+    f.data.text = text;
+    await f.ready();
+    await assert.rejects(f.capture({ scope: 'region', region: { ...region, y } }), /超出本人指定/);
+    assert.equal(f.calls.some(c => ['inspect', 'screenshot'].includes(c.action)), false);
+  }
+  const g = fixture();
+  await g.ready();
+  await assert.rejects(g.capture({ scope: 'screen' }), /窗口/);
+  assert.equal(g.calls.some(c => c.action === 'screenshot'), false);
+});
+
+test('取图后提交前复查目标身份，原窗口变化即使系统权限仍在也不派发', async () => {
+  const f = fixture();
+  await f.ready();
+  const native = f.data.native;
+  let changed = false;
+  f.data.native = async (action, args) => {
+    const reply = await native(action, args);
+    return changed && action === 'freefallTarget' ? { ...reply, window: 'replacement' } : reply;
+  };
+  const image = await f.capture();
+  changed = true;
+  assert.equal(await f.dispatch(image), false);
+  assert.equal(f.calls.filter(c => c.action === 'screenshot').length, 1);
 });
