@@ -59,6 +59,45 @@ enum DesktopProbe {
             precondition((try? DesktopCaptureArea(["scope": "region", "region": values], frame: frame)) == nil)
         }
         precondition((try? crop.source(in: CGRect(x: -500, y: 300, width: 130, height: 300))) == nil)
+        let identity = try NoteIdentity(bundle: "com.apple.Notes", account: "本地", folder: "展览", title: "物料", document: "")
+        let other = try NoteIdentity(bundle: "com.apple.Notes", account: "云端", folder: "展览", title: "物料", document: "")
+        let local = try NoteIdentity(bundle: "test.editor", account: "", folder: "", title: "草稿", document: "doc-1")
+        precondition(identity.targetId != other.targetId)
+        precondition(local.matches(["title": "草稿"]))
+        precondition(!identity.matches(["title": "物料"]))
+        precondition((try? NoteIdentity(bundle: "test.editor", account: "", folder: "", title: "草稿", document: "")) == nil)
+        let body = "物料\n原记录 🪁"
+        let suffix = "\n总额 4890 元\n平摊 1630 元"
+        let before = try NoteContent(identity: identity, element: "one", original: body)
+        let requestNote = before.metadata(text: suffix)
+        precondition(requestNote["alreadyAppended"] as? Bool == false)
+        precondition(!requestNote.values.contains { ($0 as? String)?.contains("原记录") == true })
+        precondition(before.accepts(requestNote, suffix: suffix))
+        for key in ["originalHash", "targetId", "account", "folder", "title", "element"] {
+            var wrong = requestNote
+            wrong[key] = "changed"
+            precondition(!before.accepts(wrong, suffix: suffix))
+        }
+        let changed = try NoteContent(identity: identity, element: "one", original: body + "！")
+        precondition(!changed.accepts(requestNote, suffix: suffix))
+        let after = try NoteContent(identity: identity, element: "one", original: body + suffix)
+        precondition(after.originalHash == requestNote["expectedHash"] as? String)
+        precondition(after.duplicate(suffix) && !after.accepts(after.metadata(text: suffix), suffix: suffix))
+        precondition(!before.accepts(requestNote, suffix: "不换行直接续写"))
+        let mismatched = try NoteContent(identity: other, element: "one", original: body)
+        precondition(!mismatched.accepts(requestNote, suffix: suffix))
+        let interrupted = RecordingPoster()
+        do {
+            var steps = 0
+            try FreefallDrive.execute(["inputAction": "click", "x": 7, "y": 8], pid: 7,
+                                      frame: frame, poster: interrupted) {
+                if steps > 0 { throw ForegroundError.interrupted }
+                steps += 1
+            }
+            preconditionFailure("takeover ignored")
+        } catch ForegroundError.interrupted {
+            precondition(interrupted.log.map { $0.0.kind } == [.mouseMove])
+        }
         print("ok")
     }
 }
