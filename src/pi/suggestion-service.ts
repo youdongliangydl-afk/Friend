@@ -9,6 +9,8 @@ interface Latest {
   reply: string;
   profile?: string;
   choice?: string;
+  nextSentence: boolean;
+  nextStepCard: boolean;
   worker?: Worker;
   result?: Promise<ReplySuggestions | undefined>;
 }
@@ -18,6 +20,18 @@ interface Latest {
 export class SuggestionService {
   private turns = new Map<string, Latest>();
   constructor(private host: PiHost) {}
+  private current(s: Session, turn: Latest) {
+    if (
+      s.archived || s.status !== 'idle' || s.lastReplyId !== turn.reply ||
+      s.profileId !== turn.profile || s.thinkingChoice !== turn.choice ||
+      s.taskId || s.kind === 'task' || this.host.extension.isDelegatedChild?.(s) ||
+      (s.kind !== 'assistant' && this.host.extension.managed?.(s))
+    ) return false;
+    const prefs = desktopPrefs(this.host.config.get());
+    return prefs.nextSentence === turn.nextSentence && prefs.nextStepCard === turn.nextStepCard &&
+      (s.kind !== 'assistant' || (prefs.assistantEnabled && !!this.host.companionAllows)) &&
+      this.host.companionModelAllowed(s, s.profileId, ['chat']);
+  }
   settled(s: Session) {
     this.clear(s.id);
     if (
@@ -30,9 +44,11 @@ export class SuggestionService {
       this.host.extension.isDelegatedChild?.(s)
     )
       return;
-    const preferences = desktopPrefs(this.host.config.get());
-    if (!preferences.nextSentence && !preferences.nextStepCard) return;
-    this.turns.set(s.id, { reply: s.lastReplyId, profile: s.profileId, choice: s.thinkingChoice });
+    const { nextSentence, nextStepCard } = desktopPrefs(this.host.config.get());
+    if (!nextSentence && !nextStepCard) return;
+    const turn = { reply: s.lastReplyId, profile: s.profileId, choice: s.thinkingChoice, nextSentence, nextStepCard };
+    if (!this.current(s, turn)) return;
+    this.turns.set(s.id, turn);
     if (this.turns.size > 64) this.clear(this.turns.keys().next().value!);
   }
   clear(id?: string, reply?: string) {
@@ -49,23 +65,13 @@ export class SuggestionService {
     const turn = this.turns.get(id);
     if (!turn || turn.reply !== reply) return;
     const s = this.host.catalog.get(id);
-    if (
-      s.archived ||
-      s.profileId !== turn.profile ||
-      s.thinkingChoice !== turn.choice ||
-      s.lastReplyId !== reply ||
-      s.status !== 'idle' ||
-      s.taskId ||
-      s.kind === 'task' ||
-      (s.kind !== 'assistant' && this.host.extension.managed?.(s))
-    )
-      return;
-    if (turn.result) return turn.result;
+    if (!this.current(s, turn)) return this.clear(id, reply);
     const settings = this.host.config.get();
     const profile = settings.profiles.find((item) => (s.profileId ? item.id === s.profileId : item.active));
-    if (!profile || profile.locked || profile.model !== s.model) return;
-    const input = suggestionInput(this.host.view(id), reply, desktopPrefs(settings));
+    if (!profile || profile.locked || profile.unlocking || profile.model !== s.model) return;
+    const input = suggestionInput(this.host.view(id), reply, turn);
     if (!input) return;
+    if (turn.result) return turn.result;
     const config = sessionMode(this.host.config.model(profile.id), s.thinkingChoice);
     if (config.model !== profile.model) return;
     const worker = (turn.worker = new Worker(this.host.workerPath, {
@@ -81,12 +87,7 @@ export class SuggestionService {
         void worker.terminate();
         const current = this.host.catalog.sessions.get(id);
         resolve(
-          this.turns.get(id) === turn &&
-            current?.lastReplyId === reply &&
-            current.status === 'idle' &&
-            !current.archived &&
-            current.profileId === turn.profile &&
-            current.thinkingChoice === turn.choice
+          this.turns.get(id) === turn && current && this.current(current, turn)
             ? value
             : undefined,
         );
