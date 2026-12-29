@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { InMemoryCredentialStore, lazyStream } from '@earendil-works/pi-ai';
-import type { TranscriptContext } from '@earendil-works/pi-ai';
+import type { SimpleStreamOptions, TranscriptContext } from '@earendil-works/pi-ai';
 import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript';
 import {
   createAgentSession,
@@ -37,6 +37,7 @@ import type { ToWorker } from './wire';
 
 export type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
 export type Init = Extract<ToWorker, { type: 'init' }>;
+export type BeforeStream = (context: TranscriptContext, options?: SimpleStreamOptions) => SimpleStreamOptions | undefined;
 type ModelAuthorization = (config: OpenAIConfig, context: TranscriptContext) => (signal?: AbortSignal) => Promise<void>;
 
 function ensureDirectory(dir: string) {
@@ -150,6 +151,7 @@ export async function connectModelRuntime(
   source?: UsageSource,
   injected?: () => InjectedFacts | undefined,
   authorize?: ModelAuthorization,
+  beforeStream?: BeforeStream,
 ) {
   const { model: selectedModel, thinkingLevel } = nativeModel(config);
   const { id, provider, api, baseUrl } = selectedModel;
@@ -165,6 +167,9 @@ export async function connectModelRuntime(
     baseUrl,
     models: [selectedModel],
     streamSimple: (model, context, options) => {
+      // Run the session guard before capturing or dispatching a request. Pi may
+      // recover from an extension error by continuing with the original context.
+      if (beforeStream) options = beforeStream(context, options);
       const attempts = usage?.stream(source);
       const capture = injected && captureContext(model, context, injected(), binding?.service);
       const streamOptions = capture?.options(options) ?? options;
@@ -283,6 +288,7 @@ export async function connectSession(
   authorize?: ModelAuthorization,
   authorizeCompression: ModelAuthorization | undefined = authorize,
   authorizeReference?: ModelAuthorization,
+  beforeStream?: BeforeStream,
 ) {
   const names = tools.map((t) => t.name);
   if (sandboxEnabled) names.push(codemodeName);
@@ -290,7 +296,7 @@ export async function connectSession(
     throw new Error('工具名重复或无效');
   }
   const { modelRuntime, model, thinkingLevel } =
-    await connectModelRuntime(config, captureQuota, usage, undefined, injected, authorize ?? authorizeReference);
+    await connectModelRuntime(config, captureQuota, usage, undefined, injected, authorize ?? authorizeReference, beforeStream);
   const { id, provider, api, baseUrl, contextWindow, maxTokens } = model;
   const { timeoutMs = 90_000 } = config;
   const settingsManager = SettingsManager.inMemory(
