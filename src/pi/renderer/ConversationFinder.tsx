@@ -398,6 +398,7 @@ export function ConversationFinder({
     }
     if (current?.bookmark && previous.locate) {
       current.owner.scrollIntoView({ block: 'center', inline: 'nearest' });
+      scroll.dispatchEvent(new Event('pi-quote-located'));
       previous.locate = false;
     } else if (current && previous.locate) {
       const opened = openAncestors(current);
@@ -406,8 +407,11 @@ export function ConversationFinder({
       if (revealFilteredStep(target)) return;
       // The visible diff list is itself the scroll container, so it needs no inner viewport lookup.
       const viewport = file && !file.hasAttribute('data-review-diff') ? fileViewport(file) : scroll;
-      if (current.range && scrollToRange(viewport, current.range)) previous.locate = false;
-      else if (!opened && !current.disclosure) previous.locate = false;
+      if (current.range && scrollToRange(viewport, current.range)) {
+        // Capture the same reading anchor as a quote jump, before closing the bar resizes the transcript.
+        if (!file) scroll.dispatchEvent(new Event('pi-quote-located'));
+        previous.locate = false;
+      } else if (!opened && !current.disclosure) previous.locate = false;
     }
   }, []);
 
@@ -599,7 +603,7 @@ export function ConversationFinder({
           <input
             ref={input}
             aria-label={id}
-            placeholder={modes[scope]}
+            placeholder={chat ? '在当前会话中查找' : modes[scope]}
             value={draft}
             spellCheck={false}
             autoComplete="off"
@@ -685,7 +689,7 @@ export function ConversationFinder({
               >
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                   <path
-                    d={d < 0 ? 'M3 10l5-5 5 5' : 'M3 6l5 5 5-5'}
+                    d={d < 0 ? 'M10 3 5 8l5 5' : 'M6 3l5 5-5 5'}
                     fill="none"
                     stroke="currentColor"
                     strokeWidth="1.5"

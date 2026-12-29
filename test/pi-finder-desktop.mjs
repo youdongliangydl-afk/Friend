@@ -165,10 +165,15 @@ try {
     await waitCount('');
     assert.equal(await search().inputValue(), '');
     await query('finder-mark', '1 / 6');
+    const position = await view().evaluate(outer => outer.scrollTop);
     await search().press('Escape');
     await search().waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => CSS.highlights.has('pi-finder-current')), false);
-    await openSearch();
+    assert.ok(await view().evaluate((outer, before) =>
+      Math.abs(outer.scrollTop - Math.min(before, outer.scrollHeight - outer.clientHeight)) <= 2,
+      position), '收起查找后应保留阅读位置');
+    await button('在会话内查找').click();
+    await search().waitFor();
     await query('finder-mark', '1 / 6');
     await input().focus();
     await page.keyboard.press('Escape');

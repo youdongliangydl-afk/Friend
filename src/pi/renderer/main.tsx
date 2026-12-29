@@ -3752,6 +3752,18 @@ function App() {
                   </span>
                 </button>
               )}
+              {view && !personalMode && (
+                <button type="button" className="pi-icon-button pi-conversation-find-trigger"
+                  aria-label="在会话内查找" title={'在会话内查找' + keyHint('find')}
+                  aria-expanded={finder?.id === selectedId}
+                  onClick={() => {
+                    setSessionMenuOpen(false);
+                    if (finder?.id === selectedId) closeFinder();
+                    else doFind();
+                  }}>
+                  <Icon name="search" size={18} />
+                </button>
+              )}
               {view && (!personalMode || personalPage === 'chat') && (
                 <div className="pi-session-actions">
                   <button
