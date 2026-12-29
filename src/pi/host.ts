@@ -333,9 +333,12 @@ export class PiHost {
   // Desktop rechecks native selections after bounded extraction, before retaining any bytes.
   selectionCurrent?: (sid: string, path: string) => boolean;
   modelTurn?: ModelTurn;
+  perceptionDispatch?: (owner: string, request: string | undefined, route: string, tickets: string[]) => Promise<boolean>;
+  draftOnly?: (s: StoredSession) => boolean;
   companionAllows?: (session: StoredSession, profileId: string | undefined, classes: DataClass[]) => boolean;
   conversationContext?: (id: string, refs: import('./conversation-reference').ConversationRef[]) =>
     { text: string; current: () => boolean };
+  desktopContext?: (session: StoredSession, requestId: string) => CompanionContext | undefined;
   transientContext?: (session: StoredSession, requestId: string) => string | CompanionContext | undefined;
   private readonly live = new Map<string, Runner>();
   private readonly panelOnlyQuestions = new WeakSet<Pending>();
@@ -1551,7 +1554,7 @@ export class PiHost {
       if (cmd.recheckContext && r.companionContextChecks?.get(cmd.id)?.() !== true)
         throw Error(companionContextChanged);
       if (route && !cmd.internal) {
-        const context = this.transientContext?.(s, cmd.id);
+        const context = this.transientContext?.(s, cmd.id) ?? this.desktopContext?.(s, cmd.id);
         const transient: CompanionContext | undefined = typeof context === 'string'
           ? { text: context, classes: ['context'] } : context;
         const recall = !cmd.taskOrigin && this.companionModelAllowed(s, s.profileId, ['memory'])
@@ -1767,8 +1770,9 @@ export class PiHost {
         this.changed(s.id);
         break;
       case 'modelDispatch': {
-        let error: string | undefined;
-        try {
+        const request = r.userRequestId;
+        const revision = r.revision;
+        const verify = () => {
           if (!r.ready || r.stopping || r.invalidated || r.switching) throw Error(companionRouteChanged);
           if (r.workCompressionRoute && e.profileId === r.compressionId && !e.contextRequestId) {
             if (this.companionControlled(s) || !this.companionAllows || e.profileId !== r.compressionId ||
@@ -1785,8 +1789,37 @@ export class PiHost {
             throw Error(companionRouteChanged);
           if (e.contextRequestId && r.companionContextChecks?.get(e.contextRequestId)?.() !== true)
             throw Error(companionContextChanged);
-        } catch (reason) { error = textError(reason); }
-        this.post(s, r, { type: 'answer', id: e.id, value: !error, error });
+        };
+        const answer = (error?: string) => this.post(s, r, { type: 'answer', id: e.id, value: !error, error });
+        try {
+          verify();
+          const tickets = e.perceptionTickets;
+          if (tickets === undefined || (Array.isArray(tickets) && !tickets.length)) {
+            answer();
+            break;
+          }
+          // The worker carries only references. The owning Personal request must
+          // still have its route and OS permission when provider submission starts.
+          const check = this.perceptionDispatch;
+          if (!Array.isArray(tickets) || tickets.length > 64 ||
+              tickets.some(token => typeof token !== 'string' || !token || token.length > 256) ||
+              !check || !request || s.archived || s.kind !== 'assistant' || !r.companionRoutes ||
+              e.profileId !== s.profileId || (e.contextRequestId && e.contextRequestId !== request))
+            throw Error(companionContextChanged);
+          const current = () => this.live.get(s.id) === r && !this.closed;
+          void check(s.id, request, e.route, [...tickets]).catch(() => false).then(valid => {
+            if (!current()) return;
+            try {
+              if (!valid || r.revision !== revision || r.userRequestId !== request || s.archived ||
+                  this.perceptionDispatch !== check || s.profileId !== e.profileId) throw Error(companionContextChanged);
+              verify();
+            } catch (reason) {
+              answer(textError(reason));
+              return;
+            }
+            answer();
+          }).catch(() => { if (current()) this.fail(s, r, '感知授权核对失败。'); });
+        } catch (reason) { answer(textError(reason)); }
         break;
       }
       case 'delta':
@@ -1926,6 +1959,10 @@ export class PiHost {
         const req = e.request;
         const previousProject = r.effects?.isPreviousProject(req);
         if (previousProject) Object.assign(req, { previousProject: true });
+        if (s.kind === 'assistant' && this.draftOnly?.(s) && !(req.kind === 'question' && req.tool === 'ask_user')) {
+          this.post(s, r, { type: 'answer', id: req.id, value: false, outcome: 'rejected', error: '本轮只编辑本地草稿。' });
+          break;
+        }
         if (r.recoveryReview) {
           const local = this.approvals.get(req.id);
           if (local) local(false);
@@ -2035,7 +2072,9 @@ export class PiHost {
         let value: EffectReply;
         try {
           if (!r.effects || this.closed) throw Error('工具宿主已关闭。');
-          if (e.command.phase === 'reserve' && !handoffToolAllowed(r.handoffPermissions, e.command.tool))
+          if (e.command.phase === 'reserve' && s.kind === 'assistant' && this.draftOnly?.(s))
+            value = {kind:'blocked', status:'rejected', error:'本轮只编辑本地草稿。'};
+          else if (e.command.phase === 'reserve' && !handoffToolAllowed(r.handoffPermissions, e.command.tool))
             value = {kind:'blocked',status:'rejected',error:'本次交接没有此操作权限。'};
           else if (e.command.phase === 'reserve' && !verificationToolAllowed(r.userRequestId, e.command.tool))
             value = {kind:'blocked',status:'rejected',error:'本轮仅复核已有改动，不能重复写入或外发。'};
@@ -2088,6 +2127,8 @@ export class PiHost {
           .then(() => {
             control.signal.throwIfAborted();
             assertModelData();
+            if (s.kind === 'assistant' && this.draftOnly?.(s))
+              throw new ToolFailure('本轮仅可在原处编辑草稿，不得发出或调用外部工具。', 'rejected');
             const mode = this.catalog.modes.forSession(s);
             if (
               !handoffToolAllowed(r.handoffPermissions, e.name) ||
@@ -2203,6 +2244,8 @@ export class PiHost {
                 'send_message',
                 'stop_agent',
                 'mac_apps',
+                'mac_calculate',
+                'mac_note',
                 'mac_focus',
                 'mac_input',
                 'mac_screenshot',

@@ -139,7 +139,7 @@ export type FromWorker =
   | { type: 'widgetPreview'; widget: NonNullable<View['widgetPreview']> }
   | { type: 'modelActivity'; at?: number }
   | { type: 'modelUsage'; event: import('./provider-usage').UsageEvent }
-  | { type: 'modelDispatch'; id: string; profileId: string; route: string; classes: DataClass[]; contextRequestId?: string }
+  | { type: 'modelDispatch'; perceptionTickets?: string[]; id: string; profileId: string; route: string; classes: DataClass[]; contextRequestId?: string }
   | { type: 'suggestedTitle'; title: string }
   | {
       type: 'settled';

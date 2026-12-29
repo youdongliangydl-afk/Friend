@@ -253,6 +253,24 @@ function liveOwner() {
   const s=id ? host.catalog.sessions.get(id) : undefined;
   return coordinator.assistantEnabled && s?.kind==='assistant' && !s.archived ? id : undefined;
 }
+function invalidateDesktop() {
+  const owner = coordinator.manager.id;
+  if (owner) coordinator.manager.invalidateDesktop(owner);
+}
+function checkedOperation(owner: string, token: string) {
+  if (owner !== liveOwner() || hiddenTest || !token) throw Error('操作已变化，请重新核对。');
+  const operation = coordinator.manager.mac.activity(owner);
+  if (!operation || operation.token !== token) throw Error('操作已变化，请重新核对。');
+  return operation;
+}
+function pendingDesktopApproval(owner: string, token: string) {
+  const operation = checkedOperation(owner, token);
+  if (closing || quitWait || suspended || screenLocked || operation.phase !== 'confirm' ||
+      !operation.requestId || host.currentRequestId(owner) !== operation.requestId ||
+      !operation.expiresAt || Date.now() >= operation.expiresAt)
+    throw Error('授权请求已过期，请重新核对。');
+  return operation;
+}
 function privateOperation() {
   const owner = liveOwner();
   return !!owner && ['private','checking','stopping'].includes(coordinator.manager.mac.freefall.activity(owner)?.phase??'');
@@ -371,11 +389,36 @@ function attachCompanion() {
     voiceMessages:personalVoiceMessages,voiceVerify:verifyVoiceReference,
     voiceTakeOver:(id,text)=>coordinator.manager.mac.takeOverFreefall(id,text),
     openMain:draft=>openFromMenu('assistant', undefined, draft),
-    operation:owner=>hiddenTest ? undefined : coordinator.manager.mac.freefall.activity(owner),
+    operation:owner=>hiddenTest ? undefined : coordinator.manager.mac.activity(owner),
+    session:owner=>hiddenTest ? undefined : coordinator.manager.mac.freefall.session(owner),
+    revokeSession:(owner,token)=>{
+      if (owner !== liveOwner() || hiddenTest) throw Error('会话已变化，请重新核对。');
+      coordinator.manager.mac.freefall.revoke(owner,token);
+    },
+    reviewOperation:(owner,token)=>{
+      checkedOperation(owner,token);
+      openFromMenu('assistant');
+    },
+    allowOperation:(owner,token)=>{
+      const activity = pendingDesktopApproval(owner,token);
+      if (!activity.allowOnce || activity.perceptionOnly) throw Error('请回主对话确认任务范围。');
+      coordinator.manager.mac.freefall.answer(owner,token,'freefallAllow',false);
+    },
+    allowPerception:(owner,token)=>{
+      const activity = pendingDesktopApproval(owner,token);
+      if (!activity.perceptionOnly || activity.perception !== 'region' || !activity.perceptionRegion ||
+          !activity.modelLabel) throw Error('请回主对话核对范围与模型。');
+      coordinator.manager.mac.perception.answer(owner,token,'perceptionAllow');
+    },
     stopOperation:(owner,token)=>{
-      const activity = coordinator.manager.mac.freefall.activity(owner);
-      if (!activity || activity.token !== token || owner !== liveOwner()) throw Error('操作已变化，请重新核对。');
-      coordinator.manager.mac.freefall.answer(owner, token, activity.phase === 'active' ? 'freefallStop' : 'freefallDismiss');
+      const activity = checkedOperation(owner, token);
+      if (activity.perceptionOnly) {
+        coordinator.manager.mac.perception.answer(owner,token,
+          activity.phase === 'confirm' ? 'perceptionDeny' : 'perceptionStop');
+        return;
+      }
+      coordinator.manager.mac.freefall.answer(owner,token,
+        activity.phase === 'active' || activity.phase === 'confirm' ? 'freefallStop' : 'freefallDismiss');
       if (activity.phase === 'private' || activity.phase === 'checking') calls.close();
     },
     dictate:(action, current)=>doroVoice.change(action, () => current() && !privateOperation()),
@@ -567,7 +610,7 @@ function show() {
         void terminals.closeAll().catch(() => console.error('终端关闭失败'));
     });
     const releaseVoice=()=>{workCalls.close();calls.close();doroVoice.cancel()};
-    const releaseControl = () => coordinator.manager.mac.freefall.end();
+    const releaseControl = () => invalidateDesktop();
     win.on('hide', releaseControl);
     win.on('minimize', releaseControl);
     win.on('close', releaseControl);
@@ -738,11 +781,11 @@ async function act(
       await coordinator.setSessionRole(a.id, a.agentId);
       return {};
     case 'thinking':
-      if (a.id === coordinator.manager.id) coordinator.manager.mac.freefall.end();
+      if (a.id === coordinator.manager.id) invalidateDesktop();
       await host.setThinking(a.id, a.profileId, a.choice);
       return {};
     case 'advisor':
-      if (a.id === coordinator.manager.id) coordinator.manager.mac.freefall.end();
+      if (a.id === coordinator.manager.id) invalidateDesktop();
       await host.setAdvisor(a.id, a.profileId, a.choice);
       return {};
     case 'replyFeedback':
@@ -1093,7 +1136,7 @@ async function act(
     case 'update': {
       if (a.patch.archived && switching.has(a.id)) throw Error('会话正在切换项目，请稍后重试');
       if (a.id === coordinator.manager.id && ('profileId' in a.patch || 'permission' in a.patch || a.patch.archived))
-        coordinator.manager.mac.freefall.end();
+        invalidateDesktop();
       if (a.chatOnce !== undefined && (a.id !== liveOwner() || !a.patch.profileId || closing || suspended || screenLocked))
         throw Error('请回到当前主对话核对模型选择。');
       const { id, patch, chatOnce } = a;
@@ -1187,7 +1230,7 @@ async function act(
         }
       }
       if (a.type === 'model' && !['listModels', 'testDraft', 'test'].includes(a.op))
-        coordinator.manager.mac.freefall.end();
+        invalidateDesktop();
       if (a.type === 'settings' && a.patch.desktop?.compressionProfileId) {
         const owner = liveOwner();
         if (!owner || !companion.allows(host.catalog.get(owner), a.patch.desktop.compressionProfileId, ['chat']))
@@ -1257,6 +1300,12 @@ function register() {
     if(request?.command?.op==='outgoingConfirm' && (!win?.isVisible()||!win.isFocused()))
       throw Error('请在前台核对发件对象和内容。');
     const response = await companion.command(request);
+    const changed = request.command;
+    if (response.owner === liveOwner() && (
+        (changed.op === 'model' && response.profiles.some(p => p.id === response.mainProfileId && p.identity === changed.identity)) ||
+        (changed.op === 'update' && ('apps' in changed.patch || 'sensing' in changed.patch ||
+          'suspended' in changed.patch || 'suspendedUntil' in changed.patch))))
+      invalidateDesktop();
     // A finished worker may be waiting for permission to report its result.
     // Only wake the coordinator. It rechecks current permissions and run IDs.
     const command = request.command;
@@ -1361,7 +1410,7 @@ function register() {
         throw Error('请在当前助理中操作。');
       if (!app.isPackaged) throw Error('请使用已安装的客户端管理授权。');
       shell.showItemInFolder(join(__dirname, computerUseBundleName));
-      return coordinator.manager.mac.settings({ ownerId: a.ownerId, action: 'read' });
+      a = { ownerId: a.ownerId, action: 'read' };
     }
     if (a.action === 'halt' || (a.action === 'save' && a.patch?.control === 'off')) {
       coordinator.manager.secretary.cancel();
@@ -1371,8 +1420,19 @@ function register() {
         doroVoice.cancel();
       }
     }
-    const result = await coordinator.manager.mac.settings(a);
-    return { ...result, voiceReady: await voiceAssetsReady() };
+    const mac = coordinator.manager.mac;
+    const previous = a.action === 'save' && a.ownerId === liveOwner() ? mac.policy(a.ownerId) : undefined;
+    const pending = mac.settings(a);
+    // settings commits its policy before the native status check. Do not
+    // preserve a stale pending turn while waiting for that asynchronous reply.
+    if (a.ownerId === liveOwner() && (a.action === 'halt' ||
+        (previous && (['control','foreground','visual','screenPerception','allowSensitive'] as const)
+          .some(key => previous[key] !== mac.policy(a.ownerId)[key]))))
+      invalidateDesktop();
+    const result = await pending;
+    const voiceReady = await voiceAssetsReady();
+    if (a.ownerId !== liveOwner()) throw Error('助理已切换，请重新核对。');
+    return { ...result, voiceReady, screenModel: coordinator.manager.screenModel(a.ownerId) };
   });
   const personalDecisions = new PersonalDecisionService((ownerId) => {
     if (closing || !coordinator.assistantEnabled || coordinator.manager.id !== ownerId) return false;
