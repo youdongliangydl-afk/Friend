@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { basename } from 'node:path';
-import type { Goal, PortableMatter, Preparation } from './companion-contract';
+import type { Goal, PortableFile, PortableMatter, Preparation } from './companion-contract';
+import { isArchivedDeliveryVersion } from './delivery-document';
 import { readArchivedDelivery } from './delivery-evidence';
 import type { PersonalDeliveryReport } from './personal-delivery';
 import { storedDeliveryBody } from './personal-delivery-body';
@@ -12,6 +13,26 @@ export interface LegacyData {
   matters: MatterRecord[];
   tasks: Task[];
   reports: PersonalDeliveryReport[];
+}
+
+// A frozen receipt can refer to an older version of the same path. Never
+// substitute a later workspace file or a snapshot from another session.
+function portableFile(db: DatabaseSync, file: Task['files'][number], session: string, redact: Redact): PortableFile {
+  const name = redact(basename(file.path));
+  const result: PortableFile = {name, at: file.at};
+  if (file.sessionId !== session || !isArchivedDeliveryVersion(file.version)) return result;
+  result.version = file.version;
+  if (!/\.(?:txt|text|md|markdown|csv|tsv|json|jsonl|html|xml|ya?ml)$/i.test(name)) return result;
+  const saved = readArchivedDelivery(db, session, file.version);
+  if (saved?.path === file.path && saved.bytes.length <= 1024 * 1024) {
+    try {
+      const value = new TextDecoder('utf-8', {fatal: true}).decode(saved.bytes);
+      if (!value.includes('\0')) result.body = redact(value);
+    } catch {
+      // A binary file remains identifiable without including its bytes.
+    }
+  }
+  return result;
 }
 
 export function projectMatters(db: DatabaseSync, owner: string, legacy: LegacyData, redact: Redact): PortableMatter[] {
@@ -41,24 +62,7 @@ export function projectMatters(db: DatabaseSync, owner: string, legacy: LegacyDa
       runs: task.runs.map(run => ({
         id: run.id, at: run.at, status: redact(run.status), summary: redact(run.summary),
       })),
-      files: task.files.map(file => {
-        const name = redact(basename(file.path));
-        let body: string | undefined;
-        // Only an unchanged, explicitly versioned delivery snapshot is a
-        // portable result. Opening the current project path would read new data.
-        if (file.version && file.sessionId === task.sessionId && /\.(?:txt|md|csv|tsv|json|html|xml|ya?ml)$/i.test(name)) {
-          const saved = readArchivedDelivery(db, file.sessionId, file.version);
-          if (saved?.path === file.path && saved.bytes.length <= 1024 * 1024) {
-            try {
-              const value = new TextDecoder('utf-8', {fatal: true}).decode(saved.bytes);
-              if (!value.includes('\0')) body = redact(value);
-            } catch {
-              // Keep the file name when a verified copy is not UTF-8 text.
-            }
-          }
-        }
-        return { name, at: file.at, ...(body !== undefined && {body}) };
-      }),
+      files: task.files.map(file => portableFile(db, file, task.sessionId, redact)),
     });
   }
   for (const report of legacy.reports) {
@@ -72,9 +76,18 @@ export function projectMatters(db: DatabaseSync, owner: string, legacy: LegacyDa
         matters.set(item.id, item);
       }
       const body = storedDeliveryBody(owner, report.delegationId, result);
+      item.created = Math.min(item.created, report.at);
+      item.updated = Math.max(item.updated, report.at);
+      const matched = legacy.tasks.some(task => task.id === result.taskId &&
+        task.matterId === result.matterId && task.sessionId === result.sessionId);
       item.reports.push({
         title: redact(result.title), summary: redact(result.summary), at: report.at,
+        ...(itemId(report.id) && {reportId: report.id}), ...(itemId(result.taskId) && {taskId: result.taskId}),
+        ...(timestamp(result.delivery?.version) && result.delivery.version > 0 && {version: result.delivery.version}),
         ...(body && {body: redact(body.text)}),
+        ...(matched && result.files?.length && {
+          files: result.files.map(file => portableFile(db, file, result.sessionId, redact)),
+        }),
       });
     }
   }
@@ -97,6 +110,12 @@ export function readPortableMatter(value: unknown, redact: Redact): PortableMatt
   const { id, created, updated, status } = value;
   const body = (row: Record<string, unknown>) =>
     typeof row.body === 'string' ? { body: redact(row.body) } : {};
+  const readFile = (file: unknown): PortableFile => {
+    if (!record(file) || !textValue(file.name) || !timestamp(file.at) ||
+        (file.version !== undefined && !isArchivedDeliveryVersion(file.version))) return invalidBackup();
+    return {name: redact(basename(file.name)), at: file.at,
+      ...(file.version && {version: file.version}), ...body(file)};
+  };
   return {
     id, created, updated, title: redact(value.title), goal: redact(value.goal),
     ...((status === 'todo' || status === 'doing' || status === 'done') && {status}),
@@ -112,16 +131,21 @@ export function readPortableMatter(value: unknown, redact: Redact): PortableMatt
             return invalidBackup();
           return {id: run.id, at: run.at, status: redact(run.status), summary: redact(run.summary)};
         }),
-        files: rows(task.files, file => {
-          if (!record(file) || !textValue(file.name) || !timestamp(file.at)) return invalidBackup();
-          return {name: redact(basename(file.name)), at: file.at, ...body(file)};
-        }),
+        files: rows(task.files, readFile),
       };
     }),
     reports: rows(value.reports, report => {
       if (!record(report) || !textValue(report.title) || !textValue(report.summary) || !timestamp(report.at))
         return invalidBackup();
-      return {title: redact(report.title), summary: redact(report.summary), at: report.at, ...body(report)};
+      if ((report.reportId !== undefined && !itemId(report.reportId)) ||
+          (report.taskId !== undefined && !itemId(report.taskId)) ||
+          (report.version !== undefined && (!timestamp(report.version) || report.version < 1))) return invalidBackup();
+      return {
+        title: redact(report.title), summary: redact(report.summary), at: report.at, ...body(report),
+        ...(report.reportId && {reportId: report.reportId}), ...(report.taskId && {taskId: report.taskId}),
+        ...(report.version && {version: report.version}),
+        ...(report.files !== undefined && {files: rows(report.files, readFile)}),
+      };
     }),
   };
 }

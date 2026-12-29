@@ -4,7 +4,7 @@ import type { PersonalDeliveryReport } from './personal-delivery';
 import type { MatterRecord } from './shared';
 
 export type LegacyMatterRow = { id: string; owner: string; data: string };
-type MatterTimestamp = { id: string; at: number };
+type MatterTimestamp = { id: string; at: number; created: number };
 type ReportMember = { matterId: string; taskId: string };
 
 export function legacyMatterInventory(catalog: PiCatalog, owner: string, assignments: readonly Assignment[],
@@ -15,12 +15,22 @@ export function legacyMatterInventory(catalog: PiCatalog, owner: string, assignm
   const onlyOwner = [...sessions.values()].filter(s => s.kind === 'assistant').length === 1;
   const requestOwner = db.prepare('SELECT sid FROM commands WHERE id=?');
   const tasks: Assignment[] = [];
-  const byId = new Map<string, number>();
-  const update = (id: string, at: number) => byId.set(id, Math.max(byId.get(id) ?? 0, Number.isFinite(at) ? at : 0));
+  const byId = new Map<string, MatterTimestamp>();
+  // Deletion and export use the same creation boundary. A later edit or
+  // receipt must not move an old matter into the selected period.
+  const update = (id: string, at: number, created?: number) => {
+    const prior = byId.get(id);
+    const timestamp = Number.isFinite(at) ? at : 0;
+    const start = created !== undefined && Number.isFinite(created) ? created : timestamp;
+    byId.set(id, {
+      id, at: Math.max(prior?.at ?? 0, timestamp),
+      created: prior ? Math.min(prior.created, start) : start,
+    });
+  };
 
   for (const row of matters) {
     const matter = JSON.parse(row.data) as MatterRecord;
-    update(row.id, matter.updated ?? matter.created);
+    update(row.id, matter.updated ?? matter.created, matter.created);
   }
   for (const task of assignments) {
     const request = task.creationDelegationId ?? task.delegationId;
@@ -33,7 +43,7 @@ export function legacyMatterInventory(catalog: PiCatalog, owner: string, assignm
       (!work.taskId && work.detachedAssignment && task.status === 'cancelled'));
     if (claims.length ? !claims.every(id => id === owner) : !onlyOwner || !linked) continue;
     tasks.push(task);
-    update(task.matterId, task.updated ?? task.created);
+    update(task.matterId, task.updated ?? task.created, task.created);
   }
   for (const report of reports) {
     for (const { matterId } of [...report.items, ...report.unstarted ?? []]) {
@@ -41,7 +51,7 @@ export function legacyMatterInventory(catalog: PiCatalog, owner: string, assignm
       if (typeof matterId === 'string' && matterId && (!explicitOwner || explicitOwner === owner)) update(matterId, report.at);
     }
   }
-  const inventory: MatterTimestamp[] = [...byId].map(([id, at]) => ({ id, at }));
+  const inventory = [...byId.values()];
   const selected = new Set(tasks.map(task => task.id));
   const disputed = new Set(assignments.filter(task => !selected.has(task.id) && byId.has(task.matterId))
     .map(task => task.matterId));

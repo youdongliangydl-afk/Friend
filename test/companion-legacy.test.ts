@@ -64,7 +64,7 @@ test('retains an assignment-only matter and report, then removes Personal record
   assert.equal(initial.matters.length, 0);
   assert.deepEqual(initial.tasks.map(row => row.matterId), [task.matterId]);
   assert.equal(initial.reports[0].items[0].files[0].sessionId, work.id);
-  assert.deepEqual(manager.companionLegacyMatterInventory(owner.id), [{ id: task.matterId, at: 30 }]);
+  assert.deepEqual(manager.companionLegacyMatterInventory(owner.id), [{ id: task.matterId, at: 30, created: 10 }]);
   assert.throws(() => manager.companionLegacyMatters(work.id), /助理已变化/);
   db.prepare('INSERT INTO external_calls VALUES(?,?,?,?,?)').run('unknown', work.id, 'call', 'fixture', 31);
   assert.match(manager.companionDataBlocked(owner.id, [task.matterId], false) ?? '', /待核实/);
