@@ -2987,6 +2987,7 @@ export class Manager implements HostExtension {
   endVoiceDesktop(owner: string, requests: ReadonlySet<string>) {
     if (owner !== this.id) return;
     this.mac.endVoice(owner, requests);
+    this.mac.perception.forget(owner);
     for (const id of requests) this.desktopTurns.delete(id);
     this.dialogue.forgetObservation(owner);
   }
@@ -2999,7 +3000,8 @@ export class Manager implements HostExtension {
     this.live();
     this.assertAssistantEnabled();
     if (ownerId!==this.managerId || !voiceTurnId(requestId) || !utterance.startsWith(voicePrefix) ||
-        !utterance.slice(voicePrefix.length).trim() || voiceSensitive(utterance) || this.host.stopping(ownerId))
+        !utterance.slice(voicePrefix.length).trim() || voiceSensitive(utterance, this.mac.policy(ownerId).allowSensitive === true) ||
+        this.host.stopping(ownerId))
       throw Error('本轮语音无法提交，请核对原对话。');
     if (this.mac.takeOverFreefall(ownerId, utterance)) {
       this.dialogue.forgetObservation(ownerId);
@@ -3411,6 +3413,14 @@ export class Manager implements HostExtension {
         !a.attachments?.length && a.text.length <= 8000 ? this.desktopModel(s.id) : undefined;
       const desktop = model?.readable ? this.dialogue.resolve(s.id, requestId, a.text, model.stamp) : undefined;
       const outgoing = conversational ? outgoingDialoguePrompt(a.text) : undefined;
+      if (desktop && model?.route && !desktop.followup && !desktop.note && !desktop.work && !outgoing) {
+        const repeat = this.mac.perception.followup(s.id, requestId, a.text, model.route);
+        if (repeat) {
+          desktop.text = repeat;
+          desktop.context = { ...desktop.context,
+            perception:'续看已核准的原窗口，先用 mac_inspect 且不传 bundleId。重读当前内容，不能切换窗口或扩大范围。' };
+        }
+      } else this.mac.perception.forget(s.id);
       const wantsDesktop = desktop && (desktopIntent(desktop.text) || isPerceptionIntent(desktop.text) ||
         desktop.note || desktop.work || desktop.followup);
       const context = {
@@ -5278,7 +5288,8 @@ export class Manager implements HostExtension {
           isPerceptionRequest(desktop.text, name, args) || (name === 'mac_note' && desktop.note));
       if (operation) actions.push(name);
       if(!observations.includes(name) && (!actions.includes(name)||(query && !operation)||
-          (turn.requestId&&(!input||voiceSensitive(input)))))throw Error('只能口头回答或澄清。操作需要核对，请勿代为授权。');
+          (turn.requestId&&(!input||voiceSensitive(input, !!operation && this.mac.policy(s.id).allowSensitive === true)))))
+        throw Error('只能口头回答或澄清。操作需要核对，请勿代为授权。');
       if(name==='task_reply' && (!turn.project?.referenceMatterId ||
         !this.decisionService?.pending(s.id).some(d=>d.matterId===turn.project?.referenceMatterId&&d.chatReply==='answer')))
         throw Error('请先在屏幕选择对应问题。语音不能变更授权。');
