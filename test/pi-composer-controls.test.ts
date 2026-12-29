@@ -17,6 +17,7 @@ const css = registerHooks({
 const { Composer } = await import('../src/pi/renderer/Composer');
 const { ComposerCommands, ComposerOptions, commandMenuBounds, matchCommands, menuKeyIndex, commandId, stagedCommand } = await import('../src/pi/renderer/ComposerCommands');
 const { ComposerKeySettings } = await import('../src/pi/renderer/ComposerKeySettings');
+const { DraftFileProblems, replaceDraftFile } = await import('../src/pi/renderer/DraftFiles');
 const { DraftChip } = await import('../src/pi/renderer/Capture');
 css.deregister();
 
@@ -184,4 +185,22 @@ test('slash completion mixes skills, orders recently used identities and stages 
   assert.equal(stagedCommand('/plan ', undefined, rows), undefined);
   assert.equal(stagedCommand('/side ', commandId(plan), rows), undefined);
   assert.equal(calls, 0);
+});
+
+test('one failed attachment blocks send and can be replaced without losing other selections', () => {
+  const original = ['one.md', 'invalid.pdf', 'three.png'];
+  assert.deepEqual(replaceDraftFile('/project', original, 'invalid.pdf', '/new/choice.md'),
+    ['one.md', '/new/choice.md', 'three.png']);
+  assert.deepEqual(replaceDraftFile('/project', original, 'invalid.pdf'), ['one.md', 'three.png']);
+  assert.equal(replaceDraftFile('/project', original, 'removed.txt', 'new.txt'), original);
+  const problems = renderToStaticMarkup(h(DraftFileProblems, {
+    failed: ['moved.txt', 'gone.pdf'], ready: 1, disabled: false, retry: noop, remove: noop,
+  }));
+  assert.match(problems, /3 份.*1 份已就绪.*重选 moved.txt.*移除 moved.txt.*重选 gone.pdf.*移除 gone.pdf/);
+  const html = renderToStaticMarkup(h(Composer, {
+    view, settings, draft: '有待选资料', attachments: ['ready.txt'], restoredAttachments: ['gone.txt'],
+    focusVersion: 0, act: async () => ({}), setDraft: noop, setAttachments: noop,
+    onSettings: noop, onQuoteChange: noop, onSend: async () => {},
+  }));
+  assert.match(html, /重选 gone.txt.*移除 gone.txt.*移除 ready.txt.*pi-send-button[^>]*disabled/);
 });

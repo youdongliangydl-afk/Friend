@@ -856,6 +856,7 @@ export interface Bridge {
   browserFollow(id: string, url: string): Promise<'preview' | 'internal' | 'system'>;
   pasteImage(id: string, data: Uint8Array, mime: string): Promise<string>;
   pasteText(id: string, text: string): Promise<string>;
+  unavailableDraftFiles(id: string, paths: string[]): Promise<string[]>;
   attachmentImage(id: string, path: string): Promise<string>;
   syncCaptures(drafts: Record<string, string[]>): Promise<Record<string, string[]>>;
   verifyDraftAttachments(drafts: Record<string, string[]>): Promise<Record<string, string[]>>;

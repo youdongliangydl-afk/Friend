@@ -11,6 +11,7 @@ import { canPreview, UserText } from './UserText';
 import { MessageQuoteCard } from './MessageQuoteCard';
 import { NextStep, NextSentence, useSuggestions } from './Suggestions';
 import { DraftChip, isPicture } from './Capture';
+import { DraftFileProblems, replaceDraftFile, useDraftFiles } from './DraftFiles';
 import { restoredCaptureSource } from './composer-capture';
 import { composerKeys, enterChords, inputAction } from '../composer-keys';
 import './composer-toolbar.css';
@@ -143,7 +144,7 @@ type Props = {
   draftNotice?: DraftNotice;
   onRestoreDraft?: (item: QueueItem) => Promise<void>;
   onConfirmMissing?: () => void;
-  onResolveRestored?: (paths: string[]) => void;
+  onResolveRestored?: (original: string, replacement?: string) => void;
   focusVersion: number;
   onSend: (text: string, mode: Mode, attachments: string[], waitSummary?: true) => Promise<void>;
 };
@@ -207,6 +208,7 @@ export function Composer({
   const workQuestions = useWorkQuestions(view, isManagedSession(session));
   const answering = workQuestions.answering && !workCall?.review;
   const fileProject = attachmentProject(session);
+  const files = useDraftFiles(session.id, fileProject, attachments, restoredAttachments);
   const voiceDrafts = useRef(new Set<string>());
   useEffect(() => {
     if (!draft.trim()) voiceDrafts.current.delete(session.id);
@@ -975,6 +977,24 @@ export function Composer({
       setError(String(e));
     }
   }
+  function resolveFile(original: string, replacement?: string) {
+    const live = files.live.current;
+    if (!composeRoot.current || live.id !== session.id || live.project !== fileProject) return;
+    if (live.restored.includes(original)) onResolveRestored?.(original, replacement);
+    else setAttachments(current => replaceDraftFile(fileProject, current, original, replacement));
+    files.recheck();
+    setError('');
+    focusDraft();
+  }
+  async function reselectFile(path: string) {
+    setProcessing(n => n + 1);
+    try {
+      const selected = await window.friendPi.pickFiles(session.id);
+      if (selected.length > 1) throw Error('一次仅替换一份资料，请只选择一个文件。');
+      if (selected.length) resolveFile(path, selected[0]);
+    } catch (error) { setError(String(error)); }
+    finally { setProcessing(n => n - 1); }
+  }
   const dropInChat = useEffectEvent((files: File[]) => paste(files));
   useEffect(() => {
     if (!personalMain) return;
@@ -1128,8 +1148,8 @@ export function Composer({
       return;
     }
     if (currentProfile?.unlocking) return;
-    if (restoredAttachments.length) {
-      setError('请重新选择重启前的附件，或移除附件记录。');
+    if (files.failed.length) {
+      setError('请重选失效的附件，或移除后再发送。');
       return;
     }
     if (!settings.profiles.some((p) => p.id === (session.profileId || activeModel?.id) && !p.locked)) {
@@ -1156,6 +1176,7 @@ export function Composer({
       if (workQuestions.following) workQuestions.switchTo(false);
       if (waitSelected) setWaitGrant((current) => current === waitGrant ? undefined : current);
     } catch (e) {
+      if (attachments.length) files.recheck();
       if (claimedGrant.current === waitGrant) claimedGrant.current = undefined;
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1859,32 +1880,8 @@ export function Composer({
             <button type="button" onClick={onConfirmMissing}>已核对</button>
           </div>
         )}
-        {restoredAttachments.length > 0 && (
-          <div className="pi-restored-attachments">
-            <Icon name="file" size={14} />
-            <div>
-              <strong>上次草稿包含 {restoredAttachments.length} 个附件</strong>
-              <small title={restoredAttachments.join('\n')}>
-                {restoredAttachments.map(nameOf).join('、')} · 请重新选择原文件
-              </small>
-            </div>
-            <button
-              onClick={() =>
-                void window.friendPi
-                  .pickFiles(session.id)
-                  .then((paths) => {
-                    if (paths.length) onResolveRestored?.(paths);
-                  })
-                  .catch((e) => setError(String(e)))
-              }
-            >
-              重新选择
-            </button>
-            <button aria-label="移除附件记录" onClick={() => onResolveRestored?.([])}>
-              移除
-            </button>
-          </div>
-        )}
+        <DraftFileProblems failed={files.failed} ready={files.available.length}
+          disabled={submitting || !!processing} retry={reselectFile} remove={path => resolveFile(path)} />
         {messageQuote && (
           <MessageQuoteCard
             key={messageQuote.id}
@@ -1965,9 +1962,9 @@ export function Composer({
               </div>
             );
           })()}
-        {attachments.length > 0 && (
+        {files.available.length > 0 && (
           <div className="pi-attachments">
-            {attachments.map((path) => (
+            {files.available.map((path) => (
               <DraftChip
                 key={path}
                 id={session.id}
@@ -2316,7 +2313,7 @@ export function Composer({
                   needsVision ||
                   currentProfile?.unlocking ||
                   !!draftNotice?.restoring || !!draftNotice?.missing ||
-                  !!restoredAttachments.length ||
+                  !!files.failed.length ||
                   !hasContent
                 }
                 onClick={() => void send()}

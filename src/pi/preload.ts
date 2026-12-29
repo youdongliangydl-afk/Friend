@@ -64,6 +64,7 @@ const api: Bridge = {
   browserFollow: (id, url) => invoke('browserFollow', id, url),
   pasteImage: (id, data, mime) => invoke('pasteImage', id, data, mime),
   pasteText: (id, text) => invoke('pasteText', id, text),
+  unavailableDraftFiles: (id, paths) => invoke('unavailableDraftFiles', id, paths),
   attachmentImage: (id, path) => invoke('attachmentImage', id, path),
   syncCaptures: (drafts) => invoke('syncCaptures', drafts),
   verifyDraftAttachments: (drafts) => invoke('verifyDraftAttachments', drafts),
