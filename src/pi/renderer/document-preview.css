@@ -6,8 +6,34 @@
   padding: 0 16px 28px;
 }
 
-.dp-tools {
-  gap: 8px;
+/* The workbench normally forces a single row. Wrap whole actions instead
+   of breaking their labels when the file tree or a larger font takes space. */
+.dp-root .file-reading-tools.dp-tools {
+  flex-wrap: wrap;
+}
+
+.dp-tools > button {
+  white-space: nowrap;
+}
+
+/* The full path stays in the location button's accessible name and title.
+   Keep just its folder icon if even an ellipsis would be clipped. */
+.dp-tools > .pwb-location {
+  container: preview-location / inline-size;
+}
+
+@container preview-location (width < 46px) {
+  .pwb-location > span { display: none; }
+}
+
+@container (max-width: 520px) {
+  .dp-root .file-reading-tools.dp-tools {
+    gap: 4px;
+    padding-inline: 4px;
+  }
+  .dp-root .dp-tools > button {
+    padding-inline: 4px;
+  }
 }
 
 .dp-tools-spacer {
@@ -15,8 +41,9 @@
 }
 
 .dp-search {
-  width: 180px;
+  flex: 1 1 80px;
   min-width: 80px;
+  max-width: 180px;
   padding: 4px 8px;
   border: 1px solid var(--border, #d8d8dc);
   border-radius: 6px;
@@ -59,7 +86,8 @@
 .dp-search-status {
   padding: 6px 10px;
   border-radius: 6px;
-  background: var(--muted, rgba(127, 127, 127, 0.1));
+  color: var(--pi-ink, CanvasText);
+  background: var(--pi-fill, Canvas);
   font-size: 12px;
   line-height: 1.5;
 }
