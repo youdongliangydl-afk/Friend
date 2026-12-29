@@ -106,7 +106,7 @@ export function SidebarChrome({ title, onCollapse, children }: Props) {
 }
 
 export function NavigationGlyph({ name, size = 16 }: {
-  name: 'more' | 'right' | 'down' | 'up' | 'link' | 'settings' | 'calendar'; size?: number;
+  name: 'more' | 'right' | 'down' | 'up' | 'link' | 'settings' | 'calendar' | 'matters'; size?: number;
 }) {
   const paths = {
     more: 'M4 12h.02M12 12h.02M20 12h.02',
@@ -114,6 +114,7 @@ export function NavigationGlyph({ name, size = 16 }: {
     down: 'm6 9 6 6 6-6',
     up: 'm6 15 6-6 6 6',
     link: 'M10 13a4 4 0 0 0 6 0l3-3a4 4 0 1 0-6-6l-2 2M14 11a4 4 0 0 0-6 0l-3 3a4 4 0 1 0 6 6l2-2',
+    matters: 'M4 5h2v2H4zM10 6h10M4 11h2v2H4zM10 12h10M4 17h2v2H4zM10 18h10',
     settings: 'M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 0-4 0 2 2 0 1 0 4 0m6 10a2 2 0 1 0-4 0 2 2 0 1 0 4 0',
     calendar: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18M7 14h2m4 0h3',
   };

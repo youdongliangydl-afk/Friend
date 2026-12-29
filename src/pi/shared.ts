@@ -184,6 +184,8 @@ export type GoalAction = {
   objective?: string;
 };
 export interface Session {
+  /** A display-only label for a live Work step. Never persisted or an authorization. */
+  workActivity?: string;
   goal?: SessionGoal;
   quota?: { resetAt: number; queuedAt: number; state: 'waiting' | 'confirm' | 'blocked'; reason?: string; token?: string };
   advisorProfileId?: string;

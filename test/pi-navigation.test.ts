@@ -100,3 +100,20 @@ test('a pin dropped back into its own project never requests a new directory gra
     assert.equal(sessionDrop(pinned, pinned, true, target), undefined);
   }
 });
+
+test('background activity uses only public status labels, never arguments, question text or old steps', async () => {
+  const { workActivityLabel } = await import('../src/pi/work-activity');
+  const live = { pending: new Map(), compacting: false, delta: '',
+    messages: [{ id: 'x', role: 'tool' as const, tool: 'read', text: 'private details', running: true, at: 1 }] };
+  assert.equal(workActivityLabel(session, live), '正在读取文件');
+  assert.equal(workActivityLabel({ ...session, managed: true }, live), undefined);
+  assert.equal(workActivityLabel({ ...session, kind: 'assistant' }, live), undefined);
+  assert.equal(workActivityLabel({ ...session, status: 'idle' }, live), undefined);
+  assert.equal(workActivityLabel(session, { ...live, delta: 'private text' }), '正在生成回复');
+  assert.equal(workActivityLabel(session, { ...live, compacting: true }), '正在压缩上下文');
+  live.messages[0].tool = 'custom private name';
+  assert.equal(workActivityLabel(session, live), '正在使用工具');
+  live.pending.set('a', { kind: 'approval', risk: 'execute', title: 'private operation' });
+  assert.equal(workActivityLabel({ ...session, status: 'waiting' }, live), '待批准命令执行');
+  assert.equal(sidebarStatus({ ...session, status: 'waiting', workActivity: '待批准命令执行' }), '待批准命令执行');
+});

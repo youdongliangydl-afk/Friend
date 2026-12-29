@@ -1162,7 +1162,7 @@ export function WorkspaceSidebar({
                 id === 'prepared' && hasNewPreparations ? '有新成果' :
                 id === 'matters' && confirmationCount > 0 ? `${confirmationCount} 待确认` : undefined}
               onClick={() => onPersonalPage(id)}>
-              <Icon name={icon} size={16} />
+              {id === 'matters' ? <NavigationGlyph name="matters" size={18} /> : <Icon name={icon} size={18} />}
               <span className="pi-label">{label}</span>
               {id === 'chat' && unreadCompanionAlerts > 0 && <span className="companion-nav-unread" aria-hidden="true">
                 {unreadCompanionAlerts}

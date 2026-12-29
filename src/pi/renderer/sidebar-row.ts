@@ -33,8 +33,10 @@ export function sidebarStatus(session: Session, current?: View) {
     case 'starting': return '正在启动';
     case 'interrupted': return '已中断';
     case 'failed': return '执行失败';
-    case 'waiting': return view?.pending.some(p => p.kind === 'approval') ? '等待批准' : '待确认';
+    case 'waiting': return session.workActivity ||
+      (view?.pending.some(p => p.kind === 'approval') ? '等待批准' : '待确认');
     case 'running': {
+      if (session.workActivity) return session.workActivity;
       if (view) {
         // No old plan, prior project or tool result can describe this step.
         for (let i = view.messages.length - 1; i >= 0; i--) {
