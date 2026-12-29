@@ -109,6 +109,7 @@ export class PiEngine {
   private readonly mcp?: McpManager;
   // Screen material is never a Pi transcript entry. The marker in a tool
   // receipt has no authority and cannot revive data after a restart or steer.
+  private perceptionClasses: DataClass[] = [];
   private readonly declinedPerception = new Set<string>();
   private readonly perceptionResults = new Map<string, {
     callId: string; name: string; ticket: string; content: ToolResultMessage['content'];
@@ -256,10 +257,16 @@ export class PiEngine {
           tickets.push(item.ticket);
           return { ...message, content: item.content, details: {} };
         });
-        const classes = companionData(['chat'], this.companionData, companionToolContext(context));
+        const related = context.messages.some(message =>
+          'forestPerception' in message && message.forestPerception === true);
+        const classes = companionData(['chat'], this.companionData, companionToolContext(context),
+          related ? this.perceptionClasses : undefined);
         const contextRequestId = this.companionContextRequestId;
         return async signal => {
-          try { await this.checkModelData(config, classes, signal, contextRequestId, tickets); }
+          try {
+            await this.checkModelData(config, classes, signal, contextRequestId, tickets);
+            if (tickets.length) this.perceptionClasses = classes.filter(c => c === 'apps' || c === 'context' || c === 'vision');
+          }
           catch (error) {
             for (const marker of markers) this.declinedPerception.add(marker);
             throw error;
@@ -716,7 +723,8 @@ export class PiEngine {
       let clock = this.sessionCreated;
       const templateInput = this.templateInput ? messages.lastIndexOf(this.templateInput) : -1;
       const projected = messages.flatMap((m, index): typeof messages => {
-        if (this.authorizeModel && m.role === 'toolResult' && (templateInput < 0 || index < templateInput)) {
+        if (this.authorizeModel && (m.role === 'toolResult' || m.role === 'assistant') &&
+            (templateInput < 0 || index < templateInput)) {
           const projected = companionToolHistory(m);
           if (projected !== m) return [projected];
         }
@@ -850,6 +858,7 @@ export class PiEngine {
       this.spawnedThisTurn.clear();
       this.userEntryId = entry.id;
       this.plans?.begin(input?.internal ? undefined : this.redact(item?.text ?? ''));
+      this.perceptionClasses = [];
       this.declinedPerception.clear();
       this.perceptionResults.clear();
       this.templateInput = message;
@@ -1118,6 +1127,9 @@ export class PiEngine {
         if (input?.materialIndex) Object.assign(message, { forestMaterials: input.materialIndex });
       }
       if (message.role === 'assistant' || message.role === 'toolResult') {
+        // Keep the user's local answer, but it can quote exactly what was on
+        // their screen. Treat it like the source on future turns and summaries.
+        if (this.perceptionClasses.length) Object.assign(message, { forestPerception: true });
         if (this.delegatedBatch && message.role === 'toolResult' && message.toolName === 'codemode') {
           const evidence = this.batchReads.finish(message.toolCallId, message.nestedCalls);
           if (evidence && message.isError === false) {
@@ -1641,6 +1653,7 @@ export class PiEngine {
       this.taskContext = undefined;
       this.companionData = [];
       this.companionContextRequestId = undefined;
+      this.perceptionClasses = [];
       this.declinedPerception.clear();
       this.perceptionResults.clear();
       this.templateInput = undefined;

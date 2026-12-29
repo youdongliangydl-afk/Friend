@@ -68,6 +68,22 @@ export function companionToolContext({ messages }: TranscriptContext): DataClass
 }
 
 export function companionToolHistory(message: AgentMessage): AgentMessage {
+  if ('forestPerception' in message && message.forestPerception === true) {
+    // Preserve call/result pairing without carrying the previous provider's
+    // summaries, tool arguments, reasoning, response references or diagnostics.
+    const text = '历史屏幕感知。请依据当前权限和最新资料重新核对。';
+    if (message.role === 'assistant') {
+      const { role, api, provider, model, usage, timestamp } = message;
+      const calls = message.content.flatMap(item => item.type === 'toolCall'
+        ? [{ type: item.type, name: item.name, id: item.id, arguments: {} }] : []);
+      return { role, api, provider, model, usage, timestamp, stopReason: calls.length ? 'toolUse' : 'stop',
+        content: calls.length ? calls : [{ type: 'text', text }] };
+    }
+    if (message.role === 'toolResult') {
+      const { role, toolName, toolCallId, timestamp } = message;
+      return { role, toolName, toolCallId, timestamp, isError: true, content: [{ type: 'text', text }], details: {} };
+    }
+  }
   if (message.role !== 'toolResult' || !companionToolData(message.toolName).length) return message;
   return {
     ...message,
