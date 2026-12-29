@@ -161,7 +161,14 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   }, [view.open, view.appearance]);
 
   function apply(next: CompanionWindowView) {
-    if (next.generation < latest.current.generation) return;
+    if (next.generation < latest.current.generation || (next.privacyRevision ?? 0) < (latest.current.privacyRevision ?? 0)) return;
+    if (next.privacyRevision !== latest.current.privacyRevision) {
+      pickerToken.current++;
+      setPicker(undefined);
+      setPicking(false);
+      setNotice(false);
+      setIncludeReference(false);
+    }
     if (next.generation !== latest.current.generation || next.open !== latest.current.open) {
       draftValue.current = next.draft;
       setDraft(next.draft);

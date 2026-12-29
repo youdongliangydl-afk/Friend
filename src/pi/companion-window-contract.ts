@@ -12,6 +12,7 @@ export type CompanionWindowReference = CompanionWindowChoice & {
 export type CompanionWindowMessage = { id: string; role: 'user' | 'assistant'; text: string; running?: boolean };
 export type CompanionWindowView = {
   generation: number;
+  privacyRevision?: number;
   open: boolean;
   owner?: string;
   shortcut: string;

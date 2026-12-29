@@ -93,6 +93,7 @@ export class CompanionWindow {
   private loaded?: Promise<void>;
   private scope?: Scope;
   private generation = 0;
+  private privacyRevision = 0;
   private draft?: Draft;
   private reference?: Reference;
   private choices = new Map<string, Choice>();
@@ -298,10 +299,12 @@ export class CompanionWindow {
   privateStep(owner: string) {
     if (owner !== this.scope?.owner) return false;
     this.voiceReference = undefined;
-    if (this.reference?.kind === 'window') {
-      this.replaceReference();
-      this.emit('pi:companionWindowChanged');
-    }
+    // Discard opaque picker IDs and any pending lookup, even when the
+    // user has not attached a window yet.
+    this.privacyRevision++;
+    if (this.reference?.kind === 'window') this.replaceReference();
+    else this.invalidateChoices();
+    this.emit('pi:companionWindowChanged');
     return this.voice.active && this.voice.privateStep(owner);
   }
 
@@ -347,7 +350,7 @@ export class CompanionWindow {
       (message): message is Message & { role: 'user' | 'assistant' } => message.role !== 'tool' && !!message.text.trim(),
     ) : [];
     return {
-      generation: this.generation, open: !!owner, owner, shortcut: this.shortcut ?? companionShortcut,
+      generation: this.generation, privacyRevision: this.privacyRevision, open: !!owner, owner, shortcut: this.shortcut ?? companionShortcut,
       ...(owner && this.options.appearance && { appearance: this.options.appearance() }),
       draft: owner && this.draft?.owner === owner ? this.draft.text : '', reference: owner ? this.reference?.view : undefined,
       messages: messages.slice(-12).map(message => ({ id: message.id, role: message.role,

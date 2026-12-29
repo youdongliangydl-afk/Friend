@@ -185,6 +185,20 @@ test('manual lookup binds an opaque ID and window content is loaded only after c
   popup.dispose();
 });
 
+test('a private step invalidates the entire earlier window list before a reference is attached', async () => {
+  const { popup, prefs, request, view, events } = fixture();
+  prefs.autoContext = false;
+  await popup.open();
+  const { generation, privacyRevision } = await view();
+  const listed = await request({ op: 'choices', generation, kind: 'window' });
+  popup.privateStep(firstOwner);
+  assert.notEqual((await view()).privacyRevision, privacyRevision);
+  await assert.rejects(request({ op: 'choose', generation, id: listed.choices![0].id }), /引用已变化/u);
+  assert.equal(events.includes('capture manual'), false);
+  assert.equal((await view()).reference, undefined);
+  popup.dispose();
+});
+
 test('a dismissed picker aborts the outstanding selected-window read', async () => {
   let readSignal: AbortSignal | undefined;
   let release: (() => void) | undefined;
