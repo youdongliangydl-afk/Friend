@@ -119,6 +119,7 @@ import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
 import { CompanionAbout } from './CompanionAbout';
 import { CompanionMaterials } from './CompanionMaterials';
+import { mainGoalRequest, type GoalRequest } from './goal-proposal';
 import { CompanionChat, CompanionPrepared } from './CompanionPages';
 import { CompanionWelcome, companionWelcomeStep } from './CompanionSettings';
 import { CompanionSearch, CompanionTimelineCard, CompanionUnavailable } from './CompanionShell';
@@ -782,6 +783,7 @@ function App() {
   const [personalSearchOpen, setPersonalSearchOpen] = useState(false);
   const [companionFocus, setCompanionFocus] = useState<{ owner: string; id: string }>();
   const [creatingGoalFor, setCreatingGoalFor] = useState<string>();
+  const [goalRequest, setGoalRequest] = useState<GoalRequest>();
   const [pendingAlert, setPendingAlert] = useState<{ owner: string; id: string }>();
   const [pendingWorkSource, setPendingWorkSource] = useState<{ session: string; id: string; entry: string; token: number }>();
   const [pendingPersonalFile, setPendingPersonalFile] = useState<{ owner: string; task: string; file: TaskFile; report?: string }>();
@@ -1703,6 +1705,7 @@ function App() {
       setBrowse(undefined);
       setReportLocation(undefined);
       setPendingAlert(undefined);
+      setGoalRequest(undefined);
       setCreatingGoalFor(undefined);
       setCompanionFocus(undefined);
       setPersonalPage('chat');
@@ -1902,6 +1905,19 @@ function App() {
         throw Error('待办已变化，请重新查看。');
       if (reply.target.kind === 'file' && !currentFileReply(reply.target.reference, reply.target.reportId))
         throw Error('这版文件暂时无法引用，请重新选择。');
+    }
+    if (personal && selectedRef.current === id && personalPage === 'chat' && !personalSearchOpen && !welcomeStep &&
+        companion.view?.owner === id && !reply && !replyTo && !cachedTask && !once && !paths.length &&
+        !attachments[id]?.length && !restoredAttachments[id]?.length &&
+        (!companionRef || (companionRef.kind === 'goal' && creatingGoalFor !== id))) {
+      const target = companionRef && companion.view.goals.find(item => item.id === companionRef.id);
+      const request = mainGoalRequest(id, text, creatingGoalFor === id, target);
+      if (request) {
+        if (!target) setCreatingGoalFor(id);
+        setGoalRequest(request);
+        if (draftValues.current[id] === original) updateDraft(id, '');
+        return;
+      }
     }
     const draftPaths = attachments[id] ?? [];
     const hint = personal && !reply && !companionRef && paths.length && cachedTask === taskRefs[id] &&
@@ -2761,6 +2777,7 @@ function App() {
       return;
     }
     showPersonalPage('chat');
+    setGoalRequest(undefined);
     if (!item) {
       setCreatingGoalFor(ownerId);
       return;
@@ -3106,7 +3123,7 @@ function App() {
             messages: companionMessages,
             render: messageId => {
               const entry = companionEntriesById.get(messageId);
-              return entry ? <CompanionTimelineCard entry={entry} run={companionProps.run} onView={openCompanionTarget} /> : undefined;
+              return entry ? <CompanionTimelineCard entry={entry} run={companionProps.run} onView={openCompanionTarget} onGoal={openCompanionChat} /> : undefined;
             },
           } : undefined}
           handoffCards={mainPersonal ? receiptTimeline?.cards : undefined}
@@ -3340,12 +3357,14 @@ function App() {
                   {!companionDraftItem && <button type="button" className="pi-button" onClick={() => updateCompanionRef(id)}>移除引用</button>}
                 </div>}
                 <CompanionChat key={id} {...companionProps} item={companionDraftItem} createGoal={creatingGoalFor === id}
+                  goalRequest={goalRequest?.owner === id ? goalRequest : undefined} onGoalHandled={() => setGoalRequest(undefined)}
                   materials={(materials || (!companionDraftRef && !taskRefs[id] && !quotes[id] && !attachments[id]?.length &&
                     creatingGoalFor !== id)) && <CompanionMaterials view={companionProps.view} run={companion.run}
                     selection={materials} onSelect={chooseMaterials}
                     onSettings={() => openSettings({ section:'应用与服务' })}
                     onManual={() => { setSessionNotice('可直接补充文字或添加附件。'); focusPersonalDraft(); }} />}
                   onDismiss={() => {
+                    setGoalRequest(undefined);
                     if (creatingGoalFor === id) setCreatingGoalFor(undefined);
                     else updateCompanionRef(id);
                     focusPersonalDraft();

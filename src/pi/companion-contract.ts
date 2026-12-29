@@ -35,6 +35,9 @@ export interface Goal {
   id:string; title:string; deadline?:number; state:'active'|'paused'|'cancelled'|'completed';
   stages:Milestone[]; progress:string; next:string; results:Outcome[]; updated:number; version:number;
   cadenceDays:number; due:number; lastNote?:string; followup?:GoalFollowup;
+  /** Explicit local-calendar schedules keep their wall time across DST. */
+  calendarSchedule?:true;
+  repetitions?:{target:number; completed:number};
   /** Live chat control only. Never included in portable goal history. */
   activeRound?: string;
   created?:number;
@@ -52,7 +55,8 @@ export type ScheduleConflict = {
   remindAt?:number;
   version:number;
 };
-export type CompanionAlert = {conflict?:ScheduleConflict;category?:'adoption'|'reminder'|'goal'|'setting';id:string; title:string; text:string; at:number; priority:Priority; target?:string; read?:boolean};
+export type GoalRecap = { batch:string; version:number; due:number; count:number; expired:boolean };
+export type CompanionAlert = {goalRecap?:GoalRecap; conflict?:ScheduleConflict;category?:'adoption'|'reminder'|'goal'|'setting';id:string; title:string; text:string; at:number; priority:Priority; target?:string; read?:boolean};
 export type ContextSnippet = {bundle:string; name:string; title?:string; text?:string; image?:string; at:number};
 export type MaterialPreview = {
   token:string; expires:number; model:string;
@@ -85,8 +89,8 @@ export interface CompanionView {
   restoredMatters?: PortableMatter[];
 }
 export type GoalCommand =
- | {op:'goalCreate'; confirmationId?:string; title:string; deadline?:number; cadenceDays:number; followup?:GoalFollowup; stages?:string[]}
- | {op:'goalUpdate'; id:string; version:number; action:'pause'|'resume'|'cancel'|'progress'|'complete'|'change'|'stopRound'; roundId?:string; progress?:string; title?:string; deadline?:number; stageId?:string; cadenceDays?:number; followup?:GoalFollowup};
+ | {op:'goalCreate'; confirmationId?:string; title:string; deadline?:number; cadenceDays:number; followup?:GoalFollowup; stages?:string[]; due?:number; targetCount?:number}
+ | {op:'goalUpdate'; id:string; version:number; action:'pause'|'resume'|'cancel'|'progress'|'complete'|'change'|'stopRound'|'skipNext'|'increment'; due?:number; targetCount?:number; roundId?:string; progress?:string; title?:string; deadline?:number; stageId?:string; cadenceDays?:number; followup?:GoalFollowup};
 export const dataKinds = ['memories', 'conversation', 'matters'] as const;
 export type DataKind = typeof dataKinds[number];
 export type DataCommand = {

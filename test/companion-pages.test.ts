@@ -117,14 +117,14 @@ test('the main-chat goal controls reflect current state and keep setup separate 
   const chat = (state: Goal['state']) => renderToStaticMarkup(createElement(CompanionChat, {
     item, view: view({ goals: [{ ...item, state }] }), run, onChat, onDismiss,
   }));
-  assert.match(chat('active'), /更新进展.*调整目标.*暂停跟进.*取消目标/);
+  assert.match(chat('active'), /本人进展.*更新进展.*助理成果.*管理跟进.*调整节奏/);
   assert.match(chat('paused'), /已暂停.*恢复跟进/);
   assert.doesNotMatch(chat('paused'), /暂停跟进<\/button>/);
-  assert.doesNotMatch(chat('cancelled'), /确认取消目标|更新进展|取消目标<\/button>|恢复跟进/);
-  assert.match(chat('completed'), /已实现/);
+  assert.doesNotMatch(chat('cancelled'), /确认结束|更新进展|管理跟进|恢复跟进/);
+  assert.match(chat('completed'), /已完成/);
   const creation = renderToStaticMarkup(createElement(CompanionChat, { view: view(), run, onChat, onDismiss, createGoal: true }));
-  assert.match(creation, /截止时间（可选）.*回顾间隔（天）.*查看方案/);
-  assert.doesNotMatch(creation, /确认建立目标<\/button>/);
+  assert.match(creation, /想让我长期跟进什么.*长期目标和时间.*查看方案/);
+  assert.doesNotMatch(creation, /回顾间隔|截止时间|确认建立<\/button>/);
 });
 
 test('the chat reference only exposes a currently adopted result and offers explicit revision', () => {
