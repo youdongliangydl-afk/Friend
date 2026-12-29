@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import {
   sourceLabels, sources, type CompanionRun, type CompanionView, type MaterialSelection, type SourceKind,
@@ -78,16 +78,17 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
     close();
   }
 
-  async function submit() {
+  async function submit(excerptId?: string) {
     if (pending) return;
     const request = ++attempt.current;
     setPending(true);
     setError('');
     try {
-      const result = await run(preview
-        ? { op: 'materialSelect', token: preview.token, ids }
-        : { op: 'materialPreview', kinds, busyOnly });
-      const next = preview ? result.selection : result.materials;
+      const result = await run(!preview
+        ? { op: 'materialPreview', kinds, busyOnly }
+        : excerptId ? { op: 'materialPreview', workExcerpt: { token: preview.token, id: excerptId } }
+          : { op: 'materialSelect', token: preview.token, ids });
+      const next = preview && !excerptId ? result.selection : result.materials;
       if (request !== attempt.current || result.owner !== view.owner || result.revision !== view.revision ||
         !next || next.model !== model || next.expires <= Date.now()) {
         if (next) void run({ op: 'materialClear', token: next.token }).catch(() => {});
@@ -97,7 +98,10 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
       if (preview && result.selection) {
         leave();
         onSelect(result.selection);
-      } else setPreview(result.materials);
+      } else {
+        if (excerptId) setIds(ids.filter(id => id !== excerptId));
+        setPreview(result.materials);
+      }
     } catch (cause) {
       if (request === attempt.current) setError(errorText(cause));
     } finally {
@@ -140,11 +144,16 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
           ? '没有识别到明确时段。可以重新选来源，或手动补充时间。' : '没有可选资料。请检查来源范围或手动补充。'}</p>
         : <>
           <p>最多选择 8 条。回到主对话发送消息时，所选资料才会交给{modelLabel || '当前模型'}。</p>
-          {preview.items.map(item => <label key={item.id}>
-            <input type="checkbox" disabled={pending || (!ids.includes(item.id) && ids.length >= 8)}
-              checked={ids.includes(item.id)} onChange={() => setIds(toggle(ids, item.id))} />
-            <span>{sourceLabels[item.kind]} · {item.title}<small>{item.summary}</small></span>
-          </label>)}
+          {preview.items.map(item => <Fragment key={item.id}>
+            <label>
+              <input type="checkbox" disabled={pending || (!ids.includes(item.id) && ids.length >= 8)}
+                checked={ids.includes(item.id)} onChange={() => setIds(toggle(ids, item.id))} />
+              <span>{sourceLabels[item.kind]} · {item.title}<small>{item.summary}</small></span>
+            </label>
+            {item.canExcerpt && <button type="button" className="companion-button is-link"
+              aria-label={'预览会话摘录 ' + item.title} disabled={pending}
+              onClick={() => void submit(item.id)}>预览最近 3 条对话</button>}
+          </Fragment>)}
         </>}
     </div>
     {!allowed && <p role="status">请在设置的「外部模型」中允许当前模型使用「对话与附件」和「应用信息」。</p>}

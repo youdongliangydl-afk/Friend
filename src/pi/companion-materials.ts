@@ -3,6 +3,7 @@ import {
   sources, sourceLabels, type DataClass, type MaterialPreview, type MaterialSelection,
   type SourceKind, type SourceSample,
 } from './companion-contract';
+import { fileCurrent } from './companion-sources-local';
 import { materialTime } from './companion-conflicts';
 
 type Ticket = {
@@ -13,7 +14,10 @@ type Ticket = {
   expires: number;
   current: () => boolean;
 };
-type Item = MaterialPreview['items'][number] & { categories: DataClass[]; until?: number };
+type Excerpt = { read: () => string; current: () => boolean };
+type Item = MaterialPreview['items'][number] & {
+  categories: DataClass[]; until?: number; excerpt?: Excerpt; current?: () => boolean;
+};
 type Preview = Ticket & { items: Item[] };
 type Selection = Ticket & { text: string; categories: DataClass[] };
 
@@ -28,7 +32,8 @@ export class CompanionMaterials {
   private latest = 0;
 
   async list(owner: string, revision: number, model: string, kinds: SourceKind[], busyOnly: boolean,
-    valid: () => boolean, read: (kind: SourceKind, check: () => void) => Promise<SourceSample[]>): Promise<MaterialPreview> {
+    valid: () => boolean, read: (kind: SourceKind, check: () => void) => Promise<SourceSample[]>,
+    excerpt?: (sample: SourceSample) => Excerpt | undefined): Promise<MaterialPreview> {
     if (!Array.isArray(kinds) || !kinds.length || kinds.length > sources.length ||
         new Set(kinds).size !== kinds.length || !Array.from(kinds).every(kind => sources.includes(kind)) ||
         typeof busyOnly !== 'boolean') throw Error('请选择要在本机查看的来源。');
@@ -55,12 +60,34 @@ export class CompanionMaterials {
         items.push({
           id: randomUUID(), kind, title: fact.title.slice(0, 160), summary: fact.text.slice(0, 800),
           categories: sample.categories ?? [], until: sample.validUntil,
+          current: fileCurrent(sample),
+          excerpt: kind === 'work' && !busyOnly ? excerpt?.(sample) : undefined,
         });
       }
     }
     const token = randomUUID();
     this.preview = { owner, revision, model, expires, token, current, items };
-    return { token, expires, model, items: items.map(({ id, kind, title, summary }) => ({ id, kind, title, summary })) };
+    return this.display(this.preview);
+  }
+
+  private display({ token, expires, model, items }: Preview): MaterialPreview {
+    return { token, expires, model, items: items.map(({ id, kind, title, summary, excerpt }) => ({
+      id, kind, title, summary, ...(excerpt && { canExcerpt: true as const }),
+    })) };
+  }
+
+  excerpt(owner: string, token: string, id: string): MaterialPreview {
+    const preview = this.preview;
+    if (!preview || preview.owner !== owner || preview.token !== token || !preview.current()) throw outdated();
+    const item = preview.items.find(row => row.id === id);
+    if (!item?.excerpt || (item.until !== undefined && item.until <= Date.now())) throw outdated();
+    const { read, current } = item.excerpt;
+    const summary = read();
+    if (!preview.current() || !current()) throw outdated();
+    // Old selections, including a checked metadata row, must never authorize new content.
+    const expanded = { ...item, id: randomUUID(), summary, current, excerpt: undefined };
+    this.preview = { ...preview, token: randomUUID(), items: preview.items.map(row => row === item ? expanded : row) };
+    return this.display(this.preview);
   }
 
   select(owner: string, token: string, ids: string[], permits: (categories: DataClass[]) => boolean): MaterialSelection {
@@ -71,7 +98,10 @@ export class CompanionMaterials {
     if (picks.length !== ids.length) throw rangeError();
     const categories = [...new Set<DataClass>(['chat', 'apps', ...picks.flatMap(item => item.categories)])];
     if (!permits(categories)) throw Error('请先在「外部模型」确认主对话模型可以使用对话与附件、应用信息及所选资料。');
-    const { revision, model, current } = preview;
+    const { revision, model, current: active } = preview;
+    const checks = picks.map(item => item.current);
+    const current = () => active() && checks.every(check => !check || check());
+    if (!current()) throw outdated();
     const expires = Math.min(preview.expires, ...picks.map(item => item.until ?? preview.expires));
     if (expires <= Date.now()) throw outdated();
     const selection = {
