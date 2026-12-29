@@ -75,6 +75,7 @@ import { workVoiceKind, workVoiceToolAllowed } from './work-voice-policy';
 import { currentModelError, modelReadinessMessage, recoveryReviewTools } from './review-interruption';
 import { quotaModelGuidance } from './quota';
 import type { DataClass } from './companion-contract';
+import type { ModelTurn } from './model-turn';
 import {
   companionContextChanged, companionData, companionModelError, companionModelRoute, companionRouteChanged, companionToolData,
   type CompanionContext,
@@ -172,6 +173,7 @@ interface Runner {
   effects?: RunnerEffects;
   protectedProject?: string;
   companionProfileId?: string;
+  initialRequest?: string;
   companionRoutes?: Map<string, string>;
   companionContextChecks?: Map<string, () => boolean>;
   projectInstructions?: ProjectInstructionsStatus;
@@ -309,6 +311,7 @@ export class PiHost {
   readonly draftMaterials: DurableMaterials;
   // Desktop rechecks native selections after bounded extraction, before retaining any bytes.
   selectionCurrent?: (sid: string, path: string) => boolean;
+  modelTurn?: ModelTurn;
   companionAllows?: (session: StoredSession, profileId: string | undefined, classes: DataClass[]) => boolean;
   transientContext?: (session: StoredSession, requestId: string) => string | CompanionContext | undefined;
   private readonly live = new Map<string, Runner>();
@@ -1131,9 +1134,11 @@ export class PiHost {
       return false;
     }
   }
-  private assertCompanionModel(s: StoredSession, profileId: string | undefined, classes: DataClass[], route?: string) {
+  private assertCompanionModel(s: StoredSession, profileId: string | undefined, classes: DataClass[],
+    route?: string, requestId?: string) {
     if (!this.companionControlled(s)) return;
-    if (!this.companionModelAllowed(s, profileId, classes)) {
+    if (this.modelTurn?.allows(s, profileId, requestId)) classes = classes.filter(type => type !== 'chat');
+    if (classes.length && !this.companionModelAllowed(s, profileId, classes)) {
       const missing = classes.filter(type => !this.companionModelAllowed(s, profileId, [type]));
       throw Error(companionModelError(missing.length ? missing : classes));
     }
@@ -1143,7 +1148,7 @@ export class PiHost {
     } catch { /* An expired or removed configuration cannot authorize the resident worker. */ }
     throw Error(companionRouteChanged);
   }
-  private open(s: StoredSession): Runner {
+  private open(s: StoredSession, initialRequest?: string): Runner {
     this.ensureOpen();
     this.preloadCandidate = undefined;
     // Prioritize the real request, including work that starts in the background.
@@ -1361,6 +1366,7 @@ export class PiHost {
     const runner: Runner = {
       inputWorkspace: identity,
       companionProfileId: companionRoute ? profile.id : undefined,
+      initialRequest,
       companionRoutes,
       projectInstructions: fullTools ? projectInstructionsStatus(s.workspace) : undefined,
       advisor: advisor && { model: advisor.model, mode: prefs.advisorMode },
@@ -1445,7 +1451,8 @@ export class PiHost {
     if (route && (cmd.type === 'init' || cmd.type === 'send' || cmd.type === 'quotaResume' || cmd.type === 'compact' ||
         cmd.type === 'suggestTitle' || cmd.type === 'queueEdit')) {
       if (s.profileId !== r.companionProfileId) throw Error(companionRouteChanged);
-      this.assertCompanionModel(s, s.profileId, companionData(['chat'], cmd.type === 'send' ? cmd.companionData : undefined), route);
+      this.assertCompanionModel(s, s.profileId, companionData(['chat'], cmd.type === 'send' ? cmd.companionData : undefined),
+        route, cmd.type === 'send' ? cmd.id : cmd.type === 'init' ? r.initialRequest : undefined);
     }
     const timed = cmd.type === 'quotaResume' ? this.extension.clockDispatch?.(s.id)
       : cmd.type === 'send' && !cmd.internal && this.extension.clockDispatch?.(s.id, cmd.id);
@@ -1485,13 +1492,20 @@ export class PiHost {
           ? this.config.get().personalization?.instructions : undefined;
         const memory = [instructions && '用户明确设置的工作偏好：' + instructions, recall].filter(Boolean).join('\n\n');
         const classes = companionData(['chat'], cmd.companionData, transient?.classes, memory ? ['memory'] : undefined);
-        this.assertCompanionModel(s, s.profileId, classes, route);
-        if (transient?.current) {
-          if (!transient.current()) throw Error(companionContextChanged);
-          (r.companionContextChecks ??= new Map()).set(cmd.id, transient.current);
+        this.assertCompanionModel(s, s.profileId, classes, route, cmd.id);
+        const id = cmd.id;
+        const turn = this.modelTurn?.allows(s, s.profileId, id) ? this.modelTurn : undefined;
+        // Use the worker's existing per-input context guard to recheck before every model request.
+        const existing = r.companionContextChecks?.get(id);
+        const recheck = turn || transient?.current || existing;
+        if (recheck) {
+          const current = () => (!turn || (this.modelTurn === turn && turn.allows(s, s.profileId, id))) &&
+            (!existing || existing()) && (!transient?.current || transient.current());
+          if (!current()) throw Error(companionContextChanged);
+          (r.companionContextChecks ??= new Map()).set(id, current);
         }
-        cmd = { ...cmd, recall: memory || undefined, transientContext: transient?.text, companionData: classes,
-          recheckContext: transient?.current ? true : undefined };
+        cmd = { ...cmd, recall: memory || undefined, transientContext: transient?.text ?? cmd.transientContext,
+          companionData: classes, recheckContext: recheck ? true : cmd.recheckContext };
       }
       cmd = { ...cmd, ...this.catalog.inputs.dispatch(s, cmd.id, r.inputWorkspace) };
       try { this.bindReviewUsage(s, cmd.id); } catch { /* Telemetry cannot block dispatch. */ }
@@ -1689,7 +1703,7 @@ export class PiHost {
           if (!r.companionRoutes || !r.ready || !this.companionControlled(s) || r.stopping || r.invalidated ||
               r.switching || s.profileId !== r.companionProfileId ||
               r.companionRoutes.get(e.profileId) !== e.route) throw Error(companionRouteChanged);
-          this.assertCompanionModel(s, e.profileId, companionData(['chat'], e.classes), e.route);
+          this.assertCompanionModel(s, e.profileId, companionData(['chat'], e.classes), e.route, e.contextRequestId);
           if (e.contextRequestId && r.companionContextChecks?.get(e.contextRequestId)?.() !== true)
             throw Error(companionContextChanged);
         } catch (reason) { error = textError(reason); }
@@ -1968,7 +1982,7 @@ export class PiHost {
           if (!this.companionControlled(s) || s.profileId !== r.companionProfileId || r.invalidated)
             throw Error(companionRouteChanged);
           this.assertCompanionModel(s, r.companionProfileId,
-            companionData(['chat'], classes), r.companionRoutes?.get(r.companionProfileId));
+            companionData(['chat'], classes), r.companionRoutes?.get(r.companionProfileId), r.userRequestId);
         };
         const reply = (value: unknown, error?: string, outcome?: 'superseded' | 'rejected' | 'unknown' | 'conflict') => {
           r.agentWaits?.delete(control);
@@ -2161,7 +2175,10 @@ export class PiHost {
       case 'settled':
         r.effects?.interrupt();
         for (const requestId of r.companionContextChecks?.keys() ?? []) {
-          if (this.catalog.queueItem(requestId, s.id)?.status !== 'queued') r.companionContextChecks?.delete(requestId);
+          if (this.catalog.queueItem(requestId, s.id)?.status !== 'queued') {
+            r.companionContextChecks?.delete(requestId);
+            if (this.modelTurn?.requestId === requestId) this.modelTurn = undefined;
+          }
         }
         r.submission = undefined;
         r.modelStartedAt = undefined;
@@ -2367,7 +2384,10 @@ export class PiHost {
       ['chat'], dataClasses,
       taskReference || ['folder', 'calendar', 'feishu', 'wechat'].includes(taskOrigin ?? '') ? ['apps'] : undefined,
     ) : undefined;
-    if (companionClasses) this.assertCompanionModel(s, s.profileId, companionClasses);
+    if (companionClasses) {
+      this.modelTurn?.claim(s, input, internal);
+      this.assertCompanionModel(s, s.profileId, companionClasses, undefined, id);
+    }
     const replyTo =
       input.replyTo === undefined ? undefined : resolveQuote(input.replyTo, this.view(s.id).messages);
     if (replyTo && !text) throw Error('请输入对引用消息的回复。');
@@ -2565,7 +2585,7 @@ export class PiHost {
       nextGoal = newGoal(text);
     }
     const running = this.live.get(s.id);
-    const r = this.open(s);
+    const r = this.open(s, id);
     const opened = r !== running;
     // Nothing below may survive a failed admission: keep the exact pre-admission state of this session.
     const before = {
@@ -3868,24 +3888,28 @@ export class PiHost {
       throw Error('会话模型已变化，请重新选择。');
     await this.switchModel(session, profileId, { choice });
   }
-  private async switchModel(s: StoredSession, profileId: string, adjustment?: { choice: string }) {
+  private async switchModel(s: StoredSession, profileId: string, adjustment?: { choice: string }, turn?: ModelTurn) {
     if (s.quota || active(s) || this.editing.has(s.id))
       throw Error('请先停止当前任务或取消自动继续再切换模型');
     const profiles = this.config.get().profiles;
     const p = adjustment ? thinkingProfile(profiles, s) : profiles.find((p) => p.id === profileId);
     if (adjustment && p?.id !== profileId) throw Error('会话模型已变化，请重新选择。');
     if (!p || p.locked || p.unlocking) throw Error(modelReadinessMessage(p));
-    const choice = adjustment?.choice || undefined;
+    const choice = adjustment ? adjustment.choice || undefined
+      : turn && s.profileId === p.id && s.model === p.model ? s.thinkingChoice : undefined;
     const config = sessionMode(this.config.model(p.id), choice);
     if (config.model !== p.model) throw Error('模型绑定不一致');
     const controlled = this.companionControlled(s);
-    if (controlled) this.assertCompanionModel(s, p.id, ['chat']);
+    if (adjustment && s.kind === 'assistant' && !this.companionModelAllowed(s, p.id, ['chat'])) turn = this.modelTurn;
+    if (turn) turn.verifyChoice(s, p.id);
+    else if (controlled) this.assertCompanionModel(s, p.id, ['chat']);
     const r = this.live.get(s.id);
     if (r && (r.callbacks.size || r.compacting || r.switching || !r.ready))
       throw Error('请等待当前会话操作结束');
     if (r && controlled) {
       await this.release(s.id);
-      this.assertCompanionModel(s, p.id, ['chat'], companionModelRoute(config, p.id));
+      if (turn) turn.verifyChoice(s, p.id);
+      else this.assertCompanionModel(s, p.id, ['chat'], companionModelRoute(config, p.id));
     } else if (r) {
       r.switching = true;
       const token = randomUUID();
@@ -3931,14 +3955,15 @@ export class PiHost {
     s.model = p.model;
     s.error = undefined;
     this.save(s);
+    if (s.kind === 'assistant') this.modelTurn = turn;
   }
-  update(id: string, patch: Extract<Action, { type: 'update' }>['patch']) {
+  update(id: string, patch: Extract<Action, { type: 'update' }>['patch'], turn?: ModelTurn) {
     const s = this.catalog.get(id);
     if (this.editing.has(id) && Object.keys(patch).some((key) => key !== 'draft'))
       throw Error('请等待编辑分支创建完成');
     if (patch.profileId !== undefined) {
       if (Object.keys(patch).length !== 1) throw Error('请单独切换模型');
-      return this.switchModel(s, patch.profileId);
+      return this.switchModel(s, patch.profileId, undefined, turn);
     }
     if (patch.workMode !== undefined) assertWorkMode(s.agentMode, patch.workMode);
     if (patch.draft !== undefined) {

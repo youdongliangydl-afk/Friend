@@ -135,6 +135,7 @@ try {
   await opt('Friend-Review').click();
   assert.ok(!(await view(first)).session.advisorProfileId);
   await b('启用顾问').click();
+  await b('确认切换').click();
   await page.locator('.pi-advisor-entry').filter({ hasText: 'Friend-Review' }).waitFor();
   await shot('04-selected');
   await page.keyboard.press('Escape');

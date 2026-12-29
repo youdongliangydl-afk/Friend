@@ -6,6 +6,9 @@ import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DataClass } from '../src/pi/companion-contract';
 import { PiHost } from '../src/pi/host';
+import { modelIdentity } from '../src/pi/companion-policy';
+import { ModelTurn } from '../src/pi/model-turn';
+import { randomUUID } from 'node:crypto';
 import type { Settings } from '../src/pi/shared';
 
 async function until(predicate: () => boolean) {
@@ -82,6 +85,50 @@ function fixture(t: TestContext, tool?: string) {
     requests: () => readFileSync(calls, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)),
   };
 }
+
+test('单次切换仅供本人下一轮发送，不改变长期范围、不授权后台和压缩', async t => {
+  const { host, personal, profile, allows, requests } = fixture(t);
+  const requestId = randomUUID();
+  const selection = { identity: modelIdentity(host, profile.id), requestId, revision: 0, attachments: [] };
+  const permit = new ModelTurn(host, personal.id, profile.id, selection, () => true);
+  await host.update(personal.id, { profileId: profile.id }, permit);
+  assert.equal(host.companionModelAllowed(personal, profile.id, ['chat']), false);
+  assert.equal(host.companionModelAllowed(personal, profile.id, ['memory']), false);
+  const input = { type: 'send', id: personal.id, requestId, text: '直接交谈', personalChat: true } as const;
+  assert.throws(() => host.send({ ...input, requestId: randomUUID() }), /外部模型/);
+  assert.throws(() => host.send(input, undefined, true), /本轮范围/);
+  assert.throws(() => host.send({ ...input, attachments: ['unexpected.txt'] }), /本轮范围/);
+  assert.equal(requests().length, 0);
+  host.send(input);
+  await until(() => !['running', 'starting'].includes(personal.status));
+  assert.equal(personal.status, 'idle', personal.error);
+  assert.equal(requests().length, 1);
+  assert.doesNotMatch(JSON.stringify(requests()[0]), /legacy-raw-profile|configured-work-instructions/);
+  assert.equal(allows.size, 0);
+  assert.equal(host.modelTurn, undefined);
+  assert.throws(() => host.send({ ...input, requestId: randomUUID() }), /外部模型/);
+  assert.throws(() => host.compact(personal.id), /外部模型/);
+  assert.equal(requests().length, 1);
+});
+
+test('一次性模型确认严守目标服务、用户和授权版本，在进程派发前重新核对', async t => {
+  const { host, personal, profile, requests, pause, pending } = fixture(t);
+  const requestId = randomUUID();
+  const selection = { identity: modelIdentity(host, profile.id), requestId, revision: 2, attachments: [] };
+  assert.throws(() => new ModelTurn(host, personal.id, profile.id, { ...selection, identity: 'other' }, () => true));
+  let revision = 2;
+  const permit = new ModelTurn(host, personal.id, profile.id, selection, () => revision === selection.revision);
+  await host.update(personal.id, { profileId: profile.id }, permit);
+  writeFileSync(pause, '');
+  host.send({ type: 'send', id: personal.id, requestId, text: '核对版本', personalChat: true });
+  await until(() => existsSync(pending) || personal.status === 'failed');
+  assert.equal(existsSync(pending), true, personal.error);
+  revision++;
+  rmSync(pause);
+  await until(() => personal.status === 'failed');
+  assert.match(personal.error ?? '', /外部模型.*对话与附件/);
+  assert.equal(requests().length, 0);
+});
 
 test('未授权的 Personal、委派与子任务不能发送，独立 Work 仍使用自己的工作偏好', async t => {
   const { host, settings, personal, requests } = fixture(t);

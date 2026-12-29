@@ -17,6 +17,8 @@ import {
 import { AdvisorLevelMenu, PickerHeader } from './AdvisorLevelMenu';
 import { ContextDetails, contextReadings } from './ContextDetails';
 import { PickerStrength } from './PickerStrength';
+import { ModelSwitchConfirmation, modelDifference, type ModelBoundary, type ModelDifference } from './ModelSwitchConfirmation';
+import type { ModelSelection } from '../model-turn';
 import { levelLabel, matchingModels, prioritizedModels, recentGroup, rememberModel, strength } from './model-picker-options';
 import './model-picker.css';
 
@@ -28,7 +30,8 @@ type Props = {
   disabled: boolean;
   active?: boolean;
   onOpen?: (value: boolean) => void;
-  choose: (profile: Profile) => Promise<unknown>;
+  boundary?: ModelBoundary;
+  choose: (profile: Profile, chatOnce?: ModelSelection) => Promise<unknown>;
   adjust: (choice: string, profile: Profile) => Promise<unknown>;
   manage: () => void;
   context?: {
@@ -120,7 +123,7 @@ function ModelList({
     .filter((p) => !p.locked && !p.unlocking)
     .map((p) => p.id);
   const special = !needle && (advisor || follow);
-  // The first entry clears a reviewer or follows the global model. Include it in keyboard navigation too.
+  // Keep follow-default and disable-advisor actions in visual order during keyboard navigation.
   if (special && follow) choices.unshift('');
   if (special && advisor?.id) choices.push('');
   const preferred = follow?.enabled || !current ? '' : current;
@@ -332,6 +335,7 @@ function PickerPanel({
   const gate = useRef(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [confirm, setConfirm] = useState<ModelDifference>();
   const [alias, setAlias] = useState('');
   const panel = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLButtonElement>(null);
@@ -495,6 +499,42 @@ function PickerPanel({
     close(false);
     props.manage();
   };
+  function pick(profile?: Profile, choice?: string, confirmed?: ModelDifference) {
+    if (disabled || gate.current) return;
+    const reviewing = mode === 'advisor';
+    if (!profile) {
+      if (reviewing && advisor) void apply(() => advisor.choose(''));
+      else if (props.follow) void apply(props.follow.select);
+      return;
+    }
+    const target = props.profiles.find(item => item.id === profile.id);
+    if (!target || target.locked || target.unlocking) return setError('模型已变化，请重新选择。');
+    let diff: ModelDifference | undefined;
+    try {
+      diff = modelDifference(props.boundary, target, current, reviewing, review);
+    } catch (error) {
+      return setError(error instanceof Error ? error.message : String(error));
+    }
+    if (confirmed && (confirmed.scope !== diff?.scope || confirmed.advisor !== reviewing))
+      return setError('模型、附件或权限已变化，请重新核对范围。');
+    if (diff && !confirmed) {
+      setError('');
+      setConfirm({ ...diff, choice });
+      return;
+    }
+    if (reviewing) {
+      if (advisor) void apply(async () => {
+        await advisor.choose(target.id, choice);
+        rememberModel(target, review);
+      });
+      return;
+    }
+    if (!diff && target.id === props.binding.profileId && target.id === current?.id && !followed) return goBack();
+    void apply(async () => {
+      await props.choose(target, diff?.once && { ...diff.once, requestId: crypto.randomUUID() });
+      rememberModel(target, current);
+    });
+  }
   const preview = mode === 'advisor' && advisor ? { ...advisor, stale: reviewStale } : undefined;
   return (
     <div
@@ -597,22 +637,7 @@ function PickerPanel({
           advisor={preview}
           disabled={!canChange}
           follow={preview ? undefined : props.follow}
-          onPick={(profile, choice) => {
-            if (mode === 'advisor') {
-              if (preview) void apply(async () => {
-                await preview.choose(profile?.id ?? '', choice);
-                if (profile) rememberModel(profile, review);
-              });
-              return;
-            }
-            if (!profile && props.follow) return void apply(props.follow.select);
-            if (!profile) return;
-            if (profile.id === props.binding.profileId && profile.id === current?.id && !followed) return goBack();
-            void apply(async () => {
-              await props.choose(profile);
-              rememberModel(profile, current);
-            });
-          }}
+          onPick={pick}
           onBack={() => (current ? goBack() : close())}
           manage={action}
           tools={mode === 'profiles' && current && (
@@ -681,6 +706,11 @@ function PickerPanel({
         </form>
       ) : null}
       </div>}
+      {confirm && <ModelSwitchConfirmation change={confirm} onCancel={() => setConfirm(undefined)}
+        onConfirm={() => {
+          setConfirm(undefined);
+          pick(confirm.profile, confirm.choice, confirm);
+        }} />}
       {error && (
         <p className="pmp-error" role="alert">
           {error}

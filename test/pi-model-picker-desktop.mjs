@@ -322,6 +322,7 @@ try {
     await list.click();
     await search.fill(filter);
     await search.press('Enter');
+    await button('确认切换').click();
     await page.locator('.pmp-quick').waitFor();
   };
   const submit = async (text, endpoint, field, expected) => {
@@ -347,6 +348,7 @@ try {
     await search.press('ArrowDown');
   await shot('01-search');
   await search.press('Enter');
+  await button('确认切换').click();
   await slider.waitFor();
   assert.equal((await session()).profileId, planner.id);
   assert.equal(await input().inputValue(), draft);
