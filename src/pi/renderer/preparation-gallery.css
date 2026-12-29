@@ -94,6 +94,7 @@
   font-weight: 600;
   line-height: 1.5;
 }
+.gallery-tile .gallery-dot { align-self: flex-start; margin-top: calc(.75em - 3.5px); }
 .gallery-tile[aria-pressed=true] .preparation-cover { outline: 2px solid var(--companion-link); outline-offset: 3px; }
 .gallery-grid .gallery-tile:hover:not(:disabled) { background: transparent; }
 .gallery-tile:hover .preparation-cover { box-shadow: 0 6px 20px #1b385721; }

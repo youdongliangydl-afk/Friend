@@ -2796,7 +2796,7 @@ function App() {
       companion.view?.preparations.some(item => item.id === target && item.state === 'adopted'))
       showPersonalPage('matters', target);
     else if (companion.view?.preparations.some(item => item.id === target && item.state === 'ready'))
-      showPersonalPage('prepared');
+      showPersonalPage('prepared', target);
     else setSessionNotice('这件事暂时无法查看。');
   }
   function showPersonalRail(tab: 'matters' | 'files' | 'history', key?: string) {
@@ -4127,6 +4127,7 @@ function App() {
               <div className="companion-destination" data-page={personalPage}>
                 {personalPage === 'matters' ? renderMatterRail(true) : companionProps ? (
                   personalPage === 'prepared' ? <CompanionPrepared {...companionProps} gallery={gallery}
+                    focusedId={companionFocus?.owner === ownerId ? companionFocus?.id : undefined}
                     onMatters={() => showPersonalPage('matters')} /> : <CompanionAbout {...companionProps} />
                 ) : <CompanionUnavailable error={companion.error} retry={() => void companion.refresh()} />}
               </div>

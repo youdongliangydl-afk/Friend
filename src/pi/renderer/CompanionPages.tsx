@@ -5,10 +5,13 @@ import type { CompanionProps, CompanionView, Goal, GoalCommand, GoalFollowup, Po
 import { CompanionOutgoing } from './CompanionOutgoing';
 import { errorText } from './personal-bridge';
 import { personalMatches } from './personal-matter-view';
-
 import { coverFor, day, usePreparationGallery, visiblePreparations } from './preparation-gallery';
 
-type PreparedProps = CompanionProps & { onMatters?: () => void; gallery?: ReturnType<typeof usePreparationGallery> };
+type PreparedProps = CompanionProps & {
+  onMatters?: () => void;
+  gallery?: ReturnType<typeof usePreparationGallery>;
+  focusedId?: string;
+};
 type MattersProps = CompanionProps & { query?: string; onSettings?: () => void; focusedId?: string; hideUsage?: boolean };
 type ChatProps = CompanionProps & { materials?: ReactNode; item?: Preparation | Goal; createGoal?: boolean; onDismiss: () => void };
 type GoalUpdate = Extract<GoalCommand, { op: 'goalUpdate' }>;
@@ -34,7 +37,9 @@ function shortWhen(at: number, now: number) {
   const day = new Date(at).toDateString();
   const today = new Date(now);
   if (day === today.toDateString()) return '今天 ' + timeOfDay.format(at);
-  today.setDate(today.getDate() + 1);
+  today.setDate(today.getDate() - 1);
+  if (day === today.toDateString()) return '昨天 ' + timeOfDay.format(at);
+  today.setDate(today.getDate() + 2);
   if (day === today.toDateString()) return '明天 ' + timeOfDay.format(at);
   return when(at);
 }
@@ -124,12 +129,9 @@ function LimitNotice() {
 }
 
 export function CompanionPrepared(props: PreparedProps) {
-  return <PreparedPage key={props.view.owner} {...props} />;
-}
-
-function PreparedPage(props: PreparedProps) {
-  if (props.gallery) return <Gallery {...props} gallery={props.gallery} />;
-  return <LocalGallery {...props} />;
+  const key = JSON.stringify([props.view.owner, props.focusedId]);
+  if (props.gallery) return <Gallery key={key} {...props} gallery={props.gallery} />;
+  return <LocalGallery key={key} {...props} />;
 }
 
 function LocalGallery(props: PreparedProps) {
@@ -137,8 +139,11 @@ function LocalGallery(props: PreparedProps) {
   return <Gallery {...props} gallery={gallery} />;
 }
 
-function Gallery({ view, run, onChat, onMatters, gallery }: PreparedProps & { gallery: ReturnType<typeof usePreparationGallery> }) {
-  const [selected, setSelected] = useState<{ id: string; version: number }>();
+function Gallery({ view, run, onChat, onMatters, gallery, focusedId }: PreparedProps & { gallery: ReturnType<typeof usePreparationGallery> }) {
+  const [selected, setSelected] = useState<{ id: string; version: number } | undefined>(() => {
+    const initial = view.preparations.find(row => row.id === focusedId);
+    return initial && { id: initial.id, version: initial.version };
+  });
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const action = useAction();
@@ -154,6 +159,7 @@ function Gallery({ view, run, onChat, onMatters, gallery }: PreparedProps & { ga
   useLayoutEffect(() => {
     if (selected) {
       heading.current?.focus({ preventScroll: true });
+      trigger.current ??= page.current?.querySelector<HTMLButtonElement>('.gallery-tile[aria-pressed=true]') ?? null;
       trigger.current?.scrollIntoView({ block: 'nearest' });
     } else if (page.current && trigger.current) {
       page.current.scrollTop = listPosition.current;
@@ -161,6 +167,9 @@ function Gallery({ view, run, onChat, onMatters, gallery }: PreparedProps & { ga
       trigger.current = null;
     }
   }, [selected]);
+  useEffect(() => {
+    if (item && unread.has(item.id)) gallery.markRead(item);
+  }, [gallery, item, unread]);
 
   function choose(row: Preparation, button: HTMLButtonElement) {
     if (row.expires <= Date.now()) return;
@@ -168,7 +177,6 @@ function Gallery({ view, run, onChat, onMatters, gallery }: PreparedProps & { ga
     trigger.current = button;
     action.setError('');
     setSelected({ id: row.id, version: row.version });
-    gallery.markRead(row);
   }
 
   function close() {
@@ -221,7 +229,7 @@ function Gallery({ view, run, onChat, onMatters, gallery }: PreparedProps & { ga
         </label>}
         {atLimit(view) ? <LimitNotice /> : view.status && <p className="companion-page-status" role="status">{view.status}</p>}
         {hidden && <div className="gallery-undo" role="status"><span>已忽略「{hidden.title}」</span>
-          <button type="button" className="companion-button is-link" onClick={gallery.undo}>撤回</button>
+          {gallery.undo && <button type="button" className="companion-button is-link" onClick={gallery.undo}>撤回</button>}
         </div>}
         <Message error={gallery.issue} />
         {!!visible.length && <div className="gallery-grid">
@@ -251,6 +259,7 @@ function Gallery({ view, run, onChat, onMatters, gallery }: PreparedProps & { ga
       </header>
       <article key={JSON.stringify(selected)}>
         {item && <span className="preparation-cover" data-cover={coverFor(item.id)} aria-hidden="true" />}
+        {item?.reason && <small className="gallery-source" title={item.source}>{item.source}</small>}
         <h2 ref={heading} tabIndex={-1}>{item?.title ?? '推荐暂不可用'}</h2>
         {item ? <>
           <div className="gallery-basis">
