@@ -61,7 +61,7 @@ test('first use asks for an optional name only, skipping leads directly to chat'
 test('delivery offer explains before activation and respects a prior decision after pause', (t) => {
   const { policy, view } = fixture(t);
   const render = () => renderToStaticMarkup(createElement(FirstDeliveryOffer, { view: view(), run, onBudget: onChat }));
-  policy.update(owner, { welcome: 'complete', name: '林一', mode: 'light' });
+  policy.update(owner, { welcome: 'complete', name: '林一', focus: ['写作'] });
   assert.equal(companionWelcomeStep(view().prefs), undefined);
   assert.match(render(), /另行允许.*先不用.*查看开启方式/);
   assert.doesNotMatch(render(), />开启<|aria-modal/);
@@ -71,7 +71,7 @@ test('delivery offer explains before activation and respects a prior decision af
   policy.update(owner, { proactive: true, proactiveConsent: 'granted' });
   const prefs = view().prefs;
   assert.equal(render(), '');
-  assert.equal(prefs.mode, 'light');
+  assert.deepEqual(prefs.focus, ['写作']);
   assert.equal(prefs.sensing, false);
   assert.deepEqual(prefs.modelGrants, {});
   assert.ok(Object.values(prefs.grants).every((grant) => !grant.enabled));

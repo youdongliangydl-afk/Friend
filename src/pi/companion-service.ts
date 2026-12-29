@@ -203,18 +203,23 @@ export class CompanionService {
         this.host.textMemory.forbid(directive.topic);
         this.scrub(owner);
       }
+      else if(directive.action==='name'){
+        assertProfileUpdate({name:directive.topic},this.host.textMemory);
+        this.policy.update(owner,{name:directive.topic});
+      }
       else{
         const key=directive.action;
         const opposite=key==='focus'?'exclude':'focus';
         const p=this.policy.get(owner);
         const without=(words:string[])=>words.filter(t=>compact(t)!==compact(directive.topic));
         if(key==='focus')assertProfileUpdate({focus:[directive.topic]},this.host.textMemory);
-        this.policy.update(owner,{[key]:[directive.topic,...without(p[key])],[opposite]:without(p[opposite])});
+        this.policy.update(owner,{[key]:[directive.topic,...without(p[key])],[opposite]:without(p[opposite])},text);
       }
       this.invalidate();
-      const title=directive.action==='forbid'?'已设为以后不记':directive.action==='exclude'?'以后不再推荐这个方向':'已更新重点关注';
+      const title=directive.action==='name'?'已更新称呼':directive.action==='forbid'?'已设为以后不记':directive.action==='exclude'?'以后不再推荐这个方向':'已更新重点关注';
       this.events.add(owner,{id:'directive:'+requestId,at:Date.now(),priority:'normal',category:'setting',title,
-        text:directive.action==='forbid'?'你可以到「关于你」管理禁记规则。':'已同步到推荐偏好，可在设置中修改。'});
+        text:directive.action==='forbid'?'你可以到「关于你」管理禁记规则。':
+          directive.action==='name'?'可以在「关于你」修改。':'可在「关于你」的「关注偏好」中查看和修改。'});
       this.dep.changed();
       return;
     }

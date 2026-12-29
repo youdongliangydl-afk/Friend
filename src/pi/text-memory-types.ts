@@ -75,8 +75,14 @@ export type NoteAction =
   | { op: 'sources'; id: string; version: number }
   | { op: 'add'; topic: string; text: string; kind: NoteKind }
   | { op: 'forget'; id: string; version: number }
-  | { op: 'edit'; id: string; version: number; text: string }
-  | { op: 'forbidNote'; id: string; version: number }
-  | { op: 'forbid'; topic: string }
+  | { op: 'edit'; id: string; version: number; text: string; confirmInference?: true }
+  | { op: 'previewForbid'; topic: string }
+  | { op: 'forbidNote'; id: string; version: number; preview?: string }
+  | { op: 'forbid'; topic: string; preview?: string }
   | { op: 'allow'; id: string };
-export type NoteResult = { notes: TextNote[]; forbidden: ForbiddenTopic[]; sourceDetails?: NoteSourceDetail[] };
+export type NoteResult = {
+  notes: TextNote[];
+  forbidden: ForbiddenTopic[];
+  sourceDetails?: NoteSourceDetail[];
+  restriction?: { ids: string[]; preview: string };
+};
