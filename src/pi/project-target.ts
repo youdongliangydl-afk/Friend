@@ -66,6 +66,8 @@ export interface ProjectRequest {
   conversation?: true;
   /** Context narrows action selection only. Never grants project access. */
   referenceMatterId?: string;
+  /** A question about one-turn material confers no execution authority. No excerpt or token is retained. */
+  referenceInquiry?: true;
   voice?:true;
   voiceClosing?:boolean;
   chatQuestion?: Pick<import('./shared').Pending, 'id' | 'title' | 'detail' | 'options'>;

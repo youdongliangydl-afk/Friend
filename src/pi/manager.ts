@@ -3235,6 +3235,8 @@ export class Manager implements HostExtension {
         requestId,
         inputDigest: projectInputDigest(a.text),
         ...(a.personalChat === true && {conversation:true as const,referenceMatterId:selected?.matterId ?? matter?.matterId}),
+        ...(a.personalChat === true && (a.materialToken || a.companionRef || a.attachments?.length || a.replyTo) &&
+          this.materialQuestion(a.text) && {referenceInquiry:true as const}),
         ...(voiceTurnId(requestId) && {voice:true as const, voiceClosing}),
         status: 'ready',
         target: targets.length === 1 ? targets[0] : selection.selected?.path,
@@ -3548,6 +3550,13 @@ export class Manager implements HostExtension {
     const {revision,affected,retained,excluded,priority,duplicate}=plan;
     return {revision,affected,retained,excluded,priority,duplicate,
       pending:group.filter(t=>t.pendingChange).map(t=>t.id)};
+  }
+  private materialQuestion(input: string) {
+    // A request for a separate draft can explicitly protect the originals.
+    // Keep any broader refusal ("先别执行") or question in the user's own words.
+    const value = input.trim().replace(/(?:先别|不要|请勿|无需|不用|暂不)(?:改动|修改|更新|覆盖)(?:原件|原文档|原文件|原资料|原材料)/gu, '');
+    return !value.replace(/[，,。；;！!]/gu, '').trim() || this.referenceQuestion(value) ||
+      /(?:有无|有没有|是否存在|是否有)(?:什么|哪些)?(?:冲突|矛盾|出入|差异|问题)[？?。！!]*$/u.test(value.trim());
   }
   private referenceQuestion(input:string) {
     const value=input.trim();
@@ -5146,6 +5155,10 @@ export class Manager implements HostExtension {
       return this.deliveries.status(s.id, args);
     }
     const projectAuthority = this.projectAuthority(s);
+    if (projectAuthority.project?.referenceInquiry && [
+      'task_create', 'task_run_once', 'task_continue', 'task_schedule_new', 'task_schedule',
+      'task_control', 'personal_revise', 'personal_followup',
+    ].includes(name)) throw Error('引用只提供背景，本轮仅需回答问题。请等待用户明确交办。');
     if (macToolNames.has(name) || localDeliveryToolNames.has(name))
       this.assertMatterRunning(projectAuthority.project?.referenceMatterId ?? projectAuthority.project?.matterId);
     if (name === 'task_create' && (args.projectQuote !== undefined || args.projectIndex !== undefined ||
