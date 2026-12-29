@@ -1,3 +1,4 @@
+import { pdfProjection } from './pdf-projection';
 import { deliveryPdfCount, deliveryPdfPage } from './delivery-pdf';
 import { deliveryTableSummary } from './delivery-table-summary';
 import { createHash } from 'node:crypto';
@@ -442,6 +443,14 @@ export async function loadDeliveryView(
       if (pin.identityHash && result.complete)
         result.reason = '已按原读取的文件身份与内容摘要核对，未另存原文。';
       if (pin.projection) {
+        const pages = !pin.previousRead && result.complete && /\.pdf$/iu.test(pin.path) && pdfProjection(text);
+        if (pages) {
+          const rows = pages.flatMap((value, i) => value.split(/\r\n?|\n/u)
+            .map((line, j) => ({page: i + 1, row:j + 1, cells:[line]})));
+          append({ ...base, rows, pageCount: pages.length, complete:false,
+            reason:'仅显示当时逐页提取的文字，不包含原件版式或图片。' });
+          continue;
+        }
         result.complete = false;
         result.reason = '仅保留当时提取的文字，行号为提取顺序，不能据此确认原件版式或公式。';
       }

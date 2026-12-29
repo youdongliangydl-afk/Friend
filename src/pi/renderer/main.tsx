@@ -3068,6 +3068,7 @@ function App() {
           voiceBar={mainPersonal && personalCall.active ? <VoiceBar call={personalCall} floating/> : undefined}
           onVoiceFile={mainPersonal?personalCall.setReader:undefined}
           onAsk={mainPersonal ? focusPersonalDraft : undefined}
+          onSupplement={mainPersonal && !reply ? matter => chooseMatter('matter:' + matter) : undefined}
           onAskVersion={mainPersonal && !reply ? (task, file, reportId) => {
             const reference = draftDelivery(task.id, file);
             if (modeRef.current !== 'personal' || selectedRef.current !== id || !currentFileReply(reference, reportId)) {
@@ -3248,12 +3249,12 @@ function App() {
                   const items = reports?.get(message.id);
                   return items?.length ? (
                     <>
-                    <DeliveryBodies message={message} cards={items} />
                     <PersonalReportFiles
                       reportId={message.personalDelivery?.id === message.id ? message.id : undefined}
                       items={items}
                       openSource={(url) => void followLink(id, url).catch((e) => setError(messageError(e)))}
                     />
+                    <DeliveryBodies message={message} cards={items} />
                     </>
                   ) : null;
                 }

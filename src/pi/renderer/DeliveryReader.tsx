@@ -17,6 +17,7 @@ import { PersonalReceiptContext, ReportSources } from './PersonalDeliveryReceipt
 import type { PersonalDeliveryReport } from '../personal-delivery';
 import { voiceDocument } from './voice-navigation';
 import type { VoiceNavigation, VoiceReference } from '../personal-voice-contract';
+import { InlineEvidence } from './InlineEvidence';
 import { verificationLinks } from './verification-evidence';
 import { CopyText, lineLabel, MaterialRow } from './PersonalMaterials';
 
@@ -28,6 +29,7 @@ export type DeliveryReaderHandle = {
 type Reader = {
   reports: Reports;
   active?: ReaderEntry;
+  supplement?: (matterId: string) => void;
   open: (entry: ReaderEntry, trigger: HTMLElement | null) => void;
   ask?: (entry: ReaderEntry, file: TaskFile) => void;
 };
@@ -35,7 +37,8 @@ type Reader = {
 const Reading = createContext<Reader | undefined>(undefined);
 
 /** One reader per main chat, outside its scrolling message list. Dropping a receipt also drops its reader. */
-export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, onAskVersion, voiceBar, onVoiceFile, onOpenTable }: {
+export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, onAskVersion, voiceBar, onVoiceFile, onOpenTable, onSupplement }: {
+  onSupplement?: (matterId: string) => void;
   onOpenTable?: OpenTable;
   voiceBar?:ReactNode;
   onVoiceFile?:(entry?:ReaderEntry)=>void;
@@ -67,6 +70,7 @@ export function DeliveryReader({ reports, readOnly, children, readerRef, onAsk, 
   }, [active, receipt]);
   const reader = reports ? {
     reports,
+    supplement: !readOnly ? onSupplement : undefined,
     active: active && { ...active, file: preview },
     ask: !readOnly && onAskVersion ? (entry: ReaderEntry, file: TaskFile) => {
       const current = liveReports.current;
@@ -171,31 +175,51 @@ export function VerificationReceipt({ report }: { report: PersonalDeliveryReport
   const linked = all.filter(({pin}) => !attached.has(pin));
   const decided = state === 'verified' && check.decided;
   const notes = basis.filter(text => !labels.has(text));
+  const cards = reader.reports.get(report.id) ?? [];
+  const saved = cards.flatMap(card => card.status === 'done' ? card.files.filter(file =>
+    reportFileEntry(reader.reports, card.task, file, report.id)) : []);
+  const target = report.items[0]?.matterId;
+  const supplement = !archived && target && reader.supplement && cards.length === report.items.length &&
+    cards.every(card => card.task.matterId === target) ? () => reader.supplement?.(target) : undefined;
   return <section className="pa-verification" data-verification={state} aria-label="交付核对">
     <div className="pa-review-head">
       <div className="pa-verdict">
         {archived ? '历史汇报 · ' : state === 'verified' && <Icon name="check" size={15} />}{decided ? '最终方案' : reviewLabels[state]}
       </div>
-      {conclusion && <p className="pa-conclusion">{conclusion}</p>}
+      {conclusion && <p className="pa-conclusion">{state === 'verified' ?
+        <InlineEvidence text={conclusion} links={all} open={reader.open}/> : conclusion}</p>}
       {decided && conclusion && <CopyText label="复制结论" read={async () => conclusion}/>}
     </div>
+    {state === 'missing' && <div className="pa-review-row pa-available">
+      <b>已保留</b><p>{[
+        saved.length > 0 && saved.length + ' 份成果文件',
+        bodies.length > 0 && bodies.length + ' 份正文',
+        notes.length > 0 && notes.length + ' 条核对记录',
+      ].filter(Boolean).join('、') || '暂时没有可单独查看的成果。'}</p>
+    </div>}
     {!!limitations.length && <div className="pa-review-row">
-      <b>{state === 'verified' ? '尚未确认' : '待核对'}</b>
+      <b>{state === 'verified' ? '尚未确认' : state === 'missing' ? '还缺什么' : '待核对'}</b>
       <div>{limitations.map((text, i) => <p key={i}>{text}
         {all.map(({ pin, entry }, index) => {
           const lines = pin.limitations?.find(row => row.text === text)?.lines;
-          return entry?.source && lines?.length ? <small key={index}>　{pin.label} · {lineLabel(lines)}</small> : null;
+          return entry?.source && lines?.length ? <button key={index} type="button" className="pa-pin"
+            onClick={e => reader.open({...entry, sourceLine:lines[0]}, e.currentTarget)}>
+            {pin.label} · {lineLabel(lines)} <Icon name="forward" size={12}/></button> : null;
         })}
       </p>)}</div>
     </div>}
     {nextStep && <div className="pa-review-row"><b>下一步</b><p>{nextStep}</p></div>}
+    {state === 'missing' && supplement && <div className="pa-supplement">
+      <span>在主对话补充缺少的信息或附件，已有材料无需重发。</span>
+      <button type="button" onClick={supplement}>现在补充 <Icon name="forward" size={13}/></button>
+    </div>}
     {!!(materials.length || notes.length || linked.length) && <VerificationMaterials key={report.id} count={materials.length}
       initialOpen={state === 'verified' && !archived && !!attached.size && report.items.length <= 3 &&
         report.items.every(item => item.body && item.body.text.length <= 140)}>
       {notes.map((text, index) => <p key={index}>{text}</p>)}
       {!!linked.length && <div className="pa-evidence">{linked.map(({ pin, entry }, index) => {
-        const label = pin.label + (pin.page ? ' · 第 ' + pin.page + ' 页' : '');
-        return entry ? <button type="button" key={index} onClick={e => reader.open(entry, e.currentTarget)}>
+        const label = [pin.label, pin.page ? '第 ' + pin.page + ' 页' : lineLabel(pin.lines)].filter(Boolean).join(' · ');
+        return entry ? <button type="button" key={index} onClick={e => reader.open({...entry, sourceLine:pin.lines?.[0]}, e.currentTarget)}>
           <Icon name={entry.source ? 'folder' : 'file'} size={14} />
           {entry.source && '原表或资料 · '}{label}<Icon name="forward" size={12}/>
         </button> : <small key={index}>{label} · {pin.kind === 'web' ? '网页来源' : '这版依据暂不可查看'}</small>;
@@ -319,20 +343,20 @@ function ReportFiles({ reader, reportId, card, list }: {
       const active = reader.active;
       const open = !!active && active.reportId === reportId && active.taskId === taskId &&
         active.runId === runId && active.file?.version === version && active.file.path === path;
-      const kind = path.match(/\.(pdf|csv|tsv)$/iu)?.[1].toUpperCase();
+      const kind = path.match(/\.(pdf|csv|tsv|xlsx|docx|pptx|txt|md|json)$/iu)?.[1].toUpperCase();
       const revision = deliveryVersionLabel(card, entry.file);
       const count = labels.get(JSON.stringify([path, version]));
-      const meta = kind ? [count, (!count || revision !== '交付快照') && revision].filter(Boolean).join(' · ') :
+      const meta = kind && /^(PDF|CSV|TSV)$/u.test(kind) ? [count, (!count || revision !== '交付快照') && revision].filter(Boolean).join(' · ') :
         [revision, file.lines !== undefined && file.lines + ' 行',
           file.characters !== undefined && file.characters + ' 字符'].filter(Boolean).join(' · ');
-      return <div className="fr-file-card" key={JSON.stringify([path, version])}>
+      return <div className="fr-file-card" data-format={kind} data-featured={list.length === 1 || undefined} key={JSON.stringify([path, version])}>
         <button type="button" className="fr-result-file" title={path + ' · ' + meta}
           aria-label={'查看文件 ' + path + ' · ' + meta} aria-expanded={open}
           data-delivery-preview data-file-version={version} data-file-path={path}
           onClick={e => reader.open(entry, e.currentTarget)}>
           {kind ? <b data-type={kind} aria-hidden="true">{kind}</b> : <Icon name="file" size={19} />}
           <span><strong>{path}</strong><small>{meta}</small></span>
-          <span>{open ? '预览中' : '查看文件'}<Icon name="forward" size={13}/></span>
+          <span>{open ? '预览中' : '预览'}<Icon name="forward" size={13}/></span>
         </button>
         {reader.ask && <button type="button" className="fr-file-ask" aria-label={'追问 ' + path + ' · ' + revision}
           onClick={() => reader.ask?.(entry, file)}><Icon name="reply" size={14} />追问</button>}
@@ -530,7 +554,8 @@ function reportMaterials(report: PersonalDeliveryReport, reader: Reader, cards: 
     return <PublishedBody key={JSON.stringify([item.taskId, item.runId, body.version])}
       title={report.items.length > 1 ? '交付正文 · 第 ' + (index + 1) + ' 项' : '交付正文'}
       body={body} entry={entry}
-      repeated={!report.verification && body.text.trim() === item.summary.trim()} />;
+      repeated={!report.verification && (body.text.trim() === item.summary.trim() ||
+        body.text.length > 180 && card.files.some(file => !!reportFileEntry(reader.reports, card.task, file, report.id)))} />;
   }).filter(part => part !== null);
   return { materials, bodies, attached };
 }

@@ -11,6 +11,7 @@ export type DocumentRef = Pick<DeliveryDocument, 'path' | 'version'>;
 export type ReaderEntry = DeliveryRef & {
   file?: DocumentRef;
   source?: DocumentRef;
+  sourceLine?: number;
   page?: number;
   bodyVersion?: string;
   /** Presentation-only information carried from the same frozen review. */

@@ -9,6 +9,8 @@ export interface PersonalVerificationEvidence {
   /** Coordinates in a uniquely matched input snapshot. No original text is projected. */
   subject?: string;
   lines?: number[];
+  /** UTF-16 sentence ends in this conclusion only, with the cited input coordinates. */
+  locations?: { end: number; lines?: number[]; paragraph?: number }[];
   limitations?: { text: string; lines: number[] }[];
   disposition?: 'adopted' | 'superseded';
 }

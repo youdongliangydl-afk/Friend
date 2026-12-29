@@ -67,7 +67,13 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
     body ? -1 : Math.max(0, documents.findIndex(d => d.role === 'result'));
   const startPosition = (index: number, explicit?: number) => documents[index] ?
     { ...positionFor(documents[index], index), page: explicit ?? originalPage(entry, documents[index]) } : { index, page: 1 };
-  const [at, setPosition] = useState<Position>(() => startPosition(first, entry.page));
+  const [at, setPosition] = useState<Position>(() => {
+    const doc = documents[first];
+    const sourceLine = entry.source && entry.sourceLine;
+    const row = sourceLine && doc?.role === 'source' && doc.complete && doc.rows.find(r => r.row === sourceLine);
+    return row ? positionFor(doc, first, {...row, column:1, path:doc.path, version:doc.version}) :
+      startPosition(first, entry.page);
+  });
   const [resumed, setResumed] = useState(!entry.page && at.page > 1);
   const [extract, setExtract] = useState(false);
   const [selection, select] = useState(entry.selection);

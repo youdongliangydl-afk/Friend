@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { pdfProjection } from './pdf-projection';
 import { storedDeliveryBody } from './personal-delivery-body';
 import type { PersonalDeliveryReport } from './personal-delivery';
 import type { PersonalVerificationEvidence } from './personal-verification-contract';
@@ -150,6 +151,8 @@ export function collectEvidence(report: PersonalDeliveryReport, context: Persona
       if (digest(original) !== (pin.projection ?? pin.sha256) ||
           (!pin.projection && Buffer.byteLength(original) !== pin.size) || inputs.has(canonical(pin.path)))
         return invalid('原始材料与已读版本不一致。');
+      if (pin.projection && /\.pdf$/iu.test(pin.path))
+        pdfProjection(original)?.forEach((page, i) => artifact.pages.set(i + 1, page));
       inputs.add(canonical(pin.path));
     }
     if (task.inputs?.some(path => !safeReadTargetPath(path))) return invalid('材料路径尚未确认。');
