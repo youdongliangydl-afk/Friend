@@ -710,6 +710,19 @@ export function SettingsPanel({
     if (!normalizedQuery) setRecentOpen(false);
   }
 
+  function macSettingsPage(perceptionOnly: boolean) {
+    if (!prefs.assistantEnabled || !owner) return null;
+    return <DoroMacSettings key={owner.id} ownerId={owner.id} perceptionOnly={perceptionOnly}
+      onOpenSources={() => navigate('应用与服务')}
+      onOpenModel={companionAvailable ? () => navigate('外部模型', '当前数据范围') : undefined}
+      onOpenSystem={() => navigate('助理工具', '系统权限')}
+      searchAnchor={destination?.anchor} searchSerial={destination?.serial}
+      onStateChange={(state) => {
+        macRevision.current++;
+        setMacLabels(macChoiceLabels(state));
+      }} />;
+  }
+
   const macOwner = prefs.assistantEnabled && orderedResults.some((item) =>
     item.section === '助理工具' && macAnchor(item.anchor),
   ) ? owner?.id : undefined;
@@ -989,6 +1002,7 @@ export function SettingsPanel({
         </div>}
         <div className="pref-scroll" ref={main} hidden={!!normalizedQuery}>
           <div className="pref-center">
+            {companionSection === '电脑感知' && macSettingsPage(true)}
             {companionSection && (companion ? <>
               <CompanionSettings {...companion} embedded section={companionSection}
                 modelRequest={destination?.anchor.startsWith('grant-') ? destination.anchor.slice(6) : modelRequest}
@@ -1020,12 +1034,7 @@ export function SettingsPanel({
                     <button type="button" aria-pressed={localTools} onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac</button>
                   </nav>
                   {localTools ? (
-                    <DoroMacSettings key={owner.id} ownerId={owner.id} onOpenSources={() => navigate('应用与服务')}
-                      searchAnchor={destination?.anchor} searchSerial={destination?.serial}
-                      onStateChange={(state) => {
-                        macRevision.current++;
-                        setMacLabels(macChoiceLabels(state));
-                      }} />
+                    macSettingsPage(false)
                   ) : (
                     <AssistantPluginsPanel
                       snapshot={{ settings, sessions }}

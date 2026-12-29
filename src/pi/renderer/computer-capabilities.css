@@ -137,3 +137,54 @@
   .mac-preferences .doro-mac-halt { padding-inline: 8px; font-size: 13px; gap: 4px; }
   .mac-preferences :is(.mac-option,.mac-voice-option,.doro-mac-row) { scroll-margin-top: 200px; }
 }
+
+/* Task-time screen access is independent of the background app rules below. */
+.mac-task-permissions {
+  --task-link: light-dark(#215eb6, #9bc7ff);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding-bottom: 16px;
+}
+.mac-task-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--pi-line);
+  border-radius: 12px;
+  scroll-margin-block: 148px 16px;
+}
+.mac-task-rule > header, .mac-task-status, .mac-task-boundaries > div {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+}
+.mac-task-rule > header svg, .mac-task-permissions button:not([role="switch"]) { color: var(--task-link); }
+.mac-task-rule h4 { margin: 0 auto 0 0; font-size: 14px; font-weight: 550; }
+.mac-task-rule .doro-mac-switch[aria-checked="true"] { background: light-dark(#2c70da, #2868cd); }
+.mac-task-permissions p { margin: 0; line-height: 1.65; font-size: 13px; color: var(--pi-secondary); }
+.mac-task-status, .mac-task-boundaries > div {
+  flex-wrap: wrap;
+  min-height: 26px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--pi-secondary);
+}
+.mac-task-status { margin-top: auto; border-top: 1px solid var(--pi-line); padding-top: 9px; }
+.mac-task-status [data-active=true] { color: var(--mac-text); font-weight: 550; }
+.mac-task-permissions button:not([role="switch"]) {
+  margin-left: auto;
+  font-size: 12px;
+  min-height: 26px;
+  padding-inline: 2px;
+}
+.mac-task-permissions button:not([role="switch"]):hover { text-decoration: underline; }
+.mac-task-boundaries { grid-column: 1 / -1; }
+.mac-task-boundaries strong { font-weight: 550; color: var(--pi-ink); }
+.mac-task-boundaries span { overflow-wrap: anywhere; }
+.mac-task-boundaries p { margin-top: 6px; font-size: 12px; }
+@container doro-mac (max-width: 584px) {
+  .mac-task-permissions { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .mac-task-rule { padding: 12px; scroll-margin-top: 196px; }
+}
