@@ -200,7 +200,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   const [pending, setPending] = useState(false);
   const expired = usePermissionExpired(expiresAt);
   const viewing = activity.perceptionOnly;
-  const task = !!activity.taskLabel;
+  const task = !!activity.taskLabel || Number.isFinite(expiresAt);
   const scoped = !!(task || activity.scopeLabel || activity.modelLabel || activity.perception || activity.allowSensitive);
   const [details, setDetails] = useState(false);
   const count = input ? Array.from(input).length : 0;
