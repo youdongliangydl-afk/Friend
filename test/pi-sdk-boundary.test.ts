@@ -13,6 +13,7 @@ test('recognizes SDK mutations by type across aliases, assertions, reflection an
     import { resetApiProviders as changeGlobal } from '@earendil-works/pi-ai/compat';
     import { chmod as grant, open, writeFile } from 'node:fs/promises';
     import { join } from 'node:path';
+    import { install as replaceFetch, setGlobalDispatcher, setGlobalOrigin } from 'undici';
     declare const session: AgentSession;
     const a = session.agent;
     const b = a as any;
@@ -28,6 +29,11 @@ test('recognizes SDK mutations by type across aliases, assertions, reflection an
     Reflect.get(a, 'followUpQueue');
     Agent.prototype.prompt = () => {};
     changeGlobal();
+    replaceFetch();
+    setGlobalDispatcher(undefined);
+    setGlobalOrigin(undefined);
+    const skill = { install() {} };
+    skill.install();
     const location = join('node_modules', 'node-pty', 'helper');
     grant(location, 0o755);
     writeFile(new URL('../node_modules/dep/test.js', import.meta.url), 'x');
@@ -50,6 +56,7 @@ test('recognizes SDK mutations by type across aliases, assertions, reflection an
   assert.deepEqual(list('hookWrite'), ['Agent.streamFunction', 'Agent.transformContext']);
   assert.deepEqual(list('privateMember'), ['Agent._state', 'Agent.activeRun', 'Agent.followUpQueue', 'Agent.steeringQueue']);
   assert.deepEqual(list('globalWrite'), ['Agent.prototype.prompt', 'resetApiProviders']);
+  assert.deepEqual(list('httpGlobal'), ['undici.install', 'undici.setGlobalDispatcher', 'undici.setGlobalOrigin']);
   assert.deepEqual(list('dependencyWrite'), ['chmod', 'open', 'writeFile']);
   assert.deepEqual(list('configuration'), ['setAutoRetryEnabled']);
   assert.deepEqual(list('publicHook'), ['subscribe']);
@@ -63,7 +70,7 @@ test('recognizes SDK mutations by type across aliases, assertions, reflection an
 test('Friend uses public configuration and keeps compatibility exceptions local', () => {
   const results = inspect(root);
   const inCategory = (...categories: string[]) => results.filter(f => categories.includes(f.category));
-  assert.deepEqual(inCategory('instanceMethod', 'hookWrite', 'privateMember', 'dependencyWrite', 'globalWrite'), []);
+  assert.deepEqual(inCategory('instanceMethod', 'hookWrite', 'privateMember', 'dependencyWrite', 'globalWrite', 'httpGlobal'), []);
   const names = (category: string) => inCategory(category).map(f => f.file + ' ' + f.detail).sort();
 
   // The session worker sets its own offline configuration before loading the SDK.
@@ -76,6 +83,7 @@ test('Friend uses public configuration and keeps compatibility exceptions local'
   for (const name of ['createAgentSession', 'registerProvider', 'bindExtensions', 'setAutoRetryEnabled',
     'setAutoCompactionEnabled', 'setCacheWarmingMode', 'preflightResult', 'streamSimple', 'resourceLoader'])
     assert.ok(configurations.includes(name), 'Missing public Pi configuration: ' + name);
+  assert.ok(inCategory('queueRead').some(f => f.detail === 'peekQueuedMessages'), 'Missing public queue observation');
   const hooks = inCategory('publicHook').map(f => f.detail);
   for (const name of ['subscribe', 'on.context_with_system', 'registerTool', 'on.session_before_compact'])
     assert.ok(hooks.includes(name), 'Missing public Pi hook: ' + name);
