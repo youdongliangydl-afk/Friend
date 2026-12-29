@@ -37,6 +37,8 @@ import './message-author.css';
 import './file-cards.css';
 import './stream-follow.css';
 import './work-reading.css';
+import './message-reading.css';
+import { messageSelection, useMessageSelection } from './use-message-selection';
 import { UserText } from './UserText';
 import { focusReceipt } from './work-focus-model';
 import { WorkReview, type ReviewActions } from './WorkTools';
@@ -1133,12 +1135,13 @@ function ChatMessage({
   fork?: (m: Message, side: boolean) => void;
   rewind?: (m: Message) => void;
   edit?: (m: Message, text: string) => Promise<void>;
-  openFile: (path: string, messageId?: string) => void;
+  openFile: (path: string, messageId?: string, line?: number) => void;
   openUrl: (url: string) => void;
 }) {
   const { id: sessionId, personal } = useContext(DeliverySession);
   const priorWorkspace = isPriorWorkspaceMessage(message);
   const body = useRef<HTMLDivElement>(null);
+  const { selection, read, close } = useMessageSelection(body, message.text);
   const [reacting, setReacting] = useState(false);
   const reactionInFlight = useRef(false);
   const [reactionError, setReactionError] = useState('');
@@ -1216,29 +1219,22 @@ function ChatMessage({
       setSendingEdit(false);
     }
   }
-  function selectedOrText() {
-    const sel = document.getSelection();
-    return sel &&
-      !sel.isCollapsed &&
-      body.current?.contains(sel.anchorNode) &&
-      body.current?.contains(sel.focusNode)
-      ? sel.toString()
-      : message.text;
-  }
   function requestQuote() {
-    const text = selectedOrText();
-    // A delivery can combine several public fragments. The host accepts only
-    // verifiable excerpts from one original message. Never substitute its raw
-    // text (which can contain internal titles) or disturb the draft on failure.
-    if (reportSource) {
+    const excerpt = selection?.text ?? messageSelection(body.current)?.text;
+    const text = excerpt ?? message.text;
+    // A delivery may combine several public fragments. Only a verifiable excerpt
+    // can be quoted. Never replace a failed selection with the entire message.
+    if (reportSource || excerpt) {
       try {
-        resolveQuote(quoteMessage(message, text), [reportSource]);
+        resolveQuote(quoteMessage(message, text), [reportSource ?? message]);
       } catch {
-        setQuoteError('请选择汇报中的一段原文再引用。');
+        setQuoteError(reportSource ? '请选择汇报中的一段原文再引用。' : '请选择消息中的一段连续原文再引用。');
+        close();
         return;
       }
-      setQuoteError('');
     }
+    setQuoteError('');
+    close();
     quote(message, text);
   }
   const author = personal && message.role === 'assistant' ? '个人助理' : messageAuthor(message);
@@ -1247,6 +1243,9 @@ function ChatMessage({
     onOpenUrl: openUrl,
     // Local links in a previous directory's answer must not resolve in the current workspace.
     onOpenFile: priorWorkspace ? undefined : (path: string) => openFile(path, message.id),
+    onOpenLine: priorWorkspace || personal ? undefined : (path: string, line: number) => {
+      if (safeReadTargetPath(path)) openFile(path, message.id, line);
+    },
   };
   return (
     <article
@@ -1262,13 +1261,14 @@ function ChatMessage({
       data-message-id={message.id}
       data-personal-delivery={message.personalDelivery?.id === message.id || undefined}
     >
-      {author && (
-        <div className="pi-message-author" title={'本条回复由 ' + author + ' 作出'}>
-          {author}
+      {message.role === 'assistant' && (
+        <div className="pi-reply-heading">
+          <FriendMark size={27} /><strong>Friend</strong>
+          {author && <span className="pi-message-author" title={'本条回复由 ' + author + ' 作出'}>{author}</span>}
+          <time>{formatTime(message.at)}</time>
           {initialEstimate && <span className="pi-card-initial">初始估算</span>}
         </div>
       )}
-      {!author && initialEstimate && <div className="pi-message-author pi-card-initial">初始估算</div>}
       {message.role === 'assistant' && message.error && (
         <div className="pi-message-error">回复失败 · {formatTime(message.at)}</div>
       )}
@@ -1376,7 +1376,9 @@ function ChatMessage({
           {{ assistant: '由助理发送', scheduled: '定时触发', retry: '任务补跑', folder: '目录变化', calendar: '历史触发', feishu: '飞书角标增加', wechat: '微信角标增加' }[message.taskOrigin]}
         </span>
       )}
-      <div className="pi-message-body" ref={body}>
+      <div className="pi-message-body" ref={body}
+        onMouseUp={editing || message.error || message.running ? undefined : read}
+        onKeyUp={editing || message.error || message.running ? undefined : read}>
         {message.role === 'assistant' && message.error ? (
           <details className="pi-model-error">
             <summary>本次回复中断，查看错误详情</summary>
@@ -1390,9 +1392,9 @@ function ChatMessage({
             <>
               {message.personalDelivery ? (
                 <DeliveryFigure message={message}>
-                  <Markdown text={message.text} {...markdownLinks} />
+                  <Markdown text={message.text} chapterNavigation {...markdownLinks} />
                 </DeliveryFigure>
-              ) : <Markdown text={message.text} {...markdownLinks} />}
+              ) : <Markdown text={message.text} chapterNavigation {...markdownLinks} />}
               {message.personalDelivery?.id === message.id && <ReviewNotes report={message.personalDelivery} />}
             </>
           )
@@ -1470,6 +1472,14 @@ function ChatMessage({
         </small>
       )}
       {quoteError && <small role="status">{quoteError}</small>}
+      {selection && !editing && (
+        <div className="pi-selection-actions" role="group" aria-label="选中文字操作"
+          style={{ left: 'clamp(118px, ' + selection.x + 'px, 100vw - 118px)', top: selection.y }} onMouseDown={event => event.preventDefault()}>
+          <CopyButton text={selection.text} floating label="复制选中文字" />
+          <button type="button" onClick={requestQuote} title="引用选中文字"><Icon name="reply" size={15} />引用</button>
+          {reactionMode && <span role="group" aria-label="对这条回复反馈"><FeedbackButtons {...reactionProps} /></span>}
+        </div>
+      )}
       {!editing && (
         <div
           className={'pi-message-actions' + (reactionMode === 'assistant' ? '' : ' pi-message-toolbar')}
@@ -1482,7 +1492,7 @@ function ChatMessage({
                 : '用户消息操作'
           }
         >
-          <time>{formatTime(message.at)}</time>
+          {message.role !== 'assistant' && <time>{formatTime(message.at)}</time>}
           {reactionMode === 'assistant' ? (
             <>
               <ReactionPicker {...reactionProps} />
@@ -2026,7 +2036,7 @@ export function Conversation({
   onRetry?: (message: Message) => Promise<void>;
   onRetryWithoutImages?: (message: Message) => Promise<void>;
   onRetryWithoutReadImage?: (message: Message) => Promise<void>;
-  onOpenFile: (path: string, messageId?: string) => void;
+  onOpenFile: (path: string, messageId?: string, line?: number) => void;
   onOpenChanges?: (turnId: string) => void;
   onOpenUrl: (url: string) => void;
   onNewProject?: () => void;
@@ -2046,7 +2056,6 @@ export function Conversation({
   onSelectSession?: (id: string) => void;
 }) {
   const sideChat = useContext(SideChatMessages);
-  const inlineReturn = sideChat || !!workReview;
   const scroll = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const lastJumpWasUp = useRef(false);
@@ -2054,6 +2063,7 @@ export function Conversation({
   const hidden = useRef(false);
   const positions = useRef(new Map<string, ConversationReading>());
   const [scrolledAway, setScrolledAway] = useState(false);
+  const [previousReading, setPreviousReading] = useState<ConversationReading>();
   const [newContent, flagNew] = useState(false);
   const [unread, setUnread] = useState(0);
   const [longAnswer, setLongAnswer] = useState(false);
@@ -2226,6 +2236,7 @@ export function Conversation({
     if (next.latest || change === 'restore') flagNew(false);
     setUnread(unreadReplies(next, replies, !!view.delta));
     setScrolledAway(!next.latest);
+    if (!next.latest || change === 'restore') setPreviousReading(undefined);
     measure(outer);
   }
   useLayoutEffect(() => {
@@ -2497,6 +2508,7 @@ export function Conversation({
               {session.kind !== 'task' && <div className="pi-next-step-slot" />}
               {view.delta && (
                 <article className="pi-message pi-message-assistant is-streaming">
+                  <div className="pi-reply-heading"><FriendMark size={27} /><strong>Friend</strong></div>
                   <div className="pi-message-body">
                     <Markdown text={view.delta} onOpenUrl={onOpenUrl} onOpenFile={onOpenFile} />
                     <span className="pi-stream-cursor" aria-hidden="true" />
@@ -2557,11 +2569,12 @@ export function Conversation({
         {(scrolledAway || (longAnswer && !workReview)) && (
           <button
             type="button"
-            className={'pi-jump-latest' + (hasNews ? ' has-new' : '') + (inlineReturn ? ' wr-return' : '')}
+            className={'pi-jump-latest pi-reading-jump' + (hasNews ? ' has-new' : '')}
+            aria-description={hasNews ? news : undefined}
             aria-label={
               scrolledAway ? '回到最新消息' : '回到回答开头'
             }
-            title={scrolledAway ? '回到最新消息' : '单击回到回答开头，双击回到对话顶部'}
+            title={scrolledAway ? (hasNews ? news + ' · 回到最新消息' : '回到最新消息') : '单击回到回答开头，双击回到对话顶部'}
             onClick={(event) => {
               const outer = scroll.current;
               if (!outer) return;
@@ -2572,6 +2585,7 @@ export function Conversation({
               lastJumpWasUp.current = !scrolledAway;
               if (scrolledAway) {
                 reportReturn.current = undefined;
+                if (hasNews) setPreviousReading(position());
                 syncPosition(outer, 'latest');
               } else {
                 const replies = outer.querySelectorAll('.pi-message-assistant');
@@ -2580,10 +2594,15 @@ export function Conversation({
               }
             }}
           >
-            {inlineReturn
-              ? scrolledAway ? '↓　' + (hasNews ? news + ' · ' : '') + '回到最新消息' : '↑　回到回答开头'
-              : scrolledAway ? (hasNews ? news + ' · 回到最新 ↓' : '↓') : '↑'}
+            <span aria-hidden="true">{scrolledAway ? '↓' : '↑'}</span>
+            {hasNews && <span>{unread || '•'}</span>}
           </button>
+        )}
+        {!scrolledAway && previousReading?.sessionId === session.id && (
+          <button type="button" className="pi-previous-reading" onClick={() => {
+            const outer = scroll.current;
+            if (outer) syncPosition(outer, 'restore', { ...previousReading, seen: position()?.seen });
+          }}>返回上次阅读位置</button>
         )}
       </div>
     </DeliverySession.Provider>

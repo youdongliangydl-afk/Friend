@@ -1,4 +1,7 @@
-import { memo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
+import { MarkdownReport } from './MarkdownReport';
+import { codeLocation, lineTarget, markdownProjectPath } from './markdown-location';
+export { markdownProjectPath } from './markdown-location';
 import { explicitBrowserUrl } from '../browser-url';
 import { MarkdownTable } from './MarkdownTable';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock';
@@ -8,31 +11,11 @@ import { parseMarkdownBlocks, type MarkdownBlock, type MarkdownList } from './ma
 type MarkdownLinks = {
   onOpenUrl?(url: string): void;
   onOpenFile?(path: string): void;
+  onOpenLine?(path: string, line: number): void;
   renderText?(part: string): ReactNode;
 };
 
-/** Only project-relative paths are passed to the host, which enforces filesystem boundaries. */
-export function markdownProjectPath(href: string): string | undefined {
-  let path: string;
-  try {
-    path = decodeURIComponent(href);
-  } catch {
-    return;
-  }
-  if (
-    !path ||
-    /[\\\u0000-\u001f\u007f?#]/.test(path) ||
-    path.startsWith('/') ||
-    /^[a-z][a-z\d+.-]*:/i.test(path)
-  )
-    return;
-  path = path.replace(/:\d+(?::\d+)?$/, '');
-  if (!path || path.includes(':') || path.split('/').some((part) => !part || part === '..')) return;
-  const parts = path.split('/').filter((part) => part !== '.');
-  return parts.length ? parts.join('/') : undefined;
-}
-
-function Inline({ text, onOpenUrl, onOpenFile, renderText }: { text: string } & MarkdownLinks) {
+function Inline({ text, onOpenUrl, onOpenFile, onOpenLine, renderText }: { text: string } & MarkdownLinks) {
   return (
     <>
       {text
@@ -45,6 +28,7 @@ function Inline({ text, onOpenUrl, onOpenFile, renderText }: { text: string } & 
                 <Inline
                   text={part.slice(2, -2)}
                   onOpenFile={onOpenFile}
+                  onOpenLine={onOpenLine}
                   onOpenUrl={onOpenUrl}
                   renderText={renderText}
                 />
@@ -68,7 +52,8 @@ function Inline({ text, onOpenUrl, onOpenFile, renderText }: { text: string } & 
                   {label || href}
                 </a>
               );
-            const path = !url && onOpenFile ? markdownProjectPath(href) : undefined;
+            const target = !url && onOpenLine ? lineTarget(href) : undefined;
+            const path = target?.path ?? (!url && onOpenFile ? markdownProjectPath(href) : undefined);
             if (path && onOpenFile)
               return (
                 <a
@@ -77,7 +62,8 @@ function Inline({ text, onOpenUrl, onOpenFile, renderText }: { text: string } & 
                   title={href}
                   onClick={(event) => {
                     event.preventDefault();
-                    onOpenFile(path);
+                    if (target && onOpenLine) onOpenLine(path, target.first);
+                    else onOpenFile(path);
                   }}
                 >
                   {label || href}
@@ -161,22 +147,33 @@ function renderBlocks(blocks: MarkdownBlock[], links: MarkdownLinks): ReactNode[
   });
 }
 
-export const Markdown = memo(function Markdown({ text, ...links }: { text: string } & MarkdownLinks) {
-  return (
-    <div className="markdown">
-      {splitMarkdownFences(text).map((block, index) => {
-        if (block.kind === 'code') {
-          return (
-            <MarkdownCodeBlock
-              key={index}
-              source={block.source}
-              language={block.language}
-              closed={block.closed}
-            />
-          );
-        }
-        return <div key={index}>{renderBlocks(parseMarkdownBlocks(block.text), links)}</div>;
-      })}
-    </div>
-  );
+export const Markdown = memo(function Markdown({
+  text, chapterNavigation = false, ...links
+}: { text: string; chapterNavigation?: boolean } & MarkdownLinks) {
+  const parts = useMemo(() => splitMarkdownFences(text, true).map(block => block.kind === 'code'
+    ? block : { ...block, blocks: parseMarkdownBlocks(block.text) }), [text]);
+  const headings = chapterNavigation ? parts.flatMap(part => part.kind === 'markdown'
+    ? part.blocks.filter(block => block.kind === 'heading') : []) : [];
+  const content = parts.map((block, index) => {
+    if (block.kind === 'code') {
+      const previous = parts[index - 1];
+      const location = chapterNavigation && block.closed
+        ? codeLocation(block.info, previous?.kind === 'markdown' ? previous.text : '') : undefined;
+      return (
+        <MarkdownCodeBlock
+          key={index}
+          source={block.source}
+          language={block.language}
+          closed={block.closed}
+          numbered={chapterNavigation}
+          location={location}
+          onOpenLine={links.onOpenLine}
+        />
+      );
+    }
+    return <div key={index}>{renderBlocks(block.blocks, links)}</div>;
+  });
+  if (headings.length >= 3 || (headings.length === 2 && text.length >= 800))
+    return <MarkdownReport headings={headings}>{content}</MarkdownReport>;
+  return <div className="markdown">{content}</div>;
 });

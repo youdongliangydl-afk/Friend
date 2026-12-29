@@ -1927,8 +1927,8 @@ function App() {
       }
     }
   }
-  function openFile(id: string, path: string, messageId?: string) {
-    visit(workTab(id, { path, messageId, tab: 'files' }));
+  function openFile(id: string, path: string, messageId?: string, line?: number) {
+    visit(workTab(id, { path, messageId, line, tab: 'files' }));
   }
   async function followLink(id: string | undefined, url: string, fromSettings = false) {
     if (!id) throw Error('请先打开一个会话。');
@@ -3155,7 +3155,7 @@ function App() {
               ? (message) => setRewind({ session: current.session, message })
               : undefined
           }
-          onOpenFile={(path, messageId) => {
+          onOpenFile={(path, messageId, line) => {
             const delivery = assistantChat && messageId ? reports?.get(messageId)?.[0]?.presentation : undefined;
             // A link in a frozen receipt must resolve through that receipt's own archived files.
             const file = delivery ? personalDeliveryFile(delivery, path) :
@@ -3172,7 +3172,7 @@ function App() {
               return;
             }
             if (file.sessionId !== id) void refreshView(file.sessionId);
-            openFile(file.sessionId, file.path, file.version);
+            openFile(file.sessionId, file.path, file.version, line);
           }}
           onOpenUrl={(url) => void followLink(id, url).catch((e) => setError(messageError(e)))}
           onNewProject={!side && !assistantChat ? () => void create(undefined, true) : undefined}
