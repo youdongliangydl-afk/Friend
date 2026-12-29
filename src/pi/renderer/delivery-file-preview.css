@@ -146,3 +146,39 @@
   .fr-reader:not([data-voice-reader]) .fr-footer.fr-chat-return button { margin-left: 0; }
   .fr-reader:not([data-voice-reader]) .fr-footer.fr-chat-return { justify-content: flex-end; }
 }
+
+/* Covers indicate the file type only. Keep the page image behind the
+   reader's version and permission checks, even for a visible card. */
+.fr-report-files .fr-file-card[data-featured] {
+  background:var(--pi-paper); border-radius:16px; overflow:hidden; box-shadow:0 5px 18px #132f6109;
+}
+.fr-results .pia-report-item .fr-file-card[data-featured] .fr-result-file {
+  gap:14px; padding:12px 16px; min-height:100px;
+}
+.fr-file-card[data-featured] .fr-result-file strong { font-size:16px; line-height:1.45; }
+.fr-file-card[data-featured] .fr-result-file span:last-child { color:var(--fr-link); }
+@container (min-width:420px) {
+  .fr-file-card[data-featured] .fr-result-file b {
+    width:clamp(100px,26cqi,170px); height:96px; border-radius:10px;
+    color:var(--fr-link); clip-path:none; position:relative; overflow:hidden;
+    background:linear-gradient(143deg,var(--fr-soft),var(--fr-mark)); font-size:15px; padding-bottom:13px;
+  }
+  .fr-file-card[data-featured] .fr-result-file b::before {
+    content:""; width:35%; height:36px; margin-top:12px; border-radius:4px;
+    background:repeating-linear-gradient(to bottom,transparent 0 5px,currentColor 5px 7px);
+    opacity:.45;
+  }
+}
+.pa-verification .pa-conclusion { white-space:pre-wrap; line-height:1.9; }
+.pa-verification button.pa-pin {
+  display:inline-flex; align-items:center; flex-wrap:wrap; vertical-align:baseline; max-width:100%; margin:0 5px;
+  overflow-wrap:anywhere; background:var(--fr-soft); color:var(--fr-link); border-radius:6px;
+  padding:2px 7px; gap:3px; font-weight:500; font-size:12px; line-height:1.6;
+}
+.pa-verification button.pa-pin:hover { background:var(--fr-mark); }
+.pa-verification .pa-supplement {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 12px; border-radius:10px;
+  background:var(--fr-soft); color:var(--fr-muted); font-size:13px; margin-top:10px;
+}
+.pa-supplement span { flex:1 1 180px; }
+.pa-supplement button { display:inline-flex; gap:5px; align-items:center; color:var(--fr-link); padding:6px; }

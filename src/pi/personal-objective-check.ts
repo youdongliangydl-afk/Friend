@@ -1,3 +1,4 @@
+import { conclusionEnd, sourceParagraph } from './verified-location';
 import { Check } from 'typebox/value';
 import { deliveryDifferences } from './delivery';
 import { isArchivedDeliveryVersion } from './delivery-document';
@@ -122,7 +123,8 @@ export function verifyPersonalDelivery(
       }
       if (limitationIndex && !limitations[limitationIndex - 1]) return stop('请核对尚未确认的事项与原文。');
     }
-    if (quote && ref.kind === 'input' && artifact.path && /\.(txt|md)$/iu.test(artifact.path) &&
+    let sourceLines: number[] | undefined;
+    if (quote && ref.kind === 'input' && artifact.path && /\.(txt|md|markdown)$/iu.test(artifact.path) &&
         !report.items.find(item => item.taskId === taskId)?.inputSources?.some(s => s.version === version && s.projection)) {
       const lines = quotedLines(artifact.pages.get(0), quote);
       if (lines && limitationIndex) {
@@ -131,7 +133,19 @@ export function verifyPersonalDelivery(
         const note = refs.find(row => row.text === text);
         if (note) note.lines = mergeLines(note.lines, lines);
         else refs.push({ text, lines });
-      } else if (lines) pin.lines = mergeLines(pin.lines ?? [], lines);
+      } else if (lines) {
+        sourceLines = lines;
+        pin.lines = mergeLines(pin.lines ?? [], lines);
+      }
+    }
+    if (!limitationIndex && disposition !== 'superseded' && (page || sourceLines)) {
+      const end = conclusionEnd(conclusion.trim(), quote) ?? conclusionEnd(conclusion.trim(), citation.value);
+      if (end !== undefined) {
+        const locations = pin.locations ??= [];
+        if (!locations.some(loc => loc.end === end && loc.lines?.[0] === sourceLines?.[0]))
+          locations.push({end, ...(sourceLines && { lines: sourceLines,
+            paragraph: sourceParagraph(artifact.pages.get(0)!, sourceLines) })});
+      }
     }
     evidence.set(link, pin);
   }

@@ -71,6 +71,7 @@ export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & 
   ].filter(Boolean);
   return (
     <section className="markdown pia-delivery-receipt" data-delivery-version={version} aria-label={`第 ${version} 版交付结果`}>
+      {personal && delivery.summary && <Markdown text={delivery.summary} {...links} />}
       <div className="pia-delivery-receipt-heading">
         <strong>第 {version} 版交付</strong>
         <span><Icon name="check" size={14} /> {personal && delivery.limitations.length ? '已核对部分内容' : '独立核验通过'}</span>
@@ -81,7 +82,7 @@ export function PersonalDeliveryReceipt({ delivery, ...links }: MarkdownProps & 
         {excluded.length > 0 && <span><b>本版不交付</b> {excluded.join('、')}</span>}
         {retained > 0 && <span>{personal ? '已保留' : '任务面板保留'} {retained} 份副本</span>}
       </div>
-      {delivery.summary && <Markdown text={delivery.summary} {...links} />}
+      {!personal && delivery.summary && <Markdown text={delivery.summary} {...links} />}
       {delivery.limitations.length > 0 && (
         <div className="pia-delivery-limitations" data-delivery-limitations>
           <strong>核验限制</strong>
