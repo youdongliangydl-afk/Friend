@@ -239,22 +239,23 @@ test('directory rejection invalidates a successful probe and forbids replacing t
 
 test('a delayed refresh cannot revive a disconnected plan or start another refresh', {timeout:9000},async t=>{
   let count=0;
-  const started=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+  let signalStarted!:()=>void,signalRelease!:()=>void;
+  const started=new Promise<void>(r=>signalStarted=r),release=new Promise<void>(r=>signalRelease=r);
   const grant:ChatGPTGrant={clientId:'fixture',subject:'person-one',idToken:'synthetic-first-id',accessToken:'synthetic-first-access',
     scopes:['resource.invoke','chatgpt.tokens.use.direct'],expiresAt:Date.now()+2700,refreshToken:'synthetic-refresh'};
   const f=await fixture(t,{login:async()=>grant,renew:async prior=>{
-    count++;started.resolve();await release.promise;
+    count++;signalStarted();await release;
     return {...prior,expiresAt:Date.now()+300000,accessToken:'synthetic-late'};
   },directory:async()=>({catalog:[{id:model}]})});
   await f.act({type:'account',op:'begin',attempt:'plan',method:'chatgpt',route:official});
   await f.catalog('plan');const {account}=await f.save('plan');
   assert.ok(account);
-  await started.promise;
+  await started;
   await f.act({type:'account',op:'default',mode:'work',profileId:account.profiles[0].id});
   await new Promise(r=>setTimeout(r,1100));
   assert.equal(count,1);
   await f.act({type:'account',op:'disconnect',accountId:account.accountId,confirmed:true});
-  release.resolve();await new Promise(r=>setImmediate(r));
+  signalRelease();await new Promise(r=>setImmediate(r));
   assert.equal(f.app.snapshot().services[0].state,'off');
   await f.restart();assert.equal(f.app.snapshot().services[0].state,'off');
 });
