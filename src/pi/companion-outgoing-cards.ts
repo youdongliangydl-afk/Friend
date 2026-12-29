@@ -3,7 +3,7 @@ import {
   companionOutgoingBodyLimit, companionOutgoingSubjectLimit, outgoingEmail, outgoingReplyEligible,
   type CompanionOutgoingDraft, type CompanionOutgoingReceipt, type CompanionOutgoingView, type SavedOutgoingDraft,
 } from './companion-outgoing-contract';
-import { localDraftOnly, outgoingDraftTurn } from './companion-outgoing-dialogue';
+import { changesRecipient, localDraftOnly, outgoingDraftTurn } from './companion-outgoing-dialogue';
 
 export interface OutgoingCardData {
   id: string;
@@ -84,7 +84,7 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
     if (item.role === 'user') {
       prompt = item.personalTurn?.kind === 'coordination' || item.taskOrigin || item.priorWorkspace ||
         item.running || item.error || item.truncated || item.automaticChoice ? undefined : item;
-      target = prompt && !item.replyTo && !item.companionRef && !item.materials?.length &&
+      target = active && prompt && !item.replyTo && !item.companionRef && !item.materials?.length &&
         outgoingDraftTurn(item.text) === 'revise' ? active : undefined;
       active = undefined;
       continue;
@@ -99,10 +99,16 @@ export function dialogueDrafts(messages: readonly Message[], outgoing: Companion
     const heading = marker.exec(item.text.trim());
     if (target && prompt && !saved.has(item.id)) {
       // Never treat a clarification or completion report as a replacement.
-      if (heading && draft) {
+      const readdress = changesRecipient(prompt.text);
+      if ((heading && draft) || readdress) {
         active = target;
         if (!target.saved || (!target.saved.receipt && target.saved.updated < prompt.at)) {
-          target.draft = { ...target.draft, body: draft.body };
+          // A spoken name (including a corrected one) is not an address.
+          if (readdress) {
+            target.addressee = undefined;
+            target.draft = { ...target.draft, to: '' };
+          }
+          if (heading && draft) target.draft = { ...target.draft, body: draft.body };
           target.revisionId = item.id;
         }
       }
