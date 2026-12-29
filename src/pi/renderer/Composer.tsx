@@ -59,6 +59,8 @@ import { stoppedChat, stoppedCount } from './stopped-chat';
 import './stopped-chat.css';
 import { waitSummaryScope } from './work-wait';
 import './work-wait.css';
+import { DraftSizeControl, useExpandedDraft } from './ExpandedDraft';
+import './composer-layout.css';
 
 type QueueOp = 'edit' | 'remove' | 'steer' | 'acknowledge';
 type QueueEntry = {
@@ -251,6 +253,7 @@ export function Composer({
   const queueEditButtons = useRef(new Map<string, HTMLButtonElement>());
   const busy = isBusy(view) || view.reloadingInstructions === true;
   const review = workCall?.review;
+  const editor = useExpandedDraft(textarea, !!review || !!answering);
   const hasContent = review ? !!review.text.trim() : !!rawDraft.trim() || attachments.length > 0;
   const voiceAvailable = workCall && !workCall.call && !workCall.consent && !queueEditing && !processing && !submitting;
   const availableGroups = useMemo(() => unavailableMatterIds?.length
@@ -276,7 +279,7 @@ export function Composer({
     .filter(group => !taskReference || group.key === taskReference.id)
     .flatMap(group => group.tasks)
     .find(task => task.id === pauseRequest.taskId && task.currentRunId === pauseRequest.runId) : undefined;
-  const showStop = (busy || !!pause) && !hasContent;
+  const showStop = busy || !!pause;
   const stopLabel = pause ? '暂停事项「' + pause.title + '」' : personalMain ? '停止本轮回复' : '终止当前执行';
   const stopCurrent = () => {
     setPicker(undefined);
@@ -866,12 +869,13 @@ export function Composer({
     const el = textarea.current;
     const wrapper = el?.parentElement;
     if (!el || !wrapper) return;
+    if (editor.expanded) { el.style.height = '100%'; return; }
     const previous = wrapper.style.minHeight;
     wrapper.style.minHeight = wrapper.getBoundingClientRect().height + 'px';
     el.style.height = '0px';
-    el.style.height = Math.min(176, Math.max(session.kind === 'assistant' ? 32 : 64, el.scrollHeight)) + 'px';
+    el.style.height = Math.min(176, Math.max(53, el.scrollHeight)) + 'px';
     wrapper.style.minHeight = previous;
-  }, [draft, session.kind, preview, answering]);
+  }, [draft, session.kind, preview, answering, editor.expanded]);
   useEffect(() => {
     if (!mentionOpen || mattersOnly) return;
     let valid = true;
@@ -1144,6 +1148,7 @@ export function Composer({
       const message = rawDraft.trim();
       const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
       await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments, waitSelected ? true : undefined);
+      editor.collapse();
       if (workQuestions.following) workQuestions.switchTo(false);
       if (waitSelected) setWaitGrant((current) => current === waitGrant ? undefined : current);
     } catch (e) {
@@ -1732,7 +1737,7 @@ export function Composer({
           {session.kind === 'assistant' && !draftNotice.restoring && ' 如需引用事项，请重新选择。'}
         </div>
       )}
-      {error && (
+      {error && !editor.expanded && (
         <div className="pi-compose-error" role="alert">
           {error}
           <button onClick={() => setError('')} aria-label="关闭错误">
@@ -1748,9 +1753,22 @@ export function Composer({
           dismiss={suggestion.dismiss}
         />
       )}
+      {editor.expanded && <div aria-hidden="true" style={{ height: editor.reserved }} />}
       <section
+        ref={editor.box}
         className={'pi-composer' + (dragging ? ' is-dragging' : '')}
-        aria-label="消息输入框"
+        data-expanded={editor.expanded || undefined}
+        popover={editor.expanded ? 'manual' : undefined}
+        role={editor.expanded ? 'dialog' : undefined}
+        aria-label={editor.expanded ? '编辑草稿' : '消息输入框'}
+        onKeyDown={event => {
+          if (editor.expanded && event.key === 'Escape' && !event.defaultPrevented && !picker &&
+              !event.nativeEvent.isComposing && !(event.target instanceof Element && event.target.closest('dialog[open]'))) {
+            event.preventDefault();
+            event.stopPropagation();
+            editor.close();
+          }
+        }}
         data-answering={answering || undefined}
         inert={answering}
         onDragOver={(e) => {
@@ -1764,6 +1782,10 @@ export function Composer({
         }}
         onDrop={dropped}
       >
+        {!review && <DraftSizeControl draft={draft} editor={editor} />}
+        {editor.expanded && error && <div className="pi-compose-error" role="alert">
+          {error}<button onClick={() => setError('')} aria-label="关闭错误">×</button>
+        </div>}
         {session.kind === 'chat' && workMode !== 'normal' && (
           <button type="button" className="pi-active-mode" disabled={busy}
             title={busy ? workModeDescriptions[workMode] : '退出' + workModeNames[workMode] + '模式'}
@@ -2048,7 +2070,7 @@ export function Composer({
               }
               void collect(async () => [await window.friendPi.pasteText(session.id, text)]);
             }}
-            rows={session.kind === 'assistant' ? 1 : 2}
+            rows={2}
             aria-label={side ? '侧栏输入消息 · ' + session.title : '输入消息'}
             aria-controls={mention ? mentionId : undefined}
             aria-activedescendant={
@@ -2073,11 +2095,9 @@ export function Composer({
                     : side && (session.kind === 'task' || session.taskId)
                       ? '补充给这个任务…'
                       : busy && !personalMain
-                        ? settings.defaultMode === 'followUp'
-                          ? '补充下一轮要求，当前任务完成后发送…'
-                          : '补充要求，调整当前任务…'
+                        ? '继续补充，或输入 / 选择技能'
                         : session.kind === 'assistant'
-                          ? '问任何问题，或交代一件事…'
+                          ? '说说你想做的事…'
                           : side
                             ? '在侧边对话中提问…'
                             : ordinaryCommands
@@ -2085,7 +2105,7 @@ export function Composer({
                                 ? '描述任务即可，先生成计划，等你批准后再执行…'
                                 : workMode === 'goal'
                                   ? '描述目标和完成条件…'
-                                  : '描述要做的事，输入 / 使用命令，@ 引用文件…'
+                                  : '描述任务，或输入 / 选择技能'
                               : '发送消息，或输入 @ 引用文件…'
             }
             onChange={(e) => changeDraft(e.target.value, e.target.selectionStart)}
@@ -2249,7 +2269,7 @@ export function Composer({
               />
             )}
             {personalCall&&<VoiceButton call={personalCall} disabled={!!processing||submitting||!!queueEditing||dictating}/>}
-            {!review && (showStop ? (
+            {!review && showStop && (
               <button
                 type="button"
                 key={pause?.ticket ?? 'stop'}
@@ -2264,7 +2284,8 @@ export function Composer({
               >
                 <span />
               </button>
-            ) : (
+            )}
+            {!review && (!showStop || hasContent) && (
               <button
                 type="button"
                 key="send"
@@ -2296,7 +2317,7 @@ export function Composer({
                   <path d="M12 19V5m-7 7 7-7 7 7" />
                 </svg>
               </button>
-            ))}
+            )}
           </div>
         </div>
       </section>

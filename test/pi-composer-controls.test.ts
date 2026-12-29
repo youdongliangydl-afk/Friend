@@ -57,7 +57,10 @@ test('one ordinary toolbar keeps model, voice and primary action in the same ord
     assert.doesNotMatch(html, /aria-label="截图"|选择截图范围/);
     one(/wf-voice-start/g);
     one(/pi-model-button/g);
-    one(/pi-(?:stop|send)-button/g);
+    one(/aria-label="展开编辑"/g);
+    if (status === 'running') one(/pi-stop-button/g);
+    if (status !== 'running' || draft) one(/pi-send-button/g);
+    else assert.doesNotMatch(html, /pi-send-button/);
     const primary = status === 'running' && !draft ? 'pi-stop-button' : 'pi-send-button';
     assert.match(html, new RegExp(primary));
     assert.doesNotMatch(html, /pi-permission-button/);
