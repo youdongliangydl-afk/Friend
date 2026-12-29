@@ -101,12 +101,13 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
   );
   add(
     'confirm_plan',
-    'Submit one detailed Markdown plan for user approval. Provide a short title and summary, scope, approach, pending steps, verification criteria and risks. Do not write the plan to the project. File and command permissions remain separate.',
+    'Submit one detailed Markdown plan for user approval. Provide a short title and summary, scope, publication (whether publishing or sending is planned), approach, pending steps, verification criteria and risks. Do not write the plan to the project. File and command permissions remain separate.',
     params({
       ...planSchema.properties,
       title: Type.Optional(text(100)),
       summary: Type.Optional(text(300)),
       scope: Type.Optional(text(1200)),
+      publication: Type.Optional(text(500)),
       approach: Type.Optional(text(5000)),
       verification: Type.Optional(text(2000)),
       risks: Type.Optional(text(1200)),

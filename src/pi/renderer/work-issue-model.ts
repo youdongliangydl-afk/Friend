@@ -72,6 +72,7 @@ function localPath(raw: string, workspace: string, message: Message) {
 function diagnostics(output: string, workspace: string, message: Message) {
   const locations: IssueLocation[] = [];
   let regionLocation: IssueLocation | undefined;
+  let measurementViewport: string | undefined;
   let ambiguous = false;
   let assertion: string | undefined;
   let region: Region | undefined, comparison: Comparison | undefined, code: string | undefined;
@@ -107,6 +108,9 @@ function diagnostics(output: string, workspace: string, message: Message) {
         }
         if (!region && !comparison && (pair || area)) {
           if (area) regionLocation = entry;
+          const viewport = object.viewport;
+          if (pair && entry && record(viewport) && positive(viewport.width) && positive(viewport.height))
+            measurementViewport = viewport.width + 'x' + viewport.height;
           region = area;
           comparison = pair;
         }
@@ -128,7 +132,7 @@ function diagnostics(output: string, workspace: string, message: Message) {
   const metric = /^expected ([a-z_ ]+?)\s*:?\s*[<>=]?\d/i.exec(pairs[0] ?? '');
   if (metric) assertion = JSON.stringify([assertion, metric[1]]);
   if (comparison && printed && JSON.stringify(comparison) !== JSON.stringify(printed)) ambiguous = true;
-  return { locations, code, comparison, region, regionLocation, ambiguous, assertion };
+  return { locations, code, comparison, region, regionLocation, ambiguous, assertion, measurementViewport };
 }
 function parseRecord(text: string): RecordData | undefined {
   try {
@@ -230,8 +234,7 @@ function reading(view: View, row: Message) {
   if (row.tool !== 'run_tests' || row.priorWorkspace || !row.testManifestHash) return;
   const evidence = checkEvidence(view, row);
   if (evidence.truncated || !['passed', 'failed'].includes(evidence.status)) return;
-  const { output, comparison, locations, assertion, region } = evidence;
-  const viewport = region && [region.width, region.height].join('x');
+  const { output, comparison, locations, assertion, measurementViewport: viewport } = evidence;
   const single = locations.length === 1 ? locations[0] : undefined;
   const reports = output.split(/\r?\n/).filter(s => /^(?:PASS|FAIL)\s/.test(s.trim()));
   if (reports.length > 1 || (reports.length && reports[0].trim().startsWith('PASS') !== (evidence.status === 'passed'))) return;
@@ -317,7 +320,7 @@ export function checkAfterEdit(view: View, last: Message) {
 }
 
 /** Missing viewport data can support a numeric retest but cannot prove a
- * same-width fix. Require both reported rectangles and one intervening edit. */
+ * same-width fix. Require both reported viewports and one intervening edit. */
 export function measuredRepair(view: View, before: Message, after: Message) {
   const pair = retest(view, before, after);
   if (!pair || pair.before.status !== 'failed' || !pair.before.viewport ||

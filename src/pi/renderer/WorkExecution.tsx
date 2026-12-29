@@ -5,8 +5,8 @@ import { duration, stepStatus } from './progress';
 import { workChecks } from './work-issue-model';
 import { isAppliedFileChange } from './workbench-diff-model';
 import {
-  executionClock, executionEvents, executionPlan, executionProgress, executionScope, executionTurns, filterEvents,
-  type ExecutionFilter, type ExecutionTurn,
+  executionEvents, executionPlan, executionProgress, executionScope, executionTurns, filterEvents,
+  type ExecutionEvent, type ExecutionFilter, type ExecutionTurn,
 } from './execution-model';
 import './work-execution.css';
 
@@ -15,6 +15,18 @@ type HistoryProps = {
   turn?: ExecutionTurn;
   inspect?: (id: string) => void;
 };
+
+function HistoryRow({ event, locate }: { event: ExecutionEvent; locate?: () => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const { row, name, time, target, state, status } = event;
+  return <details data-event={row.id} onToggle={e => setExpanded(e.currentTarget.open)}>
+    <summary><time title={new Date(row.startedAt ?? row.at).toLocaleString()}>{time}</time>
+      <span>{name}{target && <small title={target}>{target}</small>}</span>
+      <small data-state={state}>{status}</small></summary>
+    {expanded && <pre>{row.text || (row.running ? '等待执行回执' : '无文本输出')}</pre>}
+    {locate && <button type="button" onClick={locate}>查看检查记录 ›</button>}
+  </details>;
+}
 
 function History({ view, turn, inspect, dismiss }: HistoryProps & { dismiss: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -44,7 +56,7 @@ function History({ view, turn, inspect, dismiss }: HistoryProps & { dismiss: () 
             <small>{stepStatus[step.status][1]}</small>
           </li>)}</ol>}
         <div className="we-legend"><strong>执行记录</strong><span>{first && last &&
-          <>{executionClock(first.row.at)} – {executionClock(last.row.at)}</>}</span></div>
+          <>{first.time} – {last.time}</>}</span></div>
         {!!events.length && <>
           <div className="we-scale" aria-label="本轮执行时间轴">
             {events.map(({ row, name, time, status, state }, i) => {
@@ -69,17 +81,11 @@ function History({ view, turn, inspect, dismiss }: HistoryProps & { dismiss: () 
             .map(([value, title]) => <button key={value} type="button" aria-pressed={filter === value}
               onClick={() => select(value)}>{title}</button>)}<small role="status">{shown.length} / {events.length}</small></nav>
         </>}
-        {shown.map(({ row, name, target, state, time, status }) =>
-          <details key={row.id} data-event={row.id}>
-            <summary><time title={new Date(row.at).toLocaleString()}>{time}</time>
-              <span>{name}{target && <small title={target}>{target}</small>}</span>
-              <small data-state={state}>{status}</small></summary>
-            <pre>{row.text || (row.running ? '等待执行回执' : '无文本输出')}</pre>
-            {inspect && checks.includes(row) && <button type="button" onClick={() => {
-              dismiss();
-              inspect(row.id);
-            }}>查看检查记录 ›</button>}
-          </details>)}
+        {shown.map(event => <HistoryRow key={event.row.id} event={event}
+          locate={inspect && checks.includes(event.row) ? () => {
+            dismiss();
+            inspect(event.row.id);
+          } : undefined} />)}
         {!shown.length && <p>{events.length ? '未找到相关记录' : '本轮还没有工具记录'}</p>}
       </main>
     </dialog>

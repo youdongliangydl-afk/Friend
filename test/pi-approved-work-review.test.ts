@@ -174,3 +174,25 @@ test('timing uses valid completed steps and top-level durations, and keeps token
   assert.match(renderToStaticMarkup(h(WorkUsage, { view: zero })), /缓存命中 0%/);
   assert.equal(renderToStaticMarkup(h(WorkUsage, { view: chat() })), '');
 });
+
+test('Work progress stays in the input area, with a separate verified-write continuation after interruption', () => {
+  const view = chat();
+  view.session.status = 'running';
+  view.messages.push(
+    { role: 'user', id: 'user', at: 1, text: '改一处' },
+    { role: 'tool', id: 'plan', at: 2, text: '', tool: 'update_plan', planSteps: [
+      { id: 'a', status: 'completed', text: '读文件' },
+      { id: 'b', status: 'in_progress', text: '调整间距' },
+    ] },
+    { role: 'tool', id: 'edit', at: 3, text: '', tool: 'edit', file: 'page.html', applied: true,
+      hash: 'new', afterHash: 'new', outcome: 'ok' },
+  );
+  const running = composer(view);
+  assert.match(running, /work-progress-dock.*调整间距.*2 \/ 2.*暂停任务.*消息输入框/s);
+  view.session.status = 'interrupted';
+  assert.match(composer(view), /恢复检查.*已记录写入.*page.html.*继续复核/s);
+  view.unresolved = [{ id: 'effect', target: 'edit', at: 2 }];
+  const uncertain = composer(view);
+  assert.doesNotMatch(uncertain, /继续复核|恢复执行/);
+  assert.match(uncertain, /操作待核实/);
+});
