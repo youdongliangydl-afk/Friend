@@ -1,0 +1,388 @@
+import { randomUUID } from 'node:crypto';
+import { checkMacAction, parsePerceptionTarget, type MacPolicy, type PerceptionTarget } from './doro-mac-policy';
+import type { FreefallActivity } from './doro-mac-types';
+
+export interface PerceptionModel {
+  /** Host fingerprint, never displayed or persisted. */
+  id: string;
+  label: string;
+  valid: () => boolean;
+  images: boolean;
+}
+
+type Fields = Record<string, unknown>;
+type Size = { width: number; height: number };
+type Target = { pid: number; window: string; bundleId: string; bounds?: Size; app?: string };
+type NativeAction = 'status' | 'freefallTarget' | 'inspect' | 'screenshot';
+interface ReadOptions {
+  owner: string;
+  request: string;
+  entryId: string;
+  text: string;
+  voice: boolean;
+  name: string;
+  args: Fields;
+  signal: AbortSignal;
+  valid: () => boolean;
+  policy: () => MacPolicy;
+  model?: PerceptionModel;
+  /** Matched against this utterance by DoroMac. Never take a model-supplied
+   * process id as evidence that a window is in scope. */
+  bundleId?: string;
+  snapshot?: Target;
+  native: (action: NativeAction, input: Fields, signal: AbortSignal) => Promise<Fields>;
+  notifyPrivate?: () => void;
+}
+
+type Pending = {
+  activity: FreefallActivity;
+  decide?: (allowed: boolean) => void;
+};
+type Turn = {
+  owner: string;
+  entryId: string;
+  request: string;
+  modelId: string;
+  started: number;
+  controller: AbortController;
+  timer: NodeJS.Timeout;
+  direct: boolean;
+  sensitive: boolean;
+  reading?: boolean;
+  target?: Target;
+  asked?: boolean;
+  pending?: Pending;
+  tickets: Map<string, ReadOptions>;
+};
+
+const stopped = '本次屏幕感知已停止。不要重试，可请本人直接提供文字。';
+const changed = '目标窗口或范围已变化。请本人重新核对，不要改看其他窗口。';
+const unavailable = '当前模型未获准接收所需资料或去向已变化。请核对模型权限，或改用文字。';
+const duration = 120_000;
+
+export function isPerceptionIntent(input: string) {
+  const text = input.replace(/^【语音转写】/u, '').normalize('NFKC').trim();
+  // Only user-authored read requests. Mixed requests still need the regular
+  // action planner and its separate foreground consent.
+  if (!text || text.length > 8000 || /[\r\n]/u.test(text)) return false;
+  const order = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, '');
+  if (/不要|不许|不用|不必|禁止|请勿|停止|取消|暂停|别(?:再|帮|看|读|截|去)|没让|并非|假如|假设|如果|比如|例如|引用|转述|复述|有人说|[他她]说|这句话|怎么(?:用|让|开|关)|如何|能不能|能否|设置|教程|发送|付款|提交|删除|写入|追加|填写|输入|键入|点击|点按|点一下|按下|点(?=\d)|拖动|打开|启动|滚动|切换|操作电脑|控制电脑|\b(?:if|never|don't|do not|example|quote|open|click|press|drag|type|append|write|send|scroll)\b/iu.test(order))
+    return false;
+  const surface = /屏幕|画面|当前窗口|前台|这个窗口|屏上|桌面|截图|截取|\b(?:screen|window|screenshot|display)\b/iu;
+  const read = /查看|看看|看一下|看一眼|读出|读一下|读取|识别|核对|检查|观察|截取|截图|\b(?:read|inspect|check|look at|screenshot)\b/iu;
+  return surface.test(order) && (read.test(order) || /什么|哪[个里]|多少|[吗呢]|\bwhat\b/iu.test(order)) ||
+    read.test(order) && /这[份张个页]|当前|眼前|窗口|应用|[里中]的|页[眉脚]|图[中上]|文档[中里]/u.test(order);
+}
+
+export function isPerceptionRequest(text: string, name: string, _args: Fields) {
+  return ['mac_apps', 'mac_inspect', 'mac_screenshot'].includes(name) && isPerceptionIntent(text);
+}
+
+function sizeOf(value: unknown): Size {
+  const bounds = value as Size | undefined;
+  if (!bounds || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height) ||
+      bounds.width <= 0 || bounds.height <= 0) throw Error(changed);
+  return { width: Math.floor(bounds.width), height: Math.floor(bounds.height) };
+}
+
+function sameWindow(reply: Fields, target: Target) {
+  return reply.pid === target.pid && reply.window === target.window && reply.bundleId === target.bundleId;
+}
+
+function regionOnly(text: string) {
+  return /(?:仅|只)(?:需|可以|能|允许|要)?(?:看|读|截|检查|核对|识别).{0,30}(?:局部|一[块部分行]|区域|页[脚眉]|[上下左右底顶](?:方|面|半|角|部))|(?:不要|别)(?:看|截)(?:全屏|整窗)/u.test(text);
+}
+
+function checkedCapture(args: Fields, target: Target, direct: boolean, text: string) {
+  const capture = parsePerceptionTarget(args);
+  if (target.pid !== capture.pid || target.window !== capture.window) throw Error(changed);
+  const bounds = sizeOf(target.bounds);
+  const { region } = capture;
+  if (region) {
+    if (region.x + region.width > bounds.width || region.y + region.height > bounds.height)
+      throw Error('局部超出了目标窗口，请用窗口内的逻辑坐标。');
+    if ((!direct || regionOnly(text)) && region.width * region.height > bounds.width * bounds.height / 2)
+      throw Error('局部过大。请缩小到所需内容，最多取窗口面积的一半。');
+  } else if (!direct || regionOnly(text)) {
+    throw Error('仅可申请明确的局部。请按已核对的窗口尺寸提供 scope=region 和 region，不能截取整窗或屏幕。');
+  } else if (capture.scope === 'screen' && /(?:只|仅).{0,20}窗口/u.test(text)) {
+    throw Error('本人限定了窗口，不可改看屏幕。');
+  }
+  return { ...capture, scope: capture.scope ?? 'window' as const };
+}
+
+/** A small, explicit allowlist prevents full-window OCR or other windows from
+ * hitching a ride on the result of a narrower native call. */
+function captured(reply: Fields, target: Target, capture: PerceptionTarget) {
+  const box = capture.region;
+  const actual = reply.region as Fields | undefined;
+  if (!sameWindow(reply, target) || reply.scope !== capture.scope ||
+      (box ? !actual || actual.x !== box.x || actual.y !== box.y ||
+        actual.width !== box.width || actual.height !== box.height : actual !== undefined))
+    throw Error(changed);
+  const { width, height, jpeg, recognized } = reply;
+  if (typeof jpeg !== 'string' || !jpeg.startsWith('/9j/') || jpeg.length > 2_000_000 ||
+      typeof width !== 'number' || !Number.isSafeInteger(width) || width <= 0 ||
+      typeof height !== 'number' || !Number.isSafeInteger(height) || height <= 0)
+    throw Error('无法核实局部或窗口画面，请改用文字。');
+  return { width, height, jpeg, scope: capture.scope, region: box,
+    recognized: typeof recognized === 'string' ? recognized.slice(0, 3600) : undefined };
+}
+
+function scopeLabel(scope: FreefallActivity['perception'], box?: PerceptionTarget['region']) {
+  if (box) return `窗口局部 · 左 ${box.x}，上 ${box.y} · ${box.width} × ${box.height}`;
+  if (scope === 'window') return '当前目标窗口';
+  if (scope === 'screen') return '目标窗口所在的单个屏幕';
+  return '当前窗口的可访问控件';
+}
+
+/** Per-turn, in-memory only. No input, launch, or system-permission actions. */
+export class ScreenPerception {
+  private readonly turns = new Map<string, Turn>();
+  private readonly closed = new Set<string>();
+
+  constructor(private readonly now: () => number = Date.now, private readonly changed?: (owner: string) => void) {}
+
+  private begin(input: ReadOptions, model: PerceptionModel) {
+    const { owner, request, entryId } = input;
+    if (this.closed.has(request)) throw Error(stopped);
+    const prior = this.turns.get(owner);
+    if (prior?.request === request) {
+      if (prior.entryId !== entryId || prior.modelId !== model.id || prior.controller.signal.aborted) throw Error(stopped);
+      if (prior.reading || prior.tickets.size) throw Error('请等待当前感知结果，再核对所需范围。');
+      return prior;
+    }
+    if (prior) this.cancel(prior);
+    const policy = input.policy();
+    const turn: Turn = {
+      owner, request, entryId, modelId: model.id, started: this.now(),
+      direct: policy.screenPerception === true, sensitive: policy.allowSensitive === true,
+      controller: new AbortController(), tickets: new Map(),
+      timer: setTimeout(() => this.cancel(turn), duration),
+    };
+    turn.timer.unref();
+    this.turns.set(owner, turn);
+    return turn;
+  }
+
+  private check(turn: Turn, input: ReadOptions) {
+    if (this.turns.get(turn.owner) !== turn || turn.controller.signal.aborted || input.signal.aborted ||
+        !input.valid() || this.now() < turn.started || this.now() >= turn.started + duration)
+      throw Error(stopped);
+    const policy = input.policy();
+    if ((policy.screenPerception === true) !== turn.direct || (policy.allowSensitive === true) !== turn.sensitive)
+      throw Error(stopped);
+    if (!input.model || input.model.id !== turn.modelId || !input.model.valid() ||
+        (input.name === 'mac_screenshot' && !input.model.images)) throw Error(unavailable);
+  }
+
+  private cancel(turn: Turn) {
+    this.closed.add(turn.request);
+    if (this.closed.size > 256) this.closed.delete(this.closed.values().next().value!);
+    clearTimeout(turn.timer);
+    turn.controller.abort();
+    turn.tickets.clear();
+    const pending = turn.pending;
+    turn.pending = undefined;
+    pending?.decide?.(false);
+    if (pending) this.changed?.(turn.owner);
+  }
+
+  stop(owner: string) {
+    const turn = this.turns.get(owner);
+    if (!turn || turn.controller.signal.aborted) return false;
+    this.cancel(turn);
+    return true;
+  }
+
+  end(request?: string) {
+    for (const [owner, turn] of this.turns) {
+      if (request !== undefined && turn.request !== request) continue;
+      this.cancel(turn);
+      this.turns.delete(owner);
+    }
+  }
+
+  invalidate(owner: string, status: Fields) {
+    const turn = this.turns.get(owner);
+    if (turn && (status.accessibility !== true ||
+        (turn.pending && turn.pending.activity.perception !== 'controls' && status.screenCapture !== true)))
+      this.cancel(turn);
+  }
+
+  active(owner: string) {
+    const turn = this.turns.get(owner);
+    return !!turn && !turn.controller.signal.aborted && !!(turn.pending || turn.reading || turn.tickets.size);
+  }
+
+  activity(owner: string) {
+    const turn = this.turns.get(owner);
+    if (!turn || turn.controller.signal.aborted || !turn.pending) return;
+    return structuredClone(turn.pending.activity);
+  }
+
+  answer(owner: string, token: string, action: string) {
+    const turn = this.turns.get(owner);
+    const pending = turn?.pending;
+    if (!turn || !pending || !token || token !== pending.activity.token) throw Error(stopped);
+    if (action === 'perceptionStop' || this.now() >= turn.started + duration) {
+      this.cancel(turn);
+      return;
+    }
+    if (!pending.decide || !['perceptionDeny', 'perceptionAllow'].includes(action)) throw Error(stopped);
+    if (action === 'perceptionDeny') return this.cancel(turn);
+    const decide = pending.decide;
+    pending.decide = undefined;
+    pending.activity.phase = 'active';
+    decide(true);
+    this.changed?.(owner);
+  }
+
+  private async call(turn: Turn, input: ReadOptions, action: NativeAction, args: Fields = {}) {
+    this.check(turn, input);
+    const result = await input.native(action, args, AbortSignal.any([turn.controller.signal, input.signal]));
+    this.check(turn, input);
+    if (result.freefallPrivacy === 'protected' || result.foregroundBlocked === 'permission') {
+      this.cancel(turn);
+      input.notifyPrivate?.();
+      throw Error('受保护步骤已停止感知。请本人接手，不要重试或索取私密内容。');
+    }
+    if (result.foregroundBlocked || result.dryRun) throw Error(changed);
+    return result;
+  }
+
+  private async permission(turn: Turn, input: ReadOptions) {
+    const status = await this.call(turn, input, 'status');
+    if (status.accessibility !== true || (input.name === 'mac_screenshot' && status.screenCapture !== true))
+      throw Error('系统未允许辅助功能或屏幕录制。请核对系统权限，或改用文字。');
+  }
+
+  private async target(turn: Turn, input: ReadOptions, previous?: Target): Promise<Target> {
+    const bundleId = previous?.bundleId ?? input.bundleId;
+    const reply = await this.call(turn, input, 'freefallTarget', {
+      perceptionTarget: true, ...(bundleId && { bundleId }), ...(previous && { pid: previous.pid }),
+    });
+    const bounds = sizeOf(reply.bounds);
+    if (typeof reply.pid !== 'number' || !Number.isSafeInteger(reply.pid) || reply.pid < 1 ||
+        typeof reply.window !== 'string' || !reply.window || typeof reply.bundleId !== 'string' || !reply.bundleId ||
+        (bundleId ? reply.bundleId !== bundleId : reply.frontmost !== true) ||
+        (previous && !sameWindow(reply, previous)) ||
+        (previous?.bounds && (previous.bounds.width !== bounds.width || previous.bounds.height !== bounds.height)))
+      throw Error(changed);
+    return { pid: reply.pid, window: reply.window, bundleId: reply.bundleId, bounds,
+      app: typeof reply.app === 'string' && reply.app ? reply.app.slice(0, 120) : reply.bundleId };
+  }
+
+  private async present(turn: Turn, input: ReadOptions, target: Target, capture?: PerceptionTarget) {
+    const box = capture?.region;
+    const once = !!capture && !turn.direct;
+    if (once && turn.asked) throw Error(stopped);
+    const scope = capture?.scope ?? 'controls';
+    const activity: FreefallActivity = {
+      token: randomUUID(), requestId: input.request, entryId: input.entryId, voice: input.voice,
+      app: target.app || target.bundleId, bundle: target.bundleId, phase: once ? 'confirm' : 'active',
+      expiresAt: turn.started + duration, perceptionOnly: true, perception: scope,
+      scopeLabel: !turn.direct && !capture ? '仅核对窗口尺寸' : scopeLabel(scope, box),
+      modelLabel: input.model!.label,
+      ...(box && { perceptionRegion: { ...box, windowWidth: target.bounds!.width, windowHeight: target.bounds!.height } }),
+    };
+    turn.pending = { activity };
+    if (!once) {
+      this.changed?.(input.owner);
+      return;
+    }
+    turn.asked = true;
+    const allowed = await new Promise<boolean>(resolve => {
+      turn.pending!.decide = resolve;
+      this.changed?.(input.owner);
+    });
+    if (!allowed) throw Error('本次没有读取画面。请本人直接口述或粘贴文字，不要再次申请。');
+  }
+
+  async read(input: ReadOptions): Promise<Fields> {
+    const { owner, name, model, args, snapshot } = input;
+    if (!input.entryId || !owner || !input.request || !input.valid() || input.signal.aborted) throw Error(stopped);
+    if (!model?.id || !model.label || !model.valid() || (name === 'mac_screenshot' && !model.images)) throw Error(unavailable);
+    if (name !== 'mac_inspect' && name !== 'mac_screenshot') throw Error('屏幕感知只允许读取。');
+    if (!snapshot && !isPerceptionRequest(input.text, name, args)) throw Error('请本人明确本次查看目标。');
+    const turn = this.begin(input, model);
+    const abort = () => this.cancel(turn);
+    input.signal.addEventListener('abort', abort, { once: true });
+    turn.reading = true;
+    try {
+      this.check(turn, input);
+      let result: Fields;
+      if (name === 'mac_inspect') {
+        const { app, bundleId, ...rest } = args;
+        if ((app !== undefined && !input.bundleId) || (bundleId !== undefined && bundleId !== input.bundleId) ||
+            Object.keys(rest).some(key => key !== 'window')) throw Error(changed);
+        if (turn.direct) checkMacAction(input.policy(), false, name, rest, 'personalPerception');
+        await this.permission(turn, input);
+        const target = await this.target(turn, input, snapshot ?? turn.target);
+        if ((rest.window !== undefined && rest.window !== target.window) ||
+            (input.bundleId && input.bundleId !== target.bundleId)) throw Error(changed);
+        turn.target = target;
+        await this.present(turn, input, target);
+        const { pid, window, bounds } = target;
+        if (turn.direct && !regionOnly(input.text)) {
+          const info = await this.call(turn, input, 'inspect', { pid, window, bundleId: target.bundleId, singleWindow: true });
+          if (!sameWindow(info, target) || !Array.isArray(info.elements)) throw Error(changed);
+          const elements = info.elements.map(({ label, role, value, x, y }) => ({ label, role, value, x, y }));
+          result = { pid, window, bounds, app: target.app, elements, readOnly: true };
+        } else {
+          // No controls, titles or pixel data before a one-time grant.
+          result = { pid, window, bounds, readOnly: true, next: '仅获得窗口尺寸。按任务需要申请 scope=region 的明确局部。' };
+        }
+      } else {
+        const target = snapshot ?? turn.target;
+        if (!target) throw Error('请先用 mac_inspect 核对当前目标，不要猜测窗口。');
+        const capture = checkedCapture(args, target, turn.direct, input.text);
+        if (turn.asked) throw Error(stopped);
+        await this.permission(turn, input);
+        const current = await this.target(turn, input, target);
+        await this.present(turn, input, current, capture);
+        this.check(turn, input);
+        checkMacAction(input.policy(), false, name, capture, turn.direct ? 'personalPerception' : 'personalRegionOnce');
+        await this.permission(turn, input);
+        await this.target(turn, input, current);
+        result = captured(await this.call(turn, input, 'screenshot', { ...capture, bundleId: target.bundleId }), target, capture);
+      }
+      await this.permission(turn, input);
+      this.check(turn, input);
+      const perceptionTicket = randomUUID();
+      turn.tickets.set(perceptionTicket, input);
+      return { ...result, perceptionTicket };
+    } catch (error) {
+      this.cancel(turn);
+      throw error;
+    } finally {
+      input.signal.removeEventListener('abort', abort);
+      turn.reading = false;
+    }
+  }
+
+  /** Recheck live grants on the last Host round trip before provider fetch.
+   * A ticket cannot be reused for a retry, another model, or a later turn. */
+  async checkDispatch(owner: string, request: string | undefined, route: string, tickets: string[]) {
+    const turn = this.turns.get(owner);
+    if (!turn || !request || turn.request !== request || turn.modelId !== route ||
+        !Array.isArray(tickets) || tickets.length !== 1) return false;
+    const input = turn.tickets.get(tickets[0]);
+    if (!input) return false;
+    turn.tickets.delete(tickets[0]);
+    turn.reading = true;
+    try {
+      await this.permission(turn, input);
+      this.check(turn, input);
+      turn.pending = undefined;
+      this.changed?.(owner);
+      this.check(turn, input);
+      return true;
+    } catch {
+      this.cancel(turn);
+      return false;
+    } finally {
+      turn.reading = false;
+    }
+  }
+}
