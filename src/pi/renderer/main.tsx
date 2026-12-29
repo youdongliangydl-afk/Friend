@@ -1872,7 +1872,7 @@ function App() {
     return () => {
       cancelled = true;
     };
-  }, [attachments, restoredAttachments, replying.active?.owner, replying.active?.paths]);
+  }, [attachments, restoredAttachments, replying.active?.owner, replying.active?.paths, cacheMembership]);
   async function send(id: string, text: string, mode: Mode, paths: string[], waitSummary?: true, conversationRefs?: ConversationRef[]) {
     const reply = replying.active?.owner === id ? replying.active : undefined;
     const replyTo = reply ? reply.quote : quotesLive.current[id];

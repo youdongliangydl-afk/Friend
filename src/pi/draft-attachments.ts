@@ -150,9 +150,29 @@ export class DraftAttachmentStore {
     if (accepted.length) this.save();
   }
 
-  retain(drafts: Record<string, string[]>) {
+  // The caller supplies the previous generation and verifies the app-owned
+  // cache record. Never accept renderer paths as evidence of a prior pick.
+  pastedImages(sid: string, scope: string, owns: (path: string) => boolean) {
+    return Array.from(this.entries.values()).filter(entry => {
+      if (entry.sid !== sid || entry.scope !== scope || entry.expiresAt <= this.now() ||
+          entry.identity.kind !== 'file' || !owns(entry.path)) return false;
+      const stamp = identity(entry.path);
+      return !!stamp && sameIdentity(stamp, entry.identity);
+    }).map(entry => entry.path);
+  }
+
+  rebindPastes(sid: string, paths: string[], previous: string, next: string) {
+    for (const path of paths) {
+      const entry = this.entries.get(key(sid, path));
+      if (entry?.scope === previous) entry.scope = next;
+    }
+    // Keep the original file stamp and expiry. A restored image is not a new pick.
+    this.save();
+  }
+
+  retain(drafts: Record<string, string[]>, parked: Record<string, string[]> = {}) {
     const keep = new Set(Object.entries(drafts).flatMap(([id, paths]) => paths.map(path => key(id,path))));
-    this.remove((entry, id) => !keep.has(id) || !this.current(entry));
+    this.remove((entry, id) => !keep.has(id) || (!parked[entry.sid]?.includes(entry.path) && !this.current(entry)));
   }
 
   forget(sid: string) {
