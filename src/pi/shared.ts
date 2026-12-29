@@ -339,6 +339,8 @@ export interface View {
   session: Session;
   messages: Message[];
   delta: string;
+  /** Live main-model generation only, independent of visible text and tool/approval waits. */
+  modelActive?: boolean;
   /** Personal buffers an active answer until the turn's actions determine whether it is shown. */
   hidePersonalActivity?: true;
   widgetPreview?: Pick<import('./widget').WidgetSpec,'title'|'html'>;

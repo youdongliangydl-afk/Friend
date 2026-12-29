@@ -967,6 +967,11 @@ export class PiHost {
       messages: delivery?.messages ?? messages.slice(),
       ...((hidePersonalActivity || delivery?.quiet) && { hidePersonalActivity: true }),
       delta: (hidePersonalActivity || delivery?.quiet) ? '' : runner?.delta ?? '',
+      // Pi brackets each assistant stream with modelActivity, including tool calls
+      // and Personal's buffered replies. A turn can stay running between streams.
+      modelActive: s.status === 'running' && runner?.modelStartedAt !== undefined &&
+        runner.ready && !runner.stopping && !runner.compacting && !runner.switching && !runner.invalidated &&
+        !runner.pending.size && !runner.remotes.size,
       ...(!(hidePersonalActivity || delivery?.quiet) && runner?.widgetPreview && active(s) && { widgetPreview: runner.widgetPreview }),
       context: runner?.context,
       contextUsage,
@@ -3231,6 +3236,7 @@ export class PiHost {
       return;
     }
     r.stopping = true;
+    this.changed(id); // Stop showing generation without waiting for the worker's abort receipt.
     this.clearQuestionTimers(r);
     this.post(s, r, { type: 'abort' });
     r.reaper = setTimeout(() => {

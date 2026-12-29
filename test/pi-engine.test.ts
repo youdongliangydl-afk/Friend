@@ -22,6 +22,7 @@ import test, { type TestContext } from 'node:test';
 import { displayMessage, readHistory, readHistoryView, readTranscript } from '../src/pi/engine-history';
 import { isHttp413Error } from '../src/pi/renderer/error-retry';
 import { LOOP_BLOCKED_TEXT, LOOP_LIMIT_TEXT, LOOP_NOTICE_TEXT } from '../src/pi/round-budget';
+import { defaultContextWindow } from '../src/pi/shared';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
 
 type Init = Extract<ToWorker, { type: 'init' }>;
@@ -56,8 +57,8 @@ async function fixture(t: TestContext) {
   writeFileSync(join(workspace, '.pi', 'SYSTEM.md'), 'do-not-load-this-system-prompt');
   writeFileSync(join(workspace, 'hello.txt'), 'tool-proof');
   const requests: { body: Body; auth?: string }[] = [];
-  type ToolAction = { name: string; args: object };
-  type LimitedAnswer = { text: string; input: number; stop: 'length' | 'stop' };
+  type ToolAction = { name: string; args: object; beforeTool?: Promise<void> };
+  type LimitedAnswer = { text: string; input: number; stop: 'length' | 'stop'; cached?: number; beforeEnd?: Promise<void> };
   const actions: (string | number | ToolAction | ToolAction[] | LimitedAnswer)[] = [];
   const server = createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
@@ -71,6 +72,7 @@ async function fixture(t: TestContext) {
         'content-type': 'application/json',
         ...(action === 429 && { 'retry-after': '60' }),
       });
+      if (action === 403) return res.end(); // A bodyless rejection, without a retryable server error.
       return res.end(JSON.stringify({ error: { message: 'Server error ' + secret } }));
     }
     const chunk = (delta: object, finish_reason: string | null = null) => {
@@ -84,10 +86,19 @@ async function fixture(t: TestContext) {
       chunk({}, 'stop');
     } else if ('stop' in action) {
       chunk({ role: 'assistant', content: action.text });
+      if (action.beforeEnd) await action.beforeEnd;
       chunk({}, action.stop);
-      const usage = { prompt_tokens: action.input, completion_tokens: action.stop === 'length' ? body.max_tokens : 5 };
+      const usage = {
+        prompt_tokens: action.input, completion_tokens: action.stop === 'length' ? body.max_tokens : 5,
+        ...(action.cached !== undefined && { prompt_tokens_details: { cached_tokens: action.cached } }),
+      };
       res.write('data: ' + JSON.stringify({ id: 'sample', model: body.model, choices: [], usage }) + '\n\n');
     } else {
+      if (!Array.isArray(action) && action.beforeTool) {
+        // A provider can open a stream without exposing any thinking or answer text.
+        chunk({ role: 'assistant' });
+        await action.beforeTool;
+      }
       chunk({
         role: 'assistant',
         tool_calls: (Array.isArray(action) ? action : [action]).map((tool, index) => ({
@@ -1251,7 +1262,7 @@ test('attachment spans survive Pi history and fork without interpreting user del
   );
 });
 
-async function correctingChat(t: TestContext) {
+async function correctingChat(t: TestContext, kind: 'chat' | 'assistant' = 'chat') {
   const fixtureData = await fixture(t);
   const { PiHost } = await import('../src/pi/host');
   const { fileURLToPath } = await import('node:url');
@@ -1274,7 +1285,7 @@ async function correctingChat(t: TestContext) {
     },
     () => {},
   );
-  const session = host.create({ workspace });
+  const session = host.create({ workspace, kind });
   const id = session.id;
   async function viewWhen(predicate: (view: ReturnType<typeof host.view>) => boolean) {
     for (let i = 0; i < 500; i++) {
@@ -1290,6 +1301,122 @@ async function correctingChat(t: TestContext) {
   t.after(() => host.close());
   return { ...fixtureData, host, id, pending, settled, viewWhen };
 }
+
+function activityGate(t: TestContext) {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  t.after(release);
+  return { gate, release };
+}
+
+test('Work model activity follows individual streams across a tool, permission wait, queued input and stop', async t => {
+  const { host, id, actions, viewWhen, pending, requests, workspace } = await correctingChat(t);
+  const { gate: beforeTool, release } = activityGate(t);
+  actions.push({ name: 'write', args: { path: 'proposal.txt', content: 'proposal' }, beforeTool }, 'hold');
+  const toolStarts: boolean[] = [];
+  host.extension.event = (s, type, detail) => {
+    if (s.id === id && type === 'message' && detail && 'role' in detail && detail.role === 'tool' && detail.running)
+      toolStarts.push(host.view(id).modelActive === true);
+  };
+  host.send({ type: 'send', id, text: 'Propose a write' });
+  assert.equal(host.view(id).modelActive, false, 'admission alone is not generation');
+  const thinking = await viewWhen(v => v.modelActive === true);
+  assert.equal(thinking.delta, '');
+  assert.equal(thinking.session.status, 'running');
+  release();
+  const proposal = await pending();
+  assert.deepEqual(toolStarts, [false]);
+  assert.equal(host.view(id).session.status, 'waiting');
+  assert.equal(host.view(id).modelActive, false);
+  host.send({ type: 'send', id, text: 'Next round', mode: 'followUp' });
+  assert.equal(host.view(id).queue.length, 1);
+  assert.equal(host.view(id).modelActive, false);
+  host.answer(id, proposal.id, false);
+  const resumed = await viewWhen(v => v.delta === 'hold');
+  assert.equal(resumed.modelActive, true);
+  host.stop(id);
+  assert.equal(host.view(id).modelActive, false, 'stop is immediate, before the worker receipt');
+  assert.equal((await viewWhen(v => v.session.status === 'interrupted')).modelActive, false);
+  assert.equal(requests.length, 2);
+  assert.equal(existsSync(join(workspace, 'proposal.txt')), false);
+});
+
+test('Work model activity resumes after a remote tool returns and ends on invalidation', async t => {
+  const { host, id, actions, viewWhen, requests } = await correctingChat(t);
+  const { gate, release } = activityGate(t);
+  let waiting = false;
+  host.extension = {
+    tools: () => [{ name: 'browser_fixture', description: 'Local fixture', schema: { type: 'object', properties: {} } }],
+    call: async () => {
+      waiting = true;
+      await gate;
+      return 'ok';
+    },
+  };
+  actions.push({ name: 'browser_fixture', args: {} }, 'hold');
+  host.send({ type: 'send', id, text: 'Run fixture' });
+  const remote = await viewWhen(() => waiting);
+  assert.equal(remote.session.status, 'running');
+  assert.equal(remote.modelActive, false);
+  release();
+  assert.equal((await viewWhen(v => v.delta === 'hold')).modelActive, true);
+  await host.invalidate();
+  assert.equal(host.view(id).modelActive, false);
+  host.stop(id);
+  assert.equal((await viewWhen(v => v.session.status === 'interrupted')).modelActive, false);
+  assert.equal(requests.length, 2);
+});
+
+test('Personal model activity survives hidden deltas and clears on cancellation, failure and completion', async t => {
+  const { host, id, actions, viewWhen, settled, requests } = await correctingChat(t, 'assistant');
+  host.extension.personalFeedback = () => ({ quietRequests: new Set(), reports: [] });
+  host.companionAllows = (_s, profile, classes) => profile === 'fixture' && classes.every(c => c === 'chat');
+  const send = (text: string) => host.send({ type: 'send', id, text, personalChat: true });
+  actions.push('hold', 403, 'done');
+  send('Buffered response');
+  const active = await viewWhen(v => v.modelActive === true);
+  assert.equal(active.hidePersonalActivity, true);
+  assert.equal(active.delta, '');
+  host.stop(id);
+  assert.equal((await viewWhen(v => v.session.status === 'interrupted')).modelActive, false);
+  send('Rejected request');
+  const failed = await viewWhen(v => v.session.status === 'failed');
+  assert.match(failed.session.error ?? '', /403/);
+  assert.equal(failed.modelActive, false);
+  send('Successful request');
+  assert.equal((await settled()).modelActive, false);
+  assert.equal(requests.length, 3);
+});
+
+test('Work model activity excludes compaction and the window is unknown between 82% and 18%', async t => {
+  const { host, id, actions, viewWhen, settled, requests } = await correctingChat(t);
+  const { gate: beforeEnd, release } = activityGate(t);
+  const reading = (percent: number) => ({
+    text: 'reply', input: Math.round(defaultContextWindow * percent / 100) - 5, stop: 'stop' as const, cached: 500,
+  });
+  actions.push('first', reading(82), { text: 'summary', input: 90, stop: 'stop', beforeEnd }, reading(18));
+  host.send({ type: 'send', id, text: 'Previous question' });
+  await settled();
+  host.send({ type: 'send', id, text: 'synthetic context '.repeat(2600) });
+  const before = await settled();
+  assert.equal(before.contextUsage?.window?.tokens, Math.round(defaultContextWindow * .82));
+  assert.equal(before.contextUsage?.cache?.read, 500);
+  host.compact(id);
+  const compacting = await viewWhen(() => requests.length === 3);
+  assert.equal(compacting.session.status, 'running');
+  assert.equal(compacting.modelActive, false);
+  release();
+  const compressed = await settled();
+  assert.equal(compressed.compaction?.reason, 'manual');
+  assert.equal(compressed.contextUsage?.window, undefined);
+  assert.deepEqual(compressed.contextUsage?.cache, before.contextUsage?.cache);
+  host.send({ type: 'send', id, text: 'Next question' });
+  const after = await settled();
+  assert.equal(after.contextUsage?.window?.tokens, Math.round(defaultContextWindow * .18));
+  assert.equal(after.contextUsage?.cache?.read, 1000);
+  assert.equal(after.compaction?.at, compressed.compaction?.at);
+  assert.equal(requests.length, 4);
+});
 
 test('host steer supersedes a pending proposal, rejects late approvals and binds the revised proposal independently', async (t) => {
   const { host, id, pending, settled, actions, workspace, requests } = await correctingChat(t);
