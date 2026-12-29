@@ -1,3 +1,4 @@
+import { desktopFields } from './freefall-fields';
 import { desktopCalculation, desktopSplit } from './freefall-arithmetic';
 import { voiceNavigation, voiceQuestion } from './personal-voice-contract';
 
@@ -22,6 +23,7 @@ export function desktopIntent(input: string) {
   if (!order.trim() || voiceNavigation(text) || stopDesktopIntent(text)) return false;
   // Some questions ask for a calculation or refer to an exact note.
   // Only the separate task approval can authorize input.
+  if (desktopFields(text)) return true;
   const goal = order.replace(/(?:[,。]?(?:先别发(?:送)?|别动前文|不要改(?:动)?原文))[。!]?$/u, '');
   if (!/不要|不用|不必|不许|请勿|先不|别|没有|并非|不想|不是让|没让|假设|假如|例如|比如|示例|如果|要是|可能|引用|转述|翻译|说过|(?:他|她|别人|文章|网页|文档|有人|用户)说|没说|说了|之前|昨天|刚才|教程|教我|能否|能不能|可以吗|要不要|如何|怎么|为什么|只问|仅问|取消|停止|暂停|我来接手|[“「『]/u.test(goal)) {
     if (desktopSplit(goal)) return true;
