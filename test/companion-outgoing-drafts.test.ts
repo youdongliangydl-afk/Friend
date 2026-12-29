@@ -33,7 +33,7 @@ test('only a finished Personal assistant reply can become a draft, no inferred a
     kind: 'lark', to: '', body: '明早见。',
   });
   for (const patch of [{ role: 'tool' as const }, { running: true }, { error: true }, { finalAnswer: undefined },
-    { lengthTruncated: true }, { priorWorkspace: true }, { taskOrigin: 'assistant' as const }]) {
+    { lengthTruncated: true as const }, { priorWorkspace: true }, { taskOrigin: 'assistant' as const }]) {
     assert.equal(outgoingCards([user, { ...reply, ...patch }], view()).size, 0);
   }
   assert.equal(outgoingCards([reply], view()).size, 0);
