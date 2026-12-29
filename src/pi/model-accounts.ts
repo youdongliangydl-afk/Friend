@@ -330,7 +330,20 @@ export function createModelAccounts(o:Options) {
       return {account:info,message:'已保存连接，现有对话和授权不会自动转交。'};
     }finally{d.pending=false;}
   }
-  return {ready,snapshot,profiles,resolve,
+  // Only a successful response with recorded tokens proves text use.
+  // HTTP 403 alone says nothing about whether an individual model is denied.
+  function report(id:string,status?:number,tokens?:number){
+    const e=data.entries.find(x=>x.info.profiles.some(p=>p.id===id));
+    if(!e||!e.auth||inactive(e.info)||closed)return;
+    const ok=status!==undefined&&status>=200&&status<300&&!!tokens;
+    const state=ok?'active':status===401?'expired':status===429?'limited':status===undefined?'offline':undefined;
+    if(!state||(state===e.info.state&&(!ok||e.info.profiles.find(p=>p.id===id)?.verified)))return;
+    void commit(s=>({...s,entries:s.entries.map(x=>x!==e?x:{...x,info:{...x.info,state,
+      profiles:x.info.profiles.map(p=>p.id===id&&ok?{...p,verified:true}:p)}})}),()=>{
+      if(current(e.info.company)!==e)throw Error(stale);
+    }).catch(()=>{});
+  }
+  return {ready,snapshot,profiles,resolve,report,
     async act(a:ModelAccountAction,guard:AccountGuard=()=>false){
       try{return await execute(a,guard);}catch(error){if(error instanceof Busy)return busy;throw error;}
     },

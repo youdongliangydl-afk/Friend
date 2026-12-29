@@ -90,6 +90,7 @@ import {
 
 export interface Config {
   ready?: Promise<unknown>;
+  reportAccountUsage?:(id:string,status:number|undefined,tokens?:number)=>void;
   get(): Settings;
   desktop?(): Settings['desktop'];
   model(profileId?: string): OpenAIConfig;
@@ -1770,6 +1771,8 @@ export class PiHost {
               (e.event.requestId === r.userRequestId || e.event.requestId === r.coordinationRequest))
             this.bindReviewUsage(s, e.event.requestId);
           this.reviewUsage.record(s.id, e.event);
+          if(e.event.phase==='finish'&&e.event.source==='agent'&&s.profileId)
+            this.config.reportAccountUsage?.(s.profileId,e.event.httpStatus,e.event.tokens);
         } catch { /* Missing cost telemetry cannot cause work to be repeated. */ }
         break;
       case 'modelActivity':
@@ -4419,6 +4422,32 @@ export class PiHost {
     this.disposed.delete(disposed);
     this.retiring.delete(id);
   }
+  // Only blank sessions follow a new default. A retired id on an existing
+  // conversation must remain unresolved until the user chooses its destination.
+  applyAccountDefaults(before: Settings) {
+    const after=this.config.get();
+    for(const s of this.catalog.sessions.values()){
+      if(s.archived||s.file||s.parentId||s.taskId||s.draft||s.agent||s.thinkingChoice||s.status!=='idle'||
+        this.pluginBusy(s.id)||this.catalog.queue(s.id).length)continue;
+      const mode=s.kind==='assistant'?'personal':'work';
+      const old=before.modelAccounts?.defaults[mode]??before.profiles.find(p=>p.active)?.id;
+      if(s.profileId && s.profileId!=='unselected' && s.profileId!==old)continue;
+      const id=after.modelAccounts?.defaults[mode];
+      if(id===undefined||id===s.profileId)continue;
+      const profile=after.profiles.find(p=>p.id===id&&!p.locked);
+      s.profileId=profile?.id??'unselected';
+      s.model=profile?.model??'';
+      this.save(s);
+    }
+  }
+
+  busyWithProfiles(ids:string[]){
+    return [...this.catalog.sessions.values()].filter(s=>{
+      const r=this.live.get(s.id);
+      return [s.profileId,s.advisorProfileId,r?.compressionId].some(id=>id&&ids.includes(id))&&this.pluginBusy(s.id);
+    });
+  }
+
   pluginBusy(id: string) {
     const runner = this.live.get(id);
     return (

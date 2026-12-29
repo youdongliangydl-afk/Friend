@@ -229,7 +229,7 @@ export class PiCatalog {
       created: Date.now(),
       updated: Date.now(),
       model: profile?.model ?? '',
-      profileId: options.profileId ?? profile?.id,
+      profileId: options.profileId ?? profile?.id ?? (choice===null?'unselected':undefined),
       ...(options.agent && { agent: { ...options.agent }, thinkingChoice: options.agent.choice }),
       permission: settings.permission,
       pinned: false,

@@ -1215,14 +1215,14 @@ async function act(
       return result;
     }
     case 'account': {
+      const before=settings.get();
       const result=await settings.account(a,(ids,stop)=>{
-        const compression=desktopPrefs(settings.get()).compressionProfileId;
-        const affected=[...host.catalog.sessions.values()].filter(s=>
-          [s.profileId,s.advisorProfileId,compression].some(id=>id&&ids.includes(id))&&host.pluginBusy(s.id));
+        const affected=host.busyWithProfiles(ids);
         if(stop)for(const s of affected)host.stop(s.id);
         return affected.length>0;
       });
       if(!result.state&&['save','default','disconnect','revoke'].includes(a.op)){
+        if(a.op==='save'||a.op==='default')host.applyAccountDefaults(before);
         invalidateDesktop(); suggestions.clear();companionChanged();
         await host.invalidate();
         changed();

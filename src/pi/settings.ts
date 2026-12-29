@@ -359,6 +359,7 @@ export function createPiSettings(
   return {
     ready: Promise.all([modelServices.ready,accounts.ready]),
     account:accounts.act,
+    reportAccountUsage:accounts.report,
     desktop: () => readPreferences(file).desktop ?? {},
     get,
     act,

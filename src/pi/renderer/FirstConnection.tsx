@@ -1,3 +1,4 @@
+import { AccountServices } from './AccountServices';
 import { useRef, useState } from 'react';
 import type { Action, Profile, Settings } from '../shared';
 import { FriendMark } from './FriendMark';
@@ -8,8 +9,8 @@ import './first-connection.css';
 
 // Restoring a saved profile happens independently of initial setup, keeping
 // local history and drafts available even while a credential is locked.
-export function needsFirstConnection(settings: Pick<Settings, 'profiles'>) {
-  return settings.profiles.length === 0;
+export function needsFirstConnection(settings: Pick<Settings, 'profiles'|'modelAccounts'>) {
+  return settings.profiles.length === 0 && !settings.modelAccounts?.loading && !settings.modelAccounts?.locked;
 }
 
 // The connect response carries no profile ID. Match the same fields used by
@@ -26,7 +27,15 @@ export function hasSavedConnection(settings: Settings, saved: SavedConnection) {
   );
 }
 
-export function FirstConnection({ onDone, onSaving }: {
+export function FirstConnection(props:{
+  settings?:Settings;
+  onDone:(saved?:SavedConnection)=>Promise<void>;
+  onSaving?:(saving:boolean)=>void;
+}){
+  if(props.settings?.modelAccounts)return <AccountServices settings={props.settings} done={props.onDone} saving={props.onSaving}/>;
+  return <ManualConnection {...props}/>;
+}
+function ManualConnection({ onDone, onSaving }: {
   onDone: (saved?: SavedConnection) => Promise<void>;
   onSaving?: (saving: boolean) => void;
 }) {

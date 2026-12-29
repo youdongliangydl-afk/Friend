@@ -23,7 +23,7 @@ export function saveAlias(profile: Profile, alias: string) {
 }
 export function displayName(profile: Profile, aliases: Record<string, string>, short = false) {
   return (
-    aliases[aliasKey(profile)] ||
+    aliases[aliasKey(profile)] || profile.modelLabel ||
     (short && profile.model.startsWith('ep-')
       ? profile.active
         ? '默认模型'
@@ -102,7 +102,7 @@ export function providerLabel(profile: Profile) {
 
 type ModelOrder = Record<string, string[]>;
 export const modelGroupKey = (profile: Profile) =>
-  JSON.stringify([providerOf(profile), profile.baseUrl, profile.api ?? 'openai-completions']);
+  JSON.stringify([providerOf(profile), profile.baseUrl, profile.api ?? 'openai-completions', ...(profile.accountId?[profile.accountId]:[])]);
 export function readModelOrder(): ModelOrder {
   try {
     const map = JSON.parse(localStorage.getItem(modelOrderStorageKey) || '{}');

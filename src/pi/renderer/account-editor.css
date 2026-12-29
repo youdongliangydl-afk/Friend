@@ -1,0 +1,204 @@
+/* account-editor.css */
+.account-editor {
+  box-sizing: border-box;
+  container-type: inline-size;
+  display: grid;
+  gap: 1.25rem;
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+  margin-inline: auto;
+  padding: 0.75rem clamp(0.5rem, 2vw, 1.25rem) 1.5rem;
+  color: var(--ink);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.account-editor *,
+.account-editor *::before,
+.account-editor *::after {
+  box-sizing: border-box;
+}
+
+.account-editor .ae-section {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  margin: 0;
+  padding: 1rem clamp(0.875rem, 3cqi, 1.5rem) 1.35rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  background: linear-gradient(
+    130deg,
+    color-mix(in srgb, var(--tint) 30%, var(--paper)),
+    var(--paper) 72%
+  );
+}
+
+.account-editor legend {
+  max-width: 100%;
+  padding-inline: 0.4rem;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.account-editor .ae-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 1rem;
+}
+
+.account-editor .ae-field,
+.account-editor .ae-efforts {
+  display: grid;
+  min-width: 0;
+  gap: 0.45rem;
+}
+
+.account-editor .ae-efforts {
+  gap: 1.15rem;
+}
+
+.account-editor .ae-field > span,
+.account-editor .ae-label,
+.account-editor .ae-switch-row > span {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+.account-editor .ae-label {
+  margin-bottom: 0.5rem;
+}
+
+.account-editor input,
+.account-editor select {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.6rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background-color: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.account-editor input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.account-editor input[readonly] {
+  background-color: var(--pale);
+  color: var(--sub);
+}
+
+.account-editor .ae-hint,
+.account-editor .ae-field small,
+.account-editor .ae-note {
+  margin: 0;
+  color: var(--sub);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.account-editor .ae-note {
+  padding: 0.65rem 0.85rem;
+  border-inline-start: 2px solid var(--blue);
+  border-radius: 4px;
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.account-editor .ae-chips,
+.account-editor .ae-switch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.account-editor .ae-switch-row {
+  justify-content: space-between;
+}
+
+.account-editor .ae-chip,
+.account-editor .ae-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  max-width: 100%;
+  min-height: 2.2rem;
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.account-editor .ae-selected,
+.account-editor .ae-chip[aria-pressed='true'],
+.account-editor .ae-switch[aria-checked='true'] {
+  border-color: var(--blue);
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.account-editor button:hover {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 10%, var(--paper));
+}
+
+.account-editor .ae-track {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: 1.85rem;
+  height: 1.05rem;
+  padding: 2px;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  background: var(--paper);
+}
+
+.account-editor .ae-track > span {
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.account-editor .ae-switch[aria-checked='true'] .ae-track {
+  justify-content: flex-end;
+  border-color: var(--blue);
+  background: var(--blue);
+}
+
+.account-editor .ae-switch[aria-checked='true'] .ae-track > span {
+  background: var(--paper);
+}
+
+.account-editor :is(input, select, button):focus-visible {
+  outline: 2px solid var(--act, var(--blue));
+  outline-offset: 2px;
+}
+
+@container (max-width: 480px) {
+  .account-editor .ae-grid:not(.ae-token-pair) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .account-editor .ae-token-pair {
+    gap: 0.65rem;
+  }
+}

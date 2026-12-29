@@ -1,3 +1,4 @@
+import { AccountServices } from './AccountServices';
 import { SkillLibrary } from './SkillLibrary';
 import { CapabilityLibrary } from './CapabilityLibrary';
 import { ModeSettings } from './ModePicker';
@@ -96,7 +97,7 @@ const primaryNavigation: NavigationRow[] = [
   { group: '个人助理', section: '主动工作', label: '主动工作', icon: 'smart' },
   { group: '个人助理', section: '应用与服务', label: '资料来源', icon: 'folder' },
   { group: '个人助理', section: '电脑感知', label: '电脑感知', icon: 'eye' },
-  { group: '模型与工具', section: '模型', label: '模型设置', icon: 'smart' },
+  { group: '模型与工具', section: '模型', label: '模型服务', icon: 'smart' },
   { group: '模型与工具', section: '外部模型', label: '数据授权', icon: 'shield' },
   { group: '模型与工具', section: 'Agents', label: '协作角色', icon: 'agent' },
   { group: '模型与工具', section: 'MCP', label: 'MCP 工具', icon: 'swarm' },
@@ -1090,6 +1091,14 @@ export function SettingsPanel({
               </div>
             )}
             {section === '模型' && (
+              settings.modelAccounts ? <AccountServices key={destination?.serial}
+                settings={settings} showAdvanced={!!destination?.anchor&&/压缩|代理|高级/.test(destination.anchor)}
+                permissions={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
+                usage={switcher('showContext','显示上下文用量和缓存命中率','按当前会话和模型统计，缺少回执时保留未知状态。')}
+                advanced={<ModelSettings settings={settings} currentSession={currentSession} access={companion?.view}
+                  reviewAccess={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
+                  act={act} searchAnchor={destination?.anchor} searchSerial={destination?.serial}/>}
+              /> :
               <ModelSettings
                 currentSession={currentSession}
                 access={companion?.view}

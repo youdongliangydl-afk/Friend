@@ -2713,7 +2713,7 @@ function App() {
     return (
       <>
         {quitNotice}
-        <FirstConnection
+        <FirstConnection settings={snapshot.settings}
           onSaving={saving => setConnectionOpen(open => open && (saving ? 'saving' : true))}
           onDone={async saved => {
             if (saved) {

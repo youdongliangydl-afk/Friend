@@ -4,7 +4,7 @@ import type { Action } from '../shared';
 // credentials in bridge errors too, including providers with no known key prefix.
 export function safeModelMessage(value: string, action?: Action, limit = 240) {
   let text = value.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
-  if (action?.type === 'model') {
+  if (action?.type === 'model'||(action?.type==='account'&&action.op==='begin')) {
     // A header such as X-Revision: 1 must not obscure the status in HTTP 401.
     const status = text.match(/^HTTP [1-5]\d\d\b/)?.[0] ?? '';
     text = text.slice(status.length);
