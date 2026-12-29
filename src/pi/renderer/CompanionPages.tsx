@@ -361,6 +361,13 @@ function GoalDetails({ goal }: { goal: Goal }) {
   </div>;
 }
 
+function ArchiveFile({ file }: { file: import('../companion-contract').PortableFile }) {
+  return <details>
+    <summary>{file.name}{file.version && <small title={file.version}> · {file.version.replace(/^delivery-/, '').slice(0, 10)}</small>}</summary>
+    {file.body !== undefined ? <Markdown text={file.body} /> : <p className="companion-muted">归档中仅保存文件记录。</p>}
+  </details>;
+}
+
 function ArchiveDetails({ item }: { item: PortableMatter }) {
   return <div className="companion-archive">
     {item.goal && <p className="companion-protected-text">{item.goal}</p>}
@@ -372,14 +379,16 @@ function ArchiveDetails({ item }: { item: PortableMatter }) {
         {!!task.runs.length && <ul className="companion-goal-log">{task.runs.map(record => <li key={record.id}>
           <small>{when(record.at)}</small>{record.summary && <p>{record.summary}</p>}
         </li>)}</ul>}
-        {task.files.map((file, index) => <details key={index}><summary>{file.name}</summary>
-          {file.body ? <Markdown text={file.body} /> : <p className="companion-muted">归档中仅保存文件记录。</p>}
-        </details>)}
+        {task.files.map((file, index) => <ArchiveFile key={index} file={file} />)}
       </div>
     </details>)}
     {item.reports.map((report, index) => <details className="companion-document-row" key={index}>
-      <summary><Art icon="history" /><span><strong>{report.title}</strong><small>{when(report.at)}</small></span></summary>
-      <div className="companion-doc"><Markdown text={report.body || report.summary} /></div>
+      <summary><Art icon="history" /><span><strong>{report.title}</strong>
+        <small>{report.version ? '第 ' + report.version + ' 版 · ' : ''}{when(report.at)}</small></span></summary>
+      <div className="companion-doc">
+        <Markdown text={report.body || report.summary} />
+        {report.files?.map((file, i) => <ArchiveFile key={i} file={file} />)}
+      </div>
     </details>)}
   </div>;
 }
@@ -488,6 +497,7 @@ function GoalCreation({ view, run, onChat, onDismiss }: ChatProps) {
 }
 
 const decisions = {
+  stopRound: ['只停止正在进行的这轮跟进。已有成果不变，下次仍按计划继续。', '确认停止本轮'],
   pause: ['暂停整个目标的后续跟进。恢复后可以继续，已保存的成果仍可查看。', '确认暂停'],
   resume: ['按当前目标、回顾间隔和授权恢复跟进。', '确认恢复'],
   cancel: ['停止这个目标的后续工作，保留已有成果。', '确认取消目标'],
@@ -501,6 +511,7 @@ function GoalChanges({ goal, send, dismiss, pending }: {
 }) {
   const [title, setTitle] = useState(goal.title);
   const [deadline, setDeadline] = useState(deadlineField(goal.deadline));
+  const [cadence, setCadence] = useState(String(goal.cadenceDays));
   const [error, setError] = useState('');
   const [proposal, setProposal] = useState<GoalEdit>();
   function review(event: FormEvent<HTMLFormElement>) {
@@ -511,7 +522,11 @@ function GoalChanges({ goal, send, dismiss, pending }: {
       const edit: GoalEdit = { action: 'change' };
       if (name !== goal.title) edit.title = name;
       if (deadline !== deadlineField(goal.deadline)) edit.deadline = parseDeadline(deadline) ?? 0;
-      if (edit.title === undefined && edit.deadline === undefined) throw new Error('请修改目标或截止时间。');
+      const days = Number(cadence);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error('回顾间隔须为 1 到 3650 天。');
+      if (days !== goal.cadenceDays) edit.cadenceDays = days;
+      if (edit.title === undefined && edit.deadline === undefined && edit.cadenceDays === undefined)
+        throw new Error('请修改目标、截止时间或回顾间隔。');
       setError('');
       setProposal(edit);
     } catch (cause) {
@@ -523,6 +538,7 @@ function GoalChanges({ goal, send, dismiss, pending }: {
     <div className="companion-confirm-summary">
       <strong>确认更改</strong>
       {proposal.title !== undefined && <p>目标改为 {proposal.title}</p>}
+      {proposal.cadenceDays !== undefined && <p>回顾间隔改为每 {proposal.cadenceDays} 天</p>}
       {proposal.deadline !== undefined && <p>{proposal.deadline ? '截止时间改为 ' + when(proposal.deadline) : '移除截止时间'}</p>}
     </div>
     <div className="companion-actions">
@@ -532,7 +548,10 @@ function GoalChanges({ goal, send, dismiss, pending }: {
     </div>
   </div> : <form className="companion-goal-form" onSubmit={review}>
     <label>目标<input type="text" value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} /></label>
-    <label>截止时间（可选）<input type="datetime-local" step="60" value={deadline} onChange={event => setDeadline(event.target.value)} /></label>
+    <div className="companion-fields">
+      <label>截止时间（可选）<input type="datetime-local" step="60" value={deadline} onChange={event => setDeadline(event.target.value)} /></label>
+      <label>回顾间隔（天）<input type="number" required min={1} max={3650} value={cadence} onChange={event => setCadence(event.target.value)} /></label>
+    </div>
     <Message error={error} />
     <div className="companion-actions">
       <button type="submit" className="companion-button is-primary">查看更改</button>
@@ -566,14 +585,15 @@ function GoalProgress({ goal, send, dismiss, pending }: {
 }
 
 function GoalControls({ goal, view, run, onDismiss }: ChatProps & { goal: Goal }) {
-  const [panel, setPanel] = useState<{ type: GoalPanel; version: number }>();
+  const [panel, setPanel] = useState<{ type: GoalPanel; version: number; roundId?: string }>();
   const [showDetails, setShowDetails] = useState(false);
   const action = useAction();
-  const outdated = panel && panel.version !== goal.version;
+  const outdated = panel && (panel.version !== goal.version ||
+    (panel.type === 'stopRound' && panel.roundId !== goal.activeRound));
 
   function open(type?: GoalPanel) {
     action.setError('');
-    setPanel(type ? { type, version: goal.version } : undefined);
+    setPanel(type ? { type, version: goal.version, roundId: goal.activeRound } : undefined);
   }
 
   function send(edit: GoalEdit) {
@@ -605,7 +625,7 @@ function GoalControls({ goal, view, run, onDismiss }: ChatProps & { goal: Goal }
             <p>{decisions[panel.type][0]}</p>
             <div className="companion-actions">
               <button type="button" className={'companion-button ' + (panel.type === 'cancel' ? 'is-danger' : 'is-primary')}
-                disabled={action.pending} onClick={() => send({ action: panel.type })}>{decisions[panel.type][1]}</button>
+                disabled={action.pending} onClick={() => send({ action: panel.type, ...(panel.type === 'stopRound' && { roundId: panel.roundId }) })}>{decisions[panel.type][1]}</button>
               <button type="button" className="companion-button is-plain" disabled={action.pending} onClick={() => open()}>返回</button>
             </div>
           </div>}
@@ -613,6 +633,7 @@ function GoalControls({ goal, view, run, onDismiss }: ChatProps & { goal: Goal }
       {goal.state === 'paused' && <button type="button" className="companion-button is-primary" onClick={() => open('resume')}>恢复跟进</button>}
       <button type="button" className="companion-button" onClick={() => open('progress')}>更新进展</button>
       <button type="button" className="companion-button" onClick={() => open('change')}>调整目标</button>
+      {goal.activeRound && <button type="button" className="companion-button" onClick={() => open('stopRound')}>停止本轮</button>}
       {goal.state === 'active' && <button type="button" className="companion-button" onClick={() => open('pause')}>暂停跟进</button>}
       <button type="button" className="companion-button is-plain" onClick={() => open('complete')}>标记目标已实现</button>
       <button type="button" className="companion-button is-plain is-danger" onClick={() => open('cancel')}>取消目标</button>

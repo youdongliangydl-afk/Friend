@@ -296,8 +296,14 @@ export class CompanionGoals {
       .run(saved.goal.updated, JSON.stringify(saved), owner, row.id, row.body).changes === 1;
   }
 
-  list(owner: string): Goal[] {
-    return this.rows(owner).map(row => this.decode(row).goal);
+  list(owner: string, includeRunning = false): Goal[] {
+    const at = this.now();
+    return this.rows(owner).map(row => {
+      const saved = this.decode(row);
+      if (includeRunning && saved.lease && this.liveLease(saved, at))
+        return { ...saved.goal, activeRound: saved.lease.id };
+      return saved.goal;
+    });
   }
 
   get(owner: string, id: string): Goal | undefined {
@@ -344,6 +350,18 @@ export class CompanionGoals {
     const stage = cmd.stageId === undefined ? undefined : goal.stages.find(item => item.id === cmd.stageId);
     if (cmd.stageId !== undefined && !stage) throw Error('找不到这个阶段。');
     switch (cmd.action) {
+      case 'stopRound': {
+        const lease = this.liveLease(saved, at);
+        if (!lease || lease.id !== cmd.roundId) throw Error('本轮跟进已结束或已变更，请查看最新状态。');
+        // An on-demand replan may have no scheduled cycle. Preserve the existing due date in that case.
+        if (lease.cycle) {
+          goal.due = lease.cycle.next;
+          scheduleEntry(goal, lease.cycle, 'skipped', at, '已按你的要求停止本轮跟进。');
+        }
+        delete saved.replan;
+        goal.lastNote = '本轮跟进已停止。目标及已有成果保留，下次按计划继续。';
+        break;
+      }
       case 'pause':
         if (goal.state === 'paused') return goal;
         goal.state = 'paused';
@@ -440,10 +458,15 @@ export class CompanionGoals {
     }
   }
 
-  private current(saved: SavedGoal, claim: GoalClaim, at: number): Lease | undefined {
+  private liveLease(saved: SavedGoal, at: number): Lease | undefined {
     const { lease, goal } = saved;
-    if (lease && lease.id === claim.id && !lease.invalidated && lease.goalVersion === goal.version &&
+    if (lease && !lease.invalidated && lease.goalVersion === goal.version &&
         lease.expiresAt > at && goal.state === 'active' && !overdue(goal, at)) return lease;
+  }
+
+  private current(saved: SavedGoal, claim: GoalClaim, at: number): Lease | undefined {
+    const lease = this.liveLease(saved, at);
+    return lease?.id === claim.id ? lease : undefined;
   }
 
   isCurrent(owner: string, claim: GoalClaim): boolean {
