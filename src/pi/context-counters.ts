@@ -52,7 +52,24 @@ function anthropicInput(report: Report, usage: ModelUsage) {
  * that the provider reported a cache hit (or an explicit zero) consistently. */
 export function contextCounters(api: Api) {
   let report: Report | undefined;
-  let alternate: Report | undefined;
+  // Keep bounded per-field evidence from other terminal reports. Once a
+  // counter conflicts it cannot become trustworthy by repeating the last frame.
+  const prior: Report = { reads: [] };
+  const conflict = Symbol('conflicting terminal counters');
+  function agree(previous: unknown, value: unknown) {
+    if (previous == null) return value;
+    return value == null || previous === value ? previous : conflict;
+  }
+  function remember(other: Report) {
+    for (const key of ['input', 'output', 'total', 'miss', 'write'] as const)
+      prior[key] = agree(prior[key], other[key]);
+    for (const read of other.reads) prior.reads[0] = agree(prior.reads[0], read);
+  }
+  function terminal(next: Report) {
+    if (report) remember(report);
+    report = next;
+  }
+
   let stopped = false;
   let ended = false;
 
@@ -65,10 +82,10 @@ export function contextCounters(api: Api) {
       // Ignore provisional snapshots seen before the finish reason.
       const usage = event.usage ?? choice.usage;
       if (ended && usage) {
-        report = chatReport(usage);
+        terminal(chatReport(usage));
         // Pi prefers the top-level usage. A simultaneous choice report may
         // contradict it but cannot supply missing tokens or a second sample.
-        alternate = event.usage && choice.usage ? chatReport(choice.usage) : undefined;
+        if (event.usage && choice.usage) remember(chatReport(choice.usage));
       }
     } else if (api === 'openai-responses') {
       if (event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
@@ -77,8 +94,8 @@ export function contextCounters(api: Api) {
         response.status === 'incomplete' && object(response.incomplete_details).reason === 'max_output_tokens';
       const usage = object(response.usage);
       const details = object(usage.input_tokens_details);
-      report = { input: usage.input_tokens, output: usage.output_tokens, total: usage.total_tokens,
-        reads: [details.cached_tokens], write: details.cache_write_tokens };
+      terminal({ input: usage.input_tokens, output: usage.output_tokens, total: usage.total_tokens,
+        reads: [details.cached_tokens], write: details.cache_write_tokens });
     } else if (api === 'anthropic-messages') {
       if (event.type === 'message_stop') {
         ended = stopped;
@@ -87,10 +104,12 @@ export function contextCounters(api: Api) {
       const start = event.type === 'message_start';
       if (!start && event.type !== 'message_delta') return;
       if (start) {
+        if (ended && report) remember(report);
         report = { reads: [] };
         ended = stopped = false;
       }
       if (!report) return;
+      if (stopped) remember(report);
       const usage = object(start ? object(event.message).usage : event.usage);
       report.input = usage.input_tokens ?? report.input;
       report.reads[0] = usage.cache_read_input_tokens ?? report.reads[0];
@@ -109,20 +128,21 @@ export function contextCounters(api: Api) {
       if (candidate.finishReason) ended = true;
       if (!ended || !event.usageMetadata) return;
       const usage = object(event.usageMetadata);
-      report = { input: usage.promptTokenCount, reads: [usage.cachedContentTokenCount],
-        output: sum(usage.candidatesTokenCount, usage.thoughtsTokenCount ?? 0), total: usage.totalTokenCount };
+      terminal({ input: usage.promptTokenCount, reads: [usage.cachedContentTokenCount],
+        output: sum(usage.candidatesTokenCount, usage.thoughtsTokenCount ?? 0), total: usage.totalTokenCount });
     }
   }
 
   function check(usage: ModelUsage) {
     const prompt = usage.total - usage.output;
-    if (!ended || !report || prompt <= 0 || (alternate?.input != null && alternate.input !== prompt) ||
+    const base = api === 'anthropic-messages' ? usage.input : prompt;
+    if (!ended || !report || prompt <= 0 || (prior.input != null && prior.input !== base) ||
         (api === 'anthropic-messages' ? !anthropicInput(report, usage) : report.input !== prompt)) {
       return { complete: false, cacheReported: false };
     }
     // A conflicting output/total does not invalidate independent input evidence.
     // Conversely an ambiguous hit does not invalidate a verified prompt total.
-    const reports = alternate ? [report, alternate] : [report];
+    const reports = [report, prior];
     const complete = report.output === usage.output && reports.every(({ output, total }) =>
       (output == null || output === usage.output) && (total == null || total === usage.total));
     const cacheReported = report.reads.some(value => value != null) && reports.every(({ reads, miss, write }) =>
