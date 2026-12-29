@@ -135,7 +135,7 @@ interface Options {
   modelProxy?: () => string;
 }
 
-function baseUrl(value: unknown) {
+export function baseUrl(value: unknown) {
   if (typeof value !== 'string' || value.length > 2048 || /[\x00-\x1f\x7f]/.test(value)) {
     throw new Error('模型地址无效');
   }
@@ -158,7 +158,7 @@ function baseUrl(value: unknown) {
   return url.href.replace(/\/+$/, '');
 }
 
-function modelId(value: unknown) {
+export function modelId(value: unknown) {
   if (typeof value !== 'string' || !value.trim() || value.length > 256 || /[\x00-\x1f\x7f]/.test(value)) {
     throw new Error('型号 ID 无效');
   }
@@ -173,7 +173,7 @@ function credentialIdentity({ id, baseUrl, provider, credential, options }: Save
   return JSON.stringify([id, provider, baseUrl, modelApi(options ?? {}), credential]);
 }
 
-function providerId(value: unknown) {
+export function providerId(value: unknown) {
   if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(value)) {
     throw new Error('供应商 ID 须由小写字母、数字、点、下划线或连字符组成');
   }
@@ -181,14 +181,14 @@ function providerId(value: unknown) {
 }
 
 // A local label is deliberately separate from modelOptions, credentials and wire metadata.
-function providerDisplayName(value: unknown) {
+export function providerDisplayName(value: unknown) {
   if (value === undefined) return;
   if (typeof value !== 'string' || value.trim().length > 64 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))
     throw new Error('供应商名称无效，请使用不超过 64 个字符的单行名称');
   return value.trim() || undefined;
 }
 
-function modelOptions(config: ModelOptions): ModelOptions {
+export function modelOptions(config: ModelOptions): ModelOptions {
   const {
     api,
     thinkingMode,
@@ -329,7 +329,7 @@ async function missingEndpointOrModel(body: ReadableStream<Uint8Array> | null): 
   }
 }
 
-async function testConnection(
+export async function testConnection(
   config: OpenAIConfig,
   cancelled: AbortSignal,
   modelProxy: string,
@@ -1087,6 +1087,7 @@ export function createModelProfiles(options: Options) {
     removeModelProfile,
     selectModelProfile,
     resolveSelectedModel,
+    withCredentialAccess,
     pauseCredentialAccess,
     resumeCredentialAccess,
     dispose,

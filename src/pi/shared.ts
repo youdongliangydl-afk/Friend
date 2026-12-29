@@ -421,6 +421,8 @@ export interface ModelOptions {
   headers?: Record<string, string>;
 }
 export interface Profile extends ModelOptions {
+  accountId?: string;
+  modelLabel?: string;
   id: string;
   model: string;
   baseUrl: string;
@@ -435,6 +437,7 @@ export interface Profile extends ModelOptions {
   testError?: string;
 }
 export interface Settings {
+  modelAccounts?: import('./account-contract').AccountSnapshot;
   agents?: AgentProfile[];
   skillLibrary?: import('./work-skill').LibrarySkill[];
   pluginCatalog?: { skills: { name: string; description: string }[]; servers: string[] };
@@ -583,6 +586,7 @@ export interface Snapshot {
   assistantId?: string;
 }
 export type Action =
+  | import('./account-contract').ModelAccountAction
   | { type: 'agentMode'; op: 'switch'; mode: string; id: string }
   | { type: 'agentMode'; op: 'default' | 'remove'; mode: string }
   | { type: 'quota'; id: string; op: 'cancel' | 'resume'; token?: string }
@@ -906,7 +910,7 @@ export interface Bridge {
   trajectory(id: string): Promise<TraceRow[]>;
   /** Warm code for an existing session. Only the session id crosses the bridge. */
   prepareSession(id: string): Promise<void>;
-  act(action: Action): Promise<{
+  act(action: Action): Promise<import('./account-contract').AccountReply & {
     id?: string;
     message?: string;
     models?: string[];

@@ -211,8 +211,9 @@ export class PiCatalog {
     if (!options.workspace) mkdirSync(folder, { recursive: true, mode: 0o700 });
     const workspace = realpathSync.native(resolve(folder));
     if (!statSync(workspace).isDirectory()) throw Error('请选择项目目录');
+    const choice=options.profileId??(options.kind==='assistant'?settings.modelAccounts?.defaults.personal:undefined);
     const profile = settings.profiles.find((p) =>
-      options.profileId ? p.id === options.profileId : p.active,
+      choice===undefined?p.active:p.id===choice,
     );
     const s: StoredSession = {
       id,

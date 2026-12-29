@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import electron from 'electron';
+import { createModelAccounts } from './model-accounts';
+import { companyKey } from './model-services';
 import { createModelProfiles, type CredentialStorage } from './model-profiles';
 import { configFromEnv, type OpenAIConfig } from './model-config';
 import { readWebSettings, saveWebSettings, publicWebSettings } from '../web/config';
@@ -77,6 +79,7 @@ export function createPiSettings(
   options: {
     safeStorage?: CredentialStorage;
     env?: NodeJS.ProcessEnv;
+    open?: (url:string)=>Promise<void>;
   } = {},
 ) {
   const dir = join(dataDir, 'pi-settings');
@@ -88,6 +91,12 @@ export function createPiSettings(
     safeStorage: options.safeStorage ?? electron.safeStorage,
     defaultModel: configFromEnv(options.env),
     modelProxy: () => readPreferences(file).desktop?.modelProxy ?? '',
+  });
+
+  const accounts = createModelAccounts({
+    dir, safeStorage:options.safeStorage??electron.safeStorage, withAccess:modelServices.withCredentialAccess,
+    legacy:modelServices.listModelProfiles, open:options.open??(url=>electron.shell.openExternal(url)),
+    changed:onChanged, proxy:()=>readPreferences(file).desktop?.modelProxy??'',
   });
 
   function web(): WebSettings {
@@ -102,9 +111,11 @@ export function createPiSettings(
       skills: pluginCatalog.skills.map(({ name }) => name),
       servers: pluginCatalog.servers,
     };
+    const accountView=accounts.snapshot();
     return {
       ...readPreferences(file),
-      profiles: modelServices.listModelProfiles().map((profile) => {
+      ...((options.open || accountView.services.length || accountView.locked || accountView.loading) && {modelAccounts:accountView}),
+      profiles: accounts.profiles(modelServices.listModelProfiles().map((profile) => {
         // Keep the legacy unconfigured row shape while exposing configured model options and test status.
         const {
           id,
@@ -161,7 +172,7 @@ export function createPiSettings(
           ...(testedAt && { testedAt }),
           ...(testError && { testError }),
         };
-      }),
+      })),
       webProvider: publicWeb.provider,
       webConfigured: publicWeb.provider === 'duckduckgo' || publicWeb.hasKey,
       ...(resources && { resources }),
@@ -173,14 +184,16 @@ export function createPiSettings(
   // Model profiles resolve only from the authorized in-memory key cache.
   // Explicit session bindings must still exist even if the default has changed.
   function model(modelId?: string): OpenAIConfig {
-    const profiles = modelServices.listModelProfiles();
+    const profiles = accounts.profiles(modelServices.listModelProfiles());
     const profile =
       modelId === undefined
         ? profiles.find((item) => item.active)
         : profiles.find((item) => item.id === modelId);
     if (!profile)
       throw new Error(modelId === undefined ? '请先在设置中配置模型' : '所选模型不可用，请重新选择');
-    const config = modelServices.resolveSelectedModel({ profileId: profile.id });
+    if(!profile.accountId && accounts.snapshot().services.some(i=>i.company===companyKey(profile.provider,profile.baseUrl)))
+      throw Error('该服务已有账号绑定，请在模型服务中重新选择。');
+    const config = accounts.resolve(profile.id)??modelServices.resolveSelectedModel({ profileId: profile.id });
     const proxy = desktopPrefs(readPreferences(file)).modelProxy;
     return { ...config, ...(proxy && { modelProxy: proxy }) };
   }
@@ -196,7 +209,7 @@ export function createPiSettings(
           patch = validatePreferences(action.patch);
         const next = { ...before, ...patch };
         for (const id of [patch.desktop?.advisorProfileId, patch.desktop?.compressionProfileId]) {
-          if (id && !modelServices.listModelProfiles().some((p) => p.id === id && !p.locked))
+          if (id && !get().profiles.some((p) => p.id === id && !p.locked))
             throw Error('模型暂不可用，请在模型设置中检查配置或重新测试。');
         }
         if (patch.desktop) next.desktop = { ...before.desktop, ...patch.desktop };
@@ -269,6 +282,11 @@ export function createPiSettings(
         }
         break;
       case 'model': {
+        const prior=modelServices.listModelProfiles().find(p=>p.id===action.profileId);
+        const destination=action.baseUrl?.trim()||prior?.baseUrl;
+        if(action.provider==='friend-chatgpt')throw Error('请在模型服务中使用 ChatGPT 套餐授权。');
+        if(destination && action.op!=='remove' && accounts.snapshot().services.some(i=>i.company===companyKey(action.provider??prior?.provider,destination)))
+          throw Error('该服务已绑定账号，请在模型服务中管理该连接。');
         const input = { ...action, id: action.profileId };
         if (action.op === 'listModels') return { models: await modelServices.listModels(input) };
         if (action.op === 'testDraft') {
@@ -339,7 +357,8 @@ export function createPiSettings(
   }
 
   return {
-    ready: modelServices.ready,
+    ready: Promise.all([modelServices.ready,accounts.ready]),
+    account:accounts.act,
     desktop: () => readPreferences(file).desktop ?? {},
     get,
     act,
@@ -360,6 +379,7 @@ export function createPiSettings(
     resumeCredentialAccess: modelServices.resumeCredentialAccess,
     async close() {
       resourceStore.close();
+      await accounts.dispose();
       await modelServices.dispose();
     },
   };

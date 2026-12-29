@@ -128,7 +128,7 @@ export function agentModelAvailable(profile?: Profile): profile is Profile {
   return Boolean(
     profile &&
       !profile.locked && !profile.unlocking &&
-      (profile.active || profile.id === 'environment' || profile.status === 'passed'),
+      (profile.active || profile.accountId || profile.id === 'environment' || profile.status === 'passed'),
   );
 }
 

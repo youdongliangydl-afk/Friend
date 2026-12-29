@@ -12,6 +12,7 @@ import { defaultContextWindow, defaultMaxOutputTokens } from './shared';
 import type { ModelApi, ModelOptions, ThinkingMode } from './shared';
 import { modelApi, nativeBaseUrl } from './model-endpoint';
 import { validReasoningEffort } from './session-thinking';
+import { planRequest } from './plan-request';
 import { quotaResetAt } from './quota-signal';
 import { withModelProxy } from './model-proxy';
 
@@ -216,7 +217,10 @@ export function nativeModel(config: OpenAIConfig): {
     thinkingLevelMap = { [thinkingLevel]: effort };
   }
   const reasoning = mode !== 'default';
-  const provider =
+  const subscription = config.provider === 'friend-chatgpt';
+  if (subscription && (api !== 'openai-responses' || baseUrl !== 'https://api.openai.com/v1' || config.headers))
+    throw Error('请重新核对 ChatGPT 套餐连接。');
+  const provider = subscription ? 'friend-chatgpt' :
     config.api || (config.provider && config.provider !== defaultProvider)
       ? 'friend-' +
         createHash('sha256')
@@ -300,7 +304,8 @@ export async function streamConfiguredModel(
         await authorize(signal);
         signal?.throwIfAborted();
       }
-      const send = upstreamFetch(input, { ...init, redirect: 'manual' });
+      const request = model.provider === 'friend-chatgpt' ? planRequest(input,init) : init;
+      const send = upstreamFetch(input, { ...request, redirect: 'manual' });
       attempts?.start();
       try {
         const response = await send;

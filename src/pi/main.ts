@@ -1214,6 +1214,21 @@ async function act(
       coordinator.chats.pauseForArchive(a.id);
       return result;
     }
+    case 'account': {
+      const result=await settings.account(a,(ids,stop)=>{
+        const compression=desktopPrefs(settings.get()).compressionProfileId;
+        const affected=[...host.catalog.sessions.values()].filter(s=>
+          [s.profileId,s.advisorProfileId,compression].some(id=>id&&ids.includes(id))&&host.pluginBusy(s.id));
+        if(stop)for(const s of affected)host.stop(s.id);
+        return affected.length>0;
+      });
+      if(!result.state&&['save','default','disconnect','revoke'].includes(a.op)){
+        invalidateDesktop(); suggestions.clear();companionChanged();
+        await host.invalidate();
+        changed();
+      }
+      return result;
+    }
     case 'agentProfile': {
       const result = await settings.act(a);
       changed();
@@ -2270,7 +2285,7 @@ async function setup() {
     if (error instanceof ExecutionUpgradeBlocked) return showProtectedProfile();
     throw error;
   }
-  settings = createPiSettings(root, changed);
+  settings = createPiSettings(root, changed, {open:url=>shell.openExternal(url)});
   host = new PiHost(root, join(__dirname, 'worker.mjs'), settings, changed, true, catalog);
   host.checkWidget = (html,signal) => testCard(win?.webContents,html,signal);
   captures = new CaptureCache(root, host.catalog.db);
