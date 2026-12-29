@@ -91,6 +91,7 @@ function formInstruction(raw: string, portion?: Datum) {
  * Resolution is read-only; a late result cannot overwrite a later turn. */
 export class DesktopDialogue {
   private turns = new WeakMap<DesktopTurn, Snapshot>();
+  private awaitingDispatch = new Map<string, symbol>();
   private quotes = new Map<string, { route: string; at: number; items: string[] }>();
 
   constructor(private db: DatabaseSync, private now: () => number = Date.now) {
@@ -235,9 +236,16 @@ export class DesktopDialogue {
   }
 
   observe(turn: DesktopTurn, result: unknown) {
+    this.stageObservation(turn, result)?.();
+  }
+
+  /** A visual receipt is not yet authorized for reuse. Manager calls the
+   * publication closure only once its delivery ticket passes the final check. */
+  stageObservation(turn: DesktopTurn, result: unknown): (() => void) | undefined {
     const snapshot = this.turns.get(turn);
     if (!snapshot) return;
-    this.forgetObservation(snapshot.owner);
+    const { owner, route } = snapshot;
+    this.forgetObservation(owner);
     if (!snapshot.observedQuote || !result || typeof result !== 'object' ||
         !('elements' in result) || !Array.isArray(result.elements)) return;
     const lines: unknown[] = [];
@@ -250,10 +258,21 @@ export class DesktopDialogue {
       lines.push(pair ? label + ' ' + value : value || label);
     }
     const items = quoteItems(lines);
-    if (items.length) this.quotes.set(snapshot.owner, { route: snapshot.route, at: this.now(), items });
+    if (!items.length) return;
+    const ticket = Symbol();
+    const at = this.now();
+    this.awaitingDispatch.set(owner, ticket);
+    return () => {
+      if (this.awaitingDispatch.get(owner) !== ticket) return;
+      this.awaitingDispatch.delete(owner);
+      this.quotes.set(owner, { route, at, items });
+    };
   }
 
-  forgetObservation(owner: string) { this.quotes.delete(owner); }
+  forgetObservation(owner: string) {
+    this.awaitingDispatch.delete(owner);
+    this.quotes.delete(owner);
+  }
 
   clear(owner: string) {
     this.forgetObservation(owner);

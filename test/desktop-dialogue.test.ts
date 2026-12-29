@@ -277,3 +277,26 @@ test('preserve original field text, inline quoted items and amount labels', () =
   s.d.observe(s.say('查看报价金额'), { elements: [{ role: 'AXStaticText', label: '租金', value: '310 元' }] });
   assert.deepEqual(s.say('把报价整理成明细').workItems, ['租金 310 元']);
 });
+
+test('only a delivered, current perception receipt can populate a later Work task', () => {
+  const s = setup();
+  const seen = s.say('读一下当前窗口的价目表');
+  const ask = '把报价整理成明细';
+  const stage = (value: string) => s.d.stageObservation(seen, { elements: [{ role: 'AXStaticText', value }] })!;
+  const a = stage('打印 80 元');
+  assert.equal(s.say(ask).workItems, undefined);
+  const b = stage('打印 96 元');
+  a();
+  assert.equal(s.say(ask).workItems, undefined);
+  b();
+  assert.deepEqual(s.say(ask).workItems, ['打印 96 元']);
+  const c = stage('打印 112 元');
+  s.d.forgetObservation('p');
+  c();
+  b();
+  assert.equal(s.say(ask).workItems, undefined);
+  const d = stage('打印 120 元');
+  s.d.clear('p');
+  d();
+  assert.equal(s.say(ask).workItems, undefined);
+});
