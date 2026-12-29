@@ -89,16 +89,20 @@ try {
   await composer().focus();
   await open();
   assert.equal(await options().first().getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('.pg-group').first().innerText(), '最近访问');
+  assert.match(await options().first().innerText(), /果园调研报告/);
+  await shot('01-recent');
+  await search().fill('打开');
+  await tab('命令').click();
+  assert.match(await options().first().innerText(), /打开项目文件夹/);
   await search().press('ArrowDown');
-  assert.match(await options().nth(1).innerText(), /打开项目文件夹/);
   assert.equal(await options().nth(1).getAttribute('aria-selected'), 'true');
-  await shot('01-recommended');
   await search().press('Escape');
   await absent(search());
   await focused(composer());
   assert.equal(await composer().inputValue(), '未发送草稿白鹭');
   await open('Meta+KeyG');
-  assert.equal(await tab('对话').getAttribute('aria-selected'), 'true');
+  assert.equal(await tab('会话').getAttribute('aria-selected'), 'true');
   await search().fill('未发送草稿白鹭');
   await page.locator('.pg-empty').waitFor();
   await search().fill('每周进度');
@@ -136,10 +140,12 @@ try {
   await page.keyboard.press('Meta+BracketRight');
   await select(initial.id);
   await open();
+  await search().fill('资料');
   await tab('项目').click();
   assert.equal(await item('资料').count(), 2);
-  await tab('对话').click();
+  await tab('会话').click();
   await b('筛选').click();
+  await search().fill('');
   const projectToggle = page.getByRole('button', { name: '筛选项目', exact: true });
   const projectPop = page.getByRole('group', { name: '项目筛选面板' });
   const projectOption = (path) => projectPop.locator('.pg-project-option').filter({ hasText: path });
@@ -214,8 +220,8 @@ try {
   await shot('05-settings');
   await page.keyboard.press('Escape');
   await open();
-  await tab('插件 · 技能').click();
   await search().fill('调查提纲');
+  await tab('插件 · 技能').click();
   await item('garden-outline').waitFor();
   await shot('06-plugin');
   await item('garden-outline').click();
@@ -234,8 +240,8 @@ try {
     { path: paths[0], alias },
   );
   await open();
-  await tab('项目').click();
   await search().fill(alias);
+  await tab('项目').click();
   await item(alias).waitFor();
   await search().fill(paths[0]);
   await item(alias).waitFor();
@@ -244,8 +250,8 @@ try {
   await absent(search());
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(640, 520));
   await open();
-  await b('筛选').click();
   await search().fill('龙眼地图');
+  await b('筛选').click();
   await item('果园调研报告').waitFor();
   assert.ok(
     await page
