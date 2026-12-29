@@ -1,6 +1,6 @@
 import type { CompanionView, ScheduleConflict } from '../companion-contract';
 import {
-  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, outgoingReplyEligible,
+  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, outgoingEmail, outgoingReplyEligible,
   type CompanionOutgoingDraft, type CompanionOutgoingReceipt, type SavedOutgoingDraft,
 } from '../companion-outgoing-contract';
 import type { Message } from '../shared';
@@ -50,7 +50,7 @@ export function draftFromReply(user: string, reply: string): CompanionOutgoingDr
   const addresses = user.match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/giu) ?? [];
   const to = addresses.length === 1 && /(?:给|至|收件人|发往|\bto\b)[\s：:]*$/iu.test(user.split(addresses[0])[0])
     ? addresses[0] : '';
-  return { kind: 'mail', to, subject, body };
+  return { kind: 'mail', to: outgoingEmail(to) ?? '', subject, body };
 }
 
 export const localSlot = new Intl.DateTimeFormat('zh-CN', {
@@ -99,14 +99,15 @@ export function outgoingItems(messages?: Message[], view?: CompanionView): Outgo
   return [...outgoingCards(messages, view).values()].map(({ id, at, draft, receipt, saved }) => {
     const title = (draft.kind === 'mail' && draft.subject) || (draft.kind === 'lark' ? '飞书消息' : '邮件草稿');
     const missing = !draft.to.trim() ? draft.kind === 'lark' ? '还需选择收件会话' : '还需填写收件人邮箱'
+      : draft.kind === 'mail' && !outgoingEmail(draft.to.trim()) ? '请检查收件人邮箱'
       : draft.kind === 'mail' && !draft.subject.trim() ? '还需填写主题'
-      : !view?.outgoing?.available.includes(draft.kind) ? '保留本地草稿，发送前请连接对应渠道'
-      : draft.kind === 'lark' && !view.outgoing.larkChats.includes(draft.to) ? '请重新选择收件会话' : '';
+      : draft.kind === 'lark' && !view?.outgoing?.larkChats.includes(draft.to) ? '请重新选择收件会话' : '';
     const status = receipt?.stopped ? '已停止跟进' : receipt?.status === 'accepted' ? '已接收' :
       receipt?.status === 'sending' ? '已提交' : receipt?.status === 'rejected' ? '未发送' :
       receipt ? '待查回执' : missing ? '待补充' : '待确认';
     const summary = receipt ? (receipt.kind === 'mail' ? 'Apple Mail' : '飞书') + ' · ' + status :
-      missing || draft.to + ' · 核对对象和全文后发送';
+      missing || draft.to + (view?.outgoing?.available.includes(draft.kind)
+        ? ' · 核对对象和全文后发送' : ' · 发送前需连接并核对全文');
     return { id, at: receipt?.at ?? saved?.updated ?? at, title, status, summary, pending: status === '待确认' };
   }).sort((a, b) => b.at - a.at);
 }

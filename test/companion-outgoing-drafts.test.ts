@@ -42,7 +42,8 @@ test('only a finished Personal assistant reply can become a draft, no inferred a
   assert.equal(outgoingCards([reply], view()).size, 0);
   assert.equal(outgoingCards([{ ...user, priorWorkspace: true }, reply], view()).size, 0);
   assert.equal(outgoingItems(messages, view({ available: ['mail'] }))[0].pending, true);
-  assert.equal(outgoingItems(messages, view())[0].pending, false);
+  assert.equal(outgoingItems(messages, view())[0].pending, true);
+  assert.match(outgoingItems(messages, view())[0].summary, /需连接/);
   assert.equal(outgoingItems([{ ...user, text: '拟一封邀请函' }, reply], view())[0].status, '待补充');
 });
 
@@ -120,4 +121,19 @@ test('conflicts use one time scale and actual intersection, then retain an unadd
   assert.match(card!.draft.body, /方便改到/);
   assert.equal(outgoingItems([], current)[0].status, '待补充');
   assert.equal(outgoingCards([], view()).size, 0);
+});
+
+test('a missing or invalid address has an inline correction and never counts as a pending approval', () => {
+  const render = (to: string) => {
+    const current = view({ drafts: [{ draft: { ...original, to }, anchor: reply.id, version: 1, updated: 2 }] });
+    const [row] = outgoingItems(messages, current);
+    assert.equal(row.id, reply.id);
+    assert.equal(row.pending, false);
+    assert.equal(row.status, '待补充');
+    return renderToStaticMarkup(createElement(OutgoingContext.Provider, {
+      value: { view: current, run, cards: outgoingCards(messages, current) },
+    }, createElement(OutgoingReply, { id: reply.id })));
+  };
+  assert.match(render(''), /正文已起草并保存.*补充收件人邮箱/);
+  assert.match(render('oops@'), /请填写一个完整的收件人邮箱/);
 });

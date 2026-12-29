@@ -7,6 +7,15 @@ export function outgoingReplyEligible(item: Message) {
     !item.localDeliveryReport && !item.taskOrigin && !item.tool && !item.sources?.length && item.backgroundStart === undefined;
 }
 
+const emailPattern = /^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
+
+export function outgoingEmail(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length > 254 || !emailPattern.test(raw)) return;
+  const at = raw.lastIndexOf('@');
+  if (at > 64) return;
+  return raw.slice(0, at + 1) + raw.slice(at + 1).toLowerCase();
+}
+
 export type CompanionOutgoingKind = 'mail' | 'lark';
 
 export type CompanionOutgoingDraft =

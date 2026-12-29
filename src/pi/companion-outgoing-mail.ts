@@ -1,4 +1,5 @@
-import type { CompanionOutgoingDraft } from './companion-outgoing-contract';
+import { outgoingEmail, type CompanionOutgoingDraft } from './companion-outgoing-contract';
+export { outgoingEmail } from './companion-outgoing-contract';
 import { companionMailPermissionScript } from './companion-sources-mac';
 import { callSourceProcess, sourceRecord } from './companion-sources-process';
 import { mailTarget } from './companion-sources-scope';
@@ -16,15 +17,6 @@ export type OutgoingMailProcess = (request: MailRequest, signal: AbortSignal) =>
 const mailError = 'Apple Mail 未返回可核对结果，请检查已连接的账户。';
 const mailPermission = '当前没有 Apple Mail 自动化权限。请在已授权的客户端中使用。';
 const mailClosed = '请先打开 Apple Mail，再核对这个账户。';
-const emailPattern = /^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
-
-export function outgoingEmail(raw: unknown): string | undefined {
-  if (typeof raw !== 'string' || raw.length > 254 || !emailPattern.test(raw)) return;
-  const at = raw.lastIndexOf('@');
-  if (at > 64) return;
-  return raw.slice(0, at + 1) + raw.slice(at + 1).toLowerCase();
-}
-
 // The only external input is stdin JSON. The operation builds a fresh invisible
 // message, checks the actual outgoing fields, and issues at most one send event.
 export const companionOutgoingMailScript = `(function () {
