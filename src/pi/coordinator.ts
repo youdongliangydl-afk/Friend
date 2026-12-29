@@ -50,7 +50,7 @@ export class Coordinator {
     this.previousAssistantEnabled = this.assistantEnabled;
     this.chats = new ChatSchedules(host, this.schedule, this.recovery);
     host.perceptionDispatch = (owner,request,route,tickets) =>
-      this.manager.mac.perception.checkDispatch(owner, request, route, tickets);
+      this.manager.perceptionDispatch(owner, request, route, tickets);
     host.draftOnly = s => this.manager.localDraft(s);
     host.desktopContext = (s,request) => this.manager.desktopContext(s,request);
     host.extension = {

@@ -540,6 +540,7 @@ export class Manager implements HostExtension {
   // cannot acquire a new desktop lease from its own text.
   private readonly desktopTurns = new Map<string, {
     turn: DesktopTurn; stamp: string; route?: string; perception: number;
+    observation?: { ticket: string; publish: () => void };
   }>();
   private perceptionVersion = 0;
   private readonly quoteGrants = new Map<string, {
@@ -2957,6 +2958,23 @@ export class Manager implements HostExtension {
       classes: ['apps','context'],
       current: () => this.desktopCurrent(s.id, request) === bound,
     };
+  }
+
+  /** A successful native read alone does not authorize a handoff. Publish
+   * only the filtered line items once the matching model ticket clears. */
+  async perceptionDispatch(owner: string, request: string | undefined, route: string, tickets: string[]) {
+    if (!request || owner !== this.id || this.host.currentRequestId(owner) !== request) return false;
+    const binding = this.desktopCurrent(owner, request);
+    if (!binding || binding.route !== route || binding.perception !== this.perceptionVersion) return false;
+    const allowed = await this.mac.perception.checkDispatch(owner, request, route, tickets);
+    if (!allowed || this.host.currentRequestId(owner) !== request ||
+        this.desktopCurrent(owner, request) !== binding || binding.perception !== this.perceptionVersion) return false;
+    const observation = binding.observation;
+    if (observation && tickets.length === 1 && tickets[0] === observation.ticket) {
+      delete binding.observation;
+      observation.publish();
+    }
+    return true;
   }
 
   invalidatePerception(owner: string) {
@@ -5426,7 +5444,14 @@ export class Manager implements HostExtension {
           });
         if (!valid() || signal.aborted)
           throw Error('操作期间授权、请求或模型已变化。结果待核对，不要重复写入。');
-        if (name === 'mac_inspect') this.dialogue.observe(desktop, result);
+        if (name === 'mac_inspect') {
+          const binding = this.desktopTurns.get(request);
+          const publish = this.dialogue.stageObservation(desktop, result);
+          if (result && typeof result === 'object' && 'perceptionTicket' in result) {
+            if (binding && publish && typeof result.perceptionTicket === 'string')
+              binding.observation = {ticket:result.perceptionTicket, publish};
+          } else publish?.();
+        }
         if (name === 'mac_note') this.dialogue.noteResult(desktop, result);
         return { macAction: name, result };
       }

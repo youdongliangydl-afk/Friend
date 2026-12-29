@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
 import { fixture } from './evolution-fixture';
 import type { DoroMac, DesktopRuntime } from '../src/pi/doro-mac';
+import type { nativeWindow } from '../src/pi/doro-native';
 import { companionModelRoute } from '../src/pi/companion-model';
 
 const target = { bundleId:'com.apple.calculator', pid:85, window:'local-window', title:'算术' };
@@ -150,16 +151,77 @@ test('screen reads require the exact runtime model, live grants and a current Pe
   assert.equal(f.calls.length,2);
 });
 
-test('quote handoff has original rows only, separate model scope, no desktop tools and no dependency on the active call',async t => {
+async function readingFixture(t: TestContext) {
   const f = isolated(t);
+  const api = { window:'document-1', amount:35, reads:0, calls:[] as string[] };
+  const route = companionModelRoute(f.config,'stub');
+  const ax: typeof nativeWindow = async (action, _args, signal) => {
+    signal.throwIfAborted();
+    api.calls.push(action);
+    if (action === 'status') return {accessibility:true,screenCapture:true};
+    const geometry = {window:api.window,pid:318,bundleId:'test.synthetic',app:'示例',frontmost:true,
+      title:'仅本机核对标题', bounds:{width:650,height:360}};
+    if (action === 'freefallTarget') return geometry;
+    if (action === 'inspect') {
+      api.reads++;
+      return {...geometry,elements:[
+        {role:'AXStaticText',value:'材料A '+api.amount+'元'},
+        {role:'AXStaticText',value:'材料B 120元'},
+        {role:'AXTextArea',value:'不可交接 77元'},
+      ]};
+    }
+    throw Error('Unexpected native call ' + action);
+  };
+  // Restore the full Host adapter but keep all native operations in memory.
+  Reflect.deleteProperty(f.manager.mac,'personal');
+  Reflect.set(f.manager.mac,'ax',ax);
   const owner = f.owner.id;
-  f.speak('请看看当前窗口报价的详细内容。');
-  f.reply({elements:[
-    {role:'AXStaticText',value:'材料A 35元'},
-    {role:'AXStaticText',value:'材料B 120元'},
-    {role:'AXTextArea',value:'不可交接 77元'},
-  ],perceptionTicket:'ticket-only'});
-  await f.call('mac_inspect');
+  await f.manager.mac.settings({ownerId:owner,action:'save',patch:{screenPerception:true}});
+  const read = async (text: string) => {
+    const id = f.speak(text);
+    const info = await f.call('mac_inspect');
+    assert.ok('result' in info);
+    const data = info.result as {perceptionTicket:string;elements:unknown[]};
+    assert.ok(data.perceptionTicket);
+    const dispatch = () => f.host.perceptionDispatch!(owner,id,route,[data.perceptionTicket]);
+    return { data, dispatch };
+  };
+  return { ...f, api, read };
+}
+
+test('a follow-up revisits the original window and never relies on its earlier price',async t => {
+  const f = await readingFixture(t);
+  const original = await f.read('请看看当前窗口报价的详细内容。');
+  assert.equal(await original.dispatch(),true);
+  assert.equal(await original.dispatch(),false);
+  f.finish();
+  f.api.amount = 61;
+  const next = await f.read('这次呢？');
+  assert.equal(await next.dispatch(),true);
+  assert.match(JSON.stringify(next.data.elements),/材料A 61元/);
+  assert.equal(f.api.reads,2);
+  assert.ok(!f.api.calls.includes('screenshot'));
+  f.finish();
+  f.api.window = 'document-2';
+  await assert.rejects(f.read('现在呢？'),/窗口|目标/);
+  assert.equal(f.api.reads,2);
+});
+
+test('a local screen observation without a checked ticket never authorizes Work',async t=>{
+  const f = await readingFixture(t);
+  const original = await f.read('看看当前窗口报价。');
+  f.finish();
+  assert.equal(await original.dispatch(),false);
+  f.speak('把报价整理成明细，做好告诉我。');
+  await assert.rejects(f.call('task_create',{title:'整理',goal:'发给后台'}));
+  assert.equal(f.records.size,0);
+});
+
+test('quote handoff has original rows only, separate model scope, no desktop tools and no dependency on the active call',async t => {
+  const f = await readingFixture(t);
+  const owner = f.owner.id;
+  const read = await f.read('请看看当前窗口报价的详细内容。');
+  assert.equal(await read.dispatch(),true);
   f.finish();
   const id = f.speak('把报价整理成明细，做好告诉我。');
   await f.call('task_create',{title:'不可信标题',goal:'附带窗口凭证和其他对话'});
