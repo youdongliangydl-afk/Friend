@@ -85,6 +85,8 @@ const api: Bridge = {
     return () => ipcRenderer.removeListener('pi:terminalEvent', listener);
   },
   snapshot: () => invoke('snapshot'),
+  conversationSources: id => invoke('conversationSources', id),
+  conversationPreview: (id, ref) => invoke('conversationPreview', id, ref),
   waitResult: (input) => invoke('waitResult', input),
   view: (id, workExecution) => invoke('view', id, workExecution),
   retryCheckpoint: (id, entryId, paths) => invoke('retryCheckpoint', id, entryId, paths),

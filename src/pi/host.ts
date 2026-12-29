@@ -310,6 +310,8 @@ export class PiHost {
   // Desktop rechecks native selections after bounded extraction, before retaining any bytes.
   selectionCurrent?: (sid: string, path: string) => boolean;
   companionAllows?: (session: StoredSession, profileId: string | undefined, classes: DataClass[]) => boolean;
+  conversationContext?: (id: string, refs: import('./conversation-reference').ConversationRef[]) =>
+    { text: string; current: () => boolean };
   transientContext?: (session: StoredSession, requestId: string) => string | CompanionContext | undefined;
   private readonly live = new Map<string, Runner>();
   private readonly panelOnlyQuestions = new WeakSet<Pending>();
@@ -1475,6 +1477,8 @@ export class PiHost {
     if (cmd.type === 'send' && cmd.internal && cmd.recoveryReview)
       this.extension.reviewDispatch?.(s.id, cmd.id);
     if (cmd.type === 'send') {
+      if (cmd.recheckContext && r.companionContextChecks?.get(cmd.id)?.() !== true)
+        throw Error(companionContextChanged);
       if (route && !cmd.internal) {
         const context = this.transientContext?.(s, cmd.id);
         const transient: CompanionContext | undefined = typeof context === 'string'
@@ -1490,8 +1494,8 @@ export class PiHost {
           if (!transient.current()) throw Error(companionContextChanged);
           (r.companionContextChecks ??= new Map()).set(cmd.id, transient.current);
         }
-        cmd = { ...cmd, recall: memory || undefined, transientContext: transient?.text, companionData: classes,
-          recheckContext: transient?.current ? true : undefined };
+        cmd = { ...cmd, recall: memory || undefined, transientContext: transient?.text ?? cmd.transientContext,
+          companionData: classes, recheckContext: transient?.current ? true : cmd.recheckContext };
       }
       cmd = { ...cmd, ...this.catalog.inputs.dispatch(s, cmd.id, r.inputWorkspace) };
       try { this.bindReviewUsage(s, cmd.id); } catch { /* Telemetry cannot block dispatch. */ }
@@ -1686,10 +1690,14 @@ export class PiHost {
       case 'modelDispatch': {
         let error: string | undefined;
         try {
-          if (!r.companionRoutes || !r.ready || !this.companionControlled(s) || r.stopping || r.invalidated ||
-              r.switching || s.profileId !== r.companionProfileId ||
-              r.companionRoutes.get(e.profileId) !== e.route) throw Error(companionRouteChanged);
-          this.assertCompanionModel(s, e.profileId, companionData(['chat'], e.classes), e.route);
+          if (!r.ready || r.stopping || r.invalidated || r.switching) throw Error(companionRouteChanged);
+          if (r.companionRoutes) {
+            if (!this.companionControlled(s) || s.profileId !== r.companionProfileId ||
+                r.companionRoutes.get(e.profileId) !== e.route) throw Error(companionRouteChanged);
+            this.assertCompanionModel(s, e.profileId, companionData(['chat'], e.classes), e.route);
+          } else if (!e.contextRequestId || this.companionControlled(s) || s.profileId !== e.profileId ||
+              companionModelRoute(this.config.model(e.profileId), e.profileId) !== e.route)
+            throw Error(companionRouteChanged);
           if (e.contextRequestId && r.companionContextChecks?.get(e.contextRequestId)?.() !== true)
             throw Error(companionContextChanged);
         } catch (reason) { error = textError(reason); }
@@ -2363,8 +2371,11 @@ export class PiHost {
       throw Error('只能为普通 Work 会话的一轮纯文字输入开启只读汇总。');
     const rearm = internal && recoveryReview && this.extension.rearmReview?.(s.id, id) === true;
     if (this.catalog.has(id, s.id) && !rearm) return id;
+    const reference = input.conversationRefs && this.conversationContext?.(s.id, input.conversationRefs);
+    if (input.conversationRefs && (!reference || internal || input.waitSummary || input.materialToken || input.companionRef))
+      throw Error(companionContextChanged);
     const companionClasses = this.companionControlled(s) ? companionData(
-      ['chat'], dataClasses,
+      ['chat'], dataClasses, reference ? ['apps'] : undefined,
       taskReference || ['folder', 'calendar', 'feishu', 'wechat'].includes(taskOrigin ?? '') ? ['apps'] : undefined,
     ) : undefined;
     if (companionClasses) this.assertCompanionModel(s, s.profileId, companionClasses);
@@ -2452,6 +2463,8 @@ export class PiHost {
       prepared,
       rearm,
       input.waitSummary,
+      undefined,
+      reference,
     );
   }
 
@@ -2554,6 +2567,7 @@ export class PiHost {
     rearm = false,
     waitSummary?: true,
     claimWait?: () => void,
+    reference?: { text: string; current: () => boolean },
   ) {
     const { id, mode } = input;
     if (this.extension.matterExecutionAllowed?.(s) === false)
@@ -2597,7 +2611,9 @@ export class PiHost {
       if (nextGoal) s.goal = nextGoal;
       this.catalog.admit(
         s,
-        { id, text, attachments, mode, status: 'queued', ...(input.replyTo && { replyTo: materials?.replyTo ?? input.replyTo }) },
+        { id, text, attachments, mode, status: 'queued',
+          ...(reference && { conversationReference: true as const }),
+          ...(input.replyTo && { replyTo: materials?.replyTo ?? input.replyTo }) },
         internal,
         input.childReport || input.personalTurn === 'coordination',
         materials,
@@ -2645,8 +2661,10 @@ export class PiHost {
       // Queue the new input before releasing any waiting tool. The worker preserves Pi's queue order.
       if (!internal && input.personalTurn === 'user') (r.pendingPersonalInputs ??= new Set()).add(id);
       if (input.taskOrigin === 'scheduled') this.extension.armScheduled?.(s.id, id);
+      if (reference) (r.companionContextChecks ??= new Map()).set(id, reference.current);
       this.post(s, r, {
         ...input,
+        ...(reference && { transientContext: reference.text, recheckContext: true as const }),
         ...(internal && { internal: true as const }),
         noTerminal,
         revision: r.revision,
@@ -4021,7 +4039,8 @@ export class PiHost {
     if (item.status !== 'queued') throw Error('消息状态待核实，无法修改');
     if (revision !== undefined && revision !== (item.revision ?? 0)) throw Error('排队消息版本已变化，请刷新后核对。');
     if (this.catalog.internal(requestId, id)) throw Error('内部消息不可修改');
-    if (item.attachments.length || item.replyTo) throw Error('仅可修改纯文字消息');
+    if (item.attachments.length || item.replyTo || (item.conversationReference && op !== 'remove'))
+      throw Error('仅可修改纯文字消息');
     if ((op === 'edit' && value === item.text) || (op === 'steer' && item.mode === 'steer')) return;
     const converting = op === 'steer' && item.mode === 'followUp';
     const steerRevision = converting ? r.revision + 1 : undefined;

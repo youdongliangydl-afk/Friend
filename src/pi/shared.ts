@@ -272,6 +272,8 @@ export interface DraftSnapshot {
   missing: number;
 }
 export interface QueueItem {
+  /** Content is transient and will need a fresh selection if this message is taken back. */
+  conversationReference?: true;
   companionRef?: import('./companion-contract').CompanionRef;
   /** A revision-bound worker rejection. A crash or missing receipt alone never sets this. */
   unconsumed?: true;
@@ -627,6 +629,7 @@ export type Action =
   | {
       type: 'send';
       materialToken?: string;
+      conversationRefs?: import('./conversation-reference').ConversationRef[];
       companionRef?: import('./companion-contract').CompanionRef;
       waitSummary?: true;
       id: string;
@@ -870,6 +873,9 @@ export interface Bridge {
   terminalEvent(cb: (id: string, kind: 'data' | 'exit', data: string) => void): () => void;
   snapshot(): Promise<Snapshot>;
   retryCheckpoint(id:string, entryId:string, paths:string[]):Promise<string>;
+  conversationSources(target: string): Promise<import('./conversation-reference').ConversationSource[]>;
+  conversationPreview(target: string, ref: import('./conversation-reference').ConversationRef):
+    Promise<import('./conversation-reference').ConversationLine[]>;
   view(id: string, workExecution?: import('./personal-board-contract').WorkExecutionLink): Promise<View>;
   trajectory(id: string): Promise<TraceRow[]>;
   /** Warm code for an existing session. Only the session id crosses the bridge. */

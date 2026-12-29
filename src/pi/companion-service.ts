@@ -165,6 +165,14 @@ export class CompanionService {
     return !!owner&&this.current(owner)&&!s.archived&&!s.privateAssignmentHistory&&
       !(s.kind==='assistant'&&s.id!==owner)&&permits(this.policy.get(owner),modelIdentity(this.host,profileId),classes);
   };
+  workReferenceScope(s:Session) {
+    if (s.kind !== 'assistant' || this.deleting || this.dep.locked() || !this.current(s.id) ||
+        !this.allows(s, s.profileId, ['chat', 'apps'])) return;
+    const grant = this.policy.get(s.id).grants.work;
+    const binding = this.events.binding(s.id, 'work');
+    if (!binding || !this.validSource(s.id, 'work', grant.scope, binding)) return;
+    return { workspace: grant.scope, revision: this.policy.revision(s.id) };
+  }
   transient=(s:Session,request:string)=>{
     const pending=this.contexts.get(request);
     if(!pending||pending.owner!==s.id)return;

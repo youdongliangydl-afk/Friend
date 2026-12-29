@@ -57,6 +57,8 @@ import { LocalDeskService } from './local-desk-service';
 import { LocalReviewStore } from './local-review-store';
 import { localDeliveryActivity } from './mac-delivery';
 import { PersonalBoardService } from './personal-board-service';
+import { ConversationSources } from './conversation-sources';
+import { requireReferenceQuestion } from './conversation-reference';
 import { AssistantWorkAccess, assertAssignmentRead, ordinarySearchAllowed } from './assistant-work-access';
 import { PersonalDecisionService } from './personal-decision-service';
 import { ProjectFollowupService, type FollowupDecision } from './project-followup-service';
@@ -815,6 +817,15 @@ async function act(
       }
       if (a.attachments?.some((p) => isAbsolute(p) && !host.selectionCurrent?.(owner,p)))
         throw Error('附件已变化或找不到，请重新选择。');
+      if (a.conversationRefs !== undefined) {
+        const target = host.catalog.get(owner);
+        if (!a.requestId || !Array.isArray(a.conversationRefs) || !a.conversationRefs.length ||
+            a.companionRef || a.materialToken !== undefined || a.taskId || a.matterId || a.supply ||
+            a.fileRef || a.workExecution || a.waitSummary || a.deliveryEdit || target.taskId ||
+            (target.kind === 'assistant' ? owner !== liveOwner() || !a.personalChat : target.kind !== 'chat'))
+          throw Error('请在普通 Work 会话或 Personal 主对话中单独引用会话。');
+        requireReferenceQuestion(a.text);
+      }
       if(a.materialToken!==undefined && (owner!==liveOwner() || a.personalChat!==true || !a.requestId ||
           typeof a.materialToken!=='string'||!a.materialToken||a.companionRef||a.replyTo||a.taskId||a.matterId||
           a.supply||a.fileRef||a.attachments?.length||a.workExecution||a.waitSummary))
@@ -824,7 +835,7 @@ async function act(
         const requestId=a.requestId??randomUUID();
         const input = {...a,requestId};
         companion.send(owner,requestId,a.text,()=>coordinator.manager.input(input),{
-          ref:a.companionRef,materialToken:a.materialToken,allowPreference:!!a.personalChat&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
+          ref:a.companionRef,materialToken:a.materialToken,allowPreference:!!a.personalChat&&!a.conversationRefs&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
         });
       } else coordinator.manager.input(a);
       suggestions.clear(owner);
@@ -1634,6 +1645,17 @@ function register() {
     host.restoreDraft(draftSession(id,link),request));
   on('saveDraft', (id: string, input: import('./shared').DraftSave, link?: unknown) =>
     host.saveDraft(draftSession(id,link),input));
+  const references = new ConversationSources(host, {
+    personal: target => companion.workReferenceScope(target),
+    visible: id => {
+      try { return !coordinator.agents.childIds().has(id) && userSession(id, 'search') === id; }
+      catch { return false; }
+    },
+  });
+  host.conversationContext = (id, refs) => references.resolve(id, refs);
+  on('conversationSources', (id: string) => references.list(userSession(id)));
+  on('conversationPreview', (id: string, ref: import('./conversation-reference').ConversationRef) =>
+    references.preview(userSession(id), ref));
   on('view', (id: string, workExecution?: unknown) => {
     if (workExecution !== undefined) personalBoard.assertWorkExecution(id, workExecution);
     const raw = host.view(userSession(id));
