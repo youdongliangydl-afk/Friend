@@ -275,7 +275,7 @@ export async function connectSession(
   compression?: OpenAIConfig,
   sandboxEnabled?: boolean,
   captureQuota?: (at: number | undefined) => void,
-  earlyAutoCompaction = false,
+  compactionThreshold: Init['compactionThreshold'] = 'auto',
   projectInstructions = true,
   ptcRecovery = false,
   usage?: ProviderUsage,
@@ -297,7 +297,7 @@ export async function connectSession(
       retry: { enabled: true, maxRetries: 2, baseDelayMs: 800, provider: { maxRetries: 0 } },
       compaction: {
         enabled: true,
-        ...compactionTiming(contextWindow, maxTokens, earlyAutoCompaction),
+        ...compactionTiming(contextWindow, maxTokens, compactionThreshold),
       },
     },
     { projectTrusted: false },

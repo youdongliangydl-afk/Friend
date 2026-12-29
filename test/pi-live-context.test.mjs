@@ -82,7 +82,7 @@ async function fixture(t) {
         model: 'fixture', apiKey: 'fixture-key', contextWindow: 16384, maxOutputTokens: 1024,
         baseUrl: `http://127.0.0.1:${server.address().port}/v1/chat/completions`,
       },
-      earlyAutoCompaction: true,
+      compactionThreshold: 75,
       ...options,
     });
     async function wait(predicate, after = 0) {

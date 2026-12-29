@@ -1265,7 +1265,7 @@ export class PiHost {
       },
       compression: companionRoute && compression
         ? { ...compression, modelProfileId: compression.modelProfileId ?? compressionId } : compression,
-      earlyAutoCompaction: prefs.earlyAutoCompaction,
+      compactionThreshold: prefs.compactionThreshold,
       agentMode: mode,
       allowTaskBatch: taskBatch,
       handoffPermissions,
@@ -3912,7 +3912,7 @@ export class PiHost {
               type: 'model',
               id: token,
               config: { ...config, modelProfileId: config.modelProfileId ?? p.id },
-              earlyAutoCompaction: desktopPrefs(this.config.get()).earlyAutoCompaction,
+              compactionThreshold: desktopPrefs(this.config.get()).compactionThreshold,
             });
           } catch (error) {
             clearTimeout(timer);

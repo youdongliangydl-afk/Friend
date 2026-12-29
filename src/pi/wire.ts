@@ -1,6 +1,7 @@
 import type { ProjectExecution, ProjectPublication } from '../tools/project-integration';
 import type { InstalledSkill } from '../core/skills';
 import type { McpServerConfig } from '../mcp/types';
+import type { CompactionThreshold } from './compaction-timing';
 import type { OpenAIConfig } from './model-config';
 import type { WebSettings } from '../web/types';
 import type { DataClass } from './companion-contract';
@@ -54,8 +55,7 @@ export type ToWorker =
       /** Optional dedicated academic retrieval tool. Defaults to enabled for existing sessions. */
       academicSearch?: boolean;
       compression?: OpenAIConfig;
-      /** Start auto-compaction around 75% of the context window instead of the default threshold. */
-      earlyAutoCompaction?: boolean;
+      compactionThreshold?: CompactionThreshold;
       web: WebSettings;
       kind: 'chat' | 'assistant' | 'task';
       system?: string;
@@ -107,7 +107,7 @@ export type ToWorker =
       recall?: string;
       revision?: number;
     }
-  | { type: 'model'; id: string; config: OpenAIConfig; earlyAutoCompaction?: boolean }
+  | { type: 'model'; id: string; config: OpenAIConfig; compactionThreshold?: CompactionThreshold }
   | { type: 'quotaResume'; workVoiceRequestId?: string; entryId: string; context?: string; noTerminal?: boolean; revision: number }
   | { type: 'advisorOff' }
   | { type: 'suggestTitle'; text: string }

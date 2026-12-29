@@ -1110,6 +1110,8 @@ async function act(
         a.type !== 'settings' ||
         a.patch.personalization !== undefined ||
         'compressionProfileId' in desktop ||
+        'compactionThreshold' in desktop ||
+        'earlyAutoCompaction' in desktop ||
         'teamEnabled' in desktop ||
         'childDepth' in desktop ||
         'generativeUI' in desktop;

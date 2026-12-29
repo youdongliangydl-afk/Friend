@@ -185,7 +185,7 @@ async function fixture(t: TestContext) {
     primary = config,
     selected?: OpenAIConfig,
     extensions: ExtensionFactory[] = [],
-    earlyAutoCompaction = false,
+    compactionThreshold: number | 'auto' = 'auto',
   ) {
     const session = await connectSession(
       manager,
@@ -196,7 +196,7 @@ async function fixture(t: TestContext) {
       selected,
       undefined,
       undefined,
-      earlyAutoCompaction,
+      compactionThreshold,
     );
     sessions.add(session);
     return session;
@@ -388,10 +388,10 @@ test('early auto-compaction triggers at the 6144-token threshold and the session
       reasons.push(event.reason);
     });
   };
-  const session = await f.connect(f.config, f.compression, [observe], true);
+  const session = await f.connect(f.config, f.compression, [observe], 75);
   assert.deepEqual(session.settingsManager.getCompactionSettings(session.model), {
     enabled: true,
-    reserveTokens: 2048,
+    reserveTokens: 2049,
     keepRecentTokens: 1228,
   });
   await session.prompt(oldPrompt);
@@ -421,7 +421,7 @@ test('early auto-compaction does not trigger at 6000 tokens and triggers when us
       reasons.push(event.reason);
     });
   };
-  const session = await f.connect(f.config, f.compression, [observe], true);
+  const session = await f.connect(f.config, f.compression, [observe], 75);
   await session.prompt(oldPrompt);
   f.setInput(6000);
   await session.prompt(recentPrompt);
@@ -557,4 +557,19 @@ test('cancelling the selected model compaction leaves the original transcript an
     ['/compact/v1/chat/completions'],
   );
   assert.equal(session.model?.id, f.config.model);
+});
+
+test('custom 69% triggers on the first whole token at the requested percentage of the main window', async (t) => {
+  const f = await fixture(t);
+  const session = await f.connect(f.config, f.compression, [], 69);
+  const limit = Math.ceil(f.config.contextWindow! * 0.69);
+  await session.prompt(oldPrompt);
+  // The fixture adds five completion tokens to the reported input usage.
+  f.setInput(limit - 6);
+  await session.prompt(recentPrompt);
+  assert.equal(f.requests.filter(r => r.summary).length, 0);
+  f.setInput(limit - 5);
+  await session.prompt('cross the exact custom threshold');
+  assert.equal(latestCompaction(f.manager).summary, 'selected summary proof');
+  assert.equal(f.requests.filter(r => r.summary).length, 1);
 });
