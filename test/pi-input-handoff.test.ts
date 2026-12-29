@@ -293,11 +293,15 @@ test('A02 a preflight cancellation persists as cancellation and never enters ano
   await f.restartTwice();
   assert.ok(f.host.view(f.id).messages.some((m) => m.text === 'CANCEL_DURING_COMPACTION'));
   f.send('fresh', 'new question');
-  const next = await f.request(4);
+  let next = await f.request(4);
   if (next.includes('You are a context summarization assistant')) {
     f.answer('summary');
-    await f.request(5);
+    next = await f.request(5);
   }
+  const fresh = JSON.parse(next);
+  assert.match(JSON.stringify(fresh.messages), /new question/);
+  assert.ok(fresh.max_tokens > 1, 'the original user message and the tool list must leave reply space');
+  assert.ok(fresh.tools.some((tool: { function: { name: string } }) => tool.function.name === 'show_ui'));
   f.answer('new answer');
   await waitFor(() => f.session().status === 'idle', 'new response');
   assert.doesNotMatch(f.requests.join(''), /CANCEL_DURING_COMPACTION/);
