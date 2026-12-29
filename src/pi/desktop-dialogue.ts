@@ -35,7 +35,16 @@ const numberFormat = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 
 const group = /(?:小组|组|队|份|个人|人|家|桌|部门|户|班|方|批)/gu;
 const summary = (d: Datum) => ({ label: d.label, value: d.value, unit: d.unit, source: '计算器显示区已核对',
   ...(d.expression && { expression: d.expression }), at: d.at });
-const singleDigit = /^(?:请|帮我|麻烦)?(?:再|接着|继续|然后)(?:在(?:这个|同一个|刚才的)?计算器(?:里|中)?)?(?:点击|按下|点按|点一下|点|按)(?:数字|按钮|按键)?([0-9零〇一二两三四五六七八九])(?:键|按钮)?[。!.]?$/u;
+// The continuation word may precede or follow the app name. Naming the
+// calculator without a continuation starts a fresh task, even in the same window.
+function nextDigit(input: string, target?: Window, previous?: Datum) {
+  if (target?.bundleId !== 'com.apple.calculator' || !previous || previous.expression) return;
+  const match = /^(?:请|帮我|麻烦)?(再|接着|继续|然后)?(?:在(?:这个|同一个|刚才的)?计算器(?:里|中)?,?)?(再|接着|继续|然后)?(?:点击|按下|点按|点一下|点|按)(?:数字|按钮|按键)?([0-9零〇一二两三四五六七八九])(?:键|按钮)?[。!.]?$/u.exec(input.replace(/\s+/gu, ''));
+  if (!match) return;
+  const [, before, after, digit] = match;
+  if (!!before !== !!after) return digit;
+}
+
 const numberOnly = /^[零〇一二两三四五六七八九十百千\d]+(?:小组|组|队|份|个人|人|桌|部门|户|班|方|批)[。!?.]?$/u;
 
 // Resolve only an unambiguous continuation. A quote, a hypothetical, a
@@ -162,17 +171,17 @@ export class DesktopDialogue {
         turn.text = '';
         context.form = '请先核对目标应用、金额的单位和原始分摊结果、字段名与备注原文，缺少的内容请本人补充。本轮没有填写或提交。';
       }
-      const click = singleDigit.exec(input.replace(/\s+/gu, ''));
+      const click = nextDigit(input, target, previous);
       const calc = total && continuation(input, total);
       if (target && previous && (click || calc)) {
         const app = target.bundleId === 'com.apple.calculator' ? '计算器' : target.bundleId;
         turn.followup = true;
         if (click || calc?.split) turn.taskId = previous.taskId;
-        turn.text = '在' + app + (click ? '点击数字' + click[1] : '计算 ' + expression(calc!));
+        turn.text = '在' + app + (click ? '点击数字' + click : '计算 ' + expression(calc!));
         turn.expectedTarget = { ...target, display: String(previous.value) };
         snapshot.calculation = calc;
         context.calculator = { goal: turn.text, expectedDisplay: previous.value,
-          check: '须核对原窗口和当前显示数值。用原总额重新分摊。结果按同窗回读，变化则停下核对。' };
+          check: '须核对原窗口和当前显示数值。分摊时用原总额。结果按同窗回读，变化则停下核对。' };
       } else {
         snapshot.calculation = desktopCalculation(input);
       }
