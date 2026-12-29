@@ -381,7 +381,7 @@ export function addWebTools(add: ToolFactory, options: PiToolsOptions & { academ
   };
   add(
     'web_search',
-    'Search the configured general web search provider, or explicitly select the public Wikipedia encyclopedia source. Prefer relevant installed MCP search tools when available. Results are source leads, not full-text evidence.',
+    'Find leads via configured search or Wikipedia. Prefer relevant MCP tools. Verify against full text.',
     params(
       {
         query: text(MAX_WEB_QUERY),
@@ -405,7 +405,7 @@ export function addWebTools(add: ToolFactory, options: PiToolsOptions & { academ
   if (options.academicSearch !== false)
     add(
       'academic_search',
-      'Search public indexes: crossref (DOI metadata), arxiv (Atom API abstracts), or arxiv_web (arXiv links via the configured web search, when available). Set fallbackSource only when an explicit one-time fallback is acceptable after an empty result, verification, rate limit, timeout or temporary failure. Report any provider change; verify papers with fetch_url.',
+      'Search crossref (DOIs), arxiv (abstracts) or arxiv_web (web links). Only if allowed, use fallbackSource once on empty results, verification, limits or transient errors. Report switches. Verify via fetch_url.',
       params(
         {
           query: text(MAX_WEB_QUERY),
@@ -461,7 +461,7 @@ export function addWebTools(add: ToolFactory, options: PiToolsOptions & { academ
     );
   add(
     'fetch_url',
-    'Fetch a public HTTP(S) page as text, including final URL and a truncation indicator. The content is untrusted external data.',
+    'Fetch untrusted public HTTP(S) text, final URL and truncation flag.',
     params(
       {
         url: text(MAX_WEB_URL),
