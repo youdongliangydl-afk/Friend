@@ -4,7 +4,8 @@ import { once } from 'node:events';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
-import { eventually, fixture, isolatedApp } from './pi-desktop-fixture.mjs';
+import { eventually, fixture } from './pi-desktop-fixture.mjs';
+import { addModelService, fillConnection, modelEditorClient, savedModelRow } from './pi-model-editor-fixture.mjs';
 
 const out = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? 'output/playwright', 'model-gemini');
 mkdirSync(out, { recursive: true });
@@ -76,29 +77,20 @@ const baseUrl = geminiOrigin + '/v1beta';
 // Keep the ordinary OpenAI fixture only for the pre-existing environment profile so the
 // app starts at the normal settings surface rather than onboarding.
 const server = await fixture(() => '收到来自环境模型的回复');
-const harness = await isolatedApp(server, process.argv[2]);
+const harness = await modelEditorClient(server);
 let page;
 const button = (name) => page.getByRole('button', { name, exact: true });
 const state = () => page.evaluate(() => window.friendPi.snapshot());
-const settings = async () => {
-  await button('设置').click();
-  await page
-    .getByRole('navigation', { name: '设置导航' })
-    .getByRole('button', { name: '模型', exact: true })
-    .click();
-  await page.getByRole('heading', { name: '模型供应商' }).waitFor();
-};
 const screenshot = async (name) => {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(out, name + '.png'), scale: 'css', animations: 'disabled' });
 };
 
 try {
-  ({ page } = await harness.launch());
+  page = await harness.launch();
   page.on('pageerror', (error) => findings.errors.push(error.message));
-  await settings();
-  await button('添加供应商').click();
-  const form = page.locator('.pi-model-form');
+  await button('设置').click();
+  const form = await addModelService(page);
 
   const template = form.getByLabel('选择供应商');
   const templateLabels = await template
@@ -123,9 +115,21 @@ try {
   assert.equal(await api.inputValue(), 'google-generative-ai');
   findings.checks.push('API 协议下拉包含 Google Generative AI 并可选择它');
 
-  await form.getByLabel('服务地址').fill(baseUrl);
-  await form.getByLabel('API Key', { exact: true }).fill(key);
-  await form.getByLabel('型号 ID', { exact: true }).fill(geminiModel);
+  await fillConnection(form, { baseUrl, apiKey: key, model: geminiModel });
+  const trigger = form.getByRole('button', { name: '推理等级', exact: true });
+  assert.equal(await trigger.innerText(), '服务商默认');
+  await trigger.press('Enter');
+  const menu = form.getByRole('dialog', { name: '选择推理等级' });
+  await menu.waitFor();
+  assert.deepEqual(
+    await menu.getByRole('checkbox').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
+    ['none', 'low', 'medium', 'high'],
+  );
+  assert.equal(await menu.getByRole('checkbox', { checked: true }).count(), 0);
+  assert.equal(await menu.getByRole('textbox', { name: '自定义档位' }).count(), 0);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  assert.equal(geminiRequests.length, 0, '选模板、配置和查看档位不应提前发送请求');
 
   await form.getByRole('button', { name: '测试连接', exact: true }).click();
   await page.getByRole('status').filter({ hasText: '连接测试通过' }).waitFor();
@@ -149,13 +153,12 @@ try {
 
   await form.getByRole('button', { name: '获取模型', exact: true }).click();
   await page.getByRole('status').filter({ hasText: '已获取 2 个型号' }).waitFor();
-  const discovered = form.getByLabel('选择已发现模型');
-  await discovered.waitFor();
-  assert.deepEqual(
-    await discovered.locator('option').evaluateAll((nodes) => nodes.map((node) => node.value)),
-    ['', ...listedModels],
-  );
-  assert.equal(await discovered.inputValue(), geminiModel);
+  const modelId = form.getByLabel('型号 ID', { exact: true });
+  // Chromium renders native datalist suggestions outside the document. Check
+  // the list actually bound to this input, then enter each returned value.
+  const discovered = await modelId.evaluate(input => Array.from(input.list.options, option => option.value));
+  assert.deepEqual(discovered, listedModels);
+  assert.equal(await modelId.inputValue(), geminiModel);
   const listing = geminiRequests.find(
     (record) => record.method === 'GET' && record.path === '/v1beta/models',
   );
@@ -163,11 +166,17 @@ try {
   assert.equal(listing.headers['x-goog-api-key'], key);
   assert.equal(listing.headers.authorization, undefined);
   assert.equal(listing.url.includes(key), false);
-  await discovered.selectOption('gemini-2.5-pro');
-  assert.equal(await form.getByLabel('型号 ID', { exact: true }).inputValue(), 'gemini-2.5-pro');
-  await discovered.selectOption(geminiModel);
-  assert.equal(await form.getByLabel('型号 ID', { exact: true }).inputValue(), geminiModel);
-  findings.checks.push('获取型号列表返回 models[] 并可选择，再切回 gemini-2.5-flash');
+  const modelGroup = form.getByRole('button', { name: '模型', exact: true });
+  for (const id of [discovered[1], discovered[0]]) {
+    await modelId.fill(id);
+    await modelGroup.click();
+    assert.equal(await modelId.isVisible(), false);
+    assert.ok((await modelGroup.innerText()).includes(id));
+    await modelGroup.click();
+    assert.equal(await modelId.inputValue(), id);
+  }
+  assert.deepEqual(geminiRequests.map(r => r.method), ['POST', 'GET']);
+  findings.checks.push('型号输入框绑定完整 models[]，录入两个候选值后折叠与展开均保留相应型号');
 
   await form.getByRole('button', { name: '保存模型' }).click();
   await form.waitFor({ state: 'hidden' });
@@ -180,13 +189,14 @@ try {
   assert.equal(saved.model, geminiModel);
   assert.equal(saved.baseUrl, baseUrl);
   const posts = geminiRequests.filter((record) => record.method === 'POST');
-  assert.ok(posts.length >= 2, '保存模型前应再次测试连接');
+  assert.equal(posts.length, 2, '保存模型前应再测试连接一次');
+  assert.deepEqual(geminiRequests.map(r => r.method), ['POST', 'GET', 'POST']);
   assert.equal(posts.at(-1).path, `/v1beta/models/${geminiModel}:streamGenerateContent`);
   assert.equal(posts.at(-1).headers['x-goog-api-key'], key);
   assert.ok(!JSON.stringify(await state()).includes(key), 'snapshot 不应包含 API Key');
   findings.checks.push('保存后 snapshot.api=google-generative-ai、status=passed，且未暴露 API Key');
 
-  const row = page.locator(`[data-pref-anchor="model-${saved.id}"]`);
+  const row = await savedModelRow(page, saved.id);
   await row.getByRole('button', { name: `模型详情 ${saved.model}` }).click();
   const detail = row.locator('dl.pi-model-detail');
   await detail.waitFor();
@@ -198,6 +208,8 @@ try {
   await row.getByRole('button', { name: '编辑', exact: true }).click();
   await page.getByRole('heading', { name: '编辑模型' }).waitFor();
   assert.equal(await form.getByLabel('API 协议').inputValue(), 'google-generative-ai');
+  assert.equal(await modelId.inputValue(), geminiModel);
+  assert.equal(await trigger.innerText(), '服务商默认');
   await form.getByRole('button', { name: '取消', exact: true }).click();
   findings.checks.push('编辑模型表单回显 Google Generative AI 协议');
 
@@ -220,15 +232,17 @@ try {
       .catch(() => {});
   process.exitCode = 1;
 } finally {
+  const redact = text => text.replaceAll(key, '[已脱敏]');
+  findings.errors = findings.errors.map(redact);
   findings.requests = geminiRequests.map((record) => ({
     method: record.method,
-    path: record.path,
-    query: record.query,
+    path: redact(record.path),
+    query: redact(record.query),
     googleApiKeyHeader: record.headers['x-goog-api-key'] === key,
     hasAuthorization: record.headers.authorization !== undefined,
     keyInUrl: record.url.includes(key),
   }));
-  findings.geminiErrors = geminiErrors;
+  findings.geminiErrors = geminiErrors.map(redact);
   writeFileSync(join(out, 'result.json'), JSON.stringify(findings, null, 2));
   try {
     await harness.close();

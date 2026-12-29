@@ -1,15 +1,15 @@
 // Build the Pi desktop first, then run node test/pi-companion-model-change-desktop.mjs.
 import assert from 'node:assert/strict';
-import { eventually, fixture, isolatedApp, model } from './pi-desktop-fixture.mjs';
+import { eventually, fixture, model } from './pi-desktop-fixture.mjs';
+import { addModelService, fillConnection, modelEditorClient } from './pi-model-editor-fixture.mjs';
 
 const otherModel = model + '-second';
 const first = await fixture(() => 'first');
 const second = await fixture(() => 'second', otherModel);
-const client = await isolatedApp(first, undefined, { hidden: true });
+const client = await modelEditorClient(first);
 
 try {
-  const { app, page } = await client.launch();
-  assert(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(w => !w.isVisible())));
+  const page = await client.launch();
   page.setDefaultTimeout(10_000);
   const button = (name, scope = page) => scope.getByRole('button', { name, exact: true });
   const nav = page.getByRole('complementary', { name: '个人助理导航' });
@@ -34,12 +34,12 @@ try {
   await edit(currentLabel(model, first));
   await allowChat();
 
-  await button('模型设置', settings).click();
-  await button('添加服务').click();
-  await page.getByPlaceholder('填写服务地址').fill(second.origin + '/v1');
-  await page.getByLabel('型号 ID', { exact: true }).fill(otherModel);
-  await page.locator('input[type=password]').last().fill('friend-pi-desktop-fixture-key');
-  await button('保存模型').click();
+  const form = await addModelService(page);
+  await fillConnection(form, {
+    baseUrl: second.origin + '/v1', model: otherModel, apiKey: 'friend-pi-desktop-fixture-key',
+  });
+  await button('保存模型', form).click();
+  await form.waitFor({ state: 'hidden' });
   await page.getByText('连接测试通过，型号已保存', { exact: false }).first().waitFor();
   await button('数据授权', settings).click();
   await edit(currentLabel(otherModel, second));
@@ -68,6 +68,7 @@ try {
     await button('关闭设置').click();
   }
   assert.deepEqual([...first.errors, ...second.errors], []);
+  assert.deepEqual([...first.blocked, ...second.blocked], []);
   assert.equal(first.requests.length, 0);
   assert.equal(second.requests.length, 1); // The connection test only.
   console.log('Personal A → B → A retained the expected one / two / one data grants.');
