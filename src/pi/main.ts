@@ -45,6 +45,8 @@ import { searchMessages } from './search';
 import { searchProject } from './project-search';
 import { createWallpaperService } from './wallpaper';
 import { resolveAgentProfile } from './agent-profiles';
+import { wakeConflict } from './shortcut-conflicts';
+import { validateShortcutBindings } from './shortcuts';
 import { createAppPresence } from './app-presence';
 import { createPiBrowser } from './browser';
 import { createBrowserSettings, validateBrowserClearOptions } from './browser-settings';
@@ -1155,6 +1157,15 @@ async function act(
         coordinator.assistantEnabled
       )
         coordinator.assertAssistantCanDisable();
+      if (a.type === 'settings' && a.patch.desktop?.shortcuts && validateShortcutBindings(a.patch.desktop.shortcuts)) {
+        const owner = liveOwner();
+        if (owner && companion) {
+          const accelerator = companion.policy.get(owner).shortcut;
+          const issue = wakeConflict(accelerator, a.patch.desktop.shortcuts);
+          if (issue && issue !== wakeConflict(accelerator, desktopPrefs(settings.get()).shortcuts))
+            throw Error('该组合键已用于「唤起悬浮窗」，请先更改全局快捷键。');
+        }
+      }
       if (a.type === 'model' && !['listModels', 'testDraft', 'test'].includes(a.op))
         coordinator.manager.mac.freefall.end();
       if (a.type === 'settings' && a.patch.desktop?.compressionProfileId) {

@@ -1,4 +1,5 @@
 import type { PiHost } from './host';
+import { wakeConflict } from './shortcut-conflicts';
 import type { Manager } from './manager';
 import type { Session } from './shared';
 import { sources, type CompanionAlert, type CompanionRequest, type CompanionView, type CompanionPrefs,
@@ -353,6 +354,10 @@ export class CompanionService {
   private settings(owner:string,patch:Partial<CompanionPrefs>){
     const prior=this.policy.get(owner);
     if(patch.modelId&&!profiles(this.host).some(p=>p.id===patch.modelId))throw Error('请选择可用的模型。');
+    if (patch.shortcut !== undefined && patch.shortcut !== prior.shortcut) {
+      const issue = wakeConflict(patch.shortcut, this.host.config.get().desktop?.shortcuts ?? {});
+      if (issue) throw Error(issue);
+    }
     const prevLogin=this.dep.login();
     try{
       this.host.catalog.atomic(()=>{

@@ -98,7 +98,7 @@ test('Keyboard settings show the two bindings before any editable controls', () 
     list,
     /<details class="shortcut-more"><summary>更多<\/summary>.*?重置所有快捷键.*?清除所有快捷键.*?<\/details>/,
   );
-  assert.match(list, /全局搜索.*?<kbd>.*?<\/kbd><kbd>/);
+  assert.match(list, /全局搜索.*?<kbd[^>]*>.*?<\/kbd><kbd[^>]*>/);
   assert.doesNotMatch(list, /pi-shortcut-delete|pi-shortcut-add|pi-shortcut-recording/);
 });
 

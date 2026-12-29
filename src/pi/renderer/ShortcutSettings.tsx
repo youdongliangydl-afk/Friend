@@ -11,6 +11,7 @@ import {
   type ShortcutBindings,
   type ShortcutId,
 } from '../shortcuts';
+import { wakeBinding } from '../shortcut-conflicts';
 import './shortcut-settings.css';
 import './shortcut-browse.css';
 
@@ -21,8 +22,10 @@ type Props = {
   searchSerial?: number;
   searchAnchor?: string;
   inputFields?: ReactNode;
+  wakeKey?: string;
+  wakeControl?: ReactNode;
 };
-type Recording = { id: ShortcutId; index: number };
+type Recording = { id: ShortcutId; index: number; binding?: string };
 
 const normalizeShortcutQuery = (value: string) => value.toLowerCase().replace(/[\s+＋]/g, '');
 
@@ -99,7 +102,7 @@ export function shortcutPanel(anchor?: string) {
   return 'input';
 }
 
-export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, searchAnchor, inputFields }: Props) {
+export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, searchAnchor, inputFields, wakeKey, wakeControl }: Props) {
   const [inputOpen, setInputOpen] = useState(() => shortcutPanel(searchAnchor) === 'input');
   const [editingRow, setEditingRow] = useState<ShortcutId>();
   const more = useRef<HTMLDetailsElement>(null);
@@ -110,6 +113,8 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
     menu.open = panel === 'more';
     setInputOpen(panel === 'input');
     setEditingRow(undefined);
+    setRecording(undefined);
+    setNotice(undefined);
   }, [searchAnchor, searchSerial]);
   useEffect(() => {
     const closeOutside = (event: Event) => {
@@ -305,6 +310,14 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
   useLayoutEffect(() => {
     if (!recording) return;
     function capture(event: KeyboardEvent) {
+      if (event.key === 'Tab' && !(event.ctrlKey || event.metaKey || event.altKey)) return;
+      if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && recording?.binding) {
+        if (event.target instanceof HTMLButtonElement && !event.target.classList.contains('pi-shortcut-recording')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!disabled && !event.isComposing) commit(recording);
+        return;
+      }
       event.preventDefault();
       event.stopImmediatePropagation();
       if (disabled || event.isComposing || event.keyCode === 229 || event.repeat) return;
@@ -314,18 +327,22 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
       }
       if (['Meta', 'Control', 'Shift', 'Alt', 'AltGraph'].includes(event.key)) return;
       const binding = eventBinding(event);
-      const fail = (text: string) => setNotice({ id: recording!.id, text });
+      const fail = (text: string) => {
+        setRecording({ id: recording!.id, index: recording!.index });
+        setNotice({ id: recording!.id, text });
+      };
       if (!binding) return fail('请同时按下 ⌘（或 Ctrl）和一个有效按键。');
       if (reservedBinding(binding))
         return fail(`${bindingLabel(binding)} 是系统、文本编辑或输入保留快捷键，请使用其他组合。`);
+      if (wakeKey && wakeBinding(wakeKey) === binding)
+        return fail(bindingLabel(binding) + ' 已用于「唤起悬浮窗」。请选择其他组合键。');
       const conflict = bindingConflict(binding, recording!.id, overrides);
       if (conflict) return fail(`${bindingLabel(binding)} 已被「${conflict.label}」使用。`);
       const current = [...effectiveBindings(recording!.id, overrides)];
       if (current.some((item, index) => item === binding && index !== recording!.index))
         return fail('该操作已设置相同快捷键。');
-      current[recording!.index] = binding;
-      update(recording!.id, current);
-      setRecording(undefined);
+      setNotice(undefined);
+      setRecording({ ...recording!, binding });
     }
     function blur() {
       cancel();
@@ -336,7 +353,21 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
       window.removeEventListener('keydown', capture, true);
       window.removeEventListener('blur', blur);
     };
-  }, [recording, overrides, change, disabled]);
+  }, [recording, overrides, change, disabled, wakeKey]);
+
+  function commit({ id, index, binding }: Recording) {
+    if (disabled || !binding) return;
+    const current = [...effectiveBindings(id, overrides)];
+    if (index > current.length || bindingConflict(binding, id, overrides) ||
+        current.some((item, i) => item === binding && index !== i) || (wakeKey && wakeBinding(wakeKey) === binding)) {
+      setRecording({ id, index });
+      setNotice({ id, text: '快捷键已更改，请重新录入。' });
+      return;
+    }
+    current[index] = binding;
+    update(id, current);
+    setRecording(undefined);
+  }
 
   function start(id: ShortcutId, index: number) {
     if (disabled) return;
@@ -354,6 +385,10 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
     const next = { ...overrides };
     delete next[id];
     for (const binding of effectiveBindings(id, next)) {
+      if (wakeKey && wakeBinding(wakeKey) === binding) {
+        setNotice({ id, text: '默认快捷键已用于「唤起悬浮窗」，请先更改全局快捷键。' });
+        return;
+      }
       const conflict = bindingConflict(binding, id, next);
       if (conflict) {
         setNotice({
@@ -413,6 +448,8 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
         else setUnboundOnly(false);
       }}
     >
+      <p className="pref-intro">点击已有快捷键后按下新的组合键。保存前，原绑定仍然有效。</p>
+      {wakeControl && !queryValue && !customValue && !unboundValue && !inputOpen && wakeControl}
       <div className="shortcut-browser-top">
         <div className="shortcut-browser-heading">
           <h1>输入与快捷键</h1>
@@ -661,10 +698,12 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
                       className="shortcut-overview"
                       aria-expanded={editing}
                       disabled={locked && !active}
-                      onClick={() => {
+                      onClick={(event) => {
                         cancel();
                         setInputOpen(false);
                         setEditingRow(editing ? undefined : action.id);
+                        const key = event.target instanceof Element && event.target.closest('kbd');
+                        if (key) start(action.id, Number(key.dataset.index));
                         if (more.current) more.current.open = false;
                       }}
                     >
@@ -676,7 +715,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
                       {!editing && (
                         <span className="shortcut-overview-keys">
                           {bindings.length
-                            ? bindings.map((binding) => <kbd key={binding}>{bindingLabel(binding)}</kbd>)
+                            ? bindings.map((binding, index) => <kbd key={binding} data-index={index}>{bindingLabel(binding)}</kbd>)
                             : '未绑定'}
                         </span>
                       )}
@@ -697,7 +736,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
                                   disabled={disabled}
                                   onClick={() => (editing ? cancel() : start(action.id, index))}
                                 >
-                                  {editing ? '请按键…' : bindingLabel(binding)}
+                                  {editing ? recording.binding ? bindingLabel(recording.binding) : '请按键…' : bindingLabel(binding)}
                                 </button>
                                 <button
                                   type="button"
@@ -732,7 +771,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
                                   : start(action.id, bindings.length)
                               }
                             >
-                              {active && recording.index === bindings.length ? '请按键…' : '+'}
+                              {active && recording.index === bindings.length ? recording.binding ? bindingLabel(recording.binding) : '请按键…' : '+'}
                             </button>
                           )}
                           {custom && (
@@ -748,17 +787,17 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
                             </button>
                           )}
                         </div>
-                        {active && (
-                          <div className="pi-shortcut-instruction">
-                            按 ⌘ / Ctrl + 组合键，Esc 取消{' '}
-                            <button type="button" onClick={cancel}>
-                              取消
-                            </button>
-                          </div>
-                        )}
                         {notice?.id === action.id && (
-                          <div className="pi-shortcut-notice" role="alert">
-                            {notice.text}
+                          <div className="pi-shortcut-notice pref-key-conflict" role="alert">{notice.text}</div>
+                        )}
+                        {active && (
+                          <div className="shortcut-record-actions">
+                            {!notice && <small>{recording.binding ? '保存后替换当前快捷键。' : '按 ⌘ / Ctrl + 组合键，Esc 取消'}</small>}
+                            <button type="button" className="pi-button" onClick={cancel}>取消</button>
+                            {notice ? <button type="button" className="pi-button pi-primary"
+                              onClick={() => start(action.id, recording.index)}>重新录入</button> :
+                              <button type="button" className="pi-button pi-primary" aria-label="保存快捷键"
+                                disabled={!recording.binding || disabled} onClick={() => commit(recording)}>保存</button>}
                           </div>
                         )}
                       </div>
