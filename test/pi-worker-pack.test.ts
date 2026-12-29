@@ -14,6 +14,14 @@ const sdkBundle = join(root, 'node_modules', ...sdkName.split('/'), 'dist', 'bun
 const readJson = async (path: string) => JSON.parse(await readFile(path, 'utf8'));
 const isRelative = (specifier: string) => specifier.startsWith('.') || specifier.startsWith('/');
 
+test('the worker SDK bundle mirrors the public SDK export surface', async () => {
+  const [sdk, bundled] = await Promise.all([import(sdkName), import(sdkBundle)]);
+  const surface = (module: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(module).map(([name, value]) => [name, typeof value]));
+  assert.deepEqual(surface(bundled), surface(sdk));
+  assert.equal(bundled.CURRENT_SESSION_VERSION, sdk.CURRENT_SESSION_VERSION);
+});
+
 test('Pi worker pack references only the official SDK bundle', async () => {
   const [build, pkg, sdkPkg, typeboxPkg] = await Promise.all([
     readJson(join(dist, 'build-info.json')),

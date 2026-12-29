@@ -6,7 +6,9 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-// The worker build redirects only this bare package import to Pi's native ESM bundle.
+// Pi 1.11.0 publishes its fast ESM bundle without an exports subpath.
+// Keep the single layout dependency here. Friend source imports the public API.
+export const sdkPackage = '@earendil-works/pi-coding-agent';
 export const workerSdkExternal = '../node_modules/@earendil-works/pi-coding-agent/dist/bundle/index.js';
 // The worker lazily loads the separately built openai-completions provider bundle beside it.
 export const workerProviderExternal = './openai-completions.mjs';
@@ -84,7 +86,7 @@ export function externalPackages(build) {
         if (name !== 'dist-pi/worker.mjs') {
           throw new Error('Unexpected external Pi import: ' + specifier);
         }
-        names.add('@earendil-works/pi-coding-agent');
+        names.add(sdkPackage);
         continue;
       }
       if (specifier === workerProviderExternal) {
@@ -172,6 +174,17 @@ function pruneRuntimePackage(location) {
   return true;
 }
 
+// node-pty finds its helper beside the native binding. Fix the executable bit
+// on an output copy only, even when npm unpacked a non-executable helper.
+export async function copyMacPty(source, target) {
+  await mkdir(target, { recursive: true });
+  const nativeTarget = 'darwin-' + process.arch;
+  for (const name of ['package.json', 'LICENSE', 'lib', join('prebuilds', nativeTarget)]) {
+    await cp(join(source, name), join(target, name), { recursive: true, dereference: true });
+  }
+  await chmod(join(target, 'prebuilds', nativeTarget, 'spawn-helper'), 0o755);
+}
+
 export async function copyRuntime(root, staging, closure) {
   for (const location of closure.keys()) {
     const source = join(root, location);
@@ -179,12 +192,7 @@ export async function copyRuntime(root, staging, closure) {
     if (location === 'node_modules/node-pty' && process.platform === 'darwin') {
       // The macOS prebuilt addon is N-API compatible with the Electron runtime.
       // Exclude other architectures and node-gyp sources from the application.
-      await mkdir(target, { recursive: true });
-      const nativeTarget = 'darwin-' + process.arch;
-      for (const name of ['package.json', 'LICENSE', 'lib', join('prebuilds', nativeTarget)]) {
-        await cp(join(source, name), join(target, name), { recursive: true, dereference: true });
-      }
-      await chmod(join(target, 'prebuilds', nativeTarget, 'spawn-helper'), 0o755);
+      await copyMacPty(source, target);
     } else {
       const prune = pruneRuntimePackage(location);
       await cp(source, target, {
