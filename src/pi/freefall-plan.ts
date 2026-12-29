@@ -1,3 +1,6 @@
+import { arithmeticButton, desktopCalculation, type DesktopCalculation } from './freefall-arithmetic';
+export { desktopCalculation, type DesktopCalculation } from './freefall-arithmetic';
+
 /** One bounded plan derived exclusively from a consumed Personal utterance.
  * Captions and executable constraints must be derived from the same values. */
 type Step = {
@@ -10,7 +13,12 @@ type Step = {
   count?: number;
   point?: number[];
 };
-export type DesktopPlan = { steps: Step[]; launch: boolean };
+export type DesktopPlan = {
+  steps: Step[];
+  launch: boolean;
+  calculation?: DesktopCalculation;
+  note?: NoteTarget;
+};
 export type ActionPreview = { action: string; input?: string };
 
 const ambiguous = () => new Error('请明确这次要操作的应用、窗口和具体动作。没有读取窗口内容或开始操作。');
@@ -34,9 +42,10 @@ function parseStep(text: string): Step {
     const append = /^(?:追加|append)/iu.test(type[0]);
     return { kind: append ? 'append' : 'type', action: append ? '追加原文' : '输入一行', input };
   }
-  const press = /(双击|右击|右键点击|点击|点按|点一下|点(?=\d)|选择|选中|勾选|按下|double[ -]?click|right[ -]?click|click|press)\s*(.+)$/iu.exec(text);
+  const press = /(双击|右击|右键点击|点击|点按|点一下|点(?=\s*(?:数字|[\d零〇一二两三四五六七八九]))|选择|选中|勾选|按下|double[ -]?click|right[ -]?click|click|press)\s*(.+)$/iu.exec(text);
   if (press) {
-    const button = literal(press[2].replace(/^(?:数字|按钮|按键)(?=\S)/u, '').replace(/(?:按钮|键)$/u, ''));
+    const raw = literal(press[2].replace(/^(?:数字|按钮|按键)\s*/u, '').replace(/(?:按钮|键)$/u, ''));
+    const button = arithmeticButton(raw) ?? raw;
     const key = new Map([['制表', 'tab'], ['退出', 'escape'], ['上箭头', 'up'], ['下箭头', 'down'],
       ['左箭头', 'left'], ['右箭头', 'right'], ['向上翻页', 'pageUp'], ['向下翻页', 'pageDown']]).get(button) ?? button;
     if (/^(?:按下|press)$/iu.test(press[1]) && /^(?:tab|escape|up|down|left|right|home|end|pageUp|pageDown|cmd\+(?:a|f|z|shift\+z))$/iu.test(key))
@@ -63,24 +72,55 @@ function parseStep(text: string): Step {
     return { kind: drag ? 'drag' : 'move', point, action: drag ? '拖动' : '移动鼠标', input: point.join('，') };
   }
   if (/截图|截取.{0,12}(?:图|窗口)|screenshot/iu.test(text)) return { kind: 'capture', action: '截取目标窗口' };
-  if (/查看|读取|看看|检查|核对|观察|查找|\b(?:inspect|read)\b/iu.test(text)) return { kind: 'read', action: '查看窗口' };
+  if (/查看|读取|看看|检查|核对|观察|查找|屏幕|报价|看图|看一下|\b(?:inspect|read)\b/iu.test(text)) return { kind: 'read', action: '查看窗口' };
   if (/打开|启动|切换到|切到|\b(?:open|launch)\b/iu.test(text)) return { kind: 'open', action: '打开应用窗口' };
   throw ambiguous();
 }
 
 // A program name in a quoted payload, a button label or a later step is not
 // a target. Use the same boundary when checking the application and its title.
-export function desktopSubject(text: string) {
-  const boundary = text.search(/输入|键入|填写|填入|写入|追加|右键点击|点击|双击|右击|点按|点一下|点(?=\d)|(?:向|往)?[上下]?滚动|移动鼠标|拖动|按下|\b(?:type|append|click|press|scroll|drag)\b/iu);
+// Only a fresh explicit target introducer starts a different application.
+// Never split quoted content into commands.
+function clauses(text: string) {
+  if (/[「“『"]/u.test(text)) return [text];
+  return text.split(/[，,、；;]\s*(?:然后|接着|再|随后)\s*(?=在|用|到|打开|启动|切换到|切到)/u);
+}
+
+function subject(text: string) {
+  const boundary = text.search(/输入|键入|填写|填入|写入|追加|右键点击|点击|双击|右击|点按|点一下|点(?=\s*(?:数字|[\d零〇一二两三四五六七八九]))|(?:向|往)?[上下]?滚动|移动鼠标|拖动|按下|\b(?:type|append|click|press|scroll|drag)\b/iu);
   return text.slice(0, boundary < 0 ? text.length : boundary);
 }
 
-export function desktopPlan(text: string, app: string, title?: string): DesktopPlan {
-  const body = text.replace(/^【语音转写】/u, '').trim().replace(/[。！!]\s*$/u, '');
-  if (!body || body.length > 8000 || /[\r\n]/u.test(body)) throw ambiguous();
+export function desktopSubject(text: string) {
+  return clauses(text).map(subject).join('，');
+}
+
+/** Use only after the Host has bound the exact note and checked the payload
+ * against the request or a verified result. A note never grants generic input. */
+type NoteTarget = { action: 'append' | 'check'; bundleId: string; account?: string; folder?: string; title: string };
+export function desktopNotePlan(note: NoteTarget & {text: string}): DesktopPlan {
+  const { account, folder, title, text } = note;
+  if (!title?.trim() || !text?.trim() || text.length > 4000 || /[\p{Cc}\p{Cf}]/u.test(text.replaceAll('\n', '')) ||
+      [account, folder, title].some(item => item !== undefined && (!item.trim() || /[\p{Cc}\p{Cf}]/u.test(item)))) throw ambiguous();
+  const notes = note.bundleId === 'com.apple.Notes';
+  if (!note.bundleId || (!notes && (account || folder))) throw ambiguous();
+  const path = notes ? [account ?? '待核对账户', folder ?? '待核对文件夹', title].join(' → ') : title;
+  const lookup = notes && (!account || !folder);
+  const append = !lookup && note.action === 'append';
+  const action = append ? '末尾追加一次并核对' : lookup ? '仅查找笔记' : '仅核对末尾';
+  const target: NoteTarget = { action: append ? 'append' : 'check', bundleId: note.bundleId, account, folder, title };
+  return { launch: false, note: target, steps: [{ kind: append ? 'append' : 'read', action: action + ' · ' + path, input: text }] };
+}
+
+export function desktopPlan(text: string, app: string, title?: string, expectedDisplay?: string): DesktopPlan {
+  const request = text.replace(/^【语音转写】/u, '').trim().replace(/[。！!]\s*$/u, '');
+  if (!request || request.length > 8000 || /[\r\n]/u.test(request)) throw ambiguous();
+  const targets = clauses(request);
+  const applicable = targets.filter(part => normalize(subject(part)).includes(normalize(app)));
+  if (targets.length > 1 && applicable.length !== 1) throw ambiguous();
+  const body = targets.length === 1 ? request : applicable[0];
   const parts = body.split(/[，,、；;]\s*(?:然后|接着|再|随后)\s*/u);
   if (parts.length > 12) throw ambiguous();
-  const steps = parts.map(parseStep);
   const prefix = desktopSubject(body);
   const name = normalize(app);
   const scoped = normalize(prefix);
@@ -92,10 +132,24 @@ export function desktopPlan(text: string, app: string, title?: string): DesktopP
   const file = prefix.match(/(?:^|[《“「"\s]|里的|的)([^《》“”「」"\s/]+\.(?:txt|md|csv|pdf|tsv|docx?|xlsx?|pptx?))(?=$|[》”」"\s中内里上，,])/iu);
   if (file && !matches(file[1])) throw ambiguous();
   const launch = /(?:打开|启动|运行|\b(?:open|launch)\b)/iu.test(prefix);
-  return { steps, launch };
+  const calculation = desktopCalculation(body);
+  if (calculation && at !== -1 && parts.length === 1 && !/输入|键入|追加|写入|点击|按下|拖动|截图|滚动|按键/u.test(body)) {
+    const { left, operator, right } = calculation;
+    // For a split, continue from the exact last verified total. For a
+    // correction, enter the original total again, not the previous share.
+    const reuse = expectedDisplay !== undefined && Number(expectedDisplay.replaceAll(',', '')) === left;
+    const sequence = (reuse ? '' : String(left)) + operator + right + '=';
+    const steps = Array.from(sequence, input => ({ kind: 'click', action: '点击', input }));
+    return { steps, launch, calculation };
+  }
+  return { steps: parts.map(parseStep), launch };
 }
 
 export function actionPreview(plan: DesktopPlan, cursor = 0): ActionPreview {
+  if (plan.calculation && !cursor) {
+    const { left, operator, right } = plan.calculation;
+    return { action: '运算按键和读数', input: left + ' ' + operator + ' ' + right };
+  }
   const items = plan.steps.slice(cursor);
   if (items.length === 1) return { action: items[0].action, input: items[0].input };
   return { action: '依次操作', input: items.map(i => [i.action, i.input].filter(Boolean).join(' ')).join('，再') };
@@ -103,6 +157,8 @@ export function actionPreview(plan: DesktopPlan, cursor = 0): ActionPreview {
 
 export function matchesDesktopStep(plan: DesktopPlan, index: number, name: string,
                                    args: Record<string, unknown>, label?: string, height?: number, pinned = false) {
+  if (plan.note) return index === 0 && name === 'mac_note' &&
+    args.text === plan.steps[0].input && Object.entries(plan.note).every(([key, value]) => args[key] === value);
   if (name === 'mac_inspect') return true;
   if (name === 'mac_focus') return index === 0 && (plan.launch || pinned);
   const step = plan.steps[index];
@@ -120,5 +176,7 @@ export function matchesDesktopStep(plan: DesktopPlan, index: number, name: strin
   if (kind === 'key' || kind === 'shortcut') return args.key === step.key;
   if (kind === 'move' || kind === 'drag') return step.point?.every((n, i) => args[['x', 'y', 'toX', 'toY'][i]] === n);
   if (kind === 'capture') return true;
-  return !!label && !!step.input && normalize(label) === normalize(step.input);
+  if (!label || !step.input) return false;
+  if (plan.calculation || /^\d$/u.test(step.input)) return arithmeticButton(label) === step.input;
+  return normalize(label) === normalize(step.input);
 }
