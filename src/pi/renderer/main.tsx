@@ -815,6 +815,7 @@ function App() {
   const companionEntries = useMemo(() => companionChatEntries(companion.view), [companion.view]);
   const companionEntriesById = useMemo(() => new Map(companionEntries.map(entry => [entry.id, entry])), [companionEntries]);
   const personalReading = useRef<ConversationReading | undefined>(undefined);
+  const workReading = useRef(new Map<string, ConversationReading>());
   const deliveryReader = useRef<DeliveryReaderHandle>(null);
   const railGroups = useMemo(() => mode === 'personal' && snapshot && ownerId
     ? personalMatterGroups(groupTasksByMatter(snapshot.tasks, snapshot.matters)) : [],
@@ -1401,6 +1402,7 @@ function App() {
     draftScopes.current.delete(id);
     recoveredQuotes.current.delete(id);
     forgetWorkspaceKeys(reading.current, trees.current, id);
+    workReading.current.delete(id);
     panelVisibility.current.delete(id);
     prior.current = prior.current.filter((value) => value !== id);
     later.current = later.current.filter((value) => value !== id);
@@ -1714,6 +1716,7 @@ function App() {
       personalReading.current = undefined;
       for (const id of stale) {
         trees.current.delete(id);
+        workReading.current.delete(id);
         panelVisibility.current.delete(id);
       }
       setDecks(prune);
@@ -2022,6 +2025,7 @@ function App() {
     saveRecord(TASK_REF_CACHE, refs);
     setDecks((current) => (current[id] ? { ...current, [id]: emptyDeck } : current));
     forgetWorkspaceKeys(reading.current, trees.current, id);
+    workReading.current.delete(id);
     setViews((current) => {
       if (!(id in current)) return current;
       const next = { ...current };
@@ -3125,6 +3129,7 @@ function App() {
               } catch { /* act surfaces the original error. */ }
             }}/> : undefined}
           readingMemory={mainPersonal ? personalReading : undefined}
+          readingCache={mainPersonal ? undefined : workReading.current}
           reportReceipts={assistantChat ? reports : undefined}
           reportJump={!side && !traceOpen ? activeReport?.owner === id ? activeReport :
             textJump?.owner === id && canLocate(textJump.id) ? textJump : undefined : undefined}

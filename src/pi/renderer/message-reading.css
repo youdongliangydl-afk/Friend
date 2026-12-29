@@ -4,22 +4,22 @@
 :root:not([data-appearance-explicit-width='true']) .pi-app :is(.pi-ordinary-chat, .pi-manager-chat) .pi-message-column {
   width: 100%;
   max-width: 926px;
-  padding-inline: clamp(18px, 5cqi, 33px);
+  padding-inline: clamp(18px, 5cqi, 33px) 36px;
 }
 :root:not([data-appearance-explicit-width='true']) .pi-app .pi-manager-chat .pi-message-column {
   max-width: 882px;
-  padding-inline: clamp(18px, 5cqi, 44px);
+  padding-inline: clamp(18px, 5cqi, 44px) clamp(36px, 5cqi, 44px);
 }
 .pi-app :is(.pi-ordinary-chat, .pi-manager-chat, .pi-side-chat) .pi-message-column {
   --reply-offset: 33px;
   .pi-message-assistant { position: relative; margin-bottom: 26px; }
   .pi-message-user:not(.is-editing, .is-error) > .pi-message-body {
-    background: var(--pi-accent);
-    color: var(--pi-ink);
+    background: var(--pi-bubble, var(--pi-accent));
+    color: var(--pi-onBubble, var(--pi-ink));
     border-radius: 19px 19px 5px 19px;
     max-width: 87%;
     padding: 11px 19px;
-    line-height: var(--reader-leading, 1.7);
+    line-height: var(--appearance-message-leading, 1.7);
   }
   .pi-message-assistant:not(.is-error) > .pi-message-body {
     margin-inline-start: var(--reply-offset);
@@ -29,7 +29,7 @@
     background: transparent;
     border-radius: 0;
     color: var(--pi-ink);
-    line-height: var(--reader-leading, 1.7);
+    line-height: var(--appearance-message-leading, 1.7);
   }
   .pi-message-assistant .markdown p { margin-block: 7px; }
   .pi-message-assistant .markdown h2 { font-size: 1.18em; }
@@ -47,7 +47,7 @@
 }
 :root:is([data-appearance-size='14'], :not([data-appearance-size])) .pi-app .pi-message-column
   :is(.pi-message-user,.pi-message-assistant) > .pi-message-body {
-  font-size: var(--reader-size, 16px);
+  font-size: var(--appearance-message-size, 16px);
 }
 .pi-reply-heading {
   display: flex;
@@ -187,6 +187,15 @@
   box-shadow: 0 3px 14px #1c45751a;
   padding: 6px 9px;
 }
+.pi-app .pi-scroll-shell > .pi-jump-latest.pi-reading-jump.has-new,
+.pi-app .pi-scroll-shell > .pi-jump-latest.pi-reading-jump {
+  right: 4px;
+  min-width: 29px;
+  flex-direction: column;
+  padding: 5px;
+  gap: 0;
+}
+.pi-app .pi-scroll-shell:has(.pi-previous-reading) .pi-message-column { padding-bottom: 55px; }
 .pi-reading-jump span:first-child { font-size: 16px; }
 .pi-scroll-shell > .pi-previous-reading { right: 64px; }
 .pi-scroll-shell > :is(.pi-reading-jump, .pi-previous-reading):hover { background: var(--pi-accent); }
