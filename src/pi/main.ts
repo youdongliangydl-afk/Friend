@@ -38,6 +38,7 @@ import { PiHost, archivedProjectAvailable, textError } from './host';
 import { active, PiCatalog } from './catalog';
 import { assertTransferPair } from './work-transfer-policy';
 import { ExecutionUpgradeBlocked } from './durable-storage';
+import { WorkSkillService } from './work-skill-service';
 import { createPiSettings } from './settings';
 import { searchMessages } from './search';
 import { searchProject } from './project-search';
@@ -679,9 +680,6 @@ async function act(
     case 'cancelQuit':
       cancelQuit();
       return {};
-    case 'newCapabilitySession':
-      // Do not inherit the active project's folder, unattended follow-up or a custom default mode.
-      return { id: host.create({ capabilitySession: true, title: '创建新能力' }).id };
     case 'new': {
       let path = a.workspace;
       if (a.choose) {
@@ -1112,7 +1110,14 @@ async function act(
           filters: [{ name: 'Skill', extensions: ['md'] }],
         });
         if (result.canceled || !result.filePaths.length) return {};
-        a = { ...a, value: result.filePaths[0] };
+        const skill = settings.selectedSkill(result.filePaths[0]);
+        const review = await dialog.showMessageBox(win!, {
+          type: 'question', title: '确认安装技能', message: skill.name,
+          detail: skill.description + '\n\n请仅安装可信的本地技能包。安装后可在 Work 中使用，不授予额外权限。',
+          buttons: ['取消', '确认安装'], defaultId: 0, cancelId: 0,
+        });
+        if (review.response !== 1) return {};
+        a = { ...a, value: result.filePaths[0], expectedHash: skill.sha256 };
       }
       if (
         a.type === 'settings' &&
@@ -1129,7 +1134,7 @@ async function act(
       }
       const result = await settings.act(a);
       if (a.type === 'resource' && (a.op === 'testMcp' || a.op === 'previewMcp')) return result;
-      if (a.type === 'resource') coordinator.pruneAssistantPlugins();
+      if (a.type === 'resource' && a.op !== 'toggleSkill') coordinator.pruneAssistantPlugins();
       if (a.type === 'settings' && a.patch.desktop) {
         const patch = a.patch.desktop;
         if (patch.autoResumeQuota === false) coordinator.quota.disable();
@@ -1556,6 +1561,16 @@ function register() {
     const result = await host.capabilities.spaceRecords(arg);
     if (arg && typeof arg === 'object' && 'action' in arg && (arg.action === 'pin' || arg.action === 'unpin'))
       host.notify();
+    return result;
+  });
+  const workSkills = new WorkSkillService(host, settings, id => {
+    if (closing || quitWait || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
+    userSession(id);
+  });
+  on('workSkill', async (arg: import('./work-skill').WorkSkillRequest) => {
+    if (closing || quitWait || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
+    const result = await workSkills.handle(arg);
+    if (result.status === 'saved') coordinator.pruneAssistantPlugins();
     return result;
   });
   on('inspectCapability', (id: string) => host.capabilities.inspect(id));

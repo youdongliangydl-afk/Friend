@@ -250,12 +250,7 @@ export class CapabilityStore {
       });
   }
 
-  async define(
-    args: unknown,
-    signal?: AbortSignal,
-    guard?: () => void,
-    grant?: import('./manager').CreationGrant,
-  ): Promise<CapabilityDetail> {
+  private async tested(args: unknown, signal?: AbortSignal) {
     signal?.throwIfAborted();
     fields(args, [...definitionKeys, 'panel', 'expectedVersion']);
     const { id, expectedVersion } = args;
@@ -280,9 +275,11 @@ export class CapabilityStore {
       if (tests.slice(0, i).some((prev) => isDeepStrictEqual(prev.input, t.input)))
         throw new Error('Supply distinct test inputs');
     }
+    const results: string[] = [];
     for (const [i, t] of tests.entries()) {
       try {
         const output = await executeCapability(code, t.input, signal, this.workerPath);
+        results.push(preview(output));
         if (!isDeepStrictEqual(output, t.expected))
           throw new Error('expected ' + preview(t.expected) + ', actual ' + preview(output));
       } catch (error) {
@@ -296,6 +293,22 @@ export class CapabilityStore {
       }
     }
     signal?.throwIfAborted();
+    if (this.head(id)?.revision !== head?.revision) throw Error('Capability version conflict during tests');
+    return { id, name, description, code, panel, tests, head, results };
+  }
+
+  // Exercise the same sandbox and assertions as publication, without a DB write.
+  async trial(args: unknown) {
+    return (await this.tested(args)).results;
+  }
+
+  async define(
+    args: unknown,
+    signal?: AbortSignal,
+    guard?: () => void,
+    grant?: import('./manager').CreationGrant,
+  ): Promise<CapabilityDetail> {
+    const { id, name, description, code, panel, tests, head } = await this.tested(args, signal);
     return this.atomic(() => {
       if (this.head(id)?.revision !== head?.revision)
         throw new Error('Capability version conflict during tests');

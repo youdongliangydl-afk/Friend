@@ -136,6 +136,11 @@ export class PiCatalog {
     for (const row of this.db.prepare('SELECT data FROM sessions').all()) {
       const s = JSON.parse(String(row.data)) as StoredSession;
       s.temporary ??= s.workspace.startsWith(join(root, 'workspaces') + '/');
+      // The old create mode used the PTC base. Retire the entry only for user chats.
+      if (s.kind === 'chat' && s.agentMode === 'create' && !s.taskId) {
+        applyMode(s, this.modes.get('ptc'), root);
+        this.save(s);
+      }
       if (migrateMode(s)) this.save(s);
       const legacy = s as StoredSession & { programmaticTools?: boolean };
       if ('programmaticTools' in legacy || (s.kind === 'chat' && !s.parentId && !s.taskId && !s.agentMode)) {
@@ -199,12 +204,8 @@ export class PiCatalog {
       profileId?: string;
       agent?: Session['agent'];
       projectDiagnosis?: { readFiles: string[] };
-      capabilitySession?: true;
     } = {},
   ) {
-    if (options.capabilitySession && (options.workspace || options.parentId || options.taskId ||
-        options.agent || options.projectDiagnosis || (options.kind && options.kind !== 'chat')))
-      throw Error('请在新的临时会话中创建能力。');
     const id = randomUUID();
     const folder = options.workspace || join(this.root, 'workspaces', id);
     if (!options.workspace) mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -244,7 +245,7 @@ export class PiCatalog {
       }),
     };
     if (!s.parentId && !s.taskId && s.kind === 'chat')
-      applyMode(s, this.modes.get(options.capabilitySession ? 'create' : this.modes.defaultId), this.root);
+      applyMode(s, this.modes.get(this.modes.defaultId), this.root);
     this.save(s);
     return s;
   }

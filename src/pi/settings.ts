@@ -97,6 +97,7 @@ export function createPiSettings(
   function get(): Settings {
     const publicWeb = publicWebSettings(web());
     const pluginCatalog = resourceStore.catalog();
+    const skillLibrary = resourceStore.library();
     const resources = pluginCatalog && {
       skills: pluginCatalog.skills.map(({ name }) => name),
       servers: pluginCatalog.servers,
@@ -162,6 +163,7 @@ export function createPiSettings(
       webProvider: publicWeb.provider,
       webConfigured: publicWeb.provider === 'duckduckgo' || publicWeb.hasKey,
       ...(resources && { resources }),
+      ...(skillLibrary.length && { skillLibrary }),
       ...(pluginCatalog && { pluginCatalog }),
     };
   }
@@ -229,12 +231,16 @@ export function createPiSettings(
         break;
       case 'resource':
         switch (action.op) {
+          case 'toggleSkill':
+            resourceStore.toggleSkill(action.name, action.hash, action.enabled);
+            message = action.enabled ? '技能已启用' : '技能已停用';
+            break;
           case 'installSkill':
-            resourceStore.installSkill(action.value);
+            resourceStore.installSkill(action.value, action.expectedHash);
             message = 'Skill 已安装';
             break;
           case 'removeSkill':
-            resourceStore.removeSkill(action.value);
+            resourceStore.removeSkill(action.value, action.expectedHash);
             message = 'Skill 已移除';
             break;
           case 'previewMcp':
@@ -338,6 +344,10 @@ export function createPiSettings(
     model,
     web,
     resources: resourceStore.read,
+    selectedSkill: resourceStore.selectedSkill,
+    skillDetail: resourceStore.skillDetail,
+    checkRecipe: resourceStore.checkRecipe,
+    saveRecipe: resourceStore.saveRecipe,
     subscribe(listener: (patch: Partial<DesktopPreferences>) => void) {
       desktopListeners.add(listener);
       return () => {

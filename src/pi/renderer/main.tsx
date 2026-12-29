@@ -156,7 +156,10 @@ import './freefall-review.css';
 import { WorkTools, WorkOutput } from './WorkTools';
 import { WorkPagePreview } from './WorkPagePreview';
 import { WorkIssuePanel } from './WorkIssuePanel';
-import { htmlChanges, htmlPath, ordinaryWorkDisplay, workProject } from './work-preview-model';
+import { SkillLibrary } from './SkillLibrary';
+import { WorkSkillPreview } from './WorkSkillPreview';
+import { workSkillSession } from '../work-skill';
+import { htmlChanges, htmlPath, ordinaryWorkDisplay } from './work-preview-model';
 import { safeReadTargetPath } from '../shared';
 import './work-studio.css';
 import './work-polish.css';
@@ -644,6 +647,7 @@ function App() {
   const [views, setViews] = useState<Record<string, View>>({});
   // A cached conversation is enough to start reading chat history. Waits require a current lookup.
   const [waitOwner, setWaitOwner] = useState<string>();
+  const [skillsOpen, setSkillsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   const settingsOpenedWide = useRef(false);
@@ -2540,6 +2544,23 @@ function App() {
         />
       </>
     );
+  async function insertSkillDraft(text: string) {
+    let session = mode === 'work' ? selected : undefined;
+    if (session && (session.id !== selectedRef.current || !workSkillSession(session)))
+      throw Error('请先选择一个普通 Work 会话。');
+    if (!session) {
+      const result = await bridge.act({ type: 'new', fromWork: true });
+      await refresh();
+      session = rawSnapshotRef.current?.sessions.find(s => s.id === result.id);
+      if (!session || !workSkillSession(session)) throw Error('请在普通 Work 会话中使用技能。');
+      enterWork(session.id);
+    }
+    if (settingsOpen) leaveSettings();
+    setSkillsOpen(false);
+    const { id } = session;
+    updateDraft(id, [draftValues.current[id] ?? session.draft ?? '', text].filter(Boolean).join('\n'));
+    setFocusVersions(f => ({ ...f, [id]: (f[id] ?? 0) + 1 }));
+  }
   const preferences = settingsOpen && (
     <SettingsPanel
       currentSession={selected}
@@ -2564,14 +2585,7 @@ function App() {
       modes={snapshot.modes}
       capabilities={snapshot.capabilities}
       defaultAgentMode={snapshot.defaultAgentMode}
-      onOpenCapabilitySession={(id) => {
-        if (!scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions.some(
-          session => session.id === id && session.agentMode === 'create' && workProject(session)))
-          throw Error('创造会话尚未就绪，请在 Work 的临时会话中查看。');
-        enterWork(id);
-        setWorkbenchOpen(false);
-        void refreshView(id);
-      }}
+      onSkillDraft={insertSkillDraft}
       roleProjects={[...new Set(workScope?.sessions.filter(s => workProject(s) && !s.temporary).map(s => s.workspace))]}
       onStartAgent={(agentId, workspace) => void create(workspace ?? (workProject(selected) && !selected?.temporary ? selected?.workspace : undefined), false, agentId)}
       target={settingsTarget}
@@ -2938,7 +2952,7 @@ function App() {
       ordinary &&
       !current.session.archived &&
       currentMode &&
-      (currentMode.id === 'create' || !!currentMode.actions?.length);
+      !!currentMode.actions?.length;
     const canAddPersonal = mainPersonal && !reply && !searching && !welcomeStep && !!companionProps &&
       !companionDraftRef && !taskRefs[id] && !quotes[id] && creatingGoalFor !== id && !materials;
     const canPickMaterials = canAddPersonal && !attachments[id]?.length;
@@ -3229,7 +3243,8 @@ function App() {
                     </>
                   ) : null;
                 }
-              : undefined
+              : ordinary && mode === 'work' ? message => message.id === current.messages.at(-1)?.id &&
+                <WorkSkillPreview view={current} onLibrary={() => setSkillsOpen(true)} /> : undefined
           }
         />
         )}
@@ -3668,6 +3683,11 @@ function App() {
           canForward={later.current.some(availableHistory)}
         />
       )}
+      {skillsOpen && mode === 'work' && (
+        <SkillLibrary installed={snapshot.settings.skillLibrary ?? []} tools={snapshot.capabilities}
+          act={act} onDraft={insertSkillDraft} onClose={() => setSkillsOpen(false)}
+          manageTools={() => { setSkillsOpen(false); openSettings('Skill'); }} />
+      )}
       {sessionNotice && !settingsOpen && (
         <div className="pi-session-notice" role="status">
           {sessionNotice}
@@ -3700,7 +3720,7 @@ function App() {
           unreadCompanionAlerts={unreadCompanionAlerts}
           hasNewPreparations={gallery.unread.size > 0}
           confirmationCount={awaitingConfirmation}
-          onResources={() => openSettings('Skill')}
+          onResources={() => mode === 'work' ? setSkillsOpen(true) : openSettings('Skill')}
           onStartAgent={(agentId) => void create(workProject(selected) && !selected?.temporary ? selected?.workspace : undefined, false, agentId)}
           onSchedules={() => setScheduleDirectory(true)}
           onSchedule={(session) => setScheduleId(session.id)}

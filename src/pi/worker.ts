@@ -130,6 +130,10 @@ if (isMainThread) {
       (notes) => parentPort!.postMessage({ notes }),
       () => parentPort!.postMessage({ error: true }),
     );
+} else if (workerData.skillTrial) {
+  void import('./skill-trial-model')
+    .then(({ runSkillTrial }) => runSkillTrial(workerData.skillTrial, workerData.config))
+    .then(text => parentPort!.postMessage({ text }), () => parentPort!.postMessage({ error: true }));
 } else if (workerData.suggestions) {
   void import('./suggestion-model')
     .then(({ generateSuggestions }) => generateSuggestions(workerData.input, workerData.config))

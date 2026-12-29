@@ -382,23 +382,26 @@ test('finder has one scoped search input, filter and keyboard navigation within 
   assert.doesNotMatch(personal, /在项目文件中搜索/);
 });
 
-test('create from settings always uses a fresh temporary session and leaves existing modes and permissions alone', t => {
+test('create opens ordinary Work and retired creator sessions keep their drafts, permission and assets', t => {
   const root = realpathSync(mkdtempSync(join(process.cwd(), '.capability-start-')));
-  const catalog = new PiCatalog(root);
+  let catalog = new PiCatalog(root);
   t.after(() => { catalog.close(); rmSync(root, { recursive: true, force: true }); });
-  const before = catalog.create(settings);
-  const original = structuredClone(before);
-  const created = catalog.create(settings, { capabilitySession: true });
-  assert.notEqual(created.id, before.id);
-  assert.equal(created.temporary, true);
-  assert.equal(created.agentMode, 'create');
-  assert.equal(created.permission, settings.permission);
-  assert.equal(created.draft, undefined);
-  assert.equal(catalog.modes.defaultId, original.agentMode);
-  assert.deepEqual(catalog.get(before.id), original);
-  assert.throws(() => catalog.create(settings, { capabilitySession: true, workspace: before.workspace }));
+  const original = catalog.create(settings);
+  const retired = catalog.create(settings);
+  retired.agentMode = 'create';
+  retired.draft = 'keep this draft';
+  catalog.save(retired);
+  catalog.db.prepare("INSERT OR REPLACE INTO pi_default_mode VALUES(1,'create')").run();
+  catalog.close();
+  catalog = new PiCatalog(root);
+  assert.equal(catalog.get(retired.id).agentMode, 'ptc');
+  assert.equal(catalog.get(retired.id).draft, retired.draft);
+  assert.equal(catalog.get(retired.id).permission, retired.permission);
+  assert.equal(catalog.modes.defaultId, 'ptc');
+  assert.deepEqual(catalog.get(original.id), JSON.parse(JSON.stringify(original)));
   const markup = renderToStaticMarkup(h(CapabilitySources, { busy: false, create: noop, install: noop }));
-  assert.match(markup, /进入创造模式/);
-  assert.match(markup, /选择 SKILL.md/);
+  assert.doesNotMatch(markup, /创造模式/);
+  assert.match(markup, /在对话中创建/);
+  assert.match(markup, /安装技能/);
   assert.match(markup, /可信/);
 });
