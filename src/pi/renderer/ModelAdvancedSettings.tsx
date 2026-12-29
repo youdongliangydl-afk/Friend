@@ -104,6 +104,7 @@ function ThresholdEditor({ threshold, busy, save }: {
   threshold: number; busy: boolean; save: (percent: number) => void;
 }) {
   const [draft, setDraft] = useState<string>();
+  const [typing, setTyping] = useState(false);
   const value = Number(draft ?? threshold);
   const valid = isCompactionThreshold(value);
   function commit() {
@@ -111,15 +112,22 @@ function ThresholdEditor({ threshold, busy, save }: {
     setDraft(undefined);
     if (value !== threshold) save(value);
   }
+  useEffect(() => {
+    if (!typing || busy || !valid || draft === undefined) return;
+    const timer = window.setTimeout(commit, 500);
+    return () => window.clearTimeout(timer);
+  }, [typing, busy, valid, draft, threshold]);
   return (
     <div className="pref-row model-threshold">
       <input type="range" min={1} max={100} step={1} value={valid ? value : threshold} disabled={busy}
         aria-label="自动压缩阈值滑杆" aria-valuetext={(valid ? value : threshold) + '%'}
-        onChange={e => setDraft(e.target.value)} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+        onChange={e => { setTyping(false); setDraft(e.target.value); }} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
       <label>
         <input type="number" min={1} max={100} step={1} value={draft ?? threshold} disabled={busy}
-          aria-label="自动压缩阈值百分比" aria-invalid={!valid} onChange={e => setDraft(e.target.value)}
-          onBlur={commit} onKeyDown={e => {
+          aria-label="自动压缩阈值百分比" aria-invalid={!valid} onChange={e => { setTyping(true); setDraft(e.target.value); }}
+          onBlur={e => {
+            if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('.model-segments, .model-threshold'))) commit();
+          }} onKeyDown={e => {
             if (e.key === 'Enter') { e.preventDefault(); commit(); }
             if (e.key === 'Escape' && draft !== undefined) {
               e.preventDefault();
@@ -185,8 +193,7 @@ export function ModelAdvancedSettings({
           </select>
         </label>
         {pending && <div className="model-review" role="group" aria-label="更换压缩模型">
-          <p>待压缩的对话将交给 {binding(target, access)?.label ?? target?.model ?? '所选服务'} 处理，
-            仅限已授权资料。服务不可用时回退到主模型。</p>
+          <p>待压缩的对话将交给 {binding(target, access)?.label ?? target?.model ?? '所选服务'} 处理，仅限已授权资料。服务不可用时回退到主模型。</p>
           {!allowed && <p role="alert">请先核对该服务的「对话与附件」授权，再重新选择。</p>}
           <div>
             <button type="button" className="pi-button" disabled={busy} onClick={() => setPending(undefined)}>取消</button>

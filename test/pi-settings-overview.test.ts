@@ -149,3 +149,28 @@ test('Night preview follows the edited night palette while preserving day settin
   assert.match(preview, /--pi-paper:#123456/);
   assert.match(preview, /夜间预览/);
 });
+
+test('model services distinguish actual bindings, last connection results and withdrawn data grants', () => {
+  const service = (id: string) => ({ id, active: id === 'chat', model: id, locked: false, baseUrl: 'https://' + id + '.invalid/v1' });
+  const profiles = [
+    { ...service('chat'), status: 'passed' as const },
+    { ...service('advisor'), status: 'failed' as const },
+    service('summary'),
+  ];
+  const page = (allowed: boolean) => render(h(ModelSettings, {
+    act,
+    settings: { ...settings, profiles, desktop: { advisorProfileId: 'advisor', compressionProfileId: 'summary' } },
+    access: {
+      mainProfileId: 'chat',
+      profiles: profiles.map(p => ({ ...p, label: p.model, identity: 'service-' + p.id })),
+      prefs: { modelGrants: { 'service-summary': allowed ? ['chat'] : [] } },
+    } as unknown as import('../src/pi/companion-contract').CompanionView,
+    reviewAccess: () => {},
+    searchAnchor: '压缩模型',
+  }));
+  const available = page(true);
+  assert.match(available, /主对话.*上次连接成功.*核对权限.*默认顾问.*连接失败.*上下文压缩.*连接待检查/);
+  assert.doesNotMatch(available, /暂时跟随主模型/);
+  const revoked = page(false);
+  assert.match(revoked, /压缩待核对.*当前选择不可用或未获授权，暂时跟随主模型/);
+});

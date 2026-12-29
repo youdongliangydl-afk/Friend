@@ -181,7 +181,8 @@ interface Runner {
   companionProfileId?: string;
   initialRequest?: string;
   companionRoutes?: Map<string, string>;
-  compressionId?: string;
+  compressionId: string;
+  compactionThreshold: DesktopPreferences['compactionThreshold'];
   workCompressionRoute?: string;
   companionContextChecks?: Map<string, () => boolean>;
   projectInstructions?: ProjectInstructionsStatus;
@@ -1225,7 +1226,10 @@ export class PiHost {
     let existing = this.live.get(s.id);
     let predecessor: Promise<void> | undefined;
     if (existing && (existing.managedExecution !== managedExecution ||
-        (!active(s) && existing.compressionId !== compressionId) ||
+        // Apply a timing edit on the next idle turn. Invalidating a busy
+        // Personal runner would also cancel its pending authorization checks.
+        (!active(s) && (existing.compressionId !== compressionId ||
+          existing.compactionThreshold !== prefs.compactionThreshold)) ||
         existing.companionProfileId !== (companionRoute ? profile.id : undefined) ||
         existing.companionRoutes?.get(profile.id) !== companionRoute ||
         existing.handoffPermissions?.join() !== handoffPermissions?.join())) {
@@ -1422,7 +1426,7 @@ export class PiHost {
       companionProfileId: companionRoute ? profile.id : undefined,
       initialRequest,
       companionRoutes,
-      compressionId, workCompressionRoute,
+      compressionId, workCompressionRoute, compactionThreshold: prefs.compactionThreshold,
       projectInstructions: fullTools ? projectInstructionsStatus(s.workspace) : undefined,
       advisor: advisor && { model: advisor.model, mode: prefs.advisorMode },
       resourceSignature: signature,
