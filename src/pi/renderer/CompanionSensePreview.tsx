@@ -14,7 +14,16 @@ export function CompanionSensePreview({disabled, send}: Props) {
   useEffect(() => {
     const state = current.current;
     state.mounted = true;
+    const hide = () => {
+      if (!document.hidden || !state.token) return;
+      const token = state.token;
+      state.token = '';
+      setPreview(undefined);
+      void state.send({op:'sensePreview', action:'discard', token});
+    };
+    document.addEventListener('visibilitychange', hide);
     return () => {
+      document.removeEventListener('visibilitychange', hide);
       state.mounted = false;
       if (state.token) void state.send({op:'sensePreview', action:'discard', token:state.token});
     };
@@ -31,7 +40,7 @@ export function CompanionSensePreview({disabled, send}: Props) {
   async function act(command: SensePreviewCommand) {
     const result = await send(command);
     const next = result?.sensePreview;
-    if (!current.current.mounted) {
+    if (!current.current.mounted || document.hidden) {
       if (next) void current.current.send({op:'sensePreview',action:'discard',token:next.token});
       return;
     }
@@ -41,11 +50,11 @@ export function CompanionSensePreview({disabled, send}: Props) {
     setId(next?.windows[0]?.id ?? '');
   }
 
-  if (!preview) return <button type="button" className="cmp-button" disabled={disabled}
-    onClick={() => void act({op:'sensePreview',action:'list'})}>选择已授权窗口</button>;
+  if (!preview) return <div className="cmp-form-actions"><button type="button" className="cmp-button" disabled={disabled}
+    onClick={() => void act({op:'sensePreview',action:'list'})}>选择已授权窗口</button></div>;
   const {token, windows, image, text} = preview;
   const selected = windows.find(w => w.id === id);
-  return <>
+  return <div className="cmp-source-form">
     {image || text ? (
       <>
         <strong>{selected?.label}</strong>
@@ -73,5 +82,5 @@ export function CompanionSensePreview({disabled, send}: Props) {
         </>
       )}
     </div>
-  </>;
+  </div>;
 }
