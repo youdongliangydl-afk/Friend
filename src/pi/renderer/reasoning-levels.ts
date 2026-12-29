@@ -4,7 +4,10 @@ import { DEEPSEEK_MODELS } from '@earendil-works/pi-ai/providers/deepseek.models
 import { GOOGLE_MODELS } from '@earendil-works/pi-ai/providers/google.models';
 import { MOONSHOTAI_CN_MODELS } from '@earendil-works/pi-ai/providers/moonshotai-cn.models';
 import { OPENAI_MODELS } from '@earendil-works/pi-ai/providers/openai.models';
-import { configurableReasoningEfforts, protocolReasoningEfforts, thinkingChoices, validReasoningEffort } from '../session-thinking';
+import { capabilityEndpoint } from '../model-endpoint';
+import {
+  canDisableThinking, configurableReasoningEfforts, protocolReasoningEfforts, thinkingChoices, validReasoningEffort,
+} from '../session-thinking';
 import type { ModelApi, ThinkingMode } from '../shared';
 
 export type ReasoningSelection = {
@@ -27,7 +30,7 @@ const catalog = [
 // Only use offline catalog data for the actual endpoint and API. A proxy or
 // model alias may have different capabilities, even with the same display name.
 export function reasoningOptions(form: ReasoningForm) {
-  const address = form.baseUrl.trim().replace(/\/+$/, '');
+  const address = capabilityEndpoint(form);
   const id = form.model.trim();
   const model = catalog.find(m => m.id === id && m.api === form.api && m.baseUrl === address);
   const mode = form.thinkingMode;
@@ -48,7 +51,8 @@ export function reasoningOptions(form: ReasoningForm) {
   const flags = form.api === 'openai-completions' && (!model || switchesOnly || binary);
   const flagType = mode === 'enable-thinking' || mode === 'disable-thinking' ? 'qwen'
     : binary ? 'deepseek' : compat?.thinkingFormat;
-  const canDisable = !model || supported.includes('off') || mode === 'thinking-disabled' || mode === 'disable-thinking';
+  const canDisable = switchesOnly ? canDisableThinking(form)
+    : !model || supported.includes('off') || mode === 'thinking-disabled' || mode === 'disable-thinking';
   return {
     selected, options, allowCustom, flags, flagType, canDisable,
     unknown: !model, unsupported: !!model && !model.reasoning && !binary && !selected.length,

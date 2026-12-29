@@ -1,3 +1,4 @@
+import { capabilityEndpoint, modelApi } from './model-endpoint';
 import type { ModelApi, ModelOptions, Profile } from './shared';
 
 // Startup can create a session before the first connection exists. Resolve the
@@ -35,9 +36,23 @@ export function configurableReasoningEfforts(api: ModelApi, declared: string[]) 
   ])];
 }
 
+type ThinkingModel = ModelOptions & Partial<Pick<Profile, 'model' | 'baseUrl'>>;
+
+// The desktop host is CommonJS and Pi's catalogs are import-only. Keep only
+// the binary models with an explicit off:null restriction here. The renderer
+// and host share the rule, checked against the pinned public catalog in tests.
+export function canDisableThinking(config: ThinkingModel) {
+  if (config.thinkingMode === 'thinking-disabled' || config.thinkingMode === 'disable-thinking' ||
+    (!config.thinkingMode && config.disableThinking)) return true;
+  const id = config.model?.trim();
+  if (!config.baseUrl || modelApi(config) !== 'openai-completions' ||
+    (id !== 'kimi-k2.7-code' && id !== 'kimi-k2.7-code-highspeed')) return true;
+  return capabilityEndpoint({ baseUrl: config.baseUrl, api: config.api }) !== 'https://api.moonshot.cn/v1';
+}
+
 // Only expose variants of the protocol selected for this model. A custom endpoint
 // does not necessarily understand reasoning_effort, even when it streams text.
-export function thinkingChoices(model: ModelOptions) {
+export function thinkingChoices(model: ThinkingModel) {
   const mode =
     model.thinkingMode ??
     (model.disableThinking ? 'thinking-disabled' : model.reasoningEffort ? 'reasoning-effort' : 'default');
@@ -46,7 +61,7 @@ export function thinkingChoices(model: ModelOptions) {
     case 'thinking-disabled':
     case 'enable-thinking':
     case 'disable-thinking':
-      return ['enabled', 'disabled', 'provider'];
+      return canDisableThinking(model) ? ['enabled', 'disabled', 'provider'] : ['enabled', 'provider'];
     case 'reasoning-effort':
       if (model.reasoningEffortLevels !== undefined) return [...model.reasoningEffortLevels];
       return [

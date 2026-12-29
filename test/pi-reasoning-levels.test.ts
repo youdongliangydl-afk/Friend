@@ -127,3 +127,106 @@ test('a deliberate destination change resets only known incompatible declaration
   assert.deepEqual(revalidateReasoning({ ...switched, ...switchReasoning('thinking-enabled') }), {});
   assert.deepEqual(revalidateReasoning({ ...switched, ...switchReasoning('enable-thinking') }), switchReasoning('default'));
 });
+
+test('binary choices agree with the public catalog, picker, and new session overrides', async () => {
+  const { MOONSHOTAI_CN_MODELS } = await import('@earendil-works/pi-ai/providers/moonshotai-cn.models');
+  const { PickerStrength } = await import('../src/pi/renderer/PickerStrength');
+  const restricted: string[] = [];
+  for (const entry of Object.values(MOONSHOTAI_CN_MODELS)) {
+    if (entry.compat?.supportsReasoningEffort !== false) {
+      const graded = { ...draft, model: entry.id, baseUrl: entry.baseUrl };
+      assert.equal(reasoningOptions(graded).flags, false);
+      continue;
+    }
+    const off = entry.thinkingLevelMap?.off !== null;
+    if (!off) restricted.push(entry.id);
+    for (const suffix of ['', '/', '/chat/completions/']) {
+      const profile = {
+        ...draft, id: 'main', active: true, locked: false, api: entry.api,
+        model: entry.id, baseUrl: entry.baseUrl + suffix, ...switchReasoning('thinking-enabled'),
+      };
+      assert.equal(reasoningOptions(profile).canDisable, off);
+      assert.equal(render(profile).includes('关闭推理'), off);
+      assert.deepEqual(thinkingChoices(profile), off ? ['enabled', 'disabled', 'provider'] : ['enabled', 'provider']);
+      const picker = renderToStaticMarkup(createElement(PickerStrength, {
+        profile, disabled: false, commit: () => assert.fail('Rendering must not change the session'),
+      }));
+      assert.equal(picker.includes('>关闭</button>'), off);
+      assert.match(picker, />开启<.*>服务商默认</);
+      assert.equal(sessionMode(profile, 'provider').thinkingMode, 'default');
+      assert.equal(sessionMode(profile, 'enabled').thinkingMode, 'thinking-enabled');
+      if (off) assert.equal(sessionMode(profile, 'disabled').thinkingMode, 'thinking-disabled');
+      else assert.throws(() => sessionMode(profile, 'disabled'), /思考参数已改变/);
+      assert.equal(profile.thinkingMode, 'thinking-enabled');
+    }
+  }
+  assert.deepEqual(restricted.sort(), ['kimi-k2.7-code', 'kimi-k2.7-code-highspeed']);
+});
+
+test('a direct endpoint restriction never rewrites explicit history or applies to a proxy or alias', () => {
+  const direct = { ...draft, model: 'kimi-k2.7-code', baseUrl: 'https://api.moonshot.cn/v1' };
+  for (const mode of ['thinking-disabled', 'disable-thinking'] as const) {
+    const saved = { ...direct, ...switchReasoning(mode) };
+    assert.equal(reasoningOptions(saved).canDisable, true);
+    assert.equal(sessionMode(saved).thinkingMode, mode);
+    assert.equal(sessionMode(saved, 'disabled').thinkingMode, mode);
+    assert.equal(revalidateReasoning(saved).thinkingMode, 'default');
+  }
+  const legacy = { ...direct, thinkingMode: undefined, disableThinking: true };
+  assert.equal(sessionMode(legacy).disableThinking, true);
+  assert.equal(sessionMode(legacy, 'disabled').thinkingMode, 'thinking-disabled');
+  for (const target of [
+    { baseUrl: 'https://api.moonshot.cn/custom/v1' }, { baseUrl: 'https://api.moonshot.cn.example.invalid/v1' },
+    { baseUrl: 'https://api.moonshot.cn:8443/v1' }, { baseUrl: 'https://proxy.invalid/v1/chat/completions' },
+    { model: 'kimi-k2.7-code-alias' },
+  ]) {
+    const custom = { ...direct, ...target, ...switchReasoning('enable-thinking') };
+    assert.equal(reasoningOptions(custom).unknown, true);
+    assert.equal(sessionMode(custom, 'disabled').thinkingMode, 'disable-thinking');
+  }
+  assert.throws(() => sessionMode({ ...direct, api: undefined, ...switchReasoning('thinking-enabled') }, 'disabled'));
+});
+
+test('the editor and native adapter recognize the same API paths, including canonical suffixes', async () => {
+  const { nativeBaseUrl } = await import('../src/pi/model-config');
+  const endpoints = [
+    ['openai-responses', 'gpt-4.1', 'https://api.openai.com/v1', 'https://API.OPENAI.COM:443/v1/responses/'],
+    ['openai-completions', 'deepseek-flash', 'https://api.deepseek.com', 'https://api.deepseek.com/chat/completions/'],
+    ['anthropic-messages', 'claude-haiku-4-5', 'https://api.anthropic.com', 'https://api.anthropic.com/v1/messages/'],
+    ['anthropic-messages', 'claude-haiku-4-5', 'https://api.anthropic.com', 'https://api.anthropic.com/v1/'],
+    ['google-generative-ai', 'gemini-3-flash-preview', 'https://generativelanguage.googleapis.com/v1beta',
+      'https://generativelanguage.googleapis.com/'],
+  ] as const;
+  for (const [api, model, canonical, baseUrl] of endpoints) {
+    const form = { ...draft, api, model, baseUrl };
+    assert.equal(nativeBaseUrl(form), canonical);
+    assert.equal(reasoningOptions(form).unknown, false);
+    assert.deepEqual(reasoningOptions(form), reasoningOptions({ ...form, baseUrl: canonical }));
+    if (model === 'gpt-4.1') {
+      assert.equal(reasoningOptions(form).unsupported, true);
+      assert.throws(() => editReasoning(form, 'max', 'default'), /不支持/);
+    }
+  }
+});
+
+test('invalid or incomplete endpoints never resolve to a catalog entry or bypass host validation', async () => {
+  const { nativeBaseUrl } = await import('../src/pi/model-config');
+  const { capabilityEndpoint } = await import('../src/pi/model-endpoint');
+  for (const [api, baseUrl] of [
+    ['openai-responses', 'https://api.openai.com/v1/chat/completions'],
+    ['openai-responses', 'https://api.openai.com/v1?'],
+    ['openai-responses', 'https://api.openai.com/v1/responses#example'],
+    ['openai-responses', 'https://user@api.openai.com/v1'],
+    ['openai-completions', 'https://api.moonshot.cn/v1/responses/'],
+    ['anthropic-messages', 'https://api.anthropic.com/messages'],
+    ['google-generative-ai', 'https://generativelanguage.googleapis.com/v1beta/models/'],
+    ['google-generative-ai', 'https://generativelanguage.googleapis.com/v1beta/messages'],
+    ['openai-responses', 'ftp://api.openai.com/v1'],
+    ['openai-responses', 'https://'],
+  ] as const) {
+    const invalid = { ...draft, api, baseUrl, model: 'gpt-4.1' };
+    assert.equal(capabilityEndpoint(invalid), undefined);
+    assert.equal(reasoningOptions(invalid).unknown, true);
+    assert.throws(() => nativeBaseUrl(invalid), /地址/);
+  }
+});
