@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ContinuousAudioEvent } from './continuous-audio';
+import { stopDesktopIntent } from './freefall-intent';
 import { spokenTurn, voiceBrief, voiceReview, voicePrefix, type VoiceReference, type VoiceSignal, type VoiceMode,
   type VoiceActionRequest, type VoiceControlsResult } from './personal-voice-contract';
 import type { Message } from './shared';
@@ -9,6 +10,11 @@ export type VoiceDevice = {
   mute():void;resume():Promise<void>;stopSpeaking():void;speak(text:string):void;
 };
 type Turn={ownerId:string;requestId:string;text:string;reference:VoiceReference;closing:boolean};
+export type VoiceOutgoing = {
+  intent:(text:string)=>'review'|'cancel'|undefined;
+  review:(owner:string,current:()=>boolean)=>Promise<string>;
+  cancel:(owner:string)=>void;
+};
 type Host={
   allowed:(owner:string)=>boolean;
   startAllowed:()=>boolean;
@@ -16,6 +22,9 @@ type Host={
   send:(turn:Turn)=>void;
   /** Only the native controller can attest the currently authorized operation. */
   takeOver?:(ownerId:string,utterance:string)=>boolean;
+  /** Invalidate only this call's native requests. Work has a separate lifetime. */
+  endVoiceDesktop?:(ownerId:string,requests:ReadonlySet<string>)=>void;
+  outgoing?:VoiceOutgoing;
   /** Return the owner's visible message projection, never Work tool messages. */
   messages:(owner:string)=>readonly Message[];
   emit:(event:VoiceSignal)=>void;
@@ -28,6 +37,7 @@ type Live={
   buffer?:string;timer?:ReturnType<typeof setTimeout>;endTimer?:ReturnType<typeof setTimeout>;
   manual?:string;navigation?:string;afterOpen?:{ticket:string;taskId:string;text:string};muted:boolean;history:Set<string>;
   latestRequest?:string;awaiting?:string;reportRequests:Set<string>;respondAfter:number;
+  desktopRequests:Set<string>;reviewRevision:number;
 };
 function ref(value:VoiceReference|undefined):VoiceReference {
   if(value===undefined)return {};
@@ -40,6 +50,7 @@ function ref(value:VoiceReference|undefined):VoiceReference {
   return {...(matterId&&{matterId}),...(taskId&&{taskId}),...(fileRef&&{fileRef:{path:fileRef.path,version:fileRef.version,sessionId:fileRef.sessionId}})};
 }
 const idle='我在听';
+const privateValue=/(?:密码|口令|验证码|密钥|私钥|令牌|助记词|银行卡|身份证|\b(?:password|passcode|otp|api[_ -]?key|access[_ -]?token)\b)/iu;
 function actionableMessage(m:Message) {
   return m.role==='assistant'&&!!m.id&&!m.error&&!m.running&&!!m.finalAnswer&&!!m.text.trim();
 }
@@ -62,6 +73,12 @@ export class PersonalVoiceService {
     const device=s.device;s.device=undefined;
     try{device?.close();return true}catch{return false}
   }
+  private endDesktop(s:Live) {
+    if(!s.desktopRequests.size)return;
+    const requests=s.desktopRequests;
+    s.desktopRequests=new Set();
+    this.host.endVoiceDesktop?.(s.ownerId,requests);
+  }
   /** Not an IPC action. Invalidate callbacks before releasing the device.
    * A later application/window recheck cannot resume a microphone. */
   privateStep(ownerId:string):boolean {
@@ -76,6 +93,7 @@ export class PersonalVoiceService {
     if(!stopped){
       this.state(s,'error','无法确认语音设备已停止','请先核实麦克风和播报已关闭。','device');
       this.live=undefined;
+      this.endDesktop(s);
       return false;
     }
     this.state(s,'muted','已静音','麦克风和播报已关闭，办完后再继续。');
@@ -84,7 +102,7 @@ export class PersonalVoiceService {
   close(label='通话已结束') {
     const s=this.live;if(!s)return;
     this.release(s);s.manual=undefined;
-    try {this.state(s,'ended',label,'麦克风已关，已交办的工作继续。')}finally{this.live=undefined}
+    try {this.state(s,'ended',label,'麦克风已关，已交办的后台工作继续。')}finally{this.live=undefined;this.endDesktop(s)}
   }
   private fail(s:Live,error?:unknown) {
     if(this.live!==s)return;
@@ -96,6 +114,7 @@ export class PersonalVoiceService {
     this.state(s,'error',issue==='permission'?'没有麦克风权限':issue==='assets'?'缺少本机语音资源':'语音已断开',
       issue==='permission'?'请本人在系统设置允许麦克风，再重新开启。':issue==='assets'?'请在设置中选择本地语音模型目录。':'收音已停止。请检查设备后重新开启，未确认的内容不会重发。',issue);
     this.live=undefined;
+    this.endDesktop(s);
   }
   private async connect(s:Live,resume=false){
     const generation=++s.generation;
@@ -122,7 +141,7 @@ export class PersonalVoiceService {
       if(this.host.verify&&!this.host.verify(a.ownerId,reference))throw Error('引用已变化，请重新选择。');
       const history=new Set(this.host.messages(a.ownerId).filter(actionableMessage).map(m=>m.id));
       s={ownerId:a.ownerId,token:a.token,generation:0,mode:'starting',reference,history,seen:new Set(),
-        reportRequests:new Set(),muted:false,respondAfter:0};
+        reportRequests:new Set(),desktopRequests:new Set(),reviewRevision:0,muted:false,respondAfter:0};
       this.live=s;await this.connect(s);return {};
     }
     if(!s||s.ownerId!==a.ownerId||s.token!==a.token){
@@ -140,6 +159,7 @@ export class PersonalVoiceService {
           // A newly opened viewer may report its own scope before the UI
           // acknowledges it. A context switch can never carry over an edit.
           s.reference=next;s.awaiting=s.afterOpen=undefined;s.reportRequests.clear();
+          s.reviewRevision++;
           s.device?.stopSpeaking();
         }
         break;
@@ -151,6 +171,7 @@ export class PersonalVoiceService {
       case 'offline':
         this.release(s);s.muted=true;
         this.state(s,'offline','连接中断','已关闭麦克风。保留已提交的消息，不会自动重发。','connection');
+        this.endDesktop(s);
         break;
       case 'online':
         if(s.mode==='offline'){
@@ -162,7 +183,7 @@ export class PersonalVoiceService {
         }
         break;
       case 'mute': if(s.device&&!s.muted&&s.mode!=='starting'){
-        s.muted=true;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
+        s.muted=true;s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
         s.utteranceRef=undefined;s.reportRequests.clear();
         s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音','麦克风和播报已关闭，点恢复后继续。');
       }break;
@@ -204,6 +225,9 @@ export class PersonalVoiceService {
         this.state(s,'ending','正在结束','已停止收音，正在处理最后一句。');
         s.awaiting=undefined;s.reportRequests.clear();clearTimeout(s.timer);s.device.stopSpeaking();
         const current=s,generation=s.generation;
+        // Do this before draining the decoder, even if it never returns.
+        this.endDesktop(s);
+        if(this.live!==s||s.generation!==generation)return {};
         const complete=()=>{
           if(this.live!==current||s.generation!==generation)return;
           if(this.current(current)&&current.buffer)this.commit(current,true);
@@ -244,8 +268,10 @@ export class PersonalVoiceService {
     }
     if(e.type==='speech'||e.type==='partial'){
       clearTimeout(s.timer);s.utteranceRef??=s.reference;s.awaiting=s.navigation=s.afterOpen=undefined;
+      s.reviewRevision++;
       s.lastSpeech=Date.now();s.respondAfter=Date.now()+1800;
-      this.state(s,'transcribing','正在听你说',e.type==='partial'? [s.buffer,e.text].filter(Boolean).join('，').slice(-5000) :s.buffer||'正在听…');
+      const caption=e.type==='partial'? [s.buffer,e.text].filter(Boolean).join('，').slice(-5000) :s.buffer||'正在听…';
+      this.state(s,'transcribing','正在听你说',privateValue.test(caption)?'涉及私密信息，未提交。':caption);
       return;
     }
     if(e.type!=='final'||!e.id||s.seen.has(e.id)||!e.text.trim())return;
@@ -254,12 +280,32 @@ export class PersonalVoiceService {
     const part=e.text.trim();
     if(part===s.lastFinal&&Date.now()-(s.lastAt||0)<2000&&!s.utteranceRef)return;
     s.lastAt=Date.now();s.lastFinal=part;
+    s.reviewRevision++;
+    if(s.mode!=='ending'&&this.host.takeOver&&stopDesktopIntent(part)){
+      // A complete takeover outranks a pending correction or local draft.
+      // Do not combine a quoted/conditional fragment with an isolated stop.
+      if(!s.buffer||!/[「“"？?]|如果|假如|例如|比如|他说|她说|不要|别/u.test(s.buffer)){
+        clearTimeout(s.timer);
+        s.buffer=s.awaiting=s.navigation=s.afterOpen=s.utteranceRef=undefined;
+        s.device?.stopSpeaking();
+        this.host.takeOver(s.ownerId,part);
+        this.endDesktop(s);
+        if(this.current(s)&&!s.muted)this.state(s,'listening',idle,'请核对当前窗口的操作状态。');
+        return;
+      }
+    }
     s.utteranceRef??=s.reference;
     s.buffer=s.buffer?s.buffer+'，'+part:part;
     clearTimeout(s.timer);
     if(s.buffer.length>5000){this.close('这句话过长，请分段说');return}
     const parsed=spokenTurn(s.buffer);
     if(s.mode==='ending')return;
+    if(privateValue.test(s.buffer)){
+      s.utteranceRef=undefined;s.buffer=undefined;
+      this.state(s,'listening',idle,'涉及私密信息，未提交。请本人在原应用处理。');
+      if(parsed.finish)this.close();
+      return;
+    }
     if(parsed.finish||parsed.local||parsed.navigate||parsed.sensitive||s.manual){
       this.commit(s,false);
       return;
@@ -271,7 +317,7 @@ export class PersonalVoiceService {
   private commit(s:Live,ending:boolean){
     const original=s.buffer,reference=s.utteranceRef||s.reference;
     s.buffer=undefined;s.utteranceRef=undefined;clearTimeout(s.timer);
-    if(!original||!this.current(s))return;
+    if(!original||!this.current(s)||privateValue.test(original))return;
     const {text,finish,local,navigate,sensitive}=spokenTurn(original);
     if(!ending && !finish && !s.manual && this.host.takeOver?.(s.ownerId,original)){
       s.device?.stopSpeaking();
@@ -279,7 +325,23 @@ export class PersonalVoiceService {
       this.state(s,'listening',idle,'请核对当前窗口的操作状态。');
       return;
     }
-    if(finish){this.release(s);s.muted=true}
+    if(finish){this.release(s);s.muted=true;this.endDesktop(s)}
+    if(!ending&&!finish&&this.host.outgoing){
+      const action=this.host.outgoing.intent(original);
+      if(action==='cancel'||(action==='review'&&!s.manual)){
+        s.awaiting=undefined;
+        s.device?.stopSpeaking();
+        if(action==='cancel'){
+          s.manual=undefined;
+          this.emit(s,{type:'manual'});
+          this.host.outgoing.cancel(s.ownerId);
+          this.state(s,'listening',idle,'取消发送核对，没有提交。');
+        }else{
+          void this.preview(s,this.host.outgoing);
+        }
+        return;
+      }
+    }
     // A spoken edit while looking at a source is conditional on the same
     // receipt opening successfully. On ambiguity, interruption or switch
     // no part of the edit can silently go to another assignment.
@@ -315,6 +377,7 @@ export class PersonalVoiceService {
     if(this.host.verify&&!this.host.verify(s.ownerId,reference)){this.close('引用已变化');return}
     const requestId='voice-'+randomUUID(), transportGeneration=s.generation;
     try{
+      if(!ending&&!finish)s.desktopRequests.add(requestId);
       this.host.send({ownerId:s.ownerId,text:voicePrefix+text,reference,requestId,closing:finish||ending});
       // A trusted private stop can be raised synchronously by the controller
       // during admission. Never restore its cleared buffer, TTS or waiting state.
@@ -330,6 +393,17 @@ export class PersonalVoiceService {
       if(this.live!==s||s.generation!==transportGeneration)return;
       if(ending||finish){this.close('最后一句未能确认，请核对主对话');return}
       this.state(s,'listening','请核对上一句','没有自动重发。请查看主对话和待处理事项。');
+    }
+  }
+  private async preview(s:Live,outgoing:VoiceOutgoing){
+    const revision=s.reviewRevision,generation=s.generation;
+    const current=()=>this.current(s)&&generation===s.generation&&revision===s.reviewRevision&&!s.muted&&s.mode!=='ending';
+    this.state(s,'waiting','正在核对草稿','不会自动发送。');
+    try{
+      const result=await outgoing.review(s.ownerId,current);
+      if(current())this.reply(s,result);
+    }catch{
+      if(current())this.state(s,'listening',idle,'无法打开核对，请在主对话查看草稿。未发送。');
     }
   }
   private reply(s:Live,text:string){

@@ -52,7 +52,12 @@ export function voiceNavigation(text:string):VoiceNavigation|undefined {
   if (m) {const page=pageNumber(m[1]);if(page>=1&&page<=9999)return {kind:'page',page}}
 }
 export function voiceSensitive(text:string) {
-  return /(?:转发|群发|外发|发给|发至|发出去|发送|寄给|发布到|发邮件|发到|发一下|同步到|通知(?:给|一下)?(?:大家|他们)|共享给|共享到|转给|推给|寄出|上传|付款|下单|转账|支付给|购买|删(?:除|了|掉|去|光|文件|原|报告)|清空|覆盖|替换原|授予|授权|批准|开放权限|允许访问|同意访问|共享权限|改权限|开权限|密码|验证码|密钥|登录|执行命令|终端|脚本|打电话|推送到|提交到|永久|定时执行|自动执行|每[日周月天]|send\b|delete\b|overwrite\b|publish\b|upload\b|pay\b|password\b)/iu.test(text);
+  // Only mask the negated verb in an explicit draft request. An additional
+  // imperative, recipient transfer or grant must still go to manual review.
+  const prose=/(?:拟|起草|草稿|写|润色|改稿).{0,40}(?:信|消息|邮件|通知|草稿)|只拟不发/u.test(text)
+    ? text.replace(/(?:不要|不用|不准|不能|别|不得|禁止|暂不)(?:直接|立即|现在)?(?:发送|发出去|外发)(?=$|[，,。.!！\s])/gu,'')
+    : text;
+  return /(?:转发|群发|外发|发给|发至|发出去|发送|发吧|寄给|发布到|发邮件|发到|发一下|同步到|通知(?:给|一下)?(?:大家|他们)|共享给|共享到|转给|推给|寄出|上传|付款|下单|转账|支付给|购买|删(?:除|了|掉|去|光|文件|原|报告)|清空|覆盖|替换原|授予|授权|批准|开放权限|允许访问|同意访问|允许本次|同意执行|共享权限|改权限|开权限|密码|验证码|密钥|登录|执行命令|终端|脚本|打电话|推送到|提交到|永久|定时执行|自动执行|每[日周月天]|send\b|delete\b|overwrite\b|publish\b|upload\b|pay\b|password\b)/iu.test(prose);
 }
 export function voiceQuestion(text:string) {
   return /[?？]$|为什么|怎么(?:样|了|回事|做|算)|是不是|有没有|多少|到哪(?:里)?了|进度如何|做好了没|几点|哪天|哪份|什么(?:情况|进度|意思)|[吗呢嘛][。！!]?\s*$|先(?:别|不)|不用(?:做(?!了)|执行)|只(?:问|想问|告诉我|读|看看|是问)|能否|是否|假如|如果/u.test(text);
@@ -74,16 +79,28 @@ export function voiceStopsTask(text:string,title:string) {
       part.endsWith(key)&&new RegExp('^(?:'+verb+')(?:这项|这个|那个)?$','u').test(part.slice(0,-key.length));
   });
 }
+// Keep the verb and object when a speaker corrects a single number. If a
+// phrase contains competing values, never choose one on the speaker's behalf.
+function correctedClause(before:string,after:string) {
+  const tail=after.match(/^(?:是|改成|改为|换成|应该是)?\s*(\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+)([\p{Script=Han}]{0,3})([。.!]?)$/u);
+  const prior=before.replace(/[ ,。.…!]+$/gu,'');
+  if(!tail||!prior||/[?？「」“”"『』]|如果|比如|假如|他说|她说|不要|别|或者|还是/u.test(prior))return after;
+  const numbers=[...prior.matchAll(/\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+/gu)]
+    .filter(m=>prior.slice(m.index+m[0].length)===tail[2]);
+  if(numbers.length!==1||(!tail[2]&&/[\d.][^\d.]+[\d.]/u.test(prior)))return after;
+  const position=numbers[0].index;
+  return prior.slice(0,position)+tail[1]+tail[2]+tail[3];
+}
 export function spokenTurn(raw:string) {
   let text=raw.normalize('NFKC').replace(/[\u0000-\u001f]/gu,' ').replace(/\s+/gu,' ').trim();
   const end=/(?:^|[ ,。!！])(?:好[的了]?[, ]*)?(?:(?:那|咱们|我们|今天|现在|就|这次|先|请|帮我) *)*(?:不聊了|聊到这(?:里|儿)?|挂断(?:语音|通话|电话)?|结束(?:这次)?(?:通话|语音|聊天)|挂了|先挂了|挂了吧)(?:吧|啦)?(?=$|[ ,。!！])/u;
   const finish=end.test(text)&&!/[?？]|如果|假如|比如|例如|他说|她说|说过|不要挂|别挂|是否|能否|[“「"]/u.test(text);
   if (finish) text=text.replace(end,' ').replace(/^[ ,。!！]+|[ ,。!！]+$/gu,'').trim();
   // Only a complete, explicit correction supersedes a tentative clause.
-  const parts=text.split(/(?:^|[ ,.。…!！])(?:等一下|等一等|不对|说错了|我改一下|我改口|改口|还是改成|重新说)[ ,。…!！]*/u);
-  if (parts.length>1&&parts.at(-1)?.trim())text=parts.at(-1)!.trim();
+  const parts=text.split(/(?:^|[ ,.。…!！])(?:等一下|等一等|等等|不对|说错了|我改一下|我改口|改口|还是改成|重新说)[ ,.。…!！]*/u);
+  if (parts.length>1&&parts.at(-1)?.trim())text=parts.reduce((before,after)=>correctedClause(before,after.trim()));
   const compact=text.replace(/[ ,.。…!！]/gu,'');
-  const local=/^(?:好|请|你)?(?:停|暂停|停一下|先停一下|等一下|等一等|等等|先等等|别念了|先别念了|不用念了|停止朗读|停止播报|不要读了|先别说了|打住)$/u.test(compact)?'interrupt':
+  const local=(parts.length>1&&!parts.at(-1)?.trim())||/^(?:好|请|你)?(?:停|暂停|停一下|先停一下|等一下|等一等|等等|先等等|别念了|先别念了|不用念了|停止朗读|停止播报|不要读了|先别说了|打住)$/u.test(compact)?'interrupt':
     /^(?:请|先|帮我|麻烦|把|麦克风|有人(?:过来|来)了)*(?:静音|关掉麦克风|关闭麦克风|静音一下|把麦克风关掉)$/u.test(compact)?'mute':
     /^(?:不发了|别发了|先别发|取消|取消发送|不用发了|不用了先别发|算了|算了吧|不用了)$/u.test(compact)?'discard':undefined;
   return {text,finish,local,navigate:voiceNavigation(text),sensitive:voiceSensitive(text)||voiceSensitive(raw)};

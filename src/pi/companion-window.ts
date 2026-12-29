@@ -11,10 +11,10 @@ import {
 } from './companion-window-contract';
 import type { ContinuousAudioEvent } from './continuous-audio';
 import type { VoiceActionRequest, VoiceReference, VoiceSignal } from './personal-voice-contract';
-import { PersonalVoiceService, type VoiceDevice } from './personal-voice-service';
+import { PersonalVoiceService, type VoiceDevice, type VoiceOutgoing } from './personal-voice-service';
 import type { Message } from './shared';
 import { overlayBounds, type OverlayDraft, type OverlayOperation } from './companion-window-contract';
-import type { VoiceAction } from './doro-mac-types';
+import type { FreefallSession, VoiceAction } from './doro-mac-types';
 
 export { normalizeCompanionShortcut } from './companion-window-contract';
 
@@ -46,9 +46,16 @@ export type CompanionWindowOptions = {
   voiceMessages?: (owner: string) => readonly Message[];
   voiceVerify?: (owner: string, reference: VoiceReference) => boolean;
   voiceTakeOver?: (owner: string, text: string) => boolean;
+  endVoiceDesktop?: (owner: string, requests: ReadonlySet<string>) => void;
+  voiceOutgoing?: VoiceOutgoing;
   voiceBlocked: () => boolean;
   openMain: (draft?: OverlayDraft) => void;
   operation?: (owner: string) => OverlayOperation | undefined;
+  session?: (owner: string) => FreefallSession | undefined;
+  revokeSession?: (owner: string, token: string) => void;
+  reviewOperation?: (owner: string, token: string) => void;
+  allowOperation?: (owner: string, token: string) => void | Promise<void>;
+  allowPerception?: (owner: string, token: string) => void | Promise<void>;
   stopOperation?: (owner: string, token: string) => void;
   dictate?: (action: VoiceAction, current: () => boolean) => Promise<{text?:string}>;
   pasteImage?: (owner: string, data: Uint8Array, mime: string) => string;
@@ -77,6 +84,8 @@ const commandKeys = {
   pickFile: ['op', 'generation'], cancelChoices: ['op', 'generation'], remove: ['op', 'generation'],
   openMain: ['op', 'generation'], close: ['op', 'generation'],
   resize: ['op','generation','height','layout'], stopOperation: ['op','generation','token'],
+  allowOperation: ['op','generation','token'], allowPerception: ['op','generation','token'],
+  reviewOperation: ['op','generation','token'], revokeSession: ['op','generation','token'],
   detach: ['op','generation','id'], pasteImage: ['op','generation','data','mime'],
 } as const;
 function commandInput(raw: unknown): CompanionWindowCommand {
@@ -90,7 +99,7 @@ function commandInput(raw: unknown): CompanionWindowCommand {
   if (Object.keys(request).length !== keys.length + Number(extra) + Number(attachments) || !keys.every(key => Object.hasOwn(request, key)) ||
       (op !== 'view' && !Number.isSafeInteger(request.generation)) ||
       (op === 'resize' && (!Number.isFinite(request.height) || !['editor','call','compact'].includes(String(request.layout)))) ||
-      (op === 'stopOperation' && typeof request.token !== 'string') ||
+      ('token' in request && (typeof request.token !== 'string' || !request.token)) ||
       (op === 'detach' && typeof request.id !== 'string') ||
       (op === 'pasteImage' && (!(request.data instanceof Uint8Array) || typeof request.mime !== 'string')) ||
       (attachments && (!Array.isArray(request.attachmentIds) || request.attachmentIds.length > 20 || request.attachmentIds.some(id => typeof id !== 'string'))) ||
@@ -99,6 +108,19 @@ function commandInput(raw: unknown): CompanionWindowCommand {
       (op === 'choose' && typeof request.id !== 'string') || (extra && typeof request.referenceId !== 'string'))
     throw Error('无效的悬浮窗请求。');
   return raw as CompanionWindowCommand;
+}
+
+/** The overlay never receives arbitrary keyboard input, host identifiers or
+ * unreviewed note content. A protected window exposes only the exit action. */
+function operationView(state: OverlayOperation): OverlayOperation {
+  if (state.phase === 'private' || state.phase === 'checking')
+    return { token: state.token, phase: state.phase, app: '' };
+  const {token, phase, app, title, action, uncertain, reason, expiresAt, voice, taskLabel, scopeLabel,
+    modelLabel, allowSensitive, perception, perceptionOnly, perceptionRegion} = state;
+  return { token, phase, app, title, action, uncertain, reason, expiresAt, voice, taskLabel, scopeLabel,
+    modelLabel, allowSensitive, perception, perceptionOnly, perceptionRegion,
+    ...(phase === 'confirm' && state.allowOnce && !perceptionOnly && !allowSensitive &&
+      { allowOnce: true, input: state.input }) };
 }
 
 export class CompanionWindow {
@@ -115,6 +137,8 @@ export class CompanionWindow {
   private choiceGeneration = 0;
   private choiceAbort?: AbortController;
   private voiceReference?: string;
+  private shownOperation?: string;
+  private answeredOperation?: string;
   private dictation?: VoiceAction;
   private area?: Electron.Rectangle;
   private passive = false;
@@ -133,6 +157,8 @@ export class CompanionWindow {
       device: options.voiceDevice,
       messages: options.voiceMessages ?? options.messages,
       takeOver: options.voiceTakeOver,
+      endVoiceDesktop: options.endVoiceDesktop,
+      outgoing: options.voiceOutgoing,
       send: turn => {
         const scope = this.scope;
         if (!scope || scope.owner !== turn.ownerId || this.visibleOwner() !== turn.ownerId) throw expired();
@@ -302,6 +328,7 @@ export class CompanionWindow {
   }
 
   private deactivate() {
+    this.shownOperation = undefined;
     this.cancelDictation();
     this.voice.close();
     this.scope?.abort.abort();
@@ -318,6 +345,7 @@ export class CompanionWindow {
   }
 
   privateStep(owner: string) {
+    this.shownOperation = undefined;
     this.transfer = undefined;
     this.transferred = undefined;
     if (owner !== this.scope?.owner) return false;
@@ -347,7 +375,7 @@ export class CompanionWindow {
     if (this.transferred && this.transferred.owner !== this.owner) this.transferred = undefined;
     const owner = this.owner;
     const operation = owner && this.options.operation?.(owner);
-    const needed = operation && ['active','private','checking','stopping'].includes(operation.phase);
+    const needed = operation && ['confirm','active','private','checking','stopping'].includes(operation.phase);
     if (!scope && needed) { void this.open(true).catch(() => {}); return; }
     if (scope && this.passive && !needed && !this.isVoiceActive) { this.close(); return; }
     if (!scope) return;
@@ -378,9 +406,10 @@ export class CompanionWindow {
   private view(withMessages = true): CompanionWindowView {
     const owner = this.visibleOwner();
     const state = owner ? this.options.operation?.(owner) : undefined;
-    const quiet = !!owner && this.restricted(owner);
-    const operation = state && (quiet ? { token: state.token, phase: state.phase, app: '' } :
-      {token:state.token, phase:state.phase, app:state.app, title:state.title, action:state.action, uncertain:state.uncertain});
+    const quiet = state?.phase === 'private' || state?.phase === 'checking';
+    const operation = state && operationView(state);
+    if (withMessages) this.shownOperation = operation?.phase === 'confirm' ? JSON.stringify(operation) : undefined;
+    const session = owner && !quiet ? this.options.session?.(owner) : undefined;
     const messages = owner && !quiet && withMessages ? this.options.messages(owner).filter(
       (message): message is Message & { role: 'user' | 'assistant' } => message.role !== 'tool' && !!message.text.trim(),
     ) : [];
@@ -388,7 +417,7 @@ export class CompanionWindow {
       generation: this.generation, privacyRevision: this.privacyRevision, open: !!owner, owner, shortcut: this.shortcut ?? companionShortcut,
       ...(owner && this.options.appearance && { appearance: this.options.appearance() }),
       draft: owner && !quiet && this.draft?.owner === owner ? this.draft.text : '', reference: owner && !quiet ? this.reference?.view : undefined,
-      operation, attachments: owner && !quiet ? this.draft?.files.map(({id,path}) => ({id,title:basename(path)})) : undefined,
+      operation, session, attachments: owner && !quiet ? this.draft?.files.map(({id,path}) => ({id,title:basename(path)})) : undefined,
       messages: messages.slice(-12).map(message => ({ id: message.id, role: message.role,
         text: message.text.slice(0, 3600), ...(message.running && { running: true }) })),
     };
@@ -595,8 +624,34 @@ export class CompanionWindow {
       case 'stopOperation': {
         const operation = this.options.operation?.(scope.owner);
         if (!operation || action.token !== operation.token || !this.options.stopOperation ||
-            !['active','private','checking'].includes(operation.phase)) throw expired();
+            !['confirm','active','private','checking'].includes(operation.phase)) throw expired();
         this.options.stopOperation(scope.owner, action.token);
+        break;
+      }
+      case 'revokeSession': {
+        if (!this.options.revokeSession || action.token !== this.options.session?.(scope.owner)?.token) throw expired();
+        this.options.revokeSession(scope.owner, action.token);
+        break;
+      }
+      case 'reviewOperation': {
+        const current = this.options.operation?.(scope.owner);
+        if (!current || !this.options.reviewOperation || action.token !== current.token) throw expired();
+        this.options.reviewOperation(scope.owner, action.token);
+        break;
+      }
+      case 'allowOperation':
+      case 'allowPerception': {
+        const current = this.options.operation?.(scope.owner);
+        if (!win.isFocused() || !current || current.phase !== 'confirm' || action.token !== current.token ||
+            !current.app || !current.scopeLabel || !current.expiresAt || current.expiresAt <= Date.now() ||
+            this.shownOperation !== JSON.stringify(operationView(current)) || this.answeredOperation === action.token)
+          throw expired();
+        const visual = action.op === 'allowPerception';
+        const allow = visual ? this.options.allowPerception : this.options.allowOperation;
+        if (!allow || (visual ? !current.perceptionOnly || !current.modelLabel || current.perception !== 'region' ||
+            !current.perceptionRegion : !current.allowOnce || current.perceptionOnly || current.allowSensitive)) throw expired();
+        this.answeredOperation = action.token;
+        await allow(scope.owner, action.token);
         break;
       }
       case 'pasteImage':

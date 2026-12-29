@@ -1,5 +1,6 @@
 import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
+import { outgoingReviewIntent } from './companion-outgoing-dialogue';
 import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
 import { closeDecision, currentNotice, urgentNotice } from './desktop-notices';
@@ -14,7 +15,7 @@ import { widgetVector } from './widget-vector';
 import { widgetPNG } from './widget-png';
 import { computerUseBundleName, productName, profileDirectory, priorProduct } from './profile-location';
 import { recentChats } from './secretary-sources';
-import { PersonalVoiceService } from './personal-voice-service';
+import { PersonalVoiceService, type VoiceOutgoing } from './personal-voice-service';
 import { ContinuousAudio } from './continuous-audio';
 import { DoroVoiceService, nativeWindow } from './doro-native';
 import { install } from 'undici';
@@ -201,12 +202,29 @@ function verifyVoiceReference(owner:string,ref:import('./personal-voice-contract
     return !!tasks.length ? tasks.every(t=>coordinator.manager.desktopAssignmentReadable(t.id,t.sessionId)) :
       !!ref.matterId&&coordinator.manager.listMatters().some(m=>m.id===ref.matterId);
   }
+function endVoiceDesktop(owner:string, requests:ReadonlySet<string>) {
+  coordinator.manager.endVoiceDesktop(owner,requests);
+}
+const voiceOutgoing:VoiceOutgoing={
+  intent:outgoingReviewIntent,
+  async review(owner,current){
+    const available=()=>current() && !screenLocked && !suspended && owner===liveOwner() && !privateOperation();
+    if(!available())throw Error('通话状态已变化。');
+    const result=await companion.reviewOutgoing(owner,available);
+    if(available())openFromMenu('assistant');
+    return result;
+  },
+  cancel(owner){
+    if(owner===liveOwner())companion.cancelOutgoingReview(owner);
+  },
+};
 const calls:PersonalVoiceService = new PersonalVoiceService({
   allowed: owner => !closing && !quitWait && !screenLocked && !!win && !win.isDestroyed() && !win.webContents.isDestroyed() &&
     win.isVisible() && !win.isMinimized() && !!coordinator && coordinator.assistantEnabled &&
     owner===coordinator.manager.id && host.catalog.sessions.get(owner)?.kind==='assistant' &&
     !host.catalog.get(owner).archived,
   startAllowed: () => !!win?.isFocused() && !privateOperation(),
+  endVoiceDesktop, outgoing:voiceOutgoing,
   takeOver:(owner,text)=>{
     const mac=coordinator.manager.mac;
     return 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner,text)===true;
@@ -387,6 +405,7 @@ function attachCompanion() {
     },references,
     voiceDevice:emit=>new ContinuousAudio(emit),voiceBlocked:activeVoice,
     voiceMessages:personalVoiceMessages,voiceVerify:verifyVoiceReference,
+    endVoiceDesktop,voiceOutgoing,
     voiceTakeOver:(id,text)=>coordinator.manager.mac.takeOverFreefall(id,text),
     openMain:draft=>openFromMenu('assistant', undefined, draft),
     operation:owner=>hiddenTest ? undefined : coordinator.manager.mac.activity(owner),
