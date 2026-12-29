@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
-import type { Action, Settings } from '../shared';
+import type { Action, Profile, Settings } from '../shared';
 import { FriendMark } from './FriendMark';
 import { ModelEditor, type ModelEditorNotice, type ModelEditorPerform } from './ModelSettings';
 import { safeConnectionError } from './model-errors';
+import { genericProvider, providerOf } from './profile-labels';
 import './first-connection.css';
 
 // Restoring a saved profile happens independently of initial setup, keeping
@@ -11,10 +12,27 @@ export function needsFirstConnection(settings: Pick<Settings, 'profiles'>) {
   return settings.profiles.length === 0;
 }
 
-export function FirstConnection({ onDone }: { onDone: () => Promise<void> }) {
+// The connect response carries no profile ID. Match the same fields used by
+// the host to identify a duplicate, without retaining the key or extra headers.
+type SavedConnection = Pick<Profile, 'model' | 'baseUrl' | 'provider' | 'api'>;
+
+export function hasSavedConnection(settings: Settings, saved: SavedConnection) {
+  const address = new URL(saved.baseUrl).href.replace(/\/+$/, '');
+  return settings.profiles.some(profile =>
+    profile.active && !profile.locked && !profile.unlocking && profile.status === 'passed' &&
+    profile.id !== 'environment' && profile.model === saved.model && profile.baseUrl === address &&
+    providerOf(profile) === (saved.provider || genericProvider) &&
+    (profile.api ?? 'openai-completions') === (saved.api ?? 'openai-completions'),
+  );
+}
+
+export function FirstConnection({ onDone, onSaving }: {
+  onDone: (saved?: SavedConnection) => Promise<void>;
+  onSaving?: (saving: boolean) => void;
+}) {
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<SavedConnection>();
   const [notice, setNotice] = useState<ModelEditorNotice>();
 
   // A click, Enter and "稍后设置" share one lock, including the snapshot refresh.
@@ -24,20 +42,26 @@ export function FirstConnection({ onDone }: { onDone: () => Promise<void> }) {
     pending.current = true;
     setBusy(true);
     setNotice(undefined);
+    let target = saved;
+    const connecting = action?.type === 'model' && action.op === 'connect';
     try {
       if (action) {
+        if (connecting) onSaving?.(true);
         const result = await window.friendPi.act(action);
-        if (action.type !== 'model' || action.op !== 'connect') {
+        if (!connecting) {
           complete?.(result);
           return;
         }
         // Discard the editor and its secret as soon as the host confirms the save.
         // Retrying a failed refresh must not send another connection request.
-        setSaved(true);
+        const { model, baseUrl, provider, api } = action;
+        target = { model: model!, baseUrl: baseUrl!, provider, api };
+        setSaved(target);
       }
-      await onDone();
+      await onDone(target);
     } catch (error) {
-      setNotice({ text: safeConnectionError(error, action), error: true });
+      if (connecting && !target) onSaving?.(false);
+      setNotice({ text: target ? '请重新读取默认模型。' : safeConnectionError(error, action), error: true });
     } finally {
       pending.current = false;
       setBusy(false);

@@ -68,7 +68,7 @@ import { revealFilteredStep } from './reveal-search';
 import type { FileSpot } from './ProjectMatches';
 import { AppearancePreview } from './AppearancePreview';
 import { themePatch, type FeaturedTheme } from './appearance-palettes';
-import { FirstConnection, needsFirstConnection } from './FirstConnection';
+import { FirstConnection, hasSavedConnection, needsFirstConnection } from './FirstConnection';
 import { QuitWaiting } from './QuitWaiting';
 import { Workbench, type WorkbenchSelection, type ReadingState } from './Workbench';
 import { OpenWorkPlan } from './WorkPlanDocument';
@@ -688,8 +688,12 @@ function App() {
         ?.focus({ preventScroll: true });
   }, [settingsOpen]);
   const [sizes, setSizes] = useState(() => savedRecord<Record<string, number>>('friend:panes', {}));
-  const [connectionRequested, setConnectionOpen] = useState(false);
-  const connectionOpen = connectionRequested && !!snapshot && needsFirstConnection(snapshot.settings);
+  // A host change notification can arrive before connect resolves. Keep the
+  // submitted form mounted until a current snapshot confirms its saved model.
+  const [connectionRequested, setConnectionOpen] = useState<boolean | 'saving'>(false);
+  const connectionOpen = !!connectionRequested && !!snapshot &&
+    (connectionRequested === 'saving' || needsFirstConnection(snapshot.settings));
+  const connectionRead = useRef<((settings?: Snapshot['settings']) => void) | undefined>(undefined);
   const [finder, setFinder] = useState<{
     id: string;
     term?: string;
@@ -1245,6 +1249,7 @@ function App() {
   }, []);
   const refresh = useCallback(async () => {
     const seq = ++refreshSequence.current;
+    let loaded: Snapshot | undefined;
     try {
       const source = await bridge.snapshot();
       if (seq !== refreshSequence.current) return;
@@ -1255,6 +1260,7 @@ function App() {
       const paused = result !== source;
       rawSnapshotRef.current = result;
       setSnapshot(result);
+      loaded = result;
       if (!initialized.current) {
         const initial = resolveInitialMode({
           saved: savedMode.current.mode,
@@ -1355,7 +1361,14 @@ function App() {
         if (sideRef.current) void refreshView(sideRef.current);
       }
     } catch (e) {
-      if (!resettingAssistant.current) setError(messageError(e));
+      if (seq === refreshSequence.current && !connectionRead.current && !resettingAssistant.current)
+        setError(messageError(e));
+    } finally {
+      // Superseded reads cannot resolve or fail a pending first connection.
+      if (seq === refreshSequence.current && connectionRead.current) {
+        connectionRead.current(loaded?.settings);
+        connectionRead.current = undefined;
+      }
     }
   }, [select, refreshView]);
   useEffect(() => {
@@ -2695,8 +2708,15 @@ function App() {
       <>
         {quitNotice}
         <FirstConnection
-          onDone={async () => {
-            await refresh();
+          onSaving={saving => setConnectionOpen(open => open && (saving ? 'saving' : true))}
+          onDone={async saved => {
+            if (saved) {
+              const settings = await new Promise<Snapshot['settings'] | undefined>(resolve => {
+                connectionRead.current = resolve;
+                void refresh();
+              });
+              if (!settings || !hasSavedConnection(settings, saved)) throw Error('未读取到已保存的默认模型');
+            } else await refresh();
             setConnectionOpen(false);
             if (selectedId) setFocusVersions((v) => ({ ...v, [selectedId]: (v[selectedId] || 0) + 1 }));
           }}
