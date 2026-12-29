@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { packageIdentity } from './pi-package-config.mjs';
 import {
+  copyMacPty,
+  sdkPackage,
   sha256,
   sourceInputs,
   sourceDigest,
@@ -35,7 +37,6 @@ const { productName, bundleId } = packageIdentity(candidate);
 const buildDestination = work ? resolve(work, 'dist-pi') : dist;
 const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 
-const SDK_PACKAGE = '@earendil-works/pi-coding-agent';
 const PROVIDER_PACKAGE = '@earendil-works/pi-ai';
 const PROVIDER_ENTRY = '@earendil-works/pi-ai/api/openai-completions';
 const PROVIDER_IMPORTERS = new Set(['src/pi/worker.ts', 'src/pi/model-config.ts']);
@@ -54,7 +55,8 @@ async function verifiedEntry(name, path, version = pkg.dependencies[name]) {
   }
   return path;
 }
-await verifiedEntry(SDK_PACKAGE, resolve(dist, workerSdkExternal));
+await verifiedEntry(sdkPackage, fileURLToPath(import.meta.resolve(sdkPackage)));
+await verifiedEntry(sdkPackage, resolve(dist, workerSdkExternal));
 const providerInput = await verifiedEntry(
   PROVIDER_PACKAGE,
   fileURLToPath(import.meta.resolve(PROVIDER_ENTRY)),
@@ -69,7 +71,7 @@ if (typeof openaiVersion !== 'string' || !openaiVersion) {
 }
 const openaiEntry = await verifiedEntry(
   'openai',
-  join(root, 'node_modules', 'openai', 'index.mjs'),
+  fileURLToPath(import.meta.resolve('openai')),
   openaiVersion,
 );
 const typeboxInputs = new Map();
@@ -79,10 +81,14 @@ for (const name of TYPEBOX_SPECIFIERS) {
 const workerImports = {
   name: 'friend-worker-imports',
   setup(build) {
-    build.onResolve({ filter: /^@earendil-works\/pi-coding-agent$/ }, () => ({
-      path: workerSdkExternal,
-      external: true,
-    }));
+    // Only direct Friend imports use the fast SDK bundle. Never rewrite the
+    // imports of bundled dependencies or mix two copies of the agent runtime.
+    build.onResolve({ filter: /^@earendil-works\/pi-coding-agent$/ }, ({ importer, kind }) => {
+      if (kind !== 'import-statement' || !importer.startsWith(join(root, 'src/pi') + sep)) {
+        throw new Error(`Unexpected Pi SDK import from ${importer}`);
+      }
+      return { path: workerSdkExternal, external: true };
+    });
     build.onResolve({ filter: /^@earendil-works\/pi-ai\/api\/openai-completions$/ }, ({ importer, kind }) =>
       kind === 'dynamic-import' && importer && PROVIDER_IMPORTERS.has(relative(root, resolve(root, importer)))
         ? { path: workerProviderExternal, external: true }
@@ -114,17 +120,18 @@ try {
   await import('./make-icon.mjs');
 }
 
-// Snapshot every potential source file before invoking esbuild. Later retain the full
-// Pi source and scripts, plus the actual imported source files outside src/pi.
-// npm can unpack node-pty's macOS spawn helper without its execute bits.
-// Verify the pinned package and real path before fixing the development copy.
+// Packaged apps already get an executable helper from copyRuntime. A development
+// run may need its own output copy, which stays outside the package manifest.
 if (process.platform === 'darwin') {
+  const pty = join(root, 'node_modules', 'node-pty');
   const helper = await verifiedEntry(
     'node-pty',
-    join(root, 'node_modules', 'node-pty', 'prebuilds', 'darwin-' + process.arch, 'spawn-helper'),
+    join(pty, 'prebuilds', 'darwin-' + process.arch, 'spawn-helper'),
   );
-  if (!((await stat(helper)).mode & 0o100)) await chmod(helper, 0o755);
+  if (!work && !((await stat(helper)).mode & 0o100)) await copyMacPty(pty, join(dist, 'dev-pty'));
 }
+// Snapshot every potential source file before invoking esbuild. Later retain the full
+// Pi source and scripts, plus the actual imported source files outside src/pi.
 const before = await sourceInputs(root, [], true);
 const shared = {
   absWorkingDir: root,
@@ -186,7 +193,7 @@ const [desktop, worker, provider, renderer, html, pdfText] = await Promise.all([
     define: {
       'process.env.NODE_ENV': '"production"',
       __FRIEND_VERSION__: JSON.stringify(pkg.version),
-      __PI_VERSION__: JSON.stringify(pkg.dependencies['@earendil-works/pi-coding-agent']),
+      __PI_VERSION__: JSON.stringify(pkg.dependencies[sdkPackage]),
     },
     jsx: 'automatic',
     minify: true,
@@ -213,8 +220,11 @@ const workerExternals = new Set(
     bundle.imports.filter((item) => item.external).map((item) => item.path),
   ),
 );
-if (!workerExternals.has(workerSdkExternal)) {
-  throw new Error(`Pi worker does not import ${SDK_PACKAGE} via its native bundle`);
+for (const [output, bundle] of Object.entries(worker.metafile.outputs)) {
+  const usesSdk = bundle.imports.some((item) => item.external && item.path === workerSdkExternal);
+  if (usesSdk !== (resolve(root, output) === join(dist, 'worker.mjs'))) {
+    throw new Error(`Only the Pi session worker must import ${sdkPackage} via its native bundle`);
+  }
 }
 if (workerExternals.has(PROVIDER_ENTRY)) {
   throw new Error(`Pi worker must not externalize raw ${PROVIDER_ENTRY}`);

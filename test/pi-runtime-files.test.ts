@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
@@ -8,9 +8,10 @@ type ExternalBuild = {
   modules: Record<string, { external: string[] }>;
   files?: Record<string, unknown>;
 };
-const { copyRuntime, externalPackages, workerSdkExternal, workerProviderExternal } = (await import(
+const { copyMacPty, copyRuntime, externalPackages, workerSdkExternal, workerProviderExternal } = (await import(
   '../scripts/pi-runtime.mjs' as string
 )) as {
+  copyMacPty: (source: string, output: string) => Promise<void>;
   copyRuntime: (root: string, staging: string, closure: Map<string, unknown>) => Promise<void>;
   externalPackages: (build: ExternalBuild) => string[];
   workerSdkExternal: string;
@@ -46,6 +47,26 @@ async function stagedFiles(staging: string) {
 
 const mockClosure = (locations: string[]) =>
   new Map(locations.map((location) => [location, { name: location, version: '1.0.0' }]));
+
+test('a missing macOS helper execute bit is repaired only in the output copy', async () => {
+  const native = 'prebuilds/darwin-' + process.arch;
+  const helper = native + '/spawn-helper';
+  const files = ['package.json', 'LICENSE', 'lib/index.js', helper, native + '/pty.node'];
+  const data = await fixture(files);
+  try {
+    const original = join(data.root, helper);
+    const copy = join(data.staging, helper);
+    const mode = (await stat(original)).mode;
+    assert.equal(mode & 0o111, 0);
+    await copyMacPty(data.root, data.staging);
+    assert.equal((await stat(original)).mode, mode);
+    assert.equal((await stat(copy)).mode & 0o777, 0o755);
+    assert.deepEqual(await readFile(copy), await readFile(original));
+    assert.deepEqual(await stagedFiles(data.staging), files.sort());
+  } finally {
+    await rm(data.directory, { recursive: true, force: true });
+  }
+});
 
 test('copyRuntime prunes only declaration files and maps for ordinary packages', async () => {
   const plain = 'node_modules/plain';
