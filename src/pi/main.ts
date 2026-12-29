@@ -1146,6 +1146,7 @@ function register() {
     // A finished worker may be waiting for permission to report its result.
     // Only wake the coordinator. It rechecks current permissions and run IDs.
     const command = request.command;
+    if (command.op === 'model' && coordinator.manager.id) suggestions.clear(coordinator.manager.id);
     if (command.op === 'model' && !closing && !quitWait && !screenLocked && !suspended &&
         response.owner === liveOwner() && response.profiles.some(p =>
           p.id === response.mainProfileId && p.identity === command.identity &&
@@ -1528,9 +1529,10 @@ function register() {
     return personalPauseSnapshot(visible, coordinator.manager);
   });
   on('suggestions', (id: string, reply: string) => {
-    if (!win?.isVisible() || win.isMinimized()) return;
-    coordinator.assertSessionEnabled(host.catalog.get(id));
-    if(id===coordinator.manager.id)return;
+    if (closing || quitWait || suspended || screenLocked || !win?.isVisible() || win.isMinimized()) return;
+    const session = host.catalog.get(id);
+    coordinator.assertSessionEnabled(session);
+    if (session.kind === 'assistant' && id !== liveOwner()) return;
     return suggestions.get(id, reply);
   });
   on('dismissSuggestions', (id: string, reply: string) => suggestions.clear(id, reply));
