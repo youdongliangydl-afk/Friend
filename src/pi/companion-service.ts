@@ -13,6 +13,7 @@ import { CompanionMaterials } from './companion-materials';
 import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
+import { outgoingDraftTurn, outgoingReviewIntent } from './companion-outgoing-dialogue';
 import { outgoingReplyEligible } from './companion-outgoing-contract';
 import { reviseOutgoingBody } from './companion-outgoing-revision';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
@@ -241,6 +242,17 @@ export class CompanionService {
     return {text:JSON.stringify({...goal,results:goal.results.slice(-3)}),categories:['chat'],
       current:()=>this.goals.get(owner,goal.id)?.version===goal.version};
   }
+  async reviewOutgoing(owner:string,current:()=>boolean=()=>true) {
+    const live=()=>current()&&this.current(owner)&&!this.deleting&&!this.dep.locked()&&!this.dep.privateDesktop?.();
+    if(!live())throw changed();
+    try{return await this.outgoing.review(owner,this.host.view(owner).messages,live);}
+    finally{if(live())this.dep.changed();}
+  }
+  cancelOutgoingReview(owner:string) {
+    this.check(owner);
+    this.outgoing.cancelReview(owner);
+    this.dep.changed();
+  }
   // Called only for direct user input from one of the two verified top frames.
   // A quoted file or model-generated message can never modify preferences.
   send(owner:string,requestId:string,text:string,dispatch:()=>void,options:{ref?:CompanionRef;chip?:Chip;materialToken?:string;allowPreference?:boolean}={}) {
@@ -252,6 +264,15 @@ export class CompanionService {
     const directive=options.allowPreference&&preferenceDirective(text);
     const chip=options.materialToken!==undefined ? this.materials.claim(owner,options.materialToken)
       : options.ref?this.referenced(owner,options.ref):options.chip;
+    // Direct main-chat and overlay text only. Voice review is intercepted by
+    // the call service before dispatch. Neither path creates a model request.
+    const review=options.allowPreference&&!chip&&outgoingReviewIntent(text);
+    if(review==='review'){
+      void this.reviewOutgoing(owner).catch(()=>{ /* Superseded, locked or already processing. */ });
+      return;
+    }
+    if(review==='cancel'){this.cancelOutgoingReview(owner);return;}
+    if(outgoingDraftTurn(text))this.cancelOutgoingReview(owner);
     if(directive&&!chip){
       if(directive.action==='forbid'){
         this.host.textMemory.forbid(directive.topic);

@@ -5,6 +5,8 @@ import {
   type CompanionOutgoingCommand, type CompanionOutgoingDraft, type CompanionOutgoingKind,
   type CompanionOutgoingPreview, type DraftLocation, type CompanionOutgoingReceipt, type CompanionOutgoingView,
 } from './companion-outgoing-contract';
+import { dialogueDrafts } from './companion-outgoing-cards';
+import type { Message } from './shared';
 import { OutgoingDraftStore, draftText } from './companion-outgoing-drafts';
 import { companionOutgoingMail, outgoingEmail } from './companion-outgoing-mail';
 import {
@@ -104,6 +106,8 @@ function publicReceipt(row: ReceiptRow): CompanionOutgoingReceipt {
 export class CompanionOutgoing {
   private readonly drafts: OutgoingDraftStore;
   private readonly previews = new Map<string, Preview>();
+  private readonly reviews = new Map<string, { id: string; anchor?: string; text: string; expires: number }>();
+  private readonly previewRequests = new Map<string, symbol>();
   private readonly operations = new Map<string, { controller: AbortController; kind: CompanionOutgoingKind }>();
   private readonly now: () => number;
   private readonly transports: Record<CompanionOutgoingKind, OutgoingTransport>;
@@ -166,7 +170,10 @@ export class CompanionOutgoing {
           SELECT rowid FROM pi_companion_outgoing WHERE owner=? AND hidden=0 ORDER BY at DESC, rowid DESC LIMIT 24
         )
       ) ORDER BY at DESC, rowid DESC`).all(owner, owner, owner) as unknown as ReceiptRow[];
-    return { available, larkChats, drafts, ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
+    const notice = this.reviews.get(owner);
+    const reviewNotice = notice?.text && this.now() < notice.expires ?
+      { id: notice.id, anchor: notice.anchor, text: notice.text } : undefined;
+    return { available, larkChats, drafts, ...(reviewNotice && { reviewNotice }), ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
       receipts: receipts.map(publicReceipt) };
   }
 
@@ -204,19 +211,71 @@ export class CompanionOutgoing {
     finally { this.operations.delete(owner); }
   }
 
-  private async preview(owner: string, draft: CompanionOutgoingDraft, source?: DraftLocation) {
+  /** Invalidate pending identity lookups as well as ready previews, without
+   * interrupting receipt verification or a submission already recorded. */
+  cancelReview(owner: string) {
+    this.reviews.delete(owner);
+    this.previewRequests.delete(owner);
+    this.previews.delete(owner);
+  }
+
+  /** Spoken and typed shortcuts can only open review, never confirm or retry.
+   * Choose an immediately preceding draft, never the newest arbitrary unsent row. */
+  async review(owner: string, messages: readonly Message[], current: () => boolean = () => true) {
+    if (!current()) throw Error(expired);
+    if (this.operations.has(owner)) throw Error(actionRunning);
+    this.cancelReview(owner);
+    const view = this.view(owner);
+    const { active } = dialogueDrafts(messages, view);
+    const notice = { id: randomUUID(), anchor: active?.id, text: '', expires: this.now() + previewLifetime };
+    this.reviews.set(owner, notice);
+    const check = () => {
+      if (this.reviews.get(owner) !== notice || !current() || this.now() >= notice.expires) throw Error(expired);
+    };
+    if (!active) notice.text = '请在主对话选择要核对的草稿。没有发送。';
+    else if (active.saved?.receipt && active.receipt?.status !== 'rejected') {
+      notice.text = active.receipt?.status === 'accepted' ? '这份草稿已有回执，没有重发。' :
+        '这份草稿已提交，请先核对原回执。没有重发。';
+    } else {
+      const { draft, id: anchor, saved } = active;
+      if (draft.kind === 'lark' && !view.larkChats.includes(draft.to))
+        notice.text = '请在主对话选择已授权的收件会话，再核对全文。没有发送。';
+      else if (draft.kind === 'mail' && (!outgoingEmail(draft.to.trim()) || !draft.subject.trim()))
+        notice.text = '请在主对话补全收件地址和邮件主题，再核对全文。没有发送。';
+      else if (!view.available.includes(draft.kind))
+        notice.text = '发送渠道未连接，草稿仍在主对话。没有发送。';
+      else {
+        try {
+          await this.preview(owner, normalizeDraft(draft), { anchor, version: saved?.version ?? 0 }, check);
+          return '请在主对话核对最终收件人和全文，只有你点击确认发送才会提交。';
+        } catch (error) {
+          check();
+          notice.text = error instanceof Error && error.message === duplicate ? duplicate :
+            '暂时无法核对发件身份或草稿，请回主对话检查。没有发送。';
+        }
+      }
+    }
+    return notice.text;
+  }
+
+  private async preview(owner: string, draft: CompanionOutgoingDraft, source?: DraftLocation, dialogueCheck?: () => void) {
     if (source) this.drafts.check(owner, source);
     const grant = this.grant(owner, draft.kind);
     if (!grant) throw Error(revoked);
     const fingerprint = outgoingFingerprint(draft);
     await this.exclusive(owner, draft.kind, async signal => {
       if (this.unresolved(owner, draft.kind, fingerprint)) throw Error(duplicate);
-      const context = this.context(owner, draft.kind, grant, signal);
+      const request = Symbol();
+      this.previewRequests.set(owner, request);
+      const context = this.context(owner, draft.kind, grant, signal, () => {
+        if (this.previewRequests.get(owner) !== request) throw Error(expired);
+        dialogueCheck?.();
+      });
       const actor = await this.transports[draft.kind].actor(draft, context);
       context.checkActor(actor);
       const location = source && this.drafts.save(owner, source, draft);
       this.previews.set(owner, { location, grant, actor, view: {
-        ...(location && { anchor: location.anchor }), id: randomUUID(), draft, sender: actor.sender, senderLabel: actor.label, expires: this.now() + previewLifetime,
+        ...(dialogueCheck && { fromDialogue: true }), ...(location && { anchor: location.anchor }), id: randomUUID(), draft, sender: actor.sender, senderLabel: actor.label, expires: this.now() + previewLifetime,
       } });
     });
   }
@@ -287,8 +346,19 @@ export class CompanionOutgoing {
       };
       context.check();
       let verification: CompanionOutgoingReceipt['verification'] = 'unavailable';
-      try { verification = await this.transports[row.kind].verify(row, context); }
-      catch { /* Verification failures are not evidence that a send failed. */ }
+      try {
+        const evidence = await this.transports[row.kind].verify({ ...row }, context);
+        context.check();
+        if (typeof evidence === 'string') verification = evidence;
+        else if (row.kind === 'lark' && evidence.kind === row.kind && evidence.status === 'accepted' &&
+            evidence.id === row.id && evidence.sender === row.sender && evidence.target === row.target &&
+            evidence.fingerprint === row.fingerprint && /^om_[A-Za-z0-9_-]{4,128}$/u.test(evidence.providerId)) {
+          this.db.prepare(`UPDATE pi_companion_outgoing SET status='accepted', providerId=?, checkedAt=?, verification=NULL
+            WHERE owner=? AND id=? AND stopped=0 AND hidden=0 AND status='unknown'`)
+            .run(evidence.providerId, this.now(), owner, id);
+          return;
+        }
+      } catch { /* Verification failures are not evidence that a send failed. */ }
       context.check();
       this.db.prepare(`UPDATE pi_companion_outgoing SET checkedAt=?, verification=?
         WHERE owner=? AND id=? AND stopped=0 AND hidden=0`).run(this.now(), verification, owner, id);
@@ -299,6 +369,7 @@ export class CompanionOutgoing {
     if (!isCompanionOutgoingCommand(command)) throw Error(invalid);
     if (command.op === 'outgoingSave' || command.op === 'outgoingRevise') {
       if (this.operations.has(owner)) throw Error(actionRunning);
+      this.reviews.delete(owner);
       const location = command.location;
       this.drafts.check(owner, location);
       if (this.previews.get(owner)?.view.anchor === location.anchor) this.previews.delete(owner);
@@ -315,6 +386,7 @@ export class CompanionOutgoing {
     }
     if (command.op === 'outgoingPreview') {
       onlyFields(command, ['op', 'draft', 'location']);
+      this.reviews.delete(owner);
       await this.preview(owner, normalizeDraft(command.draft), command.location);
       return;
     }
@@ -332,6 +404,7 @@ export class CompanionOutgoing {
   }
 
   clearDraft(owner: string, kind?: CompanionOutgoingKind) {
+    this.reviews.delete(owner);
     const operation = this.operations.get(owner);
     if (operation && (!kind || operation.kind === kind)) operation.controller.abort(Error(authorizationChanged));
     if (!kind || this.previews.get(owner)?.view.draft.kind === kind) this.previews.delete(owner);
