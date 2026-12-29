@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { chartOptionError, validShowTitle } from '../../contracts';
 import { ShowChartCard } from '../../renderer/ShowChartCard';
 import type { Message } from '../shared';
+import { workFileError } from './work-file-preview';
 import '../../renderer/show-cards.css';
 
 function readResult(message: Message): Record<string, unknown> | undefined {
@@ -16,7 +17,7 @@ function readResult(message: Message): Record<string, unknown> | undefined {
 }
 export { delegatedReceipts, type DelegatedReceipt } from './child-receipts';
 
-function ImageCard({
+export function ImageCard({
   id,
   path,
   hash,
@@ -46,7 +47,7 @@ function ImageCard({
           if (live) setSource(src);
         })
         .catch((e) => {
-          if (live) setError(e instanceof Error ? e.message : String(e));
+          if (live) setError(workFileError(e, 'image'));
         });
     }
     if (!el || !('IntersectionObserver' in window)) {
@@ -99,7 +100,8 @@ function ImageCard({
             title="查看大图"
             onClick={() => setZoom(true)}
           >
-            <img className="show-image" src={source} alt={caption || path} />
+            <img className="show-image" src={source} alt={caption || path}
+              onError={() => { setZoom(false); setSource(undefined); setError(workFileError(null, 'image')); }} />
           </button>
         ) : (
           <div className="show-image-skeleton" aria-label="正在读取图片" />

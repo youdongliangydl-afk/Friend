@@ -1,4 +1,5 @@
 import { WorkMenu } from './WorkMenu';
+import { workFileError } from './work-file-preview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileResult, View } from '../shared';
 import { Icon } from '../../renderer/Icons';
@@ -76,7 +77,7 @@ export function WorkPagePreview({ view, initial, onSource, onSelect, onContinue 
           if (live) update({ binding, disk });
         })
         .catch((e) => {
-          if (live) update({ binding, error: String(e) });
+          if (live) update({ binding, error: workFileError(e) });
         });
     void read();
     return () => {

@@ -14,6 +14,8 @@ import { Icon } from '../../renderer/Icons';
 import { ProjectTree, type TreeState } from './ProjectTree';
 import { workspaceViews } from './workspace-tabs';
 import { FilePreview } from './FilePreview';
+import { ImageCard } from './DisplayCards';
+import { workImagePath, workFileError } from './work-file-preview';
 import { WorkTable } from './ChatTable';
 import { DocumentPreview } from './DocumentPreview';
 import type { FileSpot } from './ProjectMatches';
@@ -164,6 +166,7 @@ export function Workbench({
   );
   // Only current workspace files use the structured preview; frozen versions,
   // prior-workspace snapshots and ordinary text files keep the existing path.
+  const isImage = workImagePath(path, version);
   const documentPath = path && !version && documentPreviewKind(path) ? path : undefined;
   // Current-project diffs must not include receipts from the previous directory.
   const diffMessages = useMemo(
@@ -271,7 +274,7 @@ export function Workbench({
         }
       })
       .catch((e) => {
-        if (live) setError(String(e));
+        if (live) setError(workFileError(e, 'directory'));
       })
       .finally(() => { if (live) setListing(false); });
     return () => {
@@ -285,7 +288,7 @@ export function Workbench({
     }
   }, [spot, loadSpot]);
   useEffect(() => {
-    if (!path || version || documentPath) return;
+    if (!path || version || documentPath || isImage) return;
     let live = true;
     setLoading(true);
     setError('');
@@ -300,7 +303,8 @@ export function Workbench({
       .catch((e) => {
         if (live) {
           setDisk('');
-          setError(String(e));
+          setRevision(undefined);
+          setError(workFileError(e));
         }
       })
       .finally(() => {
@@ -309,12 +313,13 @@ export function Workbench({
     return () => {
       live = false;
     };
-  }, [id, path, version, documentPath, changes.at(-1)?.id, loadSpot]);
+  }, [id, path, version, documentPath, isImage, changes.at(-1)?.id, loadSpot]);
   // Wait for asynchronous content before restoring the previous reading position.
   useLayoutEffect(() => {
     if (!loading && body.current && memory.scrollTop) body.current.scrollTop = memory.scrollTop;
   }, [loading, files, memory]);
-  const open = (target: string) => window.friendPi.open(id, target).catch((e) => setError(String(e)));
+  const open = (target: string) => window.friendPi.open(id, target).catch(() =>
+    setError('无法打开此项，请检查位置和访问权限。'));
   const preview = async (target: string) => {
     const request = ++webRequest.current;
     setUrl(target);
@@ -620,7 +625,12 @@ export function Workbench({
                       <FileDelta before={selectedVersion.before} after={selectedVersion.after} />
                     </div>
                   )}
-                  {documentPath ? (
+                  {isImage ? (
+                    <>
+                      <div className="file-reading-tools">{locationButton}{treeButton}</div>
+                      <ImageCard key={JSON.stringify([id, path, versions.at(-1)?.id])} id={id} path={path} />
+                    </>
+                  ) : documentPath ? (
                     <DocumentPreview
                       sessionId={id}
                       path={documentPath}
@@ -814,7 +824,7 @@ export function Workbench({
           )}
         </div>
       </div>
-      {studio && tab === 'files' && path && !priorSnapshot && !version && !loading && !error && !documentPath &&
+      {studio && tab === 'files' && path && !priorSnapshot && !version && !loading && !error && !documentPath && !isImage &&
         <footer className="desk-footer">
           <span>{latestHash && revision ? latestHash === revision ? '已保存' : '磁盘文件已变化' : '当前文件 · 只读'}</span>
           {versions.length > 0 && <button onClick={() => showTab('changes')}>查看变更 <Icon name="forward" size={13} /></button>}
