@@ -30,8 +30,11 @@ export function GoalDetails({ goal, children }: {goal:Goal; children?:ReactNode}
         <span>{goal.activeRound ? '正在跟进' : '下次跟进 ' + goalWhen(goal.due)}</span>}
     </div>
     <section className="companion-goal-panel goal-personal">
-      <h4>本人进展{reps && <span>　{reps.completed} / {reps.target} 次</span>}</h4>
-      {reps && <progress aria-label="本人完成次数" value={reps.completed} max={reps.target} />}
+      <h4>本人进展{reps && <span>{reps.completed} / {reps.target} 次</span>}</h4>
+      {reps && <div className="goal-meter" role="progressbar" aria-label="本人完成次数"
+        aria-valuemin={0} aria-valuenow={reps.completed} aria-valuemax={reps.target}>
+        {Array.from({length:reps.target}, (_,index) => <span key={index} data-done={index < reps.completed || undefined} />)}
+      </div>}
       <p className="companion-protected-text">{goal.progress || '还没有记录本人进展。'}</p>
       {!!goal.progressLog?.length && <details>
         <summary>进展记录</summary>
@@ -48,7 +51,7 @@ export function GoalDetails({ goal, children }: {goal:Goal; children?:ReactNode}
       <h4>助理成果与资料</h4>
       {goal.results.length ? goal.results.slice().reverse().map(result => <details className="companion-document-row" key={result.id}>
         <summary><span className="companion-art"><Icon name="file" size={20} /></span><span><strong>{result.title}</strong>
-          <small>{[goalWhen(result.at), result.evidence?.stageTitle].filter(Boolean).join(' · ')}</small></span></summary>
+          <small>{[goalWhen(result.at), result.evidence?.stageTitle].filter(Boolean).join(' · ')}</small></span><span className="goal-read">查看</span></summary>
         <div className="companion-doc">{result.body.trim() ? <Markdown text={result.body} /> : <p role="status">这份成果的正文暂不可用。</p>}</div>
       </details>) : <p className="companion-muted">还没有助理成果。</p>}
     </section>

@@ -395,7 +395,8 @@ export class CompanionGoals {
           throw Error('请核对目标次数与本人进展。');
         const { target } = goal.repetitions;
         const count = ++goal.repetitions.completed;
-        userProgress(goal, `我又完成了一次，累计完成 ${count} / ${target} 次。`, at);
+        userProgress(goal, cmd.progress === undefined ? `我又完成了一次，累计完成 ${count} / ${target} 次。`
+          : requiredText(cmd.progress, 4000, '请输入 1 至 4000 字的实际进展。'), at, stage);
         if (count === target) {
           goal.state = 'completed';
           goal.next = '目标已完成，已有成果仍可查看。';
@@ -526,8 +527,8 @@ export class CompanionGoals {
       const saved = this.decode(row);
       const {goal} = saved;
       const expired = overdue(goal, at);
-      if (goal.state !== 'active' || saved.lease || saved.retry ||
-          (!expired && (goal.followup === 'progress' || goal.due >= at))) return [];
+      if (goal.state !== 'active' ||
+          (!expired && (saved.lease || saved.retry || goal.followup === 'progress' || goal.due >= at))) return [];
       const cycle = cyclesThrough(goal, expired ? goal.deadline! - 1 : at);
       return [{
         id: `goal-recap:${goal.id}:${goal.version}:${goal.due}`, target: goal.id,

@@ -141,8 +141,9 @@ test('only explicit personal increments count, survive backup and stop at the co
   }
   assert.equal(goal.results.length,2);
   assert.equal(goal.repetitions?.completed,1);
-  goal = goals.act(owner,{...update(goal),action:'increment'});
+  goal = goals.act(owner,{...update(goal),action:'increment',progress:'今天完成第二次复盘'});
   assert.equal(goal.repetitions?.completed,2);
+  assert.equal(goal.progressLog?.at(-1)?.text,'今天完成第二次复盘');
   assert.throws(() => goals.act(owner,{...update(goal),action:'change',targetCount:1}), /目标次数/);
   const copy = readPortableGoal(goal,text=>text);
   assert.throws(() => readPortableGoal({...copy,repetitions:{target:2,completed:4}},text=>text));
