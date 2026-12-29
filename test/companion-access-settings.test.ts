@@ -50,7 +50,46 @@ test('partial read failure is listed separately, keeps revocation and disables o
   assert.match(html, /aria-label="飞书主动关注 · oc_first" aria-checked="true"/);
   assert.match(html, /aria-label="飞书主动关注 · oc_second" aria-checked="false" disabled/);
   assert.equal((html.match(/>可读</g) ?? []).length, 1);
-  assert.doesNotMatch(html, /已连接/);
+  assert.doesNotMatch(html, /已连接|仍可按需读取/);
+  assert.match(html, /关闭主动关注不会撤销读取授权/);
+});
+
+test('on-demand reading is advertised only for a fully checked scope, including after recovery and revocation', t => {
+  const { policy, render } = fixture(t);
+  const page = (extra?: Partial<CompanionView>) => render('应用与服务', extra);
+  const readable = /仍可按需读取/;
+  const disconnected = page();
+  assert.match(disconnected, /未连接.*请先授权读取.*aria-label="飞书主动关注" aria-checked="false" disabled/s);
+  assert.doesNotMatch(disconnected, readable);
+
+  policy.source(owner, 'lark', true, 'oc_first');
+  assert.doesNotMatch(page(), readable);
+  const verified = {sourceChecks:{lark:{checked:[0],failed:[]}}, sourceStatus:{lark:'已核对 1 条可读取的资料，未发给模型。'}};
+  assert.match(page(verified), /已连接.*可读.*关闭主动关注，仍可按需读取/s);
+
+  const failure = {sourceStatus:{lark:'会话读取失败'}};
+  const error = page(failure);
+  assert.match(error, /连接异常.*oc_first.*会话读取失败.*重新连接.*重新测试.*撤销授权/s);
+  assert.match(error, /aria-label="飞书主动关注" aria-checked="false" disabled/);
+  assert.doesNotMatch(error, /仍可按需读取|>可读</);
+  assert.match(page(verified), readable);
+  policy.source(owner, 'lark', true, 'oc_first', true);
+  assert.match(page(failure), /aria-label="飞书主动关注" aria-checked="true"><\/button>/);
+  policy.source(owner, 'lark', false, '');
+  assert.doesNotMatch(page(verified), /仍可按需读取|>可读<|oc_first/);
+});
+
+test('checking the watched subset does not mark the entire reading scope as readable', t => {
+  const { policy, render } = fixture(t);
+  const scope = 'oc_first\noc_second';
+  policy.source(owner, 'lark', true, scope);
+  policy.watchObjects(owner, 'lark', scope, ['oc_first']);
+  const html = render('应用与服务', {
+    sourceStatus:{lark:'刚刚核对 · 1 条资料'},
+    sourceChecks:{lark:{checked:[0],failed:[]}},
+  });
+  assert.match(html, /oc_first.*>可读<.*oc_second.*>已授权</s);
+  assert.doesNotMatch(html, /仍可按需读取/);
 });
 
 test('sensing grows from master toggle to one app at a time and distinguishes manual from timed pause', t => {

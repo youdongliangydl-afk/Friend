@@ -405,6 +405,8 @@ function SourceScope(props: SourceProps) {
   const state = sourceState(view,kind);
   const failed = (index: number) => state === '连接异常' || checks?.failed.includes(index);
   const issue = state === '部分可用' || state === '连接异常';
+  // Background checks can cover only the watched subset of the authorized scope.
+  const allReadable = state === '已连接' && objects.length > 0 && objects.every((_, index) => checks?.checked.includes(index));
   const setWatch = async (value: string, watch: boolean) => {
     const command: CompanionCommand = kind === 'lark' || kind === 'calendar'
       ? { op: 'watchObjects', kind, scope: grant.scope,
@@ -466,7 +468,10 @@ function SourceScope(props: SourceProps) {
             </div>;
           })}
         </Group>
-        <p className="cmp-note">关闭主动关注，仍可按需读取。{!view.prefs.proactive && '主动工作已关闭，开启后才会自动检查。'}</p>
+        {grant.enabled && <p className="cmp-note">
+          {allReadable ? '关闭主动关注，仍可按需读取。' : '关闭主动关注不会撤销读取授权。'}
+          {!view.prefs.proactive && '主动工作已关闭，当前不会自动检查。'}
+        </p>}
         <Group title="修改与外发">
           <Row icon="shield" title="修改资料或发送消息" subtitle="每次核对具体内容和对象，不能自动代答。">
             <Badge>由你确认</Badge>
