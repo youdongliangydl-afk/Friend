@@ -1,0 +1,77 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CompanionCommand, CompanionView, SensePreview, SensePreviewCommand } from '../companion-contract';
+
+type Props = {
+  disabled: boolean;
+  send: (command: CompanionCommand) => Promise<CompanionView | undefined>;
+};
+
+export function CompanionSensePreview({disabled, send}: Props) {
+  const [preview, setPreview] = useState<SensePreview>();
+  const [id, setId] = useState('');
+  const current = useRef({mounted:true, token:'', send});
+  current.current.send = send;
+  useEffect(() => {
+    const state = current.current;
+    state.mounted = true;
+    return () => {
+      state.mounted = false;
+      if (state.token) void state.send({op:'sensePreview', action:'discard', token:state.token});
+    };
+  }, []);
+  useEffect(() => {
+    if (!preview) return;
+    const timer = setTimeout(() => {
+      current.current.token = '';
+      setPreview(undefined);
+    }, Math.max(0, preview.expires-Date.now()));
+    return () => clearTimeout(timer);
+  }, [preview]);
+
+  async function act(command: SensePreviewCommand) {
+    const result = await send(command);
+    const next = result?.sensePreview;
+    if (!current.current.mounted) {
+      if (next) void current.current.send({op:'sensePreview',action:'discard',token:next.token});
+      return;
+    }
+    if (!result && command.action !== 'discard') return;
+    setPreview(next);
+    current.current.token = next?.token ?? '';
+    setId(next?.windows[0]?.id ?? '');
+  }
+
+  if (!preview) return <button type="button" className="cmp-button" disabled={disabled}
+    onClick={() => void act({op:'sensePreview',action:'list'})}>选择已授权窗口</button>;
+  const {token, windows, image, text} = preview;
+  const selected = windows.find(w => w.id === id);
+  return <>
+    {image || text ? (
+      <>
+        <strong>{selected?.label}</strong>
+        {image ? <img alt="本次窗口画面" src={image} style={{maxWidth:'100%',maxHeight:300,objectFit:'contain'}} />
+          : <p style={{maxHeight:220,overflow:'auto',whiteSpace:'pre-wrap',userSelect:'text'}}>{text}</p>}
+      </>
+    ) : (
+      <select aria-label="要预览的窗口" value={id} disabled={disabled} onChange={e=>setId(e.target.value)}>
+        {windows.map(w => <option key={w.id} value={w.id}>{w.label}</option>)}
+      </select>
+    )}
+    <div className="cmp-form-actions">
+      <button type="button" className="cmp-button" disabled={disabled}
+        onClick={() => void act({op:'sensePreview',action:'discard',token})}>关闭预览</button>
+      {image || text ? (
+        <button type="button" className="cmp-button cmp-primary" disabled={disabled}
+          onClick={() => void act({op:'sensePreview',action:'save',token})}>另存到本机</button>
+      ) : (
+        <>
+          {selected?.content && <button type="button" className="cmp-button" disabled={disabled}
+            onClick={() => void act({op:'sensePreview',action:'read',token,id,format:'text'})}>预览文字</button>}
+          {selected?.vision && <button type="button" className="cmp-button" disabled={disabled}
+            onClick={() => void act({op:'sensePreview',action:'read',token,id,format:'image'})}>预览画面</button>}
+          {!selected?.content && !selected?.vision && <small>仅允许查看窗口标题</small>}
+        </>
+      )}
+    </div>
+  </>;
+}

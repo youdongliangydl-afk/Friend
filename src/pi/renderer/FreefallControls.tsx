@@ -293,6 +293,9 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
       <p role="alert">无法核对发起操作的原句，请取消后重新发起。</p>{stop}
     </div>;
   } else if (phase === 'confirm') {
+    const deadline = expiresAt && Number.isFinite(expiresAt)
+      ? new Date(expiresAt).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false})
+      : undefined;
     const scope = canRepeat ? '本会话 · 同一窗口同类操作' : '仅此窗口 · 最长两分钟';
     const titleLine = <strong title={bundle} aria-description={bundle}>
       <bdi>{app}</bdi>　/　<bdi>{title || '首个目标窗口'}</bdi>
@@ -310,7 +313,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
       </header>}
       {action && (!rechecked || input) && <ActionPreview key={token} action={action} input={input}/>}
       <p className="ff-consent-scope" id={scopeId}>
-        {rechecked && scope + '。'}{prompt}{canRepeat && '后续需你明确提出。'}{count > 20 && '滚动不会授权。'}
+        {rechecked && scope + '。'}{deadline && '本次确认截止 '+deadline+'。'}{prompt}{canRepeat && '后续需你明确提出。'}{count > 20 && '滚动不会授权。'}
       </p>
       {rechecked && <p className="ff-warning">请先确认窗口里已没有私密内容。</p>}
       {(expired || uncertain || !action) && <p role="alert">
@@ -324,7 +327,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   } else if (phase === 'private' || phase === 'checking') {
     content = <>
       <strong className="ff-warning"><Icon name="shield" size={18}/> 这一步请你来处理</strong>
-      <p>已停止{uncertain ? '继续操作' : '电脑操作'}{muted ? '并静音' : ''}。请在原应用里处理，不要在这里说出或输入密码和验证码。</p>
+      <p>已停止{uncertain ? '继续操作' : '电脑操作'}并暂停屏幕感知{muted ? '，麦克风和播报已关闭' : ''}。请在原应用里处理，不要在这里说出或输入密码和验证码。</p>
       <div className="ff-action"><bdi>{targetName(activity)}</bdi><span>原许可已结束</span></div>
       {reason && <p>{reason}</p>}
       {uncertain && <p role="alert">结果不明，请先检查现场，不会自动重试。</p>}

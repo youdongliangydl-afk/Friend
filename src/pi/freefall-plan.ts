@@ -26,12 +26,13 @@ function literal(raw: string) {
 }
 
 function parseStep(text: string): Step {
-  const type = /(?:输入|键入|写入|填入|填写|追加|\btype\s+|\bappend\s+)(?:一行|文字[:：]|内容[:：])?\s*(.+)$/iu.exec(text);
+  const type = /(?:输入|键入|写入|填入|填写|追加|\btype\s+|\bappend\s+)(?:一句(?:草稿)?(?=\s*[:：「“『"])|一行|文字[:：]|内容[:：])?\s*(.+)$/iu.exec(text);
   if (type) {
     const input = literal(type[1]);
     if (/^(?:了|过|时|法|的|是否|怎么|什么|可以|如果)/u.test(type[1]) ||
         /(?:再|然后|接着|随后)(?:点击|按|输入|保存|打开|发送|删除|键入)/u.test(input)) throw ambiguous();
-    return { kind: /(?:追加|\bappend)/iu.test(type[0]) ? 'append' : 'type', action: '输入一行', input };
+    const append = /^(?:追加|append)/iu.test(type[0]);
+    return { kind: append ? 'append' : 'type', action: append ? '追加原文' : '输入一行', input };
   }
   const press = /(双击|右击|右键点击|点击|点按|点一下|点(?=\d)|选择|选中|勾选|按下|double[ -]?click|right[ -]?click|click|press)\s*(.+)$/iu.exec(text);
   if (press) {

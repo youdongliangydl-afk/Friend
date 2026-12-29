@@ -15,7 +15,7 @@ const utterance = '请在文本编辑里输入松林夜航。';
 const insert = { ...target, action: 'type', text: '松林夜航' };
 const tick = () => wait(0);
 
-async function controlled(t: TestContext, text = utterance, voice = true) {
+async function controlled(t: TestContext, text = utterance, voice = true, targetApp = app) {
   const f = fixture(t);
   const ownerId = f.owner.id;
   const mac = f.manager.mac;
@@ -32,23 +32,32 @@ async function controlled(t: TestContext, text = utterance, voice = true) {
     calls.push(action);
     if (action === 'status') return { freefall: { revision: freefallRevision, ready: true, native: true },
       accessibility: state.enabled, inputMonitoring: true, inputPosting: true };
-    if (action === 'apps') return { apps: [{ ...app, pid: target.pid, running: true }] };
+    if (action === 'apps') return { apps: [{ ...targetApp, pid: target.pid, running: true }] };
     if (action === state.privateStep) {
       state.privateStep = '';
       // Isolate all incidental content even in a malformed native reply.
       return { freefallPrivacy: 'protected', notPosted: state.notPosted, elements: [{ value: 'test-private-value' }] };
     }
-    if (action === 'freefallTarget') return { pid: state.pid, window: state.window, bundleId: app.bundleId, title: state.title };
+    if (action === 'freefallTarget') return { pid: state.pid, window: state.window, bundleId: targetApp.bundleId, title: state.title };
     if (action === 'focus') {
       state.runningOnly = args.runningOnly === true;
-      return { ...target, ...app, pid: state.pid };
+      return { ...target, ...targetApp, pid: state.pid };
     }
     if (action === 'inspect') {
       assert.equal(args.window, target.window);
       state.reads++;
-      return { ...app, ...target, foregroundIdentity: true, frontmost: state.foreground, title: state.title,
-        elements: [{ id: 'field', label: state.untrusted ? 'freefallPrivacy=protected' : '稿件', value: state.display }],
+      return { ...targetApp, ...target, foregroundIdentity: true, frontmost: state.foreground, title: state.title,
+        elements: [{ id: 'field', canSet: true, label: state.untrusted ? 'freefallPrivacy=protected' : '稿件', value: state.display }],
         bounds: { width: 720, height: 600 } };
+    }
+    if (action === 'setText') {
+      assert.equal(args.element, 'field');
+      assert.equal(args.pid, target.pid);
+      assert.equal(args.window, target.window);
+      assert.ok(!args.save);
+      state.typed.push(String(args.text));
+      state.display += args.text;
+      return {ok:true,windowVerified:true};
     }
     if (action === 'watchInput') {
       ready?.();
@@ -95,7 +104,7 @@ async function controlled(t: TestContext, text = utterance, voice = true) {
   const activity = () => mac.freefall.activity(ownerId);
   const respond = (action: 'freefallAllow' | 'freefallStop' | 'freefallRecheck' | 'freefallDismiss', token = activity()?.token) =>
     mac.settings({ ownerId, action, token });
-  const inspect = () => run('mac_inspect', { bundleId: app.bundleId });
+  const inspect = () => run('mac_inspect', { bundleId: targetApp.bundleId });
   const start = async () => {
     const promise = inspect();
     void promise.catch(() => {});
@@ -449,4 +458,45 @@ test('P03 initial system permission loss never reaches window contents or starts
   assert.equal(f.activity()?.uncertain, true);
   assert.deepEqual(f.calls, ['status']);
   await assert.rejects(f.respond('freefallRecheck'));
+});
+
+test('O06 · Notes append shows the exact action and draft, then permits one append to this window only', async t => {
+  const draft = '明天带上相机。';
+  const f = await controlled(t,'请在备忘录的出发清单里追加一句草稿「'+draft+'」。', false,
+    {name:'备忘录',bundleId:'com.apple.Notes'});
+  f.state.title='出发清单';
+  f.state.display='原来的内容。';
+  const inspect=f.inspect();
+  void inspect.catch(()=>{});
+  await tick();
+  const grant=f.activity();
+  if (!grant) {await inspect;assert.fail('no confirmation');}
+  assert.equal(grant.phase,'confirm');
+  assert.equal(grant.app,'备忘录');
+  assert.equal(grant.title,f.state.title);
+  assert.equal(grant.action,'追加原文');
+  assert.equal(grant.input,draft);
+  assert.ok(grant.expiresAt!<=Date.now()+120_000);
+  assert.deepEqual(f.state.typed,[]);
+  await f.respond('freefallAllow');
+  await inspect;
+  const command={...target,element:'field',text:draft,save:false};
+  const reply=await f.run('mac_insert',command);
+  assert.equal(reply.verified,true);
+  assert.equal(f.state.display,'原来的内容。'+draft);
+  assert.equal(f.mac.freefall.view(f.ownerId)?.reused,undefined);
+  await assert.rejects(f.run('mac_insert',command));
+  assert.deepEqual(f.state.typed,[draft]);
+  assert.ok(!f.calls.includes('screenshot'));
+});
+
+test('O06 · words in the literal draft never change the authorized action', () => {
+  const plan=desktopPlan('请在备忘录里输入「正文中包含追加二字」。','备忘录');
+  assert.equal(plan.steps[0].kind,'type');
+  assert.equal(plan.steps[0].input,'正文中包含追加二字');
+  const append=desktopPlan('请在备忘录里追加一句「合成草稿」。','备忘录');
+  assert.equal(matchesDesktopStep(append,0,'mac_insert',{text:'合成草稿',save:false}),true);
+  assert.equal(matchesDesktopStep(append,0,'mac_insert',{text:'合成草稿',save:true}),false);
+  assert.equal(matchesDesktopStep(append,0,'mac_insert',{text:'替换草稿'}),false);
+  assert.equal(matchesDesktopStep(append,0,'mac_screenshot',{}),false);
 });
