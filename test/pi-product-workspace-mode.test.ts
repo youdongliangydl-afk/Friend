@@ -14,6 +14,7 @@ import {
   personalEntryLabels,
   resolveInitialMode,
   resolveWorkSession,
+  scopeProductSnapshot,
   scopeSnapshot,
   selectionAllowed,
   workHiddenSessionIds,
@@ -227,6 +228,20 @@ test('work returns to the requested or last valid ordinary session', () => {
   assert.equal(resolveWorkSession(sessions, { requested: 'missing', last: 'plain' }), 'plain');
   assert.equal(resolveWorkSession(sessions, { last: 'missing' }), 'plain');
   assert.equal(resolveWorkSession([], { last: 'plain' }), undefined);
+});
+
+test('Work restores an eligible session by ID even after reordering, and ignores a withdrawn selection', () => {
+  const old = session({ id: 'old', temporary: true, status: 'running' });
+  const recent = session({ id: 'recent', temporary: true, model: '' });
+  const project = session({ id: 'project' });
+  const visible = (sessions: Session[]) => scopeProductSnapshot(snapshot({ sessions }), 'work')!.sessions;
+  assert.equal(resolveWorkSession(visible([old, project, recent]), { last: recent.id }), recent.id);
+  assert.equal(resolveWorkSession(visible([recent, old, project]), { requested: project.id, last: recent.id }), project.id);
+  for (const change of [{ archived: true }, { privateAssignmentHistory: true }, { managed: true }] as const) {
+    const remaining = visible([{ ...recent, ...change }, old, project]);
+    assert.equal(resolveWorkSession(remaining, { last: recent.id }), old.id);
+    assert.equal(resolveWorkSession(remaining, { requested: recent.id, last: project.id }), project.id);
+  }
 });
 
 test('work can enter a taken-over root session, and only a non-archived one', () => {
