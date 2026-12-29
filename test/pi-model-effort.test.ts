@@ -14,7 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { PiHost } from '../src/pi/host';
 import { nativeModel, streamConfiguredModel, validateModelConfig } from '../src/pi/model-config';
 import { aliasKey } from '../src/pi/renderer/profile-labels';
-import { effortHue, effortPreview, levelLabel, matchingModels } from '../src/pi/renderer/model-picker-options';
+import { effortHue, effortPreview, levelLabel, matchingModels, prioritizedModels, recentGroup } from '../src/pi/renderer/model-picker-options';
 import {
   configurableReasoningEfforts,
   protocolReasoningEfforts,
@@ -77,6 +77,11 @@ test('grouped search matches provider, alias and model together, preserves same-
   assert.deepEqual(search('1:2'), [[other]]);
   assert.deepEqual(search('hidden'), []);
   assert.deepEqual(search('hidden', hidden.id), [[hidden]]);
+  const more = { ...other, id: 'more' };
+  const groups = matchingModels([profile, other, hidden, more], aliases, suppressed, undefined, '');
+  const ordered = prioritizedModels(groups, other.id, undefined, [hidden.id, 'removed', profile.id]);
+  assert.deepEqual(ordered.get(recentGroup), [other, profile]);
+  assert.deepEqual([...ordered.values()], [[other, profile], [more]]);
 });
 
 test('extended effort values must be explicitly configured and never expand fixed or boolean protocols', () => {
@@ -127,14 +132,16 @@ test('Work and Personal render the same graded model selector and only eligible 
     if (label === '会话模型') assert.match(html, /graded Max/);
   }
   const menu = renderToStaticMarkup(createElement(AdvisorLevelMenu, {
-    anchor: {} as HTMLButtonElement, profile, choice: 'max', focus: false, disabled: false,
-    onBack: unexpected, onSelect: unexpected,
+    profile, choice: 'max', name: 'graded', primary: 'other · Persistent', enabled: false, disabled: false,
+    onBack: unexpected, onSelect: unexpected, onClose: unexpected,
   }));
-  assert.equal(menu.match(/role="menuitemradio"/g)?.length, levels.length + 1);
-  assert.equal(menu.match(/aria-checked="true"/g)?.length, 1);
-  assert.match(menu, /aria-checked="true" title="max"/);
-  assert.match(menu, />Default</);
-  assert.deepEqual(Array.from(menu.matchAll(/--effort-hue:([0-9.]+)/g), m => Number(m[1])), [264,235,184,139,85,54,30]);
+  assert.match(menu, /主模型仍为 .*other · Persistent/);
+  assert.match(menu, /aria-label="顾问思考强度"/);
+  assert.match(menu, /aria-valuetext="Max"/);
+  assert.equal(menu.match(/aria-pressed="true"/g)?.length, 1);
+  assert.equal(menu.match(/aria-pressed=/g)?.length, levels.length);
+  assert.match(menu, /data-tier="max"/);
+  assert.match(menu, /启用顾问/);
 });
 
 async function wire(api: ModelApi, choice: string) {

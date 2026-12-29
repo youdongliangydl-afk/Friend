@@ -69,6 +69,7 @@ try {
   await page.locator('.pi-model-button').click();
   await page.locator('.pi-advisor-entry').click();
   await page.locator('.pi-advisor-options .pi-model-option-label').first().click();
+  await page.getByRole('button', {name: '启用顾问'}).click();
   await eventually(
     async () => (await view(session.id)).session.advisorProfileId === primary.id,
     '顾问选择未保存',
