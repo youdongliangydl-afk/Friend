@@ -2864,14 +2864,21 @@ export class PiHost {
     // labels only. The worker and ledger always receive the original value.
     request.options = [policy.recommendation, ...request.options!.filter(option => option !== policy.recommendation)];
     request.questionPolicy = policy.mode;
-    request.questionDeadline = Date.now() + policy.waitMs;
-    const timer = setTimeout(() => {
+    const deadline = request.questionDeadline = Date.now() + policy.waitMs;
+    const finish = () => {
       if (
         this.live.get(s.id) !== r ||
         r.pending.get(request.id) !== request ||
         r.questionTimers.get(request.id) !== timer
       )
         return;
+      // A timer can run slightly before its wall-clock deadline.
+      if (Date.now() < deadline) {
+        timer = setTimeout(finish, deadline - Date.now());
+        timer.unref();
+        r.questionTimers.set(request.id, timer);
+        return;
+      }
       const current = this.automaticQuestion(s, r, request);
       if (current?.mode !== policy.mode || current.recommendation !== policy.recommendation ||
           current.waitMs !== policy.waitMs || request.options?.[0] !== policy.recommendation) {
@@ -2884,7 +2891,8 @@ export class PiHost {
       } catch (error) {
         this.fail(s, r, '自动回答传输失败。' + textError(error));
       }
-    }, policy.waitMs);
+    };
+    let timer = setTimeout(finish, policy.waitMs);
     timer.unref();
     r.questionTimers.set(request.id, timer);
   }

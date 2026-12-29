@@ -587,6 +587,125 @@ test('an acknowledged panel answer releases its exact worker question once', asy
   await once(w.child, 'exit');
 });
 
+function sourceWorker(home: string) {
+  const worker = join(home, 'source-worker.mjs');
+  writeFileSync(worker,
+    `import { register } from ${JSON.stringify(import.meta.resolve('tsx/esm/api'))};\n` +
+    `register(); await import(${JSON.stringify(new URL('../src/pi/worker.ts', import.meta.url).href)});\n`,
+  );
+  return worker;
+}
+
+test('the suggestion worker sends at most one request per visible reply in both Work and Personal', async (t) => {
+  const { home, config, actions, requests } = await fixture(t);
+  const { SuggestionService } = await import('../src/pi/suggestion-service');
+  const desktop = { nextStepCard: true, nextSentence: true };
+  const session = { id: 'view', kind: 'chat', model: config.model, status: 'idle', lastReplyId: '0' };
+  const view = () => ({
+    session, queue: [], pending: [], delta: '',
+    messages: [
+      { id: 'input', role: 'user', text: '请核对会议清单。' },
+      { id: session.lastReplyId, role: 'assistant', text: '已核对 3 项议题。' },
+    ],
+  });
+  const service = new SuggestionService({
+    workerPath: sourceWorker(home),
+    config: {
+      get: () => ({ desktop, profiles: [{ id: 'model', active: true, model: config.model }] }),
+      model: () => config,
+    },
+    extension: {},
+    catalog: { get: () => session, sessions: new Map([[session.id, session]]) },
+    view,
+    companionAllows: () => true,
+    companionModelAllowed: () => true,
+  } as unknown as import('../src/pi/host').PiHost);
+  t.after(() => service.clear());
+  const card = { question: '制作手卡', options: ['请按议题拟一版主持手卡。'] };
+  const sentence = '请列出议题顺序。';
+  for (const kind of ['assistant', 'chat']) {
+    session.kind = kind;
+    for (const [nextSentence, nextStepCard] of [[true, true], [true, false], [false, true], [false, false]]) {
+      Object.assign(desktop, { nextSentence, nextStepCard });
+      session.lastReplyId = kind + String(nextSentence) + String(nextStepCard);
+      const before = requests.length;
+      service.settled(session as import('../src/pi/shared').Session);
+      const enabled = nextSentence || nextStepCard;
+      if (enabled) actions.push(JSON.stringify({ sentence, card }));
+      const get = () => service.get(session.id, session.lastReplyId);
+      const [result, duplicate] = await Promise.all([get(), get()]);
+      assert.deepEqual(duplicate, result);
+      assert.deepEqual(result, nextStepCard ? { card } : nextSentence ? { sentence } : undefined);
+      assert.equal(requests.length - before, Number(enabled));
+      if (enabled) {
+        const body = requests.at(-1)!.body;
+        assert.equal(body.tools?.length ?? 0, 0);
+        assert.deepEqual(JSON.parse((body.messages.at(-1) as { content: string }).content), {
+          question: '请核对会议清单。', reply: '已核对 3 项议题。', sentence: nextSentence, card: nextStepCard,
+        });
+      }
+    }
+  }
+});
+
+test('a manual question leaves independent sessions runnable, and only an eligible timeout records A', async (t) => {
+  const { home, workspace, config, actions, requests } = await fixture(t);
+  const { PiHost } = await import('../src/pi/host');
+  const worker = sourceWorker(home);
+  const desktop = { questionMode: 'ask' as 'ask' | 'auto', questionWaitSeconds: 1 };
+  const host = new PiHost(join(realpathSync.native(home), 'timed-question'), worker, {
+    get: () => ({
+      desktop,
+      profiles: [{ id: 'fixture', active: true, locked: false, model: config.model, baseUrl: config.baseUrl }],
+      defaultMode: 'steer', permission: 'ask', webProvider: 'duckduckgo', webConfigured: true,
+    }),
+    web: () => ({ provider: 'duckduckgo' }),
+    model: () => config,
+  }, () => {});
+  t.after(() => host.close());
+  const project = realpathSync.native(workspace);
+  const first = host.create({ workspace: project });
+  const other = host.create({ workspace: project });
+  async function waitFor(id: string, status: 'idle' | 'waiting') {
+    for (let i = 0; i < 600; i++) {
+      const view = host.view(id);
+      if (view.session.status === status) return view;
+      if (['failed', 'interrupted'].includes(view.session.status)) throw Error(view.session.error);
+      await delay(25);
+    }
+    assert.fail('timed out waiting for ' + status);
+  }
+  const choice = { name: 'ask_user', args: {
+    question: '请选本页排序方式', options: ['按姓名', '按时间'], recommendedOption: '按时间',
+    automaticAnswerAllowed: true,
+  } };
+  actions.push(choice, 'Independent work completed', 'Choice received');
+  host.send({ type: 'send', id: first.id, text: 'Sort the schedule' });
+  const manual = (await waitFor(first.id, 'waiting')).pending[0];
+  assert.equal(manual.questionDeadline, undefined);
+  host.send({ type: 'send', id: other.id, text: 'Review inventory independently' });
+  const result = await waitFor(other.id, 'idle');
+  assert.equal(result.messages.at(-1)?.text, 'Independent work completed');
+  assert.equal(host.pending(first.id)[0].id, manual.id);
+  host.answer(first.id, manual.id, '按姓名');
+  await waitFor(first.id, 'idle');
+
+  desktop.questionMode = 'auto';
+  host.questionPreferencesChanged();
+  actions.push(choice, 'Sorted by time');
+  host.send({ type: 'send', id: first.id, text: 'Try a new ordering' });
+  const automatic = (await waitFor(first.id, 'waiting')).pending[0];
+  assert.deepEqual(automatic.options, ['按时间', '按姓名']);
+  assert.ok(automatic.questionDeadline);
+  const completed = await waitFor(first.id, 'idle');
+  assert.deepEqual(completed.messages.filter(m => m.tool === 'ask_user').map(m => m.automaticChoice),
+    [undefined, { question: choice.args.question, option: '按时间' }]);
+  assert.equal(completed.messages.at(-1)?.text, 'Sorted by time');
+  assert.match(JSON.stringify(requests.at(-1)?.body.messages), /系统代选 A.*未提供任何授权/);
+  assert.deepEqual(host.catalog.db.prepare('SELECT actor FROM decisions WHERE sid=? ORDER BY rowid')
+    .all(first.id).map(row => row.actor), ['user', 'question-auto']);
+});
+
 test('managed host questions survive a queued future instruction, and a current Work correction retires the old wait', async (t) => {
   const { home, workspace, config, actions, requests } = await fixture(t);
   const { PiHost } = await import('../src/pi/host');

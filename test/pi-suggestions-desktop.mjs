@@ -132,8 +132,21 @@ try {
   assert.equal(await fill().count(), 0);
   assert.equal(await page.locator('.pi-compose-error').count(), 0);
   step('延迟回复不覆盖新草稿，过期和格式错误的结果不占用正常输入');
-  await b('个人助理').click();
+  await b('Personal Agent').click();
   await page.locator('.pi-manager-chat').waitFor();
+  if (await b('跳过问卷').isVisible()) await b('跳过问卷').click();
+  if (await b('暂不开启').isVisible()) await b('暂不开启').click();
+  // The fixture owns an isolated profile and a loopback-only model server.
+  // Personal replies (and the optional suggestion) need that service's chat grant.
+  await page.evaluate(async origin => {
+    const api = window.friendPi;
+    const owner = (await api.snapshot()).sessions.find(s => s.kind === 'assistant').id;
+    const view = await api.companion({ owner, command: { op: 'view' } });
+    const profile = view.profiles.find(p => p.id === view.mainProfileId);
+    const active = (await api.snapshot()).settings.profiles.find(p => p.id === profile.id);
+    if (new URL(active.baseUrl).origin !== origin) throw Error('需要独立的回环模型。');
+    await api.companion({ owner, revision: view.revision, command: { op: 'model', identity: profile.identity, allow: ['chat'] } });
+  }, server.origin);
   await send('助手，请整理会议资料的分类。');
   await b('按项目查看').waitFor();
   assert.equal(await fill().count(), 0);
@@ -148,7 +161,7 @@ try {
   const toggle = (label) => page.getByRole('switch', { name: label, exact: true });
   await toggle('下一步建议卡片').click();
   await eventually(async () => (await state()).settings.desktop.nextStepCard === false, '没有保存卡片开关');
-  await b('返回会话').click();
+  await b('关闭设置').click();
   await send('助手，请先列出议程。');
   await fill().waitFor();
   assert.equal(await page.locator('.pi-next-step').count(), 0);
