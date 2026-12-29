@@ -239,6 +239,7 @@ let presenceTimer: NodeJS.Timeout | undefined;
 // Only the verified main renderer may change grants. The overlay has its own
 // restricted bridge and can submit ordinary turns, never edit the permission store.
 let companion: CompanionService;
+let reviewStore: LocalReviewStore;
 let overlay: CompanionWindow;
 let suspended = false;
 function liveOwner() {
@@ -281,6 +282,7 @@ function attachCompanion() {
       return result.canceled?undefined:result.filePath;
     },
     busy:()=>activeVoice()||overlay?.isVoiceActive, browser:interactive,workVisible:browseWork,
+    workExclusions: owner => new Set(reviewStore.scope(owner).excluded),
     projectCurrent:path=>projects.has(path),
     tray:()=>!!presence&&!!liveOwner(),
     shortcut:combo=>{if(!hiddenTest)overlay.updateShortcut(combo);},
@@ -1356,7 +1358,6 @@ function register() {
     const result = await coordinator.manager.mac.settings(a);
     return { ...result, voiceReady: await voiceAssetsReady() };
   });
-  const reviewStore = new LocalReviewStore(root);
   const personalDecisions = new PersonalDecisionService((ownerId) => {
     if (closing || !coordinator.assistantEnabled || coordinator.manager.id !== ownerId) return false;
     const owners = [...host.catalog.sessions.values()].filter(
@@ -1763,7 +1764,7 @@ function register() {
   const references = new ConversationSources(host, {
     personal: target => companion.workReferenceScope(target),
     visible: id => {
-      try { return !coordinator.agents.childIds().has(id) && userSession(id, 'search') === id; }
+      try { return !switching.has(id) && !coordinator.agents.childIds().has(id) && userSession(id, 'search') === id; }
       catch { return false; }
     },
   });
@@ -2177,6 +2178,7 @@ async function setup() {
       host.curation?.settled(s);
     }
   });
+  reviewStore = new LocalReviewStore(root);
   attachCompanion();
   const mac=coordinator.manager.mac;
   if ('setFreefallPrivacyHandler' in mac && typeof mac.setFreefallPrivacyHandler==='function')

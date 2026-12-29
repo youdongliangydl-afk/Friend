@@ -13,7 +13,8 @@ export const referenceLimit = 8;
 export const referenceName = (index: number) => '〔会话' + (index + 1) + '〕';
 
 export function referenceQuestion(text: string) {
-  return text.replace(/〔会话\d+〕/gu, '').replace(/【语音转写】/gu, '').trim();
+  return text.replace(/〔会话\d+〕|@〔[^〔〕\r\n]{1,170}〕|【语音转写】/gu, '')
+    .replace(/friend:\/\/conversation\/[a-z0-9_-]+\/?/giu, '').trim();
 }
 export function requireReferenceQuestion(text: string) {
   if (!/[\p{L}\p{N}]/u.test(referenceQuestion(text)))

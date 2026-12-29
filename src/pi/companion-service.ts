@@ -31,6 +31,7 @@ type Dependencies = {
   login:(value?:boolean)=>boolean|undefined; tray:()=>boolean;
   afterClear:(owner:string)=>void; changed:()=>void; urgent:(owner:string,alert:CompanionAlert)=>void;
   privateDesktop?:()=>boolean;
+  workExclusions?: (owner: string) => ReadonlySet<string>;
   saveSense?:(extension:'txt'|'jpg')=>Promise<string|undefined>;
   pickScope:(kind:'files'|'work')=>Promise<string|undefined>;
 } & Pick<CompanionSourceArgs,'browser'|'projectCurrent'|'workVisible'>;
@@ -188,13 +189,20 @@ export class CompanionService {
     return !!owner&&this.current(owner)&&!s.archived&&!s.privateAssignmentHistory&&
       !(s.kind==='assistant'&&s.id!==owner)&&permits(this.policy.get(owner),modelIdentity(this.host,profileId),classes);
   };
+  private workVisibility(owner: string) {
+    // Capture the exclusion list once per projection, not once per session.
+    try {
+      const excluded = this.dep.workExclusions?.(owner);
+      return (id: string) => !excluded?.has(id) && (this.dep.workVisible?.(id) ?? true);
+    } catch { return () => false; }
+  }
   workReferenceScope(s:Session) {
     if (s.kind !== 'assistant' || this.deleting || this.dep.locked() || !this.current(s.id) ||
         !this.allows(s, s.profileId, ['chat', 'apps'])) return;
     const grant = this.policy.get(s.id).grants.work;
     const binding = this.events.binding(s.id, 'work');
     if (!binding || !this.validSource(s.id, 'work', grant.scope, binding)) return;
-    return { workspace: grant.scope, revision: this.policy.revision(s.id) };
+    return { workspace: grant.scope, revision: this.policy.revision(s.id), visible: this.workVisibility(s.id) };
   }
   transient=(s:Session,request:string)=>{
     const pending=this.contexts.get(request);
@@ -282,11 +290,13 @@ export class CompanionService {
     this.boundOwner=undefined;this.picked.clear();this.senses=[];this.apps=undefined;
   }
   private sourceArgs(owner:string,kind:SourceKind,scope:string,guard:{signal:AbortSignal;check:()=>void}):CompanionSourceArgs{
-    const {browser,projectCurrent,workVisible}=this.dep;
+    const {browser,projectCurrent}=this.dep;
+    const workVisible = kind === 'work' ? this.workVisibility(owner) : undefined;
     return {host:this.host,owner,kind,scope,...guard,browser,projectCurrent,workVisible};
   }
   private validSource(owner:string,kind:SourceKind,scope:string,binding:string) {
-    const {browser,projectCurrent,workVisible}=this.dep;
+    const {browser,projectCurrent}=this.dep;
+    const workVisible = kind === 'work' ? this.workVisibility(owner) : undefined;
     const grant=this.policy.get(owner).grants[kind];
     return grant.enabled && grant.scope===scope && this.events.binding(owner,kind)===binding &&
       companionSourceStillBound({host:this.host,owner,kind,scope,browser,projectCurrent,workVisible,
@@ -502,7 +512,7 @@ export class CompanionService {
           if(kind==='browser')identity=page();
           bindings.set(kind,binding);
           return this.read(owner,kind,{check:guard,signal});
-        },sample=>workReference(this.host,this.policy.get(owner).grants.work.scope,sample,this.dep.workVisible));
+        },sample=>workReference(this.host,this.policy.get(owner).grants.work.scope,sample,()=>this.workVisibility(owner)));
         return {...this.view(owner),materials};
       }
       case 'materialSelect': {

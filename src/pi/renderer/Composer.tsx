@@ -1161,7 +1161,7 @@ export function Composer({
     });
   }
   async function send(alternate = false) {
-    if (answering || links.blocked) return;
+    if (answering || links.blocked || !references.readyToSend()) return;
     if (slashVisible) {
       if (selectedCommand && !alternate) selectCommand(selectedCommand, true);
       return;

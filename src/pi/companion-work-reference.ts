@@ -5,8 +5,8 @@ import type { PiHost } from './host';
 
 // Work metadata can be listed by the source reader. Only an explicit, one-time
 // expansion in the materials picker may read an ordinary conversation's text.
-export function workReference(host: PiHost, workspace: string, sample: SourceSample, visible?: (id: string) => boolean) {
-  const sessions = () => companionWorkSessions(host, workspace, visible).filter(s => !s.detachedAssignment);
+export function workReference(host: PiHost, workspace: string, sample: SourceSample, visibility?: () => (id: string) => boolean) {
+  const sessions = () => companionWorkSessions(host, workspace, visibility?.()).filter(s => !s.detachedAssignment);
   const session = sessions().find(s => sourceDigest('work', workspace, s.id) === sample.key);
   if (!session) return;
   const { id, updated, title } = session;

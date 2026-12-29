@@ -39,6 +39,8 @@ test('会话链接只定位原会话，不接受未知参数或外部 URL，只�
   for (const text of ['friend://conversation/one#other', 'friend://conversation/one/../two',
     'friend://conversation/one?x=1', 'https://conversation/one', 'one']) assert.equal(parseConversationLink(text), undefined);
   assert.throws(() => requireReferenceQuestion('〔会话1〕 ， 〔会话2〕？'));
+  assert.throws(() => requireReferenceQuestion('friend://conversation/one-2'));
+  assert.throws(() => requireReferenceQuestion('@〔立即派工〕'));
   assert.doesNotThrow(() => requireReferenceQuestion('〔会话1〕和〔会话2〕有哪些差异？'));
 });
 
