@@ -51,7 +51,7 @@ import { buildSessionMarkdown, sessionExportFilename } from './session-export';
 import { scanStorage, canArchiveStorageSession, PreviewCache } from './storage';
 import { CaptureCache } from './capture-cache';
 import { DraftAttachmentStore } from './draft-attachments';
-import { registerCaptures } from './capture-desktop';
+import { pastePicture, registerCaptures } from './capture-desktop';
 import { SuggestionService } from './suggestion-service';
 import { PiTerminals } from './terminal';
 import { Coordinator } from './coordinator';
@@ -154,7 +154,7 @@ function audioVisible() {
     win.isVisible() && !win.isMinimized();
 }
 const workCalls:WorkVoiceService = new WorkVoiceService({
-  available:()=>!overlay?.isVoiceActive && audioVisible() && !!win?.isFocused() && !calls.active && !doroVoice.active,
+  available:()=>!overlay?.isVoiceActive && audioVisible() && !!win?.isFocused() && !calls.active && !doroVoice.active && !privateOperation(),
   current:(id,workspace)=>{
     if (!audioVisible() || !coordinator || switching.has(id) || desktop.busy(id) ||
         coordinator.schedule.describe('chat:'+id)?.activeRun || coordinator.agents.childIds().has(id)) return;
@@ -197,7 +197,7 @@ const calls:PersonalVoiceService = new PersonalVoiceService({
     win.isVisible() && !win.isMinimized() && !!coordinator && coordinator.assistantEnabled &&
     owner===coordinator.manager.id && host.catalog.sessions.get(owner)?.kind==='assistant' &&
     !host.catalog.get(owner).archived,
-  startAllowed: () => !!win?.isFocused(),
+  startAllowed: () => !!win?.isFocused() && !privateOperation(),
   takeOver:(owner,text)=>{
     const mac=coordinator.manager.mac;
     return 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner,text)===true;
@@ -242,6 +242,10 @@ function liveOwner() {
   const s=id ? host.catalog.sessions.get(id) : undefined;
   return coordinator.assistantEnabled && s?.kind==='assistant' && !s.archived ? id : undefined;
 }
+function privateOperation() {
+  const owner = liveOwner();
+  return !!owner && ['private','checking','stopping'].includes(coordinator.manager.mac.freefall.activity(owner)?.phase??'');
+}
 function endOverlay() {
   overlay?.close();
   if(companion && liveOwner())companion.outgoing.clearDraft(liveOwner()!);
@@ -262,13 +266,10 @@ function attachCompanion() {
   companion=new CompanionService(host,coordinator.manager,{
     afterClear:owner=>{
       captures.forget(owner);draftAttachments.forget(owner);suggestions.clear(owner);host.curation?.forget(owner);
-      overlay.close();changed(owner);
+      overlay.clearDrafts();changed(owner);
     },
     owner:liveOwner,available,locked:()=>screenLocked,changed:companionChanged,
-    privateDesktop:()=>{
-      const owner=liveOwner();
-      return !!owner && ['private','checking','stopping'].includes(coordinator.manager.mac.freefall.activity(owner)?.phase??'');
-    },
+    privateDesktop: privateOperation,
     saveSense:async extension=>{
       if(!win?.isFocused()||screenLocked||!available())return;
       const result=await dialog.showSaveDialog(win,{title:'将本次预览另存到本机',
@@ -357,7 +358,15 @@ function attachCompanion() {
     voiceDevice:emit=>new ContinuousAudio(emit),voiceBlocked:activeVoice,
     voiceMessages:personalVoiceMessages,voiceVerify:verifyVoiceReference,
     voiceTakeOver:(id,text)=>coordinator.manager.mac.takeOverFreefall(id,text),
-    openMain:()=>openFromMenu('assistant'),
+    openMain:draft=>openFromMenu('assistant', undefined, draft),
+    operation:owner=>hiddenTest ? undefined : coordinator.manager.mac.freefall.activity(owner),
+    stopOperation:(owner,token)=>{
+      const activity = coordinator.manager.mac.freefall.activity(owner);
+      if (!activity || activity.token !== token || owner !== liveOwner()) throw Error('操作已变化，请重新核对。');
+      coordinator.manager.mac.freefall.answer(owner, token, activity.phase === 'active' ? 'freefallStop' : 'freefallDismiss');
+    },
+    dictate:(action, current)=>doroVoice.change(action, () => current() && !privateOperation()),
+    pasteImage:(owner,data,mime)=>pastePicture(captures,draftAttachments,owner,data,mime),
     pickFiles:async(id,parent)=>{
       const token=host.draftMaterials.scope(host.catalog.get(id),true);
       const r=await dialog.showOpenDialog(parent,{properties:['openFile','multiSelections'],title:'选择引用资料'});
@@ -400,14 +409,15 @@ function refreshPresence() {
     operationsPaused:owner?coordinator.manager.mac.paused(owner):undefined,
     activity:busy?{title:'正在主动准备'}:undefined });
 }
-function openFromMenu(target: 'assistant' | 'settings', alertId?:string) {
+function openFromMenu(target: 'assistant' | 'settings', alertId?:string, draft?:import('./companion-window-contract').OverlayDraft) {
   if (closing) return;
   if (target === 'assistant' && !coordinator.assistantEnabled) return;
   show();
   const contents = win?.webContents;
   if (!contents || contents.isDestroyed()) return;
   const navigate = () => {
-    if (!closing && !contents.isDestroyed()) contents.send('pi:navigate', target, alertId);
+    if (!closing && !contents.isDestroyed() && (!draft || (!screenLocked && !privateOperation() && draft.owner === liveOwner())))
+      contents.send('pi:navigate', target, alertId, draft);
   };
   if (contents.isLoadingMainFrame()) contents.once('did-finish-load', navigate);
   else navigate();
@@ -856,12 +866,19 @@ async function act(
           a.supply||a.fileRef||a.attachments?.length||a.workExecution||a.waitSummary))
         throw Error('请单独在主对话中发送本次资料，先移除其他引用和附件。');
       if(a.companionRef && owner!==liveOwner())throw Error('请从原主对话引用。');
+      if (a.overlayReference !== undefined && (a.conversationRefs || typeof a.overlayReference !== 'string' || !a.overlayReference ||
+          owner !== liveOwner() || !a.personalChat || a.materialToken || a.companionRef || a.taskId || a.matterId ||
+          a.replyTo || a.supply || a.fileRef || a.workExecution || a.waitSummary))
+        throw Error('悬浮窗引用只能在原主对话单独使用，请先移除其他引用。');
       if(owner===liveOwner()){
         const requestId=a.requestId??randomUUID();
-        const input = {...a,requestId};
+        const {overlayReference, ...rest} = a;
+        const selected = overlayReference ? overlay.mainReference(owner,overlayReference) : undefined;
+        const input = {...rest,requestId,...selected?.reference};
         companion.send(owner,requestId,a.text,()=>coordinator.manager.input(input),{
-          ref:a.companionRef,materialToken:a.materialToken,allowPreference:!!a.personalChat&&!a.conversationRefs&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
+          chip:selected?.context,ref:a.companionRef,materialToken:a.materialToken,allowPreference:!selected&&!a.conversationRefs&&!!a.personalChat&&!a.replyTo&&!a.attachments?.length&&!a.supply&&!a.taskId&&!a.matterId,
         });
+        if (overlayReference) overlay.releaseReference(owner, overlayReference);
       } else coordinator.manager.input(a);
       suggestions.clear(owner);
       return { id: a.id };
@@ -1212,6 +1229,12 @@ function register() {
   });
   ipcMain.handle('pi:companionWindow',(e,raw)=>overlay.command(e,raw));
   ipcMain.handle('pi:companionWindowVoice',(e,raw)=>overlay.voiceCommand(e,raw));
+  ipcMain.handle('pi:companionWindowDictate',(e,raw)=>overlay.dictate(e,raw));
+  on('acceptOverlayDraft',(owner:string,ticket:string)=>{
+    if (!win?.isFocused() || screenLocked || privateOperation()) throw Error('请回到主窗口后重试。');
+    overlay.acceptDraft(owner, ticket);
+  });
+  on('removeOverlayReference',(owner:string,id:string)=>overlay.releaseReference(owner,id));
   on('chatWindows', async (a:{ownerId:string;channel:'feishuWindow'|'wechat'})=>{
     const valid=()=>!closing && win && !win.isDestroyed() && a?.ownerId && a.ownerId===coordinator.manager.id
       && coordinator.assistantEnabled && coordinator.manager.mac.canReadChat(a.ownerId);
@@ -1256,7 +1279,7 @@ function register() {
   });
   on('workDictation', (a: import('./doro-mac-types').VoiceAction, workspace: string) => {
     if (a.action !== 'start') return doroVoice.change(a, () => false);
-    const current = () => audioVisible() && win?.isFocused() && !overlay.isVoiceActive && !calls.active &&
+    const current = () => audioVisible() && win?.isFocused() && !privateOperation() && !overlay.isVoiceActive && !calls.active &&
       !workCalls.active && !switching.has(a.ownerId) && !desktop.busy(a.ownerId) &&
       !coordinator.schedule.describe('chat:'+a.ownerId)?.activeRun && !coordinator.agents.childIds().has(a.ownerId)
       ? workVoiceBinding(host, a.ownerId, workspace)?.identity : undefined;
@@ -1268,11 +1291,7 @@ function register() {
     calls.active || workCalls.active || overlay?.isVoiceActive ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
       a,
       () =>
-        !closing &&
-        !!win &&
-        !win.isDestroyed() &&
-        win.isVisible() &&
-        !win.isMinimized() &&
+        audioVisible() && !!win?.isFocused() && !privateOperation() &&
         coordinator.manager.id === a.ownerId &&
         coordinator.assistantEnabled,
     ),

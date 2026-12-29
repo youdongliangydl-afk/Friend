@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { createRoot } from 'react-dom/client';
 import {
   companionDraftLimit, companionShortcut, companionWindowModes, type CompanionWindowBridge, type CompanionWindowChoice,
-  type CompanionWindowCommand, type CompanionWindowMode, type CompanionWindowReference, type CompanionWindowView,
+  type CompanionWindowCommand, type CompanionWindowMode, type CompanionWindowView,
   type CompanionWindowVoiceCommand,
 } from '../companion-window-contract';
 import type { VoiceSignal } from '../personal-voice-contract';
@@ -10,6 +10,9 @@ import { Icon as FriendIcon, type IconName } from '../../renderer/Icons';
 import { desktopPrefs } from '../preferences';
 import { applyAppearance } from './Appearance';
 import { FriendMark } from './FriendMark';
+import { DoroVoice } from './DoroVoice';
+import { OverlayReference } from './OverlayReference';
+import { voicePrefix } from '../personal-voice-contract';
 import { VoiceCaption } from './VoiceCaption';
 import { VoicePrompt } from './VoicePrompt';
 import './companion-window.css';
@@ -48,20 +51,6 @@ type VoiceState = Extract<VoiceSignal, { type: 'state' }>;
 type CallIdentity = { ownerId: string; token: string; generation: number };
 type Picker = { kind: CompanionWindowMode; choices: CompanionWindowChoice[]; selected?: string };
 const emptyView: CompanionWindowView = { open: false, generation: -1, shortcut: companionShortcut, draft: '', messages: [] };
-
-function ReferenceChip({ reference, remove }: { reference: CompanionWindowReference; remove: () => void }) {
-  return <aside className="companion-overlay-reference" aria-label="本次引用">
-    <div className="companion-overlay-reference-icon"><FriendIcon name={reference.kind === 'window' ? 'file' : choiceIcons[reference.kind]} size={18} /></div>
-    <div className="companion-overlay-reference-content">
-      <strong title={reference.title}>{reference.title}</strong>
-      {reference.excerpt && <div className="companion-overlay-excerpt">“{reference.excerpt}”</div>}
-    </div>
-    <div className="companion-overlay-reference-actions">
-      <span>{reference.automatic ? [reference.detail, '自动关联'].filter(Boolean).join(' · ') : '本次引用'}</span>
-      <button onClick={remove} type="button" aria-label="移除本次引用"><Icon name="close" size={13} /> 移除</button>
-    </div>
-  </aside>;
-}
 
 function ReferencePicker({ picker, busy, selectKind, select, choose, cancel, error }: {
   picker: Picker; busy: boolean; selectKind: (kind: CompanionWindowMode) => void; select: (id: string) => void;
@@ -146,6 +135,12 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const [startAt, setStartAt] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const meter = useRef<HTMLSpanElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const [mode, setMode] = useState<'add'|'dictate'>();
+  const [dictating, setDictating] = useState(false);
+  const [historyFrom, setHistoryFrom] = useState<string>();
+  const [details, setDetails] = useState(false);
+  const [privatePause, setPrivatePause] = useState(false);
 
   // The overlay has its own renderer partition. Its first visible frame uses
   // the same palette and font preferences as the main window.
@@ -163,6 +158,9 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   function apply(next: CompanionWindowView) {
     if (next.generation < latest.current.generation || (next.privacyRevision ?? 0) < (latest.current.privacyRevision ?? 0)) return;
     if (next.privacyRevision !== latest.current.privacyRevision) {
+      if (call.current) setPrivatePause(true);
+      setDetails(false);
+      setMode(undefined);
       pickerToken.current++;
       setPicker(undefined);
       setPicking(false);
@@ -170,6 +168,10 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       setIncludeReference(false);
     }
     if (next.generation !== latest.current.generation || next.open !== latest.current.open) {
+      setHistoryFrom(undefined);
+      setMode(undefined);
+      setDetails(false);
+      setPrivatePause(false);
       draftValue.current = next.draft;
       setDraft(next.draft);
       draftWrite.current = Promise.resolve();
@@ -184,6 +186,11 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       call.current = undefined;
       pickerToken.current++;
       following.current = true;
+    }
+    const wasPrivate = latest.current.operation?.phase === 'private' || latest.current.operation?.phase === 'checking';
+    if (wasPrivate && next.operation?.phase !== 'private' && next.operation?.phase !== 'checking') {
+      draftValue.current = next.draft;
+      setDraft(next.draft);
     }
     if (next.reference) setRemoved('');
     latest.current = next;
@@ -206,6 +213,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
           setVoice(event);
           if (event.mode === 'ended' || event.mode === 'error') {
             call.current = undefined;
+            setPrivatePause(false);
             setManual('');
           }
           break;
@@ -233,15 +241,41 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   }, [bridge]);
 
   const active = !!voice && voice.mode !== 'ended' && voice.mode !== 'error';
+  const {operation} = view;
+  const quiet = operation?.phase === 'private' || operation?.phase === 'checking';
+  const operating = operation?.phase === 'active' || operation?.phase === 'stopping';
+  const compact = quiet || (active && privatePause) || operating;
+  const layout = compact ? 'compact' : active || notice ? 'call' : 'editor';
+  useLayoutEffect(() => {
+    const root = panel.current;
+    if (!view.open || !root) return;
+    let last = 0;
+    const fit = () => {
+      const height = Math.ceil(root.getBoundingClientRect().height);
+      if (last === height || height <= 0) return;
+      last = height;
+      void bridge.command({op:'resize', generation:view.generation, layout, height}).catch(() => {});
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(root);
+    fit();
+    return () => observer.disconnect();
+  }, [view.open, view.generation, bridge, layout]);
+  useLayoutEffect(() => {
+    const node = input.current;
+    if (!node) return;
+    node.style.height = '0px';
+    node.style.height = Math.min(node.scrollHeight, 158) + 'px';
+  }, [draft, picker, mode, active, compact, notice, view.open]);
   useEffect(() => {
     if (!active) return;
     const timer = window.setInterval(() => setSeconds(Math.floor((Date.now() - startAt) / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, [active, startAt]);
   useLayoutEffect(() => {
-    if (!view.open || active || notice || picker) return;
+    if (!view.open || active || notice || picker || mode || compact) return;
     input.current?.focus({ preventScroll: true });
-  }, [view.open, view.generation, active, notice, !!picker]);
+  }, [view.open, view.generation, active, notice, !!picker, mode, compact]);
   useLayoutEffect(() => {
     if (following.current && history.current) history.current.scrollTop = history.current.scrollHeight;
   }, [view.messages, view.generation, active, !!picker]);
@@ -268,15 +302,18 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   async function send() {
     const { generation, reference } = latest.current;
     const text = draftValue.current;
-    if (sending || (!text.trim() && reference?.kind !== 'file')) return;
+    const attachmentIds = latest.current.attachments?.map(file => file.id) ?? [];
+    if (sending || dictating || picking || (!text.trim() && !attachmentIds.length)) return;
     setSending(true);
     setError('');
     try {
       await draftWrite.current;
       if (generation !== latest.current.generation || !latest.current.open) return;
-      const result = await request({ op: 'send', text, ...(reference && { referenceId: reference.id }) });
+      const result = await request({ op: 'send', text, attachmentIds, ...(reference && { referenceId: reference.id }) });
       if (generation === latest.current.generation && draftValue.current === text) {
         setRemoved('');
+        setMode(undefined);
+        setHistoryFrom(result.view.messages.findLast(message => message.role === 'user')?.id);
         draftValue.current = result.view.draft;
         setDraft(result.view.draft);
       }
@@ -312,11 +349,12 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     if (picking) return;
     const token = ++pickerToken.current;
     const old = latest.current.reference?.id;
+    const before = latest.current.attachments?.length;
     setPicking(true);
     setError('');
     try {
       const { view } = await request(action);
-      if (token === pickerToken.current && view.reference?.id !== old) cancelPicker(false);
+      if (token === pickerToken.current && (view.reference?.id !== old || before !== view.attachments?.length)) cancelPicker(false);
     } catch (error) { if (token === pickerToken.current) setError(displayError(error)); }
     finally { if (token === pickerToken.current) setPicking(false); }
   }
@@ -324,7 +362,11 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   function action(op: 'close' | 'openMain' | 'remove') {
     setError('');
     const { generation, reference } = latest.current;
-    void request({ op }).then(() => {
+    const pending = op === 'openMain' ? draftWrite.current : Promise.resolve();
+    void pending.then(() => {
+      if (generation !== latest.current.generation) throw Error('悬浮窗已变化。');
+      return request({ op });
+    }).then(() => {
       if (op === 'remove' && reference && generation === latest.current.generation && latest.current.open && !latest.current.reference) {
         setIncludeReference(false);
         setRemoved(reference.kind === 'window' ? '本次上下文已移除' : '本次引用已移除');
@@ -355,97 +397,181 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   async function voiceAction(op: 'close' | 'mute' | 'resume' | 'interrupt' | 'manual' | 'discard') {
     const identity = call.current;
     if (!identity) return;
-    if (op === 'manual' && draftValue.current.trim()) {
-      setError('请先处理已有草稿，再转入这句语音。');
+    if (op === 'manual' && draftValue.current.length + manual.length + voicePrefix.length + 1 > companionDraftLimit) {
+      setError('草稿过长，原稿和转写均已保留。');
       return;
     }
     setError('');
     try {
       const result = await bridge.personalVoice({ ...identity, op } as CompanionWindowVoiceCommand);
-      if (op === 'manual' && result.draft && call.current === identity) saveDraft(result.draft);
+      if (op === 'manual' && result.draft && call.current === identity) {
+        receiveTranscript(result.draft);
+        await bridge.personalVoice({...identity, op:'close'});
+      }
+      if (op === 'resume' && !quiet) setPrivatePause(false);
     } catch (error) { if (call.current === identity) setError(displayError(error)); }
+  }
+
+  function receiveTranscript(text: string) {
+    const body = [draftValue.current, voicePrefix + text].filter(Boolean).join('\n');
+    if (body.length > companionDraftLimit) { setError('草稿过长，请先缩短已有内容。'); return; }
+    saveDraft(body);
+    setMode(undefined);
+  }
+
+  async function paste(files: File[]) {
+    const {generation, attachments} = latest.current;
+    if (files.length + (attachments?.length ?? 0) > 20) { setError('最多添加 20 份附件。'); return; }
+    setPicking(true);
+    setError('');
+    try {
+      for (const file of files) {
+        if (!file.type.startsWith('image/')) throw Error('请通过添加文件选择这份资料。');
+        if (file.size > 10 * 1024 * 1024) throw Error('每张图片最多 10 MiB。');
+        const data = new Uint8Array(await file.arrayBuffer());
+        if (!latest.current.open || generation !== latest.current.generation) return;
+        await request({op:'pasteImage', data, mime:file.type});
+      }
+    } catch (error) { if (generation === latest.current.generation) setError(displayError(error)); }
+    finally { if (generation === latest.current.generation) setPicking(false); }
+  }
+
+  async function stopOperation() {
+    if (!operation) return;
+    try {
+      await request({op:'stopOperation',token:operation.token});
+      if (quiet) action('close');
+    } catch { setError('操作状态已变化，请在主窗口核对。'); }
   }
 
   useEffect(() => {
     function escape(event: KeyboardEvent) {
       if (!latest.current.open || event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       event.preventDefault();
-      if (picker) cancelPicker();
+      if (operating && operation?.phase === 'active') void stopOperation();
+      else if (picker) cancelPicker();
+      else if (mode) setMode(undefined);
       else if (notice) setNotice(false);
+      else if (active && !quiet) void voiceAction('close');
       else action('close');
     }
     window.addEventListener('keydown', escape);
     return () => window.removeEventListener('keydown', escape);
-  }, [picker, notice]);
+  }, [picker, notice, mode, active, operation]);
 
   if (!view.open) return null;
-  const { reference } = view;
-  return <main className="companion-overlay" aria-label="个人助理悬浮窗">
-    <header className="companion-overlay-header">
-      <FriendMark size={21} /><h1>个人助理</h1>
-      {!picker && !active && <kbd title="全局快捷键">{shortcutLabel(view.shortcut)}</kbd>}
-      <button type="button" className="companion-overlay-main" onClick={() => action('openMain')}>打开主窗口 <Icon name="main" size={14} /></button>
-      <button type="button" className="companion-overlay-close" onClick={() => action('close')} aria-label="关闭悬浮窗"><Icon name="close" size={16} /></button>
-    </header>
-    {picker ? <ReferencePicker picker={picker} busy={picking} error={error} selectKind={kind => void openPicker(kind)}
+  const reference = view.reference?.kind === 'file' ? undefined : view.reference;
+  const files = view.attachments ?? [];
+  const messages = historyFrom ? view.messages.slice(Math.max(0, view.messages.findIndex(m => m.id === historyFrom))) : [];
+  const locked = sending || picking || dictating;
+  const confirmCall = () => {
+    setVoice(undefined); setMode(undefined); setError(''); setIncludeReference(false); setNotice(true);
+  };
+  const close = <button type="button" className="companion-overlay-close" onClick={() => action('close')}
+    title={'收起悬浮窗 · ' + shortcutLabel(view.shortcut)} aria-label="收起悬浮窗"><Icon name="close" size={17}/></button>;
+  return <main ref={panel} className="companion-overlay" data-layout={layout} aria-label="个人助理悬浮窗">
+    {compact ? <>
+      {operating && details && <div className="companion-operation-detail"><b>{operation.title || operation.app}</b>
+        <div>{operation.action || '执行已确认的电脑操作'}</div>
+        <small>接手键盘或鼠标即可停止。</small></div>}
+      <div className="companion-overlay-line">
+        {quiet || privatePause ? <>
+          <FriendIcon name="shield" size={18}/><strong>{quiet ? '私密场景 · 已暂停' : '仍在暂停'}</strong>
+          {!quiet && <button type="button" className="companion-overlay-primary" onClick={() => void voiceAction('resume')}>恢复通话</button>}
+          <button type="button" onClick={() => quiet ? void stopOperation() : action('close')}>结束本次会话</button>
+        </> : operating && <>
+          <button type="button" className="companion-operation" aria-expanded={details}
+            onClick={() => setDetails(!details)}><i/><strong>{operation.app} · {operation.phase === 'stopping' ? '正在停止' : '正在操作'}</strong>
+            <span>{details ? '⌃' : '⌄'}</span></button>
+          <button type="button" disabled={operation.phase === 'stopping'} className="companion-overlay-hang" onClick={() => void stopOperation()}>
+            <svg width="15" height="15" aria-hidden="true"><rect x="3" y="3" width="9" height="9" fill="currentColor" rx="2"/></svg>停止操作</button>
+        </>}
+      </div>
+      {error && <p className="companion-overlay-error" role="alert">请在主窗口核对操作状态。</p>}
+    </> : picker ? <ReferencePicker picker={picker} busy={picking} error={error} selectKind={kind => void openPicker(kind)}
       select={id => setPicker(current => current && { ...current, selected: id })} choose={() => {
         if (picker.kind === 'file') void choose({ op: 'pickFile' });
         else if (picker.selected) void choose({ op: 'choose', id: picker.selected });
       }} cancel={() => cancelPicker()} /> : <div className="companion-overlay-body">
-      <div className="companion-overlay-history" ref={history} aria-label="主对话最近消息" role="log" onScroll={event => {
-        const node = event.currentTarget;
-        following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 20;
-      }}>
-        {view.messages.map(message => <p key={message.id} data-role={message.role}>{message.text}</p>)}
-      </div>
       {error && <p className="companion-overlay-error" role="alert">{error}</p>}
-      {removed && !reference && <div role="status" className="companion-overlay-held-draft"><FriendIcon name="check" size={14} />{removed}</div>}
-      {reference && reference.kind !== 'file' && (notice || (active && includeReference)) &&
-        <ReferenceChip reference={reference} remove={() => action('remove')} />}
       {active && voice ? <>
         <CallPanel state={voice} seconds={seconds} marker={meter} manual={manual} controls={<>
-          {voice.mode === 'speaking' && <button type="button" aria-label="只停播" onClick={() => void voiceAction('interrupt')}>只停播</button>}
-          {voice.mode === 'reconnect' || voice.mode === 'muted' ? <button type="button" aria-label="恢复通话" onClick={() => void voiceAction('resume')}><Icon name="muted" /></button> :
-            <button type="button" aria-label="静音" disabled={voice.mode === 'starting' || voice.mode === 'offline'} onClick={() => void voiceAction('mute')}><Icon name="mic" /></button>}
-          <button type="button" className="companion-overlay-hang" onClick={() => void voiceAction('close')}><Icon name="end" /> 挂断</button>
+          {voice.mode === 'reconnect' || voice.mode === 'muted' ? <button type="button" aria-label="恢复通话" onClick={() => void voiceAction('resume')}><Icon name="muted" />恢复</button> :
+            <button type="button" aria-label="静音" disabled={voice.mode === 'starting' || voice.mode === 'offline'} onClick={() => void voiceAction('mute')}><Icon name="mic" />静音</button>}
+          <button type="button" className="companion-overlay-hang" onClick={() => void voiceAction('close')}><Icon name="end" />挂断</button>
         </>} review={<div className="companion-overlay-review">
           <button type="button" onClick={() => void voiceAction('discard')}>取消</button>
           <button type="button" onClick={() => void voiceAction('manual')}>转为文字草稿</button>
         </div>} />
-        {reference && !includeReference && <div className="companion-overlay-held-draft">本次引用仅保留在文字草稿中</div>}
-        {draft && <div className="companion-overlay-held-draft"><FriendIcon name="compose" /><span>{draft}</span><small>未发草稿 · 挂断后保留</small></div>}
+        <div className="companion-overlay-held-draft">
+          <small>{reference && includeReference ? '首句附引用' : '未附引用'}{(draft || files.length > 0) && ' · 已保留原草稿'}</small>
+          {voice.mode === 'speaking' && <button type="button" onClick={() => void voiceAction('interrupt')}>打断播报</button>}
+          <button type="button" onClick={() => void voiceAction('close')}>切换为打字</button>
+        </div>
       </> : notice ? <VoicePrompt className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
-        <strong>和个人助理通话</strong>
-        <p>在本机转写。说完一句，文字会发给当前模型，回复会朗读。关闭悬浮窗会停止收音和播报。</p>
-        {draft && <p>未发送的文字会留在草稿。</p>}
-        {reference?.kind === 'file' && <p>附件仅保留在文字草稿中，不会随语音发送。</p>}
-        {reference && reference.kind !== 'file' && <label><input type="checkbox" checked={includeReference}
-          onChange={event => setIncludeReference(event.currentTarget.checked)} />随第一条语音发送本次引用</label>}
+        <strong>与个人助理持续通话</strong>
+        <p>在本机转写。每说完一句，文字会发给当前模型，回复会朗读。对外发送需你确认。</p>
+        {(draft || files.length > 0) && <p>未发文字和附件保留在草稿中。</p>}
+        {reference && <><OverlayReference key={reference.id} reference={reference} remove={() => action('remove')} />
+          <label><input type="checkbox" checked={includeReference}
+            onChange={event => setIncludeReference(event.currentTarget.checked)} />首句带上本次引用</label></>}
       </VoicePrompt> : <>
         {voice?.mode === 'error' && <div className="companion-overlay-voice-error" role="status">
           <span>{voice.label} · {voice.subtitle}</span>
           {(voice.issue === 'permission' || voice.issue === 'assets') && <button type="button" onClick={() => action('openMain')}>打开主窗口</button>}
           <button type="button" aria-label="收起提示" onClick={() => setVoice(undefined)}><Icon name="close" /></button>
         </div>}
-        <div className="companion-overlay-composer">
-          {reference && <ReferenceChip reference={reference} remove={() => action('remove')} />}
-          <textarea ref={input} value={draft} aria-label="给个人助理发消息" placeholder="说说你想问什么或交办什么…" rows={2} maxLength={companionDraftLimit}
-            onChange={event => saveDraft(event.currentTarget.value)} onKeyDown={event => {
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+        {!!messages.length && <div className="companion-overlay-history" ref={history} aria-label="本次对话" role="log" onScroll={event => {
+          const node = event.currentTarget;
+          following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 20;
+        }}>
+          {messages.map(message => <p key={message.id} data-role={message.role}>{message.text}</p>)}
+        </div>}
+        {removed && !reference && <div role="status" className="companion-overlay-held-draft">{removed}
+          <button type="button" aria-label="收起提示" onClick={()=>setRemoved('')}><Icon name="close"/></button></div>}
+        {reference && <OverlayReference key={reference.id} reference={reference} remove={() => action('remove')} />}
+        {!!files.length && <div className="companion-overlay-files">{files.map(file =>
+          <button key={file.id} type="button" disabled={locked} title={'移除 ' + file.title}
+            onClick={() => void request({op:'detach',id:file.id}).catch(e => setError(displayError(e)))}>
+            <FriendIcon name="file" size={14}/><span>{file.title}</span><Icon name="close" size={14}/>
+          </button>)}</div>}
+        {mode === 'add' && <div role="group" aria-label="添加资料或选择工作方式" className="companion-overlay-options">
+          <button type="button" onClick={() => {setMode(undefined); void openPicker('window');}}><FriendIcon name="workbench" />引用窗口或选区</button>
+          <button type="button" onClick={() => {setMode(undefined); void choose({op:'pickFile'});}}><FriendIcon name="folder" />添加文件</button>
+          <button type="button" onClick={() => setMode('dictate')}><Icon name="mic" />按住听写</button>
+          <button type="button" onClick={confirmCall}><Icon name="wave" />持续通话…</button>
+        </div>}
+        {mode === 'dictate' && view.owner && <div className="companion-overlay-dictate">
+          <DoroVoice inline ownerId={view.owner} key={view.generation} onCall={confirmCall} disabled={sending || picking}
+            onText={receiveTranscript} inputRef={input} onBusyChange={setDictating}
+            invoke={request => bridge.dictate({...request,generation:view.generation})}/>
+          <button type="button" disabled={dictating} onClick={() => setMode(undefined)}>切换为打字</button>
+        </div>}
+        <div className="companion-overlay-line">
+          <button type="button" className="companion-overlay-main" disabled={locked} onClick={() => action('openMain')} title="打开主窗口" aria-label="打开主窗口"><FriendMark size={25}/></button>
+          <button type="button" disabled={locked} title="添加资料或选择工作方式" aria-label="添加资料或选择工作方式"
+            aria-expanded={mode === 'add'} onClick={() => setMode(mode === 'add' ? undefined : 'add')}><FriendIcon name="plus" size={21}/></button>
+          <textarea ref={input} value={draft} aria-label="悬浮窗草稿" placeholder={historyFrom ? '继续说…' : '交办一件事…'} rows={1} maxLength={companionDraftLimit}
+            readOnly={sending} onFocus={() => { if (mode === 'add') setMode(undefined); }}
+            onChange={event => saveDraft(event.currentTarget.value)}
+            onPaste={event => {
+              const files = Array.from(event.clipboardData.files);
+              if (!files.length) return;
+              event.preventDefault();
+              if (!locked) void paste(files);
+            }} onKeyDown={event => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                 event.preventDefault();
                 void send();
               }
             }} />
-          <div className="companion-overlay-composer-actions">
-            <button type="button" className="companion-overlay-add" title="添加文件" aria-label="添加文件" disabled={picking}
-              onClick={() => void choose({ op: 'pickFile' })}><FriendIcon name="plus" size={16} /></button>
-            <button type="button" className="companion-overlay-select" onClick={() => void openPicker('window')}><FriendIcon name="workbench" />选择引用</button>
-            <button type="button" className="companion-overlay-start" onClick={() => {
-              setVoice(undefined); setError(''); setIncludeReference(false); setNotice(true);
-            }}><Icon name="wave" />语音通话</button>
-            <button type="button" className="companion-overlay-send" aria-label="发送" title="发送" disabled={sending || (!draft.trim() && reference?.kind !== 'file')}
-              onClick={() => void send()}><Icon name="send" size={19} /></button>
-          </div>
+          {mode !== 'dictate' && <button type="button" aria-label="语音输入" title="语音输入" disabled={locked}
+            onClick={() => setMode('dictate')}><Icon name="mic" size={19}/></button>}
+          <button type="button" className="companion-overlay-send" aria-label="发给个人助理" title="发给个人助理"
+            disabled={locked || (!draft.trim() && !files.length)} onClick={() => void send()}><Icon name="send" size={19} /></button>
+          <i/>
+          <button type="button" disabled={locked} onClick={() => action('openMain')} aria-label="在主窗口继续编辑" title="在主窗口继续编辑"><Icon name="main" size={17} /></button>
+          {close}
         </div>
       </>}
     </div>}

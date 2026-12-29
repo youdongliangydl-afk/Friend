@@ -13,6 +13,8 @@ import type { ContinuousAudioEvent } from './continuous-audio';
 import type { VoiceActionRequest, VoiceReference, VoiceSignal } from './personal-voice-contract';
 import { PersonalVoiceService, type VoiceDevice } from './personal-voice-service';
 import type { Message } from './shared';
+import { overlayBounds, type OverlayDraft, type OverlayOperation } from './companion-window-contract';
+import type { VoiceAction } from './doro-mac-types';
 
 export { normalizeCompanionShortcut } from './companion-window-contract';
 
@@ -45,7 +47,11 @@ export type CompanionWindowOptions = {
   voiceVerify?: (owner: string, reference: VoiceReference) => boolean;
   voiceTakeOver?: (owner: string, text: string) => boolean;
   voiceBlocked: () => boolean;
-  openMain: () => void;
+  openMain: (draft?: OverlayDraft) => void;
+  operation?: (owner: string) => OverlayOperation | undefined;
+  stopOperation?: (owner: string, token: string) => void;
+  dictate?: (action: VoiceAction, current: () => boolean) => Promise<{text?:string}>;
+  pasteImage?: (owner: string, data: Uint8Array, mime: string) => string;
   references: (owner: string, kind: ExternalChoiceKind) => readonly CompanionWindowItem[];
   pickFiles: (owner: string, parent: BrowserWindow) => Promise<string[]>;
 };
@@ -60,7 +66,8 @@ type Reference = { view: CompanionWindowReference } & (
   | { kind: 'file'; paths: string[] }
   | { kind: ExternalChoiceKind; key: string }
 );
-type Draft = { owner: string; text: string; generation: number; reference?: Exclude<Reference, { kind: 'window' }> };
+type Draft = { owner: string; text: string; generation: number; reference?: Exclude<Reference, { kind: 'window' }>;
+  files: {id:string; path:string}[] };
 const textLabel = (value: string, max: number) => value.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().slice(0, max);
 const draftText = (value: unknown): value is string => typeof value === 'string' && value.length <= companionDraftLimit && !value.includes('\0');
 const expired = () => Error('悬浮窗或引用已变化，请重新选择。');
@@ -69,6 +76,8 @@ const commandKeys = {
   choices: ['op', 'generation', 'kind'], choose: ['op', 'generation', 'id'],
   pickFile: ['op', 'generation'], cancelChoices: ['op', 'generation'], remove: ['op', 'generation'],
   openMain: ['op', 'generation'], close: ['op', 'generation'],
+  resize: ['op','generation','height','layout'], stopOperation: ['op','generation','token'],
+  detach: ['op','generation','id'], pasteImage: ['op','generation','data','mime'],
 } as const;
 function commandInput(raw: unknown): CompanionWindowCommand {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('无效的悬浮窗请求。');
@@ -77,8 +86,14 @@ function commandInput(raw: unknown): CompanionWindowCommand {
   if (typeof op !== 'string' || !Object.hasOwn(commandKeys, op)) throw Error('无效的悬浮窗请求。');
   const keys = commandKeys[op as keyof typeof commandKeys];
   const extra = op === 'send' && Object.hasOwn(request, 'referenceId');
-  if (Object.keys(request).length !== keys.length + Number(extra) || !keys.every(key => Object.hasOwn(request, key)) ||
+  const attachments = op === 'send' && Object.hasOwn(request, 'attachmentIds');
+  if (Object.keys(request).length !== keys.length + Number(extra) + Number(attachments) || !keys.every(key => Object.hasOwn(request, key)) ||
       (op !== 'view' && !Number.isSafeInteger(request.generation)) ||
+      (op === 'resize' && (!Number.isFinite(request.height) || !['editor','call','compact'].includes(String(request.layout)))) ||
+      (op === 'stopOperation' && typeof request.token !== 'string') ||
+      (op === 'detach' && typeof request.id !== 'string') ||
+      (op === 'pasteImage' && (!(request.data instanceof Uint8Array) || typeof request.mime !== 'string')) ||
+      (attachments && (!Array.isArray(request.attachmentIds) || request.attachmentIds.length > 20 || request.attachmentIds.some(id => typeof id !== 'string'))) ||
       ((op === 'draft' || op === 'send') && !draftText(request.text)) ||
       (op === 'choices' && request.kind !== 'window' && request.kind !== 'work' && request.kind !== 'matter') ||
       (op === 'choose' && typeof request.id !== 'string') || (extra && typeof request.referenceId !== 'string'))
@@ -100,6 +115,11 @@ export class CompanionWindow {
   private choiceGeneration = 0;
   private choiceAbort?: AbortController;
   private voiceReference?: string;
+  private dictation?: VoiceAction;
+  private area?: Electron.Rectangle;
+  private passive = false;
+  private transfer?: { view: OverlayDraft; ref?: Reference };
+  private transferred?: { owner: string; ref: Reference };
   private shortcut?: string;
   private disposed = false;
 
@@ -127,12 +147,11 @@ export class CompanionWindow {
     });
   }
 
-  get isVoiceActive() { return this.voice.active; }
+  get isVoiceActive() { return this.voice.active || !!this.dictation; }
 
   draftFiles(owner: string): readonly string[] {
     const draft = this.draft;
-    if (draft?.owner === owner && owner === this.options.owner() && draft.reference?.kind === 'file')
-      return [...draft.reference.paths];
+    if (draft?.owner === owner && owner === this.options.owner()) return draft.files.map(f => f.path);
     return [];
   }
 
@@ -188,7 +207,7 @@ export class CompanionWindow {
     const current = this.win;
     if (current && !current.isDestroyed()) return current;
     const win = new this.runtime.BrowserWindow({
-      title: '个人助理', width: 594, height: 410, show: false, frame: false, transparent: true,
+      title: '个人助理', width: 720, height: 68, show: false, frame: false, transparent: true,
       hasShadow: true, resizable: false, fullscreenable: false, minimizable: false, maximizable: false,
       alwaysOnTop: true, skipTaskbar: true,
       webPreferences: {
@@ -219,6 +238,7 @@ export class CompanionWindow {
       this.close();
     });
     win.on('hide', () => { this.deactivate(); this.emit('pi:companionWindowChanged'); });
+    win.on('blur', () => this.cancelDictation());
     win.on('closed', () => {
       if (this.win !== win) return;
       this.win = undefined;
@@ -229,7 +249,7 @@ export class CompanionWindow {
     return win;
   }
 
-  async open() {
+  async open(passive = false) {
     const owner = this.owner;
     if (!owner) return;
     if (this.scope) {
@@ -237,13 +257,15 @@ export class CompanionWindow {
       return;
     }
     const scope = this.scope = { owner, generation: ++this.generation, abort: new AbortController() };
-    if (this.draft?.owner !== owner) this.draft = { owner, text: '', generation: scope.generation };
+    this.transfer = undefined;
+    this.passive = passive;
+    if (this.draft?.owner !== owner) this.draft = { owner, text: '', generation: scope.generation, files: [] };
     else this.draft.generation = scope.generation;
     this.reference = this.draft.reference;
     try {
       // Snapshot before constructing or showing a window that could change the active application.
       const prefs = this.options.preferences();
-      if (!this.reference && prefs.sensing && !prefs.suspended && (prefs.suspendedUntil ?? 0) <= Date.now() && prefs.autoContext) {
+      if (!passive && !this.restricted(owner) && !this.reference && prefs.sensing && !prefs.suspended && (prefs.suspendedUntil ?? 0) <= Date.now() && prefs.autoContext) {
         let snippet: ContextSnippet | undefined;
         const check = this.senseCheck(scope, false, undefined, true);
         try {
@@ -259,12 +281,10 @@ export class CompanionWindow {
       const win = this.createWindow();
       await this.loaded;
       this.check(scope, false);
-      const { x, y, width, height } = this.runtime.screen.getDisplayNearestPoint(this.runtime.screen.getCursorScreenPoint()).workArea;
-      const w = Math.min(594, width), h = Math.min(410, height);
-      const margin = Math.min(44, Math.floor((width - w) / 2));
-      win.setBounds({ x: x + width - w - margin, y: y + Math.round((height - h) * .43), width: w, height: h });
-      win.show();
-      win.focus();
+      this.area = this.runtime.screen.getDisplayNearestPoint(this.runtime.screen.getCursorScreenPoint()).workArea;
+      win.setBounds(overlayBounds(this.area, passive ? 'compact' : 'editor', 68));
+      if (passive) win.showInactive();
+      else { win.show(); win.focus(); }
       this.emit('pi:companionWindowChanged');
     } catch {
       if (scope === this.scope) {
@@ -282,6 +302,7 @@ export class CompanionWindow {
   }
 
   private deactivate() {
+    this.cancelDictation();
     this.voice.close();
     this.scope?.abort.abort();
     this.scope = undefined;
@@ -297,7 +318,10 @@ export class CompanionWindow {
   }
 
   privateStep(owner: string) {
+    this.transfer = undefined;
+    this.transferred = undefined;
     if (owner !== this.scope?.owner) return false;
+    this.cancelDictation();
     this.voiceReference = undefined;
     // Discard opaque picker IDs and any pending lookup, even when the
     // user has not attached a window yet.
@@ -315,10 +339,17 @@ export class CompanionWindow {
     if (this.shortcut) this.runtime.globalShortcut.unregister(this.shortcut);
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.draft = undefined;
+    this.transfer = this.transferred = undefined;
   }
 
   changed(id?: string) {
     const scope = this.scope;
+    if (this.transferred && this.transferred.owner !== this.owner) this.transferred = undefined;
+    const owner = this.owner;
+    const operation = owner && this.options.operation?.(owner);
+    const needed = operation && ['active','private','checking','stopping'].includes(operation.phase);
+    if (!scope && needed) { void this.open(true).catch(() => {}); return; }
+    if (scope && this.passive && !needed && !this.isVoiceActive) { this.close(); return; }
     if (!scope) return;
     if (scope.owner !== this.owner) { this.close(); return; }
     if (this.reference?.kind === 'window' && !this.contextAllowed(this.reference.snippet, !!this.reference.view.automatic)) {
@@ -346,13 +377,18 @@ export class CompanionWindow {
 
   private view(withMessages = true): CompanionWindowView {
     const owner = this.visibleOwner();
-    const messages = owner && withMessages ? this.options.messages(owner).filter(
+    const state = owner ? this.options.operation?.(owner) : undefined;
+    const quiet = !!owner && this.restricted(owner);
+    const operation = state && (quiet ? { token: state.token, phase: state.phase, app: '' } :
+      {token:state.token, phase:state.phase, app:state.app, title:state.title, action:state.action, uncertain:state.uncertain});
+    const messages = owner && !quiet && withMessages ? this.options.messages(owner).filter(
       (message): message is Message & { role: 'user' | 'assistant' } => message.role !== 'tool' && !!message.text.trim(),
     ) : [];
     return {
       generation: this.generation, privacyRevision: this.privacyRevision, open: !!owner, owner, shortcut: this.shortcut ?? companionShortcut,
       ...(owner && this.options.appearance && { appearance: this.options.appearance() }),
-      draft: owner && this.draft?.owner === owner ? this.draft.text : '', reference: owner ? this.reference?.view : undefined,
+      draft: owner && !quiet && this.draft?.owner === owner ? this.draft.text : '', reference: owner && !quiet ? this.reference?.view : undefined,
+      operation, attachments: owner && !quiet ? this.draft?.files.map(({id,path}) => ({id,title:basename(path)})) : undefined,
       messages: messages.slice(-12).map(message => ({ id: message.id, role: message.role,
         text: message.text.slice(0, 3600), ...(message.running && { running: true }) })),
     };
@@ -371,15 +407,93 @@ export class CompanionWindow {
     const snippet = { bundle, name: textLabel(name, 160), title: title && textLabel(title, 240), text: text?.slice(0, 12_000), at };
     return { kind: 'window', snippet, view: {
       id: randomUUID(), kind: 'window', automatic, title: snippet.title || snippet.name, detail: snippet.name,
-      excerpt: snippet.text?.trim().slice(0, 640),
+      excerpt: snippet.text?.trim(),
     } };
   }
 
   private replaceReference(reference?: Reference) {
     this.invalidateChoices();
     if (this.voiceReference) this.voice.close('引用已变化，已停止收音');
+    if (!reference && this.draft?.files.length) {
+      const paths = this.draft.files.map(f => f.path);
+      reference = { kind: 'file', paths, view: {
+        id: randomUUID(), kind: 'file', title: basename(paths[0]), detail: paths.length + ' 个文件',
+      }};
+    }
     this.reference = reference;
     if (this.draft) this.draft.reference = reference?.kind === 'window' ? undefined : reference;
+  }
+
+  private addFiles(paths: string[], replaceAutomatic = false) {
+    const draft = this.draft!;
+    const fresh = [...new Set(paths)].filter(path => !draft.files.some(file => file.path === path));
+    if (fresh.length + draft.files.length > 20) throw Error('最多添加 20 份附件。');
+    draft.files.push(...fresh.map(path => ({ id: randomUUID(), path })));
+    if (!this.reference || this.reference.kind === 'file' || (replaceAutomatic && this.reference.view.automatic))
+      this.replaceReference();
+  }
+
+  private restricted(owner: string) {
+    const phase = this.options.operation?.(owner)?.phase;
+    return phase === 'private' || phase === 'checking';
+  }
+
+  private cancelDictation() {
+    const action = this.dictation;
+    this.dictation = undefined;
+    if (action) void this.options.dictate?.({...action, action:'cancel'}, () => false).catch(() => {});
+  }
+
+  async dictate(event: Sender, raw: VoiceAction & { generation: number }) {
+    const win = this.verify(event), scope = this.scope;
+    if (!scope || !this.options.dictate || scope.owner !== raw?.ownerId || scope.generation !== raw.generation ||
+        !['start','stop','cancel'].includes(raw.action) || typeof raw.token !== 'string' || !/^[0-9a-f-]{36}$/i.test(raw.token))
+      throw expired();
+    this.check(scope, true);
+    const action = {ownerId:scope.owner, token:raw.token, action:raw.action};
+    if (action.action !== 'start') {
+      if (this.dictation?.token === action.token) await this.options.dictate(action, () => false);
+      return {};
+    }
+    if (this.isVoiceActive || !win.isFocused() || this.options.voiceBlocked() || this.restricted(scope.owner))
+      throw Error('请先回到可用的悬浮窗，结束其他语音输入。');
+    this.dictation = action;
+    const valid = () => this.dictation === action && scope === this.scope && this.visibleOwner() === scope.owner &&
+      win.isFocused() && !this.restricted(scope.owner);
+    try {
+      const result = await this.options.dictate(action, valid);
+      return valid() ? result : {};
+    } finally { if (this.dictation === action) this.dictation = undefined; }
+  }
+
+  /** Only the verified main renderer can acknowledge the move. A failed navigation
+   * or a rejected merge leaves the original draft and attachment grants intact. */
+  acceptDraft(owner: string, ticket: string) {
+    const pending = this.transfer;
+    if (!pending || pending.view.ticket !== ticket || pending.view.owner !== owner || this.owner !== owner ||
+        this.restricted(owner) || this.scope || this.draft?.text !== pending.view.text) throw expired();
+    if (pending.ref) {
+      this.resolve(owner, pending.ref, false);
+      this.transferred = {owner, ref: pending.ref};
+    }
+    this.transfer = undefined;
+    this.draft = undefined;
+  }
+
+  mainReference(owner: string, id: string) {
+    const selected = this.transferred;
+    if (!selected || selected.owner !== owner || selected.ref.view.id !== id || owner !== this.owner ||
+        this.restricted(owner)) throw expired();
+    return this.resolve(owner, selected.ref, false);
+  }
+
+  releaseReference(owner: string, id: string) {
+    if (this.transferred?.owner === owner && this.transferred.ref.view.id === id) this.transferred = undefined;
+  }
+
+  clearDrafts() {
+    this.close();
+    this.transfer = this.transferred = this.draft = undefined;
   }
 
   private invalidateChoices() {
@@ -401,17 +515,15 @@ export class CompanionWindow {
     return matches[0];
   }
 
-  private submit(scope: Scope, text: string, refId: string | undefined, requestId: string, voice: boolean, closing: boolean) {
-    this.check(scope, true);
-    const ref = refId ? this.reference : undefined;
-    if (refId && ref?.view.id !== refId) throw expired();
+  private resolve(owner: string, ref: Reference | undefined, voice: boolean) {
     let context: CompanionWindowContext | undefined;
-    let attachments: string[] | undefined;
     let reference: VoiceReference | undefined;
     if (ref?.kind === 'window') {
       const { snippet } = ref;
       const automatic = !!ref.view.automatic;
-      const current = () => this.owner === scope.owner && Date.now() - snippet.at < 5 * 60_000 && this.contextAllowed(snippet, automatic);
+      const revision = this.privacyRevision;
+      const current = () => this.owner === owner && !this.restricted(owner) && revision === this.privacyRevision &&
+        Date.now() - snippet.at < 5 * 60_000 && this.contextAllowed(snippet, automatic);
       if (!current()) throw expired();
       context = {
         current, categories: snippet.title || snippet.text ? ['apps', 'context'] : ['apps'],
@@ -420,12 +532,20 @@ export class CompanionWindow {
       };
     } else if (ref?.kind === 'file') {
       if (voice) throw expired();
-      attachments = ref.paths;
     } else if (ref) {
-      ({ context, reference } = this.externalItem(scope.owner, ref.kind, ref.key));
+      ({ context, reference } = this.externalItem(owner, ref.kind, ref.key));
       if (context && !context.current()) throw expired();
-      if (voice && reference && this.options.voiceVerify?.(scope.owner, reference) === false) throw expired();
+      if (reference && this.options.voiceVerify?.(owner, reference) === false) throw expired();
     }
+    return { context, reference };
+  }
+
+  private submit(scope: Scope, text: string, refId: string | undefined, requestId: string, voice: boolean, closing: boolean) {
+    this.check(scope, true);
+    const ref = refId ? this.reference : undefined;
+    if (this.restricted(scope.owner) || (refId && ref?.view.id !== refId)) throw expired();
+    const {context, reference} = this.resolve(scope.owner, ref, voice);
+    const attachments = !voice && this.draft?.files.length ? this.draft.files.map(f => f.path) : undefined;
     if (!text.trim() && !attachments?.length) throw Error('请输入想问的内容。');
     this.options.send({ ownerId: scope.owner, requestId, text, voice, closing, context, attachments, reference });
     if (ref && ref === this.reference) {
@@ -433,7 +553,7 @@ export class CompanionWindow {
       if (this.draft) this.draft.reference = undefined;
       this.invalidateChoices();
     }
-    if (!voice && this.draft?.owner === scope.owner) this.draft.text = '';
+    if (!voice && this.draft?.owner === scope.owner) { this.draft.text = ''; this.draft.files = []; }
     this.emit('pi:companionWindowChanged');
   }
 
@@ -466,14 +586,52 @@ export class CompanionWindow {
     }
     if (!scope || scope.generation !== action.generation) throw expired();
     this.check(scope, true);
+    if (this.restricted(scope.owner) && !['close','resize','stopOperation'].includes(action.op)) throw expired();
     switch (action.op) {
+      case 'resize':
+        if (this.area) win.setBounds(overlayBounds(this.area, action.layout, action.height));
+        return {view:this.view(false)};
+      case 'stopOperation': {
+        const operation = this.options.operation?.(scope.owner);
+        if (!operation || action.token !== operation.token || !this.options.stopOperation ||
+            !['active','private','checking'].includes(operation.phase)) throw expired();
+        this.options.stopOperation(scope.owner, action.token);
+        break;
+      }
+      case 'pasteImage':
+        if (!win.isFocused() || this.isVoiceActive || !this.options.pasteImage) throw expired();
+        if (this.draft!.files.length >= 20) throw Error('最多添加 20 份附件。');
+        this.addFiles([this.options.pasteImage(scope.owner, action.data, action.mime)]);
+        break;
+      case 'detach':
+        if (!win.isFocused() || !this.draft?.files.some(file => file.id === action.id)) throw expired();
+        this.draft.files = this.draft.files.filter(file => file.id !== action.id);
+        if (this.reference?.kind === 'file') this.replaceReference();
+        break;
       case 'draft': throw expired();
       case 'close': this.close(); break;
-      case 'openMain': this.close(); this.options.openMain(); break;
+      case 'openMain': {
+        if (!win.isFocused() || this.isVoiceActive) throw expired();
+        const ref = this.reference?.kind !== 'file' ? this.reference : undefined;
+        const text = this.draft!.text, attachments = this.draft!.files.map(f => f.path);
+        if (text || attachments.length || ref) {
+          this.resolve(scope.owner, ref, false);
+          this.transfer = { ref, view: {ticket:randomUUID(), owner:scope.owner, text, attachments, reference:ref?.view} };
+        }
+        this.close();
+        this.options.openMain(this.transfer?.view);
+        break;
+      }
       case 'cancelChoices': this.invalidateChoices(); break;
-      case 'remove': this.replaceReference(); break;
+      case 'remove':
+        if (this.reference?.kind === 'file') this.draft!.files = [];
+        this.replaceReference();
+        break;
       case 'send':
-        if (!win.isFocused() || this.voice.active || this.draft?.text !== action.text) throw Error('草稿已变化，请核对后发送。');
+        if (!win.isFocused() || this.isVoiceActive || this.draft?.text !== action.text) throw Error('草稿已变化，请核对后发送。');
+        if (action.referenceId !== this.reference?.view.id ||
+            ((action.attachmentIds || this.reference?.kind !== 'file') &&
+             JSON.stringify(action.attachmentIds ?? []) !== JSON.stringify(this.draft.files.map(file => file.id)))) throw expired();
         this.submit(scope, action.text, action.referenceId, randomUUID(), false, false);
         break;
       case 'choices': {
@@ -500,9 +658,7 @@ export class CompanionWindow {
         const check = this.beginChoice(scope, false);
         const chosen = await this.options.pickFiles(scope.owner, win);
         check.check();
-        if (chosen.length) this.replaceReference({ kind: 'file', paths: [...chosen], view: {
-          id: randomUUID(), kind: 'file', title: basename(chosen[0]), detail: chosen.length > 1 ? `${chosen.length} 个文件` : '文件',
-        } });
+        if (chosen.length) this.addFiles(chosen, true);
         break;
       }
     }
@@ -519,7 +675,7 @@ export class CompanionWindow {
     let input: VoiceActionRequest;
     switch (raw.op) {
       case 'start':
-        if (!win.isFocused() || this.options.voiceBlocked() || this.voice.active) throw Error('请先结束已有语音输入。');
+        if (!win.isFocused() || this.options.voiceBlocked() || this.isVoiceActive || this.restricted(scope.owner)) throw Error('请先结束已有语音输入。');
         if (raw.referenceId !== undefined && (!this.reference || raw.referenceId !== this.reference.view.id || this.reference.kind === 'file'))
           throw expired();
         this.voiceReference = raw.referenceId;
@@ -529,7 +685,7 @@ export class CompanionWindow {
         input = { ...keys, op: 'navigated', ticket: raw.ticket, result: 'missing' };
         break;
       case 'resume':
-        if (!win.isFocused() || this.options.voiceBlocked()) throw Error('请先结束已有语音输入。');
+        if (!win.isFocused() || this.options.voiceBlocked() || this.restricted(scope.owner)) throw Error('请先结束已有语音输入。');
         input = { ...keys, op: 'resume' };
         break;
       case 'finish':

@@ -632,6 +632,7 @@ export type Action =
       type: 'send';
       materialToken?: string;
       conversationRefs?: import('./conversation-reference').ConversationRef[];
+      overlayReference?: string;
       companionRef?: import('./companion-contract').CompanionRef;
       waitSummary?: true;
       id: string;
@@ -896,7 +897,9 @@ export interface Bridge {
     review?: import('../mcp/types').McpReview;
   }>;
   openSession(cb: (id: string) => void): () => void;
-  navigate(cb: (target: 'assistant' | 'settings', alertId?: string) => void): () => void;
+  navigate(cb: (target: 'assistant' | 'settings', alertId?: string, draft?: import('./companion-window-contract').OverlayDraft) => void): () => void;
+  acceptOverlayDraft(owner: string, ticket: string): Promise<void>;
+  removeOverlayReference(owner: string, id: string): Promise<void>;
   changed(cb: (id?: string) => void): () => void;
   image(id: string, path: string, expectedHash?: string): Promise<string>;
   browserOpen(id: string, url: string): Promise<void>;
