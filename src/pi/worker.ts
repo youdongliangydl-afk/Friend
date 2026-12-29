@@ -1,7 +1,3 @@
-// Keep Fetch, Headers, decompression and the SDK's HTTP dispatcher on one
-// implementation. Mixing Node's built-in fetch with Pi's Undici loses headers
-// on some Node releases, making real Atom/JSON responses look like HTML.
-import { install } from 'undici';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import type { ForkSource } from './engine-session';
 import type { PiEngine } from './engine';
@@ -13,7 +9,6 @@ let engineModule: Promise<typeof import('./engine')> | undefined;
 const loadEngine = () => (engineModule ??= import('./engine'));
 const preloading = isMainThread && process.argv[2] === '--friend-pi-preload';
 let closing = false;
-install();
 if (isMainThread) process.umask(0o077);
 const send = (event: FromWorker) => {
   if (process.connected) process.send?.(event);

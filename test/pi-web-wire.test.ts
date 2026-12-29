@@ -11,6 +11,8 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { SessionMessageEntry } from '@earendil-works/pi-coding-agent';
+import { Headers as HttpHeaders, Response as HttpResponse } from 'undici';
+import { structuredTransport, webTransport } from '../src/pi/tool-web-transport';
 import { displayMessage, readHistoryView } from '../src/pi/engine-history';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
 
@@ -24,8 +26,48 @@ const crossref = JSON.stringify({
   },
 });
 
+test('web tools scope Undici to URL requests and keep host or caller fetch overrides', async (t) => {
+  const server = createServer((req, res) => {
+    res.writeHead(200, {
+      'content-type': 'application/atom+xml',
+      'content-encoding': 'gzip',
+      'x-fixture': req.headers['x-fixture'] ?? '',
+    }).end(gzipSync(atom));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const url = new URL('http://127.0.0.1:' + (server.address() as AddressInfo).port);
+  const headers = new Headers({ 'x-fixture': 'from caller' });
+  const api = structuredTransport();
+  const response = await api(url, { headers });
+  assert.ok(response instanceof HttpResponse);
+  assert.ok(response.headers instanceof HttpHeaders);
+  assert.equal(response.headers.get('content-type'), 'application/xml');
+  assert.equal(response.headers.get('content-encoding'), null);
+  assert.equal(response.headers.get('content-length'), null);
+  assert.equal(response.headers.get('x-fixture'), 'from caller');
+  assert.equal(headers.has('accept-encoding'), false);
+  assert.equal(await response.text(), atom);
+
+  const native = await api(new Request(url, { headers }));
+  assert.ok(native instanceof Response);
+  assert.equal(native.headers.get('x-fixture'), 'from caller');
+  assert.equal(await native.text(), atom);
+
+  const injected = structuredTransport(async () => new Response('caller'));
+  const override = t.mock.method(globalThis, 'fetch', async () => new Response('host'));
+  assert.equal(await (await api(url)).text(), 'host');
+  assert.equal(await (await webTransport(url)).text(), 'host');
+  assert.equal(await (await injected(url)).text(), 'caller');
+  assert.equal(override.mock.callCount(), 2);
+});
+
 /** The child follows the real production startup order. Only the destination routing and DNS
- * response for fixture names are replaced; native SDK, installed Fetch, response headers and
+ * response for fixture names are replaced; native SDK, production Fetch, response headers and
  * response streams still run in the actual worker process against a real loopback HTTP server. */
 test('Pi worker preserves structured wire MIME and bodies after native SDK initialization', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'friend-pi-web-wire-'));
@@ -149,17 +191,19 @@ dns.lookup = async host => {
   return [{ address: '203.0.113.45', family: 4 }];
 };
 syncBuiltinESMExports();
+const originals = new Map(
+  ['fetch', 'Headers', 'Response', 'Request', 'FormData', 'WebSocket', 'CloseEvent', 'ErrorEvent', 'MessageEvent', 'EventSource']
+    .map(key => [key, globalThis[key]]),
+);
 class LoopbackAgent extends undici.Agent {
   dispatch(options, handler) {
+    for (const [key, value] of originals) {
+      if (globalThis[key] !== value) throw new Error('worker replaced global ' + key);
+    }
     const target = String(options.origin);
     if (target === base) return super.dispatch(options, handler);
     const prefix = paths.get(target);
     if (!prefix) throw new Error('unexpected fixture destination');
-    // Deliberately do not call undici.install() in the test. The real worker startup must
-    // install the same version, or Node's cross-version dispatcher can lose MIME headers.
-    if (globalThis.fetch !== undici.fetch || globalThis.Headers !== undici.Headers || globalThis.Response !== undici.Response) {
-      throw new Error('worker Fetch/Headers/Response do not match the SDK dispatcher');
-    }
     return super.dispatch({ ...options, origin: base, path: prefix + options.path }, handler);
   }
 }
@@ -315,6 +359,9 @@ undici.setGlobalDispatcher(new LoopbackAgent());
     'cooldown rejections must not silently fall back to another source',
   );
   assert.ok(publicRequests.slice(0, 3).every((request) => request.encoding === 'identity'));
+  assert.ok(publicRequests.slice(0, 3).every((request) =>
+    request.accept === 'application/atom+xml,application/json,application/xml;q=0.9',
+  ));
   assert.match(JSON.stringify(modelRequests.at(-1)), /Fixture abstract from Atom/);
   assert.match(JSON.stringify(modelRequests.at(-1)), /Fixture Crossref abstract/);
   send({ type: 'close' });
