@@ -63,7 +63,7 @@ export function CompanionBudget({ view, disabled, save }: Props) {
           <progress className="cmp-progress" max={total || 1} value={Math.min(total, occupied)}
             aria-label="本月已用和预留" aria-valuetext={millions(occupied) + ' 百万 Token'} />}
         <div className="cmp-budget-stats" aria-live="polite">
-          <span>已用 <b>{millions(used)}</b></span>
+          <span>已用 <b>{millions(used)}</b>{total === undefined && ' 百万 Token'}</span>
           {reserved > 0 && <span>预留 <b>{millions(reserved)}</b></span>}
           <span>剩余 <b>{total === undefined ? '不限' : millions(left)}</b>{total !== undefined && ' 百万 Token'}</span>
           <span>{day(reset)}重置</span>

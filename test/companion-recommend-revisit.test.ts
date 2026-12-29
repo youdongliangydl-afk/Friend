@@ -140,5 +140,6 @@ test('withdrawn source bindings and files replaced during generation cannot publ
   assert.equal(f.runs.length, 2);
   assert.deepEqual([...f.cleaned].sort(), [...f.runs].sort());
   assert.equal(f.preparations.used(owner), 40);
+  assert.equal(f.preparations.monthlyUsage(owner).reserved, 0);
   await f.scheduler.close();
 });

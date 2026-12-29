@@ -363,7 +363,7 @@ export class CompanionDataService {
             if (!this.options.goals.remove(id, goal.id)) throw Error('目标状态已改变，请重新预览。');
             this.rememberRemoval(id, 'matters', goal.id);
           }
-          this.options.preparations.purgeData(id, scope.since, scope.until, plan.goalIds);
+          this.options.preparations.purgeData(id, scope.since, scope.until, plan.goalIds, full);
           for (const item of plan.preparations) this.rememberRemoval(id, 'matters', item.id);
           for (const item of plan.archived) {
             this.db.prepare('DELETE FROM pi_companion_data_archive WHERE owner=? AND id=?').run(id, item.id);

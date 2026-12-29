@@ -354,3 +354,28 @@ test('unreported usage remains reserved, never shown as measured or spent twice 
   assert.equal(f.preparations.monthlyUsage(OWNER).reserved,12_000);
   assert.match(f.scheduler.status(OWNER)??'', /本月主动工作可用额度不足/);
 });
+
+test('leap day exhaustion pauses autonomous work only and reopens without a manual refresh at midnight', async t => {
+  const reset = new Date(2028,2,1).getTime();
+  const f = fixture(t, {start:reset-60_000});
+  watched(f);
+  f.policy.update(OWNER, {monthlyLimit: 25});
+  f.setSamples([{...SAMPLE, at:reset-60_000}]);
+  await f.tick();
+  assert.equal(f.preparations.used(OWNER), 25);
+  const goal = longTerm(f);
+  f.setSamples([{...SAMPLE,key:'next',at:reset-60_000}]);
+  await f.tick();
+  assert.equal(f.work.length, 2);
+  assert.ok(f.work[1].goalReview);
+  assert.equal(f.goals.get(OWNER, goal.id)?.results.length, 1);
+  assert.equal(f.preparations.used(OWNER), 25);
+  assert.equal(f.preparations.monthlyUsage(OWNER).resetAt, reset);
+  f.setTime(reset);
+  f.scheduler.tick(OWNER);
+  await f.scheduler.settled();
+  assert.equal(f.work.length, 3);
+  assert.equal(f.work[2].materials[0].key, 'next');
+  assert.equal(f.preparations.used(OWNER), 25);
+  assert.equal(f.preparations.monthlyUsage(OWNER).resetAt, new Date(2028,3,1).getTime());
+});

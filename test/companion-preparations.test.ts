@@ -310,3 +310,49 @@ test('historical intensity rows in the local month count toward the new budget, 
   assert.equal(store.claim('owner', candidate({estimate: 1, monthlyLimit: 140})), undefined);
   assert.ok(store.claim('owner', candidate({estimate: 1, monthlyLimit: 141})));
 });
+
+test('selective deletion forgets the matter without refunding usage, and full erasure also clears the aggregate', () => {
+  using db = new DatabaseSync(':memory:');
+  let now = initialTime;
+  const store = new Preparations(db, () => now);
+  const item = commit(store, store.claim('owner', candidate({monthlyLimit: 100})), 60);
+  now++;
+  commit(store, store.claim('owner', candidate({key:'next', monthlyLimit: 100, estimate:40})), 40);
+  assert.equal(store.purgeData('owner', initialTime, initialTime), 1);
+  assert.equal(store.get('owner', item.id), undefined);
+  assert.equal(store.used('owner'), 100);
+  assert.equal(store.claim('owner', candidate({key:'extra', monthlyLimit:100, estimate:1})), undefined);
+  assert.equal(store.purgeData('owner'), 1);
+  assert.equal(store.used('owner'), 100);
+  assert.equal(store.monthlyUsage('owner', new Date(2026, 1, 1).getTime()).used, 0);
+  assert.equal(store.purgeData('owner', undefined, undefined, undefined, true), 0);
+  assert.equal(store.used('owner'), 0);
+});
+
+test('the 10 million token budget survives explicit work, New Year, duplicate receipts and a restart', t => {
+  const root = mkdtempSync(join(tmpdir(), 'friend-budget-new-year-'));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const path = join(root, 'usage.sqlite');
+  let now = new Date(2026,11,30,21).getTime();
+  const monthlyLimit = 10_000_000;
+  {
+    using db = new DatabaseSync(path);
+    const store = new Preparations(db, () => now);
+    const prior = store.claim('owner', candidate({monthlyLimit,estimate:3_200_000}));
+    assert.ok(prior);
+    store.finish(prior,{used:3_200_000});
+    now = new Date(2026,11,31,23,59).getTime();
+    const explicit = store.claim('owner', candidate({monthlyLimit,goalId:randomUUID(),estimate:900_000}));
+    assert.ok(explicit);
+    store.finish(explicit, {used:900_000});
+    assert.equal(monthlyLimit - store.used('owner'),6_800_000);
+    now = new Date(2027,0,1).getTime();
+    assert.equal(store.used('owner'),0);
+    store.finish(prior,{used:3_200_000});
+    assert.equal(store.used('owner'),0);
+    commit(store,store.claim('owner',candidate({monthlyLimit,estimate:400_000,key:'january'})),400_000);
+  }
+  using reopened = new DatabaseSync(path);
+  const store = new Preparations(reopened, () => now);
+  assert.equal(monthlyLimit - store.used('owner'),9_600_000);
+});
