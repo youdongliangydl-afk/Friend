@@ -551,7 +551,11 @@ private func makeRecordCore(_ el: AXUIElement, role: String, subrole: String, bu
         .filter { !$0.isEmpty }
 
     let pressAllowed = isPressAllowed(role: role, candidates: candidates, identifier: identifier, privacy: privacy)
-    let canPress = pressAllowed && enabled && axActions(el).contains("AXPress")
+    // A text field can be focused with a single, target-bound Freefall click.
+    // Never advertise this as a background AXPress action.
+    let focusable = privacy != .legacy && ["AXTextField", "AXTextArea", "AXSearchField"].contains(role) &&
+        (axSettable(el, attrValue) || axSettable(el, attrSelectedText))
+    let canPress = enabled && (focusable || (pressAllowed && axActions(el).contains("AXPress")))
 
     var canSet = false
     if editableRoles.contains(role), enabled, axSettable(el, attrValue) {
@@ -563,7 +567,7 @@ private func makeRecordCore(_ el: AXUIElement, role: String, subrole: String, bu
 
     var shownValue: String?
     if let rawValue = rawValue {
-        let textRole = role == "AXTextArea" || role == "AXTextField" || role == "AXComboBox"
+        let textRole = editableRoles.contains(role)
         if textRole {
             shownValue = clip(rawValue, maxValueChars)
         } else if !rawValue.isEmpty && rawValue != label {
@@ -826,6 +830,10 @@ private func handleInspect(_ req: Request) throws -> [String: Any] {
             "canSet": rec.canSet && rec.role=="AXTextArea"
         ]
         if let v = rec.value { d["value"] = v }
+        if singleWindow && editableRoles.contains(rec.role) {
+            d["focused"] = axBool(rec.element, "AXFocused") == true
+            d["editable"] = rec.canPress
+        }
         if let c = rec.relCenter {
             d["x"] = logicalPoints(c.x)
             d["y"] = logicalPoints(c.y)
@@ -1160,6 +1168,11 @@ private func drive(_ req: Request, _ front: TargetApp, _ win: WindowInfo, _ fram
         return field
     }
     let expected = keyboard ? try focus() : nil
+    if action == "type", let field = expected, let id = req.input["control"] as? String {
+        let current = try reverifyElement(field, expectedId: id, windowFp: win.fingerprint,
+                                          bundleId: front.bundleId, pid: front.pid, privacy: req.privacy)
+        guard current.canPress, editableRoles.contains(current.role) else { throw ForegroundError.changed }
+    }
     let poster = try CGEventPoster(pid: front.pid, marker: foreground.marker) { event, mouse in
         try validate()
         if mouse {
@@ -1175,7 +1188,7 @@ private func drive(_ req: Request, _ front: TargetApp, _ win: WindowInfo, _ fram
                 for _ in 0...maxDepth {
                     if CFEqual(node, win.element) { break }
                     let role = axString(node, attrRole) ?? ""
-                    if pressableRoles.contains(role) {
+                    if pressableRoles.contains(role) || (action == "click" && editableRoles.contains(role)) {
                         let record = makeRecord(node, role: role, subrole: axString(node, attrSubrole) ?? "",
                                                 bundleId: front.bundleId, pid: front.pid, windowFp: win.fingerprint, privacy: req.privacy)
                         matched = record?.id == control && record?.canPress == true
@@ -1198,6 +1211,265 @@ private func drive(_ req: Request, _ front: TargetApp, _ win: WindowInfo, _ fram
     }
     defer { poster.releaseHeldInput() }
     return try FreefallDrive.execute(req.input, pid: front.pid, frame: frame, poster: poster, check: validate)
+}
+
+// MARK: - Selected note identity and one verified append
+
+struct NoteIdentity: Equatable {
+    let account: String
+    let folder: String
+    let title: String
+    let targetId: String
+
+    static func hash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    init(bundle: String, account: String, folder: String, title: String, document: String) throws {
+        let labels = bundle == "com.apple.Notes" ? [account, folder, title] : [title]
+        guard labels.allSatisfy({ !$0.isEmpty && $0.utf16.count <= 120 && !DesktopPrivacy.containsSecret($0) &&
+            $0 == $0.trimmingCharacters(in: .whitespacesAndNewlines) && $0.rangeOfCharacter(from: .controlCharacters) == nil
+        }), !document.isEmpty || bundle == "com.apple.Notes" else { throw ForegroundError.changed }
+        self.account = account
+        self.folder = folder
+        self.title = title
+        self.targetId = Self.hash(([bundle] + labels + [document]).joined(separator: "\u{0}"))
+    }
+
+    func matches(_ input: [String: Any]) -> Bool {
+        input["title"] as? String == title && (input["account"] as? String ?? "") == account &&
+            (input["folder"] as? String ?? "") == folder
+    }
+
+    var path: [String: Any] { ["account": account, "folder": folder, "title": title,
+                              "targetId": targetId, "selected": true] }
+}
+
+struct NoteContent {
+    let identity: NoteIdentity
+    let element: String
+    let original: String
+    let originalHash: String
+
+    init(identity: NoteIdentity, element: String, original: String) throws {
+        guard original.utf8.count <= 4_194_304, !DesktopPrivacy.containsSecret(original)
+        else { throw ProtectedDesktopStep.privateInput }
+        self.identity = identity
+        self.element = element
+        self.original = original
+        self.originalHash = NoteIdentity.hash(original)
+    }
+
+    func duplicate(_ suffix: String) -> Bool {
+        let lines = suffix.trimmingCharacters(in: .newlines)
+        let body = original.trimmingCharacters(in: .newlines)
+        return lines.isEmpty || body == lines || body.hasSuffix("\n" + lines)
+    }
+
+    func metadata(text: String?) -> [String: Any] {
+        var fields = identity.path
+        fields["element"] = element
+        fields["originalHash"] = originalHash
+        fields["empty"] = original.isEmpty
+        fields["endsInNewline"] = original.last?.isNewline ?? false
+        if let text {
+            fields["expectedHash"] = NoteIdentity.hash(original + text)
+            fields["alreadyAppended"] = duplicate(text)
+        }
+        return fields
+    }
+
+    func accepts(_ input: [String: Any], suffix: String) -> Bool {
+        identity.matches(input) && input["targetId"] as? String == identity.targetId &&
+            input["element"] as? String == element && input["originalHash"] as? String == originalHash &&
+            !duplicate(suffix) && (original.isEmpty || original.last?.isNewline == true || suffix.hasPrefix("\n"))
+    }
+}
+
+// Only examine the selection already visible to the user. Do not navigate
+// accounts, open other notes or use a guessed row index as a durable identity.
+private func selectedNote(_ req: Request, app: TargetApp, win: WindowInfo) throws -> (NoteIdentity, AXUIElement?, [[String: Any]]) {
+    var alternatives: [[String: Any]] = []
+    let notes = app.bundleId == "com.apple.Notes"
+    var lists: [AXUIElement] = [], editors: [AXUIElement] = []
+    let deadline = ProcessInfo.processInfo.systemUptime + maxTraversalSeconds
+    var visited = 0
+    func check(_ item: AXUIElement) throws {
+        try checkHost()
+        visited += 1
+        var pid = pid_t(0)
+        guard visited <= maxNodes, ProcessInfo.processInfo.systemUptime < deadline,
+              AXUIElementGetPid(item, &pid) == .success, pid == app.pid else { throw ForegroundError.changed }
+    }
+    func walk(_ item: AXUIElement, depth: Int) throws {
+        try check(item)
+        if axBool(item, attrHidden) == true { return }
+        guard depth <= maxDepth, let role = axString(item, attrRole) else { throw ForegroundError.changed }
+        let subrole = axString(item, attrSubrole) ?? ""
+        guard !isSheetLike(role, subrole), !isSecureElement(item, role: role, subrole: subrole, privacy: req.privacy)
+        else { throw ProtectedDesktopStep.privateInput }
+        if ["AXTable", "AXOutline", "AXList"].contains(role) {
+            if notes { lists.append(item) }
+            return
+        }
+        if role == "AXTextArea" {
+            if axBool(item, attrEnabled) != false, axSettable(item, attrSelectedTextRange), axSettable(item, attrSelectedText) {
+                editors.append(item)
+            }
+            return
+        }
+        for child in axChildren(item) { try walk(child, depth: depth + 1) }
+    }
+    try walk(win.element, depth: 0)
+    let identity: NoteIdentity
+    if !notes {
+        guard let url = documentURL(win.element), !url.pathComponents.contains(where: { $0.hasPrefix(".") }) else {
+            throw ForegroundError.changed
+        }
+        identity = try NoteIdentity(bundle: app.bundleId, account: "", folder: "", title: win.title, document: url.path)
+    } else {
+        func label(_ row: AXUIElement) throws -> String {
+            func firstLabel(_ item: AXUIElement, depth: Int) throws -> String? {
+                try check(item)
+                guard depth <= 6, axBool(item, attrHidden) != true else { return nil }
+                let role = axString(item, attrRole) ?? ""
+                if ["AXStaticText", "AXHeading", "AXTextField"].contains(role) {
+                    guard !isSecureElement(item, role: role, subrole: axString(item, attrSubrole) ?? "", privacy: req.privacy)
+                    else { throw ProtectedDesktopStep.privateInput }
+                    let value = firstNonEmpty([axString(item, attrTitle) ?? "", axString(item, attrValue) ?? ""])
+                    if !value.isEmpty { return value }
+                }
+                for child in axChildren(item) {
+                    if let name = try firstLabel(child, depth: depth + 1) { return name }
+                }
+                return nil
+            }
+            let title = try firstLabel(row, depth: 0) ?? axString(row, attrTitle) ?? ""
+            guard !title.isEmpty, title.utf16.count <= 120 else { throw ForegroundError.changed }
+            return title
+        }
+        var folders: [[String]] = [], entries: [(String, AXUIElement, AXUIElement)] = []
+        for list in lists {
+            guard let selection = axCopy(list, "AXSelectedRows") as? [AXUIElement], !selection.isEmpty else { continue }
+            guard selection.count == 1, let row = selection.first else { throw ForegroundError.changed }
+            var chain = [try label(row)]
+            var current = row
+            while let parent = axCopy(current, "AXDisclosedByRow"), CFGetTypeID(parent) == AXUIElementGetTypeID() {
+                guard chain.count < 12 else { throw ForegroundError.changed }
+                current = axElement(parent)
+                chain.insert(try label(current), at: 0)
+            }
+            if chain.count > 1 && axString(list, attrRole) == "AXOutline" {
+                folders.append(chain)
+            } else {
+                entries.append((try label(row), list, row))
+            }
+        }
+        guard folders.count == 1, let chain = folders.first, let account = chain.first,
+              entries.count == 1, let (title, list, selectedRow) = entries.first,
+              !chain.contains(where: { $0.contains("/") }),
+              !(chain.last ?? "").lowercased().hasPrefix("all "), !(chain.last ?? "").hasPrefix("所有"),
+              let rows = axCopy(list, "AXRows") as? [AXUIElement], !rows.isEmpty, rows.count <= 500 else {
+            throw ForegroundError.changed
+        }
+        let folder = chain.dropFirst().joined(separator: "/")
+        let query = req.input["title"] as? String
+        guard rows.filter({ CFEqual($0, selectedRow) }).count == 1 else { throw ForegroundError.changed }
+        for row in rows where !CFEqual(row, selectedRow) {
+            let candidate = try label(row)
+            if candidate == query || folder + candidate == query {
+                alternatives.append(["account": account, "folder": folder, "title": candidate, "selected": false])
+            }
+        }
+        identity = try NoteIdentity(bundle: app.bundleId, account: account, folder: folder,
+                                    title: title, document: axString(win.element, "AXDocument") ?? "")
+    }
+    guard identity.matches(req.input), alternatives.isEmpty else { return (identity, nil, alternatives) }
+    guard editors.count == 1, let editor = editors.first else { throw ForegroundError.changed }
+    return (identity, editor, alternatives)
+}
+
+private func noteContent(_ identity: NoteIdentity, editor: AXUIElement, win: WindowInfo) throws -> NoteContent {
+    guard let body = axString(editor, attrValue), let owner = axCopy(editor, "AXWindow"), CFEqual(owner, win.element) else {
+        throw ForegroundError.changed
+    }
+    if !identity.account.isEmpty {
+        let title = body.split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: { $0.isNewline }).first
+        guard title.map(String.init) == identity.title else { throw ForegroundError.changed }
+    }
+    let editorToken = NoteIdentity.hash([win.fingerprint, identity.targetId, axString(editor, attrIdentifier) ?? ""]
+        .joined(separator: "\u{0}"))
+    return try NoteContent(identity: identity, element: editorToken, original: body)
+}
+
+private func handleNote(_ req: Request) throws -> [String: Any] {
+    let append = req.action == "noteAppend"
+    if append {
+        guard req.input["freefall"] as? String == FreefallDrive.revision, FreefallDrive.ready else {
+            throw ForegroundError.invalid
+        }
+    }
+    let monitor = append ? try ForegroundInput(req.input, checkHost: checkHost, validateControl: {
+        try validateForegroundControl($0, $1, req.privacy)
+    }) : nil
+    guard AXIsProcessTrusted(), let pid = req.pid, let token = req.window,
+          let bundle = req.input["bundleId"] as? String else { throw ForegroundError.permission }
+    let app = try targetApp(expectedPid: pid)
+    let win = try focusedWindow(appPid: pid)
+    func verifyWindow() throws {
+        try checkHost()
+        guard AXIsProcessTrusted(), ForegroundSafety.unlocked else { throw ForegroundError.permission }
+        try guardPrivateFocus(pid, req.privacy)
+        let current = try focusedWindow(appPid: pid)
+        try req.privacy.checkTitle(current.title)
+        guard app.bundleId == bundle, current.number != nil, current.fingerprint == token,
+              win.fingerprint == token, CFEqual(current.element, win.element) else { throw ForegroundError.changed }
+        try monitor?.verify(pid, win.element)
+        try checkHost()
+    }
+    try verifyWindow()
+    if let text = req.text {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf16.count <= 4001,
+              !DesktopPrivacy.containsSecret(text),
+              !text.unicodeScalars.contains(where: { $0.value != 10 && CharacterSet.controlCharacters.contains($0) })
+        else { throw ForegroundError.invalid }
+    }
+    let (identity, editor, alternatives) = try selectedNote(req, app: app, win: win)
+    let content = try editor.map { try noteContent(identity, editor: $0, win: win) }
+    try verifyWindow()
+    if !append {
+        let query = req.input["title"] as? String
+        let include = query == identity.title || query == identity.folder + identity.title
+        let selected = include ? [content?.metadata(text: req.text) ?? identity.path] : []
+        return ["pid": Int(pid), "bundleId": bundle, "window": token, "notes": selected + alternatives]
+    }
+    let refused: [String: Any] = ["rejected": true, "notPosted": true]
+    guard let text = req.text, let editor, let content, content.accepts(req.input, suffix: text),
+          let selected = axRange(editor, attrSelectedTextRange), selected.length == 0 else { return refused }
+    var end = CFRange(location: content.original.utf16.count, length: 0)
+    guard let range = AXValueCreate(.cfRange, &end) else { return refused }
+    try verifyWindow()
+    guard AXUIElementSetAttributeValue(editor, attrSelectedTextRange as CFString, range) == .success else { return refused }
+    let (latest, currentEditor, _) = try selectedNote(req, app: app, win: win)
+    guard latest == identity, let currentEditor, CFEqual(currentEditor, editor),
+          try noteContent(latest, editor: editor, win: win).accepts(req.input, suffix: text),
+          let pending = axRange(editor, attrSelectedTextRange), pending.location == end.location,
+          pending.length == 0 else { return refused }
+    try verifyWindow()
+    // A timed-out AX call can have succeeded. Mark the attempt before the
+    // only mutation so transport failure cannot authorize another append.
+    freefallPosted = true
+    guard AXUIElementSetAttributeValue(editor, attrSelectedText as CFString, text as CFString) == .success else {
+        throw fail("追加结果尚未核实，请核对末尾，不要重复写入。")
+    }
+    try verifyWindow()
+    let (after, afterEditor, _) = try selectedNote(req, app: app, win: win)
+    guard after == identity, let afterEditor, CFEqual(afterEditor, editor),
+          try noteContent(after, editor: editor, win: win).originalHash == NoteIdentity.hash(content.original + text)
+    else { throw fail("尚未核实同一文稿的追加结果，请勿重复写入。") }
+    try verifyWindow()
+    return ["ok": true, "route": "foreground-ax-append", "freefall": FreefallDrive.revision,
+            "dryRun": false, "events": 1, "windowVerified": true]
 }
 
 // MARK: - One authorized view of the selected target
@@ -1427,6 +1699,14 @@ private func interact(_ req:Request) throws -> [String:Any] {
     }
 }
 
+private func requireUniqueTarget(_ app: TargetApp, _ win: WindowInfo) throws {
+    let ax = AXUIElementCreateApplication(app.pid)
+    guard !win.title.isEmpty, win.title.utf16.count <= 120,
+          let windows = axCopy(ax, attrWindows) as? [AXUIElement],
+          windows.count == 1, CFEqual(windows[0], win.element),
+          NSWorkspace.shared.frontmostApplication?.processIdentifier == app.pid else { throw ForegroundError.changed }
+}
+
 // Resolve the preview without reading control values, activating a window or
 // requiring the permissions used to post/monitor user input.
 private func perceptionTarget(_ req: Request) throws -> [String: Any] {
@@ -1443,6 +1723,7 @@ private func perceptionTarget(_ req: Request) throws -> [String: Any] {
     let app = try targetApp(expectedPid: pid)
     let win = try focusedWindow(appPid: app.pid, requireNoSheet: false, metadataOnly: true)
     try req.privacy.checkTitle(win.title)
+    if req.input["requireUnique"] as? Bool == true { try requireUniqueTarget(app, win) }
     let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == app.pid
     guard win.number != nil, pid != nil || frontmost, bundle == nil || bundle == app.bundleId,
           req.window == nil || req.window == win.fingerprint,
@@ -1497,8 +1778,10 @@ private func handle(_ req: Request) throws -> [String: Any] {
         let win = try focusedWindow(appPid: pid, metadataOnly: true)
         guard app.bundleId == bundle, win.number != nil else { throw ForegroundError.changed }
         try req.privacy.checkTitle(win.title)
+        if req.input["requireUnique"] as? Bool == true { try requireUniqueTarget(app, win) }
         try checkHost()
-        return ["pid":Int(pid), "bundleId":bundle, "title":clip(win.title, 120), "window":win.fingerprint]
+        return ["pid":Int(pid), "bundleId":bundle, "title":clip(win.title, 120), "window":win.fingerprint,
+                "frontmost": NSWorkspace.shared.frontmostApplication?.processIdentifier == pid]
     case "apps":
         return ["apps": try listComputerApps(query:req.input["query"] as? String ?? "")]
     case "focus":
@@ -1534,6 +1817,8 @@ private func handle(_ req: Request) throws -> [String: Any] {
         let options: CFDictionary = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
         return permissionStatus()
+    case "noteInspect", "noteAppend":
+        return try handleNote(req)
     case "inspect":
         guard AXIsProcessTrusted() else { throw fail("缺少辅助功能权限") }
         return try handleInspect(req)
