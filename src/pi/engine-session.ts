@@ -282,6 +282,7 @@ export async function connectSession(
   injected?: () => InjectedFacts | undefined,
   authorize?: ModelAuthorization,
   authorizeCompression: ModelAuthorization | undefined = authorize,
+  authorizeReference?: ModelAuthorization,
 ) {
   const names = tools.map((t) => t.name);
   if (sandboxEnabled) names.push(codemodeName);
@@ -289,7 +290,7 @@ export async function connectSession(
     throw new Error('工具名重复或无效');
   }
   const { modelRuntime, model, thinkingLevel } =
-    await connectModelRuntime(config, captureQuota, usage, undefined, injected, authorize);
+    await connectModelRuntime(config, captureQuota, usage, undefined, injected, authorize ?? authorizeReference);
   const { id, provider, api, baseUrl, contextWindow, maxTokens } = model;
   const { timeoutMs = 90_000 } = config;
   const settingsManager = SettingsManager.inMemory(

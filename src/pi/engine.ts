@@ -526,6 +526,7 @@ export class PiEngine {
       () => engine.taskContext,
       engine.authorizeModel,
       engine.authorizeCompression,
+      engine.authorizeReference,
     );
     engine.bind(session);
     const messages = manager
@@ -949,6 +950,12 @@ export class PiEngine {
       this.emit(event);
     });
   }
+
+  // Capture the request identity before provider retries. Ordinary Work sends need no IPC.
+  private authorizeReference = (config: Init['config']) => {
+    const id = this.companionContextRequestId;
+    return (signal?: AbortSignal) => id ? this.checkModelData(config, ['chat'], signal, id) : Promise.resolve();
+  };
 
   private async checkModelData(config: Init['config'], classes: DataClass[], signal?: AbortSignal, contextRequestId?: string) {
     const profileId = config.modelProfileId;
@@ -1413,7 +1420,7 @@ export class PiEngine {
     return {
       quotaResetAt: this.quotaResetAt,
       entryId: this.userEntryId,
-      context: this.authorizeModel ? undefined : this.taskContext?.facts,
+      context: this.authorizeModel || this.companionContextRequestId ? undefined : this.taskContext?.facts,
       noTerminal: this.noTerminal,
     };
   }
@@ -1726,6 +1733,7 @@ export class PiEngine {
           () => this.taskContext,
           this.authorizeModel,
           this.authorizeCompression,
+          this.authorizeReference,
         );
         this.session.dispose();
         this.supportsImages = cmd.config.supportsImages !== false;
