@@ -556,6 +556,7 @@ test('A07 switching off reconciliation retains unknown turns, enabling it only b
 for (const personal of [false, true]) test('live draft withdrawal keeps the original body and never sends it · ' +
     (personal ? 'Personal' : 'Work'), async t => {
   const f = await fixture(t, personal);
+  if (personal) f.host.extension.managed = session => session.kind === 'assistant';
   f.send('running', 'start');
   await f.request(1);
   f.send('undo', 'RETRIEVED_BODY', 'followUp');

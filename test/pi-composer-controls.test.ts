@@ -58,7 +58,7 @@ test('one ordinary toolbar keeps model, voice and primary action in the same ord
     assert.doesNotMatch(html, /aria-label="截图"|选择截图范围/);
     one(/wf-voice-start/g);
     one(/pi-model-button/g);
-    one(/aria-label="展开编辑"/g);
+    assert.doesNotMatch(html, /aria-label="展开编辑"/);
     if (status === 'running') one(/pi-stop-button/g);
     if (status !== 'running' || draft) one(/pi-send-button/g);
     else assert.doesNotMatch(html, /pi-send-button/);
@@ -95,7 +95,7 @@ test('the add menu pairs files and modes, then lists every available command wit
   const html = renderToStaticMarkup(h(ComposerCommands, { commands, onSelect: noop }));
   assert.match(html, /pi-command-files.*pi-command-ways.*工作方式.*命令与技能/);
   assert.doesNotMatch(html, /normal|agents|mcp|<details|<summary|更多命令|当前项目|重开后只读汇总|delegate-options|new-project/);
-  assert.deepEqual([...html.matchAll(/<small>\/([^<]+)/g)].map(match => match[1]), [
+  assert.deepEqual([...html.matchAll(/<small aria-hidden="true">\/([^<]+)/g)].map(match => match[1]), [
     'file', 'project', 'plan', 'side', 'goal', 'new', 'compact',
     'reload-instructions', 'export', 'handoff', 'fork', 'delegate',
   ]);
@@ -203,4 +203,16 @@ test('one failed attachment blocks send and can be replaced without losing other
     onSettings: noop, onQuoteChange: noop, onSend: async () => {},
   }));
   assert.match(html, /重选 gone.txt.*移除 gone.txt.*移除 ready.txt.*pi-send-button[^>]*disabled/);
+});
+
+test('expand only appears for long or multiline drafts, and usage stays out of the footer', () => {
+  assert.match(compose({}, '第一段\n第二段\n第三段'), /aria-label="展开编辑"/);
+  assert.match(compose({}, '正文'.repeat(100)), /aria-label="展开编辑"/);
+  assert.doesNotMatch(compose({}, '短消息'), /aria-label="展开编辑"/);
+  const html = renderToStaticMarkup(h(Composer, {
+    view: { ...view, metrics: { rounds: 1, steps: 2, total: 1500 } }, settings, draft: '', attachments: [],
+    focusVersion: 0, act: async () => ({}), setDraft: noop, setAttachments: noop,
+    onSettings: noop, onQuoteChange: noop, onSend: async () => {},
+  }));
+  assert.doesNotMatch(html, /运行统计|Token 用量/);
 });

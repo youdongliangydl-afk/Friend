@@ -4004,10 +4004,8 @@ export class PiHost {
       s.parentId ||
       s.isChild ||
       s.takeover ||
-      s.managed ||
-      (!personal && s.delegationRoot) ||
+      (!personal && (s.managed || s.delegationRoot || this.extension.managed?.(s))) ||
       s.quota ||
-      this.extension.managed?.(s) ||
       this.extension.isDelegatedChild?.(s)
     )
       throw Error('只允许修改普通会话中自己发送的排队消息');

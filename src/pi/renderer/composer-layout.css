@@ -124,3 +124,23 @@
   @media (max-width: 660px) { padding: 12px 10px; }
 }
 .pi-app .pi-chat-area .pi-compose-wrap > .pi-composer-footer:empty { display: none; }
+
+/* Align the editor and the reading lane unless the user picked another width. */
+:root:not([data-appearance-explicit-width='true']) .pi-app .pi-ordinary-chat:not(.pi-start-chat) > .pi-compose-wrap {
+  width: 100%;
+  max-width: 926px;
+  padding-inline: clamp(18px, 5%, 33px);
+  padding-bottom: min(4vh, 24px);
+}
+:root:not([data-appearance-explicit-width='true']) .pi-app .pi-manager-chat:not(.pi-start-chat) > .pi-compose-wrap {
+  width: 100%;
+  max-width: 882px;
+  padding-inline: clamp(18px, 5%, 44px);
+  padding-bottom: clamp(19px, 4vh, 44px);
+}
+.pi-composer .pi-command-menu .work-usage {
+  margin-top: 5px;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--pi-line);
+}
+.pi-composer .pi-command-menu .work-usage > button { width: auto; min-width: 0; }
