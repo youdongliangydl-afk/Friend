@@ -72,12 +72,13 @@ export function resolveNote(input: string, content?: string, previous?: NoteProg
     const path = selected(command, previous);
     if (path) return path;
   }
-  if (previous && previous.state !== 'rejected' && /^(?:请|帮我|先)?(?:再来一次|再试(?:一次)?|重新核对|再核对一下|核对(?:一下)?(?:原|刚才的)?(?:笔记|备忘录)(?:末尾)?|检查(?:一下)?(?:是否)?写入了?)(?:吧)?[。!.]?$/u.test(command))
+  if (previous?.target.title && previous.state !== 'rejected' && /^(?:请|帮我|先)?(?:再来一次|再试(?:一次)?|重新核对|再核对一下|核对(?:一下)?(?:原|刚才的)?(?:笔记|备忘录)(?:末尾)?|检查(?:一下)?(?:是否)?写入了?)(?:吧)?[。!.]?$/u.test(command))
     return { ...previous.target, action: 'check' };
   if (!content) return;
   const split = /^(?:请|帮我|把|将)*(?:总额|总数|总计|总金额)(?:和|与|及)([零〇一二两三四五六七八九十百千\d]+(?:个人|人|组|队))(?:各自|各|分别)?(?:出多少|出多少钱|分摊额|的金额)(?:都|一起)?(?:接在|记到|写入|追加到)(.{1,260})$/u.exec(command);
   if (split && (!divisor || desktopCalculation('那' + split[1] + '均分', 1)?.right !== divisor)) return;
-  const match = split ? [command, split[2]] : /^(?:帮我|请|麻烦你|请你|麻烦|把|将|再)*(?:(?:刚才|上面|这次)的?)?(?:这|那)?(?:两|2)个?(?:数(?:字|值)?|金额|结果|款项|项金额)(?:都|一起)?(?:记到|记入|记进|记在|写到|写进|写入|追加到|添加到|接在|存到)(.{1,260})$/u.exec(command)
+  const implied = /^(?:请|帮我|再)*(?:记到|记在|记入|追加到)([^,]{1,100}(?:备忘录|笔记)[里中。!.]*)$/u.exec(command);
+  const match = split ? [command, split[2]] : implied ?? /^(?:帮我|请|麻烦你|请你|麻烦|把|将|再)*(?:(?:刚才|上面|这次)的?)?(?:这|那)?(?:两|2)个?(?:数(?:字|值)?|金额|结果|款项|项金额)(?:都|一起)?(?:记到|记入|记进|记在|写到|写进|写入|追加到|添加到|接在|存到)(.{1,260})$/u.exec(command)
     ?? /^(?:请|帮我|把|将)*(?:总(?:额|数|计|金额))(?:和|及|与)(?:每(?:组|队|人|份)(?:的)?(?:金额|数|分摊)?)(?:都|一起)?(?:记到|写入|追加到|添加到|接在)(.{1,260})$/u.exec(command);
   if (!match || !/备忘录|笔记|便笺|便签|文本编辑|TextEdit|Notes|Stickies/iu.test(match[1])) return;
   const path = destination(match[1]);
@@ -87,5 +88,6 @@ export function resolveNote(input: string, content?: string, previous?: NoteProg
   const retry = previous && previous.state !== 'rejected' && previous.target.text === content &&
     previous.target.title === path.title && previous.target.app === path.app && previous.target.account === path.account &&
     previous.target.folder === path.folder;
+  if (retry && !path.title) return;
   return { ...path, text: content, action: lookup || retry ? 'check' : 'append' };
 }
