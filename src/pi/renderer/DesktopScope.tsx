@@ -25,14 +25,20 @@ export function usePermissionExpired(at?: number) {
 // cards so the user can never agree to an undisclosed scope or destination.
 export function canViewOnce(request: Scope) {
   return request.phase === 'confirm' && request.perceptionOnly && request.perception === 'region' &&
-    !!request.app.trim() && !!request.scopeLabel?.trim() && !!request.modelLabel?.trim() &&
+    !!request.app.trim() && !!request.scopeLabel?.trim() && !!request.modelLabel?.trim() && validFrame(request.perceptionRegion) &&
     !request.uncertain && Number.isFinite(request.expiresAt) && request.expiresAt! > Date.now();
 }
 
-function regionFrame(frame: Scope['perceptionRegion']) {
-  if (!frame || !Object.values(frame).every(Number.isFinite)) return;
+function validFrame(frame: Scope['perceptionRegion']): frame is NonNullable<Scope['perceptionRegion']> {
+  if (!frame) return false;
   const { x, y, width, height, windowWidth, windowHeight } = frame;
-  if (width <= 0 || height <= 0 || x < 0 || y < 0 || x + width > windowWidth || y + height > windowHeight) return;
+  return [x,y,width,height,windowWidth,windowHeight].every(Number.isFinite) &&
+    width > 0 && height > 0 && x >= 0 && y >= 0 && x + width <= windowWidth && y + height <= windowHeight;
+}
+
+function regionFrame(frame: Scope['perceptionRegion']) {
+  if (!validFrame(frame)) return;
+  const { x, y, width, height, windowWidth, windowHeight } = frame;
   const scale = Math.min(174 / windowWidth, 88 / windowHeight);
   return <div className="desktop-region" role="img" aria-label="目标窗口内的蓝框是本次读取范围，仅显示位置示意"
     style={{ width:windowWidth * scale, height:windowHeight * scale }}>

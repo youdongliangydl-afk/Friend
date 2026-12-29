@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import {
   companionDraftLimit, companionShortcut, companionWindowModes, type CompanionWindowBridge, type CompanionWindowChoice,
   type CompanionWindowCommand, type CompanionWindowMode, type CompanionWindowView,
-  type CompanionWindowVoiceCommand,
+  type CompanionWindowVoiceCommand, type OverlayOperation,
 } from '../companion-window-contract';
 import type { VoiceSignal } from '../personal-voice-contract';
 import { Icon as FriendIcon, type IconName } from '../../renderer/Icons';
@@ -14,6 +14,7 @@ import { DoroVoice } from './DoroVoice';
 import { OverlayReference } from './OverlayReference';
 import { voicePrefix } from '../personal-voice-contract';
 import { VoiceCaption } from './VoiceCaption';
+import { canViewOnce, DesktopScope, grantSummary, permissionDeadline, usePermissionExpired } from './DesktopScope';
 import { VoicePrompt } from './VoicePrompt';
 import './companion-window.css';
 
@@ -111,6 +112,44 @@ function CallPanel({ state, seconds, controls, marker, manual, review }: {
   </section>;
 }
 
+type Decision = 'reviewOperation' | 'allowOperation' | 'allowPerception' | 'stopOperation' | 'revokeSession';
+
+// Most approvals stay beside the original user message. Only show the short
+// approval when the host has classified the full action as reviewable here.
+function OverlayReview({ operation, decide }: { operation:OverlayOperation; decide:(op:Decision) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const expired = usePermissionExpired(operation.expiresAt);
+  const viewing = operation.perceptionOnly;
+  const direct = viewing ? canViewOnce(operation) : operation.allowOnce && !operation.uncertain &&
+    !operation.allowSensitive && !!operation.app && !!operation.action && !!operation.scopeLabel && !!operation.expiresAt && !expired;
+  async function respond(op: Decision) {
+    if (busy) return;
+    if ((op === 'allowOperation' || op === 'allowPerception') &&
+        (!direct || !document.hasFocus() || Date.now() >= operation.expiresAt!)) return;
+    setBusy(true);
+    try { await decide(op); }
+    finally { setBusy(false); }
+  }
+  return <section className="companion-operation-review" aria-label={viewing ? '屏幕感知请求' : '前台操作请求'}>
+    <div className="companion-operation-scope">
+      <strong>{viewing ? '允许看一次局部画面吗？' : '请核对这次操作'}</strong>
+      <div><bdi>{operation.app}</bdi>{operation.title && <> · <bdi>{operation.title}</bdi></>}</div>
+      {!viewing && operation.action && <div>{operation.action}
+        {direct && operation.input && <>　<bdi>{operation.input}</bdi></>}</div>}
+      <DesktopScope activity={operation}/>
+      <small>{expired ? '请求已到期，请重新发起。' :
+        viewing ? (direct ? '只看上述区域，不授予操作权限。拒绝后可口述或粘贴文字。' : '读取范围或模型去向无法核对，请改用文字。') :
+        direct ? '仅允许本次。跨轮操作需在主对话核准。' : '请在主对话核对完整请求和范围。'}</small>
+    </div>
+    <div className="companion-operation-actions">
+      <button type="button" disabled={busy} onClick={() => void respond('stopOperation')}>{viewing ? '拒绝' : '取消操作'}</button>
+      <button type="button" disabled={busy} onClick={() => void respond('reviewOperation')}>回主对话核对</button>
+      {direct && <button type="button" className="companion-overlay-primary" disabled={busy}
+        onClick={() => void respond(viewing ? 'allowPerception' : 'allowOperation')}>{viewing ? '允许看一次' : '仅允许本次'}</button>}
+    </div>
+  </section>;
+}
+
 function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const [view, setView] = useState(emptyView);
   const latest = useRef(emptyView);
@@ -192,6 +231,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       draftValue.current = next.draft;
       setDraft(next.draft);
     }
+    if (latest.current.operation?.token !== next.operation?.token) setDetails(false);
     if (next.reference) setRemoved('');
     latest.current = next;
     setView(next);
@@ -241,7 +281,9 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   }, [bridge]);
 
   const active = !!voice && voice.mode !== 'ended' && voice.mode !== 'error';
-  const {operation} = view;
+  const {operation, session} = view;
+  const sessionExpired = usePermissionExpired(session?.expiresAt);
+  const deadline = permissionDeadline(session?.expiresAt);
   const quiet = operation?.phase === 'private' || operation?.phase === 'checking';
   const operating = operation?.phase === 'active' || operation?.phase === 'stopping';
   const compact = quiet || (active && privatePause) || operating;
@@ -437,19 +479,25 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     finally { if (generation === latest.current.generation) setPicking(false); }
   }
 
-  async function stopOperation() {
-    if (!operation) return;
+  async function decide(op: Decision) {
+    const current = latest.current;
+    const token = op === 'revokeSession' ? session?.token : operation?.token;
+    if (!token || !current.open || current.generation !== view.generation ||
+        token !== (op === 'revokeSession' ? current.session?.token : current.operation?.token)) return;
+    setError('');
     try {
-      await request({op:'stopOperation',token:operation.token});
-      if (quiet) action('close');
-    } catch { setError('操作状态已变化，请在主窗口核对。'); }
+      await request({op,token});
+      if (quiet && op === 'stopOperation' && latest.current.generation === view.generation) action('close');
+    } catch {
+      if (latest.current.generation === view.generation) setError('操作状态已变化，请在主窗口核对。');
+    }
   }
 
   useEffect(() => {
     function escape(event: KeyboardEvent) {
       if (!latest.current.open || event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       event.preventDefault();
-      if (operating && operation?.phase === 'active') void stopOperation();
+      if (operation?.phase === 'active' || (operation?.phase === 'confirm' && !picker && !compact)) void decide('stopOperation');
       else if (picker) cancelPicker();
       else if (mode) setMode(undefined);
       else if (notice) setNotice(false);
@@ -472,20 +520,30 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     title={'收起悬浮窗 · ' + shortcutLabel(view.shortcut)} aria-label="收起悬浮窗"><Icon name="close" size={17}/></button>;
   return <main ref={panel} className="companion-overlay" data-layout={layout} aria-label="个人助理悬浮窗">
     {compact ? <>
-      {operating && details && <div className="companion-operation-detail"><b>{operation.title || operation.app}</b>
-        <div>{operation.action || '执行已确认的电脑操作'}</div>
-        <small>接手键盘或鼠标即可停止。</small></div>}
+      {operating && details && <div className="companion-operation-detail">
+        <bdi>{operation.title || operation.app}</bdi>
+        {!operation.perceptionOnly && <div>{operation.action || '执行已确认的电脑操作'}</div>}
+        <DesktopScope activity={operation}/>
+        {!operation.perceptionOnly && <small>接手键盘或鼠标即可停止。</small>}
+        {active && <div className="companion-operation-actions">
+          {voice.mode === 'speaking' && <button type="button" onClick={() => void voiceAction('interrupt')}>只停播</button>}
+          {voice.mode === 'muted' || voice.mode === 'reconnect' ?
+            <button type="button" onClick={() => void voiceAction('resume')}>恢复通话</button> :
+            <button type="button" onClick={() => void voiceAction('mute')}>静音</button>}
+          <button type="button" onClick={() => void voiceAction('close')}>挂断</button>
+        </div>}
+      </div>}
       <div className="companion-overlay-line">
         {quiet || (privatePause && !operating) ? <>
           <FriendIcon name="shield" size={18}/><strong>{quiet ? '私密场景 · 已暂停' : '仍在暂停'}</strong>
           {!quiet && <button type="button" className="companion-overlay-primary" onClick={() => void voiceAction('resume')}>恢复通话</button>}
-          <button type="button" onClick={() => quiet ? void stopOperation() : action('close')}>结束本次会话</button>
+          <button type="button" onClick={() => quiet ? void decide('stopOperation') : action('close')}>结束本次会话</button>
         </> : operating && <>
           <button type="button" className="companion-operation" aria-expanded={details}
-            onClick={() => setDetails(!details)}><i/><strong>{operation.app} · {operation.phase === 'stopping' ? '正在停止' : '正在操作'}</strong>
+            onClick={() => setDetails(!details)}><i/><strong>{operation.app} · {operation.phase === 'stopping' ? '正在停止' : operation.perceptionOnly ? '正在感知' : '正在操作'}</strong>
             <span>{details ? '⌃' : '⌄'}</span></button>
-          <button type="button" disabled={operation.phase === 'stopping'} className="companion-overlay-hang" onClick={() => void stopOperation()}>
-            <svg width="15" height="15" aria-hidden="true"><rect x="3" y="3" width="9" height="9" fill="currentColor" rx="2"/></svg>停止操作</button>
+          <button type="button" disabled={operation.phase === 'stopping'} className="companion-overlay-hang" onClick={() => void decide('stopOperation')}>
+            <svg width="15" height="15" aria-hidden="true"><rect x="3" y="3" width="9" height="9" fill="currentColor" rx="2"/></svg>{operation.perceptionOnly ? '停止感知' : '停止操作'}</button>
         </>}
       </div>
       {error && <p className="companion-overlay-error" role="alert">请在主窗口核对操作状态。</p>}
@@ -495,6 +553,17 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         else if (picker.selected) void choose({ op: 'choose', id: picker.selected });
       }} cancel={() => cancelPicker()} /> : <div className="companion-overlay-body">
       {error && <p className="companion-overlay-error" role="alert">{error}</p>}
+      {operation?.phase === 'confirm' && <OverlayReview key={operation.token} operation={operation} decide={decide}/>}
+      {(operation?.phase === 'stopped' || operation?.phase === 'changed') &&
+        <div className="companion-operation-notice" role="status">
+          <strong>{operation.phase === 'changed' ? '目标或权限已变化' : operation.perceptionOnly ? '感知已停止' : '操作已停止'}</strong>
+          <span>{operation.reason || (operation.uncertain ? '结果尚未核实，请先检查原窗口。' : '请核对当前状态。')}</span>
+        </div>}
+      {session && !sessionExpired && <div className="companion-operation-session" role="status">
+        <details key={session.token}><summary>本次授权 · <bdi>{session.app}</bdi>{deadline && <> · 至 <time>{deadline}</time></>}</summary>
+          <bdi>{grantSummary(session)}</bdi></details>
+        <button type="button" onClick={() => void decide('revokeSession')}>撤销授权</button>
+      </div>}
       {active && voice ? <>
         <CallPanel state={voice} seconds={seconds} marker={meter} manual={manual} controls={<>
           {voice.mode === 'reconnect' || voice.mode === 'muted' ? <button type="button" aria-label="恢复通话" onClick={() => void voiceAction('resume')}><Icon name="muted" />恢复</button> :
@@ -511,7 +580,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         </div>
       </> : notice ? <VoicePrompt className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
         <strong>与个人助理持续通话</strong>
-        <p>在本机转写。每说完一句，文字会发给当前模型，回复会朗读。对外发送需你确认。</p>
+        <p>在本机转写。每说完一句，文字会发给当前模型，回复会朗读。操作电脑和对外发送需分别确认。挂断后前台许可失效。</p>
         {(draft || files.length > 0) && <p>未发文字和附件保留在草稿中。</p>}
         {reference && <><OverlayReference key={reference.id} reference={reference} remove={() => action('remove')} />
           <label><input type="checkbox" checked={includeReference}
