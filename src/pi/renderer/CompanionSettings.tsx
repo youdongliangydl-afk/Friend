@@ -107,9 +107,9 @@ function Row({ icon, title, subtitle, children, accent, anchor }: {
   );
 }
 
-function Group({ title, children }: {title?:string; children:ReactNode}) {
+function Group({ title, children, anchor }: {title?:string; children:ReactNode; anchor?:string}) {
   return (
-    <section className="pref-block cmp-group">
+    <section className="pref-block cmp-group" data-pref-anchor={anchor}>
       {title && <h2>{title}</h2>}
       <div className="pref-block-rows cmp-card">{children}</div>
     </section>
@@ -782,7 +782,7 @@ function ModelData({ view, disabled, send, requested, openScope }: PageProps & A
       {(requestedMissing || selection || (view.mainProfileId && !current)) && (
         <p className="cmp-feedback" role="alert">当前配置的模型不可用或已变更。请选择可用的模型服务。</p>
       )}
-      <Group title="当前数据范围">
+      <Group title="当前数据范围" anchor="当前数据范围">
         {!profiles.length ? <p className="cmp-empty">请先在「模型设置」中配置服务，再确认允许使用的数据。</p> :
           <div className="cmp-matrix-scroll" role="region" aria-label="按服务核对数据授权" tabIndex={0}>
             <table className="cmp-access-matrix" aria-label="各服务的五类数据授权">

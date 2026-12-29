@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveAgentProfile, saveAgentProfile, validateAgentProfiles } from '../src/pi/agent-profiles';
+import { resetAgentProfile, resolveAgentProfile, saveAgentProfile, validateAgentProfiles } from '../src/pi/agent-profiles';
 import { delegationProfile, delegationProfiles } from '../src/pi/delegation-profile';
 import { mentionOptions } from '../src/pi/renderer/mention-options';
 import type { Settings } from '../src/pi/shared';
@@ -43,4 +43,12 @@ test('Disabling keeps the role and prior snapshots while blocking new invitation
     assert.throws(() => saveAgentProfile(saved, { ...role, workspace }), /适用项目/);
   }
   assert.throws(() => saveAgentProfile(saved, { ...role, disabled: 'false' }), /启用状态/);
+});
+
+test('Resetting a built-in role keeps the project and disabled state', () => {
+  const original = saved.agents[0];
+  const adjusted = { ...original, prompt: '自定义', workspace: scoped.workspace, disabled: true };
+  const agents = saveAgentProfile(saved, adjusted);
+  assert.deepEqual(resetAgentProfile({ ...saved, agents }, original.id)[0],
+    { ...original, workspace: scoped.workspace, disabled: true });
 });
