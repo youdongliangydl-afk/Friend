@@ -96,6 +96,8 @@ export class DoroMac {
   private windows = new Set<string>();
   private pollAt = 0;
   private polling?: Promise<void>;
+  private pollingControl?: AbortController;
+  private sessionUnavailable = false;
   private pendingArrival?: { owner: string; arrival: { count: number; types: string[] } };
   private revision = 0;
   readonly folder: DoroFolder;
@@ -106,7 +108,7 @@ export class DoroMac {
   constructor(
     private db: DatabaseSync,
     private briefs: DoroBriefService,
-    private allowed: (owner: string) => boolean,
+    private ownerAllowed: (owner: string) => boolean,
     private now: () => number = Date.now,
     private ax = nativeWindow,
     private application = runMacApp,
@@ -172,6 +174,20 @@ export class DoroMac {
     this.db
       .prepare('INSERT OR REPLACE INTO doro_mac(owner,data) VALUES(?,?)')
       .run(owner, JSON.stringify(state));
+  }
+  private allowed(owner: string) {
+    return !this.sessionUnavailable && this.ownerAllowed(owner);
+  }
+  /** Lock and suspend are temporary. Never overwrite the user's persistent pause setting. */
+  setSessionUnavailable(unavailable: boolean) {
+    if (this.sessionUnavailable === unavailable) return;
+    this.sessionUnavailable = unavailable;
+    this.pollAt = 0;
+    if (unavailable) {
+      this.cancel();
+      this.pollingControl?.abort();
+      this.cancelBrief();
+    }
   }
   paused(owner:string) { return !this.allowed(owner) || this.get(owner).paused; }
   canReadChat(owner:string) { return !this.paused(owner) && this.get(owner).policy.control !== 'off' && !this.busy; }
@@ -643,10 +659,11 @@ export class DoroMac {
     // The briefing and the task are independent consumers. A slow summary must never
     // block detection, and a rejected or invalidated read must never launch work.
     const valid = () => revision === this.revision && this.allowed(owner);
+    const control = this.pollingControl = new AbortController();
     this.polling = Promise.all([
       folder ? this.folder.poll(owner, now, () => this.triggers?.observe(owner, 'folder', now), valid) : undefined,
       sources.length && !this.busy
-        ? this.ax('chatBadges', {sources}, AbortSignal.timeout(5000)).catch(() => undefined)
+        ? this.ax('chatBadges', {sources}, AbortSignal.any([control.signal, AbortSignal.timeout(5000)])).catch(() => undefined)
         : undefined,
     ])
       .then(([arrival, result]) => {
@@ -678,6 +695,7 @@ export class DoroMac {
       })
       .catch(() => {})
       .finally(() => {
+        this.pollingControl = undefined;
         this.polling = undefined;
       });
     return this.polling;
