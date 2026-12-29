@@ -2320,6 +2320,7 @@ function App() {
     selectedId && views[selectedId]?.session.kind,
     assistantNav,
     terminalState,
+    narrowWork,
     inAssistantProject,
     mode,
     personalPage,
@@ -2347,7 +2348,7 @@ function App() {
   useEffect(() => {
     if (!workbenchOpen) setMaximized(false);
   }, [workbenchOpen]);
-  const visibleSideId = workbenchOpen && selectedId && views[selectedId] ? secondarySession : undefined;
+  const visibleSideId = workbenchOpen && !terminalOpen && selectedId && views[selectedId] ? secondarySession : undefined;
   const sideReply = visibleSideId && views[visibleSideId]?.session.lastReplyId;
   const selectedSnapshotReply = snapshotReply(selectedId);
   const sideSnapshotReply = snapshotReply(visibleSideId);
@@ -2696,6 +2697,7 @@ function App() {
     const previous = deck.history.slice().reverse()
       .map(key => deck.tabs.find(t => t.id === key)).find(t => t?.type === 'side');
     if (previous) visit(previous);
+    else if (!view.messages.length) setSessionNotice('请先在主对话提问，再开启侧边对话。');
     else void fork(view.session.id, undefined, true);
   }
   function inspectCheck(id: string) {
@@ -4382,7 +4384,10 @@ function App() {
                       }}
                       tree={projectTree(workbenchSessionId ?? view.session.id)}
                       onContentChange={workStudio ? onPanelContent : undefined}
-                      onTerminal={workStudio && workbenchSessionId === selectedId ? toggleStudioTerminal : undefined}
+                      studio={workStudio && workbenchSessionId === selectedId ? {
+                        openTerminal: toggleStudioTerminal,
+                        preview: path => visit(workTab(view.session.id, { tab: 'render', previewPath: path })),
+                      } : undefined}
                       onMemoryChange={ordinaryOwner(selected) ? workspaceMemoryChanged : undefined}
                       navigate={(selection?: WorkbenchSelection, replace?: boolean) =>
                         visit(workTab(selection ? activeTab.sessionId : view.session.id, selection), replace)

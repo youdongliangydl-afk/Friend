@@ -5,6 +5,7 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import type { Message, View } from '../src/pi/shared';
 import type { WorkContentTab } from '../src/pi/renderer/WorkTools';
+import { turnOutputs } from '../src/pi/renderer/work-turn-files';
 import { workRoute } from '../src/pi/renderer/work-content';
 import { workTab } from '../src/pi/renderer/workspace-tabs';
 
@@ -14,7 +15,7 @@ const style = registerHooks({
   },
 });
 const { WorkTools } = await import('../src/pi/renderer/WorkTools');
-const { WorkFileList, turnOutputs } = await import('../src/pi/renderer/WorkFileList');
+const { WorkFileList } = await import('../src/pi/renderer/WorkFileList');
 const { changeExplanation } = await import('../src/pi/renderer/WorkbenchDiff');
 const { compareSnapshot } = await import('../src/pi/renderer/workbench-diff-model');
 style.deregister();
@@ -72,4 +73,17 @@ test('diff summaries use real source line numbers and never infer an effect from
   assert.equal(changeExplanation(compareSnapshot({before:'a\nb\nc\n',after:'a\n'})), '从修改前第 2 行起，移除 2 行。');
   assert.equal(changeExplanation(compareSnapshot({before:'same',after:'same'})), undefined);
   assert.equal(changeExplanation(compareSnapshot({after:'missing'})), undefined);
+});
+
+test('project command output only includes committed files, skips directories, stale workspaces, interrupted and retained candidates', () => {
+  const run: Message = {id:'shell', role:'tool', tool:'run_shell', text:'ok', at:2, outcome:'ok',
+    projectChange:{status:'integrated', beforeVersion:'old', integratedVersion:'new', totalChanges:3, changes:[
+      {path:'report',before:null,after:'dir'},
+      {path:'report/file.html',before:null,after:'abc',afterIdentity:'new-file'},
+      {path:'../other.html',before:null,after:'def',afterIdentity:'other'},
+    ]}};
+  assert.deepEqual([...turnOutputs([user('q'),run])],[['report/file.html','已生成']]);
+  for (const patch of [{priorWorkspace:true}, {running:true}, {outcome:'interrupted'},
+    {projectChange:{...run.projectChange!,status:'retained' as const}}])
+    assert.equal(turnOutputs([user('q'),{...run,...patch}]).size,0);
 });

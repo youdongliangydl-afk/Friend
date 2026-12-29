@@ -1,4 +1,5 @@
-import { WorkFileList, latestTurnStart } from './WorkFileList';
+import { WorkFileList } from './WorkFileList';
+import { latestTurnStart } from './work-turn-files';
 import { htmlPath } from './work-preview-model';
 import { TeamProgress } from './TeamProgress';
 import { WorkPlanDocument } from './WorkPlanDocument';
@@ -54,7 +55,7 @@ export interface WorkbenchProps {
   selection?: WorkbenchSelection;
   onClose?: () => void;
   onPlanBack?: () => void;
-  onTerminal?: () => void;
+  studio?: { openTerminal: () => void; preview: (path: string) => void };
   sessions?: Session[];
   onSelectSession?: (id: string) => void;
   onLocate?: (messageId: string) => void;
@@ -93,7 +94,7 @@ export function Workbench({
   navigate,
   onClose,
   onPlanBack,
-  onTerminal,
+  studio,
   onLocate,
   onMemoryChange,
   onContentChange,
@@ -340,7 +341,12 @@ export function Workbench({
     }
   };
   const selectFile = (path: string, messageId?: string) => navigate({ tab: 'files', path, messageId });
+  const openProjectFile = (path: string) => {
+    if (studio && htmlPath(path)) studio.preview(path);
+    else selectFile(path);
+  };
   const versions = changes.filter((m) => m.file === path);
+  const latestHash = versions.at(-1)?.afterHash;
   const selectedVersion = versions.find((m) => m.id === version);
   const content = version ? selectedVersion?.after : disk;
   const showTab = (next: Tab) => navigate({ tab: next });
@@ -530,7 +536,7 @@ export function Workbench({
           {tab === 'files' && (
             <>
               {!path ? (
-                <WorkFileList view={view} files={files} dir={dir} onDir={setDir} onOpen={selectFile}
+                <WorkFileList view={view} files={files} dir={dir} onDir={setDir} onOpen={openProjectFile}
                   loading={listing} project={projectFiles}
                   onProject={project => {
                     memory.projectFiles = project;
@@ -635,8 +641,8 @@ export function Workbench({
                       location={locationButton}
                       reveal={() => void open(path)}
                       treeButton={<>
-                        {onTerminal && !version && htmlPath(path) &&
-                          <button className="pwb-link" onClick={() => navigate({tab:'render', previewPath:path})}>
+                        {studio && !version && htmlPath(path) &&
+                          <button className="pwb-link" onClick={() => studio.preview(path)}>
                             网页效果
                           </button>}
                         {treeButton}
@@ -672,13 +678,14 @@ export function Workbench({
               folded={folded}
               onFold={fold}
               onOriginal={selectFile}
+              onPreview={studio?.preview}
               onSelect={(path, messageId, line) => navigate({tab: 'files', path, messageId, line})}
             />
           )}
           {tab === 'jobs' && (
             <div className="desk-jobs">
               <header><strong>会话终端</strong>
-                {onTerminal && <button className="pwb-link" onClick={onTerminal}>打开交互终端</button>}
+                {studio && <button className="pwb-link" onClick={studio.openTerminal}>打开交互终端</button>}
               </header>
               <ShellJobs key={id + view.session.workspace} id={id} />
               {activity.filter(m => m.tool === 'run_shell' && !m.priorWorkspace).reverse().map(m =>
@@ -801,6 +808,11 @@ export function Workbench({
           )}
         </div>
       </div>
+      {studio && tab === 'files' && path && !priorSnapshot && !version && !loading && !error && !documentPath &&
+        <footer className="desk-footer">
+          <span>{latestHash && revision ? latestHash === revision ? '已保存' : '磁盘文件已变化' : '当前文件 · 只读'}</span>
+          {versions.length > 0 && <button onClick={() => showTab('changes')}>查看变更 <Icon name="forward" size={13} /></button>}
+        </footer>}
     </aside>
   );
 }

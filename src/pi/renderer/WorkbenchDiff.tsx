@@ -2,6 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Icon } from '../../renderer/Icons';
 import type { Message } from '../shared';
 import { toolStatus } from './progress';
+import { commandFiles, latestTurnStart } from './work-turn-files';
+import { htmlPath } from './work-preview-model';
 import {
   changedFiles,
   changeTree,
@@ -429,6 +431,7 @@ type Props = {
   folded: string[];
   onFold: (ids: string[]) => void;
   onOriginal?: (path: string) => void;
+  onPreview?: (path: string) => void;
   onSelect: (path: string, id: string, line?: number) => void;
 };
 
@@ -444,6 +447,7 @@ export function WorkbenchDiff({
   onTree,
   folded,
   onFold,
+  onPreview,
   onOriginal,
   onSelect,
 }: Props) {
@@ -459,11 +463,20 @@ export function WorkbenchDiff({
     setQuery('');
     setActive(undefined);
   }, [turnId, latestTurnId]);
-  const scoped = useMemo(
-    () =>
-      turnId ? turns.filter((turn) => turn.id === turnId) : scope === 'latest' ? turns.slice(0, 1) : turns,
-    [turns, scope, turnId],
-  );
+  const scoped = useMemo(() => {
+    if (turnId) return turns.filter(turn => turn.id === turnId);
+    if (scope !== 'latest') return turns;
+    const start = latestTurnStart(messages);
+    return messages[start]?.backgroundStart !== undefined ? changeTurns(messages.slice(start)) : turns.slice(0, 1);
+  }, [turns, scope, turnId, messages]);
+  const commands = useMemo(() => {
+    const start = turnId ? messages.findIndex(m => m.role === 'user' && m.id === turnId)
+      : scope === 'latest' ? latestTurnStart(messages) : 0;
+    if (start < 0) return [];
+    const end = turnId ? messages.findIndex((m, i) => i > start && m.role === 'user') : -1;
+    return messages.slice(start, end === -1 ? undefined : end).flatMap(row =>
+      commandFiles(row).map(file => ({file, id:row.id})));
+  }, [messages, turnId, scope]);
   const records = useMemo(() => scoped.flatMap((turn) => [...turn.changes, ...turn.proposals]), [scoped]);
   const lookup = useSnapshotDiffs(records);
   const filter = (message: Message) =>
@@ -474,6 +487,9 @@ export function WorkbenchDiff({
   const visibleApplied = visible.filter(isAppliedFileChange);
   const proposals = scoped.flatMap((turn) => turn.proposals.filter(filter).slice().reverse());
   const byFile = changedFiles(scoped.flatMap(turn => turn.changes.filter(filter).slice().reverse()));
+  const visibleCommands = commands.filter(({file}) => (!selected || file.path === selected) &&
+    (!query.trim() || file.path.toLowerCase().includes(query.trim().toLowerCase())));
+  const fileCount = new Set([...byFile.keys(), ...visibleCommands.map(({file}) => file.path)]).size;
   const turnOf = new Map(scoped.flatMap(turn => turn.changes.map(m => [m, turn.number] as const)));
   const older = [...byFile.values()].flatMap(rows => rows.slice(1));
   // Keep one visible version per file by default. Explicit collapse/expand
@@ -498,11 +514,10 @@ export function WorkbenchDiff({
   const tree = useMemo(
     () =>
       changeTree(
-        records
-          .map((message) => message.file!)
+        [...records.map(message => message.file!), ...commands.map(({file}) => file.path)]
           .filter((path) => path.toLowerCase().includes(query.trim().toLowerCase())),
       ),
-    [records, query],
+    [records, commands, query],
   );
   const changeScope = (next: DiffScope) => {
     setSelected(undefined);
@@ -583,7 +598,7 @@ export function WorkbenchDiff({
         <div className="pwd-heading">
           <strong>文件变更</strong>
           <span className="pwd-visible-total" title="当前匹配的已应用变更，各工具写入快照的累积行数">
-            {byFile.size} 个文件 · {visibleApplied.length} 次修改
+            {fileCount} 个文件 · {visibleApplied.length + visibleCommands.length} 次修改
           </span>
           <div className="pwd-segment" role="group" aria-label="变更范围">
             {turnId ? (
@@ -693,10 +708,10 @@ export function WorkbenchDiff({
           </aside>
         )}
         <div className="pwd-list" data-read-file="diff:visible" data-review-diff="">
-          {!!scoped.length && !scoped[0].changes.length && (
+          {!!scoped.length && !scoped[0].changes.length && !commands.length && (
             <p className="pwd-empty">{turnId ? '该轮' : '本轮'}没有文件修改</p>
           )}
-          {!!records.length && !visible.length && <p className="pwd-empty">无匹配的文件变更</p>}
+          {!!(records.length || commands.length) && !visible.length && !visibleCommands.length && <p className="pwd-empty">无匹配的文件变更</p>}
           {[...byFile].map(([path, edits]) => (
             <section key={path} className="pwd-turn wr-file-group" aria-label={path + ' 的变更'}>
               <header className="pwd-turn-heading">
@@ -707,9 +722,21 @@ export function WorkbenchDiff({
                 </span>
               </header>
               {render(edits, true)}
+              {onPreview && htmlPath(path) &&
+                <button className="pwb-link" onClick={() => onPreview(path)}>核对网页效果</button>}
             </section>
           ))}
-          {!scoped.length && (
+          {visibleCommands.map(({id,file}) =>
+            <section key={id + ':' + file.path} className="pwd-turn wr-file-group">
+              <header className="pwd-turn-heading"><Icon name="terminal" size={15} />
+                <strong>{file.path}</strong><span>{file.before === null ? '新增' : '修改'} · 已集成</span>
+              </header>
+              {file.patch ? <pre className="pwb-output">{file.patch}</pre> : <p>命令未保留可读的行差异。</p>}
+              {onOriginal && <button className="pwb-link" onClick={() => onOriginal(file.path)}>打开原文件 ↗</button>}
+              {onPreview && htmlPath(file.path) &&
+                <button className="pwb-link" onClick={() => onPreview(file.path)}>核对网页效果</button>}
+            </section>)}
+          {!scoped.length && !commands.length && (
             <p className="pwd-empty">{turnId ? '该轮对话已不存在或尚未载入' : '本次会话暂无文件变更'}</p>
           )}
           {proposals.length > 0 && (
