@@ -798,11 +798,11 @@ function ModelData({ view, disabled, send, requested }: PageProps & {requested?:
 
 export function QuickWakeShortcut({ view, run }: Pick<CompanionProps, 'view' | 'run'>) {
   const { busy, update, notice } = useSettingsAction(run);
-  return <div className="pref-block-rows">
+  return <>
     <WakeShortcut value={view.prefs.shortcut} status={shortcutError(view)} disabled={busy}
       save={shortcut => update({ shortcut }, '全局快捷键已保存。')} />
     <Feedback notice={notice} />
-  </div>;
+  </>;
 }
 
 function Desktop({ view, disabled, send, update }: PageProps) {

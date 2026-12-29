@@ -11,7 +11,7 @@ import {
   type ShortcutBindings,
   type ShortcutId,
 } from '../shortcuts';
-import { wakeBinding } from '../shortcut-conflicts';
+import { commonLabels, commonIds, wakeBinding } from '../shortcut-conflicts';
 import './shortcut-settings.css';
 import './shortcut-browse.css';
 
@@ -165,7 +165,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
         const bindings = effectiveBindings(action.id, overrides);
         const custom = Object.hasOwn(overrides, action.id);
         const text = normalizeShortcutQuery(
-          `${action.label} ${action.group} ${action.hint}${bindings.length ? '' : ' 未设置 未绑定'}`,
+          `${action.label} ${commonLabels[action.id] ?? ''} ${action.group} ${action.hint}${bindings.length ? '' : ' 未设置 未绑定'}`,
         );
         return { action, bindings, custom, text };
       }),
@@ -311,6 +311,8 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
     if (!recording) return;
     function capture(event: KeyboardEvent) {
       if (event.key === 'Tab' && !(event.ctrlKey || event.metaKey || event.altKey)) return;
+      if (event.target instanceof Element && event.target.closest('.shortcut-record-actions') &&
+          (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey) return;
       if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && recording?.binding) {
         if (event.target instanceof HTMLButtonElement && !event.target.classList.contains('pi-shortcut-recording')) return;
         event.preventDefault();
@@ -337,7 +339,7 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
       if (wakeKey && wakeBinding(wakeKey) === binding)
         return fail(bindingLabel(binding) + ' 已用于「唤起悬浮窗」。请选择其他组合键。');
       const conflict = bindingConflict(binding, recording!.id, overrides);
-      if (conflict) return fail(`${bindingLabel(binding)} 已被「${conflict.label}」使用。`);
+      if (conflict) return fail(`${bindingLabel(binding)} 已被「${commonLabels[conflict.id] ?? conflict.label}」使用。`);
       const current = [...effectiveBindings(recording!.id, overrides)];
       if (current.some((item, index) => item === binding && index !== recording!.index))
         return fail('该操作已设置相同快捷键。');
@@ -347,9 +349,14 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
     function blur() {
       cancel();
     }
+    function focus(event: FocusEvent) {
+      if (event.target instanceof Element && !event.target.closest('.pi-shortcut-row:has(.pi-shortcut-recording)')) cancel();
+    }
+    document.addEventListener('focusin', focus);
     window.addEventListener('keydown', capture, true);
     window.addEventListener('blur', blur);
     return () => {
+      document.removeEventListener('focusin', focus);
       window.removeEventListener('keydown', capture, true);
       window.removeEventListener('blur', blur);
     };
@@ -393,13 +400,135 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
       if (conflict) {
         setNotice({
           id,
-          text: `默认快捷键 ${bindingLabel(binding)} 已被「${conflict.label}」使用，请先调整该项。`,
+          text: `默认快捷键 ${bindingLabel(binding)} 已被「${commonLabels[conflict.id] ?? conflict.label}」使用，请先调整该项。`,
         });
         return;
       }
     }
     invalidateUndo();
     save({ shortcuts: next });
+  }
+
+  const showCommon = !queryValue && !customValue && !unboundValue && !inputOpen;
+  const common = showCommon ? commonIds.flatMap(id => visible.filter(entry => id === entry.action.id)) : [];
+  function renderShortcut({ action, bindings, custom }: (typeof entries)[number]) {
+    const active = recording?.id === action.id;
+    const editing = editingRow === action.id;
+    const commonLabel = commonLabels[action.id];
+    return (
+      <div key={action.id} className="pref-row pi-shortcut-row" data-pref-anchor={action.label}>
+        <button
+          type="button"
+          id={'shortcut-' + action.id}
+          className="shortcut-overview"
+          aria-expanded={editing}
+          disabled={locked && !active}
+          onClick={(event) => {
+            cancel();
+            setInputOpen(false);
+            setEditingRow(editing ? undefined : action.id);
+            const key = event.target instanceof Element && event.target.closest('kbd');
+            if (key) start(action.id, Number(key.dataset.index));
+            if (more.current) more.current.open = false;
+          }}
+        >
+          <span className="shortcut-name">
+            {commonLabel || action.label}
+            {(!showCommon || !commonLabel) && <small>{action.hint}</small>}
+          </span>
+          <span className="shortcut-edit">{editing ? '完成' : '编辑 ↵'}</span>
+          {!editing && (
+            <span className="shortcut-overview-keys">
+              {bindings.length
+                ? bindings.map((binding, index) => <kbd key={binding} data-index={index}>{bindingLabel(binding)}</kbd>)
+                : '未绑定'}
+            </span>
+          )}
+        </button>
+        {editing && (
+          <div className="pi-shortcut-controls">
+            <div className="pi-shortcut-bindings" data-enabled={prefs.shortcutsEnabled}>
+              {bindings.map((binding, index) => {
+                const editing = active && recording.index === index;
+                return (
+                  <div key={index} className="pi-shortcut-chip">
+                    <button
+                      type="button"
+                      className={`pi-shortcut-key${editing ? ' pi-shortcut-recording' : ''}`}
+                      title={editing ? '按下组合键，Esc 取消' : '点击修改此快捷键'}
+                      aria-label={`录制${action.label}第 ${index + 1} 个快捷键`}
+                      aria-pressed={editing}
+                      disabled={disabled}
+                      onClick={() => (editing ? cancel() : start(action.id, index))}
+                    >
+                      {editing ? recording.binding ? bindingLabel(recording.binding) : '请按键…' : bindingLabel(binding)}
+                    </button>
+                    <button
+                      type="button"
+                      className="pi-shortcut-delete"
+                      title="清除这个快捷键"
+                      aria-label={`清除${action.label}第 ${index + 1} 个快捷键`}
+                      disabled={disabled}
+                      onClick={() => {
+                        cancel();
+                        update(
+                          action.id,
+                          bindings.filter((_, i) => index !== i),
+                        );
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+              {!bindings.length && !active && <span className="pi-shortcut-empty">未设置</span>}
+              {bindings.length < maxShortcutBindings && (
+                <button
+                  type="button"
+                  className={`pi-shortcut-add${active && recording.index === bindings.length ? ' pi-shortcut-recording' : ''}`}
+                  title="添加快捷键"
+                  aria-label={`添加${action.label}快捷键`}
+                  disabled={disabled}
+                  onClick={() =>
+                    active && recording.index === bindings.length
+                      ? cancel()
+                      : start(action.id, bindings.length)
+                  }
+                >
+                  {active && recording.index === bindings.length ? recording.binding ? bindingLabel(recording.binding) : '请按键…' : '+'}
+                </button>
+              )}
+              {custom && (
+                <button
+                  type="button"
+                  className="pi-shortcut-restore"
+                  disabled={disabled}
+                  aria-label={`恢复${action.label}默认快捷键`}
+                  title="恢复此项默认快捷键"
+                  onClick={() => restore(action.id)}
+                >
+                  恢复
+                </button>
+              )}
+            </div>
+            {notice?.id === action.id && (
+              <div className="pi-shortcut-notice pref-key-conflict" role="alert">{notice.text}</div>
+            )}
+            {active && (
+              <div className="shortcut-record-actions">
+                {!notice && <small>{recording.binding ? '保存后替换当前快捷键。' : '按 ⌘ / Ctrl + 组合键，Esc 取消'}</small>}
+                <button type="button" className="pi-button" onClick={cancel}>取消</button>
+                {notice ? <button type="button" className="pi-button pi-primary"
+                  onClick={() => start(action.id, recording.index)}>重新录入</button> :
+                  <button type="button" className="pi-button pi-primary" aria-label="保存快捷键"
+                    disabled={!recording.binding || disabled} onClick={() => commit(recording)}>保存</button>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
   }
 
   return (
@@ -449,7 +578,10 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
       }}
     >
       <p className="pref-intro">点击已有快捷键后按下新的组合键。保存前，原绑定仍然有效。</p>
-      {wakeControl && !queryValue && !customValue && !unboundValue && !inputOpen && wakeControl}
+      {showCommon && <div className="pref-block-rows shortcut-common">
+        {wakeControl}
+        {common.map(renderShortcut)}
+      </div>}
       <div className="shortcut-browser-top">
         <div className="shortcut-browser-heading">
           <h1>输入与快捷键</h1>
@@ -683,128 +815,11 @@ export function ShortcutSettings({ prefs, disabled: busy, change, searchSerial, 
       </div>
       {visible.length ? (
         groups.map((group) => {
-          const actions = visible.filter((entry) => entry.action.group === group);
+          const actions = visible.filter((entry) => entry.action.group === group && !common.includes(entry));
           if (!actions.length) return null;
           return (
             <Group title={group} key={group}>
-              {actions.map(({ action, bindings, custom }) => {
-                const active = recording?.id === action.id;
-                const editing = editingRow === action.id;
-                return (
-                  <div key={action.id} className="pref-row pi-shortcut-row" data-pref-anchor={action.label}>
-                    <button
-                      type="button"
-                      id={'shortcut-' + action.id}
-                      className="shortcut-overview"
-                      aria-expanded={editing}
-                      disabled={locked && !active}
-                      onClick={(event) => {
-                        cancel();
-                        setInputOpen(false);
-                        setEditingRow(editing ? undefined : action.id);
-                        const key = event.target instanceof Element && event.target.closest('kbd');
-                        if (key) start(action.id, Number(key.dataset.index));
-                        if (more.current) more.current.open = false;
-                      }}
-                    >
-                      <span className="shortcut-name">
-                        {action.label}
-                        <small>{action.hint}</small>
-                      </span>
-                      <span className="shortcut-edit">{editing ? '完成' : '编辑 ↵'}</span>
-                      {!editing && (
-                        <span className="shortcut-overview-keys">
-                          {bindings.length
-                            ? bindings.map((binding, index) => <kbd key={binding} data-index={index}>{bindingLabel(binding)}</kbd>)
-                            : '未绑定'}
-                        </span>
-                      )}
-                    </button>
-                    {editing && (
-                      <div className="pi-shortcut-controls">
-                        <div className="pi-shortcut-bindings" data-enabled={prefs.shortcutsEnabled}>
-                          {bindings.map((binding, index) => {
-                            const editing = active && recording.index === index;
-                            return (
-                              <div key={index} className="pi-shortcut-chip">
-                                <button
-                                  type="button"
-                                  className={`pi-shortcut-key${editing ? ' pi-shortcut-recording' : ''}`}
-                                  title={editing ? '按下组合键，Esc 取消' : '点击修改此快捷键'}
-                                  aria-label={`录制${action.label}第 ${index + 1} 个快捷键`}
-                                  aria-pressed={editing}
-                                  disabled={disabled}
-                                  onClick={() => (editing ? cancel() : start(action.id, index))}
-                                >
-                                  {editing ? recording.binding ? bindingLabel(recording.binding) : '请按键…' : bindingLabel(binding)}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="pi-shortcut-delete"
-                                  title="清除这个快捷键"
-                                  aria-label={`清除${action.label}第 ${index + 1} 个快捷键`}
-                                  disabled={disabled}
-                                  onClick={() => {
-                                    cancel();
-                                    update(
-                                      action.id,
-                                      bindings.filter((_, i) => index !== i),
-                                    );
-                                  }}
-                                >
-                                  ×
-                                </button>
-                              </div>
-                            );
-                          })}
-                          {!bindings.length && !active && <span className="pi-shortcut-empty">未设置</span>}
-                          {bindings.length < maxShortcutBindings && (
-                            <button
-                              type="button"
-                              className={`pi-shortcut-add${active && recording.index === bindings.length ? ' pi-shortcut-recording' : ''}`}
-                              title="添加快捷键"
-                              aria-label={`添加${action.label}快捷键`}
-                              disabled={disabled}
-                              onClick={() =>
-                                active && recording.index === bindings.length
-                                  ? cancel()
-                                  : start(action.id, bindings.length)
-                              }
-                            >
-                              {active && recording.index === bindings.length ? recording.binding ? bindingLabel(recording.binding) : '请按键…' : '+'}
-                            </button>
-                          )}
-                          {custom && (
-                            <button
-                              type="button"
-                              className="pi-shortcut-restore"
-                              disabled={disabled}
-                              aria-label={`恢复${action.label}默认快捷键`}
-                              title="恢复此项默认快捷键"
-                              onClick={() => restore(action.id)}
-                            >
-                              恢复
-                            </button>
-                          )}
-                        </div>
-                        {notice?.id === action.id && (
-                          <div className="pi-shortcut-notice pref-key-conflict" role="alert">{notice.text}</div>
-                        )}
-                        {active && (
-                          <div className="shortcut-record-actions">
-                            {!notice && <small>{recording.binding ? '保存后替换当前快捷键。' : '按 ⌘ / Ctrl + 组合键，Esc 取消'}</small>}
-                            <button type="button" className="pi-button" onClick={cancel}>取消</button>
-                            {notice ? <button type="button" className="pi-button pi-primary"
-                              onClick={() => start(action.id, recording.index)}>重新录入</button> :
-                              <button type="button" className="pi-button pi-primary" aria-label="保存快捷键"
-                                disabled={!recording.binding || disabled} onClick={() => commit(recording)}>保存</button>}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {actions.map(renderShortcut)}
             </Group>
           );
         })

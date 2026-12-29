@@ -49,7 +49,8 @@
 .agent-overview .pref-agents-rows { max-height: none; }
 .agent-overview .pref-agent-row { padding: 0; gap: 12px; border-radius: 0; }
 .agent-overview .pref-agent-row + .pref-agent-row { margin-top: 0; border-top: 1px solid var(--pi-line); }
-.agent-overview .pref-agent-select {
+.agent-overview .pref-agent-select,
+.agent-overview .pref-agent-select[aria-current=true] {
   color: var(--pi-secondary);
   background: none;
   padding: 15px 0;

@@ -14,6 +14,8 @@ const css = registerHooks({
 });
 const { sections, settingsNavigation, suggestionQuery, searchableFields } = await import('../src/pi/renderer/SettingsPanel');
 const { SuggestionSettings } = await import('../src/pi/renderer/SuggestionSettings');
+const { ShortcutSettings } = await import('../src/pi/renderer/ShortcutSettings');
+const { WakeShortcut } = await import('../src/pi/renderer/WakeShortcut');
 css.deregister();
 
 test('The primary settings groups retain every real destination and distinguish data actions', () => {
@@ -46,4 +48,16 @@ test('Exact suggestion queries reach only the two independent persisted switches
   for (const label of ['下一句建议', '下一步建议卡片', '倒计时后自动代答', '关闭主窗口后继续在后台运行']) {
     assert.equal(searchableFields.find(field => field.label === label)?.section, '通用');
   }
+});
+
+test('The five common actions come first without duplicating secondary bindings or the full list', () => {
+  const markup = render(h(ShortcutSettings, {
+    prefs: desktopPrefs(), change: async () => true, wakeKey: 'Alt+Space',
+    wakeControl: h(WakeShortcut, { value: 'Alt+Space', disabled: false, save: async () => true }),
+  }));
+  assert.match(markup, /唤起悬浮窗.*Work 全局搜索.*展开或收起侧栏.*会话内查找.*新建会话.*搜索快捷键/);
+  for (const action of ['search', 'leftPanel', 'find', 'newTask']) {
+    assert.equal(markup.split('id="shortcut-' + action + '"').length, 2);
+  }
+  assert.match(markup, /⌘K.*⌘⇧P/);
 });
