@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { test } from 'node:test';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup as render } from 'react-dom/server';
+import type { Message, View } from '../src/pi/shared';
+import type { WorkContentTab } from '../src/pi/renderer/WorkTools';
+import { workRoute } from '../src/pi/renderer/work-content';
+import { workTab } from '../src/pi/renderer/workspace-tabs';
+
+const style = registerHooks({
+  load(url, context, next) {
+    return url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context);
+  },
+});
+const { WorkTools } = await import('../src/pi/renderer/WorkTools');
+const { WorkFileList, turnOutputs } = await import('../src/pi/renderer/WorkFileList');
+style.deregister();
+
+const noop = () => {};
+const user = (id: string) => ({ role: 'user', id, text: id, at: 1 } as Message);
+const write = (file: string, extra: Partial<Message> = {}) =>
+  ({ role: 'tool', id: file, file, applied: true, text: 'ok', at: 2, ...extra } as Message);
+
+test('outputs use the actual latest turn, exclude stale and unconfirmed writes and disambiguate paths', () => {
+  const rows = [user('one'), write('past.md'), user('two'), write('previous.md', { priorWorkspace: true }),
+    write('failure', { error: true }), write('pending', { running: true }), write('proposal', { applied: false }),
+    write('one/a.md', {beforeHash: null}), write('two/a.md'), write('one/a.md', {id: 'later'})];
+  assert.deepEqual([...turnOutputs(rows)], [['one/a.md', '已生成'], ['two/a.md','已修改']]);
+  assert.deepEqual([...turnOutputs([...rows, user('no writes')])], []);
+  assert.deepEqual([...turnOutputs([...rows, write('run1', {backgroundStart: 4}),
+    write('run2', {backgroundStart: 5})]).keys()], ['run2']);
+  const view = {session:{title:'项目会话', workspace:'/project'}, messages:rows} as View;
+  const list = (project:boolean) => render(h(WorkFileList, {project, view, files:['other/'], dir:'', loading:false,
+    onProject:noop, onDir:noop, onOpen:noop}));
+  assert.match(list(false), /本轮产出 2.*one\/a.md.*two\/a.md/s);
+  assert.doesNotMatch(list(false), /previous.md|past.md|other\//);
+  assert.match(list(true), /项目文件.*other\//s);
+  assert.doesNotMatch(list(true), /one\/a.md/);
+});
+
+test('tool labels stay in a fixed row, the second row only shows actual files and previews', () => {
+  const tabs: WorkContentTab[] = (['side','browser','terminal','changes','files','files'] as const)
+    .map((kind, i) => ({id: String(i), kind, title: i ? i + '.html' : 'side', selected:i === 5, onSelect:noop, onClose:noop}));
+  const panel = (selected:'files'|'changes'|'terminal'|'side', items = tabs) => render(h(WorkTools, {
+    active:true, children:null, items, controls:{selected,browse:noop,changes:noop,terminal:noop,side:noop,sidePending:false},
+  }));
+  for (const selected of ['files','changes','terminal','side'] as const)
+    assert.deepEqual([...panel(selected, []).matchAll(/data-studio-tool="(\w+)"/g)].map(m=>m[1]), ['files','changes','terminal','side']);
+  assert.match(panel('files'), /工作台工具.*已打开的文件.*1.html.*4.html.*5.html.*全部打开的文件/s);
+  assert.doesNotMatch(panel('changes'), /已打开的文件|全部打开的文件/);
+  const tab = workTab('owner', {tab:'changes'});
+  assert.deepEqual(workRoute({tabs:[tab],history:[tab.id]}, 'owner', false), tab);
+});
