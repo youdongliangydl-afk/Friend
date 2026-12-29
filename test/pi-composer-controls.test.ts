@@ -50,18 +50,17 @@ function compose(patch: Partial<View['session']>, draft = '', attachments: strin
   }));
 }
 
-test('one ordinary toolbar keeps model, capture, voice and primary action in the same order across states', () => {
+test('one ordinary toolbar keeps model, voice and primary action in the same order across states', () => {
   for (const status of ['idle', 'running'] as const) for (const draft of ['', '补充说明']) {
     const html = compose({ status }, draft);
     const one = (pattern: RegExp) => assert.equal(html.match(pattern)?.length, 1, String(pattern));
-    one(/aria-label="截图"/g);
-    one(/aria-label="选择截图范围"/g);
+    assert.doesNotMatch(html, /aria-label="截图"|选择截图范围/);
     one(/wf-voice-start/g);
     one(/pi-model-button/g);
     one(/pi-(?:stop|send)-button/g);
     const primary = status === 'running' && !draft ? 'pi-stop-button' : 'pi-send-button';
     assert.match(html, new RegExp(primary));
-    const positions = ['pi-permission-button', 'pi-model-button', 'aria-label="截图"', 'wf-voice-start', primary]
+    const positions = ['pi-permission-button', 'pi-model-button', 'wf-voice-start', primary]
       .map(label => html.indexOf(label));
     assert.ok(positions[0] > 0);
     assert.deepEqual([...positions].sort((a,b) => a-b), positions);
@@ -147,10 +146,12 @@ test('settings present editable send, reverse and newline commands with a choice
   assert.match(html, /恢复输入快捷键/);
 });
 
-test('only an actual screenshot source offers retake, never a filename lookalike', () => {
+test('legacy pictures can be removed but never retaken', () => {
   const props = { id: 's', path: '截图-2026-01-05-bcdfe001.png', onRemove: noop };
   assert.doesNotMatch(renderToStaticMarkup(h(DraftChip, props)), /重新截取/);
-  assert.match(renderToStaticMarkup(h(DraftChip, { ...props, source: 'app', retake: noop })), /窗口截图.*重新截取/);
+  const legacy = renderToStaticMarkup(h(DraftChip, { ...props, source: 'app' }));
+  assert.match(legacy, /窗口截图.*移除/);
+  assert.doesNotMatch(legacy, /重新截取/);
 });
 
 test('restoring a connection keeps the draft visible without a manual step or an error', () => {

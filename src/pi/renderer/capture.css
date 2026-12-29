@@ -1,116 +1,32 @@
-.pi-capture-menu {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  min-width: 188px;
-  background: var(--pi-paper);
-  color: var(--pi-ink);
-  padding: 5px;
-  border: 1px solid var(--pi-line);
-  border-radius: 13px;
-  box-shadow: var(--pi-shadow);
-}
-.pi-capture-menu button {
-  display: flex;
+.pi-compose-wrap .pi-composer .pi-attachments {
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 10px;
-  height: 34px;
-  padding: 0 12px;
-  font-size: 13px;
-  width: 100%;
-  border-radius: 8px;
-}
-.pi-capture-menu button:hover,
-.pi-capture-menu button:focus-visible {
-  background: var(--pi-fill);
-}
-.pi-capture .pi-icon-button {
-  display: grid;
-  place-items: center;
-}
-dialog.pi-region[open] {
-  -webkit-app-region: no-drag;
-  position: fixed;
-  inset: 0;
-  display: block;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  max-width: none;
   max-height: none;
-  width: 100vw;
-  height: 100vh;
-  overflow: hidden;
-  cursor: crosshair;
-  user-select: none;
-  touch-action: none;
-  background: transparent;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  gap: 12px;
+  padding: 10px 10px 13px 3px;
+  margin: 0 22px 0 0;
 }
-.pi-region::backdrop {
-  background: transparent;
+.pi-compose-wrap .pi-attachments .pi-draft-chip {
+  flex: none;
+  position: relative;
+  overflow: visible;
+  padding: 8px 13px 8px 10px;
+  border-radius: 9px;
+  border: 0;
+  background: var(--pi-surface);
+  color: var(--pi-secondary);
+  max-width: min(220px, 92%);
+  gap: 6px;
 }
-.pi-region:not(:has(.pi-region-selection)) {
-  background: #1113;
-}
-.pi-region-selection {
-  position: absolute;
-  outline: 1.5px solid #50a8ff;
-  box-shadow: 0 0 0 200vmax #0005;
-  pointer-events: none;
-}
-.pi-region-selection b,
-.pi-region-hint {
-  background: #222e;
-  color: white;
-  box-shadow: var(--pi-shadow);
-  font-size: 13px;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 8px 14px;
-  border-radius: 12px;
-  position: absolute;
-  white-space: nowrap;
-}
-.pi-region-selection b {
-  top: 4px;
-  left: 4px;
-  padding: 3px 6px;
-  font-size: 11px;
-  border-radius: 5px;
-}
-.pi-region-hint {
-  top: 48px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-.pi-region-hint button {
-  color: inherit;
-  cursor: pointer;
-}
-.pi-region-hint kbd {
-  background: #fff3;
-  border-radius: 4px;
-  padding: 2px 4px;
-  font-family: inherit;
-}
-.pi-attachments .pi-draft-chip {
-  padding: 3px 5px 3px 8px;
-  background: var(--pi-paper);
-  border-radius: 10px;
-  max-width: min(260px, 100%);
-  height: 38px;
-  gap: 7px;
-}
-.pi-attachments .pi-draft-chip.with-image {
-  padding-left: 3px;
-}
+.pi-compose-wrap .pi-attachments .pi-draft-chip.with-image { padding: 0; }
+.pi-draft-chip.with-image > span { display: none; }
 .pi-draft-chip > span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: 13px;
 }
 .pi-draft-chip small {
   margin-left: 5px;
@@ -123,23 +39,28 @@ dialog.pi-region[open] {
 }
 .pi-attachments .pi-draft-thumb img {
   display: block;
-  height: 30px;
-  width: 42px;
-  border-radius: 6px;
-  object-fit: cover;
+  height: 72px;
+  width: 112px;
+  border-radius: 9px;
+  object-fit: contain;
   cursor: zoom-in;
 }
-.pi-attachments .pi-chip-close {
+.pi-attachments .pi-draft-chip .pi-chip-close {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  color: var(--pi-paper);
+  background: var(--pi-ink);
+  border: 1.5px solid var(--pi-card, var(--pi-paper));
   border-radius: 50%;
-  width: 18px;
-  height: 18px;
-  flex: none;
+  width: 20px;
+  height: 20px;
   line-height: 1;
   padding: 0;
 }
-.pi-attachments .pi-chip-close:hover {
-  background: var(--pi-fill);
-  color: var(--pi-ink);
+.pi-attachments .pi-draft-chip .pi-chip-close:hover {
+  background: var(--pi-danger);
+  color: white;
 }
 .pi-material-dialog.pi-draft-dialog img {
   cursor: default;

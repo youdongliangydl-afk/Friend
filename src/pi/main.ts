@@ -1747,7 +1747,7 @@ function register() {
     const s = host.catalog.get(userSession(id));
     return new WorkspaceFiles((s.kind === 'assistant' && s.delegationRoot) || s.workspace);
   };
-  registerCaptures(on, captures, draftAttachments, () => win!, host, userSession, project, id=>overlay.draftFiles(id));
+  registerCaptures(on, captures, draftAttachments, host, userSession, project, id=>overlay.draftFiles(id));
   let scan: ReturnType<typeof scanStorage> | undefined;
   on(
     'storage',

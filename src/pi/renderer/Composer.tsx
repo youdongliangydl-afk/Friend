@@ -10,11 +10,10 @@ import { fullToolMode } from '../mode-types';
 import { canPreview, UserText } from './UserText';
 import { MessageQuoteCard } from './MessageQuoteCard';
 import { NextStep, NextSentence, useSuggestions } from './Suggestions';
-import { CaptureButton, CaptureSelection, DraftChip, isPicture } from './Capture';
-import { afterSelection, restoredCaptureSource, withCapture, type CaptureSource } from './composer-capture';
+import { DraftChip, isPicture } from './Capture';
+import { restoredCaptureSource } from './composer-capture';
 import { composerKeys, enterChords, inputAction } from '../composer-keys';
 import './composer-toolbar.css';
-import type { CaptureRegion } from '../capture-cache';
 import type { MessageQuote, QueueItem, ProjectInstructionsStatus } from '../shared';
 import { desktopPrefs, sendShortcut } from '../preferences';
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -115,6 +114,8 @@ type Props = {
   personalMain?: boolean;
   personalCall?:CallModel;
   personalStatus?: React.ReactNode;
+  onPersonalGoal?: () => void;
+  onPersonalMaterials?: () => void;
   supplyHint?: React.ReactNode;
   replyMode?: 'answer' | 'file' | 'unavailable';
   taskReference?: {
@@ -171,6 +172,8 @@ export function Composer({
   personalMain,
   personalCall,
   personalStatus,
+  onPersonalGoal,
+  onPersonalMaterials,
   supplyHint,
   replyMode,
   taskReference,
@@ -222,16 +225,6 @@ export function Composer({
     end: number;
   }>();
   const [processing, setProcessing] = useState(0);
-  const [framing, setFraming] = useState(false);
-  const [selection, setSelection] = useState<{ id: string; replace?: string }>();
-  const [retryCapture, setRetryCapture] = useState<{ source: CaptureSource; replace?: string; message: string }>();
-  const sources = useRef(new Map<string, CaptureSource>());
-  useEffect(() => {
-    for (const path of sources.current.keys()) {
-      if (!attachments.includes(path)) sources.current.delete(path);
-    }
-  }, [attachments]);
-  const sourceOf = (path: string) => sources.current.get(path) ?? restoredCaptureSource(path, verifiedCaptures);
   const [error, setError] = useState('');
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<'files' | 'model' | 'permission' | 'voice' | 'project' | 'delegation'>();
@@ -779,8 +772,6 @@ export function Composer({
     setPicker(undefined);
     setMention(undefined);
     setListing(undefined);
-    setSelection(undefined);
-    setRetryCapture(undefined);
     setExcerpt(undefined);
     setError('');
     setSubmitting(false);
@@ -934,59 +925,6 @@ export function Composer({
   function focusDraft() {
     if (sessionIdRef.current === session.id && !document.querySelector('dialog[open]'))
       textarea.current?.focus({ preventScroll: true });
-  }
-  function startCapture(source: CaptureSource, replace?: string) {
-    if (processing || selection || submitting) return;
-    setPicker(undefined);
-    setSlashOpen(false);
-    setMention(undefined);
-    setPreview(false);
-    setError('');
-    setRetryCapture(undefined);
-    if (!replace && new Set([...attachments, ...restoredAttachments]).size >= 20) {
-      setError('截图未添加。最多添加 20 份附件。');
-      focusDraft();
-      return;
-    }
-    if (source === 'app') setSelection({ id: session.id, replace });
-    else void capture('system', replace);
-  }
-  async function capture(region?: CaptureRegion | 'system' | 'too-small', replace?: string) {
-    setSelection(undefined);
-    if (!region) return focusDraft();
-    const source = region === 'system' ? 'system' : 'app';
-    const width = innerWidth, height = innerHeight;
-    setFraming(true);
-    setProcessing(count => count + 1);
-    try {
-      if (region === 'too-small') throw Error('请拖动选取更大的区域。');
-      const path = await afterSelection(
-        () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())),
-        () => !!composeRoot.current && sessionIdRef.current === session.id &&
-          innerWidth === width && innerHeight === height && !document.querySelector('dialog[open], .pi-region'),
-        () => window.friendPi.captureRegion(session.id, region),
-      );
-      if (!composeRoot.current || sessionIdRef.current !== session.id) return;
-      if (!path && source === 'app') throw Error('请确认会话后重试。');
-      if (!path) return;
-      sources.current.set(path, source);
-      setAttachments(current => {
-        const next = withCapture(current, path, replace);
-        if (new Set([...restoredAttachments, ...next]).size <= 20) return next;
-        queueMicrotask(() => setError('截图未添加。最多添加 20 份附件。'));
-        return current;
-      });
-    } catch (cause) {
-      if (!composeRoot.current || sessionIdRef.current !== session.id) return;
-      const detail = String(cause).replace(/^Error: (?:Error invoking remote method '[^']+': Error: )?/, '');
-      const message = (replace ? '重截失败，原图已保留。' : '截图未添加。') + detail;
-      setError(message);
-      setRetryCapture({ source, replace, message });
-    } finally {
-      setFraming(false);
-      setProcessing(count => count - 1);
-      focusDraft();
-    }
   }
   function paste(files: File[]) {
     void collect(async () => {
@@ -1442,9 +1380,6 @@ export function Composer({
 
   return (
     <div className="pi-compose-wrap" ref={composeRoot}>
-      {selection?.id === session.id && (
-        <CaptureSelection onFinish={region => void capture(region, selection.replace)} />
-      )}
       {personalStatus}
       {personalCall && <VoiceBar call={personalCall} prompt={{
         model: session.model || currentProfile?.model,
@@ -1782,9 +1717,7 @@ export function Composer({
       {error && (
         <div className="pi-compose-error" role="alert">
           {error}
-          {retryCapture?.message === error && (!retryCapture.replace || attachments.includes(retryCapture.replace)) &&
-            <button type="button" onClick={() => startCapture(retryCapture.source, retryCapture.replace)}>重新截取</button>}
-          <button onClick={() => { setError(''); setRetryCapture(undefined); }} aria-label="关闭错误">
+          <button onClick={() => setError('')} aria-label="关闭错误">
             ×
           </button>
         </div>
@@ -1975,11 +1908,7 @@ export function Composer({
                 key={path}
                 id={session.id}
                 path={path}
-                source={sourceOf(path)}
-                retake={processing || submitting ? undefined : () => {
-                  const source = sourceOf(path);
-                  if (source) startCapture(source, path);
-                }}
+                source={restoredCaptureSource(path, verifiedCaptures)}
                 onReturn={focusDraft}
                 onRemove={() => setAttachments((current) => current.filter((p) => p !== path))}
               />
@@ -2035,7 +1964,7 @@ export function Composer({
             <span>{view.projectInstructions.warning}</span>
           </div>
         )}
-        {!!processing && !framing && (
+        {!!processing && (
           <div role="status" className="pi-picture-note">
             正在添加附件…
           </div>
@@ -2418,8 +2347,6 @@ export function Composer({
             )}
             {prefs.showContext && <ContextUsage key={'usage-' + session.id} view={view} />}
             {modelControl}
-            <CaptureButton key={'capture-' + session.id} onOpen={() => setPicker(undefined)}
-              onCapture={startCapture} disabled={!!processing || submitting || !!review} />
             {workCall && !review && !workCall.call && !workCall.consent && (
               <WorkVoicePicker busy={busy} disabled={!voiceAvailable} open={picker==='voice'}
                 toggle={()=>setPicker(previous=>previous==='voice'?undefined:'voice')}

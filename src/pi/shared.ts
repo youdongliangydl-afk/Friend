@@ -9,7 +9,7 @@ import { validDiscoveryPath, type PlanStep } from '../contracts';
 import type { AgentProfile } from './agent-profiles';
 import type { BrowserClearOptions, BrowserPreferences, BrowserSettingsState } from './browser-settings';
 import type { StorageReport } from './storage';
-import type { CaptureInfo, CaptureRegion } from './capture-cache';
+import type { CaptureInfo } from './capture-cache';
 import type { ReplySuggestions } from './suggestions';
 import type { McpServerStatus } from '../mcp/types';
 // Only public, serializable values cross the desktop bridge.
@@ -849,7 +849,6 @@ export interface Bridge {
   exportWidget(sessionId: string, messageId: string, values: unknown, format?: 'html' | 'copy' | 'png' | 'svg'): Promise<{canceled: boolean}>;
   exportSession(id: string): Promise<{ canceled?: boolean; path?: string }>;
   browserFollow(id: string, url: string): Promise<'preview' | 'internal' | 'system'>;
-  captureRegion(id: string, region: CaptureRegion | 'system'): Promise<string | undefined>;
   pasteImage(id: string, data: Uint8Array, mime: string): Promise<string>;
   pasteText(id: string, text: string): Promise<string>;
   attachmentImage(id: string, path: string): Promise<string>;
@@ -857,7 +856,6 @@ export interface Bridge {
   verifyDraftAttachments(drafts: Record<string, string[]>): Promise<Record<string, string[]>>;
   captureInfo(): Promise<CaptureInfo>;
   captureClean(): Promise<CaptureInfo>;
-  captureCopy(enabled: boolean): Promise<CaptureInfo>;
   openCaptures(): Promise<void>;
   searchMessages(query: string, ids: string[]): Promise<SearchPage>;
   terminal(
