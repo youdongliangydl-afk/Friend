@@ -481,12 +481,12 @@ export class DoroMac {
     }
   }
   releaseRequest(request: string, issue?: ForegroundIssue) {
-    this.perception.end(request);
     if (issue && this.freefall.owns(request)) this.freefall.end();
     else this.freefall.end(request);
     this.releaseDevices(request, issue);
   }
   private releaseDevices(request: string, issue?: ForegroundIssue) {
+    this.perception.end(request);
     if (this.field?.consent.aborted) this.field = undefined;
     if (this.digit?.consent.aborted) this.digit = undefined;
     if (this.waiting?.request === request) this.clearWaiting(issue);
@@ -812,18 +812,23 @@ export class DoroMac {
     const shortcut = typeof args.app === 'string' && Object.hasOwn(appIds, args.app) ? appIds[args.app as keyof typeof appIds] : undefined;
     if (args.app !== undefined && (!shortcut || args.bundleId !== undefined)) throw Error('请只指定一个目标应用。');
     if (name === 'mac_apps') {
-      if (this.freefall.owns(request)) throw Error('仅可继续核对已确认的应用，请勿切换目标。');
+      // Looking up a second explicitly named app does not transfer control
+      // or release the current window before its result has been checked.
+      const inTask = this.freefall.owns(request);
+      if (inTask && !this.freefall.active(request)) throw Error('请先核对本次操作。');
       if (typeof args.query !== 'string' || !args.query.trim() || !text.toLowerCase().includes(args.query.toLowerCase()))
         throw Error('仅可查找本轮明确点名的应用，请使用原文中的名称。');
-      const metadataOnly = reading && state.policy.control === 'off';
+      const query = args.query;
+      const metadataOnly = inTask || (reading && state.policy.control === 'off');
       if (metadataOnly && (Object.keys(args).length !== 1 || args.query.length > 100 || /[\p{Cc}]/u.test(args.query)))
         throw Error('请指定一个已打开的应用。');
       const listed = metadataOnly ? await this.ax('apps', { query: args.query }, signal) :
         await this.call(owner, request, name, args, signal, current, false, binding) as { apps?: unknown };
-      if (!current() || signal.aborted || (metadataOnly && screenEpoch !== this.screenEpoch)) throw Error('查找已停止。');
+      if (!current() || signal.aborted || (reading && screenEpoch !== this.screenEpoch)) throw Error('查找已停止。');
       const matches = Array.isArray(listed.apps) ? listed.apps.filter(item =>
         namedApplication(text, String(item.bundleId), String(item.name))) : [];
-      return { apps: metadataOnly ? matches.filter(item => item.running)
+      return { apps: metadataOnly ? matches.filter(item => item.running &&
+          namedApplication(query, String(item.bundleId), String(item.name)))
         .map(({ name, bundleId }) => ({ name, bundleId })) : matches };
     }
     if (runtime.note && name !== 'mac_note') throw Error('请只核对本人指定的笔记，不读取或操作其他内容。');
@@ -853,7 +858,10 @@ export class DoroMac {
         valid: () => current() && this.screenEpoch === screenEpoch, model: runtime.model, policy: () => this.policy(owner),
         bundleId: typeof bundle === 'string' ? bundle : undefined,
         snapshot: existing && pinned ? { ...pinned, bundleId: existing.bundle, app: existing.app, bounds: this.target?.bounds } : undefined,
-        notifyPrivate: () => { this.privacy?.(owner); },
+        notifyPrivate: () => {
+          this.freefall.invalidate(owner);
+          this.privacy?.(owner);
+        },
         native: (action, input, stop) => {
           if (!current() || this.screenEpoch !== screenEpoch) throw Error('本次感知已停止。');
           if (action === 'status') return this.ax(action, {}, stop);
@@ -892,7 +900,7 @@ export class DoroMac {
     let note = name === 'mac_note' && !currentDocument ? requestNote() : undefined;
     if (existing?.requestId === request && existing.bundle !== bundle) {
       if (this.foreground?.request === request) this.endForeground();
-      if (!['mac_note', 'mac_inspect', 'mac_focus'].includes(name) || !this.freefall.switchTarget(request)) {
+      if ((this.digit && !this.digit.verified) || this.field || !['mac_note', 'mac_inspect', 'mac_focus'].includes(name) || !this.freefall.switchTarget(request)) {
         this.freefall.fail(request, '目标应用已变化，已停止操作。');
         throw Error('原目标尚未核实，不可转到其他应用。');
       }
