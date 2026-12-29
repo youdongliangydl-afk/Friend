@@ -35,7 +35,11 @@
 .companion-settings .cmp-budget-edit input:placeholder-shown { font-size: 16px; }
 .companion-settings .cmp-budget-edit > strong { font-size: 14px; font-weight: 550; }
 .companion-settings .cmp-budget .cmp-progress { height: 11px; }
-.companion-settings .cmp-budget .cmp-progress::-webkit-progress-value { border-radius: 8px; }
+.companion-settings .cmp-budget .cmp-progress::-webkit-progress-bar { background: var(--pi-line); }
+.companion-settings .cmp-budget .cmp-progress::-webkit-progress-value {
+  border-radius: 8px;
+  background: var(--pi-action, var(--pi-brand));
+}
 .companion-settings .cmp-budget .cmp-budget-stats { column-gap: 20px; }
 .companion-settings .cmp-budget-stats b {
   margin-left: 4px;
