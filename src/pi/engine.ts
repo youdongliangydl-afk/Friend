@@ -1262,7 +1262,12 @@ export class PiEngine {
     if (!target || !this.queuedIds.has(target.id)) throw Error('该消息已开始处理或不在排队中');
     if (target.inputRevision !== undefined && cmd.inputRevision !== target.inputRevision + 1)
       throw Error('排队消息版本已变化，请刷新后重试');
-    if (!PiEngine.pureQueueText(target)) throw Error('仅可修改纯文字排队消息');
+    if (cmd.withdraw) {
+      if (cmd.op !== 'remove' || !cmd.editId.startsWith('draft:') || !cmd.inputRevision ||
+          target.internal || target.childReport || target.recoveryReview || target.taskOrigin ||
+          target.taskReference || target.personalTurn === 'coordination')
+        throw Error('只能取回本人尚未送达的普通消息。');
+    } else if (!PiEngine.pureQueueText(target)) throw Error('仅可修改纯文字排队消息');
     if (cmd.op === 'edit') {
       if (
         typeof cmd.text !== 'string' ||

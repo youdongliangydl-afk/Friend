@@ -143,17 +143,21 @@ export function saveDraft(owner: DraftOwner, s: StoredSession, input: DraftSave)
   return readDraft(owner, s);
 }
 
+export function validateRestore(input: DraftRestoreRequest) {
+  checkId(input?.opId);
+  checkId(input.requestId);
+  checkRevision(input.queueRevision);
+  checkRevision(input.draftRevision);
+  checkDraft(input.draft);
+}
+
 export function restoreDraft(
   owner: DraftOwner,
   s: StoredSession,
   input: DraftRestoreRequest,
   resumedQuestion: (id: string) => boolean,
 ): DraftSnapshot {
-  checkId(input?.opId);
-  checkId(input.requestId);
-  checkRevision(input.queueRevision);
-  checkRevision(input.draftRevision);
-  checkDraft(input.draft);
+  validateRestore(input);
   const { requestId, opId, queueRevision } = input;
   const catalog = owner.catalog;
   const prior = catalog.db

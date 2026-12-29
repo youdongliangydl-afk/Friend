@@ -1,4 +1,5 @@
-import { readDraft, restoreDraft, saveDraft } from './draft-restore';
+import { withdrawalId } from './input-handoff';
+import { readDraft, restoreDraft, saveDraft, validateRestore } from './draft-restore';
 import { ReviewUsage, type ReviewUsageBinding } from './review-usage';
 import { currentTransfer, prepareTransfer, previousAvailable, transferEligible } from './project-transfer';
 import { RunnerEffects } from './runner-effects';
@@ -3988,21 +3989,23 @@ export class PiHost {
     }
     this.save(s);
   }
-  async queueEdit(id: string, requestId: string, op: 'edit' | 'remove' | 'steer', text?: string, revision?: number) {
+  async queueEdit(id: string, requestId: string, op: 'edit' | 'remove' | 'steer', text?: string, revision?: number, withdraw = false) {
     this.ensureOpen();
     if (typeof id !== 'string' || typeof requestId !== 'string' || !requestId)
       throw Error('无效的排队消息操作');
     if (op !== 'edit' && op !== 'remove' && op !== 'steer') throw Error('不支持的排队消息操作');
+    if (withdraw && (op !== 'remove' || !revision)) throw Error('取回消息修订无效。');
     const s = this.catalog.get(id);
+    const personal = withdraw && s.kind === 'assistant';
     if (
-      s.kind !== 'chat' ||
+      (!personal && s.kind !== 'chat') ||
       s.archived ||
       s.taskId ||
       s.parentId ||
       s.isChild ||
       s.takeover ||
       s.managed ||
-      s.delegationRoot ||
+      (!personal && s.delegationRoot) ||
       s.quota ||
       this.extension.managed?.(s) ||
       this.extension.isDelegatedChild?.(s)
@@ -4021,11 +4024,14 @@ export class PiHost {
     if (item.status !== 'queued') throw Error('消息状态待核实，无法修改');
     if (revision !== undefined && revision !== (item.revision ?? 0)) throw Error('排队消息版本已变化，请刷新后核对。');
     if (this.catalog.internal(requestId, id)) throw Error('内部消息不可修改');
-    if (item.attachments.length || item.replyTo) throw Error('仅可修改纯文字消息');
+    if (withdraw && (item.companionRef || item.resumedQuestion ||
+        (personal && this.extension.personalFeedback?.(s)?.resumedRequests?.has(requestId))))
+      throw Error('请到对应事项核对这条消息。');
+    if (!withdraw && (item.attachments.length || item.replyTo)) throw Error('仅可修改纯文字消息');
     if ((op === 'edit' && value === item.text) || (op === 'steer' && item.mode === 'steer')) return;
     const converting = op === 'steer' && item.mode === 'followUp';
     const steerRevision = converting ? r.revision + 1 : undefined;
-    const editId = randomUUID();
+    const editId = withdraw ? withdrawalId() : randomUUID();
     const inputRevision = this.catalog.inputs.beginEdit(id, item, editId, op, value);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -4048,6 +4054,7 @@ export class PiHost {
       try {
         this.post(s, r, {
           type: 'queueEdit',
+          ...(withdraw && { withdraw: true as const }),
           editId,
           inputRevision,
           requestId,
@@ -4090,12 +4097,27 @@ export class PiHost {
   saveDraft(id: string, input: DraftSave) {
     return saveDraft(this,this.draftSession(id),input);
   }
+  async withdrawQueuedDraft(id: string, input: DraftRestoreRequest) {
+    validateRestore(input);
+    const s = this.draftSession(id);
+    const { requestId, queueRevision, draft, draftRevision } = input;
+    const prior = this.readDraft(id, input.opId);
+    if (prior.status !== 'unknown' || this.catalog.inputs.withdrawn(id, requestId, queueRevision)) return;
+    if (draftRevision !== (s.draftRevision ?? 0)) throw Error('草稿已变化，未取回消息。');
+    const item = this.catalog.queueItem(requestId, id);
+    if (!item || (item.revision ?? 0) !== queueRevision) throw Error('排队消息版本已变化，请刷新后核对。');
+    if ([draft, item.text].filter(Boolean).join('\n\n').length > 180000) throw Error('请先缩短现有草稿。');
+    await this.queueEdit(id, requestId, 'remove', undefined, queueRevision, true);
+  }
   restoreDraft(id: string, input: DraftRestoreRequest) {
     const s = this.draftSession(id);
     if (this.extension.isDelegatedChild?.(s) || (s.kind !== 'assistant' &&
         !s.takeover && (s.managed || this.extension.managed?.(s) || s.taskId || s.isChild)))
       throw Error('请在可编辑的原会话中核对草稿。');
-    if (active(s) || this.editing.has(id) || this.handoffJobs.has(id) || s.quota)
+    // The live worker must prove this exact revision has left its queue. All
+    // older ambiguous receipts still require stopping before recovery.
+    if ((active(s) && !this.catalog.inputs.withdrawn(id, input.requestId, input.queueRevision)) ||
+        this.editing.has(id) || this.handoffJobs.has(id) || s.quota)
       throw Error('请先停止运行并核对待处理消息。');
     return restoreDraft(this,s,input,requestId => s.kind === 'assistant' &&
       !!this.extension.personalFeedback?.(s)?.resumedRequests?.has(requestId));

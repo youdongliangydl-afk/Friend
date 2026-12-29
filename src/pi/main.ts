@@ -1630,8 +1630,11 @@ function register() {
     return userSession(id);
   }
   on('readDraft', (id: string, opId?: string, link?: unknown) => host.readDraft(draftSession(id,link),opId));
-  on('restoreDraft', (id: string, request: import('./shared').DraftRestoreRequest, link?: unknown) =>
-    host.restoreDraft(draftSession(id,link),request));
+  on('restoreDraft', async (id: string, request: import('./shared').DraftRestoreRequest, link?: unknown) => {
+    if (request?.withdraw === true) await host.withdrawQueuedDraft(draftSession(id,link),request);
+    // Re-check access after the native queue acknowledgement.
+    return host.restoreDraft(draftSession(id,link),request);
+  });
   on('saveDraft', (id: string, input: import('./shared').DraftSave, link?: unknown) =>
     host.saveDraft(draftSession(id,link),input));
   on('view', (id: string, workExecution?: unknown) => {

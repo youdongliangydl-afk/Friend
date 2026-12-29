@@ -552,3 +552,52 @@ test('A07 switching off reconciliation retains unknown turns, enabling it only b
     else process.env.FRIEND_DURABLE_RECEIPTS = saved;
   }
 });
+
+for (const personal of [false, true]) test('live draft withdrawal keeps the original body and never sends it · ' +
+    (personal ? 'Personal' : 'Work'), async t => {
+  const f = await fixture(t, personal);
+  f.send('running', 'start');
+  await f.request(1);
+  f.send('undo', 'RETRIEVED_BODY', 'followUp');
+  const draft = { opId: 'take-1', requestId: 'undo', queueRevision: 1, draftRevision: f.session().draftRevision ?? 0,
+    draft: 'existing', withdraw: true as const };
+  await assert.rejects(f.host.withdrawQueuedDraft(f.id, { ...draft, queueRevision: 2 }), /版本已变化/);
+  assert.equal(f.host.catalog.queueItem('undo', f.id)?.status, 'queued');
+  await f.host.withdrawQueuedDraft(f.id, draft);
+  const held = f.host.catalog.queueItem('undo', f.id);
+  assert.equal(held?.unconsumed, true);
+  assert.equal(held?.status, 'uncertain');
+  assert.equal(held?.text, 'RETRIEVED_BODY');
+  const snapshot = f.host.restoreDraft(f.id, draft);
+  assert.equal(snapshot.draft, 'existing\n\nRETRIEVED_BODY');
+  assert.equal(snapshot.status, 'restored');
+  assert.equal(f.host.catalog.queueItem('undo', f.id), undefined);
+  await f.host.withdrawQueuedDraft(f.id, draft);
+  assert.deepEqual(f.host.restoreDraft(f.id, draft), snapshot);
+  f.answer();
+  await waitFor(() => f.session().status === 'idle', 'completion');
+  assert.equal(f.requests.length, 1);
+  assert.doesNotMatch(f.requests.join(''), /RETRIEVED_BODY/);
+});
+
+test('an acknowledged draft withdrawal survives restart before draft commit and preserves a material snapshot', async t => {
+  const f = await fixture(t);
+  f.send('running', 'start');
+  await f.request(1);
+  const path = join(f.session().workspace, 'recovered.txt');
+  writeFileSync(path, 'kept as a snapshot');
+  f.host.send({ type: 'send', id: f.id, requestId: 'file-undo', mode: 'followUp', text: 'keep this',
+    attachments: [path] });
+  const request = { opId: 'take-2', requestId: 'file-undo', queueRevision: 1, draftRevision: f.session().draftRevision ?? 0,
+    draft: '', withdraw: true as const };
+  await f.host.withdrawQueuedDraft(f.id, request);
+  assert.equal(f.host.catalog.queueItem('file-undo', f.id)?.unconsumed, true);
+  f.answer();
+  await waitFor(() => f.session().status === 'idle', 'completion');
+  await f.restartTwice();
+  const snapshot = f.host.restoreDraft(f.id, request);
+  assert.equal(snapshot.draft, 'keep this');
+  assert.equal(snapshot.missing, 0);
+  assert.match(snapshot.attachments[0], /^friend-attachment:/);
+  assert.doesNotMatch(f.requests.join(''), /kept as a snapshot/);
+});

@@ -64,6 +64,10 @@ function binding(s: StoredSession, workspace?: WorkspaceIdentity) {
   }
 }
 
+// A draft withdrawal uses the ordinary native removal operation. Stamp the
+// intent in the existing receipt ID so replay after a crash keeps the payload.
+export const withdrawalId = () => 'draft:' + randomUUID();
+
 type Edit = 'edit' | 'remove' | 'steer';
 type Receipt = {
   id: string;
@@ -173,6 +177,14 @@ export class InputHandoffs {
       if (!previous.changes) return false;
       this.db.prepare("UPDATE pi_input_handoffs SET phase='dispatching' WHERE operation_id=?").run(editId);
       if (edit.action === 'remove') {
+        if (editId.startsWith('draft:')) {
+          // Keep the original revision and material handles until restoreDraft
+          // atomically moves them into the draft. A failed restore is retryable.
+          this.catalog.rejectedInput(id, sid, revision - 1);
+          if (!this.catalog.queueItem(id, sid)?.unconsumed) throw Error('排队消息已变化，请核对。');
+          this.settled(sid, id, 'discarded');
+          return true;
+        }
         if (!this.catalog.mark(id, sid, 'discarded')) throw Error('排队消息已变化，请核对。');
         return true;
       }
@@ -188,6 +200,12 @@ export class InputHandoffs {
       return true;
     };
     return this.db.isTransaction ? commit() : this.catalog.atomic(commit);
+  }
+
+  withdrawn(sid: string, id: string, revision: number) {
+    return !!this.db.prepare(`SELECT 1 FROM pi_input_handoffs
+      WHERE sid=? AND request_id=? AND revision=? AND action='remove'
+        AND phase='cancelled' AND operation_id GLOB 'draft:*'`).get(sid, id, revision + 1);
   }
 
   // A live SDK ack is scoped to its worker and operation. A revision selected by Pi

@@ -99,6 +99,7 @@ export type ToWorker =
     }
   | {
       type: 'queueEdit';
+      withdraw?: true;
       inputRevision?: number;
       editId: string;
       requestId: string;
