@@ -95,7 +95,7 @@ export function comparisonPage(before: string, after: string) {
   });
   for (const key of seen) {
     const index = matching.get(key);
-    styles.push('#fr-pick-' + index + ':checked ~ .fr-info:after {content:"仅此版本有该元素"}');
+    styles.push('#fr-pick-' + index + ':checked ~ .fr-info:after {content:"仅在一版中找到该元素"}');
   }
   return `<!doctype html><html lang="zh"><head>
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
