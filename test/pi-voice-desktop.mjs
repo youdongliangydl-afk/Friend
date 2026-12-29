@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { eventually, fixture, isolatedApp, repo } from './pi-desktop-fixture.mjs';
+import { eventually, fixture, isolatedApp, model, repo } from './pi-desktop-fixture.mjs';
 
 // Usage: node test/pi-voice-desktop.mjs dev | /absolute/path/to/Friend.app/Contents/MacOS/Friend
 const exe = process.argv[2] === 'dev' ? undefined : process.argv[2];
@@ -10,9 +10,13 @@ mkdirSync(output, { recursive: true });
 const build = exe ? resolve(dirname(exe), '../Resources/app/dist-pi') : join(repo, 'dist-pi');
 const existing = '原有草稿：先确认会议室';
 const transcribed = '明天上午十点开会';
+const info = JSON.parse(readFileSync(join(build, 'build-info.json'), 'utf8'));
+if (!exe) assert(!process.env.FRIEND_TEST_CANDIDATE, '开发构建不能指定签名包');
 const result = {
+  commit: info.commit,
+  dirty: info.dirty,
   passed: false,
-  sourceSha256: JSON.parse(readFileSync(join(build, 'build-info.json'), 'utf8')).sourceSha256,
+  sourceSha256: info.sourceSha256,
   checks: [],
   screenshots: [],
 };
@@ -26,11 +30,44 @@ const shot = async (name) => {
   result.screenshots.push(name + '.png');
 };
 const settle = (ms) => new Promise((done) => setTimeout(done, ms));
+async function submitToLoopback(key, shotName) {
+  const before = endpoint.requests.length;
+  const draft = await input().inputValue();
+  await input().press(key);
+  const dialog = page.getByRole('dialog', { name: '使用 ' + model + ' 处理本轮内容？', exact: true });
+  await dialog.waitFor();
+  const host = new URL(endpoint.origin).host;
+  assert.equal(await dialog.locator('p').first().innerText(), host + ' 尚未获准处理以下资料。');
+  assert.deepEqual(await dialog.locator('.pmp-difference strong').allTextContents(), ['当前对话与引用']);
+  assert.equal(endpoint.requests.length, before);
+  await shot(shotName);
+  await dialog.getByRole('button', { name: '仅本次允许', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await settle(200);
+  assert.equal(await input().inputValue(), draft, '确认后应保留本轮草稿');
+  assert.equal(endpoint.requests.length, before, '确认后不得自动提交草稿');
+  await input().press(key);
+}
 try {
   ({ page, app } = await client.launch());
-  // Stub only this isolated main process's voice IPC. No real microphone, renderer or model changes.
-  const isolated = await app.evaluate(({ ipcMain }) => {
-    if (process.env.FRIEND_ISOLATED_TEST !== '1') return false;
+  // Replace voice IPC before any interaction and fail closed if this isn't the hidden test process.
+  const isolated = await app.evaluate(({ ipcMain, BrowserWindow, app }, { origin, dev }) => {
+    if (process.env.FRIEND_ISOLATED_TEST !== '1' || !process.argv.includes('--friend-hidden-test') ||
+        !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || process.env.FRIEND_BASE_URL !== origin + '/v1' ||
+        BrowserWindow.getAllWindows().some(w => w.isVisible()) || (dev && app.isPackaged)) return false;
+    const blocked = [], selectionEvents = [];
+    for (const name of ['workVoice', 'personalVoice', 'workDictation', 'companionWindowDictate', 'companionWindowVoice', 'showMicrophonePrivacy']) {
+      ipcMain.removeHandler('pi:' + name);
+      ipcMain.handle('pi:' + name, (_event, request) => {
+        // Work publishes selection changes while switching modes, before any call is requested.
+        if (name === 'workVoice' && request?.op === 'select') {
+          selectionEvents.push(request.op);
+          return;
+        }
+        blocked.push({ name, operation: request?.op ?? request?.action });
+        throw Error('隔离测试禁止使用其他音频通道');
+      });
+    }
     ipcMain.removeHandler('pi:doroVoice');
     const calls = [];
     let pending;
@@ -41,7 +78,7 @@ try {
       recording?.resolve({ text });
     };
     globalThis.voiceFixture = {
-      calls,
+      calls, blocked, selectionEvents,
       delayStop() { delayStop = true; },
       release() { delayStop = false; finish('明天上午十点开会'); },
     };
@@ -57,9 +94,10 @@ try {
       return {};
     });
     return true;
-  });
+  }, { origin: endpoint.origin, dev: !exe });
   assert.equal(isolated, true, '仅允许在 FRIEND_ISOLATED_TEST=1 的隔离进程替换语音 IPC');
 
+  result.hiddenAndStubbed = isolated;
   await input().waitFor();
   // Work also has a voice menu. No device starts before a deliberate hold or call confirmation.
   assert.equal(await page.locator('.pi-manager-chat').isVisible(), false, '隔离新配置应处于普通模式');
@@ -71,7 +109,9 @@ try {
   await shot('01-normal-no-mic');
   result.checks.push('普通模式没有直接启动录音的按钮，未调用个人听写');
 
-  await button('个人助理').click();
+  await button('Personal Agent').click();
+  await button('跳过').click();
+  await eventually(async () => (await button('Personal Agent').getAttribute('aria-pressed')) === 'true', '未进入个人助理');
   await page.locator('.pi-manager-chat').waitFor();
   await input().waitFor();
   await button('语音输入或持续通话').waitFor();
@@ -125,6 +165,7 @@ try {
   await eventually(async () => (await actions()).at(-1) === 'stop', '松键没有结束录音');
   assert.deepEqual(await actions(), ['start', 'cancel', 'start', 'stop']);
   assert.equal(await input().inputValue(), existing);
+  assert.equal(await button('发送').isDisabled(), true, '转写未就绪时发送入口应禁用');
   await page.keyboard.press('Enter');
   assert.equal(endpoint.requests.length, 0, '转写未就绪时提前发送了已有草稿');
   await app.evaluate(() => globalThis.voiceFixture.release());
@@ -143,7 +184,7 @@ try {
 
   assert.ok(filled.includes('【语音转写】'));
   await input().fill(filled.replace('【语音转写】', ''));
-  await input().press('Enter');
+  await submitToLoopback('Enter', '04a-local-confirmation');
   const record = await endpoint.waitFor(
     (body) => JSON.stringify(body).includes(transcribed),
     '未收到含语音转写的模型请求',
@@ -153,7 +194,7 @@ try {
   assert.ok(request.includes(transcribed), '模型请求缺少原转写');
   assert.ok(request.includes(existing), '模型请求缺少原有文字');
   await shot('05-sent');
-  result.checks.push('真实发送后模型请求含【语音转写】、原转写与原有文字');
+  result.checks.push('手动发送后本机回环请求含【语音转写】、原转写与原有文字');
 
   const before = (await actions()).length;
   await input().fill('应保留的草稿');
@@ -168,7 +209,7 @@ try {
   await eventually(async () => (await actions()).length === before + 4, '失焦未取消录音');
   assert.deepEqual((await actions()).slice(before), ['start', 'cancel', 'start', 'cancel']);
   assert.equal(await input().inputValue(), '应保留的草稿');
-  result.checks.push('按住 ⌥ 空格只录一段，重复按键不重启，松开转写，Enter 显式发送');
+  result.checks.push('按住 ⌥ 空格只录一段，重复按键不重启，松开转写');
   result.checks.push('Esc 和失焦均取消，已取消的转写不会进入草稿');
 
   await hold();
@@ -183,9 +224,21 @@ try {
   await input().fill('核对另一种发送键：' + transcribed);
   await input().press('Enter');
   assert.match(await input().inputValue(), /\n$/);
-  await input().press('Meta+Enter');
+  await submitToLoopback('Meta+Enter', '06a-local-confirmation');
   await endpoint.waitFor(body => JSON.stringify(body).includes('核对另一种发送键'), '⌘ Enter 未发送草稿');
   result.checks.push('切换现有发送偏好后，Enter 换行、⌘ Enter 发送');
+  result.checks.push('两轮均仅向本机合成模型逐次确认，确认后仍需本人再按发送键');
+  assert.equal(endpoint.requests.length, 2);
+  result.voiceActions = await actions();
+  const final = await app.evaluate(({ BrowserWindow }) => ({
+    visible: BrowserWindow.getAllWindows().some(w => w.isVisible()),
+    blocked: globalThis.voiceFixture.blocked,
+    workSelectionEvents: globalThis.voiceFixture.selectionEvents,
+  }));
+  result.finalState = final;
+  assert.equal(final.visible, false);
+  assert.deepEqual(final.blocked, []);
+  assert.deepEqual(endpoint.blocked, []);
   assert.deepEqual(endpoint.errors, []);
   result.passed = true;
   console.log('PASS voice', result.checks);
@@ -199,6 +252,8 @@ try {
   if (page) await shot('failure').catch(() => {});
   throw e;
 } finally {
+  result.requestCounts = Object.fromEntries(['requests', 'suggestions', 'titles', 'reviews', 'visualReviews', 'blocked']
+    .map(kind => [kind, endpoint[kind].length]));
   writeFileSync(join(output, 'result.json'), JSON.stringify(result, null, 2));
   await client.close();
   await endpoint.close();
