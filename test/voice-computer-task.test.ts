@@ -211,6 +211,11 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
   host.transientContext = companion.transient;
   const requests: string[] = [];
   const replies: string[] = [];
+  const approvals: string[] = [];
+  const handoff = host.catalog.db.prepare(`SELECT h.request_id FROM pi_input_handoffs h
+    JOIN commands c ON h.request_id=c.id AND h.sid=c.sid
+    WHERE h.sid=? AND h.entry_id=? AND h.request_id LIKE 'voice-%'
+      AND h.phase='received' AND c.state='consumed' LIMIT 2`);
   let emit!: (e: ContinuousAudioEvent) => void;
   const voice = new PersonalVoiceService({
     allowed: id => id === ownerId, startAllowed: () => true,
@@ -229,10 +234,9 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     },
     emit: e => { if (e.type === 'accepted') requests.push(e.requestId); },
     messages: () => host.view(ownerId).messages.map(m => {
-      if (m.role !== 'user') return m;
-      const row = host.catalog.db.prepare(`SELECT request_id FROM pi_input_handoffs
-        WHERE sid=? AND entry_id=? AND phase='received'`).get(ownerId, m.entryId ?? m.id);
-      return row ? { ...m, personalTurn: { kind: 'user' as const, requestId: String(row.request_id) } } : m;
+      if (m.role !== 'user' || !m.text.startsWith('【语音转写】')) return m;
+      const rows = handoff.all(ownerId, m.entryId ?? m.id);
+      return rows.length === 1 ? { ...m, personalTurn: { kind: 'user' as const, requestId: String(rows[0].request_id) } } : m;
     }),
   }, 10);
   mac.setFreefallPrivacyHandler(id => {
@@ -240,6 +244,8 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     return voice.privateStep(id);
   });
   t.after(async () => {
+    t.diagnostic(JSON.stringify({ synthetic: true, ownerId, worker: host.waitWorker(ownerId), requests,
+      approvals, trace, ...computer.state, noteWrites: computer.notebook.writes, replies }));
     voice.close();
     await companion.close();
     coordinator.close();
@@ -300,6 +306,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     assert.match(activity.scopeLabel!, scope);
     assert.equal(activity.similarAction, undefined);
     assert.equal(computer.notebook.reads, noteReads);
+    approvals.push(activity.action!);
     await mac.settings({ ownerId, action: 'freefallAllow', token: activity.token });
   }
   async function confirm(action: 'freefallAllow' | 'freefallStop', allowSimilar = false) {
@@ -308,6 +315,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     assert.equal(activity.title, title);
     assert.equal(computer.state.posts, '');
     assert.deepEqual(computer.state.reads, []);
+    approvals.push(allowSimilar ? 'allowSimilar' : action);
     await mac.settings({ ownerId, action, token: activity.token, ...(allowSimilar && { allowSimilar }) });
   }
   async function stopPrivate() {
@@ -315,6 +323,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     const activity = mac.freefall.activity(ownerId);
     assert.equal(activity?.phase, 'private', JSON.stringify(trace));
     assert.equal(activity.muted, true);
+    approvals.push('stopPrivate');
     await mac.settings({ ownerId, action: 'freefallStop', token: activity.token });
     await until(() => owner.status === 'idle');
     assert.equal(replies.length, 0);
@@ -333,15 +342,16 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     assert.equal(messages.at(-1)?.text, replies.at(-1));
     return replies.at(-1)!;
   }
-  return { ...computer, say, confirm, approveNote, finish, stopPrivate, switches, trace, requests, grant: () => mac.freefall.session(ownerId) };
+  return { ...computer, say, confirm, approveNote, finish, stopPrivate, switches, trace, requests,
+    hangUp: () => voice.close(), grant: () => mac.freefall.session(ownerId) };
 }
 
 function clickModel({ messages }: Request): Call | string {
   const last = messages.at(-1)!;
-  if (last.role === 'user') {
-    assert.match(JSON.stringify(last.content), /在计算器点击数字 3/);
-    return inspect;
-  }
+  const input = messages.findLast(m => m.role === 'user');
+  const digit = JSON.stringify(input?.content ?? '').match(/【语音转写】(?:在计算器点击数字|再点)\s*(\d)/u)?.[1];
+  assert.ok(digit);
+  if (last.role === 'user') return inspect;
   assert.equal(last.role, 'tool');
   if (!last.content.startsWith('{')) {
     const delivered = messages.some(m => m.role === 'tool' && m.content.includes('"route":"freefall"'));
@@ -362,9 +372,8 @@ function clickModel({ messages }: Request): Call | string {
     assert.equal(result.value, Number(value));
     return '已核对显示值 ' + value + '。';
   }
-  assert.equal(value, '0');
   const { pid, window } = result;
-  const key = result.elements.find((e: { label: string }) => e.label === '3');
+  const key = result.elements.find((e: { label: string }) => e.label === digit);
   const action = result.inputMode === 'needsForeground' ? { action: 'bringToFront' } : { action: 'click', x: key.x, y: key.y };
   return { name: 'mac_input', args: { pid, window, ...action } };
 }
@@ -378,6 +387,21 @@ test('Personal voice via Pi worker: one scoped foreground click and same-window 
   assert.equal(f.state.posts, '3');
   assert.deepEqual(f.state.reads, ['0', '0', '3']);
   assert.deepEqual(f.trace.slice(0, -1), ['mac_inspect', 'mac_input', 'mac_inspect', 'mac_input', 'mac_inspect']);
+});
+
+test('Only a new turn may reuse a spoken task grant, which ends with the call (synthetic)', async t => {
+  const f = await fixture(t, clickModel);
+  await f.say('在计算器点击数字 3');
+  await f.confirm('freefallAllow', true);
+  assert.equal(await f.finish(), '已核对显示值 3。');
+  const grant = f.grant();
+  assert.ok(grant);
+  await f.say('再点 4');
+  assert.equal(await f.finish(), '已核对显示值 34。');
+  assert.equal(f.state.posts, '34');
+  assert.equal(f.grant()?.token, grant.token);
+  f.hangUp();
+  assert.equal(f.grant(), undefined);
 });
 
 test('Personal voice cancellation reaches the worker before any controls or input (synthetic)', async t => {
