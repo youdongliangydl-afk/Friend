@@ -46,6 +46,7 @@ export type CompanionWindowOptions = {
   voiceMessages?: (owner: string) => readonly Message[];
   voiceVerify?: (owner: string, reference: VoiceReference) => boolean;
   voiceTakeOver?: (owner: string, text: string) => boolean;
+  voiceAllowSensitive?: (owner: string) => boolean;
   endVoiceDesktop?: (owner: string, requests: ReadonlySet<string>) => void;
   voiceOutgoing?: VoiceOutgoing;
   voiceBlocked: () => boolean;
@@ -157,6 +158,7 @@ export class CompanionWindow {
       device: options.voiceDevice,
       messages: options.voiceMessages ?? options.messages,
       takeOver: options.voiceTakeOver,
+      allowSensitive: options.voiceAllowSensitive,
       endVoiceDesktop: options.endVoiceDesktop,
       outgoing: options.voiceOutgoing,
       send: turn => {
@@ -643,13 +645,14 @@ export class CompanionWindow {
       case 'allowPerception': {
         const current = this.options.operation?.(scope.owner);
         if (!win.isFocused() || !current || current.phase !== 'confirm' || action.token !== current.token ||
-            !current.app || !current.scopeLabel || !current.expiresAt || current.expiresAt <= Date.now() ||
+            !current.app || current.uncertain || !current.expiresAt || current.expiresAt <= Date.now() ||
             this.shownOperation !== JSON.stringify(operationView(current)) || this.answeredOperation === action.token)
           throw expired();
         const visual = action.op === 'allowPerception';
         const allow = visual ? this.options.allowPerception : this.options.allowOperation;
-        if (!allow || (visual ? !current.perceptionOnly || !current.modelLabel || current.perception !== 'region' ||
-            !current.perceptionRegion : !current.allowOnce || current.perceptionOnly || current.allowSensitive)) throw expired();
+        if (!allow || (visual ? !current.perceptionOnly || !current.scopeLabel || !current.modelLabel ||
+            current.perception !== 'region' || !current.perceptionRegion :
+            !current.allowOnce || !current.action || current.perceptionOnly || current.allowSensitive)) throw expired();
         this.answeredOperation = action.token;
         await allow(scope.owner, action.token);
         break;

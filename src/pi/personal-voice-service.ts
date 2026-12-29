@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ContinuousAudioEvent } from './continuous-audio';
 import { stopDesktopIntent } from './freefall-intent';
-import { spokenTurn, voiceBrief, voiceReview, voicePrefix, type VoiceReference, type VoiceSignal, type VoiceMode,
+import { sceneActionText, spokenTurn, voiceBrief, voiceReview, voicePrefix, type VoiceReference, type VoiceSignal, type VoiceMode,
   type VoiceActionRequest, type VoiceControlsResult } from './personal-voice-contract';
 import type { Message } from './shared';
 
@@ -24,6 +24,7 @@ type Host={
   takeOver?:(ownerId:string,utterance:string)=>boolean;
   /** Invalidate only this call's native requests. Work has a separate lifetime. */
   endVoiceDesktop?:(ownerId:string,requests:ReadonlySet<string>)=>void;
+  allowSensitive?:(ownerId:string)=>boolean;
   outgoing?:VoiceOutgoing;
   /** Return the owner's visible message projection, never Work tool messages. */
   messages:(owner:string)=>readonly Message[];
@@ -281,14 +282,17 @@ export class PersonalVoiceService {
     if(part===s.lastFinal&&Date.now()-(s.lastAt||0)<2000&&!s.utteranceRef)return;
     s.lastAt=Date.now();s.lastFinal=part;
     s.reviewRevision++;
-    if(s.mode!=='ending'&&this.host.takeOver&&stopDesktopIntent(part)){
+    if(s.mode!=='ending'&&this.host.takeOver){
       // A complete takeover outranks a pending correction or local draft.
       // Do not combine a quoted/conditional fragment with an isolated stop.
-      if(!s.buffer||!/[「“"？?]|如果|假如|例如|比如|他说|她说|不要|别/u.test(s.buffer)){
+      const indirect=/[「“"？?]|如果|假如|例如|比如|他说|她说|不要停|别停/u;
+      const tail=part.split(/[，,。!！…]/u).map(word=>word.trim()).filter(Boolean).at(-1);
+      const stop=stopDesktopIntent(part)?part:tail&&!indirect.test(part)&&stopDesktopIntent(tail)?tail:undefined;
+      if(stop&&(!s.buffer||!indirect.test(s.buffer))){
         clearTimeout(s.timer);
         s.buffer=s.awaiting=s.navigation=s.afterOpen=s.utteranceRef=undefined;
         s.device?.stopSpeaking();
-        this.host.takeOver(s.ownerId,part);
+        this.host.takeOver(s.ownerId,stop);
         this.endDesktop(s);
         if(this.current(s)&&!s.muted)this.state(s,'listening',idle,'请核对当前窗口的操作状态。');
         return;
@@ -298,9 +302,10 @@ export class PersonalVoiceService {
     s.buffer=s.buffer?s.buffer+'，'+part:part;
     clearTimeout(s.timer);
     if(s.buffer.length>5000){this.close('这句话过长，请分段说');return}
-    const parsed=spokenTurn(s.buffer);
+    const allowSensitive=this.host.allowSensitive?.(s.ownerId)===true;
+    const parsed=spokenTurn(s.buffer,allowSensitive);
     if(s.mode==='ending')return;
-    if(privateValue.test(s.buffer)){
+    if(privateValue.test(sceneActionText(s.buffer,allowSensitive))){
       s.utteranceRef=undefined;s.buffer=undefined;
       this.state(s,'listening',idle,'涉及私密信息，未提交。请本人在原应用处理。');
       if(parsed.finish)this.close();
@@ -317,8 +322,13 @@ export class PersonalVoiceService {
   private commit(s:Live,ending:boolean){
     const original=s.buffer,reference=s.utteranceRef||s.reference;
     s.buffer=undefined;s.utteranceRef=undefined;clearTimeout(s.timer);
-    if(!original||!this.current(s)||privateValue.test(original))return;
-    const {text,finish,local,navigate,sensitive}=spokenTurn(original);
+    if(!original||!this.current(s))return;
+    const allowSensitive=this.host.allowSensitive?.(s.ownerId)===true;
+    if(privateValue.test(sceneActionText(original,allowSensitive))){
+      if(!ending)this.state(s,'listening',idle,'涉及私密信息，请本人在原应用处理。');
+      return;
+    }
+    const {text,finish,local,navigate,sensitive}=spokenTurn(original,allowSensitive);
     if(!ending && !finish && !s.manual && this.host.takeOver?.(s.ownerId,original)){
       s.device?.stopSpeaking();
       s.awaiting=s.navigation=s.afterOpen=undefined;
@@ -334,8 +344,12 @@ export class PersonalVoiceService {
         if(action==='cancel'){
           s.manual=undefined;
           this.emit(s,{type:'manual'});
-          this.host.outgoing.cancel(s.ownerId);
-          this.state(s,'listening',idle,'取消发送核对，没有提交。');
+          try{
+            this.host.outgoing.cancel(s.ownerId);
+            this.state(s,'listening',idle,'已取消草稿核对，没有提交新的发送请求。');
+          }catch{
+            this.state(s,'listening',idle,'未能取消核对，请到主对话查看。');
+          }
         }else{
           void this.preview(s,this.host.outgoing);
         }
