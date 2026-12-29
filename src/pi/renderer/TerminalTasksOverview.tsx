@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../renderer/Icons';
 import type { Snapshot, TerminalTaskSummary } from '../shared';
@@ -36,6 +36,28 @@ export function TerminalTasksOverview({
   const pending = tasks.filter(task => task.state === 'approval').length;
   const running = tasks.length - pending;
   const status = [running && running + ' 个运行中', pending && pending + ' 个等待批准'].filter(Boolean).join(' · ');
+  useLayoutEffect(() => {
+    if (!open || !trigger.current || !dialog.current) return;
+    const anchor = trigger.current, panel = dialog.current;
+    const place = () => {
+      const box = anchor.getBoundingClientRect();
+      const top = Math.min(box.bottom + 8, Math.max(12, window.innerHeight - 212));
+      const left = Math.max(12, Math.min(window.innerWidth - panel.offsetWidth - 12, box.left - 170));
+      panel.style.left = left + 'px';
+      panel.style.top = top + 'px';
+      panel.style.maxHeight = Math.max(0, window.innerHeight - top - 12) + 'px';
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     setNow(Date.now());
@@ -101,7 +123,7 @@ export function TerminalTasksOverview({
       >
         <Icon name="terminal" size={18} />
         {tasks.length > 0 && (
-          <span className="pi-terminal-overview-count" aria-label={status} data-pending={pending || undefined}>
+          <span className="pi-terminal-overview-count" data-running={running || undefined} aria-label={status} data-pending={pending || undefined}>
             {tasks.length > 99 ? '99+' : tasks.length}
           </span>
         )}
@@ -109,7 +131,7 @@ export function TerminalTasksOverview({
       {open &&
         createPortal(
           <div
-            className="pi-modal-backdrop"
+            className="pi-modal-backdrop pi-terminal-overview-layer"
             onMouseDown={(event) => {
               if (event.target === event.currentTarget) setOpen(false);
             }}
@@ -123,12 +145,8 @@ export function TerminalTasksOverview({
               aria-labelledby="pi-terminal-overview-title"
             >
               <header className="pi-terminal-overview-header">
-                <div>
-                  <h2 id="pi-terminal-overview-title">终端任务</h2>
-                  <p>
-                    {tasks.length ? `${tasks.length} 个正在跨会话运行` : '当前没有运行中的终端任务'}
-                  </p>
-                </div>
+                <h2 id="pi-terminal-overview-title">终端任务</h2>
+                <p role="status">{status || '0 个运行中'}</p>
                 <button
                   ref={close}
                   type="button"
@@ -154,6 +172,7 @@ export function TerminalTasksOverview({
                         data-terminal-state={task.state}
                         onClick={() => choose(task)}
                       >
+                        <span className="pi-terminal-overview-icon"><Icon name="terminal" size={17} /></span>
                         <span className="pi-terminal-overview-session">
                           {task.sessionTitle || '未命名会话'}
                           {task.sessionId === selectedId && <small>当前会话</small>}
@@ -184,7 +203,7 @@ export function TerminalTasksOverview({
                 </div>
               )}
               <p className="pi-terminal-overview-footnote">
-                点击任务可切换到所在会话；停止命令请进入对应会话的终端任务区操作。
+                选择任务回到原会话，可在进度中查看或停止命令。
               </p>
             </section>
           </div>,
