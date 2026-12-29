@@ -16,27 +16,39 @@ type LoadFactory = (
   extensionPath: string,
 ) => Promise<Extension>;
 
+// Pi 1.11.0 exports no standalone factory loader. Even with noSkills and
+// noExtensions, DefaultResourceLoader resolves ~/.agents/skills first.
+// Keep this one private import local until Pi exposes a discovery-free entry.
+async function inlineFactoryLoader(): Promise<LoadFactory> {
+  const entry = import.meta.resolve('@earendil-works/pi-coding-agent');
+  const loader = await import(new URL('./core/extensions/loader.js', entry).href);
+  if (typeof loader.loadExtensionFromFactory !== 'function')
+    throw new Error('Pi 无法独立加载内置扩展，已停止创建会话');
+  return loader.loadExtensionFromFactory;
+}
+
 export async function loadInlineExtensions(
   factories: ExtensionFactory[],
   cwd: string,
 ): Promise<LoadExtensionsResult> {
   const runtime = createExtensionRuntime();
   const extensions: Extension[] = [];
-  if (factories.length) {
-    // Pi 1.11.0's package exports do not expose its inline factory loader.
-    // DefaultResourceLoader resolves disk resources before loading factories.
-    // Use the installed SDK's native factory loader to keep resource discovery
-    // disabled. Resolving relative to the SDK entry also works in the packaged worker.
-    const entry = import.meta.resolve('@earendil-works/pi-coding-agent');
-    const { loadExtensionFromFactory } = (await import(
-      new URL('./core/extensions/loader.js', entry).href
-    )) as { loadExtensionFromFactory: LoadFactory };
-    const eventBus = createEventBus();
+  if (!factories.length) return { extensions, errors: [], runtime };
+
+  const load = await inlineFactoryLoader();
+  const eventBus = createEventBus();
+  try {
     for (const [index, factory] of factories.entries()) {
-      extensions.push(
-        await loadExtensionFromFactory(factory, cwd, eventBus, runtime, `<inline:${index + 1}>`),
-      );
+      const path = `<inline:${index + 1}>`;
+      const extension = await load(factory, cwd, eventBus, runtime, path);
+      if (extension?.path !== path || !(extension.handlers instanceof Map) || !(extension.tools instanceof Map))
+        throw new Error('Pi 内置扩展接口不匹配，已停止创建会话');
+      extensions.push(extension);
     }
+    return { extensions, errors: [], runtime };
+  } catch (error) {
+    // A later factory failed. Retire earlier registrations and their listeners too.
+    runtime.invalidate();
+    throw error;
   }
-  return { extensions, errors: [], runtime };
 }
