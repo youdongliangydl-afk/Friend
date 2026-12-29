@@ -238,3 +238,17 @@
   .pwd-turn-heading strong { font-size: 14px; }
   .wr-show-context { margin-top: 4px; color: var(--pi-brand); }
 }
+
+.pi-workbench .desk-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 41px;
+  padding-inline: 20px;
+  border-top: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  color: var(--pi-muted);
+  font-size: 12px;
+  & button { color: var(--pi-brand); display: inline-flex; align-items: center; gap: 4px; }
+}

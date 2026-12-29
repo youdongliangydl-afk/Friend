@@ -1,31 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
-import type { Message, View } from '../shared';
-import { isAppliedFileChange } from './workbench-diff-model';
+import type { View } from '../shared';
+import { turnOutputs } from './work-turn-files';
 import { htmlPath } from './work-preview-model';
-
-/** Never let stale output appear after a question that produced no files. */
-export function latestTurnStart(messages: Message[]) {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message.role === 'user') return i;
-    if (message.backgroundStart !== undefined) {
-      let first = i;
-      while (first > 0 && messages[first - 1].backgroundStart === message.backgroundStart) first--;
-      return first;
-    }
-  }
-  return messages.length;
-}
-
-export function turnOutputs(messages: Message[]) {
-  const outputs = new Map<string, string>();
-  for (const row of messages.slice(latestTurnStart(messages))) {
-    if (!isAppliedFileChange(row)) continue;
-    if (!outputs.has(row.file)) outputs.set(row.file, row.beforeHash === null ? '已生成' : '已修改');
-  }
-  return outputs;
-}
 
 export function WorkFileList({ view, files, dir, onDir, onOpen, loading, project, onProject }: {
   view: View;
