@@ -848,6 +848,13 @@ export class PiHost {
     const s = this.catalog.get(id),
       runner = this.live.get(id);
     const feedback = s.kind === 'assistant' ? this.extension.personalFeedback?.(s) : undefined;
+    // The internal event is registered at admission, before a transcript entry
+    // exists. Only the renderer projection should omit it, never the runner queue.
+    const visibleQueue = () => {
+      const queue = this.catalog.queue(id);
+      return personalQuestionQueue(s.kind === 'assistant'
+        ? queue.filter(item => !this.catalog.internal(item.id, id)) : queue, feedback);
+    };
     let messages: Message[] = [];
     let metrics = runner?.metrics;
     let contextUsage = runner?.contextUsage;
@@ -882,7 +889,7 @@ export class PiHost {
         delta: '',
         pending: [],
         tools: [],
-        queue: personalQuestionQueue(this.catalog.queue(id), feedback),
+        queue: visibleQueue(),
       };
     }
     if (s.priorEntryIds?.length) {
@@ -931,7 +938,7 @@ export class PiHost {
       metrics,
       ...(compaction && { compaction }),
       pending: this.visibleRequests(s, personal?.background),
-      queue: personalQuestionQueue(this.catalog.queue(id), feedback),
+      queue: visibleQueue(),
       tools: runner?.tools ?? [],
       ...(this.sessionToolAllowlist.get(id)?.size
         ? { toolAllowlist: [...this.sessionToolAllowlist.get(id)!] }
