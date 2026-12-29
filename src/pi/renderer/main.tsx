@@ -1934,6 +1934,9 @@ function App() {
       workspace: target,
       ...(retainSource && { retainSource: true as const }),
     });
+    await refreshProjectView(id);
+  }
+  async function refreshProjectView(id: string) {
     // Same session keeps its draft, selection and messages. Everything tied to the old project resets.
     viewSequences.current[id] = (viewSequences.current[id] || 0) + 1;
     const moved = (attachments[id] ?? []).filter(p => !draftToken(p));
@@ -2564,7 +2567,8 @@ function App() {
         // Settings displays its own inline errors. Do not leave a second stale banner over chat.
         const result = await bridge.act(action);
         if (action.type === 'deleteArchivedSession') forgetLocalSession(action.id);
-        await refresh();
+        if (action.type === 'switchProject') await refreshProjectView(action.id);
+        else await refresh();
         return result;
       }}
       onClose={leaveSettings}

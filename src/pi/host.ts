@@ -20,6 +20,8 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { Worker } from 'node:worker_threads';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  accessSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -285,6 +287,16 @@ function sessionHour(created:number){
   const hour=new Date(created);
   hour.setMinutes(0,0,0);
   return hour.toString();
+}
+
+export function archivedProjectAvailable(workspace: string) {
+  try {
+    if (realpathSync.native(workspace) !== workspace || !statSync(workspace).isDirectory()) return false;
+    accessSync(workspace, constants.R_OK | constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export class PiHost {
@@ -3181,13 +3193,13 @@ export class PiHost {
   }
 
   // Shared eligibility guard for operations that act on a session's committed history (handoff, project switch).
-  private handoffEligible(id: string, action: string, ownEditing = false) {
+  private handoffEligible(id: string, action: string, ownEditing = false, restoreArchived = false) {
     this.ensureOpen();
     const s = this.catalog.get(id);
     const runner = this.live.get(id);
     if (
       s.kind !== 'chat' ||
-      s.archived ||
+      !!s.archived !== restoreArchived ||
       s.taskId ||
       s.takeover ||
       s.isChild ||
@@ -3197,6 +3209,11 @@ export class PiHost {
       this.extension.isDelegatedChild?.(s)
     )
       throw Error('此会话不支持' + action);
+    if (restoreArchived) {
+      if (s.parentId || this.jobs.active(id) || this.catalog.list().some(child => child.parentId === id))
+        throw Error('请先恢复原文件夹，有关联会话或后台命令时不能更换项目。');
+      if (archivedProjectAvailable(s.workspace)) throw Error('原项目已可用，请恢复到原项目。');
+    }
     if (
       active(s) ||
       (!ownEditing && this.editing.has(id)) ||
@@ -3363,13 +3380,16 @@ export class PiHost {
 
   async switchProject(
     id: string,
-    target: { workspace: string; temporary: boolean; retainSource?: true },
+    target: { workspace: string; temporary: boolean; retainSource?: true; restoreArchived?: true },
     validate: () => void,
   ): Promise<void> {
     this.ensureOpen();
     validate();
     if (this.editing.has(id)) throw Error('正在处理当前会话，请稍后切换项目');
-    this.handoffEligible(id, '切换项目');
+    const restoreArchived = target.restoreArchived === true;
+    if (restoreArchived && (target.temporary || target.retainSource || !archivedProjectAvailable(target.workspace)))
+      throw Error('请选择有效的项目文件夹。');
+    this.handoffEligible(id, '切换项目', false, restoreArchived);
     const original = this.catalog.get(id);
     if (original.quota) throw Error('请先取消自动继续再切换项目');
     if (this.handoffJobs.has(id)) throw Error('交接草稿正在生成，请稍后切换项目');
@@ -3391,8 +3411,10 @@ export class PiHost {
     try {
       await this.release(id);
       validate();
-      this.handoffEligible(id, '切换项目', true);
+      this.handoffEligible(id, '切换项目', true, restoreArchived);
       const s = this.catalog.get(id);
+      if (restoreArchived && (s !== original || !archivedProjectAvailable(target.workspace)))
+        throw Error('会话或目标项目已变化，请重新选择。');
       if (s.quota) throw Error('请先取消自动继续再切换项目');
       if (this.handoffJobs.has(id)) throw Error('交接草稿正在生成，请稍后切换项目');
       const workspace = this.projectWorkspace(target);
@@ -3424,7 +3446,8 @@ export class PiHost {
         permission: 'ask',
         goal: undefined,
         projectTransfer: transfer,
-        ...((transfer || s.projectTransfer) && { effectEpoch: (s.effectEpoch ?? 0) + 1 }),
+        ...(restoreArchived && { archived: false }),
+        ...((restoreArchived || transfer || s.projectTransfer) && { effectEpoch: (s.effectEpoch ?? 0) + 1 }),
         workspace,
         temporary: target.temporary === true,
       };
@@ -3936,6 +3959,8 @@ export class PiHost {
     const s = this.catalog.get(id);
     if (this.editing.has(id) && Object.keys(patch).some((key) => key !== 'draft'))
       throw Error('请等待编辑分支创建完成');
+    if (s.archived && patch.archived !== undefined && patch.archived !== true && !archivedProjectAvailable(s.workspace))
+      throw Error('原项目目录不可用，请在设置的归档会话中重新选择位置。');
     if (patch.profileId !== undefined) {
       if (Object.keys(patch).length !== 1) throw Error('请单独切换模型');
       return this.switchModel(s, patch.profileId);
