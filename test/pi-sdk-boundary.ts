@@ -1,12 +1,13 @@
 // Check the product's TS/JS source and build scripts, not tests or generated bundles.
 // Run with node --import tsx test/pi-sdk-boundary.ts [checkout] for the full inventory.
+import { existsSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 export type Category =
-  | 'instanceMethod' | 'hookWrite' | 'globalWrite' | 'dependencyWrite'
+  | 'instanceMethod' | 'hookWrite' | 'globalWrite' | 'httpGlobal' | 'dependencyWrite'
   | 'privateMember' | 'privateImport' | 'buildResolver' | 'buildEntry'
-  | 'publicHook' | 'configuration' | 'workerEnvironment' | 'publicImport' | 'typeImport';
+  | 'publicHook' | 'queueRead' | 'configuration' | 'workerEnvironment' | 'processState' | 'publicImport' | 'typeImport';
 
 export interface Finding {
   file: string;
@@ -121,7 +122,8 @@ export function inspect(root: string, fixture?: string): Finding[] {
       if (!module.text.includes('@earendil-works/pi-')) return;
       try {
         if (!module.text.startsWith('@earendil-works/pi-')) throw Error();
-        import.meta.resolve(module.text); // Package exports, including pi-ai's public wildcard subpaths.
+        // Public exports include pi-ai wildcard subpaths. A wildcard must resolve to a file.
+        if (!existsSync(new URL(import.meta.resolve(module.text)))) throw Error();
         add(arg, typeOnly ? 'typeImport' : 'publicImport', module.text);
       } catch {
         add(arg, 'privateImport', module.text);
@@ -171,7 +173,7 @@ export function inspect(root: string, fixture?: string): Finding[] {
       const [first, second] = node.arguments;
       const method = ts.isPropertyAccessExpression(expr) ? expr.name.text : expr.getText();
       if (expr.kind === ts.SyntaxKind.ImportKeyword || (method === 'require' && ts.isIdentifier(expr) &&
-        first && ts.isStringLiteralLike(first))) {
+        first && (ts.isStringLiteralLike(origin(first)) || installedPath(first)))) {
         if (first) imported(first);
         return;
       }
@@ -217,9 +219,15 @@ export function inspect(root: string, fixture?: string): Finding[] {
         const targets = /^(?:cp|copyFile|link|symlink)/.test(name) ? [second] : name.startsWith('rename') ? [first, second] : [first];
         if (targets.some(t => t && installedPath(t))) add(node, 'dependencyWrite', name);
       }
+      if (decl && /[/\\]node_modules[/\\]undici(?:-types)?[/\\]/.test(decl.getSourceFile().fileName) &&
+        ['globalThisInstall', 'install', 'setGlobalDispatcher', 'setGlobalOrigin'].includes(name))
+        add(node, 'httpGlobal', 'undici.' + (name === 'globalThisInstall' ? 'install' : name));
+      if (ts.isPropertyAccessExpression(expr) && expr.expression.getText() === 'process' &&
+        ['umask', 'chdir'].includes(method) && first) add(node, 'processState', method);
       if (!decl || !piSource(decl)) return;
       if (ts.isFunctionDeclaration(decl) && /^(?:register|unregister|reset|set[A-Z]|configure[A-Z]|clear[A-Z])/.test(name))
         add(node, 'globalWrite', name);
+      else if (name === 'peekQueuedMessages') add(node, 'queueRead', name);
       else if (name === 'on' || name === 'subscribe' || name === 'registerTool')
         add(node, 'publicHook', name === 'on' && first ? 'on.' + keys(first).join('|') : name);
       else if (/^(?:registerProvider|createAgentSession|bindExtensions|inMemory|create)$/.test(name) || /^set[A-Z]/.test(name))
