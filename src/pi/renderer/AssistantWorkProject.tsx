@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
+import { ResultsTable } from './ResultsTable';
 import type { AssistantWorkExecution, AssistantWorkItem, AssistantWorkPreview } from '../assistant-work-access';
 import {
   executionLocation, fileName, readWorkDetail, readWorkFile, readWorkThread, resolveWorkLocation, sameFile, type WorkDestination, type WorkFile, type WorkIndex,
@@ -159,7 +160,9 @@ function PreviewBody({ data, position }: {data: AssistantWorkPreview; position: 
         </div>
         <span>{data.table.label}</span>
       </div>}
-      {!raw && rows?.length ? (
+      {!raw && rows?.length && data.table ? (
+        <ResultsTable name="原文件内容" rows={rows} rowNumbers viewport={table} partial={data.truncated} />
+      ) : !raw && rows?.length ? (
         <>
           <div className="pi-assistant-work-table" tabIndex={0} ref={table}>
             <table aria-label="原文件内容"><tbody>

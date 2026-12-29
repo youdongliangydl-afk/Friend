@@ -70,6 +70,9 @@ export function contentForWork(args: {
         if (s.path) add(t,'files',fileName(s.path));
         else if (m?.directoryHasFiles) add(t,'files',undefined,false);
         break;
+      case 'table':
+        if (s.messageId && s.tableKey) add(t,'files','对话表格');
+        break;
       case 'plan':
         if (s.messageId) add(t,'files','计划.md');
         break;

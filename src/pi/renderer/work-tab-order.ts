@@ -4,7 +4,7 @@ type Tab = Pick<WorkContentTab, 'id' | 'kind'>;
 
 // Opaque local sort keys only. Route IDs can include full paths or URLs.
 // This is a stable fingerprint, not an authentication or encryption scheme.
-function fingerprint(value: string) {
+export function fingerprint(value: string) {
   let a = 0x811c9dc5, b = 0x9e3779b9;
   for (let i = 0; i < value.length; i++) {
     a = Math.imul(a ^ value.charCodeAt(i), 0x01000193);

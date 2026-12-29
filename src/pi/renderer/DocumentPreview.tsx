@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ResultsTable } from './ResultsTable';
 import { Icon } from '../../renderer/Icons';
 import type { DocumentBlock, DocumentPreviewResult } from '../shared';
 import './document-preview.css';
@@ -39,7 +40,7 @@ function highlight(text: string, query: string): ReactNode {
   return parts;
 }
 
-function Blocks({ blocks, query }: { blocks: DocumentBlock[]; query: string }) {
+function Blocks({ blocks, query, sheet, partial }: { blocks: DocumentBlock[]; query: string; sheet?: string; partial?: boolean }) {
   if (!blocks.length) return <p className="dp-empty">此段没有可提取的文字。</p>;
   return (
     <>
@@ -48,6 +49,9 @@ function Blocks({ blocks, query }: { blocks: DocumentBlock[]; query: string }) {
           <p className="dp-paragraph" key={index}>
             {highlight(block.text, query)}
           </p>
+        ) : sheet ? (
+          <ResultsTable name={sheet} key={index} partial={partial}
+            rows={block.rows.map((cells, i) => ({cells, row: i + 1}))} render={cell => highlight(cell, query)} />
         ) : (
           <div className="dp-table-wrap" key={index}>
             <table className="dp-table">
@@ -235,7 +239,8 @@ export function DocumentPreview({
           {current && (
             <section className="dp-section" data-document-section={current.id} aria-label={current.title}>
               <h4>{current.title}</h4>
-              <Blocks blocks={current.blocks} query={needle} />
+              <Blocks key={current.id} blocks={current.blocks} query={needle}
+                sheet={result.kind === 'xlsx' ? current.title : undefined} partial={result.truncated} />
             </section>
           )}
         </>

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { ResultsTable } from './ResultsTable';
 import { voiceTableHeader, voiceTableTotal } from './voice-table';
 import type { DeliveryContent, DeliveryDocument } from '../delivery-view-contract';
 import type { SourceHit, SourceRow } from '../delivery-source';
@@ -33,11 +34,16 @@ export function fileTarget(doc: DeliveryDocument, at: Position): Target | undefi
   return { kind: 'row', version: doc.version, row: at.row, ...(at.sheet && { sheet: at.sheet }) };
 }
 
-export function DeliveryPageControls({ doc, at, move }: {
+export function sheetPreview(doc: DeliveryDocument) {
+  return !doc.pageCount && !!doc.rows.length && /\.(csv|tsv|xlsx)$/iu.test(doc.path);
+}
+
+export function DeliveryPageControls({ doc, at, move, continuous }: {
+  continuous?: boolean;
   doc: DeliveryDocument; at: Position; move: (next: Position) => void;
 }) {
   const sheets = [...new Set(doc.rows.map(r => r.sheet).filter((sheet): sheet is string => !!sheet))];
-  const count = doc.pageCount ?? Math.ceil(doc.rows.filter(row => row.sheet === at.sheet).length / rowsPerPage);
+  const count = continuous ? 1 : doc.pageCount ?? Math.ceil(doc.rows.filter(row => row.sheet === at.sheet).length / rowsPerPage);
   const limit = doc.pageCount ? Math.min(count, PDF_VERIFICATION_MAX_PAGES) : count;
   const turn = (page: number) => move({ index: at.index, sheet: at.sheet, page });
   if (!sheets.length && count <= 1 && !doc.pageCount) return null;
@@ -144,8 +150,11 @@ export function DeliveryDocumentPage({ doc, at, move, previous, sourceToolbar }:
 }) {
   const root = useRef<HTMLDivElement>(null);
   const old = previous && priorDocument(previous, doc);
-  const rows = rowsOnPage(doc, at);
-  const before = old ? rowsOnPage(old, at) : [];
+  const sheet = !sourceToolbar && sheetPreview(doc);
+  const currentRows = (value: DeliveryDocument) => sheet
+    ? value.rows.filter(r => r.sheet === at.sheet) : rowsOnPage(value, at);
+  const rows = currentRows(doc);
+  const before = old ? currentRows(old) : [];
   const changes = old?.complete && doc.complete ? changedCells(rows, before) : undefined;
   useLayoutEffect(() => {
     const target = root.current?.querySelector('[data-selected=true]');
@@ -159,9 +168,13 @@ export function DeliveryDocumentPage({ doc, at, move, previous, sourceToolbar }:
           <span>{doc.earlier ? '前轮读取' : doc.role === 'source' ? '来源快照' : '交付快照'}</span>
           <span>{doc.pageCount ? '第 ' + at.page + ' 页 · 提取文字' : at.sheet || '按原始行号显示'}</span>
         </header>}
-        <div className="fr-table-scroll" tabIndex={0}>
-          <PreviewRows rows={rows} changes={changes} doc={doc} at={at} move={move} originalRows={sourceToolbar} />
-        </div>
+        {sheet ? <ResultsTable name={doc.path} rows={rows} partial={!doc.complete}
+          changed={changes} selected={at} rowNumbers
+          onRow={row => move({ ...at, row: row.row, record: row.record, columns: undefined })} /> : (
+          <div className="fr-table-scroll" tabIndex={0}>
+            <PreviewRows rows={rows} changes={changes} doc={doc} at={at} move={move} originalRows={sourceToolbar} />
+          </div>
+        )}
       </div>
       {old && (
         <details className="fr-before" data-previous-version={old.version}>

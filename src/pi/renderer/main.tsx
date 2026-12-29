@@ -3031,6 +3031,7 @@ function App() {
           onClose={() => { setPersonalSearchOpen(false); focusPersonalDraft(); }} />}
         {!searching && !questionnaire && <DeliveryReader reports={mainPersonal ? reports : undefined}
           readerRef={mainPersonal ? deliveryReader : undefined}
+          onOpenTable={workStudio && ordinary && id === selectedId && !side ? selection => visit(workTab(id, selection)) : undefined}
           voiceBar={mainPersonal && personalCall.active ? <VoiceBar call={personalCall} floating/> : undefined}
           onVoiceFile={mainPersonal?personalCall.setReader:undefined}
           onAsk={mainPersonal ? focusPersonalDraft : undefined}
