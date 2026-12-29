@@ -52,7 +52,7 @@ export function validateMacNote(args: Payload): MacNoteArgs {
 
 const stopped = (state: Exclude<Result['state'], 'observed'>, next: string): Result =>
   ({ ok: false, verified: false, state, next });
-const changed = () => stopped('changed', '窗口、笔记或原文无法核实。请本人选中原笔记后重新确认，没有追加。');
+const changed = () => stopped('changed', '本次未追加。窗口、笔记或原文无法核实，请本人选中原笔记后重新确认。');
 const unknown = (receiptId: string): Result => ({
   ...stopped('unknown', '尚未核实原笔记的追加结果。只可重新授权核对原记录，不要重复写入。'), receiptId,
 });
@@ -72,16 +72,17 @@ function locate(reply: Payload, args: MacNoteArgs, target: Host['target']): Cand
       !Array.isArray(reply.notes) || reply.notes.length > 500 || reply.interrupted || reply.foregroundBlocked)
     return changed();
   const candidates = reply.notes as Candidate[];
-  if (!candidates.every(item => item && label(item.title) && typeof item.selected === 'boolean' &&
-      (args.bundleId === notes ? label(item.account) && label(item.folder) : !item.account && !item.folder)) ||
+  if (!candidates.every(item => item && typeof item === 'object' && !('state' in item) &&
+      label(item.title) && typeof item.selected === 'boolean' &&
+      (args.bundleId === notes ? label(item.account) && label(item.folder) : item.account === '' && item.folder === '')) ||
       candidates.filter(item => item.selected).length > 1) return changed();
   const partial = args.bundleId === notes && (!args.account || !args.folder);
   const matches = candidates.filter(item =>
     (item.title === args.title || (partial && !args.folder && item.folder + item.title === args.title)) &&
     (!args.account || item.account === args.account) && (!args.folder || item.folder === args.folder));
-  if (!matches.length) return stopped('notFound', '未找到指定笔记。请本人核对位置并打开目标，没有追加。');
+  if (!matches.length) return stopped('notFound', '当前窗口中未核实指定笔记，本次未追加。请本人打开目标并选中原笔记。');
   if (partial || matches.length !== 1) {
-    return { ...stopped('choose', partial ? '请本人确认账户、文件夹和标题，再单独核准追加或核对。尚未写入。'
+    return { ...stopped('choose', partial ? '仅列出当前可核实的位置。请本人确认账户、文件夹和标题，再单独核准追加或核对。本次未写入。'
       : '同一位置存在多份同名文稿。请本人先区分目标，没有追加。'), candidates: matches.slice(0, 12).map(pathOf) };
   }
   const match = matches[0];
@@ -145,13 +146,13 @@ export async function runMacNote(host: Host): Promise<Result> {
     guard();
     const result = await host.native('noteAppend', { ...target, ...path, targetId, element, originalHash, text, marker, freefall });
     guard();
-    if (result.rejected === true && result.notPosted === true) {
+    if (result.rejected === true && result.notPosted === true && !result.ok && !result.events) {
       writes.finish(id, 'rejected');
       return stopped('rejected', '输入前已停止，未追加。请核对当前目标及权限。');
     }
     if (result.ok === true && result.route === 'foreground-ax-append' && result.freefall === freefall &&
         result.dryRun === false && result.events === 1 && result.windowVerified === true &&
-        !result.interrupted && !result.foregroundBlocked) {
+        !result.interrupted && !result.foregroundBlocked && !result.notPosted && !result.rejected) {
       const after = await inspect();
       if (!('state' in after) && after.targetId === targetId && after.originalHash === before.expectedHash) {
         guard();
@@ -161,8 +162,8 @@ export async function runMacNote(host: Host): Promise<Result> {
     }
   } catch (error) {
     writes.finish(id, 'uncertain');
-    guard();
     if (error instanceof ComputerStopUnknown) throw error;
+    guard();
     return unknown(id);
   }
   writes.finish(id, 'uncertain');

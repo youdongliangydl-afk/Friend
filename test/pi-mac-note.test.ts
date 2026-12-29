@@ -249,3 +249,40 @@ test('strict input excludes authority fields, hidden text and writes on partial 
     assert.throws(() => validateMacNote({ ...payload, ...extra }));
   assert.throws(() => validateMacNote({ ...payload, get account() { throw Error('called getter'); } }), /参数无效/u);
 });
+
+test('only a proven pre-dispatch rejection frees a reservation, inconclusive replies never authorize retries', async () => {
+  for (const reply of [
+    { rejected: true, notPosted: true },
+    { rejected: true },
+    { ok: true, events: 1, rejected: true, notPosted: true },
+    { ok: true, route: 'foreground-ax-append', freefall: 'test', dryRun: true, events: 1, windowVerified: true },
+    { ok: true, route: 'foreground-ax-append', freefall: 'test', dryRun: false, events: 2, windowVerified: true },
+  ]) {
+    const f = fake();
+    const native = f.host.native;
+    f.host.native = async (action, args) => action === 'noteAppend' ? reply : native(action, args);
+    const rejected = reply.rejected && reply.notPosted && !reply.ok;
+    assert.equal((await f.invoke()).state, rejected ? 'rejected' : 'unknown');
+    f.host.native = native;
+    f.host.request = 'fresh-grant';
+    assert.equal((await f.invoke()).verified, !!rejected);
+    assert.equal(f.count(), rejected ? 1 : 0);
+    f.db.close();
+  }
+});
+
+test('legacy receipt table upgrades without reviving prior writes and remains reopenable', () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec("CREATE TABLE mac_receipts(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE," +
+    "owner TEXT NOT NULL,request TEXT NOT NULL,name TEXT NOT NULL,target TEXT NOT NULL,digest TEXT NOT NULL," +
+    "status TEXT NOT NULL,at INTEGER NOT NULL,updated INTEGER NOT NULL) STRICT");
+  db.prepare("INSERT INTO mac_receipts VALUES(NULL,'existing',?,'before','mac_insert','old','h','pending',1,1)").run(owner);
+  const before = new MacReceipts(db);
+  assert.equal(before.list(owner)[0].status, 'uncertain');
+  const note = { ...payload, targetId: 'reopened' };
+  const id = before.beginNote(owner, 'after', note, digest(old + '\n' + text));
+  const reopened = new MacReceipts(db);
+  assert.deepEqual(reopened.list(owner).map(item => [item.id, item.status]), [[id, 'uncertain'], ['existing', 'uncertain']]);
+  assert.throws(() => reopened.beginNote(owner, 'retry', note, digest(old + '\n' + text)));
+  db.close();
+});
