@@ -318,7 +318,7 @@ test('the default chat control is compact and the active card shows plain text, 
     view: { owner, outgoing: h.service.view(owner) } as CompanionView,
     run: async () => { throw Error('render must not execute commands'); },
   }));
-  assert.match(render(), /拟消息/);
+  assert.equal(render(), '');
   assert.doesNotMatch(render(), /确认发送|<textarea/);
   await preview(h.service);
   const rendered = render();
@@ -327,4 +327,39 @@ test('the default chat control is compact and the active card shows plain text, 
   assert.match(rendered, /独立的正文 &lt;b&gt;原样&lt;\/b&gt;/);
   assert.match(rendered, /确认发送/);
   assert.equal(h.sends(), 0);
+});
+
+test('a draft anchors only its own preview and receipt, edits require new approval, and uncertainty survives restart', async () => {
+  const h = harness();
+  const location = { anchor: 'message-01', version: 0 };
+  await h.service.command(owner, { op: 'outgoingSave', draft: { ...lark, to: '' }, location });
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.service.view(owner).drafts?.[0].draft.to, '');
+  assert.equal(h.service.view(owner).preview, undefined);
+  await assert.rejects(h.service.command(owner, { op: 'outgoingPreview', draft: lark, location }), /变化/);
+  const first = { ...location, version: 1 };
+  await h.service.command(owner, { op: 'outgoingPreview', draft: lark, location: first });
+  const review = h.service.view(owner).preview!;
+  assert.equal(review.anchor, first.anchor);
+  const revision = { ...lark, body: '改写后的正文' };
+  await h.service.command(owner, { op: 'outgoingSave', draft: revision, location: { ...first, version: 2 } });
+  assert.equal(h.service.view(owner).preview, undefined);
+  await assert.rejects(h.service.command(owner, { op: 'outgoingConfirm', id: review.id }), /失效/);
+  assert.equal(h.sends(), 0);
+  await h.service.command(owner, { op: 'outgoingPreview', draft: revision, location: { ...first, version: 3 } });
+  const current = h.service.view(owner).preview!;
+  h.makeLarkTimeout();
+  await h.service.command(owner, { op: 'outgoingConfirm', id: current.id });
+  const recovered = h.reopen();
+  const view = recovered.view(owner);
+  assert.equal(view.drafts?.[0].receipt, current.id);
+  assert.equal(view.receipts[0].status, 'unknown');
+  assert.deepEqual(view.drafts?.[0].draft, revision);
+  assert.deepEqual(recovered.view('another').drafts, []);
+  await assert.rejects(recovered.command(owner, { op: 'outgoingPreview', draft: lark, location: { ...first, version: 5 } }), /变化/);
+  await recovered.command(owner, { op: 'outgoingVerify', id: current.id });
+  assert.equal(h.sends(), 1);
+  recovered.beforeClear(owner);
+  assert.deepEqual(recovered.view(owner).drafts, []);
+  await assert.rejects(preview(recovered, revision), /核实/);
 });

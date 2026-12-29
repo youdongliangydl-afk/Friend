@@ -114,6 +114,8 @@ import './ordinary-shell.css';
 import './assistant-shell.css';
 import '../../renderer/markdown-code.css';
 import './friend-brand.css';
+import { OutgoingContext } from './CompanionOutgoing';
+import { outgoingCards } from './outgoing-drafts';
 import { DeliveryReader, DeliveryBodies, PersonalReportFiles, type DeliveryReaderHandle } from './DeliveryReader';
 import './delivery-reader.css';
 import { MatterRail } from './MatterRail';
@@ -2393,6 +2395,7 @@ function App() {
     });
   }, [selectedId, snapshot, views, inAssistantProject]);
   const personalMessages = mode === 'personal' && selected?.kind === 'assistant' ? views[selected.id]?.messages : undefined;
+  const outgoingByReply = useMemo(() => outgoingCards(personalMessages, companion.view), [personalMessages, companion.view]);
   const reportTasks = snapshot?.tasks;
   const reportTimes = useMemo(() => publishedTimes(personalMessages), [personalMessages]);
   const reports = useMemo(
@@ -3006,6 +3009,7 @@ function App() {
     } : undefined;
     return (
       <OpenWorkPlan.Provider value={openPlan}>
+      <OutgoingContext.Provider value={mainPersonal && companionProps ? { ...companionProps, cards: outgoingByReply } : undefined}>
       <div
         data-visible-session={id}
         className={
@@ -3513,6 +3517,7 @@ function App() {
           />
         )}
       </div>
+      </OutgoingContext.Provider>
       </OpenWorkPlan.Provider>
     );
   }

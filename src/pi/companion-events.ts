@@ -43,7 +43,7 @@ export class CompanionEvents {
       .all(owner).map(r=>({...JSON.parse(String(r.body)),read:!!r.seen}))
       .filter(item=>!prefs||this.permitted(item,prefs));
   }
-  /** Store only verified busy times. A re-scan upgrades an existing reminder
+  /** Store only busy times and a tentative alternative. A re-scan upgrades an existing reminder
    * in place, and never reopens an explicitly settled decision. */
   recordConflicts(owner:string, choices:ConflictOpportunity[], prefs:CompanionPrefs, now:number) {
     const deliver:CompanionAlert[]=[];
@@ -57,7 +57,18 @@ export class CompanionEvents {
       const active=prior?.conflict;
       if(prior){
         if(active?.decision==='manual'||active?.decision==='draft')continue;
-        if(active?.remindAt!==undefined ? now<active.remindAt : !(prior.priority==='important'&&priority==='urgent'))continue;
+        if(active?.remindAt!==undefined ? now<active.remindAt : !(prior.priority==='important'&&priority==='urgent')){
+          // Another event may now occupy the suggested slot. Refresh in place
+          // without reopening a read alert or notifying the user a second time.
+          if(active && !active.decision && this.permitted(prior,prefs) &&
+            (active.suggestion?.start!==notice.suggestion?.start || active.suggestion?.end!==notice.suggestion?.end)){
+            active.suggestion=notice.suggestion;
+            active.version=Math.max(now,active.version+1);
+            this.db.prepare('UPDATE pi_companion_events SET body=? WHERE owner=? AND id=? AND body=?')
+              .run(JSON.stringify(prior),owner,prior.id,String(row!.body));
+          }
+          continue;
+        }
       }
       const item:CompanionAlert={category:'reminder',id:prior?.id??key,at:now,
         priority,title:notice.title,text:notice.text};
@@ -69,7 +80,8 @@ export class CompanionEvents {
             sample.kind==='lark'||sample.kind==='mail' ? sample.kind : undefined;
           return {start,end,...(source && {source})};
         });
-        item.conflict={slots,version:Math.max(now,(active?.version??0)+1),until:choice.validUntil,grants};
+        item.conflict={slots,version:Math.max(now,(active?.version??0)+1),until:choice.validUntil,grants,
+          ...(notice.suggestion && {suggestion:notice.suggestion})};
       }
       if(!this.permitted(item,prefs))continue;
       if(prior){

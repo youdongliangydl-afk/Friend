@@ -45,6 +45,8 @@ export interface Goal {
 export type CompanionRef = {kind:'preparation'|'goal';id:string;version:number};
 export type ConflictDecision = 'manual'|'draft'|'snooze';
 export type ScheduleConflict = {
+  /** Candidate from the last calendar scan. Other participants' availability is unknown. */
+  suggestion?:{start:number;end:number};
   slots:{start:number;end:number;source?:'work'|'life'|'lark'|'mail'}[];
   until:number;
   grants:{kind:SourceKind;epoch:number}[];

@@ -141,11 +141,11 @@ test('the chat reference only exposes a currently adopted result and offers expl
   }
 });
 
-test('the explicit outgoing entry is mounted only at the main chat surface', () => {
+test('the main chat and read-only pages have no blank outgoing composer', () => {
   const current = view({ outgoing: { available: ['mail'], larkChats: [], receipts: [] } });
   const props = { view: current, run, onChat };
   const chat = renderToStaticMarkup(createElement(CompanionChat, { ...props, onDismiss }));
-  assert.match(chat, /建立长期目标.*拟消息/);
+  assert.doesNotMatch(chat, /拟消息|邮件正文|核对发送内容/);
   assert.doesNotMatch(chat, /确认发送<\/button>/);
   for (const readonly of [CompanionMatters, CompanionPrepared]) {
     assert.doesNotMatch(renderToStaticMarkup(createElement(readonly, props)), /拟消息|确认发送/);
