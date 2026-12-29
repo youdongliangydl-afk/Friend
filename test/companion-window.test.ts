@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { createAppPresence } from '../src/pi/app-presence';
 import { sources, type CompanionPrefs } from '../src/pi/companion-contract';
 import { CompanionWindow, type CompanionWindowOptions, type CompanionWindowSend } from '../src/pi/companion-window';
-import { normalizeCompanionShortcut } from '../src/pi/companion-window-contract';
+import { normalizeCompanionShortcut, overlayBounds, overlayExcerpt, type OverlayDraft, type OverlayOperation } from '../src/pi/companion-window-contract';
 import type { ContinuousAudioEvent } from '../src/pi/continuous-audio';
 import type { Message } from '../src/pi/shared';
 
@@ -63,6 +63,7 @@ function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
       this.webContents.mainFrame.url = url.href;
     }
     setBounds() {}
+    showInactive() { this.visible = true; events.push('passive'); }
     show() { this.visible = true; events.push('show'); }
     focus() { this.focused = true; events.push('focus'); }
   }
@@ -337,6 +338,153 @@ test('an explicitly selected file survives hide without leaking its local path t
   await request({ op: 'send', generation: reopened.generation, text: '', referenceId: selection?.id });
   assert.deepEqual(submissions[0].attachments, ['/synthetic/材料.txt']);
   assert.deepEqual(popup.draftFiles(firstOwner), []);
+  popup.dispose();
+});
+
+test('overlay expansion stays inside the cursor display, with a fixed lower edge', () => {
+  const area = {x:-1280,y:50,width:1280,height:720};
+  const line = overlayBounds(area,'editor',68), expanded = overlayBounds(area,'editor',640);
+  assert.equal(line.x, -1000);
+  assert.equal(line.width,720);
+  assert.equal(expanded.y + expanded.height, line.y + line.height);
+  assert(expanded.y >= area.y && expanded.height > line.height);
+  assert.equal(overlayExcerpt('第一句。接下来第二句。'), '第一句。');
+  assert.equal(overlayExcerpt('第一段\n第二段'),'第一段');
+});
+
+test('the main window can receive an unsent selection with its image once, preserving the grant boundary', async () => {
+  let incoming: OverlayDraft | undefined;
+  const path='/synthetic/captures/picture.png';
+  const {popup,request,view,prefs,submissions}=fixture({
+    openMain: draft => {incoming=draft;},
+    pasteImage:(owner, data, mime)=>{
+      assert.equal(owner,firstOwner);
+      assert.equal(mime,'image/png');
+      assert.deepEqual(data,new Uint8Array([1,2]));
+      return path;
+    },
+  });
+  await popup.open();
+  const {generation,reference} = await view();
+  await request({op:'draft',generation,text:'图中第二条\n帮我看看'});
+  await assert.rejects(request({op:'pasteImage',generation,path,mime:'image/png',data:new Uint8Array()}),/无效/u);
+  const pasted=await request({op:'pasteImage',generation,mime:'image/png',data:new Uint8Array([1,2])});
+  assert.equal(pasted.view.attachments?.[0].title,'picture.png');
+  assert.doesNotMatch(JSON.stringify(pasted),/synthetic\/captures/u);
+  assert.deepEqual(popup.draftFiles(firstOwner),[path]);
+  await assert.rejects(request({op:'send',generation,text:pasted.view.draft,referenceId:reference?.id,attachmentIds:['another-id']}),/已变化/u);
+  await request({op:'openMain',generation});
+  assert(incoming && reference);
+  assert.equal(incoming.text,'图中第二条\n帮我看看');
+  assert.deepEqual(incoming.attachments,[path]);
+  assert.equal(incoming.reference?.excerpt,'合成的选中文字');
+  const ticket=incoming.ticket;
+  assert.throws(()=>popup.acceptDraft('other',ticket),/已变化/u);
+  assert.throws(()=>popup.acceptDraft(firstOwner,'other'),/已变化/u);
+  popup.acceptDraft(firstOwner,ticket);
+  assert.deepEqual(popup.draftFiles(firstOwner),[]);
+  assert.throws(()=>popup.acceptDraft(firstOwner,ticket),/已变化/u);
+  const context=popup.mainReference(firstOwner,reference.id).context;
+  assert.equal(context?.current(),true);
+  prefs.apps[0].level='deny';
+  assert.equal(context?.current(),false);
+  assert.throws(()=>popup.mainReference(firstOwner,reference.id),/已变化/u);
+  popup.releaseReference(firstOwner,reference.id);
+  prefs.apps[0].level='content';
+  assert.throws(()=>popup.mainReference(firstOwner,reference.id),/已变化/u);
+  assert.equal(submissions.length,0);
+  popup.dispose();
+});
+
+test('a dismissed handoff preserves the draft, invalidates its token, and never moves text between owners',async()=>{
+  let ticket='';
+  const {popup,request,view,state}=fixture({openMain:d=>{ticket=d?.ticket ?? '';}});
+  await popup.open();
+  const {generation}=await view();
+  await request({op:'draft',generation,text:'留在原处'});
+  await request({op:'openMain',generation});
+  await popup.open();
+  assert.equal((await view()).draft,'留在原处');
+  assert.throws(()=>popup.acceptDraft(firstOwner,ticket),/已变化/u);
+  popup.close();
+  state.owner='new-owner';
+  await popup.open();
+  assert.equal((await view()).draft,'');
+  popup.dispose();
+});
+
+test('dictation ignores late recognition after private interruption and never dispatches a turn',async()=>{
+  let finish!: (value:{text:string})=>void;
+  const events:string[]=[];
+  const {popup,view,sender,submissions}=fixture({
+    dictate:async a=>{
+      events.push(a.action);
+      if(a.action==='start')return new Promise(resolve=>{finish=resolve;});
+      return {};
+    },
+  });
+  await popup.open();
+  const keys={ownerId:firstOwner,token:randomUUID(),generation:(await view()).generation};
+  const run=popup.dictate(sender(),{...keys,action:'start'});
+  assert(popup.isVoiceActive);
+  await assert.rejects(popup.voiceCommand(sender(),{...keys,op:'start'}),/已有语音/u);
+  await popup.dictate(sender(),{...keys,token:randomUUID(),action:'stop'});
+  assert.deepEqual(events,['start']);
+  popup.privateStep(firstOwner);
+  finish({text:'已过期'});
+  assert.deepEqual(await run,{});
+  assert.deepEqual(events,['start','cancel']);
+  assert(!popup.isVoiceActive);
+  assert.equal(submissions.length,0);
+  popup.dispose();
+});
+
+test('private call rejects resume until the native controller clears it and ignores stale audio',async()=>{
+  let op: OverlayOperation | undefined;
+  const {popup,request,view,sender,controls,submissions}=fixture({operation:()=>op});
+  await popup.open();
+  const {generation,reference}=await view();
+  await request({op:'draft',generation,text:'原文字'});
+  const keys={ownerId:firstOwner,token:randomUUID(),generation};
+  await popup.voiceCommand(sender(),{...keys,op:'start',referenceId:reference?.id});
+  op={phase:'private',token:'private',app:'原应用',title:'不可见的窗口'};
+  assert.equal(popup.privateStep(firstOwner),true);
+  assert.equal(controls.closes(),1);
+  controls.audio({type:'final',id:'late',text:'暂停期间'});
+  assert.doesNotMatch(JSON.stringify(await view()),/原文字|不可见的窗口|示例窗口|原应用|之前的对话/u);
+  await assert.rejects(popup.voiceCommand(sender(),{...keys,op:'resume'}));
+  await assert.rejects(request({op:'choices',kind:'window',generation}));
+  op=undefined;
+  popup.changed(firstOwner);
+  controls.audio({type:'final',id:'still-late',text:'尚未恢复'});
+  assert.equal(submissions.length,0);
+  assert.equal((await view()).draft,'原文字');
+  assert.equal((await view()).reference,undefined);
+  await popup.voiceCommand(sender(),{...keys,op:'resume'});
+  controls.audio({type:'final',id:'current',text:'讲一个故事'});
+  await delay(760);
+  assert.equal(submissions.length,1);
+  assert.equal(submissions[0].context,undefined);
+  assert.doesNotMatch(submissions[0].text,/暂停期间|尚未恢复/u);
+  popup.dispose();
+});
+
+test('a desktop operation opens passively without sensing and only the current token can stop it',async()=>{
+  let op:OverlayOperation|undefined={phase:'active',app:'示例',token:'active'};
+  let stops=0;
+  const {popup,request,view,events}=fixture({operation:()=>op,stopOperation:()=>{
+    stops++;op=undefined;
+  }});
+  popup.changed(firstOwner);
+  await delay(0);
+  assert.deepEqual(events,['construct','passive']);
+  const {generation}=await view();
+  await assert.rejects(request({op:'stopOperation',generation,token:'old'}));
+  await request({op:'stopOperation',generation,token:'active'});
+  await assert.rejects(request({op:'stopOperation',generation,token:'active'}));
+  assert.equal(stops,1);
+  popup.changed(firstOwner);
+  assert(!(await view()).open);
   popup.dispose();
 });
 

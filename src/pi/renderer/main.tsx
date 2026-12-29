@@ -2616,6 +2616,7 @@ function App() {
     (voiceOnPanel || workCall?.consent === 'locate' || workCall?.call?.scope === 'locate');
   const personalCall=usePersonalVoice({
     owner:voiceOwner,scopeKey:voiceRef,reader:deliveryReader,
+    privateStep:snapshot?.freefallActivity?.phase === 'private' || snapshot?.freefallActivity?.phase === 'checking',
     scope:()=>{
       if(!voiceOwner||modeRef.current!=='personal'||selectedRef.current!==voiceOwner)
         throw Error('请返回主对话。');

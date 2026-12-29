@@ -198,6 +198,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [expired, setExpired] = useState(false);
+  const [details, setDetails] = useState(false);
   const count = input ? Array.from(input).length : 0;
   const scopeId = useId();
   const canRepeat = !!activity.similarAction;
@@ -354,6 +355,16 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
         <bdi>{app}　/　{title || '首个目标窗口'}</bdi>
       </footer>
     </div>;
+  } else if (phase === 'active') {
+    content = <div className="ff-state">
+      <div>
+        <button type="button" aria-expanded={details} className="pi-button" onClick={()=>setDetails(!details)}>
+          <Icon name="workbench" size={16}/><bdi>{app}</bdi> · 正在操作 {details ? '⌃' : '⌄'}
+        </button>
+        {details && <p><bdi>{title}</bdi> {action}。接手键鼠即可停止电脑操作。</p>}
+      </div>
+      {stop}
+    </div>;
   } else {
     const stopped = phase === 'stopped';
     content = <div className="ff-state">
@@ -366,7 +377,7 @@ export function FreefallControls({ ownerId, activity, messages, call }: Props) {
             listening ? '说「我来接手」或接手键鼠即可停止操作。' : '接手键鼠即可停止电脑操作。')}</p>
           {call?.active && <small>{muted ? '通话已静音' : listening ? '通话继续' : call.state?.label}</small>}
       </div>
-      {terminal ? button('知道了', 'freefallDismiss') : phase === 'active' ? stop : null}
+      {terminal ? button('知道了', 'freefallDismiss') : null}
     </div>;
   }
   const card = <section className="pa-freefall" data-phase={phase} aria-label="Freefall 前台操作" aria-live="polite">
