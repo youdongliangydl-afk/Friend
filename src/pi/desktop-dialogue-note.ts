@@ -66,6 +66,7 @@ function destination(raw: string): Path & { app?: string } | undefined {
 /** No note body or path comes from the model. Candidate paths are untrusted
  * until the owner disambiguates one of the original lookup results. */
 export function resolveNote(input: string, content?: string, previous?: NoteProgress, divisor?: number): DialogueNote | undefined {
+  if (/停止|取消|算了|不记|不写|不追加|别(?:再)?(?:记|写|追加)|不用(?:再)?(?:记|写|追加)|不要(?:再)?(?:记|写|追加)/u.test(input)) return;
   const command = input.replace(/\s*[,。;]\s*(?:再|然后|接着|顺便)?(?:给|替|为|帮|拟|起草|草拟|只拟|先别发|不要发|别动前文).{0,100}$/u, '').trim();
   if (!command || /不(?:要|必|用|许|准|是)|别|取消|停止|没让|假如|如果|比如|举例|他[们]?说|她说|引用|解释|怎么|能否|是否|吗|[?;\r\n]|删除|覆盖|替换|转发|发送|授权|登录|密码|支付/u.test(command)) return;
   if (previous?.state === 'choose' && previous.target.text === content) {

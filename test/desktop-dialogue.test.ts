@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { DesktopDialogue } from '../src/pi/desktop-dialogue';
@@ -206,10 +209,10 @@ test('only an exact, verified share may complete an explicitly specified draft f
   assert.equal(s.say(ask).text, '');
   s.pair();
   const form = s.say(ask);
-  assert.equal(form.text, '在账目工具把本组金额(元)填为「2340」,费用备注填为「分组采购」,先别提交');
+  assert.equal(form.text, ask.replace('刚才的每组分摊金额', '2340'));
   assert.equal(form.expectedTarget, undefined);
   assert.deepEqual(desktopPlan(form.text, '账目工具').steps.map(step => step.input),
-    ['本组金额(元)', '2340', '费用备注', '分组采购']);
+    ['本组金额（元）', '2340', '费用备注', '分组采购']);
   assert.equal(s.say(ask.replace('每组', '每人')).text, '');
   assert.equal(s.say(ask.replace('先别提交', '直接提交')).text, '');
   assert.equal(s.say('把本组的分摊金额和备注填好').text, '');
@@ -232,4 +235,45 @@ test('a queued quote handoff loses access on supersession, expiry and revocation
   const c = s.say(ask);
   s.advance(600_000);
   assert.equal(c.workItems, undefined);
+});
+
+test('reopening a closed profile only recovers an interrupted write as a read-only check', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'friend-dialogue-'));
+  const path = join(dir, 'synthetic.sqlite');
+  let db = new DatabaseSync(path);
+  t.after(() => { db.close(); rmSync(dir, { recursive: true }); });
+  let d = new DesktopDialogue(db);
+  const say = (request: string, text: string) => d.resolve('p', request, text, 'route-A');
+  d.verified(say('a', initial), { ...target, value: 9360 });
+  d.verified(say('b', '那四组呢'), { ...target, value: 2340 });
+  const append = say('c', '把两个数追加到我的 Mac → 资料 → 成本笔记');
+  assert.equal(append.note?.action, 'append');
+  d.beginNote(append);
+  db.close();
+  db = new DatabaseSync(path);
+  d = new DesktopDialogue(db);
+  const check = say('d', '请再来一次');
+  assert.deepEqual(check.note, { ...append.note, action: 'check' });
+  assert.equal(check.expectedTarget, undefined);
+  assert.notEqual(check.taskId, append.taskId);
+  assert.equal(d.resolve('p','e','请再来一次','route-B').note, undefined);
+});
+
+test('a cancellation in the draft clause also stops an earlier note request', () => {
+  const s = setup();
+  s.pair();
+  const input = '把两个数追加到本机/季度/成本笔记，再给同事拟消息，等等，别记了';
+  assert.equal(s.say(input).note, undefined);
+  assert.equal(s.say('把两个数记到季度笔记，先别发').note?.action, 'check');
+});
+
+test('preserve original field text, inline quoted items and amount labels', () => {
+  const s = setup();
+  s.pair();
+  const ask = '在结算工具中把本组金额（元）填入「本组分摊」，备注输入「印刷费Ａ，平摊」，先别提交';
+  assert.equal(s.say(ask).text, ask.replace('本组分摊', '2340'));
+  const quote = s.say('把报价整理成一份明细：印刷费：90元；运费：100元；含税，含运费');
+  assert.deepEqual(quote.workItems, ['印刷费:90元', '运费:100元', '含税,含运费']);
+  s.d.observe(s.say('查看报价金额'), { elements: [{ role: 'AXStaticText', label: '租金', value: '310 元' }] });
+  assert.deepEqual(s.say('把报价整理成明细').workItems, ['租金 310 元']);
 });

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { desktopFields } from './freefall-fields';
 import { desktopCalculation, type DesktopCalculation } from './freefall-plan';
 import { outgoingDraftTurn } from './companion-outgoing-dialogue';
 import { resolveNote, type DialogueNote, type NoteProgress, readNoteProgress } from './desktop-dialogue-note';
@@ -30,7 +31,7 @@ export type DesktopTurn = {
 
 const expression = (calc: DesktopCalculation) => calc.left + calc.operator + calc.right;
 const stale = '正在核对的任务已变化，已停止。请先检查原目标和结果，不要重试写入。';
-const numberFormat = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 15 });
+const numberFormat = new Intl.NumberFormat('zh-CN', { maximumSignificantDigits: 21 });
 const group = /(?:小组|组|队|份|个人|人|家|桌|部门|户|班|方|批)/gu;
 const summary = (d: Datum) => ({ label: d.label, value: d.value, unit: d.unit, source: '计算器显示区已核对',
   ...(d.expression && { expression: d.expression }), at: d.at });
@@ -69,11 +70,20 @@ function datum(snapshot: Snapshot, value: number, now: number, taskId: string): 
 
 // A form may reference a verified share. Never invent a field, recipient,
 // currency or memo. Preserve the owner's exact memo and no-submit clause.
-function formInstruction(input: string, portion?: Datum) {
-  const match = /^(在[\p{L}\p{N}. _-]{2,60}把[\p{L}\p{N} ]{0,40}(?:金额|预算|费用)\(元\)填为)(?:刚才的)?(每组|每队|每人|每份|本组)(?:的)?(?:分摊|分摊金额|金额|分摊额)(,[\p{L}\p{N} ]{0,24}备注填为「[^「」,。]{1,80}」,先别提交[。!.]?)$/u.exec(input);
-  if (!match || !portion || portion.unit !== '元' || !portion.label.startsWith(match[2].replace('本组','每组')) ||
+function formInstruction(raw: string, portion?: Datum) {
+  const form = desktopFields(raw);
+  if (!form || !/(?:先|暂时)?(?:别|不|不要)提交[。!！]?$/u.test(raw)) return;
+  const refs = form.fields.filter(field => /^(?:刚才的)?(?:每组|每队|每人|每份|本组)(?:的)?(?:分摊|分摊金额|金额|分摊额)$/u.test(field.text));
+  if (refs.length !== 1 || !portion || portion.unit !== '元' ||
       !/^\d+(?:\.\d{1,2})?$/u.test(String(portion.value))) return;
-  return match[1] + '「' + portion.value + '」' + match[3];
+  const ref = refs[0];
+  const kind = ref.text.match(/每组|每队|每人|每份|本组/u)![0].replace('本组','每组');
+  if (!portion.label.startsWith(kind) || !/(?:金额|预算|费用)\(元\)$/u.test(ref.label.normalize('NFKC')) ||
+      raw.split(ref.text).length !== 2) return;
+  const resolved = raw.replace(ref.text, String(portion.value));
+  const check = desktopFields(resolved);
+  if (!check || check.fields.find(field => field.label === ref.label)?.text !== String(portion.value)) return;
+  return resolved;
 }
 
 /** Personal only. A row is a record of independently checked results, never
@@ -126,9 +136,9 @@ export class DesktopDialogue {
     turn.work = quoteAssignment(input);
     if (turn.work) {
       const quote = this.quotes.get(owner);
-      const rows = input.split(/[\r\n;:]+/u).slice(1);
-      if (rows.length) {
-        const items = quoteItems(rows);
+      const start = input.search(/[\r\n;:]/u);
+      if (start >= 0) {
+        const items = quoteItems(input.slice(start + 1).split(/[\r\n;]+/u));
         if (items.length) turn.workItems = items;
       } else if (quote && quote.route === snapshot.route) {
         // The request can sit in the Personal queue. Recheck the original,
@@ -143,11 +153,11 @@ export class DesktopDialogue {
         : '尚无可交付后台的报价条目。请本人提供需要整理的条目。';
     } else if (!/[\r\n]/u.test(input)) {
       const previous = portion ?? total;
-      const form = formInstruction(input, portion);
+      const form = formInstruction(authored.replace(/^【语音转写】/u, '').trim(), portion);
       if (form) {
         turn.text = form;
         context.form = { goal: form, check: '只填本人指定的字段并逐项核对，不提交。' };
-      } else if (/填为(?:刚才的)?(?:每组|每队|每人|每份|本组)(?:的)?(?:分摊|金额)|分摊金额和备注/u.test(input)) {
+      } else if (/(?:填(?:为|成|入)|填写(?:为|成)?|输入|设为)[\s:「“『"]*(?:刚才的)?(?:每组|每队|每人|每份|本组)(?:的)?(?:分摊|金额)|分摊金额和备注/u.test(input)) {
         turn.text = '';
         context.form = '请先核对目标应用、金额的单位和原始分摊结果、字段名与备注原文，缺少的内容请本人补充。本轮没有填写或提交。';
       }
@@ -232,8 +242,12 @@ export class DesktopDialogue {
         !('elements' in result) || !Array.isArray(result.elements)) return;
     const lines: unknown[] = [];
     for (const element of result.elements) {
-      if (element && /^(?:AXStaticText|staticText|text)$/iu.test(element.role) &&
-          !element.canPress && !element.canSet) lines.push(element.value || element.label);
+      if (!element || !/^(?:AXStaticText|staticText|text)$/iu.test(element.role) ||
+          element.canPress || element.canSet) continue;
+      const { label, value } = element;
+      const pair = typeof label === 'string' && /^[\p{L}\d _-]{1,36}$/u.test(label) &&
+        typeof value === 'string' && /^(?:¥|￥|USD|CNY|RMB)?\s*\d[\d,.]*\s*(?:元|美元|欧元|港元|USD|CNY|RMB)?$/iu.test(value);
+      lines.push(pair ? label + ' ' + value : value || label);
     }
     const items = quoteItems(lines);
     if (items.length) this.quotes.set(snapshot.owner, { route: snapshot.route, at: this.now(), items });
