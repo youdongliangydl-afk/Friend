@@ -275,12 +275,13 @@ export async function connectSession(
   compression?: OpenAIConfig,
   sandboxEnabled?: boolean,
   captureQuota?: (at: number | undefined) => void,
-  earlyAutoCompaction = false,
+  compactionThreshold: Init['compactionThreshold'] = 'auto',
   projectInstructions = true,
   ptcRecovery = false,
   usage?: ProviderUsage,
   injected?: () => InjectedFacts | undefined,
   authorize?: ModelAuthorization,
+  authorizeCompression: ModelAuthorization | undefined = authorize,
 ) {
   const names = tools.map((t) => t.name);
   if (sandboxEnabled) names.push(codemodeName);
@@ -297,7 +298,7 @@ export async function connectSession(
       retry: { enabled: true, maxRetries: 2, baseDelayMs: 800, provider: { maxRetries: 0 } },
       compaction: {
         enabled: true,
-        ...compactionTiming(contextWindow, maxTokens, earlyAutoCompaction),
+        ...compactionTiming(contextWindow, maxTokens, compactionThreshold),
       },
     },
     { projectTrusted: false },
@@ -306,8 +307,8 @@ export async function connectSession(
   // Auto uses the selected chat model; prior cache hits cannot prove this summary can reuse one.
   const factories = [
     ...extensions,
-    ...(authorize ? [companionCompaction] : []),
-    ...(compression ? [compressionExtension(compression, usage, authorize)] : []),
+    ...(authorize || authorizeCompression ? [companionCompaction] : []),
+    ...(compression ? [compressionExtension(compression, usage, authorizeCompression)] : []),
   ];
   if (sandboxEnabled) factories.push(friendCodemodeExtension(ptcRecovery));
   const { session, modelFallbackMessage } = await createAgentSession({

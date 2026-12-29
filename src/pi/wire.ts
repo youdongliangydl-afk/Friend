@@ -1,6 +1,7 @@
 import type { ProjectExecution, ProjectPublication } from '../tools/project-integration';
 import type { InstalledSkill } from '../core/skills';
 import type { McpServerConfig } from '../mcp/types';
+import type { CompactionThreshold } from './compaction-timing';
 import type { OpenAIConfig } from './model-config';
 import type { WebSettings } from '../web/types';
 import type { DataClass } from './companion-contract';
@@ -54,8 +55,9 @@ export type ToWorker =
       /** Optional dedicated academic retrieval tool. Defaults to enabled for existing sessions. */
       academicSearch?: boolean;
       compression?: OpenAIConfig;
-      /** Start auto-compaction around 75% of the context window instead of the default threshold. */
-      earlyAutoCompaction?: boolean;
+      /** Independent Work summaries require a separate grant, never a grant for ordinary Work chat. */
+      compressionGuard?: true;
+      compactionThreshold?: CompactionThreshold;
       web: WebSettings;
       kind: 'chat' | 'assistant' | 'task';
       system?: string;
@@ -107,7 +109,7 @@ export type ToWorker =
       recall?: string;
       revision?: number;
     }
-  | { type: 'model'; id: string; config: OpenAIConfig; earlyAutoCompaction?: boolean }
+  | { type: 'model'; id: string; config: OpenAIConfig; compactionThreshold?: CompactionThreshold }
   | { type: 'quotaResume'; workVoiceRequestId?: string; entryId: string; context?: string; noTerminal?: boolean; revision: number }
   | { type: 'advisorOff' }
   | { type: 'suggestTitle'; text: string }
@@ -127,7 +129,7 @@ export type ToWorker =
 export type FromWorker =
   | ({ type: 'advisor'; userEntryId?: string } & Pick<AdvisorReview, 'status' | 'text'>)
   | { type: 'context'; usage?: View['context']; contextUsage?: View['contextUsage']; metrics?: View['metrics'] }
-  | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; companionModelGuard?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
+  | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; companionModelGuard?: true; compressionGuard?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
   | { type: 'mode'; mode: 'normal'; tools: string[] }
   | { type: 'tools'; tools: string[] }
   | { type: 'message'; message: Message }

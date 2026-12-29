@@ -1110,6 +1110,11 @@ async function act(
         coordinator.assertAssistantCanDisable();
       if (a.type === 'model' && !['listModels', 'testDraft', 'test'].includes(a.op))
         coordinator.manager.mac.freefall.end();
+      if (a.type === 'settings' && a.patch.desktop?.compressionProfileId) {
+        const owner = liveOwner();
+        if (!owner || !companion.allows(host.catalog.get(owner), a.patch.desktop.compressionProfileId, ['chat']))
+          throw Error('请先核对压缩模型的「对话与附件」授权。');
+      }
       const result = await settings.act(a);
       if (a.type === 'resource' && (a.op === 'testMcp' || a.op === 'previewMcp')) return result;
       if (a.type === 'resource') coordinator.pruneAssistantPlugins();
@@ -1140,6 +1145,8 @@ async function act(
         a.type !== 'settings' ||
         a.patch.personalization !== undefined ||
         'compressionProfileId' in desktop ||
+        'compactionThreshold' in desktop ||
+        'earlyAutoCompaction' in desktop ||
         'teamEnabled' in desktop ||
         'childDepth' in desktop ||
         'generativeUI' in desktop;
