@@ -286,7 +286,9 @@ export class PersonalVoiceService {
     s.speechStarted=false;
     s.lastAt=Date.now();s.lastFinal=part;
     s.reviewRevision++;
-    const combined=s.buffer?s.buffer+'，'+part:part;
+    // A standalone final withdrawing this buffer is independent of the
+    // earlier sentence's punctuation, including a spoken question mark.
+    const combined=s.buffer&&!spokenWithdrawal(part,true)?s.buffer+'，'+part:part;
     const withdrawn=spokenWithdrawal(combined);
     if(s.mode!=='ending'&&this.host.takeOver&&(!withdrawn||(!s.buffer&&stopDesktopIntent(part)))){
       // A complete takeover outranks a pending correction or local draft.
