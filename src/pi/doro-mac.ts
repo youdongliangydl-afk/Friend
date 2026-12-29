@@ -1,7 +1,10 @@
 import { isPerceptionRequest, ScreenPerception, type PerceptionModel } from './screen-perception';
-import { desktopPlan } from './freefall-plan';
+import { runMacNote, validateMacNote } from './mac-note';
+import { calculateDesktop, desktopDisplay, verifyDesktopDisplay } from './freefall-calculate';
+import { arithmeticButton } from './freefall-arithmetic';
+import { desktopNotePlan, desktopPlan } from './freefall-plan';
 import { ComputerStopUnknown } from './computer-launch';
-import { FreefallConsent, stopDesktopIntent, explicitDesktopStop, allowedDesktopAction, applicationNameInRequest, namedApplication,
+import { FreefallConsent, stopDesktopIntent, allowedDesktopAction, applicationNameInRequest, namedApplication,
   freefallStatus, freefallRevision, requireFreefall, safeDesktopControl } from './freefall';
 import { randomInt } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -42,6 +45,7 @@ const labels: Record<string, string> = {
   mac_apps: '查找本机应用',
   mac_focus: '选择目标应用',
   mac_input: '操作目标窗口',
+  mac_note: '核对指定笔记及末尾内容',
   mac_screenshot: '查看窗口截图',
   mac_insert: '追加并核对文字',
   mac_press: '操作当前窗口',
@@ -49,10 +53,11 @@ const labels: Record<string, string> = {
 type Stored = Pick<MacState, 'sharedDesktop' | 'policy' | 'paused' | 'lastAction'>;
 type DesktopTarget = { bundleId: string; pid: number; window: string; title?: string };
 export type DesktopRuntime = {
+  taskId?: string;
   model?: PerceptionModel;
   expectedTarget?: DesktopTarget & { display?: string };
-  verified?: (result: DesktopTarget & { value: number }) => void;
-  note?: { action: 'append' | 'check'; text: string; title: string; folder?: string; account?: string };
+  verified?: (result: DesktopTarget & { value: number; subtotal?: number }) => void;
+  note?: { app?: string; action: 'append' | 'check'; text: string; title: string; folder?: string; account?: string };
 };
 type Control = {
   request: string;
@@ -60,6 +65,7 @@ type Control = {
   pid: unknown;
   window: unknown;
   targetId?: string;
+  calculator?: Record<string, unknown>;
   frontmost?: boolean;
   foregroundIdentity?: boolean;
   bounds?: { width: number; height: number };
@@ -104,6 +110,9 @@ export class DoroMac {
   readonly freefall: FreefallConsent;
   readonly perception: ScreenPerception;
   private personalEpoch = 0;
+  private screenEpoch = 0;
+  private computing?: AbortSignal;
+  private digit?: { consent: AbortSignal; expected?: number; verified?: boolean };
   private privacy?: (owner: string) => boolean;
   private busy?: AbortController;
   private foreground?: ForegroundTarget & { marker: number };
@@ -253,7 +262,7 @@ export class DoroMac {
   takeOverFreefall(owner: string, text: string) {
     if (!this.allowed(owner) || !stopDesktopIntent(text)) return false;
     const reading = this.perception.stop(owner);
-    return this.freefall.takeOver(owner, explicitDesktopStop(text)) || reading;
+    return this.freefall.takeOver(owner, true) || reading;
   }
   activity(owner: string) {
     return this.perception.activity(owner) ?? this.freefall.activity(owner);
@@ -281,7 +290,7 @@ export class DoroMac {
     const generation = this.freefall.signal(request);
     if (this.freefall.owns(request) && (!generation || !this.freefall.active(request)))
       throw Error('电脑操作已停止，请重新核对目标。');
-    if (generation) params[1] = { ...params[1], ...this.sensitive(owner) };
+    if (generation && params[0] !== 'status') params[1] = { ...params[1], ...this.sensitive(owner) };
     const reply = await this.ax(...params);
     // Only native return values are trusted. No UI text, model-produced parameter,
     // web content, or thrown error message can synthesize a private handoff.
@@ -475,6 +484,7 @@ export class DoroMac {
     this.releaseDevices(request, issue);
   }
   private releaseDevices(request: string, issue?: ForegroundIssue) {
+    if (this.digit?.consent.aborted) this.digit = undefined;
     if (this.waiting?.request === request) this.clearWaiting(issue);
     if (this.foreground?.request === request) {
       this.endForeground(issue);
@@ -638,7 +648,13 @@ export class DoroMac {
       this.cancelBrief();
     } else if (a.action === 'save' || a.action === 'halt') {
       const next = a.action === 'save' ? patchMacPolicy(state.policy, a.patch) : state.policy;
-      this.cancel();
+      // Screen-only changes invalidate both in-flight pixels and the next
+      // model dispatch, without revoking an unrelated AX-only task.
+      if (a.action === 'save' && Object.hasOwn(a.patch ?? {}, 'screenPerception') &&
+          Object.keys(a.patch ?? {}).length === 1) {
+        this.screenEpoch++;
+        this.perception.stop(owner);
+      } else this.cancel();
       if (a.action === 'halt') {
         this.pollAt = 0;
         this.revision++;
@@ -767,23 +783,26 @@ export class DoroMac {
   async personal(
     owner: string, request: string, text: string, voice: boolean, name: string, args: Record<string, unknown>,
     signal: AbortSignal, valid: () => boolean, binding: { matterId?: string; taskId?: string }, entryId: string,
-    runtime: DesktopRuntime = {},
+    runtime: DesktopRuntime = {}, computation?: AbortSignal,
   ): Promise<unknown> {
     if (!entryId || this.freefall.pending(request) || this.freefall.stopped(request)) throw Error('本轮电脑操作已停止，请先核实结果，不要重复。');
     signal.throwIfAborted();
     rejectGrants(args);
     const state = this.get(owner);
     const allowSensitive = state.policy.allowSensitive === true;
-    try { allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true); }
+    const reading = isPerceptionRequest(text, name, args);
+    try { allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true, reading); }
     catch (error) {
       if (valid() && this.allowed(owner)) this.freefall.invalidate(owner);
       throw error;
     }
     const epoch = this.revision;
     const personalEpoch = this.personalEpoch;
+    const screenEpoch = this.screenEpoch;
     const identity = this.identity?.(owner);
     const current = () => epoch === this.revision && personalEpoch === this.personalEpoch && valid() &&
       this.allowed(owner) && this.identity?.(owner) === identity && !this.freefall.stopped(request);
+    if (this.computing !== computation || computation?.aborted) throw Error('正在核对运算结果，禁止并发重复输入。');
     if (!current() || state.paused) throw Error('电脑操作未授权或已暂停，请本人检查设置。');
     const enabled = state.policy.foreground && state.policy.control === 'interact';
     const shortcut = typeof args.app === 'string' && Object.hasOwn(appIds, args.app) ? appIds[args.app as keyof typeof appIds] : undefined;
@@ -792,20 +811,24 @@ export class DoroMac {
       if (this.freefall.owns(request)) throw Error('仅可继续核对已确认的应用，请勿切换目标。');
       if (typeof args.query !== 'string' || !args.query.trim() || !text.toLowerCase().includes(args.query.toLowerCase()))
         throw Error('仅可查找本轮明确点名的应用，请使用原文中的名称。');
-      const listed = state.policy.screenPerception
-        ? await this.ax('apps', checkMacAction(state.policy, false, name, args, 'personalPerception'), signal)
-        : await this.call(owner, request, name, args, signal, current, false, binding) as { apps?: unknown };
-      if (!current() || signal.aborted) throw Error('查找已停止。');
-      return { apps: Array.isArray(listed.apps) ? listed.apps.filter(item =>
-        namedApplication(text, String(item.bundleId), String(item.name))) : [] };
+      const metadataOnly = reading && state.policy.control === 'off';
+      if (metadataOnly && (Object.keys(args).length !== 1 || args.query.length > 100 || /[\p{Cc}]/u.test(args.query)))
+        throw Error('请指定一个已打开的应用。');
+      const listed = metadataOnly ? await this.ax('apps', { query: args.query }, signal) :
+        await this.call(owner, request, name, args, signal, current, false, binding) as { apps?: unknown };
+      if (!current() || signal.aborted || (metadataOnly && screenEpoch !== this.screenEpoch)) throw Error('查找已停止。');
+      const matches = Array.isArray(listed.apps) ? listed.apps.filter(item =>
+        namedApplication(text, String(item.bundleId), String(item.name))) : [];
+      return { apps: metadataOnly ? matches.filter(item => item.running)
+        .map(({ name, bundleId }) => ({ name, bundleId })) : matches };
     }
+    if (runtime.note && name !== 'mac_note') throw Error('请只核对本人指定的笔记，不读取或操作其他内容。');
     let existing = this.freefall.view(owner);
     const bundle = shortcut ?? args.bundleId ?? existing?.bundle;
     // Seeing the screen never implies permission to focus, launch or type.
     // Keep legacy, explicitly enabled current-window control reads unchanged.
     if (name === 'mac_screenshot' || (name === 'mac_inspect' && !existing &&
-        (voice || state.policy.screenPerception || state.policy.control === 'off' || enabled) &&
-        isPerceptionRequest(text, name, args))) {
+        (runtime.model || state.policy.screenPerception || state.policy.control === 'off') && reading)) {
       if (this.busy || this.waiting || (this.foreground && this.foreground.request !== request) ||
           (this.lease && this.lease.request !== request && this.lease.valid() && this.now() - this.lease.at < 45000))
         throw Error('另一项电脑操作仍在核对目标，请稍后再看。');
@@ -823,12 +846,13 @@ export class DoroMac {
             !namedApplication(text, bundle, matches[0].name)) throw Error('未核实本轮点名的应用，请本人确认。');
       }
       return this.perception.read({ owner, request, text, voice, entryId, name, args, signal,
-        valid: current, model: runtime.model, policy: () => this.policy(owner),
+        valid: () => current() && this.screenEpoch === screenEpoch, model: runtime.model, policy: () => this.policy(owner),
         bundleId: typeof bundle === 'string' ? bundle : undefined,
         snapshot: existing && pinned ? { ...pinned, bundleId: existing.bundle, app: existing.app, bounds: this.target?.bounds } : undefined,
         notifyPrivate: () => { this.privacy?.(owner); },
         native: (action, input, stop) => {
-          if (!current()) throw Error('本次感知已停止。');
+          if (!current() || this.screenEpoch !== screenEpoch) throw Error('本次感知已停止。');
+          if (action === 'status') return this.ax(action, {}, stop);
           return this.controlNative(owner, request, action, { ...input, ...this.sensitive(owner) }, stop);
         },
       });
@@ -842,17 +866,41 @@ export class DoroMac {
 
     if (this.foregroundActivity(owner, request)?.state === 'blocked' && !this.freefall.view(owner)?.rechecked)
       throw Error('上次投递结果待核对，已停止本次操作。请勿重放。');
+    const currentDocument = runtime.note?.title === '' && !!runtime.note.app && name === 'mac_note';
+    if (currentDocument && (args.title !== '' || bundle === 'com.apple.Notes'))
+      throw Error('请核对当前唯一文稿，不可猜测标题。');
+    const requestNote = (title?: string) => {
+      const note = validateMacNote(title ? { ...args, title } : args);
+      // A title or payload quoted by the model is not permission to write.
+      // An unresolved Notes path is always a read-only lookup, even if the
+      // model requested append. A previous uncertain append is check-only.
+      const trusted = runtime.note;
+      if (trusted) {
+        if (trusted.text !== note.text || (!currentDocument && trusted.title !== note.title) || trusted.account !== note.account ||
+            trusted.folder !== note.folder || (trusted.action === 'check' && args.action !== 'check') ||
+            (note.action === 'append' && trusted.action !== 'append')) throw Error('笔记路径、原文或核对方式已变化，请本人重新核对。');
+      } else if (![note.account, note.folder, note.title, note.text].every(value => !value || text.includes(value)) ||
+          (note.action === 'append' && !/追加|记到|记入|记在|写到|写入|接在|补到/u.test(text))) {
+        throw Error('仅可核对本人指定的笔记与完整文字。');
+      }
+      return note;
+    };
+    let note = name === 'mac_note' && !currentDocument ? requestNote() : undefined;
     if (existing?.requestId === request && existing.bundle !== bundle) {
-      this.freefall.fail(request, '目标应用已变化，已停止操作。');
-      throw Error('本次许可仅限已核对的应用，不能切换目标。');
+      if (this.foreground?.request === request) this.endForeground();
+      if (!['mac_note', 'mac_inspect', 'mac_focus'].includes(name) || !this.freefall.switchTarget(request)) {
+        this.freefall.fail(request, '目标应用已变化，已停止操作。');
+        throw Error('原目标尚未核实，不可转到其他应用。');
+      }
+      existing = undefined;
     }
-    if (typeof bundle !== 'string' || (!existing && !['mac_inspect','mac_focus'].includes(name)))
+    if (typeof bundle !== 'string' || (!existing && !['mac_inspect','mac_focus','mac_note'].includes(name)))
       throw Error('请先按本轮点名的应用使用 mac_inspect 和准确 bundleId 核对目标。');
     if (!existing && !shortcut && name === 'mac_inspect' && !args.bundleId)
       throw Error('需要先确认本次目标应用。');
     checkMacAction(state.policy, false, 'mac_focus', { bundleId: bundle });
     let app = existing?.app;
-    let target: { pid: number; window: string; title?: string } | undefined;
+    let target: { pid: number; window: string; title?: string; id?: string } | undefined;
     if (!existing) {
       try {
         const status = await this.ax('status', {}, signal);
@@ -865,10 +913,12 @@ export class DoroMac {
         if (matches.length !== 1 || typeof matches[0].name !== 'string' || !namedApplication(text, bundle, matches[0].name))
           throw Error('应用与本轮点名目标不一致，或目标不唯一，请本人确认。');
         app = matches[0].name as string;
+        if (runtime.note?.app && !namedApplication(runtime.note.app, bundle, app))
+          throw Error('该应用与原笔记目标不一致，请本人核对。');
         if (matches[0].running) {
           const pid = matches[0].pid;
           if (!Number.isSafeInteger(pid) || pid <= 0 || !current()) throw Error('当前应用已变化。');
-          const preview = await this.ax('freefallTarget', { pid, bundleId: bundle, ...this.sensitive(owner) }, signal);
+          const preview = await this.ax('freefallTarget', { pid, bundleId: bundle, ...(currentDocument && { requireUnique: true }), ...this.sensitive(owner) }, signal);
           if (this.privateSignal(preview) && current()) {
             this.freefall.preflightPrivacy(owner, request, entryId, app, bundle, voice);
             throw Error('原窗口有受保护的内容，请本人在原应用中处理。');
@@ -876,9 +926,18 @@ export class DoroMac {
           if (preview.pid !== pid || preview.bundleId !== bundle || typeof preview.window !== 'string' || !preview.window)
             throw Error('无法确认应用和窗口，未读取控件。');
           target = { pid, window: preview.window, title: typeof preview.title === 'string' ? preview.title.slice(0, 120) : undefined };
+          if (currentDocument) {
+            if (preview.frontmost !== true || !target.title) throw Error('请本人指定唯一的当前文稿。');
+            note = requestNote(target.title);
+          }
         } else if (name !== 'mac_focus' || !/启动|打开|运行|launch|open/iu.test(text)) {
           throw Error('目标应用未运行。请先打开目标窗口，或明确要求启动该应用。');
         }
+        if (note && target) target.id = JSON.stringify([note.account, note.folder, note.title]);
+        const expected = runtime.expectedTarget;
+        if (expected && (expected.bundleId !== bundle || !target || target.pid !== expected.pid ||
+            target.window !== expected.window || target.title !== expected.title))
+          throw Error('上次核准的目标窗口已变化。没有向其他窗口输入，请本人核对。');
         if (current()) this.freefall.observe(owner, bundle, target);
       } catch (error) {
         if (current()) this.freefall.forget(owner);
@@ -886,12 +945,51 @@ export class DoroMac {
       }
     }
     if (!current() || !app) throw Error('授权已变化，操作已停止。');
-    const plan = desktopPlan(text, applicationNameInRequest(text, bundle, app) ?? app, target?.title ?? existing?.title);
-    const consent = await this.freefall.authorize(owner, request, bundle, app, signal, current, target, { plan, entryId, voice, allowSensitive });
+    if (name === 'mac_note' && !note) throw Error('未核实原笔记。');
+    if (note) args = note;
+    const plan = note ? desktopNotePlan(note) :
+      desktopPlan(text, applicationNameInRequest(text, bundle, app) ?? app,
+        target?.title ?? existing?.title, runtime.expectedTarget?.display);
+    const calculator = bundle === appIds.Calculator;
+    if (plan.calculation && !computation && ['mac_input', 'mac_press'].includes(name))
+      throw Error('请用 mac_calculate 按已核准算式逐步核对，禁止直接输入。');
+    const consent = await this.freefall.authorize(owner, request, bundle, app, signal, current, target, {
+      plan, entryId, voice, allowSensitive, calculator, taskId: runtime.taskId ?? binding.taskId,
+      taskLabel: plan.calculation ? '计算器运算与核对' : note ? '核对指定笔记' : app + ' · ' + plan.steps[0].action,
+      scopeLabel: note ? [note.account, note.folder, note.title].filter(Boolean).join(' → ') :
+        plan.calculation ? '原窗口 · 运算按键和读数' : '仅限已确认的窗口与动作',
+      modelLabel: runtime.model?.label, perception: 'controls', oneShot: !!note,
+    });
     if (!existing) consent.addEventListener('abort', () => this.releaseDevices(request, 'stopped'), { once: true });
     const combined = AbortSignal.any([signal, consent]);
+    const live = () => current() && this.freefall.signal(request) === consent;
     try {
-      if (name === 'mac_input' || name === 'mac_press' || name === 'mac_insert' || name === 'mac_screenshot')
+      if (name === 'mac_calculate') {
+        const snapshot = this.target?.request === request ? this.target.calculator : undefined;
+        const pinned = this.freefall.window(request);
+        if (computation || this.computing || !plan.calculation || !snapshot || !pinned || this.busy)
+          throw Error('请先核对原计算窗口及读数。');
+        this.computing = consent;
+        try {
+          const output = await calculateDesktop(text, args, snapshot, async (step, input) => {
+            combined.throwIfAborted();
+            if (!live()) throw Error('运算已停止。');
+            const reply = await this.personal(owner, request, text, voice, step, input, signal,
+              valid, binding, entryId, runtime, consent) as Record<string, unknown>;
+            combined.throwIfAborted();
+            return reply;
+          }, runtime.expectedTarget?.display);
+          if (!live() || combined.aborted || !output.verified || output.pid !== pinned.pid ||
+              output.window !== pinned.window || output.bundleId !== bundle || output.value !== plan.calculation.expected)
+            throw Error('没有核实原窗口计算结果，请本人查看，禁止重放。');
+          runtime.verified?.({ bundleId: bundle, ...pinned, value: output.value,
+            ...('subtotal' in output && typeof output.subtotal === 'number' && { subtotal: output.subtotal }) });
+          return output;
+        } finally {
+          if (this.computing === consent) this.computing = undefined;
+        }
+      }
+      if (name === 'mac_input' || name === 'mac_press' || name === 'mac_insert')
         this.freefall.bind(request, bundle, args.pid, args.window);
       let label: string | undefined;
       if (name === 'mac_input' && ['click', 'doubleClick', 'rightClick'].includes(String(args.action))) {
@@ -910,12 +1008,11 @@ export class DoroMac {
       }
       if (name === 'mac_inspect' && !this.selection && !args.app && !args.bundleId) args = { ...args, bundleId: bundle };
       const sending = (name === 'mac_input' && !!this.foreground && args.action !== 'bringToFront') ||
-        name === 'mac_insert' || name === 'mac_screenshot';
+        name === 'mac_insert' || note?.action === 'append';
       this.freefall.begin(request, consent, name, args, label, this.target?.bounds?.height, sending);
       // The grant may have waited for a human. Recheck actual system access
       // before dispatch, including between actions of the same task. Never
       // request new permissions from this path.
-      const live = () => current() && this.freefall.signal(request) === consent;
       if (!this.freefall.view(owner)?.reused || existing) {
         const status = await this.ax('status', {}, combined);
         combined.throwIfAborted();
@@ -924,16 +1021,41 @@ export class DoroMac {
           this.freefall.protect(request, consent, true);
         requireFreefall(status);
       }
+      // A successful post alone cannot verify a single digit. Keep the
+      // expected result until the next observation of this same window.
+      const key = label && calculator && !computation && args.action === 'click' ? arithmeticButton(label) : undefined;
+      const before = this.target?.calculator;
+      if (sending && key && /^\d$/u.test(key) && before) {
+        const previous = desktopDisplay(before);
+        const expected = previous !== undefined && Number.isSafeInteger(previous) && previous >= 0
+          ? Number(String(previous) + key) : undefined;
+        this.digit = { consent, expected };
+      }
       const result = await this.call(owner, request, name, args, combined, live, false, binding) as Record<string, unknown>;
       combined.throwIfAborted();
-      this.freefall.completed(request, consent, name, result.pid);
+      this.freefall.completed(request, consent, name, result.pid, result.verified === true);
       if (name === 'mac_inspect') {
         if (result.bundleId !== bundle || result.foregroundIdentity !== true) throw Error('窗口身份无法核实，已停止。');
         this.freefall.bind(request, bundle, result.pid, result.window, result.title);
         const { windows: _otherWindows, ...selected } = result;
-        return { ...selected, freefall: 'native', inputMode: this.foreground ? 'foreground' : 'needsForeground' };
+        const view = { ...selected, freefall: 'native', inputMode: this.foreground ? 'foreground' : 'needsForeground' };
+        if (this.target && (calculator || plan.calculation)) {
+          this.target.calculator = { ...view, app };
+          const digit = this.digit?.consent === consent ? this.digit : undefined;
+          if (!computation && digit && !digit.verified && digit.expected !== undefined) {
+            verifyDesktopDisplay(selected, String(digit.expected));
+            const pinned = this.freefall.window(request);
+            if (!pinned || !live()) throw Error('本次核对已停止。');
+            digit.verified = true;
+            runtime.verified?.({ bundleId: bundle, ...pinned, value: digit.expected });
+            return { ...view, verified: true, value: digit.expected };
+          }
+          if (!computation && !digit && runtime.expectedTarget?.display !== undefined)
+            verifyDesktopDisplay(selected, runtime.expectedTarget.display);
+        }
+        return view;
       }
-      return result;
+      return note ? { ...result, noteTitle: note.title } : result;
     } catch (error) {
       if (error instanceof ComputerStopUnknown) this.freefall.drained(request, error.message);
       if (this.freefall.pending(request)) {
@@ -996,9 +1118,10 @@ export class DoroMac {
       throw Error('不支持此应用。');
     if (name === 'mac_input' && (state.paused || state.policy.control !== 'interact'))
       throw Error(state.paused ? '当前已暂停' : '操作不被允许');
-    const checked =
-      name === 'mac_input'
-        ? args
+    const checked: Record<string, unknown> =
+      name === 'mac_input' ? args :
+      name === 'mac_note' && !delegated && canUseForeground && !state.paused && this.freefall.active(request)
+        ? validateMacNote(args)
         : checkMacAction(state.policy, state.paused, name, name === 'mac_inspect' ? rest : args);
     const waiting = this.waiting;
     if (waiting?.request === request && waiting.owner === owner && !delegated) {
@@ -1138,6 +1261,35 @@ export class DoroMac {
             }
           }
         }
+      } else if (name === 'mac_note') {
+        const pinned = this.freefall.window(request);
+        const grant = this.freefall.view(owner);
+        if (!pinned || !grant || grant.bundle !== checked.bundleId || grant.requestId !== request ||
+            !canUseForeground || this.waiting || this.foreground || delegated)
+          throw Error('未核实本次笔记和窗口，没有追加。');
+        const target = { pid: pinned.pid, window: pinned.window, bundleId: grant.bundle };
+        receipt = await runMacNote({
+          owner, request, args: checked, writes: this.writes, guard, signal: actionSignal, target,
+          native: async (action, input) => {
+            guard();
+            if (action === 'noteAppend' && (!this.foreground || this.foreground.request !== request ||
+                this.foreground.marker !== input.marker)) throw Error('本次操作已停止，禁止重复追加。');
+            const reply = await this.controlNative(owner, request, action, input, actionSignal);
+            if (reply.interrupted && this.foreground?.request === request) this.yieldToUser();
+            guard();
+            return reply;
+          },
+          prepare: async () => {
+            guard();
+            await this.prepareForeground({ owner, request, valid, ...target, ...binding }, actionSignal);
+            guard();
+            const session = this.foreground;
+            if (!session || session.request !== request || session.pid !== target.pid || session.window !== target.window)
+              throw Error('核对笔记时前台窗口已变化。');
+            return { marker: session.marker, freefall: freefallRevision };
+          },
+        });
+        this.endForeground();
       } else if (name === 'mac_cross_read') {
         this.endForeground();
         this.windows.clear();
