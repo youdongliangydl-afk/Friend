@@ -166,7 +166,7 @@ export function ComposerCommands({
   onSelect,
   skillQuery,
   onSkillQuery,
-  runOptions,
+  usage,
   hasRecent,
 }: {
   commands: ComposerCommand[];
@@ -175,7 +175,7 @@ export function ComposerCommands({
   onSelect: (command: ComposerCommand) => void;
   skillQuery?: string;
   onSkillQuery?: (query: string) => void;
-  runOptions?: ReactNode;
+  usage?: ReactNode;
   hasRecent?: boolean;
 }) {
   const active = useRef<HTMLButtonElement>(null);
@@ -204,7 +204,7 @@ export function ComposerCommands({
         )}
       </span>
       {!slash && command.checked ? <Icon name="check" size={14} /> :
-        <small>{command.group === '技能' ? '技能' : '/' + command.key}</small>}
+        <small aria-hidden="true">{command.group === '技能' ? '技能' : '/' + command.key}</small>}
     </button>
   );
   if (slash) return (
@@ -228,7 +228,6 @@ export function ComposerCommands({
         <span>工作方式</span>
         {ways.map(row)}
       </div>}
-      {runOptions}
       {!!list.length && <>
         <div className="pi-picker-title">命令与技能</div>
         {list.some(c => c.group === '技能') && (
@@ -239,6 +238,7 @@ export function ComposerCommands({
         {filtered.map(row)}
         {!filtered.length && <span className="pi-picker-empty">没有匹配项，换个关键词试试</span>}
       </>}
+      {usage}
     </MenuFrame>
   );
 }

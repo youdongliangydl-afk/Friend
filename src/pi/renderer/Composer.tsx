@@ -267,6 +267,7 @@ export function Composer({
   const busy = isBusy(view) || view.reloadingInstructions === true;
   const review = workCall?.review;
   const editor = useExpandedDraft(textarea, !!review || !!answering);
+  const [wrapped, setWrapped] = useState(false);
   const hasContent = review ? !!review.text.trim() : !!rawDraft.trim() || attachments.length > 0;
   const voiceAvailable = workCall && !workCall.call && !workCall.consent && !queueEditing && !processing && !submitting;
   const availableGroups = useMemo(() => unavailableMatterIds?.length
@@ -898,7 +899,9 @@ export function Composer({
     const previous = wrapper.style.minHeight;
     wrapper.style.minHeight = wrapper.getBoundingClientRect().height + 'px';
     el.style.height = '0px';
-    el.style.height = Math.min(176, Math.max(53, el.scrollHeight)) + 'px';
+    const measured = el.scrollHeight;
+    setWrapped(measured > 2.5 * parseFloat(getComputedStyle(el).lineHeight));
+    el.style.height = Math.min(176, Math.max(53, measured)) + 'px';
     wrapper.style.minHeight = previous;
   }, [draft, session.kind, preview, answering, editor.expanded]);
   useEffect(() => {
@@ -1426,9 +1429,6 @@ export function Composer({
       if (item) saveQueueEdit(item);
     }
   }
-  const runOptions = busy && hasContent && !review && (
-    <button type="button" className="pi-run-stop" onClick={stopCurrent}>停止当前执行，保留草稿</button>
-  );
   const modelControl = <ModelPicker
               key={'model-' + session.id}
               label="会话模型"
@@ -1887,7 +1887,8 @@ export function Composer({
         }}
         onDrop={dropped}
       >
-        {!review && <DraftSizeControl draft={draft} editor={editor} />}
+        {!review && (editor.expanded || (draft.trim() && (wrapped || draft.length > 120 || /\n.*\n/.test(draft)))) &&
+          <DraftSizeControl draft={draft} editor={editor} />}
         {editor.expanded && error && <div className="pi-compose-error" role="alert">
           {error}<button onClick={() => setError('')} aria-label="关闭错误">×</button>
         </div>}
@@ -2242,7 +2243,7 @@ export function Composer({
               {picker === 'files' && (
                 <ComposerCommands
                   commands={commands}
-                  runOptions={runOptions}
+                  usage={usageRow && prefs.showUsage && <WorkUsage view={view} />}
                   onSelect={(command) => selectCommand(command, false)}
                   skillQuery={skillQuery}
                   onSkillQuery={setSkillQuery}
@@ -2436,7 +2437,6 @@ export function Composer({
           : (!personalMain && !usageRow) || session.status !== 'idle' || session.quota ? (
             <SessionStatus view={view} />
           ) : null}
-        {usageRow && prefs.showUsage && <WorkUsage key={JSON.stringify([session.id,session.workspace])} view={view} />}
         {!personalMain && !usageRow && (
           <>
             <MetricsInline view={view} showUsage={prefs.showUsage} showContext={false} />
