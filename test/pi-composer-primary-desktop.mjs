@@ -35,6 +35,11 @@ try {
   await field.waitFor();
   assert.equal(await button('截图').count(), 0);
   assert.equal(await button('展开编辑').count(), 0);
+  await button('添加附件与工作模式').click();
+  await page.getByText(/^会话权限 · /).first().click();
+  await button('逐项审批').waitFor();
+  await page.keyboard.press('Escape');
+  proof.checks.push('会话权限从加号进入，原有审批选项可用');
   await field.fill('/plan');
   await page.locator('.pi-slash-menu [aria-selected=true]').waitFor();
   await field.press('Enter');
@@ -154,6 +159,12 @@ try {
   await shot('05-personal-menu');
   assert.equal(await button('截图').count(), 0);
   proof.checks.push('Personal 加号含长期目标和本次资料，无截图入口');
+  await button('长期目标').click();
+  await page.getByLabel('长期目标和时间').waitFor();
+  await shot('06-goal');
+  assert.equal(await page.getByText(/查看任务进展|安排周期任务|做个小工具/).count(), 0);
+  assert.equal(await page.locator('.pi-manager-chat .pi-chat-empty').count(), 0);
+  proof.checks.push('打开长期目标不重复挂载旧版助理首页或三个历史快捷操作');
   assert.equal(identity().sourceSha256, proof.source, '构建在检查期间已更新');
   assert.deepEqual(proof.errors, []);
   proof.passed = true;

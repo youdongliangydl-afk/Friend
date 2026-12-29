@@ -93,6 +93,6 @@ test('failed automatic restoration points to connection testing and editing with
   assert.doesNotMatch(views.library, /历史连接测试成功|aria-label="测试连接"[^>]*disabled/);
   assert.match(views.library, /<button data-model-origin="edit-saved">编辑<\/button>/);
   assert.match(views.picker, /type="range"[^>]*disabled/);
-  assert.match(views.picker, />模型设置<\/button>/);
+  assert.match(views.picker, /<button[^>]*class="pmp-action"[^>]*>(?:(?!<\/button>)[\s\S])*模型设置\s*(?:<svg[^>]*>.*?<\/svg>)?\s*<\/button>/);
   assert.match(views.assistant, /stored-model/);
 });

@@ -69,7 +69,7 @@ test('ordinary Work preserves its execution trace and normal formatting', () => 
   assert.match(html, /is-formatted/);
 });
 
-test('running U01 uses exactly one action for blanks, text, attachments and combined sends in both modes', () => {
+test('running U01 always permits stopping and only offers send with text or attachments', () => {
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'document');
   // useSuggestions reads document.hidden during its initial render.
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { hidden: true } });
@@ -86,7 +86,8 @@ test('running U01 uses exactly one action for blanks, text, attachments and comb
           setDraft: noop, setAttachments: noop, onSettings: noop, onQuoteChange: noop,
           focusVersion: 0, onSend: async () => {},
         }));
-        assert.equal(html.match(/class="pi-(?:send|stop)-button"/g)?.length, 1);
+        assert.equal(html.match(/class="pi-stop-button"/g)?.length, 1);
+        assert.equal(html.match(/class="pi-send-button"/g)?.length ?? 0, action === 'send' ? 1 : 0);
         assert.ok(html.includes('class="pi-' + action + '-button"'));
         assert.doesNotMatch(html, /class="pi-(?:send|stop)-button"[^>]*disabled|<textarea[^>]*disabled/);
         assert.match(html, /正在写的事项/);

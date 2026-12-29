@@ -2398,7 +2398,7 @@ export function Conversation({
             if (e.target instanceof HTMLImageElement) syncPosition(e.currentTarget, 'layout');
           }}
         >
-          {empty && !sideChat ? (
+          {empty && !sideChat && !personalMainChat ? (
             <div className="pi-empty pi-chat-empty">
               {view.session.kind === 'assistant' ? (
                 <DoroWelcome

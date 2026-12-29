@@ -161,7 +161,7 @@ test('tickets cannot cross a process lifetime or produce a false success after r
   assert.equal(failed.pausedByOwner, undefined);
 });
 
-test('U01 keeps one primary action and never guesses another matter when an explicit reference is stale', async t => {
+test('U01 preserves stop while running and never guesses a matter when a reference is stale', async t => {
   const { owner, task, project } = await setup(t);
   const groups = personalMatterGroups(groupTasksByMatter(project().tasks));
   const subject = groups[0];
@@ -186,7 +186,11 @@ test('U01 keeps one primary action and never guesses another matter when an expl
       unavailableMatterIds: unavailable ? [task.matterId] : undefined,
       focusVersion: 0, setDraft: noop, setAttachments: noop, onSettings: noop, onQuoteChange: noop, onSend: async () => {},
     }));
-    assert.equal(html.match(/class="pi-(?:send|stop)-button"/g)?.length, 1);
+    const filled = !!draft.trim() || paths.length > 0;
+    const pausable = status === 'idle' && !filled && !unavailable && (!reference || reference === subject.key);
+    const stop = status === 'running' || pausable;
+    assert.equal(html.match(/class="pi-stop-button"/g)?.length ?? 0, Number(stop));
+    assert.equal(html.match(/class="pi-send-button"/g)?.length ?? 0, Number(!stop || filled));
     return html;
   }
   for (const ref of [undefined, subject.key]) {
