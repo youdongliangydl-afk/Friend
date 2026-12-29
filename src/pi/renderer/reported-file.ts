@@ -1,4 +1,5 @@
 import type { Task, View } from '../shared';
+import { isAppliedFileChange } from './workbench-diff-model';
 
 interface Destination {
   sessionId: string;
@@ -18,10 +19,13 @@ export function reportedFile(
   if (index < 0) return;
   const origin = messages[index];
   if (session.kind !== 'assistant') {
+    // An old receipt can open its own frozen snapshot, but neither an answer
+    // nor a path lookup may rebind a line reference across workspace moves.
+    if (origin?.priorWorkspace && origin.role !== 'tool') return;
     const version =
       origin?.role === 'tool'
         ? messageId
-        : messages.slice(0, index).findLast((m) => m.file === path && m.applied && !m.error)?.id;
+        : messages.slice(0, index).findLast((m) => m.file === path && isAppliedFileChange(m))?.id;
     return { sessionId: session.id, path, version };
   }
   // Only actual manager tool receipts can disambiguate same-named deliveries across projects.

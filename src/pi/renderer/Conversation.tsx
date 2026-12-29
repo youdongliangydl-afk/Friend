@@ -1236,6 +1236,12 @@ function ChatMessage({
   }
   function requestQuote() {
     const excerpt = selection?.text ?? messageSelection(body.current)?.text;
+    const range = document.getSelection();
+    if (!excerpt && range?.rangeCount && !range.isCollapsed && body.current &&
+        range.getRangeAt(0).intersectsNode(body.current)) {
+      setQuoteError('请在同一条消息中选择一段正文。');
+      return;
+    }
     const text = excerpt ?? message.text;
     // A delivery may combine several public fragments. Only a verifiable excerpt
     // can be quoted. Never replace a failed selection with the entire message.
