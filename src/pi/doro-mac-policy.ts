@@ -3,11 +3,16 @@ export type MacPolicy = {
   mail: 'off' | 'read' | 'draft';
   visual: boolean;
   foreground?: boolean;
+  /** Personal only. The legacy window capture setting never grants this. */
+  screenPerception?: boolean;
+  /** May continue in a classified scene within an already authorized task. */
+  allowSensitive?: boolean;
 };
 
 export const LEGACY_MAC_POLICY_KEYS = ['calendar', 'watchCalendar'] as const;
 const REQUIRED_KEYS = ['control', 'mail', 'visual'] as const;
-const POLICY_KEYS = [...REQUIRED_KEYS, 'foreground'] as const;
+const OPTIONAL_FLAGS = ['foreground', 'screenPerception', 'allowSensitive'] as const;
+const POLICY_KEYS = [...REQUIRED_KEYS, ...OPTIONAL_FLAGS] as const;
 const STORED_POLICY_KEYS = [...POLICY_KEYS, ...LEGACY_MAC_POLICY_KEYS] as const;
 const CONTROL_VALUES: readonly string[] = ['off', 'read', 'interact'];
 const MAIL_VALUES: readonly string[] = ['off', 'read', 'draft'];
@@ -41,16 +46,20 @@ function readPolicyFields(source: Record<string, unknown>): MacPolicy {
     if (!hasOwn(source, key)) throw new Error('策略无效');
   }
   const { control, mail, visual } = source;
-  if (hasOwn(source, 'foreground') && typeof source.foreground !== 'boolean') throw Error('策略无效');
   if (typeof visual !== 'boolean') throw Error('策略无效');
   if (typeof control !== 'string' || !CONTROL_VALUES.includes(control)) throw new Error('策略无效');
   if (typeof mail !== 'string' || !MAIL_VALUES.includes(mail)) throw new Error('策略无效');
-  return {
+  const policy: MacPolicy = {
     control: control as MacPolicy['control'],
     mail: mail as MacPolicy['mail'],
     visual,
-    ...(control === 'interact' && hasOwn(source, 'foreground') && source.foreground === true && { foreground: true }),
   };
+  for (const key of OPTIONAL_FLAGS) {
+    if (!hasOwn(source, key)) continue;
+    if (typeof source[key] !== 'boolean') throw Error('策略无效');
+    if (source[key] && (key !== 'foreground' || control === 'interact')) policy[key] = true;
+  }
+  return policy;
 }
 
 // 旧数据可能仍带有已移除的日历授权键。读取时丢弃旧键并保留其他选择；
@@ -80,10 +89,12 @@ export function patchMacPolicy(previous: MacPolicy, patch: unknown): MacPolicy {
         next.mail = value as MacPolicy['mail'];
         break;
       case 'foreground':
+      case 'screenPerception':
+      case 'allowSensitive':
         if (typeof value !== 'boolean') throw new Error('策略无效');
-        if (value && next.control !== 'interact') throw Error('请先开启本机操作。');
-        if (value) next.foreground = true;
-        else delete next.foreground;
+        if (key === 'foreground' && value && next.control !== 'interact') throw Error('请先开启本机操作。');
+        if (value) next[key] = true;
+        else delete next[key];
         break;
       case 'visual':
         if (typeof value !== 'boolean') throw new Error('策略无效');

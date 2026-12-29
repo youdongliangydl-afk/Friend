@@ -39,6 +39,8 @@ export interface FreefallSession {
   app: string;
   title?: string;
   actions: string[];
+  expiresAt?: number;
+  taskLabel?: string;
 }
 export interface FreefallActivity {
   similarAction?: string;
@@ -53,6 +55,12 @@ export interface FreefallActivity {
   entryId?: string;
   action?: string;
   input?: string;
+  taskLabel?: string;
+  scopeLabel?: string;
+  modelLabel?: string;
+  perception?: 'controls' | 'region' | 'window' | 'screen';
+  perceptionOnly?: true;
+  allowSensitive?: boolean;
   expiresAt?: number;
   voice?: boolean;
   rechecked?: boolean;
@@ -79,6 +87,12 @@ export interface MacState {
   foregroundActivity?: MacForegroundActivity;
   accessibility: boolean;
   screenCapture: boolean;
+  screenModel?: {
+    label: string;
+    destination: 'local' | 'remote' | 'unknown';
+    vision: boolean;
+    granted: boolean;
+  };
   paused: boolean;
   lastAction?: { at: number; label: string };
 }
@@ -87,6 +101,9 @@ export interface MacSettingAction {
   ownerId: string;
   token?: string;
   action:
+    | 'perceptionAllow'
+    | 'perceptionDeny'
+    | 'perceptionStop'
     | 'freefallRevoke'
     | 'freefallAllow'
     | 'freefallStop'
