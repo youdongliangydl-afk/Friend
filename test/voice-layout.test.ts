@@ -16,7 +16,7 @@ const { VoiceBar } = await import('../src/pi/renderer/PersonalVoice').finally(()
 function call(overrides: Partial<CallModel> = {}): CallModel {
   return {
     state: { type: 'state', ownerId: 'personal', token: 'fixture', mode: 'speaking', label: '助理在说', subtitle: '核对完成。' },
-    manual: '', error: '', retry: '', seconds: 10, focus: false, active: true, notice: false,
+    manual: '', error: '', retry: '', seconds: 10, focus: false, active: true, notice: false, privateStep: false,
     level: {current: 0}, call: async () => ({}), draft: async () => {}, setFocus() {}, setReader() {},
     begin: async () => {}, start() {}, dismiss() {}, settings() {}, revealChat() {}, reader: undefined, ...overrides,
   };
