@@ -66,7 +66,7 @@ function useSettingsAction(run: CompanionRun) {
       setBusy(false);
     }
   }
-  return { busy, notice, send, update: (patch: SettingsUpdate, success?: string) => send({ op: 'update', patch }, success) };
+  return { busy, notice, send, clearNotice: () => setNotice(undefined), update: (patch: SettingsUpdate, success?: string) => send({ op: 'update', patch }, success) };
 }
 
 function Feedback({ notice }: {notice?:Notice}) {
@@ -918,13 +918,14 @@ export function CompanionSettings({
 function SettingsContent({ view, run, onChat, section, modelRequest, searchAnchor, embedded, openScope }: CompanionProps & AccessNavigation & {
   section: CompanionSettingsSection; modelRequest?: string; searchAnchor?: string; embedded?: boolean;
 }) {
-  const { busy, notice, send, update } = useSettingsAction(run);
+  const { busy, notice, send, update, clearNotice } = useSettingsAction(run);
   const [confirmProactive, setConfirmProactive] = useState(false);
   const props = { view, disabled: busy, send, update };
   const { proactive } = view.prefs;
   const title = section === '外部模型' ? '外部模型数据' : section;
   return (
-    <div className="companion-settings" aria-label={title} aria-busy={busy || undefined}>
+    <div className="companion-settings" aria-label={title} aria-busy={busy || undefined}
+      onInput={section === '主动工作' ? clearNotice : undefined}>
       <header className="cmp-heading">
         <div>{!embedded && <h1>{title}</h1>}<p>{descriptions[section]}</p></div>
         {section === '主动工作' && (
