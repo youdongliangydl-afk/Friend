@@ -102,11 +102,11 @@ test('Work chat presents a summary, opens the exact read-only revision and cache
   };
   const act = async () => ({});
   const open = () => assert.fail('rendering must not open or authorize');
-  const card = render(h(OpenWorkPlan.Provider, { value: open }, h(PendingRequests, { view, act })));
+  const card = render(h(OpenWorkPlan.Provider, { value: open }, h(PendingRequests, { view, act, onRevisePlan: open })));
   assert.match(card, /查看完整计划/);
   assert.match(card, /按模块整理已合入/);
-  assert.match(card, /批准本次/);
-  assert.doesNotMatch(card, /只核对封面|本会话始终允许/);
+  assert.match(card, /修改范围.*只处理本周合入项.*如何验收.*只核对封面.*发布与外发.*修改计划.*按计划执行/s);
+  assert.doesNotMatch(card, /逐项核对合入编号|本会话始终允许/);
   const chat = render(h(OpenWorkPlan.Provider, { value: open }, h(Conversation, {
     view, act, onOpenUrl: open, onOpenFile: open, onQuote: open,
   })));

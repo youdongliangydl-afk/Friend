@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
-import { checkAfterEdit, checkEvidence, retest, workChecks } from './work-issue-model';
+import { MeasuredRepair } from './WorkCheckParts';
+import { checkAfterEdit, checkEvidence, retest, workChecks, measuredRepair } from './work-issue-model';
 import { htmlPath } from './work-preview-model';
 import { isAppliedFileChange, type ChangeTurn, type DiffResult } from './workbench-diff-model';
 import type { WorkbenchSelection } from './Workbench';
@@ -270,6 +271,7 @@ export function WorkReview({
   const recent = workChecks(view, true);
   const previous = run && recent[recent.indexOf(run) + 1];
   const match = actions.daily && run && previous && recent.includes(run) ? retest(view, previous, run) : undefined;
+  const repair = run && previous && recent.includes(run) && measuredRepair(view, previous, run);
   const editIndex = view.messages.indexOf(last);
   const preview = page && !view.messages.some((m, index) => m.role === 'tool' &&
     ((m.applied && m.file === page) || m.tool === 'run_shell') && index > editIndex);
@@ -304,7 +306,8 @@ export function WorkReview({
           </button>
         </header>
       )}
-      {daily && match && match.after.path === last.file && (
+      {repair && repair.after.path === last.file && <MeasuredRepair pair={repair} />}
+      {!repair && daily && match && match.after.path === last.file && (
         <p className="wr-effect">第 {match.after.line} 行 · 实测从 {match.before.actual.value} {match.before.actual.unit} 变为 {match.after.actual.value} {match.after.actual.unit}</p>
       )}
       {!!excerpt.length && (!daily || code) && (

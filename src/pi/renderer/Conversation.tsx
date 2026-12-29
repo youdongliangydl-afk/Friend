@@ -1,9 +1,11 @@
+import { executionTurns } from './execution-model';
+import { WorkExecutionResult } from './WorkExecution';
 import { DeliveryFigure, VerificationReceipt } from './DeliveryReader';
 import { SideChatMessages } from './SideChatHistory';
 import { DoroWelcome } from './DoroWelcome';
 import { FriendMark } from './FriendMark';
 import { Elapsed, LivePlan } from './LiveRun';
-import { PlanSummary } from './WorkPlanDocument';
+import { PlanScope, PlanSummary } from './WorkPlanDocument';
 import { AdvisorNotes } from './AdvisorNotes';
 import { toolName, toolStatus, toolFailed, duration } from './progress';
 import { FileDelta } from './Changes';
@@ -54,6 +56,7 @@ import { MessageQuoteCard } from './MessageQuoteCard';
 import { quoteMessage, resolveQuote } from '../message-quote';
 import { PersonalDeliveryReceipt, ReviewNotes } from './PersonalDeliveryReceipt';
 import { personalReportMessage, type PersonalDeliveryPresentation } from './personal-delivery-report';
+import { singleUseApproval } from '../approval-safety';
 import { ApprovalImpact, approvalLabels } from './ApprovalImpact';
 import { conversationNotice, hidePersonalFailureStatus } from './delivery-notice';
 import { reconcileReading, unreadReplies, type ConversationReading, type ReadingChange } from './conversation-reading';
@@ -2132,6 +2135,7 @@ export function Conversation({
     () => (session.kind === 'assistant' ? [] : changeTurns(view.messages)),
     [session.kind, view.messages],
   );
+  const executions = useMemo(() => workReview ? executionTurns(view.messages).turns : undefined, [!!workReview, view.messages]);
   const summaries = useMemo(() => new Map(turns.map((turn) => [turn.id, turn])), [turns]);
   const fileReceipts = useMemo(() => turns.flatMap((turn) => turn.changes), [turns]);
   const lookupDiff = useSnapshotDiffs(fileReceipts);
@@ -2415,7 +2419,11 @@ export function Conversation({
                     onSelectSession={onSelectSession}
                   />
                 ) : group.kind === 'turn-end' ? (
-                  turnSummary(group.turnId)
+                  <Fragment key={view.session.id + ':turn:' + group.turnId}>
+                    {turnSummary(group.turnId)}
+                    {workReview && !(group.turnId === lastUser?.id && awaitingRetry) &&
+                      <WorkExecutionResult view={view} turn={executions?.get(group.turnId)} inspect={workReview.checks} />}
+                  </Fragment>
                 ) : personalMainChat && handoffCards?.has(group.message.id) ? (
                   <Fragment key={group.message.id}>{renderHandoff?.(handoffCards.get(group.message.id)!)}</Fragment>
                 ) : (
@@ -2636,6 +2644,7 @@ function ApprovalCard({
   act,
   replaced,
   allowAlways,
+  onRevisePlan,
   personal,
 }: {
   personal: boolean;
@@ -2644,7 +2653,12 @@ function ApprovalCard({
   act: Act;
   replaced: boolean;
   allowAlways?: boolean;
+  onRevisePlan?: (text: string) => void;
 }) {
+  const plan = !personal && pending.risk === 'plan' && pending.tool === 'confirm_plan';
+  const [editingPlan, editPlan] = useState(false);
+  const [adjustment, adjust] = useState('');
+  const once = singleUseApproval(pending);
   const review = !personal && pending.kind === 'approval' && pending.risk === 'write' && pending.after !== undefined;
   const labels = personal && pending.kind === 'approval' ? approvalLabels(pending) : undefined;
   const [expanded, setExpanded] = useState(true);
@@ -2652,7 +2666,7 @@ function ApprovalCard({
   const [reply, setReply] = useState('');
   const [error, setError] = useState('');
   const responding = useRef(false);
-  async function respond(value: boolean | string, alwaysAllowTool = false) {
+  async function respond(value: boolean | string, alwaysAllowTool = false, revision?: string) {
     if (responding.current) return;
     responding.current = true;
     setSubmitting(true);
@@ -2665,6 +2679,8 @@ function ApprovalCard({
         value,
         ...(alwaysAllowTool ? { alwaysAllowTool: true } : {}),
       });
+      if (revision && value === false && plan)
+        onRevisePlan?.('请先修改上一版计划，重新提交给我确认，暂不执行。\n' + revision);
     } catch (e) {
       responding.current = false;
       setError(e instanceof Error ? e.message : String(e));
@@ -2681,7 +2697,7 @@ function ApprovalCard({
       </button>
       {expanded && (
         <div className="pi-pending-body">
-          {personal && pending.kind === 'approval' && <ApprovalImpact pending={pending} />}
+          {(personal || (once && !review)) && pending.kind === 'approval' && <ApprovalImpact pending={pending} />}
           {!review && <strong title={pending.target}>{pending.title}</strong>}
           {review ? (
             <WriteApproval request={pending} replaced={replaced} />
@@ -2698,7 +2714,7 @@ function ApprovalCard({
                     const step = /^(\d+)\. ([\s\S]+)$/.exec(item);
                     return step ? <p key={i}><b>{step[1]}</b>{step[2]}</p> : <p key={i}>{item}</p>;
                   })}
-                  <small>确认计划后继续执行。文件与命令仍按当前权限处理。</small>
+                  <PlanScope document={pending.planDocument} />
                   {pending.target && <details><summary>工作目录与计划标识</summary><code className="pi-pending-target">{pending.target}</code></details>}
                 </div>
               ) : <p>{pending.detail}</p>}
@@ -2731,7 +2747,22 @@ function ApprovalCard({
           {error && <p className="pi-danger">{error}</p>}
           {pending.kind === 'approval' ? (
             <div className="pi-pending-actions">
-              {allowAlways && (
+              {plan && editingPlan ? (
+                <>
+                  <label className="work-plan-amend">
+                    退回这版计划，修改要求会加入输入框，确认发送后再重新规划。
+                    <textarea aria-label="修改要求" value={adjustment} disabled={submitting}
+                      placeholder="哪些内容需要调整？" onChange={event => adjust(event.target.value)} />
+                  </label>
+                  <button className="pi-button" disabled={submitting} onClick={() => editPlan(false)}>取消</button>
+                  <button className="pi-button pi-primary" disabled={submitting || !adjustment.trim()}
+                    onClick={() => void respond(false, false, adjustment.trim())}>退回并加入草稿</button>
+                </>
+              ) : <>
+              {plan && onRevisePlan && <button className="pi-button work-plan-edit" disabled={submitting}
+                onClick={() => editPlan(true)}>修改计划</button>}
+              {once && <small className="work-once">仅本次生效 · 需本人确认</small>}
+              {allowAlways && !once && (
                 <SessionPermission tool={pending.tool} disabled={submitting} approve={() => void respond(true, true)} />
               )}
               <button className="pi-button" disabled={submitting} onClick={() => void respond(false)}>
@@ -2742,8 +2773,9 @@ function ApprovalCard({
                 disabled={submitting}
                 onClick={() => void respond(true)}
               >
-                {labels?.confirm ?? (replaced ? '批准新稿' : '批准本次')}
+                {labels?.confirm ?? (plan ? '按计划执行' : once && review ? '批准本次写入' : replaced ? '批准新稿' : '批准本次')}
               </button>
+              </> }
             </div>
           ) : (
             <div className="pi-question-options">
@@ -2785,7 +2817,9 @@ function ApprovalCard({
     </div>
   );
 }
-export function PendingRequests({ view, act }: { view: View; act: Act }) {
+export function PendingRequests({ view, act, onRevisePlan }: {
+  view: View; act: Act; onRevisePlan?: (text: string) => void;
+}) {
   if (view.session.kind !== 'assistant' && isManagedSession(view.session)) return null;
   const pending = view.pending;
   const allowAlways = (request: Pending) =>
@@ -2808,6 +2842,7 @@ export function PendingRequests({ view, act }: { view: View; act: Act }) {
           sessionId={view.session.id}
           act={act}
           allowAlways={allowAlways(request)}
+          onRevisePlan={onRevisePlan}
           replaced={
             request.risk === 'write' &&
             view.messages.findLast(

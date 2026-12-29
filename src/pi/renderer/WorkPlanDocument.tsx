@@ -81,3 +81,19 @@ export function WorkPlanDocument({ view, id, back }: { view: View; id: string; b
     </article>
   );
 }
+
+// Use only the submitted version. Omitted sections in older proposals stay
+// unknown. Free text about publication is intent, never an authorization.
+export function PlanScope({ document }: { document?: PlanDocument }) {
+  function section(title: string) {
+    const blocks = document?.markdown.split(/^## /m).filter(part => part.startsWith(title + '\n'));
+    return blocks?.length === 1 ? blocks[0].slice(title.length).trim() : undefined;
+  }
+  const scope = section('目标与范围');
+  const verification = section('验收方法');
+  return <dl className="work-plan-scope">
+    <div><dt>修改范围</dt><dd>{scope || '未单列范围，请核对完整步骤。'}</dd></div>
+    <div><dt>如何验收</dt><dd>{verification || '未列明验收方法，可先要求补充。'}</dd></div>
+    <div><dt>发布与外发</dt><dd>确认计划不会授予发布或外发权限。文件与命令仍按当前权限处理。</dd></div>
+  </dl>;
+}

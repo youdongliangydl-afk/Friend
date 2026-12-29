@@ -61,7 +61,11 @@ test('old project write must show its actual destination and never offer blanket
     assert.match(old,/other.*批准本次/s);
     assert.doesNotMatch(old,/其他授权|始终允许/);
     view.pending=[{ ...request, title:'写入 data.txt',target:source.workspace + '/data.txt' }];
-    assert.match(render(),/其他授权/);
+    assert.doesNotMatch(render(),/其他授权|始终允许/);
+    if (tool === 'write') {
+      view.pending=[{ ...request, title:'创建 data.txt', before:undefined, target:source.workspace + '/data.txt' }];
+      assert.match(render(),/其他授权/);
+    }
   }
 });
 

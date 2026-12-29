@@ -146,3 +146,35 @@
   display: block;
   margin-top: 6px;
 }
+.work-plan-scope {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0;
+  color: var(--pi-ink);
+  font-size: 13px;
+}
+.work-plan-scope > div { display: grid; grid-template-columns: 5.5em minmax(0,1fr); gap: 5px; }
+.work-plan-scope dt, .work-plan-scope > div:last-child { color: var(--pi-secondary); }
+.work-plan-scope dd { margin: 0; white-space: pre-wrap; user-select: text; }
+.pi-pending-list:has(.work-plan-scope) { max-height: min(46vh,460px); }
+.pi-pending-card[data-work-plan] .pi-pending-actions:has(.work-plan-edit) { position: sticky; bottom: 0; padding: 6px 0; background: var(--work-panel, var(--pi-paper)); }
+.work-plan-edit { margin-right: auto; }
+.work-plan-amend {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--pi-secondary);
+}
+.work-plan-amend textarea {
+  padding: 8px 10px;
+  resize: vertical;
+  min-height: 54px;
+  max-height: 12vh;
+  border-radius: 8px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font-size: 13px;
+}
+.pi-pending-actions .work-once { margin-right: auto; color: var(--pi-secondary); font-size: 12px; }

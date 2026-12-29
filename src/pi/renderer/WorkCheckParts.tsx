@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Message, View } from '../shared';
 import { Icon } from '../../renderer/Icons';
-import { checkEvidence, type CheckResult } from './work-issue-model';
+import { checkEvidence, type measuredRepair, type CheckResult } from './work-issue-model';
 import './work-check-parts.css';
 
 type Pair = NonNullable<CheckResult['comparison']>;
@@ -93,4 +93,24 @@ export function CheckOutput({ row, evidence }: { row: Message; evidence: CheckRe
       </section>
     </div>
   );
+}
+
+export function MeasuredRepair({ pair }: { pair: NonNullable<ReturnType<typeof measuredRepair>> }) {
+  return <section className="wr-repair" aria-label="同宽实测对照">
+    <header>{pair.after.path} · 第 {pair.after.line} 行 · {pair.viewport.replace('x', ' × ')} px</header>
+    <div>
+      <span>修改前<b>{quantity(pair.before.actual)}</b></span>
+      <span>修改后<b>{quantity(pair.after.actual)}</b></span>
+      <span>目标<b>{quantity(pair.expected)}</b></span>
+    </div>
+    <strong data-passed={pair.after.status === 'passed'}>{pair.after.status === 'passed' ? '复验通过' : '复验未通过'}</strong>
+    <details>
+      <summary>原始记录</summary>
+      {[pair.before, pair.after].map(({ row }, index) =>
+        <div key={row.id}>
+          <time>{index ? '修改后' : '修改前'}　{new Date(row.at).toLocaleString()}</time>
+          <pre>{row.text}</pre>
+        </div>)}
+    </details>
+  </section>;
 }

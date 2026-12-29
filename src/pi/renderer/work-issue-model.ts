@@ -315,3 +315,29 @@ export function checkAfterEdit(view: View, last: Message) {
   }
   return run;
 }
+
+/** Missing viewport data can support a numeric retest but cannot prove a
+ * same-width fix. Require both reported rectangles and one intervening edit. */
+export function measuredRepair(view: View, before: Message, after: Message) {
+  const pair = retest(view, before, after);
+  if (!pair || pair.before.status !== 'failed' || !pair.before.viewport ||
+      pair.before.viewport !== pair.after.viewport) return;
+  const edits = view.messages.slice(view.messages.indexOf(before) + 1, view.messages.indexOf(after));
+  if (!edits.some(m => m.role === 'tool' && m.applied && m.file === pair.before.path &&
+      !m.error && !m.running && !m.priorWorkspace && m.outcome === 'ok' &&
+      m.afterHash && m.hash === m.afterHash)) return;
+  return { ...pair, viewport: pair.before.viewport };
+}
+
+export function repairAdvice(evidence: CheckResult) {
+  if (evidence.status !== 'failed' || evidence.truncated || evidence.ambiguous) return;
+  const { comparison, region } = evidence;
+  if (comparison && region && comparison.actual.unit === 'px' &&
+      ['=', '', '>', '>=', '≥'].includes(comparison.expected.operator) &&
+      comparison.actual.value < comparison.expected.value &&
+      Math.abs(region.height - region.y - region.h - comparison.actual.value) < 0.001) {
+    return '若检查的是底部留白，建议先增加标记区域下方的间距，再按原窗宽复验。';
+  }
+  if (region) return '建议先检查标记区域与相邻内容的布局，再按原窗宽复验。';
+  if (evidence.locations.length === 1) return '建议先检查标记位置附近的实现与测试条件，再运行相同测试。';
+}

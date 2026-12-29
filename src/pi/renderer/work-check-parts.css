@@ -47,3 +47,25 @@
 .wi-bar:has(.wr-locate) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .wi-bar .wr-locate { margin-left: auto; padding: 5px 10px; border-radius: 7px; background: var(--pi-fill); color: var(--pi-ink); }
 .wi-bar .wr-locate:hover, .work-issue .wr-retest:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.wr-repair {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-paper);
+  border-radius: 12px;
+  font-size: 12px;
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+}
+.wr-repair > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin: 10px 0; }
+.wr-repair > div b { display: block; color: var(--pi-ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+.wr-repair > strong[data-passed=true] { color: light-dark(#107850,#70ddb4); }
+.wr-repair > strong[data-passed=false] { color: light-dark(#af303e,#ff9b9b); }
+.wr-repair summary { color: var(--pi-brand); cursor: pointer; padding-top: 6px; }
+.wr-repair time { display: block; margin-top: 9px; }
+.wr-repair pre { font: 12px/1.6 ui-monospace,monospace; white-space: pre-wrap; max-height: 17em; overflow: auto; user-select: text; }
+.work-issue .wi-fix-advice { padding: 10px; background: var(--pi-fill); color: var(--pi-ink); border-radius: 10px; }
+.work-issue .wi-recorded-area { display: grid; gap: 10px; }
+@container (min-width: 530px) {
+  .work-issue .wi-recorded-area:has(.wi-fix-advice) { grid-template-columns: minmax(0,2fr) minmax(130px,1fr); align-items: center; }
+}

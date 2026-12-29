@@ -37,6 +37,7 @@ import { HandoffDialog } from './HandoffDialog';
 import { ProjectDialog } from './ProjectDialog';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { Composer } from './Composer';
+import { verificationAnchor } from '../work-resume';
 import { stoppedChat } from './stopped-chat';
 import { WaitResults } from './WaitResults';
 import { isWaitOwner, waitSummaryScope } from './work-wait';
@@ -3810,7 +3811,8 @@ function App() {
                   你已接管 · 交还个人助理
                 </button>
               )}
-              {view && !stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' && (
+              {view && !stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' &&
+                !(workStudio && (verificationAnchor(view) || view.unresolved?.length || view.queue.length)) && (
                 <button
                   className="pi-button"
                   onClick={() => void act({ type: 'resume', id: view.session.id }).catch(() => {})}
