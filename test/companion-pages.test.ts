@@ -62,6 +62,22 @@ test('the recommendation list only includes current standalone preparations and 
   assert.doesNotMatch(html, /已过期资料|已采用材料|归入目标的资料|这份成果只在预览中显示|private-session|<textarea/);
 });
 
+test('explicit preview preserves the gallery and shows only the selected edition with separate actions', () => {
+  const row = preparation({ expires: now + day * 3 });
+  const props = { run, onChat, focusedId: row.id };
+  const html = renderToStaticMarkup(createElement(CompanionPrepared, { ...props,
+    view: view({ preparations: [row, preparation({ id: 'other', title: '其他成果', body: '不应透露' })] }),
+  }));
+  assert.match(html, /gallery-grid.*其他成果.*gallery-reader.*准备依据.*会议将讨论三个议题.*这份成果只在预览中显示。/s);
+  assert.match(html, /忽略<\/button>.*采用并回到主对话/s);
+  assert.doesNotMatch(html, /不应透露|private-session/);
+  const expired = renderToStaticMarkup(createElement(CompanionPrepared, { ...props,
+    view: view({ preparations: [{ ...row, expires: now - 1 }] }),
+  }));
+  assert.match(expired, /成果已更新、到期或移除/);
+  assert.doesNotMatch(expired, /采用并回到主对话|这份成果只在预览中显示。/);
+});
+
 test('a focused adopted matter reads its saved result with inert markup and links', () => {
   const item = preparation({
     state: 'adopted', expires: now - day, adoptedAt: now - 2 * day, version: 5,

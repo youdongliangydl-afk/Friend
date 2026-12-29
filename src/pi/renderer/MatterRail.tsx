@@ -273,53 +273,53 @@ export function MatterRail(props: Props) {
   function renderBucket({ label, rows, mail, conflicts }: typeof buckets[number]) {
     return rows.length || mail.length || conflicts.length ? (
       <section className="pa-group" key={label} data-matter-group={label}>
-      <h3>{label}</h3>
-      {mail.map(row => <button key={row.id} type="button" className="personal-matter-link" disabled={!props.onLocate}
-        onClick={() => props.onLocate?.(row.id)}>
-        <span className="companion-art"><Icon name="compose" size={18} /></span>
-        <span><strong>{row.title}</strong><small>{row.summary}</small></span>
-        <Status label={row.status} /><Icon name="forward" size={14} />
-      </button>)}
-      {conflicts.map(alert => <button key={alert.id} type="button" className="personal-matter-link" disabled={!props.onLocate}
-        onClick={() => props.onLocate?.('companion-alert-' + alert.id)}>
-        <span className="companion-art" data-tone="calendar"><Icon name="schedule" size={18} /></span>
-        <span><strong>{alert.title}</strong><small>{localReminderText(alert.text)}</small></span>
-        <Icon name="forward" size={14} />
-      </button>)}
-      {rows.map(({ group, name, status, readOnly, proposal, asks, plans, transfer, original, found }) =>
-        transfer && props.onLocate ? <article className="pa-matter" key={group.key}>
-          <button type="button" className="pa-matter__open pa-ho-match"
-            onClick={() => props.onLocate?.(original?.id ?? handoffId(transfer))}>
-            <span className="pa-matter__head">
-              <span className="pa-matter__title"><Highlight text={name} query={query}/></span>
-              <Status label={status.label}/>
-            </span>
-            <small><Icon name="folder" size={14}/>{transfer.handoff?.project} · 来自 Work {transfer.handoff?.branch ? '会话分支' : '会话'}</small>
-            <span className="pa-matter__progress"><Highlight text={status.text} query={query}/></span>
-            <span className="pa-ho-locate"><Icon name="chat" size={14}/>{original ? '定位原汇报' : '定位交接消息'}</span>
-          </button>
-        </article> : (
-        <article className="pa-matter" key={group.key} data-selected={!readOnly && reference === group.key || undefined}>
-          <button type="button" className="pa-matter__open" aria-label={'查看事项 · ' + name}
-            onClick={() => browse(group.key)}>
-            {props.standalone && <span className="companion-art"><Icon name={status.label === '已完成' ? 'file' : 'plan'} size={18} /></span>}
-            <span className="pa-matter__head">
-              <span className="pa-matter__title"><Highlight text={name} query={query}/></span><Status label={!asks.length && proposal ? '待授权' : status.label} />
-            </span>
-            <span className="pa-matter__progress">{readOnly ? '仅查看 · 部分项目授权已变化' :
-              !asks.length && proposal ? proposal.title : found ?
-                <Highlight text={excerpt(found.text, query)} query={query}/> : status.text}</span>
-            {!proposal && plans.some(p => p.status === 'scheduled') && <small>已安排单次跟进</small>}
-            {plans[0]?.status === 'completed' && !proposal &&
-              <small className="pa-matter__progress">跟进结果 · {plans[0].summary || plans[0].title}</small>}
-          </button>
-          {!readOnly && props.statusCards?.has(statusAnchor(group.key)) && props.onLocate &&
-            <button type="button" className="personal-matter-return" onClick={() => props.onLocate?.(statusAnchor(group.key))}>
-              回到交办消息<Icon name="forward" size={14} />
-            </button>}
-        </article>
-      ))}
-    </section>
+        <h3>{label}</h3>
+        {mail.map(row => <button key={row.id} type="button" className="personal-matter-link" disabled={!props.onLocate}
+          onClick={() => props.onLocate?.(row.id)}>
+          <span className="companion-art"><Icon name="compose" size={18} /></span>
+          <span><strong>{row.title}</strong><small>{row.summary}</small></span>
+          <Status label={row.status} /><Icon name="forward" size={14} />
+        </button>)}
+        {conflicts.map(alert => <button key={alert.id} type="button" className="personal-matter-link" disabled={!props.onLocate}
+          onClick={() => props.onLocate?.('companion-alert-' + alert.id)}>
+          <span className="companion-art" data-tone="calendar"><Icon name="schedule" size={18} /></span>
+          <span><strong>{alert.title}</strong><small>{localReminderText(alert.text)}</small></span>
+          <Icon name="forward" size={14} />
+        </button>)}
+        {rows.map(({ group, name, status, readOnly, proposal, asks, plans, transfer, original, found }) =>
+          transfer && props.onLocate ? <article className="pa-matter" key={group.key}>
+            <button type="button" className="pa-matter__open pa-ho-match"
+              onClick={() => props.onLocate?.(original?.id ?? handoffId(transfer))}>
+              <span className="pa-matter__head">
+                <span className="pa-matter__title"><Highlight text={name} query={query}/></span>
+                <Status label={status.label}/>
+              </span>
+              <small><Icon name="folder" size={14}/>{transfer.handoff?.project} · 来自 Work {transfer.handoff?.branch ? '会话分支' : '会话'}</small>
+              <span className="pa-matter__progress"><Highlight text={status.text} query={query}/></span>
+              <span className="pa-ho-locate"><Icon name="chat" size={14}/>{original ? '定位原汇报' : '定位交接消息'}</span>
+            </button>
+          </article> : (
+          <article className="pa-matter" key={group.key} data-selected={!readOnly && reference === group.key || undefined}>
+            <button type="button" className="pa-matter__open" aria-label={'查看事项 · ' + name}
+              onClick={() => browse(group.key)}>
+              {props.standalone && <span className="companion-art"><Icon name={status.label === '已完成' ? 'file' : 'plan'} size={18} /></span>}
+              <span className="pa-matter__head">
+                <span className="pa-matter__title"><Highlight text={name} query={query}/></span><Status label={!asks.length && proposal ? '待授权' : status.label} />
+              </span>
+              <span className="pa-matter__progress">{readOnly ? '仅查看 · 部分项目授权已变化' :
+                !asks.length && proposal ? proposal.title : found ?
+                  <Highlight text={excerpt(found.text, query)} query={query}/> : status.text}</span>
+              {!proposal && plans.some(p => p.status === 'scheduled') && <small>已安排单次跟进</small>}
+              {plans[0]?.status === 'completed' && !proposal &&
+                <small className="pa-matter__progress">跟进结果 · {plans[0].summary || plans[0].title}</small>}
+            </button>
+            {!readOnly && props.statusCards?.has(statusAnchor(group.key)) && props.onLocate &&
+              <button type="button" className="personal-matter-return" onClick={() => props.onLocate?.(statusAnchor(group.key))}>
+                回到交办消息<Icon name="forward" size={14} />
+              </button>}
+          </article>
+        ))}
+      </section>
     ) : null;
   }
 

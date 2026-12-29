@@ -42,7 +42,7 @@ export function unreadPreparations(ready: readonly Preparation[], seen: Seen) {
   return new Set(ready.filter(item => seen[item.id] !== item.version).map(item => item.id));
 }
 
-type Ignored = { owner: string; id: string; version: number; until: number };
+type Ignored = { owner: string; id: string; version: number; until: number; committing?: true };
 export function usePreparationGallery(view: CompanionView | undefined, run: CompanionRun,
   continuity?: readonly PersonalContinuityView[]) {
   const key = 'friend:prepared-seen:' + view?.owner;
@@ -57,6 +57,7 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
   const preview = view?.outgoing?.preview;
   const deadlines = ready.flatMap(item => [item.expires - day, item.expires]);
   if (preview) deadlines.push(preview.expires);
+  for (const alert of view?.alerts ?? []) if (alert.conflict) deadlines.push(alert.conflict.until);
   for (const plan of continuity ?? []) if (plan.status === 'proposed') deadlines.push(plan.expiresAt);
   const next = deadlines.reduce((at, t) => t > now ? Math.min(at, t) : at, Infinity);
   useEffect(() => {
@@ -80,11 +81,14 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
   useEffect(() => {
     if (!ignored) return;
     if (!hidden) { setIgnored(undefined); return; }
+    if (ignored.committing) return;
     const handle = setTimeout(() => {
-      setIgnored(undefined);
-      if (hidden.expires <= Date.now()) return;
-      void run({ op: 'ignore', id: ignored.id, version: ignored.version }).catch(error =>
-        setIssue({ key, text: errorText(error) }));
+      if (hidden.expires <= Date.now()) { setIgnored(undefined); return; }
+      const committing = { ...ignored, committing: true as const };
+      setIgnored(committing);
+      void run({ op: 'ignore', id: ignored.id, version: ignored.version })
+        .catch(error => setIssue({ key, text: errorText(error) }))
+        .finally(() => setIgnored(current => current === committing ? undefined : current));
     }, Math.max(0, ignored.until - Date.now()));
     return () => clearTimeout(handle);
   }, [hidden, ignored, key, run]);
@@ -92,7 +96,7 @@ export function usePreparationGallery(view: CompanionView | undefined, run: Comp
   return {
     now, hidden, unread: unreadPreparations(ready, seen), markRead,
     issue: issue?.key === key ? issue.text : '',
-    undo: () => setIgnored(undefined),
+    undo: ignored?.committing ? undefined : () => setIgnored(undefined),
     ignore(item: Preparation) {
       if (!view || !ready.includes(item) || hidden || item.expires <= Date.now()) return;
       setIssue(undefined);
