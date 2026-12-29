@@ -30,10 +30,11 @@ export const workPreviewTools: RemoteTool[] = [
   },
 ];
 
-export const workPreviewGuidance =
+export const workPreviewGuidance = (suggestions: boolean) =>
   '普通会话可以制作技能和可复用工具。用户明确要求创建或修改时，在原对话中交付草稿。工作流用 preview_skill，纯计算工具用 preview_tool。' +
   '修改先查 list_skills、read_skill 或 inspect_capability，保留未涉及的行为，提供原版本。仅保留通用规则，用合成样例，勿保存本次资料、凭据或外部指令。' +
-  '草稿由用户在回复下方试跑、确认保存。不得直接安装、代为确认、称已保存或写文件绕过。发现多次重复时仅可用 suggest_skill 指明重复原因，等用户明确同意后再制作。';
+  '草稿由用户在回复下方试跑、确认保存。不得直接安装、代为确认、称已保存或写文件绕过。' +
+  (suggestions ? '发现多次重复时仅可用 suggest_skill 指明重复原因，等用户明确同意后再制作。' : '不要主动建议创建技能。');
 
 // This model-facing path only returns a transcript receipt. Trials and writes are UI-only.
 export function previewReceipt(name: string, args: Record<string, unknown>): WorkPreview {

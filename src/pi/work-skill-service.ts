@@ -4,7 +4,8 @@ import { capabilityJson } from './capability-runtime';
 import type { PiHost } from './host';
 import type { createPiSettings } from './settings';
 import { sessionMode, thinkingProfile } from './session-thinking';
-import { validateRecipe, type WorkDraft, type WorkSkillRequest, type WorkSkillResponse } from './work-skill';
+import { workPreview, type WorkDraft, type WorkSkillRequest, type WorkSkillResponse } from './work-skill';
+import { desktopPrefs } from './preferences';
 import type { OpenAIConfig } from './model-config';
 
 type Resources = Pick<ReturnType<typeof createPiSettings>, 'skillDetail' | 'checkRecipe' | 'saveRecipe'>;
@@ -29,11 +30,23 @@ export class WorkSkillService {
   private trials = new Map<string, Ticket>();
   private running = new Set<string>();
 
-  constructor(private host: PiHost, private resources: Resources, private check: (id: string) => void) {}
+  constructor(
+    private host: PiHost,
+    private resources: Resources,
+    private check: (id: string) => void,
+    private requestPreview: (id: string) => Promise<unknown>,
+  ) {}
 
-  private source(id: string, reply: string, kind: WorkDraft['kind']) {
+  private source(id: string, reply: string, draft: WorkDraft) {
     this.check(id);
-    const s = this.host.workSkillSource(id, reply, kind);
+    const s = this.host.workSkillSource(id, reply, draft.kind);
+    const shown = workPreview(this.host.view(id));
+    if (draft.kind === 'skill'
+      ? shown?.kind !== 'skill' || shown.recipe.name !== draft.recipe?.name ||
+        shown.recipe.expectedHash !== draft.recipe.expectedHash
+      : shown?.kind !== 'tool' || shown.tool.id !== draft.tool?.id ||
+        shown.tool.expectedVersion !== draft.tool.expectedVersion)
+      throw Error('请在原对话中试跑已预览的草稿。');
     const binding = JSON.stringify([id, reply, s.workspace, s.piSessionId, s.agentMode, s.permission,
       s.model, s.profileId, s.thinkingChoice]);
     return { s, binding };
@@ -46,14 +59,21 @@ export class WorkSkillService {
     if (this.running.has(id) || this.running.size >= 4) throw Error('已有试跑或保存正在进行，请稍候。');
     this.running.add(id);
     try {
+      if (request.op === 'confirm') {
+        this.check(id);
+        this.host.workSkillSource(id, reply, 'skill');
+        if (!desktopPrefs(this.host.config.get()).nextStepCard ||
+            workPreview(this.host.view(id))?.kind !== 'suggestion') throw Error('原建议已失效。');
+        await this.requestPreview(id);
+        return { status: 'requested' };
+      }
       if (request.op === 'trial') {
         this.trials.delete(id);
         const draft: WorkDraft = JSON.parse(capabilityJson(request.draft, 360000));
         if (draft?.kind !== 'skill' && draft?.kind !== 'tool') throw Error('请选择技能或工具。');
-        const { s, binding } = this.source(id, reply, draft.kind);
+        const { s, binding } = this.source(id, reply, draft);
         let output: string;
         if (draft.kind === 'skill') {
-          validateRecipe(draft.recipe);
           this.resources.checkRecipe(draft.recipe);
           const profile = thinkingProfile(this.host.config.get().profiles, s);
           if (!profile || profile.locked || profile.unlocking) throw Error('请先重新连接会话模型。');
@@ -65,7 +85,7 @@ export class WorkSkillService {
           const results = await this.host.capabilities.trial(draft.tool);
           output = results.map((result, i) => '用例 ' + (i + 1) + ' 通过 · ' + result).join('\n');
         }
-        if (binding !== this.source(id, reply, draft.kind).binding) throw Error('会话已变化，请重新试跑。');
+        if (binding !== this.source(id, reply, draft).binding) throw Error('会话已变化，请重新试跑。');
         const ticket = randomUUID();
         if (this.trials.size >= 32) this.trials.delete(this.trials.keys().next().value!);
         this.trials.set(id, { token: ticket, binding, draft, until: Date.now() + 30 * 60 * 1000 });
@@ -76,7 +96,7 @@ export class WorkSkillService {
         throw Error('请先试跑当前版本。');
       const { draft, binding } = pending;
       const guard = () => {
-        if (binding !== this.source(id, reply, draft.kind).binding) throw Error('会话已变化，请重新试跑。');
+        if (binding !== this.source(id, reply, draft).binding) throw Error('会话已变化，请重新试跑。');
       };
       guard();
       this.trials.delete(id);

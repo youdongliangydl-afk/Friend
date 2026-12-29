@@ -1,19 +1,10 @@
 import { useState } from 'react';
 import { Icon } from '../../renderer/Icons';
-import { workPreview, type WorkDraft, type WorkPreview } from '../work-skill';
-import type { View } from '../shared';
+import type { WorkDraft, WorkPreview } from '../work-skill';
 import { skillError } from './SkillLibrary';
 import './capability-sources.css';
 
-type Props = { view: View; onLibrary: () => void };
 type DraftProps = { id: string; reply: string; initial: WorkPreview; onLibrary: () => void };
-
-export function WorkSkillPreview({ view, onLibrary }: Props) {
-  const preview = workPreview(view);
-  if (!preview) return null;
-  const reply = view.messages.at(-1)!.id;
-  return <WorkDraftCard key={reply} id={view.session.id} reply={reply} initial={preview} onLibrary={onLibrary} />;
-}
 
 function alreadyHandled(key: string) {
   try { return window.localStorage.getItem(key) === '1'; }
@@ -50,10 +41,7 @@ export function WorkDraftCard({ id, reply, initial, onLibrary }: DraftProps) {
     <button disabled={busy} className="ws-link" onClick={() => { handled(); dismiss(true); }}>忽略</button>
     <button className="pi-button" disabled={busy} onClick={() => void perform(async () => {
       // Never inject the model's reason or the user's unsent draft into this instruction.
-      await window.friendPi.act({
-        type: 'send', id, requestId: crypto.randomUUID(),
-        text: '确认将刚才重复的工作流程整理为技能。只保留通用规则，用合成样例，在原对话中给我预览草稿。',
-      });
+      await window.friendPi.workSkill({ op: 'confirm', id, reply });
       handled();
       dismiss(true);
     })}>确认创建技能</button>
