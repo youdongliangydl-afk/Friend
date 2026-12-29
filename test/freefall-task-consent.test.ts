@@ -274,3 +274,26 @@ test('a hard OS block still closes input and stopping during recheck invalidates
   assert.equal(c.activity(owner), undefined);
   await assert.rejects(ask('task'));
 });
+
+test('the same sequence of clicks and typing cannot borrow approval for a different set of fields', async () => {
+  const { c, view, ask, allow } = host();
+  function form(field: string, text: string) {
+    const plan = { launch: false, steps: [
+      { ...click(field), action: '聚焦字段', field: true as const },
+      { kind: 'type', input: text, action: '填写并核对', field: true as const },
+    ] };
+    return { plan, calculator: false, allowSensitive: true };
+  }
+  const initial = ask('first', form('说明', '合成文稿'));
+  assert.equal(view()!.similarAction, '聚焦并填写指定字段');
+  allow(true);
+  await initial;
+  assert.doesNotMatch(JSON.stringify(c.session(owner)), /说明|合成文稿/);
+  c.end('first');
+  c.admit(owner, 'second');
+  const next = ask('second', form('金额', '135'));
+  assert.equal(view()!.phase, 'confirm');
+  assert.equal(c.session(owner), undefined);
+  c.takeOver(owner);
+  await assert.rejects(next);
+});

@@ -19,8 +19,12 @@ type SessionGrant = {
   task: string; taskLabel?: string; voice: boolean; expires: number; timer?: NodeJS.Timeout;
 };
 function taskKey(details: Details) {
+  // A pair of click/type steps is not enough to identify a form. Bind labels
+  // in order, never the values the person asks to enter on any given turn.
+  const fields = details.plan.steps.filter(step => 'field' in step && step.field && step.kind === 'click')
+    .map(step => step.input);
   return JSON.stringify([details.taskId, details.taskLabel, details.scopeLabel, details.voice, details.modelLabel,
-    details.perception, details.allowSensitive === true]);
+    details.perception, details.allowSensitive === true, fields]);
 }
 function sameTarget(a: Target, b: Target) {
   return a.pid === b.pid && a.window === b.window && a.title === b.title && a.id === b.id;
@@ -49,7 +53,11 @@ function category(details?: Details, cursor = 0) {
   if (!details || details.oneShot || details.preauthorized || ('note' in details.plan && details.plan.note)) return;
   const { plan } = details;
   const steps = plan.steps.slice(cursor);
-  if (!steps?.length || steps.some(step => !categories.has(step.kind))) return;
+  if (!steps.length || steps.some(step => !categories.has(step.kind))) return;
+  if (plan.steps.some(step => 'field' in step && step.field)) {
+    if (cursor) return;
+    return { key: 'fields', label: '聚焦并填写指定字段' };
+  }
   if ('calculation' in plan && plan.calculation && steps.every(step => step.kind === 'click'))
     return { key: 'calculation', label: '运算按键和读数' };
   return {
@@ -204,7 +212,7 @@ export class FreefallConsent {
     clearInterval(s.timer);
     this.closeRequest(s.request);
     if (phase) {
-      const activity = { ...this.projection(s), phase, token: randomUUID(), reason };
+      const activity = { ...this.projection(s), phase, token: randomUUID(), reason, allowOnce: undefined, similarAction: undefined };
       // An irrevocable stop notice must never retain the user's typed payload.
       delete activity.input;
       this.notice = { owner: s.owner, activity, expires: this.now() + duration };
