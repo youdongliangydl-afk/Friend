@@ -336,15 +336,21 @@ export class PiCatalog {
   annotations(sid: string) {
     const reactions: Record<string, string[]> = Object.create(null);
     const reviews: Record<string, AdvisorReview[]> = Object.create(null);
+    const replyFeedback: Record<string, string> = Object.create(null);
     for (const row of this.db
       .prepare('SELECT entry_id,kind,data FROM message_annotations WHERE sid=?')
       .all(sid)) {
+      if (row.kind === 'feedback') {
+        const note: unknown = JSON.parse(String(row.data))?.[0];
+        if (typeof note === 'string') replyFeedback[String(row.entry_id)] = note;
+        continue;
+      }
       const dest = row.kind === 'reaction' ? reactions : reviews;
       dest[String(row.entry_id)] = JSON.parse(String(row.data));
     }
-    return { reactions, reviews };
+    return { reactions, reviews, replyFeedback };
   }
-  annotate(sid: string, entryId: string, kind: 'reaction' | 'review', values: string[] | AdvisorReview[]) {
+  annotate(sid: string, entryId: string, kind: 'reaction' | 'review' | 'feedback', values: string[] | AdvisorReview[]) {
     if (values.length) {
       this.db
         .prepare('INSERT OR REPLACE INTO message_annotations VALUES(?,?,?,?)')

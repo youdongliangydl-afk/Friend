@@ -818,13 +818,13 @@ try {
       '用户消息操作条顺序不符',
     );
     const assistantLabels = await checkActions(firstMessage, '回复操作');
-    assert.equal(assistantLabels.length, 6, '助手消息操作条按钮数量不符');
+    assert.equal(assistantLabels.length, 7, '助手消息操作条按钮数量不符');
     assert.equal(assistantLabels[0], '复制');
     assert.ok(
       assistantLabels[1] && assistantLabels[2] && assistantLabels[1] !== assistantLabels[2],
       '复制之后应为赞、踩反馈按钮',
     );
-    assert.deepEqual(assistantLabels.slice(3), ['复制为新会话', '引用', '侧聊'], '助手消息操作条顺序不符');
+    assert.deepEqual(assistantLabels.slice(3), ['反馈', '复制为新会话', '引用', '侧聊'], '助手消息操作条顺序不符');
     const earlierLabels = (await actionButtons(earlierUser)).map((item) => item.label);
     assert.ok(!earlierLabels.includes('编辑'), '仅最后一条用户消息可编辑');
     assert.ok(

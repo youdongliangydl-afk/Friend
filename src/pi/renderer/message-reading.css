@@ -248,3 +248,30 @@
 .pi-snippet-gutter::before { content: attr(data-line); }
 .pi-snippet-row button.pi-snippet-gutter, .pi-message-body .pi-snippet-origin { color: var(--pi-brand); }
 .pi-message-body .pi-snippet-origin { font-size: 13px; margin: 3px 8px 6px; gap: 6px; padding: 6px; }
+.pi-feedback-dialog {
+  max-width: min(410px, 90vw);
+  width: 100%;
+  border: 1px solid var(--pi-line);
+  background-color: var(--pi-paper);
+  color: var(--pi-ink);
+  border-radius: 16px;
+  padding: 22px;
+  box-shadow: var(--pi-shadow);
+}
+.pi-feedback-dialog::backdrop { background: #162c5a35; }
+.pi-feedback-dialog h3 { margin: 0 0 12px; font-size: 17px; }
+.pi-feedback-dialog textarea {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin-bottom: 8px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-surface);
+  color: var(--pi-ink);
+  border-radius: 8px;
+  resize: vertical;
+  font: inherit;
+}
+.pi-feedback-dialog small { color: var(--pi-muted); }
+.pi-feedback-dialog p[role='alert'] { color: var(--pi-danger); }
+.pi-feedback-dialog footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 16px; }

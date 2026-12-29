@@ -63,6 +63,7 @@ import { reconcileReading, unreadReplies, type ConversationReading, type Reading
 export type { ConversationReading } from './conversation-reading';
 import type { ReceiptCard } from './assistant-desk';
 import { FeedbackButtons, ReactionBadges, ReactionPicker } from './MessageReactions';
+import { FeedbackButton, ReplyFeedback } from './ReplyFeedback';
 import { QuestionCountdown } from './QuestionCountdown';
 import { Icon } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
@@ -1107,6 +1108,7 @@ function ChatMessage({
   message,
   reactionMode,
   reactions = [],
+  feedback,
   quote,
   fork,
   rewind,
@@ -1125,6 +1127,7 @@ function ChatMessage({
   sourceReceipts?: Message[];
   reactionMode?: 'assistant' | 'feedback';
   reactions?: string[];
+  feedback?: string;
   reference?: ReactNode;
   reportSource?: Message;
   plainTextInput?: boolean;
@@ -1145,6 +1148,11 @@ function ChatMessage({
   const priorWorkspace = isPriorWorkspaceMessage(message);
   const body = useRef<HTMLDivElement>(null);
   const { selection, read, close } = useMessageSelection(body, message.text);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const feedbackButton = reactionMode && <FeedbackButton saved={feedback} onClick={() => {
+    close();
+    setFeedbackOpen(true);
+  }} />;
   const [reacting, setReacting] = useState(false);
   const reactionInFlight = useRef(false);
   const [reactionError, setReactionError] = useState('');
@@ -1477,12 +1485,14 @@ function ChatMessage({
         </small>
       )}
       {quoteError && <small role="status">{quoteError}</small>}
+      {feedbackOpen && reactionMode && <ReplyFeedback sessionId={sessionId} messageId={message.id}
+        saved={feedback} onClose={() => setFeedbackOpen(false)} />}
       {selection && !editing && (
         <div className="pi-selection-actions" role="group" aria-label="选中文字操作"
           style={{ left: 'clamp(118px, ' + selection.x + 'px, 100vw - 118px)', top: selection.y }} onMouseDown={event => event.preventDefault()}>
           <CopyButton text={selection.text} floating label="复制选中文字" />
           <button type="button" onClick={requestQuote} title="引用选中文字"><Icon name="reply" size={15} />引用</button>
-          {reactionMode && <span role="group" aria-label="对这条回复反馈"><FeedbackButtons {...reactionProps} /></span>}
+          {feedbackButton}
         </div>
       )}
       {!editing && (
@@ -1501,6 +1511,7 @@ function ChatMessage({
           {reactionMode === 'assistant' ? (
             <>
               <ReactionPicker {...reactionProps} />
+              {feedbackButton}
               <CopyButton text={message.text} floating />
               {message.text.trim() && !message.error && (
                 <button
@@ -1545,6 +1556,7 @@ function ChatMessage({
             <>
               <CopyButton text={message.text} iconOnly label="复制" />
               {reactionMode === 'feedback' && <FeedbackButtons {...reactionProps} />}
+              {feedbackButton}
               {message.entryId && fork && (
                 <button
                   type="button"
@@ -2469,6 +2481,7 @@ export function Conversation({
                           : undefined
                       }
                       reactions={view.reactions?.[group.message.id]}
+                      feedback={view.replyFeedback?.[group.message.id]}
                       quote={onQuote}
                       fork={onFork}
                       rewind={onRewind}

@@ -312,6 +312,7 @@ export interface View {
   projectInstructions?: ProjectInstructionsStatus;
   reloadingInstructions?: boolean;
   reactions?: Record<string, string[]>;
+  replyFeedback?: Record<string, string>;
   reviews?: Record<string, AdvisorReview[]>;
   /** Last Pi image projection, also available while the worker is inactive. */
   imageUsage?: { count: number; bytes: number };
@@ -616,6 +617,7 @@ export type Action =
   | { type: 'thinking'; id: string; profileId: string; choice: string }
   | { type: 'advisor'; id: string; profileId: string; choice?: string }
   | { type: 'react'; id: string; messageId: string; emoji: string }
+  | { type: 'replyFeedback'; id: string; messageId: string; note: string }
   | GoalAction
   | { type: 'adopt'; id: string; goal: string; permissions?: import('./adoption').HandoffPermission[] }
   | { type: 'workExecution'; op: 'exclude' | 'revokeProject'; link: import('./personal-board-contract').WorkExecutionLink }

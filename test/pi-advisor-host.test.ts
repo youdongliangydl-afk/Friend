@@ -154,3 +154,30 @@ test('model availability guidance blocks work while restoring and preserves old 
   chat.error = '当前用户桌面尚未解锁或不可用，不能使用前台。';
   assert.equal(host.view(chat.id).session.error, chat.error);
 });
+
+test('written feedback stays local to the completed reply and follows annotation cleanup', async t => {
+  const { host } = fixture(t);
+  const a = host.create({ kind: 'chat' }), other = host.create({ kind: 'chat' });
+  const originalView = host.view.bind(host);
+  const current = originalView(a.id);
+  t.mock.method(host, 'view', (id: string) => id === a.id ? { ...current, messages: [
+    { id:'user', role:'user', at:1, text:'question' },
+    { id:'pending', role:'assistant', at:2, text:'pending', running:true },
+    { id:'reply', role:'assistant', at:3, text:'response' },
+  ] } : originalView(id));
+  assert.throws(() => host.replyFeedback(other.id, 'reply', '不允许跨会话'));
+  assert.throws(() => host.replyFeedback(a.id, 'user', '只允许回复'));
+  assert.throws(() => host.replyFeedback(a.id, 'pending', '只允许完成的回复'));
+  assert.throws(() => host.replyFeedback(a.id, 'reply', 'x'.repeat(2001)));
+  host.replyFeedback(a.id, 'reply', '  这里只在本机记录。  ');
+  const annotations = host.catalog.annotations(a.id);
+  assert.equal(annotations.replyFeedback.reply, '这里只在本机记录。');
+  assert.equal(annotations.reactions.reply, undefined);
+  assert.equal(annotations.reviews.reply, undefined);
+  assert.equal(host.catalog.annotations(other.id).replyFeedback.reply, undefined);
+  host.replyFeedback(a.id, 'reply', '');
+  assert.equal(host.catalog.annotations(a.id).replyFeedback.reply, undefined);
+  host.replyFeedback(a.id, 'reply', '更新');
+  await host.forget(a.id);
+  assert.equal(host.catalog.annotations(a.id).replyFeedback.reply, undefined);
+});
