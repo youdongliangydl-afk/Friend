@@ -1,3 +1,4 @@
+import { isPerceptionRequest, ScreenPerception, type PerceptionModel } from './screen-perception';
 import { desktopPlan } from './freefall-plan';
 import { ComputerStopUnknown } from './computer-launch';
 import { FreefallConsent, stopDesktopIntent, explicitDesktopStop, allowedDesktopAction, applicationNameInRequest, namedApplication,
@@ -46,6 +47,13 @@ const labels: Record<string, string> = {
   mac_press: '操作当前窗口',
 };
 type Stored = Pick<MacState, 'sharedDesktop' | 'policy' | 'paused' | 'lastAction'>;
+type DesktopTarget = { bundleId: string; pid: number; window: string; title?: string };
+export type DesktopRuntime = {
+  model?: PerceptionModel;
+  expectedTarget?: DesktopTarget & { display?: string };
+  verified?: (result: DesktopTarget & { value: number }) => void;
+  note?: { action: 'append' | 'check'; text: string; title: string; folder?: string; account?: string };
+};
 type Control = {
   request: string;
   at: number;
@@ -94,6 +102,9 @@ function foregroundIssue(result: Record<string, unknown>): ForegroundIssue | und
 
 export class DoroMac {
   readonly freefall: FreefallConsent;
+  readonly perception: ScreenPerception;
+  private personalEpoch = 0;
+  private privacy?: (owner: string) => boolean;
   private busy?: AbortController;
   private foreground?: ForegroundTarget & { marker: number };
   private waiting?: ForegroundTarget & { resuming?: boolean };
@@ -124,6 +135,7 @@ export class DoroMac {
     private changed?: (owner: string) => void,
     private identity?: (owner: string) => string | undefined,
   ) {
+    this.perception = new ScreenPerception(now, owner => this.changed?.(owner));
     this.freefall = new FreefallConsent(now, owner => this.changed?.(owner), identity);
     if (triggerHost) this.triggers = new DoroTriggers(db, triggerHost);
     this.db.exec('CREATE TABLE IF NOT EXISTS doro_mac(owner TEXT PRIMARY KEY,data TEXT NOT NULL) STRICT');
@@ -235,10 +247,29 @@ export class DoroMac {
     };
   }
   setFreefallPrivacyHandler(handler: (owner: string) => boolean) {
+    this.privacy = handler;
     this.freefall.setPrivacyHandler(handler);
   }
   takeOverFreefall(owner: string, text: string) {
-    return this.allowed(owner) && stopDesktopIntent(text) && this.freefall.takeOver(owner, explicitDesktopStop(text));
+    if (!this.allowed(owner) || !stopDesktopIntent(text)) return false;
+    const reading = this.perception.stop(owner);
+    return this.freefall.takeOver(owner, explicitDesktopStop(text)) || reading;
+  }
+  activity(owner: string) {
+    return this.perception.activity(owner) ?? this.freefall.activity(owner);
+  }
+  endVoice(owner: string, requests: Iterable<string>) {
+    const ids = new Set(requests);
+    this.freefall.endVoice(owner, ids);
+    for (const request of ids) this.perception.end(request);
+    if (this.perception.activity(owner)?.voice) this.perception.stop(owner);
+  }
+  /** A model or route change cancels Personal only, including a pending probe.
+   * A Work task may still hold its own background-only desktop lease. */
+  invalidateDesktop(owner: string) {
+    this.personalEpoch++;
+    this.perception.stop(owner);
+    this.freefall.invalidate(owner);
   }
   private privateSignal(reply: Record<string, unknown>) {
     return reply.freefallPrivacy === 'protected' || reply.foregroundBlocked === 'permission';
@@ -438,6 +469,7 @@ export class DoroMac {
     }
   }
   releaseRequest(request: string, issue?: ForegroundIssue) {
+    this.perception.end(request);
     if (issue && this.freefall.owns(request)) this.freefall.end();
     else this.freefall.end(request);
     this.releaseDevices(request, issue);
@@ -463,6 +495,7 @@ export class DoroMac {
     if (matches) this.releaseRequest(session.request, 'stopped');
   }
   cancel() {
+    this.perception.end();
     this.freefall.end();
     this.clearWaiting('stopped');
     this.endForeground('stopped');
@@ -514,6 +547,9 @@ export class DoroMac {
       !this.allowed(a.ownerId) ||
       ![
         'read',
+        'perceptionAllow',
+        'perceptionDeny',
+        'perceptionStop',
         'freefallRevoke',
         'freefallAllow',
         'freefallStop',
@@ -534,6 +570,12 @@ export class DoroMac {
       throw Error('请重新打开个人助理设置。');
     const owner = a.ownerId;
     const state = this.get(owner);
+    if (a.action === 'perceptionAllow' || a.action === 'perceptionDeny' || a.action === 'perceptionStop') {
+      if (a.allowSimilar !== undefined) throw Error('屏幕授权不能代替前台操作许可。');
+      this.perception.answer(owner, a.token ?? '', a.action);
+      if (a.action === 'perceptionStop') this.freefall.takeOver(owner, true);
+      return { ...state, accessibility: false, screenCapture: false };
+    }
     if (a.action === 'freefallRevoke') {
       this.freefall.revoke(owner, a.token ?? '');
       return { ...state, accessibility: false, screenCapture: false };
@@ -635,6 +677,7 @@ export class DoroMac {
       this.revision++;
       this.pollAt = 0;
     }
+    this.perception.invalidate(owner, status);
     if (!freefallStatus(status) || status.accessibility !== true || status.inputMonitoring !== true || status.inputPosting !== true)
       this.freefall.invalidate(owner);
     const folder = this.folder.state(owner);
@@ -724,7 +767,8 @@ export class DoroMac {
   async personal(
     owner: string, request: string, text: string, voice: boolean, name: string, args: Record<string, unknown>,
     signal: AbortSignal, valid: () => boolean, binding: { matterId?: string; taskId?: string }, entryId: string,
-  ) {
+    runtime: DesktopRuntime = {},
+  ): Promise<unknown> {
     if (!entryId || this.freefall.pending(request) || this.freefall.stopped(request)) throw Error('本轮电脑操作已停止，请先核实结果，不要重复。');
     signal.throwIfAborted();
     rejectGrants(args);
@@ -735,30 +779,69 @@ export class DoroMac {
       if (valid() && this.allowed(owner)) this.freefall.invalidate(owner);
       throw error;
     }
-    if (!valid() || !this.allowed(owner) || state.paused || state.policy.control === 'off')
-      throw Error('电脑操作未授权或已暂停，请本人检查设置。');
+    const epoch = this.revision;
+    const personalEpoch = this.personalEpoch;
+    const identity = this.identity?.(owner);
+    const current = () => epoch === this.revision && personalEpoch === this.personalEpoch && valid() &&
+      this.allowed(owner) && this.identity?.(owner) === identity && !this.freefall.stopped(request);
+    if (!current() || state.paused) throw Error('电脑操作未授权或已暂停，请本人检查设置。');
     const enabled = state.policy.foreground && state.policy.control === 'interact';
-    if ((voice || /freefall|前台操作|操控电脑|控制电脑/iu.test(text)) && !enabled)
-      throw Error('请本人在设置的助理工具中开启 Freefall 前台操作。');
+    const shortcut = typeof args.app === 'string' && Object.hasOwn(appIds, args.app) ? appIds[args.app as keyof typeof appIds] : undefined;
+    if (args.app !== undefined && (!shortcut || args.bundleId !== undefined)) throw Error('请只指定一个目标应用。');
     if (name === 'mac_apps') {
       if (this.freefall.owns(request)) throw Error('仅可继续核对已确认的应用，请勿切换目标。');
       if (typeof args.query !== 'string' || !args.query.trim() || !text.toLowerCase().includes(args.query.toLowerCase()))
         throw Error('仅可查找本轮明确点名的应用，请使用原文中的名称。');
-      const listed = await this.call(owner, request, name, args, signal, valid, false, binding) as { apps?: Record<string,unknown>[] };
-      return { apps: listed.apps?.filter(item => namedApplication(text, String(item.bundleId), String(item.name))) ?? [] };
+      const listed = state.policy.screenPerception
+        ? await this.ax('apps', checkMacAction(state.policy, false, name, args, 'personalPerception'), signal)
+        : await this.call(owner, request, name, args, signal, current, false, binding) as { apps?: unknown };
+      if (!current() || signal.aborted) throw Error('查找已停止。');
+      return { apps: Array.isArray(listed.apps) ? listed.apps.filter(item =>
+        namedApplication(text, String(item.bundleId), String(item.name))) : [] };
     }
+    let existing = this.freefall.view(owner);
+    const bundle = shortcut ?? args.bundleId ?? existing?.bundle;
+    // Seeing the screen never implies permission to focus, launch or type.
+    // Keep legacy, explicitly enabled current-window control reads unchanged.
+    if (name === 'mac_screenshot' || (name === 'mac_inspect' && !existing &&
+        (voice || state.policy.screenPerception || state.policy.control === 'off' || enabled) &&
+        isPerceptionRequest(text, name, args))) {
+      if (this.busy || this.waiting || (this.foreground && this.foreground.request !== request) ||
+          (this.lease && this.lease.request !== request && this.lease.valid() && this.now() - this.lease.at < 45000))
+        throw Error('另一项电脑操作仍在核对目标，请稍后再看。');
+      if (existing && (existing.requestId !== request || existing.phase !== 'active' || existing.bundle !== bundle))
+        throw Error('请先核对原任务窗口。');
+      const pinned = this.freefall.window(request);
+      if (existing && (!pinned || this.target?.request !== request ||
+          args.pid !== pinned.pid || args.window !== pinned.window)) throw Error('只能查看本次刚核实的目标窗口。');
+      if (bundle !== undefined && !existing) {
+        if (typeof bundle !== 'string' || bundle.length > 255 || !/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+$/.test(bundle))
+          throw Error('请选择已安装的应用。');
+        const apps = await this.ax('apps', { query: bundle }, signal);
+        const matches = Array.isArray(apps.apps) ? apps.apps.filter(item => item.bundleId === bundle) : [];
+        if (!current() || signal.aborted || matches.length !== 1 || !matches[0].running ||
+            !namedApplication(text, bundle, matches[0].name)) throw Error('未核实本轮点名的应用，请本人确认。');
+      }
+      return this.perception.read({ owner, request, text, voice, entryId, name, args, signal,
+        valid: current, model: runtime.model, policy: () => this.policy(owner),
+        bundleId: typeof bundle === 'string' ? bundle : undefined,
+        snapshot: existing && pinned ? { ...pinned, bundleId: existing.bundle, app: existing.app, bounds: this.target?.bounds } : undefined,
+        notifyPrivate: () => { this.privacy?.(owner); },
+        native: (action, input, stop) => {
+          if (!current()) throw Error('本次感知已停止。');
+          return this.controlNative(owner, request, action, { ...input, ...this.sensitive(owner) }, stop);
+        },
+      });
+    }
+    if (state.policy.control === 'off') throw Error('电脑操作未授权或已暂停，请本人检查设置。');
+    if ((voice || name === 'mac_note' || name === 'mac_calculate' || /freefall|前台操作|操控电脑|控制电脑/iu.test(text)) && !enabled)
+      throw Error('请本人在设置的助理工具中开启 Freefall 前台操作。');
     if (name === 'mac_cross_read' && (enabled || this.freefall.owns(request)))
       throw Error('单窗口操作不允许跨窗口读取，请单独核对目标。');
-    if (!enabled) return this.call(owner, request, name, args, signal, valid, false, binding);
+    if (!enabled) return this.call(owner, request, name, args, signal, current, false, binding);
 
-    const epoch = this.revision;
-    const identity = this.identity?.(owner);
-    const current = () => epoch === this.revision && valid() && this.allowed(owner) && this.identity?.(owner) === identity;
     if (this.foregroundActivity(owner, request)?.state === 'blocked' && !this.freefall.view(owner)?.rechecked)
       throw Error('上次投递结果待核对，已停止本次操作。请勿重放。');
-    const existing = this.freefall.view(owner);
-    const shortcut = typeof args.app === 'string' && Object.hasOwn(appIds, args.app) ? appIds[args.app as keyof typeof appIds] : undefined;
-    const bundle = shortcut ?? args.bundleId ?? existing?.bundle;
     if (existing?.requestId === request && existing.bundle !== bundle) {
       this.freefall.fail(request, '目标应用已变化，已停止操作。');
       throw Error('本次许可仅限已核对的应用，不能切换目标。');
@@ -883,7 +966,7 @@ export class DoroMac {
       throw Error(delegated ? '当前会话没有有效的本机操作授权。' : '电脑操作只接受当前个人助理主对话。');
     if (delegated && ['private', 'checking', 'stopping'].includes(this.freefall.activity(owner)?.phase ?? ''))
       throw Error('正在由本人处理受保护步骤，暂不允许操作其他窗口。');
-    if (delegated && this.freefall.view(owner)) throw Error('个人助理正在操作已确认的目标，请勿切换。');
+    if (delegated && (this.freefall.view(owner) || this.perception.active(owner))) throw Error('个人助理正在操作已确认的目标，请勿切换。');
     if (delegated && (!this.shared(owner) || !name.startsWith('mac_')))
       throw Error('本会话未获本机操作权限。');
     if (this.waiting && !this.waiting.valid()) this.clearWaiting('stopped');
