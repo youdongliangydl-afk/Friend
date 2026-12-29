@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { companionToolHistory } from '../src/pi/companion-model';
 import { PiEngine } from '../src/pi/engine';
 import type { FromWorker } from '../src/pi/wire';
 
@@ -23,7 +24,7 @@ async function run(t: TestContext, allow: boolean, name: string, result: object)
     requests.push(body);
     const tool = requests.length === 1;
     const delta = tool ? { role: 'assistant', tool_calls: [{ index: 0, id: 'view', type: 'function',
-      function: { name, arguments: '{}' } }] } : { role: 'assistant', content: '合成应答' };
+      function: { name, arguments: '{}' } }] } : { role: 'assistant', content: requests.length === 2 ? 'DERIVED-SUMMARY' : '合成应答' };
     const frames = [
       { id: 'fake', model: 'test', choices: [{ index: 0, delta, finish_reason: null }] },
       { id: 'fake', model: 'test', choices: [{ index: 0, delta: {}, finish_reason: tool ? 'tool_calls' : 'stop' }] },
@@ -57,7 +58,7 @@ async function run(t: TestContext, allow: boolean, name: string, result: object)
 }
 
 test('Pi 真实工具环只向已授权的一次请求附加局部图与 OCR，下轮、UI 与磁盘无原始资料', async t => {
-  const { requests, dispatches, events } = await run(t, true, 'mac_screenshot', imageResult);
+  const { requests, dispatches, events, transcript } = await run(t, true, 'mac_screenshot', imageResult);
   assert.equal(requests.length, 3, JSON.stringify(events.filter(e => e.type === 'settled')));
   assert.deepEqual(dispatches.map(d => d.tickets), [undefined, ['opaque-grant'], undefined]);
   assert.ok(dispatches[1].classes.includes('vision'));
@@ -66,6 +67,10 @@ test('Pi 真实工具环只向已授权的一次请求附加局部图与 OCR，�
   assert.match(requests[1], /SYNTHETIC-OCR/);
   assert.doesNotMatch(requests[1], /opaque-grant/);
   assert.doesNotMatch(requests[2], rawEvidence);
+  assert.match(transcript, /DERIVED-SUMMARY/);
+  assert.doesNotMatch(requests[2], /DERIVED-SUMMARY/);
+  const history = transcript.trim().split('\n').map(row => JSON.parse(row).message).filter(Boolean);
+  assert.doesNotMatch(JSON.stringify(history.map(companionToolHistory)), /DERIVED-SUMMARY/);
 });
 
 test('Pi 真实工具环对结构化感知也仅投递一次，独立于图像授权', async t => {
