@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  composerKeys, defaultComposerKeys, enterChords, inputAction, inputActions, rebindComposer, validComposerKeys,
+  composerKeys, defaultComposerKeys, draftAction, enterChords, inputAction, inputActions, rebindComposer, validComposerKeys,
   type EnterChord,
 } from '../src/pi/composer-keys';
 import { desktopPatch, desktopPrefs, sendShortcut } from '../src/pi/preferences';
@@ -78,4 +78,15 @@ test('legacy screenshot labels survive a session switch or restart only for veri
   assert.equal(restoredCaptureSource(app, verified.b), undefined);
   assert.equal(restoredCaptureSource(pasted, verified.a), undefined);
   assert.equal(restoredCaptureSource(system, []), undefined);
+});
+
+test('expanded drafts put Enter on a new line and reserve a modified Enter for submit', () => {
+  const keys = composerKeys();
+  assert.equal(draftAction(keys, enter, false, false), 'send');
+  assert.equal(draftAction(keys, enter, true, false), 'newline');
+  assert.equal(draftAction(keys, { ...enter, shiftKey: true }, true, false), 'newline');
+  assert.equal(draftAction(keys, { ...enter, metaKey: true }, true, false), 'send');
+  assert.equal(draftAction(keys, { ...enter, isComposing: true }, true, false), undefined);
+  assert.equal(draftAction(keys, enter, true, true), 'send');
+  assert.equal(draftAction(composerKeys({ desktop: { sendKey: 'modEnter' } }), enter, false, true), 'send');
 });

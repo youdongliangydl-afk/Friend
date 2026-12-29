@@ -52,3 +52,14 @@ export function inputAction(keys: ComposerKeys, event: Stroke): InputAction | un
       : event.shiftKey ? 'shiftEnter' : 'enter';
   return inputActions.find(action => keys[action] === chord);
 }
+
+/** Expanded editing reserves plain Enter for paragraphs, except when selecting
+ * a result. The session's saved bindings remain unchanged in compact mode. */
+export function draftAction(keys: ComposerKeys, event: Stroke, expanded: boolean, choosing: boolean) {
+  const action = inputAction(keys, event);
+  if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.altKey || (event.metaKey && event.ctrlKey)) return action;
+  if (event.metaKey || event.ctrlKey) return expanded && !event.shiftKey ? 'send' : action;
+  if (choosing && !event.shiftKey) return 'send';
+  return expanded ? 'newline' : action;
+}

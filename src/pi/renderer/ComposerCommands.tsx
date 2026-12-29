@@ -17,7 +17,6 @@ export type ComposerCommand = {
   execute: (text: string) => void;
 };
 
-
 const help: Record<string, string> = {
   side: '在右侧独立追问',
   new: '开始空白对话',
@@ -32,8 +31,9 @@ const help: Record<string, string> = {
   'reload-instructions': '重新读取项目说明',
 };
 
-export function slashCommandQuery(draft: string) {
-  return /^\/[^\s/]*$/.test(draft) ? draft.slice(1).toLowerCase() : undefined;
+export function slashCommandQuery(draft: string, position = draft.length) {
+  const match = /(?:^|[\s\u3400-\u9fff，。；：、])\/([^\s/@]*)$/u.exec(draft.slice(0, position));
+  return match ? { start: position - match[1].length - 1, query: match[1].toLowerCase() } : undefined;
 }
 
 export const commandId = (command: ComposerCommand) => command.group + ':' + command.key;
@@ -42,7 +42,7 @@ export const commandId = (command: ComposerCommand) => command.group + ':' + com
 // A skill and a command with identical names remain distinct.
 export function matchCommands(commands: ComposerCommand[], query: string, recent: readonly string[] = []) {
   const rows = commands.filter(command =>
-    [command.key, command.label, ...(command.aliases ?? []), command.description ?? '', help[command.key] ?? '']
+    [command.key, command.label, ...(command.aliases ?? []), command.description ?? '', (command.group === '技能' ? '' : help[command.key] ?? '')]
       .some(name => name.toLowerCase().includes(query)));
   const skills = rows.filter(command => command.group === '技能');
   const tools = rows.filter(command => command.group !== '技能');
@@ -58,12 +58,12 @@ export function matchCommands(commands: ComposerCommand[], query: string, recent
   return mixed.sort((a,b) => rank(a) - rank(b));
 }
 
-export function stagedCommand(draft: string, selected: string | undefined, commands: ComposerCommand[]) {
+export function stagedCommand(draft: string, selected: string | undefined, commands: ComposerCommand[], at = 0) {
   if (!selected) return;
   const command = commands.find(command => commandId(command) === selected);
   if (!command || command.group === '技能') return;
   const token = '/' + command.key + ' ';
-  if (draft.startsWith(token)) return { command, rest: draft.slice(token.length) };
+  if (draft.startsWith(token, at)) return { command, rest: draft.slice(0, at) + draft.slice(at + token.length) };
 }
 
 export function commandMenuBounds(
