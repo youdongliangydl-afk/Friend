@@ -7,8 +7,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { setTimeout as delay } from 'node:timers/promises';
-import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { convertToLlm, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import { isolateWaitReport } from '../src/pi/wait-report';
 import { AgentCheckpoints } from '../src/pi/agent-checkpoints';
 import type { StoredSession } from '../src/pi/catalog';
 import { Collaboration } from '../src/pi/collaboration';
@@ -523,3 +525,101 @@ test('C03 permission to ignore a disconnected peer is limited to the proven ANY 
   f.db.prepare("UPDATE pi_child_receipts SET invalidated=1 WHERE request=?").run(peer.request);
   assert.equal(waitHistory(f.host,proof),undefined);
 });
+
+// Inject failures through the small public settings interface, keeping Pi itself
+// untouched. Seals, persisted entries and report authentication use the real files.
+function reportScope(t: TestContext) {
+  const f = fixture(t);
+  const x = f.register();
+  const id = 'isolated-delivery';
+  const settingsManager = SettingsManager.inMemory({ cacheWarming: 'streaming' }, { projectTrusted: false });
+  const session = {
+    settingsManager, sessionManager: f.log, getActiveToolNames: () => [],
+    autoCompactionEnabled: true, autoRetryEnabled: true,
+    setAutoCompactionEnabled(value: boolean) { this.autoCompactionEnabled = value; },
+    setAutoRetryEnabled(value: boolean) {
+      this.autoRetryEnabled = value;
+      if (value === this.failOnRetry) throw Error('synthetic setter failure');
+    },
+    setCacheWarmingMode: settingsManager.setCacheWarmingMode.bind(settingsManager),
+    failOnRetry: undefined as boolean | undefined,
+  };
+  const begin = () => isolateWaitReport(session, f.s.id, {
+    type: 'send', id, mode: 'followUp', text: marker, childReport: true, internal: true,
+    durableWait: 'wait-1', durableUserEntry: x.userEntry, durableAnchor: x.anchor, durableSeal: x.seal,
+    context: JSON.stringify(f.children.map(({ child }) => ({
+      id: child.id, status: 'idle', entryId: child.lastReplyId, summary: result, truncated: false,
+    }))),
+  });
+  const state = () => [session.autoCompactionEnabled, session.autoRetryEnabled, settingsManager.getCacheWarmingMode()];
+  const prepare = (scope: ReturnType<typeof begin>) => {
+    const entry = f.log.appendCustomMessageEntry('forest_child_report', marker, false, id);
+    const message = { role: 'custom', timestamp: 7, customType: 'forest_child_report', display: false,
+      details: id, content: marker } as const;
+    scope.acknowledge(entry, message);
+    const { messages, beforeStream } = scope.project([message]);
+    return { context: normalizeContext({ messages: convertToLlm(messages) }), beforeStream };
+  };
+  return { session, state, begin, prepare };
+}
+
+test('concurrent wait reports isolate their settings and reject same-session reentry and stale cleanup', t => {
+  const a = reportScope(t), b = reportScope(t);
+  const first = a.begin(), other = b.begin();
+  assert.deepEqual(a.state(), [false, false, 'off']);
+  assert.throws(a.begin, /汇总来源已变化/);
+  first.restore();
+  assert.deepEqual(a.state(), [true, true, 'streaming']);
+  assert.deepEqual(b.state(), [false, false, 'off']);
+  const next = a.begin();
+  first.restore();
+  assert.deepEqual(a.state(), [false, false, 'off']);
+  next.restore();
+  other.restore();
+  assert.deepEqual(b.state(), [true, true, 'streaming']);
+});
+
+test('a throwing wait setting rolls back remaining settings and releases the session on setup and cleanup', t => {
+  const f = reportScope(t);
+  f.session.failOnRetry = false;
+  assert.throws(f.begin, /synthetic setter failure/);
+  assert.deepEqual(f.state(), [true, true, 'streaming']);
+  f.session.failOnRetry = true;
+  const scope = f.begin();
+  assert.throws(scope.restore, /synthetic setter failure/);
+  assert.deepEqual(f.state(), [true, true, 'streaming']);
+  f.session.failOnRetry = undefined;
+  f.session.autoRetryEnabled = f.session.autoCompactionEnabled = false;
+  f.begin().restore();
+  assert.deepEqual(f.state(), [false, false, 'streaming']);
+});
+
+for (const phase of ['changed', 'cancelled', 'restored', 'replayed']) {
+  test('wait report limits the final transport when ' + phase, async t => {
+    const f = reportScope(t);
+    const scope = f.begin();
+    const { context, beforeStream } = f.prepare(scope);
+    const controller = new AbortController();
+    let count = 0;
+    const options = { sessionId: 'old-session', signal: controller.signal,
+      fetch: async () => { count++; return new Response('fixture'); } };
+    if (phase === 'changed') {
+      context.messages.push({ role: 'user', content: prior, timestamp: 8 });
+      assert.throws(() => beforeStream(context, options), /汇总来源已变化/);
+    } else {
+      const guarded = beforeStream(context, options);
+      assert.ok(guarded?.fetch);
+      assert.equal(guarded.sessionId, undefined);
+      assert.equal(guarded.disableContinuation, true);
+      assert.equal(guarded.cacheRetention, 'none');
+      assert.equal(guarded.maxRetries, 0);
+      if (phase === 'restored') scope.restore();
+      if (phase === 'cancelled') controller.abort();
+      if (phase === 'replayed') await guarded.fetch('https://fixture.invalid');
+      await assert.rejects(guarded.fetch('https://fixture.invalid'), /汇总来源已变化|aborted/);
+    }
+    scope.restore();
+    assert.equal(count, phase === 'replayed' ? 1 : 0);
+    assert.deepEqual(f.state(), [true, true, 'streaming']);
+  });
+}
