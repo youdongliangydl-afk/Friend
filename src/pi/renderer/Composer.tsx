@@ -39,7 +39,6 @@ import { voicePrefix } from '../personal-voice-contract';
 import type { FreefallActivity } from '../doro-mac-types';
 import { ComputerPauseHint } from './ComputerPauseHint';
 import type { WorkCall } from './useWorkCall';
-import { ContextUsage } from './ContextUsage';
 import { WorkUsage } from './WorkUsage';
 import { MetricsInline } from './SessionMetrics';
 import { conversationImageMediaUsage, IMAGE_MEDIA_BUDGET_BYTES, imageMediaMiB } from '../image-budget';
@@ -47,7 +46,9 @@ import { longPasteDecision } from '../long-paste';
 import {
   ComposerCommands,
   ComposerOptions,
+  commandId,
   matchCommands,
+  stagedCommand,
   slashCommandQuery,
   type ComposerCommand,
   type DesktopCommand,
@@ -233,6 +234,8 @@ export function Composer({
   const [listing, setListing] = useState<{ dir?: string; paths: string[]; loading: boolean }>();
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [selectedShortcut, setSelectedShortcut] = useState<string>();
+  const [recentCommands, setRecentCommands] = useState<string[]>([]);
   const [queueEditing, setQueueEditing] = useState<{
     sessionId: string;
     id: string;
@@ -417,19 +420,6 @@ export function Composer({
     textarea.current?.focus();
     void act({ type: 'update', id: session.id, patch: { workMode: mode } }).catch(e => setError(String(e)));
   }
-  const modeOptions = () => (['plan', 'goal'] as const).map((mode) => (
-      <button
-        key={mode}
-        disabled={busy}
-        onClick={() => chooseMode(mode)}
-      >
-        <span>
-          <strong>{workModeNames[mode]}模式</strong>
-          <small>{workModeDescriptions[mode]}</small>
-        </span>
-        {workMode === mode && <Icon name="check" size={15} />}
-      </button>
-    ));
   const canDelegate =
     session.kind !== 'assistant' &&
     workMode !== 'plan' &&
@@ -573,61 +563,63 @@ export function Composer({
       setError(error instanceof Error ? error.message : String(error)),
     );
   }
-  const commands: ComposerCommand[] = [];
-  if (ordinaryCommands) {
+  function openReference(text: string, filesOnly: boolean) {
+    const next = text + (text && !/\s$/.test(text) ? ' @' : '@');
+    changeDraft(next, next.length, filesOnly);
+    requestAnimationFrame(() => {
+      textarea.current?.focus();
+      textarea.current?.setSelectionRange(next.length, next.length);
+    });
+  }
+  const commands: ComposerCommand[] = [
+    { key: 'file', group: '添加文件', label: '添加文件', aliases: ['添加本地文件'], icon: 'file',
+      execute: () => void pickFiles() },
+    { key: 'mention', group: '添加文件', label: '引用资料', aliases: ['@', '引用事项', '引用会话'], icon: 'source',
+      execute: text => openReference(text, false) },
+    { key: 'project', group: '添加文件', label: '项目文件', aliases: ['引用项目文件'], icon: 'folder',
+      execute: text => openReference(text, true) },
+  ];
+  if (personalMain && onPersonalMaterials) commands.push({
+    key: 'materials', group: '命令', label: '本次资料', icon: 'folder', execute: onPersonalMaterials,
+  });
+  if (personalMain && !replyMode) {
+    commands.push({ key: 'plan', group: '命令', label: '规划', icon: 'plan',
+      description: '先拟定步骤，确认后再开始工作',
+      execute: text => setDraft([text, '请先拟定步骤，等我确认后再执行。'].filter(Boolean).join('\n')) });
+    if (onPersonalGoal) commands.push({
+      key: 'personal-goal', group: '命令', label: '长期目标', aliases: ['goal'], icon: 'goal', execute: onPersonalGoal,
+    });
+  }
+  if (ordinaryCommands && onCommand) {
+    const desktopActions = [
+      { key: 'side', label: '侧边对话', icon: 'sidebar' },
+      { key: 'new', label: '新建会话', icon: 'compose' },
+      { key: 'mcp', label: 'MCP 管理', icon: 'settings' },
+      { key: 'agents', label: 'Agents 设置', icon: 'agent' },
+    ] as const;
     commands.push(
-      {
-        key: 'file',
-        group: '添加文件',
-        label: '添加本地文件',
-        icon: 'file',
-        execute: () => void pickFiles(),
-      },
-      {
-        key: 'project',
-        group: '添加文件',
-        label: '引用项目文件',
-        icon: 'search',
-        aliases: ['@'],
-        execute: (text) => {
-          const next = text + (text && !/\s$/.test(text) ? ' @' : '@');
-          changeDraft(next, next.length, true);
-          requestAnimationFrame(() => {
-            textarea.current?.focus();
-            textarea.current?.setSelectionRange(next.length, next.length);
-          });
-        },
-      },
+      ...desktopActions.map(({ key, label, icon }) => ({
+        key,
+        label,
+        icon,
+        group: '命令' as const,
+        disabled: key === 'side' && !hasHistory,
+        execute: () => onCommand(key),
+      })),
     );
-    if (onCommand) {
-      const desktopActions = [
-        { key: 'side', label: '侧边对话', icon: 'sidebar' },
-        { key: 'new', label: '新建会话', icon: 'compose' },
-        { key: 'mcp', label: 'MCP 管理', icon: 'settings' },
-        { key: 'agents', label: 'Agents 设置', icon: 'agent' },
-      ] as const;
-      commands.push(
-        ...desktopActions.map(({ key, label, icon }) => ({
-          key,
-          label,
-          icon,
-          group: '命令' as const,
-          disabled: key === 'side' && !hasHistory,
-          execute: () => onCommand(key),
-        })),
-      );
-    }
-    if (view.messages.length) {
-      commands.push({
-        key: 'compact',
-        group: '命令',
-        label: '压缩上下文',
-        icon: 'context',
-        disabled: busy,
-        execute: () =>
-          void act({ type: 'compact', id: session.id }).catch((error) => setError(String(error))),
-      });
-    }
+  }
+  if (session.kind !== 'assistant' && view.messages.length) {
+    commands.push({
+      key: 'compact',
+      group: '命令',
+      label: '压缩上下文',
+      icon: 'context',
+      disabled: busy,
+      execute: () =>
+        void act({ type: 'compact', id: session.id }).catch((error) => setError(String(error))),
+    });
+  }
+  if (ordinaryCommands || session.kind === 'assistant') {
     commands.push({
       key: 'reload-instructions',
       group: '命令',
@@ -638,6 +630,8 @@ export function Composer({
       disabled: instructionsDisabled,
       execute: () => void reloadInstructions(),
     });
+  }
+  if (ordinaryCommands) {
     commands.push({
       key: 'export',
       group: '命令',
@@ -669,6 +663,8 @@ export function Composer({
         execute: () => onCommand('fork'),
       });
     }
+  }
+  if (session.kind === 'chat') {
     for (const mode of ['plan', 'goal', 'normal'] as const) {
       commands.push({
         key: mode,
@@ -682,64 +678,69 @@ export function Composer({
         execute: () => chooseMode(mode),
       });
     }
-    if (onAdopt) {
-      commands.push({
-        key: 'adopt',
-        group: '命令',
-        label: '交给助理跟进',
-        icon: 'smart',
-        disabled: busy,
-        execute: onAdopt,
-      });
-    }
-    if (canDelegate) {
-      commands.push({
-        key: 'delegate',
-        group: '命令',
-        label: '委派子任务',
-        icon: 'swarm',
-        checked: delegateSelected,
-        execute: (text) =>
-          setDraft(
-            text.includes(delegateInstruction)
-              ? text.replace(delegateInstruction, '').trimStart()
-              : [text, delegateInstruction].filter(Boolean).join('\n'),
-          ),
-      });
-    }
-    // Project selection and the single-turn permission are explicit slash
-    // actions. Merely matching text or choosing /delegate never grants access.
-    if (onNewProject) commands.push({
-      key: 'new-project',
-      group: '命令',
-      label: '在其他项目新建会话',
-      icon: 'folder',
-      slashOnly: true,
-      execute: () => setPicker('project'),
-    });
-    if (waitScope) commands.push({
-      key: 'delegate-options',
-      group: '命令',
-      label: '委派选项',
-      icon: 'swarm',
-      aliases: ['只读汇总'],
-      slashOnly: true,
-      execute: () => setPicker('delegation'),
-    });
-    commands.push(
-      ...skills.map((name) => ({
-        key: name,
-        group: '技能' as const,
-        label: name,
-        icon: 'skills' as const,
-        execute: (text: string) =>
-          setDraft([text, '请使用「' + name + '」技能。'].filter(Boolean).join('\n')),
-      })),
-    );
   }
+  if (onAdopt) {
+    commands.push({
+      key: 'adopt',
+      group: '命令',
+      label: '交给助理跟进',
+      icon: 'smart',
+      disabled: busy,
+      execute: onAdopt,
+    });
+  }
+  if (canDelegate) {
+    commands.push({
+      key: 'delegate',
+      group: '命令',
+      label: '委派子任务',
+      icon: 'swarm',
+      checked: delegateSelected,
+      execute: (text) =>
+        setDraft(
+          text.includes(delegateInstruction)
+            ? text.replace(delegateInstruction, '').trimStart()
+            : [text, delegateInstruction].filter(Boolean).join('\n'),
+        ),
+    });
+  }
+  // Project selection and the single-turn permission are explicit slash
+  // actions. Merely matching text or choosing /delegate never grants access.
+  if (ordinaryCommands && onNewProject) commands.push({
+    key: 'new-project',
+    group: '命令',
+    label: '在其他项目新建会话',
+    icon: 'folder',
+    slashOnly: true,
+    execute: () => setPicker('project'),
+  });
+  if (ordinaryCommands && waitScope) commands.push({
+    key: 'delegate-options',
+    group: '命令',
+    label: '委派选项',
+    icon: 'swarm',
+    aliases: ['只读汇总'],
+    slashOnly: true,
+    execute: () => setPicker('delegation'),
+  });
+  if (!isManagedSession(session)) commands.push({
+    key: 'permissions', group: '命令', icon: 'shield',
+    label: '会话权限 · ' + permissionNames[session.permission],
+    execute: () => setPicker('permission'),
+  });
+  commands.push(
+    ...skills.map((name) => ({
+      key: name,
+      group: '技能' as const,
+      label: name,
+      icon: 'skills' as const,
+      execute: (text: string) =>
+        setDraft([text, '请使用「' + name + '」技能。'].filter(Boolean).join('\n')),
+    })),
+  );
   const slashQuery = slashCommandQuery(draft);
-  const slashVisible = ordinaryCommands && slashOpen && slashQuery !== undefined && !picker;
-  const matchingCommands = slashVisible ? matchCommands(commands, slashQuery).filter(command =>
+  const slashVisible = slashOpen && slashQuery !== undefined && !picker;
+  const matchingCommands = slashVisible ? matchCommands(commands, slashQuery, recentCommands).filter(command =>
     // Keep old typed shortcuts usable without listing settings or the default mode.
     command.group !== '命令' || !['normal', 'mcp', 'agents'].includes(command.key) || command.key === slashQuery
   ) : [];
@@ -747,6 +748,7 @@ export function Composer({
   const selectedCommand = enabledCommands.length
     ? enabledCommands[slashIndex % enabledCommands.length]
     : undefined;
+  const staged = stagedCommand(draft, selectedShortcut, commands);
   function selectCommand(command: ComposerCommand, fromSlash: boolean) {
     if (command.disabled) return;
     setPreview(false);
@@ -754,9 +756,17 @@ export function Composer({
     setPicker(undefined);
     setMention(undefined);
     setSkillQuery('');
-    if (fromSlash) setDraft('');
-    textarea.current?.focus();
-    command.execute(fromSlash ? '' : draft);
+    const id = commandId(command);
+    setRecentCommands(previous => [id, ...previous.filter(value => value !== id)].slice(0, 8));
+    setSelectedShortcut(undefined);
+    textarea.current?.focus({ preventScroll: true });
+    if (fromSlash && command.group !== '技能') {
+      // Completing a shortcut cannot open files, start actions, or change permissions.
+      const token = '/' + command.key + ' ';
+      setDraft(token);
+      setSelectedShortcut(id);
+      requestAnimationFrame(() => textarea.current?.setSelectionRange(token.length, token.length));
+    } else command.execute(fromSlash ? '' : draft);
   }
   function toggleDelegate() {
     setPicker(undefined);
@@ -778,6 +788,7 @@ export function Composer({
     setSlashOpen(false);
     setQueueEditing(undefined);
     setQueueExpanded(true);
+    setSelectedShortcut(undefined);
     setQueueBusy({});
     queuePendingRef.current = {};
     queueComposing.current = false;
@@ -972,7 +983,8 @@ export function Composer({
     setPicker(undefined);
     caretRef.current = position;
     const prefix = text.slice(0, position);
-    setSlashOpen(ordinaryCommands && slashCommandQuery(text) !== undefined);
+    if (selectedShortcut && !stagedCommand(text, selectedShortcut, commands)) setSelectedShortcut(undefined);
+    setSlashOpen(slashCommandQuery(text) !== undefined);
     setSlashIndex(0);
     // Keep email addresses out; an @ opened right after Chinese text is a mention.
     const found = /(?:^|[\s\u3400-\u9fff])@([^\s@]*)$/.exec(prefix);
@@ -1094,12 +1106,19 @@ export function Composer({
   }
   async function send(alternate = false) {
     if (answering || links.blocked) return;
-    if (slashVisible && matchingCommands.length && !alternate) {
-      if (selectedCommand) selectCommand(selectedCommand, true);
+    if (slashVisible) {
+      if (selectedCommand && !alternate) selectCommand(selectedCommand, true);
       return;
     }
     if (replyMode === 'unavailable' || dictating || sending.current || submitting || processing || needsVision || draftNotice?.restoring ||
         draftNotice?.missing || (!rawDraft.trim() && !attachments.length)) return;
+    if (staged) {
+      if (staged.command.disabled) return setError('暂时不能执行这条命令，草稿已保留。');
+      setSelectedShortcut(undefined);
+      setDraft(staged.rest);
+      staged.command.execute(staged.rest);
+      return;
+    }
     if (currentProfile?.unlocking) return;
     if (restoredAttachments.length) {
       setError('请重新选择重启前的附件，或移除附件记录。');
@@ -1173,7 +1192,6 @@ export function Composer({
         event.preventDefault();
         event.stopPropagation();
         setSlashOpen(false);
-        setDraft('');
         return;
       }
       if (enabledCommands.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
@@ -1182,7 +1200,7 @@ export function Composer({
         setSlashIndex((index) => (index + direction + enabledCommands.length) % enabledCommands.length);
         return;
       }
-      if (matchingCommands.length && event.key === 'Enter') {
+      if (event.key === 'Enter') {
         event.preventDefault();
         if (selectedCommand && action !== 'alternate') selectCommand(selectedCommand, true);
         return;
@@ -2001,6 +2019,10 @@ export function Composer({
             <UserText text={draft} />
           </div>
         )}
+        {staged && <div className="pi-shortcut-hint" role="status">
+          <span>{keyLabel} 执行「{staged.command.label}」，不会发送正文</span>
+          <button type="button" onClick={() => { setSelectedShortcut(undefined); setDraft(staged.rest); focusDraft(); }}>取消命令</button>
+        </div>}
         <div className="pi-compose-input" hidden={!!review || (preview && showPreview)}>
           <textarea
             ref={textarea}
@@ -2088,6 +2110,7 @@ export function Composer({
             <ComposerCommands
               slash
               commands={matchingCommands}
+              hasRecent={matchingCommands.some(c => recentCommands.includes(commandId(c)))}
               selected={selectedCommand}
               onSelect={(command) => selectCommand(command, true)}
             />
@@ -2116,9 +2139,9 @@ export function Composer({
                   setPicker((p) => (p === 'files' ? undefined : 'files'));
                 }}
               >
-                <Icon name="plus" size={18} />
+                <Icon name="plus" size={21} />
               </button>
-              {picker === 'files' && ordinaryCommands && (
+              {picker === 'files' && (
                 <ComposerCommands
                   commands={commands}
                   runOptions={runOptions}
@@ -2175,135 +2198,15 @@ export function Composer({
                   </button>
                 </ComposerOptions>
               )}
-              {picker === 'files' && !ordinaryCommands && (
-                <div className="pi-popover pi-compose-popover pi-workmode-popover">
-                  {runOptions}
-                  <div className="pi-picker-title">材料</div>
-                  <button
-                    onClick={() => {
-                      setPicker(undefined);
-                      void pickFiles();
-                    }}
-                  >
-                    <Icon name="file" size={16} />
-                    添加本地文件
-                  </button>
-                  <button
-                    onClick={() => {
-                      setPicker(undefined);
-                      const next = draft + (draft && !/\s$/.test(draft) ? ' @' : '@');
-                      changeDraft(next, next.length, true);
-                      requestAnimationFrame(() => {
-                        textarea.current?.focus();
-                        textarea.current?.setSelectionRange(next.length, next.length);
-                      });
-                    }}
-                  >
-                    <Icon name="search" size={16} />
-                    引用项目文件
-                  </button>
-                  {session.kind === 'assistant' && (
-                    <>
-                      <button
-                        onClick={() => {
-                          setPicker(undefined);
-                          const next = draft + (draft && !/\s$/.test(draft) ? ' @' : '@');
-                          changeDraft(next, next.length, false);
-                          requestAnimationFrame(() => {
-                            textarea.current?.focus();
-                            textarea.current?.setSelectionRange(next.length, next.length);
-                          });
-                        }}
-                      >
-                        <Icon name="goal" size={16} />
-                        {personalMain ? '引用事项' : '引用事项或任务'}
-                      </button>
-                      <div className="pi-picker-title pi-picker-divider">项目说明</div>
-                      <button
-                        disabled={instructionsDisabled}
-                        title={view.projectInstructions?.path || view.projectInstructions?.warning}
-                        onClick={() => {
-                          setPicker(undefined);
-                          void reloadInstructions();
-                        }}
-                      >
-                        <Icon name="file" size={16} />
-                        <span>
-                          <strong>重新读取项目说明</strong>
-                          <small>当前：{instructionsState}</small>
-                        </span>
-                      </button>
-                    </>
-                  )}
-                  {!!skills.length && (
-                    <>
-                      <div className="pi-picker-title pi-picker-divider">技能</div>
-                      <input
-                        className="pi-skill-filter"
-                        value={skillQuery}
-                        type="search"
-                        placeholder="搜索已安装的技能"
-                        aria-label="搜索已安装的技能"
-                        onChange={(e) => setSkillQuery(e.target.value)}
-                      />
-                      <div className="pi-skill-results">
-                        {skills
-                          .filter((x) => x.toLowerCase().includes(skillQuery.trim().toLowerCase()))
-                          .map((name) => (
-                            <button
-                              key={name}
-                              onClick={() => {
-                                setPicker(undefined);
-                                setDraft([draft, '请使用「' + name + '」技能。'].filter(Boolean).join('\n'));
-                                setSkillQuery('');
-                                textarea.current?.focus();
-                              }}
-                            >
-                              <Icon name="skills" size={15} />
-                              {name}
-                            </button>
-                          ))}
-                      </div>
-                    </>
-                  )}
-                  {session.kind === 'chat' && (
-                    <>
-                      <div className="pi-picker-title pi-picker-divider">工作模式</div>
-                      {modeOptions()}
-                    </>
-                  )}
-                  {session.kind !== 'assistant' && view.messages.length > 0 && (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        setPicker(undefined);
-                        void act({ type: 'compact', id: session.id }).catch((e) => setError(String(e)));
-                      }}
-                    >
-                      <Icon name="context" size={16} />
-                      压缩上下文
+              {picker === 'permission' && !isManagedSession(session) && (
+                <ComposerOptions label="会话权限">
+                  {(Object.keys(permissionNames) as Permission[]).map((p) => (
+                    <button key={p} type="button" aria-pressed={session.permission === p} onClick={() => void update(p)}>
+                      <span>{permissionNames[p]}</span>
+                      {session.permission === p && <Icon name="check" size={14} />}
                     </button>
-                  )}
-                  {onAdopt && (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        setPicker(undefined);
-                        onAdopt();
-                      }}
-                    >
-                      <Icon name="smart" size={16} />
-                      交给助理跟进
-                    </button>
-                  )}
-                  {canDelegate && (
-                    <button onClick={toggleDelegate} aria-pressed={delegateSelected}>
-                      <Icon name="swarm" size={17} />
-                      委派子任务
-                      {delegateSelected && <Icon name="check" size={15} />}
-                    </button>
-                  )}
-                </div>
+                  ))}
+                </ComposerOptions>
               )}
             </div>
             {delegateSelected && canDelegate && (
@@ -2319,33 +2222,6 @@ export function Composer({
             )}
           </div>
           <div className="pi-composer-right">
-            {!isManagedSession(session) && (
-              <div className="pi-picker-anchor pi-permission-anchor">
-                <button
-                  aria-label={permissionNames[session.permission]}
-                  aria-expanded={picker === 'permission'}
-                  className="pi-compact-button pi-permission-button"
-                  onClick={() => setPicker((p) => (p === 'permission' ? undefined : 'permission'))}
-                  title={permissionNames[session.permission]}
-                >
-                  <Icon name="shield" size={15} />
-                  <span>{permissionNames[session.permission]}</span>
-                  <span className="pi-chevron">⌄</span>
-                </button>
-                {picker === 'permission' && (
-                  <div className="pi-popover pi-compose-popover right">
-                    <div className="pi-picker-title">会话权限</div>
-                    {(Object.keys(permissionNames) as Permission[]).map((p) => (
-                      <button key={p} onClick={() => void update(p)}>
-                        <span>{permissionNames[p]}</span>
-                        {session.permission === p && <Icon name="check" size={14} />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {prefs.showContext && <ContextUsage key={'usage-' + session.id} view={view} />}
             {modelControl}
             {workCall && !review && !workCall.call && !workCall.consent && (
               <WorkVoicePicker busy={busy} disabled={!voiceAvailable} open={picker==='voice'}
@@ -2393,8 +2269,8 @@ export function Composer({
                 type="button"
                 key="send"
                 className="pi-send-button"
-                title={workQuestions.following ? "发送 · 下一轮 · " + keyLabel : busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
-                aria-label="发送"
+                title={staged ? '执行 ' + staged.command.label : workQuestions.following ? "发送 · 下一轮 · " + keyLabel : busy ? '发送 · ' + modeName(settings.defaultMode) + ' · ' + keyLabel : '发送 · ' + keyLabel}
+                aria-label={staged ? '执行 ' + staged.command.label : '发送'}
                 disabled={
                   links.blocked || answering || replyMode === 'unavailable' || dictating || submitting ||
                   !!processing ||

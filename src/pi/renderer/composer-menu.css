@@ -39,38 +39,68 @@
 .pi-composer .pi-command-menu button:enabled:is(:hover,:focus-visible) {
   background: var(--pi-fill);
 }
-.pi-composer .pi-command-menu .pi-menu-pair {
+
+.pi-composer .pi-command-menu .pi-command-files {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-  margin: 0 1px 5px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  padding: 5px;
 }
-.pi-composer .pi-menu-pair button {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 1px 9px;
-  padding: 8px 10px;
+.pi-composer .pi-command-files button {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 3px;
   background: var(--pi-surface);
-  color: var(--pi-ink);
   min-width: 0;
 }
-.pi-composer .pi-menu-pair button > svg:first-child {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-}
-.pi-composer .pi-menu-pair button > small {
-  max-width: 100%;
-  grid-column: 2;
-}
-.pi-composer .pi-menu-pair button[aria-pressed='true'] {
+.pi-composer .pi-command-files button > span { flex: none; }
+.pi-composer .pi-command-ways {
   display: flex;
-  background: var(--pi-accent);
-  color: var(--pi-brand);
+  align-items: center;
+  gap: 7px;
+  padding: 7px 6px 13px 10px;
+  border-top: none;
+  border-bottom: 1px solid var(--pi-line);
+  margin-bottom: 3px;
 }
-.pi-composer .pi-add-menu .pi-command-sections > .pi-run-stop {
+.pi-composer .pi-command-ways > span {
+  font-size: 12px;
+  color: var(--pi-muted);
+  margin-right: auto;
+}
+.pi-composer .pi-command-ways button {
+  width: auto;
+  gap: 5px;
+  border: 1px solid var(--pi-line);
+  padding: 6px 9px;
+}
+.pi-composer .pi-command-menu .pi-picker-title {
+  font-size: 12px;
+  border: none;
+  padding: 8px 10px 5px;
+}
+.pi-composer .pi-command-menu :is(.pi-command-ways, .pi-command-files) button > small { display: none; }
+.pi-composer .pi-command-menu.pi-slash-menu button > small {
+  border-radius: 6px;
+  padding: 3px 7px;
+  font: inherit;
+  font-size: 12px;
+  background: var(--pi-surface);
+  color: var(--pi-secondary);
+}
+.pi-composer .pi-command-menu button[aria-selected=true] {
+  color: var(--pi-brand);
+  background: var(--pi-accent);
+}
+.pi-composer .pi-command-menu .pi-command-help {
+  position: sticky;
+  bottom: -8px;
+  background: var(--pi-card, var(--pi-paper));
+  padding: 9px 10px;
+  font-size: 12px;
+  color: var(--pi-muted);
   border-top: 1px solid var(--pi-line);
-  margin-top: 4px;
-  padding-top: 4px;
 }
 .pi-composer .pi-add-menu :is(button, input):focus-visible {
   outline: 2px solid var(--pi-brand);
@@ -81,31 +111,23 @@
   gap: 2px;
   white-space: normal;
 }
-@container command-list (width < 302px) {
-  .pi-composer .pi-command-sections > button {
-    gap: 4px;
-    padding-inline: 3px;
-  }
-  .pi-composer .pi-command-sections > button > small {
-    font-size: 10px;
-    max-width: none;
-  }
-  .pi-composer .pi-menu-pair button {
-    column-gap: 5px;
-    padding-inline: 6px;
-  }
+.pi-shortcut-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin: 0 24px 7px 3px;
+  color: var(--pi-secondary);
+  font-size: 13px;
 }
-@container command-list (width < 260px) {
-  .pi-composer .pi-command-menu .pi-menu-pair {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .pi-composer .pi-command-sections > button:has(> small) {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    row-gap: 2px;
-  }
-  .pi-composer .pi-command-menu .pi-command-sections > button > small {
-    grid-column: 2;
-    max-width: 100%;
-  }
+.pi-shortcut-hint button { color: var(--pi-brand); }
+@container command-list (width < 302px) {
+  .pi-composer .pi-command-ways > span { display: none; }
+  .pi-composer .pi-command-ways { justify-content: center; }
+  .pi-composer .pi-command-menu button { gap: 4px; padding-inline: 3px; }
+}
+@container command-list (width < 230px) {
+  .pi-composer .pi-command-menu .pi-command-files { grid-template-columns: minmax(0, 1fr); }
+  .pi-composer .pi-command-files button { flex-direction: row; }
+  .pi-composer .pi-command-ways { flex-wrap: wrap; }
 }
