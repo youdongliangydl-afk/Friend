@@ -4,6 +4,8 @@
   --pi-focus: #4e91f0;
   --appearance-message-size: 16px;
   --appearance-message-leading: 1.7;
+  --reader-size: var(--appearance-message-size);
+  --reader-leading: var(--appearance-message-leading);
 }
 :root[data-appearance-style='air'], .palette-choice[data-style-choice='air'] {
   --rail-art: url('./themes/air.svg');
@@ -25,7 +27,8 @@
   --rail-sky: #132640;
   --rail-base: #0b192e;
 }
-:root[data-appearance-style]:not([data-wallpaper]) .pi-app > .pi-sidebar,
+:root:is([data-appearance-style='air'], [data-appearance-style='pine'],
+  [data-appearance-style='iris'], [data-appearance-style='night']):not([data-wallpaper]) .pi-app[data-workspace-mode] > .pi-sidebar,
 .featured-themes .palette-sample-rail {
   position: relative;
   isolation: isolate;
@@ -43,6 +46,10 @@
   z-index: -1;
   opacity: .8;
   background: var(--rail-art, none) center bottom / contain no-repeat;
+}
+/* The navigation shell may already supply the same blue artwork inline. */
+:root[data-appearance-style='air'] .pi-app > .pi-sidebar:has(> .pi-sidebar-ripples)::before {
+  content: none;
 }
 :root[data-appearance-style='iris'] .pi-app > .pi-sidebar::before,
 .palette-choice[data-style-choice='iris'] .palette-sample-rail::before {

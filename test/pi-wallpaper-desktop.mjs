@@ -95,30 +95,38 @@ async function openSettings() {
     .getByRole('navigation', { name: '设置导航' })
     .getByRole('button', { name: '外观', exact: true })
     .click();
+  await page.getByText('高级设置', {exact: true}).click();
   await section().scrollIntoViewIfNeeded();
 }
 async function choose(path) {
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: !path, filePaths: path ? [path] : [] });
   }, path);
-  await button((await button('更换壁纸').count()) ? '更换壁纸' : '选择壁纸').click();
+  await button((await button('更换图片').count()) ? '更换图片' : '选择本地图片').click();
 }
+const keepPreview = async () => {
+  await page.getByRole('group', {name: '外观预览'}).getByRole('button', {name: '保留'}).click();
+  await page.locator('.appearance-feedback').filter({hasText:'已保留当前外观'}).waitFor();
+};
+const moreColors = () => page.getByText('更多配色与字体', {exact:true}).click();
+const closeSettings = () => page.locator('.pref-back').click();
 try {
   await launch();
   assert.equal(await active(), null);
   await openSettings();
-  await button('选择壁纸').waitFor();
+  await button('选择本地图片').waitFor();
   await shot('01-empty');
   await choose(small);
   await section()
     .getByText(/至少为 1024/)
     .waitFor();
   await choose(null);
-  await button('选择壁纸').waitFor();
+  await button('选择本地图片').waitFor();
   assert.equal(await active(), null);
   await choose(primary);
-  await button('保存壁纸').waitFor();
-  assert.equal(await active(), null);
+  await button('保留').waitFor();
+  assert.equal(await active(), 'true');
+  await button('外观').click();
   const preview = page.locator('[data-wallpaper-preview]');
   await preview.scrollIntoViewIfNeeded();
   const box = await preview.boundingBox();
@@ -131,8 +139,8 @@ try {
   await slider('水平').press('Home');
   await slider('垂直').press('End');
   await shot('02-unsaved-preview');
-  await button('保存壁纸').click();
-  await section().getByText('壁纸已保存').waitFor();
+  await button('试用当前构图').click();
+  await keepPreview();
   await eventually(async () => (await active()) === 'true', '保存后壁纸样式未应用');
   const saved = (await state()).current;
   assert.equal(saved.x, 0);
@@ -143,19 +151,22 @@ try {
   assert.equal((await painted()).image, true);
   assert.match((await painted()).position, /^0% 100%/);
   proof.checks.push('local selection, resolution validation, preview, crop and save');
+  await openSettings();
   await button('恢复居中').click();
   await button('取消调整').click();
   await eventually(async () => (await slider('水平').inputValue()) === '0', '取消后未恢复水平位置');
   await choose(alternate);
-  await button('保存壁纸').waitFor();
-  await button('取消调整').click();
+  await button('还原').click();
+  await openSettings();
   await eventually(async () => (await slider('垂直').inputValue()) === '100', '取消替换后未恢复之前的壁纸');
   assert.deepEqual((await state()).current, saved);
   await button('恢复居中').click();
-  await button('保存壁纸').click();
-  await section().getByText('壁纸已保存').waitFor();
+  await button('试用当前构图').click();
+  await keepPreview();
   assert.equal((await state()).current.x, 50);
   assert.equal((await state()).current.y, 50);
+  await openSettings();
+  await moreColors();
   await button('复制主题').click();
   await page.getByText('已复制主题', { exact: true }).waitFor();
   const theme = await page.evaluate(() => navigator.clipboard.readText());
@@ -163,17 +174,18 @@ try {
   const snapshot = JSON.stringify(await page.evaluate(() => window.friendPi.snapshot()));
   assert.ok(!snapshot.includes('data:image/jpeg;base64,') && !snapshot.includes(primary));
   await button('浅色模式').click();
-  await button('返回会话').click();
+  await closeSettings();
   await shot('03-light-wallpaper');
   await openSettings();
+  await moreColors();
   await button('深色模式').click();
-  await button('返回会话').click();
+  await closeSettings();
   await shot('04-dark-wallpaper');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(850, 700));
   await eventually(async () => (await page.evaluate(() => window.innerWidth)) <= 850, '未缩小测试窗口');
   await openSettings();
   await shot('05-narrow-preview');
-  await button('返回会话').click();
+  await closeSettings();
   await shot('06-narrow-wallpaper');
   proof.checks.push('cancel, center, theme independence, light/dark and narrow rendering');
   rmSync(primary);
@@ -195,12 +207,16 @@ try {
   await shot('07-restarted-conversation');
   await openSettings();
   await choose(alternate);
-  await button('保存壁纸').click();
-  await section().getByText('壁纸已保存').waitFor();
+  await keepPreview();
   assert.notEqual((await state()).current.token, saved.token);
   assert.deepEqual(readdirSync(join(client.data, 'wallpaper')), ['image.json']);
-  await button('清除壁纸').click();
-  await section().getByText('壁纸已清除').waitFor();
+  await openSettings();
+  await section().getByRole('button', {name:'移除'}).click();
+  await button('还原').click();
+  assert.equal(await active(), 'true');
+  await openSettings();
+  await section().getByRole('button', {name:'移除'}).click();
+  await keepPreview();
   await eventually(async () => (await active()) === null, '清除后壁纸样式未恢复');
   assert.equal((await painted()).image, false);
   assert.deepEqual(await state(), { current: null, draft: null });
