@@ -16,9 +16,9 @@ dialog.pdf-reader::backdrop, .fr-reader[data-pdf-reader]::backdrop {
 .pdf-reader > header strong { max-width:60%; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
 .pdf-reader > section { padding:30px; }
 .pdf-reader > footer { justify-content:center; border-top:1px solid var(--pi-line,#dee6f0); }
-.pdf-reader > :is(footer,section) button { display:flex; align-items:center; gap:6px; color:var(--pi-accent,#286fff); }
+.pdf-reader > :is(footer,section) button { display:flex; align-items:center; gap:6px; color:var(--pi-brand,CanvasText); }
 .pdf-reader > footer select { font:inherit; max-width:115px; padding:3px; color:inherit; background:var(--pi-surface,Canvas); border-radius:7px; border:1px solid var(--pi-line,#dde6ee); }
-.pdf-reader > footer button:disabled { opacity:.45; cursor:default; }
+.pdf-reader > footer button:disabled { color:var(--pi-secondary,GrayText); opacity:.7; cursor:default; }
 .pdf-spread { display:flex; flex:1 1 auto; min-height:0; min-width:0; overflow:hidden; }
 .pdf-spread > nav {
   flex:0 0 clamp(86px,18%,166px); min-width:0; overflow:auto; padding:16px 12px; overscroll-behavior:contain;
@@ -29,7 +29,7 @@ dialog.pdf-reader::backdrop, .fr-reader[data-pdf-reader]::backdrop {
   width:100%; min-width:0; align-items:center; border-radius:10px; margin-bottom:13px; color:var(--pi-secondary,GrayText);
 }
 .pdf-spread > nav button:is(:hover,[aria-current=page]) {
-  background:color-mix(in srgb, var(--pi-accent,#286fff) 10%,transparent); color:var(--pi-accent,#286fff);
+  background:var(--pi-accent,Canvas); color:var(--pi-brand,CanvasText);
 }
 .pdf-spread > nav :is(img,.pdf-fallback) {
   width:100%; max-height:118px; object-fit:contain; border:1px solid var(--pi-line,#dde5f2); border-radius:6px;

@@ -51,7 +51,7 @@
 .rt-work > header,.rt-chat > :is(header,footer) { display:flex; align-items:center; gap:6px; }
 .rt-chat > header small,.rt-work > header strong { margin-inline-end:auto; }
 .rt-chat > :is(header,footer) button, .rt-work > header button {
-  font-size:13px; color:var(--pi-accent,#286fff); padding:4px; display:inline-flex; align-items:center; gap:4px;
+  font-size:13px; color:var(--pi-brand,CanvasText); padding:4px; display:inline-flex; align-items:center; gap:4px;
 }
 .rt-chat > footer { justify-content:end; margin-top:6px; }
 .rt-chat .table-scroll { max-height:350px; overflow:auto; }

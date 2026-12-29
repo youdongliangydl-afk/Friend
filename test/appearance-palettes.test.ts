@@ -27,7 +27,8 @@ test('all built-in palettes retain readable text, status cues, selections and ac
     const p = paletteFor(desktopDefaults, dark, name);
     for (const [ink, base] of [
       ['ink', 'paper'], ['ink', 'card'], ['ink', 'sidebar'], ['secondary', 'surface'],
-      ['muted', 'surface'], ['muted', 'sidebar'], ['muted', 'accent'], ['brand', 'accent'],
+      ['muted', 'surface'], ['muted', 'sidebar'], ['muted', 'accent'],
+      ['brand', 'accent'], ['brand', 'paper'], ['brand', 'fill'],
       ['success', 'card'], ['danger','card'], ['info', 'surface'], ['warning', 'amber'],
       ['onAction', 'action'], ['onBubble', 'bubble'],
     ] as const) assert.ok(contrast(p[ink], p[base]) >= 4.5, [name, dark, ink, base].join(' / '));
