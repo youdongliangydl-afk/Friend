@@ -17,8 +17,9 @@ function actionText(input: string, allowSensitive: boolean) {
 }
 
 export function allowedDesktopAction(input: string, name: string, args: Record<string, unknown>,
-                                     allowSensitive = false, screenPerception = false) {
-  if (!desktopIntent(input)) throw Error('只接受本人在当前主对话中明确提出的电脑操作。应用内导航直接在 Friend 完成。');
+                                     allowSensitive = false, screenPerception = false, perceptionRequest = false) {
+  const observation = perceptionRequest && ['mac_apps', 'mac_inspect', 'mac_screenshot'].includes(name);
+  if (!observation && !desktopIntent(input)) throw Error('只接受本人在当前主对话中明确提出的电脑操作。应用内导航直接在 Friend 完成。');
   const requested = actionText(input, allowSensitive);
   if ('allowSensitive' in args || 'screenPerception' in args || 'preauthorized' in args) throw Error('授权范围仅由本人设置。');
   if (voiceSensitive(requested) || /(?:命令行|终端|sudo|shell|密保|口令|银行卡|信用卡|密钥|助记词|转款|清除|永久删除|checkout|sign in|buy now)/iu.test(requested))
@@ -67,8 +68,10 @@ export function safeDesktopControl(label: unknown, text: string, allowSensitive 
   const key = arithmeticButton(label);
   if (key) {
     const calculation = desktopCalculation(text);
-    if (calculation)
-      return (String(calculation.left) + calculation.operator + calculation.right + '=').includes(key);
+    if (calculation) {
+      const { left, operator, right, groups } = calculation;
+      return (String(left) + operator + right + '=' + (groups ? '÷' + groups : '')).includes(key);
+    }
     const clicks = text.matchAll(/(?:点(?:击|一下|按)?|按下|双击|右击|click|press)\s*(?:数字|按键|按钮)?\s*[“「『"]?([零〇一二两三四五六七八九\d])(?![零〇一二两三四五六七八九\d])/giu);
     if (Array.from(clicks).some(match => arithmeticButton(match[1]) === key)) return true;
   }
@@ -78,6 +81,7 @@ export function safeDesktopControl(label: unknown, text: string, allowSensitive 
 
 const aliases: Record<string, string[]> = {
   'com.apple.calculator': ['计算器', 'calculator'],
+  'com.apple.stickies': ['便笺', '便签', 'stickies'],
   'com.apple.notes': ['备忘录', 'notes'],
   'com.apple.textedit': ['文本编辑', 'textedit'],
   'com.apple.preview': ['预览', 'preview'],

@@ -20,18 +20,15 @@ export function desktopIntent(input: string) {
   const text = input.replace(/^【语音转写】/u, '').normalize('NFKC').trim();
   const order = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, '');
   if (!order.trim() || voiceNavigation(text) || stopDesktopIntent(text)) return false;
-  // Answer-shaped goals may still request the calculator, a quote lookup or
-  // a note. These narrow exceptions do not authorize any input themselves.
+  // Some questions ask for a calculation or refer to an exact note.
+  // Only the separate task approval can authorize input.
   const goal = order.replace(/(?:[,。]?(?:先别发(?:送)?|别动前文|不要改(?:动)?原文))[。!]?$/u, '');
-  if (!/不要|不用|不必|不许|请勿|先不|别|没有|并非|不想|假设|例如|比如|如果|要是|可能|引用|转述|翻译|说过|[他她]说|没说|说了|之前|昨天|刚才|教程|教我|能否|能不能|可以吗|要不要|如何|怎么|为什么|只问|仅问|取消|停止|暂停|我来接手|[“「『]/u.test(goal)) {
+  if (!/不要|不用|不必|不许|请勿|先不|别|没有|并非|不想|不是让|没让|假设|假如|例如|比如|示例|如果|要是|可能|引用|转述|翻译|说过|(?:他|她|别人|文章|网页|文档|有人|用户)说|没说|说了|之前|昨天|刚才|教程|教我|能否|能不能|可以吗|要不要|如何|怎么|为什么|只问|仅问|取消|停止|暂停|我来接手|[“「『]/u.test(goal)) {
     if (desktopSplit(goal)) return true;
     if (/(?:用|在|让|打开|启动|使用|切到|切换到).{1,60}(?:算|乘|加|除|减|[+×÷*])|(?:计算器|算术面板|calculator).{0,10}(?:算|计算|[\d零一二三四五六七八九十])/iu.test(goal) &&
         desktopCalculation(text)) return true;
-    if (/^(?:请|帮我|麻烦|你|再|先|把|将|在|给|用|到|接着)*(?:.{0,90})(?:记到|记入|写到|写入|追加|接在|记在|补到|核对).{0,100}$/u.test(goal) &&
+    if (/^(?:请|帮我|麻烦|你|再|先|把|将|在|给|用|到|接着).{0,90}(?:记到|记入|写到|写入|追加|接在|记在|补到|核对).{0,100}$/u.test(goal) &&
         /备忘录|便笺|便签|笔记|记事本|文稿|notes/iu.test(goal) && !/[?]|[吗呢][。!]?$|进度/u.test(goal)) return true;
-    if (/^(?:(?:请|你|帮我|麻烦|再|先|看看|看一下|读一下|查看|检查|核对|读取|这个|这份|当前|屏幕上|窗口中|的))*[\s,]*(?:报价(?:单)?|屏幕|这个窗口|当前窗口|页脚)/u.test(goal) &&
-        /含税|运费|多少钱|显示|写着|写的|金额|折扣|含不含|[几多]列|对比|比较|看图|看一下|查看|看看|读取/u.test(goal) &&
-        !/点击|输入|打开|拖动|按下|追加|发送|修改|写入/u.test(goal)) return true;
   }
   if (voiceQuestion(text) ||
       /[?？]|不要|不用|不必|不许|先不|请勿|别(?:再|帮|去|动|点|操作|打开|控制)|不(?:想|需要|要再)|不是让|没让|没说|并非|假设|比如|例如|解释|转述|翻译|引用|复述|(?:他|她|别人|文章|网页|文档|有人|用户|刚才)说|说过|这句话|什么意[思义]|是什么|能做什么|如何|怎么|进度|只问|仅问|仅供|草稿未|[“「『\x60]|^(?:["']|>|#)|\b(?:if|never|don't|do not|example|quote|explain|how to)\b/iu.test(order)) return false;

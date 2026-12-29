@@ -6,6 +6,8 @@ export type DesktopCalculation = {
   right: number;
   expected: number;
   split?: true;
+  groups?: number;
+  subtotal?: number;
 };
 
 const digits = '零一二三四五六七八九';
@@ -59,8 +61,14 @@ function arithmetic(left: number, operator: DesktopCalculation['operator'], righ
   const value = operator === '+' ? left + right : operator === '-' ? left - right :
     operator === '×' ? left * right : left / right;
   if (!Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) return;
-  const expected = Number(value.toPrecision(15));
+  const expected = Number.isSafeInteger(value) ? value : Number(value.toPrecision(15));
   return { left, operator, right, expected, ...(split && { split: true as const }) };
+}
+
+function divided(calculation: DesktopCalculation | undefined, groups: number) {
+  if (!calculation || calculation.operator !== '×') return;
+  const portion = arithmetic(calculation.expected, '÷', groups, true);
+  if (portion) return { ...calculation, groups, subtotal: calculation.expected, expected: portion.expected };
 }
 
 export function desktopSplit(raw: string) {
@@ -77,13 +85,14 @@ function finalGroup(text: string) {
     return;
   const remainder = last.replace(found[0][0], '');
   if (/\d|[+×÷*/]|(?:乘以|除以|或者|还是|和|或|到)[一二三四五六七八九十]/u.test(remainder) ||
-      !/^(?:那|呢|啊|吧|请|帮我|给|按|再|改|改按|分|成|分到|这个|总额|费用|刚才的|之前的|用|把|上次的|算|一下|平摊|平分|均分|分摊|均摊|平均|每(?:组|队|人|份)|多(?:少|钱)|钱|是|了|一共|如何|算算|应付|需付|要付|[,。?!.])*$/u.test(remainder)) return;
+      !/^(?:那|呢|啊|吧|请|帮我|给|按|再|改|改按|分|成|分到|这个|总额|费用|刚才的|之前的|用|把|上次的|算|一下|平摊|平分|均分|分摊|均摊|平均|每(?:组|队|人|份)|多(?:少|钱)|钱|是|了|一共|应付|需付|要付|[,。?!.])*$/u.test(remainder)) return;
   return amount(found[0][1]);
 }
 
 export function desktopCalculation(raw: string, previousTotal?: number): DesktopCalculation | undefined {
-  if (!raw || raw.length > 8000 || /[\r\n]/u.test(raw)) return;
-  const text = raw.replace(/^【语音转写】/u, '').normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
+  if (!raw || raw.length > 1000 || /[\r\n]/u.test(raw)) return;
+  const text = raw.replace(/^【语音转写】/u, '').normalize('NFKC').replace(/\s+/gu, '').toLowerCase()
+    .replace(/^(?:在|用|使用)[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+(?=计算|算)/u, '');
   if (/不要|别(?:算|用|点)|不用|不许|停止|取消|不需要|没让|他说|她说|比如|例如|假设|引用|转述|教程|为什么|怎么(?:算|用)|[“「『"`]/u.test(text)) return;
   if (previousTotal !== undefined) {
     const count = desktopSplit(text);
@@ -92,9 +101,12 @@ export function desktopCalculation(raw: string, previousTotal?: number): Desktop
 
   const explicit = new RegExp('(' + numeral + ')(加上?|减去?|乘[以上]?|除以|[+×÷*x/−-])(' + numeral + ')', 'u').exec(text);
   if (explicit) {
-    const other = text.replace(explicit[0], '');
+    const after = text.slice(explicit.index + explicit[0].length);
+    const split = new RegExp('^(?:÷|/|除以)(' + numeral + ')', 'u').exec(after);
+    const other = text.slice(0, explicit.index) + after.slice(split?.[0].length ?? 0);
     if (/[\d+×÷*/−-]|乘|除以|减|[零〇一二两三四五六七八九十百千]+(?:组|队|个|份|元)/u.test(other)) return;
-    return arithmetic(amount(explicit[1]), operators.get(explicit[2])!, amount(explicit[3]));
+    const first = arithmetic(amount(explicit[1]), operators.get(explicit[2])!, amount(explicit[3]));
+    return split ? divided(first, amount(split[1])) : first;
   }
   // A quantity and a unit price have to be separately identified. Two
   // unrelated numbers (e.g. a date and an amount) do not imply multiplication.

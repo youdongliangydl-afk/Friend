@@ -134,11 +134,11 @@ export function desktopPlan(text: string, app: string, title?: string, expectedD
   const launch = /(?:打开|启动|运行|\b(?:open|launch)\b)/iu.test(prefix);
   const calculation = desktopCalculation(body);
   if (calculation && at !== -1 && parts.length === 1 && !/输入|键入|追加|写入|点击|按下|拖动|截图|滚动|按键/u.test(body)) {
-    const { left, operator, right } = calculation;
+    const { left, operator, right, groups } = calculation;
     // For a split, continue from the exact last verified total. For a
     // correction, enter the original total again, not the previous share.
     const reuse = expectedDisplay !== undefined && Number(expectedDisplay.replaceAll(',', '')) === left;
-    const sequence = (reuse ? '' : String(left)) + operator + right + '=';
+    const sequence = (reuse ? '' : String(left)) + operator + right + '=' + (groups ? '÷' + groups + '=' : '');
     const steps = Array.from(sequence, input => ({ kind: 'click', action: '点击', input }));
     return { steps, launch, calculation };
   }
@@ -147,8 +147,8 @@ export function desktopPlan(text: string, app: string, title?: string, expectedD
 
 export function actionPreview(plan: DesktopPlan, cursor = 0): ActionPreview {
   if (plan.calculation && !cursor) {
-    const { left, operator, right } = plan.calculation;
-    return { action: '运算按键和读数', input: left + ' ' + operator + ' ' + right };
+    const { left, operator, right, groups } = plan.calculation;
+    return { action: '运算按键和读数', input: left + ' ' + operator + ' ' + right + (groups ? ' ÷ ' + groups : '') };
   }
   const items = plan.steps.slice(cursor);
   if (items.length === 1) return { action: items[0].action, input: items[0].input };

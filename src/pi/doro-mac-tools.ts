@@ -65,7 +65,8 @@ export const macTools: RemoteTool[] = [
       bundleId: str('Verified app bundle identifier', 255),
       account: str('Exact user-selected account name', 120),
       folder: str('Exact user-selected folder name', 120),
-      title: str('Exact user-selected note or document title', 120),
+      title: { type: 'string', maxLength: 120, description:
+        'Exact note or document title. Empty only when the user explicitly chose this single current document outside Apple Notes. The host must resolve the title before confirmation.' },
       text: str('Exact full text of the requested or previous append, including line breaks', 4000),
     },
     ['action', 'bundleId', 'title', 'text'],
