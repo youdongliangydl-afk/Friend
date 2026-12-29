@@ -168,7 +168,7 @@ test('quote handoff has original rows only, separate model scope, no desktop too
   const work = f.host.catalog.get(task.sessionId);
   const cmd = f.sent.find(s => s.sid === work.id)!.command;
   const rows = f.host.desktopContext?.(work,cmd.id);
-  assert.ok(rows?.current?.());
+  assert.ok(rows && rows.current?.());
   assert.match(rows.text,/材料A 35元/);
   assert.match(rows.text,/材料B 120元/);
   assert.doesNotMatch(rows.text,/77元|ticket-only|窗口凭证|不可信标题/);
