@@ -963,9 +963,8 @@ export function SettingsPanel({
                 archiveSession={window.friendPi.storageArchive}
                 openStorageFolder={window.friendPi.openStorageFolder}
                 getStorage={window.friendPi.storage}
-              >
-                <CaptureSettings />
-              </StorageSettings>
+                onExport={() => navigate('数据管理', '导出与迁移')}
+              />
             )}
             {section === '已归档任务' && (
               <ArchivedSessions sessions={sessions} open={onOpenSession} act={act} />

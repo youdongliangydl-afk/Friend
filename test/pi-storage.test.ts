@@ -4,7 +4,7 @@ import { link, mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { canArchiveStorageSession, scanStorage } from '../src/pi/storage';
+import { canArchiveStorageSession, scanStorage, PreviewCache, storageCategories } from '../src/pi/storage';
 import type { Session } from '../src/pi/shared';
 
 test('storage counts logical files by app-owned path, ignores links and never reads transcripts', async (t) => {
@@ -107,4 +107,40 @@ test('storage archival eligibility excludes active, archived, pinned, draft and 
   ];
   for (const patch of protectedStates)
     assert.equal(canArchiveStorageSession({ ...ordinary, ...patch }), false, JSON.stringify(patch));
+});
+
+test('容量下钻只显示分类汇总，并按占用排序，不泄露项目、会话或文件名', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'pi-storage-details-')));
+  t.after(() => rm(root, { recursive:true, force:true }));
+  for (const [folder, bytes] of [['staging',3], ['captures',6], ['workspaces',4], ['matters',2]] as const) {
+    await mkdir(join(root, folder));
+    await writeFile(join(root, folder, 'private-name'), Buffer.alloc(bytes));
+  }
+  const report = await scanStorage(root);
+  assert.deepEqual(report.details.cache, [
+    {name:'截图与粘贴内容', count:1, bytes:6}, {name:'附件暂存', count:1, bytes:3},
+  ]);
+  for (const key of storageCategories) {
+    assert.equal(report.details[key].reduce((total, entry) => total + entry.bytes, 0), report.categories[key]);
+  }
+  assert.doesNotMatch(JSON.stringify(report.details), /private-name/);
+});
+
+test('仅清理已核对容量的应用 HTTP 缓存，拒绝过期和重复确认', async () => {
+  let bytes = 12, calls = 0;
+  const cache = new PreviewCache({
+    getCacheSize: async () => bytes,
+    clearCache: async () => { calls++; bytes = 0; },
+  });
+  await assert.rejects(cache.clear(10), /占用已变化/);
+  await assert.rejects(cache.clear(0), /重新统计/);
+  assert.equal(calls, 0);
+  const actual = await cache.measure();
+  const cleaning = cache.clear(actual);
+  await assert.rejects(cache.clear(actual), /正在清理/);
+  await cleaning;
+  assert.equal(calls, 1);
+  assert.equal(await cache.measure(), 0);
+  await assert.rejects(cache.clear(actual), /占用已变化/);
+  assert.equal(calls, 1);
 });
