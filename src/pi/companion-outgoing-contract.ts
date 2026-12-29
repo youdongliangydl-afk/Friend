@@ -30,6 +30,7 @@ export interface CompanionOutgoingReceipt {
 export interface CompanionOutgoingView {
   available: CompanionOutgoingKind[];
   larkChats: string[];
+  mailScope?: string;
   preview?: CompanionOutgoingPreview;
   receipts: CompanionOutgoingReceipt[];
 }

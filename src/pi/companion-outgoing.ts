@@ -11,6 +11,7 @@ import {
   type OutgoingActor, type OutgoingAttempt, type OutgoingContext, type OutgoingGrant, type OutgoingTransport,
 } from './companion-outgoing-transport';
 import { companionSourceBinding } from './companion-sources';
+import { sourceDigest } from './companion-sources-process';
 import { validateSourceScope } from './companion-sources-scope';
 
 const previewLifetime = 10 * 60_000;
@@ -28,6 +29,7 @@ const token = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 type Preview = { view: CompanionOutgoingPreview; grant: OutgoingGrant; actor: OutgoingActor };
 type ReceiptRow = OutgoingAttempt & {
   binding: string;
+  mailAccount: string | null;
   status: CompanionOutgoingReceipt['status'];
   checkedAt: number | null;
   verification: CompanionOutgoingReceipt['verification'] | null;
@@ -79,6 +81,12 @@ function sameGrant(left: OutgoingGrant | undefined, right: OutgoingGrant) {
   return left?.revision === right.revision && left.scope === right.scope && left.binding === right.binding;
 }
 
+// A folder grant may be changed from Inbox to Sent. Verification may only
+// follow that change when the exact sending account is still authorized.
+function mailAccount(owner: string, identity: string) {
+  return sourceDigest('outgoing-mail-account-v1', owner, identity);
+}
+
 function publicReceipt(row: ReceiptRow): CompanionOutgoingReceipt {
   return {
     id: row.id, kind: row.kind, status: row.status, at: row.at,
@@ -106,12 +114,14 @@ export class CompanionOutgoing {
       id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL,
       binding TEXT NOT NULL, fingerprint TEXT NOT NULL, target TEXT NOT NULL, sender TEXT NOT NULL,
       status TEXT NOT NULL, at INTEGER NOT NULL, providerId TEXT, checkedAt INTEGER, verification TEXT,
-      stopped INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0
+      stopped INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0, mailAccount TEXT
     ) STRICT;
     CREATE INDEX IF NOT EXISTS pi_companion_outgoing_recent ON pi_companion_outgoing(owner, at);
     CREATE UNIQUE INDEX IF NOT EXISTS pi_companion_outgoing_unresolved
       ON pi_companion_outgoing(owner, kind, fingerprint) WHERE status IN ('sending', 'queued', 'unknown');
     UPDATE pi_companion_outgoing SET status='unknown' WHERE status='sending';`);
+    if (!db.prepare("SELECT name FROM pragma_table_info('pi_companion_outgoing') WHERE name='mailAccount'").get())
+      db.exec('ALTER TABLE pi_companion_outgoing ADD COLUMN mailAccount TEXT');
   }
 
   private grant(owner: string, kind: CompanionOutgoingKind): OutgoingGrant | undefined {
@@ -140,9 +150,15 @@ export class CompanionOutgoing {
     if (larkChats.length) available.push('lark');
     const current = this.livePreview(owner)?.view;
     const preview = current && { ...current, draft: { ...current.draft } };
+    // Older unresolved operations still need their verify and stop controls.
     const receipts = this.db.prepare(`SELECT * FROM pi_companion_outgoing
-      WHERE owner=? AND hidden=0 ORDER BY at DESC, rowid DESC LIMIT 24`).all(owner) as unknown as ReceiptRow[];
-    return { available, larkChats, ...(preview && { preview }), receipts: receipts.map(publicReceipt) };
+      WHERE owner=? AND hidden=0 AND (
+        (stopped=0 AND status IN ('sending','queued','unknown')) OR rowid IN (
+          SELECT rowid FROM pi_companion_outgoing WHERE owner=? AND hidden=0 ORDER BY at DESC, rowid DESC LIMIT 24
+        )
+      ) ORDER BY at DESC, rowid DESC`).all(owner, owner) as unknown as ReceiptRow[];
+    return { available, larkChats, ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
+      receipts: receipts.map(publicReceipt) };
   }
 
   private row(owner: string, id: string) {
@@ -214,8 +230,9 @@ export class CompanionOutgoing {
       const fingerprint = outgoingFingerprint(draft);
       if (this.unresolved(owner, draft.kind, fingerprint)) throw Error(duplicate);
       this.db.prepare(`INSERT INTO pi_companion_outgoing
-        (id, owner, kind, binding, fingerprint, target, sender, status, at) VALUES (?,?,?,?,?,?,?,'sending',?)`)
-        .run(id, owner, draft.kind, preview.grant.binding, fingerprint, outgoingTarget(draft.to), outgoingSender(actor.sender), this.now());
+        (id, owner, kind, binding, fingerprint, target, sender, status, at, mailAccount) VALUES (?,?,?,?,?,?,?,'sending',?,?)`)
+        .run(id, owner, draft.kind, preview.grant.binding, fingerprint, outgoingTarget(draft.to),
+          outgoingSender(actor.sender), this.now(), draft.kind === 'mail' ? mailAccount(owner, actor.identity) : null);
       this.previews.delete(owner);
       const sendContext = this.context(owner, draft.kind, preview.grant, signal);
       let status: CompanionOutgoingReceipt['status'] = 'unknown';
@@ -235,9 +252,18 @@ export class CompanionOutgoing {
     const row = this.row(owner, id);
     if (!row || row.stopped || (row.status !== 'queued' && row.status !== 'unknown')) return;
     const grant = this.grant(owner, row.kind);
-    if (!grant || grant.binding !== row.binding) throw Error(revoked);
+    // A legacy receipt has no account proof. It must keep the original binding.
+    if (!grant || (grant.binding !== row.binding && !(row.kind === 'mail' && row.mailAccount))) throw Error(revoked);
     await this.exclusive(owner, row.kind, async signal => {
-      const context = this.context(owner, row.kind, grant, signal);
+      const current = this.context(owner, row.kind, grant, signal);
+      const context: OutgoingContext = {
+        ...current,
+        checkActor(actor) {
+          current.checkActor(actor);
+          if (row.kind === 'mail' && row.mailAccount && row.mailAccount !== mailAccount(owner, actor.identity))
+            throw Error(authorizationChanged);
+        },
+      };
       context.check();
       let verification: CompanionOutgoingReceipt['verification'] = 'unavailable';
       try { verification = await this.transports[row.kind].verify(row, context); }
@@ -283,7 +309,7 @@ export class CompanionOutgoing {
       this.db.prepare(`DELETE FROM pi_companion_outgoing WHERE owner=? AND at BETWEEN ? AND ?
         AND status IN ('accepted','rejected')`).run(owner, since, until);
       this.db.prepare(`UPDATE pi_companion_outgoing SET hidden=1, stopped=1, providerId=NULL, checkedAt=NULL,
-        verification=NULL, target='', sender='', binding='', at=0 WHERE owner=? AND at BETWEEN ? AND ?`)
+        verification=NULL, target='', sender='', binding='', mailAccount=NULL, at=0 WHERE owner=? AND at BETWEEN ? AND ?`)
         .run(owner, since, until);
       this.db.exec('RELEASE clear_companion_outgoing');
     } catch (error) {

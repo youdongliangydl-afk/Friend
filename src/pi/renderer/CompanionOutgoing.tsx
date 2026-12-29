@@ -13,12 +13,13 @@ const label: Record<CompanionOutgoingReceipt['status'], string> = {
   unknown: '结果待核实', rejected: '未发送',
 };
 const timestamp = new Intl.DateTimeFormat('zh-CN', {
-  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
 
 const blank = { kind: 'mail' as CompanionOutgoingKind, from: '', to: '', subject: '', body: '' };
 
-function Receipt({ item, busy, run }: {
+function Receipt({ item, mailScope, busy, run }: {
+  mailScope?: string;
   item: CompanionOutgoingReceipt; busy: boolean; run: (command: CompanionOutgoingCommand) => void;
 }) {
   const waiting = item.status === 'queued' || item.status === 'unknown';
@@ -29,12 +30,17 @@ function Receipt({ item, busy, run }: {
     </header>
     {item.status === 'queued' && <p>Apple Mail 已接受本次发送请求，投递还待核实。</p>}
     {item.status === 'accepted' && <p>飞书消息 ID <code>{item.providerId}</code></p>}
-    {item.status === 'unknown' && <p>本次操作结果还待核实，相同内容已暂停重发。</p>}
+    {item.status === 'unknown' && <p>已保留本次提交记录，暂时无法确认是否发出。相同内容已暂停重发。</p>}
     {item.status === 'rejected' && <p>请核对发件账户、收件人和应用连接后重新预览。</p>}
-    {item.verification === 'matching' && <p>已查到发件人、对象和内容一致的记录，本次请求仍待核实。</p>}
+    {waiting && !item.stopped && item.kind === 'mail' && (
+      <p>{mailScope ? '下次仅在「' + mailScope + '」中核对。' : '邮件读取权限已关闭。'}
+        可在「应用与服务」选择同一发件账户的已发送邮箱，重新核实不会重发。</p>
+    )}
+    {item.checkedAt !== undefined && <p>上次核实 <time dateTime={new Date(item.checkedAt).toISOString()}>{timestamp.format(item.checkedAt)}</time></p>}
+    {item.verification === 'matching' && <p>已查到发件人、对象和内容一致的记录。{!item.stopped && '请在原应用确认投递情况，再停止跟进。'}</p>}
     {item.verification === 'missing' && <p>在已授权范围内暂未查到一致的记录，发送结果仍待核实。</p>}
     {item.verification === 'unavailable' && <p>暂时无法读取核实记录，请在{channel[item.kind]}中查看。</p>}
-    {waiting && (item.stopped ? <p>已停止跟进。</p> : <div className="companion-outgoing-actions">
+    {waiting && (item.stopped ? <p>已停止跟进，相同内容仍不会重复发送。</p> : <div className="companion-outgoing-actions">
       <button type="button" className="companion-button" disabled={busy}
         onClick={() => run({ op: 'outgoingVerify', id: item.id })}>重新核实记录</button>
       <button type="button" className="companion-button is-plain" disabled={busy}
@@ -67,9 +73,27 @@ export function CompanionOutgoing({ view, run }: { view: CompanionView; run: Com
     return () => window.clearTimeout(timer);
   }, [expires]);
 
+  // A coordination request can fill a new draft, never address, preview, or send it.
+  useEffect(() => {
+    const channel = outgoing?.available[0];
+    if (mode !== 'closed' || pending || preview || !channel) return;
+    function draft(event: Event) {
+      const text = (event as CustomEvent<{ text?: unknown }>).detail?.text;
+      if (!channel || inFlight.current || !event.cancelable || event.defaultPrevented ||
+          typeof text !== 'string' || !text.trim() || text.length > companionOutgoingBodyLimit) return;
+      event.preventDefault();
+      window.removeEventListener('friend:coordination-draft', draft);
+      setError('');
+      setForm({ ...blank, kind: channel, subject: '协商会议时间', body: text });
+      setMode('compose');
+    }
+    window.addEventListener('friend:coordination-draft', draft);
+    return () => window.removeEventListener('friend:coordination-draft', draft);
+  }, [mode, pending, preview, outgoing?.available[0]]);
+
   if (!outgoing) return null;
   const available = outgoing.available;
-  const kind = available.includes(form.kind) ? form.kind : available[0];
+  const kind = available.includes(form.kind) ? form.kind : undefined;
   const larkTo = outgoing.larkChats.includes(form.to) ? form.to : '';
   const expired = expires !== undefined && now >= expires;
 
@@ -119,7 +143,8 @@ export function CompanionOutgoing({ view, run }: { view: CompanionView; run: Com
       </dl>
       <div className="companion-outgoing-body" role="region" aria-label="完整正文" tabIndex={0}>{preview.draft.body}</div>
       <footer>
-        <span>无附件 · 仅授权这一次</span>
+        <span>无附件 · 仅授权这一次{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
+          {timestamp.format(preview.expires)} 截止</time></>}</span>
         <div className="companion-outgoing-actions">
           <button className="companion-button is-plain" type="button" disabled={pending}
             onClick={() => execute({ op: 'outgoingCancel', id: preview.id }, close)}>取消</button>
@@ -162,7 +187,7 @@ export function CompanionOutgoing({ view, run }: { view: CompanionView; run: Com
           <label className="companion-outgoing-text">正文<textarea rows={4} value={form.body} required
             maxLength={companionOutgoingBodyLimit} disabled={pending} onChange={event => setForm({ ...form, body: event.target.value })} /></label>
         </div>
-      </> : <p className="companion-outgoing-note">请先在「应用与服务」中确认 Apple Mail 账户或飞书会话。</p>}
+      </> : <p className="companion-outgoing-note">{available.length ? '该发送渠道已不可用，请重新核对授权。' : '请先在「应用与服务」中确认 Apple Mail 账户或飞书会话。'}</p>}
       <footer>
         <button className="companion-button is-plain" type="button" disabled={pending} onClick={close}>关闭</button>
         {kind && <button className="companion-button is-primary" type="submit" disabled={pending}>
@@ -171,7 +196,11 @@ export function CompanionOutgoing({ view, run }: { view: CompanionView; run: Com
       </footer>
     </form> : <>
       <div className="companion-outgoing-actions">
-        <button className="companion-button is-plain" type="button" onClick={() => { setError(''); setMode('compose'); }}>
+        <button className="companion-button is-plain" type="button" onClick={() => {
+          setError('');
+          setForm({ ...blank, kind: available[0] ?? 'mail' });
+          setMode('compose');
+        }}>
           <Icon name="compose" size={15} />拟消息
         </button>
         {!!outgoing.receipts.length && <button className="companion-button is-plain" type="button" aria-controls={region}
@@ -180,7 +209,7 @@ export function CompanionOutgoing({ view, run }: { view: CompanionView; run: Com
         </button>}
       </div>
       {mode === 'receipts' && <div className="companion-outgoing-ledger" id={region} aria-live="polite">
-        {outgoing.receipts.map(item => <Receipt key={item.id} item={item} busy={pending} run={execute} />)}
+        {outgoing.receipts.map(item => <Receipt key={item.id} item={item} mailScope={outgoing.mailScope} busy={pending} run={execute} />)}
       </div>}
     </>}
     {error && <p className="companion-outgoing-error" role="alert">{error}</p>}
