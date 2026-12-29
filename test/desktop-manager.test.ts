@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test, { type TestContext } from 'node:test';
+import { fixture } from './evolution-fixture';
+import type { DoroMac, DesktopRuntime } from '../src/pi/doro-mac';
+import { companionModelRoute } from '../src/pi/companion-model';
+
+const target = { bundleId:'com.apple.calculator', pid:85, window:'local-window', title:'算术' };
+const initial = '用计算器算一下，210份材料，每份36元，一共多少钱？';
+
+function isolated(t: TestContext) {
+  const f = fixture(t);
+  const { manager, owner, host } = f;
+  const config = { model:'stub', modelProfileId:'stub', baseUrl:'http://127.0.0.1:7998/v1', apiKey:'synthetic-only' };
+  const grants = { context:true, vision:true };
+  Reflect.set(host.config, 'model', () => config);
+  host.companionAllows = (_s, _profile, classes) =>
+    (!classes.includes('context') || grants.context) && (!classes.includes('vision') || grants.vision);
+  const calls: Parameters<DoroMac['personal']>[] = [];
+  let reply: unknown = {};
+  let reading: number | undefined;
+  // No native helper, microphone, live screen or model request.
+  const personal: DoroMac['personal'] = async (...args) => {
+    calls.push(args);
+    if (reading !== undefined) args[10]?.verified?.({...target, value:reading});
+    return reply;
+  };
+  Reflect.set(manager.mac, 'personal', personal);
+  const speak = (text:string, closing=false) => {
+    const requestId = 'voice-' + randomUUID();
+    manager.voiceInput({ownerId:owner.id,requestId,text:'【语音转写】'+text,reference:{},closing});
+    f.consume(owner.id);
+    return requestId;
+  };
+  function runtime(): DesktopRuntime {
+    const value = calls.at(-1)?.[10];
+    assert.ok(value);
+    return value;
+  }
+  return { ...f, speak, runtime, calls, config, grants,
+    reply(value:unknown) { reply = value; },
+    display(value?:number) { reading = value; },
+  };
+}
+
+test('a verified desktop turn binds the original amount, actual display, task and model, not model-supplied prose', async t => {
+  const f = isolated(t);
+  const owner = f.owner.id;
+  const first = f.speak(initial);
+  await assert.rejects(f.call('task_create',{ title:'unrelated', goal:'run' }));
+  f.display(7560);
+  await f.call('mac_calculate',target);
+  assert.equal(f.runtime().taskId,first);
+  assert.equal(f.runtime().model?.id, companionModelRoute(f.config,'stub'));
+  assert.equal(f.runtime().model?.images,true);
+  assert.match(f.sent[0].command.context!,/mac_calculate/);
+  assert.doesNotMatch(f.sent[0].command.context!,/synthetic-only|127\.0\.0\.1/);
+  f.finish(owner,'这里故意写了一个不真实的金额 444。');
+  const second = f.speak('那六组平摊呢？');
+  const details = f.host.desktopContext?.(f.owner,second);
+  assert.deepEqual(details?.classes,['apps','context']);
+  assert.match(details!.text,/7560÷6/);
+  assert.doesNotMatch(details!.text,/local-window|444|synthetic-only/);
+  f.display(1260);
+  await f.call('mac_calculate',target);
+  assert.equal(f.calls.at(-1)![2], '在计算器计算 7560÷6');
+  assert.deepEqual(f.runtime().expectedTarget,{...target, display:'7560'});
+  assert.equal(f.runtime().taskId,first);
+  assert.equal(details?.current?.(),true);
+  f.finish();
+  assert.equal(details?.current?.(),false);
+
+  f.display();
+  const note = f.speak('把这两个数记到「招待会」的预算备忘录里，再给同事拟一条消息，先别发。');
+  const detailsForNote = f.host.desktopContext!(f.owner,note)!.text;
+  const data = JSON.parse(detailsForNote.slice(detailsForNote.indexOf('{')));
+  const { how: _how, ...args } = data.note;
+  assert.match(args.text,/7,560/);
+  assert.match(args.text,/1,260/);
+  await assert.rejects(f.call('mac_note',{...args, text:'wrong'}));
+  await assert.rejects(f.call('task_create',{title:'代发',goal:'代发'}));
+  assert.equal(args.action,'check');
+  const path = {title:args.title,folder:args.folder};
+  f.reply({ok:false,state:'choose',candidates:[{...path,account:'我的 Mac'},{...path,account:'iCloud'}]});
+  await f.call('mac_note',{ ...args,bundleId:'com.apple.Notes' });
+  assert.deepEqual(f.runtime().note,args);
+  f.finish();
+  f.speak('选我的 Mac 那份。');
+  const append = {...args,bundleId:'com.apple.Notes',account:'我的 Mac',action:'append'};
+  f.reply({ok:false,state:'unknown',verified:false});
+  await f.call('mac_note',append);
+  assert.equal(f.runtime().note?.action,'append');
+  f.finish();
+  f.speak('请再来一次。');
+  await assert.rejects(f.call('mac_note',append));
+  await f.call('mac_note',{...append,action:'check'});
+  assert.equal(f.runtime().note?.action,'check');
+});
+
+test('revoking perception only blocks visual submission, not an unrelated authorized controls turn', async t => {
+  const f = isolated(t);
+  const owner = f.owner.id;
+  const id = f.speak('在计算器点击数字7');
+  await f.call('mac_inspect',{bundleId:target.bundleId});
+  assert.deepEqual(f.manager.screenModel(owner),{label:'stub',destination:'local',vision:true,granted:true,readable:true});
+  const control = f.calls[0][7], model = f.runtime().model!;
+  assert.equal(control(),true);
+  assert.equal(model.valid(),true);
+  f.grants.vision = false;
+  assert.equal(model.valid(),false);
+  assert.equal(control(),true);
+  f.manager.invalidatePerception(owner);
+  f.grants.vision = true;
+  assert.equal(model.valid(),false);
+  assert.equal(control(),true);
+  await f.call('mac_input',{action:'click'});
+  f.manager.endVoiceDesktop(owner,new Set([id]));
+  assert.equal(control(),false);
+  await assert.rejects(f.call('mac_input',{action:'click'}));
+  assert.equal(f.calls.length,2);
+});
+
+test('screen reads require the exact runtime model, live grants and a current Personal turn', async t => {
+  const f = isolated(t);
+  const owner = f.owner.id;
+  f.speak('看看屏幕上这份报价含税吗？');
+  f.reply({perceptionTicket:'ticket-1'});
+  const result = await f.call('mac_inspect');
+  assert.deepEqual(result,{macAction:'mac_inspect',result:{perceptionTicket:'ticket-1'}});
+  const model = f.runtime().model!;
+  assert.equal(model.valid(),true);
+  f.config.baseUrl = 'https://models.example.invalid/v1';
+  assert.equal(f.manager.screenModel(owner).destination,'remote');
+  assert.equal(model.valid(),false);
+  await assert.rejects(f.call('mac_screenshot',target));
+  f.finish();
+  f.speak('看看当前窗口的报价。');
+  await f.call('mac_inspect');
+  f.manager.invalidatePerception(owner);
+  await assert.rejects(f.call('mac_screenshot',target));
+  assert.equal(f.calls.length,2);
+  f.finish();
+  f.speak('看看屏幕上这份报价。',true);
+  await assert.rejects(f.call('mac_inspect'));
+  f.finish();
+  f.user('消息里只留每组的数，客气一点。');
+  assert.equal(f.host.draftOnly?.(f.owner),true);
+  await assert.rejects(f.call('mac_note',{}));
+  await assert.rejects(f.call('task_create',{title:'代发',goal:'代发'}));
+  assert.equal(f.calls.length,2);
+});
+
+test('quote handoff has original rows only, separate model scope, no desktop tools and no dependency on the active call',async t => {
+  const f = isolated(t);
+  const owner = f.owner.id;
+  f.speak('请看看当前窗口报价的详细内容。');
+  f.reply({elements:[
+    {role:'AXStaticText',value:'材料A 35元'},
+    {role:'AXStaticText',value:'材料B 120元'},
+    {role:'AXTextArea',value:'不可交接 77元'},
+  ],perceptionTicket:'ticket-only'});
+  await f.call('mac_inspect');
+  f.finish();
+  const id = f.speak('把报价整理成明细，做好告诉我。');
+  await f.call('task_create',{title:'不可信标题',goal:'附带窗口凭证和其他对话'});
+  const [task] = f.records.values();
+  assert.ok(task?.quoteWork && task.noTerminal);
+  const work = f.host.catalog.get(task.sessionId);
+  const cmd = f.sent.find(s => s.sid === work.id)!.command;
+  const rows = f.host.desktopContext?.(work,cmd.id);
+  assert.ok(rows?.current?.());
+  assert.match(rows.text,/材料A 35元/);
+  assert.match(rows.text,/材料B 120元/);
+  assert.doesNotMatch(rows.text,/77元|ticket-only|窗口凭证|不可信标题/);
+  assert.doesNotMatch(JSON.stringify(cmd),/材料A|窗口凭证|不可信标题|ticket-only/);
+  assert.deepEqual(rows.classes,['apps','context']);
+  assert.throws(()=>f.host.desktopContext?.(work,randomUUID()));
+  assert.equal(f.host.extension.tools?.(work).some(tool=>tool.name.startsWith('mac_')),false);
+  for (const name of ['mac_note','mac_calculate'])
+    assert.equal(f.host.extension.tools?.(f.owner).some(tool=>tool.name===name),true);
+  f.manager.endVoiceDesktop(owner,new Set([id]));
+  assert.equal(rows.current?.(),true);
+  f.manager.invalidatePerception(owner);
+  assert.equal(rows.current?.(),false);
+  assert.throws(()=>f.host.desktopContext?.(work,cmd.id));
+});
+
+test('a quote cannot be delegated with fabricated rows or handed over to a different model',async t=>{
+  const f=isolated(t);
+  f.user('把报价整理成明细，做好告诉我。');
+  await assert.rejects(f.call('task_create',{title:'整理',goal:'假行 55元'}),/条目/);
+  assert.equal(f.records.size,0);
+  f.finish();
+  f.user('把下面的报价整理成明细\n物资 32元');
+  await assert.rejects(f.call('task_create',{title:'整理',goal:'整理',profileId:'other'}),/模型/);
+  assert.equal(f.records.size,0);
+});
+
+test('a sensitive scene name depends on the live setting, never implying permission for a protected action', async t=>{
+  const f=isolated(t);
+  const text = '在登录页点击帮助。';
+  assert.throws(()=>f.speak(text));
+  let enabled = true;
+  Reflect.set(f.manager.mac,'policy',()=>({allowSensitive:enabled,control:'interact',foreground:true}));
+  f.speak(text);
+  await f.call('mac_inspect',{});
+  enabled = false;
+  await assert.rejects(f.call('mac_input',{action:'click'}));
+  f.finish();
+  enabled = true;
+  assert.throws(()=>f.speak('在登录页填写密码。'));
+  assert.throws(()=>f.speak('在登录页发送验证码。'));
+  assert.equal(f.calls.length,1);
+});
