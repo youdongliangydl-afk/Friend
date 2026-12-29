@@ -57,7 +57,7 @@
   font-size: 13px;
   padding: 4px 7px;
 }
-.pi-next-fill + button { margin-left: 0; }
+.pi-next-step header .pi-next-fill + button { margin-left: 0; }
 .pi-next-step > small {
   display: block;
   margin-top: 4px;
