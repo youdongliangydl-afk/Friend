@@ -943,7 +943,8 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
         <Sensing key={searchAnchor === '感知记录' ? 'history' : 'setup'} recordRequested={searchAnchor === '感知记录'} {...props} />
       )}
       {section === '外部模型' && <ModelData key={modelRequest} requested={modelRequest} {...props} />}
-      {section === '数据管理' && <CompanionData view={view} run={run} onChat={onChat} />}
+      {section === '数据管理' && <CompanionData key={searchAnchor} view={view} run={run} onChat={onChat}
+        erasePage={searchAnchor ? searchAnchor === '清除个人数据' : undefined} />}
       {section === '快捷键与后台' && <Desktop {...props} />}
     </div>
   );

@@ -92,10 +92,13 @@ export type DataKind = typeof dataKinds[number];
 export type DataCommand = {
   op: 'data'; action: 'preview'|'export'|'delete'|'backup'|'restore'|'clear';
   kinds: DataKind[]; since?: number; until?: number; ticket?: string; previewFor?: 'delete'|'clear';
+  includeProfile?: true;
+  readable?: true;
 };
 export interface CompanionDataPreview {
   ticket: string; action: 'delete'|'clear'|'restore'; counts: Record<DataKind, number>;
   details: string[]; blocked?: string;
+  profileCounts?: {fields:number; rules:number};
 }
 export interface PortableFile {name: string; at: number; version?: string; body?: string}
 export interface PortableMatter {
