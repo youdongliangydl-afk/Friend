@@ -15,6 +15,8 @@ const choices = {
   collapseOnAssistant: [true, false],
   showAssistantTasks: [false, true],
   menuBar: [false, true],
+  keepAlive: [true, false],
+  closeExplained: [false, true],
   keepAwake: [false, true],
   theme: ['system', 'light', 'dark'],
   lightPalette: ['neutral', 'sand', 'jade', 'blue', 'custom'],
