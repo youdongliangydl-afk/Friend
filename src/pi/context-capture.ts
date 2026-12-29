@@ -3,6 +3,7 @@ import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript'
 import { estimateTokens } from '@earendil-works/pi-coding-agent';
 import { contextKeys, type ContextParts, type ContextStamp } from './context-usage';
 import { recordedUsage } from './session-metrics';
+import { contextCounters } from './context-counters';
 
 export type InjectedFacts = { facts: string; recall?: string };
 const stamps = new WeakMap<AssistantMessage, ContextStamp>();
@@ -76,69 +77,38 @@ function allocate(result: ContextParts, weights: ContextParts, tokens: number) {
   }
 }
 
-function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
-}
-
 /** Inspect only the usage fields on parsed events. The SDK normalizes absent fields to zero. */
 export function captureContext(
   model: Model<Api>, context: TranscriptContext, injected?: InjectedFacts, service?: string,
 ) {
-  let input: unknown, output: unknown, cached: unknown;
+  const counters = contextCounters(model.api);
   let weights: ContextParts | undefined;
   try {
     weights = estimateRequest(context, injected);
   } catch {
     // A nonstandard tool schema must not prevent a successful model request.
   }
-  const observe = (data: unknown) => {
-    const event = object(data);
-    if (model.api === 'openai-completions' && event.usage) {
-      const usage = object(event.usage);
-      input = usage.prompt_tokens;
-      output = usage.completion_tokens;
-      cached = object(usage.prompt_tokens_details).cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens;
-    } else if (model.api === 'openai-responses' && object(event.response).usage) {
-      const usage = object(object(event.response).usage);
-      input = usage.input_tokens;
-      output = usage.output_tokens;
-      cached = object(usage.input_tokens_details).cached_tokens;
-    } else if (model.api === 'anthropic-messages') {
-      const usage = object(object(event.message).usage ?? event.usage);
-      input = usage.input_tokens ?? input;
-      output = usage.output_tokens ?? output;
-      cached = usage.cache_read_input_tokens ?? cached;
-    } else if (model.api === 'google-generative-ai' && event.usageMetadata) {
-      const usage = object(event.usageMetadata);
-      input = usage.promptTokenCount;
-      output = Number(usage.candidatesTokenCount) + Number(usage.thoughtsTokenCount ?? 0);
-      cached = usage.cachedContentTokenCount;
-    }
-  };
   return {
     options(options?: SimpleStreamOptions): SimpleStreamOptions {
       return {
         ...options,
         onProviderStreamEvent(event, requestModel) {
-          observe(event);
+          counters.observe(event);
           return options?.onProviderStreamEvent?.(event, requestModel);
         },
       };
     },
     finish(message: AssistantMessage) {
       const usage = recordedUsage(message.usage);
-      if (!usage) return;
-      const prompt = usage.total - usage.output;
-      // Anthropic's input excludes cache reads and writes. Other APIs include both.
-      const validInput = input === (model.api === 'anthropic-messages' ? usage.input : prompt) && prompt > 0;
+      // Keep attribution for missing reports so they count as missing, never a zero hit.
       const stamp: ContextStamp = {
         service,
         limit: model.contextWindow,
-        cacheReported: validInput && cached === usage.cacheRead,
-        complete: validInput && output === usage.output,
+        ...(usage ? counters.check(usage) : { complete: false, cacheReported: false }),
       };
       stamps.set(message, stamp);
-      if (!stamp.complete || !weights) return;
+      if (!usage || !stamp.complete || !weights) return;
+      const prompt = usage.total - usage.output;
       try {
         const result = parts(), reply = parts();
         addResponse(reply, message);

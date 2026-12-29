@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { SessionMetrics, View } from '../shared';
-import { compactTokens, DatabaseIcon, GaugeIcon, cachePercentText, speedText } from './SessionMetrics';
+import { compactTokens, DatabaseIcon, GaugeIcon, cachePercentText, cacheScope, speedText } from './SessionMetrics';
 import './work-usage.css';
 
 type Cache = { read: number; input: number; samples: number; missing: number };
@@ -117,7 +117,7 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
         {elapsed && counts && <span className="usage-counts">· {counts}</span>}
         {speed && (elapsed || counts) && <span className="usage-rate">· {speed}</span>}
       </>)}
-      {showTokens && target('tokens', ['Token 用量', tokens(total), cacheRate && '主模型缓存命中率 ' + cacheRate]
+      {showTokens && target('tokens', ['会话累计 Token 用量', tokens(total), cacheRate && '当前分支主模型缓存命中率 ' + cacheRate]
         .filter(Boolean).join(' · '), <>
         <DatabaseIcon />
         <span>{total !== undefined ? compactTokens(total) + ' tok' : 'Token 用量'}</span>
@@ -134,14 +134,17 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
             <div title="按已计时的输出词元计算，未记录首片段时使用请求总时长">输出速度（TPS）<b>{speed || '未记录'}</b></div>
             <small>当前分支已记录的用时。工具并行时分别累计。</small>
           </> : <>
-            <header><DatabaseIcon />Token 用量<b>{tokens(total)}</b></header>
-            <div>主模型缓存命中率<b>{cacheRate || '未报告'}</b></div>
-            {cacheRate && !!cache?.missing && <small>命中率仅统计已报告的 {cache.samples} 次主模型请求。</small>}
-            <div>{!cacheRate && !m.cacheReadTotal ? '输入' : '未缓存输入'}<b>{tokens(m.uncachedTotal)}</b></div>
-            <div>缓存读取<b>{cacheRate || m.cacheReadTotal ? tokens(m.cacheReadTotal) : '未报告'}</b></div>
+            <header><DatabaseIcon />会话累计 Token 用量<b>{tokens(total)}</b></header>
+            <div>{m.cacheReadTotal || m.cacheWriteTotal ? '未缓存输入' : '输入'}<b>{tokens(m.uncachedTotal)}</b></div>
+            <div>缓存读取<b>{m.cacheReadTotal ? tokens(m.cacheReadTotal) : '未单列'}</b></div>
             {!!m.cacheWriteTotal && <div>缓存写入<b>{tokens(m.cacheWriteTotal)}</b></div>}
             <div>输出<b>{tokens(m.outputTotal)}</b></div>
             <small>会话累计用量包含已记录的工具和压缩请求。</small>
+            <div>当前主模型缓存命中率<b>{cacheRate || '未报告'}</b></div>
+            {cacheRate && cache && <small>
+              {cacheScope}。读取 {tokens(cache.read)} / 输入 {tokens(cache.input)}。
+              {!!cache.missing && <>命中率仅统计已报告的 {cache.samples} 次主模型请求。</>}
+            </small>}
           </>}
         </section>
       )}

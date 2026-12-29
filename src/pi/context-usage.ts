@@ -31,30 +31,46 @@ function readParts(value: ContextParts | undefined, tokens: number) {
 
 /** Selected branch only. Compression and auxiliary jobs do not consume the chat window. */
 export function contextUsage(branch: readonly SessionEntry[], binding?: ContextBinding): View['contextUsage'] {
+  // No profile/endpoint identity means no attribution, even for historical
+  // positive hits. The independent all-session usage ledger is unaffected.
+  if (!binding?.model || !binding.service) return;
+  let background = false;
   let latest: { stamp: ContextStamp; tokens: number } | undefined;
   let window: NonNullable<View['contextUsage']>['window'];
   let read = 0, input = 0, samples = 0, missing = 0;
   for (const entry of branch) {
     // A pre-compaction response no longer describes the active window.
     if (entry.type === 'compaction' || entry.type === 'context_edit') latest = undefined;
-    if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
-    const message = entry.message as AssistantMessage & { forestContext?: ContextStamp };
-    if (!['stop', 'toolUse', 'length'].includes(message.stopReason)) continue;
+    if (entry.type !== 'message') continue;
+    if (entry.message.role === 'user') {
+      // Match the turn scope in sessionMetrics. Automatic goal continuations
+      // are main turns, unlike internal coordination and recovery reviews.
+      const trace = (entry.message as { forestTrace?: { internal?: boolean; goal?: boolean } }).forestTrace;
+      background = trace?.internal === true && trace.goal !== true;
+    }
+    if (background || entry.message.role !== 'assistant') continue;
+    const message = entry.message as AssistantMessage & { forestContext?: ContextStamp; forestChildReport?: boolean };
+    if (message.forestChildReport || !['stop', 'toolUse', 'length'].includes(message.stopReason)) continue;
+    // A later main response supersedes the window even when the model has
+    // since changed back. Its cache sample belongs only to its own service.
     latest = undefined;
     const stamp = message.forestContext;
+    if (message.model !== binding.model || stamp?.service !== binding.service) continue;
     const usage = recordedUsage(message.usage);
     if (!usage || usage.total === usage.output) {
       missing++;
       continue;
     }
-    // Legacy rows can prove positive cache reads but cannot distinguish zero from unknown.
-    if (stamp ? stamp.cacheReported === true : usage.cacheRead > 0) {
+    if (stamp.cacheReported === true) {
       read += usage.cacheRead;
       input += usage.total - usage.output;
       samples++;
     } else missing++;
-    if (stamp?.complete === true && binding && message.model === binding.model &&
-        stamp.service && stamp.service === binding.service && stamp.limit === binding.limit) {
+    // Responses and Google normalize an omitted total to zero. An explicit
+    // conflicting total invalidates the window, not a separately verified hit.
+    const total = message.usage.totalTokens;
+    if (stamp.complete === true && (total === undefined || total === 0 || total === usage.total) &&
+        count(stamp.limit) && stamp.limit > 0 && stamp.limit === binding.limit) {
       latest = { stamp, tokens: usage.total };
     }
   }

@@ -1388,6 +1388,51 @@ test('Personal model activity survives hidden deltas and clears on cancellation,
   assert.equal(requests.length, 3);
 });
 
+test('Host hides both ring metrics during a model switch or invalidation without changing session totals', async t => {
+  const { host, id, actions, settled, viewWhen, requests } = await correctingChat(t);
+  actions.push({ text: 'answer', input: 1000, cached: 900, stop: 'stop' }, 'hold');
+  host.send({ type: 'send', id, text: 'One measured round' });
+  const before = await settled();
+  const first = before.contextUsage;
+  assert.equal(first?.window?.limit, defaultContextWindow);
+  assert.equal(first?.window?.tokens, 1005);
+  assert.deepEqual(first?.cache, { read: 900, input: 1000, samples: 1, missing: 0 });
+  assert.equal(before.metrics?.total, 1005);
+  // Selecting the original profile exercises the real switch and ack with no
+  // new inference. Its counters are valid again only after the worker rebinds.
+  const switchBack = host.update(id, { profileId: 'fixture' });
+  const whileSwitching = host.view(id);
+  await switchBack;
+  assert.equal(whileSwitching.contextUsage, undefined);
+  assert.equal(whileSwitching.metrics?.total, 1005);
+  assert.deepEqual(host.view(id).contextUsage, first);
+  assert.equal(requests.length, 1);
+  host.send({ type: 'send', id, text: 'Hold this response' });
+  await viewWhen(v => v.delta === 'hold');
+  assert.deepEqual(host.view(id).contextUsage, first);
+  await host.invalidate();
+  assert.equal(host.view(id).contextUsage, undefined);
+  assert.equal(host.view(id).metrics?.total, 1005);
+  host.stop(id);
+  await viewWhen(v => v.session.status === 'interrupted');
+  assert.equal(requests.length, 2);
+});
+
+test('Personal hides both ring metrics until its model route is rechecked after release', async t => {
+  const { host, id, actions, settled, requests } = await correctingChat(t, 'assistant');
+  host.companionAllows = (_s, profile, classes) => profile === 'fixture' && classes.every(c => c === 'chat');
+  actions.push({ text: 'answer', input: 1000, cached: 0, stop: 'stop' });
+  host.send({ type: 'send', id, text: 'One measured round', personalChat: true });
+  const first = (await settled()).contextUsage;
+  assert.equal(first?.cache?.read, 0);
+  const switchBack = host.update(id, { profileId: 'fixture' });
+  const whileReleasing = host.view(id);
+  await switchBack;
+  assert.equal(whileReleasing.contextUsage, undefined);
+  assert.deepEqual(host.view(id).contextUsage, first);
+  assert.equal(requests.length, 1);
+});
+
 test('Work model activity excludes compaction and the window is unknown between 82% and 18%', async t => {
   const { host, id, actions, viewWhen, settled, requests } = await correctingChat(t);
   const { gate: beforeEnd, release } = activityGate(t);

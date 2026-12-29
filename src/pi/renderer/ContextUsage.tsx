@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { animateContext } from './context-animation';
 import { contextMotion, type ContextMotionView } from './context-motion';
 import { ContextDetails, contextReadings } from './ContextDetails';
+import { cacheScope } from './SessionMetrics';
 import './context-usage.css';
 
 function position(trigger: HTMLElement, panel: HTMLElement) {
@@ -85,6 +86,7 @@ export function ContextUsage({ view }: { view: ContextMotionView }) {
     <>
       <button type="button" ref={trigger} className="cu-ring" data-working={working || undefined}
         aria-label={`上下文窗口 ${context}，缓存命中率 ${hit}`} aria-haspopup="dialog"
+        aria-description={`外圈显示最近一次有效主请求占会话配置窗口的比例。环心${cacheScope}。`}
         popoverTarget={id} aria-expanded={open} aria-controls={id}
         onPointerEnter={event => !open && event.pointerType !== 'touch' && setHint(true)} onPointerLeave={() => setHint(false)}
         onFocus={e => !open && e.currentTarget.matches(':focus-visible') && setHint(true)}

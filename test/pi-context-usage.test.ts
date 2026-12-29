@@ -49,13 +49,18 @@ test('context belongs to the measured model and branch, cache only to explicitly
   const current = response(20, { service: binding.service, limit: 2048, complete: true, cacheReported: true });
   const old = response(0);
   assert.equal(contextUsage([old]), undefined);
-  assert.deepEqual(contextUsage([old, response(10), current], binding), {
+  const unreported = response(0, { service: binding.service, cacheReported: false });
+  const measured = response(10, { service: binding.service, cacheReported: true });
+  assert.equal(contextUsage([old, response(10)], binding), undefined, 'unbound legacy hits have no service');
+  assert.deepEqual(contextUsage([old, unreported, measured, current], binding), {
     window: { tokens: 100, limit: 2048 },
     cache: { read: 30, input: 170, samples: 2, missing: 1 },
   });
   assert.equal(contextUsage([current], { ...binding, model: 'different' })?.window, undefined);
   assert.equal(contextUsage([current, old], binding)?.window, undefined);
-  assert.equal(contextUsage([response(0, { cacheReported: true })])?.cache?.read, 0);
+  const zero = response(0, { service: binding.service, cacheReported: true });
+  assert.equal(contextUsage([zero], binding)?.cache?.read, 0);
+  assert.equal(contextUsage([zero]), undefined);
   const compact: SessionEntry = {
     type: 'compaction', id: 'b', parentId: 'a', timestamp: new Date(0).toISOString(),
     firstKeptEntryId: 'a', tokensBefore: 100, summary: 'short',
@@ -63,10 +68,10 @@ test('context belongs to the measured model and branch, cache only to explicitly
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
   };
   assert.deepEqual(contextUsage([current, compact], binding), { cache: { read: 20, input: 90, samples: 1, missing: 0 } });
-  assert.deepEqual(contextReadings(contextUsage([old, response(10), current, compact], binding)),
+  assert.deepEqual(contextReadings(contextUsage([old, unreported, measured, current, compact], binding)),
     { context: '未知', hit: '17.6%', fraction: undefined });
   assert.equal(contextUsage([current, compact, current], binding)?.window?.tokens, 100);
-  assert.equal(contextUsage([response(-1, { limit: 200, complete: true })]), undefined);
+  assert.equal(contextUsage([response(-1, { ...binding, complete: true, cacheReported: true })], binding), undefined);
   const impossible = response(20, {
     service: binding.service, limit: 2048, complete: true,
     parts: { messages: 200, tools: 3, skills: 5, memory: 0, system: 1, other: 0 },
@@ -101,7 +106,7 @@ test('profile, endpoint, protocol, provider and limit bind a window without leak
     const changed = contextBinding({ ...config, ...change });
     assert.ok(changed);
     assert.equal(contextUsage([row], changed)?.window, undefined);
-    assert.equal(contextUsage([row], changed)?.cache?.read, 20);
+    assert.equal(contextUsage([row], changed)?.cache?.read, 'contextWindow' in change ? 20 : undefined);
   }
 });
 
@@ -200,7 +205,11 @@ test('real Pi adapter collects request shares and cache evidence, worker and off
       send({ type: 'model', id: 'change-' + index, config: selected });
       assert.equal((await wait('ack')).status, 'sent');
       assert.equal(latest()?.window, undefined);
-      assert.deepEqual(contextReadings(latest()), { context: '未知', hit: '40.0%', fraction: undefined });
+      assert.deepEqual(contextReadings(latest()), {
+        context: '未知',
+        hit: selected.contextWindow !== initial.contextWindow && selected.model === initial.model ? '40.0%' : '未知',
+        fraction: undefined,
+      });
       assert.deepEqual(history(), latest());
     }
     assert.equal(requests.length, 1, 'switches must not probe or replay the request');
@@ -209,11 +218,11 @@ test('real Pi adapter collects request shares and cache evidence, worker and off
       assert.equal((await wait('settled')).error, undefined);
       assert.deepEqual(history(), latest());
       assert.doesNotMatch(requests.at(-1)!, /forestContext|Only projected into the first request/);
-      assert.deepEqual(latest()?.cache, { input: 20000, read: 4000, samples: 2, missing: Number(id) - 2 });
-      assert.equal(contextReadings(history()).hit, '20.0%');
+      assert.deepEqual(latest()?.cache, { input: 10000, read: 0, samples: 1, missing: Number(id) - 2 });
+      assert.equal(contextReadings(history()).hit, '0.0%');
       assert.equal(contextReadings(latest()).context, id === '4' ? '未知' : '8%');
       const live = ring(latest());
-      assert.equal(live.replace(/<[^>]+>/g, ''), '20.0');
+      assert.equal(live.replace(/<[^>]+>/g, ''), '0.0');
       assert.equal(ring(history()), live);
       assert.equal(requests.length, Number(id), 'reading context must not cause additional requests');
       if (id === '4') assert.equal(latest()?.window, undefined);
@@ -222,6 +231,13 @@ test('real Pi adapter collects request shares and cache evidence, worker and off
         assert.equal(latest()?.window?.parts?.memory, 0);
       }
     }
+    selected = initial;
+    send({ type: 'model', id: 'restore', config: selected });
+    assert.equal((await wait('ack')).status, 'sent');
+    assert.deepEqual(history(), latest());
+    assert.deepEqual(latest(), { cache: { read: 4000, input: 10000, samples: 1, missing: 0 } });
+    assert.equal(ring(history()).replace(/<[^>]+>/g, ''), '40.0');
+    assert.equal(requests.length, 4, 'restoring the original profile must not replay a request');
   });
 
 test('non-chat adapters preserve split counters and separate a loaded skill from tool declarations', () => {
@@ -237,12 +253,14 @@ test('non-chat adapters preserve split counters and separate a loaded skill from
     ],
   });
   for (const [api, events] of [
-    ['openai-responses', [{ response: { usage: {
-      input_tokens: 90, input_tokens_details: { cached_tokens: 20 }, output_tokens: 10,
+    ['openai-responses', [{ type: 'response.completed', response: { status: 'completed', usage: {
+      input_tokens: 90, input_tokens_details: { cached_tokens: 20, cache_write_tokens: 10 }, output_tokens: 10,
     } } }]],
-    ['anthropic-messages', [{ message: { usage: { input_tokens: 60, cache_read_input_tokens: 20 } } },
-      { usage: { output_tokens: 10 } }]],
-    ['google-generative-ai', [{ usageMetadata: {
+    ['anthropic-messages', [{ type: 'message_start', message: { usage: {
+      input_tokens: 60, cache_read_input_tokens: 20, cache_creation_input_tokens: 10,
+    } } }, { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 10 } },
+      { type: 'message_stop' }]],
+    ['google-generative-ai', [{ candidates: [{ finishReason: 'STOP' }], usageMetadata: {
       promptTokenCount: 90, cachedContentTokenCount: 20, candidatesTokenCount: 7, thoughtsTokenCount: 3,
     } }]],
   ] as const) {

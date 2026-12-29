@@ -349,6 +349,7 @@ export class PiHost {
   private approvalTimer?: NodeJS.Timeout;
   private readonly disposed = new Set<Promise<void>>();
   private readonly retiring = new Set<string>();
+  private readonly rebindingPersonal = new Set<string>();
   private readonly editing = new Set<string>();
   private readonly handoffJobs = new Map<string, Worker>();
   private readonly handoffPreviews = new Map<string, { token: string; fingerprint: string }>();
@@ -390,6 +391,7 @@ export class PiHost {
     for (const [id, runner] of this.live) {
       if (active(this.catalog.get(id))) {
         runner.invalidated = true;
+        this.changed(id);
         continue;
       }
       void this.release(id);
@@ -894,10 +896,6 @@ export class PiHost {
     let messages: Message[] = [];
     let metrics = runner?.metrics;
     let contextUsage = runner?.contextUsage;
-    // Settings changes invalidate live workers before they are released. During this
-    // transition the old request is no longer evidence for the selected model.
-    if (contextUsage?.window && (runner?.switching || runner?.invalidated))
-      contextUsage = contextUsage.cache ? { cache: contextUsage.cache } : undefined;
     let compaction = runner?.context?.compaction;
     try {
       if (runner?.ready) messages = runner.messages;
@@ -928,6 +926,10 @@ export class PiHost {
         queue: visibleQueue(),
       };
     }
+    // Gate after the history fallback as well. Personal releases its runner
+    // before applying the new profile, so its previous transcript is still
+    // readable while the authorization and binding are being checked.
+    if (runner?.switching || runner?.invalidated || this.rebindingPersonal.has(id)) contextUsage = undefined;
     if (s.priorEntryIds?.length) {
       const prior = new Set(s.priorEntryIds);
       messages = messages.map((m) => (prior.has(m.entryId ?? m.id) ? { ...m, priorWorkspace: true } : m));
@@ -4111,14 +4113,22 @@ export class PiHost {
     if (turn) turn.verifyChoice(s, p.id);
     else if (controlled) this.assertCompanionModel(s, p.id, ['chat']);
     const r = this.live.get(s.id);
-    if (r && (r.callbacks.size || r.compacting || r.switching || !r.ready))
+    if (this.rebindingPersonal.has(s.id) || (r && (r.callbacks.size || r.compacting || r.switching || !r.ready)))
       throw Error('请等待当前会话操作结束');
     if (r && controlled) {
-      await this.release(s.id);
-      if (turn) turn.verifyChoice(s, p.id);
-      else this.assertCompanionModel(s, p.id, ['chat'], companionModelRoute(config, p.id));
+      this.rebindingPersonal.add(s.id);
+      this.changed(s.id);
+      try {
+        await this.release(s.id);
+        if (turn) turn.verifyChoice(s, p.id);
+        else this.assertCompanionModel(s, p.id, ['chat'], companionModelRoute(config, p.id));
+      } finally {
+        this.rebindingPersonal.delete(s.id);
+        this.changed(s.id);
+      }
     } else if (r) {
       r.switching = true;
+      this.changed(s.id);
       const token = randomUUID();
       try {
         await new Promise<void>((resolve, reject) => {
@@ -4153,6 +4163,7 @@ export class PiHost {
         });
       } finally {
         r.switching = false;
+        this.changed(s.id);
       }
       r.projectInstructions = fullToolMode(s.agentMode) ? projectInstructionsStatus(s.workspace) : undefined;
     }
@@ -4426,6 +4437,7 @@ export class PiHost {
         if (options.advisorOnly && !r.advisor && !this.catalog.get(id).advisorProfileId) return;
         if (active(this.catalog.get(id))) {
           r.invalidated = true;
+          this.changed(id);
           if (options.disableAdvisor && r.advisor) {
             if (r.advisor.running)
               this.receiveReview(this.catalog.get(id), r, {
