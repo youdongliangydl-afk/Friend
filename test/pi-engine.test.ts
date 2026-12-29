@@ -545,6 +545,29 @@ test('Pi consumes duplicate queued messages in native order, handles ask, cancel
   assert.equal(existsSync(join(workspace, 'cancelled.txt')), false);
 });
 
+test('an automatic choice survives Pi history projection without inferring it from manual text', async (t) => {
+  const { start, actions, dataDir, workspace } = await fixture(t);
+  const w = start();
+  const ready = await w.wait('ready');
+  const question = '流程表按什么顺序排？';
+  const option = '按时间';
+  const value = '系统代选 A，采用模型推荐项（用户尚未回复，未提供任何授权）：' + option;
+  for (const auto of [true, false]) {
+    actions.push({ name: 'ask_user', args: {
+      question, options: ['按环节', option], recommendedOption: option, automaticAnswerAllowed: true,
+    } }, 'continued');
+    w.prompt(auto ? 'first' : 'second');
+    const { request } = await w.wait('request');
+    w.send({ type: 'answer', id: request.id, value, ...(auto && { automaticChoice: option }) });
+    assert.equal((await w.wait('settled')).aborted, false);
+  }
+  const choices = readHistory(ready.file, dataDir, workspace)
+    .filter(m => m.tool === 'ask_user').map(m => m.automaticChoice);
+  assert.deepEqual(choices, [{ question, option }, undefined]);
+  w.send({ type: 'close' });
+  await once(w.child, 'exit');
+});
+
 test('an acknowledged panel answer releases its exact worker question once', async (t) => {
   const { start, actions, requests } = await fixture(t);
   const w = start({ kind: 'task' });

@@ -1,6 +1,7 @@
 import { validateShortcutBindings, type ShortcutBindings } from './shortcuts';
 import { composerKeys, enterChords, validComposerKeys, type ComposerKeys } from './composer-keys';
 import { normalizeModelProxy } from './model-proxy-url';
+import { defaultQuestionWaitSeconds, validQuestionWait } from './question-policy';
 
 // Only the supplied values are persisted. Old profiles inherit future compatible defaults.
 const choices = {
@@ -80,6 +81,7 @@ export type DesktopPreferences = {
   -readonly [K in keyof typeof choices]: (typeof choices)[K][number];
 } & typeof appearanceDefaults &
   typeof modelDefaults & {
+    questionWaitSeconds: number;
     shortcuts: ShortcutBindings;
     composerKeys?: ComposerKeys;
     /** @deprecated Accepted only when reading old preferences. Ignored and never persisted. */
@@ -90,6 +92,7 @@ export const desktopDefaults = {
   ...Object.fromEntries(Object.entries(choices).map(([key, values]) => [key, values[0]])),
   ...appearanceDefaults,
   ...modelDefaults,
+  questionWaitSeconds: defaultQuestionWaitSeconds,
   shortcuts: {},
 } as DesktopPreferences;
 const colorKeys = ['accentColor', 'foregroundColor', 'backgroundColor'];
@@ -191,6 +194,10 @@ export function desktopPatch(input: unknown): Partial<DesktopPreferences> {
       modelProxy = normalizeModelProxy(value);
       continue;
     }
+    if (key === 'questionWaitSeconds') {
+      if (!validQuestionWait(value)) throw Error('等待时间应为 1 至 3600 秒的整数');
+      continue;
+    }
     if (key === 'questionMode') {
       if (value === 'skip') questionMode = 'ask';
       else if (value === 'ask' || value === 'auto') questionMode = value;
@@ -264,6 +271,10 @@ export function desktopPrefs(settings?: { desktop?: Partial<DesktopPreferences> 
     if (!outdatedDesktopKeys.has(key)) (desktop as Record<string, unknown>)[key] = value;
   }
   if (legacyRestriction && desktop.questionMode === 'auto') desktop.questionMode = 'ask';
+  if ('questionWaitSeconds' in desktop && !validQuestionWait(desktop.questionWaitSeconds)) {
+    delete desktop.questionWaitSeconds;
+    desktop.questionMode = 'ask';
+  }
   // A saved custom scheme remains active until the owner chooses another
   // style for that time of day. Reading a profile never rewrites its file.
   if (hasCustomColors(desktop)) {

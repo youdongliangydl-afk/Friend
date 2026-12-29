@@ -1093,7 +1093,7 @@ async function act(
           invalidateProjectFollowup();
           if (coordinator.manager.id) suggestions.clear(coordinator.manager.id);
         }
-        if (Object.hasOwn(patch, 'questionMode')) host.questionPreferencesChanged();
+        if ('questionMode' in patch || 'questionWaitSeconds' in patch) host.questionPreferencesChanged();
         if ('nextSentence' in patch || 'nextStepCard' in patch) suggestions.clear();
       }
       if (a.type === 'model' && ['listModels', 'testDraft'].includes(a.op)) return result;

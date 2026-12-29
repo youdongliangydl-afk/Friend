@@ -13,6 +13,7 @@ import {
   type ToolFactory,
 } from './tool-execution';
 import type { PiToolsOptions } from './tool-types';
+import { safeRecommendation } from './question-policy';
 
 const planSchema = params(
   {
@@ -44,7 +45,7 @@ function checkedPlan(steps: PlanStep[]): PlanStep[] {
 export function addContextTools(add: ToolFactory, options: PiToolsOptions): void {
   add(
     'ask_user',
-    'Ask for ordinary task clarification. Include optional distinct choices; for a non-sensitive, reversible decision, provide recommendedOption matching one choice. Set automaticAnswerAllowed=true only if proceeding with that choice without the user replying is appropriate. The user may configure a countdown to use this recommendation. Never use ask_user to seek a permission, approval or plan confirmation. Continue using the received answer.',
+    'Check known facts and preferences first. Handle clear reversible details yourself. Start independent work before waiting. Ask only for necessary clarification. List distinct choices in descending order of recommendation without letter prefixes. For a low-risk reversible presentation preference only, set recommendedOption to the exact first choice and automaticAnswerAllowed=true if a countdown may safely select it. Never auto-answer missing facts, owner decisions, permissions, writing, payments or external actions. Never use ask_user for approval, plan confirmation or consent to send. A system choice is not user authorization.',
     params(
       {
         question: text(500),
@@ -67,7 +68,7 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
       const recommended = recommendedOption?.trim();
       const recommendation = recommended && cleanChoices?.includes(recommended) ? recommended : undefined;
       if (!options.askUser) throw new ToolFailure('此会话没有可用的用户输入入口。', 'rejected');
-      const answer = await waitForHost(
+      const response = await waitForHost(
         () =>
           options.askUser!(
             {
@@ -75,15 +76,20 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
               question: trimmed,
               options: cleanChoices,
               recommendedOption: recommendation,
-              automaticAnswerAllowed: !!recommendation && automaticAnswerAllowed === true,
+              automaticAnswerAllowed: automaticAnswerAllowed === true &&
+                safeRecommendation(trimmed, cleanChoices, recommendation),
             },
             signal,
           ),
         signal,
       );
+      const answer = typeof response === 'string' ? response : response?.message;
       if (typeof answer !== 'string' || !answer.trim() || answer.length > 4000)
         throw new ToolFailure('未收到有效的用户回答。');
-      return { message: answer, details: { question: trimmed, options: cleanChoices, answer } };
+      const automaticChoice = typeof response !== 'string' && response.automaticChoice === recommendation &&
+        automaticAnswerAllowed === true && safeRecommendation(trimmed, cleanChoices, recommendation)
+        ? { question: trimmed, option: recommendation } : undefined;
+      return { message: answer, details: { question: trimmed, options: cleanChoices, answer, ...(automaticChoice && { automaticChoice }) } };
     },
   );
   add(

@@ -89,6 +89,7 @@ const permissionNames: Record<Permission, string> = {
 type Props = {
   personalOperation?: FreefallActivity['phase'];
   onComputerSettings?: () => void;
+  onQuestionSettings?: () => void;
   workCall?: WorkCall;
   compactWork?: boolean;
   onInspectCheck?: (id: string) => void;
@@ -145,6 +146,7 @@ type Props = {
 export function Composer({
   personalOperation,
   onComputerSettings,
+  onQuestionSettings,
   workCall,
   compactWork,
   onInspectCheck,
@@ -1465,6 +1467,7 @@ export function Composer({
       <PendingRequests view={workQuestions.remaining} act={act} />
       {workQuestions.current && !review && (
         <WorkQuestion view={view} state={workQuestions} act={act} focus={!side} actionForKey={event => inputAction(keys, event)}
+          onQuestionSettings={onQuestionSettings}
           focusNext={() => textarea.current?.focus({ preventScroll: true })} stop={stopCurrent} />
       )}
       {answering && workCall && <WorkSpeech model={workCall} context="chat" hasDraft={!!rawDraft.trim()} />}

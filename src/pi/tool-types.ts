@@ -53,7 +53,7 @@ export interface PiToolsOptions {
   readOnly?: boolean;
   planning?: boolean;
   authorize?: (request: PiApprovalRequest, signal: AbortSignal) => Promise<boolean>;
-  askUser?: (request: PiAskRequest, signal: AbortSignal) => Promise<string>;
+  askUser?: (request: PiAskRequest, signal: AbortSignal) => Promise<string | { message: string; automaticChoice: string }>;
   proposePlan?: (plan: import('./work-plan').PlanProposal) => import('./shared').PlanDocument;
   onPlan?: (callId: string, steps: PlanStep[]) => void | Promise<void>;
   effect?: (command: EffectCommand, signal?: AbortSignal) => Promise<EffectReply>;

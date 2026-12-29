@@ -264,6 +264,8 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     batchEvidence(message.toolName, message.toolCallId, extra.batchEvidence);
   const rawTarget = extra.targetPath;
   const planDocument = message.toolName === 'confirm_plan' && readPlanDocument(extra.planDocument, false);
+  const choice = message.toolName === 'ask_user' && message.isError === false && extra.status === 'ok'
+    ? extra.automaticChoice : undefined;
   const failureTarget =
     message.isError === true && message.toolName === 'read' && safeReadTargetPath(rawTarget)
       ? rawTarget
@@ -275,6 +277,9 @@ export function displayMessage({ id, message }: SessionMessageEntry): Message | 
     ...base,
     role: 'tool',
     tool: message.toolName,
+    ...(choice && typeof choice.question === 'string' && choice.question.trim() && choice.question.length <= 500 &&
+      typeof choice.option === 'string' && choice.option.trim() && choice.option.length <= 120 &&
+      { automaticChoice: { question: choice.question, option: choice.option } }),
     ...(message.toolName === 'show_widget' && !message.isError && extra.status === 'ok' &&
       { widget: readWidget(extra.widget), widgetReview:widgetReviewResult(extra.widgetReview) }),
     ...(batch && { batchEvidence: batch }),

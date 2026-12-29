@@ -352,8 +352,12 @@ export class PiEngine {
           },
           signal,
         );
-        if (typeof answer !== 'string') throw new ToolFailure('用户已取消回答', 'rejected');
-        return answer;
+        if (typeof answer === 'string') return answer;
+        if (answer && typeof answer === 'object' && 'automaticChoice' in answer &&
+            typeof answer.automaticChoice === 'string' && answer.automaticChoice === recommendedOption &&
+            'message' in answer && typeof answer.message === 'string')
+          return { message: answer.message, automaticChoice: answer.automaticChoice };
+        throw new ToolFailure('用户已取消回答', 'rejected');
       },
     });
     if (this.disabledTools.size) this.tools = this.tools.filter((tool) => !this.disabledTools.has(tool.name));
@@ -932,6 +936,9 @@ export class PiEngine {
         } else if (answer.outcome)
           reject(new ToolFailure(this.redact(answer.error ?? '审批已失效'), answer.outcome));
         else if (answer.error) reject(new Error(this.redact(answer.error)));
+        else if (event.type === 'request' && event.request.kind === 'question' &&
+            event.request.tool === 'ask_user' && answer.automaticChoice)
+          resolve({ message: answer.value, automaticChoice: answer.automaticChoice });
         else if (event.type === 'request' && event.request.risk === 'plan' &&
             (!answer.confirmedBy || (this.workMode === 'plan' && answer.confirmedBy !== 'user')))
           resolve(false);
