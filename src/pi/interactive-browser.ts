@@ -33,6 +33,7 @@ interface Entry {
   links: string[];
   fields?: Map<string, string>;
   pageUrl: string;
+  pageIdentity?: symbol;
   rendered: boolean;
   allowedOrigins: Set<string>;
 }
@@ -406,6 +407,7 @@ export function createInteractivePiBrowser(_settings?: BrowserSettingsStore) {
     });
     const entry: Entry = { id, window, partition, links: [], pageUrl: '', rendered: render, allowedOrigins };
     window.webContents.on('did-start-navigation', () => {
+      entry.pageIdentity = Symbol();
       entry.fields = undefined;
     });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -724,7 +726,8 @@ export function createInteractivePiBrowser(_settings?: BrowserSettingsStore) {
     const contents = entry.window.webContents;
     return !contents.isDestroyed() && !contents.isLoading() && contents.getURL() === url;
   }
-  return { open, snapshot, companionPageCurrent, readCompanionPage, clickLink, find, form, target, close, clearData, dispose };
+  const companionPageIdentity = (id: string) => entries.get(id)?.pageIdentity;
+  return { open, snapshot, companionPageIdentity, companionPageCurrent, readCompanionPage, clickLink, find, form, target, close, clearData, dispose };
 }
 
 /** Host must gate each operation using the session permission policy before dispatch. */
