@@ -38,16 +38,27 @@ export function percentText(value: number, decimals = 1) {
   return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(decimals)) + '%';
 }
 
-export function cachePercentText(cache?: NonNullable<View['contextUsage']>['cache'], format: 'compact' | 'fixed' = 'compact') {
-  if (!cache || !tokenCount(cache.samples) || !cache.samples || !tokenCount(cache.input) ||
-    !cache.input || !tokenCount(cache.read) || cache.read > cache.input || !tokenCount(cache.missing)) return;
-  if (format === 'fixed') {
-    // Round the exact token ratio half up before converting to a one-decimal percentage.
-    const input = BigInt(cache.input);
-    const tenths = (BigInt(cache.read) * 1000n + input / 2n) / input;
-    return (Number(tenths) / 10).toFixed(1) + '%';
+// Round the integer ratio before rendering. Multiplying a floating-point
+// percentage can put an exact half on the wrong side of the rounding boundary.
+export function tokenPercentText(count: number, total: number, format: 'compact' | 'fixed') {
+  if (!tokenCount(count) || !tokenCount(total) || !total) return;
+  const input = BigInt(total);
+  const tenths = (BigInt(count) * 1000n + input / 2n) / input;
+  if (format === 'compact') {
+    if (tenths === 0n && count > 0) return '<0.1%';
+    if (tenths === 1000n && count < total) return '>99.9%';
+    if (tenths === 1000n && count > total) return '>100%';
+    if (tenths % 10n === 0n) return tenths / 10n + '%';
   }
-  return percentText(cache.read * 100 / cache.input);
+  return `${tenths / 10n}.${tenths % 10n}%`;
+}
+
+export const cacheScope = '仅统计当前分支中同一主模型和服务的有效回执，按输入 Token 加权';
+
+export function cachePercentText(cache?: NonNullable<View['contextUsage']>['cache'], format: 'compact' | 'fixed' = 'compact') {
+  if (!cache || !tokenCount(cache.samples) || !cache.samples || !tokenCount(cache.missing) ||
+    !tokenCount(cache.read) || !tokenCount(cache.input) || cache.read > cache.input) return;
+  return tokenPercentText(cache.read, cache.input, format);
 }
 
 function tokenCount(value: unknown): value is number {
@@ -186,7 +197,7 @@ export function MetricsInline({
 
   const totalParts = [
     total !== undefined ? `${compactTokens(total)} tok` : undefined,
-    cacheHit !== undefined ? `缓存命中 ${percentText(cacheHit)}` : undefined,
+    cacheHit !== undefined ? `会话缓存命中 ${percentText(cacheHit)}` : undefined,
   ].filter(isText);
   const usageTotal = showUsage && totalParts.length > 0 ? totalParts.join(' · ') : undefined;
 
@@ -212,12 +223,12 @@ export function MetricsInline({
         )}
         {showUsage && cacheHit !== undefined && (
           <div title={cacheHint}>
-            缓存命中<b>{percentText(cacheHit)}</b>
+            会话缓存命中<b>{percentText(cacheHit)}</b>
           </div>
         )}
         {context !== undefined && (
           <div>
-            上下文占用<b>{percentText(context)}</b>
+            会话上下文估算<b>{percentText(context)}</b>
           </div>
         )}
       </div>
@@ -238,7 +249,7 @@ export function MetricsInline({
         </span>
       )}
       {context !== undefined && (
-        <span className="pi-context-meter">
+        <span className="pi-context-meter" aria-description="会话上下文估算">
           <ContextRing percent={context} />
           <span>{percentText(context)}</span>
         </span>
