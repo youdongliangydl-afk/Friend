@@ -59,11 +59,11 @@ export class ProviderAttempts {
     if (status < 200 || status >= 300) this.finish();
   }
 
-  finish(usage?: Usage) {
+  finish(usage?: Usage, receipt?: import('./context-counters').ReceiptTotals) {
     const attempt = this.active;
     if (!attempt) return;
     this.active = undefined;
-    const tokens = recordedUsage(usage)?.total;
+    const tokens = receipt ? receipt.total : recordedUsage(usage)?.total;
     this.emit({
       ...attempt.key,
       phase: 'finish',

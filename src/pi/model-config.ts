@@ -13,6 +13,7 @@ import type { ModelApi, ModelOptions, ThinkingMode } from './shared';
 import { modelApi, nativeBaseUrl } from './model-endpoint';
 import { validReasoningEffort } from './session-thinking';
 import { planRequest } from './plan-request';
+import { requestCounters } from './context-counters';
 import { quotaResetAt } from './quota-signal';
 import { withModelProxy } from './model-proxy';
 
@@ -377,7 +378,9 @@ export async function streamConfiguredModel(
   }
   if (captureQuota || attempts) {
     void stream.result().then((message) => {
-      attempts?.finish(message.usage);
+      // Capture is bound to this request before Pi starts streaming. The
+      // usage event may reach the host before the assistant entry is saved.
+      attempts?.finish(message.usage, options && requestCounters.get(options)?.totals());
       if (message.stopReason === 'aborted' || options?.signal?.aborted) captureQuota?.(undefined);
     }, () => attempts?.finish());
   }

@@ -1,6 +1,11 @@
 import type { Api } from '@earendil-works/pi-ai';
 import type { ModelUsage } from './shared';
 
+// Public totals and cache shares have independent evidence. Do not retain
+// provider text, prices, or the raw event stream in the conversation.
+export type ReceiptTotals = { total?:number; prompt?:number; output?:number };
+export const requestCounters = new WeakMap<object,ReturnType<typeof contextCounters>>();
+
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' ? value as Record<string, unknown> : {};
 }
@@ -73,6 +78,8 @@ export function contextCounters(api: Api) {
     report = next;
   }
 
+  let lastOutput: number | undefined;
+  let outputConflict = false;
   let stopped = false;
   let ended = false;
 
@@ -121,6 +128,13 @@ export function contextCounters(api: Api) {
       report.oneHour = ttl.ephemeral_1h_input_tokens ?? report.oneHour;
       report.fiveMinutes = ttl.ephemeral_5m_input_tokens ?? report.fiveMinutes;
       // message_start.output_tokens is provisional. Deltas are cumulative.
+      // An earlier larger cumulative delta makes the terminal output ambiguous,
+      // even when the smaller terminal value is repeated.
+      if (!start && usage.output_tokens != null) {
+        const n = usage.output_tokens;
+        if (!count(n) || (lastOutput !== undefined && n < lastOutput)) outputConflict = true;
+        else lastOutput = n;
+      }
       if (!start && object(event.delta).stop_reason) {
         stopped = true;
         report.output = usage.output_tokens;
@@ -146,7 +160,7 @@ export function contextCounters(api: Api) {
     // A conflicting output/total does not invalidate independent input evidence.
     // Conversely an ambiguous hit does not invalidate a verified prompt total.
     const reports = [report, prior];
-    const complete = report.output === usage.output && reports.every(({ output, total }) =>
+    const complete = !outputConflict && report.output === usage.output && reports.every(({ output, total }) =>
       (output == null || output === usage.output) && (total == null || total === usage.total));
     const cacheReported = report.reads.some(value => value != null) && reports.every(({ reads, miss, write }) =>
       reads.every(value => value == null || value === usage.cacheRead) &&
@@ -155,5 +169,31 @@ export function contextCounters(api: Api) {
     return { complete, cacheReported };
   }
 
-  return { observe, check };
+  function totals(): ReceiptTotals {
+    if (!ended || !report || outputConflict) return {};
+    const { input, output, reads, write, fiveMinutes, oneHour } = report;
+    if (!count(input) || !count(output)) return {};
+    let prompt = input;
+    if (api === 'anthropic-messages') {
+      // A breakdown is corroboration, not a substitute for an absent total.
+      const read = reads[0];
+      const combined = sum(sum(input,read),write);
+      if (!count(combined) || !count(read) || !count(write) ||
+          !anthropicInput(report, {input,output,cacheRead:read,cacheWrite:write,total:combined}) ||
+          (prior.reads[0] != null && prior.reads[0] !== read) ||
+          (prior.write != null && prior.write !== write) ||
+          (fiveMinutes != null && !count(fiveMinutes)) || (oneHour != null && !count(oneHour))) return {};
+      prompt = combined;
+    }
+    // Chat / Responses already include cached input. A malformed cache
+    // subdivision cannot inflate an independently corroborated total.
+    const total = sum(prompt,output);
+    if (!total || (prior.input != null && prior.input !== input) ||
+        (prior.output != null && prior.output !== output) ||
+        (prior.total != null && prior.total !== total) ||
+        (report.total != null && report.total !== total)) return {};
+    return {total,prompt,output};
+  }
+
+  return { observe, check, totals };
 }

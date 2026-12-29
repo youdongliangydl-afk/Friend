@@ -364,6 +364,11 @@ export interface SessionMetrics {
   contextPercent?: number;
   /** Tokens in persisted Pi usage records, including tools and compaction. */
   total?: number;
+  /** Newly observed requests missing a reliable whole-response total or cache split. */
+  missingTotals?: number;
+  missingCache?: number;
+  /** Input total where only a combined prompt, not its subdivisions, is reliable. */
+  combinedInput?: number;
   /** User-visible turns on the selected branch, excluding internal Friend triggers. */
   rounds?: number;
   /** Completed assistant inference steps on the selected branch, including toolUse. */

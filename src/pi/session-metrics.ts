@@ -1,6 +1,18 @@
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { AssistantMessage, Usage } from '@earendil-works/pi-ai';
 import type { ModelUsage, SessionMetrics } from './shared';
+import type { ContextStamp } from './context-usage';
+
+function stampOf(message: AssistantMessage): ContextStamp | undefined {
+  return (message as AssistantMessage & { forestContext?: ContextStamp }).forestContext;
+}
+
+function usableTotal(stamp: ContextStamp) {
+  const receipt=stamp.receipt;
+  if (!receipt || !tokenCount(receipt.total) || !receipt.total || !tokenCount(receipt.prompt) ||
+      !tokenCount(receipt.output) || receipt.prompt+receipt.output!==receipt.total) return;
+  return receipt;
+}
 
 function tokenCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
@@ -31,7 +43,10 @@ function decodeMs(message: AssistantMessage): number | undefined {
 }
 
 function latestResponse(message: AssistantMessage): NonNullable<SessionMetrics['latest']> {
-  const usage = recordedUsage(message.usage);
+  const stamp = stampOf(message);
+  const normalized = recordedUsage(message.usage);
+  const usage = stamp && (!stamp.cacheReported || !stamp.complete ||
+    (stamp.receipt !== undefined && usableTotal(stamp)?.total !== normalized?.total)) ? undefined : normalized;
   const completed = ['stop', 'length', 'toolUse'].includes(message.stopReason);
   const durationMs = message.durationMs;
   const firstOutputMs = (message as AssistantMessage & { forestFirstOutputMs?: number }).forestFirstOutputMs;
@@ -61,8 +76,11 @@ export function sessionMetrics(
   let uncachedTotal = 0;
   let cacheWriteTotal = 0;
   let outputTotal = 0;
-  let usageSumsSafe = true;
+  let missingTotals = 0, missingCache = 0, combinedInput = 0;
+  let usageSumsSafe = true, splitKnown = true;
   for (const entry of entries) {
+    const assistant=entry.type==='message' && entry.message.role==='assistant' ? entry.message : undefined;
+    const stamp=assistant && stampOf(assistant);
     const usage = recordedUsage(
       entry.type === 'usage' || entry.type === 'branch_summary' || entry.type === 'compaction'
         ? entry.usage
@@ -71,20 +89,31 @@ export function sessionMetrics(
           ? entry.message.usage
           : undefined,
     );
-    if (usage) {
-      total = (total ?? 0) + usage.total;
-      uncachedTotal += usage.input;
-      cacheWriteTotal += usage.cacheWrite;
-      outputTotal += usage.output;
+    // Non-chat records and historical rows without a stamp keep their original
+    // accounting semantics. New receipts never fall back to SDK zero defaults.
+    const checked = stamp?.receipt !== undefined;
+    const receipt = checked ? usableTotal(stamp) : undefined;
+    const amount = checked ? receipt?.total : usage?.total;
+    const hasCache = usage && (!stamp || stamp.cacheReported === true) &&
+      (!receipt || usage.total-usage.output===receipt.prompt);
+    if (amount !== undefined) {
+      total = (total ?? 0) + amount;
+      combinedInput += receipt?.prompt ?? (usage!.total - usage!.output);
+      outputTotal += receipt?.output ?? usage!.output;
+      if (usage && hasCache && usage.total === amount) {
+        uncachedTotal += usage.input;
+        cacheWriteTotal += usage.cacheWrite;
+      } else splitKnown = false;
+    } else if (checked) missingTotals++;
+    if (usage && hasCache) {
       const nextInput = inputTotal + usage.input + usage.cacheRead + usage.cacheWrite;
       const nextCacheRead = cacheReadTotal + usage.cacheRead;
       if (Number.isSafeInteger(nextInput) && Number.isSafeInteger(nextCacheRead)) {
         inputTotal = nextInput;
         cacheReadTotal = nextCacheRead;
-      } else {
-        usageSumsSafe = false;
-      }
-    }
+      } else usageSumsSafe = false;
+      if (amount === undefined) splitKnown = false;
+    } else if (stamp) missingCache++;
   }
   let rounds = 0;
   let steps = 0;
@@ -133,8 +162,10 @@ export function sessionMetrics(
       firstOutputCount++;
     }
     const elapsed = decodeMs(entry.message);
-    if (usage && usage.output > 0 && elapsed !== undefined) {
-      outputTokens += usage.output;
+    const stamp = stampOf(entry.message);
+    const output = stamp?.receipt !== undefined ? usableTotal(stamp)?.output : usage?.output;
+    if (output !== undefined && output > 0 && elapsed !== undefined) {
+      outputTokens += output;
       decodeTotal += elapsed;
     }
   }
@@ -147,10 +178,14 @@ export function sessionMetrics(
         : undefined,
   };
   if (metrics.total !== undefined) {
-    metrics.uncachedTotal = uncachedTotal;
-    metrics.cacheWriteTotal = cacheWriteTotal;
+    if (splitKnown) {
+      metrics.uncachedTotal = uncachedTotal;
+      metrics.cacheWriteTotal = cacheWriteTotal;
+    } else metrics.combinedInput = combinedInput;
     metrics.outputTotal = outputTotal;
   }
+  if (missingTotals) metrics.missingTotals = missingTotals;
+  if (missingCache) metrics.missingCache = missingCache;
   if (modelMs > 0 && Number.isFinite(modelMs)) metrics.modelMs = modelMs;
   if (toolMs !== undefined && Number.isFinite(toolMs)) metrics.toolMs = toolMs;
   if (turnMs !== undefined && Number.isFinite(turnMs)) metrics.turnMs = turnMs;

@@ -7,6 +7,8 @@ import type { View } from './shared';
 export const contextKeys = ['messages', 'tools', 'skills', 'system', 'memory', 'other'] as const;
 export type ContextParts = Record<(typeof contextKeys)[number], number>;
 export interface ContextStamp {
+  /** Absent on pre-validation history. An empty object is a checked but unknown total. */
+  receipt?: import('./context-counters').ReceiptTotals;
   /** No binding on legacy rows. Never infer it from a model name alone. */
   service?: string;
   limit: number;

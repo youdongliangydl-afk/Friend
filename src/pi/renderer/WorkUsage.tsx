@@ -45,7 +45,9 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
   const elapsed = view.session.status === 'idle' && nonnegative(m.turnMs) !== undefined
     ? '本轮用时 ' + timeText(m.turnMs) : undefined;
   const showTime = !!(counts || elapsed || speed);
-  const showTokens = total !== undefined || !!cacheRate;
+  const showTokens = total !== undefined || !!cacheRate || !!m.missingTotals;
+  const amount = total === undefined ? '用量未知' : (m.missingTotals ? '已核实 ' : '') + compactTokens(total) + ' tok';
+  const heading = m.missingTotals ? '会话已核实 Token 用量' : '会话累计 Token 用量';
   const visible = current && (current === 'time' ? showTime : showTokens) ? current : undefined;
 
   useLayoutEffect(() => {
@@ -117,10 +119,11 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
         {elapsed && counts && <span className="usage-counts">· {counts}</span>}
         {speed && (elapsed || counts) && <span className="usage-rate">· {speed}</span>}
       </>)}
-      {showTokens && target('tokens', ['会话累计 Token 用量', tokens(total), cacheRate && '当前分支主模型缓存命中率 ' + cacheRate]
+      {showTokens && target('tokens', [heading, tokens(total), m.missingTotals && m.missingTotals + ' 次总量未知',
+        cacheRate ? '当前分支主模型缓存命中率 ' + cacheRate : m.missingCache && '当前分支主模型缓存命中率未知']
         .filter(Boolean).join(' · '), <>
         <DatabaseIcon />
-        <span>{total !== undefined ? compactTokens(total) + ' tok' : 'Token 用量'}</span>
+        <span>{amount}</span>
         {cacheRate && <span className="usage-cache">· 缓存命中 {cacheRate}</span>}
       </>)}
       {visible && (
@@ -134,11 +137,15 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
             <div title="按已计时的输出词元计算，未记录首片段时使用请求总时长">输出速度（TPS）<b>{speed || '未记录'}</b></div>
             <small>当前分支已记录的用时。工具并行时分别累计。</small>
           </> : <>
-            <header><DatabaseIcon />会话累计 Token 用量<b>{tokens(total)}</b></header>
-            <div>{m.cacheReadTotal || m.cacheWriteTotal ? '未缓存输入' : '输入'}<b>{tokens(m.uncachedTotal)}</b></div>
-            <div>缓存读取<b>{m.cacheReadTotal ? tokens(m.cacheReadTotal) : '未单列'}</b></div>
-            {!!m.cacheWriteTotal && <div>缓存写入<b>{tokens(m.cacheWriteTotal)}</b></div>}
-            <div>输出<b>{tokens(m.outputTotal)}</b></div>
+            <header><DatabaseIcon />{heading}<b>{tokens(total)}</b></header>
+            {total !== undefined && <>
+              <div>{m.combinedInput !== undefined ? '输入合计' : m.cacheReadTotal || m.cacheWriteTotal ? '未缓存输入' : '输入'}
+                <b>{tokens(m.combinedInput ?? m.uncachedTotal)}</b></div>
+              <div>缓存读取<b>{m.combinedInput !== undefined ? '未完整报告' : tokens(m.cacheReadTotal)}</b></div>
+              {!!m.cacheWriteTotal && <div>缓存写入<b>{tokens(m.cacheWriteTotal)}</b></div>}
+              <div>输出<b>{tokens(m.outputTotal)}</b></div>
+            </>}
+            {!!m.missingTotals && <small>{m.missingTotals} 次请求的计数缺失或矛盾，未计入总量。</small>}
             <small>会话累计用量包含已记录的工具和压缩请求。</small>
             <div>当前主模型缓存命中率<b>{cacheRate || '未报告'}</b></div>
             {cacheRate && cache && <small>

@@ -180,7 +180,12 @@ export function MetricsInline({
       ]
         .filter(isText)
         .join('；')
-    : undefined;
+    : metrics?.missingCache ? '缓存计数未提供或相互矛盾，无法确认命中率' : undefined;
+  const coverage = [
+    metrics?.missingTotals ? metrics.missingTotals + ' 次请求总量未知，未计入合计' : undefined,
+    metrics?.missingCache ? metrics.missingCache + ' 次缓存计数未计入命中率' : undefined,
+    cacheHint,
+  ].filter(isText).join('。') || undefined;
   const context = showContext
     ? (percentValue(view.context?.percent) ?? percentValue(metrics?.contextPercent))
     : undefined;
@@ -196,8 +201,9 @@ export function MetricsInline({
   const gaugeText = showUsage && gaugeParts.length > 0 ? gaugeParts.join(' · ') : undefined;
 
   const totalParts = [
-    total !== undefined ? `${compactTokens(total)} tok` : undefined,
-    cacheHit !== undefined ? `会话缓存命中 ${percentText(cacheHit)}` : undefined,
+    total !== undefined ? (metrics?.missingTotals ? '已核实 ' : '') + compactTokens(total) + ' tok'
+      : metrics?.missingTotals ? '用量未知' : undefined,
+    cacheHit !== undefined ? `会话缓存命中 ${percentText(cacheHit)}` : metrics?.missingCache ? '会话缓存命中 —' : undefined,
   ].filter(isText);
   const usageTotal = showUsage && totalParts.length > 0 ? totalParts.join(' · ') : undefined;
 
@@ -218,14 +224,16 @@ export function MetricsInline({
         )}
         {showUsage && total !== undefined && (
           <div>
-            累计用量<b>{compactTokens(total)} tok</b>
+            {metrics?.missingTotals ? '已核实用量' : '累计用量'}<b>{compactTokens(total)} tok</b>
           </div>
         )}
         {showUsage && cacheHit !== undefined && (
-          <div title={cacheHint}>
+          <div title={coverage}>
             会话缓存命中<b>{percentText(cacheHit)}</b>
           </div>
         )}
+        {showUsage && !!metrics?.missingTotals && <div>用量未核实<b>{metrics.missingTotals} 次</b></div>}
+        {showUsage && !!metrics?.missingCache && cacheHit === undefined && <div>会话缓存命中<b>—</b></div>}
         {context !== undefined && (
           <div>
             会话上下文估算<b>{percentText(context)}</b>
@@ -243,7 +251,7 @@ export function MetricsInline({
         </span>
       )}
       {usageTotal !== undefined && (
-        <span className="pi-metrics-total" title={cacheHint} aria-label={cacheHint}>
+        <span className="pi-metrics-total" title={coverage} aria-label={coverage}>
           <DatabaseIcon />
           <span>{usageTotal}</span>
         </span>

@@ -3,7 +3,7 @@ import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript'
 import { estimateTokens } from '@earendil-works/pi-coding-agent';
 import { contextKeys, type ContextParts, type ContextStamp } from './context-usage';
 import { recordedUsage } from './session-metrics';
-import { contextCounters } from './context-counters';
+import { contextCounters, requestCounters } from './context-counters';
 
 export type InjectedFacts = { facts: string; recall?: string };
 const stamps = new WeakMap<AssistantMessage, ContextStamp>();
@@ -90,19 +90,22 @@ export function captureContext(
   }
   return {
     options(options?: SimpleStreamOptions): SimpleStreamOptions {
-      return {
+      const captured: SimpleStreamOptions = {
         ...options,
         onProviderStreamEvent(event, requestModel) {
           counters.observe(event);
           return options?.onProviderStreamEvent?.(event, requestModel);
         },
       };
+      requestCounters.set(captured,counters);
+      return captured;
     },
     finish(message: AssistantMessage) {
       const usage = recordedUsage(message.usage);
       // Keep attribution for missing reports so they count as missing, never a zero hit.
       const stamp: ContextStamp = {
         service,
+        receipt: counters.totals(),
         limit: model.contextWindow,
         ...(usage ? counters.check(usage) : { complete: false, cacheReported: false }),
       };
