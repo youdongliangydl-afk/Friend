@@ -1,7 +1,7 @@
 import { fileCurrent } from './companion-sources-local';
 import { conflictOpportunities } from './companion-conflicts';
 import { randomUUID } from 'node:crypto';
-import { sources, sourceLabels, type CompanionAlert, type CompanionPrefs, type DataClass, type ProfileOption,
+import { sources, sourceLabels, type CompanionAlert, type CompanionPrefs, type CompanionView, type DataClass, type ProfileOption,
   type SourceKind, type SourceSample, type Preparation } from './companion-contract';
 import type { CompanionEvents, WorkOrigin } from './companion-events';
 import type { CompanionGoals, GoalClaim } from './companion-goals';
@@ -41,6 +41,7 @@ export class CompanionScheduler {
   private active?: {owner:string; cancel:AbortController; goalId?:string; sessionId?:string};
   private owner?:string;
   private ownerStatus?:string;
+  private checks:NonNullable<CompanionView['sourceChecks']>={};
   private details:Partial<Record<SourceKind,string>>={};
   private pending?:string;
   private closing=false;
@@ -49,19 +50,26 @@ export class CompanionScheduler {
   get busy(){return !!this.active;}
   status(owner:string){return this.owner===owner ? this.ownerStatus:undefined;}
   sourceStatus(owner:string){return this.owner===owner ? {...this.details}:{};}
-  updateStatus(owner:string,kind:SourceKind,text:string) {
-    this.enter(owner);this.details[kind]=text;
+  sourceChecks(owner:string){return this.owner===owner ? {...this.checks}:{};}
+  updateStatus(owner:string,kind:SourceKind,text:string,check?:{checked:number[];failed:number[]}) {
+    this.enter(owner);
+    this.details[kind]=text;
+    if (check) this.checks[kind]=check;
+    else delete this.checks[kind];
+  }
+  sourceError(owner:string,kind:SourceKind,error:unknown) {
+    this.updateStatus(owner,kind,errorMessage(error));
   }
   private enter(owner:string) {
     if (this.owner===owner) return;
     this.invalidate();
-    this.owner=owner;this.ownerStatus=undefined;this.details={};this.nextExpiry=0;
+    this.owner=owner;this.ownerStatus=undefined;this.details={};this.checks={};this.nextExpiry=0;
   }
   remindAt(at:number){ this.nextScan=Math.min(this.nextScan,at); }
   invalidate(goalId?:string) {
     if (!goalId || this.active?.goalId===goalId) this.active?.cancel.abort();
     this.nextScan=0;
-    if(!goalId) {this.details={};this.ownerStatus=undefined;}
+    if(!goalId) {this.details={};this.checks={};this.ownerStatus=undefined;}
   }
   async close() { this.closing=true;this.invalidate();await this.completion; }
   private alert(owner:string, alert:CompanionAlert, scene?:'work'|'life') {
@@ -158,15 +166,16 @@ export class CompanionScheduler {
       for(const kind of sources) {
         const grant=prefs.grants[kind];
         if(!grant.enabled||!grant.watch) continue;
-        if(!permits(prefs,model.identity,['apps'])) {restricted=true;this.details[kind]=noScope;continue;}
+        if(!permits(prefs,model.identity,['apps'])) {restricted=true;this.updateStatus(owner,kind,noScope);continue;}
         check();
         try{
           delete this.details[kind];
+          delete this.checks[kind];
           const items=await this.opt.read(owner,kind,guard);
           check();
           samples.push(...items);
           this.details[kind]??='刚刚核对 · '+items.length+' 条资料';
-        }catch(e){check();this.details[kind]=errorMessage(e);}
+        }catch(e){check();this.sourceError(owner,kind,e);}
       }
       const interests=permits(prefs,model.identity,['memory']) ? this.opt.interests(owner,prefs) : [];
       if((prefs.focus.length||prefs.recentGoal)&&!interests.length&&!permits(prefs,model.identity,['memory'])) restricted=true;

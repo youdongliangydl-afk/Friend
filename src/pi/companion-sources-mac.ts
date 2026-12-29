@@ -185,7 +185,7 @@ export async function companionMacIdentity(
 
 export async function readCompanionMac(
   kind: MacTarget['kind'], scope: string, identity: string, read: CompanionMacReader,
-  signal: AbortSignal, check: CheckSource,
+  signal: AbortSignal, check: CheckSource, watchOnly?: readonly string[],
 ): Promise<SourceSample[]> {
   if (kind === 'calendar') {
     const names = calendarNames(scope);
@@ -197,6 +197,7 @@ export async function readCompanionMac(
           identities.some(value => typeof value !== 'string' || !value)) throw Error(calendarMissing);
       const combined: SourceSample[] = [];
       for (const [index, name] of names.entries()) {
+        if (watchOnly && !watchOnly.includes(name)) continue;
         const records = await readCompanionMac('calendar', name, identities[index], read, signal, check);
         for (const item of records) {
           // Keep titles local for duplicate and cancellation checks. Both model

@@ -4,12 +4,14 @@ import {
   classLabels, dataClasses, sourceLabels, sources, type CompanionCommand, type CompanionPrefs,
   type CompanionProps, type CompanionRun, type CompanionView, type ProfileOption, type SenseRule, type SourceKind,
 } from '../companion-contract';
+import { sourceObjects, watchedObjects } from '../companion-source-access';
 import { personalCalendarSeparator } from '../companion-calendar-scope';
 import { CompanionSensePreview } from './CompanionSensePreview';
 import { CompanionData } from './CompanionData';
 import { FriendMark } from './FriendMark';
 import { errorText } from './personal-bridge';
 import './companion-settings.css';
+import './companion-source-settings.css';
 
 export const companionSettingsSections = [
   ['主动服务', '主动工作', 'smart'],
@@ -226,30 +228,52 @@ function QuietHours({ view, disabled, update }: PageProps) {
   const enabled = quietStart !== undefined && quietEnd !== undefined;
   const [start, setStart] = useState(toTime(quietStart ?? defaultQuietStart));
   const [end, setEnd] = useState(toTime(quietEnd ?? defaultQuietEnd));
+  const [editing, setEditing] = useState(false);
+  const valid = Boolean(start && end && start !== end);
   const saved = enabled && toTime(quietStart) === start && toTime(quietEnd) === end;
+  const from = fromTime(start);
+  const to = fromTime(end);
+  const ranges = !enabled || !valid ? [] : from < to ? [[from, to]] : [[0, to], [from, 1440]];
+  const summary = !enabled ? '全天按规则提醒' : !valid ? '请设置两个不同的起止时间' :
+    '每天 ' + start + ' 至' + (to < from ? '次日 ' : ' ') + end + (saved ? '' : ' · 预览，尚未保存');
   return (
-    <Group>
-      <Row title="免打扰" icon="appearance" subtitle={enabled
-        ? '每天 ' + toTime(quietStart) + ' 至' + (quietEnd < quietStart ? '次日 ' : ' ') + toTime(quietEnd) + ' · 暂停主动推送'
-        : '在指定时段暂停主动推送'}>
-        {enabled && <Badge tone="green" dot>免打扰已启用</Badge>}
-        <Switch label="免打扰" checked={enabled} disabled={disabled} change={(next) => void update({
-          quietStart: next ? defaultQuietStart : undefined, quietEnd: next ? defaultQuietEnd : undefined,
-        })} />
-      </Row>
-      {enabled && (
-        <form className="cmp-inline-form cmp-card-form" onSubmit={(event) => {
-          event.preventDefault();
-          if (start && end && start !== end) void update({ quietStart: fromTime(start), quietEnd: fromTime(end) }, '免打扰时段已保存。');
-        }}>
-          <label>开始 <input aria-label="免打扰开始时间" type="time" required value={start} disabled={disabled}
-            onChange={(event) => setStart(event.target.value)} /></label>
-          <label>结束 <input aria-label="免打扰结束时间" type="time" required value={end} disabled={disabled}
-            onChange={(event) => setEnd(event.target.value)} /></label>
-          <button className="cmp-button" type="submit" disabled={disabled || saved || !start || !end || start === end}>保存时段</button>
-        </form>
-      )}
-    </Group>
+    <>
+      <Group title="免打扰">
+        <Row title="每天免打扰" anchor="免打扰" subtitle={summary}>
+          <Switch label="免打扰" checked={enabled} disabled={disabled} change={(next) => void update({
+            quietStart: next ? defaultQuietStart : undefined, quietEnd: next ? defaultQuietEnd : undefined,
+          })} />
+        </Row>
+        <div className="cmp-time-band">
+          <div className="cmp-timeline" role="img" aria-label={'全天时段 · ' + summary}>
+            {ranges.filter(([a,b]) => a < b).map(([a,b]) =>
+              <i key={a} style={{left: a / 1440 * 100 + '%', width: (b-a) / 1440 * 100 + '%'}} />)}
+          </div>
+          <div className="cmp-scale">{['00', '06', '12', '18', '24'].map(hour => <span key={hour}>{hour} 时</span>)}</div>
+          <div className="cmp-inline-form cmp-time-legend">
+            <span>静默</span><span>按规则提醒</span>
+            {enabled && !editing && <button className="cmp-button" type="button" disabled={disabled}
+              onClick={() => setEditing(true)}>更改时段</button>}
+          </div>
+        </div>
+        {enabled && editing && (
+          <form className="cmp-inline-form cmp-card-form" onSubmit={async event => {
+            event.preventDefault();
+            if (valid && !saved && await update({ quietStart: from, quietEnd: to }, '免打扰时段已保存。')) setEditing(false);
+          }}>
+            <label>开始 <input aria-label="免打扰开始时间" type="time" required value={start} disabled={disabled}
+              onChange={(event) => setStart(event.target.value)} /></label>
+            <label>结束 <input aria-label="免打扰结束时间" type="time" required value={end} disabled={disabled}
+              onChange={(event) => setEnd(event.target.value)} /></label>
+            <button className="cmp-button" type="button" disabled={disabled} onClick={() => {
+              setStart(toTime(quietStart)); setEnd(toTime(quietEnd)); setEditing(false);
+            }}>取消</button>
+            <button className="cmp-button cmp-primary" type="submit" disabled={disabled || saved || !valid}>保存时段</button>
+          </form>
+        )}
+      </Group>
+      <p className="cmp-note">静默时不主动推送，待确认事项仍会保留。系统通知还受 macOS 专注模式影响。</p>
+    </>
   );
 }
 
@@ -261,17 +285,17 @@ function Reminders(props: PageProps) {
   const { view: { prefs }, disabled, update } = props;
   return (
     <>
-      <Group title="提醒档位">
-        <Row icon="archive" title="普通" subtitle="为你准备"><span className="cmp-note">仅在列表展示</span></Row>
-        <Row icon="chat" title="重要" subtitle="主动发到主对话">
+      <Group title="通知">
+        <Row icon="chat" title="重要事项" subtitle="提醒发到主对话，普通成果只放在「为你准备」。">
           <Switch label="重要事项提醒" checked={prefs.important} disabled={disabled}
             change={(important) => void update({ important })} />
         </Row>
-        <Row icon="schedule" title="紧急" subtitle="主对话与 macOS 通知">
+        <Row icon="schedule" title="紧急事项" subtitle="主对话与 macOS 通知。日程冲突通知隐藏标题和参与人。">
           <Switch label="紧急事项提醒" checked={prefs.urgent} disabled={disabled}
             change={(urgent) => void update({ urgent })} />
         </Row>
       </Group>
+      <QuietHours key={[prefs.quietStart, prefs.quietEnd].join('/')} {...props} />
       <Group title="按场景">
         {reminderScenes.map(([scene, label]) => (
           <Row key={scene} icon={scene === 'work' ? 'folder' : 'schedule'} title={label}>
@@ -284,7 +308,6 @@ function Reminders(props: PageProps) {
           </Row>
         ))}
       </Group>
-      <QuietHours key={[prefs.quietStart, prefs.quietEnd].join('/')} {...props} />
     </>
   );
 }
@@ -304,157 +327,211 @@ const sourceHints: Record<SourceKind, {label:string; placeholder:string; hint:st
   work: { label: '项目文件夹', placeholder: '通过系统选择器选取项目文件夹', hint: '默认只读普通会话的标题、状态和构建错误。更改文件权限后需重新开启主动关注。' },
 };
 
-function SourceBadge({ view, kind }: {view: CompanionView; kind: SourceKind}) {
-  const authorized = view.prefs.grants[kind].enabled;
-  const status = view.sourceStatus?.[kind];
-  const verified = status !== undefined && /^(已核对 |刚刚核对 · )/.test(status);
-  const label = !authorized ? '待连接' : verified ? '已连接' : '已授权';
-  return <Badge tone={authorized ? 'green' : 'muted'} dot>{label}</Badge>;
+function AccessReview({ title, children, confirm, disabled, cancel, submit }: {
+  title: string; children: ReactNode; confirm: string; disabled: boolean; cancel: () => void; submit: () => void;
+}) {
+  return (
+    <section className="cmp-access-review" role="group" aria-label={title}>
+      <strong>{title}</strong>
+      <p>{children}</p>
+      <div className="cmp-form-actions">
+        <button type="button" className="cmp-button" disabled={disabled} onClick={cancel}>取消</button>
+        <button type="button" className="cmp-button cmp-primary" disabled={disabled} onClick={submit}>{confirm}</button>
+      </div>
+    </section>
+  );
 }
 
-function SourceScope({ kind, view, disabled, send }: PageProps & {kind: SourceKind}) {
+type SourceProps = PageProps & {kind: SourceKind};
+function SourceEditor({ kind, view, disabled, send, close }: SourceProps & {close:()=>void}) {
   const grant = view.prefs.grants[kind];
-  const label = sourceLabels[kind];
   const hints = sourceHints[kind];
-  const [editing, setEditing] = useState(false);
+  const [review, setReview] = useState(false);
   const [scope, setScope] = useState(grant.scope);
   const [workFiles, setWorkFiles] = useState(!!grant.workFiles);
   const scopeHelp = useId();
-  const status = view.sourceStatus?.[kind];
   const folder = kind === 'files' || kind === 'work';
   const [firstCalendar, secondCalendar = ''] = scope.split(personalCalendarSeparator);
   const scopeValue = folder ? scope : kind === 'calendar'
     ? firstCalendar.trim() + (secondCalendar.trim() ? personalCalendarSeparator + secondCalendar.trim() : '')
     : scope.trim();
-  const description = grant.enabled ? (kind === 'calendar' ? grant.scope.replace(personalCalendarSeparator, ' · 个人日历 '): grant.scope) + (kind === 'work'
-    ? grant.workFiles ? ' · 含项目资料文件' : ' · 仅会话状态' : '') : '尚未授权读取';
-  useEffect(() => {
-    setScope(grant.scope);
-    setWorkFiles(!!grant.workFiles);
-    setEditing(false);
-  }, [grant.enabled, grant.scope, grant.workFiles]);
-  const setScopeForm = (open: boolean) => {
-    setScope(grant.scope);
-    setWorkFiles(!!grant.workFiles);
-    setEditing(open);
-  };
+  if (review) return (
+    <AccessReview title={'确认' + sourceLabels[kind] + '读取范围？'} confirm="确认范围" disabled={disabled}
+      cancel={() => setReview(false)} submit={async () => {
+        if (await send({ op: 'source', kind, enabled: true, scope: scopeValue, ...(kind === 'work' && { workFiles }) },
+          '读取范围已保存，可测试读取。')) close();
+      }}>
+      {scopeValue}{kind === 'work' && (workFiles ? ' · 含项目资料文件' : ' · 仅会话状态')}
+      <br />此范围会替换原有授权。更换范围或来源身份后，需要重新开启主动关注。
+    </AccessReview>
+  );
   return (
-    <Group title="应用权限">
-      <Row title={label} subtitle="连接与权限" icon={sourceIcons[kind]} accent>
-        <SourceBadge view={view} kind={kind} />
-      </Row>
-      <Row title="读取范围" subtitle={description}>
-        <button type="button" className="cmp-button" aria-expanded={editing} disabled={disabled}
-          onClick={() => setScopeForm(!editing)}>{grant.enabled ? '管理范围' : '设置范围'}</button>
-      </Row>
-      {editing && (
-        <form className="cmp-source-form" onSubmit={async (event) => {
-          event.preventDefault();
-          if (scopeValue && await send({ op: 'source', kind, enabled: true, scope: scopeValue, ...(kind === 'work' && { workFiles }) }, '读取范围已保存。'))
-            setEditing(false);
-        }}>
-          <label>
-            {hints.label}
-            {kind === 'lark' ? (
-              <textarea rows={3} value={scope} placeholder={hints.placeholder} aria-describedby={scopeHelp}
-                disabled={disabled} onChange={(event) => setScope(event.target.value)} required />
-            ) : (
-              <input value={kind === 'calendar' ? firstCalendar : scope} placeholder={hints.placeholder} aria-describedby={scopeHelp}
-                spellCheck={false} disabled={disabled} readOnly={folder} required={!folder}
-                onChange={(event) => setScope(event.target.value + (kind === 'calendar' && secondCalendar
-                  ? personalCalendarSeparator + secondCalendar : ''))} />
-            )}
-          </label>
-          {kind === 'calendar' && (
-            <label>个人日历（可选）
-              <input value={secondCalendar} aria-label="个人日历（可选）" placeholder="留空则只读取第一份日历"
-                spellCheck={false} disabled={disabled}
-                onChange={event => setScope(firstCalendar + personalCalendarSeparator + event.target.value)} />
-            </label>
-          )}
-          <small id={scopeHelp}>{hints.hint}</small>
-          {kind === 'work' && <Row title="同时读取项目资料文件" subtitle="允许读取此项目文件夹内的文档和表格，用于摘要或比较版本。">
-            <Switch label="同时读取项目资料文件" checked={workFiles} disabled={disabled || !scopeValue}
-              change={setWorkFiles} />
-          </Row>}
-          <div className="cmp-form-actions">
-            {kind === 'browser' && (
-              <button type="button" className="cmp-button cmp-spacer" disabled={disabled || !scopeValue}
-                onClick={() => void send({ op: 'openSourcePage', scope: scopeValue }, '网页已打开，读取权限未变。')}>
-                在内置浏览器打开
-              </button>
-            )}
-            {folder && (
-              <button type="button" className="cmp-button cmp-spacer" disabled={disabled} onClick={async () => {
-                const result = await send({ op: 'pickSourceScope', kind });
-                if (result?.pickedScope?.kind === kind) {
-                  setScope(result.pickedScope.scope);
-                  setWorkFiles(false);
-                }
-              }}>选择文件夹</button>
-            )}
-            <button type="button" className="cmp-button" disabled={disabled} onClick={() => setScopeForm(false)}>取消</button>
-            <button type="submit" className="cmp-button cmp-primary" disabled={disabled || !scopeValue}>
-              {grant.enabled ? '保存范围' : '授权读取'}
+    <form className="cmp-source-form" onSubmit={event => {
+      event.preventDefault();
+      if (scopeValue) setReview(true);
+    }}>
+      <label>
+        {hints.label}
+        {kind === 'lark' ? (
+          <textarea rows={3} value={scope} placeholder={hints.placeholder} aria-describedby={scopeHelp}
+            disabled={disabled} onChange={(event) => setScope(event.target.value)} required />
+        ) : (
+          <input value={kind === 'calendar' ? firstCalendar : scope} placeholder={hints.placeholder} aria-describedby={scopeHelp}
+            spellCheck={false} disabled={disabled} readOnly={folder} required={!folder}
+            onChange={(event) => setScope(event.target.value + (kind === 'calendar' && secondCalendar
+              ? personalCalendarSeparator + secondCalendar : ''))} />
+        )}
+      </label>
+      {kind === 'calendar' && (
+        <label>个人日历（可选）
+          <input value={secondCalendar} aria-label="个人日历（可选）" placeholder="留空则只读取第一份日历"
+            spellCheck={false} disabled={disabled}
+            onChange={event => setScope(firstCalendar + personalCalendarSeparator + event.target.value)} />
+        </label>
+      )}
+      <small id={scopeHelp}>{hints.hint}</small>
+      {kind === 'work' && <Row title="同时读取项目资料文件" subtitle="允许读取此项目文件夹内的文档和表格，用于摘要或比较版本。">
+        <Switch label="同时读取项目资料文件" checked={workFiles} disabled={disabled || !scopeValue}
+          change={setWorkFiles} />
+      </Row>}
+      <div className="cmp-form-actions">
+        {kind === 'browser' && (
+          <button type="button" className="cmp-button cmp-spacer" disabled={disabled || !scopeValue}
+            onClick={() => void send({ op: 'openSourcePage', scope: scopeValue }, '网页已打开，读取权限未变。')}>
+            在内置浏览器打开
+          </button>
+        )}
+        {folder && (
+          <button type="button" className="cmp-button cmp-spacer" disabled={disabled} onClick={async () => {
+            const result = await send({ op: 'pickSourceScope', kind });
+            if (result?.pickedScope?.kind === kind) {
+              setScope(result.pickedScope.scope);
+              setWorkFiles(false);
+            }
+          }}>选择文件夹</button>
+        )}
+        <button type="button" className="cmp-button" disabled={disabled} onClick={close}>取消</button>
+        <button type="submit" className="cmp-button cmp-primary" disabled={disabled || !scopeValue}>核对范围</button>
+      </div>
+    </form>
+  );
+}
+
+function objectDescription(kind: SourceKind, value: string, index: number, workFiles?: boolean) {
+  switch (kind) {
+    case 'lark': return value.startsWith('oc_') ? '飞书会话' : '飞书文档';
+    case 'calendar': return index ? '个人日历' : '工作日历';
+    case 'work': return workFiles ? '会话状态和项目资料文件' : '仅会话标题、状态和构建错误';
+    default: return sourceHints[kind].label;
+  }
+}
+
+function SourceScope(props: SourceProps) {
+  const { kind, view, disabled, send } = props;
+  const grant = view.prefs.grants[kind];
+  const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState<string>();
+  const label = sourceLabels[kind];
+  const objects = sourceObjects(kind, grant.scope);
+  const watched = watchedObjects(kind, grant);
+  const status = view.sourceStatus?.[kind];
+  const checks = view.sourceChecks?.[kind];
+  const restricted = status?.includes('「外部模型」');
+  const error = !!status && !checks && !restricted && !/^(已核对 |刚刚核对 · )/.test(status);
+  const failed = (index: number) => error || checks?.failed.includes(index);
+  const partial = !!checks?.failed.length || status?.startsWith('部分来源不可用');
+  const issue = partial || error;
+  const setWatch = async (value: string, watch: boolean) => {
+    const command: CompanionCommand = kind === 'lark' || kind === 'calendar'
+      ? { op: 'watchObjects', kind, scope: grant.scope,
+          objects: watch ? [...watched, value] : watched.filter(item => item !== value) }
+      : { op: 'source', kind, enabled: true, scope: grant.scope, watch };
+    if (await send(command, watch ? '已开启此项主动关注。' : '已关闭此项主动关注。')) setPending(undefined);
+  };
+  const openEditor = () => { setPending(undefined); setEditing(true); };
+  return (
+    <>
+      <Group title="读取范围">
+        <Row icon={sourceIcons[kind]} title={label} subtitle={grant.enabled ? objects.length + ' 项已授权' : '选择允许读取的对象后才能连接。'}>
+          {!editing && <button type="button" className="cmp-button" disabled={disabled}
+            onClick={openEditor}>{grant.enabled ? '修改范围' : '连接'}</button>}
+        </Row>
+        {editing ? <SourceEditor {...props} close={() => setEditing(false)} /> : grant.enabled && <>
+          {objects.map((value,index) => !failed(index) && (
+            <Row key={value} title={value} subtitle={objectDescription(kind,value,index,grant.workFiles)}>
+              {checks?.checked.includes(index) ? <Badge tone="green">可读</Badge> : <Badge>已授权</Badge>}
+            </Row>
+          ))}
+          {issue && <div className="cmp-source-error" role="alert">
+            <strong>连接异常</strong>
+            {objects.map((value,index) => failed(index) && <div key={value}>{value}</div>)}
+            <p>{status}</p>
+            <button type="button" className="cmp-button" disabled={disabled} onClick={openEditor}>重新连接</button>
+          </div>}
+          <div className="cmp-source-controls">
+            <span className="cmp-note" role="status">{issue ? '恢复连接后可重新核对。' : status ?? '读取尚未核对'}</span>
+            <button type="button" className="cmp-button" disabled={disabled} onClick={() => void send({ op: 'sample', kind })}>
+              {issue ? '重新测试' : '测试读取'}
+            </button>
+            <button type="button" className="cmp-button cmp-danger" disabled={disabled}
+              onClick={() => void send({ op: 'source', kind, enabled: false, scope: '' }, '已撤销读取与主动关注。')}>
+              撤销授权
             </button>
           </div>
-        </form>
-      )}
-      <Row title="主动关注" subtitle="允许 Friend 在后台关注获准范围的更新">
-        <Switch label={label + '主动关注'} checked={grant.enabled && grant.watch === true} disabled={disabled || !grant.enabled}
-          change={(watch) => void send({ op: 'source', kind, enabled: true, scope: grant.scope, watch },
-            watch ? label + '主动关注已开启。' : label + '主动关注已暂停。')} />
-      </Row>
-      {kind === 'lark' && grant.enabled && grant.watch &&
-        (['document','chat'] as const).map(target => {
-          const chat = target === 'chat';
-          const name = chat ? '飞书会话' : '飞书文档';
-          const count = grant.scope.split('\n').filter(item => item.startsWith('oc_') === chat).length;
-          if (!count) return null;
-          const paused = grant.pausedLark?.includes(target) ?? false;
-          return <Row key={target} title={name + ' · ' + count + ' 项'}
-            subtitle={paused ? '已暂停主动关注，仍可按需读取。' : '仅主动关注已授权的' + (chat ? '会话。' : '文档。')}>
-            <Switch label={name+'主动关注'} checked={!paused} disabled={disabled}
-              change={watch => void send({op:'larkWatch',target,paused:!watch})} />
-          </Row>;
-        })}
-      <Row title="操作授权" subtitle="外发或修改重要资料等操作需本人确认。"><Badge>逐次确认</Badge></Row>
-      {grant.enabled && (
-        <div className="cmp-source-footer">
-          <p role="status">{status ?? '读取尚未核对'}</p>
-          <div className="cmp-form-actions">
-            <button type="button" className="cmp-button" disabled={disabled} onClick={() => void send({ op: 'sample', kind })}>测试读取</button>
-            <button type="button" className="cmp-button cmp-danger" disabled={disabled} onClick={async () => {
-              if (await send({ op: 'source', kind, enabled: false, scope: '' }, '已撤销读取与主动关注。'))
-                setScopeForm(false);
-            }}>撤销授权</button>
-          </div>
-        </div>
-      )}
-    </Group>
+        </>}
+      </Group>
+      {!editing && <>
+        <Group title="主动关注">
+          {!objects.length && <Row title={label} subtitle="请先授权读取">
+            <Switch label={label + '主动关注'} disabled checked={false} change={() => {}} />
+          </Row>}
+          {objects.map((value,index) => {
+            const active = watched.includes(value);
+            const unavailable = !!failed(index);
+            return <div key={value} className="cmp-watch-item">
+              <Row title={objectDescription(kind,value,index,grant.workFiles)} subtitle={value}>
+                {unavailable && <Badge>连接异常</Badge>}
+                <Switch label={label + '主动关注' + (objects.length > 1 ? ' · ' + value : '')} checked={active}
+                  disabled={disabled || (!active && unavailable)}
+                  change={watch => watch ? setPending(value) : void setWatch(value, false)} />
+              </Row>
+              {pending === value && !active && !unavailable && <AccessReview title="允许主动关注？" confirm="允许"
+                disabled={disabled} cancel={() => setPending(undefined)} submit={() => void setWatch(value, true)}>
+                助理可在后台主动查看「{value}」的变化。其他对象的关注设置保持不变。
+              </AccessReview>}
+            </div>;
+          })}
+        </Group>
+        <p className="cmp-note">关闭主动关注，仍可按需读取。{!view.prefs.proactive && '主动工作已关闭，开启后才会自动检查。'}</p>
+        <Group title="修改与外发">
+          <Row icon="shield" title="修改资料或发送消息" subtitle="每次核对具体内容和对象，不能自动代答。">
+            <Badge>由你确认</Badge>
+          </Row>
+        </Group>
+      </>}
+    </>
   );
 }
 
 function Sources(props: PageProps) {
-  const [selected, setSelected] = useState<SourceKind>('lark');
+  const [kind, setKind] = useState<SourceKind>('lark');
+  const { view } = props;
+  const grant = view.prefs.grants[kind];
+  const checks = view.sourceChecks?.[kind];
+  const status = view.sourceStatus?.[kind];
+  const state = !grant.enabled ? '未连接' : checks?.failed.length || status?.startsWith('部分来源不可用') ? '部分可用'
+    : checks?.checked.length || /^(已核对 |刚刚核对 · )/.test(status ?? '') ? '已连接'
+    : status?.includes('「外部模型」') ? '待授权模型' : status ? '连接异常' : '已授权';
   return (
     <>
-      <div className="cmp-grid cmp-source-grid">
-        <Group title="服务列表">
-          <div className="cmp-source-list" role="group" aria-label="服务列表">
-            {sources.map((kind) => (
-              <button key={kind} type="button" aria-pressed={selected === kind} disabled={props.disabled}
-                onClick={() => setSelected(kind)}>
-                <span className="cmp-icon" data-accent={selected === kind || undefined}><Icon name={sourceIcons[kind]} size={18} /></span>
-                <strong>{sourceLabels[kind]}</strong>
-                <SourceBadge view={props.view} kind={kind} />
-              </button>
-            ))}
-          </div>
-        </Group>
-        <SourceScope key={selected} kind={selected} {...props} />
+      <div className="cmp-source-picker cmp-inline-form" data-pref-anchor="服务授权">
+        <select aria-label="切换资料来源" value={kind} disabled={props.disabled}
+          onChange={event => setKind(event.target.value as SourceKind)}>
+          {sources.map(value => <option key={value} value={value}>{sourceLabels[value]}</option>)}
+        </select>
+        <Badge tone={state === '已连接' ? 'green' : 'muted'} dot>{state}</Badge>
       </div>
-      <p className="cmp-note">读取、主动关注和实际操作分别授权。</p>
+      <SourceScope key={kind + '/' + grant.updatedAt} kind={kind} {...props} />
     </>
   );
 }

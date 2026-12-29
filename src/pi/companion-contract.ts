@@ -5,7 +5,7 @@ export const dataClasses = ['chat','memory','apps','context','vision'] as const;
 export type DataClass = typeof dataClasses[number];
 export type Priority = 'normal'|'important'|'urgent';
 export type LarkSource = 'document' | 'chat';
-export type Grant = { pausedLark?:LarkSource[]; enabled:boolean; watch?:boolean; workFiles?:boolean; scope:string; updatedAt:number };
+export type Grant = { watchOnly?:string[]; pausedLark?:LarkSource[]; enabled:boolean; watch?:boolean; workFiles?:boolean; scope:string; updatedAt:number };
 export type SenseRule = { bundle:string; name:string; level:'deny'|'app'|'window'|'content'; vision:boolean };
 export interface CompanionPrefs {
   welcome:'new'|'skipped'|'complete'; name:string; role:string; focus:string[]; exclude:string[];
@@ -79,6 +79,7 @@ export interface CompanionView {
   sensingHistory?:{bundle?:string;name:string;at:number;level?:'app'|'window'|'content';vision?:true;skipped?:true}[];
   outgoing?:import('./companion-outgoing-contract').CompanionOutgoingView;
   pickedScope?:{kind:'files'|'work';scope:string}; trayActive?:boolean; mainProfileId?:string;
+  sourceChecks?:Partial<Record<SourceKind,{checked:number[]; failed:number[]}>>;
   status?:string; apps?:{name:string;bundle:string}[]; sourceStatus?:Partial<Record<SourceKind,string>>;
   message?:string; contexts?:ContextSnippet[];
   dataPreview?: CompanionDataPreview;
@@ -114,6 +115,7 @@ export interface PortableMatter {
 }
 export type CompanionCommand =
  | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'>>}
+ | {op:'watchObjects';kind:SourceKind;scope:string;objects:string[]}
  | {op:'larkWatch';target:LarkSource;paused:boolean}
  | {op:'source';kind:SourceKind;enabled:boolean;scope:string;watch?:boolean;workFiles?:boolean}
  | {op:'model';identity:string;allow:DataClass[]}
