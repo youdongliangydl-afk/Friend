@@ -227,3 +227,14 @@
   }
   & button:disabled { opacity: .55; }
 }
+
+.pi-workbench .pwd-root {
+  .desk-explanation { color: var(--pi-secondary); line-height: 1.75; font-size: 14px; margin: 8px 0 14px; }
+  .desk-original { float: right; color: var(--pi-brand); font-size: 13px; margin-block: 6px; }
+  .pwd-card-body details { clear: both; }
+  .pwd-gutter:is(button) { cursor: pointer; color: var(--pi-brand); font: inherit; padding-block: 0; }
+  .pwd-gutter:is(button):hover { text-decoration: underline; }
+  .wr-file-group { padding: 16px; border-radius: 13px; }
+  .pwd-turn-heading strong { font-size: 14px; }
+  .wr-show-context { margin-top: 4px; color: var(--pi-brand); }
+}

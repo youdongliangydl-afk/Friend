@@ -15,6 +15,8 @@ const style = registerHooks({
 });
 const { WorkTools } = await import('../src/pi/renderer/WorkTools');
 const { WorkFileList, turnOutputs } = await import('../src/pi/renderer/WorkFileList');
+const { changeExplanation } = await import('../src/pi/renderer/WorkbenchDiff');
+const { compareSnapshot } = await import('../src/pi/renderer/workbench-diff-model');
 style.deregister();
 
 const noop = () => {};
@@ -62,4 +64,12 @@ test('only a verified excerpt of a settled answer becomes editable text with the
   for (const message of [{...reply, running:true}, {...reply, error:true}, {...reply, priorWorkspace:true},
     {...reply, text:'changed'}, user('side-1')]) assert.equal(sideDraft([message], '提问', excerpt), undefined);
   assert.equal(sideDraft([], '提问', excerpt), undefined);
+});
+
+test('diff summaries use real source line numbers and never infer an effect from unrelated measurements', () => {
+  assert.equal(changeExplanation(compareSnapshot({before:'a\nb\npadding: 2px;',after:'a\nb\npadding: 4px;'})),
+    '第 3 行的 padding 从 2px 调整为 4px。');
+  assert.equal(changeExplanation(compareSnapshot({before:'a\nb\nc\n',after:'a\n'})), '从修改前第 2 行起，移除 2 行。');
+  assert.equal(changeExplanation(compareSnapshot({before:'same',after:'same'})), undefined);
+  assert.equal(changeExplanation(compareSnapshot({after:'missing'})), undefined);
 });
