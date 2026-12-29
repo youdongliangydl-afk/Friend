@@ -6,7 +6,7 @@ import { resolveNote, type DialogueNote, type NoteProgress, readNoteProgress } f
 import { quoteAssignment, quoteItems } from './desktop-dialogue-work';
 
 type Window = { bundleId: string; pid: number; window: string; title?: string };
-type Reading = Window & { value: number };
+type Reading = Window & { value: number; subtotal?: number };
 type Datum = {
   value: number; label: string; unit: string; request: string; at: number; taskId: string;
   expression?: string; divisor?: number;
@@ -47,8 +47,8 @@ function continuation(input: string, total: Datum) {
   if (calc?.split) return calc;
   // An omitted app is only meaningful for a new, bounded quantity × price
   // request in the same calculator. Do not route unrelated math to the Mac.
-  if (calc?.operator === '×' && /每|单价/u.test(compact) && /核个数|算总|算一下|算算|算一算|多少钱/u.test(compact) &&
-      !/窗口|应用|使用|电脑|在|表格|软件|[a-z]/iu.test(compact)) return calc;
+  if (calc?.operator === '×' && !calc.groups && /每|单价/u.test(compact) && /核个数|算总|算一下|算算|算一算|多少钱/u.test(compact) &&
+      !/窗口|应用|计算器|使用|电脑|用|在|表格|软件|[a-z]/iu.test(compact)) return calc;
 }
 
 function unitOf(input: string) {
@@ -65,6 +65,15 @@ function datum(snapshot: Snapshot, value: number, now: number, taskId: string): 
   return { request, at: now, value, label, unit, taskId,
     ...(calculation && { expression: expression(calculation) }),
     ...(calculation?.split && { divisor: calculation.right }) };
+}
+
+// A form may reference a verified share. Never invent a field, recipient,
+// currency or memo. Preserve the owner's exact memo and no-submit clause.
+function formInstruction(input: string, portion?: Datum) {
+  const match = /^(在[\p{L}\p{N}. _-]{2,60}把[\p{L}\p{N} ]{0,40}(?:金额|预算|费用)\(元\)填为)(?:刚才的)?(每组|每队|每人|每份|本组)(?:的)?(?:分摊|分摊金额|金额|分摊额)(,[\p{L}\p{N} ]{0,24}备注填为「[^「」,。]{1,80}」,先别提交[。!.]?)$/u.exec(input);
+  if (!match || !portion || portion.unit !== '元' || !portion.label.startsWith(match[2].replace('本组','每组')) ||
+      !/^\d+(?:\.\d{1,2})?$/u.test(String(portion.value))) return;
+  return match[1] + '「' + portion.value + '」' + match[3];
 }
 
 /** Personal only. A row is a record of independently checked results, never
@@ -117,15 +126,31 @@ export class DesktopDialogue {
     turn.work = quoteAssignment(input);
     if (turn.work) {
       const quote = this.quotes.get(owner);
-      const age = quote ? this.now() - quote.at : -1;
       const rows = input.split(/[\r\n;:]+/u).slice(1);
-      const items = rows.length ? quoteItems(rows) : quote?.route === snapshot.route && age >= 0 && age < 600_000 ? quote.items : [];
-      if (items.length) turn.workItems = [...items];
-      context.background = items.length
+      if (rows.length) {
+        const items = quoteItems(rows);
+        if (items.length) turn.workItems = items;
+      } else if (quote && quote.route === snapshot.route) {
+        // The request can sit in the Personal queue. Recheck the original,
+        // still-authorized observation at dispatch, not just at submission.
+        Object.defineProperty(turn, 'workItems', { get: () => {
+          const age = this.now() - quote.at;
+          if (this.quotes.get(owner) === quote && age >= 0 && age < 600_000) return [...quote.items];
+        } });
+      }
+      context.background = turn.workItems?.length
         ? '只将已核对的报价条目交付后台整理。不得附带截图、对话、窗口信息、操作权限或外发请求。完成后回到此处。'
         : '尚无可交付后台的报价条目。请本人提供需要整理的条目。';
     } else if (!/[\r\n]/u.test(input)) {
       const previous = portion ?? total;
+      const form = formInstruction(input, portion);
+      if (form) {
+        turn.text = form;
+        context.form = { goal: form, check: '只填本人指定的字段并逐项核对，不提交。' };
+      } else if (/填为(?:刚才的)?(?:每组|每队|每人|每份|本组)(?:的)?(?:分摊|金额)|分摊金额和备注/u.test(input)) {
+        turn.text = '';
+        context.form = '请先核对目标应用、金额的单位和原始分摊结果、字段名与备注原文，缺少的内容请本人补充。本轮没有填写或提交。';
+      }
       const click = singleDigit.exec(input.replace(/\s+/gu, ''));
       const calc = total && continuation(input, total);
       if (target && previous && (click || calc)) {
@@ -154,7 +179,7 @@ export class DesktopDialogue {
           action.action === 'check' ? '上次可能已写入，本轮只核对原笔记末尾，不重写。' :
             '只追加到已选笔记末尾。拒绝时留下可复制的文本。' };
       }
-      if (previous && (turn.followup || action || draft || /两个数|两项金额|总额|总数|每(?:组|队|人|份)|均分|平摊|分摊|刚才.{0,5}(?:金额|结果)/u.test(input))) {
+      if (previous && (turn.followup || action || form || /两个数|两项金额|总额|总数|每(?:组|队|人|份)|均分|平摊|分摊|刚才.{0,5}(?:金额|结果)/u.test(input))) {
         context.verified = [total, portion].filter((d): d is Datum => !!d).map(summary);
       }
     }
@@ -167,16 +192,19 @@ export class DesktopDialogue {
   verified(turn: DesktopTurn, reading: Reading) {
     const snapshot = this.turns.get(turn);
     if (!snapshot || turn.note || turn.work) return;
-    const { value, bundleId, pid, window, title } = reading;
+    const { value, subtotal, bundleId, pid, window, title } = reading;
     const previous = turn.expectedTarget;
     const { calculation, state } = snapshot;
     if (!Number.isFinite(value) || !Number.isSafeInteger(pid) || pid < 1 || !bundleId || !window ||
-        (calculation && calculation.expected !== value) ||
+        (calculation && (calculation.expected !== value || calculation.subtotal !== subtotal)) ||
         (previous && (previous.pid !== pid || previous.window !== window || previous.title !== title ||
           previous.bundleId !== bundleId))) throw Error('无法核实同一窗口的结果，请先核对显示值。');
-    const next = datum(snapshot, value, this.now(), turn.taskId);
+    const next = datum(snapshot, subtotal ?? value, this.now(), turn.taskId);
+    const portion = calculation?.groups && subtotal !== undefined
+      ? { ...next, value, label: '每份分摊', expression: subtotal + '÷' + calculation.groups, divisor: calculation.groups }
+      : calculation?.split ? next : undefined;
     this.save(snapshot, { target: { bundleId, pid, window, title },
-      ...(calculation?.split ? { total: state.total, portion: next } : { total: next }),
+      total: calculation?.split ? state.total : next, portion,
       ...(state.note?.state === 'unknown' && { note: state.note }) });
     this.turns.delete(turn);
   }

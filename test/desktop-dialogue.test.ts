@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { DesktopDialogue } from '../src/pi/desktop-dialogue';
+import { desktopPlan } from '../src/pi/freefall-plan';
 import { quoteAssignment } from '../src/pi/desktop-dialogue-work';
 
 const target = { bundleId: 'com.apple.calculator', pid: 55, window: 'window-A', title: '算术' };
@@ -185,4 +186,50 @@ test('background quote handoff allows only same-owner, same-route, recent line i
   assert.equal(s.say(ask).workItems, undefined);
   assert.deepEqual(s.say(ask + '\n物料 300 元\n包装 20 元').workItems, ['物料 300 元', '包装 20 元']);
   assert.equal(s.db.prepare('SELECT COUNT(*) n FROM pi_desktop_dialogue').get()?.n, 0);
+});
+
+test('a compound arithmetic goal needs both same-window observations, including the subtotal', () => {
+  const s = setup();
+  const turn = s.say('在计算器计算 84×25÷7');
+  assert.throws(() => s.d.verified(turn, { ...target, value: 300 }), /同一窗口/);
+  assert.throws(() => s.d.verified(turn, { ...target, value: 300, subtotal: 4200 }), /同一窗口/);
+  assert.equal(s.say('那三组呢').followup, false);
+  s.d.verified(turn, { ...target, value: 300, subtotal: 2100 });
+  assert.equal(s.say('那三组呢').text, '在计算器计算 2100÷3');
+  assert.equal(s.say('记到聚餐笔记').note?.text, '总数 2,100\n每份分摊 300');
+  assert.equal(s.say('把总数和七个人各自出多少都接在这份便笺后，别动前文').note?.app, '便笺');
+});
+
+test('only an exact, verified share may complete an explicitly specified draft form', () => {
+  const s = setup();
+  const ask = '在账目工具把本组金额（元）填为刚才的每组分摊金额，费用备注填为「分组采购」，先别提交';
+  assert.equal(s.say(ask).text, '');
+  s.pair();
+  const form = s.say(ask);
+  assert.equal(form.text, '在账目工具把本组金额(元)填为「2340」,费用备注填为「分组采购」,先别提交');
+  assert.equal(form.expectedTarget, undefined);
+  assert.deepEqual(desktopPlan(form.text, '账目工具').steps.map(step => step.input),
+    ['本组金额(元)', '2340', '费用备注', '分组采购']);
+  assert.equal(s.say(ask.replace('每组', '每人')).text, '');
+  assert.equal(s.say(ask.replace('先别提交', '直接提交')).text, '');
+  assert.equal(s.say('把本组的分摊金额和备注填好').text, '');
+});
+
+test('a queued quote handoff loses access on supersession, expiry and revocation', () => {
+  const s = setup();
+  const ask = '把报价整理成明细';
+  const seen = s.say('看看当前窗口的报价');
+  const observe = (value: string) => s.d.observe(seen, { elements: [{ role: 'AXStaticText', value }] });
+  observe('普通 40 元');
+  const a = s.say(ask);
+  observe('普通 50 元');
+  const b = s.say(ask);
+  assert.equal(a.workItems, undefined);
+  assert.deepEqual(b.workItems, ['普通 50 元']);
+  s.d.forgetObservation('p');
+  assert.equal(b.workItems, undefined);
+  observe('普通 60 元');
+  const c = s.say(ask);
+  s.advance(600_000);
+  assert.equal(c.workItems, undefined);
 });
