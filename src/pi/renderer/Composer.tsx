@@ -8,6 +8,7 @@ import { GoalPanel } from './GoalPanel';
 import { VoiceBar,type CallModel } from './PersonalVoice';
 import { DoroVoice } from './DoroVoice';
 import { ModelPicker } from './ModelPicker';
+import type { ModelBoundary } from './ModelSwitchConfirmation';
 import { fullToolMode } from '../mode-types';
 import { canPreview, UserText } from './UserText';
 import { MessageQuoteCard } from './MessageQuoteCard';
@@ -113,6 +114,7 @@ type Props = {
   verifiedCaptures?: readonly string[];
   setAttachments: (paths: string[] | ((current: string[]) => string[])) => void;
   onSettings: () => void;
+  modelPermissions?: ModelBoundary['personal'];
   onModelOptions?: (section: '顾问' | '压缩模型') => void;
   onAdopt?: () => void;
   onCommand?: (name: DesktopCommand) => void;
@@ -176,6 +178,7 @@ export function Composer({
   setAttachments,
   onSettings,
   onModelOptions,
+  modelPermissions,
   onAdopt,
   onCommand,
   recentProjects,
@@ -1437,7 +1440,15 @@ export function Composer({
               onOpen={(v) => setPicker(v ? 'model' : undefined)}
               disabled={busy || !!session.quota}
               binding={{ profileId: session.profileId, model: session.model, choice: session.thinkingChoice }}
-              choose={(profile) => act({ type: 'update', id: session.id, patch: { profileId: profile.id } })}
+              boundary={{
+                owner: session.kind === 'assistant' ? session.id : undefined,
+                personal: modelPermissions,
+                hasContent: hasHistory || hasContent || !!messageQuote || !!taskReference,
+                attachments,
+                fileNames: attachments.map(nameOf),
+              }}
+              choose={(profile, chatOnce) => act({ type: 'update', id: session.id, patch: { profileId: profile.id },
+                ...(chatOnce && { chatOnce }) })}
               adjust={(choice, p) => act({ type: 'thinking', id: session.id, profileId: p.id, choice })}
               advisor={
                 canChooseAdvisor

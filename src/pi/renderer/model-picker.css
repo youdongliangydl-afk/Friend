@@ -459,3 +459,30 @@
   max-height: 78px;
   overflow: auto;
 }
+
+.pmp-panel .pmp-confirm {
+  box-sizing: border-box;
+  width: min(530px, calc(100vw - 30px));
+  max-height: calc(100vh - 30px);
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--pi-line);
+  border-radius: 18px;
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  box-shadow: 0 16px 60px #162a4c30;
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pmp-confirm::backdrop { background: #14294333; backdrop-filter: blur(4px); }
+.pmp-confirm > div { padding: 23px 24px; }
+.pmp-confirm .pmp-pagehead { padding: 0; }
+.pmp-confirm .pmp-pagehead strong { font-size: 18px; }
+.pmp-confirm p { color: var(--pi-secondary); font-size: 13px; line-height: 1.65; margin: 13px 0; }
+.pmp-difference { border-top: 1px solid var(--pi-line); }
+.pmp-difference > div { display: flex; align-items: center; min-height: 52px; gap: 9px; border-bottom: 1px solid var(--pi-line); }
+.pmp-difference svg { flex: none; }
+.pmp-difference strong { font-weight: 550; }
+.pmp-panel .pmp-difference small { margin-left: auto; color: var(--pi-secondary); }
+.pmp-confirm .pmp-actions { padding: 0; }

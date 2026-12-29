@@ -664,6 +664,7 @@ export type Action =
   | {
       type: 'update';
       id: string;
+      chatOnce?: import('./model-turn').ModelSelection;
       patch: Partial<
         Pick<
           Session,

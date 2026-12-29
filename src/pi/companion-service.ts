@@ -1,6 +1,7 @@
 import type { PiHost } from './host';
 import { wakeConflict } from './shortcut-conflicts';
 import type { Manager } from './manager';
+import { ModelTurn, type ModelSelection } from './model-turn';
 import type { Session } from './shared';
 import { sources, type CompanionAlert, type CompanionRequest, type CompanionView, type CompanionPrefs,
   type DataClass, type SourceKind, type CompanionRef } from './companion-contract';
@@ -187,6 +188,12 @@ export class CompanionService {
     const prefs=this.policy.get(owner);
     if(prefs.sensing&&!prefs.suspended)this.senses=[record,...this.senses].slice(0,20);
   }
+  selectChatOnce(owner: string, profile: string, selection: ModelSelection) {
+    const epoch = this.senseEpoch;
+    return new ModelTurn(this.host, owner, profile, selection, () =>
+      !this.deleting && !this.dep.locked() && this.current(owner) && this.senseEpoch === epoch &&
+      this.policy.revision(owner) === selection.revision);
+  }
   allows=(s:Session,profileId:string|undefined,classes:DataClass[])=>{
     const owner=this.dep.owner();
     return !!owner&&this.current(owner)&&!s.archived&&!s.privateAssignmentHistory&&
@@ -265,7 +272,8 @@ export class CompanionService {
       this.dep.changed();
       return;
     }
-    if(!this.allows(session,session.profileId,['chat']))throw Error(modelHelp);
+    const chatOnce=this.host.modelTurn?.pending(session,requestId);
+    if(!chatOnce&&!this.allows(session,session.profileId,['chat']))throw Error(modelHelp);
     if(chip){
       if(!chip.current()||!this.allows(session,session.profileId,chip.categories))throw Error('当前模型未获准使用这份引用，请在「外部模型」中检查。');
       if(this.contexts.has(requestId))throw changed();

@@ -273,3 +273,35 @@ test('real worker uses separate main and advisor choices, persists both, clears 
   assert.equal(reviewer.reasoningEffort, 'medium');
   assert.deepEqual(await send('off'), [main('ultra')]);
 });
+
+test('切换确认按目标服务显示数据差异，已授权、未就绪及独立 Work 采用各自边界', async () => {
+  const { ModelSwitchConfirmation, modelDifference } = await import('../src/pi/renderer/ModelSwitchConfirmation');
+  const target = { ...profile, id: 'second', baseUrl: 'https://other.invalid' };
+  const boundary = {
+    owner: 'personal', personal: {
+      owner: 'personal', revision: 42, profiles: [
+        { id: target.id, identity: 'destination', label: 'second', active: false },
+      ], grants: { destination: ['apps' as const] },
+    },
+    hasContent: true, attachments: ['/test/file.txt'], fileNames: ['file.txt'],
+  };
+  const diff = modelDifference(boundary, target, profile, false)!;
+  assert.deepEqual(diff.once, { identity: 'destination', revision: 42, attachments: ['/test/file.txt'] });
+  const unexpected = () => assert.fail('rendering should not modify a binding or grant');
+  const html = renderToStaticMarkup(createElement(ModelSwitchConfirmation, {
+    change: diff, onCancel: unexpected, onConfirm: unexpected,
+  }));
+  assert.match(html, /仅本次允许/);
+  assert.match(html, /保留原模型/);
+  assert.match(html, /file.txt/);
+  assert.doesNotMatch(html, /\/test\//);
+  assert.notEqual(modelDifference({ ...boundary, attachments: [] }, target, profile, false)?.scope, diff.scope);
+  assert.equal(modelDifference({ ...boundary, personal: { ...boundary.personal, grants: { destination: ['chat'] } } },
+    target, profile, false), undefined);
+  assert.throws(() => modelDifference({ ...boundary, personal: undefined }, target, profile, false), /权限状态/);
+  const work = { ...boundary, owner: undefined, personal: undefined };
+  assert.equal(modelDifference(work, profile, profile, true), undefined);
+  const advisor = modelDifference(work, target, profile, true)!;
+  assert.equal(advisor.advisor, true);
+  assert.equal(advisor.once, undefined);
+});

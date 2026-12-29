@@ -739,6 +739,7 @@ function App() {
   const [overlayRef, setOverlayRef] = useState<{owner:string; reference:CompanionWindowReference}>();
   const [pendingWorkSource, setPendingWorkSource] = useState<{ session: string; id: string; entry: string; token: number }>();
   const [pendingPersonalFile, setPendingPersonalFile] = useState<{ owner: string; task: string; file: TaskFile; report?: string }>();
+  const modelTurn = useRef<{ owner: string; profile: string; requestId: string } | undefined>(undefined);
   const [modelGrantNotice, setModelGrantNotice] = useState<{ owner: string; profile?: string }>();
   const [materialsFor, setMaterialsFor] = useState<string>();
   const [selectedMaterials, setSelectedMaterials] = useState<MaterialSelection>();
@@ -1480,6 +1481,12 @@ function App() {
       }
       try {
         const result = await bridge.act(action);
+        if (action.type === 'update' && action.patch.profileId) {
+          if (action.chatOnce) {
+            modelTurn.current = { owner: action.id, profile: action.patch.profileId, requestId: action.chatOnce.requestId };
+            setModelGrantNotice(previous => previous?.owner === action.id ? undefined : previous);
+          } else if (modelTurn.current?.owner === action.id) modelTurn.current = undefined;
+        }
         if (action.type === 'deleteArchivedSession') {
           forgetLocalSession(action.id);
           await refresh();
@@ -1910,6 +1917,8 @@ function App() {
     const hint = personal && !reply && !companionRef && paths.length && cachedTask === taskRefs[id] &&
       paths.length === draftPaths.length && paths.every((path, i) => path === draftPaths[i])
       ? supply.pendingSupply() : undefined;
+    const approval = personal && modelTurn.current?.owner === id &&
+      modelTurn.current.profile === views[id]?.session.profileId ? modelTurn.current : undefined;
     const context = personal
       ? personalSendContext(scopeSnapshot(rawSnapshotRef.current, 'personal'), id, cachedTask, hint) : {};
     try {
@@ -1926,7 +1935,7 @@ function App() {
         ...(overlayReference && { overlayReference }),
         ...(once && {materialToken:once.token}),
         ...(conversationRefs && { conversationRefs }),
-        requestId: crypto.randomUUID(),
+        requestId: approval?.requestId ?? crypto.randomUUID(),
         ...(waitSummary && { waitSummary }),
       });
     } catch (error) {
@@ -1934,6 +1943,7 @@ function App() {
         setModelGrantNotice({ owner: id, profile: companion.view?.mainProfileId });
       throw error;
     }
+    if (approval && modelTurn.current === approval) modelTurn.current = undefined;
     if (once && once.token === materialsLive.current?.token) chooseMaterials();
     if (overlayReference) setOverlayRef(prev => prev?.reference.id === overlayReference ? undefined : prev);
     if (invalidSessions.current.has(id)) return;
@@ -3582,6 +3592,10 @@ function App() {
                   }
                 : undefined
             }
+            modelPermissions={mainPersonal && companion.view ? {
+              owner: companion.view.owner, revision: companion.view.revision, profiles: companion.view.profiles,
+              grants: companion.view.prefs.modelGrants,
+            } : undefined}
             onModelOptions={section => openSettings(section === '顾问'
               ? { section } : { section: '模型', anchor: '压缩模型' })}
             onSettings={() =>

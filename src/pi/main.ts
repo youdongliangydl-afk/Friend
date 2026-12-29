@@ -1085,7 +1085,10 @@ async function act(
     case 'update':
       if (a.id === coordinator.manager.id && ('profileId' in a.patch || 'permission' in a.patch || a.patch.archived))
         coordinator.manager.mac.freefall.end();
-      await host.update(a.id, a.patch);
+      if (a.chatOnce !== undefined && (a.id !== liveOwner() || !a.patch.profileId || closing || suspended || screenLocked))
+        throw Error('请回到当前主对话核对模型选择。');
+      await host.update(a.id, a.patch, a.chatOnce === undefined
+        ? undefined : companion.selectChatOnce(a.id, a.patch.profileId!, a.chatOnce));
       // Personal keeps the current model and its data grants in a separate, subscribed view.
       if (a.id === coordinator.manager.id && a.patch.profileId !== undefined) companionChanged();
       if (a.patch.archived || 'permission' in a.patch || 'workMode' in a.patch) invalidateProjectFollowup();

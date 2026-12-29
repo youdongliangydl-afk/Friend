@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import type { View } from '../shared';
 import { contextKeys } from '../context-usage';
-import { cachePercentText } from './SessionMetrics';
+import { cachePercentText, percentText } from './SessionMetrics';
 
 const labels = {
   messages: '消息', tools: '工具', skills: '技能', system: '系统提示词', memory: '记忆', other: '其他',
@@ -80,7 +80,7 @@ export function ContextDetails({ usage, fullWindow = false }: { usage: Usage; fu
             return (
               <div key={key} title={count !== undefined ? '本地估算约 ' + tokens(count) + ' Token' : undefined}>
                 <dt><i data-category={key} />{labels[key]}</dt>
-                <dd>{share === undefined ? '未知' : fullWindow ? percent(share) : (100 * share).toFixed(1) + '%'}</dd>
+                <dd>{share === undefined ? '未知' : fullWindow ? percentText(100 * share) : (100 * share).toFixed(1) + '%'}</dd>
               </div>
             );
           })}
