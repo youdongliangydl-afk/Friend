@@ -94,7 +94,7 @@ try {
   assert.equal(await page.getByRole('radiogroup', { name: '目标模式', exact: true }).count(), 0);
   assert.equal(await page.getByRole('radiogroup', { name: '计划模式', exact: true }).count(), 0);
   await shot('01-lab-defaults');
-  await button('返回会话').click();
+  await button('关闭设置').click();
 
   const normal = await send('DEFAULT');
   assert.equal(normal.questionDeadline, undefined);

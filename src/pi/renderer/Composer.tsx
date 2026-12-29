@@ -384,6 +384,8 @@ export function Composer({
     prefs,
     allowed:
       allowSuggestions &&
+      !replyMode &&
+      !review &&
       !busy &&
       !draft &&
       !submitting &&
@@ -1800,6 +1802,9 @@ export function Composer({
           dismiss={suggestion.dismiss}
         />
       )}
+      {suggestion.sentence && (
+        <NextSentence text={suggestion.sentence} choose={fillSuggestion} dismiss={suggestion.dismiss} />
+      )}
       <section
         className={'pi-composer' + (dragging ? ' is-dragging' : '')}
         aria-label="消息输入框"
@@ -2078,7 +2083,6 @@ export function Composer({
         <div className="pi-compose-input" hidden={!!review || (preview && showPreview)}>
           <textarea
             ref={textarea}
-            className={suggestion.sentence ? 'has-suggestion' : undefined}
             onPaste={(event) => {
               const files = Array.from(event.clipboardData.files);
               if (files.length) {
@@ -2110,9 +2114,7 @@ export function Composer({
             }
             value={draft}
             placeholder={
-              suggestion.sentence
-                ? ''
-                : dragging
+              dragging
                   ? '将文件放在此处'
                   : workQuestions.following ? '补充下一轮要求，当前任务完成后发送…'
                   : replyMode === 'answer' ? '说说你的选择，或先问我…'
@@ -2155,9 +2157,6 @@ export function Composer({
               composing.current = false;
             }}
           />
-          {suggestion.sentence && (
-            <NextSentence text={suggestion.sentence} choose={fillSuggestion} dismiss={suggestion.dismiss} />
-          )}
           {slashVisible && (
             <ComposerCommands
               slash

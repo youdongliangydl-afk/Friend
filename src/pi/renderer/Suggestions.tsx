@@ -4,6 +4,16 @@ import type { ReplySuggestions } from '../suggestions';
 import type { DesktopPreferences } from '../preferences';
 import './suggestions.css';
 
+function SuggestionIcon() {
+  return (
+    <svg className="pi-suggestion-icon" width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true"
+      stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round">
+      <path d="M8 3c.9 5 1.8 6.3 7 7.5C9.8 11.6 8.9 13 8 18c-1-5-1.8-6.4-7-7.5C6.2 9.3 7 8 8 3Z" />
+      <path d="M15.5 1v5M13 3.5h5" />
+    </svg>
+  );
+}
+
 interface Request {
   id: string;
   reply?: string;
@@ -78,6 +88,7 @@ export function NextStep({
   return createPortal(
     <section className="pi-next-step" aria-label="下一步建议卡片" data-single={card.options.length === 1 || undefined}>
       <header>
+        <SuggestionIcon />
         <span>下一步</span>
         <strong>{card.question}</strong>
         {card.options.length === 1 && (
@@ -119,7 +130,7 @@ export function NextSentence({
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => choose(text)}
       >
-        <span>{text}</span> <kbd>Tab</kbd>
+        <SuggestionIcon /> <span>{text}</span> <kbd>Tab</kbd>
       </button>
       <button
         type="button"

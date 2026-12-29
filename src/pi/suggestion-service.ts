@@ -61,11 +61,14 @@ export class SuggestionService {
     this.turns.delete(id);
     void turn.worker?.terminate();
   }
-  async get(id: string, reply: string) {
+  async get(id: string, reply: string): Promise<ReplySuggestions | undefined> {
     const turn = this.turns.get(id);
     if (!turn || turn.reply !== reply) return;
     const s = this.host.catalog.get(id);
-    if (!this.current(s, turn)) return this.clear(id, reply);
+    if (!this.current(s, turn)) {
+      this.clear(id, reply);
+      return;
+    }
     const settings = this.host.config.get();
     const profile = settings.profiles.find((item) => (s.profileId ? item.id === s.profileId : item.active));
     if (!profile || profile.locked || profile.unlocking || profile.model !== s.model) return;
