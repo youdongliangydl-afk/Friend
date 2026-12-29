@@ -1024,7 +1024,6 @@ export class DoroMac {
       if (name === 'mac_inspect' && !this.selection && !args.app && !args.bundleId) args = { ...args, bundleId: bundle };
       const sending = (name === 'mac_input' && !!this.foreground && args.action !== 'bringToFront') ||
         name === 'mac_insert' || note?.action === 'append';
-      this.freefall.begin(request, consent, name, args, label, this.target?.bounds?.height, sending);
       // The grant may have waited for a human. Recheck actual system access
       // before dispatch, including between actions of the same task. Never
       // request new permissions from this path.
@@ -1052,7 +1051,10 @@ export class DoroMac {
           ? Number(String(previous) + key) : undefined;
         this.digit = { consent, expected };
       }
-      const result = await this.call(owner, request, name, args, combined, live, false, binding) as Record<string, unknown>;
+      // Mark a potential write only after the last cancellable probe. Stopping
+      // while waiting for system status cannot have posted the next action.
+      this.freefall.begin(request, consent, name, args, label, this.target?.bounds?.height, sending);
+      const result = await this.dispatch(owner, request, name, args, combined, live, false, binding) as Record<string, unknown>;
       combined.throwIfAborted();
       this.freefall.completed(request, consent, name, result.pid, result.verified === true);
       if (name === 'mac_inspect') {
@@ -1101,6 +1103,18 @@ export class DoroMac {
     }
   }
   async call(
+    owner: string, request: string, name: string, args: Record<string, unknown>,
+    signal: AbortSignal, valid: () => boolean, delegated = false,
+    binding?: { matterId?: string; taskId?: string },
+  ) {
+    // Only personal() checks the approved plan and marks a step in flight.
+    // A matching request identifier alone cannot borrow that authority.
+    if ((name.startsWith('mac_') && (this.freefall.owns(request) || this.freefall.stopped(request))) ||
+        name === 'mac_note' || name === 'mac_calculate')
+      throw Error('请通过个人助理已确认的任务核对本次操作。');
+    return this.dispatch(owner, request, name, args, signal, valid, delegated, binding);
+  }
+  private async dispatch(
     owner: string,
     request: string,
     name: string,
