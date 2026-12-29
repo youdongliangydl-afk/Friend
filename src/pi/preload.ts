@@ -39,6 +39,7 @@ const api: Bridge = {
     return ()=>ipcRenderer.removeListener('pi:personalVoiceEvent',listener);
   },
   doroVoice: (arg) => invoke('doroVoice', arg),
+  workDictation: (arg, workspace) => invoke('workDictation', arg, workspace),
   spaceRecords: (arg) => invoke('spaceRecords', arg),
   inspectCapability: (id) => invoke('inspectCapability', id),
   manageCapability: (arg) => invoke('manageCapability', arg),

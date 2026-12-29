@@ -1221,6 +1221,16 @@ function register() {
       throw Error('请先结束已有语音输入。');
     return calls.command(a);
   });
+  on('workDictation', (a: import('./doro-mac-types').VoiceAction, workspace: string) => {
+    if (a.action !== 'start') return doroVoice.change(a, () => false);
+    const current = () => audioVisible() && win?.isFocused() && !overlay.isVoiceActive && !calls.active &&
+      !workCalls.active && !switching.has(a.ownerId) && !desktop.busy(a.ownerId) &&
+      !coordinator.schedule.describe('chat:'+a.ownerId)?.activeRun && !coordinator.agents.childIds().has(a.ownerId)
+      ? workVoiceBinding(host, a.ownerId, workspace)?.identity : undefined;
+    const identity = current();
+    if (!identity) throw Error('请先回到当前工作会话，结束其他语音输入。');
+    return doroVoice.change(a, () => current() === identity);
+  });
   on('doroVoice', (a: import('./doro-mac-types').VoiceAction) =>
     calls.active || workCalls.active || overlay?.isVoiceActive ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
       a,
