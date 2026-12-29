@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { agentModelAvailable, describeAgent, getAgentProfiles, type AgentProfile } from '../agent-profiles';
+import { agentModelAvailable, describeAgent, getAgentProfiles, resetAgentProfile, type AgentProfile } from '../agent-profiles';
 import { thinkingChoices } from '../session-thinking';
 import type { Action, Session, Settings } from '../shared';
 import { roleAssignable, roleSessions, sessionStatusLabel } from './session-role-model';
@@ -405,7 +405,7 @@ export function AgentsSettings({
                 onClick={() =>
                   void perform({ type: 'agentProfile', op: 'reset', id: draft.id }, () => {
                     // Select the original role while the refreshed settings snapshot renders.
-                    const original = getAgentProfiles({}).find((agent) => agent.id === draft.id)!;
+                    const original = resetAgentProfile(settings, draft.id).find((agent) => agent.id === draft.id)!;
                     select(original);
                   })
                 }

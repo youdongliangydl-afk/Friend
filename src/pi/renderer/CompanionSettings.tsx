@@ -105,9 +105,9 @@ function Row({ icon, title, subtitle, children, accent, anchor }: {
   );
 }
 
-function Group({ title, children }: {title?:string; children:ReactNode}) {
+function Group({ title, children, anchor }: {title?:string; children:ReactNode; anchor?:string}) {
   return (
-    <section className="pref-block cmp-group">
+    <section className="pref-block cmp-group" data-pref-anchor={anchor}>
       {title && <h2>{title}</h2>}
       <div className="pref-block-rows cmp-card">{children}</div>
     </section>
@@ -765,7 +765,7 @@ function ModelData({ view, disabled, send, requested }: PageProps & {requested?:
         </Row>
       </Group>
       <div className="cmp-grid cmp-model-grid">
-        <Group title="当前数据范围">
+        <Group title="当前数据范围" anchor="当前数据范围">
           {dataClasses.map((item) => (
             <Row key={item} icon={dataInfo[item].icon} title={classLabels[item]} subtitle={dataInfo[item].hint}>
               <Badge tone={currentAllow.includes(item) ? 'green' : 'muted'}>{currentAllow.includes(item) ? '允许' : '关闭'}</Badge>

@@ -189,7 +189,12 @@ export function resetAgentProfile(settings: Settings, id: string): AgentProfile[
   const original = defaults.find((agent) => agent.id === id);
   if (!original) throw Error('只有内置 Agent 可以恢复默认设置');
   return validateAgentProfiles(
-    getAgentProfiles(settings).map((agent) => (agent.id === id ? { ...original } : agent)),
+    getAgentProfiles(settings).map((agent) => (agent.id === id ? {
+      ...original,
+      // Restoring the built-in instructions must not silently re-enable or broaden a role.
+      ...(agent.disabled && { disabled: true }),
+      ...(agent.workspace && { workspace: agent.workspace }),
+    } : agent)),
   );
 }
 

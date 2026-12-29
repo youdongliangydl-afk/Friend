@@ -139,9 +139,9 @@ export const searchableFields: SearchResult[] = [
   { section: '主动偏好', label: '重点和不推荐', terms: '关注 排除 停止推荐' },
   { section: '主动提醒', label: '免打扰', terms: '通知 重要 紧急 已读' },
   { section: '应用与服务', label: '服务授权', terms: '飞书 本地文件 浏览器 系统日历 电子邮件 Work' },
-  { section: '电脑感知', label: '应用与视觉权限', terms: '窗口 屏幕 允许 禁止 暂停 选区' },
+  { section: '电脑感知', label: '应用与视觉权限', anchor: '主动感知', terms: '窗口 屏幕 允许 禁止 暂停 选区 主动感知 预览' },
   { section: '电脑感知', label: '感知记录', anchor: '感知记录', terms: '历史 来源' },
-  { section: '外部模型', label: '模型与数据', terms: '使用范围 授权 对话与附件 记忆与画像 应用信息' },
+  { section: '外部模型', label: '模型与数据', anchor: '当前数据范围', terms: '使用范围 授权 对话与附件 记忆与画像 应用信息 电脑感知 视觉资料 五类数据' },
   { section: '数据管理', label: '导出与迁移', terms: '数据导出 备份 恢复 副本' },
   { section: '数据管理', label: '清除个人数据', terms: '定向删除 删除 清空 记忆 规则' },
   { section: '快捷键与后台', label: '全局唤起', anchor: '全局快捷键', terms: '悬浮窗 录入 全局快捷键' },
@@ -513,6 +513,7 @@ export function SettingsPanel({
   );
   function showVisit(visit: SettingsVisit, restore = false) {
     if (visit.section !== section) {
+      main.current?.scrollTo(0, 0);
       setWebKey('');
       setRemoveSkill(undefined);
       setNotice(undefined);
