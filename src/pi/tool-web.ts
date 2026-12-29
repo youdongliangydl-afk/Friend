@@ -19,7 +19,7 @@ import {
 } from '../web/types';
 import { params, strict, text, ToolFailure, type ToolFactory } from './tool-execution';
 import type { PiToolsOptions } from './tool-types';
-import { structuredTransport } from './tool-web-transport';
+import { structuredTransport, webTransport } from './tool-web-transport';
 
 interface FailureClassification {
   reason: AttemptReason;
@@ -278,7 +278,9 @@ export function addWebTools(add: ToolFactory, options: PiToolsOptions & { academ
         retryAt: verifyAfter,
       });
     try {
-      return 'search' in web ? await web.search(q, count, signal) : await searchWeb(web, q, count, signal);
+      return 'search' in web
+        ? await web.search(q, count, signal)
+        : await searchWeb(web, q, count, signal, webTransport);
     } catch (error) {
       if (signal.aborted) throw error;
       const service = error instanceof SearchServiceError ? error : undefined;
@@ -311,7 +313,9 @@ export function addWebTools(add: ToolFactory, options: PiToolsOptions & { academ
       { provider: 'arxiv', failureKind: 'rate_limited', retryAt: nextArxivRequest },
     );
   const getPage: PublicFetch = (url, maxChars, signal) =>
-    'fetch' in options.web! ? options.web.fetch(url, maxChars, signal) : fetchWebPage(url, maxChars, signal);
+    'fetch' in options.web!
+      ? options.web.fetch(url, maxChars, signal)
+      : fetchWebPage(url, maxChars, signal, { fetch: webTransport });
   const apiFetch = structuredTransport();
   const getApiPage: PublicFetch = (url, maxChars, signal) =>
     'fetch' in options.web!

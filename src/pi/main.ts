@@ -19,7 +19,6 @@ import { recentChats } from './secretary-sources';
 import { PersonalVoiceService, type VoiceOutgoing } from './personal-voice-service';
 import { ContinuousAudio } from './continuous-audio';
 import { DoroVoiceService, nativeWindow } from './doro-native';
-import { install } from 'undici';
 import {
   app,
   BrowserWindow,
@@ -111,7 +110,6 @@ function markStartup(stage: string) {
   startupMarks.add(stage);
   console.log('FRIEND_STARTUP ' + JSON.stringify({ stage, at: Date.now() }));
 }
-install();
 registerCardScheme();
 markStartup('main');
 process.umask(0o077);

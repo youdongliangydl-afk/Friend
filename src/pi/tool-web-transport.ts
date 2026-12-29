@@ -1,12 +1,28 @@
+import * as undici from 'undici';
+
+// Use one Fetch implementation for web tool URLs and the HTTP dispatcher.
+// Mixing versions can drop MIME headers or bypass gzip decoding on Node 26.
+// Keep native Request objects and injected transports on their own implementation.
+// Undici and DOM declare different iterator types for the same headers API.
+const http = undici as unknown as Pick<typeof globalThis, 'fetch' | 'Headers' | 'Response'>;
+
+const initialFetch = globalThis.fetch;
+function transportFor(input: RequestInfo | URL) {
+  return input instanceof Request || globalThis.fetch !== initialFetch ? globalThis : http;
+}
+
+export const webTransport: typeof fetch = (input, init) => transportFor(input).fetch(input, init);
+
 /** Keep the shared public URL / redirect validation while normalizing structured API responses. */
-export function structuredTransport(transport: typeof fetch = fetch): typeof fetch {
+export function structuredTransport(transport?: typeof fetch): typeof fetch {
   return async (input, init) => {
-    const headers = new Headers(init?.headers);
+    const { fetch, Headers, Response } = transport ? globalThis : transportFor(input);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     // These endpoints produce machine-readable feeds. Request identity encoding so incorrectly
     // labelled intermediary compression does not turn binary bytes into invalid UTF-8.
     headers.set('accept-encoding', 'identity');
     headers.set('accept', 'application/atom+xml,application/json,application/xml;q=0.9');
-    const response = await transport(input, { ...init, headers });
+    const response = await (transport ?? fetch)(input, { ...init, headers });
     if (!response.ok || !response.body) return response;
     const normalized = new Headers(response.headers);
     if (normalized.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/atom+xml') {
