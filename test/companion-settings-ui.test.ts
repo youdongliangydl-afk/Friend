@@ -61,7 +61,7 @@ test('first use asks for an optional name only, skipping leads directly to chat'
 test('delivery offer explains before activation and respects a prior decision after pause', (t) => {
   const { policy, view } = fixture(t);
   const render = () => renderToStaticMarkup(createElement(FirstDeliveryOffer, { view: view(), run, onBudget: onChat }));
-  policy.update(owner, { welcome: 'complete', name: '林一', mode: 'light' });
+  policy.update(owner, { welcome: 'complete', name: '林一' });
   assert.equal(companionWelcomeStep(view().prefs), undefined);
   assert.match(render(), /另行允许.*先不用.*查看开启方式/);
   assert.doesNotMatch(render(), />开启<|aria-modal/);
@@ -71,7 +71,7 @@ test('delivery offer explains before activation and respects a prior decision af
   policy.update(owner, { proactive: true, proactiveConsent: 'granted' });
   const prefs = view().prefs;
   assert.equal(render(), '');
-  assert.equal(prefs.mode, 'light');
+  assert.ok(!('mode' in prefs));
   assert.equal(prefs.sensing, false);
   assert.deepEqual(prefs.modelGrants, {});
   assert.ok(Object.values(prefs.grants).every((grant) => !grant.enabled));
@@ -82,7 +82,7 @@ test('delivery offer explains before activation and respects a prior decision af
 test('each Personal settings entry renders a single page with its real controls', (t) => {
   const { view } = fixture(t);
   const expected = {
-    主动工作: '每日资源上限',
+    主动工作: '每月总预算',
     主动提醒: '紧急事项提醒',
     应用与服务: '读取范围',
     电脑感知: '主动感知（L3）',
@@ -152,10 +152,10 @@ test('external model permissions display the actual destination and never fall b
 
 test('usage, quiet hours and desktop state render saved values', (t) => {
   const { policy, view } = fixture(t);
-  policy.update(owner, { dailyLimit: 40_000, quietStart: 1320, quietEnd: 480, login: true, autoContext: false });
+  policy.update(owner, { monthlyLimit: 40_000, quietStart: 1320, quietEnd: 480, login: true, autoContext: false });
   const stored = view({used: 17_500, trayActive: false});
   const work = renderToStaticMarkup(createElement(CompanionSettings, {view: stored, run, onChat, section:'主动工作'}));
-  assert.match(work, /1\.75<\/strong> 万 tokens.*4 万上限/);
+  assert.match(work, /已用 <b>0\.0175<\/b>.*剩余 <b>0\.0225<\/b>/);
   assert.match(work, /<progress[^>]*max="40000" value="17500"/);
   const reminders = renderToStaticMarkup(createElement(CompanionSettings, {view: stored, run, onChat, section:'主动提醒'}));
   assert.match(reminders, /每天 22:00 至次日 08:00/);
@@ -163,4 +163,25 @@ test('usage, quiet hours and desktop state render saved values', (t) => {
   assert.match(desktop, /aria-label="登录时自动启动" aria-checked="true"/);
   assert.match(desktop, /aria-label="唤起时关联上下文" aria-checked="false"/);
   assert.match(desktop, /未显示/);
+});
+
+test('monthly budget shows the matching live receipt, remaining amount and local reset date in one card', t => {
+  const {policy,view} = fixture(t);
+  const resetAt = new Date(2027,0,1).getTime();
+  const render = (monthlyLimit: number | undefined, reserved = 0) => {
+    policy.update(owner,{monthlyLimit});
+    return renderToStaticMarkup(createElement(CompanionSettings, {
+      view: view({used:3_200_000, reserved, resetAt}), run, onChat, section:'主动工作', openScope: onChat,
+    }));
+  };
+  const budget = render(10_000_000);
+  assert.match(budget, /每月总预算.*12 月 1 日 – 12 月 31 日.*value="10".*百万 Token \/ 月.*1,000 万 Token/);
+  assert.match(budget, /已用 <b>3\.2<\/b>.*剩余 <b>6\.8<\/b>.*1 月 1 日重置/);
+  assert.match(budget, /自主分配投入.*明确交办的任务另计.*管理来源.*调整提醒/);
+  assert.doesNotMatch(budget, /今日用量|每日资源上限|节制|均衡|积极|推荐节奏/);
+  assert.match(render(16_000_000), /剩余 <b>12\.8<\/b>/);
+  assert.match(render(10_000_000, 500_000), /预留 <b>0\.5<\/b>.*剩余 <b>6\.3<\/b>/);
+  assert.match(render(3_000_000), /剩余 <b>0<\/b>.*本月预算已用完/);
+  assert.match(render(0), /预算为 0，主动工作暂停/);
+  assert.match(render(undefined), /剩余 <b>不限<\/b>/);
 });

@@ -9,7 +9,7 @@ const now = Date.now();
 const day = 86_400_000;
 const grant = { enabled: false, scope: '', updatedAt: 0 };
 const prefs: CompanionPrefs = {
-  welcome: 'skipped', name: '', role: '', focus: [], exclude: [], proactive: false, mode: 'balanced', modelId: '',
+  welcome: 'skipped', name: '', role: '', focus: [], exclude: [], proactive: false, modelId: '',
   important: false, urgent: false, sensing: false, suspended: false, autoContext: false, apps: [],
   grants: { lark: grant, files: grant, browser: grant, calendar: grant, mail: grant, work: grant },
   modelGrants: {}, shortcut: '', login: false,
@@ -103,15 +103,13 @@ test('goal details distinguish verified assistant outputs from the user’s reco
   assert.doesNotMatch(html, /已实现|更新进展|取消目标|调整目标/);
 });
 
-test('the usage card reports real thresholds without removing adopted work', () => {
-  const current = view({ used: 401_000, prefs: { ...prefs, dailyLimit: 400_000 }, preparations: [preparation({ state: 'adopted' })] });
-  const html = renderToStaticMarkup(createElement(CompanionMatters, { view: current, run, onChat, onSettings: onChat }));
-  assert.match(html, /已到上限/);
-  assert.match(html, /401,000 \/ 400,000/);
-  assert.match(html, /<progress[^>]+max="400000"[^>]+value="400000"/);
-  assert.match(html, /明确交办的工作独立处理/);
+test('matters retain adopted work without showing a usage report after the monthly budget runs out', () => {
+  const current = view({ used: 401_000, prefs: { ...prefs, monthlyLimit: 400_000 }, preparations: [preparation({ state: 'adopted' })] });
+  const html = renderToStaticMarkup(createElement(CompanionMatters, { view: current, run, onChat }));
   assert.match(html, /下次例会的提纲/);
-  assert.match(html, /管理资源限制/);
+  assert.doesNotMatch(html, /今日工作与用量|主动工作用量|管理资源限制|401,000|上限/);
+  const prepared = renderToStaticMarkup(createElement(CompanionPrepared, { view: current, run, onChat }));
+  assert.match(prepared, /本月主动工作预算已用完.*明确交办的任务另计/);
 });
 
 test('the main-chat goal controls reflect current state and keep setup separate from approval', () => {

@@ -33,7 +33,7 @@ const noop = () => {};
 const never = () => assert.fail('Rendering must not send, adopt, or quote');
 const noGrant = { enabled: false, scope: '', updatedAt: 0 };
 const prefs: CompanionPrefs = {
-  welcome: 'skipped', name: '', role: '', focus: [], exclude: [], proactive: false, mode: 'balanced', modelId: '',
+  welcome: 'skipped', name: '', role: '', focus: [], exclude: [], proactive: false, modelId: '',
   important: false, urgent: false, sensing: false, suspended: false, autoContext: false, apps: [],
   grants: { lark: noGrant, files: noGrant, browser: noGrant, calendar: noGrant, mail: noGrant, work: noGrant },
   modelGrants: {}, shortcut: '', login: false,

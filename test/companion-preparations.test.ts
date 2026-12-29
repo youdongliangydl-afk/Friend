@@ -17,7 +17,7 @@ const result = { title: 'Synthetic source report', reason: 'Source changed', bod
 function candidate(patch: Partial<PreparationClaim> = {}): PreparationClaim {
   return {
     ...binding, id: randomUUID(), sessionId: randomUUID(), kind: 'files', key: 'synthetic path',
-    fingerprint: 'source version 1', mode: 'balanced', modeLimit: 5, estimate: 100,
+    fingerprint: 'source version 1', estimate: 100,
     ...patch,
   };
 }
@@ -153,39 +153,40 @@ test('ignore and exact expiry fence a concurrent refresh, remove data and persis
   }
 });
 
-test('the owner cap reserves competing work across modes, then settles all measured usage', () => {
+test('the monthly owner cap reserves competing work across calls, then settles all measured usage', () => {
   using db = new DatabaseSync(':memory:');
   let now = initialTime;
   const store = new Preparations(db, () => now);
-  const first = store.claim('alice', candidate({ dailyLimit: 150, modeLimit: 1 }));
+  const first = store.claim('alice', candidate({ monthlyLimit: 150 }));
   assert.ok(first);
-  assert.equal(store.claim('alice', candidate({ key: 'second source', dailyLimit: 150, mode: 'active' })), undefined);
+  assert.equal(store.claim('alice', candidate({ key: 'second source', monthlyLimit: 150 })), undefined);
   store.account(first, 25);
   store.finish(first, { used: 40 });
   assert.equal(store.used('alice'), 40);
-  assert.equal(store.claim('alice', candidate({ key: 'second source', dailyLimit: 150, modeLimit: 1 })), undefined);
-  const next = store.claim('alice', candidate({ key: 'second source', dailyLimit: 150, mode: 'active' }));
+  const next = store.claim('alice', candidate({ key: 'second source', monthlyLimit: 150 }));
   assert.ok(next);
   commit(store, next, 115);
   assert.equal(store.used('alice'), 155);
-  assert.equal(store.claim('alice', candidate({ key: 'third source', estimate: 1, dailyLimit: 150 })), undefined);
-  assert.ok(store.claim('bob', candidate({ dailyLimit: 150 })));
+  assert.equal(store.claim('alice', candidate({ key: 'third source', estimate: 1, monthlyLimit: 150 })), undefined);
+  assert.ok(store.claim('bob', candidate({ monthlyLimit: 150 })));
   now += day;
+  assert.equal(store.used('alice'), 155);
+  now = new Date(2026, 1, 1).getTime();
   assert.equal(store.used('alice'), 0);
-  assert.ok(store.claim('alice', candidate({ key: 'third source', dailyLimit: 150 })));
+  assert.ok(store.claim('alice', candidate({ key: 'third source', monthlyLimit: 150 })));
 });
 
 test('interruptions reserve uncertain usage and require cleanup before a fenced retry', async () => {
   using db = new DatabaseSync(':memory:');
   let now = initialTime;
   const store = new Preparations(db, () => now);
-  const first = store.claim('alice', candidate({ dailyLimit: 150 }));
+  const first = store.claim('alice', candidate({ monthlyLimit: 150 }));
   assert.ok(first);
   store.account(first, 23);
   now += 2 * minute;
   assert.equal(store.expire('alice'), 0);
   assert.equal(store.check(first, binding), false);
-  assert.equal(store.claim('alice', candidate({ dailyLimit: 150 })), undefined);
+  assert.equal(store.claim('alice', candidate({ monthlyLimit: 150 })), undefined);
   assert.equal(store.used('alice'), 23);
 
   let attempts = 0;
@@ -207,13 +208,13 @@ test('interruptions reserve uncertain usage and require cleanup before a fenced 
   });
   const secondReader = new Preparations(db, () => now);
   await secondReader.cleanup('alice', () => assert.fail('cleanup already claimed'));
-  assert.equal(store.claim('alice', candidate({ dailyLimit: 150 })), undefined);
+  assert.equal(store.claim('alice', candidate({ monthlyLimit: 150 })), undefined);
   release();
   await cleanup;
   assert.equal(attempts, 2);
   assert.equal(store.used('alice'), 34);
 
-  const second = store.claim('alice', candidate({ dailyLimit: 150 }));
+  const second = store.claim('alice', candidate({ monthlyLimit: 150 }));
   assert.ok(second);
   assert.equal(second.id, first.id);
   assert.notEqual(second.sessionId, first.sessionId);
@@ -234,7 +235,7 @@ test('goal results stay off recommendation surfaces and scoped data purge preser
   const candidateItem = commit(store, store.claim('alice', candidate({ key: 'plain recommendation' })));
   const adopted = store.adopt('alice', candidateItem.id, candidateItem.version);
   assert.ok(adopted);
-  const goal = commit(store, store.claim('alice', candidate({ goalId: randomUUID(), modeLimit: 0 })));
+  const goal = commit(store, store.claim('alice', candidate({ goalId: randomUUID(), monthlyLimit: 0 })));
   assert.ok(goal.goalId);
   assert.equal(store.get('alice', goal.id), undefined);
   assert.equal(store.adopt('alice', goal.id, goal.version), undefined);
@@ -265,4 +266,47 @@ test('goal results stay off recommendation surfaces and scoped data purge preser
   assert.equal(store.restoreData('alice', [adopted, goal]), 0);
   assert.deepEqual(store.list('alice'), [adopted]);
   assert.deepEqual(new Set(store.exportData('alice')), new Set([adopted, goal]));
+});
+
+test('month-end reservations survive a reopen, resolve once and never borrow from a different month', t => {
+  const root = mkdtempSync(join(tmpdir(), 'friend-monthly-reservations-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, 'ledger.sqlite');
+  const resetAt = new Date(2027, 0, 1).getTime();
+  let now = resetAt - 30_000;
+  using db = new DatabaseSync(path);
+  const store = new Preparations(db, () => now);
+  const first = store.claim('one', candidate({monthlyLimit: 150}));
+  assert.ok(first);
+  using db2 = new DatabaseSync(path);
+  const other = new Preparations(db2, () => now);
+  store.account(first, 18);
+  assert.deepEqual(other.monthlyUsage('one'), {used: 18, reserved: 82, resetAt});
+  assert.equal(other.claim('one', candidate({key: 'second', monthlyLimit: 150, estimate: 51})), undefined);
+  const second = other.claim('one', candidate({key: 'second', monthlyLimit: 150, estimate: 50}));
+  assert.ok(second);
+  other.finish(second, {retryable: true});
+  assert.deepEqual(store.monthlyUsage('one'), {used: 18, reserved: 132, resetAt});
+  assert.equal(store.claim('one', candidate({key: 'third', monthlyLimit: 150, estimate: 1})), undefined);
+  now = resetAt;
+  commit(store, store.claim('one', candidate({key: 'third', monthlyLimit: 150})), 64);
+  store.finish(first, {used: 23});
+  store.finish(first, {used: 23});
+  other.finish(second, {used: 6});
+  assert.deepEqual(store.monthlyUsage('one'), {used: 64, reserved: 0, resetAt: new Date(2027, 1, 1).getTime()});
+  assert.deepEqual(other.monthlyUsage('one', resetAt-1), {used: 29, reserved: 0, resetAt});
+});
+
+test('historical intensity rows in the local month count toward the new budget, except explicit goals', () => {
+  using db = new DatabaseSync(':memory:');
+  const now = new Date(2028, 1, 29, 23, 59).getTime();
+  const store = new Preparations(db, () => now);
+  for (const [dayKey, mode, goal] of [[20280131,'light',0],[20280201,'active',0],[20280228,'balanced',0],
+    [20280229,'balanced',1]] as const) {
+    db.prepare(`INSERT INTO pi_companion_preparation_attempts
+      VALUES(?,?,?,?,1,'legacy',0,0,?,?,?,100,70,'settled')`).run(randomUUID(), 'owner', randomUUID(), randomUUID(), dayKey, mode, goal);
+  }
+  assert.deepEqual(store.monthlyUsage('owner'), {used: 140, reserved: 0, resetAt: new Date(2028, 2, 1).getTime()});
+  assert.equal(store.claim('owner', candidate({estimate: 1, monthlyLimit: 140})), undefined);
+  assert.ok(store.claim('owner', candidate({estimate: 1, monthlyLimit: 141})));
 });

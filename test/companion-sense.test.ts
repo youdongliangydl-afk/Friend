@@ -16,7 +16,7 @@ function prefs(overrides: Partial<CompanionPrefs> = {}): CompanionPrefs {
   const grant = { enabled: false, updatedAt: 0, scope: '' };
   return {
     welcome: 'skipped', name: '', role: '', focus: [], exclude: [], proactive: false,
-    mode: 'balanced', modelId: '', important: false, urgent: false,
+    modelId: '', important: false, urgent: false,
     sensing: true, suspended: false, autoContext: true, apps: [rule('content')],
     grants: { lark: grant, files: grant, browser: grant, calendar: grant, mail: grant, work: grant },
     modelGrants: {}, shortcut: '', login: false, ...overrides,

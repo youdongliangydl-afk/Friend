@@ -8,7 +8,8 @@ import type { CompanionGoals, GoalClaim } from './companion-goals';
 import type { Preparations } from './companion-preparations';
 import type { CompanionPolicy } from './companion-policy';
 import { permits, shouldNotify } from './companion-policy';
-import { compact, dailySlots, digest, omitted, opportunities, type Opportunity } from './companion-opportunities';
+import { budgetResetAt, proactivePlan, remainingTokens } from './companion-budget';
+import { compact, digest, omitted, opportunities, type Opportunity } from './companion-opportunities';
 import type { PrivateWorkInput, PrivateWorkResult } from './companion-work';
 
 type Guard = { signal: AbortSignal; check:()=>void };
@@ -32,11 +33,12 @@ function errorMessage(e:unknown) {
 const superseded = () => Error('本次授权或工作条件已变化，已停止处理。');
 const noModel = '尚未连接可用的模型，请在设置中检查。';
 const noScope = '请先在「外部模型」确认主动工作需要的数据范围。';
-const quota = '今天的主动工作额度不足。已保留成果，明确交办仍可使用。';
+const quota = '本月主动工作可用额度不足。已有成果可查看，明确交办的任务另计。';
 
 export class CompanionScheduler {
   private readonly now:()=>number;
   private nextScan=0;
+  private resetAt?:number;
   private nextExpiry=0;
   private active?: {owner:string; cancel:AbortController; goalId?:string; sessionId?:string};
   private owner?:string;
@@ -91,8 +93,18 @@ export class CompanionScheduler {
   tick(owner:string,force=false) {
     if(this.closing || !this.opt.current(owner))return;
     this.enter(owner);
-    if(this.active) {if (force) this.pending=owner;return;}
     const now=this.now();
+    const resetAt=budgetResetAt(now);
+    if(this.resetAt!==resetAt){
+      const rolled=this.resetAt!==undefined;
+      this.resetAt=resetAt;
+      this.nextScan=0;
+      if(rolled){
+        if(this.ownerStatus===quota)this.ownerStatus=undefined;
+        this.opt.changed();
+      }
+    }
+    if(this.active) {if (force) this.pending=owner;return;}
     const {policy,goals}=this.opt;
     if(force||now>=this.nextExpiry) {
       this.nextExpiry=now+60_000;
@@ -106,8 +118,10 @@ export class CompanionScheduler {
     const due=goals.due(owner);
     const scan=prefs.proactive && (force||now>=this.nextScan);
     if(!scan && !due.length)return;
-    if(scan)this.nextScan=now+({light:60,balanced:20,active:5}[prefs.mode])*60_000;
-    if(scan)this.nextScan=Math.min(this.nextScan,this.opt.events.nextReminder(owner,now)??Infinity);
+    if(scan){
+      const plan=proactivePlan(now,this.available(owner,prefs));
+      this.nextScan=Math.min(plan.nextScan,this.opt.events.nextReminder(owner,now)??Infinity);
+    }
     if(!due.length && !prefs.focus.length && !prefs.recentGoal && !prefs.sensing &&
       !Object.values(prefs.grants).some(g=>g.watch) && !this.opt.interests(owner,prefs).length) {
       if(force){this.ownerStatus='没有新的关注方向或可用的资料。';this.opt.changed();}
@@ -116,8 +130,12 @@ export class CompanionScheduler {
     this.completion=this.cycle(owner,scan);
   }
   async settled() { await this.completion; }
+  private available(owner:string,prefs:CompanionPrefs) {
+    return prefs.monthlyLimit===undefined ? Infinity :
+      remainingTokens(prefs.monthlyLimit,this.opt.preparations.monthlyUsage(owner));
+  }
   private async cycle(owner:string,scan:boolean) {
-    const {policy,goals,preparations}=this.opt;
+    const {policy,goals}=this.opt;
     const revision=policy.revision(owner);
     const cancel=new AbortController();
     this.active={owner,cancel};
@@ -130,8 +148,8 @@ export class CompanionScheduler {
           this.opt.profile(owner,prefs)?.identity!==model?.identity) throw superseded();
       };
       const guard={signal:cancel.signal,check};
-      const available=()=>prefs.dailyLimit===undefined ? Infinity : Math.max(0,prefs.dailyLimit-preparations.used(owner));
-      let count=0;
+      // A confirmed goal is an explicit assignment, even when its review starts
+      // on a timer. Keep all original model and data checks for these rounds.
       for(const goal of goals.due(owner)) {
         check();
         const claim=goals.claim(owner,goal.id);
@@ -139,16 +157,16 @@ export class CompanionScheduler {
         this.active.goalId=goal.id;
         this.opt.changed();
         try {
-          if(!model||!permits(prefs,model.identity,['chat'])||available()<=0) {
-            const reason=!model?noModel:available()<=0?quota:noScope;
+          if(!model||!permits(prefs,model.identity,['chat'])) {
+            const reason=!model?noModel:noScope;
             goals.fail(owner,claim,{kind:'blocked',reason});
             this.ownerStatus=reason;continue;
           }
           const item=await this.prepare(owner,prefs,model,guard,{
             task:claim.task, kind:'work', label:'长期目标', categories:['chat'], priority:'normal', score:0,
             key:'goal:'+goal.id, fingerprint:digest(goal.id,claim.id), materials:[],
-          },claim);
-          if (!item) goals.fail(owner,claim,{kind:'blocked',reason:quota});
+          },{goal:claim});
+          if (!item) goals.fail(owner,claim,{kind:'blocked',reason:'本次目标跟进未能领取，请核对当前状态。'});
           else {
             this.ownerStatus='长期目标有新进展，已放入原事项。';
           }
@@ -159,8 +177,9 @@ export class CompanionScheduler {
       for(const event of goals.tick(owner))this.alert(owner,{...event,category:'goal'});
       if(!scan) return;
       check();
+      let remaining=this.available(owner,prefs);
+      if(remaining<=0) throw Error(quota);
       if(!model) throw Error(noModel);
-      if(available()<=0) throw Error(quota);
       const samples:SourceSample[]=[];
       let restricted=false;
       for(const kind of sources) {
@@ -188,14 +207,20 @@ export class CompanionScheduler {
       }
       if(prefs.sensing&&!prefs.suspended&&permits(prefs,model.identity,['context'])&&work.length)
         await this.opt.rank?.(owner,prefs,work,guard);
-      let failed='';
+      let failed='',count=0,attempts=0;
       for(const opportunity of work) {
         check();
-        if(available()<=0) {failed=quota;break;}
-        if(count>=dailySlots[prefs.mode]) break;
+        if(remaining<=0) {failed=quota;break;}
         if(!permits(prefs,model.identity,opportunity.categories)) {restricted=true;continue;}
+        const plan=proactivePlan(this.now(),remaining,opportunity.score);
+        if(attempts>=plan.batch)break;
         try{
-          const item=await this.prepare(owner,prefs,model,guard,opportunity);
+          const item=await this.prepare(owner,prefs,model,guard,opportunity,plan);
+          // A duplicate did not claim a request. A model's explicit skip did.
+          if(item===null)continue;
+          attempts++;
+          this.nextScan=Math.min(this.nextScan,plan.nextScan);
+          remaining=this.available(owner,prefs);
           if(!item)continue;
           count++;
           if(!notices.has(opportunity.key))this.alert(owner,{category:'reminder',id:'prepared:'+item.id+':'+item.version,
@@ -213,22 +238,23 @@ export class CompanionScheduler {
       }
     }
   }
-  private async prepare(owner:string,prefs:CompanionPrefs,model:ProfileOption,guard:Guard,op:Opportunity,goal?:GoalClaim) {
+  private async prepare(owner:string,prefs:CompanionPrefs,model:ProfileOption,guard:Guard,op:Opportunity,
+    options:{goal:GoalClaim}|{estimate:number}) {
+    const goal='goal' in options?options.goal:undefined;
+    const estimate='estimate' in options?options.estimate:64_000;
     const {preparations,goals,events,policy}=this.opt;
-    const free=prefs.dailyLimit===undefined ? 64_000 : prefs.dailyLimit-preparations.used(owner);
-    if(free<=0) return;
     const origin:WorkOrigin={categories:op.categories,sources:[...new Set(op.materials.map(s=>s.kind))].map(kind=>({
       kind,binding:events.binding(owner,kind),epoch:prefs.grants[kind].updatedAt,
     }))};
     const binding={trigger:digest(op.key,op.fingerprint),grant:digest(owner,model.identity,policy.revision(owner),origin)};
-    const estimate=Math.min(free,64_000);
+    const monthlyLimit=goal?undefined:prefs.monthlyLimit;
     const lease=preparations.claim(owner,{
       ...binding, id:randomUUID(), sessionId:randomUUID(), kind:op.kind,
-      key:op.key,fingerprint:op.fingerprint,mode:prefs.mode,modeLimit:dailySlots[prefs.mode],
-      estimate,dailyLimit:prefs.dailyLimit,validUntil:op.validUntil,goalId:goal?.goal.id,
+      key:op.key,fingerprint:op.fingerprint,estimate,monthlyLimit,validUntil:op.validUntil,goalId:goal?.goal.id,
     });
-    if(!lease)return;
+    if(!lease)return null;
     if(this.active)this.active.sessionId=lease.sessionId;
+    this.opt.changed();
     const check=()=>{
       guard.check();
       if(!preparations.check(lease,binding)||!this.validOrigin(owner,origin)||
@@ -240,7 +266,7 @@ export class CompanionScheduler {
     try {
       check();
       const r=await this.opt.work({owner,sessionId:lease.sessionId,task:op.task,materials:op.materials,
-        signal:guard.signal,check,profileId:model.id,goalReview:!!goal,maxTokens:prefs.dailyLimit===undefined?undefined:estimate});
+        signal:guard.signal,check,profileId:model.id,goalReview:!!goal,maxTokens:monthlyLimit===undefined?undefined:estimate});
       consumed=r.usageMeasured?r.usage:undefined;check();
       if(!goal&&r.skipped){
         preparations.finish(lease,{used:consumed,skipped:true,binding});return;

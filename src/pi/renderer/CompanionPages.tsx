@@ -24,7 +24,6 @@ const dateTime = new Intl.DateTimeFormat('zh-CN', {
   year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 const timeOfDay = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-const tokenCount = new Intl.NumberFormat('zh-CN');
 
 function when(at: number | undefined) {
   return at && Number.isFinite(new Date(at).getTime()) ? dateTime.format(at) : '';
@@ -53,7 +52,7 @@ function parseDeadline(value: string) {
 }
 
 function atLimit({ prefs, used }: CompanionView) {
-  return prefs.dailyLimit !== undefined && prefs.dailyLimit > 0 && used >= prefs.dailyLimit;
+  return prefs.monthlyLimit !== undefined && used >= prefs.monthlyLimit;
 }
 
 function underway(goal: Goal) {
@@ -120,7 +119,7 @@ function PreparationBody({ item }: { item: Preparation }) {
 }
 
 function LimitNotice() {
-  return <p className="companion-limit" role="status">已达到今日主动工作上限。已准备的成果仍可查看，明确交办的工作独立处理。</p>;
+  return <p className="companion-limit" role="status">本月主动工作预算已用完。已有成果仍可查看，明确交办的任务另计。</p>;
 }
 
 export function CompanionPrepared(props: PreparedProps) {
@@ -313,26 +312,6 @@ function MatterRow({ icon, title, summary, badge, children, focused }: {
   </details>;
 }
 
-export function CompanionUsage({ view, onSettings }: Pick<MattersProps, 'view' | 'onSettings'>) {
-  const limit = view.prefs.dailyLimit;
-  const capped = limit !== undefined && limit > 0;
-  if (!capped && !view.used) return null;
-  const exhausted = atLimit(view);
-  return <section className="companion-usage" aria-label="今日工作与用量">
-    <div className="companion-usage__heading">
-      <h3>今日工作与用量</h3>
-      {onSettings && <button type="button" className="companion-button" onClick={onSettings}>管理资源限制</button>}
-    </div>
-    {exhausted && <LimitNotice />}
-    <div className="companion-usage__card" data-exhausted={exhausted || undefined}>
-      <div className="companion-usage__heading"><strong>主动工作用量</strong>{exhausted && <Badge tone="amber">已到上限</Badge>}</div>
-      <p className="companion-usage__amount">{tokenCount.format(view.used)}{capped && ' / ' + tokenCount.format(limit)}</p>
-      <p className="companion-muted">Token · {capped ? '仅用于主动工作' : '未设置每日上限'}</p>
-      {capped && <progress aria-label="今日主动工作用量" max={limit} value={Math.min(view.used, limit)} />}
-    </div>
-  </section>;
-}
-
 function followupLabel(mode: Goal['followup'], days: number) {
   if (mode === 'once') return '只跟进一次，完成后暂停';
   if (mode === 'progress') return '仅在我更新实际进展时跟进';
@@ -452,10 +431,9 @@ function ArchiveDetails({ item }: { item: PortableMatter }) {
   </div>;
 }
 
-export function CompanionMatters({ view, onChat, query = '', onSettings, focusedId, hideUsage }: MattersProps) {
+export function CompanionMatters({ view, onChat, query = '', focusedId }: MattersProps) {
   const { goals, adopted, archives } = matterEntries(view, query);
   return <div className="companion-matters" key={view.owner}>
-    {!hideUsage && !query.trim() && <CompanionUsage view={view} onSettings={onSettings} />}
     {!!goals.length && <section className="companion-matters__group">
       <h3>长期目标</h3>
       {goals.sort((a, b) => b.updated - a.updated).map(goal => <MatterRow key={goal.id} icon="goal" title={goal.title} focused={focusedId === goal.id}

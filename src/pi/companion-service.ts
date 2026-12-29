@@ -354,7 +354,7 @@ export class CompanionService {
     const list=profiles(this.host);
     const muted=new Set(this.preparations.list(owner).filter(item=>item.state==='ready'&&
       omitted(prefs,[item.title,item.reason,item.body].join(' '))).map(item=>item.id));
-    return {owner,revision:this.policy.revision(owner),prefs,profiles:list,used:this.preparations.used(owner),
+    return {owner,revision:this.policy.revision(owner),prefs,profiles:list,...this.preparations.monthlyUsage(owner),
       preparations:this.visible(owner),goals:this.goals.list(owner,true),restoredMatters:this.data.restoredMatters(owner),
       alerts:this.events.list(owner,prefs).filter(a=>!a.target||!muted.has(a.target)),busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
       sourceChecks:this.scheduler.sourceChecks(owner),sourceStatus:this.scheduler.sourceStatus(owner),

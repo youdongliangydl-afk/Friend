@@ -5,6 +5,8 @@ import {
   type CompanionProps, type CompanionRun, type CompanionView, type ProfileOption, type SenseRule, type SourceKind,
 } from '../companion-contract';
 import { sourceObjects, watchedObjects } from '../companion-source-access';
+import { millions } from '../companion-budget';
+import { CompanionBudget } from './CompanionBudget';
 import { personalCalendarSeparator } from '../companion-calendar-scope';
 import { CompanionSensePreview } from './CompanionSensePreview';
 import { CompanionData } from './CompanionData';
@@ -25,7 +27,7 @@ export const companionSettingsSections = [
 export type CompanionSettingsSection = (typeof companionSettingsSections)[number][1];
 
 const descriptions: Record<CompanionSettingsSection, string> = {
-  主动工作: '让 Friend 在授权范围内为你准备工作和生活事项。',
+  主动工作: '设置个人助理每个自然月可用于主动工作的总量。',
   主动提醒: '决定什么值得打扰你，以及在哪里提醒。',
   应用与服务: '逐项决定 Friend 能读取哪些资料、主动关注哪些更新。',
   电脑感知: '开启后，Friend 可在你允许的应用范围内了解当前正在处理的事项。',
@@ -130,62 +132,27 @@ function Segmented<T extends string>({ label, value, choices, disabled, change }
   );
 }
 
-const workModes = [['light', '节制'], ['balanced', '均衡'], ['active', '积极']] as const;
-const workRhythms = {
-  light: '只准备值得优先处理的事项。',
-  balanced: '通常每天准备 3–5 个高价值事项，有价值才推荐。',
-  active: '更积极地关注已授权范围内的更新。',
-};
-const formatTokens = new Intl.NumberFormat('zh-CN', {maximumFractionDigits:4});
-const tokenUnit = 10_000;
+type BudgetLinks = { openScope?: (section:'应用与服务'|'主动提醒') => void };
 
 function shortcutError(view: CompanionView) {
   return view.status?.startsWith('全局快捷键') ? view.status : undefined;
 }
 
-function DailyLimit({ view, disabled, update }: PageProps) {
-  const limit = view.prefs.dailyLimit;
-  const [custom, setCustom] = useState(limit !== undefined);
-  const [draft, setDraft] = useState(limit === undefined ? '' : String(limit / tokenUnit));
-  const value = Math.round(Number(draft) * tokenUnit);
-  const valid = draft.trim() !== '' && Number.isSafeInteger(value) && value > 0;
-  return (
-    <Row title="每日资源上限" subtitle="达上限后暂停新的自主探索" icon="settings">
-      <Segmented label="每日资源上限" value={custom ? 'custom' : 'unlimited'}
-        choices={([['unlimited', '不设上限（默认）'], ['custom', '自定义']] as const)}
-        disabled={disabled} change={async (next) => {
-          if (next === 'custom' || limit === undefined || await update({ dailyLimit: undefined }, '已取消每日资源上限。'))
-            setCustom(next === 'custom');
-        }} />
-      {custom && (
-        <form className="cmp-inline-form" onSubmit={(event) => {
-          event.preventDefault();
-          if (valid) void update({ dailyLimit: value }, '每日上限已保存。');
-        }}>
-          <label className="cmp-unit">
-            <input aria-label="每日资源上限（万 tokens）" type="number" min="0.0001" step="0.0001"
-              value={draft} disabled={disabled} onChange={(event) => setDraft(event.target.value)} />
-            <span>万 tokens</span>
-          </label>
-          <button className="cmp-button" type="submit" disabled={disabled || !valid || value === limit}>保存</button>
-        </form>
-      )}
-    </Row>
-  );
-}
-
-function ProactiveWork({ view, disabled, update, ...rest }: PageProps) {
-  const { prefs, profiles, used } = view;
-  const limit = prefs.dailyLimit;
+function ProactiveWork({ view, disabled, update, openScope }: PageProps & BudgetLinks) {
+  const { prefs, profiles } = view;
   return (
     <>
-      <Group title="工作模式">
-        <Row title="推荐节奏" subtitle={workRhythms[prefs.mode]} icon="smart" accent>
-          <Segmented label="推荐节奏" value={prefs.mode} choices={workModes} disabled={disabled}
-            change={(mode) => void update({ mode })} />
-        </Row>
-      </Group>
-      <Group title="模型与资源">
+      <CompanionBudget key={prefs.monthlyLimit ?? 'none'} view={view} disabled={disabled}
+        save={monthlyLimit => void update({monthlyLimit}, monthlyLimit === undefined ? '已取消月预算上限。' : '每月总预算已保存。')} />
+      <Group title="工作范围">
+        {openScope && <>
+          <Row title="已授权资料" subtitle="管理可读取的来源及主动关注范围。" icon="workbench">
+            <button className="cmp-button" type="button" onClick={() => openScope('应用与服务')}>管理来源</button>
+          </Row>
+          <Row title="提醒与免打扰" subtitle="静默时仍会保留待确认事项。" icon="schedule">
+            <button className="cmp-button cmp-quiet" type="button" onClick={() => openScope('主动提醒')}>调整提醒</button>
+          </Row>
+        </>}
         <Row title="主动工作的模型" subtitle="用于你没有发起新请求时的自主准备" icon="context">
           <select aria-label="主动工作的模型" value={prefs.modelId} disabled={disabled}
             onChange={(event) => void update({ modelId: event.target.value })}>
@@ -195,21 +162,8 @@ function ProactiveWork({ view, disabled, update, ...rest }: PageProps) {
             {profiles.map(({id, label}) => <option key={id} value={id}>{label}</option>)}
           </select>
         </Row>
-        <DailyLimit key={limit} view={view} disabled={disabled} update={update} {...rest} />
       </Group>
-      <section className="pref-block-rows cmp-card cmp-usage" aria-label="今日已用资源">
-        <h2>今日已用</h2>
-        <p><strong>{formatTokens.format(used / tokenUnit)}</strong> 万 tokens
-          {limit !== undefined && <> / {formatTokens.format(limit / tokenUnit)} 万上限</>}</p>
-        {limit !== undefined && (
-          <progress className="cmp-progress" max={limit} value={Math.min(limit, used)} aria-label="今日资源上限使用进度" />
-        )}
-        <div className="cmp-card-foot">
-          {limit !== undefined && used >= limit && <Badge tone="blue">已达上限 · 暂停新的自主探索</Badge>}
-          <small>明确交办的工作单独处理</small>
-        </div>
-        {prefs.proactive && view.status && !shortcutError(view) && <p className="cmp-note" role="status">{view.status}</p>}
-      </section>
+      {prefs.proactive && view.status && !shortcutError(view) && <p className="cmp-note" role="status">{view.status}</p>}
     </>
   );
 }
@@ -911,48 +865,52 @@ function Desktop({ view, disabled, send, update }: PageProps) {
 }
 
 export function CompanionSettings({
-  view, run, onChat, section = '主动工作', modelRequest, searchAnchor, embedded,
-}: CompanionProps & {section?:CompanionSettingsSection; modelRequest?:string; searchAnchor?:string; embedded?:boolean}) {
-  return <SettingsContent key={view.owner + '/' + section} {...{ view, run, onChat, section, modelRequest, searchAnchor, embedded }} />;
+  view, run, onChat, section = '主动工作', modelRequest, searchAnchor, embedded, openScope,
+}: CompanionProps & BudgetLinks & {section?:CompanionSettingsSection; modelRequest?:string; searchAnchor?:string; embedded?:boolean}) {
+  return <SettingsContent key={view.owner + '/' + section} {...{ view, run, onChat, section, modelRequest, searchAnchor, embedded, openScope }} />;
 }
 
-function SettingsContent({ view, run, onChat, section, modelRequest, searchAnchor, embedded }: CompanionProps & {
+function SettingsContent({ view, run, onChat, section, modelRequest, searchAnchor, embedded, openScope }: CompanionProps & BudgetLinks & {
   section: CompanionSettingsSection; modelRequest?: string; searchAnchor?: string; embedded?: boolean;
 }) {
   const { busy, notice, send, update } = useSettingsAction(run);
   const [confirmProactive, setConfirmProactive] = useState(false);
   const props = { view, disabled: busy, send, update };
-  const { proactive, proactiveConsent } = view.prefs;
+  const { proactive } = view.prefs;
   const title = section === '外部模型' ? '外部模型数据' : section;
   return (
     <div className="companion-settings" aria-label={title} aria-busy={busy || undefined}>
       <header className="cmp-heading">
         <div>{!embedded && <h1>{title}</h1>}<p>{descriptions[section]}</p></div>
         {section === '主动工作' && (
-          <div className="cmp-row-actions">
-            <Badge tone={proactive ? 'green' : 'muted'} dot>{proactive ? '已启用' : '未启用'}</Badge>
-            <Switch label="主动服务" checked={proactive} disabled={busy} change={(enabled) => {
-              if (enabled && proactiveConsent !== 'granted') setConfirmProactive(true);
-              else void update({ proactive: enabled });
-            }} />
-          </div>
+          <Badge tone={proactive ? 'green' : 'muted'} dot>{proactive ? '已启用' : '未启用'}</Badge>
         )}
       </header>
       <Feedback notice={notice} />
+      {section === '主动工作' && <Group>
+        <Row title="允许主动工作" subtitle="在你授权的范围内留意变化，提前准备成果。" icon="smart" accent>
+          <Switch label="允许主动工作" checked={proactive} disabled={busy} change={enabled => {
+            if (enabled) setConfirmProactive(true);
+            else void update({proactive: false});
+          }} />
+        </Row>
+      </Group>}
       {section === '主动工作' && confirmProactive && !proactive && (
         <section className="cmp-callout">
-          <h2>开启主动服务</h2>
-          <p>Friend 可以在已授权范围内主动准备成果。将以均衡模式使用已配置的模型，可能产生费用。电脑感知单独开启。</p>
+          <h2>允许主动工作？</h2>
+          <p>助理会在授权范围内调用已配置的模型，可能产生费用。
+            {view.prefs.monthlyLimit === undefined ? '当前未设置月预算上限。' : '当前每月预算为 ' + millions(view.prefs.monthlyLimit) + ' 百万 Token。'}
+            发送和修改前仍需你确认。电脑感知单独开启。</p>
           <div className="cmp-form-actions">
             <button type="button" className="cmp-button" disabled={busy} onClick={() => setConfirmProactive(false)}>取消</button>
             <button type="button" className="cmp-button cmp-primary" disabled={busy} onClick={async () => {
-              if (await update({ proactive: true, proactiveConsent: 'granted', mode: 'balanced' }))
+              if (await update({ proactive: true, proactiveConsent: 'granted' }))
                 setConfirmProactive(false);
-            }}>开启均衡模式</button>
+            }}>允许</button>
           </div>
         </section>
       )}
-      {section === '主动工作' && <ProactiveWork {...props} />}
+      {section === '主动工作' && <ProactiveWork {...props} openScope={openScope} />}
       {section === '主动提醒' && <Reminders {...props} />}
       {section === '应用与服务' && <Sources {...props} />}
       {section === '电脑感知' && (

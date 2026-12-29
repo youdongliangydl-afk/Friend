@@ -17,7 +17,7 @@ const firstOwner = 'personal-owner';
 
 function fixture(overrides: Partial<CompanionWindowOptions> = {}) {
   const prefs: CompanionPrefs = {
-    welcome: 'complete', name: '', role: '', focus: [], exclude: [], proactive: true, mode: 'balanced', modelId: '',
+    welcome: 'complete', name: '', role: '', focus: [], exclude: [], proactive: true, modelId: '',
     important: true, urgent: true, sensing: true, suspended: false, autoContext: true,
     apps: [{ bundle: 'test.notes', name: '示例应用', level: 'content', vision: true }],
     grants: Object.fromEntries(sources.map(kind => [kind, { enabled: false, scope: '', updatedAt: 0 }])) as CompanionPrefs['grants'],

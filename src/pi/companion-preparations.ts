@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { sources, type CompanionPrefs, type Preparation, type SourceKind } from './companion-contract';
+import { budgetResetAt, remainingTokens } from './companion-budget';
+import { sources, type Preparation, type SourceKind } from './companion-contract';
 
 const minute = 60_000;
 const retention = 7 * 24 * 60 * minute;
@@ -15,10 +16,8 @@ export type PreparationClaim = PreparationBinding & {
   kind: SourceKind;
   key: string;
   fingerprint: string;
-  mode: CompanionPrefs['mode'];
-  modeLimit: number;
   estimate: number;
-  dailyLimit?: number;
+  monthlyLimit?: number;
   validUntil?: number;
   goalId?: string;
 };
@@ -166,9 +165,8 @@ export class Preparations {
     if (!owner || !uuid.test(input.id) || !uuid.test(input.sessionId) ||
       (input.goalId !== undefined && !uuid.test(input.goalId)) || !sources.includes(input.kind) ||
       !input.key || !input.fingerprint || !input.grant || !input.trigger ||
-      !['light', 'balanced', 'active'].includes(input.mode) ||
-      !isAmount(input.modeLimit) || !isAmount(input.estimate) || input.estimate === 0 ||
-      (input.dailyLimit !== undefined && !isAmount(input.dailyLimit)) ||
+      !isAmount(input.estimate) || input.estimate === 0 ||
+      (input.monthlyLimit !== undefined && !isAmount(input.monthlyLimit)) ||
       (input.validUntil !== undefined && !Number.isSafeInteger(input.validUntil))) {
       return undefined;
     }
@@ -204,14 +202,10 @@ export class Preparations {
       if (!prior && !current && this.matterKnown(id)) return undefined;
 
       const day = localDay(now);
-      // Unknown provider usage still occupies the reservation for its original local day.
-      const { tokens, slots } = this.db.prepare(`
-        SELECT COALESCE(SUM(CASE WHEN state='settled' THEN used ELSE MAX(estimate, used) END), 0) AS tokens,
-          COUNT(CASE WHEN mode=? AND is_goal=0 THEN 1 END) AS slots
-        FROM pi_companion_preparation_attempts WHERE owner=? AND day=?
-      `).get(input.mode, owner, day) as { tokens: number; slots: number };
-      if ((input.dailyLimit !== undefined && tokens + input.estimate > input.dailyLimit) ||
-        (!input.goalId && slots >= input.modeLimit)) return undefined;
+      // Check and reserve in the same write transaction. Confirmed goal rounds
+      // have their own usage receipts and do not compete with exploration.
+      if (!input.goalId && input.monthlyLimit !== undefined &&
+        input.estimate > remainingTokens(input.monthlyLimit, this.monthlyUsage(owner, now))) return undefined;
 
       const { sessionId } = input;
       const token = randomUUID();
@@ -232,7 +226,7 @@ export class Preparations {
            is_goal, estimate, state)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'running')
       `).run(sessionId, owner, id, token, attempt, bindingSignature(input), Math.min(now + leaseDuration, validUntil),
-        validUntil, day, input.mode, Number(!!input.goalId), input.estimate);
+        validUntil, day, 'auto', Number(!!input.goalId), input.estimate);
       return { owner, id, sessionId, token, attempt };
     });
   }
@@ -285,10 +279,22 @@ export class Preparations {
     `).run(used, lease.sessionId, lease.owner, lease.id, lease.token, lease.attempt);
   }
 
+  monthlyUsage(owner: string, now = this.now()) {
+    // Reuse the indexed YYYYMMDD stored at claim time. Late receipts stay with
+    // the original month. Unverified or in-flight requests reserve only the
+    // difference from any measured partial charge, so it is not counted twice.
+    const resetAt = budgetResetAt(now);
+    const first = Math.floor(localDay(now) / 100) * 100 + 1;
+    const totals = this.db.prepare(`
+      SELECT COALESCE(SUM(used), 0) AS used,
+        COALESCE(SUM(CASE WHEN state='settled' THEN 0 ELSE MAX(estimate - used, 0) END), 0) AS reserved
+      FROM pi_companion_preparation_attempts WHERE owner=? AND day>=? AND day<? AND is_goal=0
+    `).get(owner, first, localDay(resetAt)) as { used: number; reserved: number };
+    return { used: totals.used, reserved: totals.reserved, resetAt };
+  }
+
   used(owner: string): number {
-    return (this.db.prepare(`
-      SELECT COALESCE(SUM(used), 0) AS used FROM pi_companion_preparation_attempts WHERE owner=? AND day=?
-    `).get(owner, localDay(this.now())) as { used: number }).used;
+    return this.monthlyUsage(owner).used;
   }
 
   finish(lease: PreparationLease, outcome: Finish): Preparation | undefined {
