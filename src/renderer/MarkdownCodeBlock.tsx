@@ -104,7 +104,16 @@ export function MarkdownCodeBlock({
       const label = '定位原文件第 ' + line + ' 行';
       return <span key={index} className="pi-snippet-row" data-current={origin && focus === line || undefined}>
         {locate ? <button type="button" className="pi-snippet-gutter" data-line={line}
-          title={label} aria-label={label} onClick={() => locate(line)} />
+          title={label} aria-label={label} tabIndex={line === focus ? 0 : -1}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+            const next = line + (event.key === 'ArrowDown' ? 1 : -1);
+            const button = viewport.current?.querySelector<HTMLButtonElement>(`button[data-line="${next}"]`);
+            if (!button) return;
+            event.preventDefault();
+            button.focus();
+          }}
+          onClick={() => locate(line)} />
           : <span aria-hidden="true" className="pi-snippet-gutter" data-line={line} />}
         {renderTokens(row)}
       </span>;

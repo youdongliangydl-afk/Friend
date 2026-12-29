@@ -18,6 +18,18 @@ export const BrowserLinkContext = createContext<
   ((sessionId: string, url: string) => Promise<void>) | undefined
 >(undefined);
 
+// A large source normally renders in one text node. Split only the requested
+// line out of it so navigation does not need thousands of additional nodes.
+function largeSource(text: string, line?: number) {
+  if (!line || line < 1 || !Number.isSafeInteger(line)) return text;
+  const breaks = /\r\n?|\n/g;
+  for (let i = 1; i < line; i++) if (!breaks.exec(text)) return text;
+  const start = breaks.lastIndex;
+  if (start === text.length) return text;
+  const end = breaks.exec(text) ? breaks.lastIndex : text.length;
+  return <>{text.slice(0, start)}<span className="pi-code-line" data-n={line}>{text.slice(start, end)}</span>{text.slice(end)}</>;
+}
+
 // The caller supplies exactly one frozen version. Copy never reopens a newer disk file.
 export function FilePreview({
   sessionId,
@@ -186,7 +198,7 @@ export function FilePreview({
                   {line}
                 </span>
               ))
-            : text || '文件为空'}
+            : text ? largeSource(text, issueLine) : '文件为空'}
         </pre>
       )}
     </>
