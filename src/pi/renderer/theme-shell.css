@@ -1,0 +1,112 @@
+/* Art is a non-interactive layer under the rail controls. It scales with the
+   rail, independently of the scroll position of the session list. */
+:root {
+  --pi-focus: #4e91f0;
+  --appearance-message-size: 16px;
+  --appearance-message-leading: 1.7;
+}
+:root[data-appearance-style='air'], .palette-choice[data-style-choice='air'] {
+  --rail-art: url('./themes/air.svg');
+  --rail-sky: #f9fcff;
+  --rail-base: #eaf3ff;
+}
+:root[data-appearance-style='pine'], .palette-choice[data-style-choice='pine'] {
+  --rail-art: url('./themes/pine.svg');
+  --rail-sky: #f6f8ed;
+  --rail-base: #deecdf;
+}
+:root[data-appearance-style='iris'], .palette-choice[data-style-choice='iris'] {
+  --rail-art: url('./themes/iris.svg');
+  --rail-sky: #f8faff;
+  --rail-base: #e8e9ff;
+}
+:root[data-appearance-style='night'], .palette-choice[data-style-choice='night'] {
+  --rail-art: url('./themes/night.svg');
+  --rail-sky: #132640;
+  --rail-base: #0b192e;
+}
+:root[data-appearance-style]:not([data-wallpaper]) .pi-app > .pi-sidebar,
+.featured-themes .palette-sample-rail {
+  position: relative;
+  isolation: isolate;
+  background-image: linear-gradient(169deg, var(--rail-sky),
+    color-mix(in srgb, var(--rail-sky) 59%, var(--rail-base)) 38%, var(--rail-base));
+}
+:root[data-appearance-style]:not([data-wallpaper]) .pi-app > .pi-sidebar::before,
+.featured-themes .palette-sample-rail::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 100%;
+  max-height: 54vh;
+  pointer-events: none;
+  z-index: -1;
+  opacity: .8;
+  background: var(--rail-art, none) center bottom / contain no-repeat;
+}
+:root[data-appearance-style='iris'] .pi-app > .pi-sidebar::before,
+.palette-choice[data-style-choice='iris'] .palette-sample-rail::before {
+  filter: hue-rotate(-22deg) saturate(.76);
+}
+:root[data-appearance-style]:not([data-wallpaper]) .pi-app[data-workspace-mode='work'] > .pi-sidebar::before {
+  opacity: .52;
+}
+
+/* Only message text follows the reading settings. Keep controls, code,
+   progress and issue cards at their own UI sizes. */
+:root[data-appearance-size] .pi-app[data-workspace-mode] .pi-message-column
+  :is(.pi-message-user, .pi-message-assistant) > .pi-message-body {
+  font-size: var(--appearance-message-size);
+  line-height: var(--appearance-message-leading);
+}
+:root[data-appearance-size] .pi-app .pi-message-assistant > .pi-message-body .markdown {
+  font: inherit;
+}
+:root[data-appearance-size] .pi-app .pi-message-assistant > .pi-message-body .markdown p:not(:last-child) {
+  margin-bottom: .55em;
+}
+:root[data-appearance-size] .pi-app .pi-message-assistant > .pi-message-body .markdown :is(h1,h2,h3,h4) {
+  font-weight: 600;
+  line-height: 1.55;
+}
+:root[data-appearance-size] .pi-app .pi-message-assistant > .pi-message-body .markdown h2 {
+  font-size: 1.22em;
+}
+:root[data-appearance-style] .pi-app[data-workspace-mode] .pi-message-column
+  .pi-message-user:not(.is-editing, .is-error) > .pi-message-body {
+  background-color: var(--pi-bubble);
+  color: var(--pi-onBubble);
+}
+:root[data-appearance-style] .pi-app[data-workspace-mode] .pi-composer:not(.is-dragging) {
+  border-color: color-mix(in srgb, var(--pi-line) 90%, var(--pi-muted));
+  box-shadow: 0 3px 10px #19375c09, 0 1px 2px #19375c05;
+  background-color: var(--pi-card);
+}
+:root[data-appearance-style] .pi-app[data-workspace-mode] .pi-composer:not(.is-dragging):focus-within {
+  border-color: color-mix(in srgb, var(--pi-focus) 82%, var(--pi-paper));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pi-focus) 12%, transparent), 0 4px 16px #235bb912;
+}
+:root[data-appearance-style] .pi-app .pi-composer .pi-send-button:not(.is-stop),
+:root[data-appearance-style] .pi-primary:not(:disabled) {
+  background-color: var(--pi-action);
+  color: var(--pi-onAction);
+}
+:root[data-appearance-style] .pi-app .pi-composer .pi-send-button:not(.is-stop):hover:not(:disabled),
+:root[data-appearance-style] .pi-primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--pi-action) 94%, var(--pi-ink));
+}
+:root[data-appearance-style] :is(button, a, summary, input, select, textarea, [tabindex], [contenteditable]):focus-visible {
+  outline: 2px solid var(--pi-focus);
+  outline-offset: 2px;
+}
+/* The editor already has a focus ring on its container. */
+:root[data-appearance-style] .pi-composer :is(textarea, [contenteditable]):focus-visible {
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root *, :root *::before, :root *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
