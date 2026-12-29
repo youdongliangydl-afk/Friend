@@ -172,6 +172,7 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     if (state === boot.state) return;
     try {
       localStorage.setItem(organizationKey, JSON.stringify(state));
+      window.dispatchEvent(new Event('friend:project-names'));
       setNotice((current) => (current === SAVE_ERROR ? undefined : current));
     } catch {
       setNotice(SAVE_ERROR);

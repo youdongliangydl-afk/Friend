@@ -692,7 +692,9 @@ async function act(
         projects.add(path);
       } else if (path && !projects.has(path) && !host.catalog.list().some((s) => s.workspace === path))
         throw Error('请在系统窗口中选择工作区');
-      else if (!path && workspace && isAbsolute(workspace)) path = workspace;
+      // Explicit Work creation without an active project means an isolated
+      // temporary chat. The process startup folder only seeds legacy callers.
+      else if (!path && !a.fromWork && workspace && isAbsolute(workspace)) path = workspace;
       const project = path ? projectAllowed(path) : undefined;
       const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId, project);
       if (agent) settings.model(agent.profileId);

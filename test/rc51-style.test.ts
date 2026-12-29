@@ -155,7 +155,7 @@ if (executablePath) {
     const layout = async (state: 'home' | 'chat' | 'file', collapsed = false) => {
       const home = state === 'home';
       const dock = state === 'file';
-      const nav = collapsed ? renderToStaticMarkup(modeSwitch) + tool('sidebar') + tool('search') : '';
+      const nav = collapsed ? tool('sidebar') + tool('search') : '';
       const body = home ? '<div class="pi-start-welcome">' + renderToStaticMarkup(h(FriendMark)) +
         '<h1>今天想完成什么？</h1></div>' : messages;
       await page.setContent(`<!doctype html><html lang="zh" data-appearance-size="14" data-appearance-accent="neutral">
@@ -208,7 +208,9 @@ if (executablePath) {
     assert.equal(await page.locator('.pi-composer textarea').first().inputValue(), '下午的行程也保留。');
     await page.setViewportSize({ width: 930, height: 552 });
     await capture('drawer');
-    assert.equal((await page.locator('.pi-right-panel').boundingBox())?.y, 48);
+    const header = await page.locator('.pi-titlebar').boundingBox();
+    assert.equal(header?.height, 61);
+    assert.equal((await page.locator('.pi-right-panel').boundingBox())?.y, header!.y + header!.height);
     await page.evaluate(() => {
       const root = document.documentElement;
       root.dataset.wallpaper = 'true';

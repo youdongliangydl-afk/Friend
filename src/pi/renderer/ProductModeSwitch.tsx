@@ -4,9 +4,8 @@ import './product-workspace-mode.css';
 const order: ProductMode[] = ['personal', 'work'];
 
 /**
- * The single shell-level mode entry. Exactly one instance is mounted: in the
- * sidebar's top-left row while the sidebar is visible, in the title bar while it
- * is collapsed. It stays separate from the per-session execution mode picker.
+ * The app-wide segmented switch is independent of the session execution mode.
+ * When the rail is hidden its controls remain available in the session menu.
  */
 export function ProductModeSwitch({
   mode,

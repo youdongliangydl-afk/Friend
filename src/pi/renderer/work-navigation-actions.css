@@ -33,7 +33,7 @@
     background: var(--pi-card, var(--pi-paper));
     font-size: 14px;
     font-weight: 540;
-    .ui-icon { width: 18px; height: 18px }
+    .ui-icon { width: 18px; height: 18px; border: 0; padding: 0 }
     kbd { font: inherit; font-size: 12px; letter-spacing: .15em; white-space: nowrap }
   }
   .pi-nav-button:is(:hover,:focus-visible,[aria-expanded=true]) {

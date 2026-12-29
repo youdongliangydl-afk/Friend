@@ -43,32 +43,6 @@
   --pia-wash: var(--pa-send);
   position:relative;
 }
-.pi-product-mode-option > .ui-icon { display:none; }
-.pi-personal-sidebar .pi-product-mode-option > .ui-icon { display:block; }
-.pi-personal-sidebar .pi-sidebar-top { justify-content:flex-end; gap:0; }
-.pa-brand { display:flex; align-items:center; gap:9px; font-size:21px; font-weight:650; letter-spacing:-.8px; padding:10px 20px 28px; }
-.pi-personal-sidebar .pi-sidebar-mode { padding:0 14px 28px; }
-.pi-personal-sidebar .pi-product-mode { display:grid; grid-template-columns:minmax(0, 1fr); padding:4px; border:0; border-radius:14px; }
-.pi-app .pi-personal-sidebar .pi-sidebar-mode .pi-product-mode > button.pi-product-mode-option {
-  display:flex; align-items:center; min-height:39px; padding:7px 9px; border-radius:10px; font-size:13px; gap:7px;
-}
-.pi-mode-decision-number, .pi-personal-sidebar .pi-mode-decision-label { display:none; }
-.pi-personal-sidebar .pi-mode-decision-number { display:inline; }
-.pi-personal-sidebar .pi-product-mode-count { margin-left:auto; font-size:11px; min-width:17px; }
-@media (max-width:1000px) {
-  .pi-personal-sidebar .pi-product-mode-option:has(.pi-product-mode-count) .ui-icon { display:none; }
-}
-.pi-personal-sidebar .pi-product-mode-option[aria-pressed=true] { background:var(--pa-card); }
-.pi-personal-sidebar .pi-sidebar-main { padding:0 14px; flex:1; }
-.pa-workspace-label { margin:6px 12px 10px; color:var(--pi-secondary); font-size:12px; }
-.pi-personal-sidebar .pi-personal-entry.pi-nav-button {
-  display:flex; align-items:center; gap:11px; border-radius:10px; padding:10px 12px; margin:3px 0; color:var(--pi-secondary);
-}
-.pi-personal-sidebar .pi-personal-entry.pi-nav-button .ui-icon { color:inherit; }
-.pi-personal-sidebar .pi-personal-entry.pi-nav-button[aria-current=true] { background:var(--pa-light); color:var(--pa-accent); font-weight:600; }
-.pi-personal-sidebar .pi-sidebar-foot { border:0; padding:10px 14px 18px; }
-.pi-personal-sidebar .pi-sidebar-settings { gap:10px; justify-content:flex-start; width:100%; padding-left:11px; height:36px; font-size:13px; }
-
 .pi-app.pi-assistant-page .pi-titlebar .pi-title-project {
   position:static; transform:none; margin:0; color:var(--pi-ink); flex:0 1 auto; min-width:0;
 }
@@ -113,11 +87,7 @@
   .pi-assistant-page .pi-toolbar .pi-chat-tabs button { padding:0 5px; }
   .pi-app.pi-sidebar-hidden.pi-assistant-page .pi-content:has(.pa-wide) .pi-title-project { display:none; }
 }
-@media (max-width:720px) {
-  .pi-personal-sidebar .pi-sidebar-mode, .pi-personal-sidebar .pi-sidebar-main { padding-inline:6px; }
-  .pi-app .pi-personal-sidebar .pi-sidebar-mode .pi-product-mode > button.pi-product-mode-option { font-size:12px; gap:4px; padding-inline:5px; }
-  .pa-brand { padding:8px 12px 16px; }
-}
+
 
 /* The composer stays available even when a matter needs attention. */
 .pi-assistant-page .pi-manager-chat .pi-message-column { padding-inline:clamp(18px,4.8%,42px); }
