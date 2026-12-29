@@ -11,25 +11,54 @@ export function questionMode(settings: Settings['desktop']): QuestionMode {
   return settings?.questionMode === 'auto' ? 'auto' : 'ask';
 }
 
-// The tool's flag is necessary but cannot on its own turn a request for
-// permission, facts or a commitment into a reversible presentation preference.
-const presentation = /排序|顺序|怎么排|如何排|按什么排|排版|排列|格式|样式|风格|体裁|语气|配色|颜色|字号|字体|版式|布局|分组|展示方式|如何展示|呈现|详略|篇幅|措辞|\b(?:format|style|layout|tone|colou?r|font|sort|order|grouping|presentation|wording|length)\b/iu;
-const requiresOwner = [
-  /权限|授权|同意|批准|审批|允许|确认|拍板|决定|必须|缺少|缺失|缺了|尚缺|未知|补齐|补充|事实|真实|实际|准确|原本|是否为|是什么/u,
-  /口令|令牌|密码|密钥|验证码|隐私|敏感|账号|账户|身份证|合同|金额|价格|付款|支付|转账|购买|下单|签署/u,
-  /提交|上传|外发|发送|发出|发给|转发|投递|收件|邮件|发布|公开|共享|分享|邀请|通知|预约|日程|取消|https?:\/\//iu,
-  /删除|移除|清空|覆盖|替换|修改|变更|保存|写入|执行|运行|部署|安装|同步|不可逆|风险/u,
-  /\b(?:permission|authori[sz]\w*|allow|approv\w*|consent|confirm\w*|decide|must|missing|unknown|fact|password|secret|token|private|sensitive)\b/iu,
-  /\b(?:pay\w*|buy|purchase|sign|submit|upload|send|forward|recipient|e?mail|publish|share|invite|schedule|cancel|delete|remove|overwrite|replace|modify|save|write|execute|run|deploy|install|irreversible)\b/iu,
+// A model flag is not evidence of safety. Both the complete question and
+// every option must describe the same bounded presentation choice. Unknown
+// wording, combined actions and opaque option labels always remain manual.
+const displayChoices = [
+  {
+    prompt: /^(?:(?:文档|文件|输出|展示|显示|导出|交付)?格式|(?:file |document |report |output |display )?format)$/u,
+    option: /^(?:pdf|docx?|word|xlsx?|excel|pptx?|csv|tsv|json|html|markdown|md|txt|纯文本|plain text|png|jpe?g|webp|列表|表格|清单|table|list)$/u,
+  },
+  {
+    prompt: /^(?:(?:按)?(?:哪种|哪个|什么)?顺序(?:展示|显示|排|排列|排序|呈现)?|(?:展示|显示|排列|排序|分组)(?:方式|顺序)?|(?:怎么|如何)(?:排序|排列|排|分组)|(?:sort |display |grouping )?order|sorting|grouping)$/u,
+    option: /^(?:按(?:时间|日期|姓名|名字|名称|标题|环节|部门|负责人|项目|类别|优先级|字母|编号)(?:排序|分组|升序|降序)?|升序|降序|时间顺序|字母顺序|(?:by )?(?:time|date|name|title|owner|priority|category|department|project)|ascending|descending|alphabetical|chronological)$/u,
+  },
+  {
+    prompt: /^(?:排版|布局|版式|列数|对齐方式|layout|alignment|columns)$/u,
+    option: /^(?:(?:单|一|双|两|二|三|[123])(?:列|栏)|横版|竖版|横向|纵向|左对齐|右对齐|居中|(?:single|one|two|three|[123])[- ]columns?|portrait|landscape|left|right|cent(?:er|re))$/u,
+  },
+  {
+    prompt: /^(?:语气|语调|文风|tone)$/u,
+    option: /^(?:正式|自然|友好|轻松|简洁|专业|中性|formal|casual|neutral|friendly|professional|concise)$/u,
+  },
 ];
 
+function displayPrompt(title: string) {
+  // Consume only optional question framing. Never discard arbitrary prefixes,
+  // suffixes, parentheticals or text following punctuation.
+  const text = title.replace(/[?.。]$/u, '').trim();
+  if (/[a-z]/u.test(text)) {
+    return text
+      .replace(/^(?:please )?(?:choose|select|which|what) (?:a |the )?/u, '')
+      .replace(/ (?:do you prefer|would you prefer|should (?:i|we) use)$/u, '');
+  }
+  return text
+    .replace(/^请/u, '')
+    .replace(/^(?:选择|选|采用|使用|用)?(?:哪种|哪个|什么)?/u, '')
+    .replace(/^(?:本页|这份|这张|本文)?(?:报告|报表|文档|文件|表格|列表|清单|流程表|日程表|议程|结果)?(?:的)?/u, '')
+    .replace(/^(?:选择|选|采用|使用|用)?(?:哪种|哪个|什么)?/u, '')
+    .replace(/(?:选择|选|采用|使用|用)(?:哪种|哪个|什么)$/u, '');
+}
+
 export function safeRecommendation(title: string, options?: string[], recommendation?: string): recommendation is string {
-  if (!recommendation?.trim() || !options || options.length < 2 || options.length > 6 ||
-      !options.includes(recommendation) || options.some(option => !option.trim()) ||
-      new Set(options.map(option => option.trim().normalize('NFKC'))).size !== options.length) return false;
-  const text = [title, ...options].join(' ').normalize('NFKC').replace(/\p{Cf}/gu, '');
-  const compact = text.replace(/\s+/gu, '');
-  return presentation.test(title) && !requiresOwner.some(pattern => pattern.test(text) || pattern.test(compact));
+  if (!recommendation?.trim() || !Array.isArray(options) || options.length < 2 || options.length > 6 ||
+      !options.includes(recommendation) || typeof title !== 'string' || title.length > 500 ||
+      [title, ...options].some(value => typeof value !== 'string' || /[\p{C}\p{Zl}\p{Zp}]/u.test(value))) return false;
+  const normalize = (value: string) => value.normalize('NFKC').trim().toLowerCase();
+  const question = displayPrompt(normalize(title));
+  const choices = options.map(normalize);
+  return new Set(choices).size === choices.length &&
+    displayChoices.some(({ prompt, option }) => prompt.test(question) && choices.every(value => option.test(value)));
 }
 
 export function questionPolicy(request: Pending, mode: QuestionMode, eligible: boolean, waitSeconds = defaultQuestionWaitSeconds) {

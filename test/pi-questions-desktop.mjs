@@ -9,7 +9,7 @@ const out = resolve(process.env.FRIEND_PI_TEST_OUTPUT ?? 'output/playwright', 'q
 mkdirSync(out, { recursive: true });
 const { sourceSha256 } = JSON.parse(readFileSync(join(dir, 'build-info.json')));
 const result = { sourceSha256, passed: false, errors: [], checks: [], screens: [], answers: {} };
-const choices = ['中文简报', '英文报告'];
+const choices = ['PDF', 'DOCX'];
 const server = await fixture((body) => {
   const key = lastUser(body).match(/^Q_(\w+)$/)?.[1];
   if (key === 'RECOVER') return '已恢复执行。';
@@ -118,7 +118,7 @@ try {
   );
   await shot('02-auto-countdown');
   await done('AUTO', true);
-  await page.locator('.pi-auto-answer').filter({ hasText: '系统已代选 A · 中文简报' }).waitFor();
+  await page.locator('.pi-auto-answer').filter({ hasText: '系统已代选 A · PDF' }).waitFor();
   const early = await send('EARLY');
   assert.equal(early.questionPolicy, 'auto');
   await button(choices[1]).click();
