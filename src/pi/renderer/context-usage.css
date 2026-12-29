@@ -1,4 +1,6 @@
 button.cu-ring {
+  position: relative;
+  overflow: visible;
   flex: none;
   display: inline-grid;
   place-items: center;
@@ -9,7 +11,20 @@ button.cu-ring {
   color: var(--pi-secondary);
 }
 .cu-ring > * { grid-area: 1 / 1; }
+.cu-ring .cu-aurora {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 48px;
+  max-width: none;
+  pointer-events: none;
+}
+.cu-ring .cu-aurora[data-painted] + svg { opacity: 0; }
 .cu-ring .cu-value {
+  position: relative;
+  pointer-events: none;
   color: var(--pi-ink);
   font-family: "Helvetica Neue", Arial, sans-serif;
   font-variant-numeric: tabular-nums;
@@ -108,6 +123,12 @@ button.cu-ring:focus-visible,
   overflow-wrap: anywhere;
 }
 .cu-dialog .cu-cache { margin-top: 12px; }
+.cu-dialog .cu-available {
+  margin: 3px 0 0;
+  color: var(--pi-secondary);
+  font-size: .9em;
+  font-variant-numeric: tabular-nums;
+}
 
 .pmp-panel .cu-dialog.cu-inline {
   position: static;

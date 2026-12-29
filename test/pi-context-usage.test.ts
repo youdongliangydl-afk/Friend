@@ -353,3 +353,20 @@ test('compact trigger is keyboard accessible and keeps a missing reading distinc
   assert.match(measured, /stroke-dasharray="25 100"/);
   assert.match(measured, /aria-haspopup="dialog"/);
 });
+
+
+test('direct ring details include measured remaining space without changing the six local share denominators', () => {
+  for (const [tokens, label] of [
+    [10240, '还剩 92% 可用 · 117,760 Token'],
+    [0, '还剩 100% 可用 · 128,000 Token'],
+    [128000, '还剩 0% 可用 · 0 Token'],
+    [128001, '还剩 0% 可用 · 0 Token'],
+    [127999, '还剩 &lt;1% 可用 · 1 Token'],
+  ] as const) {
+    const html = renderToStaticMarkup(createElement(ContextDetails, { usage: { window: { tokens, limit: 128000 } } }));
+    assert.ok(html.includes(label));
+  }
+  const html = renderToStaticMarkup(createElement(ContextDetails, { usage: undefined }));
+  assert.match(html, /可用空间未知/);
+  assert.doesNotMatch(html, /还剩|NaN|Infinity|[0-9]%/);
+});

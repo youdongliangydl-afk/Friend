@@ -62,6 +62,11 @@ export function ContextDetails({ usage, fullWindow = false }: { usage: Usage; fu
             strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </button>}
+      {!fullWindow && <p className="cu-available">
+        {window && remaining !== undefined
+          ? '还剩 ' + percent(remaining / window.limit) + ' 可用 · ' + tokens(remaining) + ' Token'
+          : '可用空间未知'}
+      </p>}
       <div className="cu-track" aria-hidden="true">
         {fraction !== undefined && (
           <div className="cu-fill" style={{ width: fraction * 100 + '%' }}>
