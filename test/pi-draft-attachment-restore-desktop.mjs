@@ -111,7 +111,7 @@ async function removeInvalid(file) {
 
 try {
   server = await fixture(() => '草稿附件已收到。');
-  client = await isolatedApp(server, executable);
+  client = await isolatedApp(server, executable, { hidden: true });
   const external = join(client.root, 'external');
   mkdirSync(external);
 

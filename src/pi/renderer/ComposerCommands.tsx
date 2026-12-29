@@ -196,7 +196,14 @@ export function ComposerCommands({
       onMouseDown={event => event.preventDefault()}
       onClick={() => onSelect(command)}
     >
-      <Icon name={command.icon} size={!slash && command.group === '添加文件' ? 20 : 16} />
+      {command.group === '添加文件' && command.key !== 'project' ? (
+        <svg width={slash ? 16 : 20} height={slash ? 16 : 20} viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {command.key === 'file' ?
+            <path d="m20 11-8.5 8.5a6 6 0 0 1-8.5-8.5l8.5-8.5a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.8-2.8l8-8" /> :
+            <path d="M10 13.5a4.5 4.5 0 0 0 6.4 0l4-4a4.5 4.5 0 0 0-6.4-6.4l-2.2 2.2M14 10.5a4.5 4.5 0 0 0-6.4 0l-4 4A4.5 4.5 0 0 0 10 21l2.2-2.2" />}
+        </svg>
+      ) : <Icon name={command.icon} size={!slash && command.group === '添加文件' ? 20 : 16} />}
       <span>
         {command.label}
         {slash && (command.description || (command.group !== '技能' && help[command.key])) && (

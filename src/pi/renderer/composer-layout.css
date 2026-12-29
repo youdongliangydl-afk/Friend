@@ -43,7 +43,7 @@
       &:enabled:hover { filter: brightness(.94); }
     }
     .pi-stop-button > span { background: currentColor; }
-    .pi-send-button:disabled { opacity: .74; }
+    .pi-send-button:disabled { opacity: 1; }
     .pi-model-button {
       font-weight: 500;
       font-size: 13.5px;
@@ -144,3 +144,8 @@
   border-top: 1px solid var(--pi-line);
 }
 .pi-composer .pi-command-menu .work-usage > button { width: auto; min-width: 0; }
+
+/* The progress control already presents this state. Keep quota and error notices. */
+.pi-compose-wrap:has(> .work-progress-dock) > .pi-composer-footer:has(> .pi-session-status:is(.running,.starting):only-child) {
+  display: none;
+}
