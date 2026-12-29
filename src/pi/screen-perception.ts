@@ -8,11 +8,17 @@ export interface PerceptionModel {
   label: string;
   valid: () => boolean;
   images: boolean;
+  /** Optional upper bound supplied by the Host, in window-relative points. */
+  region?: PerceptionTarget['region'];
 }
 
 type Fields = Record<string, unknown>;
 type Size = { width: number; height: number };
-type Target = { pid: number; window: string; bundleId: string; bounds?: Size; app?: string };
+type Target = { pid: number; window: string; bundleId: string; bounds?: Size; app?: string; title?: string };
+type Anchor = {
+  modelId: string; expires: number; target: Target;
+  request?: string; scope?: PerceptionTarget['scope']; region?: PerceptionTarget['region'];
+};
 type NativeAction = 'status' | 'freefallTarget' | 'inspect' | 'screenshot';
 interface ReadOptions {
   owner: string;
@@ -50,6 +56,7 @@ type Turn = {
   sensitive: boolean;
   reading?: boolean;
   target?: Target;
+  anchor?: Anchor;
   asked?: boolean;
   pending?: Pending;
   tickets: Map<string, ReadOptions>;
@@ -68,8 +75,8 @@ export function isPerceptionIntent(input: string) {
   const order = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, '');
   if (/不要|不许|不用|不必|禁止|请勿|停止|取消|暂停|别(?:再|帮|看|读|截|去)|没让|并非|假如|假设|如果|比如|例如|引用|转述|复述|有人说|[他她]说|这句话|怎么(?:用|让|开|关)|如何|能不能|能否|设置|教程|发送|付款|提交|删除|写入|追加|填写|输入|键入|点击|点按|点一下|按下|点(?=\d)|拖动|打开|启动|滚动|切换|操作电脑|控制电脑|\b(?:if|never|don't|do not|example|quote|open|click|press|drag|type|append|write|send|scroll)\b/iu.test(order))
     return false;
-  const surface = /屏幕|画面|当前窗口|前台|这个窗口|屏上|桌面|截图|截取|\b(?:screen|window|screenshot|display)\b/iu;
-  const read = /查看|看看|看一下|看一眼|读出|读一下|读取|识别|核对|检查|观察|截取|截图|\b(?:read|inspect|check|look at|screenshot)\b/iu;
+  const surface = /屏幕|画面|当前窗口|前台|这个窗口|屏上|桌面|截图|截取|跨窗|两个窗口|\b(?:screen|window|screenshot|display)\b/iu;
+  const read = /查看|看看|看一下|看一眼|对比|比较|读出|读一下|读取|识别|核对|检查|观察|截取|截图|\b(?:read|inspect|check|look at|screenshot)\b/iu;
   return surface.test(order) && (read.test(order) || /什么|哪[个里]|多少|[吗呢]|\bwhat\b/iu.test(order)) ||
     read.test(order) && /这[份张个页]|当前|眼前|窗口|应用|[里中]的|页[眉脚]|图[中上]|文档[中里]/u.test(order);
 }
@@ -91,6 +98,11 @@ function sameWindow(reply: Fields, target: Target) {
 
 function regionOnly(text: string) {
   return /(?:仅|只)(?:需|可以|能|允许|要)?(?:看|读|截|检查|核对|识别).{0,30}(?:局部|一[块部分行]|区域|页[脚眉]|[上下左右底顶](?:方|面|半|角|部))|(?:不要|别)(?:看|截)(?:全屏|整窗)/u.test(text);
+}
+
+function inside(allowed: PerceptionTarget['region'], region: PerceptionTarget['region']) {
+  return !allowed || (!!region && region.x >= allowed.x && region.y >= allowed.y &&
+    region.x + region.width <= allowed.x + allowed.width && region.y + region.height <= allowed.y + allowed.height);
 }
 
 function checkedCapture(args: Fields, target: Target, direct: boolean, text: string) {
@@ -140,8 +152,36 @@ function scopeLabel(scope: FreefallActivity['perception'], box?: PerceptionTarge
 export class ScreenPerception {
   private readonly turns = new Map<string, Turn>();
   private readonly closed = new Set<string>();
+  private readonly anchors = new Map<string, Anchor>();
 
   constructor(private readonly now: () => number = Date.now, private readonly changed?: (owner: string) => void) {}
+
+  // Keep only a short-lived identity and geometry for a read-again utterance.
+  // No frame, OCR, control values or one-time permission survive the turn.
+  followup(owner: string, request: string, text: string, route: string) {
+    const anchor = this.anchors.get(owner);
+    if (!anchor) return;
+    const words = text.replace(/^【语音转写】/u, '').trim();
+    if (!request || this.closed.has(request) || anchor.modelId !== route || anchor.expires <= this.now() ||
+        !/^(?:那|那么)?(?:这次|现在|这回|刚才那[一块处页]+|同一(?:处|页|位置)|再看(?:看|一次|一下)|重新核对)(?:呢|怎么样|有变化吗|变了吗)?[？?。！!]*$/u.test(words)) {
+      this.forget(owner);
+      return;
+    }
+    if (anchor.request && anchor.request !== request) this.closeRequest(anchor.request);
+    anchor.request = request;
+    return '查看当前窗口，重新核对上次查看的范围。' + words;
+  }
+
+  private closeRequest(request: string) {
+    this.closed.add(request);
+    if (this.closed.size > 256) this.closed.delete(this.closed.values().next().value!);
+  }
+
+  forget(owner: string) {
+    const reserved = this.anchors.get(owner)?.request;
+    if (reserved) this.closeRequest(reserved);
+    this.anchors.delete(owner);
+  }
 
   private begin(input: ReadOptions, model: PerceptionModel) {
     const { owner, request, entryId } = input;
@@ -152,10 +192,18 @@ export class ScreenPerception {
       if (prior.reading || prior.tickets.size) throw Error('请等待当前感知结果，再核对所需范围。');
       return prior;
     }
+    const anchor = this.anchors.get(owner);
+    const followup = anchor?.request === request ? anchor : undefined;
+    if (followup) this.anchors.delete(owner);
+    else this.forget(owner);
     if (prior) this.cancel(prior);
+    if (followup && (followup.expires <= this.now() || followup.modelId !== model.id)) {
+      this.closeRequest(request);
+      throw Error(changed);
+    }
     const policy = input.policy();
     const turn: Turn = {
-      owner, request, entryId, modelId: model.id, started: this.now(),
+      owner, request, entryId, modelId: model.id, started: this.now(), anchor: followup,
       direct: policy.screenPerception === true, sensitive: policy.allowSensitive === true,
       controller: new AbortController(), tickets: new Map(),
       timer: setTimeout(() => this.cancel(turn), duration),
@@ -173,12 +221,13 @@ export class ScreenPerception {
     if ((policy.screenPerception === true) !== turn.direct || (policy.allowSensitive === true) !== turn.sensitive)
       throw Error(stopped);
     if (!input.model || input.model.id !== turn.modelId || !input.model.valid() ||
+        (input.name === 'mac_screenshot' && !inside(input.model.region, input.args.region as PerceptionTarget['region'])) ||
         (input.name === 'mac_screenshot' && !input.model.images)) throw Error(unavailable);
   }
 
-  private cancel(turn: Turn) {
-    this.closed.add(turn.request);
-    if (this.closed.size > 256) this.closed.delete(this.closed.values().next().value!);
+  private cancel(turn: Turn, completed = false) {
+    if (!completed && this.turns.get(turn.owner) === turn) this.forget(turn.owner);
+    this.closeRequest(turn.request);
     clearTimeout(turn.timer);
     turn.controller.abort();
     turn.tickets.clear();
@@ -189,6 +238,7 @@ export class ScreenPerception {
   }
 
   stop(owner: string) {
+    this.forget(owner);
     const turn = this.turns.get(owner);
     if (!turn || turn.controller.signal.aborted) return false;
     this.cancel(turn);
@@ -196,14 +246,16 @@ export class ScreenPerception {
   }
 
   end(request?: string) {
+    if (request === undefined) for (const owner of this.anchors.keys()) this.forget(owner);
     for (const [owner, turn] of this.turns) {
       if (request !== undefined && turn.request !== request) continue;
-      this.cancel(turn);
+      this.cancel(turn, !turn.pending && !turn.reading);
       this.turns.delete(owner);
     }
   }
 
   invalidate(owner: string, status: Fields) {
+    if (status.accessibility !== true || status.screenCapture !== true) this.forget(owner);
     const turn = this.turns.get(owner);
     if (turn && (status.accessibility !== true ||
         (turn.pending && turn.pending.activity.perception !== 'controls' && status.screenCapture !== true)))
@@ -267,9 +319,11 @@ export class ScreenPerception {
         typeof reply.window !== 'string' || !reply.window || typeof reply.bundleId !== 'string' || !reply.bundleId ||
         (bundleId ? reply.bundleId !== bundleId : reply.frontmost !== true) ||
         (previous && !sameWindow(reply, previous)) ||
+        (previous?.title && reply.title !== previous.title) ||
         (previous?.bounds && (previous.bounds.width !== bounds.width || previous.bounds.height !== bounds.height)))
       throw Error(changed);
     return { pid: reply.pid, window: reply.window, bundleId: reply.bundleId, bounds,
+      title: typeof reply.title === 'string' ? reply.title.slice(0, 120) : undefined,
       app: typeof reply.app === 'string' && reply.app ? reply.app.slice(0, 120) : reply.bundleId };
   }
 
@@ -280,9 +334,9 @@ export class ScreenPerception {
     const scope = capture?.scope ?? 'controls';
     const activity: FreefallActivity = {
       token: randomUUID(), requestId: input.request, entryId: input.entryId, voice: input.voice,
-      app: target.app || target.bundleId, bundle: target.bundleId, phase: once ? 'confirm' : 'active',
+      app: target.app || target.bundleId, title: target.title, bundle: target.bundleId, phase: once ? 'confirm' : 'active',
       expiresAt: turn.started + duration, perceptionOnly: true, perception: scope,
-      scopeLabel: !turn.direct && !capture ? '仅核对窗口尺寸' : scopeLabel(scope, box),
+      scopeLabel: !capture && (!turn.direct || input.model?.region || turn.anchor?.region || regionOnly(input.text)) ? '仅核对窗口尺寸' : scopeLabel(scope, box),
       modelLabel: input.model!.label,
       ...(box && { perceptionRegion: { ...box, windowWidth: target.bounds!.width, windowHeight: target.bounds!.height } }),
     };
@@ -318,25 +372,29 @@ export class ScreenPerception {
             Object.keys(rest).some(key => key !== 'window')) throw Error(changed);
         if (turn.direct) checkMacAction(input.policy(), false, name, rest, 'personalPerception');
         await this.permission(turn, input);
-        const target = await this.target(turn, input, snapshot ?? turn.target);
+        const target = await this.target(turn, input, turn.anchor?.target ?? snapshot ?? turn.target);
         if ((rest.window !== undefined && rest.window !== target.window) ||
             (input.bundleId && input.bundleId !== target.bundleId)) throw Error(changed);
         turn.target = target;
         await this.present(turn, input, target);
         const { pid, window, bounds } = target;
-        if (turn.direct && !regionOnly(input.text)) {
+        const permitted = input.model?.region ?? turn.anchor?.region;
+        if (turn.direct && !permitted && !regionOnly(input.text)) {
           const info = await this.call(turn, input, 'inspect', { pid, window, bundleId: target.bundleId, singleWindow: true });
           if (!sameWindow(info, target) || !Array.isArray(info.elements)) throw Error(changed);
           const elements = info.elements.map(({ label, role, value, x, y }) => ({ label, role, value, x, y }));
           result = { pid, window, bounds, app: target.app, elements, readOnly: true };
         } else {
           // No controls, titles or pixel data before a one-time grant.
-          result = { pid, window, bounds, readOnly: true, next: '仅获得窗口尺寸。按任务需要申请 scope=region 的明确局部。' };
+          result = { pid, window, bounds, readOnly: true, ...(permitted && { allowedRegion: permitted }), next: '仅获得窗口尺寸。按任务需要申请 scope=region 的明确局部。' };
         }
       } else {
         const target = snapshot ?? turn.target;
         if (!target) throw Error('请先用 mac_inspect 核对当前目标，不要猜测窗口。');
         const capture = checkedCapture(args, target, turn.direct, input.text);
+        if (!inside(turn.anchor?.region, capture.region) ||
+            (turn.anchor && turn.anchor.scope !== 'screen' && capture.scope === 'screen'))
+          throw Error('追问仅限上次核对范围，不读取外围。请本人明确新范围。');
         if (turn.asked) throw Error(stopped);
         await this.permission(turn, input);
         const current = await this.target(turn, input, target);
@@ -346,6 +404,7 @@ export class ScreenPerception {
         await this.permission(turn, input);
         await this.target(turn, input, current);
         result = captured(await this.call(turn, input, 'screenshot', { ...capture, bundleId: target.bundleId }), target, capture);
+        turn.target = current;
       }
       await this.permission(turn, input);
       this.check(turn, input);
@@ -377,6 +436,13 @@ export class ScreenPerception {
       turn.pending = undefined;
       this.changed?.(owner);
       this.check(turn, input);
+      const target = turn.target;
+      if (target && !input.snapshot && (input.name === 'mac_screenshot' || (turn.direct && !turn.anchor?.region &&
+          !input.model?.region && !regionOnly(input.text)))) {
+        const capture = input.name === 'mac_screenshot' ? parsePerceptionTarget(input.args) : undefined;
+        this.anchors.set(owner, { target: { ...target, title: undefined }, modelId: route,
+          scope: capture?.scope, region: capture?.region, expires: this.now() + duration });
+      }
       return true;
     } catch {
       this.cancel(turn);
