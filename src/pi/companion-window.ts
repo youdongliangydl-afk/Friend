@@ -329,10 +329,14 @@ export class CompanionWindow {
     else await this.open();
   }
 
-  private deactivate() {
-    this.shownOperation = undefined;
+  stopAudio() {
     this.cancelDictation();
     this.voice.close();
+  }
+
+  private deactivate() {
+    this.shownOperation = undefined;
+    this.stopAudio();
     this.scope?.abort.abort();
     this.scope = undefined;
     this.reference = undefined;

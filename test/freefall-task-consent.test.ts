@@ -113,10 +113,12 @@ test('an approved plan is a snapshot. A late replacement or interleaved inspecti
 });
 
 test('an app handoff requires a verified final action, invalidates the old device and asks for a fresh scope', async () => {
-  const { c, view, ask, allow, inspect } = host();
+  const { c, view, ask, allow, inspect, advance } = host();
   const first = ask('task');
   allow(true);
   const signal = await first;
+  const deadline = view()!.expiresAt;
+  advance(30_000);
   assert.equal(c.switchTarget('task'), false);
   c.begin('task', signal, 'mac_input', { action: 'click' }, '7', 100, true);
   assert.equal(c.switchTarget('task'), false);
@@ -129,6 +131,7 @@ test('an app handoff requires a verified final action, invalidates the old devic
   const second = ask('task', { oneShot: true, calculator: false, plan: simple('read') },
     { ...windowA, pid: 22, window: 'B' }, 'test.text', '文稿');
   assert.equal(view()!.phase, 'confirm');
+  assert.equal(view()!.expiresAt, deadline, 'a handoff cannot extend the original request');
   assert.equal(view()!.similarAction, undefined);
   assert.throws(() => allow(true));
   allow();

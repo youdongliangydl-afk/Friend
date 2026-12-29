@@ -365,7 +365,8 @@ export class FreefallConsent {
         ('note' in details.plan && details.plan.note) ||
         !details.plan.steps.every(step => step.kind === 'read' || step.kind === 'capture'))) throw Error(invalid);
     const s: Scope = { identity, owner, request, bundle, app, token: randomUUID(),
-      expires: grant?.expires ?? at + duration, completedBundles: handoff?.request === request ? handoff.completedBundles : new Set(),
+      expires: grant?.expires ?? (handoff?.request === request ? handoff.expires : at + duration),
+      completedBundles: handoff?.request === request ? handoff.completedBundles : new Set(),
       controller: new AbortController(), valid, target: target && { ...target }, details: structuredClone(details),
       cursor: 0, phase: reuse || read ? 'active' : 'confirm' };
     if (reuse) s.reused = true;

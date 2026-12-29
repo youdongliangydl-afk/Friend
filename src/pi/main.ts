@@ -398,6 +398,10 @@ function attachCompanion() {
         else coordinator.manager.input({type:'send',id:ownerId,requestId,personalChat:true,text,attachments,mode:'followUp',...reference});
         suggestions.clear(ownerId);
       },{chip:turn.context,allowPreference:!turn.voice&&!attachments?.length&&!reference.matterId});
+      // Sending is confirmed only in the owner's main conversation.
+      if (!turn.voice && !turn.context && !attachments?.length && !reference.matterId &&
+          outgoingReviewIntent(text) === 'review' && !privateOperation() && !screenLocked && ownerId === liveOwner())
+        openFromMenu('assistant');
     },
     capture:opts=>{
       const owner=liveOwner();if(!owner)return Promise.resolve(undefined);
@@ -1449,6 +1453,7 @@ function register() {
       coordinator.manager.secretary.cancel();
       if (a.action === 'halt') {
         coordinator.manager.stopMacDeliveries(a.ownerId);
+        overlay?.stopAudio();
         calls.close();
         doroVoice.cancel();
       }
