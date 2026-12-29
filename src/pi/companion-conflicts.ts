@@ -4,7 +4,7 @@ import { compact, digest, omitted, type Opportunity } from './companion-opportun
 type Scene = NonNullable<SourceSample['scene']>;
 export type ConflictOpportunity = Opportunity & {
   /** Use this text for alerts. Check every scene against the current notification preferences. */
-  notice: { title: string; text: string; scenes: Scene[]; slots?: Times[] };
+  notice: { title: string; text: string; scenes: Scene[]; slots?: Times[]; suggestion?: Times };
 };
 
 const minute = 60_000;
@@ -187,14 +187,14 @@ function duration(ms: number) {
 
 function opportunity(
   key: string, fingerprint: string, samples: SourceSample[], priority: 'important' | 'urgent', validUntil: number,
-  title: string, text: string, score: number, slots?: Times[],
+  title: string, text: string, score: number, slots?: Times[], suggestion?: Times,
 ): ConflictOpportunity {
   const scenes = scenesFor(samples);
   return {
     key, fingerprint, kind: 'calendar', label: title, materials: samples, categories: [
       ...new Set<DataClass>(samples.flatMap(sample => sample.categories ?? ['apps'])),
     ], priority, validUntil, score, scene: scenes.length === 1 ? scenes[0] : undefined,
-    notice: { title, text, scenes, ...(slots && { slots }) },
+    notice: { title, text, scenes, ...(slots && { slots }), ...(suggestion && { suggestion }) },
     task: title + '。' + text + '整理给用户核对的时间依据和可行安排。'
       + '只依据给出的时段，区分日历记录和消息中的时间。对外协调只可表述时段已有安排，请勿披露另一项安排的内容、修改日历或外发。',
   };
@@ -202,6 +202,35 @@ function opportunity(
 
 function timeOrder(a: CalendarTime, b: CalendarTime) {
   return a.start - b.start || a.end - b.end || a.sample.key.localeCompare(b.sample.key);
+}
+
+// Candidate only, never a booking. Stay on the same local day and within each
+// calendar's observed range (the Mac adapter returns at most 12 rows per calendar).
+function suggestHalfHour(after: number, samples: SourceSample[], eligible: SourceSample[], now: number): Times | undefined {
+  const calendars = samples.filter(sample => sample.kind === 'calendar');
+  const horizon = new Date(after);
+  horizon.setHours(24, 0, 0, 0);
+  let limit = horizon.getTime();
+  for (const scene of new Set(calendars.map(sample => sample.scene))) {
+    const rows = calendars.filter(sample => sample.scene === scene);
+    if (rows.length >= 12) limit = Math.min(limit, Math.max(...rows.map(row => row.at)));
+  }
+  const next = new Date(after);
+  next.setMinutes(next.getMinutes() < 30 ? 0 : 30, 0, 0);
+  const length = 30 * minute;
+  for (let start = next.getTime(); start + length <= limit; start += length) {
+    if (start < after) continue;
+    const end = start + length;
+    if (new Date(start).getTimezoneOffset() !== new Date(end).getTimezoneOffset()) continue;
+    let busy = false;
+    for (const row of calendars) {
+      if (row.at >= end || (row.validUntil !== undefined && row.validUntil <= start)) continue;
+      // Never assume excluded, all-day, tentative or malformed records are free.
+      if (!eligible.includes(row) || !calendarTime(row, now)) return;
+      busy = true;
+    }
+    if (!busy) return { start, end };
+  }
 }
 
 function confirmedConflicts(calendar: CalendarTime[], now: number) {
@@ -269,6 +298,7 @@ export function conflictOpportunities(samples: SourceSample[], prefs: CompanionP
       '重叠 ' + duration(end - start) + '，从 ' + clock(start) + ' 开始。请核对两项安排的参加要求，再决定是否协调。',
       priority === 'urgent' ? 135 : 96,
       [{start:first.start,end:first.end},{start:second.start,end:second.end}],
+      suggestHalfHour(Math.max(first.end, second.end), samples, eligible, now),
     ));
   }
 

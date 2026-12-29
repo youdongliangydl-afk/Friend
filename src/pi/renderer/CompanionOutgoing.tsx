@@ -1,8 +1,10 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import type { OutgoingCardData } from './outgoing-drafts';
 import { Icon } from '../../renderer/Icons';
 import type { CompanionRun, CompanionView } from '../companion-contract';
 import {
-  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, type CompanionOutgoingCommand,
+  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, type CompanionOutgoingCommand, type CompanionOutgoingDraft,
   type CompanionOutgoingKind, type CompanionOutgoingReceipt,
 } from '../companion-outgoing-contract';
 import { errorText } from './personal-bridge';
@@ -15,8 +17,6 @@ const label: Record<CompanionOutgoingReceipt['status'], string> = {
 const timestamp = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 });
-
-const blank = { kind: 'mail' as CompanionOutgoingKind, from: '', to: '', subject: '', body: '' };
 
 function Receipt({ item, mailScope, busy, run }: {
   mailScope?: string;
@@ -49,19 +49,37 @@ function Receipt({ item, mailScope, busy, run }: {
   </article>;
 }
 
-/** Explicit composition in the Personal main chat. Its fields never join chat or model input. */
-export function CompanionOutgoing({ view, run }: { view: CompanionView; run: CompanionRun }) {
-  const [mode, setMode] = useState<'closed' | 'compose' | 'receipts'>('closed');
-  const [form, setForm] = useState(blank);
+type Props = { view: CompanionView; run: CompanionRun; card?: OutgoingCardData };
+
+function Letter({ draft }: { draft: CompanionOutgoingDraft }) {
+  return <>
+    <dl className="companion-outgoing-fields">
+      <dt>{draft.kind === 'mail' ? '收件人' : '收件会话'}</dt><dd>{draft.to}</dd>
+      {draft.kind === 'mail' && <><dt>主题</dt><dd>{draft.subject}</dd></>}
+    </dl>
+    <div className="companion-outgoing-body" role="region" aria-label="完整正文" tabIndex={0}>{draft.body}</div>
+  </>;
+}
+
+/** Only the matching reply can show a confirm button. The composer retains
+ * access to historical receipts (including receipts with no reply anchor). */
+export function CompanionOutgoing({ view, run, card }: Props) {
+  const [edits, setEdits] = useState<CompanionOutgoingDraft>();
+  const [instruction, setInstruction] = useState<string>();
+  const [undo, setUndo] = useState<string>();
+  const [showAddress, setShowAddress] = useState(false);
+  const [showReceipts, setShowReceipts] = useState(false);
+  const [panel, setPanel] = useState<HTMLElement>();
   const [error, setError] = useState('');
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<CompanionOutgoingCommand['op']>();
   const [now, setNow] = useState(Date.now);
   const alive = useRef(false);
   const inFlight = useRef(false);
-  const outgoing = view.outgoing;
-  const preview = outgoing?.preview;
-  const expires = preview?.expires;
+  const trigger = useRef<HTMLButtonElement>(null);
   const region = useId();
+  const outgoing = view.outgoing;
+  const preview = outgoing?.preview?.anchor === card?.id ? outgoing?.preview : undefined;
+  const expires = preview?.expires;
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; };
@@ -72,146 +90,203 @@ export function CompanionOutgoing({ view, run }: { view: CompanionView; run: Com
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, expires - Date.now()));
     return () => window.clearTimeout(timer);
   }, [expires]);
-
-  // A coordination request can fill a new draft, never address, preview, or send it.
   useEffect(() => {
-    const channel = outgoing?.available[0];
-    if (mode !== 'closed' || pending || preview || !channel) return;
-    function draft(event: Event) {
-      const text = (event as CustomEvent<{ text?: unknown }>).detail?.text;
-      if (!channel || inFlight.current || !event.cancelable || event.defaultPrevented ||
-          typeof text !== 'string' || !text.trim() || text.length > companionOutgoingBodyLimit) return;
-      event.preventDefault();
-      window.removeEventListener('friend:coordination-draft', draft);
-      setError('');
-      setForm({ ...blank, kind: channel, subject: '协商会议时间', body: text });
-      setMode('compose');
-    }
-    window.addEventListener('friend:coordination-draft', draft);
-    return () => window.removeEventListener('friend:coordination-draft', draft);
-  }, [mode, pending, preview, outgoing?.available[0]]);
+    if (!panel) return;
+    function shrink() { setPanel(undefined); }
+    document.addEventListener('friend:collapse-outgoing', shrink);
+    return () => document.removeEventListener('friend:collapse-outgoing', shrink);
+  }, [panel]);
 
-  if (!outgoing) return null;
-  const available = outgoing.available;
-  const kind = available.includes(form.kind) ? form.kind : undefined;
-  const larkTo = outgoing.larkChats.includes(form.to) ? form.to : '';
+  if (!outgoing || (!card && !preview && !outgoing.receipts.length)) return null;
   const expired = expires !== undefined && now >= expires;
-
-  function execute(command: CompanionOutgoingCommand, done?: () => void) {
+  const busy = !!pending;
+  function execute(command: CompanionOutgoingCommand, done?: (next: CompanionView) => void) {
     if (inFlight.current) return;
     inFlight.current = true;
-    setPending(true);
+    setPending(command.op);
     setError('');
-    void run(command).then(() => {
-      if (alive.current) done?.();
-    }, cause => {
+    void run(command).then(next => {
+      if (alive.current && next.owner === view.owner) done?.(next);
+    }).catch(cause => {
       if (alive.current) setError(errorText(cause));
     }).finally(() => {
       inFlight.current = false;
-      if (alive.current) setPending(false);
+      if (alive.current) setPending(undefined);
     });
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (kind === 'mail') {
-      const { from, to, subject, body } = form;
-      execute({ op: 'outgoingPreview', draft: { kind, to, subject, body, ...(from.trim() && { from }) } });
-    } else if (kind === 'lark') {
-      execute({ op: 'outgoingPreview', draft: { kind, to: larkTo, body: form.body } });
-    }
-  }
-
-  function close() {
-    setForm(blank);
-    setError('');
-    setMode('closed');
-  }
-
-  const unsettled = outgoing.receipts.filter(item => !item.stopped && (item.status === 'unknown' || item.status === 'queued')).length;
-  return <section className="companion-outgoing" aria-label="对外消息" aria-busy={pending}>
-    {preview ? <div className="companion-outgoing-card" id={region}>
+  const issue = error && <p className="companion-outgoing-error" role="alert">{error}</p>;
+  if (preview) return <section className="companion-outgoing" aria-label="核对发送内容" aria-busy={busy}>
+    <div className="companion-outgoing-card" id={region}>
       <header>
         <h3><Icon name={preview.draft.kind === 'mail' ? 'compose' : 'chat'} size={18} />
-          {preview.draft.kind === 'mail' ? '确认发送邮件' : '确认发送飞书消息'}</h3>
-        <span className="companion-outgoing-chip">{expired ? '预览已过期' : '尚未发送'}</span>
+          {preview.draft.kind === 'mail' ? '确认发送这封邮件？' : '确认发送这条飞书消息？'}</h3>
+        <span className="companion-outgoing-chip">{expired ? '预览已过期' : '待本人确认'}</span>
       </header>
-      <dl className="companion-outgoing-fields">
-        <dt>发件人</dt><dd>{preview.senderLabel} · {preview.sender}</dd>
-        <dt>{preview.draft.kind === 'mail' ? '收件人' : '收件会话'}</dt><dd>{preview.draft.to}</dd>
-        {preview.draft.kind === 'mail' && <><dt>主题</dt><dd>{preview.draft.subject}</dd></>}
-      </dl>
-      <div className="companion-outgoing-body" role="region" aria-label="完整正文" tabIndex={0}>{preview.draft.body}</div>
+      <dl className="companion-outgoing-fields"><dt>发件人</dt><dd>{preview.senderLabel} · {preview.sender}</dd></dl>
+      <Letter draft={preview.draft} />
       <footer>
         <span>无附件 · 仅授权这一次{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
           {timestamp.format(preview.expires)} 截止</time></>}</span>
         <div className="companion-outgoing-actions">
-          <button className="companion-button is-plain" type="button" disabled={pending}
-            onClick={() => execute({ op: 'outgoingCancel', id: preview.id }, close)}>取消</button>
-          <button className="companion-button" type="button" disabled={pending} onClick={() => {
-            const draft = preview.draft;
+          <button className="companion-button" type="button" disabled={busy} onClick={() =>
             execute({ op: 'outgoingCancel', id: preview.id }, () => {
-              setForm({ ...blank, ...draft, ...(draft.kind === 'mail' && { from: preview.sender }) });
-              setMode('compose');
-            });
-          }}>修改</button>
-          <button className="companion-button is-primary" type="button" disabled={pending || expired} onClick={() =>
-            execute({ op: 'outgoingConfirm', id: preview.id }, () => { setForm(blank); setMode('receipts'); })}>
-            {pending ? '处理中…' : '确认发送'}
+              setShowAddress(true);
+              setEdits(preview.draft.kind === 'mail' ? { ...preview.draft, from: preview.sender } : preview.draft);
+            })}>{card ? '返回修改' : '取消'}</button>
+          <button className="companion-button is-primary" type="button" disabled={busy || expired} onClick={() =>
+            execute({ op: 'outgoingConfirm', id: preview.id }, () => { setEdits(undefined); setShowReceipts(true); })}>
+            {busy ? '处理中…' : '确认发送'}
           </button>
         </div>
       </footer>
-    </div> : mode === 'compose' ? <form className="companion-outgoing-card" id={region} onSubmit={submit}>
-      <header><h3><Icon name="compose" size={18} />拟消息</h3></header>
-      {kind ? <>
-        <div className="companion-outgoing-form">
-          <label>发送渠道
-            <select value={kind} disabled={pending} onChange={event =>
-              setForm({ ...form, kind: event.target.value as CompanionOutgoingKind, to: '' })}>
-              {available.map(option => <option key={option} value={option}>{channel[option]}</option>)}
-            </select>
-          </label>
-          {kind === 'mail' ? <>
-            <label>发件地址（有多个地址时填写）<input type="email" maxLength={254} value={form.from} disabled={pending}
-              onChange={event => setForm({ ...form, from: event.target.value })} /></label>
-            <label>收件人邮箱<input type="email" required maxLength={254} value={form.to} disabled={pending}
-              onChange={event => setForm({ ...form, to: event.target.value })} /></label>
-            <label>主题<input maxLength={companionOutgoingSubjectLimit} required value={form.subject} disabled={pending}
-              onChange={event => setForm({ ...form, subject: event.target.value })} /></label>
-          </> : <label>收件会话
-            <select required value={larkTo} disabled={pending} onChange={event => setForm({ ...form, to: event.target.value })}>
-              <option value="" disabled>请选择已授权的会话</option>
-              {outgoing.larkChats.map(chat => <option value={chat} key={chat}>{chat}</option>)}
-            </select>
-          </label>}
-          <label className="companion-outgoing-text">正文<textarea rows={4} value={form.body} required
-            maxLength={companionOutgoingBodyLimit} disabled={pending} onChange={event => setForm({ ...form, body: event.target.value })} /></label>
-        </div>
-      </> : <p className="companion-outgoing-note">{available.length ? '该发送渠道已不可用，请重新核对授权。' : '请先在「应用与服务」中确认 Apple Mail 账户或飞书会话。'}</p>}
-      <footer>
-        <button className="companion-button is-plain" type="button" disabled={pending} onClick={close}>关闭</button>
-        {kind && <button className="companion-button is-primary" type="submit" disabled={pending}>
-          {pending ? '核对发件账户…' : '预览完整消息'}
-        </button>}
-      </footer>
-    </form> : <>
-      <div className="companion-outgoing-actions">
-        <button className="companion-button is-plain" type="button" onClick={() => {
-          setError('');
-          setForm({ ...blank, kind: available[0] ?? 'mail' });
-          setMode('compose');
-        }}>
-          <Icon name="compose" size={15} />拟消息
-        </button>
-        {!!outgoing.receipts.length && <button className="companion-button is-plain" type="button" aria-controls={region}
-          aria-expanded={mode === 'receipts'} disabled={pending} onClick={() => { setError(''); setMode(mode === 'receipts' ? 'closed' : 'receipts'); }}>
-          {unsettled ? `外发回执 · ${unsettled} 条待核实` : '外发回执'}
-        </button>}
-      </div>
-      {mode === 'receipts' && <div className="companion-outgoing-ledger" id={region} aria-live="polite">
-        {outgoing.receipts.map(item => <Receipt key={item.id} item={item} mailScope={outgoing.mailScope} busy={pending} run={execute} />)}
-      </div>}
-    </>}
-    {error && <p className="companion-outgoing-error" role="alert">{error}</p>}
+      {issue}
+    </div>
   </section>;
+
+  if (!card) {
+    const unsettled = outgoing.receipts.filter(item => !item.stopped && (item.status === 'unknown' || item.status === 'queued')).length;
+    return <section className="companion-outgoing" aria-label="外发回执" aria-busy={busy}>
+      <button className="companion-button is-plain" type="button" aria-controls={region}
+        aria-expanded={showReceipts} disabled={busy} onClick={() => { setError(''); setShowReceipts(!showReceipts); }}>
+        {unsettled ? `外发回执 · ${unsettled} 条待核实` : '外发回执'}
+      </button>
+      {showReceipts && <div className="companion-outgoing-ledger" id={region} aria-live="polite">
+        {outgoing.receipts.map(item => <Receipt key={item.id} item={item} mailScope={outgoing.mailScope} busy={busy} run={execute} />)}
+      </div>}
+      {issue}
+    </section>;
+  }
+
+  const { receipt, saved } = card;
+  const location = { anchor: card.id, version: saved?.version ?? 0 };
+  const draft = edits ?? card.draft;
+  const available = outgoing.available.includes(draft.kind);
+  const validTo = draft.kind === 'lark' ? outgoing.larkChats.includes(draft.to) : !!draft.to.trim();
+  const title = (draft.kind === 'mail' && draft.subject) || (draft.kind === 'mail' ? '邮件草稿' : '飞书消息草稿');
+  const blocked = busy || !draft.body.trim();
+  const tracking = receipt && <Receipt item={receipt} mailScope={outgoing.mailScope} busy={busy} run={execute} />;
+  if (receipt && receipt.status !== 'rejected') return <section className="companion-outgoing" aria-label="本次发送回执">
+    <div className="companion-outgoing-card" aria-live="polite">
+      <header><h3>{title}</h3><span className="companion-outgoing-chip">{label[receipt.status]}</span></header>
+      <Letter draft={card.draft} />
+      {tracking}{issue}
+    </div>
+  </section>;
+  function edit(next: CompanionOutgoingDraft) {
+    setEdits(next);
+    setUndo(undefined);
+    setError('');
+  }
+  function shrink() {
+    setPanel(undefined);
+    window.requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+  }
+
+  const editor = <div className="companion-outgoing-card">
+    <header>
+      <h3>{title}</h3>
+      <div className="companion-outgoing-actions">
+        <span className="companion-outgoing-state" role="status">{!edits && saved ? '草稿已保存' : !validTo ? '待补充' : '草稿'}</span>
+        {panel ? <button className="companion-button is-link" type="button" onClick={shrink}>收回主对话</button> :
+          <button className="companion-button is-link" type="button" ref={trigger}
+            aria-label="在右侧展开编辑" title="在右侧展开编辑" onClick={event => {
+              const parent = event.currentTarget.closest<HTMLElement>('.pi-manager-chat');
+              if (!parent) return;
+              document.dispatchEvent(new Event('friend:collapse-outgoing'));
+              setPanel(parent);
+            }}><Icon name="workbench" size={16} />展开</button>}
+      </div>
+    </header>
+    <div className="companion-outgoing-contact">
+      <span>{channel[draft.kind]} · {validTo ? draft.to : draft.kind === 'mail' ? '请补充收件人邮箱' : '请选择收件会话'}</span>
+      <button className="companion-button is-link" type="button" disabled={busy}
+        onClick={() => setShowAddress(!showAddress)}>{showAddress ? '收起' : '修改'}</button>
+    </div>
+    <div className="companion-outgoing-form">
+      {showAddress && <label>发送渠道
+        <select value={draft.kind} disabled={busy} onChange={event => edit(event.target.value === 'mail'
+          ? { kind: 'mail', to: '', subject: '', body: draft.body } : { kind: 'lark', to: '', body: draft.body })}>
+          <option value="mail">Apple Mail</option><option value="lark">飞书</option>
+        </select>
+      </label>}
+      {draft.kind === 'mail' ? <>
+        {showAddress && <label>发件地址（有多个地址时填写）<input type="email" maxLength={254}
+          value={draft.from ?? ''} disabled={busy} onChange={event => edit({ ...draft, from: event.target.value || undefined })} /></label>}
+        {(showAddress || !card.draft.to) && <label>收件人邮箱<input type="email" maxLength={254} value={draft.to} disabled={busy}
+          onChange={event => edit({ ...draft, to: event.target.value })} /></label>}
+        {(showAddress || card.draft.kind !== 'mail' || !card.draft.subject) && <label>主题<input maxLength={companionOutgoingSubjectLimit}
+          value={draft.subject} disabled={busy} onChange={event => edit({ ...draft, subject: event.target.value })} /></label>}
+      </> : (showAddress || !card.draft.to || !outgoing.larkChats.includes(card.draft.to)) && <label>收件会话
+        <select value={validTo ? draft.to : ''} disabled={busy} onChange={event => edit({ ...draft, to: event.target.value })}>
+          <option value="" disabled>请选择已授权的会话</option>
+          {outgoing.larkChats.map(chat => <option value={chat} key={chat}>{chat}</option>)}
+        </select>
+      </label>}
+      <textarea className="companion-outgoing-text" aria-label={draft.kind === 'mail' ? '邮件正文' : '消息正文'}
+        rows={5} value={draft.body} maxLength={companionOutgoingBodyLimit} disabled={busy}
+        onChange={event => edit({ ...draft, body: event.target.value })} />
+    </div>
+    {instruction !== undefined && <div className="companion-outgoing-revise">
+      <label>想怎么改？<input autoFocus maxLength={1000} value={instruction} disabled={busy}
+        onChange={event => setInstruction(event.target.value)} /></label>
+      <p>仅将正文和修改要求交给当前主对话模型。改写后可以撤回。</p>
+      <div className="companion-outgoing-actions">
+        <button type="button" className="companion-button" disabled={busy} onClick={() => setInstruction(undefined)}>取消</button>
+        <button type="button" className="companion-button is-primary" disabled={blocked || !instruction.trim()}
+          onClick={() => execute({ op: 'outgoingRevise', body: draft.body, instruction, location }, next => {
+            const body = next.outgoing?.revisionText;
+            if (!body) throw Error('暂时没有收到改稿，原稿已保留。');
+            setUndo(draft.body);
+            setEdits({ ...draft, body });
+            setInstruction(undefined);
+          })}>{pending === 'outgoingRevise' ? '正在改写…' : '请助理改写'}</button>
+      </div>
+    </div>}
+    {!available && <p>当前渠道未连接。可先保存草稿，发送前请在「应用与服务」核对授权。</p>}
+    <footer>
+      {instruction === undefined && <button type="button" className="companion-button is-link" disabled={blocked}
+        onClick={() => undo ? edit({ ...draft, body: undo }) : setInstruction('改得更简洁，保留重要细节。')}>
+        {undo ? '撤回改写' : '让助理改'}</button>}
+      <div className="companion-outgoing-actions">
+        <button className="companion-button" type="button" disabled={blocked}
+          onClick={() => execute({ op: 'outgoingSave', draft, location }, () => { setEdits(undefined); setShowAddress(false); })}>保存</button>
+        <button className="companion-button is-primary" type="button"
+          disabled={blocked || !available || !validTo || (draft.kind === 'mail' && !draft.subject.trim()) || instruction !== undefined}
+          onClick={() => execute({ op: 'outgoingPreview', location, draft }, () => {
+            setPanel(undefined); setEdits(undefined); setUndo(undefined);
+          })}>{pending === 'outgoingPreview' ? '核对发件账户…' : '核对发送内容'}</button>
+      </div>
+    </footer>
+    <p className="companion-outgoing-note">核对时保留本地草稿，确认前不会发送。</p>
+    {issue}
+  </div>;
+  return <section className="companion-outgoing" aria-label="消息草稿" aria-busy={busy}>
+    {tracking}
+    {panel ? <>
+      <div className="companion-outgoing-card">
+        <header><h3>{title}</h3><span>正在编辑</span></header>
+        <Letter draft={draft} />
+        <button className="companion-button is-link" type="button" onClick={shrink}>收回主对话</button>
+      </div>
+      {createPortal(<aside className="companion-outgoing companion-outgoing-panel" aria-label="右侧编辑消息草稿"
+        onKeyDown={event => {
+          if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); shrink(); }
+        }}>{editor}</aside>, panel)}
+    </> : editor}
+  </section>;
+}
+
+export const OutgoingContext = createContext<(Props & { cards: Map<string, OutgoingCardData> }) | undefined>(undefined);
+
+/** Keep the original transcript available for quotation and review. Local
+ * changes do not rewrite the chat log, become a prompt, or change a report. */
+export function OutgoingReply({ id, children }: { id: string; children?: ReactNode }) {
+  const context = useContext(OutgoingContext);
+  const card = context?.cards.get(id);
+  if (!context || !card) return children;
+  return <>
+    {children && <details className="companion-outgoing-origin"><summary>查看助理原文</summary>{children}</details>}
+    <CompanionOutgoing key={context.view.owner + ':' + id} card={card} view={context.view} run={context.run} />
+  </>;
 }

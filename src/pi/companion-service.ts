@@ -11,6 +11,7 @@ import { CompanionMaterials } from './companion-materials';
 import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
+import { reviseOutgoingBody } from './companion-outgoing-revision';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
 import { workReference } from './companion-work-reference';
 import { sourceObjects, validWatchSelection, watchedObjects } from './companion-source-access';
@@ -91,6 +92,25 @@ export class CompanionService {
       work:input=>runPrivateWork({host,...input}),
     });
     this.outgoing=new CompanionOutgoing(db,{
+      messageTime:(owner,anchor)=>{
+        if(!this.current(owner)||dep.locked()||this.deleting)return;
+        if(anchor.startsWith('companion-alert-'))return this.events.list(owner,this.policy.get(owner))
+          .find(item=>'companion-alert-'+item.id===anchor&&item.conflict?.decision==='draft')?.at;
+        return host.view(owner).messages.find(item=>item.id===anchor&&item.role==='assistant'&&!item.running&&!item.error)?.at;
+      },
+      revise:(owner,anchor,body,instruction)=>{
+        const revision=this.policy.revision(owner), profile=host.catalog.get(owner).profileId;
+        const identity=modelIdentity(host,profile);
+        const check=()=>{
+          this.check(owner,revision);
+          const session=host.catalog.get(owner);
+          if(this.deleting||dep.locked()||session.profileId!==profile||modelIdentity(host,profile)!==identity)throw changed();
+          if(!this.allows(session,profile,['chat']))throw Error(modelHelp);
+          if(anchor.startsWith('companion-alert-')&&!this.allows(session,profile,['apps']))
+            throw Error('改写协调消息需要当前模型已获准使用应用资料。也可以直接修改正文。');
+        };
+        return reviseOutgoingBody(host,owner,profile,body,instruction,check);
+      },
       grant:(owner,kind)=>{
         if(!this.current(owner)||dep.locked())return;
         const grant=this.policy.get(owner).grants[kind];
@@ -251,7 +271,7 @@ export class CompanionService {
     this.suspendSensing();
   }
   clear(owner:string) {
-    this.invalidate();this.events.clear(owner);this.policy.clear(owner);
+    this.invalidate();this.outgoing.beforeClear(owner);this.events.clear(owner);this.policy.clear(owner);
     this.boundOwner=undefined;this.picked.clear();this.senses=[];this.apps=undefined;
   }
   private sourceArgs(owner:string,kind:SourceKind,scope:string,guard:{signal:AbortSignal;check:()=>void}):CompanionSourceArgs{
@@ -536,7 +556,15 @@ export class CompanionService {
         }finally{this.deleting=false;}
         break;
       }
-      case 'outgoingPreview':case 'outgoingConfirm':case 'outgoingCancel':case 'outgoingVerify':case 'outgoingStop':
+      case 'outgoingRevise': {
+        check();
+        const revisionText=await this.outgoing.command(owner,c);
+        check();
+        if(!revisionText)throw changed();
+        const view=this.view(owner);
+        return {...view,outgoing:{...view.outgoing!,revisionText}};
+      }
+      case 'outgoingSave':case 'outgoingPreview':case 'outgoingConfirm':case 'outgoingCancel':case 'outgoingVerify':case 'outgoingStop':
         check();await this.outgoing.command(owner,c);break;
       default:throw invalid();
     }

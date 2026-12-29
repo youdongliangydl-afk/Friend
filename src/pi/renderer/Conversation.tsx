@@ -1,3 +1,4 @@
+import { OutgoingReply } from './CompanionOutgoing';
 import { DeliveryFigure, VerificationReceipt } from './DeliveryReader';
 import { SideChatMessages } from './SideChatHistory';
 import { DoroWelcome } from './DoroWelcome';
@@ -1394,7 +1395,7 @@ function ChatMessage({
                 <DeliveryFigure message={message}>
                   <Markdown text={message.text} chapterNavigation {...markdownLinks} />
                 </DeliveryFigure>
-              ) : <Markdown text={message.text} chapterNavigation {...markdownLinks} />}
+              ) : <OutgoingReply id={message.id}><Markdown text={message.text} chapterNavigation {...markdownLinks} /></OutgoingReply>}
               {message.personalDelivery?.id === message.id && <ReviewNotes report={message.personalDelivery} />}
             </>
           )
