@@ -129,6 +129,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const draftValue = useRef('');
   const draftWrite = useRef<Promise<unknown>>(Promise.resolve());
   const [error, setError] = useState('');
+  const [removed, setRemoved] = useState('');
   const [sending, setSending] = useState(false);
   const [picker, setPicker] = useState<Picker>();
   const [picking, setPicking] = useState(false);
@@ -169,6 +170,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       setPicker(undefined);
       setPicking(false);
       setSending(false);
+      setRemoved('');
       setNotice(false);
       setVoice(undefined);
       setManual('');
@@ -176,6 +178,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       pickerToken.current++;
       following.current = true;
     }
+    if (next.reference) setRemoved('');
     latest.current = next;
     setView(next);
   }
@@ -266,6 +269,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       if (generation !== latest.current.generation || !latest.current.open) return;
       const result = await request({ op: 'send', text, ...(reference && { referenceId: reference.id }) });
       if (generation === latest.current.generation && draftValue.current === text) {
+        setRemoved('');
         draftValue.current = result.view.draft;
         setDraft(result.view.draft);
       }
@@ -312,7 +316,13 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
 
   function action(op: 'close' | 'openMain' | 'remove') {
     setError('');
-    void request({ op }).catch(error => { if (latest.current.open) setError(displayError(error)); });
+    const { generation, reference } = latest.current;
+    void request({ op }).then(() => {
+      if (op === 'remove' && reference && generation === latest.current.generation && latest.current.open && !latest.current.reference) {
+        setIncludeReference(false);
+        setRemoved(reference.kind === 'window' ? '本次上下文已移除' : '本次引用已移除');
+      }
+    }).catch(error => { if (latest.current.open && latest.current.generation === generation) setError(displayError(error)); });
   }
 
   async function startCall() {
@@ -375,7 +385,6 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         if (picker.kind === 'file') void choose({ op: 'pickFile' });
         else if (picker.selected) void choose({ op: 'choose', id: picker.selected });
       }} cancel={() => cancelPicker()} /> : <div className="companion-overlay-body">
-      {active && reference && <ReferenceChip reference={reference} remove={() => action('remove')} />}
       <div className="companion-overlay-history" ref={history} aria-label="主对话最近消息" role="log" onScroll={event => {
         const node = event.currentTarget;
         following.current = node.scrollHeight - node.scrollTop - node.clientHeight < 20;
@@ -383,6 +392,9 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         {view.messages.map(message => <p key={message.id} data-role={message.role}>{message.text}</p>)}
       </div>
       {error && <p className="companion-overlay-error" role="alert">{error}</p>}
+      {removed && !reference && <div role="status" className="companion-overlay-held-draft"><FriendIcon name="check" size={14} />{removed}</div>}
+      {reference && reference.kind !== 'file' && (notice || (active && includeReference)) &&
+        <ReferenceChip reference={reference} remove={() => action('remove')} />}
       {active && voice ? <>
         <CallPanel state={voice} seconds={seconds} marker={meter} manual={manual} controls={<>
           {voice.mode === 'speaking' && <button type="button" aria-label="只停播" onClick={() => void voiceAction('interrupt')}>只停播</button>}
@@ -393,11 +405,13 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
           <button type="button" onClick={() => void voiceAction('discard')}>取消</button>
           <button type="button" onClick={() => void voiceAction('manual')}>转为文字草稿</button>
         </div>} />
+        {reference && !includeReference && <div className="companion-overlay-held-draft">本次引用仅保留在文字草稿中</div>}
         {draft && <div className="companion-overlay-held-draft"><FriendIcon name="compose" /><span>{draft}</span><small>未发草稿 · 挂断后保留</small></div>}
       </> : notice ? <VoicePrompt className="companion-overlay-notice" label="开始语音通话" cancel={() => setNotice(false)} start={() => void startCall()} startLabel="开始通话">
         <strong>和个人助理通话</strong>
         <p>在本机转写。说完一句，文字会发给当前模型，回复会朗读。关闭悬浮窗会停止收音和播报。</p>
         {draft && <p>未发送的文字会留在草稿。</p>}
+        {reference?.kind === 'file' && <p>附件仅保留在文字草稿中，不会随语音发送。</p>}
         {reference && reference.kind !== 'file' && <label><input type="checkbox" checked={includeReference}
           onChange={event => setIncludeReference(event.currentTarget.checked)} />随第一条语音发送本次引用</label>}
       </VoicePrompt> : <>

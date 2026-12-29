@@ -260,6 +260,52 @@ test('closing stops the native voice session synchronously and preserves the uns
   popup.dispose();
 });
 
+test('voice without reference consent keeps window context in the text draft until dismissed', async () => {
+  const { popup, request, view, sender, controls, submissions } = fixture();
+  await popup.open();
+  const { generation, reference } = await view();
+  assert.ok(reference?.automatic);
+  const text = '请等我核对后再整理';
+  await request({ op: 'draft', generation, text });
+  const identity = { ownerId: firstOwner, generation, token: randomUUID() };
+  await popup.voiceCommand(sender(), { ...identity, op: 'start' });
+  controls.audio({ type: 'final', id: 'one', text: '帮我想想评审会的开场白' });
+  await delay(780);
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].context, undefined);
+  assert.equal((await view()).reference?.id, reference.id);
+  await popup.voiceCommand(sender(), { ...identity, op: 'close' });
+  assert.equal(controls.closes(), 1);
+  assert.equal((await view()).draft, text);
+  await request({ op: 'remove', generation });
+  await assert.rejects(popup.voiceCommand(sender(), {
+    ...identity, op: 'start', referenceId: reference.id, token: randomUUID(),
+  }), /引用已变化/u);
+  await request({ op: 'send', generation, text });
+  assert.equal(submissions[1].context, undefined);
+  popup.dispose();
+});
+
+test('removing a pending voice reference invalidates late transcription without submitting the draft', async () => {
+  const { popup, request, view, sender, controls, submissions } = fixture();
+  await popup.open();
+  const { generation, reference } = await view();
+  await request({ op: 'draft', generation, text: '未完成的文字' });
+  await popup.voiceCommand(sender(), {
+    ownerId: firstOwner, generation, token: randomUUID(), op: 'start', referenceId: reference?.id,
+  });
+  controls.audio({ type: 'partial', text: '帮我总结' });
+  await request({ op: 'remove', generation });
+  assert.equal(controls.closes(), 1);
+  assert.equal(popup.isVoiceActive, false);
+  controls.audio({ type: 'final', id: 'one', text: '帮我总结评审材料' });
+  await delay(780);
+  assert.equal(submissions.length, 0);
+  assert.equal((await view()).reference, undefined);
+  assert.equal((await view()).draft, '未完成的文字');
+  popup.dispose();
+});
+
 test('an explicitly selected file survives hide without leaking its local path to the renderer', async () => {
   const { popup, request, view, submissions, state } = fixture();
   await popup.open();
