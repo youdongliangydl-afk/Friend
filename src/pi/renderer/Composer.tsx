@@ -2,7 +2,7 @@ import { verificationAnchor } from '../work-resume';
 import { WorkExecution } from './WorkExecution';
 import { ReviewPause } from './WorkCheckParts';
 import { pendingCheck } from './work-issue-model';
-import type { DraftNotice } from './draft-buffer';
+import type { DraftBuffer, DraftNotice } from './draft-buffer';
 import { toolName } from '../tool-labels';
 import { GoalPanel } from './GoalPanel';
 import { VoiceBar,type CallModel } from './PersonalVoice';
@@ -110,6 +110,7 @@ type Props = {
   skillNames?: string[];
   act: Act;
   draft: string;
+  draftEditor?: Pick<DraftBuffer, 'text' | 'selection'>;
   setDraft: (text: string) => void;
   attachments: string[];
   verifiedCaptures?: readonly string[];
@@ -173,6 +174,7 @@ export function Composer({
   skillNames,
   act,
   draft: rawDraft,
+  draftEditor,
   setDraft: updateDraft,
   attachments,
   verifiedCaptures,
@@ -910,6 +912,25 @@ export function Composer({
     el.style.setProperty('--draft-height', Math.min(176, Math.max(53, measured)) + 'px');
     wrapper.style.minHeight = previous;
   }, [draft, session.kind, preview, answering, editor.expanded]);
+  // Switching modes remounts the keyed editor. Restore once, after sizing and
+  // before auto-focus. A later save, snapshot or focus must not move the caret.
+  useLayoutEffect(() => {
+    const input = textarea.current;
+    if (!input || !draftEditor || draftEditor.text !== rawDraft) return;
+    const saved = draftEditor.selection;
+    if (saved && saved.end <= input.value.length) {
+      input.setSelectionRange(saved.start, saved.end, saved.direction);
+      input.scrollTop = saved.scrollTop;
+    }
+    draftEditor.selection = undefined;
+    return () => {
+      if (!draft || draftEditor.text !== rawDraft || input.value !== draft) return;
+      draftEditor.selection = {
+        start: input.selectionStart, end: input.selectionEnd,
+        direction: input.selectionDirection, scrollTop: input.scrollTop,
+      };
+    };
+  }, [draftEditor, rawDraft, draft]);
   useEffect(() => {
     if (!mentionOpen || mattersOnly) return;
     let valid = true;

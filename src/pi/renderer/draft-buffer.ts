@@ -58,6 +58,9 @@ type DraftBridge = Pick<Bridge, 'saveDraft' | 'restoreDraft' | 'readDraft'>;
 /** A session-local editor. The text stays editable while restore IPC is in flight.
  * Autosave is serialized with restore so an old debounce cannot overwrite a committed handoff. */
 export class DraftBuffer {
+  // Ephemeral editor state, scoped to this session and its current draft.
+  // Never include it in the persisted draft or a send/restore operation.
+  selection?: { start: number; end: number; direction: 'forward' | 'backward' | 'none'; scrollTop: number };
   private remote: DraftSnapshot;
   private state: DraftNotice = {};
   private opId?: string;
@@ -114,6 +117,7 @@ export class DraftBuffer {
 
   private apply(remote: DraftSnapshot, text: string, message?: string) {
     this.remote = remote;
+    if (text !== this.text) this.selection = undefined;
     this.text = text;
     this.retain = remote.opId ? { attachments: remote.attachments, quote: !!remote.replyTo } : undefined;
     const dirty = text !== remote.draft;
@@ -133,6 +137,7 @@ export class DraftBuffer {
   }
 
   edit(text: string) {
+    if (text !== this.text) this.selection = undefined;
     this.text = text;
     if (!this.opId) this.state = { missing: this.state.missing };
     this.events.update(text, this.state);
@@ -265,6 +270,7 @@ export class DraftBuffer {
   }
 
   close() {
+    this.selection = undefined;
     this.closed = true;
     clearTimeout(this.timer);
   }

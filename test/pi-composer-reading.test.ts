@@ -17,6 +17,7 @@ test('expanding and closing a long draft preserves the current paragraph and off
       import { useState } from 'react';
       import { Conversation } from './Conversation';
       import { Composer } from './Composer';
+      import { DraftBuffer } from './draft-buffer';
       import { WorkspaceReading } from './workspace-reading';
       import './app.css';
       import './app-chat.css';
@@ -36,7 +37,14 @@ test('expanding and closing a long draft preserves the current paragraph and off
       };
       function App() {
         const [id, select] = useState('one');
-        const [draft, setDraft] = useState('');
+        const [, refresh] = useState(0);
+        const [buffers] = useState(() => Object.fromEntries(['one','two'].map(name => [
+          name, new DraftBuffer({saveDraft:async (_, draft)=>({...draft,revision:draft.revision+1})},
+            name, {update:noop,cache:noop,error:e=>{throw e}}, undefined,
+            {draft:name==='one'?'':'另一会话',revision:0,attachments:[],missing:0}),
+        ])));
+        const buffer = buffers[id];
+        const setDraft = value => {buffer.edit(value); refresh(n => n+1)};
         const [attachments, setAttachments] = useState([]);
         const session = {id,kind:'chat',status:'idle',workspace:'/sample',model:'test',profileId:'test',permission:'ask'};
         const view = {session,messages,pending:[],queue:[],delta:'',tools:[]};
@@ -48,7 +56,7 @@ test('expanding and closing a long draft preserves the current paragraph and off
           <div className="pi-chat-area pi-ordinary-chat" data-visible-session={id}>
             <Conversation view={view} act={noop} onQuote={noop} onOpenFile={noop} onOpenUrl={noop}
               readingMemory={reading.forSession(id)}/>
-            <Composer key={id} view={view} settings={settings} draft={id==='one'?draft:'另一会话'} setDraft={setDraft}
+            <Composer key={id} view={view} settings={settings} draft={buffer.text} draftEditor={buffer} setDraft={setDraft} focusVersion={1}
               attachments={id==='one'?attachments:[]} setAttachments={setAttachments} compactWork workRoot
               act={noop} onNewProject={noop} onSettings={noop} onQuoteChange={noop}
               onSend={()=>{throw Error('unexpected send')}}/>
@@ -65,10 +73,10 @@ test('expanding and closing a long draft preserves the current paragraph and off
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(3500);
-  await page.route('http://composer.invalid/', route => route.fulfill({
+  await page.route('https://composer.invalid/', route => route.fulfill({
     contentType: 'text/html', body: '<!doctype html><div id="root"></div>',
   }));
-  await page.goto('http://composer.invalid/');
+  await page.goto('https://composer.invalid/');
   await page.addStyleTag({ content: fixture.outputFiles.find(f => f.path.endsWith('.css'))!.text });
   await page.addScriptTag({ content: fixture.outputFiles.find(f => f.path.endsWith('.js'))!.text });
   const field = page.getByRole('textbox', { name: '输入消息' });
@@ -198,5 +206,40 @@ test('expanding and closing a long draft preserves the current paragraph and off
   assert.ok(edited.top <= 23 * edited.line + 1 && edited.top + edited.height >= 24 * edited.line - 1);
   assert.equal(await field.inputValue(), lines.slice(0, position) + '改' + lines.slice(position));
   assert.deepEqual(await read(), anchor);
+  // Remount the keyed textarea with two identical drafts at different edit
+  // locations. Insert directly after switching, without clicking the field.
+  const switchBack = async () => { await click('切换会话'); await frame(); };
+  await switchBack();
+  await switchBack();
+  const resumed = await selection();
+  assert.deepEqual([resumed.start, resumed.end, resumed.top], [edited.start, edited.end, edited.top]);
+  await field.fill('WA-杉-2');
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(6, 6));
+  await switchBack();
+  await field.fill('WA-杉-2');
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 4, 'backward'));
+  await switchBack();
+  assert.equal((await selection()).start, 6);
+  await page.keyboard.insertText('X');
+  assert.equal(await field.inputValue(), 'WA-杉-2X');
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 5, 'forward'));
+  await switchBack();
+  const backward = await selection();
+  assert.deepEqual([backward.start, backward.end, backward.direction], [1, 4, 'backward']);
+  await page.keyboard.insertText('B');
+  assert.equal(await field.inputValue(), 'WB-2');
+  await switchBack();
+  const forward = await selection();
+  assert.deepEqual([forward.start, forward.end, forward.direction], [2, 5, 'forward']);
+  await field.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 1));
+  await frame();
+  await page.keyboard.insertText('Y');
+  assert.equal(await field.inputValue(), 'WYA-杉-2X');
+  await field.fill('');
+  await switchBack();
+  assert.equal(await field.inputValue(), 'WB-2');
+  await switchBack();
+  assert.equal((await selection()).start, 0);
+  assert.equal(await field.inputValue(), '');
   assert.deepEqual(errors, []);
 });
