@@ -15,6 +15,8 @@ export class WorkspaceReading {
     return slot;
   }
 
+  delete(id: string) { this.slots.delete(id); }
+
   retain(visible: ReadonlySet<string>) {
     for (const id of this.slots.keys()) if (!visible.has(id)) this.slots.delete(id);
   }

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import {
   classLabels, dataClasses, sourceLabels, sources, type CompanionCommand, type CompanionPrefs,

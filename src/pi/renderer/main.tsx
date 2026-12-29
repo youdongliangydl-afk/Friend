@@ -177,7 +177,7 @@ import { WorkIssuePanel } from './WorkIssuePanel';
 import { SkillLibrary } from './SkillLibrary';
 import { WorkDraftCard } from './WorkSkillPreview';
 import { workPreview, workSkillSession } from '../work-skill';
-import { htmlChanges, htmlPath, ordinaryWorkDisplay } from './work-preview-model';
+import { htmlChanges, htmlPath, ordinaryWorkDisplay, workProject } from './work-preview-model';
 import { safeReadTargetPath } from '../shared';
 import './work-studio.css';
 import './work-polish.css';
@@ -1383,7 +1383,7 @@ function App() {
     draftScopes.current.delete(id);
     recoveredQuotes.current.delete(id);
     forgetWorkspaceKeys(reading.current, trees.current, id);
-    workReading.current.delete(id);
+    workReading.delete(id);
     panelVisibility.current.delete(id);
     prior.current = prior.current.filter((value) => value !== id);
     later.current = later.current.filter((value) => value !== id);
@@ -1702,7 +1702,7 @@ function App() {
       personalReading.current = undefined;
       for (const id of stale) {
         trees.current.delete(id);
-        workReading.current.delete(id);
+        workReading.delete(id);
         panelVisibility.current.delete(id);
       }
       setDecks(prune);
@@ -2027,7 +2027,7 @@ function App() {
     saveRecord(TASK_REF_CACHE, refs);
     setDecks((current) => (current[id] ? { ...current, [id]: emptyDeck } : current));
     forgetWorkspaceKeys(reading.current, trees.current, id);
-    workReading.current.delete(id);
+    workReading.delete(id);
     setViews((current) => {
       if (!(id in current)) return current;
       const next = { ...current };
