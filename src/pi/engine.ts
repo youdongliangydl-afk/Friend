@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { ToolResultMessage, TranscriptContext } from '@earendil-works/pi-ai';
 import { clampMaxTokensToContext } from '@earendil-works/pi-ai/api/simple-options';
-import { getCurrentSystemMessage, normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
+import { getCurrentSystemMessage, getCurrentTools, getToolStateChanges, normalizeContext } from '@earendil-works/pi-ai/utils/transcript';
 import { convertToLlm, estimateTokens } from '@earendil-works/pi-coding-agent';
 import type {
   AgentSession,
@@ -756,6 +756,20 @@ export class PiEngine {
         },
       ];
     });
+    // Pi declares tools before delivering a queued user message. Its persisted delta
+    // can still describe the preceding scope. Use the live, already authorized loadout
+    // for this request only. Pi records its own delta on the following turn.
+    if (template && projected.at(-1) === template && !this.recoveryReview && !this.report) {
+      const declared = getCurrentTools(projected);
+      const active = this.session.state.tools;
+      const names = new Set(active.map(tool => tool.name));
+      if (declared.length !== names.size || declared.some(tool => !names.has(tool.name))) {
+        projected.splice(projected.length - 1, 0, {
+          role: 'system', content: '', timestamp: template.timestamp,
+          ...getToolStateChanges(declared, active),
+        });
+      }
+    }
     if (current) {
       const index = this.taskFactIndex(projected, current, anchor);
       if (index >= 0)

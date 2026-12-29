@@ -268,3 +268,48 @@ test('editing a queued request during compaction cannot attach the edit’s reca
   assert.match(requestText(requests[3]), /Edited follow-up input/);
   assert.deepEqual(requests.map(factsIn), [[], [], [], ['live-fact-edited']]);
 });
+
+test('a selected follow-up keeps its receipt and tool scope across later duplicate queue heads', async t => {
+  const { awaitRequest, requests, responses, start } = await fixture(t);
+  const initial = Promise.withResolvers();
+  const compaction = Promise.withResolvers();
+  t.after(() => { initial.resolve(); compaction.resolve(); });
+  const worker = start();
+  const { file } = await worker.wait(ready);
+  responses.push(
+    { text: 'Output before compaction. '.repeat(580), tokens: 13200, hold: initial.promise },
+    { text: 'Checkpoint for queued duplicates', hold: compaction.promise },
+    ...Array.from({ length: 5 }, () => ({ text: 'ok' })),
+  );
+  const text = '/skill:unknown literal text\nSame input, including whitespace.  ';
+  const enqueue = async (id, mode, noTerminal = false) => {
+    worker.send({
+      type: 'send', id, text, mode, noTerminal, inputRevision: 1, inputOperation: 'op-' + id,
+      context: 'live-fact-' + id,
+    });
+    await worker.wait(e => e.type === 'ack' && e.id === id && e.status === 'queued');
+  };
+  worker.prompt('initial', 'Initial input before waiting');
+  await awaitRequest(0);
+  await enqueue('selected', 'followUp', true);
+  await enqueue('pending', 'followUp');
+  initial.resolve();
+  await awaitRequest(1);
+  await enqueue('first', 'steer');
+  await enqueue('last', 'followUp');
+  await enqueue('second', 'steer', true);
+  compaction.resolve();
+  assert.ifError((await worker.wait(settled)).error);
+  const order = ['selected', 'first', 'second', 'pending', 'last'];
+  const turns = requests.slice(2);
+  assert.deepEqual(turns.map(factsIn), order.map(id => ['live-fact-' + id]));
+  assert.deepEqual(turns.map(r => r.tools.some(t => t.function.name === 'run_shell')),
+    [false, true, false, true, true]);
+  const rows = transcript(file).filter(e => e.message?.role === 'user').slice(1);
+  assert.deepEqual(rows.map(row => row.message.forestInput.requestId), order);
+  assert.deepEqual(rows.map(row => row.message.content), order.map(() => [{ type: 'text', text }]));
+  assert.deepEqual(worker.events.filter(e => e.type === 'ack' && e.status === 'consumed').slice(1)
+    .map(e => [e.id, e.inputOperation, e.entryId]), order.map((id, i) => [id, 'op-' + id, rows[i].id]));
+  assert.doesNotMatch(JSON.stringify(requests), /forestInput|op-selected|op-pending/);
+  assert.doesNotMatch(readFileSync(file, 'utf8') + JSON.stringify(worker.events), /live-fact-/);
+});
