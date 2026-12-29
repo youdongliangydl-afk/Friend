@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { coverWorkChat } from '../src/pi/renderer/work-content.ts';
 import { chromium } from 'playwright-core';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
@@ -47,12 +48,19 @@ const browser = await chromium.launch({channel:'chrome', headless:true});
 try {
   const page = await browser.newPage({offline:true});
   await page.setContent(markup);
-  for (const width of [1440,1280,1140,1000,900,720]) {
+  for (const width of [1440,1280,1180,1140,1000,900,720]) {
+    const wideSidebar = width === 1180;
     await page.setViewportSize({width,height:800});
+    const available = await page.locator('.pi-app').evaluate((app, wideSidebar) => {
+      if (wideSidebar) app.style.gridTemplateColumns='350px minmax(0,1fr)';
+      else app.style.removeProperty('grid-template-columns');
+      return app.querySelector('main').clientWidth;
+    }, wideSidebar);
     const geometry=await page.evaluate(narrow => {
       const get = name=>document.querySelector(name);
       const rect = name=>get(name).getBoundingClientRect();
       get('main').classList.toggle('has-desk',!narrow);
+      get('main').toggleAttribute('data-studio-drawer',narrow);
       const panel=get('.pi-right-panel');
       panel.hidden=true;
       const timeline=get('.timeline');
@@ -72,7 +80,7 @@ try {
       };
       panel.hidden=true;
       return {...result,scroll:timeline.scrollTop,draft:get('textarea').value};
-    }, width<=1140);
+    }, coverWorkChat(width, available));
     console.log(width, geometry);
     assert.ok(geometry.tools >= 55 && geometry.files >= geometry.tools && geometry.list > 110);
     assert.equal(geometry.overflow,0);
@@ -80,7 +88,7 @@ try {
     assert.equal(geometry.visible,true);
     assert.equal(geometry.scroll,339);
     assert.equal(geometry.draft,'已有草稿');
-    if (width <= 1140) assert.equal(geometry.original,geometry.open);
+    if (width <= 1140 || wideSidebar) assert.equal(geometry.original,geometry.open);
     else assert.ok(Math.abs(width*.335 - geometry.panel)<1);
   }
 } finally {

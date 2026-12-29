@@ -57,7 +57,7 @@ export interface WorkbenchProps {
   selection?: WorkbenchSelection;
   onClose?: () => void;
   onPlanBack?: () => void;
-  studio?: { openTerminal: () => void; preview: (path: string) => void };
+  studio?: { openTerminal: () => void; terminalHidden: boolean; preview: (path: string) => void };
   sessions?: Session[];
   onSelectSession?: (id: string) => void;
   onLocate?: (messageId: string) => void;
@@ -689,7 +689,9 @@ export function Workbench({
           {tab === 'jobs' && (
             <div className="desk-jobs">
               <header><strong>会话终端</strong>
-                {studio && <button className="pwb-link" onClick={studio.openTerminal}>打开交互终端</button>}
+                {studio && <button className="pwb-link" onClick={studio.openTerminal}>
+                  {studio.terminalHidden ? '恢复交互终端' : '打开交互终端'}
+                </button>}
               </header>
               <ShellJobs key={id + view.session.workspace} id={id} />
               {activity.filter(m => m.tool === 'run_shell' && !m.priorWorkspace).reverse().map(m =>

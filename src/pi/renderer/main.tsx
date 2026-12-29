@@ -73,7 +73,7 @@ import { QuitWaiting } from './QuitWaiting';
 import { Workbench, type WorkbenchSelection, type ReadingState } from './Workbench';
 import { OpenWorkPlan } from './WorkPlanDocument';
 import { WorkspaceTabs } from './WorkspaceTabs';
-import { contentForWork, workRoute } from './work-content';
+import { contentForWork, coverWorkChat, workRoute } from './work-content';
 import { isAppliedFileChange } from './workbench-diff-model';
 import {
   workTab,
@@ -795,18 +795,27 @@ function App() {
   const setBrowseKey = useCallback((key?: string) => {
     setBrowse(key && ownerId ? { owner: ownerId, key } : undefined);
   }, [ownerId]);
-  const [narrowWork, setNarrowWork] = useState(() => window.matchMedia('(max-width: 1140px)').matches);
-  useEffect(() => {
-    const narrow = window.matchMedia('(max-width: 1140px)');
-    const personal = window.matchMedia('(max-width: 950px)');
-    const onResize = () => setNarrowWork(narrow.matches);
-    const onRailResize = () => { if (personal.matches) setRailOpen(false); };
-    narrow.addEventListener('change', onResize);
-    personal.addEventListener('change', onRailResize);
+  const workMain = useRef<HTMLElement>(null);
+  const [narrowWork, setNarrowWork] = useState(() => coverWorkChat(window.innerWidth));
+  useLayoutEffect(() => {
+    // The user can widen the sidebar without resizing the window. Measure the
+    // conversation plus dock, never the dock itself, to avoid a resize loop.
+    const main = workMain.current;
+    const resize = () => setNarrowWork(coverWorkChat(window.innerWidth, main?.clientWidth));
+    const observer = new ResizeObserver(resize);
+    if (main) observer.observe(main);
+    window.addEventListener('resize', resize);
+    resize();
     return () => {
-      narrow.removeEventListener('change', onResize);
-      personal.removeEventListener('change', onRailResize);
+      observer.disconnect();
+      window.removeEventListener('resize', resize);
     };
+  }, [!!snapshot, connectionOpen, inAssistantProject, mode]);
+  useEffect(() => {
+    const personal = window.matchMedia('(max-width: 950px)');
+    const onRailResize = () => { if (personal.matches) setRailOpen(false); };
+    personal.addEventListener('change', onRailResize);
+    return () => personal.removeEventListener('change', onRailResize);
   }, []);
   const [assistantNavOverride, setAssistantNav] = useState<boolean>();
   const assistantNav = assistantNavOverride ?? !prefs.collapseOnAssistant;
@@ -3966,7 +3975,9 @@ function App() {
             onExpand={collapsed ? () => setSidebarHidden(false) : undefined} onSearch={() => openSessionSearch()} />
         ) : (
         <main
+          ref={workMain}
           data-work-studio={workStudio || undefined}
+          data-studio-drawer={(workStudio && narrowWork) || undefined}
           data-studio-expanded={(workStudio && workbenchOpen && maximized) || undefined}
           className={docked ? 'pi-content has-desk' : 'pi-content'}
           style={{ '--pane-width': workStudio && !Number.isFinite(storedWidth)
@@ -4594,6 +4605,7 @@ function App() {
                       onContentChange={workStudio ? onPanelContent : undefined}
                       studio={workStudio && workbenchSessionId === selectedId ? {
                         openTerminal: toggleStudioTerminal,
+                        terminalHidden: terminalState === 'hidden',
                         preview: path => visit(workTab(view.session.id, { tab: 'render', previewPath: path })),
                       } : undefined}
                       onMemoryChange={ordinaryOwner(selected) ? workspaceMemoryChanged : undefined}

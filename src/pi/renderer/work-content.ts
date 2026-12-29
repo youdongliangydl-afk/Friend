@@ -7,6 +7,11 @@ import type { ReadingState } from './Workbench';
 
 type Kind = WorkContentTab['kind'];
 
+export function coverWorkChat(windowWidth: number, available: number = windowWidth) {
+  const preferred = Math.max(402, Math.min(650, windowWidth * .335));
+  return windowWidth <= 1140 || available - preferred < 450;
+}
+
 // Stored decks also contain historical routes. Keep the routes for direct
 // links, but do not give empty placeholders a permanent place in the strip.
 export function workRoute(deck: Deck, owner: string, hasChanges: boolean) {
