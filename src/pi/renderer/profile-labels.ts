@@ -89,6 +89,7 @@ export const providerTemplates: { provider: string; label: string; baseUrl: stri
 export const genericProvider = 'openai-compatible';
 export const providerOf = (profile: Profile) => profile.provider || genericProvider;
 export function providerLabel(profile: Profile) {
+  if (profile.providerName?.trim()) return profile.providerName.trim();
   const template = providerTemplates.find((item) => item.provider === providerOf(profile));
   if (template) return template.label;
   if (providerOf(profile) !== genericProvider) return providerOf(profile);

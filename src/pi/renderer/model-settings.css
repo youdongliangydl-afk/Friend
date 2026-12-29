@@ -361,69 +361,6 @@
   flex-shrink: 0;
   accent-color: var(--pi-brand);
 }
-.pi-model-effort-scope {
-  display: grid;
-  gap: 8px;
-}
-.pi-model-effort-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-.pi-model-custom-effort {
-  display: flex;
-  gap: 8px;
-}
-.pi-model-custom-effort input {
-  flex: 1;
-}
-.pi-model-custom-effort button {
-  flex-shrink: 0;
-}
-.pi-model-id-field {
-  display: grid;
-  gap: 5px;
-}
-.pi-model-id-field > div {
-  display: flex;
-  gap: 8px;
-  align-items: stretch;
-}
-.pi-model-id-field > div > input {
-  flex: 1;
-}
-.pi-model-id-field button {
-  flex-shrink: 0;
-}
-.pi-model-advanced {
-  border: 1px solid var(--pi-line);
-  border-radius: 8px;
-  overflow: hidden;
-}
-.pi-model-advanced-toggle {
-  display: flex;
-  gap: 10px;
-  text-align: left;
-  width: 100%;
-  padding: 10px 12px;
-  font-weight: 500;
-  color: var(--pi-secondary);
-  background: var(--pi-surface);
-  border-radius: 0;
-}
-.pi-model-advanced-fields {
-  padding: 12px;
-  display: grid;
-  gap: 14px;
-}
-.pi-model-advanced-fields[hidden] {
-  display: none;
-}
-.pi-model-field-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
-}
 .pi-model-settings .pi-model-notice {
   font-size: 12px;
   line-height: 1.5;
@@ -457,9 +394,6 @@
   .pi-model-settings .pi-model-provider-heading,
   .pi-model-settings .pi-model-profile {
     padding-inline: 10px;
-  }
-  .pi-model-field-pair {
-    grid-template-columns: minmax(0, 1fr);
   }
   .pi-model-settings .pi-model-form {
     padding: 12px;
@@ -495,9 +429,6 @@
 }
 .pi-model-settings .pi-model-form {
   gap: 16px;
-}
-.pi-model-settings .pi-model-advanced {
-  border-radius: 10px;
 }
 @container (max-width: 380px) {
   .pi-model-settings .pi-model-profile {

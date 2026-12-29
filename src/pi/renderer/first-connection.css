@@ -1,123 +1,76 @@
 .pi-connect {
-  height: 100%;
   display: grid;
-  grid-template-rows: 48px minmax(0, 1fr);
-  --connect-ink: light-dark(#176045, #9ad7ba);
+  height: 100%;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  padding: 42px clamp(12px, 3vw, 44px) clamp(14px, 3vh, 32px);
+  background: color-mix(in srgb, light-dark(#e7f0ff, #172941) 50%, var(--pi-paper));
+  color: var(--pi-ink);
 }
-.pi-connect header {
+
+.pi-connect::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 40px;
   -webkit-app-region: drag;
 }
-.pi-connect-scroll {
-  overflow: auto;
-  display: flex;
-  padding: 18px 35px clamp(22px, 7vh, 80px);
+
+.pi-connect-panel {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  width: min(100%, 852px);
+  height: min(100%, 838px);
+  padding-inline: clamp(14px, 2.3vw, 28px);
+  background: var(--pi-paper);
+  border: 1px solid color-mix(in srgb, var(--pi-line) 76%, light-dark(#c3d7f3, #344c6e));
+  border-radius: 20px;
+  box-shadow: 0 10px 38px light-dark(#19396810, #020b1840);
 }
-.pi-connect form {
-  width: min(412px, 100%);
-  margin: auto;
-}
-.pi-connect-brand {
-  color: var(--connect-ink);
-  display: flex;
+
+.pi-connect-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
-  font:
-    600 25px/1 Georgia,
-    serif;
-  letter-spacing: -0.7px;
-  margin-left: -4px;
+  gap: 5px 12px;
+  padding-top: clamp(14px, 2.6vh, 24px);
+  -webkit-app-region: drag;
 }
-.pi-connect h1 {
-  margin: 24px 0 6px;
-  font-size: 26px;
-  font-weight: 600;
-}
-.pi-connect p {
-  color: var(--pi-secondary);
+.pi-connect-header h1 {
   margin: 0;
+  font-size: clamp(20px, 2.7vh, 24px);
+  line-height: 1.3;
+  font-weight: 650;
 }
-.pi-connect-fields {
-  display: grid;
-  gap: 15px;
-  margin: 26px 0 18px;
-}
-.pi-connect-fields label {
-  display: grid;
-  gap: 6px;
-  font-weight: 500;
-  font-size: 13px;
-}
-.pi-connect-fields input {
-  min-width: 0;
-  padding: 11px 13px;
-  font-size: 14px;
-  font-weight: 400;
-  border-color: color-mix(in srgb, var(--pi-ink) 14%, var(--pi-paper));
-  border-radius: 10px;
-}
-.pi-connect-fields input:focus {
-  border-color: var(--connect-ink);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--connect-ink) 10%, transparent);
-}
-label.pi-connect-images {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.pi-connect-header p {
+  grid-column: 1 / -1;
+  margin: 0;
   color: var(--pi-secondary);
   font-size: 13px;
-  cursor: pointer;
-}
-label.pi-connect-images input[type='checkbox'] {
-  width: 15px;
-  height: 15px;
-  min-height: 0;
-  padding: 0;
-  margin: 0;
-  accent-color: var(--connect-ink, var(--pi-brand));
-}
-.pi-connect .pi-connect-go {
-  width: 100%;
-  justify-content: center;
-  color: var(--pi-paper);
-  background: var(--connect-ink);
-  border-radius: 11px;
-  font-size: 15px;
-  font-weight: 550;
-  padding: 11px;
-  margin: 20px 0 13px;
-}
-.pi-connect .pi-connect-go:enabled:hover {
-  background: color-mix(in srgb, var(--connect-ink) 84%, var(--pi-ink));
-}
-.pi-connect small {
-  display: flex;
-  align-items: start;
-  gap: 5px;
   line-height: 1.5;
-  color: var(--pi-secondary);
-  font-size: 12px;
 }
-.pi-connect-error {
-  margin-top: 12px;
-  color: var(--pi-danger);
-  font-size: 13px;
+
+/* ModelEditor owns the scrollable fields and its separate footer row. */
+.pi-connect-panel > .pi-model-editing {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
-@media (max-height: 660px) {
-  .pi-connect-scroll {
-    padding-block: 6px 15px;
+.pi-connect-saved {
+  align-self: center;
+  text-align: center;
+  overflow: auto;
+  max-height: 100%;
+  overflow-wrap: anywhere;
+}
+@media (max-height: 700px) {
+  .pi-connect {
+    padding-bottom: 10px;
   }
-  .pi-connect h1 {
-    margin: 10px 0 1px;
-    font-size: 21px;
-  }
-  .pi-connect-fields {
-    gap: 9px;
-    margin-block: 14px;
-  }
-  .pi-connect-fields input {
-    padding: 7px 10px;
-  }
-  .pi-connect .pi-connect-go {
-    margin: 13px 0 9px;
+  .pi-connect-header {
+    padding-top: 11px;
+    row-gap: 2px;
   }
 }

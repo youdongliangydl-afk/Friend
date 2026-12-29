@@ -1,0 +1,181 @@
+.rl-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  color: var(--pi-ink);
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 1.45;
+}
+.rl-heading,
+.rl-control,
+.rl-tags,
+.rl-tag,
+.rl-row,
+.rl-top,
+.rl-switch,
+.rl-custom {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.rl-heading,
+.rl-top,
+.rl-row { justify-content: space-between; gap: 8px; }
+.rl-heading > span { flex-shrink: 0; }
+.rl-heading small {
+  color: var(--me-accent);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rl-control {
+  position: relative;
+  min-height: 38px;
+  border-radius: 9px;
+  border: 1px solid var(--me-border);
+  background: var(--me-input, var(--pi-paper));
+  font-size: 14px;
+  font-weight: 400;
+}
+.rl-control[data-open=true],
+.rl-control:focus-within { border-color: var(--me-accent); }
+.rl-control[data-invalid] { outline: 2px solid var(--pi-danger); }
+.rl-control .rl-trigger {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  padding: 0 28px 0 11px;
+}
+.rl-trigger:enabled::after {
+  content: '';
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: solid var(--pi-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-70%) rotate(45deg);
+}
+.rl-control[data-open=true] .rl-trigger::after { transform: translateY(-30%) rotate(225deg); }
+.rl-tags {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 28px 5px 7px;
+  pointer-events: none;
+}
+.rl-tag {
+  position: relative;
+  gap: 4px;
+  border-radius: 6px;
+  padding-left: 7px;
+  background: var(--me-soft);
+  font-size: 13px;
+  line-height: 24px;
+}
+.rl-tag[data-default] { background: var(--me-tint); color: var(--me-accent); font-weight: 560; }
+.rl-tag > span { overflow-wrap: anywhere; }
+.rl-tags[data-dense] { gap: 3px; }
+.rl-tags[data-dense] .rl-tag { gap: 0; font-size: 12px; padding-left: 5px; }
+.rl-tags[data-dense] button { width: 18px; }
+.rl-tag button {
+  pointer-events: auto;
+  width: 20px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: inherit;
+  color: var(--pi-secondary);
+  padding: 0;
+  font-size: 15px;
+}
+.rl-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  color: var(--pi-ink);
+  background: var(--pi-paper);
+  border: 1px solid var(--me-border);
+  border-radius: 12px;
+  padding: 7px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
+  box-shadow: 0 8px 26px light-dark(#172c4b22, #02091755);
+}
+.rl-menu button {
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 26px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--me-accent);
+}
+.rl-menu button:is([aria-pressed=true], [data-current]) {
+  background: var(--me-tint);
+  font-weight: 580;
+}
+.rl-menu p {
+  margin: 5px 8px;
+  color: var(--pi-secondary);
+  font-size: 12px;
+}
+.rl-row { border-radius: 7px; padding: 1px 0; }
+.rl-row:hover,
+.rl-menu button:hover:enabled,
+.rl-tag button:hover:enabled { background: var(--me-soft); }
+.rl-menu .rl-row label.me-level {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 8px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 450;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.rl-menu .rl-row label.me-level input[type=checkbox] {
+  appearance: auto;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--me-check);
+}
+.rl-menu .rl-row label.me-level input:checked::before { content: none; }
+.rl-menu .rl-row small { font-size: 12px; color: var(--pi-secondary); }
+.rl-switch,
+.rl-custom {
+  gap: 6px;
+  margin-top: 4px;
+  padding: 5px 0 0 8px;
+  border-top: 1px solid var(--me-border);
+}
+.rl-switch > span { margin-right: auto; }
+.rl-menu .rl-custom > input {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  border: 1px solid var(--me-border);
+  border-radius: 7px;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--pi-ink);
+  background: var(--me-input, var(--pi-paper));
+}
