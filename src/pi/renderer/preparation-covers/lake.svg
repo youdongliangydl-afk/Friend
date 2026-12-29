@@ -1,0 +1,30 @@
+<svg viewBox="0 0 700 310" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="lakes" x1="0" x2=".24" y1="0" y2="1">
+<stop stop-color="#93ccff"/>
+<stop offset=".8" stop-color="#eaf7ff"/></linearGradient>
+<linearGradient id="lakew" x2="0" y2="1">
+<stop stop-color="#93ccff"/>
+<stop offset="1" stop-color="#276ac9"/></linearGradient>
+<linearGradient id="lakev" x1="0" x2="1">
+<stop stop-color="#eaf7ff"/>
+<stop offset="1" stop-color="#eaf7ff" stop-opacity="0"/></linearGradient></defs>
+ <rect width="700" height="310" fill="url(#lakes)"/>
+<circle cx="516" cy="108" r="43" fill="#ffdfae"/>
+<circle cx="516" cy="108" r="56" stroke="#fff" fill="none" opacity=".44"/>
+ <path d="M0 150Q62 81 152 96T303 148L388 126L421 128L482 111L561 147L679 63L705 91V240H0" fill="#5b9fe9" opacity=".37"/>
+ <path d="M0 53L79 90Q142 109 212 154L297 137L412 155L460 148L560 174L647 110L701 108V236H0" fill="#5b9fe9" opacity=".65"/>
+ <path d="M711 88Q625 107 572 156Q555 165 508 168L433 185L390 181L324 192H712Z" fill="#276ac9" />
+ <path d="M0 74Q36 89 68 108T153 138L208 163L285 171L383 198H0Z" fill="#276ac9"/>
+<rect y="192" width="700" height="118" fill="url(#lakew)"/>
+ <path d="M0 107Q43 106 105 162T261 201L288 211L0 219Z" fill="#163e8b"/>
+<path d="M700 159Q664 171 645 177L626 191L510 196L700 204Z" fill="#163e8b"/>
+ <g opacity=".85">
+<path stroke="white" opacity=".38" fill="none" d="M20 230h35m27 3h48m24-1h47m-41-5h65m-3 12h43m12-6h50m6 4h45m26-4h27m98-8h68m-55 10h42m-38 6h84m-206 19h49m-189 20h84m-126-16h42m-166 14h84m14-59h63m32-9h24"/></g>
+<path d="M0 256L70 277L154 299L227 311H0Z" fill="#163e8b"/>
+<path fill="#163e8b" d="M0 273l4-33 4 21 4-14 5 29 6-43 5 24 4-8 3 18 6-34 4 37 3-12 4 10 5-20 6 30 4-11 5 13 4-41 5 20 2-4 5 21 5-14 5 25 5-22 4 9 4-17 5 31 5-20 6 25 6-12 4 9 4-13 5 23H0Z"/>
+ <path d="M420 89q8-2 14 5q6-9 15-9m-31-11q5-1 9 3q4-6 10-6m17 24q5 0 8 4q4-5 10-5" fill="none" stroke="#163e8b" stroke-width="1.5" stroke-linecap="round" opacity=".73"/>
+ <g transform="translate(475,227)">
+<path d="M0 -59Q-4 -41 -28 -8L0 -10ZM4 -38L17 -9L4 -10Z" fill="#fffdf2"/>
+<path d="M-30-6H21L15 0H-25Z" fill="#163e8b"/>
+<path d="M-18 3H12M-14 6H1m-5 3H7" stroke="#fffae6" stroke-width="1.5"/></g></svg>

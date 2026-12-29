@@ -54,7 +54,7 @@ test('the sidebar exposes four Personal destinations and keeps files and reports
     },
   };
   const sidebar = renderToStaticMarkup(h(WorkspaceSidebar, {
-    snapshot, mode: 'personal', personalPage: 'prepared', unreadCompanionAlerts: 2, act: async () => never(),
+    snapshot, mode: 'personal', personalPage: 'prepared', unreadCompanionAlerts: 2, hasNewPreparations: true, confirmationCount: 1, act: async () => never(),
     seen: {}, select: never, onNew: never, onPersonalPage: never, onResources: noop, onStartAgent: noop,
     onSchedules: noop, onSchedule: noop, onSettings: noop, onCollapse: noop, onSearch: noop, onRename: noop,
     onFork: noop, onCopy: noop, onHandoff: noop, onSwitchProject: noop, onMarkRead: noop, onMarkUnread: noop,
@@ -63,6 +63,8 @@ test('the sidebar exposes four Personal destinations and keeps files and reports
     .map(match => match[1]), ['主对话', '为你准备', '我的事项', '关于你']);
   assert.match(sidebar, /aria-label="为你准备" aria-current="true"/);
   assert.match(sidebar, /aria-description="2 条未读提醒"/);
+  assert.match(sidebar, /aria-description="有新成果".*class="gallery-dot"/s);
+  assert.match(sidebar, /aria-description="1 待确认".*class="gallery-confirm-count".*>1 待确认</s);
   assert.doesNotMatch(sidebar, /交付文件|历史汇报/);
   const rail = renderToStaticMarkup(h(MatterRail, {
     tab: 'matters', setTab: noop, reportTimes: new Map(), groups: [], onQuote: never, onOpenReport: never,
@@ -101,7 +103,7 @@ test('adoption and alerts project one durable entry apiece in the original conve
     entry: entries[index], run: async () => never(), onView: never,
   }));
   assert.match(render(0), /data-message-id="companion-alert-b".*紧急提醒 · 未读.*标为已读/s);
-  assert.match(render(1), /展览路线已加入「我的事项」/);
+  assert.match(render(1), /已采用，已加入「我的事项」。.*查看事项.*展览路线.*查看保留的成果/s);
   assert.match(render(1), /&lt;script&gt;/);
   assert.doesNotMatch(render(1), /<script|private-work|<textarea/);
   assert.match(render(2), /进展提醒/);

@@ -1,0 +1,21 @@
+<svg viewBox="0 0 400 250" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="sunset" x1="0" x2="0" y1="0" y2="1">
+<stop stop-color="#d9d0fd"/>
+<stop offset="1" stop-color="#ffe1bd"/></linearGradient></defs>
+<rect width="400" height="250" fill="url(#sunset)"/>
+<circle cx="293" cy="94" r="46" fill="#fff2ca"/>
+<path d="M0 161 59 86 111 116 173 78 254 128 319 115 400 155V250H0" fill="#c1b7e3"/>
+ <path d="M0 203H400V250H0Z" fill="#8972ac"/>
+<path d="M365 203L400 221H76L45 203Z" fill="#674f91" opacity=".75"/>
+<path d="M0 183h400v21H0z" fill="#fdd5b3"/>
+<path d="M77 110L286 86l88 58v60H77Z" fill="#f0baa3"/>
+<path d="M77 110L286 86v118H77Z" fill="#fff0dc"/>
+<path d="M105 204v-38a33 33 0 0 1 66 0v38M196 204v-47a33 33 0 0 1 66 0v47" fill="#76619c"/>
+ <path d="M0 118L59 29l52 37v139H0" fill="#b295c6"/>
+<path d="M0 68L59 29v176H0" fill="#64538e"/>
+ <path d="M226 204 302 250H158l58-46" fill="#ffddba"/>
+<g fill="#41426e">
+<circle cx="214" cy="171" r="5"/>
+<path d="M209 180q5-6 10-1l3 19h-15Zm5 0v29" stroke="#41426e" stroke-width="3"/></g>
+<path d="M330 49q8-5 16 0q6-8 14-8" stroke="#684675" fill="none" stroke-width="2"/></svg>

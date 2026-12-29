@@ -55,8 +55,10 @@ test('the recommendation list only includes current standalone preparations and 
   assert.match(html, /下次例会的提纲/);
   assert.match(html, /本地文件 · 已授权目录/);
   assert.match(html, /预览成果/);
-  assert.match(html, /忽略<\/button>/);
-  assert.match(html, /采用<\/button>/);
+  assert.match(html, /class="preparation-cover"/);
+  assert.match(html, /aria-description="未读"/);
+  assert.match(html, /class="gallery-expiring"/);
+  assert.doesNotMatch(html, /忽略<\/button>|采用并回到主对话|准备依据/);
   assert.doesNotMatch(html, /已过期资料|已采用材料|归入目标的资料|这份成果只在预览中显示|private-session|<textarea/);
 });
 
