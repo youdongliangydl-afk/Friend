@@ -167,3 +167,38 @@
   opacity: 0.55;
   cursor: default;
 }
+
+.pi-draft-problems {
+  padding: 0 26px 2px 3px;
+  font-size: 13px;
+  color: var(--pi-secondary);
+  max-height: min(21vh, 155px);
+  overflow-y: auto;
+}
+.pi-draft-problems > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.pi-draft-problem {
+  padding: 4px 7px 4px 11px;
+  background: color-mix(in srgb, var(--pi-danger) 8%, var(--pi-card, var(--pi-paper)));
+  border-radius: 9px;
+  color: var(--pi-danger);
+}
+.pi-draft-problem span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pi-draft-problem button {
+  flex: none;
+  padding: 4px;
+  color: inherit;
+  font-size: inherit;
+}
+.pi-draft-problem button:hover:enabled { text-decoration: underline; }

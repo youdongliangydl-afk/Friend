@@ -30,7 +30,6 @@ const DRAFT_A = '外部草稿 A：请确认重启后仍带着附件。';
 const DRAFT_B = '外部草稿 B：修改后不应发送。';
 const DRAFT_C = '外部草稿 C：删除后不应发送。';
 const DRAFT_D = '外部草稿 D：变成符号链接后不应发送。';
-const MISSING = '附件已变化或找不到，请重新选择';
 
 let server;
 let client;
@@ -71,7 +70,7 @@ async function installPicker(file) {
 async function addLocalFile(file) {
   await installPicker(file);
   await button('添加附件与工作模式').click();
-  await button('添加本地文件').click();
+  await button('添加文件').click();
   await chipRemove(basename(file)).waitFor();
 }
 
@@ -98,26 +97,16 @@ async function waitForRestoredChip(file, draft) {
 
 async function waitForInvalidAttachment(file) {
   const name = basename(file);
-  await eventually(
-    async () => {
-      if (!(await errorBox().count())) return false;
-      const text = await errorBox().innerText().catch(() => '');
-      return text.includes(MISSING) && text.includes(name);
-    },
-    '失效外部附件未显示「' + MISSING + '」错误：' + name,
-    30_000,
-  );
-  await eventually(async () => (await restoredBanner().count()) === 0, '失效附件仍显示 restored banner');
-  await eventually(async () => (await chips().count()) === 0, '失效附件仍显示 draft chip');
-  assert.equal(await chipRemove(name).count(), 0);
+  await button('重选 ' + name).waitFor();
+  await button('移除 ' + name).waitFor();
+  assert.equal(await chips().count(), 0);
+  assert.equal(await button('发送').isDisabled(), true);
+  await input().press('Enter');
+  assert.equal(await button('发送').isDisabled(), true);
 }
-
-async function closeError() {
-  const close = page.getByRole('button', { name: '关闭错误', exact: true });
-  if (await close.count()) {
-    await close.first().click();
-    await eventually(async () => (await errorBox().count()) === 0, '错误提示未关闭');
-  }
+async function removeInvalid(file) {
+  await button('移除 ' + basename(file)).click();
+  await eventually(async () => (await button('发送').isEnabled()), '移除失效附件后仍不可发送');
 }
 
 try {
@@ -234,8 +223,8 @@ try {
     1,
     '失效附件不应新增用户消息',
   );
-  check('关闭后修改外部文件：重启显示「附件已变化或找不到，请重新选择」，无 chip/banner，未发送旧内容');
-  await closeError();
+  check('关闭后修改外部文件：重启要求重选或移除，未发送旧内容');
+  await removeInvalid(fileB);
 
   // 4. Same flow with deletion.
   await addLocalFile(fileC);
@@ -259,7 +248,7 @@ try {
     '已删除附件的旧正文不应进入请求',
   );
   check('关闭后删除外部文件：重启同样报错且不恢复、不发送');
-  await closeError();
+  await removeInvalid(fileC);
 
   // 5. Same flow when the remembered path is replaced by a symbolic link.
   const symlinkTarget = join(external, 'symlink-target.txt');

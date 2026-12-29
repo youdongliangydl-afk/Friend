@@ -1841,26 +1841,17 @@ function App() {
             for (const [id, paths] of recovered) next[id] = [...new Set([...(current[id] ?? []), ...paths])];
             return next;
           });
-        }
-        if (Object.keys(restoredOnly).length) {
-          setRestoredAttachments((current) => {
+          // Unverified entries stay visible and block submission until the user
+          // explicitly removes or reselects each one, even after another restart.
+          setRestoredAttachments(current => {
             const next = { ...current };
-            for (const [id, paths] of Object.entries(restoredOnly)) {
-              const remaining = (current[id] ?? []).filter((path) => !paths.includes(path));
+            for (const [id, paths] of recovered) {
+              const remaining = (current[id] ?? []).filter(path => !paths.has(path));
               if (remaining.length) next[id] = remaining;
               else delete next[id];
             }
             return next;
           });
-        }
-        const invalid = Object.entries(restoredOnly).flatMap(([id, paths]) =>
-          paths.filter((path) => !recovered.get(id)?.has(path)),
-        );
-        if (invalid.length) {
-          const names = invalid
-            .slice(0, 3)
-            .map((path) => (path.split(/[\\/]/).pop() || '附件').replace(/[\u0000-\u001f\u007f]/g, ' '));
-          setError('附件已变化或找不到，请重新选择：' + names.join('、') + (invalid.length > 3 ? ' 等' : ''));
         }
       } catch (e) {
         if (!cancelled && ids.size) setError(messageError(e));
@@ -3473,14 +3464,16 @@ function App() {
               await buffer.restore(item);
               if (!invalidSessions.current.has(id)) void refreshView(id);
             }}
-            onResolveRestored={(paths) => {
+            onResolveRestored={(original, replacement) => {
               setRestoredAttachments((r) => {
                 const next = { ...r };
-                delete next[id];
+                const remaining = (r[id] ?? []).filter(path => path !== original);
+                if (remaining.length) next[id] = remaining;
+                else delete next[id];
                 return next;
               });
-              if (paths.length)
-                setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), ...paths]) }));
+              if (replacement)
+                setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), replacement]) }));
             }}
             focusVersion={!side && (finder?.id === id || searching) ? 0 : focusVersions[id] || 0}
             onSend={(text, mode, paths, waitSummary) => send(id, text, mode, paths, waitSummary)}

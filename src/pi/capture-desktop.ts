@@ -1,5 +1,6 @@
 import { nativeImage, shell } from 'electron';
 import { dirname, isAbsolute, join } from 'node:path';
+import { lstatSync } from 'node:fs';
 import { MAX_MATERIAL_BYTES } from '../contracts';
 import { longPasteDecision } from './long-paste';
 import { plainTextAttachmentError } from '../desktop/composer-materials';
@@ -46,6 +47,23 @@ export function registerCaptures(
     if (textError) throw Error(textError);
     return remember(id,cache.addText(id, text));
   });
+  on('unavailableDraftFiles', (id: string, paths: string[]) => {
+    ready(id);
+    if (!Array.isArray(paths) || paths.length > 20 ||
+        paths.some(path => typeof path !== 'string' || !path || path.length > 4096))
+      throw Error('请核对草稿附件。');
+    // This check does not open contents or issue grants. Sending still needs the
+    // host's complete snapshot checks, including baked-in material references.
+    return paths.filter(path => {
+      if (isMaterialRef(path)) return false;
+      try {
+        const absolute = isAbsolute(path);
+        if (absolute && !host.selectionCurrent?.(id, path)) return true;
+        const file = lstatSync(absolute ? path : project(id).target(path));
+        return !file.isDirectory() && (!file.isFile() || file.size > MAX_MATERIAL_BYTES);
+      } catch { return true; }
+    });
+  });
   on('attachmentImage', (id: string, path: string) => {
     ready(id);
     if (typeof path !== 'string' || !path || path.length > 4096 || (!isMaterialRef(path) && !/[.](png|jpe?g|gif|webp)$/i.test(path)))
@@ -74,7 +92,11 @@ export function registerCaptures(
       Object.entries(drafts).filter(([id, paths]) => host.catalog.sessions.has(id) && Array.isArray(paths)),
     );
     const allowed = Object.fromEntries(Object.entries(clean).filter(([id]) => visible(id)));
-    const result = cache.sync(draftAttachments.verify(allowed));
+    const verified = draftAttachments.verify(allowed);
+    const result = cache.sync(verified);
+    // An invalid path can remain as a retry row in the editor. Never keep its
+    // old file grant merely because the row survives startup.
+    for (const id of Object.keys(allowed)) clean[id] = verified[id] ?? [];
     if (overlayDraftFiles) {
       for (const session of host.catalog.sessions.values()) {
         if (session.kind !== 'assistant' || session.archived) continue;
