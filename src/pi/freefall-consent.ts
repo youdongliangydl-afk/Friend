@@ -1,26 +1,57 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { FreefallActivity, FreefallSession } from './doro-mac-types';
 import { actionPreview, matchesDesktopStep, type DesktopPlan } from './freefall-plan';
 
 const duration = 120_000;
 const invalid = '本次电脑操作已停止或授权已过期。请核对窗口和结果，不要重复操作。';
-type Target = { pid: number; window: string; title?: string };
-type Details = { entryId: string; voice: boolean; plan: DesktopPlan };
+type Target = { pid: number; window: string; title?: string; id?: string };
+// The host supplies the policy and presentation fields. Never spread a tool's args here.
+type Details = {
+  entryId: string; voice: boolean; plan: DesktopPlan;
+  taskId?: string; taskLabel?: string; scopeLabel?: string; modelLabel?: string;
+  perception?: 'controls' | 'region' | 'window' | 'screen'; allowSensitive?: boolean;
+  preauthorized?: boolean; oneShot?: boolean; calculator?: boolean;
+};
 type SessionGrant = {
   owner: string; identity: string; bundle: string; app: string; target: Target; token: string;
   actions: Map<string, string>; requests: Set<string>;
+  task: string; taskLabel?: string; voice: boolean; expires: number; timer?: NodeJS.Timeout;
 };
+function taskKey(details: Details) {
+  return JSON.stringify([details.taskId, details.taskLabel, details.voice, details.modelLabel,
+    details.perception, details.allowSensitive === true]);
+}
+function sameTarget(a: Target, b: Target) {
+  return a.pid === b.pid && a.window === b.window && a.title === b.title && a.id === b.id;
+}
+function canAllowInOverlay(s: Scope) {
+  if (s.phase !== 'confirm' || !s.details || !s.target || !s.identity || s.rechecked ||
+      s.details.allowSensitive || s.details.oneShot || s.details.perception && s.details.perception !== 'controls')
+    return false;
+  const { plan, calculator } = s.details;
+  if (plan.launch || ('note' in plan && plan.note)) return false;
+  const first = plan.steps[0];
+  if (!first) return false;
+  if (first.kind === 'read') return plan.steps.length === 1 && !first.input;
+  if (!calculator || !plan.steps.every(step => step.kind === 'click')) return false;
+  return 'calculation' in plan && !!plan.calculation || plan.steps.length === 1 && /^\d$/u.test(first.input ?? '');
+}
 const categories = new Map(Object.entries({
-  read: '查看窗口', type: '输入文字', append: '追加文字', click: '点击', doubleClick: '双击',
+  read: '查看窗口', type: '输入文字', click: '点击', doubleClick: '双击',
   rightClick: '右击', scroll: '滚动', move: '移动鼠标', drag: '拖动', key: '按键',
-  shortcut: '快捷键', open: '打开窗口', capture: '截取目标窗口',
+  shortcut: '快捷键', open: '打开窗口',
 }));
 
 // Mixed sequences only match the same ordered sequence. Matching a category
 // NEVER supplies parameters. Every step must match the new utterance.
-function category(plan?: DesktopPlan, cursor = 0) {
-  const steps = plan?.steps.slice(cursor);
+function category(details?: Details, cursor = 0) {
+  if (!details || details.oneShot || details.preauthorized || ('note' in details.plan && details.plan.note)) return;
+  const { plan } = details;
+  const steps = plan.steps.slice(cursor);
   if (!steps?.length || steps.some(step => !categories.has(step.kind))) return;
+  if ('calculation' in plan && plan.calculation && steps.every(step => step.kind === 'click'))
+    return { key: 'calculation', label: '运算按键和读数' };
   return {
     key: JSON.stringify(steps.map(step => step.kind)),
     label: steps.map(step => categories.get(step.kind)).join(' → '),
@@ -33,14 +64,20 @@ type Scope = {
   details?: Details; cursor: number; phase: 'confirm' | 'active' | 'private' | 'checking';
   allow?: () => void; rechecked?: boolean; muted?: boolean;
   sending?: boolean; preparing?: boolean; unverified?: boolean; needsInspection?: boolean; selectedPid?: number;
+  inFlight?: string; completedBundles: Set<string>;
   recovery?: { wait: Promise<boolean>; finish: (ok: boolean) => void };
 };
+// A cross-app handoff keeps only enough to reject stale or repeated work. It
+// carries no approval to the next application, even within the same utterance.
+type Handoff = Pick<Scope, 'owner' | 'request' | 'identity' | 'expires' | 'completedBundles'> &
+  Pick<Details, 'entryId' | 'voice'>;
 type Notice = { owner: string; activity: FreefallActivity; expires: number };
 
 /** An inactive notice can never authorize a tool. Tokens are rotated on every
  * private handoff and recheck, and have no meaning outside this host instance. */
 export class FreefallConsent {
   private scope?: Scope;
+  private handoff?: Handoff;
   private notice?: Notice;
   private closed = new Set<string>();
   private privacy?: (owner: string) => boolean;
@@ -49,46 +86,60 @@ export class FreefallConsent {
   constructor(private now: () => number, private changed: (owner: string) => void,
               private identity?: (owner: string) => string | undefined) {}
 
+  private clearGrant() {
+    clearTimeout(this.grant?.timer);
+    this.grant = undefined;
+  }
   private currentGrant(owner: string) {
     const grant = this.grant;
     if (grant?.owner !== owner) return;
-    if (this.identity?.(owner) === grant.identity) return grant;
-    this.grant = undefined;
+    const at = this.now();
+    if (this.identity?.(owner) === grant.identity && at < grant.expires && at >= grant.expires - duration) return grant;
+    this.clearGrant();
   }
   session(owner: string): FreefallSession | undefined {
     const grant = this.currentGrant(owner);
-    if (grant) return { token: grant.token, app: grant.app, title: grant.target.title, actions: [...grant.actions.values()] };
+    if (!grant) return;
+    const { token, app, target, actions, expires, taskLabel } = grant;
+    const view = { token, app, title: target.title, actions: [...actions.values()], expiresAt: expires, taskLabel };
+    return view;
   }
   /** Called only after the host accepts a new user-authored Personal turn.
    * Already queued text, restored work and tool calls cannot enroll themselves. */
   admit(owner: string, request: string) {
-    this.currentGrant(owner)?.requests.add(request);
+    if (request && !this.closed.has(request)) this.currentGrant(owner)?.requests.add(request);
   }
   forget(owner: string) {
     if (this.grant?.owner !== owner) return;
-    this.grant = undefined;
+    this.clearGrant();
     this.changed(owner);
   }
   invalidate(owner: string) {
-    if (this.grant?.owner !== owner) return;
-    if (!this.takeOver(owner, true)) this.forget(owner);
+    this.takeOver(owner, true);
   }
   revoke(owner: string, token: string) {
-    if (!token || this.grant?.owner !== owner || token !== this.grant.token) throw Error(invalid);
+    if (!token || this.currentGrant(owner)?.token !== token) throw Error(invalid);
     this.invalidate(owner);
   }
   observe(owner: string, bundle: string, target?: Target) {
     const grant = this.currentGrant(owner);
-    if (grant && (grant.bundle !== bundle || !target || target.pid !== grant.target.pid ||
-        target.window !== grant.target.window || target.title !== grant.target.title)) this.forget(owner);
+    if (grant && (grant.bundle !== bundle || !target || !sameTarget(grant.target, target))) this.forget(owner);
   }
   private remember(s: Scope) {
-    const action = category(s.details?.plan, s.cursor);
-    if (!s.target || !s.identity || !action || !this.current(s)) throw Error(invalid);
-    const actions = this.currentGrant(s.owner)?.actions ?? new Map<string, string>();
+    const action = category(s.details, s.cursor);
+    if (!s.target || !s.identity || !s.details || !action || !this.current(s)) throw Error(invalid);
+    const previous = this.currentGrant(s.owner);
+    const actions = previous?.actions ?? new Map<string, string>();
     actions.set(action.key, action.label);
-    this.grant = { owner: s.owner, identity: s.identity, bundle: s.bundle, app: s.app,
+    this.clearGrant();
+    const grant: SessionGrant = { owner: s.owner, identity: s.identity, bundle: s.bundle, app: s.app,
+      task: taskKey(s.details), taskLabel: s.details.taskLabel, voice: s.details.voice, expires: s.expires,
       target: { ...s.target }, token: randomUUID(), actions, requests: new Set() };
+    this.grant = grant;
+    grant.timer = setTimeout(() => {
+      if (this.grant === grant) this.forget(grant.owner);
+    }, grant.expires - this.now());
+    grant.timer.unref();
   }
 
   setPrivacyHandler(handler: (owner: string) => boolean) { this.privacy = handler; }
@@ -96,16 +147,19 @@ export class FreefallConsent {
   private current(s: Scope) {
     const at = this.now();
     return this.scope === s && !s.controller.signal.aborted && s.valid() &&
-      (!s.identity || this.identity?.(s.owner) === s.identity) && at < s.expires && at >= s.expires - duration;
+      this.identity?.(s.owner) === s.identity && at < s.expires && at >= s.expires - duration;
   }
 
   private projection(s: Scope): FreefallActivity {
     return {
       token: s.token, app: s.app, bundle: s.bundle, title: s.target?.title, phase: s.phase, expiresAt: s.expires,
-      ...(s.phase === 'confirm' && s.identity && s.target && { similarAction: category(s.details?.plan, s.cursor)?.label }),
+      ...(canAllowInOverlay(s) && { allowOnce: true as const }),
+      ...(s.phase === 'confirm' && s.identity && s.target && { similarAction: category(s.details, s.cursor)?.label }),
+      ...(s.details && { taskLabel: s.details.taskLabel, scopeLabel: s.details.scopeLabel,
+        modelLabel: s.details.modelLabel, perception: s.details.perception, allowSensitive: s.details.allowSensitive }),
       ...(s.reused && { reused: true as const }),
       requestId: s.request, entryId: s.details?.entryId, voice: s.details?.voice,
-      ...(s.details && actionPreview(s.details.plan, s.rechecked ? s.cursor : 0)),
+      ...(s.details && (s.phase === 'confirm' || s.phase === 'active') && actionPreview(s.details.plan, s.rechecked ? s.cursor : 0)),
       ...(s.rechecked && { rechecked: true }), ...(s.muted !== undefined && { muted: s.muted }),
       ...((s.sending || s.unverified) && { uncertain: true }),
     };
@@ -128,9 +182,12 @@ export class FreefallConsent {
   }
   window(request: string) {
     const s = this.scope;
-    return s?.request === request && s.phase === 'active' && this.current(s) ? s.target : undefined;
+    if (s?.request === request && s.phase === 'active' && s.target && this.current(s)) return { ...s.target };
   }
-  active(request: string) { return this.scope?.request === request && this.scope.phase === 'active'; }
+  active(request: string) {
+    const s = this.scope;
+    return s?.request === request && s.phase === 'active' && this.current(s);
+  }
   stopped(request: string) { return this.closed.has(request); }
   owns(request: string) { return this.scope?.request === request; }
   pending(request: string) { return this.owns(request) && !!this.scope?.recovery; }
@@ -139,13 +196,11 @@ export class FreefallConsent {
     return s?.request === request && this.current(s) ? s.controller.signal : undefined;
   }
 
-  private finish(s: Scope, phase?: 'stopping' | 'stopped' | 'changed' | 'private', reason?: string, expired = false) {
+  private finish(s: Scope, phase?: 'stopping' | 'stopped' | 'changed' | 'private', reason?: string) {
     if (s !== this.scope) return;
     this.scope = undefined;
     this.grant?.requests.delete(s.request);
-    // Expiry of an idle device lease is independent of the user's session
-    // selection. A stop, a failed check or an uncertain write revokes it.
-    if ((phase && !expired) || s.sending || s.preparing || s.unverified) this.grant = undefined;
+    if (phase || s.inFlight || s.unverified || s.needsInspection) this.clearGrant();
     clearInterval(s.timer);
     this.closeRequest(s.request);
     if (phase) {
@@ -159,15 +214,44 @@ export class FreefallConsent {
     this.changed(s.owner);
   }
   private closeRequest(request: string) {
+    // Includes accepted speech turns that have not reached the first tool yet.
+    // Dropping older ids on a long call would let a late callback open them again.
     this.closed.add(request);
-    if (this.closed.size > 256) this.closed.delete(this.closed.values().next().value!);
+    if (this.handoff?.request === request) this.handoff = undefined;
   }
   end(request?: string) {
+    if (this.handoff && (!request || request === this.handoff.request)) this.closeRequest(this.handoff.request);
     if (request) this.grant?.requests.delete(request);
     else if (this.grant) this.forget(this.grant.owner);
     const s = this.scope;
     if (s && (!request || request === s.request)) this.finish(s);
     if (!request) this.notice = undefined;
+  }
+  endVoice(owner: string, requests: ReadonlySet<string> | readonly string[]) {
+    const s = this.scope;
+    for (const request of requests) {
+      this.closeRequest(request);
+      this.grant?.requests.delete(request);
+    }
+    if (this.handoff?.owner === owner && this.handoff.voice) this.closeRequest(this.handoff.request);
+    if (s?.owner === owner && s.details?.voice) this.takeOver(owner, true);
+    if (this.grant?.owner === owner && this.grant.voice) this.forget(owner);
+  }
+  /** Release the old device generation before the host identifies another target.
+   * The host separately checks that the user actually requested that target. */
+  switchTarget(request: string) {
+    const s = this.scope;
+    if (!s || s.request !== request || s.phase !== 'active' || !s.target || !s.details || !this.current(s) ||
+        s.inFlight || s.unverified || s.needsInspection || s.cursor !== s.details.plan.steps.length) return false;
+    this.scope = undefined;
+    this.clearGrant();
+    clearInterval(s.timer);
+    s.completedBundles.add(s.bundle);
+    this.handoff = { owner: s.owner, request, identity: s.identity, expires: s.expires, completedBundles: s.completedBundles,
+      entryId: s.details.entryId, voice: s.details.voice };
+    s.controller.abort();
+    this.changed(s.owner);
+    return true;
   }
   fail(request: string, reason: string) {
     const s = this.scope;
@@ -175,11 +259,16 @@ export class FreefallConsent {
   }
   takeOver(owner: string, cancelPending = false) {
     const s = this.scope;
-    if (!s && this.currentGrant(owner)) { this.forget(owner); return true; }
-    if (!s || owner !== s.owner || !this.current(s)) return false;
+    if (this.handoff?.owner === owner) {
+      this.closeRequest(this.handoff.request);
+      this.changed(owner);
+      return true;
+    }
+    if (!s && this.grant?.owner === owner) { this.forget(owner); return true; }
+    if (!s || owner !== s.owner) return false;
     if (s.phase !== 'active') {
       if (!cancelPending && !this.currentGrant(owner)) return false;
-      this.forget(owner);
+      this.clearGrant();
       this.finish(s);
       return true;
     }
@@ -203,15 +292,16 @@ export class FreefallConsent {
     const s = this.require(owner, token);
     if (action === 'freefallStop') {
       if (s.phase === 'active') this.takeOver(owner);
-      else this.finish(s);
+      else { this.clearGrant(); this.finish(s); }
       return;
     }
     if (action === 'freefallDismiss') {
       if (s.phase === 'active') throw Error(invalid);
+      this.clearGrant();
       this.finish(s);
       return;
     }
-    if (s.phase !== 'confirm' || !s.allow) throw Error(invalid);
+    if (action !== 'freefallAllow' || s.phase !== 'confirm' || !s.allow) throw Error(invalid);
     if (allowSimilar) this.remember(s);
     const allow = s.allow;
     s.allow = undefined;
@@ -224,34 +314,61 @@ export class FreefallConsent {
                   signal: AbortSignal, valid: () => boolean, target?: Target, details?: Details) {
     signal.throwIfAborted();
     if (this.scope && !this.current(this.scope)) this.end();
-    if (this.closed.has(request) || !valid()) throw Error(invalid);
+    if (!owner || !request || !bundle || !app || this.closed.has(request) || !valid() ||
+        (details && (!details.entryId || !details.plan.steps.length)) ||
+        (target && (!Number.isSafeInteger(target.pid) || target.pid <= 0 || !target.window))) throw Error(invalid);
     if (this.scope) {
       const s = this.scope;
-      if (s.owner !== owner || s.request !== request || s.phase !== 'active' || s.bundle !== bundle ||
-          s.details?.entryId !== details?.entryId || s.details?.voice !== details?.voice)
+      if (s.owner !== owner || s.request !== request || s.phase !== 'active')
         throw Error('本次授权只适用于当前请求和已确认的应用。');
+      if (s.bundle !== bundle || s.app !== app || (target && (!s.target || !sameTarget(target, s.target))) ||
+          !isDeepStrictEqual(s.details, details)) {
+        this.fail(request, '任务、窗口或权限已变化，请重新核对操作。');
+        throw Error(invalid);
+      }
       return s.controller.signal;
     }
+    const identity = this.identity?.(owner);
+    const handoff = this.handoff;
+    const at = this.now();
+    if (handoff) {
+      if (request !== handoff.request) this.closeRequest(handoff.request);
+      else if (!details || handoff.owner !== owner || handoff.identity !== identity || handoff.voice !== details.voice ||
+          handoff.entryId !== details.entryId || handoff.completedBundles.has(bundle) ||
+          at >= handoff.expires || at < handoff.expires - duration) {
+        this.closeRequest(request);
+        throw Error(invalid);
+      }
+    }
+    this.handoff = undefined;
     this.notice = undefined;
     this.observe(owner, bundle, target);
-    const identity = this.identity?.(owner);
+    if (this.grant && (this.grant.owner !== owner || this.grant.app !== app ||
+        !details || this.grant.task !== taskKey(details))) this.clearGrant();
     const grant = this.currentGrant(owner);
-    const action = category(details?.plan);
+    const action = category(details);
     // Consume the new request id once, before exposing any control or title.
-    const reuse = !!(grant?.requests.delete(request) && action && grant.actions.has(action.key) &&
-      grant.app === app && details?.entryId && target && identity === grant.identity);
-    const s: Scope = { identity, owner, request, bundle, app, token: randomUUID(), expires: this.now() + duration,
-      controller: new AbortController(), valid, target, details, cursor: 0, phase: 'confirm' };
-    if (reuse) { s.phase = 'active'; s.reused = true; }
+    const reuse = !!(grant?.requests.delete(request) && action && grant.actions.has(action.key) && target);
+    // A screen permission may skip a separate read prompt. It never activates
+    // keyboard/mouse access, app launch or even a read of a named note.
+    const read = details?.preauthorized === true;
+    if (read && (!target || !identity || details.oneShot || details.plan.launch ||
+        ('note' in details.plan && details.plan.note) ||
+        !details.plan.steps.every(step => step.kind === 'read' || step.kind === 'capture'))) throw Error(invalid);
+    const s: Scope = { identity, owner, request, bundle, app, token: randomUUID(),
+      expires: grant?.expires ?? at + duration, completedBundles: handoff?.request === request ? handoff.completedBundles : new Set(),
+      controller: new AbortController(), valid, target: target && { ...target }, details: structuredClone(details),
+      cursor: 0, phase: reuse || read ? 'active' : 'confirm' };
+    if (reuse) s.reused = true;
     this.scope = s;
     s.timer = setInterval(() => {
       if (this.scope !== s || this.current(s)) return;
       const expired = this.now() >= s.expires && s.valid() && s.phase === 'active';
       this.finish(s, 'changed', expired ? '本次操作已超时，请先核对结果。' :
-        '授权已过期或当前请求已变化，请重新确认。', expired);
+        '授权已过期或当前请求已变化，请重新确认。');
     }, 250);
     s.timer.unref();
-    if (reuse) {
+    if (reuse || read) {
       this.changed(owner);
       if (!this.current(s)) throw Error(invalid);
       return s.controller.signal;
@@ -287,16 +404,20 @@ export class FreefallConsent {
         label: string | undefined, height: number | undefined, sending: boolean) {
     const s = this.scope;
     if (!s || s.request !== request || !this.current(s) || s.controller.signal !== signal ||
-        s.phase !== 'active' || s.sending || s.preparing || ((s.unverified || s.needsInspection) && name !== 'mac_inspect') ||
+        s.phase !== 'active' || s.inFlight || ((s.unverified || s.needsInspection) && name !== 'mac_inspect') ||
+        (s.details?.preauthorized && name !== 'mac_inspect' && name !== 'mac_screenshot') ||
         (name === 'mac_focus' && s.selectedPid !== undefined) ||
         (s.details && !matchesDesktopStep(s.details.plan, s.cursor, name, args, label, height, !!s.target)))
       throw Error('本次动作、内容或次数与已确认范围不一致。请重新核对，不得重放。');
+    s.inFlight = name;
     s.sending = sending;
     s.preparing = name === 'mac_focus' || (name === 'mac_input' && !sending);
   }
-  completed(request: string, signal: AbortSignal, name: string, pid?: unknown) {
+  completed(request: string, signal: AbortSignal, name: string, pid?: unknown, verified = false) {
     const s = this.scope;
-    if (!s || s.request !== request || s.controller.signal !== signal || !this.current(s)) throw Error(invalid);
+    if (!s || s.request !== request || s.controller.signal !== signal || s.inFlight !== name ||
+        !this.current(s) || s.phase !== 'active') throw Error(invalid);
+    s.inFlight = undefined;
     s.preparing = false;
     if (name === 'mac_focus') {
       if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || (s.target && pid !== s.target.pid))
@@ -304,12 +425,16 @@ export class FreefallConsent {
       s.selectedPid = pid;
       s.needsInspection = true;
     }
-    if (s.sending) {
+    if (s.sending || name === 'mac_note') {
       s.cursor++;
       s.sending = false;
-      s.unverified = true;
+      s.unverified = !verified;
     }
-    if (name === 'mac_inspect') s.unverified = s.needsInspection = false;
+    if (name === 'mac_inspect') {
+      const step = s.details?.plan.steps[s.cursor];
+      if (step?.kind === 'read' || step?.kind === 'open') s.cursor++;
+      s.unverified = s.needsInspection = false;
+    }
   }
 
   preflightPrivacy(owner: string, requestId: string, entryId: string, app: string, bundle: string, voice: boolean) {
@@ -329,8 +454,9 @@ export class FreefallConsent {
   protect(request: string, generation: AbortSignal, notPosted: boolean) {
     const s = this.scope;
     if (!s || s.request !== request || s.controller.signal !== generation || !this.current(s) || s.phase !== 'active') return;
-    this.forget(s.owner);
+    this.clearGrant();
     if (notPosted) s.sending = false;
+    s.inFlight = undefined;
     s.preparing = false;
     const old = s.controller;
     s.phase = 'private';
@@ -338,7 +464,8 @@ export class FreefallConsent {
     s.controller = new AbortController();
     old.abort();
     try { s.muted = this.privacy?.(s.owner) === true; } catch { s.muted = false; }
-    if (s.sending || s.unverified || !s.target || !s.details || s.cursor >= s.details.plan.steps.length ||
+    if (s.sending || s.unverified || !s.target || !s.details || s.details.oneShot ||
+        s.details.preauthorized || s.cursor >= s.details.plan.steps.length ||
         (s.details.voice && !s.muted)) {
       s.unverified = true;
       this.finish(s, 'private', '原操作结果或静音状态无法完整核实。请在原应用检查，勿重放。');
@@ -367,10 +494,9 @@ export class FreefallConsent {
     this.changed(owner);
     const signal = s.controller.signal;
     let observed;
-    try { observed = await probe(s.target, s.bundle, signal); } catch { /* fail closed */ }
+    try { observed = await probe({ ...s.target }, s.bundle, signal); } catch { /* fail closed */ }
     if (this.scope !== s || signal.aborted || s.token !== token) throw Error(invalid);
-    if (!this.current(s) || !observed || observed.pid !== s.target.pid || observed.window !== s.target.window ||
-        observed.title !== s.target.title) {
+    if (!this.current(s) || !observed || !sameTarget(s.target, observed)) {
       this.finish(s, 'changed', '未找到原窗口或授权已失效，未继续操作。');
       return;
     }
