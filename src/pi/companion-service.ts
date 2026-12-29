@@ -12,7 +12,10 @@ import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
-import { bindCompanionSource, readCompanionSource, type CompanionSourceArgs } from './companion-sources';
+import { workReference } from './companion-work-reference';
+import { validateSourceScope } from './companion-sources-scope';
+import { bindCompanionSource, companionSourceStillBound, readCompanionSource, type CompanionSourceArgs } from './companion-sources';
+import { CompanionSensePreview } from './companion-sense-preview';
 import { captureContext, listSenseApps, senseSystemStatus, type SenseRecord } from './companion-sense';
 import { runPrivateWork, cleanupPrivateWork } from './companion-work';
 import { assertProfileUpdate, protectedProfile } from './companion-profile-privacy';
@@ -24,6 +27,8 @@ type Dependencies = {
   openOverlay:()=>Promise<void>; shortcut:(value:string)=>void;
   login:(value?:boolean)=>boolean|undefined; tray:()=>boolean;
   afterClear:(owner:string)=>void; changed:()=>void; urgent:(owner:string,alert:CompanionAlert)=>void;
+  privateDesktop?:()=>boolean;
+  saveSense?:(extension:'txt'|'jpg')=>Promise<string|undefined>;
   pickScope:(kind:'files'|'work')=>Promise<string|undefined>;
 } & Pick<CompanionSourceArgs,'browser'|'projectCurrent'|'workVisible'>;
 type Chip={text:string;categories:DataClass[];current:()=>boolean};
@@ -39,9 +44,11 @@ export class CompanionService {
   readonly data: CompanionDataService;
   readonly outgoing: CompanionOutgoing;
   private readonly materials = new CompanionMaterials();
-  private picked = new Map<string,string>();
+  private picked = new Map<string,{scope:string;binding:string}>();
   private contexts = new Map<string,{owner:string;chip:Chip;expires:number}>();
   private senses:SenseRecord[]=[];
+  private senseEpoch=0;
+  private readonly preview=new CompanionSensePreview();
   private apps?: CompanionView['apps'];
   private status?: CompanionView['senseStatus'];
   private boundOwner?:string;
@@ -62,6 +69,7 @@ export class CompanionService {
       current:owner=>this.current(owner)&&!this.deleting,
       changed:dep.changed,urgent:dep.urgent,clean,atomic:fn=>host.catalog.atomic(fn),
       profile:(owner,prefs)=>selectProfile(host,prefs.modelId||host.catalog.get(owner).profileId),
+      validSource:(owner,kind,scope,binding)=>this.validSource(owner,kind,scope,binding),
       read:(owner,kind,guard)=>this.read(owner,kind,guard,true),
       interests:(_owner,prefs)=>{
         const input=[...prefs.focus,prefs.recentGoal??''];
@@ -72,8 +80,8 @@ export class CompanionService {
         return input.filter(t=>!!t.trim()&&!host.textMemory.blocked(t));
       },
       rank:async(owner,prefs,items,guard)=>{
-        if(dep.locked())return;
-        const check=()=>{guard.check();if(dep.locked())throw changed();};
+        if(dep.locked()||dep.privateDesktop?.())return;
+        const check=this.senseGuard(owner,()=>guard.check());
         const page=await captureContext(prefs,{...guard,check,background:true,textOnly:true,onRecord:r=>this.observed(owner,r)})
           .catch(()=>undefined);
         check();
@@ -134,8 +142,21 @@ export class CompanionService {
     if(!owner)throw changed();
     return this.policy.get(owner);
   }
+  senseGuard(owner:string,check:()=>void) {
+    const epoch=this.senseEpoch,rev=this.policy.revision(owner);
+    return ()=>{
+      check();
+      this.check(owner,rev);
+      if(this.deleting||epoch!==this.senseEpoch||this.dep.locked()||this.dep.privateDesktop?.())throw changed();
+    };
+  }
+  suspendSensing(){
+    this.senseEpoch++;
+    this.preview.reset();
+    this.contexts.clear();
+  }
   observed(owner:string,record:SenseRecord) {
-    if(!this.current(owner)||this.dep.locked())return;
+    if(!this.current(owner)||this.dep.locked()||this.dep.privateDesktop?.())return;
     const prefs=this.policy.get(owner);
     if(prefs.sensing&&!prefs.suspended)this.senses=[record,...this.senses].slice(0,20);
   }
@@ -218,7 +239,7 @@ export class CompanionService {
   invalidate(){
     this.scheduler.invalidate();
     this.materials.reset();
-    this.contexts.clear();
+    this.suspendSensing();
   }
   clear(owner:string) {
     this.invalidate();this.events.clear(owner);this.policy.clear(owner);
@@ -227,6 +248,13 @@ export class CompanionService {
   private sourceArgs(owner:string,kind:SourceKind,scope:string,guard:{signal:AbortSignal;check:()=>void}):CompanionSourceArgs{
     const {browser,projectCurrent,workVisible}=this.dep;
     return {host:this.host,owner,kind,scope,...guard,browser,projectCurrent,workVisible};
+  }
+  private validSource(owner:string,kind:SourceKind,scope:string,binding:string) {
+    const {browser,projectCurrent,workVisible}=this.dep;
+    const grant=this.policy.get(owner).grants[kind];
+    return grant.enabled && grant.scope===scope && this.events.binding(owner,kind)===binding &&
+      companionSourceStillBound({host:this.host,owner,kind,scope,browser,projectCurrent,workVisible,
+        workFiles:grant.workFiles},binding);
   }
   private async read(owner:string,kind:SourceKind,guard:{signal:AbortSignal;check:()=>void},auto=false) {
     const grant=this.policy.get(owner).grants[kind];
@@ -238,25 +266,46 @@ export class CompanionService {
       if(!this.current(owner)||this.events.binding(owner,kind)!==binding)throw changed();
     };
     const issues:string[]=[];
-    const samples=await readCompanionSource({...this.sourceArgs(owner,kind,grant.scope,{...guard,check}),binding,
+    const samples=await readCompanionSource({...this.sourceArgs(owner,kind,grant.scope,{...guard,check}),binding,workFiles:grant.workFiles,
+      pausedLark:auto ? grant.pausedLark : undefined,
       onIssue:message=>issues.push(message)});
     check();
     if(issues.length) this.scheduler.updateStatus(owner,kind,'部分来源不可用 · '+issues[0]);
     return classifySamples(samples,Date.now());
   }
-  private async connect(owner:string,kind:SourceKind,enabled:boolean,scope:string,watch?:boolean) {
+  private async connect(owner:string,kind:SourceKind,enabled:boolean,scope:string,watch?:boolean,workFiles?:boolean) {
     const rev=this.policy.revision(owner);
     if(!sources.includes(kind))throw invalid();
-    const g=this.policy.get(owner).grants[kind];
+    const grant=this.policy.get(owner).grants[kind];
     const check=()=>this.check(owner,rev);
-    if(enabled&&(kind==='files'||kind==='work')&&scope!==this.picked.get(kind)&&!(g.enabled&&g.scope===scope))
-      throw Error('请先通过系统选择器确认目录。');
-    const binding=enabled?await bindCompanionSource(this.sourceArgs(owner,kind,scope,{
-      check,signal:AbortSignal.timeout(25_000)})):'';
+    const same=grant.enabled && grant.scope===scope;
+    const prior=this.events.binding(owner,kind);
+    const includeFiles=kind==='work' && enabled ? workFiles ?? (same && !!grant.workFiles) : undefined;
+    if(workFiles!==undefined && (typeof workFiles!=='boolean'||kind!=='work'||!enabled))throw invalid();
+    const sameAccess=same && !!grant.workFiles===!!includeFiles;
+    // Stopping automatic work must never require a live page, directory or account.
+    // A watch change does not amount to approval of a replacement source.
+    let binding='';
+    if(enabled){
+      if(sameAccess && watch===false) binding=prior;
+      else {
+        const args=this.sourceArgs(owner,kind,scope,{check,signal:AbortSignal.timeout(25_000)});
+        if(kind==='files'||kind==='work'){
+          const picked=this.picked.get(kind);
+          if(picked?.scope===scope && (!same || watch===undefined)){
+            if(!companionSourceStillBound(args,picked.binding))throw changed();
+          }else if(!same || !this.validSource(owner,kind,scope,prior)){
+            throw Error('请先通过系统选择器确认目录。');
+          }
+        }
+        binding=await bindCompanionSource({...args,workFiles:includeFiles});
+        if(sameAccess && watch!==undefined && binding!==prior)throw changed();
+      }
+    }
     check();
     this.host.catalog.atomic(()=>{
-      this.policy.source(owner,kind,enabled,enabled?scope:'',enabled&&watch);
-      this.events.setBinding(owner,kind,binding);
+      this.policy.source(owner,kind,enabled,enabled?scope:'',enabled&&watch,includeFiles,sameAccess&&prior!==binding);
+      this.events.setBinding(owner,kind,binding,this.policy.get(owner));
     });
     if(kind==='lark'||kind==='mail')this.outgoing.clearDraft(owner,kind);
     this.picked.delete(kind);this.invalidate();
@@ -292,9 +341,9 @@ export class CompanionService {
     const muted=new Set(this.preparations.list(owner).filter(item=>item.state==='ready'&&
       omitted(prefs,[item.title,item.reason,item.body].join(' '))).map(item=>item.id));
     return {owner,revision:this.policy.revision(owner),prefs,profiles:list,used:this.preparations.used(owner),
-      preparations:this.visible(owner),goals:this.goals.list(owner),restoredMatters:this.data.restoredMatters(owner),
-      alerts:this.events.list(owner).filter(a=>!a.target||!muted.has(a.target)),busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
-      sourceStatus:this.scheduler.sourceStatus(owner),apps:this.apps,senseStatus:this.status,sensingHistory:this.senses,
+      preparations:this.visible(owner),goals:this.goals.list(owner,true),restoredMatters:this.data.restoredMatters(owner),
+      alerts:this.events.list(owner,prefs).filter(a=>!a.target||!muted.has(a.target)),busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
+      sourceStatus:this.scheduler.sourceStatus(owner),apps:this.apps,senseStatus:this.status,senseEpoch:this.senseEpoch,sensingHistory:this.senses,
       mainProfileId:this.host.catalog.get(owner).profileId||list.find(p=>p.active)?.id,
       outgoing:this.outgoing.view(owner),trayActive:this.dep.tray()};
   }
@@ -310,17 +359,39 @@ export class CompanionService {
         check();this.settings(owner,c.patch);
         if(c.patch.proactive===true)this.scheduler.tick(owner,true);
         break;
+      case 'larkWatch':
+        check();this.policy.larkWatch(owner,c.target,c.paused);this.invalidate();break;
       case 'source':
-        check();await this.connect(owner,c.kind,c.enabled,c.scope,c.watch);break;
+        check();await this.connect(owner,c.kind,c.enabled,c.scope,c.watch,c.workFiles);break;
       case 'model':
         check();
         if(!profiles(this.host).some(p=>p.identity===c.identity)&&c.allow?.length)throw changed();
         this.policy.model(owner,c.identity,c.allow);this.invalidate();break;
+      case 'openSourcePage': {
+        const browser=this.dep.browser;
+        if(!browser?.open)throw Error('当前无法打开内置浏览器。');
+        const guard=()=>{
+          check();
+          if(this.dep.locked())throw Error('请先解锁，再打开网页。');
+        };
+        guard();
+        const url=validateSourceScope('browser',c.scope);
+        if(new URL(url).hash)throw Error('请填写不含页内锚点的网页地址。');
+        await browser.open(owner,url,guard);
+        guard();
+        if(browser.target(owner)!==url)throw Error('页面发生跳转，请重新核对最终地址。');
+        break;
+      }
       case 'pickSourceScope': {
         check();if(c.kind!=='work'&&c.kind!=='files')throw invalid();
         const scope=await this.dep.pickScope(c.kind);
         check();
-        if(scope){this.picked.set(c.kind,scope);extra.pickedScope={kind:c.kind,scope};}
+        this.picked.delete(c.kind);
+        if(scope){
+          const binding=await bindCompanionSource(this.sourceArgs(owner,c.kind,scope,{check,signal:AbortSignal.timeout(25_000)}));
+          check();
+          this.picked.set(c.kind,{scope,binding});extra.pickedScope={kind:c.kind,scope};
+        }
         break;
       }
       case 'applications': {
@@ -328,21 +399,40 @@ export class CompanionService {
         check();this.apps=apps;this.status=status;break;
       }
       case 'openOverlay':await this.dep.openOverlay();break;
+      case 'sensePreview': {
+        const guard=this.senseGuard(owner,check);
+        const result=await this.preview.command(c,{
+          prefs:this.policy.get(owner),check:guard,pick:this.dep.saveSense,root:this.host.catalog.root,
+          onRecord:r=>{this.observed(owner,r);this.dep.changed();},
+        });
+        if(c.action!=='discard')guard();
+        return {...this.view(owner),...result};
+      }
       case 'materialPreview': {
         check();
+        if ('workExcerpt' in c) {
+          const {token,id}=c.workExcerpt;
+          const materials=this.materials.excerpt(owner,token,id);
+          return {...this.view(owner),materials};
+        }
         const rev=this.policy.revision(owner);
         const model=modelIdentity(this.host,this.host.catalog.get(owner).profileId);
         const current=()=>!this.deleting&&!this.dep.locked()&&this.current(owner)&&
           rev===this.policy.revision(owner)&&model===modelIdentity(this.host,this.host.catalog.get(owner).profileId);
         const signal=AbortSignal.timeout(30_000);
         const bindings=new Map<SourceKind,string>();
-        const valid=()=>current()&&[...bindings].every(([kind,key])=>this.events.binding(owner,kind)===key);
+        const page=()=>this.dep.browser?.companionPageIdentity?.(owner);
+        let identity:symbol|undefined;
+        const grants=this.policy.get(owner).grants;
+        const valid=()=>current()&&(!bindings.has('browser')||identity===page())&&
+          [...bindings].every(([kind,key])=>this.validSource(owner,kind,grants[kind].scope,key));
         const materials=await this.materials.list(owner,rev,model,c.kinds,c.busyOnly,valid,(kind,guard)=>{
           const binding=this.events.binding(owner,kind);
           if(!binding)throw Error('请先在「应用与服务」中授权所需来源。');
+          if(kind==='browser')identity=page();
           bindings.set(kind,binding);
           return this.read(owner,kind,{check:guard,signal});
-        });
+        },sample=>workReference(this.host,this.policy.get(owner).grants.work.scope,sample,this.dep.workVisible));
         return {...this.view(owner),materials};
       }
       case 'materialSelect': {
@@ -379,6 +469,12 @@ export class CompanionService {
         if(!this.preparations.ignore(owner,c.id,c.version))throw changed();
         this.prune(owner);this.scheduler.tick(owner,false);break;
       case 'revise':await this.scheduler.revise(owner,c.id,c.version,c.text);break;
+      case 'conflict': {
+        check();
+        const at=this.events.decide(owner,c.id,c.version,c.decision,this.policy.get(owner),Date.now());
+        if(at!==undefined)this.scheduler.remindAt(at);
+        break;
+      }
       case 'read':this.events.mark(owner,c.id);break;
       case 'goalCreate':
       case 'goalUpdate': {
@@ -412,5 +508,5 @@ export class CompanionService {
     this.events.prune(owner,new Set([...this.goals.list(owner),...this.preparations.list(owner)].map(x=>x.id)));
   }
   notifyShortcutIssue(text:string){this.shortcutIssue=text;}
-  close(){this.materials.reset();this.contexts.clear();return this.scheduler.close();}
+  close(){this.materials.reset();this.suspendSensing();return this.scheduler.close();}
 }

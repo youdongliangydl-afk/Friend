@@ -4,6 +4,8 @@ import {
   classLabels, dataClasses, sourceLabels, sources, type CompanionCommand, type CompanionPrefs,
   type CompanionProps, type CompanionRun, type CompanionView, type ProfileOption, type SenseRule, type SourceKind,
 } from '../companion-contract';
+import { personalCalendarSeparator } from '../companion-calendar-scope';
+import { CompanionSensePreview } from './CompanionSensePreview';
 import { CompanionData } from './CompanionData';
 import { FriendMark } from './FriendMark';
 import { errorText } from './personal-bridge';
@@ -351,10 +353,10 @@ const sourceHints: Record<SourceKind, {label:string; placeholder:string; hint:st
     hint: '每行填写一个文档链接或会话 ID，最多 6 项。文档和会话分别按所填范围读取。',
   },
   files: { label: '文件夹', placeholder: '通过系统选择器选取文件夹', hint: '只读取所选文件夹内可访问的资料。' },
-  browser: { label: '网页地址', placeholder: '输入已打开的网页完整 URL', hint: '仅限 Friend 内置浏览器已打开的指定页面。' },
-  calendar: { label: '日历名称', placeholder: '输入 macOS「日历」中的准确名称', hint: '需要本机已有的日历访问权限。' },
+  browser: { label: '网页地址', placeholder: '输入已打开的网页完整 URL', hint: '打开网页会访问该地址。核对页面后，再单独授权读取。' },
+  calendar: { label: '日历名称', placeholder: '输入 macOS「日历」中的准确名称', hint: '仅使用已有权限。填写两份日历时，第一份为工作日历，第二份为个人日历。只核对忙闲时段，不读取备注或与会人。' },
   mail: { label: '邮件账户与邮箱', placeholder: '账户名称 / 邮箱名称', hint: '需要本机已有的 Apple Mail 访问权限。' },
-  work: { label: '项目文件夹', placeholder: '通过系统选择器选取项目文件夹', hint: '项目需已登记在 Work 中。' },
+  work: { label: '项目文件夹', placeholder: '通过系统选择器选取项目文件夹', hint: '默认只读普通会话的标题、状态和构建错误。更改文件权限后需重新开启主动关注。' },
 };
 
 function SourceBadge({ view, kind }: {view: CompanionView; kind: SourceKind}) {
@@ -371,17 +373,24 @@ function SourceScope({ kind, view, disabled, send }: PageProps & {kind: SourceKi
   const hints = sourceHints[kind];
   const [editing, setEditing] = useState(false);
   const [scope, setScope] = useState(grant.scope);
+  const [workFiles, setWorkFiles] = useState(!!grant.workFiles);
   const scopeHelp = useId();
   const status = view.sourceStatus?.[kind];
   const folder = kind === 'files' || kind === 'work';
-  const scopeValue = folder ? scope : scope.trim();
-  const description = grant.enabled ? grant.scope : '尚未授权读取';
+  const [firstCalendar, secondCalendar = ''] = scope.split(personalCalendarSeparator);
+  const scopeValue = folder ? scope : kind === 'calendar'
+    ? firstCalendar.trim() + (secondCalendar.trim() ? personalCalendarSeparator + secondCalendar.trim() : '')
+    : scope.trim();
+  const description = grant.enabled ? (kind === 'calendar' ? grant.scope.replace(personalCalendarSeparator, ' · 个人日历 '): grant.scope) + (kind === 'work'
+    ? grant.workFiles ? ' · 含项目资料文件' : ' · 仅会话状态' : '') : '尚未授权读取';
   useEffect(() => {
     setScope(grant.scope);
+    setWorkFiles(!!grant.workFiles);
     setEditing(false);
-  }, [grant.enabled, grant.scope]);
+  }, [grant.enabled, grant.scope, grant.workFiles]);
   const setScopeForm = (open: boolean) => {
     setScope(grant.scope);
+    setWorkFiles(!!grant.workFiles);
     setEditing(open);
   };
   return (
@@ -396,7 +405,7 @@ function SourceScope({ kind, view, disabled, send }: PageProps & {kind: SourceKi
       {editing && (
         <form className="cmp-source-form" onSubmit={async (event) => {
           event.preventDefault();
-          if (scopeValue && await send({ op: 'source', kind, enabled: true, scope: scopeValue }, '读取范围已保存。'))
+          if (scopeValue && await send({ op: 'source', kind, enabled: true, scope: scopeValue, ...(kind === 'work' && { workFiles }) }, '读取范围已保存。'))
             setEditing(false);
         }}>
           <label>
@@ -405,17 +414,38 @@ function SourceScope({ kind, view, disabled, send }: PageProps & {kind: SourceKi
               <textarea rows={3} value={scope} placeholder={hints.placeholder} aria-describedby={scopeHelp}
                 disabled={disabled} onChange={(event) => setScope(event.target.value)} required />
             ) : (
-              <input value={scope} placeholder={hints.placeholder} aria-describedby={scopeHelp}
+              <input value={kind === 'calendar' ? firstCalendar : scope} placeholder={hints.placeholder} aria-describedby={scopeHelp}
                 spellCheck={false} disabled={disabled} readOnly={folder} required={!folder}
-                onChange={(event) => setScope(event.target.value)} />
+                onChange={(event) => setScope(event.target.value + (kind === 'calendar' && secondCalendar
+                  ? personalCalendarSeparator + secondCalendar : ''))} />
             )}
           </label>
+          {kind === 'calendar' && (
+            <label>个人日历（可选）
+              <input value={secondCalendar} aria-label="个人日历（可选）" placeholder="留空则只读取第一份日历"
+                spellCheck={false} disabled={disabled}
+                onChange={event => setScope(firstCalendar + personalCalendarSeparator + event.target.value)} />
+            </label>
+          )}
           <small id={scopeHelp}>{hints.hint}</small>
+          {kind === 'work' && <Row title="同时读取项目资料文件" subtitle="允许读取此项目文件夹内的文档和表格，用于摘要或比较版本。">
+            <Switch label="同时读取项目资料文件" checked={workFiles} disabled={disabled || !scopeValue}
+              change={setWorkFiles} />
+          </Row>}
           <div className="cmp-form-actions">
+            {kind === 'browser' && (
+              <button type="button" className="cmp-button cmp-spacer" disabled={disabled || !scopeValue}
+                onClick={() => void send({ op: 'openSourcePage', scope: scopeValue }, '网页已打开，读取权限未变。')}>
+                在内置浏览器打开
+              </button>
+            )}
             {folder && (
               <button type="button" className="cmp-button cmp-spacer" disabled={disabled} onClick={async () => {
                 const result = await send({ op: 'pickSourceScope', kind });
-                if (result?.pickedScope?.kind === kind) setScope(result.pickedScope.scope);
+                if (result?.pickedScope?.kind === kind) {
+                  setScope(result.pickedScope.scope);
+                  setWorkFiles(false);
+                }
               }}>选择文件夹</button>
             )}
             <button type="button" className="cmp-button" disabled={disabled} onClick={() => setScopeForm(false)}>取消</button>
@@ -427,8 +457,22 @@ function SourceScope({ kind, view, disabled, send }: PageProps & {kind: SourceKi
       )}
       <Row title="主动关注" subtitle="允许 Friend 在后台关注获准范围的更新">
         <Switch label={label + '主动关注'} checked={grant.enabled && grant.watch === true} disabled={disabled || !grant.enabled}
-          change={(watch) => void send({ op: 'source', kind, enabled: true, scope: grant.scope, watch })} />
+          change={(watch) => void send({ op: 'source', kind, enabled: true, scope: grant.scope, watch },
+            watch ? label + '主动关注已开启。' : label + '主动关注已暂停。')} />
       </Row>
+      {kind === 'lark' && grant.enabled && grant.watch &&
+        (['document','chat'] as const).map(target => {
+          const chat = target === 'chat';
+          const name = chat ? '飞书会话' : '飞书文档';
+          const count = grant.scope.split('\n').filter(item => item.startsWith('oc_') === chat).length;
+          if (!count) return null;
+          const paused = grant.pausedLark?.includes(target) ?? false;
+          return <Row key={target} title={name + ' · ' + count + ' 项'}
+            subtitle={paused ? '已暂停主动关注，仍可按需读取。' : '仅主动关注已授权的' + (chat ? '会话。' : '文档。')}>
+            <Switch label={name+'主动关注'} checked={!paused} disabled={disabled}
+              change={watch => void send({op:'larkWatch',target,paused:!watch})} />
+          </Row>;
+        })}
       <Row title="操作授权" subtitle="外发或修改重要资料等操作需本人确认。"><Badge>逐次确认</Badge></Row>
       {grant.enabled && (
         <div className="cmp-source-footer">
@@ -497,13 +541,13 @@ function SensingApplications({ view, disabled, send, update }: PageProps) {
           icon="workbench" accent={app.level !== 'deny'}>
           <select aria-label={app.name + '的感知权限'} value={app.level} disabled={disabled} onChange={(event) => {
             const level = event.target.value as SenseRule['level'];
-            void change({ ...app, level, vision: level === 'deny' ? false : app.vision });
+            void change({ ...app, level, vision: level === 'deny' || level === 'app' ? false : app.vision });
           }}>
             {levels.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
           <label className="cmp-check">
             <input type="checkbox" checked={app.vision} aria-label={app.name + '的屏幕画面'}
-              disabled={disabled || app.level === 'deny' || (!app.vision && !view.senseStatus?.vision)}
+              disabled={disabled || app.level === 'deny' || (app.level === 'app' && !app.vision) || (!app.vision && !view.senseStatus?.vision)}
               onChange={(event) => void change({ ...app, vision: event.target.checked })} />
             屏幕画面
           </label>
@@ -545,7 +589,7 @@ function Sensing({ view, disabled, send, update, ...rest }: PageProps & {recordR
   const { prefs, senseStatus, sensingHistory = [] } = view;
   const until = prefs.suspendedUntil;
   const paused = until !== undefined ? until > Date.now() : prefs.suspended;
-  const vision = prefs.apps.some((rule) => rule.level !== 'deny' && rule.vision);
+  const vision = prefs.apps.some((rule) => (rule.level === 'window' || rule.level === 'content') && rule.vision);
   const visionActive = prefs.sensing && vision && senseStatus?.vision === true && !paused && !senseStatus.locked;
   const windowRule = prefs.apps.some((rule) => rule.level === 'window' || rule.level === 'content');
   const recordView = useRef(send);
@@ -597,7 +641,7 @@ function Sensing({ view, disabled, send, update, ...rest }: PageProps & {recordR
             <Row icon="file" title="窗口内容" subtitle="限获准应用与内容">
               {status(senseStatus?.content, prefs.apps.some((rule) => rule.level === 'content'))}
             </Row>
-            <Row icon="eye" title="屏幕画面" subtitle="按应用独立授权">
+            <Row icon="eye" title="屏幕画面" subtitle="允许窗口后单独开启，仅在你选择预览时读取">
               {visionActive ? <Badge tone="blue">已按应用开启</Badge>
                 : <Badge>{senseStatus?.vision === false ? '系统权限不可用' : '关闭'}</Badge>}
             </Row>
@@ -608,6 +652,14 @@ function Sensing({ view, disabled, send, update, ...rest }: PageProps & {recordR
           </Group>
           <SensingApplications view={view} disabled={disabled} send={send} update={update} />
           <p className="cmp-note">键盘输入和剪贴板仅在你主动选择或粘贴时提供。</p>
+          {prefs.sensing && !paused && !senseStatus?.locked && windowRule && (
+            <Group title="本机预览">
+              <div className="cmp-card-form">
+                <p className="cmp-note">预览 1 分钟后关闭。仅在你选择另存时保存，不发送给模型。</p>
+                <CompanionSensePreview key={[view.owner,view.revision,view.senseEpoch].join('/')} disabled={disabled} send={send} />
+              </div>
+            </Group>
+          )}
         </>
       ) : (
         <>

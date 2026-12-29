@@ -1,3 +1,4 @@
+import { calendarNames } from './companion-calendar-scope';
 import { isAbsolute, normalize, parse } from 'node:path';
 import type { SourceKind } from './companion-contract';
 
@@ -65,6 +66,7 @@ export function validateSourceScope(kind: SourceKind, raw: string): string {
   if (typeof raw !== 'string' || raw.length > 4096) throw Error('读取范围无效，请重新选择。');
   const scope = raw.trim();
   if (kind === 'lark') return larkTargets(scope).map((target) => target.type === 'chat' ? target.id : target.url).join('\n');
+  if (kind === 'calendar') { calendarNames(scope); return scope; }
   if (!scope || control.test(scope)) throw Error('请先指定有效的读取范围。');
   switch (kind) {
     case 'files':
@@ -77,9 +79,6 @@ export function validateSourceScope(kind: SourceKind, raw: string): string {
     }
     case 'browser':
       return webUrl(scope, browserScopeError).href;
-    case 'calendar':
-      if (scope.length > 160) throw Error('请输入 macOS 日历中准确的日历名称。');
-      return scope;
     case 'mail': {
       const { account, mailboxes } = mailTarget(scope);
       return [account, ...mailboxes].join(' / ');

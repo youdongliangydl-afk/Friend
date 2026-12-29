@@ -183,15 +183,17 @@ test('source scopes use exact selectors and watching requires a separate opt-in'
   assert.throws(() => policy.source(owner, 'calendar', true, '', true));
   policy.source(owner, 'files', true, valid.files[1], true);
   assert.equal(policy.get(owner).grants.files.watch, true);
+  const watchingAt = policy.get(owner).grants.files.updatedAt;
+  assert.equal(watchingAt, 11); // Different grants must not share an epoch within one millisecond.
   const revision = policy.revision(owner);
   now = 20;
   policy.source(owner, 'files', true, valid.files[1], true);
   assert.equal(policy.revision(owner), revision);
-  assert.equal(policy.get(owner).grants.files.updatedAt, 10);
+  assert.equal(policy.get(owner).grants.files.updatedAt, watchingAt);
   policy.source(owner, 'files', true, '/tmp/another-scope');
   assert.equal(policy.get(owner).grants.files.watch, undefined);
   policy.source(owner, 'files', false, '');
-  assert.deepEqual(policy.get(owner).grants.files, { enabled: false, scope: '', updatedAt: 20 });
+  assert.deepEqual(policy.get(owner).grants.files, { enabled: false, scope: '', updatedAt: 21 });
 });
 
 test('corrupt persisted authorization fields fail closed while valid sibling grants remain usable', () => {

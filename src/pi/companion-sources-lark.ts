@@ -120,6 +120,7 @@ export async function readCompanionLark(
   signal: AbortSignal,
   check: CheckSource,
   onIssue?: (message: string) => void,
+  paused: readonly ('document'|'chat')[] = [],
 ): Promise<SourceSample[]> {
   const verifyAccount = async () => {
     if (await companionLarkAccount(cli, signal, check) !== bound)
@@ -130,6 +131,7 @@ export async function readCompanionLark(
   const issues = new Set<string>();
   await verifyAccount();
   for (const target of larkTargets(scope)) {
+    if (paused.includes(target.type)) continue;
     check();
     try {
       const sample = target.type === 'chat' ? await readChat(target.id, cli, signal, check)

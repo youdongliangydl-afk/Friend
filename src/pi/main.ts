@@ -261,6 +261,16 @@ function attachCompanion() {
       overlay.close();changed(owner);
     },
     owner:liveOwner,available,locked:()=>screenLocked,changed:companionChanged,
+    privateDesktop:()=>{
+      const owner=liveOwner();
+      return !!owner && ['private','checking','stopping'].includes(coordinator.manager.mac.freefall.activity(owner)?.phase??'');
+    },
+    saveSense:async extension=>{
+      if(!win?.isFocused()||screenLocked||!available())return;
+      const result=await dialog.showSaveDialog(win,{title:'将本次预览另存到本机',
+        defaultPath:'Friend 预览.'+extension,filters:[{name:extension==='jpg'?'JPEG 画面':'纯文本',extensions:[extension]}]});
+      return result.canceled?undefined:result.filePath;
+    },
     busy:()=>activeVoice()||overlay?.isVoiceActive, browser:interactive,workVisible:browseWork,
     projectCurrent:path=>projects.has(path),
     tray:()=>!!presence&&!!liveOwner(),
@@ -286,7 +296,9 @@ function attachCompanion() {
       if(hiddenTest||!Notification.isSupported()||!available()||owner!==liveOwner())return;
       const n=new Notification({title:'Friend · 紧急提醒',body:'有一件时间紧迫的事需要你确认。打开主对话查看。'});
       n.once('click',()=>{
-        if(!available()||owner!==liveOwner()||!companion.events.list(owner).some(a=>a.id===event.id))return;
+        if(!available()||screenLocked||owner!==liveOwner()||
+          !companion.events.list(owner,companion.policy.get(owner)).some(a=>a.id===event.id&&a.at===event.at&&
+            (!a.conflict || (!a.conflict.decision && a.conflict.until>Date.now()))))return;
         openFromMenu('assistant',event.id);
       });
       n.show();
@@ -332,11 +344,13 @@ function attachCompanion() {
     },
     capture:opts=>{
       const owner=liveOwner();if(!owner)return Promise.resolve(undefined);
-      const rev=companion.policy.revision(owner);
-      const check=()=>{opts.check();if(screenLocked||!available()||owner!==liveOwner()||rev!==companion.policy.revision(owner))throw Error('应用授权已变化。');};
+      const check=companion.senseGuard(owner,()=>opts.check());
       return captureContext(companion.prefs(),{...opts,check,onRecord:r=>companion.observed(owner,r)});
     },
-    listWindows:opts=>listSenseWindows(companion.prefs(),opts),references,
+    listWindows:opts=>{
+      const owner=liveOwner();if(!owner)return Promise.resolve([]);
+      return listSenseWindows(companion.prefs(),{...opts,check:companion.senseGuard(owner,()=>opts.check())});
+    },references,
     voiceDevice:emit=>new ContinuousAudio(emit),voiceBlocked:activeVoice,
     voiceMessages:personalVoiceMessages,voiceVerify:verifyVoiceReference,
     voiceTakeOver:(id,text)=>coordinator.manager.mac.takeOverFreefall(id,text),
@@ -379,7 +393,7 @@ function refreshPresence() {
   const scheduled = keepAwake && !running && coordinator.schedule.hasUpcoming();
   const busy=companion?.scheduler.busy;
   presence.update({ menuBar, keepAwake, running:running+Number(!!busy), waiting, scheduled, assistantEnabled,
-    sensing:!prefs?.sensing?'off':prefs.suspended?'paused':'active',
+    sensing:!prefs?.sensing?'off':prefs.suspended||screenLocked||suspended?'paused':'active',
     operationsPaused:owner?coordinator.manager.mac.paused(owner):undefined,
     activity:busy?{title:'正在主动准备'}:undefined });
 }
@@ -1122,6 +1136,8 @@ function register() {
   };
   on('companion', (request:import('./companion-contract').CompanionRequest) => {
     if(screenLocked||closing||quitWait)throw Error('请回到已解锁的 Friend 窗口。');
+    if(request?.command?.op==='sensePreview'&&request.command.action!=='discard'&&(!win?.isVisible()||!win.isFocused()))
+      throw Error('请在前台选择要预览的窗口。');
     if(request?.command?.op==='outgoingConfirm' && (!win?.isVisible()||!win.isFocused()))
       throw Error('请在前台核对发件对象和内容。');
     return companion.command(request);
@@ -1992,21 +2008,25 @@ async function setup() {
   if ('setFreefallPrivacyHandler' in mac && typeof mac.setFreefallPrivacyHandler==='function')
     mac.setFreefallPrivacyHandler((ownerId:string)=>{
       if (ownerId!==coordinator.manager.id) return false;
+      companion.suspendSensing();
       doroVoice.cancel();
       workCalls.close();
-      return overlay.privateStep(ownerId)||calls.privateStep(ownerId);
+      const overlayMuted=overlay.privateStep(ownerId);
+      const callMuted=calls.privateStep(ownerId);
+      companionChanged();
+      return overlayMuted||callMuted;
     });
-  powerMonitor.on('lock-screen',()=>{screenLocked=true;endOverlay();companion.invalidate();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
-  powerMonitor.on('lock-screen', () => coordinator.manager.mac.freefall.end());
-  powerMonitor.on('unlock-screen',()=>{screenLocked=false});
+  powerMonitor.on('lock-screen',()=>{screenLocked=true;endOverlay();companion.invalidate();companionChanged();workCalls.close();calls.close('锁屏已结束通话');doroVoice.cancel()});
+  powerMonitor.on('lock-screen', () => coordinator.manager.mac.setSessionUnavailable(true));
+  powerMonitor.on('unlock-screen',()=>{screenLocked=false;coordinator.manager.mac.setSessionUnavailable(suspended);companionChanged()});
   powerMonitor.on('suspend',()=>{suspended=true;endOverlay();companion.invalidate();coordinator.suspend();});
   powerMonitor.on('suspend', () => {
     workCalls.close();
     calls.close();
     doroVoice.cancel();
-    coordinator.manager.mac.cancel();
+    coordinator.manager.mac.setSessionUnavailable(true);
   });
-  powerMonitor.on('resume',()=>{suspended=false;coordinator.resume();});
+  powerMonitor.on('resume',()=>{suspended=false;coordinator.manager.mac.setSessionUnavailable(screenLocked);coordinator.resume();companionChanged();});
   powerMonitor.on('resume', () => { host.curation?.resume(); projectFollowup?.wake(); });
   // Recover any interrupted reset before exposing data. Allow browsing and drafting while
   // the OS restores saved models, and do not run startup jobs with incomplete credentials.
@@ -2026,12 +2046,12 @@ async function setup() {
         assistant: () => openFromMenu('assistant'),
         overlay:()=>{void overlay.open().catch(()=>openFromMenu('assistant'));},
         sensing:pause=>{
-          const owner=liveOwner();if(!owner)return;
+          const owner=liveOwner();if(!owner||screenLocked||suspended)return;
           void companion.command({owner,command:{op:'update',patch:{suspended:pause,suspendedUntil:undefined}}})
             .catch(()=>openFromMenu('settings'));
         },
         operations:pause=>{
-          const owner=liveOwner();if(!owner)return;
+          const owner=liveOwner();if(!owner||screenLocked||suspended)return;
           void coordinator.manager.mac.settings({ownerId:owner,action:pause?'halt':'save',patch:{}})
             .then(()=>refreshPresence()).catch(()=>openFromMenu('settings'));
         },

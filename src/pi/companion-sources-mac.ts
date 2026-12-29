@@ -1,5 +1,6 @@
 import type { SourceSample } from './companion-contract';
 import { callSourceProcess, sourceDigest, sourceRecord, sourceText, sourceTime, type CheckSource } from './companion-sources-process';
+import { calendarNames } from './companion-calendar-scope';
 import { mailTarget } from './companion-sources-scope';
 
 type MacTarget = { kind: 'calendar'; name: string } | { kind: 'mail'; account: string; mailboxes: string[] };
@@ -170,6 +171,15 @@ async function macResponse(
 export async function companionMacIdentity(
   kind: MacTarget['kind'], scope: string, read: CompanionMacReader, signal: AbortSignal, check: CheckSource,
 ): Promise<string> {
+  if (kind === 'calendar') {
+    const names = calendarNames(scope);
+    if (names.length === 2) {
+      const identities = [];
+      for (const name of names) identities.push((await macResponse({ kind, name }, read, signal, check)).identity);
+      if (identities[0] === identities[1]) throw Error(calendarMissing);
+      return JSON.stringify(identities);
+    }
+  }
   return (await macResponse(target(kind, scope), read, signal, check)).identity;
 }
 
@@ -177,6 +187,27 @@ export async function readCompanionMac(
   kind: MacTarget['kind'], scope: string, identity: string, read: CompanionMacReader,
   signal: AbortSignal, check: CheckSource,
 ): Promise<SourceSample[]> {
+  if (kind === 'calendar') {
+    const names = calendarNames(scope);
+    if (names.length === 2) {
+      // Bind the pair atomically. Do not return partial results if either
+      // calendar disappears, changes identity or loses permission mid-read.
+      const identities: unknown = JSON.parse(identity);
+      if (!Array.isArray(identities) || identities.length !== 2 || identities[0] === identities[1] ||
+          identities.some(value => typeof value !== 'string' || !value)) throw Error(calendarMissing);
+      const combined: SourceSample[] = [];
+      for (const [index, name] of names.entries()) {
+        const records = await readCompanionMac('calendar', name, identities[index], read, signal, check);
+        for (const item of records) {
+          // Keep titles local for duplicate and cancellation checks. Both model
+          // paths convert calendar entries into time-only facts.
+          combined.push({ ...item, scene: index ? 'life' : 'work' });
+        }
+      }
+      if (await companionMacIdentity(kind, scope, read, signal, check) !== identity) throw Error(calendarMissing);
+      return combined;
+    }
+  }
   const { rows } = await macResponse({ ...target(kind, scope), expected: identity }, read, signal, check);
   if (!Array.isArray(rows)) throw Error('系统应用返回的读取结果无法核对，请重试。');
   const samples: SourceSample[] = [];

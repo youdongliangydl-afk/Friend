@@ -35,7 +35,11 @@ export function opportunities(
 ) {
   const out: Opportunity[] = [];
   const interestsSet = new Set(interests.map(compact).filter(Boolean));
-  for (const s of samples) {
+  for (const sample of samples) {
+    // Calendar rows contain the event name for local conflict resolution only.
+    const s = sample.kind === 'calendar' ? { ...sample, title: '日历忙闲时段' } : sample;
+    if (sample.kind === 'calendar' && (omitted(prefs, sample.title) ||
+      /取消|作废|暂定|待定|未确认|待确认|cancell?ed|tentative/iu.test(sample.title))) continue;
     if (!s.text.trim() || !s.key || (s.validUntil !== undefined && s.validUntil <= now)) continue;
     const seen = compact(s.title+' '+s.text);
     if (omitted(prefs, seen)) continue;

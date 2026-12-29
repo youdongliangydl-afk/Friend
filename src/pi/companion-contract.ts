@@ -4,7 +4,8 @@ export type SourceKind = typeof sources[number];
 export const dataClasses = ['chat','memory','apps','context','vision'] as const;
 export type DataClass = typeof dataClasses[number];
 export type Priority = 'normal'|'important'|'urgent';
-export type Grant = { enabled:boolean; watch?:boolean; scope:string; updatedAt:number };
+export type LarkSource = 'document' | 'chat';
+export type Grant = { pausedLark?:LarkSource[]; enabled:boolean; watch?:boolean; workFiles?:boolean; scope:string; updatedAt:number };
 export type SenseRule = { bundle:string; name:string; level:'deny'|'app'|'window'|'content'; vision:boolean };
 export interface CompanionPrefs {
   welcome:'new'|'skipped'|'complete'; name:string; role:string; focus:string[]; exclude:string[];
@@ -29,26 +30,48 @@ export interface Outcome {
   evidence?:{runId:string; goalVersion:number; stageTitle?:string; sessionId?:string; version?:number};
 }
 export interface Milestone {id:string; title:string; tasks:string[]; done:boolean}
+export type GoalFollowup = 'periodic' | 'once' | 'progress';
 export interface Goal {
   id:string; title:string; deadline?:number; state:'active'|'paused'|'cancelled'|'completed';
   stages:Milestone[]; progress:string; next:string; results:Outcome[]; updated:number; version:number;
-  cadenceDays:number; due:number; lastNote?:string;
+  cadenceDays:number; due:number; lastNote?:string; followup?:GoalFollowup;
+  /** Live chat control only. Never included in portable goal history. */
+  activeRound?: string;
   created?:number;
   progressLog?:{id:string; at:number; text:string; stageId?:string; stageTitle?:string}[];
   planChanges?:{id:string; at:number; reason:string; summary:string}[];
   scheduleLog?:{id:string; at:number; kind:'coalesced'|'skipped'; from:number; through:number; count:number; reason:string}[];
 }
 export type CompanionRef = {kind:'preparation'|'goal';id:string;version:number};
-export type CompanionAlert = {category?:'adoption'|'reminder'|'goal'|'setting';id:string; title:string; text:string; at:number; priority:Priority; target?:string; read?:boolean};
+export type ConflictDecision = 'manual'|'draft'|'snooze';
+export type ScheduleConflict = {
+  slots:{start:number;end:number}[];
+  until:number;
+  grants:{kind:SourceKind;epoch:number}[];
+  decision?: ConflictDecision;
+  remindAt?:number;
+  version:number;
+};
+export type CompanionAlert = {conflict?:ScheduleConflict;category?:'adoption'|'reminder'|'goal'|'setting';id:string; title:string; text:string; at:number; priority:Priority; target?:string; read?:boolean};
 export type ContextSnippet = {bundle:string; name:string; title?:string; text?:string; image?:string; at:number};
 export type MaterialPreview = {
   token:string; expires:number; model:string;
-  items:{id:string; kind:SourceKind; title:string; summary:string}[];
+  items:{id:string; kind:SourceKind; title:string; summary:string; canExcerpt?:true}[];
 };
 export type MaterialSelection = {
   owner:string; revision:number; token:string; labels:string[]; expires:number; model:string;
 };
+export type SensePreview = {
+  token:string; expires:number;
+  windows:{id:string; label:string; content:boolean; vision:boolean}[];
+  text?:string; image?:string;
+};
+export type SensePreviewCommand = {op:'sensePreview'} & (
+  {action:'list'} | {action:'read';token:string;id:string;format:'text'|'image'} |
+  {action:'save'|'discard';token:string}
+);
 export interface CompanionView {
+  senseEpoch?:number; sensePreview?:SensePreview;
   materials?:MaterialPreview; selection?:MaterialSelection;
   owner:string; revision:number; prefs:CompanionPrefs; profiles:ProfileOption[]; used:number;
   preparations:Preparation[]; goals:Goal[]; alerts:CompanionAlert[]; busy:boolean;
@@ -62,8 +85,8 @@ export interface CompanionView {
   restoredMatters?: PortableMatter[];
 }
 export type GoalCommand =
- | {op:'goalCreate'; confirmationId?:string; title:string; deadline?:number; cadenceDays:number; stages?:string[]}
- | {op:'goalUpdate'; id:string; version:number; action:'pause'|'resume'|'cancel'|'progress'|'complete'|'change'; progress?:string; title?:string; deadline?:number; stageId?:string; cadenceDays?:number};
+ | {op:'goalCreate'; confirmationId?:string; title:string; deadline?:number; cadenceDays:number; followup?:GoalFollowup; stages?:string[]}
+ | {op:'goalUpdate'; id:string; version:number; action:'pause'|'resume'|'cancel'|'progress'|'complete'|'change'|'stopRound'; roundId?:string; progress?:string; title?:string; deadline?:number; stageId?:string; cadenceDays?:number; followup?:GoalFollowup};
 export const dataKinds = ['memories', 'conversation', 'matters'] as const;
 export type DataKind = typeof dataKinds[number];
 export type DataCommand = {
@@ -74,6 +97,7 @@ export interface CompanionDataPreview {
   ticket: string; action: 'delete'|'clear'|'restore'; counts: Record<DataKind, number>;
   details: string[]; blocked?: string;
 }
+export interface PortableFile {name: string; at: number; version?: string; body?: string}
 export interface PortableMatter {
   id: string; title: string; goal: string; created: number; updated: number;
   status?: 'todo'|'doing'|'done';
@@ -81,21 +105,29 @@ export interface PortableMatter {
     id: string; title: string; goal: string; summary: string; status: string;
     created: number; updated: number;
     runs: {id: string; at: number; status: string; summary: string}[];
-    files: {name: string; at: number; body?: string}[];
+    files: PortableFile[];
   }[];
-  reports: {title: string; summary: string; body?: string; at: number}[];
+  reports: {
+    title: string; summary: string; body?: string; at: number;
+    reportId?: string; taskId?: string; version?: number; files?: PortableFile[];
+  }[];
 }
 export type CompanionCommand =
  | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'>>}
- | {op:'source';kind:SourceKind;enabled:boolean;scope:string;watch?:boolean}
+ | {op:'larkWatch';target:LarkSource;paused:boolean}
+ | {op:'source';kind:SourceKind;enabled:boolean;scope:string;watch?:boolean;workFiles?:boolean}
  | {op:'model';identity:string;allow:DataClass[]}
+ | {op:'openSourcePage';scope:string}
  | {op:'pickSourceScope';kind:'files'|'work'} | {op:'openOverlay'}
+ | SensePreviewCommand
  | {op:'materialPreview'; kinds:SourceKind[]; busyOnly:boolean}
+ | {op:'materialPreview'; workExcerpt:{token:string;id:string}}
  | {op:'materialSelect'; token:string; ids:string[]}
  | {op:'materialClear'; token:string}
  | {op:'applications'} | {op:'sample';kind:SourceKind}
  | {op:'revise';id:string;version:number;text:string}
  | {op:'run'} | {op:'adopt'|'ignore';id:string;version:number}
+ | {op:'conflict'; id:string; version:number; decision:ConflictDecision}
  | {op:'read';id:string} | GoalCommand | DataCommand | import('./companion-outgoing-contract').CompanionOutgoingCommand;
 export type CompanionRequest={owner:string; command:CompanionCommand; revision?:number};
 export type CompanionRun=(cmd:CompanionCommand)=>Promise<CompanionView>;

@@ -6,6 +6,7 @@ import {
   type CompanionPrefs,
   type DataClass,
   type Grant,
+  type LarkSource,
   type Priority,
   type ProfileOption,
   type SenseRule,
@@ -189,7 +190,14 @@ function restore(data: string): CompanionPrefs {
         if (stored.scope !== scope) continue;
         const updatedAt = numberSetting(stored.updatedAt, 0);
         if (updatedAt === undefined) continue;
-        next.grants[kind] = { enabled, scope, updatedAt, ...(enabled && stored.watch === true && { watch: true }) };
+        const pause = kind === 'lark' && enabled ? stored.pausedLark : undefined;
+        if (pause !== undefined && (!Array.isArray(pause) ||
+            pause.some(value => value !== 'document' && value !== 'chat'))) continue;
+        next.grants[kind] = {
+          ...(Array.isArray(pause) && pause.length && { pausedLark: pause }),
+          enabled, scope, updatedAt, ...(enabled && stored.watch === true && { watch: true }),
+          ...(enabled && kind === 'work' && stored.workFiles === true && { workFiles: true }),
+        };
       } catch {
         // Each malformed scope stays disabled independently.
       }
@@ -266,19 +274,42 @@ export class CompanionPolicy {
     });
   }
 
-  source(owner: string, kind: SourceKind, enabled: boolean, scope: string, watch?: boolean): void {
+  source(owner: string, kind: SourceKind, enabled: boolean, scope: string, watch?: boolean, workFiles?: boolean, replaced = false): void {
     if (!sources.includes(kind) || typeof enabled !== 'boolean' ||
-        (watch !== undefined && typeof watch !== 'boolean') || (!enabled && watch))
+        (watch !== undefined && typeof watch !== 'boolean') || (!enabled && watch) ||
+        (workFiles !== undefined && (kind !== 'work' || typeof workFiles !== 'boolean' || (!enabled && workFiles))))
       throw Error('读取授权无效。');
     const normalized = checkedScope(kind, enabled, scope);
     this.mutate(owner, (prefs) => {
       const prior = prefs.grants[kind];
-      const sameScope = prior.enabled === enabled && prior.scope === normalized;
+      const samePath = prior.enabled === enabled && prior.scope === normalized;
+      const files = enabled && kind === 'work' && (workFiles ?? (samePath && prior.workFiles === true));
+      const sameScope = !replaced && samePath && files === (prior.workFiles === true);
       const watched = enabled && (watch ?? (sameScope && prior.watch === true));
       if (sameScope && watched === (prior.watch === true)) return;
+      const pausedLark = enabled && kind === 'lark' && prior.pausedLark?.filter(target =>
+        normalized.split('\n').some(item => item.startsWith('oc_') === (target === 'chat')));
       prefs.grants[kind] = {
-        enabled, scope: normalized, updatedAt: this.now(), ...(watched && { watch: true }),
+        ...(pausedLark && pausedLark.length && { pausedLark }),
+        enabled, scope: normalized, updatedAt: Math.max(this.now(), prior.updatedAt + 1), ...(watched && { watch: true }), ...(files && { workFiles: true }),
       };
+    });
+  }
+
+  larkWatch(owner: string, target: LarkSource, paused: boolean): void {
+    this.mutate(owner, prefs => {
+      const grant = prefs.grants.lark;
+      if (!grant.enabled || !grant.watch || typeof paused !== 'boolean' ||
+          (target !== 'document' && target !== 'chat') ||
+          !grant.scope.split('\n').some(item => item.startsWith('oc_') === (target === 'chat')))
+        throw Error('请先授权指定的飞书范围并开启主动关注。');
+      const pausedKinds = new Set(grant.pausedLark);
+      if (pausedKinds.has(target) === paused) return;
+      if (paused) pausedKinds.add(target);
+      else pausedKinds.delete(target);
+      if (pausedKinds.size) grant.pausedLark = [...pausedKinds];
+      else delete grant.pausedLark;
+      grant.updatedAt = Math.max(this.now(), grant.updatedAt + 1);
     });
   }
 
