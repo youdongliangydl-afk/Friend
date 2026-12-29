@@ -6,11 +6,12 @@
 }
 .companion-outgoing-card {
   display: grid;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--pi-line);
-  border-radius: 10px;
-  background: var(--pi-paper);
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--companion-edge);
+  border-radius: 12px;
+  background: var(--companion-card);
+  font-size: var(--appearance-size, 14px);
 }
 .companion-outgoing-card > header,
 .companion-outgoing-card > footer,
@@ -20,10 +21,6 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-}
-.companion-outgoing-card > header {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--pi-line);
 }
 .companion-outgoing-card > footer {
   color: var(--pi-secondary);
@@ -144,15 +141,16 @@
 }
 .companion-outgoing-origin { font-size: 13px; margin: 4px 0 10px; }
 .companion-outgoing-origin summary { cursor: pointer; color: var(--pi-secondary); }
-.companion-outgoing-card {
-  gap: 12px;
-  padding: 16px 18px;
-  border-color: var(--companion-edge);
-  border-radius: 12px;
-  background: var(--companion-card);
-  font-size: var(--appearance-size, 14px);
+.pi-assistant-page .pi-manager-chat .pi-message-assistant .pi-message-body:has(> .companion-outgoing) {
+  background: transparent;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
 }
-.companion-outgoing-card > header { border-bottom: 0; padding: 0; }
+.pi-manager-chat .companion-outgoing button.companion-button.is-primary {
+  background: var(--pi-action, var(--pa-send, var(--pi-brand)));
+  color: var(--pi-onAction, #fff);
+}
 .companion-outgoing-card > header h3 { min-width: 0; flex: 1; }
 .companion-outgoing-contact, .companion-conflict-plot figcaption {
   display: flex;
@@ -234,6 +232,7 @@
 .companion-conflict-hours > span {
   position: absolute;
   transform: translateX(-50%);
+  white-space: nowrap;
   font-size: 12px;
   color: var(--pi-secondary);
 }
@@ -255,7 +254,7 @@
   border-radius: 4px;
   background: color-mix(in srgb, var(--pa-accent, var(--pi-brand)) 52%, transparent);
 }
-.companion-conflict-ranges > div + div > i { background: color-mix(in srgb, var(--pi-success) 60%, transparent); }
+.companion-conflict-ranges > div + div > i { background: color-mix(in srgb, var(--pi-success, light-dark(#39897b, #9be8c7)) 60%, transparent); }
 .companion-conflict-ranges > b {
   background: color-mix(in srgb, var(--pi-warning) 24%, transparent);
   border-inline: 1px solid var(--pi-warning);

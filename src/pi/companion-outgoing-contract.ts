@@ -1,3 +1,12 @@
+import type { Message } from './shared';
+
+export function outgoingReplyEligible(item: Message) {
+  return item.role === 'assistant' && item.finalAnswer && item.text.trim().length > 0 &&
+    !item.running && !item.error && !item.emptyFailure && !item.truncated && !item.lengthTruncated &&
+    !item.priorWorkspace && !item.planDocument && !item.widget && !item.personalDelivery &&
+    !item.localDeliveryReport && !item.taskOrigin && !item.tool && !item.sources?.length && item.backgroundStart === undefined;
+}
+
 export type CompanionOutgoingKind = 'mail' | 'lark';
 
 export type CompanionOutgoingDraft =

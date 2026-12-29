@@ -29,6 +29,9 @@ test('only a finished Personal assistant reply can become a draft, no inferred a
   assert.equal(draftFromReply('给 a@example.invalid 和 b@example.invalid 写封邀请函。', answer)?.to, '');
   assert.equal(draftFromReply('怎么写邀请函？', answer), undefined);
   assert.equal(draftFromReply('看看本周日程。', '这里是日程摘要。'), undefined);
+  assert.equal(draftFromReply('看看本周日程。', answer), undefined);
+  assert.equal(draftFromReply('帮我写一个邮件发送工具。', '我会编写实现。'), undefined);
+  assert.equal(draftFromReply('请帮我问问王老师是否有空。', '王老师，周五有空吗？')?.body, '王老师，周五有空吗？');
   assert.deepEqual(draftFromReply('起草一条飞书消息。', '飞书消息草稿\n正文：明早见。'), {
     kind: 'lark', to: '', body: '明早见。',
   });
@@ -38,7 +41,8 @@ test('only a finished Personal assistant reply can become a draft, no inferred a
   }
   assert.equal(outgoingCards([reply], view()).size, 0);
   assert.equal(outgoingCards([{ ...user, priorWorkspace: true }, reply], view()).size, 0);
-  assert.equal(outgoingItems(messages, view())[0].pending, true);
+  assert.equal(outgoingItems(messages, view({ available: ['mail'] }))[0].pending, true);
+  assert.equal(outgoingItems(messages, view())[0].pending, false);
   assert.equal(outgoingItems([{ ...user, text: '拟一封邀请函' }, reply], view())[0].status, '待补充');
 });
 
@@ -71,9 +75,10 @@ test('local save and explicit rewrite never select a transport or silently repla
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
   let request: string[] = [];
+  const visible = new Map([[reply.id, reply.at]]);
   const service = new CompanionOutgoing(db, {
     grant: () => undefined,
-    messageTime: (who, id) => who === owner && id === reply.id ? reply.at : undefined,
+    sources: who => who === owner ? visible : new Map(),
     revise: async (...args) => { request = args; return '方便来吗？'; },
   });
   const location = { anchor: reply.id, version: 0 };
@@ -87,6 +92,10 @@ test('local save and explicit rewrite never select a transport or silently repla
   assert.equal(service.view(owner).preview, undefined);
   await assert.rejects(service.command(owner, { op: 'outgoingSave', draft: original, location }), /变化/);
   await assert.rejects(service.command('other', { op: 'outgoingSave', draft: original, location }), /变化/);
+  visible.delete(reply.id);
+  assert.deepEqual(service.view(owner).drafts, []);
+  await assert.rejects(service.command(owner, { op: 'outgoingRevise', location: { ...location, version: 1 }, body: original.body, instruction }), /变化/);
+  visible.set(reply.id, reply.at);
   service.beforeClear(owner, { since: reply.at, until: reply.at });
   assert.deepEqual(service.view(owner).drafts, []);
 });

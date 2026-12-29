@@ -43,7 +43,7 @@ export interface CompanionOutgoingOptions {
   grant: (owner: string, kind: CompanionOutgoingKind) => OutgoingGrant | undefined;
   transports?: Partial<Record<CompanionOutgoingKind, OutgoingTransport>>;
   now?: () => number;
-  messageTime?: (owner: string, anchor: string) => number | undefined;
+  sources?: (owner: string) => ReadonlyMap<string, number>;
   revise?: (owner: string, anchor: string, body: string, instruction: string) => Promise<string>;
 }
 
@@ -110,7 +110,7 @@ export class CompanionOutgoing {
 
   constructor(private readonly db: DatabaseSync, private readonly opts: CompanionOutgoingOptions) {
     this.now = opts.now ?? Date.now;
-    this.drafts = new OutgoingDraftStore(db, this.now, opts.messageTime);
+    this.drafts = new OutgoingDraftStore(db, this.now, opts.sources);
     this.transports = {
       mail: opts.transports?.mail ?? companionOutgoingMail(),
       lark: opts.transports?.lark ?? companionOutgoingLark(),
@@ -153,8 +153,11 @@ export class CompanionOutgoing {
     const available: CompanionOutgoingKind[] = [];
     if (mail) available.push('mail');
     if (larkChats.length) available.push('lark');
+    const drafts = this.drafts.list(owner);
     const current = this.livePreview(owner)?.view;
-    const preview = current && { ...current, draft: { ...current.draft } };
+    if (current?.anchor && !drafts.some(draft => draft.anchor === current.anchor)) this.previews.delete(owner);
+    const visible = this.previews.get(owner)?.view;
+    const preview = visible && { ...visible, draft: { ...visible.draft } };
     // Older unresolved operations still need their verify and stop controls.
     const receipts = this.db.prepare(`SELECT * FROM pi_companion_outgoing
       WHERE owner=? AND hidden=0 AND (
@@ -163,7 +166,7 @@ export class CompanionOutgoing {
           SELECT rowid FROM pi_companion_outgoing WHERE owner=? AND hidden=0 ORDER BY at DESC, rowid DESC LIMIT 24
         )
       ) ORDER BY at DESC, rowid DESC`).all(owner, owner, owner) as unknown as ReceiptRow[];
-    return { available, larkChats, drafts: this.drafts.list(owner), ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
+    return { available, larkChats, drafts, ...(preview && { preview }), ...(mail && { mailScope: mail.scope }),
       receipts: receipts.map(publicReceipt) };
   }
 
@@ -223,6 +226,7 @@ export class CompanionOutgoing {
     const preview = this.livePreview(owner);
     if (preview?.view.id !== id) throw Error(expired);
     const { draft } = preview.view;
+    if (preview.location) this.drafts.check(owner, preview.location);
     await this.exclusive(owner, draft.kind, async signal => {
       const checkPreview = () => {
         if (this.livePreview(owner) !== preview) throw Error(expired);

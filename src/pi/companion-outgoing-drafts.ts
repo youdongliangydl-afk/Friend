@@ -32,7 +32,7 @@ export function localDraft(draft: CompanionOutgoingDraft): CompanionOutgoingDraf
 
 export class OutgoingDraftStore {
   constructor(private readonly db: DatabaseSync, private readonly now: () => number,
-    private readonly messageTime?: (owner: string, anchor: string) => number | undefined) {
+    private readonly sources?: (owner: string) => ReadonlyMap<string, number>) {
     db.exec(`CREATE TABLE IF NOT EXISTS pi_companion_outgoing_drafts (
       owner TEXT NOT NULL, anchor TEXT NOT NULL, at INTEGER NOT NULL, updated INTEGER NOT NULL,
       version INTEGER NOT NULL, draft TEXT NOT NULL, receipt TEXT, PRIMARY KEY(owner, anchor)
@@ -40,8 +40,10 @@ export class OutgoingDraftStore {
   }
 
   list(owner: string): SavedOutgoingDraft[] {
-    return this.db.prepare('SELECT * FROM pi_companion_outgoing_drafts WHERE owner=? ORDER BY updated DESC')
-      .all(owner).map(row => ({
+    const rows = this.db.prepare('SELECT * FROM pi_companion_outgoing_drafts WHERE owner=? ORDER BY updated DESC').all(owner);
+    if (!rows.length) return [];
+    const eligible = this.sources?.(owner);
+    return rows.filter(row => !eligible || eligible.get(String(row.anchor)) === row.at).map(row => ({
         anchor: String(row.anchor), updated: Number(row.updated), version: Number(row.version),
         draft: JSON.parse(String(row.draft)), ...(row.receipt && { receipt: String(row.receipt) }),
       }));
@@ -51,12 +53,13 @@ export class OutgoingDraftStore {
     if (!location || typeof location.anchor !== 'string' || !location.anchor || location.anchor.length > 320 ||
         /\p{Cc}/u.test(location.anchor) || !Number.isSafeInteger(location.version)) throw Error(changed);
     const { anchor, version } = location;
-    const at = this.messageTime ? this.messageTime(owner, anchor) : this.now();
+    const at = this.sources ? this.sources(owner).get(anchor) : this.now();
     if (at === undefined || !Number.isSafeInteger(at)) throw Error(changed);
-    const current = this.db.prepare(`SELECT d.version,d.receipt,r.status FROM pi_companion_outgoing_drafts d
+    const current = this.db.prepare(`SELECT d.at,d.version,d.receipt,r.status FROM pi_companion_outgoing_drafts d
       LEFT JOIN pi_companion_outgoing r ON r.owner=d.owner AND d.receipt=r.id
       WHERE d.owner=? AND d.anchor=?`).get(owner, anchor);
-    if ((current?.version ?? 0) !== version || current?.receipt && current.status !== 'rejected') throw Error(changed);
+    if ((current?.version ?? 0) !== version || (this.sources && current && current.at !== at) ||
+        (current?.receipt && current.status !== 'rejected')) throw Error(changed);
     return at;
   }
 
