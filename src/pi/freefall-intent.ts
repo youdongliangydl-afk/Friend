@@ -25,10 +25,12 @@ export function desktopIntent(input: string) {
   // Only the separate task approval can authorize input.
   if (desktopFields(text)) return true;
   const goal = order.replace(/(?:[,。]?(?:先别发(?:送)?|别动前文|不要改(?:动)?原文))[。!]?$/u, '');
-  if (!/不要|不用|不必|不许|请勿|先不|别|没有|并非|不想|不是让|没让|假设|假如|例如|比如|示例|如果|要是|可能|引用|转述|翻译|说过|(?:他|她|别人|文章|网页|文档|有人|用户)说|没说|说了|之前|昨天|刚才|教程|教我|能否|能不能|可以吗|要不要|如何|怎么|为什么|只问|仅问|取消|停止|暂停|我来接手|[“「『]/u.test(goal)) {
+  if (!/不要|不用|不必|不许|请勿|先不|别|没有|并非|不想|不是让|没让|假设|假如|例如|比如|示例|如果|要是|可能|引用|转述|翻译|说过|(?:他|她|别人|文章|网页|文档|有人|用户)说|没说|说了|让我|要求我|以前|之前|昨天|刚才|教程|教我|能否|能不能|可以吗|要不要|如何|怎么|为什么|只问|仅问|只是|想知道|只想|建议|别人|叫我|以为|好像|不能|不得|禁止|已经|刚刚|取消|停止|暂停|我来接手|[“「『]/u.test(goal)) {
     if (desktopSplit(goal)) return true;
-    if (/(?:用|在|让|打开|启动|使用|切到|切换到).{1,60}(?:算|乘|加|除|减|[+×÷*])|(?:计算器|算术面板|calculator).{0,10}(?:算|计算|[\d零一二三四五六七八九十])/iu.test(goal) &&
-        desktopCalculation(text)) return true;
+    const calculationOrder = goal.replace(/^(?:(?:嗯|好的?|现在|请|帮我|帮忙|麻烦|你|先|再|直接)[,，\s]*)+/u, '');
+    const named = /^(?:在|用|到|打开|启动|使用|切到|切换到).{1,80}(?:算|乘|加|除|减|[+×÷*])|^(?:计算器|算术面板|calculator).{0,10}(?:算|计算|[\d零一二三四五六七八九十])/iu;
+    const trailing = /^(?:给|买|订|有|共|一共)?[\d零一二两三四五六七八九十].{0,120}[,，]?(?:请|帮我)?用.{1,48}(?:算|核|计算)/u;
+    if ((named.test(calculationOrder) || trailing.test(calculationOrder)) && desktopCalculation(text)) return true;
     if (/^(?:请|帮我|麻烦|你|再|先|把|将|在|给|用|到|接着).{0,90}(?:记到|记入|写到|写入|追加|接在|记在|补到|核对).{0,100}$/u.test(goal) &&
         /备忘录|便笺|便签|笔记|记事本|文稿|notes/iu.test(goal) && !/[?]|[吗呢][。!]?$|进度/u.test(goal)) return true;
   }

@@ -47,7 +47,7 @@ function parseStep(text: string): Step {
   const press = /(双击|右击|右键点击|点击|点按|点一下|点(?=\s*(?:数字|[\d零〇一二两三四五六七八九]))|选择|选中|勾选|按下|double[ -]?click|right[ -]?click|click|press)\s*(.+)$/iu.exec(text);
   if (press) {
     const raw = literal(press[2].replace(/^(?:数字|按钮|按键)\s*/u, '').replace(/(?:按钮|键)$/u, ''));
-    const button = arithmeticButton(raw) ?? raw;
+    const button = /^[零〇一二两三四五六七八九０-９]$/u.test(raw) ? arithmeticButton(raw) ?? raw : raw;
     const key = new Map([['制表', 'tab'], ['退出', 'escape'], ['上箭头', 'up'], ['下箭头', 'down'],
       ['左箭头', 'left'], ['右箭头', 'right'], ['向上翻页', 'pageUp'], ['向下翻页', 'pageDown']]).get(button) ?? button;
     if (/^(?:按下|press)$/iu.test(press[1]) && /^(?:tab|escape|up|down|left|right|home|end|pageUp|pageDown|cmd\+(?:a|f|z|shift\+z))$/iu.test(key))

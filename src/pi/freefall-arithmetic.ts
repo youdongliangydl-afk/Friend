@@ -13,6 +13,7 @@ export type DesktopCalculation = {
 const digits = '零一二三四五六七八九';
 const numeral = String.raw`(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二两三四五六七八九]+)?)`;
 const group = '(?:小组|组|队|份|个人|人|家|桌|部门|户|班|方|批)';
+const unit = '(?:份|个|件|台|张|套|本|包|只|条|杯|支|人|组|箱|天|小时|把|块|批|瓶|盒|袋|辆|次|米|公斤|朵|枝|颗|卷|间|盏|桶|册|公里|升|千克)';
 const operators = new Map<string, DesktopCalculation['operator']>([
   ['+', '+'], ['加', '+'], ['加上', '+'], ['-', '-'], ['−', '-'], ['减', '-'], ['减去', '-'],
   ['×', '×'], ['*', '×'], ['x', '×'], ['乘', '×'], ['乘上', '×'], ['乘以', '×'],
@@ -80,6 +81,8 @@ export function desktopSplit(raw: string) {
 function finalGroup(text: string) {
   const parts = text.split(/(?:等一下|等一等|等等|不对|说错了|我改口|改口|还是改成|改成|改为|换成|换作|重新说)[,。.、!…]*/u);
   const last = parts.at(-1)!;
+  // A correction can replace an earlier grouping, not an unrelated task.
+  if (parts.slice(0, -1).some(part => part && !new RegExp(numeral + group, 'u').test(part))) return;
   const found = Array.from(last.matchAll(new RegExp('(' + numeral + ')' + group, 'gu')));
   if (found.length !== 1 || !/(?:平摊|平分|均分|分摊|均摊|平均|分成|分给|分到|分[零〇一二两三四五六七八九十\d]|改成|改为|换成|换作|每组|每队|每人|^那)/u.test(text))
     return;
@@ -94,6 +97,7 @@ export function desktopCalculation(raw: string, previousTotal?: number): Desktop
   const text = raw.replace(/^【语音转写】/u, '').normalize('NFKC').replace(/\s+/gu, '').toLowerCase()
     .replace(/^(?:在|用|使用)[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+(?=计算|算)/u, '');
   if (/不要|别(?:算|用|点)|不用|不许|停止|取消|不需要|没让|他说|她说|比如|例如|假设|引用|转述|教程|为什么|怎么(?:算|用)|[“「『"`]/u.test(text)) return;
+  if (/点击|按下|键入|输入|填写|追加|写入|查看|读取|截图|翻译|教程|假如|如果|让我|没说|不用|能否|能不能|为何|只有|我来接手|^我|请问|是吗|可以吗/u.test(text)) return;
   if (previousTotal !== undefined) {
     const count = desktopSplit(text);
     if (count !== undefined) return arithmetic(previousTotal, '÷', count, true);
@@ -110,10 +114,15 @@ export function desktopCalculation(raw: string, previousTotal?: number): Desktop
   }
   // A quantity and a unit price have to be separately identified. Two
   // unrelated numbers (e.g. a date and an amount) do not imply multiplication.
-  const count = new RegExp('(' + numeral + ')(?:份|个|件|台|张|套|本|包|只|条|杯|支|人|组|箱|天|小时|把|块|批|瓶|盒|袋|辆|次|米|公斤)', 'u').exec(text);
-  const price = new RegExp('(?:每(?:一)?(?:份|个|件|台|张|套|本|包|只|条|杯|支|人|组|箱|天|小时|把|块|批|瓶|盒|袋|辆|次|米|公斤)|单价)(?:为|是|按|算|:|要|价格|人民币|¥)*(' + numeral + ')', 'u').exec(text);
-  if (count && price && !/\d|[+×÷*/−-]|或者|还是|不对|改成|改为/u.test(text.replace(price[0], '').replace(count[0], '')))
-    return arithmetic(amount(count[1]), '×', amount(price[1]));
+  const price = new RegExp('(?:每一?(' + unit + ')|单价)(?:为|是|按|算|:|要|价格|人民币|¥)*(' + numeral + ')', 'u').exec(text);
+  if (!price) return;
+  const remaining = text.replace(price[0], '');
+  const count = new RegExp('(' + numeral + ')(' + unit + ')', 'u').exec(remaining);
+  if (!count || (price[1] && count[2] !== price[1])) return;
+  const extra = remaining.replace(count[0], '');
+  if (/\d|[+×÷*/−-]|或者|还是|不对|改成|改为|每(?:个|份|件|人)/u.test(extra) ||
+      new RegExp(numeral + unit, 'u').test(extra)) return;
+  return arithmetic(amount(count[1]), '×', amount(price[2]));
 }
 
 /** Common AX names in the selected calculation window. Never do substring
