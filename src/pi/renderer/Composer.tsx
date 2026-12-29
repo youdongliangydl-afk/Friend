@@ -1608,6 +1608,9 @@ export function Composer({
             {queueCollapsedEntries.map(({ item, pendingOp, manageable, editing }) => {
               const voice = item.status==='queued' && workVoiceKind(item.id)==='adjust';
               const shown=voiceQueueText(item);
+              const take = item.status === 'queued' && !!item.revision && busy && !editing &&
+                !voice && !item.companionRef && !item.resumedQuestion && !replyMode &&
+                (queueManageable || (personalMain && session.kind === 'assistant'));
               if (item.resumedQuestion) {
                 const noteId = queueListId + '-resumed-' + item.id;
                 return (
@@ -1698,7 +1701,8 @@ export function Composer({
                         {stopped && !!item.text && !!item.attachments.length && (
                           <small>附件 · {item.attachments.map(nameOf).join('、')}</small>
                         )}
-                        {queueCollapsible && !manageable && (
+                        {take && <small className="pi-queue-state">排队中，尚未送达</small>}
+                        {queueCollapsible && !manageable && !take && (
                           <small
                             className="pi-queue-notice"
                             title={item.status === 'uncertain' ? '投递结果需核对，不能编辑' : '不可编辑'}
@@ -1718,7 +1722,7 @@ export function Composer({
                             type="button"
                             className="pi-queue-action pi-queue-edit"
                             title="编辑这条待处理消息"
-                            disabled={!!pendingOp || (!!queueEditing && !editing)}
+                            disabled={!!pendingOp || !!draftNotice?.restoring || (!!queueEditing && !editing)}
                             onClick={() => startQueueEdit(item)}
                           >
                             编辑
@@ -1728,7 +1732,7 @@ export function Composer({
                               type="button"
                               className="pi-queue-action pi-queue-steer"
                               title="插入当前轮次并优先处理"
-                              disabled={!!pendingOp}
+                              disabled={!!pendingOp || !!draftNotice?.restoring}
                               onClick={() => queueAction(item, 'steer')}
                             >
                               {pendingOp === 'steer' ? '插入中' : '本轮优先'}
@@ -1738,7 +1742,7 @@ export function Composer({
                             type="button"
                             className="pi-queue-action pi-queue-remove"
                             title="移除这条待处理消息"
-                            disabled={!!pendingOp}
+                            disabled={!!pendingOp || !!draftNotice?.restoring}
                             onClick={() => queueAction(item, 'remove')}
                           >
                             {voice ? pendingOp==='remove'?'撤回中':'撤回' : pendingOp === 'remove' ? '移除中' : '移除'}
@@ -1749,14 +1753,15 @@ export function Composer({
                   )}
                   {workCall && liveVoice && liveVoice.item===item && <WorkSpeech model={workCall} context="chat" queued
                     hasDraft={!!rawDraft.trim() || !!attachments.length || !!messageQuote}/>}
-                  {item.status === 'uncertain' && onRestoreDraft && (
+                  {(take || item.status === 'uncertain') && onRestoreDraft && (
                     <button
                       type="button"
                       title="取回消息到草稿"
-                      aria-label="取回"
-                      className="pi-queue-action"
+                      aria-label={take ? '取回编辑' : '取回'}
+                      className="pi-queue-action pi-queue-retrieve"
                       data-restore-draft={item.id}
-                      disabled={!!draftNotice?.restoring || submitting || busy || !!session.quota}
+                      disabled={!!draftNotice?.restoring || !!pendingOp || !!queueEditing || submitting ||
+                        (busy && !take) || !!session.quota}
                       onClick={() => {
                         if (taskReference || messageQuote) {
                           setError('当前草稿已有引用，请先手动移除引用，再取回这条消息。');
@@ -1767,10 +1772,11 @@ export function Composer({
                           return;
                         }
                         setError('');
-                        void onRestoreDraft(item).catch(e => setError(e instanceof Error ? e.message : String(e)));
+                        void onRestoreDraft(item).then(focusDraft)
+                          .catch(e => setError(e instanceof Error ? e.message : String(e)));
                       }}
                     >
-                      {draftNotice?.restoring === item.id ? '取回中' : '取回到草稿'}
+                      {draftNotice?.restoring === item.id ? '取回中' : take ? '取回编辑' : '取回到草稿'}
                     </button>
                   )}
                 </div>

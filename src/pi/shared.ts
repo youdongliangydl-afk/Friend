@@ -250,6 +250,7 @@ export interface MessageQuote {
   clipped?: boolean;
 }
 export interface DraftRestoreRequest {
+  withdraw?: true;
   opId: string;
   requestId: string;
   queueRevision: number;
@@ -277,7 +278,7 @@ export interface QueueItem {
   /** Content is transient and will need a fresh selection if this message is taken back. */
   conversationReference?: true;
   companionRef?: import('./companion-contract').CompanionRef;
-  /** A revision-bound worker rejection. A crash or missing receipt alone never sets this. */
+  /** A revision-bound rejection or native withdrawal. Missing receipts never set this. */
   unconsumed?: true;
   /** Absent on legacy rows. Independent of tool approval generations. */
   revision?: number;
