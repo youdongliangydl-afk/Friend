@@ -163,6 +163,21 @@
 }
 
 /* 微型时间线 */
+.pi-tr-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  margin-bottom: 5px;
+  color: var(--pi-tj-sub);
+  font-size: 11px;
+}
+.pi-tr-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-right: 4px;
+}
 .pi-tr-minimap {
   flex: 0 0 auto;
   display: grid;
@@ -216,24 +231,31 @@
   animation: pi-trace-pulse 1.4s ease-in-out infinite;
 }
 
+.pi-tr-legend .is-system,
 .pi-tr-minimap-block.is-system {
   background: var(--pi-tj-gray);
 }
+.pi-tr-legend .is-user,
 .pi-tr-minimap-block.is-user {
   background: var(--pi-tj-blue);
 }
+.pi-tr-legend .is-context,
 .pi-tr-minimap-block.is-context {
   background: var(--pi-tj-green);
 }
+.pi-tr-legend .is-assistant,
 .pi-tr-minimap-block.is-assistant {
   background: var(--pi-tj-purple);
 }
+.pi-tr-legend .is-tool,
 .pi-tr-minimap-block.is-tool {
   background: var(--pi-tj-orange);
 }
+.pi-tr-legend .is-child,
 .pi-tr-minimap-block.is-child {
   background: var(--pi-tj-cyan);
 }
+.pi-tr-legend .is-error,
 .pi-tr-minimap-block.is-error {
   background: var(--pi-tj-danger);
 }

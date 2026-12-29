@@ -73,9 +73,9 @@ test('approval starts on the actual hunks, retaining old and new offsets across 
   const view = chat();
   view.pending = [write];
   const html = renderToStaticMarkup(h(PendingRequests, { view, act }));
-  assert.match(html, /\+3.*−2.*完整内容与写入位置.*old.*new.*extra.*final.*last.*其他授权.*拒绝.*批准本次/s);
+  assert.match(html, /\+3.*−2.*完整内容与写入位置.*old.*new.*extra.*final.*last.*仅本次生效.*拒绝.*批准本次写入/s);
   assert.doesNotMatch(html, /same-line|kept|始终允许此工具|write-session/);
-  assert.match(html, /class="write-other"[^>]*aria-expanded="false"/);
+  assert.doesNotMatch(html, /其他授权|write-other/);
   view.session.kind = 'assistant';
   const personal = renderToStaticMarkup(h(PendingRequests, { view, act }));
   assert.match(personal, /本次确认只对当前版本生效.*确认覆盖/s);

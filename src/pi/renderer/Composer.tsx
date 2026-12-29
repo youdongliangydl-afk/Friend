@@ -1,3 +1,5 @@
+import { verificationAnchor } from '../work-resume';
+import { WorkExecution } from './WorkExecution';
 import { ReviewPause } from './WorkCheckParts';
 import { pendingCheck } from './work-issue-model';
 import type { DraftNotice } from './draft-buffer';
@@ -323,6 +325,7 @@ export function Composer({
     return conversationImageMediaUsage(view.messages);
   }, [view.messages, view.imageUsage]);
   const stopped = stoppedChat(view);
+  const recheck = compactWork && !side ? verificationAnchor(view) : undefined;
   const [resuming, setResuming] = useState(false);
   // Only the accepted, in-flight primary message moves up into the conversation.
   const received = workCall?.receipt?.status==='received' ? workCall.receipt.requestId : undefined;
@@ -1488,7 +1491,17 @@ export function Composer({
           onInsert={insertExcerpt}
         />
       )}
-      <PendingRequests view={workQuestions.remaining} act={act} />
+      <PendingRequests view={workQuestions.remaining} act={act} onRevisePlan={compactWork && !side ? text => {
+        if (sessionIdRef.current !== session.id) return;
+        const next = [draftRef.current, text].filter(Boolean).join('\n\n');
+        setDraft(next);
+        requestAnimationFrame(() => {
+          const input = textarea.current;
+          if (!input?.isConnected || input.value !== next) return;
+          input.focus({ preventScroll: true });
+          input.setSelectionRange(next.length, next.length);
+        });
+      } : undefined} />
       {workQuestions.current && !review && (
         <WorkQuestion view={view} state={workQuestions} act={act} focus={!side} actionForKey={event => inputAction(keys, event)}
           onQuestionSettings={onQuestionSettings}
@@ -1549,7 +1562,18 @@ export function Composer({
             </div>
           );
         })}
-      {stopped && (
+      {recheck ? (
+        <section className="we-resume" aria-label="恢复检查">
+          <div><strong>{stopped ? '已暂停' : '检查中断'}</strong><span>已记录写入 · {recheck.file}</span></div>
+          <small>从上次检查继续，不重复写入或外发。执行项目测试前会请你核对脚本。</small>
+          <button type="button" className="pi-button pi-primary" disabled={resuming || submitting || !!draftNotice?.restoring}
+            onClick={() => {
+              setResuming(true);
+              void act({ type: 'resume', id: session.id, checkReceipt: recheck.id }).catch(e => setError(String(e)))
+                .finally(() => setResuming(false));
+            }}>继续复核</button>
+        </section>
+      ) : stopped && (
         <div className="stopped-chat" role="status">
           <strong>已停止</strong>
           <span>·　{stoppedCount(queued)}</span>
@@ -1564,6 +1588,9 @@ export function Composer({
             </button>
           )}
         </div>
+      )}
+      {compactWork && !side && !answering && !review && (
+        <WorkExecution view={view} inspect={onInspectCheck} pause={stopCurrent} />
       )}
       {queued.length > 0 && (
         <div className="pi-queue" data-stopped={stopped || undefined}>

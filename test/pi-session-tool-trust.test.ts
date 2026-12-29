@@ -376,3 +376,33 @@ test('alwaysAllowTool refuses questions, plans, tests, shell, external, non-chat
     }
   }
 });
+
+test('a concrete overwrite only authorizes the reviewed operation', t => {
+  const { host } = fixture(t);
+  const session = host.create({ title: '核对变更' });
+  const ui = attach(host, session);
+  const proposal = { tool: 'edit', before: 'old', after: 'new' };
+  const first = ui.request(proposal);
+  assert.throws(() => host.answer(session.id, first.id, true, 'user', true), /始终允许/);
+  host.answer(session.id, first.id, true);
+  assert.equal(host.view(session.id).toolAllowlist, undefined);
+  const second = ui.request(proposal);
+  assert.ok(ui.runner.pending.has(second.id));
+  host.answer(session.id, second.id, false);
+});
+
+test('a Work recheck rejects a repeat write and requires explicit test approval even with all permissions', t => {
+  const { host } = fixture(t);
+  const session = host.create({ title: '复核' });
+  session.permission = 'allPermissions';
+  const ui = attach(host, session);
+  Object.assign(ui.runner, { userRequestId: 'work-recheck-fixture' });
+  const write = ui.request({ before: 'old', after: 'new', tool: 'edit' });
+  assert.equal(ui.runner.pending.has(write.id), false);
+  assert.ok(ui.sent.some(c => c.type === 'answer' && c.id === write.id && c.value === false));
+  const request = ui.request({ tool: 'run_tests', risk: 'execute', title: '项目测试' });
+  assert.ok(ui.runner.pending.has(request.id));
+  assert.throws(() => host.answer(session.id, request.id, true, 'policy'), /单次批准/);
+  host.answer(session.id, request.id, true);
+  assert.equal(decision(host, request.id)?.actor, 'user');
+});

@@ -42,6 +42,7 @@ import { conversationLink, type ConversationRef } from '../conversation-referenc
 import { pruneConversationDrafts } from './conversation-draft';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { Composer } from './Composer';
+import { verificationAnchor } from '../work-resume';
 import { stoppedChat } from './stopped-chat';
 import { WaitResults } from './WaitResults';
 import { isWaitOwner, waitSummaryScope } from './work-wait';
@@ -3949,7 +3950,8 @@ function App() {
                           <Icon name="smart" size={16} />你已接管 · 交还个人助理
                         </button>
                       )}
-                      {!stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' && (
+                      {!stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' &&
+                        !(workStudio && (verificationAnchor(view) || view.unresolved?.length || view.queue.length)) && (
                         <button onClick={() => {
                           setSessionMenuOpen(false);
                           void act({ type: 'resume', id: view.session.id }).catch(() => {});

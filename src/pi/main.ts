@@ -36,6 +36,7 @@ import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { PiHost, archivedProjectAvailable, textError } from './host';
 import { active, PiCatalog } from './catalog';
+import { verificationAnchor, verificationPrefix } from './work-resume';
 import { assertTransferPair } from './work-transfer-policy';
 import { ExecutionUpgradeBlocked } from './durable-storage';
 import { WorkSkillService } from './work-skill-service';
@@ -1097,10 +1098,19 @@ async function act(
         throw Error('请先在任务面板答复原问题或核对续接记录。');
       if (s.kind === 'assistant' && (s.status !== 'interrupted' || s.quota))
         throw Error('会话状态已变化，请刷新后再试。');
+      if (s.kind === 'chat' && (s.status !== 'interrupted' || s.archived || s.quota ||
+          host.catalog.unresolved(s.id).length || host.catalog.queue(s.id).length))
+        throw Error('恢复状态已变化，请先核对待处理的操作或排队消息。');
+      const recheck = a.checkReceipt !== undefined;
+      if (recheck && (!a.checkReceipt || verificationAnchor(host.view(s.id))?.id !== a.checkReceipt))
+        throw Error('上次修改的回执已变化，请重新核对。');
       coordinator.manager.input({
         type: 'send',
         id: s.id,
-        text: '请核对已有进度，从尚未完成的步骤继续。结果不明的写入或外发先核实，不要重复提交。',
+        ...(recheck && { requestId: verificationPrefix + randomUUID() }),
+        text: recheck
+          ? '请从上次中断的检查继续，只核对已有改动。禁止重复写入、执行任意命令或外发。需要运行项目测试时用 run_tests，由我确认脚本。说明已验证和未验证的范围。'
+          : '请核对已有进度，优先继续尚未完成的检查。已成功的写入不得重做。结果不明的写入或外发先核实，不要重复提交。',
       });
       return {};
     }

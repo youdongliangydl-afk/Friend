@@ -1,10 +1,11 @@
-import { WorkIssueFocus } from './WorkIssueFocus';
+import { htmlPath } from './work-preview-model';
+import { Crop, WorkIssueFocus } from './WorkIssueFocus';
 import type { WorkCall } from './useWorkCall';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Message, View } from '../shared';
-import { CheckOutput, difference, quantity } from './WorkCheckParts';
-import { checkEvidence, checkedSnapshot, retest, workChecks } from './work-issue-model';
+import { CheckOutput, difference, quantity, MeasuredRepair } from './WorkCheckParts';
+import { checkEvidence, checkedSnapshot, retest, workChecks, measuredRepair, repairAdvice } from './work-issue-model';
 import './work-issue-panel.css';
 
 interface Props {
@@ -157,8 +158,10 @@ function Check({
   row,
   latest,
   next,
+  previous,
+  snapshot,
   revisit,
-}: Props & { row: Message; latest: boolean; next?: Message; revisit: (m: Message) => void }) {
+}: Props & { row: Message; latest: boolean; next?: Message; previous?: Message; snapshot?: ReturnType<typeof checkedSnapshot>; revisit: (m: Message) => void }) {
   const evidence = useMemo(
     () => checkEvidence(view, row),
     [view.messages, view.pending, view.session.workspace, row],
@@ -169,6 +172,12 @@ function Check({
   const [caption, note] = captions[status];
   const failed = status === 'failed';
   const test = row.tool === 'run_tests';
+  const repair = previous && measuredRepair(view, previous, row);
+  const advice = repairAdvice(evidence);
+  const source = failed && region && region.width <= 4096 && region.height <= 8192 &&
+    snapshot && htmlPath(snapshot.path) && evidence.regionLocation?.path === snapshot.path &&
+    evidence.regionLocation.line === snapshot.line && typeof document !== 'undefined' && typeof document.createElement === 'function'
+      ? view.messages.find(m => m.id === snapshot.messageId)?.after : undefined;
   const needsReview = latest && !!view.unresolved?.length;
   const canContinue = latest && !changed && failed && !needsReview;
   return (
@@ -195,7 +204,12 @@ function Check({
           {match.after.status === 'passed' ? ' 复验通过' : ' 复验未通过'}，实测 {quantity(match.after.actual)}　查看复验 ›
         </button>
       )}
-      {region && <Region {...region} />}
+      {repair && <MeasuredRepair pair={repair} />}
+      {region && <div className="wi-recorded-area">
+        {source ? <div className="wf-location"><Crop rect={region} text={source} /></div> : <Region {...region} />}
+        {advice && <p className="wi-fix-advice">{advice}</p>}
+      </div>}
+      {!region && advice && <p className="wi-fix-advice">{advice}</p>}
       {comparison && !evidence.ambiguous && <Comparison {...comparison} />}
       {problem && !region && !comparison && (
         <p>
@@ -360,7 +374,7 @@ export function WorkIssuePanel(props: Props) {
             </button>
           </div>
           <Check key={key(row)} {...props} row={row} latest={row === rows[0]} next={rows[rows.indexOf(row) - 1]}
-            revisit={m => select(key(m))} />
+            snapshot={snapshot} previous={rows[rows.indexOf(row) + 1]} revisit={m => select(key(m))} />
         </>
       ) : (
         <div className="wi-empty">

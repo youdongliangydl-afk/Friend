@@ -14,7 +14,7 @@ type Source = NonNullable<ReturnType<typeof locationSource>>;
 
 // This is a sandboxed, static reconstruction at the reported viewport,
 // never a screenshot of the running app. No scripts or remote resources.
-function Crop({ rect, text }: { rect: Region; text: string }) {
+export function Crop({ rect, text }: { rect: Region; text: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, resize] = useState(0);
   const body = useMemo(() => staticPage(text), [text]);

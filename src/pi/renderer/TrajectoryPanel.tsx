@@ -523,6 +523,11 @@ export function TrajectoryPanel({ rows, onChild, initialMessage }: { rows: Trace
       </div>
 
       <div className="pi-tr-minimap" role="group" aria-label="全局时间线">
+        <div className="pi-tr-legend" aria-label="时间线图例">
+          {(Object.keys(KIND_LABEL) as Kind[]).map(kind => <span key={kind}>
+            <i className={'is-' + kind} />{KIND_LABEL[kind]}</span>)}
+          <span><i className="is-error" />异常</span>
+        </div>
         {TRACKS.map((track) => (
           <div className="pi-tr-minimap-row" key={track.key}>
             <span className="pi-tr-minimap-name">{track.name}</span>

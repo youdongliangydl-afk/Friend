@@ -26,3 +26,11 @@ export function externalSummary(detail: string) {
   }
   return fields;
 }
+
+/** A concrete overwrite reviewed in chat is scoped to that exact proposal.
+ * A create-only tool has no existing contents and may retain its session option. */
+export function singleUseApproval(request: Pending) {
+  return request.kind === 'approval' && (request.previousProject === true ||
+    request.risk === 'delete' || request.risk === 'external' || request.tool === 'project_publish' ||
+    (approvalImpact(request) === 'replace' && request.after !== undefined));
+}
