@@ -35,7 +35,10 @@ test('P01 unresolved original has no enabled consent, P02 and P03 never use an o
   assert.match(panel({}),/无法核对发起操作的原句/);
   assert.doesNotMatch(panel({}),/仅允许本次|项目进度/);
   assert.doesNotMatch(panel({}),/never-project-token/);
-  assert.match(panel({phase:'active'}),/正在操作.*标签页.*停止操作/s);
+  const active = panel({phase:'active'});
+  // The compact surface keeps stop available without exposing window details.
+  assert.match(active, /aria-expanded="false".*正在操作.*停止操作/s);
+  assert.doesNotMatch(active, /标签页|never-project-token|仅允许本次/);
   assert.doesNotMatch(panel({phase:'stopping'}),/操作已停止|仅允许本次/);
   assert.match(panel({phase:'stopped',uncertain:true}),/结果尚未确定/);
   assert.doesNotMatch(panel({phase:'private',uncertain:true,muted:true}),/已处理，核对窗口|仅允许本次|并静音/);
