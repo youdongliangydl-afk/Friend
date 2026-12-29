@@ -121,3 +121,13 @@
   border-top: 1px solid var(--pi-line);
   padding-top: 12px;
 }
+
+/* The Work terminal stays mounted when another session is in front. */
+.pi-work-terminal-slot,
+.pi-work-terminal-slot > div { display: contents }
+.pi-work-terminal-slot .pi-terminal:not([hidden]) {
+  flex: 1 1 0;
+  max-height: none;
+  min-height: 0;
+  border-top: 0;
+}

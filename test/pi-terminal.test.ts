@@ -136,3 +136,27 @@ test('PTYs execute in their own workspaces, never inherit app credentials and cl
   assert.equal(isAlive(reopened), false);
   assert.throws(() => terminals.start('alpha', 80, 24), /终端服务已关闭/);
 });
+
+test('only a busy authorized interactive PTY appears in the cross-session overview', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'friend-pty-status-'));
+  const workspace = realpathSync.native(root);
+  let changed = 0;
+  const pty = new PiTerminals(() => workspace, () => {}, () => changed++);
+  t.after(async () => {
+    await pty.dispose();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const session = { id: 'q', workspace, kind: 'chat', title: '工作会话' } as import('../src/pi/shared').Session;
+  pty.start(session.id, 80, 24);
+  assert.deepEqual(pty.tasks([session]), []);
+  pty.write(session.id, 'sleep 3 && echo hidden-argument\r');
+  await until(() => pty.tasks([session]).length === 1);
+  assert.equal(pty.tasks([session])[0].interactive, true);
+  assert.doesNotMatch(JSON.stringify(pty.tasks([session])), /hidden-argument|sleep/);
+  assert.deepEqual(pty.tasks([]), []);
+  assert.deepEqual(pty.tasks([{ ...session, archived: true }]), []);
+  assert.deepEqual(pty.tasks([{ ...session, workspace: workspace + '-moved' }]), []);
+  await until(() => pty.tasks([session]).length === 0);
+  assert.ok(changed >= 2);
+  assert.equal(pty.hasSession(session.id), true);
+});

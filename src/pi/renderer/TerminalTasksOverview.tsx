@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../renderer/Icons';
 import type { Snapshot, TerminalTaskSummary } from '../shared';
 import { duration } from './progress';
 import './terminal-tasks-overview.css';
+
+export const ShowInteractiveTerminal = createContext<((task: TerminalTaskSummary) => void) | undefined>(undefined);
 
 const stateLabel: Record<TerminalTaskSummary['state'], string> = {
   running: '运行中',
@@ -15,7 +17,7 @@ function elapsed(task: TerminalTaskSummary, now: number) {
 }
 
 /**
- * A sidebar entry that reveals running `run_shell` commands from every session.
+ * Show scoped run_shell commands and busy interactive terminals across Work sessions.
  * The list is derived from the host snapshot, so nothing needs to be fetched on open.
  */
 export function TerminalTasksOverview({
@@ -27,6 +29,7 @@ export function TerminalTasksOverview({
   selectedId?: string;
   onSelect: (id: string) => void;
 }) {
+  const showTerminal = useContext(ShowInteractiveTerminal);
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const trigger = useRef<HTMLButtonElement>(null);
@@ -106,7 +109,8 @@ export function TerminalTasksOverview({
   }, [open]);
   function choose(task: TerminalTaskSummary) {
     setOpen(false);
-    if (task.sessionId !== selectedId) onSelect(task.sessionId);
+    if (task.interactive && showTerminal) showTerminal(task);
+    else if (task.sessionId !== selectedId) onSelect(task.sessionId);
   }
   return (
     <div className="pi-terminal-overview">
@@ -185,7 +189,7 @@ export function TerminalTasksOverview({
                             {stateLabel[task.state]}
                           </span>
                           <span>
-                            {task.state === 'approval' ? '已等待 ' : '已运行 '}
+                            {task.state === 'approval' ? '已等待 ' : task.interactive ? '约 ' : '已运行 '}
                             {elapsed(task, now)}
                           </span>
                           {task.timeoutMs !== undefined && <span>超时 {duration(task.timeoutMs)}</span>}
@@ -199,11 +203,11 @@ export function TerminalTasksOverview({
                 <div className="pi-terminal-overview-empty">
                   <Icon name="terminal" size={30} />
                   <strong>暂无运行的终端任务</strong>
-                  <span>在任意会话批准并运行终端命令后，这里会跨会话显示它们。</span>
+                  <span>运行命令后，可在这里跨会话查看终端任务。</span>
                 </div>
               )}
               <p className="pi-terminal-overview-footnote">
-                选择任务回到原会话，可在进度中查看或停止命令。
+                选择任务回到原会话，可在终端或进度中查看和停止命令。
               </p>
             </section>
           </div>,

@@ -536,6 +536,7 @@ export interface MatterRecord {
 }
 export type TerminalTaskState = 'running' | 'approval';
 export interface TerminalTaskSummary {
+  interactive?: true;
   sessionId: string;
   sessionTitle: string;
   messageId: string;

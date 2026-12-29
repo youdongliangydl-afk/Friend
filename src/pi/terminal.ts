@@ -3,6 +3,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { IDisposable, IPty } from 'node-pty';
+import type { Session, TerminalTaskSummary } from './shared';
 import { spawnPty } from './pty-loader.cjs';
 
 type TerminalEvent = 'data' | 'exit';
@@ -10,6 +11,8 @@ type ProcessIdentity = { pid: number; parent: number; tty: string; start: string
 type Terminal = {
   pty: IPty;
   root: ProcessIdentity;
+  workspace: string;
+  busySince?: number;
   owned: Map<number, ProcessIdentity>;
   listeners: IDisposable[];
   exitCode?: number;
@@ -137,6 +140,7 @@ export class PiTerminals {
   constructor(
     private readonly resolve: (id: string) => string,
     private readonly emit: (id: string, kind: TerminalEvent, data: string) => void,
+    private readonly activityChanged?: () => void,
   ) {}
 
   start(id: string, cols: number, rows: number) {
@@ -168,7 +172,7 @@ export class PiTerminals {
       pty.kill('SIGKILL');
       throw new Error('无法核实终端进程');
     }
-    const terminal: Terminal = { pty, root, owned: new Map([[root.pid, root]]), listeners: [] };
+    const terminal: Terminal = { pty, root, workspace: cwd, owned: new Map([[root.pid, root]]), listeners: [] };
     this.terminals.set(id, terminal);
     terminal.listeners.push(
       pty.onData((data) => {
@@ -187,7 +191,18 @@ export class PiTerminals {
       this.tracker = setInterval(() => {
         try {
           const snapshot = processSnapshot();
-          for (const terminal of this.terminals.values()) captureOwned(terminal, snapshot);
+          let changed = false;
+          for (const terminal of this.terminals.values()) {
+            captureOwned(terminal, snapshot);
+            if (terminal.closing) continue;
+            // Reuse the existing PTY ownership check. A shell waiting at its prompt is idle.
+            const busy = [...terminal.owned.values()].some(process => process.pid !== terminal.root.pid &&
+              sameProcess(process, snapshot.get(process.pid)));
+            if (busy === (terminal.busySince !== undefined)) continue;
+            terminal.busySince = busy ? Date.now() : undefined;
+            changed = true;
+          }
+          if (changed) this.activityChanged?.();
         } catch {}
       }, 750);
       this.tracker.unref();
@@ -202,6 +217,21 @@ export class PiTerminals {
   resize(id: string, cols: number, rows: number) {
     dimensions(cols, rows);
     this.active(id).pty.resize(cols, rows);
+  }
+
+  /** One row per busy interactive shell. Never collect the command line, terminal input or output. */
+  tasks(sessions: Session[]): TerminalTaskSummary[] {
+    const tasks: TerminalTaskSummary[] = [];
+    for (const session of sessions) {
+      const terminal = this.terminals.get(session.id);
+      if (!terminal?.busySince || terminal.workspace !== session.workspace ||
+          session.archived || session.kind !== 'chat' || session.taskId || session.isChild) continue;
+      tasks.push({
+        sessionId: session.id, sessionTitle: session.title, messageId: 'pty:' + session.id,
+        interactive: true, command: '交互终端', startedAt: terminal.busySince, state: 'running',
+      });
+    }
+    return tasks;
   }
 
   hasSession(id: string): boolean {
@@ -226,6 +256,7 @@ export class PiTerminals {
         clearInterval(this.tracker);
         this.tracker = undefined;
       }
+      if (terminal.busySince !== undefined) this.activityChanged?.();
       this.emit(id, 'exit', terminal.exitCode === undefined ? '已关闭' : String(terminal.exitCode));
     })().finally(() => {
       terminal.closing = undefined;
