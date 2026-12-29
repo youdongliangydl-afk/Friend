@@ -187,3 +187,28 @@
 .pi-shortcut-controls .pref-key-conflict { margin-bottom: 8px; }
 .pi-shortcut-settings .pi-shortcut-row .pi-shortcut-controls { width: 100%; }
 .shortcut-record-actions > small { margin-right: auto; }
+
+.pi-shortcut-settings .shortcut-common { margin-bottom: 18px; }
+.shortcut-common .pref-row.pi-shortcut-row {
+  min-height: 59px;
+  padding-block: 0;
+  align-items: center;
+}
+.shortcut-common .wake-shortcut + .pref-row { border-top: 1px solid var(--pi-line); }
+.shortcut-common .shortcut-overview { padding-inline: 0; min-height: 58px; }
+.shortcut-common .shortcut-overview-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 8px;
+  background: var(--pi-surface);
+  border: 1px solid var(--pi-line);
+  box-shadow: 0 1px 0 var(--pi-line);
+  border-radius: 7px;
+  font-weight: 450;
+}
+.shortcut-common .wake-key { color: var(--pi-ink); }
+.shortcut-common .wake-shortcut:has(form) .wake-key { color: var(--pi-brand); border-color: var(--pi-brand); }
+.shortcut-common .wake-shortcut .pref-row { padding-block: 0; }
+.shortcut-common .wake-shortcut + p { margin-block: 0 12px; }
+.shortcut-common .wake-shortcut form { margin: 0; }

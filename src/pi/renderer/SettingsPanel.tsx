@@ -31,6 +31,7 @@ import { Appearance } from './Appearance';
 import { Personalization } from './Personalization';
 import { ShortcutSettings } from './ShortcutSettings';
 import { bindingLabel, effectiveBindings, shortcutActions } from '../shortcuts';
+import { commonLabels } from '../shortcut-conflicts';
 import type { CompanionProps } from '../companion-contract';
 import { CompanionSettings, QuickWakeShortcut, companionSettingsSections } from './CompanionSettings';
 import { ApplicationBindings } from './WakeShortcut';
@@ -268,8 +269,10 @@ export function shortcutFields(prefs: DesktopPreferences) {
     .map(
       (action): SearchResult => ({
         section: '输入与快捷键',
-        label: action.label,
+        label: commonLabels[action.id] ?? action.label,
+        anchor: action.label,
         terms: [
+          action.label,
           action.hint,
           action.group,
           ...effectiveBindings(action.id, prefs.shortcuts).flatMap((binding) => [
@@ -963,7 +966,7 @@ export function SettingsPanel({
         <div className="pref-items settings-navigation-rows" ref={navItems}>
           {navigation.map((row, i) => (
             <div key={row.label}>
-              {row.group !== navigation[i - 1]?.group && <div className="pref-group">{row.group}</div>}
+              {row.group !== navigation[i - 1]?.group && <div className={'pref-group' + (row.group === '更多设置' ? ' pref-more' : '')}>{row.group}</div>}
               <button aria-current={row === activeRow ? 'page' : undefined}
                 onClick={() => navigate(row.section, row.anchor)}>
                 <NavigationIcon item={row} />

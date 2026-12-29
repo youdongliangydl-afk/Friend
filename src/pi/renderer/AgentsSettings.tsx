@@ -137,7 +137,7 @@ export function AgentsSettings({
           <button
             className="pi-button"
             aria-label="添加角色"
-            disabled={busy || (editing && dirty)}
+            disabled={busy}
             onClick={create}
           >
             <Icon name="plus" size={15} /> 添加角色
@@ -153,7 +153,7 @@ export function AgentsSettings({
                   className="pref-agent-select"
                   aria-current={draft.id === agent.id ? 'true' : undefined}
                   aria-label={agent.name}
-                  disabled={busy || (editing && dirty)}
+                  disabled={busy}
                   onClick={() => { select(agent); setEditing(true); }}
                 >
                   <Icon
@@ -176,7 +176,7 @@ export function AgentsSettings({
         </div>
         <p className="pi-settings-hint">启用角色不会扩大资料权限。{onSources &&
           <button type="button" className="pref-block-action" onClick={onSources}>管理来源</button>}</p>
-        {persisted && !editing && (
+        {persisted && (
           <div className="agent-overview-actions">
             <span>
               {describeAgent(persisted).name} · {persisted.builtin ? '内置模板' : '自定义模板'}
@@ -206,8 +206,8 @@ export function AgentsSettings({
             </button>
           </div>
         )}
-        {!editing && !usable && <p className="pi-settings-hint" role="status">{modelHint}</p>}
-        {!editing && notice && (
+        {!usable && <p className="pi-settings-hint" role="status">{modelHint}</p>}
+        {notice && (
           <p className="pi-settings-notice" role={notice.error ? 'alert' : 'status'}>
             {notice.text}
           </p>

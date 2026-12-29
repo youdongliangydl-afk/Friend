@@ -1,5 +1,13 @@
 import { normalizeCompanionShortcut } from './companion-window-contract';
-import { bindingLabel, effectiveBindings, reservedBinding, shortcutActions, type ShortcutBindings } from './shortcuts';
+import { bindingLabel, effectiveBindings, reservedBinding, shortcutActions, type ShortcutBindings, type ShortcutId } from './shortcuts';
+
+export const commonLabels: Partial<Record<ShortcutId, string>> = {
+  search: 'Work 全局搜索',
+  leftPanel: '展开或收起侧栏',
+  find: '会话内查找',
+  newTask: '新建会话',
+};
+export const commonIds = Object.keys(commonLabels) as ShortcutId[];
 
 const acceleratorCodes: Record<string, string> = {
   ',': 'Comma', '.': 'Period', '/': 'Slash', '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote',
@@ -22,6 +30,6 @@ export function wakeConflict(accelerator: string, shortcuts: ShortcutBindings) {
   if (!binding) return;
   const action = shortcutActions.find(item => effectiveBindings(item.id, shortcuts).includes(binding));
   if (action) return bindingLabel(binding) + ' 已用于「' +
-    (action.id === 'search' ? 'Work 全局搜索' : action.label) + '」。请选择其他组合键。';
+    (commonLabels[action.id] ?? action.label) + '」。请选择其他组合键。';
   if (reservedBinding(binding)) return bindingLabel(binding) + ' 是系统、文本编辑或输入保留快捷键，请使用其他组合。';
 }

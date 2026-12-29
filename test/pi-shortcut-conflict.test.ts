@@ -6,7 +6,7 @@ import { effectiveBindings, type ShortcutBindings } from '../src/pi/shortcuts';
 test('Global wake recording names the conflicting Work action and honors remapped keys', () => {
   for (const accelerator of ['Command+K', 'cmd+k', 'Ctrl+K', 'CmdOrCtrl+K']) {
     assert.equal(wakeBinding(accelerator), 'Mod+KeyK');
-    assert.match(wakeConflict(accelerator, {} ) ?? '', /Work 全局搜索/);
+    assert.match(wakeConflict(accelerator, {}) ?? '', /Work 全局搜索/);
   }
   assert.match(wakeConflict('cmd+,', {}) ?? '', /打开设置/);
   assert.match(wakeConflict('shift+command+p', {}) ?? '', /Work 全局搜索/);
@@ -21,7 +21,7 @@ test('Global wake recording names the conflicting Work action and honors remappe
 
 test('Recording refuses reserved or invalid combinations without mutating the previous binding', () => {
   const before: ShortcutBindings = { newTask: ['Mod+Digit2'] };
-  assert.match(wakeConflict('Command+2', before) ?? '', /新建任务/);
+  assert.match(wakeConflict('Command+2', before) ?? '', /新建会话/);
   assert.match(wakeConflict('Command+Q', before) ?? '', /保留快捷键/);
   assert.throws(() => wakeConflict('Command+cmd+K', before), /快捷键组合/);
   assert.deepEqual(before, { newTask: ['Mod+Digit2'] });
