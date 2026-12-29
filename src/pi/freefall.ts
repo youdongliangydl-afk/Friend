@@ -1,3 +1,4 @@
+import { desktopFields } from './freefall-fields';
 export { FreefallConsent } from './freefall-consent';
 import { desktopSubject, desktopCalculation } from './freefall-plan';
 import { arithmeticButton } from './freefall-arithmetic';
@@ -41,9 +42,11 @@ export function allowedDesktopAction(input: string, name: string, args: Record<s
       type: /输入|键入|填写|写入|追加|填入|type|append/iu, drag: /拖|drag/iu,
       key: /按|键|翻页|光标|press/iu, shortcut: /快捷键|查找|全选|撤销|重做|cmd|command/iu,
     };
+    const form = desktopFields(input);
+    const fieldAction = form && (action === 'click' || (action === 'type' && form.fields.some(field => field.text === args.text)));
     const general = /(?:操作|控制|操控)(?:电脑|鼠标|桌面)|用(?:鼠标|键盘|电脑|freefall)|computer use/iu.test(input);
     if (action !== 'bringToFront' && (typeof action !== 'string' || !Object.hasOwn(specific, action) ||
-        (!specific[action].test(input) && !general && !(action === 'click' && calculation)))) throw Error('这项动作超出本次用户指定的范围。');
+        (!specific[action].test(input) && !general && !fieldAction && !(action === 'click' && calculation)))) throw Error('这项动作超出本次用户指定的范围。');
     if (action === 'type' && (typeof args.text !== 'string' || !args.text || !input.includes(args.text) || unsafe.test(args.text)))
       throw Error('只允许输入本人本轮明确提供的非敏感文字。');
     if (args.save === true || ['return', 'space', 'backspace', 'cmd+s'].includes(String(args.key)))

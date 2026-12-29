@@ -1,3 +1,4 @@
+import { desktopFields } from './freefall-fields';
 import { arithmeticButton, desktopCalculation, type DesktopCalculation } from './freefall-arithmetic';
 export { desktopCalculation, type DesktopCalculation } from './freefall-arithmetic';
 
@@ -12,6 +13,7 @@ type Step = {
   page?: boolean;
   count?: number;
   point?: number[];
+  field?: true;
 };
 export type DesktopPlan = {
   steps: Step[];
@@ -92,7 +94,7 @@ function subject(text: string) {
 }
 
 export function desktopSubject(text: string) {
-  return clauses(text).map(subject).join('，');
+  return desktopFields(text)?.app ?? clauses(text).map(subject).join('，');
 }
 
 /** Use only after the Host has bound the exact note and checked the payload
@@ -115,6 +117,14 @@ export function desktopNotePlan(note: NoteTarget & {text: string}): DesktopPlan 
 export function desktopPlan(text: string, app: string, title?: string, expectedDisplay?: string): DesktopPlan {
   const request = text.replace(/^【语音转写】/u, '').trim().replace(/[。！!]\s*$/u, '');
   if (!request || request.length > 8000 || /[\r\n]/u.test(request)) throw ambiguous();
+  const form = desktopFields(request);
+  if (form) {
+    if (!normalize(form.app).includes(normalize(app))) throw ambiguous();
+    return { launch: false, steps: form.fields.flatMap(({ label, text }) => [
+      { kind: 'click', field: true, input: label, action: '聚焦字段' },
+      { kind: 'type', field: true, input: text, action: '填写并核对' },
+    ]) };
+  }
   const targets = clauses(request);
   const applicable = targets.filter(part => normalize(subject(part)).includes(normalize(app)));
   if (targets.length > 1 && applicable.length !== 1) throw ambiguous();
