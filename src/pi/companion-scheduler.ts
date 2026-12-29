@@ -253,9 +253,12 @@ export class CompanionScheduler {
         (goal&&!goals.isCurrent(owner,goal)))throw superseded();
     };
     const timer=setInterval(()=>{if(!preparations.renew(lease,binding))this.active?.cancel.abort();},30_000);
-    let consumed:number|undefined;
+    // A revoked source caught by the local guard has not dispatched anything.
+    // Once the worker is called, an absent receipt must retain the reservation.
+    let consumed:number|undefined=0;
     try {
       check();
+      consumed=undefined;
       const r=await this.opt.work({owner,sessionId:lease.sessionId,task:op.task,materials:op.materials,
         signal:guard.signal,check,profileId:model.id,goalReview:!!goal,maxTokens:monthlyLimit===undefined?undefined:estimate});
       consumed=r.usageMeasured?r.usage:undefined;check();

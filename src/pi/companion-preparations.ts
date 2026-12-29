@@ -103,6 +103,10 @@ function localDay(at: number) {
   return date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate();
 }
 
+function localMonthStart(at: number) {
+  return Math.floor(localDay(at) / 100) * 100 + 1;
+}
+
 export class Preparations {
   constructor(private readonly db: DatabaseSync, private readonly now: () => number = Date.now) {
     db.exec(`
@@ -126,6 +130,9 @@ export class Preparations {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS pi_companion_preparation_usage
         ON pi_companion_preparation_attempts(owner, day);
+      CREATE TABLE IF NOT EXISTS pi_companion_purged_usage (
+        owner TEXT PRIMARY KEY, month INTEGER NOT NULL, used INTEGER NOT NULL, reserved INTEGER NOT NULL
+      ) STRICT;
       CREATE INDEX IF NOT EXISTS pi_companion_preparation_attempt_matter
         ON pi_companion_preparation_attempts(owner, matter_id);
       CREATE TABLE IF NOT EXISTS pi_companion_preparations (
@@ -284,12 +291,15 @@ export class Preparations {
     // the original month. Unverified or in-flight requests reserve only the
     // difference from any measured partial charge, so it is not counted twice.
     const resetAt = budgetResetAt(now);
-    const first = Math.floor(localDay(now) / 100) * 100 + 1;
+    const first = localMonthStart(now);
     const totals = this.db.prepare(`
-      SELECT COALESCE(SUM(used), 0) AS used,
-        COALESCE(SUM(CASE WHEN state='settled' THEN 0 ELSE MAX(estimate - used, 0) END), 0) AS reserved
-      FROM pi_companion_preparation_attempts WHERE owner=? AND day>=? AND day<? AND is_goal=0
-    `).get(owner, first, localDay(resetAt)) as { used: number; reserved: number };
+      SELECT COALESCE(SUM(used), 0) AS used, COALESCE(SUM(reserved), 0) AS reserved FROM (
+        SELECT used, CASE WHEN state='settled' THEN 0 ELSE MAX(estimate - used, 0) END AS reserved
+        FROM pi_companion_preparation_attempts WHERE owner=? AND day>=? AND day<? AND is_goal=0
+        UNION ALL
+        SELECT used, reserved FROM pi_companion_purged_usage WHERE owner=? AND month=?
+      )
+    `).get(owner, first, localDay(resetAt), owner, first) as { used: number; reserved: number };
     return { used: totals.used, reserved: totals.reserved, resetAt };
   }
 
@@ -539,9 +549,13 @@ export class Preparations {
     return [...published, ...pending.map((row) => ({ ...row }))];
   }
 
-  purgeData(owner: string, since = 0, until = Number.MAX_SAFE_INTEGER, goalIds?: readonly string[]): number {
+  purgeData(owner: string, since = 0, until = Number.MAX_SAFE_INTEGER, goalIds?: readonly string[], clearAll = false): number {
     return this.atomic(() => {
       const now = this.now();
+      // Removing selected matters must not create new spending capacity. Retain
+      // just this month's aggregate, without session IDs, grants or content.
+      const before = clearAll ? undefined : this.monthlyUsage(owner, now);
+      this.db.prepare('DELETE FROM pi_companion_purged_usage WHERE owner=?').run(owner);
       const params = dataScopeParams(since, until, goalIds);
       const items = this.db.prepare(`
         SELECT ${preparationColumns} FROM pi_companion_preparations WHERE owner=? AND ${dataScope}
@@ -557,6 +571,13 @@ export class Preparations {
         this.cancelMatter(owner, id, now);
         this.db.prepare('DELETE FROM pi_companion_preparation_attempts WHERE owner=? AND matter_id=?').run(owner, id);
         this.db.prepare('DELETE FROM pi_companion_preparation_jobs WHERE owner=? AND id=?').run(owner, id);
+      }
+      if (before) {
+        const after = this.monthlyUsage(owner, now);
+        const used = before.used - after.used;
+        const reserved = before.reserved - after.reserved;
+        if (used || reserved) this.db.prepare('INSERT INTO pi_companion_purged_usage(owner,month,used,reserved) VALUES(?,?,?,?)')
+          .run(owner, localMonthStart(now), used, reserved);
       }
       return items.length;
     });
