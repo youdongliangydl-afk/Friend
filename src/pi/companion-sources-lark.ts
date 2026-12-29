@@ -132,12 +132,14 @@ export async function readCompanionLark(
   const issues = new Set<string>();
   await verifyAccount();
   const failed: number[] = [];
+  let checked = 0;
   for (const [index, target] of larkTargets(scope).entries()) {
     if (paused.includes(target.type) || (watchOnly && !watchOnly.includes(target.type === 'chat' ? target.id : target.url))) continue;
     check();
     try {
       const sample = target.type === 'chat' ? await readChat(target.id, cli, signal, check)
         : await readDocument(target, cli, signal, check);
+      checked++;
       if (sample) samples.push(sample);
     } catch {
       check();
@@ -147,7 +149,7 @@ export async function readCompanionLark(
     await verifyAccount();
   }
   check();
-  if (issues.size && !samples.length) throw Error([...issues].join(' '));
+  if (issues.size && !checked) throw Error([...issues].join(' '));
   if (issues.size) onIssue?.([...issues].join(' '), failed);
   return samples;
 }

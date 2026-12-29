@@ -5,7 +5,7 @@
 .companion-settings .cmp-timeline {
   position: relative;
   height: 26px;
-  background: var(--pi-brand);
+  background: var(--pi-action, var(--pi-brand));
   border-radius: 7px;
   overflow: hidden;
 }
@@ -40,7 +40,7 @@
   margin-right: 6px;
   background: var(--quiet);
 }
-.companion-settings .cmp-time-legend > span + span::before { background: var(--pi-brand); }
+.companion-settings .cmp-time-legend > span + span::before { background: var(--pi-action, var(--pi-brand)); }
 
 .companion-settings .cmp-source-picker { justify-content: space-between; margin-inline: 16px; }
 .companion-settings .cmp-source-picker > select { min-height: 34px; font-weight: 550; }
@@ -109,7 +109,7 @@
   position: sticky;
   left: 0;
   z-index: 1;
-  background: var(--pi-paper);
+  background: var(--pref-group-surface, var(--pi-paper));
 }
 .companion-settings .cmp-access-matrix button {
   display: inline-flex;
@@ -135,5 +135,5 @@
   color: var(--pi-secondary);
   font-size: 12px;
 }
-.companion-settings .cmp-access-matrix [data-allowed="true"] { color: var(--pi-brand); }
+.companion-settings .cmp-access-matrix [data-allowed="true"] { color: var(--pi-success, var(--pi-brand)); }
 .companion-settings .cmp-access-matrix button:is(:hover, :focus-visible) { background: var(--pi-accent); }

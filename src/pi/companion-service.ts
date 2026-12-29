@@ -372,15 +372,21 @@ export class CompanionService {
         if(!sources.includes(c.kind)||!grant?.enabled||grant.scope!==c.scope||!validWatchSelection(c.kind,c.scope,c.objects))
           throw invalid();
         const previous=watchedObjects(c.kind,grant);
+        const binding=this.events.binding(owner,c.kind);
+        const rev=this.policy.revision(owner);
         // Stopping an object never requires a live connection. Expanding the
         // set rechecks the existing binding and cannot approve a replacement.
         if(c.objects.some(item=>!previous.includes(item))) {
-          const binding=this.events.binding(owner,c.kind);
           const args=this.sourceArgs(owner,c.kind,c.scope,{check,signal:AbortSignal.timeout(25_000)});
           if(!binding||await bindCompanionSource(args)!==binding)throw changed();
-          check();
+          this.check(owner,rev);
+          if(this.events.binding(owner,c.kind)!==binding)throw changed();
         }
-        this.policy.watchObjects(owner,c.kind,c.scope,c.objects);
+        this.host.catalog.atomic(()=>{
+          this.policy.watchObjects(owner,c.kind,c.scope,c.objects);
+          this.events.setBinding(owner,c.kind,binding,this.policy.get(owner));
+        });
+        if(c.kind==='lark')this.outgoing.clearDraft(owner,c.kind);
         this.invalidate();
         break;
       }
