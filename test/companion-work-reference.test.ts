@@ -75,7 +75,7 @@ async function fixture(t: TestContext) {
     assert.ok(item);
     assert.notEqual(item.id, workExcerpt.id);
     assert.notEqual(materials.token, workExcerpt.token);
-    return { op:'materialSelect', token:materials.token, ids:[item.id] } as const;
+    return { op:'materialSelect' as const, token:materials.token, ids:[item.id] };
   };
   return { run, service, session, chat, reads, preview, expand };
 }
