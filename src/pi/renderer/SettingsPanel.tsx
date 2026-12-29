@@ -32,7 +32,8 @@ import { Personalization } from './Personalization';
 import { ShortcutSettings } from './ShortcutSettings';
 import { bindingLabel, effectiveBindings, shortcutActions } from '../shortcuts';
 import type { CompanionProps } from '../companion-contract';
-import { CompanionSettings, companionSettingsSections } from './CompanionSettings';
+import { CompanionSettings, QuickWakeShortcut, companionSettingsSections } from './CompanionSettings';
+import { ApplicationBindings } from './WakeShortcut';
 import { CompanionUnavailable } from './CompanionShell';
 import { SuggestionSettings } from './SuggestionSettings';
 import './settings-window.css';
@@ -837,6 +838,7 @@ export function SettingsPanel({
   ) : null;
 
   return (
+    <ApplicationBindings.Provider value={prefs.shortcuts}>
     <div className="pref-modal-layer">
     <div
       className="pi-preferences" role="dialog" aria-modal="true" aria-label="设置"
@@ -1271,6 +1273,8 @@ export function SettingsPanel({
             {section === '输入与快捷键' && (
               <>
                 <ShortcutSettings
+                  wakeKey={companion?.view.prefs.shortcut}
+                  wakeControl={companion && <QuickWakeShortcut key={companion.view.owner} {...companion} />}
                   inputFields={inputBoxFields}
                   prefs={prefs}
                   change={change}
@@ -1456,6 +1460,7 @@ export function SettingsPanel({
       </main>
     </div>
     </div>
+    </ApplicationBindings.Provider>
   );
 }
 declare const __FRIEND_VERSION__: string;

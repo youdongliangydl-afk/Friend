@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import {
   classLabels, dataClasses, sourceLabels, sources, type CompanionCommand, type CompanionPrefs,
@@ -7,6 +7,7 @@ import {
 import { personalCalendarSeparator } from '../companion-calendar-scope';
 import { CompanionSensePreview } from './CompanionSensePreview';
 import { CompanionData } from './CompanionData';
+import { WakeShortcut } from './WakeShortcut';
 import { FriendMark } from './FriendMark';
 import { errorText } from './personal-bridge';
 import './companion-settings.css';
@@ -795,76 +796,22 @@ function ModelData({ view, disabled, send, requested }: PageProps & {requested?:
   );
 }
 
-const modifierLabels: Record<string, string> = {
-  Command:'⌘', Cmd:'⌘', CommandOrControl:'⌘', CmdOrCtrl:'⌘', Control:'⌃', Ctrl:'⌃', Alt:'⌥', Option:'⌥', Shift:'⇧',
-};
-const acceleratorKeys: Record<string, string> = {
-  Space:'Space', Enter:'Return', NumpadEnter:'Return', Tab:'Tab', Backspace:'Backspace', Delete:'Delete',
-  ArrowLeft:'Left', ArrowRight:'Right', ArrowUp:'Up', ArrowDown:'Down', Home:'Home', End:'End',
-  PageUp:'PageUp', PageDown:'PageDown', Insert:'Insert', Comma:',', Period:'.', Minus:'-',
-};
-
-function shortcutFromKey(event: KeyboardEvent<HTMLButtonElement>) {
-  if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey || event.altKey)) return;
-  const modifiers = [
-    event.metaKey && 'Command', event.ctrlKey && 'Control', event.altKey && 'Option', event.shiftKey && 'Shift',
-  ].filter(Boolean);
-  const code = event.code;
-  const key = acceleratorKeys[code] ?? (/^Key[A-Z]$|^Digit[0-9]$/.test(code) ? code.at(-1) :
-    /^F(?:[1-9]|1[0-9]|20)$/.test(code) ? code : undefined);
-  return key && [...modifiers, key].join('+');
+export function QuickWakeShortcut({ view, run }: Pick<CompanionProps, 'view' | 'run'>) {
+  const { busy, update, notice } = useSettingsAction(run);
+  return <div className="pref-block-rows">
+    <WakeShortcut value={view.prefs.shortcut} status={shortcutError(view)} disabled={busy}
+      save={shortcut => update({ shortcut }, '全局快捷键已保存。')} />
+    <Feedback notice={notice} />
+  </div>;
 }
 
 function Desktop({ view, disabled, send, update }: PageProps) {
   const { prefs } = view;
-  const [edit, setEdit] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [draft, setDraft] = useState(prefs.shortcut);
-  const issue = shortcutError(view);
-  function close() {
-    setRecording(false);
-    setEdit(false);
-  }
   return (
     <>
       <Group title="快捷唤起">
-        <Row title="全局快捷键" subtitle="打开同一主对话的悬浮窗，支持文字和语音" icon="keyboard" accent>
-          <span className="cmp-keyset">
-            {prefs.shortcut.split('+').filter(Boolean).map((key, index) => <kbd key={index}>{modifierLabels[key] ?? key}</kbd>)}
-          </span>
-          <button className="cmp-button" type="button" aria-expanded={edit} disabled={disabled} onClick={() => {
-            if (edit) close();
-            else { setDraft(prefs.shortcut); setEdit(true); }
-          }}>更改</button>
-        </Row>
-        {issue && <p className="cmp-feedback cmp-shortcut-issue" role="alert">{issue}</p>}
-        {edit && (
-          <form className="cmp-source-form" onSubmit={async (event) => {
-            event.preventDefault();
-            if (draft.trim() && await update({ shortcut: draft.trim() }, '全局快捷键已保存。')) close();
-          }}>
-            <label>全局快捷键
-              <input value={draft} placeholder="Option+Space" spellCheck={false} disabled={disabled}
-                onChange={(event) => setDraft(event.target.value)} required />
-            </label>
-            <div className="cmp-form-actions">
-              <button type="button" className="cmp-button cmp-spacer" aria-pressed={recording} disabled={disabled}
-                onClick={() => setRecording(!recording)} onBlur={() => setRecording(false)}
-                onKeyDown={(event) => {
-                  if (!recording || (event.key === 'Tab' && !(event.metaKey || event.ctrlKey || event.altKey))) return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (event.key === 'Escape') setRecording(false);
-                  else {
-                    const value = shortcutFromKey(event);
-                    if (value) { setDraft(value); setRecording(false); }
-                  }
-                }}>{recording ? '请按快捷键，Esc 取消' : '录入按键'}</button>
-              <button type="button" className="cmp-button" disabled={disabled} onClick={close}>取消</button>
-              <button type="submit" className="cmp-button cmp-primary" disabled={disabled || !draft.trim()}>保存</button>
-            </div>
-          </form>
-        )}
+        <WakeShortcut value={prefs.shortcut} status={shortcutError(view)} disabled={disabled}
+          save={shortcut => update({ shortcut }, '全局快捷键已保存。')} />
         <Row title="唤起时关联上下文" subtitle="默认附上当前获准的内容，可在悬浮窗移除或手动选择" icon="workbench">
           <Switch label="唤起时关联上下文" checked={prefs.autoContext} disabled={disabled}
             change={(autoContext) => void update({ autoContext })} />
@@ -875,7 +822,7 @@ function Desktop({ view, disabled, send, update }: PageProps) {
         </div>
       </Group>
       <Group title="后台运行">
-        <Row title="菜单栏" subtitle="关主窗口后继续工作，完全退出时停止" icon="workbench">
+        <Row title="菜单栏" subtitle="后台运行方式可在「对话与输入」中更改，完全退出时停止" icon="workbench">
           {view.trayActive !== undefined &&
             <Badge tone={view.trayActive ? 'green' : 'muted'} dot>{view.trayActive ? '运行中' : '未显示'}</Badge>}
         </Row>

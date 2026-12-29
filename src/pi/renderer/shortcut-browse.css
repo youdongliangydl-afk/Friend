@@ -147,3 +147,43 @@
   .shortcut-overview-keys { flex-basis: 100%; }
   .shortcut-overview .shortcut-name { flex-basis: calc(100% - 80px); }
 }
+.pi-shortcut-settings > .pref-intro { margin-bottom: 24px; }
+.wake-shortcut { width: 100%; }
+.wake-shortcut .pref-row { min-height: 59px; }
+.wake-shortcut .wake-key {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 13px;
+  border-radius: 7px;
+  background: var(--pi-surface);
+  border: 1px solid var(--pi-line);
+  box-shadow: 0 1px 0 var(--pi-line);
+  letter-spacing: .02em;
+}
+.wake-shortcut .wake-key[aria-pressed=true] { background: var(--pi-accent); border-color: var(--pi-brand); }
+.wake-shortcut form { border-top: 1px solid var(--pi-line); padding-block: 15px; }
+.wake-shortcut-actions, .shortcut-record-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+  width: 100%;
+}
+.wake-shortcut-actions input { max-width: 200px; margin-right: auto; }
+.wake-shortcut .pref-key-conflict, .pi-shortcut-controls .pref-key-conflict {
+  width: 100%;
+  padding: 13px 15px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  color: var(--pi-danger);
+  background: color-mix(in srgb, var(--pi-danger) 8%, var(--pi-card, var(--pi-paper)));
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: start;
+}
+.pi-shortcut-controls .pref-key-conflict { margin-bottom: 8px; }
+.pi-shortcut-settings .pi-shortcut-row .pi-shortcut-controls { width: 100%; }
+.shortcut-record-actions > small { margin-right: auto; }
