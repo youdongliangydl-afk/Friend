@@ -278,7 +278,15 @@ test('real Pi previews drafts inside ordinary Work, trials with the bound model 
   await assert.rejects(change('create'), /普通 Work/);
   const resources = createPiResources(join(workspace, 'fixture'));
   t.after(() => resources.close());
-  const service = new WorkSkillService(host, resources, () => {});
+  let confirmed = 0;
+  const service = new WorkSkillService(host, resources, () => {}, async () => { confirmed++; });
+  const suggestion = await run('再核对行数', [{ name: 'suggest_skill', args: { reason: '重复核对了行数' } }]);
+  const confirm = { op: 'confirm' as const, id: chat.id, reply: suggestion.messages.at(-1)!.id };
+  assert.equal(confirmed, 0);
+  await assert.rejects(service.handle({ ...confirm, reply: 'wrong' }), /变化/);
+  await service.handle(confirm);
+  assert.equal(confirmed, 1);
+  assert.deepEqual(resources.library(), []);
   const recipe = {name: 'row-count', description: '统计行数', instructions: '按行计数', sample: 'a\nb'};
   const first = await run('请创建统计行数技能', [{name:'preview_skill',args:recipe}]);
   assert.ok(first.requests[0].tools.includes('preview_tool'));
@@ -287,6 +295,7 @@ test('real Pi previews drafts inside ordinary Work, trials with the bound model 
   assert.ok(draft?.kind === 'skill');
   const context = { id: chat.id, reply: first.messages.at(-1)!.id };
   assert.deepEqual(resources.library(), []);
+  await assert.rejects(service.handle({ ...context, op:'confirm' }), /原建议已失效/);
   await assert.rejects(service.handle({...context, op:'save', ticket:'fake'}), /试跑/);
   const trial = await service.handle({...context, op:'trial', draft});
   assert.ok(trial.status === 'trial');
@@ -311,8 +320,16 @@ test('real Pi previews drafts inside ordinary Work, trials with the bound model 
   await service.handle({...source,op:'save',ticket:verified.ticket});
   assert.equal((await host.capabilities.run({id:tool.id,input:5})).output,10);
   const invalid = {...tool, expectedVersion:1, code:'return 0;'};
-  await assert.rejects(service.handle({...source,op:'trial',draft:{kind:'tool',tool:invalid}}), /failed/);
+  await assert.rejects(service.handle({...source,op:'trial',draft:{kind:'tool',tool:invalid}}), /原对话/);
+  const revise = await run('请修改上次的工具', [{ name: 'preview_tool', args: invalid }]);
+  const revision = { id: chat.id, reply: revise.messages.at(-1)!.id };
+  await assert.rejects(service.handle({...revision,op:'trial',draft:{kind:'tool',tool:invalid}}), /failed/);
   assert.equal(host.capabilities.inspect(tool.id).version,1);
+  const revised = { ...invalid, code:'return input + input;' };
+  const checked = await service.handle({...revision,op:'trial',draft:{kind:'tool',tool:revised}});
+  assert.ok(checked.status === 'trial');
+  await service.handle({...revision,op:'save',ticket:checked.ticket});
+  assert.equal(host.capabilities.inspect(tool.id).version,2);
 });
 
 test('real Pi runs only the pinned prompt and selected tools of existing custom modes', async (t) => {

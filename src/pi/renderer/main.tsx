@@ -175,8 +175,8 @@ import { WorkTools, WorkOutput } from './WorkTools';
 import { WorkPagePreview } from './WorkPagePreview';
 import { WorkIssuePanel } from './WorkIssuePanel';
 import { SkillLibrary } from './SkillLibrary';
-import { WorkSkillPreview } from './WorkSkillPreview';
-import { workSkillSession } from '../work-skill';
+import { WorkDraftCard } from './WorkSkillPreview';
+import { workPreview, workSkillSession } from '../work-skill';
 import { htmlChanges, htmlPath, ordinaryWorkDisplay } from './work-preview-model';
 import { safeReadTargetPath } from '../shared';
 import './work-studio.css';
@@ -3060,6 +3060,8 @@ function App() {
     const workRoot = ordinary && mode === 'work' && waitOwner === id && selected?.id === id &&
       isWaitOwner(current.session) && isWaitOwner(selected) && current.session.workspace === selected.workspace &&
       current.session.permission === selected.permission;
+    const workflow = ordinary && mode === 'work' && workStudio && selected?.id === id
+      ? workPreview(current, prefs.nextStepCard) : undefined;
     const chatTabs = !side && !mainPersonal && <ChatTabs trace={traceSession?.id === id} onChange={(v) => setTraceSession(v ? { id } : undefined)} />;
     const traceOpen = !mainPersonal && !side && traceSession?.id === id;
     const currentMode =
@@ -3364,8 +3366,9 @@ function App() {
                     </>
                   ) : null;
                 }
-              : ordinary && mode === 'work' ? message => message.id === current.messages.at(-1)?.id &&
-                <WorkSkillPreview view={current} onLibrary={() => setSkillsOpen(true)} /> : undefined
+              : workflow ? message => message.id === current.messages.at(-1)?.id &&
+                <WorkDraftCard key={message.id} id={id} reply={message.id} initial={workflow}
+                  onLibrary={() => setSkillsOpen(true)} /> : undefined
           }
         />
         )}
@@ -3417,6 +3420,7 @@ function App() {
             onSelectSession={mainPersonal ? undefined : inspectSession}
             key={JSON.stringify([id, current.session.workspace])}
             allowSuggestions={
+              !workflow &&
               !side &&
               !settingsOpen &&
               !connectionOpen &&

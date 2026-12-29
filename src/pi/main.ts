@@ -1194,6 +1194,7 @@ async function act(
         'compressionProfileId' in desktop ||
         'compactionThreshold' in desktop ||
         'earlyAutoCompaction' in desktop ||
+        'nextStepCard' in desktop ||
         'teamEnabled' in desktop ||
         'childDepth' in desktop ||
         'generativeUI' in desktop;
@@ -1598,7 +1599,10 @@ function register() {
   const workSkills = new WorkSkillService(host, settings, id => {
     if (closing || quitWait || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
     userSession(id);
-  });
+  }, id => act({
+    type: 'send', id, requestId: randomUUID(),
+    text: '确认将刚才重复的工作流程整理为技能。只保留通用规则，用合成样例，在原对话中给我预览草稿。',
+  }));
   on('workSkill', async (arg: import('./work-skill').WorkSkillRequest) => {
     if (closing || quitWait || screenLocked) throw Error('请先返回已解锁的 Friend 窗口。');
     const result = await workSkills.handle(arg);

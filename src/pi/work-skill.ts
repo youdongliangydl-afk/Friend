@@ -16,11 +16,13 @@ export type WorkPreview = WorkDraft | WorkSuggestion;
 
 export type WorkSkillRequest =
   | { op: 'detail'; name: string; hash: string }
+  | { op: 'confirm'; id: string; reply: string }
   | { op: 'trial'; id: string; reply: string; draft: WorkDraft }
   | { op: 'save'; id: string; reply: string; ticket: string };
 
 export type WorkSkillResponse =
   | { status: 'detail'; instructions: string }
+  | { status: 'requested' }
   | { status: 'trial'; ticket: string; output: string }
   | { status: 'saved'; name: string; enabled: boolean };
 
@@ -80,19 +82,26 @@ export function repeatedWork(messages: Message[]): string | undefined {
     turns.push(normalized);
     finished = false;
   }
-  if (turns.length === 3 && new Set(turns).size === 1) return '最近三次都在按相同要求处理任务，可以把步骤整理成技能。';
+  if (turns.length === 3 && new Set(turns).size === 1) {
+    const text = messages.findLast(m => m.role === 'user')!.text.trim();
+    return '最近三次都在处理「' + text.slice(0, 32) + (text.length > 32 ? '…' : '') + '」这类任务，可以复用这些步骤。';
+  }
 }
 
-export function workPreview(view: View): WorkPreview | undefined {
+export function workPreview(view: View, suggestions = true): WorkPreview | undefined {
   const { session, messages } = view;
   const result = messages.at(-1);
   if (!workSkillSession(session) || session.status !== 'idle' || session.quota || view.pending.length ||
-      view.queue.length || !result?.finalAnswer || result.role !== 'assistant' || result.priorWorkspace ||
+      view.queue.length || view.unresolved?.length || view.delta || !result?.finalAnswer || result.role !== 'assistant' || result.priorWorkspace ||
       result.error || result.running || result.backgroundStart) return;
   const last = messages.findLastIndex(m => m.role === 'user');
   if (last < 0 || messages[last].priorWorkspace || messages[last].taskOrigin) return;
-  const match = messages.slice(last + 1).findLast(m => previewNames.some(name => m.tool === name));
+  // A model cannot convert its own suggestion into authorization in the same turn.
+  const turn = messages.slice(last + 1);
+  const suggestion = turn.findLast(m => m.role === 'tool' && m.tool === 'suggest_skill' && !m.error);
+  if (suggestion) return suggestions ? readWorkPreview(suggestion) : undefined;
+  const match = turn.findLast(m => previewNames.some(name => m.tool === name));
   if (match) return readWorkPreview(match);
-  const reason = repeatedWork(messages);
+  const reason = suggestions && repeatedWork(messages);
   if (reason) return { kind: 'suggestion', reason };
 }
