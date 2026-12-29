@@ -133,7 +133,8 @@
   padding-bottom: min(4vh, 24px);
 }
 :root:not([data-appearance-explicit-width='true']) .pi-app .pi-manager-chat:not(.pi-start-chat) > .pi-compose-wrap {
-  width: 100%;
+  /* Full width comes from app-chat. The docked delivery reader owns the
+     width while open so it cannot cover the model and send buttons. */
   max-width: 882px;
   padding-inline: clamp(18px, 5%, 44px);
   padding-bottom: clamp(19px, 4vh, 44px);

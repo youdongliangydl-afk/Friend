@@ -1525,7 +1525,7 @@ function App() {
           throw Error('未能确认暂停，请核对当前进度。');
         }
         // These forms keep the input and present failures next to the control.
-        if (action.type === 'switchProject' ||
+        if (action.type === 'switchProject' || action.type === 'rewind' ||
             action.type === 'edit' || action.type === 'assistantPlugin' || action.type === 'handoff' ||
             (action.type === 'send' && (action.personalChat || ('waitSummary' in action && action.waitSummary === true))))
           throw Error(messageError(e));
