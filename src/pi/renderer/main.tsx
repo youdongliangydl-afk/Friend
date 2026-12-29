@@ -132,7 +132,7 @@ import { WorkSpeech } from './WorkSpeech';
 import { FreefallControls, FreefallMessageSlot, FreefallSessionDock, freefallMessage } from './FreefallControls';
 import { PersonalStatusStrip } from './PersonalStatusStrip';
 import { usePersonalSupply } from './useMatterSupply';
-import { matterBackground, personalMatterGroups } from './personal-matter-view';
+import { matterBackground, personalMatterGroups, reviewGrant } from './personal-matter-view';
 import {
   draftKey, draftMatter, editableMatter, historicalMatter, indexMatters, matterReferenceIssue,
   pauseMatchesDraft, personalSendContext, type MatterLocation,
@@ -2907,6 +2907,8 @@ function App() {
     const id = current.session.id,
       assistantChat = current.session.kind === 'assistant';
     const mainPersonal = !side && assistantChat && personalMode && id === ownerId;
+    const reviewPermission = mainPersonal && companion.view?.owner === id && !welcomeStep
+      ? reviewGrant(companion.view, railGroups) : undefined;
     const searching = mainPersonal && personalSearchOpen && welcomeStep !== 'questionnaire';
     const questionnaire = mainPersonal && welcomeStep === 'questionnaire';
     const showWelcome = mainPersonal && !!welcomeStep && !searching;
@@ -3319,7 +3321,12 @@ function App() {
                 <span>先移除引用和附件，再修改主动偏好。</span>
                 <button type="button" className="pi-button" onClick={() => setEditingPreferenceFor(undefined)}>继续原对话</button>
               </div>}
-              {modelGrantNotice?.owner === id && <div className="companion-model-request" role="status">
+              {reviewPermission && <div className="companion-model-request" role="status">
+                <span>Work 成果待核对。当前模型尚未获准使用「{reviewPermission.missing}」。</span>
+                <button type="button" className="pi-button" onClick={() =>
+                  openSettings({ section: '外部模型' }, reviewPermission.profile)}>查看模型授权</button>
+              </div>}
+              {!reviewPermission && modelGrantNotice?.owner === id && <div className="companion-model-request" role="status">
                 <span>本轮发送等待模型数据授权。</span>
                 <button type="button" className="pi-button" onClick={() =>
                   openSettings({ section: '外部模型' }, modelGrantNotice.profile)}>确认模型数据范围</button>

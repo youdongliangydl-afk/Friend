@@ -1136,13 +1136,22 @@ function register() {
       return fn(...args);
     });
   };
-  on('companion', (request:import('./companion-contract').CompanionRequest) => {
+  on('companion', async (request:import('./companion-contract').CompanionRequest) => {
     if(screenLocked||closing||quitWait)throw Error('请回到已解锁的 Friend 窗口。');
     if(request?.command?.op==='sensePreview'&&request.command.action!=='discard'&&(!win?.isVisible()||!win.isFocused()))
       throw Error('请在前台选择要预览的窗口。');
     if(request?.command?.op==='outgoingConfirm' && (!win?.isVisible()||!win.isFocused()))
       throw Error('请在前台核对发件对象和内容。');
-    return companion.command(request);
+    const response = await companion.command(request);
+    // A finished worker may be waiting for permission to report its result.
+    // Only wake the coordinator. It rechecks current permissions and run IDs.
+    const command = request.command;
+    if (command.op === 'model' && !closing && !quitWait && !screenLocked && !suspended &&
+        response.owner === liveOwner() && response.profiles.some(p =>
+          p.id === response.mainProfileId && p.identity === command.identity &&
+          response.prefs.modelGrants[p.identity]?.includes('apps') &&
+          response.prefs.modelGrants[p.identity]?.includes('chat'))) coordinator.manager.kick();
+    return response;
   });
   ipcMain.handle('pi:companionWindow',(e,raw)=>overlay.command(e,raw));
   ipcMain.handle('pi:companionWindowVoice',(e,raw)=>overlay.voiceCommand(e,raw));

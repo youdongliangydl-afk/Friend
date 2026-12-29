@@ -1,6 +1,17 @@
+import type { CompanionView } from '../companion-contract';
 import type { PersonalDecision } from '../personal-board-contract';
 import type { Message, Task } from '../shared';
 import type { MatterGroup, ReceiptCard, TaskFile } from './assistant-desk';
+
+export function reviewGrant(view: Pick<CompanionView, 'mainProfileId' | 'profiles' | 'prefs'>, groups: MatterGroup[]) {
+  if (!groups.some(group => group.tasks.some(task => task.status === 'review' && !task.takeover &&
+    !task.projectParticipation?.withdrawn && !['paused', 'cancelled'].includes(task.matterControl?.phase ?? '')))) return;
+  const profile = view.profiles.find(p => view.mainProfileId ? p.id === view.mainProfileId : p.active);
+  if (!profile) return;
+  const grants = view.prefs.modelGrants[profile.identity] ?? [];
+  const missing = [!grants.includes('chat') && '对话与附件', !grants.includes('apps') && '应用信息'].filter(Boolean);
+  if (missing.length) return { profile: profile.id, missing: missing.join('、') };
+}
 
 export function reportTime(value: number | undefined) {
   return value && Number.isSafeInteger(value) && value > 0 && Number.isFinite(new Date(value).getTime()) ? value : undefined;
