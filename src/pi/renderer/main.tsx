@@ -120,7 +120,8 @@ import { MatterRail } from './MatterRail';
 import { CompanionAbout } from './CompanionAbout';
 import { CompanionMaterials } from './CompanionMaterials';
 import { CompanionChat, CompanionPrepared } from './CompanionPages';
-import { CompanionWelcome, companionWelcomeStep } from './CompanionSettings';
+import { CompanionWelcome, companionWelcomeStep, FirstDeliveryOffer } from './CompanionSettings';
+import { firstConfirmedDelivery } from './first-delivery';
 import { CompanionSearch, CompanionTimelineCard, CompanionUnavailable } from './CompanionShell';
 import {
   companionChatEntries, companionEntryText, companionReference, mergeCompanionEntries, parseCompanionReference,
@@ -1895,7 +1896,7 @@ function App() {
       throw Error('当前会话已切换，请返回原对话后再发送。');
     if (personal && replying.live.current !== reply) throw Error('草稿已变化，请查看当前输入后再发送。');
     const companionRef = personal && !reply ? parseCompanionReference(companionRefsLive.current[id]) : undefined;
-    if (personal && preferenceConflict) throw Error('先移除引用和附件，再修改主动偏好。');
+    if (personal && preferenceConflict) throw Error('先移除引用和附件，再修改关注偏好。');
     const once = personal && !reply ? materialsLive.current : undefined;
     if (once && (once.owner !== id || once.token !== materials?.token || companionRef || cachedTask ||
         replyTo || paths.length || !text.trim() || personalSearchOpen || creatingGoalFor === id ||
@@ -2410,6 +2411,8 @@ function App() {
     () => personalMessages && reportTasks ? reportCards(personalMessages, reportTasks) : undefined,
     [personalMessages, reportTasks],
   );
+  const firstDelivery = useMemo(() => personalMessages && reports && !companion.view?.prefs.proactiveConsent
+    ? firstConfirmedDelivery(personalMessages, reports) : undefined, [personalMessages, reports, companion.view?.prefs.proactiveConsent]);
   const receiptTimeline = useMemo(() => personalMessages && reportTasks ?
     handoffTimeline(personalMessages, reportTasks) : undefined, [personalMessages, reportTasks]);
   const readableText = useMemo(() => personalMessages && reports ?
@@ -2923,9 +2926,6 @@ function App() {
       ? reviewGrant(companion.view, railGroups) : undefined;
     const searching = mainPersonal && personalSearchOpen && welcomeStep !== 'questionnaire';
     const questionnaire = mainPersonal && welcomeStep === 'questionnaire';
-    const showWelcome = mainPersonal && !!welcomeStep && !searching;
-    const consentOnly = showWelcome && !questionnaire && !current.messages.length &&
-      !companionEntries.length && !isBusy(current) && !current.queue.length;
     // A completed handoff card can outlive its request. Never apply its
     // status to the next message or a different owner.
     const operation = mainPersonal ? snapshot?.freefallActivity : undefined;
@@ -3071,13 +3071,12 @@ function App() {
         {mainPersonal && snapshot?.freefallActivity &&
           <FreefallControls key={snapshot.freefallActivity.token} ownerId={id} activity={snapshot.freefallActivity}
             messages={current.messages} call={personalCall} />}
-        {showWelcome && companionProps && <div className="companion-welcome-slot" data-step={welcomeStep}
-          data-with-history={!questionnaire && !consentOnly || undefined}>
+        {questionnaire && companionProps && <div className="companion-welcome-slot" data-step={welcomeStep}>
           <CompanionWelcome key={id} {...companionProps} onClose={focusPersonalDraft} />
         </div>}
         {searching && <CompanionSearch records={searchRecords} onLocate={locatePersonalText}
           onClose={() => { setPersonalSearchOpen(false); focusPersonalDraft(); }} />}
-        {!searching && !questionnaire && !consentOnly && <DeliveryReader reports={mainPersonal ? reports : undefined}
+        {!searching && !questionnaire && <DeliveryReader reports={mainPersonal ? reports : undefined}
           readerRef={mainPersonal ? deliveryReader : undefined}
           voiceBar={mainPersonal && personalCall.active ? <VoiceBar call={personalCall} floating/> : undefined}
           onVoiceFile={mainPersonal?personalCall.setReader:undefined}
@@ -3267,6 +3266,8 @@ function App() {
                       items={items}
                       openSource={(url) => void followLink(id, url).catch((e) => setError(messageError(e)))}
                     />
+                    {mainPersonal && message.id === firstDelivery && companionProps?.view.owner === id &&
+                      <FirstDeliveryOffer {...companionProps} onBudget={() => openSettings({ section: '主动工作' })} />}
                     </>
                   ) : null;
                 }
@@ -3338,7 +3339,7 @@ function App() {
             personalCall={mainPersonal&&voiceOwner?personalCall:undefined}
             personalStatus={mainPersonal && !traceOpen && <div className="pa-handling">
               {preferenceConflict && <div className="companion-model-request" role="alert">
-                <span>先移除引用和附件，再修改主动偏好。</span>
+                <span>先移除引用和附件，再修改关注偏好。</span>
                 <button type="button" className="pi-button" onClick={() => setEditingPreferenceFor(undefined)}>继续原对话</button>
               </div>}
               {reviewPermission && <div className="companion-model-request" role="status">
@@ -4107,7 +4108,11 @@ function App() {
               <div className="companion-destination" data-page={personalPage}>
                 {personalPage === 'matters' ? renderMatterRail(true) : companionProps ? (
                   personalPage === 'prepared' ? <CompanionPrepared {...companionProps}
-                    onMatters={() => showPersonalPage('matters')} /> : <CompanionAbout {...companionProps} />
+                    onMatters={() => showPersonalPage('matters')} /> : <CompanionAbout key={ownerId} {...companionProps} onChat={() => {
+                      setEditingPreferenceFor(ownerId);
+                      showPersonalPage('chat');
+                      focusPersonalDraft();
+                    }} />
                 ) : <CompanionUnavailable error={companion.error} retry={() => void companion.refresh()} />}
               </div>
             ) : view ? (

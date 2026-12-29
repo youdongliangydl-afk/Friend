@@ -87,7 +87,6 @@ const HISTORY_LIMIT = 60;
 
 export const searchableFields: SearchResult[] = [
   { section: '主动工作', label: '模型与资源', terms: '主动服务 推荐节奏 节制 均衡 积极 额度 token 预算' },
-  { section: '主动偏好', label: '重点和不推荐', terms: '关注 排除 停止推荐' },
   { section: '主动提醒', label: '免打扰', terms: '通知 重要 紧急 已读' },
   { section: '应用与服务', label: '服务授权', terms: '飞书 本地文件 浏览器 系统日历 电子邮件 Work' },
   { section: '电脑感知', label: '应用与视觉权限', terms: '窗口 屏幕 允许 禁止 暂停 选区' },
@@ -176,7 +175,7 @@ export const searchableFields: SearchResult[] = [
   { section: '外观', label: '主题复制', terms: '复制主题 导出' },
   { section: '外观', label: '恢复默认外观', terms: '重置主题 还原配色' },
   { section: '个性化', label: '自定义指令', terms: '风格' },
-  { section: '个性化', label: '关于你', terms: '背景 偏好' },
+  { section: '个性化', label: '关于你', terms: '背景 关注偏好 重点关注 排除 停止推荐 不推荐' },
   { section: '个性化', label: '记忆', terms: '文字记忆 自动整理 偏好 查看 修改' },
   { section: '输入与快捷键', label: '搜索快捷键', terms: '查键位 仅看自定义 仅看未绑定' },
   { section: '输入与快捷键', label: '输入偏好', anchor: '启用应用快捷键', terms: '输入框设置' },

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import {
   classLabels, dataClasses, sourceLabels, sources, type CompanionCommand, type CompanionPrefs,
@@ -13,7 +13,6 @@ import './companion-settings.css';
 
 export const companionSettingsSections = [
   ['主动服务', '主动工作', 'smart'],
-  ['主动服务', '主动偏好', 'settings'],
   ['主动服务', '主动提醒', 'schedule'],
   ['权限与数据', '应用与服务', 'workbench'],
   ['权限与数据', '电脑感知', 'eye'],
@@ -25,7 +24,6 @@ export type CompanionSettingsSection = (typeof companionSettingsSections)[number
 
 const descriptions: Record<CompanionSettingsSection, string> = {
   主动工作: '让 Friend 在授权范围内为你准备工作和生活事项。',
-  主动偏好: '告诉 Friend 你想优先关注什么，或排除不想收到的推荐。',
   主动提醒: '决定什么值得打扰你，以及在哪里提醒。',
   应用与服务: '逐项决定 Friend 能读取哪些资料、主动关注哪些更新。',
   电脑感知: '开启后，Friend 可在你允许的应用范围内了解当前正在处理的事项。',
@@ -210,59 +208,6 @@ function ProactiveWork({ view, disabled, update, ...rest }: PageProps) {
         </div>
         {prefs.proactive && view.status && !shortcutError(view) && <p className="cmp-note" role="status">{view.status}</p>}
       </section>
-    </>
-  );
-}
-
-function PreferenceList({ values, title, icon, disabled, save }: {
-  values: string[]; title: string; icon: IconName; disabled: boolean;
-  save: (values: string[]) => Promise<CompanionView | undefined>;
-}) {
-  const [draft, setDraft] = useState('');
-  const value = draft.trim();
-  return (
-    <Group title={title}>
-      {values.map((item) => (
-        <Row key={item} icon={icon} title={item}>
-          <button className="cmp-button cmp-quiet" type="button" aria-label={'移除' + title + '中的' + item}
-            disabled={disabled} onClick={() => void save(values.filter((value) => value !== item))}>移除</button>
-        </Row>
-      ))}
-      <form className="cmp-inline-form cmp-card-form" onSubmit={async (event) => {
-        event.preventDefault();
-        if (value && !values.includes(value) && await save([...values, value])) setDraft('');
-      }}>
-        <input aria-label={'添加' + title} placeholder={title === '重点关注' ? '输入想优先关注的主题' : '输入想排除的主题'}
-          value={draft} onChange={(event) => setDraft(event.target.value)} disabled={disabled} maxLength={512} />
-        <button type="submit" className="cmp-button" disabled={disabled || !value || values.includes(value)}>添加</button>
-      </form>
-    </Group>
-  );
-}
-
-function Preferences({ view, disabled, update }: PageProps) {
-  const { focus, exclude } = view.prefs;
-  const now = Date.now();
-  const suggestions = view.preparations
-    .filter((item) => item.state === 'ready' && item.expires > now && !focus.includes(item.title) && !exclude.includes(item.title))
-    .filter((item, index, all) => all.findIndex((other) => other.title === item.title) === index)
-    .slice(0, 3);
-  return (
-    <>
-      <PreferenceList values={focus} title="重点关注" icon="pin" disabled={disabled}
-        save={(focus) => update({ focus }, '重点关注已保存。')} />
-      <Group title="助理推测">
-        {suggestions.length === 0 && <p className="cmp-empty">暂无可设为重点的准备事项。</p>}
-        {suggestions.map((item) => (
-          <Row key={item.id} title={item.title} subtitle={item.reason} icon="smart" accent>
-            <button type="button" className="cmp-button cmp-tinted" disabled={disabled}
-              onClick={() => void update({ focus: [...focus, item.title] }, '已设为重点。')}>设为重点</button>
-          </Row>
-        ))}
-      </Group>
-      <PreferenceList values={exclude} title="不推荐" icon="shield" disabled={disabled}
-        save={(exclude) => update({ exclude }, '推荐排除范围已保存。')} />
-      <p className="cmp-note">排除仅作用于主动推荐。</p>
     </>
   );
 }
@@ -915,11 +860,6 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
             }} />
           </div>
         )}
-        {section === '主动偏好' && (
-          <button type="button" className="cmp-button" onClick={() => onChat()}>
-            <Icon name="chat" size={17} /> 在主对话修改
-          </button>
-        )}
       </header>
       <Feedback notice={notice} />
       {section === '主动工作' && confirmProactive && !proactive && (
@@ -936,7 +876,6 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
         </section>
       )}
       {section === '主动工作' && <ProactiveWork {...props} />}
-      {section === '主动偏好' && <Preferences {...props} />}
       {section === '主动提醒' && <Reminders {...props} />}
       {section === '应用与服务' && <Sources {...props} />}
       {section === '电脑感知' && (
@@ -949,102 +888,69 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
   );
 }
 
-export function companionWelcomeStep(prefs: CompanionPrefs): 'questionnaire'|'consent'|undefined {
-  if (prefs.welcome === 'new') return 'questionnaire';
-  if (prefs.proactiveConsent === undefined) return 'consent';
+export function companionWelcomeStep(prefs: CompanionPrefs): 'questionnaire' | undefined {
+  return prefs.welcome === 'new' ? 'questionnaire' : undefined;
 }
-
-const focusChoices = ['工作与项目', '学习与研究', '日常安排', '出行与生活'];
 
 export function CompanionWelcome({ view, run, onClose }: CompanionProps & {onClose:()=>void}) {
   const { prefs } = view;
   const [name, setName] = useState(prefs.name);
-  const [role, setRole] = useState(prefs.role);
-  const [focus, setFocus] = useState(prefs.focus);
-  const [recentGoal, setRecentGoal] = useState(prefs.recentGoal ?? '');
   const { busy, notice, update } = useSettingsAction(run);
   const title = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
-  const step = companionWelcomeStep(prefs);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const show = !!companionWelcomeStep(prefs);
   useEffect(() => {
-    if (step === 'consent') heading.current?.focus();
-  }, [step]);
-
-  function submitQuestionnaire(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    void update({ welcome: 'complete', name: name.trim(), role: role.trim(), focus, recentGoal: recentGoal.trim() });
+    const node = dialog.current;
+    if (!show || !node) return;
+    node.showModal();
+    return () => node.close();
+  }, [show]);
+  async function finish(skip: boolean) {
+    if (await update(skip ? { welcome: 'skipped' } : { welcome: 'complete', name: name.trim() })) onClose();
   }
-  async function decide(proactive: boolean) {
-    const result = await update(proactive ?
-      { proactive, proactiveConsent: 'granted', mode: 'balanced' } :
-      { proactive, proactiveConsent: 'declined' });
-    if (result) onClose();
-  }
-  if (!step) return null;
-  if (step === 'questionnaire') {
-    return (
-      <form className="companion-welcome cmp-questionnaire" aria-labelledby={title} aria-busy={busy || undefined}
-        onSubmit={submitQuestionnaire}>
-        <FriendMark size={30} />
-        <header>
-          <h1 id={title}>你好，希望我怎么称呼你？</h1>
-          <p>下面都可以不填。以后也能在「关于你」里补充或修改。</p>
-        </header>
-        <input aria-label="希望我怎么称呼你" placeholder="例如，小林" autoComplete="nickname" maxLength={160}
-          value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
-        <label>平时主要做什么？
-          <input placeholder="例如，产品设计" maxLength={320} value={role} disabled={busy}
-            onChange={(event) => setRole(event.target.value)} />
-        </label>
-        <fieldset disabled={busy}>
-          <legend>希望我优先帮你做什么？</legend>
-          <div className="cmp-focus-options">
-            {focusChoices.map((choice) => (
-              <button key={choice} type="button" className="cmp-button" aria-pressed={focus.includes(choice)}
-                onClick={() => setFocus((values) => values.includes(choice) ? values.filter((value) => value !== choice) : [...values, choice])}>
-                {choice}{focus.includes(choice) && <Icon name="check" size={15} />}
-              </button>
-            ))}
-          </div>
-        </fieldset>
-        <label>近期最想完成什么？
-          <input placeholder="例如，把周五的产品评审准备好。" maxLength={1024} value={recentGoal} disabled={busy}
-            onChange={(event) => setRecentGoal(event.target.value)} />
-        </label>
+  if (!show) return null;
+  return (
+    <dialog className="companion-intro" ref={dialog} aria-labelledby={title}
+      onCancel={event => { event.preventDefault(); if (!busy) void finish(true); }}>
+      <form className="companion-welcome cmp-questionnaire" aria-busy={busy || undefined}
+        onSubmit={event => { event.preventDefault(); void finish(false); }}>
+        <FriendMark size={56} />
+        <h1 id={title}>你好，怎么称呼你？</h1>
+        <input aria-label="你的称呼（可选）" placeholder="你的称呼（可选）" autoComplete="nickname" maxLength={160}
+          value={name} disabled={busy} onChange={event => setName(event.target.value)} />
+        <p className="cmp-note">以后可以直接告诉我，也可以在「关于你」修改。</p>
         <Feedback notice={notice} />
         <footer className="cmp-welcome-actions">
           <button className="cmp-button cmp-quiet" type="button" disabled={busy}
-            onClick={() => void update({ welcome: 'skipped' })}>跳过问卷</button>
-          <button className="cmp-button cmp-primary" type="submit" disabled={busy}>继续</button>
+            onClick={() => void finish(true)}>跳过</button>
+          <button className="cmp-button cmp-primary" type="submit" disabled={busy}>进入主对话</button>
         </footer>
       </form>
-    );
-  }
+    </dialog>
+  );
+}
+
+export function FirstDeliveryOffer({ view, run, onBudget }: Pick<CompanionProps, 'view' | 'run'> & {onBudget:()=>void}) {
+  const [expanded, setExpanded] = useState(false);
+  const { busy, notice, update } = useSettingsAction(run);
+  if (view.prefs.proactiveConsent || view.prefs.proactive || view.prefs.welcome === 'new') return null;
   return (
-    <section className="companion-welcome cmp-consent" aria-labelledby={title} aria-busy={busy || undefined}>
-      <header>
-        <h1 id={title} ref={heading} tabIndex={-1}>{prefs.name && prefs.name + '，'}欢迎使用 Friend。</h1>
-        <p>{prefs.recentGoal ? <>你提到想完成「{prefs.recentGoal}」。可以先发来相关资料。</>
-          : '你可以发来一份资料、交代一件事，也可以先聊聊最近的安排。'}</p>
-      </header>
-      <div className="cmp-consent-card">
-        <h2>需要我主动为你准备吗？</h2>
-        <p>即使你没有发起新对话，我也可以在已授权范围内调用 Work，准备值得你看的成果。</p>
-        <dl>
-          <div><dt>工作模式</dt><dd>均衡</dd></div>
-          <div><dt>每日资源上限</dt><dd>{prefs.dailyLimit === undefined ? '未设置' : formatTokens.format(prefs.dailyLimit / tokenUnit) + ' 万 tokens'}</dd></div>
-          <div><dt>电脑感知</dt><dd>{prefs.sensing ? '已单独开启' : '关闭'}</dd></div>
-        </dl>
-        <p className="cmp-note">会使用你配置的模型，可能产生费用。可在设置中更换模型或限制用量。</p>
-        <p className="cmp-note">外部模型的数据用途可在设置中分别授权。你可以先使用主对话。</p>
-        <Feedback notice={notice} />
-        <div className="cmp-welcome-choices">
-          <button className="cmp-button cmp-primary" type="button" disabled={busy}
-            onClick={() => void decide(true)}>开启均衡模式</button>
-          <button className="cmp-button" type="button" disabled={busy}
-            onClick={() => void decide(false)}>暂不开启</button>
-        </div>
+    <aside className="companion-welcome cmp-first-offer" aria-label="主动工作" aria-busy={busy || undefined}>
+      <h2>{expanded ? '让 Friend 主动准备' : '需要我以后主动留意相关变化吗？'}</h2>
+      {expanded ? <>
+        <p>有日程或资料变化时，Friend 可以提前整理提纲，放在「为你准备」。只使用另行授权的资料，不会新增权限或替你发送消息。</p>
+        <p>会使用已配置的模型，可能产生费用。可随时暂停，按自然月管理预算。明确交办的工作单独处理。</p>
+        <button className="cmp-button" type="button" disabled={busy} onClick={onBudget}>预算设置</button>
+      </> : <p>只使用你另行允许的资料，可以随时暂停。</p>}
+      <Feedback notice={notice} />
+      <div className="cmp-welcome-actions">
+        <button className="cmp-button cmp-quiet" type="button" disabled={busy}
+          onClick={() => void update({ proactive: false, proactiveConsent: 'declined' })}>先不用</button>
+        {expanded ? <button className="cmp-button cmp-primary" type="button" disabled={busy}
+          onClick={() => void update({ proactive: true, proactiveConsent: 'granted' })}>开启</button>
+          : <button className="cmp-button" type="button" disabled={busy}
+            onClick={() => setExpanded(true)}>查看开启方式</button>}
       </div>
-    </section>
+    </aside>
   );
 }
