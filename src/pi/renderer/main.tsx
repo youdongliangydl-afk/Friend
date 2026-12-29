@@ -1640,7 +1640,7 @@ function App() {
       return;
     }
     select(id, false, true);
-    setAssistantNav(restorePage ? assistantNavOverride : true);
+    setAssistantNav(restorePage ? assistantNavOverride ?? true : true);
     void refreshView(id);
     return id;
   }
