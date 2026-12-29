@@ -156,6 +156,9 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '普通会话默认权限', terms: '审批 授权' },
   { section: '通用', label: '按任务分组' },
   { section: '通用', label: 'Friend', terms: '关于 版本' },
+  { section: '外观', label: '主题', terms: '轻透蓝 松间 鸢尾 夜航 试用 还原' },
+  { section: '外观', label: '正文字号', terms: '文字大小 阅读字号' },
+  { section: '外观', label: '行高', terms: '行距 文字与行距' },
   { section: '外观', label: '主题模式', terms: '明暗 浅色 深色 系统' },
   { section: '外观', label: '配色风格', terms: '日间 夜间 纸白 石墨 燕麦 暖灰 薄荷 松绿 清透蓝 深海蓝 自定义 恢复推荐配色' },
   { section: '外观', label: 'UI 字号' },
@@ -170,7 +173,7 @@ export const searchableFields: SearchResult[] = [
   { section: '外观', label: '强调色', terms: '配色' },
   { section: '外观', label: '前景色', terms: '正文 颜色 配色' },
   { section: '外观', label: '背景色', terms: '颜色 配色' },
-  { section: '外观', label: '壁纸', terms: '桌面 背景图片 构图 自定义 墙纸' },
+  { section: '外观', label: '壁纸', terms: '高级设置 桌面 背景图片 构图 自定义 墙纸' },
   { section: '外观', label: '页面对比度', terms: '明暗 对比度 描边' },
   { section: '外观', label: '主题导入', terms: '导入主题' },
   { section: '外观', label: '主题复制', terms: '复制主题 导出' },
@@ -536,9 +539,15 @@ export function SettingsPanel({
   useEffect(() => {
     if (!destination) return;
     let observer: MutationObserver | undefined;
+    let highlighted: HTMLElement | undefined;
     let cancelled = false;
     const locate = () => {
       const anchors = Array.from(main.current?.querySelectorAll<HTMLElement>('[data-pref-anchor]') ?? []);
+      if (section === '外观') {
+        const group = anchors.find(item => item.dataset.prefAnchor === destination.anchor)
+          ?.closest<HTMLDetailsElement>('details.appearance-group');
+        if (group) group.open = true;
+      }
       const findAnchor = (anchor: string) =>
         anchors.find((element) => element.dataset.prefAnchor === anchor && element.getClientRects().length);
       return (
@@ -554,10 +563,11 @@ export function SettingsPanel({
         main.current?.scrollTo(0, 0);
         return;
       }
-      item.scrollIntoView({ block: mac ? 'nearest' : 'center', behavior: mac ? 'instant' : 'smooth' });
+      item.scrollIntoView({ block: mac ? 'nearest' : 'center', behavior: mac || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
       item.classList.remove('pref-search-highlight');
       void item.offsetWidth;
       item.classList.add('pref-search-highlight');
+      highlighted = item;
     };
     const frame = requestAnimationFrame(() => {
       const item = locate();
@@ -582,6 +592,7 @@ export function SettingsPanel({
       cancelled = true;
       cancelAnimationFrame(frame);
       observer?.disconnect();
+      highlighted?.classList.remove('pref-search-highlight');
     };
   }, [section, destination]);
 
