@@ -20,6 +20,17 @@ import { contextUsage, type ContextStamp } from '../src/pi/context-usage';
 import { readHistoryView } from '../src/pi/engine-history';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
 
+async function loadTrigger() {
+  const hooks = registerHooks({
+    load(url, context, next) {
+      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+      return next(url, context);
+    },
+  });
+  const { ContextUsage } = await import('../src/pi/renderer/ContextUsage').finally(() => hooks.deregister());
+  return ContextUsage;
+}
+
 function response(cacheRead: number, stamp?: Partial<ContextStamp>): SessionEntry {
   const message: AssistantMessage & { forestContext?: Partial<ContextStamp> } = {
     role: 'assistant', model: 'chat', provider: 'fixture', api: 'openai-completions',
@@ -48,8 +59,12 @@ test('context belongs to the measured model and branch, cache only to explicitly
   const compact: SessionEntry = {
     type: 'compaction', id: 'b', parentId: 'a', timestamp: new Date(0).toISOString(),
     firstKeptEntryId: 'a', tokensBefore: 100, summary: 'short',
+    usage: { input: 10, output: 5, cacheRead: 950, cacheWrite: 0, totalTokens: 965,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
   };
   assert.deepEqual(contextUsage([current, compact], binding), { cache: { read: 20, input: 90, samples: 1, missing: 0 } });
+  assert.deepEqual(contextReadings(contextUsage([old, response(10), current, compact], binding)),
+    { context: '未知', hit: '17.6%', fraction: undefined });
   assert.equal(contextUsage([current, compact, current], binding)?.window?.tokens, 100);
   assert.equal(contextUsage([response(-1, { limit: 200, complete: true })]), undefined);
   const impossible = response(20, {
@@ -92,6 +107,9 @@ test('profile, endpoint, protocol, provider and limit bind a window without leak
 
 test('real Pi adapter collects request shares and cache evidence, worker and offline history agree',
   { timeout: 30000 }, async t => {
+    const ContextUsage = await loadTrigger();
+    const ring = (usage: ReturnType<typeof contextUsage>) =>
+      renderToStaticMarkup(createElement(ContextUsage, { view: { contextUsage: usage } }));
     const workspace = mkdtempSync(join(tmpdir(), 'friend-context-'));
     const dataDir = join(workspace, 'session');
     const requests: string[] = [];
@@ -157,6 +175,8 @@ test('real Pi adapter collects request shares and cache evidence, worker and off
     assert.equal((await wait('settled')).error, undefined);
     assert.match(requests[0], /Only projected into the first request/);
     assert.deepEqual(latest()?.cache, { input: 10000, read: 4000, samples: 1, missing: 0 });
+    assert.deepEqual(contextReadings(latest()), { context: '16%', hit: '40.0%', fraction: 10200 / 65536 });
+    assert.match(ring(latest()), /上下文窗口 16%，缓存命中率 40\.0%/);
     assert.equal(latest()?.window?.limit, 65536);
     assert.equal(latest()?.window?.tokens, 10200);
     const parts = latest()?.window?.parts;
@@ -180,6 +200,7 @@ test('real Pi adapter collects request shares and cache evidence, worker and off
       send({ type: 'model', id: 'change-' + index, config: selected });
       assert.equal((await wait('ack')).status, 'sent');
       assert.equal(latest()?.window, undefined);
+      assert.deepEqual(contextReadings(latest()), { context: '未知', hit: '40.0%', fraction: undefined });
       assert.deepEqual(history(), latest());
     }
     assert.equal(requests.length, 1, 'switches must not probe or replay the request');
@@ -189,6 +210,12 @@ test('real Pi adapter collects request shares and cache evidence, worker and off
       assert.deepEqual(history(), latest());
       assert.doesNotMatch(requests.at(-1)!, /forestContext|Only projected into the first request/);
       assert.deepEqual(latest()?.cache, { input: 20000, read: 4000, samples: 2, missing: Number(id) - 2 });
+      assert.equal(contextReadings(history()).hit, '20.0%');
+      assert.equal(contextReadings(latest()).context, id === '4' ? '未知' : '8%');
+      const live = ring(latest());
+      assert.equal(live.replace(/<[^>]+>/g, ''), '20.0');
+      assert.equal(ring(history()), live);
+      assert.equal(requests.length, Number(id), 'reading context must not cause additional requests');
       if (id === '4') assert.equal(latest()?.window, undefined);
       else {
         assert.equal(latest()?.window?.limit, 131072);
@@ -238,12 +265,56 @@ test('non-chat adapters preserve split counters and separate a loaded skill from
   }
 });
 
+test('context cache rounds token ratios half up to one decimal without losing ties or trailing zeros', () => {
+  for (const [read, input, expected] of [
+    [0, 100, '0.0%'], [1, 2000, '0.1%'], [87, 100, '87.0%'],
+    [9944, 10000, '99.4%'], [9945, 10000, '99.5%'], [9994, 10000, '99.9%'],
+    [9995, 10000, '100.0%'], [100, 100, '100.0%'],
+    // The exact ratio is just below 99.95%, but read * 1000 / input as a Number is 999.5.
+    [9_002_695_655_113_620, Number.MAX_SAFE_INTEGER, '99.9%'],
+  ] as const) {
+    const usage = { cache: { read, input, samples: 1, missing: 0 } };
+    assert.deepEqual(contextReadings(usage), { context: '未知', hit: expected, fraction: undefined });
+    const html = renderToStaticMarkup(createElement(ContextDetails, { usage }));
+    assert.ok(html.includes('<span>缓存命中率</span><span>' + expected + '</span>'));
+  }
+});
+
+test('invalid window and cache readings remain independently unknown without leaking bad counts into details', () => {
+  const cache = { read: 0, input: 100, samples: 1, missing: 0 };
+  const window = { tokens: 250, limit: 1000 };
+  assert.deepEqual(contextReadings(undefined), { fraction: undefined, context: '未知', hit: '未知' });
+  assert.deepEqual(contextReadings({ window: { ...window, tokens: 0 } }),
+    { fraction: 0, context: '0%', hit: '未知' });
+  for (const change of [
+    { samples: 0 }, { samples: NaN }, { samples: -1 }, { missing: -1 }, { input: 0 }, { input: Infinity },
+    { input: 1.2 }, { input: Number.MAX_SAFE_INTEGER + 1 }, { read: -1 }, { read: 101 }, { read: 1.2 }, { read: NaN },
+  ]) {
+    const usage = { window, cache: { ...cache, ...change } };
+    assert.deepEqual(contextReadings(usage), { fraction: 0.25, context: '25%', hit: '未知' });
+    const html = renderToStaticMarkup(createElement(ContextDetails, { usage }));
+    assert.doesNotMatch(html, /读取|已报告|NaN|Infinity|∞/);
+    assert.match(html, /250 \/ 1,000 Token/);
+  }
+  for (const change of [
+    { limit: 0 }, { limit: Infinity }, { limit: -1 }, { limit: 100.4 },
+    { tokens: -1 }, { tokens: 0.5 }, { tokens: NaN }, { tokens: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    const usage = { window: { ...window, ...change }, cache };
+    assert.deepEqual(contextReadings(usage), { fraction: undefined, context: '未知', hit: '0.0%' });
+    const html = renderToStaticMarkup(createElement(ContextDetails, { usage, fullWindow: true }));
+    assert.match(html, /上下文用量未知/);
+    assert.match(html, /读取 0 \/ 输入 100 Token/);
+    assert.doesNotMatch(html, /cu-fill|还剩|NaN|Infinity|∞/);
+  }
+});
+
 test('context detail renders measured totals, six local shares and partial-cache caveat, never fallback zero', () => {
   const usage = {
     window: { tokens: 320, limit: 1000, parts: { messages: 160, tools: 40, skills: 20, memory: 60, system: 24, other: 16 } },
     cache: { read: 90, input: 120, samples: 3, missing: 1 },
   };
-  assert.deepEqual(contextReadings(usage), { context: '32%', hit: '75%', fraction: .32 });
+  assert.deepEqual(contextReadings(usage), { context: '32%', hit: '75.0%', fraction: .32 });
   const html = renderToStaticMarkup(createElement(ContextDetails, { usage }));
   for (const label of ['消息', '工具', '技能', '系统提示词', '记忆', '其他', '缓存命中率']) assert.ok(html.includes(label));
   assert.match(html, /分项为本地估算/);
@@ -251,7 +322,7 @@ test('context detail renders measured totals, six local shares and partial-cache
   assert.match(html, /320 \/ 1,000 Token/);
   assert.match(html, /50\.0%/);
   assert.match(html, /width:32%/);
-  assert.match(html, /75%/);
+  assert.match(html, /75\.0%/);
   const detail = renderToStaticMarkup(createElement(ContextDetails, { usage, fullWindow: true }));
   assert.match(detail, /还剩 68% 可用/);
   assert.match(detail, /可用空间/);
@@ -262,24 +333,23 @@ test('context detail renders measured totals, six local shares and partial-cache
   assert.match(unknown, /未知/);
   assert.doesNotMatch(unknown, /[0-9]%|估算约/);
   assert.equal(contextReadings({ window: { tokens: 1, limit: 1000 } }).context, '<1%');
-  assert.equal(contextReadings({ window: { tokens: 200, limit: 100 } }).fraction, 1);
+  assert.equal(contextReadings({ window: { tokens: 999, limit: 1000 } }).context, '>99%');
+  assert.equal(contextReadings({ window: { tokens: 1001, limit: 1000 } }).context, '>100%');
+  assert.deepEqual(contextReadings({ window: { tokens: 200, limit: 100 } }),
+    { context: '200%', hit: '未知', fraction: 1 });
 });
 
 test('compact trigger is keyboard accessible and keeps a missing reading distinct from a measured zero', async () => {
-  const hooks = registerHooks({
-    load(url, context, next) {
-      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
-      return next(url, context);
-    },
-  });
-  const { ContextUsage } = await import('../src/pi/renderer/ContextUsage').finally(() => hooks.deregister());
+  const ContextUsage = await loadTrigger();
   const unknown = renderToStaticMarkup(createElement(ContextUsage, { view: {} }));
   assert.match(unknown, /<button type="button"/);
   assert.match(unknown, /上下文窗口 未知，缓存命中率 未知/);
+  assert.equal(unknown.replace(/<[^>]+>/g, ''), '—');
   const measured = renderToStaticMarkup(createElement(ContextUsage, { view: { contextUsage: {
     window: { tokens: 250, limit: 1000 }, cache: { read: 0, input: 225, samples: 1, missing: 0 },
   } } }));
-  assert.match(measured, /上下文窗口 25%，缓存命中率 0%/);
+  assert.match(measured, /上下文窗口 25%，缓存命中率 0\.0%/);
+  assert.equal(measured.replace(/<[^>]+>/g, ''), '0.0');
   assert.match(measured, /stroke-dasharray="25 100"/);
   assert.match(measured, /aria-haspopup="dialog"/);
 });

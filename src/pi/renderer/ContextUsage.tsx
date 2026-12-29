@@ -38,14 +38,28 @@ export function ContextUsage({ view }: { view: Pick<View, 'contextUsage'> }) {
   const tooltip = useRef<HTMLDivElement>(null);
   const id = useId();
   const { fraction, context, hit } = contextReadings(view.contextUsage);
+  const value = hit === '未知' ? '—' : hit.slice(0, -1);
 
   useLayoutEffect(() => {
     const anchor = trigger.current;
     const popup = open ? panel.current : hint ? tooltip.current : null;
     if (!anchor || !popup) return;
+    // Keep the hint above the expanded draft, which is itself a popover.
+    if (!open) popup.showPopover();
     const cleanup = position(anchor, popup);
     if (open) popup.querySelector('button')?.focus({ preventScroll: true });
-    return cleanup;
+    function dismissHint(event: KeyboardEvent) {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setHint(false);
+    }
+    if (!open) document.addEventListener('keydown', dismissHint, true);
+    return () => {
+      cleanup();
+      document.removeEventListener('keydown', dismissHint, true);
+      if (!open && popup.matches(':popover-open')) popup.hidePopover();
+    };
   }, [open, hint]);
 
   return (
@@ -55,18 +69,18 @@ export function ContextUsage({ view }: { view: Pick<View, 'contextUsage'> }) {
         popoverTarget={id} aria-expanded={open} aria-controls={id}
         onPointerEnter={event => !open && event.pointerType !== 'touch' && setHint(true)} onPointerLeave={() => setHint(false)}
         onFocus={e => !open && e.currentTarget.matches(':focus-visible') && setHint(true)}
-        onBlur={() => setHint(false)}
-        onKeyDown={event => { if (event.key === 'Escape' && hint) setHint(false); }}>
-        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" strokeWidth="2.2">
-          <circle cx="8" cy="8" r="6" className="cu-base" strokeDasharray={fraction === undefined ? '2 1.2' : undefined} />
-          {!!fraction && <circle cx="8" cy="8" r="6" pathLength="100" stroke="currentColor" strokeLinecap="round"
-            strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 8 8)" />}
+        onBlur={() => setHint(false)}>
+        <svg viewBox="0 0 34 34" width="34" height="34" aria-hidden="true" fill="none" strokeWidth="2.2">
+          <circle cx="17" cy="17" r="15.5" className="cu-base" strokeDasharray={fraction === undefined ? '2 2' : undefined} />
+          {!!fraction && <circle cx="17" cy="17" r="15.5" className="cu-arc" pathLength="100"
+            stroke="currentColor" strokeLinecap="round" strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 17 17)" />}
         </svg>
+        <span className="cu-value" aria-hidden="true" data-wide={value.length > 4 || undefined}>{value}</span>
       </button>
       {typeof document !== 'undefined' && document.body?.nodeType === 1 && createPortal(
         <>
           {hint && !open && (
-            <div className="cu-tip" role="tooltip" ref={tooltip}>
+            <div className="cu-tip" role="tooltip" ref={tooltip} popover="manual">
               <span>上下文窗口</span><span>{context}</span>
               <span>缓存命中率</span><span>{hit}</span>
             </div>
