@@ -97,6 +97,16 @@ try {
   assert.deepEqual(await lastAction(),['copy','只引用这句话']);
   await toolbar.getByText('引用').click();
   assert.deepEqual(await lastAction(),['quote','answer','只引用这句话']);
+  await page.locator('.pi-report-chapters p').first().evaluate(el => {
+    getSelection().setBaseAndExtent(el.firstChild,1,el.firstChild,6);
+    el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
+  });
+  await toolbar.getByRole('button',{name:'反馈'}).click();
+  await page.getByLabel('反馈内容').fill('需要重新核对这里的数字。');
+  await button('提交反馈').click();
+  assert.deepEqual(await lastAction(),{type:'replyFeedback',id:'owner',messageId:'answer',note:'需要重新核对这里的数字。'});
+  await page.getByText('已保存到本机').waitFor();
+  await button('完成').click();
   await button('小结').click();
   await frame();
   const chapterFour = await top();

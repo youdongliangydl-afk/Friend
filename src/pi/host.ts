@@ -971,6 +971,19 @@ export class PiHost {
       reloadingInstructions: !!runner?.reloadingInstructions,
     };
   }
+  // Feedback is a local desktop annotation. It is never appended to the Pi
+  // transcript, to a pending request or to the model's conversation context.
+  replyFeedback(id: string, entryId: string, note: string) {
+    const session = this.catalog.get(id);
+    if (session.archived || session.kind === 'task' || session.taskId ||
+        typeof note !== 'string' || note.length > 2000)
+      throw Error('无法记录这条反馈。');
+    const message = this.view(id).messages.find(m => m.id === entryId);
+    if (!message || message.role !== 'assistant' || message.running || message.error || !message.text.trim())
+      throw Error('仅可对当前会话中已完成的回复反馈。');
+    this.catalog.annotate(id, entryId, 'feedback', note.trim() ? [note.trim()] : []);
+    this.changed(id);
+  }
   react(id: string, entryId: string, emoji: string) {
     const s = this.catalog.get(id);
     if (

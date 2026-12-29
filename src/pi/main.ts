@@ -738,6 +738,9 @@ async function act(
       if (a.id === coordinator.manager.id) coordinator.manager.mac.freefall.end();
       await host.setAdvisor(a.id, a.profileId, a.choice);
       return {};
+    case 'replyFeedback':
+      host.replyFeedback(a.id, a.messageId, a.note);
+      return {};
     case 'react':
       host.react(a.id, a.messageId, a.emoji);
       return {};
