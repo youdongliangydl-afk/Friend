@@ -1,19 +1,33 @@
 export { FreefallConsent } from './freefall-consent';
-import { desktopSubject } from './freefall-plan';
+import { desktopSubject, desktopCalculation } from './freefall-plan';
+import { arithmeticButton } from './freefall-arithmetic';
 import { voiceSensitive } from './personal-voice-contract';
 import { desktopIntent } from './freefall-intent';
 export { desktopIntent, explicitDesktopStop, stopDesktopIntent } from './freefall-intent';
 
 export const freefallRevision = '9c899c04a16f013cac4e5ec325580dcf4c4253e4';
-export const voiceDesktopTools = new Set(['mac_apps', 'mac_focus', 'mac_inspect', 'mac_input']);
+export const voiceDesktopTools = new Set(['mac_apps', 'mac_focus', 'mac_inspect', 'mac_input', 'mac_screenshot', 'mac_calculate', 'mac_note']);
 const protectedAction = '这一步涉及受保护内容或敏感操作，请本人核对并完成。完成后重新确认目标，不要重放。';
 const unsafe = /发送|外发|发布|提交|支付|转账|付款|删除|覆盖|替换|授权|登录|保存|确认|允许|安装|验证码|密码|清空|下单|购买|分享|上传|send|submit|delete|remove|overwrite|sign.?in|check.?out|pay|approve|allow|confirm|publish|save|buy|install|share|upload/iu;
 
-export function allowedDesktopAction(input: string, name: string, args: Record<string, unknown>) {
+// Allow the Host to distinguish a page classification from an instruction.
+// The final send, system permissions and credential fields remain separate.
+function actionText(input: string, allowSensitive: boolean) {
+  return allowSensitive ? input.replace(/(?:支付|付款|银行|密码|登录|授权|验证码|信用卡|银行卡)(?:测试|模拟)?(?:页面|页|窗口|界面|场景|面板)/gu, '') : input;
+}
+
+export function allowedDesktopAction(input: string, name: string, args: Record<string, unknown>,
+                                     allowSensitive = false, screenPerception = false) {
   if (!desktopIntent(input)) throw Error('只接受本人在当前主对话中明确提出的电脑操作。应用内导航直接在 Friend 完成。');
-  if (voiceSensitive(input) || /(?:命令行|终端|sudo|shell|密保|口令|银行卡|信用卡|密钥|助记词|转款|清除|永久删除|checkout|sign in|buy now)/iu.test(input))
+  const requested = actionText(input, allowSensitive);
+  if ('allowSensitive' in args || 'screenPerception' in args || 'preauthorized' in args) throw Error('授权范围仅由本人设置。');
+  if (voiceSensitive(requested) || /(?:命令行|终端|sudo|shell|密保|口令|银行卡|信用卡|密钥|助记词|转款|清除|永久删除|checkout|sign in|buy now)/iu.test(requested))
     throw Error(protectedAction);
-  if (name === 'mac_screenshot' && !/截图|截取.{0,12}(?:图|窗口)|查看屏幕|screenshot/iu.test(input))
+  const calculation = desktopCalculation(input);
+  if (name === 'mac_calculate' && !calculation) throw Error('请核对要计算的项目、数字和运算。');
+  if (name === 'mac_note' && !/追加|记到|记入|记在|写到|写入|接在|补到|核对|复查|检查/u.test(input))
+    throw Error('本轮未指定要追加或核对的笔记。');
+  if (name === 'mac_screenshot' && !screenPerception && args.scope !== 'region' && !/截图|截取.{0,12}(?:图|窗口)|查看屏幕|screenshot/iu.test(input))
     throw Error('当前请求没有明确授权使用窗口截图。');
   if (name === 'mac_cross_read' && Array.isArray(args.targets) && args.targets.some(t => t?.visual === true) &&
       !/截图|屏幕识别|OCR/iu.test(input)) throw Error('本次没有授权图像识别。');
@@ -28,7 +42,7 @@ export function allowedDesktopAction(input: string, name: string, args: Record<s
     };
     const general = /(?:操作|控制|操控)(?:电脑|鼠标|桌面)|用(?:鼠标|键盘|电脑|freefall)|computer use/iu.test(input);
     if (action !== 'bringToFront' && (typeof action !== 'string' || !Object.hasOwn(specific, action) ||
-        (!specific[action].test(input) && !general))) throw Error('这项动作超出本次用户指定的范围。');
+        (!specific[action].test(input) && !general && !(action === 'click' && calculation)))) throw Error('这项动作超出本次用户指定的范围。');
     if (action === 'type' && (typeof args.text !== 'string' || !args.text || !input.includes(args.text) || unsafe.test(args.text)))
       throw Error('只允许输入本人本轮明确提供的非敏感文字。');
     if (args.save === true || ['return', 'space', 'backspace', 'cmd+s'].includes(String(args.key)))
@@ -47,14 +61,24 @@ export function requireFreefall(status: Record<string, unknown>) {
     throw Error('请本人在系统设置中为 Friend Computer Use 核对辅助功能、事件投递和输入监控权限，之后重新发起操作。');
 }
 
-export function safeDesktopControl(label: unknown, text: string) {
+export function safeDesktopControl(label: unknown, text: string, allowSensitive = false) {
   if (typeof label !== 'string' || !label.trim() || unsafe.test(label)) return false;
+  if (voiceSensitive(actionText(text, allowSensitive))) return false;
+  const key = arithmeticButton(label);
+  if (key) {
+    const calculation = desktopCalculation(text);
+    if (calculation)
+      return (String(calculation.left) + calculation.operator + calculation.right + '=').includes(key);
+    const clicks = text.matchAll(/(?:点(?:击|一下|按)?|按下|双击|右击|click|press)\s*(?:数字|按键|按钮)?\s*[“「『"]?([零〇一二两三四五六七八九\d])(?![零〇一二两三四五六七八九\d])/giu);
+    if (Array.from(clicks).some(match => arithmeticButton(match[1]) === key)) return true;
+  }
   const normalized = (s: string) => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, '');
   return normalized(text).includes(normalized(label));
 }
 
 const aliases: Record<string, string[]> = {
   'com.apple.calculator': ['计算器', 'calculator'],
+  'com.apple.notes': ['备忘录', 'notes'],
   'com.apple.textedit': ['文本编辑', 'textedit'],
   'com.apple.preview': ['预览', 'preview'],
   'com.apple.finder': ['访达', 'finder'],
