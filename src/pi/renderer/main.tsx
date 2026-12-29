@@ -165,6 +165,7 @@ import './work-layout.css';
 import { WorkspaceReading } from './workspace-reading';
 import './desktop-home.css';
 import './navigation.css';
+import './work-desk.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -760,15 +761,18 @@ function App() {
   const setBrowseKey = useCallback((key?: string) => {
     setBrowse(key && ownerId ? { owner: ownerId, key } : undefined);
   }, [ownerId]);
-  const [narrowWork, setNarrowWork] = useState(() => window.matchMedia('(max-width: 950px)').matches);
+  const [narrowWork, setNarrowWork] = useState(() => window.matchMedia('(max-width: 1140px)').matches);
   useEffect(() => {
-    const narrow = window.matchMedia('(max-width: 950px)');
-    const onResize = () => {
-      setNarrowWork(narrow.matches);
-      if (narrow.matches) setRailOpen(false);
+    const narrow = window.matchMedia('(max-width: 1140px)');
+    const personal = window.matchMedia('(max-width: 950px)');
+    const onResize = () => setNarrowWork(narrow.matches);
+    const onRailResize = () => { if (personal.matches) setRailOpen(false); };
+    narrow.addEventListener('change', onResize);
+    personal.addEventListener('change', onRailResize);
+    return () => {
+      narrow.removeEventListener('change', onResize);
+      personal.removeEventListener('change', onRailResize);
     };
-    narrow.addEventListener('change',onResize);
-    return () => narrow.removeEventListener('change',onResize);
   }, []);
   const [assistantNavOverride, setAssistantNav] = useState<boolean>();
   const assistantNav = assistantNavOverride ?? !prefs.collapseOnAssistant;
@@ -909,7 +913,8 @@ function App() {
   }
   function closeWorkspaceTab(id: string) {
     if (!selectedId) return;
-    if (ordinaryDeck && activeTab.id === id && deck.tabs.length <= 1 && !terminalOpen) setWorkbenchOpen(false);
+    if (ordinaryDeck && activeTab.id === id && deck.tabs.length <= 1 && !terminalOpen)
+      visit(workTab(selectedId, { tab: 'files' }));
     reading.current.delete(JSON.stringify([selectedId, id]));
     setDecks((existing) => ({ ...existing, [selectedId]: closeTab(existing[selectedId] ?? emptyDeck, id) }));
   }
@@ -1905,18 +1910,31 @@ function App() {
     setFinder(undefined);
     setFocusVersions((v) => ({ ...v, [view.session.id]: (v[view.session.id] || 0) + 1 }));
   }
+  const pendingSides = useRef(new Set<string>());
+  const [openingSide, setOpeningSide] = useState<string>();
   async function fork(id: string, entryId?: string, side = false) {
+    if (side) {
+      if (pendingSides.current.has(id)) return;
+      pendingSides.current.add(id);
+      setOpeningSide(id);
+    }
     try {
       const result = await act({ type: 'fork', id, entryId, side });
       if (result.id) {
         if (side) {
+          if (selectedRef.current !== id || modeRef.current !== 'work' || inAssistantProjectRef.current) return;
           visit(chatTab(result.id, false));
           setFocusVersions((v) => ({ ...v, [result.id!]: (v[result.id!] || 0) + 1 }));
           setWorkbenchOpen(true);
         } else select(result.id);
         void refreshView(result.id);
       }
-    } catch {}
+    } catch {} finally {
+      if (side) {
+        pendingSides.current.delete(id);
+        setOpeningSide(previous => previous === id ? undefined : previous);
+      }
+    }
   }
   function openFile(id: string, path: string, messageId?: string) {
     visit(workTab(id, { path, messageId, tab: 'files' }));
@@ -2039,13 +2057,13 @@ function App() {
       if (field.closest('[data-scope="chat"]')) {
         setTraceSession(undefined);
         setMaximized(false);
-        if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+        if (modeRef.current === 'work' ? narrowWork : !dockAssistantOnEntry()) setWorkbenchOpen(false);
       }
       field.focus();
       field.select();
       return;
     }
-    const narrow = window.matchMedia('(max-width: 950px)').matches;
+    const narrow = modeRef.current === 'work' ? narrowWork : !dockAssistantOnEntry();
     const file = [...document.querySelectorAll<HTMLElement>('.pi-right-panel [data-read-file]')].find(
       (el) => el.getClientRects().length,
     );
@@ -2158,7 +2176,7 @@ function App() {
         select(item.id);
       }
       if (item.messageId && item.term) {
-        if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+        if (modeRef.current === 'work' ? narrowWork : !dockAssistantOnEntry()) setWorkbenchOpen(false);
         setMaximized(false);
         setTraceSession(undefined);
         setFinder({
@@ -2600,6 +2618,7 @@ function App() {
   }
   const workItems = workStudio && view && workbenchOpen ? contentForWork({
     view, deck, current:activeTab, terminal:terminalState,
+    titles: new Map(snapshot?.sessions.map(s => [s.id, s.title])),
     memory:id => reading.current.get(JSON.stringify([view.session.id,id])),
     showTerminal:()=>setTerminalState('open'),
     visit:tab=>visit(tab), close:closeWorkspaceTab,
@@ -2612,6 +2631,13 @@ function App() {
       tab === 'render' ? htmlChanges(view.messages).keys().next().value : undefined;
     visit(workTab(view.session.id, tab === 'render' && page ? { tab, previewPath: page } : { tab }));
   }
+  function showSideTool() {
+    if (!workStudio || !view || sideId && !studioTerminal) return;
+    const previous = deck.history.slice().reverse()
+      .map(key => deck.tabs.find(t => t.id === key)).find(t => t?.type === 'side');
+    if (previous) visit(previous);
+    else void fork(view.session.id, undefined, true);
+  }
   function inspectCheck(id: string) {
     if (!workStudio || !view || selectedRef.current !== view.session.id) return;
     requestCheck({ sessionId: view.session.id, workspace: view.session.workspace, id });
@@ -2619,7 +2645,7 @@ function App() {
   }
   function returnToWorkChat(id: string) {
     setMaximized(false);
-    if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+    if (modeRef.current === 'work' ? narrowWork : !dockAssistantOnEntry()) setWorkbenchOpen(false);
     setTraceSession(previous => previous?.id === id ? undefined : previous);
   }
   function continueWork(text: string) {
@@ -2950,6 +2976,7 @@ function App() {
     return (
       <OpenWorkPlan.Provider value={openPlan}>
       <div
+        inert={!side && workStudio && narrowWork && workbenchOpen && !finder || undefined}
         data-visible-session={id}
         className={
           'pi-chat-area' +
@@ -2970,7 +2997,7 @@ function App() {
             onRevealChat={() => {
               setMaximized(false);
               setTraceSession(undefined);
-              if (window.matchMedia('(max-width: 950px)').matches) setWorkbenchOpen(false);
+              if (modeRef.current === 'work' ? narrowWork : !dockAssistantOnEntry()) setWorkbenchOpen(false);
             }}
             onProjectMatch={(match) => {
               setFileSpot(match);
@@ -3501,13 +3528,17 @@ function App() {
     workbenchOpen &&
     view &&
     !error &&
-    !maximized &&
+    !maximized && !(workStudio && narrowWork) &&
     (workStudio || deck.tabs.length > 0);
   const sizeKey = assistantPage ? 'assistant' : 'ordinary';
   const ownerSize = ordinaryOwner(selected) ? selected.id : undefined;
   const storedWidth = ownerSize ? workspaceWidths[ownerSize] : sizes[sizeKey];
   const ratio = Number.isFinite(storedWidth) ? Math.max(30, Math.min(70, storedWidth)) : 49.5;
   function resizePanel(width: number) {
+    if (ownerSize && workStudio && width === 0) {
+      setWorkspaceWidths(s => { const next = {...s}; delete next[ownerSize]; return next; });
+      return;
+    }
     const bounded = Math.min(70, Math.max(30, width));
     if (ownerSize) setWorkspaceWidths((s) => ({ ...s, [ownerSize]: bounded }));
     else setSizes((s) => ({ ...s, [sizeKey]: bounded }));
@@ -3685,7 +3716,8 @@ function App() {
           data-work-studio={workStudio || undefined}
           data-studio-expanded={(workStudio && workbenchOpen && maximized) || undefined}
           className={docked ? 'pi-content has-desk' : 'pi-content'}
-          style={{ '--pane-width': ratio + '%' } as React.CSSProperties}
+          style={{ '--pane-width': workStudio && !Number.isFinite(storedWidth)
+            ? 'clamp(402px, 33.5vw, 650px)' : ratio + '%' } as React.CSSProperties}
         >
           <header className="pi-titlebar">
             {collapsed && modeSwitch}
@@ -4129,13 +4161,15 @@ function App() {
                     }}
                     onLostPointerCapture={() => rememberAssistantWidth(ratio)}
                     onDoubleClick={() => {
-                      resizePanel(49.5);
+                      resizePanel(workStudio ? 0 : 49.5);
                       rememberAssistantWidth(49.5);
                     }}
                     onKeyDown={(e) => {
                       if (!['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) return;
                       e.preventDefault();
-                      const size = e.key === 'Home' ? 49.5 : ratio + (e.key === 'ArrowLeft' ? 3 : -3);
+                      const area = e.currentTarget.closest('.pi-main-layout')!.getBoundingClientRect();
+                      const current = e.currentTarget.parentElement!.getBoundingClientRect().width * 100 / area.width;
+                      const size = e.key === 'Home' ? workStudio ? 0 : 49.5 : current + (e.key === 'ArrowLeft' ? 3 : -3);
                       resizePanel(size);
                       rememberAssistantWidth(size);
                     }}
@@ -4163,7 +4197,19 @@ function App() {
                 {workbenchOpen && <>
                 {!assistantPage && (
                   <div className={workStudio ? 'studio-head' : 'studio-head-pass'}>
-                  <WorkTools key={view.session.id} sessionId={view.session.id} active={workStudio} items={workItems}>
+                  <WorkTools key={view.session.id} sessionId={view.session.id} active={workStudio} items={workItems}
+                    controls={workStudio ? {
+                      selected: studioTerminal || currentTool?.tab === 'jobs' ? 'terminal'
+                        : sideId ? 'side' : fileSelection?.tab === 'changes' ? 'changes' : 'files',
+                      browse: () => showWorkTool('files'),
+                      changes: () => showWorkTool('changes'),
+                      terminal: () => {
+                        if (studioTerminal) return;
+                        if (terminalState === 'hidden') toggleStudioTerminal();
+                        else visit(workTab(view.session.id, {tab:'jobs'}));
+                      },
+                      side: showSideTool, sidePending: openingSide === view.session.id,
+                    } : undefined}>
                   <WorkspaceTabs
                     compact={workStudio && !!deck.tabs.length}
                     owner={view.session.id}
@@ -4187,13 +4233,13 @@ function App() {
                     }
                   />
                   </WorkTools>
-                  {workStudio && (!narrowWork || maximized) && (
+                  {workStudio && (
                     <div className="studio-actions">
                       {fitPanel}
                       <button type="button" className="pi-icon-button pi-workbench-toggle"
                         aria-label="关闭工作台" title={'关闭工作台' + keyHint('rightPanel')}
                         aria-pressed="true" onClick={()=>setWorkbenchOpen(false)}>
-                        <Icon name="workbench" />
+                        <span aria-hidden="true">×</span>
                       </button>
                     </div>
                   )}
@@ -4283,6 +4329,7 @@ function App() {
                       }}
                       tree={projectTree(workbenchSessionId ?? view.session.id)}
                       onContentChange={workStudio ? onPanelContent : undefined}
+                      onTerminal={workStudio && workbenchSessionId === selectedId ? toggleStudioTerminal : undefined}
                       onMemoryChange={ordinaryOwner(selected) ? workspaceMemoryChanged : undefined}
                       navigate={(selection?: WorkbenchSelection, replace?: boolean) =>
                         visit(workTab(selection ? activeTab.sessionId : view.session.id, selection), replace)

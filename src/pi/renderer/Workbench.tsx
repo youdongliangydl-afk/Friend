@@ -1,3 +1,5 @@
+import { WorkFileList, latestTurnStart } from './WorkFileList';
+import { htmlPath } from './work-preview-model';
 import { TeamProgress } from './TeamProgress';
 import { WorkPlanDocument } from './WorkPlanDocument';
 import { planOf, stepStatus, toolName, toolStatus } from './progress';
@@ -23,12 +25,13 @@ export interface WorkbenchSelection {
   path?: string;
   messageId?: string;
   turnId?: string;
-  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan';
+  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan' | 'jobs';
   previewPath?: string;
   line?: number;
 }
 export interface ReadingState {
   directoryHasFiles?: boolean;
+  projectFiles?: boolean;
   collapsedChanges?: string[];
   overviewCollapsed?: string[];
   changeScope?: DiffScope;
@@ -51,6 +54,7 @@ export interface WorkbenchProps {
   selection?: WorkbenchSelection;
   onClose?: () => void;
   onPlanBack?: () => void;
+  onTerminal?: () => void;
   sessions?: Session[];
   onSelectSession?: (id: string) => void;
   onLocate?: (messageId: string) => void;
@@ -60,21 +64,6 @@ export interface WorkbenchProps {
 type Tab = NonNullable<WorkbenchSelection['tab']>;
 type OverviewKey = 'environment' | 'progress' | 'subagents';
 const failedPlanOutcomes = new Set(['interrupted', 'aborted', 'failed', 'error']);
-
-/** The newest real turn boundary: a user message or a background run (shared start timestamp). */
-function latestTurnStart(messages: Message[]) {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i];
-    if (message.role === 'user') return i;
-    if (message.backgroundStart !== undefined) {
-      const start = message.backgroundStart;
-      let first = i;
-      while (first > 0 && messages[first - 1].backgroundStart === start) first--;
-      return first;
-    }
-  }
-  return messages.length;
-}
 
 /** Only a settled, successful plan from the latest turn counts as current progress. */
 function latestTurnPlan(messages: Message[]) {
@@ -104,6 +93,7 @@ export function Workbench({
   navigate,
   onClose,
   onPlanBack,
+  onTerminal,
   onLocate,
   onMemoryChange,
   onContentChange,
@@ -118,7 +108,7 @@ export function Workbench({
     onMemoryChange?.();
   };
   const [folded, setFolded] = useState(memory.collapsedChanges ?? []);
-  const [changeScope, setChangeScope] = useState<DiffScope>(memory.changeScope ?? 'all');
+  const [changeScope, setChangeScope] = useState<DiffScope>(memory.changeScope ?? 'latest');
   const [changeLayout, setChangeLayout] = useState<DiffLayout>(memory.changeLayout ?? 'unified');
   const [changeTree, setChangeTree] = useState(memory.changeTree ?? false);
   function fold(ids: string[]) {
@@ -146,6 +136,8 @@ export function Workbench({
   const path = selection?.path ?? '',
     version = selection?.messageId ?? '';
   const [dir, setDir] = useState(memory.dir ?? '');
+  const [projectFiles, setProjectFiles] = useState(memory.projectFiles ?? false);
+  const [listing, setListing] = useState(false);
   const [files, setFiles] = useState<string[]>([]);
   const [disk, setDisk] = useState('');
   const [revision, setRevision] = useState<string>();
@@ -257,8 +249,11 @@ export function Workbench({
     onMemoryChange?.();
   }, [memory, dir, url, page, onMemoryChange, onContentChange]);
   useEffect(() => {
-    if (!expanded || tab !== 'files' || path) return;
+    if (!expanded || tab !== 'files' || path || !projectFiles) return;
     let live = true;
+    setListing(true);
+    setFiles([]);
+    setError('');
     window.friendPi
       .list(id, dir)
       .then((x) => {
@@ -274,11 +269,12 @@ export function Workbench({
       })
       .catch((e) => {
         if (live) setError(String(e));
-      });
+      })
+      .finally(() => { if (live) setListing(false); });
     return () => {
       live = false;
     };
-  }, [id, dir, expanded, tab, path, memory, onContentChange]);
+  }, [id, dir, expanded, tab, path, projectFiles, memory, onContentChange, changes.at(-1)?.id]);
   useLayoutEffect(() => {
     if (spot && spot !== loadSpot) {
       setLoading(true);
@@ -534,40 +530,13 @@ export function Workbench({
           {tab === 'files' && (
             <>
               {!path ? (
-                <>
-                  <div className="pwb-path">
-                    <button onClick={() => setDir('')} title={view.session.workspace}>
-                      {view.session.temporary ? '临时工作区' : view.session.workspace.split('/').pop()}
-                    </button>
-                    {dir && (
-                      <>
-                        <span>›</span>
-                        <span title={dir}>{dir}</span>
-                      </>
-                    )}
-                  </div>
-                  <div className="pwb-section-title">
-                    <span>项目文件</span>
-                    {dir && <button onClick={() => setDir(dir.replace(/[^/]+\/$/, ''))}>返回上级</button>}
-                  </div>
-                  {files.length ? (
-                    <div className="pwb-list">
-                      {files.map((p) => (
-                        <button
-                          className="pwb-row"
-                          key={p}
-                          onClick={() => (p.endsWith('/') ? setDir(p) : selectFile(p))}
-                        >
-                          <span className="pwb-file-icon">{p.endsWith('/') ? '▸' : '▤'}</span>
-                          <span title={p}>{p.replace(/\/$/, '').split('/').pop()}</span>
-                          <span className="pwb-chevron">›</span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <Empty text="暂无文件" />
-                  )}
-                </>
+                <WorkFileList view={view} files={files} dir={dir} onDir={setDir} onOpen={selectFile}
+                  loading={listing} project={projectFiles}
+                  onProject={project => {
+                    memory.projectFiles = project;
+                    setProjectFiles(project);
+                    setError('');
+                  }} />
               ) : priorSnapshot ? (
                 <>
                   <div className="pwb-path">
@@ -665,7 +634,13 @@ export function Workbench({
                       className="pwb-code"
                       location={locationButton}
                       reveal={() => void open(path)}
-                      treeButton={treeButton}
+                      treeButton={<>
+                        {onTerminal && !version && htmlPath(path) &&
+                          <button className="pwb-link" onClick={() => navigate({tab:'render', previewPath:path})}>
+                            网页效果
+                          </button>}
+                        {treeButton}
+                      </>}
                       memory={memory}
                       onMemoryChange={onMemoryChange}
                     />
@@ -698,6 +673,22 @@ export function Workbench({
               onFold={fold}
               onSelect={selectFile}
             />
+          )}
+          {tab === 'jobs' && (
+            <div className="desk-jobs">
+              <header><strong>会话终端</strong>
+                {onTerminal && <button className="pwb-link" onClick={onTerminal}>打开交互终端</button>}
+              </header>
+              <ShellJobs key={id + view.session.workspace} id={id} />
+              {activity.filter(m => m.tool === 'run_shell' && !m.priorWorkspace).reverse().map(m =>
+                <details key={m.id} className="desk-job">
+                  <summary>{m.command || '终端命令'} · {toolStatus(m, view.pending)}</summary>
+                  <pre>{m.text || '暂无输出'}</pre>
+                  {onLocate && <button onClick={() => onLocate(m.id)}>定位会话</button>}
+                </details>)}
+              {!activity.some(m => m.tool === 'run_shell' && !m.priorWorkspace) &&
+                <div className="pwb-empty">当前会话没有终端记录</div>}
+            </div>
           )}
           {tab === 'activity' && <ShellJobs key={id + view.session.workspace} id={id} />}
           {tab === 'activity' && (
