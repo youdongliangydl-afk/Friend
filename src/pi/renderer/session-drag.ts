@@ -1,9 +1,8 @@
 import type { Session } from '../shared';
-import { organize, type Organization } from './sidebar-organization';
 
 export type SessionDrag = Pick<Session, 'id' | 'workspace' | 'pinned' | 'permission' | 'previousWorkspace'> &
-  { section?: string; list?: string };
-export type SessionDrop = { kind: 'pin' | 'home' | 'create' } | { kind: 'section'; id: string } |
+  { list?: string };
+export type SessionDrop = { kind: 'pin' } |
   { kind: 'project'; workspace: string };
 type ProjectScope = { destinations: ReadonlySet<string>; scheduled: boolean };
 
@@ -48,11 +47,10 @@ export function inPinArea(x: number, y: number, box: Pick<DOMRect, 'left' | 'rig
 
 export function sessionDrop(
   source: SessionDrag, current: Session | undefined, assigned: boolean,
-  organization: Organization, target: SessionDrop, projects?: ProjectScope,
+  target: SessionDrop, projects?: ProjectScope,
 ) {
   if (!current || current.id !== source.id || current.workspace !== source.workspace ||
-    current.pinned !== source.pinned || !canDragSession(current, assigned) ||
-    organization.sessionSection[current.id] !== source.section) return;
+    current.pinned !== source.pinned || !canDragSession(current, assigned)) return;
   if (target.kind === 'pin') {
     if (current.pinned) return;
     return { type: 'update', id: current.id, patch: { pinned: true } } as const;
@@ -65,17 +63,6 @@ export function sessionDrop(
       current.quota || ['running', 'starting', 'waiting'].includes(current.status)) return;
     return { type: 'moveProject', workspace: target.workspace } as const;
   }
-  const session = current.id;
-  if (target.kind === 'create') return { type: 'create', target: { session } } as const;
-  const id = target.kind === 'section' ? target.id : undefined;
-  if (id === source.section || (id !== undefined && !organization.sections.some(s => s.id === id))) return;
-  return { type: 'move', target: { session }, id } as const;
-}
-
-// A pending host move must not erase a later grouping decision or unrelated edits.
-export function finishProjectMove(current: Organization, session: string, section?: string) {
-  if (!section || current.sessionSection[session] !== section) return current;
-  return organize(current, { type: 'move', target: { session } });
 }
 
 export function byPinAndRecency(a: Session, b: Session) {

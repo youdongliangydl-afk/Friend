@@ -9,7 +9,7 @@ import { PiCatalog } from '../src/pi/catalog';
 import { defaultAgentProfiles } from '../src/pi/agent-profiles';
 import type { Session, Settings, Snapshot, View } from '../src/pi/shared';
 import {
-  byPinAndRecency, canDragSession, finishProjectMove, inPinArea, previousProjectName, projectDestinations, sessionDrop, SessionPointer,
+  byPinAndRecency, canDragSession, inPinArea, previousProjectName, projectDestinations, sessionDrop, SessionPointer,
 } from '../src/pi/renderer/session-drag';
 import { sessionOrderKey } from '../src/pi/renderer/session-order';
 import { sidebarKey } from '../src/pi/renderer/sidebar-view';
@@ -49,29 +49,18 @@ const folder = readOrganization({
   projectSection: { '/project/route': 'draft' },
 });
 
-test('dragging between sections and back only updates the session grouping, even with the project grouped', () => {
-  const first = sessionDrop(chat, chat, false, folder, { kind: 'section', id: 'draft' });
-  assert.ok(first?.type === 'move');
-  const draft = organize(folder, first);
-  assert.deepEqual(draft.sessionSection, { first: 'draft' });
-  const second = sessionDrop({ ...chat, section: 'draft' }, chat, false, draft, { kind: 'section', id: 'review' });
-  assert.ok(second?.type === 'move');
-  const review = readOrganization(JSON.parse(JSON.stringify(organize(draft, second))));
-  assert.deepEqual(review.sessionSection, { first: 'review' });
-  const back = sessionDrop({ ...chat, section: 'review' }, chat, false, review, { kind: 'home' });
-  assert.ok(back?.type === 'move');
-  assert.deepEqual(organize(review, back), folder);
-  assert.deepEqual(sessionDrop(chat, chat, false, folder, { kind: 'create' }),
-    { type: 'create', target: { session: chat.id } });
+test('stale section drop targets cannot create or move a group', () => {
+  for (const kind of ['section', 'create', 'home'])
+    assert.equal(sessionDrop(chat, chat, false, { kind } as never), undefined);
 });
 
 test('pin drag produces a single-field patch and ranks visible rows across projects', () => {
-  const pin = sessionDrop(chat, chat, false, folder, { kind: 'pin' });
+  const pin = sessionDrop(chat, chat, false, { kind: 'pin' });
   assert.deepEqual(pin, { type: 'update', id: chat.id, patch: { pinned: true } });
   const pinned = { ...chat, pinned: true };
   const other = { ...chat, workspace: '/project/plan', id: 'later', updated: 50 };
   assert.deepEqual([other, pinned].sort(byPinAndRecency), [pinned, other]);
-  assert.equal(sessionDrop(pinned, pinned, false, folder, { kind: 'pin' }), undefined);
+  assert.equal(sessionDrop(pinned, pinned, false, { kind: 'pin' }), undefined);
   assert.deepEqual([chat, other].sort(byPinAndRecency), [other, chat]);
   assert.equal(canDragSession({ ...chat, parentId: 'root' }, false), true);
 });
@@ -101,23 +90,23 @@ test('cross-project drop selects one existing destination without copying permis
   const scope = { destinations: projectDestinations(visible, () => false), scheduled: false };
   const target = { kind: 'project', workspace: other.workspace } as const;
   const expected = { type: 'moveProject', workspace: other.workspace };
-  assert.deepEqual(sessionDrop(current, current, false, folder, target, scope), expected);
-  assert.deepEqual(sessionDrop(current, { ...current, status: 'interrupted' }, false, folder, target, scope), expected);
-  assert.equal(sessionDrop(current, current, false, folder, { kind: 'project', workspace: current.workspace }, scope), undefined);
-  assert.equal(sessionDrop(current, current, false, folder, { kind: 'project', workspace: current.previousWorkspace }, scope), undefined);
+  assert.deepEqual(sessionDrop(current, current, false, target, scope), expected);
+  assert.deepEqual(sessionDrop(current, { ...current, status: 'interrupted' }, false, target, scope), expected);
+  assert.equal(sessionDrop(current, current, false, { kind: 'project', workspace: current.workspace }, scope), undefined);
+  assert.equal(sessionDrop(current, current, false, { kind: 'project', workspace: current.previousWorkspace }, scope), undefined);
   for (const workspace of ['/project', current.workspace + '/nested']) {
     const nested = { ...scope, destinations: new Set([workspace]) };
-    assert.equal(sessionDrop(current, current, false, folder, { kind: 'project', workspace }, nested), undefined);
+    assert.equal(sessionDrop(current, current, false, { kind: 'project', workspace }, nested), undefined);
   }
-  assert.equal(sessionDrop(current, current, false, folder, target), undefined);
-  assert.equal(sessionDrop(current, current, false, folder, target, { ...scope, scheduled: true }), undefined);
-  assert.equal(sessionDrop(current, current, false, folder, target, { ...scope, destinations: new Set() }), undefined);
-  assert.equal(sessionDrop(current, current, true, folder, target, scope), undefined);
-  assert.equal(sessionDrop(current, chat, false, folder, target, scope), undefined);
-  assert.equal(sessionDrop(current, { ...current, permission: 'ask' }, false, folder, target, scope), undefined);
-  assert.equal(sessionDrop(current, { ...current, previousWorkspace: undefined }, false, folder, target, scope), undefined);
+  assert.equal(sessionDrop(current, current, false, target), undefined);
+  assert.equal(sessionDrop(current, current, false, target, { ...scope, scheduled: true }), undefined);
+  assert.equal(sessionDrop(current, current, false, target, { ...scope, destinations: new Set() }), undefined);
+  assert.equal(sessionDrop(current, current, true, target, scope), undefined);
+  assert.equal(sessionDrop(current, chat, false, target, scope), undefined);
+  assert.equal(sessionDrop(current, { ...current, permission: 'ask' }, false, target, scope), undefined);
+  assert.equal(sessionDrop(current, { ...current, previousWorkspace: undefined }, false, target, scope), undefined);
   for (const status of ['starting', 'running', 'waiting'] as const)
-    assert.equal(sessionDrop(current, { ...current, status }, false, folder, target, scope), undefined);
+    assert.equal(sessionDrop(current, { ...current, status }, false, target, scope), undefined);
   assert.deepEqual(visible, original);
 });
 
@@ -134,29 +123,15 @@ test('temporary, delegated and otherwise special roots are not project move sour
   for (const extra of blocked) {
     const source = { ...chat, ...extra };
     assert.equal(projectDestinations([source], () => false).size, 0);
-    assert.equal(sessionDrop(source, source, false, folder, target, scope), undefined);
+    assert.equal(sessionDrop(source, source, false, target, scope), undefined);
   }
   assert.equal(projectDestinations([chat], () => true).size, 0);
   const paused = { ...chat, quota: { resetAt: 12, queuedAt: 1, state: 'waiting' as const } };
-  assert.equal(sessionDrop(paused, paused, false, folder, target, scope), undefined);
-  // Temporary chats and plain forks retain non-authorizing pin and section controls.
+  assert.equal(sessionDrop(paused, paused, false, target, scope), undefined);
+  // Temporary chats and plain forks retain non-authorizing pin controls.
   for (const source of [{ ...chat, temporary: true }, { ...chat, parentId: 'fork-root' }]) {
-    assert.equal(sessionDrop(source, source, false, folder, { kind: 'pin' })?.type, 'update');
-    assert.equal(sessionDrop(source, source, false, folder, { kind: 'section', id: 'draft' })?.type, 'move');
+    assert.equal(sessionDrop(source, source, false, { kind: 'pin' })?.type, 'update');
   }
-});
-
-test('successful project move releases only the original grouping, respecting edits made while waiting', () => {
-  const target = { session: chat.id };
-  const draft = organize(folder, { type: 'move', id: 'draft', target });
-  const newer = organize(draft, { type: 'move', id: 'review', target: { session: 'another' } });
-  const done = finishProjectMove(newer, chat.id, 'draft');
-  assert.deepEqual(done.sessionSection, { another: 'review' });
-  assert.deepEqual(done.projectSection, folder.projectSection);
-  assert.deepEqual(newer.sessionSection, { first: 'draft', another: 'review' });
-  const regrouped = organize(newer, { type: 'move', id: 'review', target });
-  assert.equal(finishProjectMove(regrouped, chat.id, 'draft'), regrouped);
-  assert.equal(finishProjectMove(newer, chat.id, undefined), newer);
 });
 
 test('the previous project hint requires the current eligible session to carry its own explicit grant', () => {
@@ -171,7 +146,7 @@ test('the previous project hint requires the current eligible session to carry i
 });
 
 test('stale, revoked, assigned, personal and hidden rows cannot be drag sources or drop payloads', () => {
-  const target = { kind: 'section', id: 'review' } as const;
+  const target = { kind: 'pin' } as const;
   const blocked: Partial<Session>[] = [
     { kind: 'task' }, { kind: 'assistant' }, { isChild: true }, { managed: true }, { takeover: true },
     { archived: true }, { projectDiagnosis: true }, { privateAssignmentHistory: true },
@@ -180,14 +155,12 @@ test('stale, revoked, assigned, personal and hidden rows cannot be drag sources 
   for (const extra of blocked) {
     const live = { ...chat, ...extra };
     assert.equal(canDragSession(live, false), false);
-    assert.equal(sessionDrop(chat, live, false, folder, target), undefined);
-    assert.equal(sessionDrop(chat, live, false, folder, { kind: 'pin' }), undefined);
+    assert.equal(sessionDrop(chat, live, false, target), undefined);
+    assert.equal(sessionDrop(chat, live, false, { kind: 'pin' }), undefined);
   }
   for (const live of [undefined, { ...chat, id: 'other' }, { ...chat, workspace: '/other' }, { ...chat, pinned: true }])
-    assert.equal(sessionDrop(chat, live, false, folder, target), undefined);
-  assert.equal(sessionDrop(chat, chat, true, folder, target), undefined);
-  assert.equal(sessionDrop(chat, chat, false, readOrganization({}), target), undefined);
-  assert.equal(sessionDrop({ ...chat, section: 'gone' }, chat, false, folder, target), undefined);
+    assert.equal(sessionDrop(chat, live, false, target), undefined);
+  assert.equal(sessionDrop(chat, chat, true, target), undefined);
 });
 
 test('shared mode buttons keep Personal before Work in native focus order for both active modes', () => {
@@ -287,7 +260,7 @@ test('sparse pointer releases on a valid project need confirmation, never silent
   assert.equal(precise.release(2, chat.id, project, 10, 82), true);
 });
 
-test('Work lifts only filtered visible pins across projects, preserving the original section for unpin', t => {
+test('Work lifts only filtered visible pins across projects, ignoring old sections on unpin', t => {
   const existing = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const prefs = new Map<string, string>();
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key: string) => prefs.get(key) } });
@@ -344,7 +317,10 @@ test('Work lifts only filtered visible pins across projects, preserving the orig
   prefs.delete(sessionOrderKey);
   const unpinned = render([chat, ordinary]);
   assert.doesNotMatch(unpinned, /置顶会话/);
-  assert.match(unpinned, /data-section-id="review".*?pi-section-sessions.*?data-session-id="first"/);
+  assert.doesNotMatch(unpinned, /分区|data-section-id|pi-section-sessions|初稿|审核/);
+  assert.match(unpinned, /pi-project-title.*?route.*?data-session-id="first"/);
+  assert.equal(unpinned.match(/data-session-id="first"/g)?.length, 1);
+  assert.equal(unpinned.match(/data-session-id="ordinary"/g)?.length, 1);
   assert.equal(prefs.get(organizationKey), JSON.stringify(grouped));
 });
 

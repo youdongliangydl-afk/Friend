@@ -122,13 +122,13 @@ export function loadOrganization(): { state: Organization; notice?: string } {
   try {
     raw = localStorage.getItem(organizationKey);
   } catch {
-    return { state: empty(), notice: '无法读取本地分区数据，已使用默认分区' };
+    return { state: empty(), notice: '无法读取本地项目设置，已使用默认设置' };
   }
   if (raw == null) return { state: empty() };
   try {
     return { state: readOrganization(JSON.parse(raw)) };
   } catch {
-    return { state: empty(), notice: '本地分区数据损坏，已恢复默认分区' };
+    return { state: empty(), notice: '本地项目设置损坏，已使用默认设置' };
   }
 }
 

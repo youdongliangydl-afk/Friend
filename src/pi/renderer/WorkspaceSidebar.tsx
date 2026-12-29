@@ -301,7 +301,7 @@ export function WorkspaceSidebar({
 
   const visible = new Map(sessions.map((session) => [session.id, session]));
   const assigned = (session: Session) => !!matterOf(session) || projectExecutions.has(session.id);
-  // Project and section membership stay intact. Apply filters before lifting
+  // Project membership stays intact. Apply filters before lifting
   // ordinary Work rows so hidden or archived sessions cannot leak into the pins.
   const [rowOrders, setRowOrders] = useState<SessionOrders>(() => {
     try { return readSessionOrders(localStorage.getItem(sessionOrderKey)); }
@@ -354,7 +354,6 @@ export function WorkspaceSidebar({
     projects.set(project, group);
   }
   const org = organizer.state;
-  const sectionIds = new Set(org.sections.map((section) => section.id));
   const pinnedProjects = new Set(org.pinned);
   const ordered = orderedProjects(projects, view, recent);
   const projectRows = [
@@ -363,46 +362,17 @@ export function WorkspaceSidebar({
   ];
   const projectKeys = projectRows.map(([key]) => key);
   const pathHints = projectPathHints(org,projectKeys);
-  const projectSectionOf = (workspace: string) => {
-    if (workspace === '__forest-temporary__') return undefined;
-    const id = org.projectSection[workspace];
-    return id && sectionIds.has(id) ? id : undefined;
-  };
-  const sessionSectionOf = (session: Session) => {
-    if (session.isChild || matterOf(session)) return undefined;
-    const id = org.sessionSection[session.id];
-    return id && sectionIds.has(id) ? id : undefined;
-  };
-  const sectionSessions = new Map<string, Session[]>();
-  const sectionProjects = new Map<string, Array<[string, Session[]]>>();
-  const plainProjects: Array<[string, Session[]]> = [];
-  for (const [workspace, group] of projectRows) {
-    const remaining = group.filter((session) => {
-      const id = sessionSectionOf(session);
-      if (!id) return true;
-      const list = sectionSessions.get(id) || [];
-      list.push(session);
-      sectionSessions.set(id, list);
-      return false;
-    });
-    const rows = flat ? remaining : byOrder(remaining, 'project:' + workspace);
-    const id = projectSectionOf(workspace);
-    if (id) {
-      const list = sectionProjects.get(id) || [];
-      list.push([workspace, rows]);
-      sectionProjects.set(id, list);
-    } else plainProjects.push([workspace, rows]);
-  }
-  // Direct members may come from different projects. Pin order is per visible list.
-  if (!flat) for (const [id, list] of sectionSessions)
-    sectionSessions.set(id, byOrder(list.sort(byPinAndRecency), 'section:' + id));
+  // Ignore legacy group membership. The scoped snapshots above are the
+  // only authority for workspace membership, including after an unpin.
+  const plainProjects = projectRows.map(([workspace, rows]): [string, Session[]] =>
+    [workspace, flat ? rows : byOrder(rows, 'project:' + workspace)]);
 
   const hasSource = (drag: SessionDrag) => {
     const live = visible.get(drag.id);
     return mode === 'work' && !!live && rowLists.get(live.id)?.key === drag.list &&
       !transferring.has(live.id) && canDragSession(live, assigned(live)) &&
       live.workspace === drag.workspace && live.pinned === drag.pinned && live.permission === drag.permission &&
-      live.previousWorkspace === drag.previousWorkspace && org.sessionSection[live.id] === drag.section;
+      live.previousWorkspace === drag.previousWorkspace;
   };
   const projectScope = (session: Session) => onMoveSession ? {
     destinations: projectDestinations(sessions, assigned),
@@ -453,7 +423,7 @@ export function WorkspaceSidebar({
   function dragSource(session: Session): SessionDrag {
     return {
       id: session.id, workspace: session.workspace, pinned: session.pinned, permission: session.permission,
-      previousWorkspace: session.previousWorkspace, section: sessionSectionOf(session), list: rowLists.get(session.id)?.key,
+      previousWorkspace: session.previousWorkspace, list: rowLists.get(session.id)?.key,
     };
   }
 
@@ -484,8 +454,7 @@ export function WorkspaceSidebar({
   }
 
   function targetKey(target: SessionDrop) {
-    return target.kind === 'section' ? 'section:' + target.id :
-      target.kind === 'project' ? 'project:' + target.workspace : target.kind;
+    return target.kind === 'project' ? 'project:' + target.workspace : target.kind;
   }
 
   function dropZone(target: SessionDrop) {
@@ -535,7 +504,7 @@ export function WorkspaceSidebar({
       inPinArea(x, y, sidebar.getBoundingClientRect(), heading.getBoundingClientRect().top,
         list.getBoundingClientRect().top) ? { kind: 'pin' } as const : undefined;
     if (!target || (flat && target.kind !== 'pin')) return;
-    const action = sessionDrop(drag, active, assigned(active), org, target,
+    const action = sessionDrop(drag, active, assigned(active), target,
       target.kind === 'project' ? projectScope(active) : undefined);
     if (action) return { action, session: active, key: targetKey(target) };
   }
@@ -569,7 +538,7 @@ export function WorkspaceSidebar({
     if (!pendingDrop || flat || pendingDrop.selection !== selectedId || !hasSource(pendingDrop.source)) return;
     const session = visible.get(pendingDrop.source.id)!;
     const target = { kind: 'project' as const, workspace: pendingDrop.destination };
-    const result = sessionDrop(pendingDrop.source, session, assigned(session), org, target, projectScope(session));
+    const result = sessionDrop(pendingDrop.source, session, assigned(session), target, projectScope(session));
     return result?.type === 'moveProject' ? session : undefined;
   }
   const candidate = confirmedTarget();
@@ -606,33 +575,22 @@ export function WorkspaceSidebar({
       return;
     }
     if (action.type === 'moveProject') {
-      void moveSession(session, action.workspace, current.source.section);
+      void moveSession(session, action.workspace);
     } else if (action.type === 'update') {
       patch(session, 'pinned');
-    } else if (action.type === 'create') {
-      organizer.create(action.target);
-    } else {
-      organizer.moveSession(action.target.session, action.id);
-      expandDestination(session.temporary ? '__forest-temporary__' : session.workspace, action.id);
     }
   }
 
-  function expandDestination(workspace: string, sectionId?: string) {
-    const section = sectionId ?? projectSectionOf(workspace);
-    const expand = { open: true, selection: selectedId };
-    setExpansion(previous => ({ ...previous,
-      ...(section && { ['section:' + section]: expand }),
-      ...(!sectionId && { ['project:' + workspace]: expand }),
-    }));
+  function expandDestination(workspace: string) {
+    setExpansion(previous => ({ ...previous, ['project:' + workspace]: { open: true, selection: selectedId } }));
   }
 
-  async function moveSession(session: Session, workspace: string, section?: string) {
+  async function moveSession(session: Session, workspace: string) {
     if (!onMoveSession || transferring.has(session.id)) return;
     setTransferring(previous => new Set(previous).add(session.id));
     try {
       // The host validates both roots. Never reuse the menu's single-project switch.
       await onMoveSession(session, workspace);
-      organizer.movedToProject(session.id, section);
       expandDestination(workspace);
     } catch (error) {
       setNotice((error instanceof Error && error.message.trim()) ||
@@ -650,8 +608,8 @@ export function WorkspaceSidebar({
   const destination = hoveredProject && source && projectScope(source)?.destinations.has(hoveredProject)
     ? organizationProjectName(org, hoveredProject) : undefined;
   const dropHint = !eligible ? undefined : destination ? '移至「' + destination + '」' :
-    dropKey === 'pin' ? '松开置顶' : dropKey === 'home' ? '移回原项目' : dropKey === 'create' ? '新建分区' :
-    dropKey?.startsWith('section:') ? '移入分区' : undefined;
+    dropKey === 'pin' ? '置顶后仍属于原项目，列表只显示一次' :
+    dropKey?.startsWith('row:') ? '松开调整顺序，当前会话保持打开' : undefined;
 
   function projectSessionId(workspace: string, group: Session[]) {
     return (
@@ -726,7 +684,7 @@ export function WorkspaceSidebar({
     setMenu(undefined);
     void act({ type: 'update', id: session.id, patch: { [key]: !session[key] } }).then(() => {
       if (key !== 'pinned') return;
-      if (session.pinned) expandDestination(session.temporary ? '__forest-temporary__' : session.workspace, sessionSectionOf(session));
+      if (session.pinned) expandDestination(session.temporary ? '__forest-temporary__' : session.workspace);
       else {
         setExpansion(state => ({ ...state, [pinKey]: { open: true, selection: selectedId } }));
         projectHeading.current?.parentElement?.scrollTo({ top: 0 });
@@ -749,7 +707,7 @@ export function WorkspaceSidebar({
     const basis = travel?.source ?? dragSource(session);
     const scope = projectScope(session);
     const choices = scope && hasSource(basis) ? [...scope.destinations].filter(workspace =>
-      sessionDrop(basis, session, assigned(session), org, { kind: 'project', workspace }, scope)) : [];
+      sessionDrop(basis, session, assigned(session), { kind: 'project', workspace }, scope)) : [];
     const selected = choices.find(path => path === travel?.destination);
     return (
       <>
@@ -780,7 +738,7 @@ export function WorkspaceSidebar({
             <button type="button" disabled={!selected} onClick={() => {
               if (!selected || !hasSource(basis)) return;
               setMenu(undefined);
-              void moveSession(session, selected, basis.section);
+              void moveSession(session, selected);
             }}>确认移动</button>
           </div>
         )}
@@ -838,7 +796,7 @@ export function WorkspaceSidebar({
             data-session-drag={draggable || undefined}
             draggable={false}
             aria-busy={transferringRow || undefined}
-            aria-description={draggable ? '拖动或按 Option 加上下箭头调整顺序。拖到本地项目上方置顶，或拖入分区和可用项目。' : undefined}
+            aria-description={draggable ? '拖动或按 Option 加上下箭头调整顺序。拖到置顶区或其他可用项目。' : undefined}
             aria-keyshortcuts={draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
             onKeyDown={event => {
               if (!draggable || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
@@ -1054,17 +1012,6 @@ export function WorkspaceSidebar({
                   onCopy(session, kind);
                 }}
               />
-              {independent && (
-                <button
-                  onClick={() => {
-                    setMenu(undefined);
-                    organizer.move({ session: session.id });
-                  }}
-                >
-                  <Icon name="folder" size={15} />
-                  移动到分区
-                </button>
-              )}
               {switchable && projectControl(session)}
               {previous && (
                 <div className="pi-previous-project">
@@ -1113,8 +1060,7 @@ export function WorkspaceSidebar({
     const sessionId = temporary ? '' : projectSessionId(workspace, group);
     return (
       <div className="pi-project" key={key}
-        {...dropZone(source && (source.temporary ? temporary : source.workspace === workspace)
-          ? { kind: 'home' } : { kind: 'project', workspace })}>
+        {...dropZone({ kind: 'project', workspace })}>
         <div
           className={'pi-project-title' + (target === workspace ? ' pi-sort-target' : '')}
           onContextMenu={
@@ -1329,12 +1275,6 @@ export function WorkspaceSidebar({
             {browsing && (
               <SidebarMenu view={view} change={changeView} projects={projectKeys} filtered={filtered} />
             )}
-            {browsing && !flat && (
-              <button aria-label="新建分区" title="新建分区" onClick={() => organizer.create()}
-                {...dropZone({ kind: 'create' })}>
-                <Icon name="folder" size={16} />
-              </button>
-            )}
             <button
               title={archived ? '回到会话' : '查看归档'}
               aria-label={archived ? '回到会话' : '查看归档'}
@@ -1375,48 +1315,6 @@ export function WorkspaceSidebar({
           <ul className="pi-session-list pi-flat-session-list">{flatRows.map(renderRow)}</ul>
         ) : (
           <>
-            {org.sections.map((section) => {
-              const sessionsInSection = sectionSessions.get(section.id) || [];
-              const projectsInSection = (sectionProjects.get(section.id) || []).filter(
-                ([, group]) => !filtered || group.length > 0,
-              );
-              const members = [...sessionsInSection, ...projectsInSection.flatMap(([, group]) => group)];
-              const count = members.length;
-              if (filtered && count === 0) return null;
-              const key = 'section:' + section.id;
-              const open = isExpanded(key, withChildren(members), true);
-              return (
-                <div className="pi-section-group" data-section-id={section.id} key={key}>
-                  <div className="pi-project-title pi-section-heading" {...dropZone({ kind: 'section', id: section.id })}>
-                    <button title={section.name} aria-expanded={open} onClick={() => toggleGroup(key, open)}>
-                      <Icon name="folder" size={16} />
-                      <span className="pi-label">{section.name}</span>
-                      {!open && groupStatus(withChildren(members))}
-                      <span className="pi-matter-count">{count}</span>
-                      <span className="pi-group-arrow">{open ? '⌄' : '›'}</span>
-                    </button>
-                    <button
-                      className="pi-section-menu-trigger"
-                      title="分区操作"
-                      aria-label={'分区操作 ' + section.name}
-                      onClick={(event) => organizer.section(section.id, event.currentTarget)}
-                    >
-                      ···
-                    </button>
-                  </div>
-                  {open && (
-                    <div className="pi-section-body">
-                      {sessionsInSection.length > 0 && (
-                        <ul className="pi-session-list pi-section-sessions" {...dropZone({ kind: 'section', id: section.id })}>
-                          {sessionsInSection.map(renderRow)}
-                        </ul>
-                      )}
-                      {projectsInSection.map((row) => renderProject(row))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
             {plainProjects
               .filter(([, group]) => !filtered || group.length > 0)
               .map((row) => renderProject(row))}
@@ -1436,7 +1334,7 @@ export function WorkspaceSidebar({
             <button type="button" className="pi-button pi-primary" onClick={() => {
               const session = confirmedTarget();
               setPendingDrop(undefined);
-              if (session) void moveSession(session, pendingDrop.destination, pendingDrop.source.section);
+              if (session) void moveSession(session, pendingDrop.destination);
             }}>确认移动</button>
           </footer>
         </dialog>

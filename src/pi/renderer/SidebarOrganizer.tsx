@@ -6,16 +6,13 @@ import {
   organize,
   projectName,
   loadOrganization,
-  sectionFor,
   type Organization,
   type OrganizationAction,
-  type Target,
 } from './sidebar-organization';
-import { finishProjectMove } from './session-drag';
 import './sidebar-organizer.css';
 
 const TEMP_PROJECT = '__forest-temporary__';
-const SAVE_ERROR = '本机存储写入失败，分区设置未保存';
+const SAVE_ERROR = '本机存储写入失败，项目设置未保存';
 
 type OrganizerData = {
   sessions: Session[];
@@ -24,20 +21,11 @@ type OrganizerData = {
   act?: (action: Action) => Promise<unknown>;
 };
 
-type FormMode =
-  | { kind: 'create'; target?: Target }
-  | { kind: 'rename'; id: string }
-  | { kind: 'editProject'; project: string };
 type Mode =
-  | { kind: 'move'; target: Target }
-  | FormMode
-  | { kind: 'remove'; id: string }
+  | { kind: 'editProject'; project: string }
   | { kind: 'projectMenu'; project: string; sessionId: string; anchor: HTMLElement }
-  | { kind: 'archiveProject'; project: string }
-  | { kind: 'sectionMenu'; id: string; anchor: HTMLElement };
+  | { kind: 'archiveProject'; project: string };
 
-const isForm = (mode: Mode): mode is FormMode =>
-  mode.kind === 'create' || mode.kind === 'rename' || mode.kind === 'editProject';
 const folderName = (project: string) =>
   project
     .replace(/[\\/]+$/, '')
@@ -179,13 +167,16 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
   const [archivedIds, setArchivedIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
+    // Old grouping preferences are inert. Merely viewing a project never
+    // rewrites them, even if their stored representation cannot be parsed.
+    if (state === boot.state) return;
     try {
       localStorage.setItem(organizationKey, JSON.stringify(state));
       setNotice((current) => (current === SAVE_ERROR ? undefined : current));
     } catch {
       setNotice(SAVE_ERROR);
     }
-  }, [state]);
+  }, [state, boot]);
 
   function close() {
     setName('');
@@ -212,15 +203,6 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     }
   }
 
-  function apply(action: OrganizationAction) {
-    close();
-    try {
-      setState(organize(state, action));
-    } catch (error) {
-      setNotice(errorMessage(error));
-    }
-  }
-
   function blockedProject(projectPath: string) {
     if (projectPath !== TEMP_PROJECT) return false;
     close();
@@ -228,22 +210,9 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     return true;
   }
 
-  function openMove(target: Target) {
-    if ('project' in target && blockedProject(target.project)) return;
-    open({ kind: 'move', target });
-  }
-
-  function create(target?: Target) {
-    open({ kind: 'create', target });
-  }
-
   function openEdit(projectPath: string) {
     if (blockedProject(projectPath)) return;
     open({ kind: 'editProject', project: projectPath }, projectName(state, projectPath));
-  }
-
-  function openRename(id: string) {
-    open({ kind: 'rename', id }, state.sections.find((item) => item.id === id)?.name ?? '');
   }
 
   function project(path: string, sessionId: string, anchor: HTMLElement) {
@@ -345,42 +314,8 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     );
   }
 
-  function section(id: string, anchor: HTMLElement) {
-    if (!state.sections.some((item) => item.id === id)) {
-      close();
-      setNotice('分区不存在或已被删除');
-      return;
-    }
-    open({ kind: 'sectionMenu', id, anchor });
-  }
-
   function submitForm() {
-    if (!mode || !isForm(mode)) return;
-    const trimmed = name.trim();
-    if (mode.kind !== 'editProject' && !trimmed) {
-      setFormError('分区名称不能为空');
-      return;
-    }
-    let action: OrganizationAction;
-    if (mode.kind === 'create') {
-      const id = 'section-' + crypto.randomUUID();
-      action = mode.target
-        ? { type: 'create', id, name: trimmed, target: mode.target }
-        : { type: 'create', id, name: trimmed };
-    } else if (mode.kind === 'rename') {
-      action = { type: 'rename', id: mode.id, name: trimmed };
-    } else {
-      action = { type: 'projectName', project: mode.project, name: trimmed };
-    }
-    if (change(action)) close();
-  }
-
-  function moveTo(sectionId?: string) {
-    if (!mode || mode.kind !== 'move') return;
-    const action: OrganizationAction = sectionId
-      ? { type: 'move', target: mode.target, id: sectionId }
-      : { type: 'move', target: mode.target };
-    if (change(action)) close();
+    if (mode?.kind === 'editProject' && change({ type: 'projectName', project: mode.project, name })) close();
   }
 
   function togglePin(projectPath: string) {
@@ -415,62 +350,11 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
   function renderMode(): ReactNode {
     if (!mode) return null;
 
-    if (mode.kind === 'move') {
-      const current = sectionFor(state, mode.target);
-      return (
-        <Modal key="move" label="移动到分区" onClose={close}>
-          <div className="pi-organizer-card">
-            <h2>移动到分区</h2>
-            {state.sections.length ? (
-              <ul className="pi-organizer-list">
-                {state.sections.map((item) => (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={current === item.id}
-                      className="pi-organizer-item"
-                      onClick={() => moveTo(item.id)}
-                    >
-                      <span className="pi-organizer-item-name">{item.name}</span>
-                      {current === item.id && <Check />}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="pi-organizer-hint">还没有分区</p>
-            )}
-            <ErrorLine error={formError} />
-            <Actions>
-              <button type="button" onClick={() => open({ kind: 'create', target: mode.target })}>
-                新建分区
-              </button>
-              {current && (
-                <button type="button" onClick={() => moveTo()}>
-                  移出分区
-                </button>
-              )}
-              <button type="button" onClick={close}>
-                取消
-              </button>
-            </Actions>
-          </div>
-        </Modal>
-      );
-    }
-
-    if (isForm(mode)) {
-      const section = mode.kind === 'rename' ? state.sections.find((item) => item.id === mode.id) : undefined;
-      const projectPath = mode.kind === 'editProject' ? mode.project : undefined;
-      const title = mode.kind === 'create' ? '新建分区' : mode.kind === 'rename' ? '重命名分区' : '编辑项目';
-      const field = projectPath ? '项目名称' : '分区名称';
-      const key =
-        mode.kind === 'rename'
-          ? 'rename-' + mode.id
-          : mode.kind === 'editProject'
-            ? 'edit-' + mode.project
-            : 'create';
+    if (mode.kind === 'editProject') {
+      const projectPath = mode.project;
+      const key = 'edit-' + projectPath;
+      const title = '编辑项目';
+      const field = '项目名称';
       return (
         <Modal key={key} label={title} onClose={close}>
           <form
@@ -482,10 +366,7 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
           >
             <h2>{title}</h2>
             <label className="pi-organizer-field">
-              <span>
-                {field}
-                {section ? '（' + section.name + '）' : ''}
-              </span>
+              <span>{field}</span>
               <input
                 autoFocus
                 aria-label={field}
@@ -508,37 +389,10 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
                 取消
               </button>
               <button type="submit" className="is-primary">
-                {mode.kind === 'create' ? '创建' : '保存'}
+                保存
               </button>
             </Actions>
           </form>
-        </Modal>
-      );
-    }
-
-    if (mode.kind === 'remove') {
-      const item = state.sections.find((entry) => entry.id === mode.id);
-      return (
-        <Modal key={'remove-' + mode.id} label="删除分区" onClose={close}>
-          <div className="pi-organizer-card">
-            <h2>删除分区</h2>
-            <p>确定删除分区「{item?.name ?? '该分区'}」吗？只会解除分组关联，不会删除对话和文件。</p>
-            <ErrorLine error={formError} />
-            <Actions>
-              <button type="button" onClick={close}>
-                取消
-              </button>
-              <button
-                type="button"
-                className="is-danger"
-                onClick={() => {
-                  if (change({ type: 'remove', id: mode.id })) close();
-                }}
-              >
-                删除
-              </button>
-            </Actions>
-          </div>
         </Modal>
       );
     }
@@ -561,7 +415,6 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
               <span className="pi-organizer-item-name">{pinned ? '取消置顶' : '置顶'}</span>
               {pinned && <Check />}
             </Item>
-            <Item onClick={() => openMove({ project: mode.project })}>移动到分区</Item>
             <Item onClick={() => openArchive(mode.project)}>归档对话</Item>
             <Item onClick={() => reveal(mode.sessionId)}>在文件夹中显示</Item>
             <Item onClick={() => void copyPath(mode.project)}>复制工作目录</Item>
@@ -655,27 +508,7 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
       );
     }
 
-    const item = state.sections.find((entry) => entry.id === mode.id);
-    return (
-      <Modal
-        key={'section-' + mode.id}
-        label="分区操作"
-        className="pi-organizer-menu"
-        anchor={mode.anchor}
-        onClose={close}
-        onKeyDown={menuKeys}
-      >
-        <div role="menu" aria-label="分区操作" className="pi-organizer-menu-list">
-          <div className="pi-organizer-menu-title">{item?.name ?? '分区'}</div>
-          <Item onClick={() => openRename(mode.id)}>重命名分区</Item>
-          <Item onClick={() => apply({ type: 'reorder', id: mode.id, direction: -1 })}>上移</Item>
-          <Item onClick={() => apply({ type: 'reorder', id: mode.id, direction: 1 })}>下移</Item>
-          <Item danger onClick={() => open({ kind: 'remove', id: mode.id })}>
-            删除分区
-          </Item>
-        </div>
-      </Modal>
-    );
+    return null;
   }
 
   const dialogs = (
@@ -692,11 +525,5 @@ export function useSidebarOrganizer(data: OrganizerData = { sessions: [] }) {
     </>
   );
 
-  function moveSession(session: string, id?: string) {
-    apply({ type: 'move', target: { session }, id });
-  }
-  function movedToProject(session: string, originalSection?: string) {
-    setState(latest => finishProjectMove(latest, session, originalSection));
-  }
-  return { state, move: openMove, moveSession, movedToProject, project, section, create, dialogs };
+  return { state, project, dialogs };
 }
