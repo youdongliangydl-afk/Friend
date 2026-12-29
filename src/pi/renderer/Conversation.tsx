@@ -40,6 +40,7 @@ import './stream-follow.css';
 import './work-reading.css';
 import './message-reading.css';
 import { messageSelection, useMessageSelection } from './use-message-selection';
+import { matchSnippet, replySources } from './code-receipts';
 import { UserText } from './UserText';
 import { focusReceipt } from './work-focus-model';
 import { WorkReview, type ReviewActions } from './WorkTools';
@@ -1100,6 +1101,7 @@ function SentMaterial({ material }: { material: NonNullable<Message['materials']
 }
 function ChatMessage({
   initialEstimate,
+  sourceReceipts,
   plainTextInput,
   reportSource,
   reference,
@@ -1121,6 +1123,7 @@ function ChatMessage({
 }: {
   message: Message;
   initialEstimate?: boolean;
+  sourceReceipts?: Message[];
   reactionMode?: 'assistant' | 'feedback';
   reactions?: string[];
   reference?: ReactNode;
@@ -1244,6 +1247,8 @@ function ChatMessage({
     onOpenUrl: openUrl,
     // Local links in a previous directory's answer must not resolve in the current workspace.
     onOpenFile: priorWorkspace ? undefined : (path: string) => openFile(path, message.id),
+    locateSnippet: priorWorkspace || personal || !sourceReceipts ? undefined
+      : (source: string) => matchSnippet(source, sourceReceipts),
     onOpenLine: priorWorkspace || personal ? undefined : (path: string, line: number) => {
       if (safeReadTargetPath(path)) openFile(path, message.id, line);
     },
@@ -1997,6 +2002,7 @@ export function Conversation({
   view,
   personalMainChat,
   readingMemory,
+  readingCache,
   onQuote,
   onFork,
   onRewind,
@@ -2031,6 +2037,7 @@ export function Conversation({
   view: View;
   personalMainChat?: boolean;
   readingMemory?: { current: ConversationReading | undefined };
+  readingCache?: Map<string, ConversationReading>;
   plainTextInput?: boolean;
   onQuote: (message: Message, text: string) => void;
   onFork?: (message: Message, side: boolean) => void;
@@ -2064,7 +2071,8 @@ export function Conversation({
   const lastJumpWasUp = useRef(false);
   const gesture = useRef(false);
   const hidden = useRef(false);
-  const positions = useRef(new Map<string, ConversationReading>());
+  const localReading = useRef(new Map<string, ConversationReading>());
+  const positions = readingCache ?? localReading.current;
   const [scrolledAway, setScrolledAway] = useState(false);
   const [previousReading, setPreviousReading] = useState<ConversationReading>();
   const [newContent, flagNew] = useState(false);
@@ -2136,6 +2144,7 @@ export function Conversation({
   const replies = useMemo(() => groups.flatMap(group =>
     group.kind === 'message' && group.message.role === 'assistant' ? [group.message] : []), [groups]);
   const cardLinks = useMemo(() => cardReplies(view.messages), [view.messages]);
+  const sources = useMemo(() => personalMainChat ? undefined : replySources(view.messages), [personalMainChat, view.messages]);
   const recovered = useMemo(() => recoveredWaitSteps(view), [view]);
   const traceUnderway =
     view.session.status !== 'starting' &&
@@ -2208,7 +2217,7 @@ export function Conversation({
     setLongAnswer(!!last && last.offsetHeight > outer.clientHeight * 0.9);
   }
   function position() {
-    return readingMemory ? readingMemory.current : positions.current.get(session.id);
+    return readingMemory ? readingMemory.current : positions.get(session.id);
   }
   const releasedTable = useRef<string | undefined>(undefined);
   function syncPosition(outer: HTMLDivElement, change: ReadingChange, saved = position()) {
@@ -2232,9 +2241,8 @@ export function Conversation({
     if (change !== 'layout' || saved?.top !== next.top) gesture.current = false;
     if (readingMemory) readingMemory.current = next;
     else {
-      const cache = positions.current;
-      if (cache.size >= 80 && !cache.has(session.id)) cache.delete(cache.keys().next().value!);
-      cache.set(session.id, next);
+      if (positions.size >= 80 && !positions.has(session.id)) positions.delete(positions.keys().next().value!);
+      positions.set(session.id, next);
     }
     if (next.latest || change === 'restore') flagNew(false);
     setUnread(unreadReplies(next, replies, !!view.delta));
@@ -2437,6 +2445,7 @@ export function Conversation({
                     {!personalMainChat && renderRelated?.(group.message)}
                     <ChatMessage
                       initialEstimate={cardLinks.estimates.has(group.message.id)}
+                      sourceReceipts={sources?.get(group.message.id)}
                       plainTextInput={personalMainChat || plainTextInput}
                       renderMention={renderMention}
                       allowSideFork={allowSideFork}

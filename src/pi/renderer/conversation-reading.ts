@@ -6,18 +6,26 @@ export type ConversationReading = {
   top: number;
   height: number;
   viewport: number;
-  anchor?: { id: string; offset: number };
+  anchor?: { id: string; offset: number; chapter?: { index: number; offset: number } };
   seen?: Reply;
 };
 
 export type ReadingChange = 'restore' | 'layout' | 'scroll' | 'navigate' | 'latest';
 
+function headings(node: HTMLElement) {
+  return Array.from(node.querySelectorAll?.<HTMLElement>('.pi-report-chapters > div > div > :is(h1,h2,h3,h4,h5,h6)') ?? []);
+}
+
 function captureAnchor(outer: HTMLElement) {
   const top = outer.getBoundingClientRect().top;
   for (const node of outer.querySelectorAll<HTMLElement>('[data-message-id]')) {
     const rect = node.getBoundingClientRect();
-    if (rect.top < top + outer.clientHeight && rect.bottom > top && rect.height && node.dataset.messageId)
-      return { id: node.dataset.messageId, offset: rect.top - top };
+    if (rect.top < top + outer.clientHeight && rect.bottom > top && rect.height && node.dataset.messageId) {
+      const chapters = headings(node);
+      const index = chapters.findLastIndex(h => h.getBoundingClientRect().top <= top + 36);
+      const chapter = index >= 0 ? { index, offset: chapters[index].getBoundingClientRect().top - top } : undefined;
+      return { id: node.dataset.messageId, offset: rect.top - top, ...(chapter && { chapter }) };
+    }
   }
 }
 
@@ -26,8 +34,12 @@ function restoreAnchor(outer: HTMLElement, saved: ConversationReading) {
   const node = anchor && outer.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(anchor.id) + '"]');
   // An unloaded row can reappear on the next render. Keep its identity even if the
   // browser temporarily clamps scrollTop against a shorter list.
-  if (node && node.getClientRects().length)
-    return outer.scrollTop + node.getBoundingClientRect().top - outer.getBoundingClientRect().top - anchor.offset;
+  if (node && node.getClientRects().length) {
+    const chapter = anchor.chapter && headings(node)[anchor.chapter.index];
+    const target = chapter ?? node;
+    const offset = chapter && anchor.chapter ? anchor.chapter.offset : anchor.offset;
+    return outer.scrollTop + target.getBoundingClientRect().top - outer.getBoundingClientRect().top - offset;
+  }
   return saved.top;
 }
 

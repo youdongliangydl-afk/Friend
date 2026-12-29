@@ -55,3 +55,21 @@ test('numbered code preserves highlighting, empty lines and literal newline type
   assert.ok(rows[2].some(t => t.className?.includes('tok-comment')));
   assert.equal(codeTokenLines([{ text: '\n'.repeat(2001) }]), undefined);
 });
+
+import { matchSnippet, replySources } from '../src/pi/renderer/code-receipts';
+import type { Message } from '../src/pi/shared';
+
+test('a unique applied snapshot supplies the range when the model omits a path, with no cross-turn guesses', () => {
+  const snippet = 'function example() {\n  return 42;\n}\n';
+  const receipt: Message = { role: 'tool', id: 'write', at: 1, text: '', file: 'src/a.ts', applied: true,
+    before: 'import fs;\n\n' + snippet.replace('42','21'), after: 'import fs;\r\n\r\n' + snippet };
+  const answer: Message = { role: 'assistant', id: 'first', at: 2, text: '```ts\n'+snippet+'```' };
+  const next: Message = { role: 'user', id: 'next', at: 3, text: '下一次对话' };
+  const sources = replySources([receipt, answer, next, { ...answer, id:'last' }]);
+  assert.deepEqual(matchSnippet(snippet,sources.get('first')!), {path:'src/a.ts',first:3,last:5,focus:4});
+  assert.equal(sources.get('last'),undefined);
+  assert.equal(replySources([{...receipt,priorWorkspace:true}, answer]).size,0);
+  assert.equal(replySources([{...receipt,running:true}, answer]).size,0);
+  assert.equal(matchSnippet(snippet,[receipt,{...receipt,file:'other.ts'}]),undefined);
+  assert.equal(matchSnippet(snippet,[{...receipt,after:snippet+snippet}]), undefined);
+});

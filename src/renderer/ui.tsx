@@ -1,6 +1,6 @@
 import { memo, useMemo, type ReactNode } from 'react';
 import { MarkdownReport } from './MarkdownReport';
-import { codeLocation, lineTarget, markdownProjectPath } from './markdown-location';
+import { codeLocation, lineTarget, markdownProjectPath, type CodeLocation } from './markdown-location';
 export { markdownProjectPath } from './markdown-location';
 import { explicitBrowserUrl } from '../browser-url';
 import { MarkdownTable } from './MarkdownTable';
@@ -12,6 +12,7 @@ type MarkdownLinks = {
   onOpenUrl?(url: string): void;
   onOpenFile?(path: string): void;
   onOpenLine?(path: string, line: number): void;
+  locateSnippet?(source: string): CodeLocation | undefined;
   renderText?(part: string): ReactNode;
 };
 
@@ -158,7 +159,9 @@ export const Markdown = memo(function Markdown({
     if (block.kind === 'code') {
       const previous = parts[index - 1];
       const location = chapterNavigation && block.closed
-        ? codeLocation(block.info, previous?.kind === 'markdown' ? previous.text : '') : undefined;
+        ? codeLocation(block.info, previous?.kind === 'markdown' ? previous.text : '') ??
+          (!block.info ? links.locateSnippet?.(block.source) : undefined)
+        : undefined;
       return (
         <MarkdownCodeBlock
           key={index}
