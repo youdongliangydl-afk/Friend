@@ -14,6 +14,7 @@ import './appearance.css';
 import { PaletteSettings } from './PaletteSettings';
 import { customDefaults, paletteFor } from './appearance-palettes';
 import './appearance-palettes.css';
+import './theme-shell.css';
 import { Wallpaper } from './Wallpaper';
 import { ConversationSample } from './ConversationSample';
 
@@ -55,7 +56,8 @@ export function applyAppearance(prefs: DesktopPreferences): void {
   root.dataset.appearanceAccent = custom?.accent ?? 'neutral';
   root.dataset.appearanceCustomAccent = String(Boolean(custom?.accentColor));
   root.style.setProperty('--appearance-size', `${prefs.fontSize}px`);
-  root.style.setProperty('--appearance-message-size', `${prefs.fontSize + 1}px`);
+  root.style.setProperty('--appearance-message-size', `${prefs.messageSize}px`);
+  root.style.setProperty('--appearance-message-leading', String(prefs.messageLeading));
   root.style.setProperty('--appearance-code-size', `${prefs.codeSize}px`);
   root.style.setProperty('--appearance-ui-weight', String(prefs.uiWeight));
   root.style.setProperty('--appearance-code-weight', String(prefs.codeWeight));

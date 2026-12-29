@@ -3,6 +3,8 @@ import { composerKeys, enterChords, validComposerKeys, type ComposerKeys } from 
 import { normalizeModelProxy } from './model-proxy-url';
 
 // Only the supplied values are persisted. Old profiles inherit future compatible defaults.
+export const messageSizes = [16, 14, 15, 17, 18, 19, 20] as const;
+export const messageLeadings = [1.7, 1.4, 1.5, 1.6, 1.8, 1.9, 2] as const;
 const choices = {
   displayMode: ['development', 'daily'],
   startupView: ['last', 'assistant', 'new'],
@@ -16,9 +18,11 @@ const choices = {
   showAssistantTasks: [false, true],
   menuBar: [false, true],
   keepAwake: [false, true],
-  theme: ['system', 'light', 'dark'],
-  lightPalette: ['neutral', 'sand', 'jade', 'blue', 'custom'],
-  darkPalette: ['neutral', 'sand', 'jade', 'blue', 'custom'],
+  theme: ['light', 'system', 'dark'],
+  lightPalette: ['air', 'pine', 'iris', 'neutral', 'sand', 'jade', 'blue', 'custom'],
+  darkPalette: ['night', 'neutral', 'sand', 'jade', 'blue', 'custom'],
+  messageSize: messageSizes,
+  messageLeading: messageLeadings,
   fontSize: [14, 13, 15, 16],
   bodyFont: ['system', 'native', 'avenir', 'charter', 'serif', 'sans'],
   codeSize: [13, 12, 14, 15, 16],
@@ -101,6 +105,8 @@ const appearanceKeys = [
   'darkPalette',
   'lightColors',
   'darkColors',
+  'messageSize',
+  'messageLeading',
   'fontSize',
   'bodyFont',
   'codeFont',
@@ -270,6 +276,9 @@ export function desktopPrefs(settings?: { desktop?: Partial<DesktopPreferences> 
     desktop.lightPalette ??= 'custom';
     desktop.darkPalette ??= 'custom';
   }
+  // Previous versions omitted theme for the default system setting, including
+  // when an owner explicitly saved one or both per-period palettes.
+  if (!desktop.theme && (desktop.lightPalette || desktop.darkPalette)) desktop.theme = 'system';
   return {
     ...desktopDefaults,
     ...desktop,

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 400">
+  <defs>
+    <g id="branch">
+      <path d="M0 0q-7-65 4-87q-3 40 0 87z"/>
+      <path d="M0-53Q45-112 87-116Q68-91 0-53M0-44Q-21-94-86-113Q-65-83 0-44m-3-4q53-14 119 9Q77-63-3-48"/>
+    </g>
+  </defs>
+  <g transform="translate(235 450) rotate(-32)" fill="#407660" opacity=".14">
+    <use href="#branch" transform="rotate(-25)"/>
+    <use href="#branch" transform="translate(0 -52) rotate(-16)"/>
+    <use href="#branch" transform="translate(0 -104) rotate(-7)"/>
+    <use href="#branch" transform="translate(0 -156) rotate(2)"/>
+    <use href="#branch" transform="translate(0 -208) rotate(11)"/>
+    <use href="#branch" transform="translate(0 -260) rotate(20)"/>
+    <use href="#branch" transform="translate(0 -312) rotate(29)"/>
+  </g>
+</svg>

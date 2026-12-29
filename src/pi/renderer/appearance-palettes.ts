@@ -1,8 +1,19 @@
 import { customColors, luminance, readableInk, type DesktopPreferences } from '../preferences';
 
-export type PaletteName = DesktopPreferences['lightPalette'];
+export type PaletteName = DesktopPreferences['lightPalette' | 'darkPalette'];
+export const featured = ['air', 'pine', 'iris', 'night'] as const;
+export type FeaturedTheme = (typeof featured)[number];
+export function themePatch(name: FeaturedTheme) {
+  return name === 'night'
+    ? { theme: 'dark', darkPalette: name } as const
+    : { theme: 'light', lightPalette: name } as const;
+}
 export const presets = ['neutral', 'sand', 'jade', 'blue'] as const;
 export const paletteLabels: Record<PaletteName, [string, string]> = {
+  air: ['轻透蓝', '轻透蓝'],
+  pine: ['松间', '松间'],
+  iris: ['鸢尾', '鸢尾'],
+  night: ['夜航', '夜航'],
   neutral: ['纸白', '石墨'],
   sand: ['燕麦', '暖灰'],
   jade: ['薄荷', '松绿'],
@@ -15,6 +26,31 @@ interface Colors {
   line: string; edge: string; ink: string; secondary: string; muted: string;
   brand: string; accent: string; hover: string; action: string; bubble: string;
 }
+
+// Slightly deepen small text and blue button backgrounds to keep a 4.5:1
+// contrast at the default setting, including on the tinted selection surface.
+const themes: Record<FeaturedTheme, Colors> = {
+  air: {
+    paper: '#ffffff', sidebar: '#eaf3ff', panel: '#f9fcff', card: '#ffffff', surface: '#f4f8fd', fill: '#edf4fc',
+    line: '#dfe8f3', edge: '#cddceb', ink: '#192c46', secondary: '#425873', muted: '#586e8a',
+    brand: '#1c61c2', accent: '#eaf3ff', hover: '#dfedff', action: '#2e70ea', bubble: '#eaf3ff',
+  },
+  pine: {
+    paper: '#fcfbf5', sidebar: '#f0f5e9', panel: '#f6f8ed', card: '#fffefa', surface: '#f1f4eb', fill: '#edf1e6',
+    line: '#dfe5da', edge: '#cfdac9', ink: '#253c32', secondary: '#456155', muted: '#566d61',
+    brand: '#466d50', accent: '#e6efe5', hover: '#d7e8d7', action: '#557f5f', bubble: '#e6efe5',
+  },
+  iris: {
+    paper: '#fdfdff', sidebar: '#f0f1ff', panel: '#f8faff', card: '#ffffff', surface: '#f2f3fc', fill: '#ebeefa',
+    line: '#e3e5fa', edge: '#d4d7ef', ink: '#272c52', secondary: '#4c537c', muted: '#60678a',
+    brand: '#525abd', accent: '#edefff', hover: '#e1e3ff', action: '#6668de', bubble: '#edefff',
+  },
+  night: {
+    paper: '#101d30', sidebar: '#0b192e', panel: '#132640', card: '#182941', surface: '#1d314c', fill: '#233955',
+    line: '#2d425d', edge: '#405a78', ink: '#e4edf8', secondary: '#becfe1', muted: '#93a8c4',
+    brand: '#f5cd8c', accent: '#203854', hover: '#284162', action: '#f3c47c', bubble: '#203854',
+  },
+};
 
 const styles: Record<(typeof presets)[number], [Colors, Colors]> = {
   neutral: [{
@@ -94,8 +130,14 @@ function fromCustom(prefs: DesktopPreferences, dark: boolean): Colors {
     accent: blend(paper, action, .11), hover: blend(paper, action, .18), bubble: blend(paper, action, .12) };
 }
 
+function isFeatured(name: PaletteName): name is FeaturedTheme {
+  return Object.hasOwn(themes, name);
+}
+
 export function paletteFor(prefs: DesktopPreferences, dark: boolean, name: PaletteName = dark ? prefs.darkPalette : prefs.lightPalette) {
-  const colors = name === 'custom' ? fromCustom(prefs, dark) : styles[name][dark ? 1 : 0];
+  const modern = isFeatured(name);
+  const colors = name === 'custom' ? fromCustom(prefs, dark) : modern
+    ? themes[name] : styles[name][dark ? 1 : 0];
   const night = luminance(colors.paper) < .18;
   const { ink, paper } = colors;
   const adjusted = prefs.contrast !== 50;
@@ -104,9 +146,10 @@ export function paletteFor(prefs: DesktopPreferences, dark: boolean, name: Palet
     // Scale only secondary contrast. Keep primary text and action contrast stable.
     line: adjusted ? blend(paper, ink, .04 + prefs.contrast * .0025) : colors.line,
     muted: adjusted ? blend(paper, ink, .46 + prefs.contrast * .0048) : colors.muted,
-    onAction: on(colors.action), onBubble: name === 'blue' ? '#ffffff' : ink,
+    onAction: name === 'night' ? '#142236' : on(colors.action), onBubble: name === 'blue' ? '#ffffff' : ink,
     warning: night ? '#ffd08b' : '#864b07', amber: night ? '#3c3020' : '#fff2d7',
-    danger: night ? '#ff999c' : '#a72b36', success: night ? '#88d9b0' : '#106246',
+    danger: modern ? (night ? '#ffa397' : '#c34f45') : night ? '#ff999c' : '#a72b36',
+    success: modern ? (night ? '#64d8bc' : '#208365') : night ? '#88d9b0' : '#106246',
     info: night ? '#a9c7ff' : '#285397',
   };
 }
