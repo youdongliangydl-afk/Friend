@@ -9,6 +9,7 @@ import { freefallRevision } from '../src/pi/freefall';
 const ownerId = 'isolated-owner';
 const target = { pid: 351, window: 'original' };
 const digit = { ...target, action: 'click', x: 20, y: 30 };
+const secondApp = { name:'文本编辑', bundleId:'com.apple.TextEdit', pid:352, window:'other', title:'second-title' };
 const observe = { bundleId: 'com.apple.calculator' };
 const sentence = '在计算器中点击数字7。';
 const form = '在费用面板里把金额填为「6942 元」，备注填为「物料费 · 四组平摊」，先别提交。';
@@ -39,7 +40,8 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
       return { freefall: { revision:freefallRevision, native:true, ready:true },
         accessibility:true, inputPosting:state.control, inputMonitoring:true, screenCapture:state.screen };
     }
-    if (action === 'apps') return { apps: [{ ...app, running:true, pid:target.pid }] };
+    if (action === 'apps') return { apps: [{ ...app, running:true, pid:target.pid }, { ...secondApp, running:true }] };
+    if (action === 'freefallTarget' && args.bundleId === secondApp.bundleId) return secondApp;
     if (action === 'focus') return { ...app, pid:target.pid };
     projected.push([action, args.allowSensitive === true]);
     if (state.protected || (state.sensitive && !args.allowSensitive))
@@ -50,7 +52,8 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
       return { ...current, foregroundIdentity:true, elements:isForm ?
         ['金额','备注'].map((label,i) => ({ id:'field-'+i, x:20, y:30+i*40, role:'AXTextField', label,
           value:state.fields[i], canPress:true, editable:true, focused:state.field === 'field-'+i })) :
-        [{ id:'display', value:state.display }, { id:'key', label:'7', x:20,y:30,canPress:true }] };
+        [{ id:'display', value:state.display }, { id:'key', label:'7', x:20,y:30,canPress:true },
+          {id:'second', label:'8', x:50,y:30,canPress:true }] };
     }
     if (action === 'watchInput') {
       ready?.();
@@ -76,8 +79,9 @@ async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = senten
         assert.equal(args.control,state.field);
         state.fields[Number(state.field.at(-1))] += String(args.text);
       } else {
-        assert.equal(args.control,'key');
-        if (!state.wrong) state.display = '7';
+        const number = args.control === 'second' ? '8' : '7';
+        assert.equal(args.control,args.x === 50 ? 'second' : 'key');
+        if (!state.wrong) state.display = state.display === '0' ? number : state.display + number;
       }
       return { ok:true,route:'freefall',dryRun:false,freefall:freefallRevision,events:3 };
     }
@@ -239,3 +243,55 @@ for (const stop of ['finish','revoke','takeover','changed','wrong-focus'] as con
     assert.equal(f.state.captures,0);
   });
 }
+
+for (const allowSensitive of [false,true]) {
+  test('A classification change during an approved sequence preserves only permitted steps '+allowSensitive,async t => {
+    const f = await fixture(t,{allowSensitive},'在计算器中点击数字7，再点击数字8。');
+    f.state.sensitive = false;
+    const token = await f.begin();
+    await f.run('mac_input',digit);
+    await f.inspect();
+    assert.deepEqual(f.verified,[7]);
+    f.state.sensitive = true;
+    const second = f.run('mac_input',{...digit,x:50});
+    void second.catch(() => {});
+    await new Promise(resolve => setImmediate(resolve));
+    if (allowSensitive) {
+      await second;
+      await f.inspect();
+      assert.equal(f.mac.freefall.view(ownerId)?.token,token);
+      assert.deepEqual(f.verified,[7,78]);
+      assert.equal(f.state.posts,2);
+      assert.equal(f.state.muted,0);
+    } else {
+      const privacy = f.mac.activity(ownerId);
+      assert.equal(privacy?.phase,'private');
+      assert.equal(f.state.muted,1);
+      await f.mac.settings({ownerId,action:'freefallStop',token:privacy?.token});
+      await assert.rejects(second);
+      assert.equal(f.state.posts,1);
+      assert.equal(f.state.display,'7');
+    }
+  });
+}
+
+test('An explicit second application requires its own approval after a verified result',async t => {
+  const f = await fixture(t,{allowSensitive:true},'在计算器中点击数字7，再在文本编辑中输入记录。');
+  const original = await f.begin();
+  await f.run('mac_input',digit);
+  assert.deepEqual((await f.run('mac_apps',{query:'文本编辑'})).apps,
+    [{name:secondApp.name,bundleId:secondApp.bundleId}]);
+  await f.inspect();
+  assert.deepEqual(f.verified,[7]);
+  const second = f.run('mac_inspect',{bundleId:secondApp.bundleId});
+  void second.catch(() => {});
+  await new Promise(resolve => setImmediate(resolve));
+  const grant = f.mac.freefall.view(ownerId);
+  assert.equal(grant?.phase,'confirm');
+  assert.equal(grant?.title,secondApp.title);
+  assert.notEqual(grant?.token,original);
+  await assert.rejects(f.mac.settings({ownerId,action:'freefallAllow',token:original}));
+  await f.mac.settings({ownerId,action:'freefallStop',token:grant?.token});
+  await assert.rejects(second);
+  assert.equal(f.state.posts,1);
+});
