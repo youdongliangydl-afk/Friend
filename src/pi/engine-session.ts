@@ -129,7 +129,9 @@ async function resources(
   projectInstructions: boolean,
 ): Promise<ProjectResources> {
   let loaded = await loadInlineExtensions(factories, cwd);
-  let instructions = projectInstructions ? loadProjectInstructions(cwd) : { files: [] };
+  const readInstructions = () => projectInstructions ? loadProjectInstructions(cwd) : { files: [] };
+  let instructions = readInstructions();
+  const refreshInstructions = () => { instructions = readInstructions(); };
   return {
     getExtensions: () => loaded,
     getSkills: () => ({ skills: [], diagnostics: [] }),
@@ -144,12 +146,10 @@ async function resources(
         : [],
     getAppendSystemPromptSources: () => [],
     extendResources() {},
-    refreshInstructions() {
-      instructions = projectInstructions ? loadProjectInstructions(cwd) : { files: [] };
-    },
+    refreshInstructions,
     async reload() {
       loaded = await loadInlineExtensions(factories, cwd);
-      this.refreshInstructions();
+      refreshInstructions();
     },
   };
 }
