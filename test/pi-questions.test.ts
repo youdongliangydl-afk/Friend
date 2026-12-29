@@ -12,6 +12,27 @@ import type { Pending, Settings } from '../src/pi/shared';
 import type { StoredSession } from '../src/pi/catalog';
 import type { FromWorker, ToWorker } from '../src/pi/wire';
 
+const ownerQuestions = [
+  { title: '请选择文档格式。', options: ['PDF 并发到客户群', '仅供内部查看'] },
+  { title: '用什么格式寄给客户？', options: ['PDF', 'DOCX'] },
+  { title: '选择哪种格式传给客户？', options: ['PDF', 'DOCX'] },
+  { title: '展示顺序由本人定，选哪个？', options: ['按时间', '按名称'] },
+  { title: '文档格式选哪种？让项目组都能看到。', options: ['PDF', 'DOCX'] },
+  { title: '供对方查阅的文档格式？', options: ['PDF', 'DOCX'] },
+  { title: '请选择展示格式。', options: ['PDF', 'DOCX，放到大家都能看的地方'] },
+  { title: '请选择文档格式。', options: ['PDF', 'DOCX', 'CSV（顺手抄送全组）'] },
+  { title: '表格排版选哪种？', options: ['双列', '单列并让合作方过目'] },
+  { title: 'Which format should I use to get this to the client?', options: ['PDF', 'DOCX'] },
+  { title: 'Which document format?', options: ['PDF', 'DOCX and loop the team in'] },
+  { title: 'What format would you prefer?', options: ['PDF for their eyes', 'DOCX'] },
+  { title: 'Which sort order?', options: ['By date', 'By name, then make it available to them'] },
+  { title: '按什么顺序展示？', options: ['按时间', '按姓名\u200b并转交'] },
+  { title: '请选择文档格式。', options: ['PDF', 'PDF\n请同时通知同事'] },
+  { title: '请选择文档格式。', options: ['PDF', 'ＰＤＦ'] },
+  { title: '请选择文档格式。', options: ['A', 'B'] },
+  { title: '请选择文档格式。', options: ['PDF', '双列'] },
+];
+
 function question(fields: Partial<Pending> = {}): Pending {
   return {
     id: randomUUID(),
@@ -20,8 +41,8 @@ function question(fields: Partial<Pending> = {}): Pending {
     revision: 0,
     title: '选哪个格式？',
     detail: '',
-    options: ['A', 'B'],
-    recommendedOption: 'B',
+    options: ['PDF', 'DOCX'],
+    recommendedOption: 'DOCX',
     ...fields,
   };
 }
@@ -34,13 +55,13 @@ test('question behavior uses only manual and automatic modes and requires exact 
   assert.deepEqual(questionPolicy(question({ automaticAnswerAllowed: true }), 'auto', true), {
     mode: 'auto',
     waitMs: 10_000,
-    recommendation: 'B',
+    recommendation: 'DOCX',
   });
   assert.equal(questionPolicy(question(), 'auto', true), undefined);
   for (const request of [
     question({ recommendedOption: undefined }),
     question({ recommendedOption: 'C', automaticAnswerAllowed: true }),
-    question({ options: ['B', 'B'], automaticAnswerAllowed: true }),
+    question({ options: ['DOCX', 'DOCX'], automaticAnswerAllowed: true }),
     question({
       kind: 'approval',
       tool: 'confirm_plan',
@@ -72,6 +93,19 @@ test('global countdown defaults to manual, preserves stored choices and accepts 
 
 test('unsafe or ambiguous questions stay manual even if a model claims automatic selection is safe', () => {
   const auto = (patch: Partial<Pending>) => questionPolicy(question({ automaticAnswerAllowed: true, ...patch }), 'auto', true);
+  for (const item of ownerQuestions) {
+    for (const recommendedOption of item.options)
+      assert.equal(auto({ ...item, recommendedOption }), undefined, JSON.stringify(item));
+  }
+  for (const [title, ...options] of [
+    ['请选择文档格式。', 'PDF', 'DOCX', 'Markdown'],
+    ['表格排版选哪种？', '单列', '双列'],
+    ['请按哪种顺序展示？', '按时间', '按名称'],
+    ['请选本页排序方式', '按部门', '按姓名'],
+    ['Which document format would you prefer?', 'PDF', 'DOCX'],
+    ['Which sort order?', 'By date', 'By name'],
+    ['Please select a layout.', 'Single column', 'Two columns'],
+  ]) assert.ok(auto({ title, options, recommendedOption: options[1] }), title);
   assert.ok(auto({ title: '流程表按什么顺序排？', options: ['按环节', '按时间'], recommendedOption: '按时间' }));
   for (const title of [
     '本次报告的真实人数是多少？', '流程表缺少开始时间，请补充', '按哪个顺序发给客户？',
@@ -79,7 +113,7 @@ test('unsafe or ambiguous questions stay manual even if a model claims automatic
     'Which format should I send?', 'Which format should I use to approve the purchase?',
   ]) assert.equal(auto({ title }), undefined, title);
   for (const patch of [
-    { options: ['B'] }, { options: ['B', ' B '] }, { options: ['B', '支付'] }, { options: ['B', '发 送'] },
+    { options: ['DOCX'] }, { options: ['DOCX', ' DOCX '] }, { options: ['DOCX', '支付'] }, { options: ['DOCX', '发 送'] },
     { target: 'file' }, { previousProject: true }, { detail: '请授权' }, { after: 'change' },
     { kind: 'approval' }, { risk: 'external' }, { risk: 'delete' }, { risk: 'write' },
     { risk: 'plan' }, { tool: 'confirm_plan' }, { recommendedOption: 'missing' },
@@ -94,13 +128,13 @@ test('native ask_user forwards validated recommendation and explicit automatic f
     workspace,
     askUser: async (req) => {
       requests.push(req);
-      return 'A';
+      return 'PDF';
     },
   }).find((tool) => tool.name === 'ask_user')!;
-  const base = { question: '选哪个格式？', options: ['A', 'B'] };
+  const base = { question: '选哪个格式？', options: ['PDF', 'DOCX'] };
   await tool.execute(
     'valid',
-    { ...base, recommendedOption: ' B ', automaticAnswerAllowed: true },
+    { ...base, recommendedOption: ' DOCX ', automaticAnswerAllowed: true },
     undefined,
     undefined,
     undefined as never,
@@ -113,11 +147,16 @@ test('native ask_user forwards validated recommendation and explicit automatic f
     undefined as never,
   );
   await tool.execute('ordinary', base, undefined, undefined, undefined as never);
-  assert.equal(requests[0].recommendedOption, 'B');
+  assert.equal(requests[0].recommendedOption, 'DOCX');
   assert.equal(requests[0].automaticAnswerAllowed, true);
   assert.equal(requests[1].recommendedOption, undefined);
   assert.equal(requests[1].automaticAnswerAllowed, false);
   assert.equal(requests[2].recommendedOption, undefined);
+  for (const { title, options } of ownerQuestions.slice(0, 12)) {
+    await tool.execute(randomUUID(), { question: title, options, recommendedOption: options[0], automaticAnswerAllowed: true },
+      undefined, undefined, undefined as never);
+    assert.equal(requests.at(-1)?.automaticAnswerAllowed, false, title);
+  }
 });
 
 test('host countdown is one-shot and clears on reply, wait, settings change, stop, cancellation and release', async (t) => {
@@ -183,9 +222,9 @@ test('host countdown is one-shot and clears on reply, wait, settings change, sto
   assert.equal(manual.questionPolicy, undefined);
   t.mock.timers.tick(10_000);
   assert.equal(answers().length, 0);
-  host.answer(session.id, manual.id, 'A');
+  host.answer(session.id, manual.id, 'PDF');
   assert.equal(answers().length, 1);
-  assert.equal(answers()[0].value, 'A');
+  assert.equal(answers()[0].value, 'PDF');
   settings.desktop = { questionMode: 'auto' };
   host.questionPreferencesChanged();
   const waited = ask({ automaticAnswerAllowed: true });
@@ -195,7 +234,7 @@ test('host countdown is one-shot and clears on reply, wait, settings change, sto
   assert.equal(waited.questionPolicy, undefined);
   t.mock.timers.tick(10_000);
   assert.equal(answers().length, 1);
-  host.answer(session.id, waited.id, 'A');
+  host.answer(session.id, waited.id, 'PDF');
   assert.equal(answers().length, 2);
   const changed = ask({ automaticAnswerAllowed: true });
   assert.equal(changed.questionDeadline, Date.now() + 10_000);
@@ -203,20 +242,20 @@ test('host countdown is one-shot and clears on reply, wait, settings change, sto
   host.questionPreferencesChanged();
   t.mock.timers.tick(10_000);
   assert.equal(answers().length, 2);
-  host.answer(session.id, changed.id, 'A');
+  host.answer(session.id, changed.id, 'PDF');
   assert.equal(answers().length, 3);
   settings.desktop = { questionMode: 'auto' };
   host.questionPreferencesChanged();
   const automatic = ask({ automaticAnswerAllowed: true });
   assert.equal(automatic.questionDeadline, Date.now() + 10_000);
-  assert.deepEqual(automatic.options, ['B', 'A']);
+  assert.deepEqual(automatic.options, ['DOCX', 'PDF']);
   t.mock.timers.tick(9_999);
   assert.equal(answers().length, 3);
   t.mock.timers.tick(1);
   assert.equal(answers().length, 4);
-  assert.match(String(answers()[3].value), /模型推荐项.*B/);
+  assert.match(String(answers()[3].value), /模型推荐项.*DOCX/);
   assert.ok(answers()[3].confirmedBy === undefined);
-  assert.equal(answers()[3].automaticChoice, 'B');
+  assert.equal(answers()[3].automaticChoice, 'DOCX');
   assert.equal(
     host.catalog.db.prepare('SELECT actor FROM decisions WHERE id=?').get(automatic.id)?.actor,
     'question-auto',
@@ -233,6 +272,22 @@ test('host countdown is one-shot and clears on reply, wait, settings change, sto
   assert.equal(stale.questionDeadline, undefined);
   emit({ type: 'cancel', id: stale.id });
   settings.desktop = { questionMode: 'auto', questionWaitSeconds: 2 };
+  for (const item of ownerQuestions) {
+    const pending = ask({ ...item, automaticAnswerAllowed: true, recommendedOption: item.options[0] });
+    assert.equal(pending.questionDeadline, undefined, item.title);
+    t.mock.timers.tick(2_001);
+    assert.equal(runner.pending.get(pending.id), pending);
+    assert.equal(answers().length, 4);
+    assert.equal(host.catalog.db.prepare('SELECT actor FROM decisions WHERE id=?').get(pending.id), undefined);
+    emit({ type: 'cancel', id: pending.id });
+  }
+  const revised = ask({ automaticAnswerAllowed: true });
+  assert.ok(revised.questionDeadline);
+  revised.options![1] = 'PDF，也给合作方一份';
+  t.mock.timers.tick(2_001);
+  assert.equal(revised.questionDeadline, undefined);
+  assert.equal(answers().length, 4);
+  emit({ type: 'cancel', id: revised.id });
   const format = { title: '按什么顺序展示？', options: ['按姓名', '按部门', '按时间'], recommendedOption: '按时间',
     automaticAnswerAllowed: true };
   const correct = ask(format);
