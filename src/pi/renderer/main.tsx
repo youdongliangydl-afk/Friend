@@ -3315,6 +3315,7 @@ function App() {
             setError('未能定位这份汇报，请返回原事项检查历史版本。');
           }}
           onQuote={(message, text) => quote(current, message, text)}
+          onModelSettings={() => openSettings('model')}
           onEdit={
             ordinary && !selected?.isChild && !current.session.archived
               ? async (message, text) => {
