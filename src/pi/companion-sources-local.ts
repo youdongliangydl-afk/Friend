@@ -37,7 +37,7 @@ export function sourceDirectoryIdentity(entry: BigIntStats): string {
 
 type FileCandidate = { path: string; relativePath: string; extension: string; stat: BigIntStats; limit: number };
 
-function scanDirectory(root: string, dataRoot: string, rootDevice: bigint, check: CheckSource): FileCandidate[] {
+function scanDirectory(root: string, dataRoot: string, rootDevice: bigint, check: CheckSource, work: boolean): FileCandidate[] {
   const queue = [root];
   const found: FileCandidate[] = [];
   let remaining = maxEntries;
@@ -65,6 +65,7 @@ function scanDirectory(root: string, dataRoot: string, rootDevice: bigint, check
         }
         if (!item.isFile()) continue;
         const extension = extname(item.name).toLowerCase();
+        if (work && ['.log', '.json', '.yaml', '.yml'].includes(extension)) continue;
         const limit = textFile.has(extension) ? 256 * 1024
           : officeFile.has(extension) || extension === '.pdf' ? 4 * 1024 * 1024 : 0;
         if (!limit) continue;
@@ -98,8 +99,16 @@ async function fileText(candidate: FileCandidate, bytes: Buffer): Promise<string
   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 }
 
+// File identity belongs to the local one-turn preview, never to a persisted sample or the renderer.
+const fileChecks = new WeakMap<SourceSample, () => boolean>();
+
+export function fileCurrent(sample: SourceSample) {
+  return fileChecks.get(sample);
+}
+
 export async function readCompanionFiles(
   root: string, dataRoot: string, identity: BigIntStats, check: CheckSource, signal: AbortSignal,
+  kind: 'files' | 'work' = 'files',
 ): Promise<SourceSample[]> {
   const current = () => {
     check();
@@ -107,7 +116,7 @@ export async function readCompanionFiles(
       throw Error('获准目录已被替换，请重新选择。');
   };
   current();
-  const candidates = scanDirectory(root, dataRoot, identity.dev, current);
+  const candidates = scanDirectory(root, dataRoot, identity.dev, current, kind === 'work');
   const workspace = new WorkspaceFiles(root, { canonicalRoot: true });
   const samples: SourceSample[] = [];
   let skipped = 0;
@@ -133,11 +142,20 @@ export async function readCompanionFiles(
     }
     current();
     if (!text) continue;
-    samples.push({
-      kind: 'files', key: sourceDigest('files', root, candidate.relativePath),
+    const sample: SourceSample = {
+      kind, key: sourceDigest(kind === 'work' ? 'work-file' : 'files', root, candidate.relativePath),
+      ...(kind === 'work' && { scene: 'work' }),
       title: sourceText(candidate.relativePath, 180) || '本地文件', text, at: Number(candidate.stat.mtimeMs),
       categories: ['apps', 'chat'],
+    };
+    fileChecks.set(sample, () => {
+      try {
+        return realpathSync.native(candidate.path) === candidate.path && sameFile(candidate.path, candidate.stat);
+      } catch {
+        return false;
+      }
     });
+    samples.push(sample);
     if (samples.length === maxSamples) break;
   }
   current();

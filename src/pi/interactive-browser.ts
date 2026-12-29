@@ -718,7 +718,13 @@ export function createInteractivePiBrowser(_settings?: BrowserSettingsStore) {
   function dispose() {
     for (const id of [...entries.keys()]) close(id);
   }
-  return { open, snapshot, readCompanionPage, clickLink, find, form, target, close, clearData, dispose };
+  function companionPageCurrent(id: string, url: string) {
+    const entry = entries.get(id);
+    if (!entry || entry.window.isDestroyed()) return false;
+    const contents = entry.window.webContents;
+    return !contents.isDestroyed() && !contents.isLoading() && contents.getURL() === url;
+  }
+  return { open, snapshot, companionPageCurrent, readCompanionPage, clickLink, find, form, target, close, clearData, dispose };
 }
 
 /** Host must gate each operation using the session permission policy before dispatch. */
