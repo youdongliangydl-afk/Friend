@@ -1018,6 +1018,8 @@ async function act(
       if (a.id === coordinator.manager.id && ('profileId' in a.patch || 'permission' in a.patch || a.patch.archived))
         coordinator.manager.mac.freefall.end();
       await host.update(a.id, a.patch);
+      // Personal keeps the current model and its data grants in a separate, subscribed view.
+      if (a.id === coordinator.manager.id && a.patch.profileId !== undefined) companionChanged();
       if (a.patch.archived || 'permission' in a.patch || 'workMode' in a.patch) invalidateProjectFollowup();
       if (a.patch.archived || 'profileId' in a.patch) host.curation?.forget(a.id);
       if (a.patch.archived) {
