@@ -17,13 +17,15 @@ import {
 import {
   dataKinds, type CompanionDataPreview, type DataCommand, type DataKind, type Goal, type PortableMatter,
 } from './companion-contract';
+import type { CompanionPolicy } from './companion-policy';
+import { readableCopy, type PersonalProfile } from './companion-readable';
 import type { CompanionGoals } from './companion-goals';
 import type { Preparations } from './companion-preparations';
 import type { PiHost } from './host';
 import type { ForbiddenTopicRule, TextNote } from './text-memory-types';
 
 export interface CompanionDataFiles {
-  save(kind: 'export'|'backup'): Promise<string | undefined>;
+  save(kind: 'export'|'backup'|'readable'): Promise<string | undefined>;
   open(): Promise<string | undefined>;
 }
 interface LegacyMatters {
@@ -34,6 +36,7 @@ interface LegacyMatters {
 }
 export interface CompanionDataOptions {
   files?: CompanionDataFiles;
+  policy?: Pick<CompanionPolicy,'revision'|'get'|'update'>;
   goals: Pick<CompanionGoals, 'list'|'get'|'hasClaim'|'remove'|'restore'>;
   preparations: Pick<Preparations, 'exportData'|'dataSessions'|'purgeData'|'cleanup'>;
   legacy?: LegacyMatters;
@@ -44,7 +47,7 @@ export interface CompanionDataOptions {
   cleanupPreparation?(owner: string, sessionId: string, matterId: string): boolean | Promise<boolean>;
   now?: () => number;
 }
-type Scope = DataRange & { kinds: DataKind[] };
+type Scope = DataRange & { kinds: DataKind[]; includeProfile?: true };
 type Counts = Record<DataKind, number>;
 type Tombstone = {kind: DataKind; hash: string};
 type Cutoff = {kind: DataKind; at: number};
@@ -53,6 +56,7 @@ interface PortableData {
   version: 1;
   created: number;
   memories: TextNote[];
+  profile?: PersonalProfile;
   conversation: PortableMessage[];
   matters: PortableMatter[];
   goals: Goal[];
@@ -76,10 +80,12 @@ const entireRange = (range: DataRange) => range.since === undefined && range.unt
 const nativeFiles: CompanionDataFiles = {
   async save(kind) {
     const { BrowserWindow, dialog } = await import('electron');
+    const readable = kind === 'readable';
     const options = {
-      title: kind === 'backup' ? '创建 Friend 助理备份' : '导出 Friend 助理数据',
-      defaultPath: (kind === 'backup' ? 'Friend 助理备份 ' : 'Friend 助理数据 ') + new Date().toISOString().slice(0, 10) + '.json',
-      filters: [{name: 'Friend JSON 文件', extensions: ['json']}],
+      title: readable ? '导出可阅读副本' : kind === 'backup' ? '创建 Friend 助理备份' : '导出 Friend 助理数据',
+      defaultPath: (kind === 'backup' ? 'Friend 助理备份 ' : 'Friend 助理副本 ') + new Date().toISOString().slice(0, 10) +
+        (readable ? '.txt' : '.json'),
+      filters: readable ? [{name:'纯文本', extensions:['txt']}] : [{name: 'Friend JSON 文件', extensions: ['json']}],
     };
     const window = BrowserWindow.getFocusedWindow();
     const result = window ? await dialog.showSaveDialog(window, options) : await dialog.showSaveDialog(options);
@@ -104,7 +110,10 @@ function scopeOf(cmd: DataCommand, full = false): Scope {
   if ((since !== undefined && !timestamp(since)) || (until !== undefined && !timestamp(until)) ||
       (since !== undefined && until !== undefined && since > until) || (full && (since !== undefined || until !== undefined)))
     throw Error('请选择有效的时间范围。');
-  return { kinds: full ? [...dataKinds] : dataKinds.filter(kind => cmd.kinds.includes(kind)), since, until };
+  if (cmd.includeProfile !== undefined && (cmd.includeProfile !== true || full || !entireRange(cmd) ||
+    !cmd.kinds.includes('memories'))) throw Error('个人资料与关注规则只可随全部时间的记忆一起处理。');
+  return { kinds: full ? [...dataKinds] : dataKinds.filter(kind => cmd.kinds.includes(kind)), since, until,
+    ...(cmd.includeProfile && {includeProfile:true as const}) };
 }
 
 function readBackup(value: unknown, redact: Redact): PortableData {
@@ -181,7 +190,7 @@ export class CompanionDataService {
         case 'export':
         case 'backup':
           this.ticket = undefined;
-          return await this.save(owner, cmd.action, scopeOf(cmd, cmd.action === 'backup'));
+          return await this.save(owner, cmd.action, scopeOf(cmd, cmd.action === 'backup'), cmd.readable === true);
         case 'delete':
         case 'clear':
           return await this.erase(owner, scopeOf(cmd, cmd.action === 'clear'), cmd.action, cmd.ticket);
@@ -232,9 +241,21 @@ export class CompanionDataService {
     return undefined;
   }
 
+  private personalProfile(id: string, redact: Redact = text => text): PersonalProfile {
+    if (!this.options.policy) throw Error('个人资料暂不可用，请重新打开设置。');
+    const { name, role, recentGoal, focus, exclude } = this.options.policy.get(id);
+    return { name:redact(name), role:redact(role), recentGoal:recentGoal && redact(recentGoal),
+      focus:focus.map(redact), exclude:exclude.map(redact) };
+  }
+
   private deletePlan(id: string, scope: Scope, action: 'delete'|'clear') {
     const owner = this.owner(id);
     const clear = action === 'clear';
+    const profile = scope.includeProfile || (clear && this.options.policy) ? this.personalProfile(id) : undefined;
+    const profileCounts = profile && {
+      fields:[profile.name,profile.role,profile.recentGoal].filter(Boolean).length,
+      rules:profile.focus.length + profile.exclude.length,
+    };
     const notes = this.memoryNotes(owner, scope);
     const events = this.host.catalog.eventIds(id);
     const history = scope.kinds.includes('conversation') ? readConversation(this.host, owner) : undefined;
@@ -264,8 +285,9 @@ export class CompanionDataService {
     const signature = digest({
       owner: [owner.id, owner.file, owner.updated], history: transcriptSignature(history),
       notes: notes.map(note => [note.id, note.version]), reports: reportIds, legacy, archived, goals, preparations,
+      profile, policyRevision: profile && this.options.policy?.revision(id),
     });
-    return {owner, notes, history, conversation, reportIds, legacyIds, archived, goals, goalIds, preparations, counts, signature, blocked};
+    return {owner, notes, history, conversation, reportIds, legacyIds, archived, goals, goalIds, preparations, counts, profileCounts, signature, blocked};
   }
 
   private issue(owner: string, action: WriteAction, scope: Scope, signature: string, counts: Counts,
@@ -288,15 +310,19 @@ export class CompanionDataService {
     const plan = this.deletePlan(owner, scope, action);
     const details = [
       ...(scope.kinds.includes('memories') ? ['删除个人记忆、版本及其本机索引，保留禁记规则。'] : []),
+      ...(plan.profileCounts ? ['清除称呼、身份、近期目标与重点关注、不推荐规则。此前排除的内容可能重新出现。'] : []),
       ...(scope.kinds.includes('conversation') ? ['按完整轮次删除主对话及相关附件、摘要和所选日期的主对话汇报。'] : []),
       ...(scope.kinds.includes('matters') ? ['按事项创建日期删除事项、准备成果和长期目标，保留原项目、Work 会话及用户文件。'] : []),
       ...(action === 'clear' ? ['同时重置本机个人助理设置与来源授权。'] : []),
     ];
-    return this.issue(owner, action, scope, plan.signature, plan.counts, details, plan.blocked);
+    const result = this.issue(owner, action, scope, plan.signature, plan.counts, details, plan.blocked);
+    if (result.dataPreview && plan.profileCounts) result.dataPreview.profileCounts = plan.profileCounts;
+    return result;
   }
 
-  private async save(id: string, kind: 'backup'|'export', scope: Scope) {
-    const path = await this.files.save(kind);
+  private async save(id: string, kind: 'backup'|'export', scope: Scope, readable: boolean) {
+    if (readable && kind !== 'export') throw Error('可阅读副本不能用作备份。');
+    const path = await this.files.save(readable ? 'readable' : kind);
     if (!path) return {message: kind === 'backup' ? '已取消创建备份。' : '已取消导出。'};
     const owner = this.owner(id);
     const redact = portableText(this.host);
@@ -315,6 +341,7 @@ export class CompanionDataService {
       format: backup ? 'friend-personal-backup' : 'friend-personal-export',
       version: 1, created: this.now(),
       memories: this.memoryNotes(owner, scope).map(note => readPortableMemory(note, redact)),
+      ...(scope.includeProfile && {profile:this.personalProfile(id, redact)}),
       conversation: selected.includes('conversation')
         ? exportConversation(readConversation(this.host, owner), this.host.catalog.eventIds(id), scope, redact)
         : [],
@@ -325,7 +352,7 @@ export class CompanionDataService {
       deleted: backup ? this.deleted(id) : [],
       cutoffs: backup ? this.cutoffs(id) : [],
     };
-    saveDataFile(this.host.root, path, JSON.stringify(data, null, 2) + '\n');
+    saveDataFile(this.host.root, path, readable ? readableCopy(data, selected) : JSON.stringify(data, null, 2) + '\n');
     return {message: backup ? '助理备份已保存。' : '所选数据已导出。'};
   }
 
@@ -346,6 +373,11 @@ export class CompanionDataService {
       : undefined;
     try {
       this.host.catalog.atomic(() => {
+        if (scope.includeProfile) {
+          // This policy shares the catalog DB. A failed preference update rolls back the entire erase.
+          if (!this.options.policy) throw Error('个人资料暂不可用。');
+          this.options.policy.update(id, {name:'', role:'', recentGoal:'', focus:[], exclude:[]});
+        }
         for (const note of plan.notes) {
           this.host.textMemory.remove(note.id, note.version);
           this.rememberRemoval(id, 'memories', note.id);
@@ -515,7 +547,10 @@ export class CompanionDataService {
     }
     const backup = readBackup(parsed, portableText(this.host));
     const plan = this.restorePlan(owner, backup);
+    const total = backup.memories.length + backup.conversation.length + backup.matters.length + backup.goals.length;
+    const additions = Object.values(plan.counts).reduce((sum, value) => sum + value, 0);
     return this.issue(owner, 'restore', scope, plan.signature, plan.counts, [
+      `预计新增 ${additions} 条，跳过 ${total - additions} 条已有、已删除或受禁记规则限制的记录。`,
       '导入可迁移的记忆、主对话文字、事项历史和可核对的文字成果。原项目文件与图片请通过原位置迁移。',
       '已有数据以本机记录为准。备份中的禁记与删除记录会继续生效。',
       '迁移后的事项归入只读历史。未结束的长期目标恢复为暂停，服务与执行权限需重新确认。',

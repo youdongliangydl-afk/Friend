@@ -119,6 +119,7 @@ export class CompanionService {
       },
     });
     this.data=new CompanionDataService(host,{
+      policy:this.policy,
       preparations:this.preparations,goals:this.goals,
       legacy:{
         read:owner=>manager.companionLegacyMatters(owner),
