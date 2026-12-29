@@ -1,3 +1,4 @@
+import { desktopPolicyChange, desktopModelChange } from './desktop-grant-change';
 import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
 import { outgoingReviewIntent } from './companion-outgoing-dialogue';
@@ -1318,13 +1319,21 @@ function register() {
       throw Error('请在前台选择要预览的窗口。');
     if(request?.command?.op==='outgoingConfirm' && (!win?.isVisible()||!win.isFocused()))
       throw Error('请在前台核对发件对象和内容。');
-    const response = await companion.command(request);
     const changed = request.command;
-    if (response.owner === liveOwner() && (
-        (changed.op === 'model' && response.profiles.some(p => p.id === response.mainProfileId && p.identity === changed.identity)) ||
-        (changed.op === 'update' && ('apps' in changed.patch || 'sensing' in changed.patch ||
-          'suspended' in changed.patch || 'suspendedUntil' in changed.patch))))
-      invalidateDesktop();
+    const before = changed.op === 'model' && request.owner === liveOwner()
+      ? [...(companion.policy.get(request.owner).modelGrants[changed.identity] ?? [])] : undefined;
+    const response = await companion.command(request);
+    if (response.owner === liveOwner()) {
+      if (changed.op === 'model' && before &&
+          response.profiles.some(p => p.id === response.mainProfileId && p.identity === changed.identity)) {
+        const scope = desktopModelChange(before, response.prefs.modelGrants[changed.identity] ?? []);
+        if (scope === 'desktop') invalidateDesktop();
+        if (scope === 'perception') coordinator.manager.invalidatePerception(response.owner);
+      }
+      if (changed.op === 'update' && ('apps' in changed.patch || 'sensing' in changed.patch ||
+          'suspended' in changed.patch || 'suspendedUntil' in changed.patch))
+        invalidateDesktop();
+    }
     // A finished worker may be waiting for permission to report its result.
     // Only wake the coordinator. It rechecks current permissions and run IDs.
     const command = request.command;
@@ -1444,10 +1453,11 @@ function register() {
     const pending = mac.settings(a);
     // settings commits its policy before the native status check. Do not
     // preserve a stale pending turn while waiting for that asynchronous reply.
-    if (a.ownerId === liveOwner() && (a.action === 'halt' ||
-        (previous && (['control','foreground','visual','screenPerception','allowSensitive'] as const)
-          .some(key => previous[key] !== mac.policy(a.ownerId)[key]))))
-      invalidateDesktop();
+    if (a.ownerId === liveOwner()) {
+      const scope = previous && desktopPolicyChange(previous, mac.policy(a.ownerId));
+      if (a.action === 'halt' || scope === 'desktop') invalidateDesktop();
+      else if (scope === 'perception') coordinator.manager.invalidatePerception(a.ownerId);
+    }
     const result = await pending;
     const voiceReady = await voiceAssetsReady();
     if (a.ownerId !== liveOwner()) throw Error('助理已切换，请重新核对。');

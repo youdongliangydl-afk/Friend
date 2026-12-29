@@ -97,6 +97,7 @@ export interface MacState {
   accessibility: boolean;
   screenCapture: boolean;
   screenModel?: {
+    readable?: boolean;
     label: string;
     destination: 'local' | 'remote' | 'unknown';
     vision: boolean;
