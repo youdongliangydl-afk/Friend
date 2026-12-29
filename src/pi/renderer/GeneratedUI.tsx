@@ -649,6 +649,7 @@ function Slider({
           max={slider.max}
           step={slider.step}
           value={input.value}
+          aria-label={slider.label}
           aria-valuetext={valueWithUnit(formatGeneratedNumber(input.value), slider.unit)}
           onChange={(event) => update(event.currentTarget.value)}
         />
@@ -694,6 +695,8 @@ function CalculatorCard({
   const { inputs, baseline, applied } = trial;
   const { values, results, original, invalid, ready, changed, canApply } = trialPreview(card, trial);
   const restorable = invalid || changed;
+  const pointOnly = card.trend && card.sliders.length === 1 && card.metrics.length === 1 &&
+    card.metrics[0].formula.trim() === card.sliders[0].id && card.metrics[0].unit === card.sliders[0].unit;
   useLayoutEffect(() => {
     // Restoring a proposed value to its original must also survive a session switch.
     const edited = applied || inputs.some((input, i) =>
@@ -705,7 +708,7 @@ function CalculatorCard({
     <section className="pi-generated-ui" data-generated-ui="calculator" aria-label={card.title}>
       <CardHeading card={card} />
       {card.trend && <TrialChart card={card} values={values} baseline={baseline} />}
-      <div className="pi-generated-calculator">
+      <div className="pi-generated-calculator" data-single-point={pointOnly || undefined}>
         <div className="pi-generated-sliders">
           {card.sliders.map((slider, index) => (
             <Slider
@@ -722,7 +725,7 @@ function CalculatorCard({
             <div className="pi-generated-result" key={index}>
               <dt>{label}</dt>
               <dd>
-                <span>原方案</span>
+                <span>{pointOnly ? '原值' : '原方案'}</span>
                 <strong>
                   {original[index] === null ? '—' : formatGeneratedNumber(original[index], decimals)}
                 </strong>

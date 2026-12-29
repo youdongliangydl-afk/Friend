@@ -117,6 +117,34 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+.pi-generated-calculator[data-single-point] {
+  margin-top: 6px;
+  gap: 4px;
+}
+.pi-generated-calculator[data-single-point] .pi-generated-slider-heading { display: none; }
+.pi-generated-calculator[data-single-point] .pi-generated-results { order: -1; }
+.pi-generated-calculator[data-single-point] .pi-generated-result {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 0;
+  background: transparent;
+  gap: 5px;
+}
+.pi-generated-calculator[data-single-point] .pi-generated-result dd {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0;
+}
+.pi-generated-calculator[data-single-point] .pi-generated-result dd strong {
+  font-size: 14px;
+  font-weight: 550;
+}
+.pi-generated-calculator[data-single-point] [data-generated-result]::before {
+  content: '→';
+  margin-inline: 5px;
+}
+.pi-generated-calculator[data-single-point] dd.pi-trial-delta { margin-left: auto; }
 .pi-generated-actions.pi-trial-actions {
   border: 0;
   padding: 0;
@@ -140,6 +168,10 @@
 }
 .pi-generated-ui .pi-trial-actions [data-generated-apply]:hover:enabled {
   background: color-mix(in srgb, var(--trial-action), var(--pi-ink) 14%);
+}
+@media (max-height: 820px) {
+  .pi-trial-chart svg { max-height: 145px; }
+  .pi-generated-actions.pi-trial-actions { margin-top: 9px; }
 }
 @container (max-width: 440px) {
   .pi-trial-actions > span { flex-basis: 100%; }

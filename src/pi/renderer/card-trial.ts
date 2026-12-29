@@ -63,7 +63,12 @@ export function trialDelta(base: number | null, value: number | null, unit?: str
   const difference = value - base;
   if (!Number.isFinite(difference)) return '差额超出范围';
   if (!difference) return '无变化';
-  const amount = formatGeneratedNumber(Math.abs(difference), decimals);
+  // Subtracting close numbers loses significant digits (e.g. 100.3 − 100.2).
+  // Match the 15 significant digits used by the card instead of showing noise.
+  const scale = Math.floor(Math.log10(Math.max(Math.abs(value), Math.abs(base))));
+  const precision = Math.min(15, 15 + Math.floor(Math.log10(Math.abs(difference))) - scale);
+  if (precision < 1) return '小于显示精度';
+  const amount = formatGeneratedNumber(Number(Math.abs(difference).toPrecision(precision)), decimals);
   if (amount === formatGeneratedNumber(0, decimals)) return '小于显示精度';
   return (difference > 0 ? '+' : '−') + amount + (unit ? ' ' + unit : '');
 }
