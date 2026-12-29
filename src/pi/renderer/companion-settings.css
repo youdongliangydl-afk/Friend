@@ -196,23 +196,10 @@
   white-space: nowrap;
 }
 
-.companion-settings .cmp-unit input { width: 82px; }
-.companion-settings .cmp-usage {
-  display: grid;
-  gap: 8px;
-  padding-block: 14px;
-}
-
-.companion-settings :is(.cmp-usage, .cmp-callout) > h2 {
+.companion-settings .cmp-callout > h2 {
   font-size: 14px;
   font-weight: 550;
   margin: 0;
-}
-.companion-settings .cmp-usage p { color: var(--pi-secondary); }
-.companion-settings .cmp-usage strong {
-  color: var(--pi-ink);
-  font-weight: 550;
-  font-variant-numeric: tabular-nums;
 }
 
 .companion-settings .cmp-progress {

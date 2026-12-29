@@ -28,9 +28,9 @@ test('onboarding, proactive choice and model access are independent and owner-sc
   const initial = policy.get(owner);
   assert.equal(initial.welcome, 'new');
   assert.equal(initial.proactive, false);
-  assert.equal(initial.mode, 'balanced');
+  assert.ok(!('mode' in initial));
   assert.equal(initial.sensing, false);
-  assert.equal(initial.dailyLimit, undefined);
+  assert.equal(initial.monthlyLimit, undefined);
   assert.ok(sources.every((kind) => !initial.grants[kind].enabled));
   assert.equal(policy.revision(owner), 0);
 
@@ -62,7 +62,7 @@ test('preferences and grants survive a SQLite reopen and clear advances the owne
   {
     using db = new DatabaseSync(path);
     const policy = new CompanionPolicy(db, () => 42);
-    policy.update(owner, { name: '示例', dailyLimit: 400_000 });
+    policy.update(owner, { name: '示例', monthlyLimit: 400_000 });
     policy.source(owner, 'files', true, '/tmp/companion-review', true);
     policy.model(owner, identity, ['apps', 'chat', 'apps']);
     policy.update('another-owner', { name: '同行' });
@@ -72,7 +72,7 @@ test('preferences and grants survive a SQLite reopen and clear advances the owne
     using db = new DatabaseSync(path);
     const policy = new CompanionPolicy(db);
     const prefs = policy.get(owner);
-    assert.equal(prefs.dailyLimit, 400_000);
+    assert.equal(prefs.monthlyLimit, 400_000);
     assert.deepEqual(prefs.grants.files, { enabled: true, watch: true, scope: '/tmp/companion-review', updatedAt: 42 });
     assert.deepEqual(prefs.modelGrants[identity], ['chat', 'apps']);
     assert.equal(permits(prefs, identity, ['chat', 'apps']), true);
@@ -90,7 +90,7 @@ test('preferences and grants survive a SQLite reopen and clear advances the owne
 test('the settings patch is atomic and cannot supply grants, malformed rules or unsafe accelerators', () => {
   using db = new DatabaseSync(':memory:');
   const policy = new CompanionPolicy(db);
-  policy.update(owner, { name: '保留', dailyLimit: 400_000, shortcut: 'Option+Space' });
+  policy.update(owner, { name: '保留', monthlyLimit: 400_000, shortcut: 'Option+Space' });
   assert.equal(policy.get(owner).shortcut, 'Alt+Space');
   for (const patch of [
     null,
@@ -103,7 +103,13 @@ test('the settings patch is atomic and cannot supply grants, malformed rules or 
     { name: '覆盖', quietStart: 1320 },
     { quietStart: 1320, quietEnd: 1320 },
     { quietStart: 1440, quietEnd: 0 },
-    { dailyLimit: Number.POSITIVE_INFINITY },
+    { monthlyLimit: Number.POSITIVE_INFINITY },
+    { monthlyLimit: -1 },
+    { monthlyLimit: 1.2 },
+    { monthlyLimit: 2 ** 53 },
+    { monthlyLimit: '10' },
+    { mode: 'active' },
+    { dailyLimit: 100 },
     { suspendedUntil: -1 },
     { shortcut: 'Alt+Option+Space' },
     { shortcut: 'Space' },
@@ -118,8 +124,8 @@ test('the settings patch is atomic and cannot supply grants, malformed rules or 
   ]) assert.throws(() => policy.update(owner, patch));
   assert.equal(policy.revision(owner), 1);
   assert.equal(policy.get(owner).name, '保留');
-  policy.update(owner, { dailyLimit: undefined, shortcut: 'Option+Shift+Space' });
-  assert.equal(policy.get(owner).dailyLimit, undefined);
+  policy.update(owner, { monthlyLimit: undefined, shortcut: 'Option+Shift+Space' });
+  assert.equal(policy.get(owner).monthlyLimit, undefined);
   assert.equal(policy.get(owner).shortcut, 'Alt+Shift+Space');
 });
 
@@ -325,4 +331,33 @@ test('notification level, scene and local quiet hours compose across midnight', 
   assert.equal(shouldNotify(daytime, 'urgent', at(14)), true);
   policy.update(owner, { quietStart: undefined, quietEnd: undefined });
   assert.equal(shouldNotify(policy.get(owner), 'urgent', at(12)), true);
+});
+
+test('legacy intensity and daily cap restore conservatively without discarding grants or raising authority', () => {
+  using db = new DatabaseSync(':memory:');
+  const policy = new CompanionPolicy(db);
+  const seed = (id: string, saved: object) => db.prepare(
+    'INSERT INTO pi_companion_prefs(owner, data, revision) VALUES (?, ?, 8)',
+  ).run(id, JSON.stringify({ ...policy.get(id), name: '保留', proactive: true, proactiveConsent: 'granted',
+    grants: {files: {enabled: true, watch: true, scope: '/tmp/synthetic', updatedAt: 1}},
+    modelGrants: {[identity]: ['apps']}, ...saved }));
+  seed(owner, {mode: 'active', dailyLimit: 125_001});
+  const migrated = policy.get(owner);
+  assert.equal(migrated.monthlyLimit, 125_001);
+  assert.ok(!('dailyLimit' in migrated) && !('mode' in migrated));
+  assert.equal(migrated.proactive, true);
+  assert.equal(migrated.grants.files.watch, true);
+  assert.ok(permits(migrated, identity, ['apps']));
+  assert.equal(policy.revision(owner), 8);
+  policy.update(owner, {quietStart: 780, quietEnd: 830});
+  assert.equal(policy.get(owner).monthlyLimit, 125_001);
+  const row = db.prepare('SELECT data FROM pi_companion_prefs WHERE owner=?').get(owner);
+  assert.doesNotMatch(String(row?.data), /"mode"|"dailyLimit"/);
+  seed('unlimited', {mode: 'light'});
+  assert.equal(policy.get('unlimited').monthlyLimit, undefined);
+  assert.equal(policy.get('unlimited').name, '保留');
+  seed('zero', {mode: 'balanced', dailyLimit: 999, monthlyLimit: 0});
+  assert.equal(policy.get('zero').monthlyLimit, 0);
+  seed('no-consent', {mode: 'active', dailyLimit: 1, proactiveConsent: undefined});
+  assert.equal(policy.get('no-consent').proactive, false);
 });

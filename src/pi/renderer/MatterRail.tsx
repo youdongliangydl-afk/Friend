@@ -15,7 +15,7 @@ import {
 } from './personal-matter-view';
 
 import { reportEdition, reportOrigin } from './personal-editions';
-import { CompanionMatters, CompanionUsage, companionMatterCount } from './CompanionPages';
+import { CompanionMatters, companionMatterCount } from './CompanionPages';
 
 type Tab = 'matters' | 'files' | 'history';
 type Props = {
@@ -308,7 +308,6 @@ export function MatterRail(props: Props) {
                 }
               }} placeholder="搜索事项" aria-label="搜索事项" />
           </label>}
-          {props.companion && !query.trim() && <CompanionUsage view={props.companion.view} onSettings={props.onCompanionSettings} />}
           {buckets.map(({ label, rows }) => rows.length ? <section className="pa-group" key={label}>
             <h3>{label} · {rows.length}</h3>
             {rows.map(({ group, name, status, readOnly, proposal, asks, plans, transfer, original, found }) =>
@@ -341,7 +340,7 @@ export function MatterRail(props: Props) {
             ))}
           </section> : null)}
           {props.companion && <CompanionMatters key={props.companionFocus} {...props.companion} query={query}
-            focusedId={props.companionFocus} onSettings={props.onCompanionSettings} hideUsage />}
+            focusedId={props.companionFocus} />}
           {!!fallback.length && props.onLocate && <section className="pa-ho-fallback">
             <b>没有匹配的事项</b>
             <p>主对话里有相关记录</p>

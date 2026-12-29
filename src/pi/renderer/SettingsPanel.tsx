@@ -86,7 +86,7 @@ const RECENT_LIMIT = 8;
 const HISTORY_LIMIT = 60;
 
 export const searchableFields: SearchResult[] = [
-  { section: '主动工作', label: '模型与资源', terms: '主动服务 推荐节奏 节制 均衡 积极 额度 token 预算' },
+  { section: '主动工作', label: '每月总预算', terms: '主动服务 主动工作 模型 额度 百万 token 预算 已用 剩余 用量 重置' },
   { section: '主动偏好', label: '重点和不推荐', terms: '关注 排除 停止推荐' },
   { section: '主动提醒', label: '免打扰', terms: '通知 重要 紧急 已读' },
   { section: '应用与服务', label: '服务授权', terms: '飞书 本地文件 浏览器 系统日历 电子邮件 Work' },
@@ -908,7 +908,7 @@ export function SettingsPanel({
           <div className="pref-center">
             {companionSection && (companion ? <>
               <CompanionSettings {...companion} embedded section={companionSection} modelRequest={modelRequest}
-                searchAnchor={destination?.anchor} />
+                searchAnchor={destination?.anchor} openScope={navigate} />
               {companionSection === '电脑感知' && owner && <div className="companion-legacy-settings">
                 <button type="button" className="pi-button" onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac 代办设置</button>
               </div>}

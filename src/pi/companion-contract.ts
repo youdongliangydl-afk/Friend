@@ -11,7 +11,7 @@ export interface CompanionPrefs {
   welcome:'new'|'skipped'|'complete'; name:string; role:string; focus:string[]; exclude:string[];
   proactiveConsent?:'declined'|'granted'; recentGoal?:string; suspendedUntil?:number;
   sceneReminders?:Partial<Record<'work'|'life','default'|'urgent'|'none'>>;
-  proactive:boolean; mode:'light'|'balanced'|'active'; modelId:string; dailyLimit?:number;
+  proactive:boolean; modelId:string; monthlyLimit?:number;
   important:boolean; urgent:boolean; quietStart?:number; quietEnd?:number;
   sensing:boolean; suspended:boolean; autoContext:boolean; apps:SenseRule[];
   grants:Record<SourceKind,Grant>;
@@ -73,7 +73,7 @@ export type SensePreviewCommand = {op:'sensePreview'} & (
 export interface CompanionView {
   senseEpoch?:number; sensePreview?:SensePreview;
   materials?:MaterialPreview; selection?:MaterialSelection;
-  owner:string; revision:number; prefs:CompanionPrefs; profiles:ProfileOption[]; used:number;
+  owner:string; revision:number; prefs:CompanionPrefs; profiles:ProfileOption[]; used:number; reserved?:number; resetAt?:number;
   preparations:Preparation[]; goals:Goal[]; alerts:CompanionAlert[]; busy:boolean;
   senseStatus?:{app:boolean;window:boolean;content:boolean;vision:boolean;locked:boolean};
   sensingHistory?:{bundle?:string;name:string;at:number;level?:'app'|'window'|'content';vision?:true;skipped?:true}[];

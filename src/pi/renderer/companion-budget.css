@@ -1,0 +1,51 @@
+.companion-settings .cmp-budget :is(h2, .cmp-budget-edit, .cmp-budget-stats) {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.companion-settings .cmp-budget small,
+.companion-settings .cmp-budget-stats > span:last-child,
+.companion-settings .cmp-budget-edit > button:first-of-type {
+  margin-inline-start: auto;
+}
+.companion-settings .cmp-budget small,
+.companion-settings .cmp-budget-edit > span,
+.companion-settings .cmp-budget-stats {
+  color: var(--pi-secondary);
+  font-size: 13px;
+  font-weight: 400;
+}
+.companion-settings .cmp-budget .cmp-card {
+  display: grid;
+  gap: 16px;
+  padding: 24px 20px 20px;
+}
+.companion-settings .cmp-budget .cmp-budget-edit input {
+  width: 118px;
+  min-width: 0;
+  max-width: 100%;
+  height: 43px;
+  padding: 3px 10px;
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.03em;
+}
+.companion-settings .cmp-budget-edit input:placeholder-shown { font-size: 16px; }
+.companion-settings .cmp-budget-edit > strong { font-size: 14px; font-weight: 550; }
+.companion-settings .cmp-budget .cmp-progress { height: 11px; }
+.companion-settings .cmp-budget .cmp-progress::-webkit-progress-value { border-radius: 8px; }
+.companion-settings .cmp-budget .cmp-budget-stats { column-gap: 20px; }
+.companion-settings .cmp-budget-stats b {
+  margin-left: 4px;
+  color: var(--pi-ink);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+}
+.companion-settings .cmp-budget :is([role="alert"], .cmp-budget-warning) {
+  color: var(--pi-warning);
+  font-size: 13px;
+}
+.companion-settings .cmp-budget > .cmp-note { margin: 10px 0 0; }

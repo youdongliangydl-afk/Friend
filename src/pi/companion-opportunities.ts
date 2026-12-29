@@ -28,7 +28,6 @@ export function omitted(prefs: CompanionPrefs, text: string) {
 }
 
 const urgency = {urgent: 100,important: 60,normal: 0};
-export const dailySlots = {light: 2, balanced: 5, active: 12};
 
 export function opportunities(
   prefs: CompanionPrefs, samples: readonly SourceSample[], interests: readonly string[], now: number,
@@ -48,7 +47,7 @@ export function opportunities(
     const score = urgency[priority] + (match.length ? 32 : 0)
       + (s.validUntil && s.validUntil - now <= 86_400_000 ? 15 : 0)
       + (s.at <= now && s.at >= now - 86_400_000 ? 8 : 0);
-    if (!score && prefs.mode !== 'active' || score < 30 && prefs.mode === 'light') continue;
+    if (!score) continue;
     out.push({
       kind:s.kind, key:s.key, fingerprint:digest(s.key, seen), materials:[s],
       priority, score, scene:s.scene, validUntil:s.validUntil, label:s.title,
@@ -71,7 +70,7 @@ export function opportunities(
   }
   const seen = new Set<string>();
   return out.sort((a,b) => b.score-a.score).filter(x => {
-    if (seen.has(x.key) || prefs.mode==='light' && x.score<20) return false;
+    if (seen.has(x.key)) return false;
     seen.add(x.key);
     return true;
   });

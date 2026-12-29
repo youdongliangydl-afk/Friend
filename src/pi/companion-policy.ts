@@ -110,13 +110,12 @@ const validate: { [K in keyof Settings]-?: (value: unknown) => Settings[K] } = {
   exclude: topics,
   proactive: flag,
   proactiveConsent: (value) => value === undefined ? undefined : choice(value, ['declined', 'granted']),
-  mode: (value) => choice(value, ['light', 'balanced', 'active']),
   modelId: (value) => {
     const id = text(value, 80);
     if (id && !/^[A-Za-z0-9_-]+$/.test(id)) throw Error(invalidSetting);
     return id;
   },
-  dailyLimit: (value) => numberSetting(value, 1),
+  monthlyLimit: (value) => numberSetting(value, 0),
   important: flag,
   urgent: flag,
   quietStart: (value) => numberSetting(value, 0, 1439),
@@ -146,7 +145,7 @@ function checkQuiet({ quietStart, quietEnd }: Settings) {
 function defaults(): CompanionPrefs {
   return {
     welcome: 'new', name: '', role: '', focus: [], exclude: [],
-    proactive: false, mode: 'balanced', modelId: '',
+    proactive: false, modelId: '',
     important: true, urgent: true,
     sensing: false, suspended: false, autoContext: true, apps: [],
     grants: Object.fromEntries(sources.map((kind) => [kind, { enabled: false, scope: '', updatedAt: 0 }])) as
@@ -175,7 +174,11 @@ function restore(data: string): CompanionPrefs {
   try {
     const obj = record(JSON.parse(data));
     if (!obj) return defaults();
-    const { grants, modelGrants, ...saved } = obj;
+    // Old limits were already in tokens. Preserve the absolute ceiling, never
+    // multiply it by days or silently enable unlimited work. Persist on next edit.
+    const { grants, modelGrants, mode: _legacyMode, dailyLimit, ...saved } = obj;
+    if (dailyLimit !== undefined && !Object.hasOwn(saved, 'monthlyLimit'))
+      saved.monthlyLimit = dailyLimit;
     const next = { ...defaults(), ...settingsPatch(saved) };
     checkQuiet(next);
     if (next.proactiveConsent !== 'granted') next.proactive = false;
