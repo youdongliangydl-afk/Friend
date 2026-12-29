@@ -1,0 +1,241 @@
+/* Keep the two reading lanes responsive to the actual chat pane, including a
+   split workbench. Explicit width, type and palette preferences still apply. */
+.pi-scroll-shell > .pi-chat-scroll { container: thread / inline-size; }
+:root:not([data-appearance-explicit-width='true']) .pi-app :is(.pi-ordinary-chat, .pi-manager-chat) .pi-message-column {
+  width: 100%;
+  max-width: 926px;
+  padding-inline: clamp(18px, 5cqi, 33px);
+}
+:root:not([data-appearance-explicit-width='true']) .pi-app .pi-manager-chat .pi-message-column {
+  max-width: 882px;
+  padding-inline: clamp(18px, 5cqi, 44px);
+}
+.pi-app :is(.pi-ordinary-chat, .pi-manager-chat, .pi-side-chat) .pi-message-column {
+  --reply-offset: 33px;
+  .pi-message-assistant { position: relative; margin-bottom: 26px; }
+  .pi-message-user:not(.is-editing, .is-error) > .pi-message-body {
+    background: var(--pi-accent);
+    color: var(--pi-ink);
+    border-radius: 19px 19px 5px 19px;
+    max-width: 87%;
+    padding: 11px 19px;
+    line-height: var(--reader-leading, 1.7);
+  }
+  .pi-message-assistant:not(.is-error) > .pi-message-body {
+    margin-inline-start: var(--reply-offset);
+    max-width: calc(100% - var(--reply-offset));
+    width: auto;
+    padding: 0;
+    background: transparent;
+    border-radius: 0;
+    color: var(--pi-ink);
+    line-height: var(--reader-leading, 1.7);
+  }
+  .pi-message-assistant .markdown p { margin-block: 7px; }
+  .pi-message-assistant .markdown h2 { font-size: 1.18em; }
+  .pi-message-body .pi-report-chapters :is(h1,h2,h3,h4,h5,h6) { scroll-margin-top: 22px; }
+  .pi-message-assistant .pi-message-actions {
+    padding: 0;
+    margin: 0;
+    border: none;
+    border-radius: 8px;
+    gap: 2px;
+    background: var(--pi-paper);
+    box-shadow: none;
+  }
+  .pi-message-assistant.has-feedback:not(:hover,:focus-within) .pi-message-actions { opacity: 0; }
+}
+:root:is([data-appearance-size='14'], :not([data-appearance-size])) .pi-app .pi-message-column
+  :is(.pi-message-user,.pi-message-assistant) > .pi-message-body {
+  font-size: var(--reader-size, 16px);
+}
+.pi-reply-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 1;
+  user-select: none;
+}
+.pi-reply-heading strong { letter-spacing: -.5px; }
+.pi-reply-heading .pi-brand-mark { flex: none; width: 27px; height: 27px; margin-left: -2px; }
+.pi-message-column .pi-reply-heading .pi-message-author,
+.pi-reply-heading time {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pi-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@container thread (min-width: 590px) {
+  .pi-app .pi-message-column .pi-message-assistant .pi-message-actions {
+    position: absolute;
+    right: 0;
+    top: 0;
+    max-width: 52%;
+  }
+  .pi-reply-heading { max-width: 48%; }
+}
+@container thread (max-width: 589px) {
+  .pi-app :is(.pi-ordinary-chat,.pi-manager-chat,.pi-side-chat) .pi-message-column {
+    --reply-offset: 6px;
+    .pi-message-user:not(.is-editing, .is-error) > .pi-message-body { max-width: 95%; }
+  }
+}
+
+.pi-message-column .pi-report-reading[data-outline='true'] {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr);
+  gap: 26px;
+}
+.pi-report-reading nav {
+  display: grid;
+  align-self: start;
+  position: sticky;
+  top: 18px;
+  gap: 4px;
+  max-height: min(47vh, 440px);
+  overflow-y: auto;
+  user-select: none;
+}
+.pi-report-reading nav > button {
+  display: block;
+  font-size: 14px;
+  padding: 9px 10px;
+  color: var(--pi-secondary);
+  border-radius: 9px;
+  line-height: 1.5;
+  text-align: left;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pi-report-reading nav > button[data-nested] { padding-left: 18px; font-size: 13px; }
+.pi-report-reading nav > button:first-child { font-size: 12px; color: var(--pi-muted); }
+.pi-report-reading nav > button[aria-current], .pi-report-reading nav > button:hover {
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+}
+.pi-report-reading[data-outline='false'] nav { width: fit-content; position: static; }
+.pi-report-chapters, .pi-report-chapters > div { min-width: 0; }
+.pi-report-chapters > :first-child > :first-child > :is(h1,h2,h3,h4,h5,h6) { margin-top: 0; }
+@container thread (max-width: 680px) {
+  .pi-message-column .pi-report-reading[data-outline='true'] { display: block; }
+  .pi-report-reading nav {
+    display: flex;
+    flex-wrap: wrap;
+    position: static;
+    margin-bottom: 16px;
+    max-height: 125px;
+  }
+  .pi-report-reading nav > button { padding: 6px 8px; max-width: 100%; font-size: 13px; }
+}
+
+.pi-message-column .pi-selection-actions {
+  position: fixed;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 12px);
+  background: var(--pi-paper);
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  box-shadow: 0 4px 18px #162c5a1e;
+  padding: 3px 5px;
+  user-select: none;
+}
+.pi-selection-actions > span { display: flex; }
+.pi-selection-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 8px;
+  min-height: 30px;
+  font-size: 13px;
+  color: var(--pi-secondary);
+}
+.pi-selection-actions button:is(:hover,[aria-pressed='true']) { background: var(--pi-accent); color: var(--pi-brand); }
+
+.pi-app .pi-scroll-shell > .pi-jump-latest.pi-reading-jump, .pi-scroll-shell .pi-previous-reading {
+  position: absolute;
+  bottom: 14px;
+  left: auto;
+  right: 18px;
+  transform: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 32px;
+  min-width: 32px;
+  height: auto;
+  width: auto;
+  margin: 0;
+  background: var(--pi-paper);
+  color: var(--pi-brand);
+  font-size: 13px;
+  line-height: 1.25;
+  border: 1px solid var(--pi-line);
+  border-radius: 10px;
+  box-shadow: 0 3px 14px #1c45751a;
+  padding: 6px 9px;
+}
+.pi-reading-jump span:first-child { font-size: 16px; }
+.pi-scroll-shell > .pi-previous-reading { right: 64px; }
+.pi-scroll-shell > :is(.pi-reading-jump, .pi-previous-reading):hover { background: var(--pi-accent); }
+.pi-app.pi-assistant-page .pi-manager-chat .pi-chat-scroll:focus-visible:has(~ .pi-reading-jump[aria-label='回到最新消息']) {
+  margin-bottom: 0;
+  clip-path: none;
+}
+
+.pi-message-body .markdown-code-caption:has(.pi-snippet-file) {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+}
+.pi-snippet-file { order: -1; flex: 1 1 100px; color: var(--pi-ink); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.pi-message-body .markdown-code-block:has(.pi-snippet) { border: 1px solid var(--pi-line); }
+.pi-message-body .markdown-code-block > .pi-snippet {
+  padding: 10px 0;
+  position: relative;
+  max-height: min(44vh, 26em);
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+}
+.pi-message-body .markdown .pi-snippet code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  white-space: pre;
+  overflow-wrap: normal;
+  line-height: 1.8;
+}
+.pi-snippet-row { display: block; padding-right: 12px; }
+.pi-snippet-row[data-current] { background-color: var(--pi-accent); }
+.pi-snippet-row .pi-snippet-gutter {
+  display: inline-block;
+  position: sticky;
+  left: 0;
+  text-align: right;
+  width: 5.5em;
+  margin: 0 12px 0 0;
+  padding: 0 8px;
+  border: none;
+  border-right: 1px solid var(--pi-line);
+  border-radius: 0;
+  font: inherit;
+  min-height: 0;
+  background: var(--pi-paper);
+  color: var(--pi-muted);
+  user-select: none;
+}
+.pi-snippet-gutter::before { content: attr(data-line); }
+.pi-snippet-row button.pi-snippet-gutter, .pi-message-body .pi-snippet-origin { color: var(--pi-brand); }
+.pi-message-body .pi-snippet-origin { font-size: 13px; margin: 3px 8px 6px; gap: 6px; padding: 6px; }

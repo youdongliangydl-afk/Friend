@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icons';
 import { MermaidBlock, isMermaidFence } from './MermaidBlock';
-import { highlightMarkdownCode, markdownCodeLanguage, type MarkdownFence } from './markdown-code';
+import { codeTokenLines, highlightMarkdownCode, markdownCodeLanguage, type MarkdownCodeToken, type MarkdownFence } from './markdown-code';
+import type { CodeLocation } from './markdown-location';
 
 function copyWithSelection(source: string) {
   const origin = document.activeElement;
@@ -45,10 +46,37 @@ const labels = {
   failed: { text: '复制失败', label: '复制失败，请选择代码后复制' },
 } as const;
 
-export function MarkdownCodeBlock({ source, language, closed }: Omit<MarkdownFence, 'kind'>) {
+function renderTokens(tokens: MarkdownCodeToken[]) {
+  return tokens.map(({ text, className }, index) => className
+    ? <span key={index} className={className}>{text}</span>
+    : <Fragment key={index}>{text}</Fragment>);
+}
+
+export function MarkdownCodeBlock({
+  source, language, closed, numbered, location, onOpenLine,
+}: Omit<MarkdownFence, 'kind'> & {
+  numbered?: boolean;
+  location?: CodeLocation;
+  onOpenLine?: (path: string, line: number) => void;
+}) {
   const format = isMermaidFence(language, true) ? { label: 'Mermaid' } : markdownCodeLanguage(language);
   const mermaid = isMermaidFence(language, closed);
   const tokens = useMemo(() => highlightMarkdownCode(source, format.filename, closed), [source, format.filename, closed]);
+  const rows = useMemo(() => numbered && !mermaid && closed && source.length <= 256 * 1024
+    ? codeTokenLines(tokens) : undefined, [numbered, mermaid, closed, source, tokens]);
+  const origin = rows && location && (!location.last || location.last - location.first + 1 === rows.length)
+    ? location : undefined;
+  const first = origin?.first ?? 1;
+  const last = first + (rows?.length ?? 1) - 1;
+  const focus = origin?.focus && origin.focus <= last ? origin.focus : first;
+  const range = '第 ' + first + (first === last ? '' : '–' + last) + ' 行';
+  const locate = origin && onOpenLine ? (line: number) => onOpenLine(origin.path, line) : undefined;
+  const viewport = useRef<HTMLPreElement>(null);
+  useLayoutEffect(() => {
+    const pre = viewport.current;
+    const active = pre?.querySelector<HTMLElement>('[data-current]');
+    if (pre && active) pre.scrollTop = active.offsetTop - (pre.clientHeight - active.offsetHeight) / 2;
+  }, [focus, first, rows]);
   const [feedback, setFeedback] = useState<keyof typeof labels>('ready');
   const attempt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -70,15 +98,26 @@ export function MarkdownCodeBlock({ source, language, closed }: Omit<MarkdownFen
     timer.current = setTimeout(() => setFeedback('ready'), 2200);
   }
 
-  const code = <pre><code>{tokens.map(({ text, className }, index) => className
-    ? <span key={index} className={className}>{text}</span>
-    : <Fragment key={index}>{text}</Fragment>)}</code></pre>;
-
+  const code = rows ? (
+    <pre ref={viewport} className="pi-snippet"><code>{rows.map((row, index) => {
+      const line = first + index;
+      const label = '定位原文件第 ' + line + ' 行';
+      return <span key={index} className="pi-snippet-row" data-current={origin && focus === line || undefined}>
+        {locate ? <button type="button" className="pi-snippet-gutter" data-line={line}
+          title={label} aria-label={label} onClick={() => locate(line)} />
+          : <span aria-hidden="true" className="pi-snippet-gutter" data-line={line} />}
+        {renderTokens(row)}
+      </span>;
+    })}</code></pre>
+  ) : <pre><code>{renderTokens(tokens)}</code></pre>;
+  const copyLabel = rows && feedback === 'ready' ? '复制' + range : labels[feedback].label;
   return <figure className={'markdown-code-block' + (mermaid ? ' markdown-mermaid-block' : '')}
     aria-label={(mermaid ? '图表 · ' : '代码块 · ') + format.label}>
     <figcaption className="markdown-code-caption" data-code-language={format.label}>
-      <button type="button" className="markdown-code-copy" disabled={!source} data-copy-label={labels[feedback].text}
-        aria-label={labels[feedback].label} title={labels[feedback].label} onClick={() => void copy()}>
+      {rows && <span className="pi-snippet-file" title={origin?.path}>{origin?.path ?? '代码片段'}</span>}
+      {rows && <span className="pi-snippet-range">{range}</span>}
+      <button type="button" className="markdown-code-copy" disabled={!source} data-copy-label={rows && feedback === 'ready' ? copyLabel : labels[feedback].text}
+        aria-label={copyLabel} title={copyLabel} onClick={() => void copy()}>
         {feedback === 'done' ? <Icon name="check" size={13} /> :
           <svg className="ui-icon" aria-hidden="true" focusable="false" width="13" height="13" viewBox="0 0 24 24"
             fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -87,5 +126,8 @@ export function MarkdownCodeBlock({ source, language, closed }: Omit<MarkdownFen
       </button>
     </figcaption>
     {mermaid ? <MermaidBlock source={source} fallback={code} /> : code}
+    {locate && <button type="button" className="pi-snippet-origin" onClick={() => locate(focus)}>
+      <Icon name="source" size={14} />定位至第 {focus} 行
+    </button>}
   </figure>;
 }

@@ -55,8 +55,8 @@ export function FilePreview({
   const raw = useRef<HTMLPreElement>(null);
   const fileKey = JSON.stringify([sessionId, path, version]);
   useLayoutEffect(() => {
-    if (spot) setMode(true);
-  }, [spot]);
+    if (spot || issueLine) setMode(true);
+  }, [spot, issueLine]);
   useLayoutEffect(() => {
     const pre = raw.current;
     if (!pre || !spot) return;
@@ -92,9 +92,12 @@ export function FilePreview({
   }
   const [locationHint, setLocationHint] = useState('');
   useLayoutEffect(() => {
-    if (!issueLine || spot || !source || !Number.isSafeInteger(issueLine) || !raw.current) return;
+    if (!issueLine || spot || !source || !Number.isSafeInteger(issueLine) || !raw.current) {
+      setLocationHint('');
+      return;
+    }
     const mark = raw.current.querySelector<HTMLElement>(`.pi-code-line[data-n="${issueLine}"]`);
-    setLocationHint(mark ? `检查记录指向第 ${issueLine} 行 · ${version ? '本次编辑快照' : '当前磁盘内容'}` : `当前文件无法定位第 ${issueLine} 行`);
+    setLocationHint(mark ? `定位至第 ${issueLine} 行 · ${version ? '本次编辑快照' : '当前磁盘内容'}` : `当前文件无法定位第 ${issueLine} 行`);
     if (!mark) return;
     mark.classList.add('work-issue-line');
     const frame = requestAnimationFrame(() => mark.scrollIntoView({ block: 'center' }));
