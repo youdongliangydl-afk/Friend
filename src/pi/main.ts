@@ -1585,7 +1585,7 @@ function register() {
     if (closing) throw Error('应用正在退出');
     if (!host.curation) throw Error('本地记忆暂不可用');
     return host.curation.act(action).then(result=>{
-      if(action.op!=='list'&&action.op!=='sources') {
+      if(action.op!=='list'&&action.op!=='sources'&&action.op!=='previewForbid') {
         const owner=liveOwner();
         if(owner && ['forbid','forbidNote','allow'].includes(action.op))companion.scrub(owner);
         else companion.invalidate();

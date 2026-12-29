@@ -280,3 +280,36 @@ test('legacy personal background migrates once and a released rule never replays
   harness(t, reopened, async () => []);
   assert.equal(reopened.get(migrated.id), undefined);
 });
+
+test('禁记预览按实际同义主题包含跨范围的记忆，预览后新命中会阻止旧确认', async t => {
+  const { book } = setup(t);
+  const primary = book.apply(note('会议时段偏好', '会议优先放上午'));
+  const project = book.apply(note('开会时间', '项目发布讨论一般放早晨', { scope: 'project', scopeId: '/example' }));
+  const unrelated = book.apply(note('居住环境', '看重安静'));
+  const { controller } = harness(t, book, async () => []);
+  const read = async () => (await controller.act({ op: 'previewForbid', topic: primary.topic })).restriction!;
+  const first = await read();
+  assert.deepEqual(first.ids.sort(), [primary.id, project.id].sort());
+  assert.equal(book.forbiddenRules().length, 0);
+  assert.equal(book.list().length, 3);
+  book.apply(note('例会安排', '周会时间最好是上午'));
+  await assert.rejects(controller.act({ op: 'forbidNote', id: primary.id, version: primary.version,
+    preview: first.preview }), /重新查看范围/);
+  assert.equal(book.list().length, 4);
+  const current = await read();
+  assert.equal(current.ids.length, 3);
+  const result = await controller.act({ op: 'forbidNote', id: primary.id, version: primary.version, preview: current.preview });
+  assert.deepEqual(result.notes.map(item => item.id), [unrelated.id]);
+});
+
+test('来源字段缺失的旧推测只有明确确认后才升级，保存原文仍保留原版本', async t => {
+  const { book } = setup(t);
+  const inferred = book.apply(note('写作习惯', '喜欢分段写作'));
+  const { controller } = harness(t, book, async () => []);
+  const edit = { op: 'edit' as const, id: inferred.id, version: inferred.version, text: inferred.text };
+  assert.equal((await controller.act(edit)).notes[0].version, inferred.version);
+  const confirmed = (await controller.act({...edit, confirmInference: true})).notes[0];
+  assert.equal(confirmed.version, inferred.version + 1);
+  assert.equal(confirmed.origin, 'corrected');
+  assert.equal(confirmed.sources?.[0]?.name, '你在关于你中确认');
+});

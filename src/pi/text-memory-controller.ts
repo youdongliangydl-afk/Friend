@@ -6,6 +6,7 @@ import type { PiHost } from './host';
 import type { Session, Message } from './shared';
 import { createHash } from 'node:crypto';
 import { isActiveNote, preferenceProfile, type TextMemoryBook } from './text-memory-book';
+import { noteOrigin } from './text-memory-types';
 import type {
   NoteAction,
   NoteEvidence,
@@ -303,17 +304,19 @@ export class TextMemoryController {
   async act(action: NoteAction): Promise<NoteResult> {
     if (this.closed) throw Error('记忆服务已关闭');
     let sourceDetails: NoteSourceDetail[] | undefined;
+    let restriction: NoteResult['restriction'];
     if (action?.op === 'edit') {
       const current = this.book.get(action.id);
       if (!current || current.state !== 'accepted') throw Error('记忆不存在');
       if (current.version !== action.version) throw Error('记忆已有更新，请重新打开设置后编辑。');
       const text = cleanText(action.text, MAX_TEXT, '记忆内容');
       if (SECRET.test(text)) throw Error('请不要把凭据保存为记忆');
-      if (current.text !== text || (!current.manual && current.origin === 'inferred')) {
+      const confirming = action.confirmInference === true && noteOrigin(current) === 'inferred' && text === current.text;
+      if (current.text !== text || confirming || (!current.manual && current.origin === 'inferred')) {
         const sourceAt = this.now();
         this.book.apply({
           ...current, text, manual: true, origin: 'corrected', sourceAt, evidence: [],
-          sources: [{ name: '你在关于你中修正', at: sourceAt }],
+          sources: [{ name: confirming ? '你在关于你中确认' : '你在关于你中修正', at: sourceAt }],
         });
       }
     } else if (action?.op === 'add') {
@@ -339,13 +342,16 @@ export class TextMemoryController {
       mark.run(topicFingerprint(current.scope, current.scopeId, current.topic), this.now());
       this.book.remove(current.id, current.version);
     } else if (action?.op === 'forbidNote') {
-      this.book.forbidNote(action.id, action.version);
+      this.book.forbidNote(action.id, action.version, action.preview);
       if (this.running) this.cancel(this.running);
-    } else if (action?.op === 'forbid') {
+    } else if (action?.op === 'forbid' || action?.op === 'previewForbid') {
       const topic = cleanText(action.topic, MAX_TOPIC, '禁记主题');
       if (SECRET.test(topic)) throw Error('请使用主题名称');
-      this.book.forbid(topic);
-      if (this.running) this.cancel(this.running);
+      if (action.op === 'previewForbid') restriction = this.book.previewForbid(topic);
+      else {
+        this.book.forbid(topic, action.preview);
+        if (this.running) this.cancel(this.running);
+      }
     } else if (action?.op === 'allow') {
       this.book.allow(action.id);
     } else if (action?.op === 'sources') {
@@ -368,6 +374,7 @@ export class TextMemoryController {
       forbidden: this.book.forbiddenRules().filter(({ releasedAt }) => releasedAt === undefined)
         .map(({ id, topic, at }) => ({ id, topic, at })),
       ...(sourceDetails && { sourceDetails }),
+      ...(restriction && { restriction }),
     };
   }
 

@@ -156,3 +156,31 @@ test('即使选择引用正文，系统日历的预览和本轮上下文仍限�
   assert.match(claimed.text, /10:30.*11:30/);
   assert.doesNotMatch(JSON.stringify([preview, selection, claimed]), /private-event-id|活动标题|活动详情|地点/);
 });
+
+test('本人在主对话调整的规则会互斥，带资料的句子不能变更偏好或称呼', async t => {
+  const { service, session, run, select } = await fixture(t);
+  const local = (text: string) => service.send(session.id, randomUUID(), text, () => {
+    assert.fail('个人偏好不应触发模型');
+  }, { allowPreference: true });
+  local('以后叫我小溪。');
+  local('请重点关注试讲日程');
+  const initial = await run({op:'view'});
+  assert.equal(initial.prefs.name, '小溪');
+  assert.deepEqual(initial.prefs.focus, ['试讲日程']);
+  assert.equal(initial.prefs.preferenceOrigins?.[0].quote, '请重点关注试讲日程');
+  assert.ok(initial.alerts.some(item => item.category === 'setting' && item.text.includes('关于你')));
+  local('以后不再推荐试讲日程');
+  const changed = await run({op:'view'});
+  assert.deepEqual(changed.prefs.focus, []);
+  assert.deepEqual(changed.prefs.exclude, ['试讲日程']);
+  assert.equal(changed.prefs.preferenceOrigins?.length, 1);
+  const token = await select();
+  let sent = false;
+  service.send(session.id, randomUUID(), '以后叫我大海', () => { sent = true; }, {allowPreference:true, materialToken:token});
+  assert.equal(sent, true);
+  assert.equal(service.prefs().name, '小溪');
+  local('以后不要记住我的称呼');
+  assert.equal(service.prefs().name, '');
+  assert.throws(() => local('以后叫我大海'), /以后不记/);
+  assert.equal(service.prefs().proactiveConsent, undefined);
+});

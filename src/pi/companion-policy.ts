@@ -7,12 +7,14 @@ import {
   type DataClass,
   type Grant,
   type LarkSource,
+  type PreferenceOrigin,
   type Priority,
   type ProfileOption,
   type SenseRule,
   type SourceKind,
 } from './companion-contract';
 import { sourceObjects, validWatchSelection, watchedObjects } from './companion-source-access';
+import { preferenceDirective } from './companion-opportunities';
 import { validateSourceScope } from './companion-sources-scope';
 import { companionShortcut, normalizeCompanionShortcut } from './companion-window-contract';
 import type { PiHost } from './host';
@@ -21,7 +23,7 @@ import { modelProxyBypasses } from './model-proxy';
 import { normalizeModelProxy } from './model-proxy-url';
 import type { Profile } from './shared';
 
-type Settings = Omit<CompanionPrefs, 'grants' | 'modelGrants'>;
+type Settings = Omit<CompanionPrefs, 'grants' | 'modelGrants' | 'preferenceOrigins'>;
 type Scene = keyof NonNullable<CompanionPrefs['sceneReminders']>;
 type ModelDestination = Pick<OpenAIConfig, 'modelProfileId' | 'provider' | 'api' | 'model' | 'baseUrl' | 'modelProxy'>;
 
@@ -171,16 +173,33 @@ function classList(value: unknown): DataClass[] {
   return dataClasses.filter((category) => seen.has(category));
 }
 
+// Keep provenance only for current rules. Never infer an original sentence or
+// date for old entries. The renderer cannot author a chat quote via update.
+function validOrigin(value: unknown, prefs: CompanionPrefs): value is PreferenceOrigin {
+  const item = record(value);
+  if (!item || (item.field !== 'focus' && item.field !== 'exclude') ||
+    typeof item.index !== 'number' || !Number.isSafeInteger(item.index) || !prefs[item.field][item.index] ||
+    typeof item.at !== 'number' || !Number.isSafeInteger(item.at) || item.at < 0 || item.at > 8.64e15) return false;
+  if (item.quote === undefined) return true;
+  if (typeof item.quote !== 'string' || item.quote.length > 160) return false;
+  const direct = preferenceDirective(item.quote);
+  return direct?.action === item.field && direct.topic === prefs[item.field][item.index];
+}
+
 function restore(data: string): CompanionPrefs {
   try {
     const obj = record(JSON.parse(data));
     if (!obj) return defaults();
     // Old limits were already in tokens. Preserve the absolute ceiling, never
     // multiply it by days or silently enable unlimited work. Persist on next edit.
-    const { grants, modelGrants, mode: _legacyMode, dailyLimit, ...saved } = obj;
+    const { grants, modelGrants, preferenceOrigins, mode: _legacyMode, dailyLimit, ...saved } = obj;
     if (dailyLimit !== undefined && !Object.hasOwn(saved, 'monthlyLimit'))
       saved.monthlyLimit = dailyLimit;
     const next = { ...defaults(), ...settingsPatch(saved) };
+    if (Array.isArray(preferenceOrigins)) {
+      const origins = preferenceOrigins.slice(0, 256).filter(item => validOrigin(item, next));
+      if (origins.length) next.preferenceOrigins = origins;
+    }
     checkQuiet(next);
     if (next.proactiveConsent !== 'granted') next.proactive = false;
 
@@ -270,10 +289,27 @@ export class CompanionPolicy {
     return this.row(owner)?.revision ?? 0;
   }
 
-  update(owner: string, patch: unknown): void {
+  update(owner: string, patch: unknown, directInput?: string): void {
     const next = settingsPatch(patch);
     if (next.proactive === true && next.proactiveConsent === 'declined') throw Error(invalidSetting);
     this.mutate(owner, (prefs) => {
+      if (next.focus || next.exclude) {
+        const quote = directInput?.trim();
+        const direct = quote && quote.length <= 160 ? preferenceDirective(quote) : undefined;
+        const origins: PreferenceOrigin[] = [];
+        for (const field of ['focus', 'exclude'] as const) {
+          (next[field] ?? prefs[field]).forEach((topic, index) => {
+            const prior = prefs[field].indexOf(topic);
+            const source = prefs.preferenceOrigins?.find(item => item.field === field && item.index === prior);
+            if (direct?.action === field && direct.topic === topic)
+              origins.push({ field, index, at: this.now(), quote });
+            else if (prior < 0) origins.push({ field, index, at: this.now() });
+            else if (source) origins.push({ ...source, index });
+          });
+        }
+        if (origins.length) prefs.preferenceOrigins = origins;
+        else delete prefs.preferenceOrigins;
+      }
       Object.assign(prefs, next);
       if (next.proactive === true) prefs.proactiveConsent = 'granted';
       if (prefs.proactiveConsent !== 'granted') prefs.proactive = false;

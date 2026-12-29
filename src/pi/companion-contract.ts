@@ -7,7 +7,10 @@ export type Priority = 'normal'|'important'|'urgent';
 export type LarkSource = 'document' | 'chat';
 export type Grant = { watchOnly?:string[]; pausedLark?:LarkSource[]; enabled:boolean; watch?:boolean; workFiles?:boolean; scope:string; updatedAt:number };
 export type SenseRule = { bundle:string; name:string; level:'deny'|'app'|'window'|'content'; vision:boolean };
+// Indexed against the corresponding current list. Old profiles lack source metadata.
+export type PreferenceOrigin = { field: 'focus' | 'exclude'; index: number; at: number; quote?: string };
 export interface CompanionPrefs {
+  preferenceOrigins?: PreferenceOrigin[];
   welcome:'new'|'skipped'|'complete'; name:string; role:string; focus:string[]; exclude:string[];
   proactiveConsent?:'declined'|'granted'; recentGoal?:string; suspendedUntil?:number;
   sceneReminders?:Partial<Record<'work'|'life','default'|'urgent'|'none'>>;
@@ -116,7 +119,7 @@ export interface PortableMatter {
   }[];
 }
 export type CompanionCommand =
- | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'>>}
+ | {op:'view'} | {op:'update'; patch:Partial<Omit<CompanionPrefs,'grants'|'modelGrants'|'preferenceOrigins'>>}
  | {op:'watchObjects';kind:SourceKind;scope:string;objects:string[]}
  | {op:'larkWatch';target:LarkSource;paused:boolean}
  | {op:'source';kind:SourceKind;enabled:boolean;scope:string;watch?:boolean;workFiles?:boolean}

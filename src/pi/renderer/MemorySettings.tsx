@@ -63,17 +63,17 @@ function SourceList({ note }: { note: TextNote }) {
   return (
     <div className="memory-source-panel">
       {error ? <p role="alert">{error}</p> : sources === undefined ? <p role="status">正在查看来源…</p>
-        : sources.length === 0 ? <p>没有保存来源。</p> : sources.map((source, index) => (
+        : sources.length === 0 ? <p>未保存原句。最近更新于 {sourceDate(note.updatedAt)}。</p> : sources.map((source, index) => (
           <div className="memory-source" key={String(source.entryId ?? source.name) + index}>
             <div className="memory-source-meta">
               <span>{[sourceDate(source.at), source.name].filter(Boolean).join(' · ')}</span>
               {source.unavailable ? <span>来源已不可用</span> : source.target && (
                 <button type="button" className="memory-link" onClick={() => {
                   window.dispatchEvent(new CustomEvent('friend:memory-source', { detail: source.target }));
-                }}>定位原文</button>
+                }}>回到原消息 →</button>
               )}
             </div>
-            {source.text && <p>{source.text}</p>}
+            {source.text ? <p>“{source.text}”</p> : !source.unavailable && !source.sid && note.manual && <p>{note.text}</p>}
           </div>
         ))}
     </div>
@@ -86,37 +86,97 @@ function NoteBadge({ note }: { note: TextNote }) {
 }
 
 function NoteRow({
-  note, expanded, changeExpanded, onManage,
-}: { note: TextNote; expanded: boolean; changeExpanded: () => void; onManage: () => void }) {
+  note, expanded, changeExpanded, onManage, editor, onConfirm, disabled,
+}: {
+  note: TextNote; expanded: boolean; changeExpanded: () => void; onManage: () => void;
+  editor?: ReactNode; onConfirm: () => void; disabled: boolean;
+}) {
   const age = Date.now() - (note.sourceAt ?? note.updatedAt);
+  const inferred = noteOrigin(note) === 'inferred';
   return (
     <article className="memory-row">
       <div className="memory-row-main">
         <div className="memory-row-info">
-          <div className="memory-row-meta">
-            <span>{note.topic}</span><NoteBadge note={note} />
-          </div>
           <p className="memory-row-text">{note.text}</p>
-          <small className="memory-row-scope">
+          {(note.scope !== 'global' || (inferred && age >= 180 * day)) && <small className="memory-row-scope">
             {KIND_LABEL[note.kind]} · {SCOPE_LABEL[note.scope]}
             {note.kind === 'checkpoint' && age >= 7 * day && ' · 已过期'}
-            {note.kind === 'preference' && noteOrigin(note) === 'inferred' && age >= 180 * day &&
-              ' · 较早的推测，降低召回优先级'}
-          </small>
+            {note.kind === 'preference' && inferred && age >= 180 * day && ' · 较早的推测，降低召回优先级'}
+          </small>}
         </div>
         <div className="memory-buttons">
-          <button type="button" className="memory-link" aria-expanded={expanded}
-            aria-label={`查看来源 ${note.topic}`} onClick={changeExpanded}>{expanded ? '收起来源' : '查看来源'}</button>
-          <button type="button" className="pi-button" aria-label={`管理记忆 ${note.topic}`} onClick={onManage}>管理</button>
+          <NoteBadge note={note} />
+          <button type="button" className="memory-link" aria-expanded={expanded} disabled={disabled}
+            aria-label={`查看来源 ${note.topic}`} onClick={changeExpanded}>来源 {expanded ? '⌃' : '⌄'}</button>
+          <button type="button" className="memory-link memory-muted-link" disabled={disabled}
+            aria-label={`管理记忆 ${note.topic}`} title="修改或删除这条记录" onClick={onManage}>
+            <Icon name="compose" size={16} />
+          </button>
         </div>
       </div>
-      {expanded && <SourceList note={note} />}
+      {expanded && <>
+        <SourceList key={note.version} note={note} />
+        <div className="memory-source-footer">
+          <small>{note.topic} · {KIND_LABEL[note.kind]} · {SCOPE_LABEL[note.scope]}</small>
+          {inferred && <button type="button" className="memory-link" disabled={disabled} onClick={onConfirm}>确认准确</button>}
+          <button type="button" className="pi-button" disabled={disabled} onClick={onManage}>纠正</button>
+        </div>
+      </>}
+      {editor}
     </article>
   );
 }
 
-export function MemorySettings({ profile, excluded, setExcluded }: {
+function ForbidPreview({ topic, busy, onCancel, onConfirm }: {
+  topic: string; busy: boolean; onCancel: () => void; onConfirm: (preview: string) => void;
+}) {
+  const [data, setData] = useState<NoteResult>();
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setData(undefined);
+    setError('');
+    window.friendPi.textMemory({ op: 'previewForbid', topic }).then(result => {
+      if (!active) return;
+      if (!result.restriction) setError('暂时无法核对范围，请重试。');
+      else setData(result);
+    }, reason => { if (active) setError(describeError(reason)); });
+    return () => { active = false; };
+  }, [topic, attempt]);
+  const ids = new Set(data?.restriction?.ids);
+  const affected = data?.notes.filter(note => ids.has(note.id));
+  const preview = data?.restriction?.preview;
+  return (
+    <div className="memory-confirm">
+      <h3>以后不记「{topic}」？</h3>
+      {error ? <p className="memory-danger" role="alert">{error}</p> : !affected
+        ? <p role="status">正在核对相关记忆…</p> : <>
+          <p>将移除 {affected.length} 条相关记忆及其历史版本，并停止学习这个主题。</p>
+          {!!affected.length && <ul>{affected.map(note => <li key={note.id}>
+            {SCOPE_LABEL[note.scope]} · {note.topic} · {note.text}
+          </li>)}</ul>}
+          <p>匹配的个人资料和重点关注也会移除。不推荐规则保留。在「不再学习」解除限制后，已删除的记录不会恢复。</p>
+        </>}
+      <div className="memory-buttons memory-align-end">
+        <button type="button" className="memory-link" disabled={busy} onClick={() => setAttempt(value => value + 1)}>重新核对</button>
+        <button type="button" className="pi-button" disabled={busy} onClick={onCancel}>取消</button>
+        <button type="button" className="pi-button memory-danger" disabled={busy || !preview}
+          onClick={() => preview && onConfirm(preview)}>移除并停止学习</button>
+      </div>
+    </div>
+  );
+}
+
+export function observedPreferences(notes: TextNote[]) {
+  return notes.filter(note => note.state === 'accepted' && note.scope === 'global' &&
+    note.kind === 'preference' && noteOrigin(note) === 'inferred');
+}
+
+export function MemorySettings({ profile, preferences, onChat, excluded, setExcluded }: {
   profile: ReactNode;
+  preferences: ReactNode;
+  onChat: () => void;
   excluded: string[];
   setExcluded: (topic: string, excluded: boolean) => Promise<void>;
 }) {
@@ -126,7 +186,7 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
   const [notice, setNotice] = useState<Notice>();
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const [tab, setTab] = useState<'notes' | 'forbidden'>('notes');
+  const [tab, setTab] = useState<'notes' | 'preferences' | 'forbidden'>('notes');
   const [draft, setDraft] = useState<Draft>();
   const [manage, setManage] = useState<Manage>();
   const [expanded, setExpanded] = useState<string>();
@@ -136,7 +196,6 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
   const [kind, setKind] = useState<NoteKind | ''>('');
   const [newTopic, setNewTopic] = useState('');
   const [confirmTopic, setConfirmTopic] = useState('');
-  const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => window.friendPi.companionChanged(() => {
     if (!pending.current) setReload(version=>version+1);
@@ -181,7 +240,6 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
     setManage(undefined);
     setDraft(undefined);
     setExpanded(undefined);
-    requestAnimationFrame(() => heading.current?.focus());
   }
 
   function saveDraft(event: FormEvent) {
@@ -200,13 +258,13 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
   function saveEdit(event: FormEvent) {
     event.preventDefault();
     if (!manage?.text.trim()) return;
-    void act({ op: 'edit', id: manage.note.id, version: manage.note.version, text: manage.text }, '已修正记忆', finishManage);
+    void act({ op: 'edit', id: manage.note.id, version: manage.note.version, text: manage.text, confirmInference: true }, '已修正记忆', finishManage);
   }
 
-  function confirmRemoval() {
+  function confirmRemoval(preview?: string) {
     if (!manage?.confirm) return;
     const { note, confirm } = manage;
-    void act({ op: confirm, id: note.id, version: note.version },
+    void act({ op: confirm, id: note.id, version: note.version, preview },
       confirm === 'forbidNote' ? '禁记已生效' : '已删除记忆', () => {
         finishManage();
         if (confirm === 'forbidNote') setTab('forbidden');
@@ -225,7 +283,7 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
     <form className="memory-card memory-form" onSubmit={saveDraft}>
       <h3>补充一条记忆</h3>
       <label>记忆内容
-        <textarea value={draft.text} required autoFocus={!manage} rows={3} maxLength={MAX_LENGTH}
+        <textarea value={draft.text} required autoFocus rows={3} maxLength={MAX_LENGTH}
           disabled={busy} onChange={(event) => setDraft({ ...draft, text: event.target.value })} />
       </label>
       <div className="memory-form-fields">
@@ -241,88 +299,106 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
         </label>
       </div>
       <div className="memory-buttons memory-align-end">
-        {!manage && <button type="button" className="pi-button" disabled={busy} onClick={() => setDraft(undefined)}>取消</button>}
+        <button type="button" className="pi-button" disabled={busy} onClick={() => setDraft(undefined)}>取消</button>
         <button type="submit" className="pi-button" disabled={busy || !draft.topic.trim() || !draft.text.trim()}>确认补充</button>
       </div>
     </form>
   );
 
-  if (manage) {
-    const excludedTopic = excluded.some((topic) => topic.toLowerCase() === manage.note.topic.toLowerCase());
-    return (
-      <section className="memory-settings">
-        <header className="memory-header">
-          <div><h2>管理记忆</h2><p>{SCOPE_LABEL[manage.note.scope]} / {manage.note.topic}</p></div>
-          <button type="button" className="pi-button" disabled={busy} onClick={finishManage}>返回关于你</button>
-        </header>
-        {noticeLine}
-        <form className="memory-card memory-form" onSubmit={saveEdit}>
-          <div className="memory-original"><NoteBadge note={manage.note} /><span>{manage.note.text}</span></div>
-          <label>我希望你这样理解
-            <textarea value={manage.text} maxLength={MAX_LENGTH} required rows={3} autoFocus disabled={busy}
-              onChange={(event) => setManage({ ...manage, text: event.target.value })} />
-          </label>
-          <p className="memory-hint">保存后，这条记忆会标为「你已修正」，优先用于之后的对话。</p>
-          {manage.confirm ? (
-            <div className="memory-confirm">
-              <p>{manage.confirm === 'forbidNote'
-                ? '删除这个主题已有的记忆，并阻止从后续对话和资料中学习该主题。'
-                : '删除当前这条记忆。以后的新内容仍可用于学习。'}</p>
-              <div className="memory-buttons memory-align-end">
-                <button type="button" className="pi-button" disabled={busy}
-                  onClick={() => setManage({ ...manage, confirm: undefined })}>取消</button>
-                <button type="button" className="pi-button pi-primary" disabled={busy}
-                  onClick={confirmRemoval}>{manage.confirm === 'forbidNote' ? '确认以后不记' : '确认删除'}</button>
-              </div>
-            </div>
-          ) : (
-            <div className="memory-manage-actions">
-              <div className="memory-buttons">
-                <button type="button" className="pi-button memory-danger" disabled={busy}
-                  onClick={() => setManage({ ...manage, confirm: 'forget' })}>删除这条</button>
-                <button type="button" className="pi-button" disabled={busy}
-                  onClick={() => setManage({ ...manage, confirm: 'forbidNote' })}>以后不记这类</button>
-                <button type="button" className="memory-link" disabled={busy} onClick={() => {
-                  void execute(() => setExcluded(manage.note.topic, !excludedTopic), excludedTopic ? '已恢复推荐' : '已停止推荐');
-                }}>{excludedTopic ? '恢复推荐' : '停止推荐'}</button>
-              </div>
-              <div className="memory-buttons">
-                <button type="button" className="memory-link memory-muted-link" disabled={busy} onClick={finishManage}>取消</button>
-                <button type="submit" className="pi-button pi-primary" disabled={busy || !manage.text.trim() ||
-                  (manage.text.trim() === manage.note.text && noteOrigin(manage.note) !== 'inferred')}>保存修改</button>
-              </div>
-            </div>
-          )}
-        </form>
-        {addForm}
-      </section>
-    );
-  }
-
+  const observations = observedPreferences(data?.notes ?? []);
+  const activeNotes = tab === 'preferences' ? observations : notes;
+  const excludedTopic = manage && excluded.some(topic => topic.toLowerCase() === manage.note.topic.toLowerCase());
+  const editor = manage && (
+    <form className="memory-source-panel memory-form" onSubmit={event => {
+      if (manage.confirm) event.preventDefault();
+      else saveEdit(event);
+    }}>
+      <h3>{manage.note.topic} · {SCOPE_LABEL[manage.note.scope]}</h3>
+      {manage.confirm === 'forbidNote' ? (
+        <ForbidPreview topic={manage.note.topic} busy={busy} onCancel={() => setManage({...manage, confirm:undefined})}
+          onConfirm={confirmRemoval} />
+      ) : manage.confirm === 'forget' ? (
+        <div className="memory-confirm">
+          <p>删除「{manage.note.text}」？只删除这条记忆，以后仍可能学到同类内容。</p>
+          <div className="memory-buttons memory-align-end">
+            <button type="button" className="pi-button" disabled={busy}
+              onClick={() => setManage({ ...manage, confirm: undefined })}>取消</button>
+            <button type="button" className="pi-button memory-danger" disabled={busy}
+              onClick={() => confirmRemoval()}>删除本条</button>
+          </div>
+        </div>
+      ) : <>
+        <label>我希望你这样理解
+          <textarea value={manage.text} maxLength={MAX_LENGTH} required rows={3} autoFocus disabled={busy}
+            onChange={(event) => setManage({ ...manage, text: event.target.value })} />
+        </label>
+        <div className="memory-buttons memory-align-end">
+          <button type="button" className="memory-link memory-muted-link" disabled={busy} onClick={finishManage}>取消</button>
+          <button type="submit" className="pi-button pi-primary" disabled={busy || !manage.text.trim() ||
+            (manage.text.trim() === manage.note.text && noteOrigin(manage.note) !== 'inferred')}>保存修改</button>
+        </div>
+        <div className="memory-action-row">
+          <span>删除这一条<small>仅移除此条，以后仍可能再次学到。</small></span>
+          <button type="button" className="pi-button" disabled={busy}
+            onClick={() => setManage({ ...manage, confirm: 'forget' })}>核对</button>
+        </div>
+        <div className="memory-action-row">
+          <span>以后不记这个主题<small>移除相关记忆，停止学习「{manage.note.topic}」。</small></span>
+          <button type="button" className="pi-button" disabled={busy}
+            onClick={() => setManage({ ...manage, confirm: 'forbidNote' })}>查看范围</button>
+        </div>
+        <div className="memory-action-row">
+          <span>主动推荐<small>只影响推荐，在「关注偏好」中管理。</small></span>
+          <button type="button" className="memory-link" disabled={busy} onClick={() => {
+            void execute(() => setExcluded(manage.note.topic, !excludedTopic), excludedTopic ? '已恢复推荐' : '已停止推荐');
+          }}>{excludedTopic ? '恢复推荐' : '停止推荐'}</button>
+        </div>
+      </>}
+      {noticeLine}
+    </form>
+  );
+  const editing = !!manage || !!draft;
   return (
     <section className="memory-settings">
       <header className="memory-header">
         <div>
-          <h2 ref={heading} tabIndex={-1}>助理对你的了解</h2>
-          <p>你可以补充或纠正记忆，也可以指定哪些内容以后不记。</p>
+          <h2>关于你</h2>
+          <p>{tab === 'notes' ? '查看记忆是怎么来的，也可以随时改正。' :
+            tab === 'preferences' ? '你明确指定的规则优先于助理的观察。' : '解除限制后，已删除的记忆不会自动恢复。'}</p>
         </div>
-        <button type="button" className="pi-button pi-primary" disabled={busy} onClick={() => {
-          setDraft(emptyDraft);
-          setNotice(undefined);
-        }}><Icon name="plus" size={16} /> 补充记忆</button>
+        {tab === 'preferences' && <button type="button" className="pi-button" disabled={busy} onClick={onChat}>
+          <Icon name="chat" size={16} /> 在主对话调整
+        </button>}
       </header>
-      {noticeLine}
-      {addForm}
       <div className="memory-toolbar">
         <div className="memory-tabs" role="group" aria-label="记忆管理">
-          <button type="button" aria-pressed={tab === 'notes'} onClick={() => setTab('notes')}>助理的了解</button>
-          <button type="button" aria-pressed={tab === 'forbidden'} onClick={() => setTab('forbidden')}>以后不记</button>
+          {([['notes', '记忆'], ['preferences', '关注偏好'], ['forbidden', '不再学习']] as const).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={tab === id} disabled={busy} onClick={() => {
+              if (id === tab) return;
+              setTab(id);
+              setExpanded(undefined);
+              setNotice(undefined);
+              setConfirmTopic('');
+              setManage(undefined);
+              setDraft(undefined);
+            }}>{label}</button>
+          ))}
         </div>
-        {tab === 'notes' && <button type="button" className="pi-button" aria-expanded={search} onClick={() => {
-          setSearch(!search);
-          if (search) { setQuery(''); setScope(''); setKind(''); }
-        }}><Icon name="search" size={16} /> 搜索记忆</button>}
+        {tab === 'notes' && <div className="memory-buttons">
+          <button type="button" className="memory-link" aria-expanded={search} disabled={busy || editing} onClick={() => {
+            setSearch(!search);
+            if (search) { setQuery(''); setScope(''); setKind(''); }
+          }}><Icon name="search" size={16} /> 搜索记忆</button>
+          <button type="button" className="memory-link" disabled={busy || editing} onClick={() => {
+            setDraft(emptyDraft);
+            setNotice(undefined);
+          }}><Icon name="plus" size={16} /> 补充记忆</button>
+        </div>}
       </div>
+      {!manage && noticeLine}
+      {addForm}
+      {tab === 'notes' && !search && profile}
+      {tab === 'preferences' && preferences}
       {tab === 'notes' && search && (
         <div className="memory-search">
           <input type="search" autoFocus aria-label="搜索记忆主题或正文" placeholder="搜索主题或正文"
@@ -344,20 +420,29 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
         </div>
       )}
       {!data && !loadError && <p className="memory-state" role="status">正在读取记忆…</p>}
-      {data && tab === 'notes' && (
-        <div className="memory-list">
-          {notes.length === 0 ? <p className="memory-state" role="status">
-            {data.notes.length ? '没有匹配的记忆。' : '还没有记忆。你可以补充一条，或在主对话中告诉我。'}
-          </p> : notes.map((note) => (
-            <NoteRow key={note.id} note={note} expanded={expanded === note.id}
-              changeExpanded={() => setExpanded((current) => current === note.id ? undefined : note.id)}
+      {data && tab !== 'forbidden' && (
+        <section className="memory-list memory-group">
+          <h3>{tab === 'preferences' ? '助理观察' : search ? '搜索结果' : '日常习惯与记忆'}</h3>
+          {manage && !activeNotes.some(note => note.id === manage.note.id && note.version === manage.note.version) &&
+            <div className="memory-confirm" role="alert">这条记忆已变化。
+              <button type="button" className="pi-button" onClick={finishManage}>重新查看</button>
+            </div>}
+          {activeNotes.length === 0 ? <p className="memory-hint" role="status">
+            {tab === 'preferences' ? '暂时没有观察到的偏好。' :
+              data.notes.length ? '没有匹配的记忆。' : '还没有记忆。你可以补充一条，或在主对话中告诉我。'}
+          </p> : activeNotes.map(note => (
+            <NoteRow key={note.id} note={note} expanded={expanded === note.id} disabled={busy || editing}
+              changeExpanded={() => setExpanded(current => current === note.id ? undefined : note.id)}
+              editor={manage?.note.id === note.id && manage.note.version === note.version ? editor : undefined}
+              onConfirm={() => void act({op:'edit', id:note.id, version:note.version, text:note.text, confirmInference:true},
+                '已确认准确，可在「记忆」查看。', finishManage)}
               onManage={() => {
                 setManage({ note, text: note.text });
+                setExpanded(undefined);
                 setNotice(undefined);
-                setDraft(emptyDraft);
               }} />
           ))}
-        </div>
+        </section>
       )}
       {data && tab === 'forbidden' && (
         <div className="memory-forbidden">
@@ -372,17 +457,11 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
             <button type="submit" className="pi-button" disabled={busy || !newTopic.trim()}>添加禁记主题</button>
           </form>
           {confirmTopic && (
-            <div className="memory-confirm">
-              <p>删除「{confirmTopic}」的现有记忆，并停止以后学习这个主题。</p>
-              <div className="memory-buttons memory-align-end">
-                <button type="button" className="pi-button" disabled={busy} onClick={() => setConfirmTopic('')}>取消</button>
-                <button type="button" className="pi-button pi-primary" disabled={busy}
-                  onClick={() => void act({ op: 'forbid', topic: confirmTopic }, '禁记已生效', () => {
-                    setConfirmTopic('');
-                    setNewTopic('');
-                  })}>确认以后不记</button>
-              </div>
-            </div>
+            <ForbidPreview key={confirmTopic} topic={confirmTopic} busy={busy} onCancel={() => setConfirmTopic('')}
+              onConfirm={preview => void act({ op: 'forbid', topic: confirmTopic, preview }, '禁记已生效', () => {
+                setConfirmTopic('');
+                setNewTopic('');
+              })} />
           )}
           {data.forbidden.map((rule) => (
             <article className="memory-card memory-rule" key={rule.id}>
@@ -394,7 +473,7 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
               <div className="memory-manage-actions">
                 <span className="memory-hint">解除限制仅适用于之后的新内容。</span>
                 <button type="button" className="pi-button" disabled={busy}
-                  onClick={() => void act({ op: 'allow', id: rule.id }, '已解除限制')}>解除限制</button>
+                  onClick={() => void act({ op: 'allow', id: rule.id }, '限制已解除，已删除的记忆不会恢复。')}>解除限制</button>
               </div>
             </article>
           ))}
@@ -402,7 +481,6 @@ export function MemorySettings({ profile, excluded, setExcluded }: {
           <p className="memory-notice">在设置的「电脑感知」和「应用与服务」中可以停止读取相关资料。</p>
         </div>
       )}
-      {profile}
     </section>
   );
 }
