@@ -30,14 +30,24 @@ export function computerCapabilities(state: MacState) {
     '助理目前无法读取或操作目标窗口，也不能代你使用鼠标和键盘。') :
     [canUse ? '后台可读取和操作目标窗口' : '后台只能读取目标窗口控件',
       canUseForeground ? '前台操作需在主对话确认范围' : '不能代你使用前台键鼠',
-      policy.visual && screenCapture && screenModel?.vision && screenModel.granted
+      policy.visual && screenCapture && screenModel?.vision && screenModel.granted && screenModel.destination !== 'unknown'
         ? '明确要求后可共享目标窗口截图' : ''].filter(Boolean).join('，') + '。';
   const destination = screenModel && { local: '本机', remote: '云端', unknown: '去向待核对' }[screenModel.destination];
   const model = screenModel ? [
-    screenModel.label, destination, !screenModel.vision ? '不支持图片' :
-      screenModel.granted ? '视觉资料已授权' : '视觉资料未授权',
+    screenModel.label, destination, screenModel.destination === 'unknown' ? '授权待核对' :
+      screenModel.readable === false ? '应用信息或电脑感知授权不足' :
+      !screenModel.vision ? '不支持图片' : screenModel.granted ? '视觉资料已授权' : '视觉资料未授权',
   ].join(' · ') : '当前模型与视觉资料授权待核对';
   const system = [accessibility ? '辅助功能已授权' : '辅助功能未授权',
     screenCapture ? '录屏已授权' : '录屏未授权'].join(' · ');
-  return { off, preferences, missing, ability, model, system };
+  const screenBlocker = state.paused ? '暂停中' :
+    !accessibility && !screenCapture ? '待系统授权' :
+    !screenModel || screenModel.destination === 'unknown' ? '待核对模型' :
+    screenModel.readable === false ? '待数据授权' :
+    !screenCapture ? '录屏未授权' : !screenModel.vision ? '模型不支持图片' :
+    !screenModel.granted ? '待看图授权' : '';
+  const screenReady = policy.screenPerception === true && !screenBlocker;
+  const screenStatus = policy.screenPerception ? (screenBlocker ? '已开启 · ' + screenBlocker : '已授权 · 按需感知') :
+    '未持续授权 · 可单次确认局部画面';
+  return { off, preferences, missing, ability, model, system, screenReady, screenStatus };
 }

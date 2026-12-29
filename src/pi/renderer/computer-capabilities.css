@@ -171,7 +171,7 @@
   line-height: 1.55;
   color: var(--pi-secondary);
 }
-.mac-task-status { margin-top: auto; border-top: 1px solid var(--pi-line); padding-top: 9px; }
+.mac-task-status { min-height: 36px; margin-top: auto; border-top: 1px solid var(--pi-line); padding-top: 9px; }
 .mac-task-status [data-active=true] { color: var(--mac-text); font-weight: 550; }
 .mac-task-permissions button:not([role="switch"]) {
   margin-left: auto;
@@ -184,6 +184,7 @@
 .mac-task-boundaries strong { font-weight: 550; color: var(--pi-ink); }
 .mac-task-boundaries span { overflow-wrap: anywhere; }
 .mac-task-boundaries p { margin-top: 6px; font-size: 12px; }
+.mac-preferences ~ .companion-legacy-settings { margin-top: 12px; }
 @container doro-mac (max-width: 584px) {
   .mac-task-permissions { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .mac-task-rule { padding: 12px; scroll-margin-top: 196px; }

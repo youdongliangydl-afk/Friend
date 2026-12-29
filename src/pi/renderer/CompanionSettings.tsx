@@ -672,7 +672,7 @@ function Sensing(props: PageProps & {recordRequested?:boolean}) {
               onClick={() => void update({ suspended: false, suspendedUntil: Date.now() + oneHour })}>暂停 1 小时</button>
           </>}
         </Row>}
-        {confirm && !prefs.sensing && <AccessReview title="开启电脑感知？" confirm="开启电脑感知"
+        {confirm && !prefs.sensing && <AccessReview title="开启主动感知？" confirm="开启主动感知"
           disabled={disabled} cancel={() => setConfirm(false)} submit={async () => {
             if (await update({ sensing: true, suspended: false, suspendedUntil: undefined })) setConfirm(false);
           }}>
@@ -682,7 +682,7 @@ function Sensing(props: PageProps & {recordRequested?:boolean}) {
             {app.vision && ' · 可手动预览画面'}</span>)}
         </AccessReview>}
       </Group>
-      {!prefs.sensing && <p className="cmp-note">屏幕画面需要单独允许，仅在你手动选择窗口并预览时读取。</p>}
+      {!prefs.sensing && <p className="cmp-note">主动感知只在你另行允许并手动预览窗口时读取画面，不改变任务中的屏幕感知。</p>}
       {(prefs.sensing || props.recordRequested) && historyFirst && <RecentActivity {...props} />}
       {prefs.sensing && <>
         <SensingApplications {...props} />
@@ -818,7 +818,7 @@ function ModelData({ view, disabled, send, requested, openScope }: PageProps & A
           <button className="cmp-button" type="button" disabled={disabled}
             onClick={() => openScope('应用与服务')}>查看范围</button>
         </Row>
-        <Row title="电脑感知" subtitle={!prefs.sensing ? '已关闭' : prefs.suspended ? '已暂停' : '已开启'}>
+        <Row title="电脑感知" subtitle={'主动感知' + (!prefs.sensing ? '已关闭' : prefs.suspended ? '已暂停' : '已开启') + '，任务中的屏幕感知另行设置。'}>
           <button className="cmp-button" type="button" disabled={disabled}
             onClick={() => openScope('电脑感知')}>查看规则</button>
         </Row>
