@@ -89,7 +89,7 @@ private func sensePrivateText(_ text: String) -> Bool {
 
 private func sensePermits(_ request: [String: Any]) -> [String: SensePermit] {
     let rules = request["rules"] as? [[String: Any]] ?? []
-    let manual = request["manual"] as? Bool == true
+    let preview = request["manual"] as? Bool == true && request["target"] is [String: Any] && request["previewVision"] as? Bool == true
     var permits: [String: SensePermit] = [:]
     var seen: Set<String> = []
     for entry in rules.prefix(200) {
@@ -99,7 +99,7 @@ private func sensePermits(_ request: [String: Any]) -> [String: SensePermit] {
             continue
         }
         guard let name = entry["level"] as? String, let level = SenseLevel(rawValue: name) else { continue }
-        permits[bundle] = SensePermit(level: level, vision: !manual && (entry["vision"] as? Bool == true))
+        permits[bundle] = SensePermit(level: level, vision: preview && (entry["vision"] as? Bool == true))
     }
     return permits
 }
@@ -413,7 +413,7 @@ private func senseWindowList(_ permits: [String: SensePermit], front: NSRunningA
 }
 
 private func senseCapture(_ permits: [String: SensePermit], target: [String: Any]?, front: NSRunningApplication,
-                          manual: Bool, check: @escaping () throws -> Void) throws -> [String: Any] {
+                          manual: Bool, preferSelection: Bool, check: @escaping () throws -> Void) throws -> [String: Any] {
     var token: String?
     var running: NSRunningApplication? = front
     if let target {
@@ -463,8 +463,8 @@ private func senseCapture(_ permits: [String: SensePermit], target: [String: Any
         }
         if let tree {
             try revalidate()
-            if app.permit.level == .content {
-                let selected = manual ? try senseFocusedElement(ax) : nil
+            if app.permit.level == .content && !vision {
+                let selected = manual || preferSelection ? try senseFocusedElement(ax) : nil
                 if let text = try senseExcerpt(tree, selected: selected, window: window, check: check) {
                     context["text"] = text
                     depth = .content
@@ -514,7 +514,8 @@ func companionSense(_ action: String, request: [String: Any], checkHost: @escapi
             let target = request["target"] as? [String: Any]
             guard request["target"] == nil || target != nil else { return [:] }
             return try senseCapture(permits, target: target,
-                                    front: front, manual: request["manual"] as? Bool == true, check: check)
+                                    front: front, manual: request["manual"] as? Bool == true,
+                                    preferSelection: request["preferSelection"] as? Bool == true, check: check)
         default:
             return [:]
         }

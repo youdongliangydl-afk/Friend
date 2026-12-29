@@ -56,7 +56,7 @@ test('auto-reference preference is independent of manual and background sensing'
   assert.deepEqual(requests.map(request => request.manual), [false, true]);
 });
 
-test('app, window, body and independent visual grants constrain the payload and record', async () => {
+test('implicit context never requests pixels at any level, even with a visual grant', async () => {
   for (const level of ['app', 'window', 'content'] as const) {
     for (const vision of [false, true]) {
       let sent: unknown;
@@ -68,14 +68,13 @@ test('app, window, body and independent visual grants constrain the payload and 
       const sample = await sense.captureContext(prefs({ apps: [rule(level, vision)] }), {
         ...opts, onRecord: record => records.push(record),
       });
-      assert.deepEqual(sent, [{ bundle: app.bundle, level, vision }]);
+      assert.deepEqual(sent, [{ bundle: app.bundle, level, vision: false }]);
       assert.deepEqual(sample, {
         ...app, at: now,
         ...(level !== 'app' && { title: '演练窗口' }),
         ...(level === 'content' && { text: '合成正文' }),
-        ...(vision && { image: 'data:image/jpeg;base64,' + jpeg }),
       });
-      assert.deepEqual(records, [{ ...app, at: now, level, ...(vision && { vision: true }) }]);
+      assert.deepEqual(records, [{ ...app, at: now, level }]);
     }
   }
 });
@@ -197,4 +196,31 @@ test('system inventory and permission preflight expose only supported fields and
   assert.deepEqual(await unavailable.senseSystemStatus(), {
     app: false, window: false, content: false, vision: false, locked: false,
   });
+});
+
+test('only an explicit permitted window preview may request pixels, never passive work or clipboard input', async () => {
+  const calls: Record<string, unknown>[] = [];
+  const sense = createCompanionSense(async (_action, request) => {
+    calls.push(request);
+    return { context: { ...app, title: window.title, text: '合成正文', jpeg }, level: 'content' };
+  }, () => now);
+  const config = prefs({ apps: [rule('content', true)] });
+  const preview = { ...opts, manual: true, target: window, previewVision: true };
+  for (const flags of [{ manual: false }, { target: undefined }, { background: true }, { textOnly: true }])
+    assert.equal(await sense.captureContext(config, { ...preview, ...flags }), undefined);
+  assert.equal(await sense.captureContext(prefs(), preview), undefined);
+  assert.equal(calls.length, 0);
+  const result = await sense.captureContext(config, preview);
+  assert.equal(result?.image, 'data:image/jpeg;base64,' + jpeg);
+  assert.equal(result?.text, undefined);
+  assert.equal(calls[0].previewVision, true);
+  assert.deepEqual(calls[0].rules, [{ bundle: app.bundle, level:'content', vision: true }]);
+  await sense.captureContext(config, { ...opts, textOnly: true });
+  await sense.captureContext(config, { ...opts, textOnly: true, background: true });
+  assert.equal(calls[1].preferSelection, true);
+  assert.equal(calls[2].preferSelection, undefined);
+  for (const request of calls.slice(1)) {
+    assert.equal(request.previewVision, undefined);
+    assert.deepEqual(request.rules, [{ bundle: app.bundle, level:'content', vision: false }]);
+  }
 });

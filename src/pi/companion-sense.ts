@@ -11,6 +11,7 @@ type CaptureOptions = Check & {
   manual?: boolean;
   background?: boolean;
   textOnly?: boolean;
+  previewVision?: boolean;
   target?: SenseWindow;
   onRecord?: (record: SenseRecord) => void;
 };
@@ -160,7 +161,7 @@ export function createCompanionSense(native: SenseNative = nativeWindow, now: ()
       const rules = [...granted.values()];
       const scopeValid = () => enabled() && grantsStillCover(rules, permits(prefs, true, false));
       const result = await guardedCall('companionSenseWindows', { rules }, options, scopeValid);
-      if (!enabled() || !Array.isArray(result?.windows)) return [];
+      if (!scopeValid() || !Array.isArray(result?.windows)) return [];
       const stillAllowed = permits(prefs, true, false);
       return result.windows.slice(0, 24).flatMap(raw => {
         const target = windowTarget(raw);
@@ -176,9 +177,12 @@ export function createCompanionSense(native: SenseNative = nativeWindow, now: ()
       if (!enabled()) return;
       const target = windowTarget(options.target);
       if (options.target && (!target || options.manual !== true)) return;
-      const vision = !options.manual && !options.textOnly;
+      // Only an explicit preview of one manually chosen window may request pixels.
+      const vision = !!target && options.previewVision === true && !options.textOnly && !options.background;
+      if (options.previewVision && !vision) return;
       const granted = permits(prefs, !!target, vision);
       const chosen = target && granted.get(target.bundle.toLowerCase());
+      if (vision && !chosen?.vision) return;
       const rules = target ? chosen && [chosen] : [...granted.values()];
       if (!rules?.length) return;
       const scopeValid = () => enabled() && grantsStillCover(rules, permits(prefs, !!target, vision));
@@ -186,9 +190,11 @@ export function createCompanionSense(native: SenseNative = nativeWindow, now: ()
       const result = await guardedCall('companionSenseCapture', {
         rules,
         manual: options.manual === true,
+        ...(!options.manual && !options.background && options.textOnly === true && { preferSelection: true }),
+        ...(vision && { previewVision: true }),
         ...(target && { target: { pid: target.pid, bundle: target.bundle, token: target.token } }),
       }, options, scopeValid);
-      if (!enabled() || !result) return;
+      if (!scopeValid() || !result) return;
       const stillAllowed = permits(prefs, !!target, vision);
       if (result.protected === true) {
         if ([...granted.keys()].some(key => stillAllowed.has(key))) options.onRecord?.({ name: '敏感页面', at, skipped: true });
@@ -205,7 +211,7 @@ export function createCompanionSense(native: SenseNative = nativeWindow, now: ()
       if (level !== 'app' && level !== 'window' && level !== 'content') return;
       if (levelRank[level] > levelRank[after.level] || (target && level === 'app')) return;
       const title = level !== 'app' ? safeText(contents.title, 240) : undefined;
-      const body = level === 'content' ? safeText(contents.text, 6_000) : undefined;
+      const body = !vision && level === 'content' ? safeText(contents.text, 6_000) : undefined;
       const image = after.vision ? imageUrl(contents.jpeg) : undefined;
       const context: ContextSnippet = { ...app, at, ...(title && { title }), ...(body && { text: body }), ...(image && { image }) };
       options.onRecord?.({ ...app, at, level, ...(image && { vision: true as const }) });
