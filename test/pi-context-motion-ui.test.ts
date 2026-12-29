@@ -285,8 +285,74 @@ test('context ring paints the active model and one measured compression, then re
   const resumed = (await paints()).slice(hidden);
   assert.ok(resumed.length > 1);
   assert.ok(resumed.every(p => !p.compressing && p.fraction === 0.18 && p.star), 'no replay on return');
+  // A window can be visible while another one owns focus. Drive the
+  // independent signals without asking the desktop to switch applications.
+  const focusWindow = (focused: boolean) => page.evaluate(focused => {
+    Object.defineProperty(document, 'hasFocus', {configurable: true, value: Boolean.bind(null, focused)});
+    window.dispatchEvent(new Event(focused ? 'focus' : 'blur'));
+  }, focused);
+  const hideWindow = (hidden: boolean) => page.evaluate(hidden => {
+    Object.defineProperty(document, 'hidden', {configurable: true, value: hidden});
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  for (const kind of ['chat', 'assistant'] as const) {
+    const current = { kind, id: 'background-' + kind, status: 'running' } as const;
+    const active = { ...high, modelActive: true };
+    await unmount();
+    await focusWindow(false);
+    await draw(active, current);
+    await canvas.waitFor();
+    assert.equal((await last()).star, false, 'initially unfocused');
+    await stopped();
+    await focusWindow(true);
+    assert.equal((await last()).star, true);
+    await focusWindow(false);
+    assert.equal((await last()).star, false);
+    const snapshot = (await paints()).length;
+    await draw({ ...high, modelActive: false, tools: ['read'] }, current);
+    await draw(active, current);
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await page.clock.runFor(5000);
+    assert.equal((await paints()).length, snapshot, 'no paint for identical inactive pixels');
+    await draw(gap, current);
+    assert.equal((await last()).fraction, undefined);
+    await focusWindow(true);
+    await draw(low, current);
+    assert.equal((await last()).compressing, false, 'no late pulse for a background summary');
+    assert.equal((await last()).fraction, 0.18);
+    await focusWindow(false);
+    const idle = (await paints()).length;
+    await page.clock.runFor(2200);
+    assert.equal((await paints()).length, idle);
+    await hideWindow(true);
+    const replacement = { ...current, id: 'replacement-' + kind };
+    await draw(active, replacement);
+    assert.equal((await paints()).length, idle);
+    await hideWindow(false);
+    assert.equal((await last()).fraction, 0.82);
+    assert.equal((await last()).star, false);
+    await stopped();
+    await draw({ ...high, modelActive: false, tools: ['read'] }, replacement);
+    await focusWindow(true);
+    assert.equal((await last()).star, false, 'tool execution superseded the earlier generation');
+    await draw(gap, replacement);
+    await draw(low, replacement);
+    assert.equal((await last()).compressing, true);
+    await page.clock.runFor(100);
+    await focusWindow(false);
+    assert.equal(await ring.getAttribute('data-compressing'), null);
+    assert.equal((await last()).fraction, 0.18, 'blur commits the latest arc');
+    await stopped();
+    const settled = (await paints()).length;
+    await focusWindow(true);
+    await page.clock.runFor(160);
+    const restored = (await paints()).slice(settled);
+    assert.ok(restored.length > 1 && restored.every(p => !p.compressing && p.fraction === 0.18));
+  }
   await unmount();
   const closed = (await paints()).length;
+  await focusWindow(false);
+  await focusWindow(true);
   await changeMotion('reduce');
   await page.evaluate(() => { document.documentElement.dataset.appearancePeriod = 'dark'; });
   await stopped();

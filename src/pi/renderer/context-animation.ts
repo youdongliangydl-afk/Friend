@@ -14,6 +14,9 @@ export function animateContext(canvas: HTMLCanvasElement) {
   const tracker = new CompressionTracker();
   let reading: Reading | undefined;
   let visible = false;
+  let focused = document.hasFocus();
+  let still: { fraction?: number; hot: number; dark: boolean; pixels: number } | undefined;
+  const canAnimate = () => visible && !document.hidden && focused && !reduce.matches;
   let transition: { at: number; from: number } | undefined;
   let frame = 0;
   let timer = 0;
@@ -36,13 +39,20 @@ export function animateContext(canvas: HTMLCanvasElement) {
     const pixels = Math.round(48 * Math.min(3, Math.max(2, window.devicePixelRatio || 1)));
     if (canvas.width !== pixels) canvas.width = canvas.height = pixels;
     const { fraction, hot, working } = reading;
-    const reduced = reduce.matches;
+    const reduced = !canAnimate();
+    const dark = root.dataset.appearancePeriod === 'dark';
     if (reduced || (transition && now - transition.at >= 860)) settle();
     const progress = transition ? Math.max(0, (now - transition.at) / 860) : 0;
     const shown = transition && fraction !== undefined
       ? fraction + (transition.from - fraction) * (1 - progress) ** 3
       : fraction;
-    const target = hot ? 1 : 0;
+    const target = focused && hot ? 1 : 0;
+    if (reduced) {
+      // This frame has no comet or time-dependent paint. Session traffic,
+      // resize notifications and repeated focus events can reuse it.
+      if (still && still.fraction === shown && still.hot === target && still.dark === dark && still.pixels === pixels) return;
+      still = { fraction: shown, hot: target, dark, pixels };
+    } else still = undefined;
     if (reduced || !last) heat = target;
     else heat += (target - heat) * (1 - Math.exp(-Math.max(0, now - last) / 55));
     if (Math.abs(target - heat) < .01) heat = target;
@@ -52,7 +62,7 @@ export function animateContext(canvas: HTMLCanvasElement) {
     c.translate(pixels / 2, pixels / 2);
     c.scale(pixels / 48, pixels / 48);
     drawContextAurora(c, {
-      t: now / 1000, dark: root.dataset.appearancePeriod === 'dark',
+      t: now / 1000, dark,
       fraction: shown, hot: heat, working, pulse: progress, reduced,
     });
     c.restore();
@@ -64,12 +74,20 @@ export function animateContext(canvas: HTMLCanvasElement) {
 
   function redraw() {
     clearFrames();
-    if (!visible || document.hidden) {
+    if (!canAnimate()) {
       settle();
+      tracker.cancelPending();
       last = 0;
-      return;
     }
     paint(performance.now());
+  }
+  function onFocus() {
+    focused = true;
+    redraw();
+  }
+  function onBlur() {
+    focused = false;
+    redraw();
   }
   const observer = new IntersectionObserver(entries => {
     visible = entries[entries.length - 1].isIntersecting;
@@ -81,13 +99,15 @@ export function animateContext(canvas: HTMLCanvasElement) {
   reduce.addEventListener('change', redraw);
   document.addEventListener('visibilitychange', redraw);
   window.addEventListener('resize', redraw);
+  window.addEventListener('blur', onBlur);
+  window.addEventListener('focus', onFocus);
 
   return {
     update(next: Reading) {
       const from = tracker.update(next, next.fraction);
       if (next.identity !== reading?.identity || next.fraction !== reading?.fraction || next.failed ||
           next.compactedAt !== reading?.compactedAt) settle();
-      if (from !== undefined && visible && !document.hidden && !reduce.matches) {
+      if (from !== undefined && canAnimate()) {
         transition = { at: performance.now(), from };
         button.dataset.compressing = 'true';
       }
@@ -97,11 +117,14 @@ export function animateContext(canvas: HTMLCanvasElement) {
     dispose() {
       clearFrames();
       settle();
+      reading = undefined;
       observer.disconnect();
       theme.disconnect();
       reduce.removeEventListener('change', redraw);
       document.removeEventListener('visibilitychange', redraw);
       window.removeEventListener('resize', redraw);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
     },
   };
 }
