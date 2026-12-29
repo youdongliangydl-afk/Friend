@@ -1,6 +1,7 @@
 import { CompanionService } from './companion-service';
 import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
+import { closeDecision, currentNotice, urgentNotice } from './desktop-notices';
 import { captureContext, listSenseWindows } from './companion-sense';
 import { WorkVoiceService } from './work-voice-service';
 import { readWorkVoiceReceipt, workVoiceBinding } from './work-voice-host';
@@ -294,11 +295,10 @@ function attachCompanion() {
     },
     urgent:(owner,event)=>{
       if(hiddenTest||!Notification.isSupported()||!available()||owner!==liveOwner())return;
-      const n=new Notification({title:'Friend · 紧急提醒',body:'有一件时间紧迫的事需要你确认。打开主对话查看。'});
+      const n=new Notification(urgentNotice(event));
       n.once('click',()=>{
         if(!available()||screenLocked||owner!==liveOwner()||
-          !companion.events.list(owner,companion.policy.get(owner)).some(a=>a.id===event.id&&a.at===event.at&&
-            (!a.conflict || (!a.conflict.decision && a.conflict.until>Date.now()))))return;
+          !currentNotice(event,companion.events.list(owner,companion.policy.get(owner))))return;
         openFromMenu('assistant',event.id);
       });
       n.show();
@@ -377,10 +377,10 @@ function attachCompanion() {
 function refreshPresence() {
   presenceTimer = undefined;
   if (!presence || closing) return;
-  const { menuBar: pinned = false, keepAwake = false, assistantEnabled = true } = settings.desktop();
+  const { menuBar: pinned = false, keepAwake = false, assistantEnabled = true, keepAlive = true } = settings.desktop();
   const owner=liveOwner();
   const prefs=owner&&companion ? companion.policy.get(owner):undefined;
-  const menuBar=pinned||!!owner;
+  const menuBar=pinned||!!owner||!!win && !win.isVisible();
   let running = 0,
     waiting = 0;
   if (menuBar || keepAwake) {
@@ -392,7 +392,7 @@ function refreshPresence() {
   }
   const scheduled = keepAwake && !running && coordinator.schedule.hasUpcoming();
   const busy=companion?.scheduler.busy;
-  presence.update({ menuBar, keepAwake, running:running+Number(!!busy), waiting, scheduled, assistantEnabled,
+  presence.update({ menuBar, keepAlive, keepAwake, running:running+Number(!!busy), waiting, scheduled, assistantEnabled,
     sensing:!prefs?.sensing?'off':prefs.suspended||screenLocked||suspended?'paused':'active',
     operationsPaused:owner?coordinator.manager.mac.paused(owner):undefined,
     activity:busy?{title:'正在主动准备'}:undefined });
@@ -476,6 +476,29 @@ function waitToQuit(credentialIdle: Promise<void>) {
   }
 }
 
+let explainingClose = false;
+async function closeMain(exit = false) {
+  const parent = win;
+  if (explainingClose || !parent || closing || quitWait) return;
+  if (hiddenTest) { parent.hide(); return; }
+  explainingClose = true;
+  try {
+    const decision = await closeDecision(settings.desktop(), {
+      valid: () => parent === win && !parent.isDestroyed() && !closing && !screenLocked && !quitWait,
+      running: [...host.catalog.sessions.values()].filter(s => !s.archived && active(s)).length,
+      save: async desktop => { await settings.act({ type: 'settings', patch: { desktop } }); },
+      prompt: options => parent.isVisible() && !parent.isMinimized()
+        ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options),
+    }, exit);
+    if (decision === 'quit') app.quit();
+    if (decision === 'hide') {
+      if (companion && liveOwner()) companion.outgoing.clearDraft(liveOwner()!);
+      parent.hide();
+    }
+  } catch {
+    if (!closing) dialog.showErrorBox('未关闭窗口', '请检查设置是否可以保存，再重试。');
+  } finally { explainingClose = false; }
+}
 function show() {
   // A late Dock or second-instance activation must never revive a closed Pi host.
   if (closing) return;
@@ -527,15 +550,16 @@ function show() {
       if (isMainFrame && !isSameDocument) releaseControl();
     });
     win.on('hide',releaseVoice);
+    win.on('hide',refreshPresence);
+    win.on('show',refreshPresence);
     win.on('minimize',releaseVoice);
     win.webContents.on('render-process-gone',releaseVoice);
     win.webContents.on('did-start-navigation',({isMainFrame,isSameDocument})=>{if(isMainFrame&&!isSameDocument)releaseVoice()});
     win.on('close', (e) => {
       releaseVoice();
       if (!closing) {
-        if(companion && liveOwner())companion.outgoing.clearDraft(liveOwner()!);
         e.preventDefault();
-        win?.hide();
+        void closeMain();
       }
     });
     win.on('closed', () => {
@@ -1197,6 +1221,16 @@ function register() {
     if ((a?.op==='start'||a?.op==='resume') && (workCalls.active||doroVoice.active||overlay?.isVoiceActive))
       throw Error('请先结束已有语音输入。');
     return calls.command(a);
+  });
+  on('workDictation', (a: import('./doro-mac-types').VoiceAction, workspace: string) => {
+    if (a.action !== 'start') return doroVoice.change(a, () => false);
+    const current = () => audioVisible() && win?.isFocused() && !overlay.isVoiceActive && !calls.active &&
+      !workCalls.active && !switching.has(a.ownerId) && !desktop.busy(a.ownerId) &&
+      !coordinator.schedule.describe('chat:'+a.ownerId)?.activeRun && !coordinator.agents.childIds().has(a.ownerId)
+      ? workVoiceBinding(host, a.ownerId, workspace)?.identity : undefined;
+    const identity = current();
+    if (!identity) throw Error('请先回到当前工作会话，结束其他语音输入。');
+    return doroVoice.change(a, () => current() === identity);
   });
   on('doroVoice', (a: import('./doro-mac-types').VoiceAction) =>
     calls.active || workCalls.active || overlay?.isVoiceActive ? Promise.reject(Error('请先结束语音通话。')) : doroVoice.change(
@@ -2069,7 +2103,11 @@ async function setup() {
             .then(()=>refreshPresence()).catch(()=>openFromMenu('settings'));
         },
         settings: () => openFromMenu('settings'),
-        quit: () => app.quit(),
+        keepAlive: keepAlive => {
+          if (!closing && !screenLocked) void settings.act({ type:'settings',patch:{desktop:{keepAlive}} })
+            .then(refreshPresence).catch(()=>openFromMenu('settings'));
+        },
+        quit: () => { void closeMain(true); },
       });
     refreshPresence();
     app.on('activate', show);

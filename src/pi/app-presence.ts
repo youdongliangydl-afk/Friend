@@ -8,9 +8,11 @@ type Actions = {
   overlay?: () => void;
   sensing?: (pause: boolean) => void;
   operations?: (pause: boolean) => void;
+  keepAlive?: (enabled: boolean) => void;
 };
 type State = {
   menuBar: boolean;
+  keepAlive?: boolean;
   keepAwake: boolean;
   running: number;
   waiting: number;
@@ -85,6 +87,10 @@ export function createAppPresence(actions: Actions, runtime: Runtime = electron)
       tray.on('click', actions.show);
     }
     const controls: Electron.MenuItemConstructorOptions[] = [];
+    if (actions.keepAlive) controls.push({
+      label: '关闭主窗口后保留后台', type: 'checkbox', checked: state.keepAlive !== false,
+      click: () => actions.keepAlive?.(state.keepAlive === false),
+    });
     if (state.assistantEnabled !== false && actions.sensing && state.sensing) {
       const sensing = state.sensing;
       controls.push({
@@ -142,6 +148,7 @@ export function createAppPresence(actions: Actions, runtime: Runtime = electron)
       if (disposed) return;
       const refresh =
         next.menuBar !== state.menuBar ||
+        next.keepAlive !== state.keepAlive ||
         next.running !== state.running ||
         next.waiting !== state.waiting ||
         next.assistantEnabled !== state.assistantEnabled ||

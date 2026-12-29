@@ -3,7 +3,7 @@ import { pendingCheck } from './work-issue-model';
 import type { DraftNotice } from './draft-buffer';
 import { toolName } from '../tool-labels';
 import { GoalPanel } from './GoalPanel';
-import { VoiceBar,VoiceButton,type CallModel } from './PersonalVoice';
+import { VoiceBar,type CallModel } from './PersonalVoice';
 import { DoroVoice } from './DoroVoice';
 import { ModelPicker } from './ModelPicker';
 import { fullToolMode } from '../mode-types';
@@ -824,7 +824,7 @@ export function Composer({
     return () => window.removeEventListener('click', close);
   }, [slashOpen]);
   useEffect(() => {
-    if (picker === 'voice' && (!busy || !voiceAvailable)) setPicker(undefined);
+    if (picker === 'voice' && !voiceAvailable) setPicker(undefined);
   }, [busy, picker, voiceAvailable]);
   useEffect(() => {
     if ((picker === 'delegation' && !waitScope) || (picker === 'project' && !onNewProject)) setPicker(undefined);
@@ -1396,6 +1396,18 @@ export function Composer({
               manage={onSettings}
             />;
 
+  function receiveTranscript(text: string) {
+    const current = textarea.current?.value ?? draft;
+    const body = [current, voicePrefix + text].filter(Boolean).join('\n');
+    if (body.length > 180000) {
+      setError('草稿过长，请先缩短已有内容。');
+      return;
+    }
+    setPicker(undefined);
+    suggestion.dismiss();
+    setDraft(body);
+    requestAnimationFrame(() => textarea.current?.focus());
+  }
   return (
     <div className="pi-compose-wrap" ref={composeRoot}>
       {personalStatus}
@@ -2225,6 +2237,10 @@ export function Composer({
             {modelControl}
             {workCall && !review && !workCall.call && !workCall.consent && (
               <WorkVoicePicker busy={busy} disabled={!voiceAvailable} open={picker==='voice'}
+                dictating={dictating}
+                dictate={<DoroVoice key={'voice-' + session.id} inline ownerId={session.id} disabled={!voiceAvailable}
+                  inputRef={textarea} onBusyChange={setDictating} onText={receiveTranscript}
+                  invoke={request=>window.friendPi.workDictation(request,session.workspace)} />}
                 toggle={()=>setPicker(previous=>previous==='voice'?undefined:'voice')}
                 choose={scope=>{setPicker(undefined);workCall.ask(scope)}} />
             )}
@@ -2235,20 +2251,10 @@ export function Composer({
                 disabled={!!processing || submitting || !!queueEditing}
                 inputRef={textarea}
                 onBusyChange={setDictating}
-                onText={(text) => {
-                  const current = textarea.current?.value ?? draft;
-                  const body = [current, '【语音转写】' + text].filter(Boolean).join('\n');
-                  if (body.length > 180000) {
-                    setError('草稿过长，请先缩短已有内容。');
-                    return;
-                  }
-                  suggestion.dismiss();
-                  setDraft(body);
-                  requestAnimationFrame(() => textarea.current?.focus());
-                }}
+                onCall={personalCall?.start}
+                onText={receiveTranscript}
               />
             )}
-            {personalCall&&<VoiceButton call={personalCall} disabled={!!processing||submitting||!!queueEditing||dictating}/>}
             {!review && (showStop ? (
               <button
                 type="button"

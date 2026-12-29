@@ -215,3 +215,42 @@
     animation: none;
   }
 }
+
+.doro-voice.is-inline, .doro-voice.is-inline .doro-voice-panel {
+  width: 100%;
+  max-width: none;
+  display: block;
+  position: static;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.doro-voice .doro-voice-heading button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--pi-line);
+  color: var(--pi-ink);
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 21px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  width: auto;
+}
+.doro-voice .doro-voice-heading .doro-voice-hold {
+  touch-action: none;
+  user-select: none;
+  border-color: transparent;
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+}
+.doro-voice .doro-voice-heading .doro-voice-hold:is(:hover, .is-recording) {
+  color: var(--pi-onAction, var(--pi-paper));
+  background: var(--pi-action, var(--pi-brand));
+}
+.doro-voice .doro-voice-panel .doro-voice-hint { margin: 8px 0 0; white-space: normal; }
+.doro-voice-issue { white-space: normal; color: var(--pi-danger); font-size: 13px; overflow-wrap:anywhere; }
