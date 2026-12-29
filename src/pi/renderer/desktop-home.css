@@ -1,0 +1,39 @@
+/* A single greeting and the same composer used in the conversation.
+   Keep the content column usable when a picker or confirmation is open. */
+.pi-main-layout .pi-start-chat {
+  min-width: 0;
+  padding-bottom: min(12vh, 128px);
+}
+.pi-main-layout .pi-start-chat > .pi-start-welcome {
+  flex: none;
+  margin: 0 22px 35px;
+}
+.pi-main-layout .pi-start-chat > .pi-start-welcome h1 {
+  color: var(--pi-ink);
+  font-size: clamp(21px, 3.2vh, 28px);
+  font-weight: 620;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.pi-main-layout .pi-start-chat > .pi-compose-wrap {
+  width: min(calc(100% - 64px), 710px);
+  max-width: 710px;
+  padding: 0;
+  align-self: center;
+}
+.pi-main-layout .pi-start-chat:has(:is(.pi-error, .pa-status, .pi-conversation-error)) {
+  justify-content: flex-start;
+  padding-bottom: 10px;
+}
+.pi-main-layout .pi-start-chat:has(.pi-conversation-error) > .pi-scroll-shell { display: flex; }
+.pi-manager-chat .companion-chat:empty,
+.pi-manager-chat .pa-handling:has(> .companion-chat:only-child:empty) { display: none; }
+@media (max-height: 575px) {
+  .pi-main-layout .pi-start-chat { padding-bottom: 2vh; }
+  .pi-main-layout .pi-start-chat > .pi-start-welcome { margin-bottom: 18px; }
+}
+@media (max-width: 680px) {
+  .pi-main-layout .pi-start-chat > .pi-compose-wrap { width: calc(100% - 28px); }
+}

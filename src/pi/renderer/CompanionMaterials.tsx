@@ -7,6 +7,7 @@ import { errorText } from './personal-bridge';
 import './CompanionMaterials.css';
 
 type Props = {
+  onClose?: () => void;
   view: CompanionView;
   run: CompanionRun;
   selection?: MaterialSelection;
@@ -49,10 +50,10 @@ export function CompanionMaterials(props: Props) {
       <button type="button" className="companion-button is-plain" onClick={() => onSelect()}>移除本次资料</button>
     </div>;
   }
-  if (scope !== key) return <button type="button" className="companion-button is-plain companion-materials"
+  if (!props.onClose && scope !== key) return <button type="button" className="companion-button is-plain companion-materials"
     onClick={() => setScope(key)}><Icon name="folder" size={16} />本次资料</button>;
   return <Picker key={key} {...props} model={identity} modelLabel={current?.label}
-    allowed={allowed} close={() => setScope(undefined)} />;
+    allowed={allowed} close={props.onClose ?? (() => setScope(undefined))} />;
 }
 
 function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, allowed, close }: Props & {

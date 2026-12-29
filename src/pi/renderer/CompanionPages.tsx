@@ -731,12 +731,10 @@ function ChatPreparation({ item, view, run, onDismiss }: Pick<ChatProps, 'view' 
 }
 
 export function CompanionChat(props: ChatProps) {
-  const { item, createGoal, view, onChat, onDismiss } = props;
+  const { item, createGoal, view, onDismiss } = props;
   let content: ReactNode;
   if (createGoal) content = <GoalCreation key={view.owner} {...props} />;
-  else if (!item) content = <button type="button" className="companion-button is-plain companion-chat-new" onClick={() => onChat()}>
-    <Icon name="plus" size={16} />建立长期目标
-  </button>;
+  else if (!item) content = <></>;
   else if ('sessionId' in item) {
     const preparation = view.preparations.find(candidate => candidate.id === item.id && candidate.state === 'adopted');
     if (preparation) content = <ChatPreparation key={preparation.id} {...props} item={preparation} />;
