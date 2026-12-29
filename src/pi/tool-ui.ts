@@ -9,7 +9,9 @@ export function addGeneratedUITool(add: ToolFactory) {
     'Present an interactive visual when it helps the user compare data or explore a calculation. ' +
       'For kind=table, supply columns [{label,type:"text"|"number",unit?}] and matching rows of primitive values; use null for unknown values. ' +
       'Optional view is table, bar, or line. The user can filter, sort, select, edit and summarize rows. ' +
-      'For kind=calculator, supply sliders [{id,label,min,max,step,value,unit?}] and metrics [{label,formula,unit?,decimals?}]. ' +
+      'For kind=calculator, supply sliders [{id,label,min,max,step,value,trial?,unit?}] and metrics [{label,formula,unit?,decimals?}]. ' +
+      'For what-if comparisons, value is the original input and trial is the optional proposed input, both on the slider grid. ' +
+      'To compare changes on a line chart, add trend:[{label,value}] in display order to the calculator. Use unique labels, slider IDs for adjustable points, numbers for fixed points and null for gaps. Reference at least one slider and use one unit throughout. A metric formula may be just the slider ID. ' +
       'Formulas use numeric literals, slider IDs, + - * / and parentheses. Use a positive step that divides the range into at most 1000000 steps. ' +
       'Always supply a descriptive title and explain assumptions in description when needed. ' +
       'Use only JSON data. The card runs locally, and the user can put their selection or calculation into a draft to continue the conversation.',

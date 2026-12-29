@@ -1,0 +1,153 @@
+.pi-generated-ui[data-generated-ui='calculator'] {
+  --gui-blue: var(--pa-accent, var(--pi-brand));
+  --trial-action: var(--work-action, var(--pa-send, var(--pi-brand)));
+  --trial-on-action: var(--work-on-action, var(--pi-paper));
+  font-size: 14px;
+}
+.pi-trial-chart {
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  margin-top: 10px;
+}
+.pi-trial-chart svg {
+  display: block;
+  width: 100%;
+  max-height: 180px;
+}
+.pi-trial-chart text {
+  font-size: 12px;
+  fill: var(--pi-secondary);
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
+}
+.pi-trial-chart .pi-generated-series-line,
+.pi-trial-chart .pi-generated-point-dot {
+  stroke-width: 2.4;
+}
+.pi-trial-chart .pi-trial-original {
+  stroke: var(--pi-muted);
+  fill: var(--pi-paper);
+  stroke-width: 1.5;
+}
+.pi-trial-chart .pi-trial-original + circle,
+.pi-trial-chart .pi-trial-change {
+  fill: var(--gui-blue);
+}
+.pi-trial-chart .pi-trial-change {
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: var(--pi-paper);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+.pi-generated-calculator .pi-generated-sliders {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+  gap: 12px 22px;
+}
+.pi-generated-calculator .pi-generated-slider {
+  border: 0;
+  padding: 0;
+}
+.pi-generated-slider-heading > span {
+  font-size: 13px;
+  color: var(--pi-secondary);
+  overflow-wrap: anywhere;
+}
+.pi-trial-control {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 5px 0;
+}
+.pi-generated-slider .pi-trial-control input[type='range'] {
+  flex: 1;
+  margin: 0;
+  min-width: 44px;
+  accent-color: var(--trial-action);
+}
+.pi-trial-control .pi-generated-number-input {
+  max-width: 65%;
+  font-size: 14px;
+  gap: 9px;
+}
+.pi-trial-control .pi-generated-number-input input {
+  width: 96px;
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 80%;
+  font-size: 15px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--pi-paper);
+}
+.pi-generated-calculator .pi-generated-results {
+  grid-template-columns: 1fr;
+}
+.pi-generated-calculator .pi-generated-result {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, auto);
+  column-gap: 14px;
+  border: 0;
+  padding: 12px 18px;
+  border-radius: 11px;
+}
+.pi-generated-calculator .pi-generated-result dt,
+.pi-generated-calculator .pi-generated-formula {
+  grid-column: 1 / -1;
+}
+.pi-generated-calculator .pi-generated-result dt {
+  font-weight: 600;
+  color: var(--pi-ink);
+  font-size: 14px;
+}
+.pi-generated-calculator .pi-generated-result dd span {
+  display: block;
+  color: var(--pi-secondary);
+  font-size: 13px;
+}
+.pi-generated-calculator .pi-generated-result dd small {
+  font-size: 14px;
+}
+.pi-generated-result .pi-trial-delta {
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: var(--gui-blue-wash);
+  color: var(--gui-blue);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.pi-generated-actions.pi-trial-actions {
+  border: 0;
+  padding: 0;
+  margin-top: 16px;
+}
+.pi-trial-actions > span {
+  margin-right: auto;
+  color: var(--pi-secondary);
+  font-size: 13px;
+}
+.pi-generated-ui .pi-trial-actions button {
+  min-height: 34px;
+  font-size: 14px;
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+.pi-generated-ui .pi-trial-actions [data-generated-apply] {
+  background: var(--trial-action);
+  color: var(--trial-on-action);
+  padding-inline: 14px;
+}
+.pi-generated-ui .pi-trial-actions [data-generated-apply]:hover:enabled {
+  background: color-mix(in srgb, var(--trial-action), var(--pi-ink) 14%);
+}
+@container (max-width: 440px) {
+  .pi-trial-actions > span { flex-basis: 100%; }
+  .pi-generated-calculator .pi-generated-result { padding: 10px; column-gap: 9px; }
+  .pi-generated-calculator .pi-generated-result dd strong { font-size: 19px; }
+  .pi-generated-ui .pi-trial-actions button { font-size: 13px; padding-inline: 8px; }
+}
+@container (max-width: 330px) {
+  .pi-generated-calculator .pi-generated-result { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pi-generated-result .pi-trial-delta { grid-column: 1 / -1; justify-self: start; }
+}

@@ -18,14 +18,16 @@ const tableFields = {
   rows: Type.Array(Type.Array(cellSchema, { minItems: 1, maxItems: 8 }), { minItems: 1, maxItems: 50 }),
   view: Type.Optional(Type.Union([Type.Literal('table'), Type.Literal('bar'), Type.Literal('line')])),
 };
+const sliderId = Type.String({ pattern: '^[A-Za-z][A-Za-z0-9_]{0,31}$' });
 const sliderSchema = Type.Object(
   {
-    id: Type.String({ pattern: '^[A-Za-z][A-Za-z0-9_]{0,31}$' }),
+    id: sliderId,
     label: text(64),
     min: number,
     max: number,
     step: Type.Number({ exclusiveMinimum: 0, maximum: MAX_NUMBER }),
     value: number,
+    trial: Type.Optional(number),
     unit,
   },
   strict,
@@ -42,6 +44,11 @@ const metricSchema = Type.Object(
 const calculatorFields = {
   sliders: Type.Array(sliderSchema, { minItems: 1, maxItems: 6 }),
   metrics: Type.Array(metricSchema, { minItems: 1, maxItems: 8 }),
+  // A point can reference a slider, carry a known constant, or leave a gap.
+  trend: Type.Optional(Type.Array(
+    Type.Object({ label: text(64), value: Type.Union([number, sliderId, Type.Null()]) }, strict),
+    { minItems: 2, maxItems: 50 },
+  )),
 };
 const headings = { title: text(120), description: Type.Optional(text(600)) };
 
@@ -56,6 +63,7 @@ export const generatedUISchema = Type.Object(
     view: tableFields.view,
     sliders: Type.Optional(calculatorFields.sliders),
     metrics: Type.Optional(calculatorFields.metrics),
+    trend: calculatorFields.trend,
   },
   strict,
 );
@@ -235,9 +243,23 @@ export function validateGeneratedUI(input: unknown): GeneratedUISpec {
       Math.round(steps) < 1 ||
       Math.round(steps) > 1_000_000 ||
       !validSliderValue(slider, max) ||
-      !validSliderValue(slider, value)
+      !validSliderValue(slider, value) ||
+      (slider.trial !== undefined && !validSliderValue(slider, slider.trial))
     )
-      throw Error(`滑杆 ${slider.label} 的范围、步长或初始值无效。`);
+      throw Error(`滑杆 ${slider.label} 的范围、步长、初始值或试算值无效。`);
+  }
+  if (card.trend) {
+    if (!card.trend.every(plainObject)) throw Error('趋势点必须为 JSON 对象。');
+    checkLabels(card.trend);
+    const units = new Set<string>();
+    for (const { value } of card.trend) {
+      if (typeof value === 'string') {
+        const slider = sliders.find(item => item.id === value);
+        if (!slider) throw Error(`趋势图使用了未定义的滑杆 ${value}。`);
+        units.add(slider.unit ?? '');
+      } else if (value !== null && !numberInRange(value)) throw Error('趋势点数值无效。');
+    }
+    if (units.size !== 1) throw Error('趋势图应引用至少一个滑杆，引用的滑杆单位须一致。');
   }
   for (const metric of metrics) compileFormula(metric.formula, ids);
   return { ...card, sliders, metrics };
