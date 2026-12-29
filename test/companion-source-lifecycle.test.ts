@@ -232,3 +232,20 @@ test('明确打开网页只导航，不授权，离开再返回同网址也要�
   assert.throws(() => send(old));
   assert.match(send(await select(await preview())).text, /North entrance/);
 });
+
+test('a failed source check replaces the previous readable result and revocation clears the status', async t => {
+  const { run, state, revoke } = await setup(t, 'browser');
+  const sample = () => run({op:'sample', kind:'browser'});
+  const checked = await sample();
+  assert.deepEqual(checked.sourceChecks?.browser, {checked:[0],failed:[]});
+  assert.match(checked.sourceStatus?.browser ?? '', /已核对 1 条/);
+  state.page = url + '/changed';
+  await assert.rejects(sample(), /确切页面/);
+  const failed = await run({op:'view'});
+  assert.equal(failed.sourceChecks?.browser, undefined);
+  assert.match(failed.sourceStatus?.browser ?? '', /确切页面/);
+  const revoked = await revoke();
+  assert.equal(revoked.sourceStatus?.browser, undefined);
+  assert.equal(revoked.sourceChecks?.browser, undefined);
+  assert.equal(state.reads, 1);
+});

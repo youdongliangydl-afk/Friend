@@ -380,6 +380,17 @@ function objectDescription(kind: SourceKind, value: string, index: number, workF
   }
 }
 
+function sourceState(view: CompanionView, kind: SourceKind) {
+  if (!view.prefs.grants[kind].enabled) return '未连接';
+  const checks = view.sourceChecks?.[kind];
+  const status = view.sourceStatus?.[kind];
+  if (checks?.failed.length || status?.startsWith('部分来源不可用')) return '部分可用';
+  if (checks) return checks.checked.length ? '已连接' : '已授权';
+  if (!status) return '已授权';
+  if (/^(已核对 |刚刚核对 · )/.test(status)) return '已连接';
+  return status.includes('「外部模型」') ? '待授权模型' : '连接异常';
+}
+
 function SourceScope(props: SourceProps) {
   const { kind, view, disabled, send } = props;
   const grant = view.prefs.grants[kind];
@@ -390,11 +401,9 @@ function SourceScope(props: SourceProps) {
   const watched = watchedObjects(kind, grant);
   const status = view.sourceStatus?.[kind];
   const checks = view.sourceChecks?.[kind];
-  const restricted = status?.includes('「外部模型」');
-  const error = !!status && !checks && !restricted && !/^(已核对 |刚刚核对 · )/.test(status);
-  const failed = (index: number) => error || checks?.failed.includes(index);
-  const partial = !!checks?.failed.length || status?.startsWith('部分来源不可用');
-  const issue = partial || error;
+  const state = sourceState(view,kind);
+  const failed = (index: number) => state === '连接异常' || checks?.failed.includes(index);
+  const issue = state === '部分可用' || state === '连接异常';
   const setWatch = async (value: string, watch: boolean) => {
     const command: CompanionCommand = kind === 'lark' || kind === 'calendar'
       ? { op: 'watchObjects', kind, scope: grant.scope,
@@ -471,11 +480,7 @@ function Sources(props: PageProps) {
   const [kind, setKind] = useState<SourceKind>('lark');
   const { view } = props;
   const grant = view.prefs.grants[kind];
-  const checks = view.sourceChecks?.[kind];
-  const status = view.sourceStatus?.[kind];
-  const state = !grant.enabled ? '未连接' : checks?.failed.length || status?.startsWith('部分来源不可用') ? '部分可用'
-    : checks?.checked.length || /^(已核对 |刚刚核对 · )/.test(status ?? '') ? '已连接'
-    : status?.includes('「外部模型」') ? '待授权模型' : status ? '连接异常' : '已授权';
+  const state = sourceState(view,kind);
   return (
     <>
       <div className="cmp-source-picker cmp-inline-form" data-pref-anchor="服务授权">
@@ -505,6 +510,7 @@ function AppRule({ app, view, disabled, update }: PageProps & {app:SenseRule}) {
   const [review, setReview] = useState<SenseRule>();
   const { senseStatus } = view;
   const canPreview = app.level === 'window' || app.level === 'content';
+  const limited = app.level !== 'deny' && senseStatus?.[app.level] === false;
   const save = async (next: SenseRule) => {
     const apps = view.prefs.apps.map(rule => rule.bundle === app.bundle ? next : rule);
     if (await update({ apps }, '应用权限已保存。')) setReview(undefined);
@@ -520,7 +526,7 @@ function AppRule({ app, view, disabled, update }: PageProps & {app:SenseRule}) {
         <Segmented label={app.name + '的感知权限'} value={app.level} choices={levels}
           disabled={disabled || !!review} change={changeLevel} />
       </Row>
-      <p className="cmp-access-hint">{levelHelp[app.level]}</p>
+      <p className="cmp-access-hint">{levelHelp[app.level]}{limited && '当前系统权限不足，无法使用该级别。'}</p>
       <Row title="允许手动预览画面" subtitle={!canPreview ? '需先允许查看窗口。' :
         !senseStatus?.vision ? '请检查系统已有的屏幕读取权限。' : '只在你选择窗口并点击预览时读取。'}>
         <Switch label={app.name + '的屏幕画面'} checked={app.vision}
@@ -754,7 +760,10 @@ function ModelScope({ profile, disabled, saved, send, close }: {
 }
 
 function ModelData({ view, disabled, send, requested, openScope }: PageProps & AccessNavigation & {requested?:string}) {
-  const { profiles, prefs } = view;
+  const { prefs } = view;
+  const profiles = view.profiles.map((profile, index) =>
+    view.profiles.some(other => other.label === profile.label && other.id !== profile.id)
+      ? {...profile, label: profile.label + ' · 服务 ' + (index + 1)} : profile);
   const current = view.mainProfileId
     ? profiles.find(profile => profile.id === view.mainProfileId)
     : profiles.find(profile => profile.active);
@@ -801,7 +810,8 @@ function ModelData({ view, disabled, send, requested, openScope }: PageProps & A
             </table>
           </div>}
       </Group>
-      <p className="cmp-note">选择服务名称或表格内的授权状态进行修改。服务地址或模型变更后需重新核对。</p>
+      <p className="cmp-note">选择服务名称或表格内的授权状态进行修改。{profiles.length > 2 &&
+        '共 ' + profiles.length + ' 项服务，窗口较窄时可左右滚动。'}服务地址或模型变更后需重新核对。</p>
       {openScope && <Group title="来源权限">
         <Row title="资料来源" subtitle="查看实际可读对象与连接异常。">
           <button className="cmp-button" type="button" disabled={disabled}
