@@ -27,8 +27,7 @@ try {
     await eventually(() => button('确认数据范围').isDisabled(), '授权保存超时');
   };
   await button('Personal Agent').click();
-  await button('跳过问卷').click();
-  await button('暂不开启').click();
+  await button('跳过').click();
   await openScope();
   await allowChat();
 

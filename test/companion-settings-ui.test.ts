@@ -13,7 +13,7 @@ const styles = registerHooks({
     return next(url, context);
   },
 });
-const { CompanionSettings, CompanionWelcome, companionSettingsSections, companionWelcomeStep } =
+const { CompanionSettings, CompanionWelcome, FirstDeliveryOffer, companionSettingsSections, companionWelcomeStep } =
   await import('../src/pi/renderer/CompanionSettings');
 styles.deregister();
 
@@ -35,52 +35,54 @@ function fixture(t: TestContext) {
   return { policy, view };
 }
 
-test('skipping the optional questionnaire reaches separate proactive consent without granting access', (t) => {
+test('first use asks for an optional name only, skipping leads directly to chat', (t) => {
   const { policy, view } = fixture(t);
+  policy.update(owner, { role: '设计', recentGoal: '核对演示', focus: ['工作与项目'] });
   assert.equal(companionWelcomeStep(view().prefs), 'questionnaire');
-  const questionnaire = renderToStaticMarkup(createElement(CompanionWelcome, { view: view(), run, onChat, onClose }));
-  assert.match(questionnaire, /<button[^>]*type="button"[^>]*>跳过问卷<\/button>/);
-  assert.match(questionnaire, /<button[^>]*type="submit"[^>]*>继续<\/button>/);
-  assert.doesNotMatch(questionnaire, /开启均衡模式|aria-pressed="true"/);
+  const render = () => renderToStaticMarkup(createElement(CompanionWelcome, { view: view(), run, onChat, onClose }));
+  const intro = render();
+  assert.match(intro, /你的称呼（可选）.*关于你.*跳过.*进入主对话/);
+  assert.equal((intro.match(/<input/g) ?? []).length, 1);
+  assert.doesNotMatch(intro, /required|设计|核对演示|工作与项目|主动工作|开启/);
+  assert.equal(renderToStaticMarkup(createElement(FirstDeliveryOffer, { view: view(), run, onBudget: onChat })), '');
 
   policy.update(owner, { welcome: 'skipped' });
   const prefs = view().prefs;
-  assert.equal(companionWelcomeStep(prefs), 'consent');
+  assert.equal(companionWelcomeStep(prefs), undefined);
+  assert.equal(render(), '');
+  assert.equal(prefs.proactiveConsent, undefined);
   assert.equal(prefs.proactive, false);
   assert.equal(prefs.sensing, false);
   assert.deepEqual(prefs.modelGrants, {});
   assert.ok(Object.values(prefs.grants).every((grant) => !grant.enabled));
-  const consent = renderToStaticMarkup(createElement(CompanionWelcome, { view: view(), run, onChat, onClose }));
-  assert.match(consent, /开启均衡模式.*暂不开启/);
-  assert.match(consent, /<dt>电脑感知<\/dt><dd>关闭<\/dd>/);
-  assert.match(consent, /可能产生费用/);
-
-  policy.update(owner, { proactive: false, proactiveConsent: 'declined' });
-  assert.equal(companionWelcomeStep(view().prefs), undefined);
-  assert.equal(renderToStaticMarkup(createElement(CompanionWelcome, { view: view(), run, onChat, onClose })), '');
+  assert.deepEqual([prefs.role, prefs.recentGoal, prefs.focus], ['设计', '核对演示', ['工作与项目']]);
 });
 
-test('onboarding reads saved answers and enabling proactive service is independent of sensing and data consent', (t) => {
+test('delivery offer explains before activation and respects a prior decision after pause', (t) => {
   const { policy, view } = fixture(t);
-  policy.update(owner, { welcome: 'complete', name: '林一', role: '设计', recentGoal: '核对示例演示', focus: ['工作与项目'] });
-  const consent = renderToStaticMarkup(createElement(CompanionWelcome, {view: view(), run, onChat, onClose}));
-  assert.match(consent, /林一，欢迎使用 Friend。/);
-  assert.match(consent, /核对示例演示/);
+  const render = () => renderToStaticMarkup(createElement(FirstDeliveryOffer, { view: view(), run, onBudget: onChat }));
+  policy.update(owner, { welcome: 'complete', name: '林一', mode: 'light' });
+  assert.equal(companionWelcomeStep(view().prefs), undefined);
+  assert.match(render(), /另行允许.*先不用.*查看开启方式/);
+  assert.doesNotMatch(render(), />开启<|aria-modal/);
   assert.equal(view().prefs.proactive, false);
-  policy.update(owner, { proactive: true, proactiveConsent: 'granted', mode: 'balanced' });
+  policy.update(owner, { proactive: false, proactiveConsent: 'declined' });
+  assert.equal(render(), '');
+  policy.update(owner, { proactive: true, proactiveConsent: 'granted' });
   const prefs = view().prefs;
-  assert.equal(companionWelcomeStep(prefs), undefined);
-  assert.equal(prefs.mode, 'balanced');
+  assert.equal(render(), '');
+  assert.equal(prefs.mode, 'light');
   assert.equal(prefs.sensing, false);
   assert.deepEqual(prefs.modelGrants, {});
   assert.ok(Object.values(prefs.grants).every((grant) => !grant.enabled));
+  policy.update(owner, { proactive: false });
+  assert.equal(render(), '');
 });
 
 test('each Personal settings entry renders a single page with its real controls', (t) => {
   const { view } = fixture(t);
   const expected = {
     主动工作: '每日资源上限',
-    主动偏好: '在主对话修改',
     主动提醒: '紧急事项提醒',
     应用与服务: '读取范围',
     电脑感知: '主动感知（L3）',
