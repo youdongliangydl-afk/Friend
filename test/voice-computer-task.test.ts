@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -31,20 +31,77 @@ const target = { pid: app.pid, window: 'synthetic-window-96' };
 const title = '标准计算器';
 const inspect = { name: 'mac_inspect', args: { bundleId: app.bundleId } };
 
-function calculator() {
+const notes = { name: '备忘录', bundleId: 'com.apple.Notes', pid: 922, running: true };
+const noteTarget = { pid: notes.pid, window: 'synthetic-window-132', bundleId: notes.bundleId };
+const note = { folder: '校园活动', title: '预算备忘录' };
+const original = '历史成本记录';
+const digest = (body: string) => createHash('sha256').update(body).digest('hex');
+
+function syntheticDesktop() {
+  const pages = [
+    { ...note, account: '我的 Mac', targetId: 'local-id', body: original },
+    { ...note, account: 'iCloud', targetId: 'cloud-id', body: '另一条同名记录' },
+  ];
+  const local = pages[0];
+  const notebook = { pages, writes: 0, reads: 0, failReadback: false };
   const events: string[] = [];
   const keys = Array.from('0123456789×÷=', (label, i) => ({
     label, id: 'key-' + i, x: 20 + i * 12, y: 35, canPress: true,
   }));
   const state = { display: '0', active: false, posts: '', reads: [] as string[] };
+  let left = 0, operator = '', replace = false;
+  function press(key: string) {
+    const n = Number(state.display);
+    if (key === '×' || key === '÷') {
+      operator = key;
+      left = n;
+      replace = true;
+    } else if (key === '=') {
+      assert.ok(operator);
+      state.display = String(operator === '×' ? left * n : left / n);
+      operator = '';
+      replace = true;
+    } else {
+      state.display = replace ? key : String(Number(state.display + key));
+      replace = false;
+    }
+    state.posts += key;
+  }
   const ax: typeof nativeWindow = async (action, args, signal, ready) => {
     signal.throwIfAborted();
     events.push(action);
     switch (action) {
       case 'status': return { freefall: { revision: freefallRevision, ready: true, native: true },
         accessibility: true, inputMonitoring: true, inputPosting: true, screenCapture: false };
-      case 'apps': return { apps: [app] };
-      case 'freefallTarget': return { ...target, bundleId: app.bundleId, title };
+      case 'apps': return { apps: [app, notes].filter(candidate => candidate.bundleId === args.query) };
+      case 'freefallTarget': return args.pid === notes.pid ? { ...noteTarget, title: note.title } :
+        { ...target, bundleId: app.bundleId, title };
+      case 'noteInspect': {
+        assert.equal(args.pid, noteTarget.pid);
+        assert.equal(args.window, noteTarget.window);
+        notebook.reads++;
+        if (notebook.writes && notebook.failReadback) throw Error('Synthetic lost readback');
+        return { ...noteTarget, notes: pages.map(({ body, ...page }) => ({
+          ...page, selected: local.targetId === page.targetId, element: 'editor', empty: false,
+          endsInNewline: false, originalHash: digest(body),
+          ...(typeof args.text === 'string' && { expectedHash: digest(body + args.text), alreadyAppended: body.endsWith(args.text) }),
+        })) };
+      }
+      case 'noteAppend':
+        assert.equal(args.pid, noteTarget.pid);
+        assert.equal(args.window, noteTarget.window);
+        assert.equal(args.freefall, freefallRevision);
+        assert.equal(args.bundleId, notes.bundleId);
+        assert.equal(args.targetId, local.targetId);
+        assert.equal(args.originalHash, digest(local.body));
+        assert.equal(args.account, local.account);
+        assert.equal(args.title, local.title);
+        assert.equal(args.folder, local.folder);
+        assert.equal(args.element, 'editor');
+        notebook.writes++;
+        local.body += args.text;
+        return { ok: true, route: 'foreground-ax-append', freefall: freefallRevision,
+          dryRun: false, events: 1, windowVerified: true };
       case 'focus': return app;
       case 'inspect': {
         assert.equal(args.singleWindow, true);
@@ -69,21 +126,20 @@ function calculator() {
         assert.equal(state.active, true);
         const key = keys.find(k => k.id === args.control && k.x === args.x && k.y === args.y);
         assert.ok(key);
-        state.posts += key.label;
-        state.display = String(Number(state.display + key.label));
+        press(key.label);
         return { ok: true, dryRun: false, freefall: freefallRevision, route: 'freefall', events: 3 };
       }
       default: throw Error('Unexpected native call ' + action);
     }
   };
-  return { ax, events, state };
+  return { ax, events, state, notebook };
 }
 
 async function fixture(t: TestContext, decide: (request: Request) => Call | string) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'friend-voice-task-')));
   const worker = join(root, 'worker.mjs');
   const trace: string[] = [];
-  const computer = calculator();
+  const computer = syntheticDesktop();
   let error: unknown;
   let calls = 0;
   const server = createServer(async (req, res) => {
@@ -189,7 +245,9 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
       await wait(10);
     }
   }
+  let noteReads = 0;
   async function say(text: string) {
+    noteReads = computer.notebook.reads;
     const n = requests.length, before = calls;
     emit({ type: 'speech' });
     emit({ type: 'partial', text });
@@ -201,20 +259,40 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     emit(event);
     await until(() => requests.length === n + 1);
   }
-  async function confirm(action: 'freefallAllow' | 'freefallStop', allowSimilar = false) {
+  async function pending() {
     await until(() => !!mac.freefall.view(ownerId) || (calls > 0 && owner.status === 'idle'));
     const activity = mac.freefall.view(ownerId);
     assert.ok(activity, JSON.stringify(trace));
     assert.equal(activity.phase, 'confirm');
+    assert.equal(activity.requestId, requests.at(-1));
+    assert.equal(activity.voice, true);
+    return activity;
+  }
+  async function approveNote(scope: RegExp, action: RegExp, text: string) {
+    const activity = await pending();
+    assert.equal(activity.app, notes.name);
+    assert.equal(activity.title, note.title);
+    assert.equal(activity.input, text);
+    assert.match(activity.action!, action);
+    assert.match(activity.scopeLabel!, scope);
+    assert.equal(activity.similarAction, undefined);
+    assert.equal(computer.notebook.reads, noteReads);
+    await mac.settings({ ownerId, action: 'freefallAllow', token: activity.token });
+  }
+  async function confirm(action: 'freefallAllow' | 'freefallStop', allowSimilar = false) {
+    const activity = await pending();
     assert.equal(activity.app, app.name);
     assert.equal(activity.title, title);
-    assert.equal(activity.requestId, requests.at(-1));
     assert.equal(computer.state.posts, '');
     assert.deepEqual(computer.state.reads, []);
     await mac.settings({ ownerId, action, token: activity.token, ...(allowSimilar && { allowSimilar }) });
   }
   async function finish() {
-    await until(() => owner.status === 'idle' && host.currentRequestId(ownerId) === requests.at(-1));
+    await until(() => {
+      const activity = mac.freefall.view(ownerId);
+      if (activity?.phase === 'confirm') assert.fail('Unexpected new approval for ' + activity.app);
+      return owner.status === 'idle' && host.currentRequestId(ownerId) === requests.at(-1);
+    });
     voice.changed(ownerId);
     await until(() => replies.length === requests.length);
     const messages = host.view(ownerId).messages;
@@ -222,7 +300,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     assert.equal(messages.at(-1)?.text, replies.at(-1));
     return replies.at(-1)!;
   }
-  return { ...computer, say, confirm, finish, trace, requests };
+  return { ...computer, say, confirm, approveNote, finish, trace, requests, grant: () => mac.freefall.session(ownerId) };
 }
 
 function clickModel({ messages }: Request): Call | string {
@@ -268,4 +346,95 @@ test('Personal voice cancellation reaches the worker before any controls or inpu
   assert.equal(await f.finish(), '未操作。');
   assert.equal(f.state.posts, '');
   assert.deepEqual(f.state.reads, []);
+});
+
+function budgetModel({ messages }: Request): Call | string {
+  const last = messages.at(-1)!;
+  if (last.role === 'user') {
+    const facts = messages.at(-2)!.content;
+    const prompt = typeof facts === 'string' ? facts : (facts as { text: string }[]).map(item => item.text).join('\n');
+    assert.match(prompt, /mac_calculate/);
+    const context = prompt.split('不授权操作。').at(-1)!;
+    const record = context.startsWith('{') ? JSON.parse(context) : undefined;
+    if (record?.note) {
+      const { title, text, account, folder, action } = record.note;
+      return { name: 'mac_note', args: { bundleId: notes.bundleId, action, title, text, account, folder } };
+    }
+    if (/平摊/u.test(JSON.stringify(last.content))) {
+      assert.equal(record?.calculator?.expectedDisplay, 4320);
+      assert.equal(record?.verified[0].value, 4320);
+    }
+    return inspect;
+  }
+  assert.equal(last.role, 'tool');
+  assert.match(last.content, /"macAction"/u);
+  const { macAction, result } = JSON.parse(last.content);
+  if (macAction === 'mac_inspect') {
+    const { pid, window } = result;
+    return { name: 'mac_calculate', args: { pid, window } };
+  }
+  if (macAction === 'mac_note') {
+    assert.doesNotMatch(last.content, /历史成本记录|另一条同名记录|local-id|cloud-id/);
+    if (result.state === 'choose') {
+      assert.deepEqual(result.candidates.map((v: {account: string}) => v.account), ['我的 Mac', 'iCloud']);
+      assert.equal(result.verified, false);
+      return '请指定账户。';
+    }
+    if (result.state === 'unknown' && !result.verified) return '追加结果待核对。';
+    assert.equal(result.state, 'observed');
+    assert.equal(result.verified, true);
+    return '已核对原笔记。';
+  }
+  assert.equal(macAction, 'mac_calculate');
+  assert.equal(result.window, target.window);
+  assert.equal(result.pid, target.pid);
+  assert.equal(result.verified, true);
+  return '同窗读数 ' + result.value + ' 元。';
+}
+
+test('Personal voice keeps verified operands and window across arithmetic follow-ups (synthetic)', async t => {
+  const f = await fixture(t, budgetModel);
+  await f.say('用计算器算一下，120份物料，每份36元，一共多少钱？');
+  await f.confirm('freefallAllow', true);
+  assert.equal(await f.finish(), '同窗读数 4320 元。');
+  assert.equal(f.state.posts, '120×36=');
+  const consent = f.grant();
+  assert.ok(consent);
+  await f.say('那四组平摊呢？');
+  assert.equal(await f.finish(), '同窗读数 1080 元。');
+  assert.equal(f.state.posts, '120×36=÷4=');
+  assert.equal(f.grant()?.token, consent.token);
+  await f.say('分三组……等等，六组。');
+  assert.equal(await f.finish(), '同窗读数 720 元。');
+  assert.equal(f.state.posts, '120×36=÷4=4320÷6=');
+  assert.equal(f.grant()?.token, consent.token);
+});
+
+test('Voice across apps: disambiguate, append once, recover missing readback without replay (synthetic)', async t => {
+  const f = await fixture(t, budgetModel);
+  await f.say('用计算器算一下，120份物料，每份36元，一共多少钱？');
+  await f.confirm('freefallAllow', true);
+  assert.equal(await f.finish(), '同窗读数 4320 元。');
+  await f.say('那四组平摊呢？');
+  assert.equal(await f.finish(), '同窗读数 1080 元。');
+  const { notebook } = f;
+  const text = '总额 4,320 元\n每组分摊 1,080 元';
+  await f.say('把这两个数记到「校园活动」的预算备忘录里。');
+  await f.approveNote(/校园活动.*预算备忘录/u, /查找/u, text);
+  assert.equal(await f.finish(), '请指定账户。');
+  assert.equal(notebook.writes, 0);
+  assert.equal(f.grant(), undefined);
+  notebook.failReadback = true;
+  await f.say('我的 Mac 那份');
+  const scope = /我的 Mac.*校园活动.*预算备忘录/u;
+  await f.approveNote(scope, /追加/u, text);
+  assert.equal(await f.finish(), '追加结果待核对。');
+  assert.equal(notebook.writes, 1);
+  notebook.failReadback = false;
+  await f.say('再来一次。');
+  await f.approveNote(scope, /仅核对/u, text);
+  assert.equal(await f.finish(), '已核对原笔记。');
+  assert.equal(notebook.writes, 1);
+  assert.equal(notebook.pages[0].body, original + '\n' + text);
+  assert.equal(notebook.pages[1].body, '另一条同名记录');
 });
