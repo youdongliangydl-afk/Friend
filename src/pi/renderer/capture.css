@@ -47,6 +47,8 @@
 }
 .pi-attachments .pi-draft-chip .pi-chip-close {
   position: absolute;
+  display: grid;
+  place-items: center;
   top: -7px;
   right: -7px;
   color: var(--pi-paper);

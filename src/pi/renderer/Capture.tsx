@@ -57,7 +57,9 @@ export function DraftChip({ id, path, onRemove, source, onReturn }: {
         {failed && <small>无法预览</small>}
       </span>
       <button type="button" className="pi-chip-close" aria-label={'移除 ' + name} onClick={onRemove}>
-        ×
+        <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M3 3l6 6m0-6L3 9" />
+        </svg>
       </button>
       {image && (
         <dialog
