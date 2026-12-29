@@ -164,6 +164,7 @@ if (executablePath) test('Personal and Work share one main-model ring, live read
   await details.locator('.cu-heading:focus').waitFor();
   assert.equal(await picker.count(), 0);
   assert.equal(await details.locator('.cu-cache span').last().innerText(), '93.9%');
+  assert.equal(await details.locator('.cu-available').innerText(), '还剩 52% 可用 · 66,560 Token');
   await shot('03-Personal-详情', true);
   async function checkBar() {
     const segments = page.locator('.cu-dialog:visible .cu-fill i');

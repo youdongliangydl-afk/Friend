@@ -1,5 +1,21 @@
 import type { Message } from '../shared';
 
+export const requestRefusedHint = '请求被拒绝。仅凭状态码无法确定原因。请核对模型服务、接口访问权限和当前数据范围。';
+
+/** Only inspect transport diagnostics. A local permission refusal has its own recovery path. */
+export function isHttp403Failure(raw: string, httpStatus?: number): boolean {
+  if (httpStatus !== undefined) return httpStatus === 403;
+  const text = raw.trimStart().slice(0, 160);
+  return /^(?:HTTP(?:\/[\d.]+)?\s+|(?:HTTP\s+)?status(?:\s+code)?\s*[:=]?\s*)403\b/i.test(text) ||
+    /^(?:[\w-]+\s+)?API error\s*[(:]?\s*403\b/i.test(text) ||
+    /^403\b:?\s*(?:(?:status code|forbidden|permission denied|access denied)\b|\{)/i.test(text);
+}
+
+export function isRefusedReply(message: Message) {
+  return message.role === 'assistant' && !!message.error && !!message.emptyFailure &&
+    !message.lengthTruncated && !message.personalDelivery && isHttp403Failure(message.text, message.httpStatus);
+}
+
 /** Match only error text that names an HTTP 413 / payload-too-large condition, never arbitrary numbers. */
 export function isHttp413Error(
   message: Pick<Message, 'role' | 'error' | 'text' | 'httpStatus' | 'lengthTruncated'>,

@@ -2,7 +2,7 @@ import { deliverySupportFile, matchesRequestedFormat } from '../delivery-change'
 import { provesPriority } from '../delivery-journal';
 import { safeReadTargetPath, type Message } from '../shared';
 import { unacceptedSteps } from '../joint-delivery-result';
-import { isHttp413Error } from './error-retry';
+import { isHttp403Failure, isHttp413Error, requestRefusedHint } from './error-retry';
 import type { PersonalDeliveryItem, PersonalDeliveryReport } from '../personal-delivery';
 import type { ReceiptCard, TaskFile } from './assistant-desk';
 
@@ -12,6 +12,7 @@ type Scope = NonNullable<PersonalDeliveryItem['delivery']>;
  * code alone as evidence of a provider outage, a write or a successful retry. */
 export function readablePersonalFailure(raw: string, httpStatus?: number, published = false) {
   const text = raw.trim();
+  if (isHttp403Failure(text, httpStatus)) return requestRefusedHint;
   if (isHttp413Error({ role: 'assistant', error: true, text, httpStatus }))
     return '本次内容过大，请精简文字或减少附件后再试。';
   const status = /^(?:HTTP\s*|(?:API\s+error|status(?:\s+code)?)\s*[:(]?\s*)?([45]\d{2})\b/i.exec(text);
@@ -19,7 +20,7 @@ export function readablePersonalFailure(raw: string, httpStatus?: number, publis
   const technical = /[\r\n{}]|^\[|https?:\/\/|错误码|状态码|\b(?:status code|HTTP|request[_ -]?id|stack|authorization|bearer|api[_ -]?key|error[_ -]?code)\b|\/[\w.-]+\//i;
   if (!code && /\p{Script=Han}/u.test(text) && text.length <= 240 &&
       !technical.test(text) && !/\bE[A-Z_]{4,}\b/.test(text)) return text;
-  if (code === 401 || code === 403 || /permission denied|access denied|unauthorized|forbidden|权限不足|未获授权|拒绝访问/i.test(text))
+  if (code === 401 || /permission denied|access denied|unauthorized|forbidden|权限不足|未获授权|拒绝访问/i.test(text))
     return '本次请求未获授权，请先检查访问权限。';
   if (code === 429) return '请求暂时受限，请稍后再试。';
   return (published ? '' : '请求未完成，') + '结果尚未确认。可以先让我核对进展，再决定是否继续。';

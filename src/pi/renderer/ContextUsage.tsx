@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { View } from '../shared';
+import { animateContext } from './context-animation';
+import { contextMotion, type ContextMotionView } from './context-motion';
 import { ContextDetails, contextReadings } from './ContextDetails';
 import './context-usage.css';
 
@@ -30,15 +31,33 @@ function position(trigger: HTMLElement, panel: HTMLElement) {
   };
 }
 
-export function ContextUsage({ view }: { view: Pick<View, 'contextUsage'> }) {
+export function ContextUsage({ view }: { view: ContextMotionView }) {
   const [open, setOpen] = useState(false);
   const [hint, setHint] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
   const id = useId();
+  const surface = useRef<HTMLCanvasElement>(null);
+  const animator = useRef<ReturnType<typeof animateContext>>(undefined);
+  const { identity, working, compactedAt, limit, failed } = contextMotion(view);
   const { fraction, context, hit } = contextReadings(view.contextUsage);
   const value = hit === '未知' ? '—' : hit.slice(0, -1);
+
+  useLayoutEffect(() => {
+    if (!surface.current) return;
+    const controller = animateContext(surface.current);
+    animator.current = controller;
+    return () => {
+      controller?.dispose();
+      animator.current = undefined;
+    };
+  }, []);
+
+  const hot = open || hint;
+  useLayoutEffect(() => {
+    animator.current?.update({ identity, working, compactedAt, limit, failed, fraction, hot });
+  }, [identity, working, compactedAt, limit, failed, fraction, hot]);
 
   useLayoutEffect(() => {
     const anchor = trigger.current;
@@ -64,16 +83,18 @@ export function ContextUsage({ view }: { view: Pick<View, 'contextUsage'> }) {
 
   return (
     <>
-      <button type="button" ref={trigger} className="cu-ring"
+      <button type="button" ref={trigger} className="cu-ring" data-working={working || undefined}
         aria-label={`上下文窗口 ${context}，缓存命中率 ${hit}`} aria-haspopup="dialog"
         popoverTarget={id} aria-expanded={open} aria-controls={id}
         onPointerEnter={event => !open && event.pointerType !== 'touch' && setHint(true)} onPointerLeave={() => setHint(false)}
         onFocus={e => !open && e.currentTarget.matches(':focus-visible') && setHint(true)}
         onBlur={() => setHint(false)}>
+        <canvas ref={surface} className="cu-aurora" width="48" height="48" aria-hidden="true" />
+        {/* A measured fallback is visible while waiting for the first paint or without Canvas. */}
         <svg viewBox="0 0 34 34" width="34" height="34" aria-hidden="true" fill="none" strokeWidth="2.2">
           <circle cx="17" cy="17" r="15.5" className="cu-base" strokeDasharray={fraction === undefined ? '2 2' : undefined} />
           {!!fraction && <circle cx="17" cy="17" r="15.5" className="cu-arc" pathLength="100"
-            stroke="currentColor" strokeLinecap="round" strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 17 17)" />}
+            stroke="currentColor" strokeLinecap="butt" strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 17 17)" />}
         </svg>
         <span className="cu-value" aria-hidden="true" data-wide={value.length > 4 || undefined}>{value}</span>
       </button>

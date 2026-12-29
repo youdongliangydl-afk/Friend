@@ -82,7 +82,7 @@ import {
   type View,
 } from '../shared';
 import { deliveryMessageOpenable } from '../delivery-document';
-import { isHttp413Error } from './error-retry';
+import { isHttp403Failure, isHttp413Error, isRefusedReply, requestRefusedHint } from './error-retry';
 
 import { QuotaStatus } from './QuotaStatus';
 import { WidgetPreview } from './WidgetFrame';
@@ -149,8 +149,10 @@ export function SessionStatus({ view }: { view: View; settings?: Settings }) {
     : status === 'waiting' && view.session.kind !== 'assistant' && isManagedSession(view.session)
       ? '等待处理'
       : statusNames[status];
+  const error = view.session.error;
+  const title = view.session.kind === 'assistant' || !error || isHttp403Failure(error) ? label : error;
   return (
-    <span className={'pi-session-status ' + status} title={view.session.kind === 'assistant' ? label : view.session.error || label}>
+    <span className={'pi-session-status ' + status} title={title}>
       <span
         className={
           'pi-status-dot ' +
@@ -1122,6 +1124,8 @@ function ChatMessage({
   allowSideFork,
   renderMention,
   delivery,
+  refused,
+  openModelSettings,
   retry,
   retryWithoutImages,
   retryWithoutReadImage,
@@ -1138,6 +1142,8 @@ function ChatMessage({
   allowSideFork?: boolean;
   renderMention?: (message: Message, part: string) => ReactNode;
   delivery?: PersonalDeliveryPresentation;
+  refused: boolean;
+  openModelSettings?: () => void;
   retry?: () => Promise<void>;
   retryWithoutImages?: () => Promise<void>;
   retryWithoutReadImage?: () => Promise<void>;
@@ -1293,12 +1299,18 @@ function ChatMessage({
         </div>
       )}
       {message.role === 'assistant' && message.error && (
-        <div className="pi-message-error">回复失败 · {formatTime(message.at)}</div>
+        <div className="pi-message-error">
+          回复失败 · {formatTime(message.at)}
+          {refused && <div role="status">{requestRefusedHint}</div>}
+        </div>
       )}
       {message.role === 'assistant' &&
         message.error &&
-        (retry || retryWithoutImages || retryWithoutReadImage) && (
+        ((refused && openModelSettings) || retry || retryWithoutImages || retryWithoutReadImage) && (
           <div className="pi-message-retry">
+            {refused && openModelSettings && (
+              <button type="button" onClick={openModelSettings} disabled={!!retrying}>检查模型设置</button>
+            )}
             {retry && (
               <button type="button" onClick={() => void retryMessage('retry')} disabled={!!retrying}>
                 {retrying === 'retry' ? '正在重试…' : '重试'}
@@ -1399,13 +1411,13 @@ function ChatMessage({
           {{ assistant: '由助理发送', scheduled: '定时触发', retry: '任务补跑', folder: '目录变化', calendar: '历史触发', feishu: '飞书角标增加', wechat: '微信角标增加' }[message.taskOrigin]}
         </span>
       )}
-      <div className="pi-message-body" ref={body}
+      <div className="pi-message-body" ref={body} hidden={refused && personal}
         onMouseUp={editing || message.error || message.running ? undefined : read}
         onKeyUp={editing || message.error || message.running ? undefined : read}>
         {message.role === 'assistant' && message.error ? (
-          <details className="pi-model-error">
-            <summary>本次回复中断，查看错误详情</summary>
-            <pre>{message.text}</pre>
+          !(refused && personal) && <details className="pi-model-error">
+            <summary>{refused ? '查看错误详情' : '本次回复中断，查看错误详情'}</summary>
+            <pre>{refused ? 'HTTP 403' : message.text}</pre>
           </details>
         ) : message.role === 'assistant' ? (
           reportSource && message.personalDelivery?.verification && message.personalDelivery.id === message.id ?
@@ -1564,7 +1576,7 @@ function ChatMessage({
             </>
           ) : message.role === 'assistant' ? (
             <>
-              <CopyButton text={message.text} iconOnly label="复制" />
+              <CopyButton text={refused && !personal ? requestRefusedHint + '\nHTTP 403' : message.text} iconOnly label="复制" />
               {reactionMode === 'feedback' && <FeedbackButtons {...reactionProps} />}
               {feedbackButton}
               {message.entryId && fork && (
@@ -2028,6 +2040,7 @@ export function Conversation({
   onFork,
   onRewind,
   onEdit,
+  onModelSettings,
   onRetry,
   onRetryWithoutImages,
   onRetryWithoutReadImage,
@@ -2064,6 +2077,7 @@ export function Conversation({
   onFork?: (message: Message, side: boolean) => void;
   onRewind?: (message: Message) => void;
   onEdit?: (message: Message, text: string) => Promise<void>;
+  onModelSettings?: () => void;
   onRetry?: (message: Message) => Promise<void>;
   onRetryWithoutImages?: (message: Message) => Promise<void>;
   onRetryWithoutReadImage?: (message: Message) => Promise<void>;
@@ -2482,6 +2496,8 @@ export function Conversation({
                       message={personalMainChat
                         ? personalReportMessage(group.message, reportReceipts?.get(group.message.id))
                         : group.message}
+                      refused={isRefusedReply(group.message)}
+                      openModelSettings={onModelSettings}
                       reportSource={personalMainChat && group.message.personalDelivery ? group.message : undefined}
                       delivery={reportReceipts?.get(group.message.id)?.[0]?.presentation}
                       reactionMode={
