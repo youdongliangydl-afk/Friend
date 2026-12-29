@@ -208,7 +208,10 @@ export class CompanionOutgoing {
     const controller = new AbortController();
     this.operations.set(owner, { controller, kind });
     try { await perform(controller.signal); }
-    finally { this.operations.delete(owner); }
+    finally {
+      this.previewRequests.delete(owner);
+      this.operations.delete(owner);
+    }
   }
 
   /** Invalidate pending identity lookups as well as ready previews, without
@@ -275,7 +278,8 @@ export class CompanionOutgoing {
       context.checkActor(actor);
       const location = source && this.drafts.save(owner, source, draft);
       this.previews.set(owner, { location, grant, actor, view: {
-        ...(dialogueCheck && { fromDialogue: true }), ...(location && { anchor: location.anchor }), id: randomUUID(), draft, sender: actor.sender, senderLabel: actor.label, expires: this.now() + previewLifetime,
+        ...(dialogueCheck && { fromDialogue: true }), ...(location && { anchor: location.anchor }),
+        id: randomUUID(), draft, sender: actor.sender, senderLabel: actor.label, expires: this.now() + previewLifetime,
       } });
     });
   }
@@ -334,6 +338,7 @@ export class CompanionOutgoing {
     const grant = this.grant(owner, row.kind);
     // A legacy receipt has no account proof. It must keep the original binding.
     if (!grant || (grant.binding !== row.binding && !(row.kind === 'mail' && row.mailAccount))) throw Error(revoked);
+    this.reviews.delete(owner);
     await this.exclusive(owner, row.kind, async signal => {
       const current = this.context(owner, row.kind, grant, signal);
       const context: OutgoingContext = {
@@ -347,7 +352,8 @@ export class CompanionOutgoing {
       context.check();
       let verification: CompanionOutgoingReceipt['verification'] = 'unavailable';
       try {
-        const evidence = await this.transports[row.kind].verify({ ...row }, context);
+        const { id, kind, target, sender, fingerprint, at, providerId } = row;
+        const evidence = await this.transports[kind].verify({ id, kind, target, sender, fingerprint, at, providerId }, context);
         context.check();
         if (typeof evidence === 'string') verification = evidence;
         else if (row.kind === 'lark' && evidence.kind === row.kind && evidence.status === 'accepted' &&
