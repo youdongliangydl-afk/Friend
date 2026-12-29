@@ -62,7 +62,7 @@ function datum(snapshot: Snapshot, value: number, now: number, taskId: string): 
   const { request, input, calculation, state } = snapshot;
   const unit = calculation?.split ? state.total!.unit : unitOf(input);
   const kind = input.match(group)?.at(-1)?.replace(/^个人$/u, '人') ?? '份';
-  const label = calculation?.split ? '每' + kind + '分摊' : unit ? '总额' : '总数';
+  const label = !calculation ? '显示值' : calculation.split ? '每' + kind + '分摊' : unit ? '总额' : '总数';
   return { request, at: now, value, label, unit, taskId,
     ...(calculation && { expression: expression(calculation) }),
     ...(calculation?.split && { divisor: calculation.right }) };
@@ -204,12 +204,20 @@ export class DesktopDialogue {
     const snapshot = this.turns.get(turn);
     if (!snapshot || turn.note || turn.work) return;
     const { value, subtotal, bundleId, pid, window, title } = reading;
-    const previous = turn.expectedTarget;
     const { calculation, state } = snapshot;
+    // One explicit key sequence can produce several verified displays in
+    // the same turn. Pin the first readback and advance only by one digit.
+    const prior = !calculation && state.total?.request === snapshot.request ? state.total.value : undefined;
+    const previous = prior !== undefined ? state.target : turn.expectedTarget;
     if (!Number.isFinite(value) || !Number.isSafeInteger(pid) || pid < 1 || !bundleId || !window ||
         (calculation && (calculation.expected !== value || calculation.subtotal !== subtotal)) ||
         (previous && (previous.pid !== pid || previous.window !== window || previous.title !== title ||
           previous.bundleId !== bundleId))) throw Error('无法核实同一窗口的结果，请先核对显示值。');
+    if (prior !== undefined) {
+      if (prior === value) return;
+      if (!Number.isSafeInteger(value) || value < 0 || Math.trunc(value / 10) !== prior)
+        throw Error('同一窗口的连续按键读数与上一项不符，请核实。');
+    }
     const next = datum(snapshot, subtotal ?? value, this.now(), turn.taskId);
     const portion = calculation?.groups && subtotal !== undefined
       ? { ...next, value, label: '每份分摊', expression: subtotal + '÷' + calculation.groups, divisor: calculation.groups }
@@ -217,7 +225,7 @@ export class DesktopDialogue {
     this.save(snapshot, { target: { bundleId, pid, window, title },
       total: calculation?.split ? state.total : next, portion,
       ...(state.note?.state === 'unknown' && { note: state.note }) });
-    this.turns.delete(turn);
+    if (calculation) this.turns.delete(turn);
   }
 
   beginNote(turn: DesktopTurn) {

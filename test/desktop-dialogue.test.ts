@@ -300,3 +300,18 @@ test('only a delivered, current perception receipt can populate a later Work tas
   d();
   assert.equal(s.say(ask).workItems, undefined);
 });
+
+test('one multi-key turn preserves the final same-window display and rejects jumps or late receipts', () => {
+  const s = setup();
+  const turn = s.say('在计算器点击数字7，再点击数字8');
+  s.d.verified(turn, { ...target, value: 7 });
+  assert.throws(() => s.d.verified(turn, { ...target, window: 'replacement', value: 78 }), /同一窗口/);
+  assert.throws(() => s.d.verified(turn, { ...target, value: 88 }), /连续按键/);
+  s.d.verified(turn, { ...target, value: 78 });
+  const next = s.say('再点9');
+  assert.deepEqual(next.expectedTarget, { ...target, display: '78' });
+  assert.equal(next.taskId, turn.taskId);
+  s.d.verified(next, { ...target, value: 789 });
+  assert.throws(() => s.d.verified(turn, { ...target, value: 781 }), /任务已变化/);
+  assert.equal(s.say('再点1').expectedTarget?.display, '789');
+});
