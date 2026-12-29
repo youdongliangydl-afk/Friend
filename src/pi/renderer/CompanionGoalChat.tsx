@@ -70,19 +70,28 @@ function GoalProgress({ goal, send, dismiss, pending }: {
 }) {
   const [progress, setProgress] = useState('');
   const [stageId, setStageId] = useState('');
+  const [count, setCount] = useState(false);
+  const reps = goal.repetitions;
+  const last = reps && reps.completed + 1 === reps.target;
   const selectedStage = goal.stages.find(stage => stage.id === stageId);
   return <form className="companion-goal-form" onSubmit={event => {
     event.preventDefault();
-    if (progress.trim()) send({ action: 'progress', progress: progress.trim(), stageId: stageId || undefined });
+    if (progress.trim()) send({ action: count ? 'increment' : 'progress', progress: progress.trim(), stageId: stageId || undefined });
   }}>
     <label>本人实际进展<textarea rows={2} required maxLength={4000} value={progress} disabled={pending}
       onChange={event => setProgress(event.target.value)} /></label>
     {!!goal.stages.length && <label>对应阶段（可选）<select value={stageId} disabled={pending} onChange={event => setStageId(event.target.value)}>
       <option value="">整个目标</option>{goal.stages.map(stage => <option key={stage.id} value={stage.id}>{stage.title}</option>)}
     </select></label>}
+    {reps && reps.completed < reps.target && <label className="goal-count-report">
+      <input type="checkbox" checked={count} disabled={pending} onChange={event => setCount(event.target.checked)} />
+      同时记为完成一次{last && '，记录后将达成目标并停止跟进'}
+    </label>}
     <div className="companion-actions">
-      <button type="submit" className="companion-button is-primary" disabled={pending || !progress.trim()}>保存进展</button>
-      {selectedStage && !selectedStage.done && <button type="button" className="companion-button" disabled={pending}
+      <button type="submit" className="companion-button is-primary" disabled={pending || !progress.trim()}>
+        {count && last ? '确认达成并保存' : '保存进展'}
+      </button>
+      {!count && selectedStage && !selectedStage.done && <button type="button" className="companion-button" disabled={pending}
         onClick={() => send({ action: 'complete', stageId: selectedStage.id, progress: progress.trim() || undefined })}>确认已完成此阶段</button>}
       <button type="button" className="companion-button is-plain" disabled={pending} onClick={dismiss}>关闭</button>
     </div>
@@ -108,6 +117,7 @@ function decision(goal:Goal, action:Decision):[string,string] {
 function ManageGoal({goal, open}: {goal:Goal; open:(type?:Panel)=>void}) {
   const last = goal.deadline !== undefined && nextGoalDate(goal) >= goal.deadline;
   const periodic = !goal.followup || goal.followup === 'periodic';
+  const reached = goal.due <= Date.now();
   return <div className="goal-management">
     <h3>管理跟进</h3>
     {goal.state === 'paused' ?
@@ -116,8 +126,9 @@ function ManageGoal({goal, open}: {goal:Goal; open:(type?:Panel)=>void}) {
         {goal.activeRound ? <div>
           <p>{decision(goal,'stopRound')[0]}</p><button type="button" className="companion-button" onClick={() => open('stopRound')}>停止本轮</button>
         </div> : periodic && <div>
-          <p>{last ? '这是截止前最后一次跟进，可以暂停或结束目标。' : '只跳过 ' + goalWhen(goal.due) + '，保留后续安排。'}</p>
-          <button type="button" className="companion-button" disabled={last || goal.due <= Date.now()} onClick={() => open('skipNext')}>跳过这一次</button>
+          <p>{last ? '这是截止前最后一次跟进，可以暂停或结束目标。' : reached ? '本次时间已到。开始跟进后，仍可单独停止本轮。'
+            : '只跳过 ' + goalWhen(goal.due) + '，保留后续安排。'}</p>
+          <button type="button" className="companion-button" disabled={last || reached} onClick={() => open('skipNext')}>跳过这一次</button>
         </div>}
         <div><p>保留进展，直到你手动恢复。</p><button type="button" className="companion-button" onClick={() => open('pause')}>暂停整个目标</button></div>
       </>}
