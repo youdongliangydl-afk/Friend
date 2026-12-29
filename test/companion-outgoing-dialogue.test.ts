@@ -230,6 +230,8 @@ test('M05、M06 未知结果跨重启只核实，不接受他人、旧版或不�
   assert.equal(h.reads(), 5);
   assert.equal(h.view().receipts[0].status, 'accepted');
   assert.equal(h.view().receipts[0].providerId, 'om_local_id');
+  assert.equal(h.view().reviewNotice, undefined);
+  assert.doesNotMatch(render(h.view()), /请先核对原回执|待核实/);
   assert.deepEqual(h.submitted, [{ draft: letter, id }]);
 });
 
