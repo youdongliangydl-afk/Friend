@@ -318,11 +318,11 @@ try {
     list = page.locator('.pi-choose-profile'),
     slider = page.getByRole('slider', { name: '推理等级' }),
     search = page.getByRole('combobox', { name: '搜索模型或供应商' });
-  const pick = async (filter) => {
+  const pick = async (filter, confirm = false) => {
     await list.click();
     await search.fill(filter);
     await search.press('Enter');
-    await button('确认切换').click();
+    if (confirm) await button('确认切换').click();
     await page.locator('.pmp-quick').waitFor();
   };
   const submit = async (text, endpoint, field, expected) => {
@@ -385,7 +385,7 @@ try {
   await submit('核对第二版', plan, 'reasoning_effort', 'medium');
   proof.checks.push('拖动只在松手时生效，连续按键、End、恢复默认及实际强度');
   await model.click();
-  await pick('Friend-Flash');
+  await pick('Friend-Flash', true);
   await button('关闭').and(page.locator('.pmp-flags button')).click();
   await eventually(async () => (await session()).thinkingChoice === 'disabled', '未关闭思考');
   await shot('03-flags');

@@ -156,3 +156,27 @@ test('即使选择引用正文，系统日历的预览和本轮上下文仍限�
   assert.match(claimed.text, /10:30.*11:30/);
   assert.doesNotMatch(JSON.stringify([preview, selection, claimed]), /private-event-id|活动标题|活动详情|地点/);
 });
+
+test('单次确认可用于本人引用的对话，不能替代应用资料授权，失效后须重新确认', async t => {
+  const { service, run, session, identity, profile } = await fixture(t);
+  const host = service.host;
+  host.companionAllows = service.allows;
+  const view = await run({ op: 'model', identity, allow: [] });
+  const requestId = randomUUID();
+  const selection = { requestId, identity, revision: view.revision, attachments: [] };
+  const grant = service.selectChatOnce(session.id, profile.id, selection);
+  await host.update(session.id, { profileId: profile.id }, grant);
+  const chip = { text: 'chat-reference', categories: ['chat' as const], current: () => true };
+  const dispatch = () => grant.claim(session, {
+    type: 'send', id: session.id, requestId, text: '引用', personalChat: true,
+  }, false);
+  assert.throws(() => service.send(session.id, requestId, '引用', dispatch,
+    { chip: { ...chip, categories: ['chat', 'apps'] } }), /未获准/);
+  service.send(session.id, requestId, '引用', dispatch, { chip });
+  assert.match(service.transient(session, requestId)?.text ?? '', /chat-reference/);
+  assert.throws(() => service.send(session.id, randomUUID(), '再发一条', dispatch), /外部模型/);
+  assert.deepEqual(service.prefs().modelGrants, {});
+  assert.equal(grant.allows(session, profile.id, requestId), true);
+  service.invalidate();
+  assert.equal(grant.allows(session, profile.id, requestId), false);
+});
