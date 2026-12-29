@@ -2,7 +2,7 @@ import { desktopFields } from './freefall-fields';
 export { FreefallConsent } from './freefall-consent';
 import { desktopSubject, desktopCalculation } from './freefall-plan';
 import { arithmeticButton } from './freefall-arithmetic';
-import { voiceSensitive } from './personal-voice-contract';
+import { voiceSensitive, sceneActionText as actionText } from './personal-voice-contract';
 import { desktopIntent } from './freefall-intent';
 export { desktopIntent, explicitDesktopStop, stopDesktopIntent } from './freefall-intent';
 
@@ -10,12 +10,6 @@ export const freefallRevision = '9c899c04a16f013cac4e5ec325580dcf4c4253e4';
 export const voiceDesktopTools = new Set(['mac_apps', 'mac_focus', 'mac_inspect', 'mac_input', 'mac_screenshot', 'mac_calculate', 'mac_note']);
 const protectedAction = '这一步涉及受保护内容或敏感操作，请本人核对并完成。完成后重新确认目标，不要重放。';
 const unsafe = /发送|外发|发布|提交|支付|转账|付款|删除|覆盖|替换|授权|登录|保存|确认|允许|安装|验证码|密码|清空|下单|购买|分享|上传|send|submit|delete|remove|overwrite|sign.?in|check.?out|pay|approve|allow|confirm|publish|save|buy|install|share|upload/iu;
-
-// Allow the Host to distinguish a page classification from an instruction.
-// The final send, system permissions and credential fields remain separate.
-function actionText(input: string, allowSensitive: boolean) {
-  return allowSensitive ? input.replace(/(?:支付|付款|银行|密码|登录|授权|验证码|信用卡|银行卡)(?:测试|模拟)?(?:页面|页|窗口|界面|场景|面板)/gu, '') : input;
-}
 
 export function allowedDesktopAction(input: string, name: string, args: Record<string, unknown>,
                                      allowSensitive = false, screenPerception = false, perceptionRequest = false) {
