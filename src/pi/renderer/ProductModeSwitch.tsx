@@ -1,5 +1,4 @@
 import { modeLabels, type ProductMode } from './product-workspace-mode';
-import { Icon } from '../../renderer/Icons';
 import './product-workspace-mode.css';
 
 const order: ProductMode[] = ['personal', 'work'];
@@ -30,7 +29,7 @@ export function ProductModeSwitch({
     ? '待办暂不可用'
     : pendingDecisions > 0 ? `待我处理 ${pendingDecisions}` : undefined;
   return (
-    <div className="pi-product-mode" role="group" aria-label="Agent mode">
+    <div className="pi-product-mode" data-selected={mode} role="group" aria-label="Agent mode">
       {order.map((value) => {
         const disabled = value === 'personal' && !!personalDisabled;
         const decisionsLabel = value === 'personal' && !disabled ? pendingLabel : undefined;
@@ -40,7 +39,7 @@ export function ProductModeSwitch({
             type="button"
             className="pi-product-mode-option"
             aria-pressed={mode === value}
-            aria-label={decisionsLabel ? `${modeLabels[value]} · ${decisionsLabel}` : undefined}
+            aria-label={decisionsLabel ? `${modeLabels[value]} · ${decisionsLabel}` : modeLabels[value]}
             disabled={disabled}
             title={disabled && personalHint ? personalHint : decisionsLabel ?? modeLabels[value]}
             onClick={() => {
@@ -49,8 +48,7 @@ export function ProductModeSwitch({
               else if (decisionsLabel && onOpenDecisions) onOpenDecisions();
             }}
           >
-            <Icon name={value === 'personal' ? 'smart' : 'workbench'} size={16}/>
-            {modeLabels[value]}
+            {value === 'personal' ? 'Personal' : 'Work'}
             {decisionsLabel && <span className="pi-product-mode-count" aria-hidden="true">
               <span className="pi-mode-decision-label">{decisionsLabel}</span>
               <span className="pi-mode-decision-number">{decisionsUnavailable ? '!' : pendingDecisions}</span>

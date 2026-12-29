@@ -169,7 +169,9 @@ test('shared mode buttons keep Personal before Work in native focus order for bo
     const buttons = html.match(/<button\b[^>]*>.*?<\/button>/g) ?? [];
     assert.equal(buttons.length, 2);
     assert.match(buttons[0], /Personal Agent · 待我处理 2/);
-    assert.match(buttons[1], />Work Agent<\/button>/);
+    assert.match(buttons[1], />Work<\/button>/);
+    assert.match(buttons[0], />Personal</);
+    assert.match(html, new RegExp(`data-selected="${mode}"`));
     assert.doesNotMatch(buttons[1], /待我处理/);
     assert.doesNotMatch(html, /tabindex=|disabled=/i);
     assert.ok(buttons[0].includes(`aria-pressed="${mode === 'personal'}"`));
@@ -290,7 +292,7 @@ test('Work lifts only filtered visible pins across projects, ignoring old sectio
   for (const display of ['project', 'task']) {
     prefs.set(sidebarKey, JSON.stringify({ display }));
     const html = render(rows);
-    const [pins, regular] = html.split('class="pi-section-title"');
+    const [pins, regular] = html.split('</section>');
     assert.match(pins, /aria-label="置顶会话"/);
     assert.match(pins, /pi-pinned-heading" aria-expanded="true"/);
     assert.match(pins, /其他项目.*行程安排.*临时笔记/);
@@ -321,6 +323,7 @@ test('Work lifts only filtered visible pins across projects, ignoring old sectio
   assert.match(unpinned, /pi-project-title.*?route.*?data-session-id="first"/);
   assert.equal(unpinned.match(/data-session-id="first"/g)?.length, 1);
   assert.equal(unpinned.match(/data-session-id="ordinary"/g)?.length, 1);
+  assert.match(restored, /pi-session-meta" title="second">second</);
   assert.equal(prefs.get(organizationKey), JSON.stringify(grouped));
 });
 
