@@ -19,7 +19,7 @@ type SessionGrant = {
   task: string; taskLabel?: string; voice: boolean; expires: number; timer?: NodeJS.Timeout;
 };
 function taskKey(details: Details) {
-  return JSON.stringify([details.taskId, details.taskLabel, details.voice, details.modelLabel,
+  return JSON.stringify([details.taskId, details.taskLabel, details.scopeLabel, details.voice, details.modelLabel,
     details.perception, details.allowSensitive === true]);
 }
 function sameTarget(a: Target, b: Target) {
@@ -64,7 +64,7 @@ type Scope = {
   details?: Details; cursor: number; phase: 'confirm' | 'active' | 'private' | 'checking';
   allow?: () => void; rechecked?: boolean; muted?: boolean;
   sending?: boolean; preparing?: boolean; unverified?: boolean; needsInspection?: boolean; selectedPid?: number;
-  inFlight?: string; completedBundles: Set<string>;
+  inFlight?: string; awaitingTarget?: boolean; completedBundles: Set<string>;
   recovery?: { wait: Promise<boolean>; finish: (ok: boolean) => void };
 };
 // A cross-app handoff keeps only enough to reject stale or repeated work. It
@@ -200,7 +200,7 @@ export class FreefallConsent {
     if (s !== this.scope) return;
     this.scope = undefined;
     this.grant?.requests.delete(s.request);
-    if (phase || s.inFlight || s.unverified || s.needsInspection) this.clearGrant();
+    if (phase || s.inFlight || s.awaitingTarget || s.unverified || s.needsInspection) this.clearGrant();
     clearInterval(s.timer);
     this.closeRequest(s.request);
     if (phase) {
@@ -242,7 +242,7 @@ export class FreefallConsent {
   switchTarget(request: string) {
     const s = this.scope;
     if (!s || s.request !== request || s.phase !== 'active' || !s.target || !s.details || !this.current(s) ||
-        s.inFlight || s.unverified || s.needsInspection || s.cursor !== s.details.plan.steps.length) return false;
+        s.inFlight || s.awaitingTarget || s.unverified || s.needsInspection || s.cursor !== s.details.plan.steps.length) return false;
     this.scope = undefined;
     this.clearGrant();
     clearInterval(s.timer);
@@ -267,7 +267,8 @@ export class FreefallConsent {
     if (!s && this.grant?.owner === owner) { this.forget(owner); return true; }
     if (!s || owner !== s.owner) return false;
     if (s.phase !== 'active') {
-      if (!cancelPending && !this.currentGrant(owner)) return false;
+      // A spoken takeover cancels an outstanding approval as well as live input.
+      if (!cancelPending && s.phase !== 'confirm' && !this.currentGrant(owner)) return false;
       this.clearGrant();
       this.finish(s);
       return true;
@@ -391,9 +392,17 @@ export class FreefallConsent {
         typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0 || typeof window !== 'string' || !window ||
         (s.selectedPid !== undefined && s.selectedPid !== pid) ||
         (s.target && (s.target.pid !== pid || s.target.window !== window ||
-          (typeof title === 'string' && s.target.title !== undefined && title.slice(0, 120) !== s.target.title)))) {
+          ((s.awaitingTarget || title !== undefined) &&
+            (typeof title === 'string' ? title.slice(0, 120) : undefined) !== s.target.title)))) {
       this.fail(request, '目标应用或窗口已变化，已停止操作。');
       throw Error('目标应用或窗口已变化，已停止操作。请重新确认结果，不要重放。');
+    }
+    // A successful read by itself is insufficient. Advance only after the host
+    // has bound the response to the approved process, window and title.
+    if (s.awaitingTarget) {
+      const step = s.details?.plan.steps[s.cursor];
+      if (step?.kind === 'read' || step?.kind === 'open') s.cursor++;
+      s.unverified = s.needsInspection = s.awaitingTarget = false;
     }
     if (!s.target) {
       s.target = { pid, window, title: typeof title === 'string' ? title.slice(0, 120) : undefined };
@@ -404,7 +413,7 @@ export class FreefallConsent {
         label: string | undefined, height: number | undefined, sending: boolean) {
     const s = this.scope;
     if (!s || s.request !== request || !this.current(s) || s.controller.signal !== signal ||
-        s.phase !== 'active' || s.inFlight || ((s.unverified || s.needsInspection) && name !== 'mac_inspect') ||
+        s.phase !== 'active' || s.inFlight || s.awaitingTarget || ((s.unverified || s.needsInspection) && name !== 'mac_inspect') ||
         (s.details?.preauthorized && name !== 'mac_inspect' && name !== 'mac_screenshot') ||
         (name === 'mac_focus' && s.selectedPid !== undefined) ||
         (s.details && !matchesDesktopStep(s.details.plan, s.cursor, name, args, label, height, !!s.target)))
@@ -428,13 +437,9 @@ export class FreefallConsent {
     if (s.sending || name === 'mac_note') {
       s.cursor++;
       s.sending = false;
-      s.unverified = !verified;
+      s.unverified = !verified || (name !== 'mac_note' && name !== 'mac_insert');
     }
-    if (name === 'mac_inspect') {
-      const step = s.details?.plan.steps[s.cursor];
-      if (step?.kind === 'read' || step?.kind === 'open') s.cursor++;
-      s.unverified = s.needsInspection = false;
-    }
+    if (name === 'mac_inspect') s.awaitingTarget = true;
   }
 
   preflightPrivacy(owner: string, requestId: string, entryId: string, app: string, bundle: string, voice: boolean) {
