@@ -34,7 +34,7 @@ type Host={
 type Live={
   token:string;ownerId:string;device?:VoiceDevice;generation:number;
   mode:VoiceMode;reference:VoiceReference;utteranceRef?:VoiceReference;seen:Set<string>;
-  heard?:string;lastSpeech?:number;lastFinal?:string;lastAt?:number;
+  heard?:string;speechStarted?:boolean;lastFinal?:string;lastAt?:number;
   buffer?:string;timer?:ReturnType<typeof setTimeout>;endTimer?:ReturnType<typeof setTimeout>;
   manual?:string;navigation?:string;afterOpen?:{ticket:string;taskId:string;text:string};muted:boolean;history:Set<string>;
   latestRequest?:string;awaiting?:string;reportRequests:Set<string>;respondAfter:number;
@@ -70,7 +70,7 @@ export class PersonalVoiceService {
   private release(s:Live) {
     clearTimeout(s.timer);clearTimeout(s.endTimer);clearTimeout(this.historyPoll);
     this.historyPoll=undefined;s.generation++;s.buffer=s.heard=s.awaiting=s.navigation=undefined;
-    s.utteranceRef=s.afterOpen=undefined;s.reportRequests.clear();
+    s.utteranceRef=s.afterOpen=undefined;s.speechStarted=false;s.reportRequests.clear();
     const device=s.device;s.device=undefined;
     try{device?.close();return true}catch{return false}
   }
@@ -88,7 +88,7 @@ export class PersonalVoiceService {
     s.muted=true;
     const stopped=this.release(s);
     s.manual=s.latestRequest=s.lastFinal=undefined;
-    s.lastAt=s.lastSpeech=undefined;
+    s.lastAt=undefined;
     s.history.clear();s.seen.clear();
     this.emit(s,{type:'manual'});
     if(!stopped){
@@ -185,7 +185,7 @@ export class PersonalVoiceService {
         break;
       case 'mute': if(s.device&&!s.muted&&s.mode!=='starting'){
         s.muted=true;s.reviewRevision++;clearTimeout(s.timer);s.awaiting=s.buffer=s.heard=s.navigation=undefined;
-        s.utteranceRef=undefined;s.reportRequests.clear();
+        s.utteranceRef=undefined;s.speechStarted=false;s.reportRequests.clear();
         s.afterOpen=undefined;s.device.mute();this.state(s,'muted','已静音','麦克风和播报已关闭，点恢复后继续。');
       }break;
       case 'resume': if(s.muted&&s.mode!=='offline'&&this.host.startAllowed()){
@@ -257,6 +257,7 @@ export class PersonalVoiceService {
       return;
     }
     if(e.type==='silence'){
+      s.speechStarted=false;
       clearTimeout(s.timer);
       if(s.buffer){
         s.timer=setTimeout(()=>{if(this.current(s)&&!s.muted)this.commit(s,false)},this.settleMs);
@@ -270,7 +271,7 @@ export class PersonalVoiceService {
     if(e.type==='speech'||e.type==='partial'){
       clearTimeout(s.timer);s.utteranceRef??=s.reference;s.awaiting=s.navigation=s.afterOpen=undefined;
       s.reviewRevision++;
-      s.lastSpeech=Date.now();s.respondAfter=Date.now()+1800;
+      s.speechStarted=true;s.respondAfter=Date.now()+1800;
       const caption=e.type==='partial'? [s.buffer,e.text].filter(Boolean).join('，').slice(-5000) :s.buffer||'正在听…';
       this.state(s,'transcribing','正在听你说',privateValue.test(caption)?'涉及私密信息，未提交。':caption);
       return;
@@ -279,7 +280,10 @@ export class PersonalVoiceService {
     s.seen.add(e.id);
     if(s.seen.size>4096){this.close('请重新开启通话');return}
     const part=e.text.trim();
-    if(part===s.lastFinal&&Date.now()-(s.lastAt||0)<2000&&!s.utteranceRef)return;
+    // A decoder can replay a final with a new id before the current buffer
+    // settles. Only a new speech onset distinguishes deliberate repetition.
+    if(part===s.lastFinal&&Date.now()-(s.lastAt||0)<2000&&!s.speechStarted)return;
+    s.speechStarted=false;
     s.lastAt=Date.now();s.lastFinal=part;
     s.reviewRevision++;
     if(s.mode!=='ending'&&this.host.takeOver){
@@ -291,6 +295,7 @@ export class PersonalVoiceService {
       if(stop&&(!s.buffer||!indirect.test(s.buffer))){
         clearTimeout(s.timer);
         s.buffer=s.awaiting=s.navigation=s.afterOpen=s.utteranceRef=undefined;
+        if(s.manual){s.manual=undefined;this.emit(s,{type:'manual'})}
         s.device?.stopSpeaking();
         this.host.takeOver(s.ownerId,stop);
         this.endDesktop(s);
@@ -311,11 +316,11 @@ export class PersonalVoiceService {
       if(parsed.finish)this.close();
       return;
     }
-    if(parsed.finish||parsed.local||parsed.navigate||parsed.sensitive||s.manual){
+    if(parsed.finish||(parsed.local&&!parsed.pendingCorrection)||parsed.navigate||parsed.sensitive||s.manual){
       this.commit(s,false);
       return;
     }
-    this.state(s,'transcribing','等你说完',parsed.text);
+    this.state(s,'transcribing',parsed.pendingCorrection?'等你改口':'等你说完',parsed.text);
     s.timer=setTimeout(()=>{if(this.current(s)&&!s.muted)this.commit(s,false)},this.settleMs);
     s.timer.unref();
   }

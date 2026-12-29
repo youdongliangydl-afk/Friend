@@ -108,10 +108,12 @@ export function spokenTurn(raw:string,allowSensitive=false) {
     text.split(/(?:^|[ ,.。…!！]|(?<=[\d零〇一二两三四五六七八九十百千万亿组份元人]))(?:等一下|等一等|等等|不对|说错了|我改一下|我改口|改口|还是改成|重新说)[ ,.。…!！]*/u);
   if (parts.length>1&&parts.at(-1)?.trim())text=parts.reduce((before,after)=>correctedClause(before,after.trim()));
   const compact=text.replace(/[ ,.。…!！]/gu,'');
-  const local=(parts.length>1&&!parts.at(-1)?.trim())||/^(?:好|请|你)?(?:停|暂停|停一下|先停一下|等一下|等一等|等等|先等等|别念了|先别念了|不用念了|停止朗读|停止播报|不要读了|先别说了|打住)$/u.test(compact)?'interrupt':
+  const correction=parts.length>1&&!parts.at(-1)?.trim();
+  const local=correction||/^(?:好|请|你)?(?:停|暂停|停一下|先停一下|等一下|等一等|等等|先等等|别念了|先别念了|不用念了|停止朗读|停止播报|不要读了|先别说了|打住)$/u.test(compact)?'interrupt':
     /^(?:请|先|帮我|麻烦|把|麦克风|有人(?:过来|来)了)*(?:静音|关掉麦克风|关闭麦克风|静音一下|把麦克风关掉)$/u.test(compact)?'mute':
     /^(?:不发了|别发了|先别发|取消|取消发送|不用发了|不用了先别发|算了|算了吧|不用了)$/u.test(compact)?'discard':undefined;
-  return {text,finish,local,navigate:voiceNavigation(text),sensitive:voiceSensitive(text,allowSensitive)||voiceSensitive(raw,allowSensitive)};
+  return {text,finish,local,pendingCorrection:correction&&!!parts[0].trim(),
+    navigate:voiceNavigation(text),sensitive:voiceSensitive(text,allowSensitive)||voiceSensitive(raw,allowSensitive)};
 }
 export function voiceReview(text:string) {
   // Repeat a simple, explicitly named transfer only. Don't guess recipients,
