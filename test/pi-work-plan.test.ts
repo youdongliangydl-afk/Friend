@@ -30,6 +30,7 @@ const proposal: PlanProposal = {
   title: '整理发布记录',
   summary: '按模块整理已合入的变更，保留原记录。',
   scope: '只处理本周合入项，原始记录保持不变。',
+  publication: '只生成本地文稿，不发布。',
   approach: '将合入说明归到 **相应模块**，为每条记录附上来源。',
   verification: '逐项核对合入编号、原始条数和模块小计。',
   risks: '发现同一编号对应两条不同记录时暂停，交给你核对。',
@@ -105,7 +106,7 @@ test('Work chat presents a summary, opens the exact read-only revision and cache
   const card = render(h(OpenWorkPlan.Provider, { value: open }, h(PendingRequests, { view, act, onRevisePlan: open })));
   assert.match(card, /查看完整计划/);
   assert.match(card, /按模块整理已合入/);
-  assert.match(card, /修改范围.*只处理本周合入项.*如何验收.*只核对封面.*发布与外发.*修改计划.*按计划执行/s);
+  assert.match(card, /修改范围.*只处理本周合入项.*如何验收.*只核对封面.*发布与外发.*只生成本地文稿，不发布。.*修改计划.*按计划执行/s);
   assert.doesNotMatch(card, /逐项核对合入编号|本会话始终允许/);
   const chat = render(h(OpenWorkPlan.Provider, { value: open }, h(Conversation, {
     view, act, onOpenUrl: open, onOpenFile: open, onQuote: open,

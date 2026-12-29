@@ -7,7 +7,7 @@ import { safeReadTargetPath, type Message, type PlanDocument } from './shared';
 export const planInstructions = [
   '当前处于计划模式。用户选择规划即要求先审计划，输入只需描述任务，不需要再次指定规划或确认。',
   '先只读了解现状。必要信息缺失时用 ask_user 澄清。信息足够时必须调用 confirm_plan，不能只在对话里列几句话，也不要用 update_plan 或 ask_user 替代确认。',
-  'Friend 会保存独立的 Markdown 计划文档。每次都提供 title 和一句话 summary，以及 scope（目标、修改范围、不改的部分、是否涉及发布或外发）、approach（现状依据、具体方案和实施细节）、steps（有顺序的待办，状态全为 pending）、verification（验收方法和通过条件）、risks（风险、回退或待核对项）。按任务实际填写，区分已知、建议和假设，勿编造检查结果。',
+  'Friend 会保存独立的 Markdown 计划文档。每次都提供 title 和一句话 summary，以及 scope（目标、修改范围、不改的部分）、publication（是否涉及发布或外发，若涉及需说明对象与确认方式）、approach（现状依据、具体方案和实施细节）、steps（有顺序的待办，状态全为 pending）、verification（验收方法和通过条件）、risks（风险、回退或待核对项）。按任务实际填写，区分已知、建议和假设，勿编造检查结果。',
   '聊天只需摘要。计划保存在会话内，切勿自行把计划写进项目。收到调整要求时以最新范围重新提交完整计划。',
   '只有 confirm_plan 返回 approved 后才能按该版计划继续执行，文件、命令和外部操作仍按各自权限处理。拒绝或取消后保持只读，等待用户下一步要求。',
 ].join('\n');
@@ -16,6 +16,7 @@ export interface PlanProposal {
   title?: string;
   summary?: string;
   scope?: string;
+  publication?: string;
   approach?: string;
   verification?: string;
   risks?: string;
@@ -61,6 +62,7 @@ export class WorkPlans {
     const content = [
       plan.summary && '## 计划摘要\n\n' + summary,
       plan.scope?.trim() && '## 目标与范围\n\n' + plan.scope.trim(),
+      plan.publication?.trim() && '## 发布与外发\n\n' + plan.publication.trim(),
       plan.approach?.trim() && '## 实施方案\n\n' + plan.approach.trim(),
       '## 执行步骤\n\n' + steps,
       plan.verification?.trim() && '## 验收方法\n\n' + plan.verification.trim(),

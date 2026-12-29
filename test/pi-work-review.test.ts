@@ -352,3 +352,17 @@ test('a stale pointer cannot select the newest run and ambiguous metrics never m
   const long = {...first,after:'line\n'.repeat(2100)};
   assert.equal(checkedSnapshot(view([long,earlier]),earlier),undefined);
 });
+
+test('same viewport repair compares only two measured readings, with raw receipts and the failed region retained', () => {
+  const measured = projected(JSON.stringify({ file: page, line: 17, viewport: geometry.viewport,
+    expected: '28px', actual: '28px' }), true);
+  const current = view([prompt, first, earlier, follow, second, measured]);
+  const panel = (id: string) => render(h(WorkIssuePanel, { view: current, request: { id },
+    onLocate: noop, onContinue: noop, onTrace: noop }));
+  const html = panel(measured.id);
+  assert.match(html, /同宽实测对照.*320 × 740.*修改前.*8 px.*修改后.*28 px.*复验通过.*原始记录/s);
+  assert.match(panel(earlier.id), /视口 320 × 740.*建议先增加标记区域下方的间距/s);
+  const absent = render(h(WorkIssuePanel, { view: scenario, request: { id: later.id },
+    onLocate: noop, onContinue: noop, onTrace: noop }));
+  assert.doesNotMatch(absent, /同宽实测对照/);
+});
