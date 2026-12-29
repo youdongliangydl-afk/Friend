@@ -38,9 +38,15 @@ export function percentText(value: number, decimals = 1) {
   return (Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(decimals)) + '%';
 }
 
-export function cachePercentText(cache?: NonNullable<View['contextUsage']>['cache']) {
+export function cachePercentText(cache?: NonNullable<View['contextUsage']>['cache'], format: 'compact' | 'fixed' = 'compact') {
   if (!cache || !tokenCount(cache.samples) || !cache.samples || !tokenCount(cache.input) ||
-    !cache.input || !tokenCount(cache.read) || cache.read > cache.input) return;
+    !cache.input || !tokenCount(cache.read) || cache.read > cache.input || !tokenCount(cache.missing)) return;
+  if (format === 'fixed') {
+    // Round the exact token ratio half up before converting to a one-decimal percentage.
+    const input = BigInt(cache.input);
+    const tenths = (BigInt(cache.read) * 1000n + input / 2n) / input;
+    return (Number(tenths) / 10).toFixed(1) + '%';
+  }
   return percentText(cache.read * 100 / cache.input);
 }
 

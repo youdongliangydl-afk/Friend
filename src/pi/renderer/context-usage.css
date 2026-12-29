@@ -1,20 +1,28 @@
 button.cu-ring {
   flex: none;
-  inline-size: 30px;
-  block-size: 30px;
-  justify-content: center;
-  border-radius: 9px;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 50%;
   padding: 0;
   color: var(--pi-secondary);
 }
+.cu-ring > * { grid-area: 1 / 1; }
+.cu-ring .cu-value {
+  color: var(--pi-ink);
+  font-family: "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
+}
+.cu-ring .cu-value[data-wide] { font-size: 9.5px; }
 button.cu-ring:hover:not(:disabled),
 button.cu-ring[aria-expanded=true] { background: var(--pi-fill); }
-.cu-ring .cu-base { stroke: color-mix(in srgb, var(--pi-ink) 16%, transparent); }
+.cu-ring .cu-base { stroke: color-mix(in srgb, var(--pi-ink) 19%, transparent); }
 button.cu-ring:focus-visible,
 .cu-dialog .cu-heading:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: 1px; }
-@container composer-bar (width < 515px) {
-  button.cu-ring { inline-size: 24px; block-size: 26px; }
-}
 .cu-dialog,
 .cu-tip {
   position: fixed;
@@ -35,6 +43,7 @@ button.cu-ring:focus-visible,
   grid-template-columns: auto auto;
   gap: 4px 16px;
   padding: 6px 9px;
+  border: 0;
   color: #fafafa;
   background: #171717;
   border-radius: 9px;
@@ -42,7 +51,7 @@ button.cu-ring:focus-visible,
 }
 .cu-tip span:nth-child(even) { text-align: end; }
 .cu-dialog {
-  width: min(410px, calc(100vw - 20px));
+  width: min(430px, calc(100vw - 20px));
   padding: 15px 16px 16px;
   color: var(--pi-ink);
   border: 1px solid var(--pi-line);
@@ -95,6 +104,7 @@ button.cu-ring:focus-visible,
   margin-top: 5px;
   color: var(--pi-secondary);
   font-size: .81rem;
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 .cu-dialog .cu-cache { margin-top: 12px; }

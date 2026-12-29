@@ -69,17 +69,29 @@ test('old project write must show its actual destination and never offer blanket
   }
 });
 
-test('context ring, detail and Work footer share cache precision and preserve measured zero vs missing', () => {
-  for (const [read,input,expected] of [[497,1000,'49.7%'],[0,1000,'0%'],[1,10000,'<0.1%'],
-    [9999,10000,'>99.9%'],[100,100,'100%'],[0,0,'未知'],[120,100,'未知']] as const) {
-    const view: View = { session:source, pending:[], queue:[], tools:[], messages:[], delta:'',
-      contextUsage:{ cache:{read,input,samples:1,missing:0} } };
+test('ring fixes one decimal while the Work footer preserves its compact extremes and missing state', () => {
+  for (const [read, input, center, compact] of [
+    [497, 1000, '49.7', '49.7%'],
+    [0, 1000, '0.0', '0%'],
+    [1, 10000, '0.0', '<0.1%'],
+    [9999, 10000, '100.0', '>99.9%'],
+    [100, 100, '100.0', '100%'],
+    [0, 0, '—', undefined],
+    [120, 100, '—', undefined],
+  ] as const) {
+    const view: View = {
+      session: source, pending: [], queue: [], tools: [], messages: [], delta: '',
+      contextUsage: { cache: { read, input, samples: 1, missing: 0 } },
+      // Session-wide metrics include auxiliary usage. They are never a fallback for the main model.
+      metrics: { cacheHitPercent: 98, contextPercent: 64 },
+    };
+    const expected = center === '—' ? '未知' : center + '%';
     assert.equal(contextReadings(view.contextUsage).hit, expected);
-    const ring=renderToStaticMarkup(createElement(ContextUsage,{view}));
-    const footer=renderToStaticMarkup(createElement(WorkUsage,{view}));
-    const encoded=expected.replace('<','&lt;').replace('>','&gt;');
-    assert.ok(ring.includes('缓存命中率 '+encoded));
-    if (expected==='未知') assert.doesNotMatch(footer,/缓存命中/);
-    else assert.ok(footer.includes('缓存命中 '+encoded));
+    const ring = renderToStaticMarkup(createElement(ContextUsage, { view }));
+    const footer = renderToStaticMarkup(createElement(WorkUsage, { view }));
+    assert.ok(ring.includes('aria-label="上下文窗口 未知，缓存命中率 ' + expected + '"'));
+    assert.equal(ring.replace(/<[^>]+>/g, ''), center);
+    if (!compact) assert.doesNotMatch(footer, /缓存命中/);
+    else assert.ok(footer.includes('缓存命中 ' + compact.replace('<', '&lt;').replace('>', '&gt;')));
   }
 });

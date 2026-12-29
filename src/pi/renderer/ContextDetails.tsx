@@ -24,12 +24,12 @@ function tokens(count: number) {
 
 export function contextReadings(usage: Usage) {
   const window = usage?.window;
-  const cache = usage?.cache;
-  const used = window ? window.tokens / window.limit : undefined;
+  const used = window && Number.isSafeInteger(window.tokens) && window.tokens >= 0 &&
+    Number.isSafeInteger(window.limit) && window.limit > 0 ? window.tokens / window.limit : undefined;
   return {
     fraction: used === undefined ? undefined : Math.min(1, used),
     context: percent(used),
-    hit: cachePercentText(cache) ?? '未知',
+    hit: cachePercentText(usage?.cache, 'fixed') ?? '未知',
   };
 }
 
@@ -37,15 +37,15 @@ export function ContextDetails({ usage, fullWindow = false }: { usage: Usage; fu
   const [expanded, expand] = useState(true);
   const id = useId();
   const { context, fraction, hit } = contextReadings(usage);
-  const window = usage?.window;
-  const cache = usage?.cache;
+  const window = fraction === undefined ? undefined : usage?.window;
+  const cache = hit === '未知' ? undefined : usage?.cache;
   const parts = window?.parts;
   const remaining = window && Math.max(0, window.limit - window.tokens);
   const source = window ? `最近一次请求及回复 · ${tokens(window.tokens)} / ${tokens(window.limit)} Token` :
     '尚无当前窗口的用量回执';
   const cacheSource = cache
     ? `本会话主模型已报告 ${cache.samples} 次，读取 ${tokens(cache.read)} / 输入 ${tokens(cache.input)} Token`
-    : '主模型尚未提供缓存读数';
+    : '主模型尚未提供有效缓存读数';
   return (
     <>
       {fullWindow ? (

@@ -8,6 +8,7 @@ import { GoalPanel } from './GoalPanel';
 import { VoiceBar,type CallModel } from './PersonalVoice';
 import { DoroVoice } from './DoroVoice';
 import { ModelPicker } from './ModelPicker';
+import { ContextUsage } from './ContextUsage';
 import type { ModelBoundary } from './ModelSwitchConfirmation';
 import { fullToolMode } from '../mode-types';
 import { canPreview, UserText } from './UserText';
@@ -2344,6 +2345,7 @@ export function Composer({
             )}
           </div>
           <div className="pi-composer-right">
+            {prefs.showContext && <ContextUsage key={session.id} view={view} />}
             {modelControl}
             {workCall && !review && !workCall.call && !workCall.consent && (
               <WorkVoicePicker busy={busy} disabled={!voiceAvailable} open={picker==='voice'}
