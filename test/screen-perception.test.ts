@@ -208,3 +208,71 @@ test('即使原生替身返回迟到画面、错误裁剪或强保护，也不�
     assert.equal(f.activity(), undefined);
   }
 });
+
+test('同模型追问绑定同窗局部并读取新画面，不回传外围控件或沿用旧图', async () => {
+  const f = fixture();
+  await f.ready();
+  assert.equal(await f.dispatch(await f.capture()), true);
+  f.service.end('read');
+  const text = f.service.followup('owner', 'again', '这次呢？', 'route');
+  assert.ok(text);
+  Object.assign(f.data, { request: 'again', entryId: 'again-entry', text });
+  const info = await f.ready();
+  assert.deepEqual(info.allowedRegion, region);
+  assert.equal('elements' in info, false);
+  const native = f.data.native;
+  f.data.native = async (action, args) => {
+    const reply = await native(action, args);
+    if (action === 'screenshot') reply.recognized = '合成第二版';
+    return reply;
+  };
+  const next = await f.capture();
+  assert.equal(next.recognized, '合成第二版');
+  assert.equal(await f.dispatch(next), true);
+  await assert.rejects(f.capture({ scope: 'window' }), /上次核对范围/);
+  assert.equal(f.calls.filter(c => c.action === 'screenshot').length, 2);
+});
+
+test('单次授权再问同一局部仍要本人确认，拒绝时不获取第二帧', async () => {
+  const f = fixture(false);
+  await f.ready();
+  const first = f.capture();
+  await setImmediate();
+  f.service.answer('owner', f.activity()!.token, 'perceptionAllow');
+  assert.equal(await f.dispatch(await first), true);
+  f.service.end('read');
+  const text = f.service.followup('owner', 'again', '现在呢', 'route');
+  assert.ok(text);
+  Object.assign(f.data, { request: 'again', entryId: 'again-entry', text });
+  await f.ready();
+  const second = f.capture();
+  await setImmediate();
+  assert.equal(f.activity()?.phase, 'confirm');
+  f.service.answer('owner', f.activity()!.token, 'perceptionDeny');
+  await assert.rejects(second, /直接口述/);
+  assert.equal(f.calls.filter(c => c.action === 'screenshot').length, 1);
+});
+
+test('模型范围只准局部时省略控件原文，不接受越界像素，撤销和切换模型使追问失效', async () => {
+  for (const cause of ['outside', 'route', 'expired', 'revoke']) {
+    const f = fixture();
+    Object.assign(f.model, { region });
+    const info = await f.ready();
+    assert.equal('elements' in info, false);
+    assert.equal(await f.dispatch(await f.capture()), true);
+    if (cause === 'outside') {
+      await assert.rejects(f.capture({ scope: 'region', region: { ...region, x: region.x + 1 } }));
+    } else {
+      f.service.end('read');
+      if (cause === 'expired') f.state.time += 120_001;
+      const text = f.service.followup('owner', 'another', '这次呢', cause === 'route' ? 'different' : 'route');
+      if (cause === 'revoke') {
+        assert.ok(text);
+        f.service.stop('owner');
+        Object.assign(f.data, { request: 'another', entryId: 'another-entry', text });
+        await assert.rejects(f.inspect());
+      } else assert.equal(text, undefined);
+    }
+    assert.equal(f.calls.filter(c => c.action === 'screenshot').length, 1);
+  }
+});
