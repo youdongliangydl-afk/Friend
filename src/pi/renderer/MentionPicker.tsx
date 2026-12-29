@@ -21,6 +21,7 @@ function iconFor(item: MentionOption): IconName {
       return 'rounds';
     case 'delivery':
       return 'archive';
+    case 'wholeConversation':
     case 'conversation':
       return 'chat';
   }
@@ -107,7 +108,7 @@ export function MentionPicker({
                   key={item.key}
                   className="pi-mention-picker__row"
                   role="option"
-                  aria-label={item.label}
+                  aria-label={item.kind === 'conversation' ? '摘录答复 ' + item.label : item.label}
                   aria-selected={selected}
                   id={`${id}-${rowIndex}`}
                   data-mention-row={rowIndex}

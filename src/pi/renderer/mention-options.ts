@@ -8,7 +8,7 @@ export type MentionOption = {
   group: string;
   label: string;
   detail?: string;
-  kind: 'file' | 'agent' | 'skill' | 'matter' | 'task' | 'delivery' | 'local' | 'conversation';
+  kind: 'file' | 'agent' | 'skill' | 'matter' | 'task' | 'delivery' | 'local' | 'conversation' | 'wholeConversation';
   value: string;
 };
 

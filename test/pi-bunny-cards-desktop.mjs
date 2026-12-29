@@ -212,12 +212,12 @@ try {
   await row('A').hover();
   const taskMenu = button('任务操作：' + title.A, row('A'));
   await taskMenu.click();
-  await page.getByRole('menuitem', { name: '复制会话 ID', exact: true }).waitFor();
+  await page.getByRole('menuitem', { name: '复制会话链接', exact: true }).waitFor();
   await shot('task-menu');
   await page.keyboard.press('ArrowDown');
-  assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), '复制会话 ID');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), '复制会话链接');
   await page.keyboard.press('Enter');
-  assert.equal(await page.evaluate(() => window.bunnyClipboard), first.sessionId);
+  assert.equal(await page.evaluate(() => window.bunnyClipboard), 'friend://conversation/' + first.sessionId);
   await taskMenu.click();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('menu', { name: '任务操作：' + title.A }).count(), 0);

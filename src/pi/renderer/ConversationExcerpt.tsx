@@ -271,7 +271,7 @@ export function ConversationExcerpt({
               <div className="pi-excerpt-preview" aria-label="所选答复的草稿预览">
                 <div className="pi-excerpt-preview-head">
                   <span>草稿预览</span>
-                  <span>纯文本</span>
+                  <span>用户摘录 · 仅这条答复</span>
                 </div>
                 <div className="pi-excerpt-preview-text">{preview}</div>
               </div>

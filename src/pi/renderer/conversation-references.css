@@ -1,0 +1,84 @@
+.pi-conversation-mirror {
+  position: absolute;
+  pointer-events: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  color: transparent;
+  user-select: none;
+}
+.pi-conversation-tag {
+  pointer-events: auto;
+  cursor: pointer;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--pi-brand) 12%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pi-brand) 19%, transparent);
+  -webkit-box-decoration-break: clone;
+}
+.pi-conversation-tag:hover, .pi-conversation-tag:focus-visible {
+  background: color-mix(in srgb, var(--pi-brand) 22%, transparent);
+}
+.pi-conversation-scope, .pi-reference-review :is(header, section > div, footer) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.pi-conversation-scope {
+  color: var(--pi-muted);
+  font-size: 12px;
+  padding: 2px 3px;
+}
+.pi-conversation-scope > span, .pi-reference-review :is(strong, small) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pi-conversation-scope button:not(.pi-button) {
+  background: transparent;
+  border: 0;
+  color: var(--pi-brand);
+  cursor: pointer;
+  font: inherit;
+  padding: 3px;
+  border-radius: 5px;
+}
+.pi-conversation-scope button:not(.pi-button):hover { background: var(--pi-fill); }
+.pi-reference-review {
+  margin: auto;
+  width: min(550px, calc(100vw - 36px));
+  max-height: min(640px, calc(100dvh - 60px));
+  overflow: auto;
+  padding: 20px;
+  border: 1px solid var(--pi-line);
+  border-radius: 16px;
+  box-shadow: var(--pi-shadow);
+  background: var(--pi-paper);
+  color: var(--pi-ink);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+}
+.pi-reference-review::backdrop { background: rgb(15 18 24 / 30%); }
+.pi-reference-review h2 { margin: 0; font-size: 17px; }
+.pi-reference-review > p, .pi-reference-review small { color: var(--pi-muted); font-size: 12px; }
+.pi-reference-review section { border-top: 1px solid var(--pi-line); padding-block: 12px; }
+.pi-reference-review header span {
+  color: var(--pi-brand);
+  background: var(--pi-accent);
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.pi-reference-review article {
+  margin-top: 8px;
+  max-height: 34vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--pi-fill);
+}
+.pi-reference-review article p { margin: 0 0 10px; }
+.pi-reference-review article b { display: block; }
+.pi-reference-review footer { justify-content: flex-end; }
