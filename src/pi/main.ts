@@ -47,7 +47,7 @@ import { createAppPresence } from './app-presence';
 import { createPiBrowser } from './browser';
 import { createBrowserSettings, validateBrowserClearOptions } from './browser-settings';
 import { buildSessionMarkdown, sessionExportFilename } from './session-export';
-import { scanStorage, canArchiveStorageSession } from './storage';
+import { scanStorage, canArchiveStorageSession, PreviewCache } from './storage';
 import { CaptureCache } from './capture-cache';
 import { DraftAttachmentStore } from './draft-attachments';
 import { registerCaptures } from './capture-desktop';
@@ -1820,11 +1820,19 @@ function register() {
     return new WorkspaceFiles((s.kind === 'assistant' && s.delegationRoot) || s.workspace);
   };
   registerCaptures(on, captures, draftAttachments, host, userSession, project, id=>overlay.draftFiles(id));
+  const previewCache = new PreviewCache(session.defaultSession);
   let scan: ReturnType<typeof scanStorage> | undefined;
+  on('clearPreviewCache', async (expected: number) => {
+    if (closing || scan) throw Error('请等待统计完成后再清理。');
+    await previewCache.clear(expected);
+  });
   on(
     'storage',
     () =>
-      (scan ??= scanStorage(root).finally(() => {
+      (scan ??= scanStorage(root).then(async report => {
+        report.previewBytes = await previewCache.measure().catch(() => undefined);
+        return report;
+      }).finally(() => {
         scan = undefined;
       })),
   );

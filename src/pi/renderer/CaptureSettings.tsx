@@ -8,7 +8,7 @@ function bytes(n: number) {
   return (n / 1024 ** 2).toFixed(1) + ' MB';
 }
 
-export function CaptureSettings() {
+export function CaptureSettings({onClean}: {onClean?: () => void}) {
   const [info, setInfo] = useState<CaptureInfo>();
   const [confirm, setConfirm] = useState(false);
   const [message, setMessage] = useState('');
@@ -19,7 +19,10 @@ export function CaptureSettings() {
     try {
       const next = await read();
       setInfo(next);
-      if (cleanup) setMessage('已清理未使用的图片缓存。');
+      if (cleanup) {
+        onClean?.();
+        setMessage('已处理未使用的历史截图和粘贴缓存，草稿及修改过的文件保留。');
+      }
     } catch (error) {
       setMessage(String(error));
     } finally {
@@ -37,7 +40,7 @@ export function CaptureSettings() {
         <div className="pref-row">
           <span>
             图片缓存{info && <em>{bytes(info.bytes)}</em>}
-            <small>粘贴图片和历史截图保留 30 天，最多 2 GB。草稿中的图片和已发送的快照会保留。</small>
+            <small>历史截图、粘贴图片与长文本缓存保留 30 天，最多 2 GB。草稿中的内容和已发送的快照会保留。</small>
           </span>
           <div className="pi-capture-actions">
             <button
@@ -61,8 +64,8 @@ export function CaptureSettings() {
         {confirm && info && (
           <div className="pref-row" role="group" aria-label="确认清理图片缓存">
             <span>
-              清理 {info.count - info.kept} 张缓存图片？
-              <small>预计释放 {bytes(info.removableBytes)}。不会改动你添加的原文件。</small>
+              清理 {info.count - info.kept} 份截图或粘贴缓存？
+              <small>预计释放 {bytes(info.removableBytes)}。未另存的缓存无法恢复。不会改动你添加的原文件。</small>
             </span>
             <div className="pi-capture-actions">
               <button type="button" disabled={busy} onClick={() => setConfirm(false)}>

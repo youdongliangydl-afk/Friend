@@ -51,6 +51,7 @@ const api: Bridge = {
   suggestions: (id, reply) => invoke('suggestions', id, reply),
   dismissSuggestions: (id, reply) => invoke('dismissSuggestions', id, reply),
   storage: () => invoke('storage'),
+  clearPreviewCache: (expected) => invoke('clearPreviewCache', expected),
   openStorageFolder: () => invoke('openStorageFolder'),
   storageArchive: (id) => invoke('storageArchive', id),
   archivedUnavailable: () => invoke('archivedUnavailable'),

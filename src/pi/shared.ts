@@ -843,6 +843,7 @@ export interface Bridge {
   suggestions(id: string, reply: string): Promise<ReplySuggestions | undefined>;
   dismissSuggestions(id: string, reply: string): Promise<void>;
   storage(): Promise<StorageReport>;
+  clearPreviewCache(expected: number): Promise<void>;
   storageArchive(id: string): Promise<void>;
   archivedUnavailable(): Promise<string[]>;
   openStorageFolder(): Promise<void>;
