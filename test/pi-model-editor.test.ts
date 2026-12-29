@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { build } from 'esbuild';
+import { chromium } from 'playwright-core';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import type { Profile } from '../src/pi/shared';
+import { modelGroupKey, providerLabel } from '../src/pi/renderer/profile-labels';
 
 const styles = registerHooks({
   load(url, context, next) {
@@ -29,14 +32,16 @@ function editor(options: { profile?: Profile; sibling?: Profile }, error?: strin
   }));
 }
 
-test('the editor starts with one connection form, a live summary and collapsed advanced controls', () => {
+test('one editor shows the connection and model capabilities while keeping transport overrides collapsed', () => {
   const html = editor({ profile });
-  assert.match(html, /编辑模型.*基本连接.*供应商标识.*API 协议.*服务地址.*API Key.*型号 ID.*获取模型/);
+  assert.match(html, /编辑模型.*基本连接.*供应商名称.*供应商标识.*API 格式.*API 协议.*接口地址.*服务地址.*API Key.*自定义请求头/);
   assert.equal(html.match(/<form\b/g)?.length, 1);
   assert.doesNotMatch(html, /pi-model-profile|pi-model-proxy|pi-model-library-search|解锁|pi-remember-model/);
   assert.match(html, /aria-label="高级设置" aria-expanded="false"/);
-  assert.match(html, /max · 65,536 Token · 允许图片/);
-  assert.match(html, /class="pi-model-advanced-fields"[^>]*hidden/);
+  assert.match(html, /aria-label="模型" aria-expanded="true".*获取模型.*型号 ID.*上下文窗口.*最大输出.*推理等级.*默认 max.*支持的附件/);
+  assert.match(html, /name="supportsImages" checked=""/);
+  assert.match(html, /class="me-transport"[^>]*hidden/);
+  assert.doesNotMatch(html, /对象字段|布尔字段|思考模式|enable_thinking|thinking\.type/);
   assert.match(html, /name="contextWindow"[^>]*value="65536"/);
   assert.match(html, /name="maxOutputTokens"[^>]*value="5000"/);
   assert.match(html, /type="password"[^>]*placeholder="留空以保留原密钥"[^>]*value=""/);
@@ -60,9 +65,11 @@ test('adding a provider, adding a sibling and editing do not share a plaintext c
 test('the tier grid distinguishes selectable, selected and mandatory default values without adding protocol tiers', () => {
   const html = editor({ profile });
   assert.equal(html.match(/class="me-level"/g)?.length, 9);
-  assert.equal(html.match(/data-default="true"/g)?.length, 1);
+  assert.equal(html.match(/class="me-level" data-default="true"/g)?.length, 1);
+  assert.equal(html.match(/class="rl-tag"[^>]*data-default="true"/g)?.length, 1);
+  assert.match(html, /data-level="max" data-default="true"/);
   assert.match(html, /class="me-level" data-default="true"><input[^>]*aria-label="max"/);
-  assert.match(html, /aria-label="max"[^>]*disabled=""[^>]*checked="".*?>默认</);
+  assert.match(html, /aria-label="max"[^>]*disabled=""[^>]*checked="".*?aria-label="默认 max"/);
   assert.match(html, /aria-label="persistent"[^>]*checked=""/);
   assert.doesNotMatch(html, /aria-label="minimal"[^>]*checked/);
   const fixed = editor({ profile: { ...profile, api: 'google-generative-ai',
@@ -77,13 +84,14 @@ test('advanced errors identify their editable field and leave the user draft int
   assert.equal(modelLimitIssue('4096', '4096')?.field, 'maxOutputTokens');
   assert.equal(modelLimitIssue('4096', '4095'), undefined);
   for (const [message, field] of [
-    ['供应商标识无效', 'provider'],
+    ['供应商标识无效', 'provider'], ['供应商 ID 无效', 'provider'], ['供应商名称无效', 'providerName'],
+    ['模型输出参数无效', 'outputTokenField'], ['请求超时参数无效', 'timeoutMs'],
     ['自定义请求头名称无效', 'headersText'], ['请输入有效的推理档位', 'reasoningEffort'],
     ['模型地址与接口协议不匹配', 'baseUrl'], ['API Key 无效', 'apiKey'],
   ]) {
     assert.equal(modelErrorField(message), field);
     const html = editor({ profile }, message);
-    const control = html.match(new RegExp('<(?:input|textarea|select)\\b[^>]* name="' + field + '"[^>]*>'))?.[0];
+    const control = html.match(new RegExp('<(?:input|textarea|select|button)\\b[^>]* name="' + field + '"[^>]*>'))?.[0];
     assert.ok(control && control.includes('aria-invalid="true"'), field);
     assert.match(html, /role="alert"/);
     assert.match(html, /value="stored-model"/);
@@ -96,13 +104,27 @@ test('both free entry and native provider presets are available in all three edi
   for (const input of [{}, { profile }, { sibling: profile }]) {
     const html = editor(input);
     const field = html.match(/<input[^>]*name="provider"[^>]*>/)?.[0];
-    assert.ok(field && field.includes('aria-label="供应商标识"') && field.includes('placeholder="供应商"'));
+    assert.ok(field && field.includes('aria-label="供应商标识"') && field.includes('placeholder="可选，留空使用 openai-compatible"'));
+    assert.match(html, /<input[^>]*aria-label="供应商名称"[^>]*name="providerName"/);
     assert.match(html, /<select class="me-presets".*value="google".*Google Gemini.*<select aria-label="API 协议"/);
     assert.match(html, /name="api".*value="google-generative-ai"/);
   }
   assert.match(editor({ profile }), /name="provider"[^>]*value="sample"/);
   assert.match(editor({ profile: { ...profile, provider: 'anthropic', api: 'anthropic-messages',
     baseUrl: 'https://api.anthropic.com/' } }), /value="anthropic" selected=""/);
+});
+
+test('display names survive editing and adding peers without affecting destination or credential binding', () => {
+  const named = { ...profile, providerName: '我的模型 Ark Connector' };
+  for (const input of [{ profile: named }, { sibling: named }]) {
+    const html = editor(input);
+    assert.match(html, /name="providerName"[^>]*value="我的模型 Ark Connector"/);
+    assert.match(html, /name="provider"[^>]*value="sample"/);
+    assert.match(html, /name="baseUrl"[^>]*value="https:\/\/example.invalid\/v1"/);
+  }
+  assert.equal(providerLabel(named), named.providerName);
+  assert.equal(modelGroupKey(named), modelGroupKey(profile));
+  assert.equal(providerLabel({ ...named, providerName: '' }), providerLabel(profile));
 });
 
 test('changing a provider discards secrets and protocol overrides but keeps model limits', () => {
@@ -114,6 +136,7 @@ test('changing a provider discards secrets and protocol overrides but keeps mode
   };
   const changed = applyModelTemplate(draft, 'google');
   assert.equal(changed.provider, 'google');
+  assert.equal(changed.providerName, 'Google Gemini');
   assert.equal(changed.api, 'google-generative-ai');
   assert.equal(changed.baseUrl, 'https://generativelanguage.googleapis.com/v1beta');
   assert.equal(changed.apiKey, '');
@@ -128,6 +151,7 @@ test('changing a provider discards secrets and protocol overrides but keeps mode
   assert.equal(changed.supportsImages, false);
   const manual = applyModelTemplate(changed, '');
   assert.equal(manual.provider, '');
+  assert.equal(manual.providerName, '');
   assert.equal(manual.baseUrl, '');
   assert.equal(draft.provider, 'custom');
 });
@@ -141,11 +165,115 @@ test('model actions sit outside the scrollable fields in their own grid row', ()
     else if (depth++ === 0) rows.push(tag.match(/class="([^"]*)"/)?.[1]);
   }
   assert.deepEqual(rows, ['me-scroll', 'me-footer']);
-  assert.match(html, /me-scroll.*me-connection.*pi-model-advanced-toggle.*pi-model-advanced-fields.*headersText.*me-footer.*保存模型/);
+  assert.match(html, /me-scroll.*me-connection.*headersText.*me-model-fields.*me-features.*me-transport.*me-footer.*保存模型/);
   const css = readFileSync(new URL('../src/pi/renderer/model-editor.css', import.meta.url), 'utf8');
   assert.match(css, /grid-template: minmax\(0, 1fr\) auto/);
   assert.match(css, /\.me-scroll\s*{[^}]*overflow: auto/);
   assert.doesNotMatch(css, /position:\s*(?:fixed|sticky)/);
-  assert.match(css, /@container \(max-width: 480px\)[\s\S]*pi-model-effort-options { grid-template-columns: repeat\(2/);
-  assert.match(css, /@container \(max-width: 315px\)[\s\S]*pi-model-effort-options { grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /@container \(max-width: 600px\)[\s\S]*me-limits[^{}]*{ grid-template-columns: repeat\(2/);
+  assert.match(css, /@container \(max-width: 360px\)[\s\S]*me-limits[^{}]*{ grid-template-columns: minmax\(0, 1fr\)/);
+});
+
+const executablePath = process.env.FRIEND_STYLE_BROWSER;
+test('collapsed errors restore focus and edits preserve only the intended connection', {
+  skip: !executablePath && 'set FRIEND_STYLE_BROWSER for the isolated renderer',
+}, async t => {
+  const fixture = await build({
+    bundle: true, write: false, platform: 'browser', jsx: 'automatic', outdir: 'virtual',
+    define: { 'process.env.NODE_ENV': '"production"' },
+    stdin: { resolveDir: process.cwd() + '/src/pi/renderer', loader: 'tsx', contents: `
+      import './app.css';
+      import './settings-panel.css';
+      import { createRoot } from 'react-dom/client';
+      import { useState } from 'react';
+      import { ModelEditor } from './ModelSettings';
+      const profile = ${JSON.stringify(profile)};
+      window.calls = [];
+      function Editor() {
+        const [notice, setNotice] = useState();
+        return <ModelEditor editor={{profile}} busy={false} notice={notice} setNotice={setNotice}
+          closeModel={() => { window.closedForm = true; }}
+          perform={async (action, done) => {
+            const { op, provider, providerName, profileId, model, reasoningEffort } = action;
+            window.calls.push({op, provider, providerName, profileId, model, reasoningEffort,
+              key: !!action.apiKey, extra: !!Object.keys(action.headers).length});
+            done?.({models:['unique','unique']});
+          }}/>;
+      }
+      createRoot(document.getElementById('root')).render(
+        <div className="pi-settings-panel"><div className="pref-scroll" style={{height:445}}>
+          <div className="pref-center"><Editor/></div>
+        </div></div>
+      );
+    ` },
+  });
+  const browser = await chromium.launch({ executablePath, headless: true,
+    args: ['--disable-background-networking', '--disable-sync', '--disable-component-update', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ offline: true, serviceWorkers: 'block', viewport: { width: 730, height: 500 } });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.name));
+  await page.route('**/*', route => route.abort());
+  page.setDefaultTimeout(3500);
+  await page.setContent('<div id="root"></div>');
+  await page.addStyleTag({ content: fixture.outputFiles.find(f => f.path.endsWith('.css'))!.text });
+  await page.addScriptTag({ content: fixture.outputFiles.find(f => f.path.endsWith('.js'))!.text });
+  const field = (name: string) => page.locator('[name="' + name + '"]');
+  const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const invalid = async (name: string) => {
+    await press('保存模型');
+    await field(name).waitFor();
+    assert.equal(await field(name).getAttribute('aria-invalid'), 'true');
+    assert.equal(await field(name).evaluate(node => document.activeElement === node), true);
+    assert.equal(await page.evaluate('window.calls.length'), 0);
+  };
+  await field('providerName').fill('改名 Example');
+  await field('providerName').press('Control+Enter');
+  await field('providerName').press('Meta+Enter');
+  await field('maxOutputTokens').fill('65536');
+  await press('模型');
+  assert.match(await page.getByRole('button', { name: '模型', exact: true }).innerText(), /max · 65,536 Token · 允许图片/);
+  await invalid('maxOutputTokens');
+  await field('maxOutputTokens').fill('5000');
+  await press('高级设置');
+  await field('timeoutMs').fill('0');
+  await press('高级设置');
+  await press('模型');
+  await invalid('timeoutMs');
+  await field('timeoutMs').fill('1000');
+  await press('自定义请求头');
+  await field('headersText').fill('missing separator');
+  await press('自定义请求头');
+  await invalid('headersText');
+  await field('headersText').fill('X-Test: test');
+  await press('测试连接');
+  assert.deepEqual(await page.evaluate('window.calls'), [{
+    op: 'testDraft', provider: 'sample', providerName: '改名 Example', profileId: 'saved',
+    model: 'stored-model', reasoningEffort: 'max', key: false, extra: true,
+  }]);
+  await press('获取模型');
+  await field('model').focus();
+  assert.equal(await field('model').inputValue(), 'unique');
+  assert.equal(await page.locator('datalist option').count(), 1);
+  await press('供应商标识');
+  for (const change of [
+    () => field('provider').fill('new'),
+    () => field('api').selectOption('openai-responses'),
+    () => field('baseUrl').fill('https://alternate.example.invalid/v1'),
+    () => page.locator('.me-presets').selectOption('google'),
+  ]) {
+    await field('apiKey').fill('synthetic');
+    await field('headersText').fill('X-Test: test');
+    await change();
+    assert.ok(!await field('apiKey').inputValue() && !await field('headersText').inputValue());
+    assert.equal(await page.locator('datalist option').count(), 0);
+    assert.equal(await page.getByRole('button', { name: '保存模型' }).isDisabled(), true);
+  }
+  assert.equal(await field('api').inputValue(), 'google-generative-ai');
+  assert.equal(await field('providerName').inputValue(), 'Google Gemini');
+  assert.equal(await field('model').inputValue(), 'unique');
+  await press('取消');
+  assert.equal(await page.evaluate('window.closedForm'), true);
+  assert.deepEqual(await page.evaluate('window.calls.map(c => c.op)'), ['testDraft', 'listModels']);
+  assert.deepEqual(errors, []);
 });

@@ -1,21 +1,3 @@
-.pi-connect .connection-label {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-.pi-connect .connection-label button { color: var(--pi-secondary); font-size: 13px; }
-.pi-connect .connection-label [aria-expanded=true] svg { transform: rotate(90deg); }
-.pi-connect .connection-scope {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--pi-line);
-}
-.pi-connect #first-advanced[hidden] { display: none; }
-.pi-connect #first-advanced select { padding: 9px; border: 1px solid var(--pi-line); border-radius: 9px; }
-.pi-connect #first-advanced input[type=checkbox] { padding: 0; }
-.pi-model-settings .pi-model-form { gap: 10px; }
 .pi-model-form .model-discovery,
 .pi-model-form .model-scope { font-size: 12px; color: var(--pi-secondary); }
 .pi-model-form .model-discovery { margin-top: -6px; }

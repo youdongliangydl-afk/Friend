@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import type { Session, Settings } from '../src/pi/shared';
+import { safeConnectionError, safeModelMessage } from '../src/pi/renderer/model-errors';
 import { builtinModes } from '../src/pi/mode-types';
 import { defaultAgentProfiles, describeAgent } from '../src/pi/agent-profiles';
 import { desktopPrefs, editColors } from '../src/pi/preferences';
@@ -38,13 +39,34 @@ const prefs = desktopPrefs(settings);
 const done = async () => {};
 const act = async () => ({});
 
-test('Initial model setup keeps optional fields collapsed and reports the scope of a connection test', () => {
+test('Initial setup exposes model capabilities, keeps transport options collapsed and reports the test scope', () => {
   const setup = render(h(FirstConnection, { onDone: done }));
   assert.match(setup, /连接第一个模型<\/h1>.*?稍后设置/);
-  assert.match(setup, /id="first-advanced"[^>]*hidden/);
+  assert.equal(setup.match(/<form\b/g)?.length, 1);
+  assert.match(setup, /<form[^>]*aria-label="连接第一个模型"[^>]*aria-busy="false"/);
+  assert.match(setup, /me-scroll.*基本连接.*选择供应商.*供应商名称.*API 协议.*服务地址.*type="password" required=""/);
+  assert.match(setup, /aria-label="自定义请求头" aria-expanded="false".*id="[^"]+-headers"[^>]*hidden/);
+  assert.match(setup, /aria-label="模型" aria-expanded="true".*型号 ID.*上下文窗口.*最大输出.*推理等级.*支持的附件/);
+  assert.match(setup, /aria-label="高级设置" aria-expanded="false".*id="[^"]+-advanced"[^>]*hidden/);
+  assert.match(setup, /me-footer.*连接成功后，密钥加密保存在本机。.*稍后设置.*type="submit" disabled=""/);
   assert.match(setup, /只测试文本连接，图片和工具调用尚未验证。.*?测试连接并开始/);
   assert.match(setup, /查看历史与交付/);
-  assert.doesNotMatch(setup, /欢迎回来|解锁|配置详情/);
+  assert.doesNotMatch(setup, /欢迎回来|解锁|配置详情|对象字段|布尔字段|思考模式|保存模型/);
+});
+
+test('connection failures preserve status while masking provider credentials and custom header values', () => {
+  const action = {
+    type: 'model', op: 'connect', apiKey: 'example+key',
+    headers: { 'X-Project': 'example+key-and-project', 'X-Team': 'team 123' },
+  } as const;
+  const error = Error("Error invoking remote method 'act': Error: HTTP 401 · example+key-and-project example+key team 123");
+  assert.equal(safeConnectionError(error, action), 'HTTP 401 · [已脱敏] [已脱敏] [已脱敏]');
+  assert.equal(safeModelMessage('HTTP 401 · 1', { ...action, headers: { 'X-Revision': '1' } }), 'HTTP 401 · [已脱敏]');
+  const legacy = safeModelMessage('HTTP 403  sk-mock123456 Bearer mocktoken https://user:pass@example.invalid?token=x');
+  assert.match(legacy, /^HTTP 403 /);
+  assert.doesNotMatch(legacy, /mock|user:pass|token=x/);
+  assert.doesNotMatch(safeConnectionError('raw exception'), /raw/);
+  assert.ok(safeModelMessage('x'.repeat(400), undefined, 160).length <= 160);
 });
 
 test('Only one distinct model ID is filled automatically after discovery', () => {
