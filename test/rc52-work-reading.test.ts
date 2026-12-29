@@ -1,46 +1,16 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { transformSync } from 'esbuild';
+import { buildSync } from 'esbuild';
 import { chromium } from 'playwright-core';
 
 // Mount the production React component and hook with only synthetic, read-only
 // IPC. No desktop build, user profile, server or application window is involved.
 function fixtureScript() {
-  const library = (path: string) => readFileSync('node_modules/' + path, 'utf8');
-  const source = (path: string) => transformSync(readFileSync('src/' + path, 'utf8'), {
-    format:'cjs', loader:'tsx', jsx:'automatic', target:'es2023',
-  }).code;
-  const modules: Record<string,string> = {
-    react: library('react/cjs/react.production.js'),
-    'react/jsx-runtime': library('react/cjs/react-jsx-runtime.production.js'),
-    'react-dom': library('react-dom/cjs/react-dom.production.js'),
-    scheduler: library('scheduler/cjs/scheduler.production.js'),
-    'react-dom/client': library('react-dom/cjs/react-dom-client.production.js'),
-    '../../renderer/Icons': source('renderer/Icons.tsx'),
-    './assistant-desk': '', // Personal search is not involved in reading Work.
-    './personal-matter-view': source('pi/renderer/personal-matter-view.ts'),
-    './shortcuts': source('pi/shortcuts.ts'),
-    './model-proxy-url': source('pi/model-proxy-url.ts'),
-    '../preferences': source('pi/preferences.ts'),
-    './assistant-work-model': source('pi/renderer/assistant-work-model.ts'),
-    './use-assistant-work': source('pi/renderer/use-assistant-work.ts'),
-    './AssistantWorkProject': source('pi/renderer/AssistantWorkProject.tsx'),
-  };
-  const js = Object.entries(modules).map(([name,body]) =>
-    'modules[' + JSON.stringify(name) + '] = (module, exports, require) => {\n' + body + '\n};').join('\n');
-  return `
-    const modules = {}, loaded = {};
-    ${js}
-    function require(name) {
-      if (!loaded[name]) {
-        const m = loaded[name] = { exports: {} };
-        modules[name](m,m.exports,require);
-      }
-      return loaded[name].exports;
-    }
-    const React = require('react'), {createRoot} = require('react-dom/client');
-    const {AssistantWorkProject,useAssistantWork} = require('./AssistantWorkProject');
+  const contents = `
+    import React from 'react';
+    import { createRoot } from 'react-dom/client';
+    import { AssistantWorkProject, useAssistantWork } from './src/pi/renderer/AssistantWorkProject';
     const root = createRoot(document.querySelector('#root'));
     const doc = {path:'records.csv',version:'v1',role:'source'};
     const execution = {taskId:'t',sessionId:'s',title:'本次核对',updated:3,
@@ -80,6 +50,12 @@ function fixtureScript() {
     };
     window.advance();
   `;
+  // Resolve transitive imports exactly as in the renderer, without an on-disk build.
+  return buildSync({
+    stdin: { contents, resolveDir: process.cwd() },
+    bundle: true, write: false, platform: 'browser', jsx: 'automatic', target: 'es2023',
+    define: { 'process.env.NODE_ENV': '"production"' },
+  }).outputFiles[0].text;
 }
 
 const executablePath = process.env.FRIEND_STYLE_BROWSER;
