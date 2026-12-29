@@ -206,7 +206,7 @@ try {
   );
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 830));
   await page.keyboard.press('Meta+Comma');
-  await nav().getByRole('button', { name: '已归档任务' }).click();
+  await nav().getByRole('button', { name: '归档会话' }).click();
   const search = page.getByRole('searchbox', { name: '搜索已归档任务' });
   await search.waitFor();
   const rows = page.locator('.pref-archive-row');

@@ -192,7 +192,7 @@ try {
   await b('打开会话 ' + title).click();
   await b('恢复会话').waitFor();
   await page.getByText('已核对三份调研记录，保留原始资料。', { exact: true }).waitFor();
-  await settings('已归档任务');
+  await settings('归档会话');
   await b('恢复 ' + title).click();
   await saved(first.id, 'archived', false);
   await openStorage();

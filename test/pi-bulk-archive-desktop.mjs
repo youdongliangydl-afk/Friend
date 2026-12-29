@@ -107,7 +107,7 @@ async function openArchiveDialog(name) {
 
 async function openArchivedSettings() {
   await button('设置').click();
-  await nav().getByRole('button', { name: '已归档任务' }).click();
+  await nav().getByRole('button', { name: '归档会话' }).click();
   await archiveRegion().waitFor();
   await archiveSearch().waitFor();
 }

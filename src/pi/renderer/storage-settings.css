@@ -252,3 +252,14 @@
 .pi-storage-part { justify-content: space-between; color: var(--pi-ink); font-variant-numeric: tabular-nums; }
 .pi-storage-clean { margin-block-start: 10px; }
 .pi-storage-clean > :first-child { flex: 1 1 130px; }
+
+.pi-storage-breakdown .pi-capture-settings div.pref-row {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.pi-storage-breakdown .pi-capture-settings div.pref-row > span {
+  flex: 1 1 185px;
+  min-width: min(100%, 160px);
+}
+.pi-storage-breakdown .pi-capture-actions { justify-content: flex-start; }

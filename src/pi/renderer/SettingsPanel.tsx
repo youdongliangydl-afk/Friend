@@ -141,8 +141,8 @@ export const searchableFields: SearchResult[] = [
   { section: '电脑感知', label: '应用与视觉权限', terms: '窗口 屏幕 允许 禁止 暂停 选区' },
   { section: '电脑感知', label: '感知记录', anchor: '感知记录', terms: '历史 来源' },
   { section: '外部模型', label: '模型与数据', terms: '使用范围 授权 对话与附件 记忆与画像 应用信息' },
-  { section: '数据管理', label: '导出与迁移', terms: '数据导出 备份 恢复 副本' },
-  { section: '数据管理', label: '清除个人数据', terms: '定向删除 删除 清空 记忆 规则' },
+  { section: '数据管理', label: '导出与迁移', anchor: '导出与迁移', terms: '数据导出 备份 恢复 副本' },
+  { section: '数据管理', label: '清除个人数据', anchor: '清除个人数据', terms: '定向删除 删除 清空 记忆 规则' },
   { section: '快捷键与后台', label: '全局唤起', anchor: '全局快捷键', terms: '悬浮窗 录入 全局快捷键' },
   { section: '快捷键与后台', label: '登录时自动启动', terms: '菜单栏 登录开机 自启动' },
   {
@@ -615,7 +615,7 @@ export function SettingsPanel({
     };
     const reveal = (item: HTMLElement) => {
       const mac = section === '助理工具' && macAnchor(destination.anchor);
-      if (mac && ['电脑操作', '本机 Mac'].includes(destination.anchor)) {
+      if (section === '数据管理' || (mac && ['电脑操作', '本机 Mac'].includes(destination.anchor))) {
         main.current?.scrollTo(0, 0);
         return;
       }
@@ -1043,7 +1043,7 @@ export function SettingsPanel({
                 archiveSession={window.friendPi.storageArchive}
                 openStorageFolder={window.friendPi.openStorageFolder}
                 getStorage={window.friendPi.storage}
-                onExport={() => navigate('数据管理', '导出与迁移')}
+                onExport={companionAvailable ? () => navigate('数据管理', '导出与迁移') : undefined}
               />
             )}
             {section === '已归档任务' && (
