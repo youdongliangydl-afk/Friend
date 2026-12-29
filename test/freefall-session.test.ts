@@ -15,7 +15,7 @@ const next = '请在记事簿中输入「光照记录」。';
 const app = { bundleId: 'dev.notes', name: '记事簿' };
 const target = { pid: 728, window: 'sheet', title: '苗圃' };
 
-test('a session permit needs an explicit click and a later admitted turn, each with its own short lease', async () => {
+test('a task permit needs an explicit click and a later admitted turn within the original deadline', async () => {
   let time = 123;
   let identity = 'profile-01';
   const c = new FreefallConsent(() => time, () => {}, () => identity);
@@ -34,16 +34,23 @@ test('a session permit needs an explicit click and a later admitted turn, each w
   assert.deepEqual(grant.actions, ['输入文字']);
   assert.equal(c.session('other'), undefined);
   assert.doesNotMatch(JSON.stringify(grant), /植物标本|sheet|profile-01/);
-  time += 3_600_000;
   const old = start('old');
   assert.equal(c.view('p')?.phase, 'confirm');
   c.answer('p', c.view('p')!.token, 'freefallStop');
   await assert.rejects(old);
+  assert.equal(c.session('p'), undefined);
+  const fresh = start('fresh');
+  allow(true);
+  await fresh;
+  const expires = c.view('p')!.expiresAt;
+  assert.equal(expires, time + 120_000);
+  c.end('fresh');
+  time += 60_000;
   c.admit('p', 'later');
   const signal = await start('later', next);
   assert.ok(!signal.aborted && c.activity('p')?.reused);
   assert.equal(c.view('p')?.input, '光照记录');
-  assert.equal(c.view('p')?.expiresAt, time + 120000);
+  assert.equal(c.view('p')?.expiresAt, expires);
   assert.throws(() => c.begin('later', signal, 'mac_input', { action: 'type', text: '植物标本' }, undefined, 500, true));
   c.end('later');
   await assert.rejects(start('later'));
@@ -55,6 +62,14 @@ test('a session permit needs an explicit click and a later admitted turn, each w
   c.end('scroll');
   assert.deepEqual(c.session('p')?.actions, ['输入文字', '滚动']);
   assert.throws(() => c.revoke('p', grant.token));
+  time += 60_000;
+  c.admit('p', 'expired');
+  const expired = start('expired');
+  assert.equal(c.view('p')?.phase, 'confirm');
+  assert.equal(c.session('p'), undefined);
+  allow(true);
+  await expired;
+  c.end('expired');
   c.admit('p','different');
   identity = 'profile-02';
   const different = start('different');
