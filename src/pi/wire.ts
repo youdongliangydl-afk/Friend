@@ -55,6 +55,8 @@ export type ToWorker =
       /** Optional dedicated academic retrieval tool. Defaults to enabled for existing sessions. */
       academicSearch?: boolean;
       compression?: OpenAIConfig;
+      /** Independent Work summaries require a separate grant, never a grant for ordinary Work chat. */
+      compressionGuard?: true;
       compactionThreshold?: CompactionThreshold;
       web: WebSettings;
       kind: 'chat' | 'assistant' | 'task';
@@ -127,7 +129,7 @@ export type ToWorker =
 export type FromWorker =
   | ({ type: 'advisor'; userEntryId?: string } & Pick<AdvisorReview, 'status' | 'text'>)
   | { type: 'context'; usage?: View['context']; contextUsage?: View['contextUsage']; metrics?: View['metrics'] }
-  | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; companionModelGuard?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
+  | { type: 'ready'; inputReceipts?: true; effectReceipts?: true; companionModelGuard?: true; compressionGuard?: true; file: string; piSessionId: string; messages: Message[]; tools: string[] }
   | { type: 'mode'; mode: 'normal'; tools: string[] }
   | { type: 'tools'; tools: string[] }
   | { type: 'message'; message: Message }

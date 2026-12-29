@@ -67,7 +67,11 @@ function fixture(t: TestContext, tool?: string) {
   };
   const host = new PiHost(root, script, {
     get: () => settings,
-    model: () => ({ model: profile.model, baseUrl: profile.baseUrl, apiKey: 'test-only' }),
+    model: (id) => {
+      const selected = settings.profiles.find(p => p.id === id) ?? profile;
+      return { model: selected.model, baseUrl: selected.baseUrl, apiKey: 'test-only',
+        contextWindow: selected.contextWindow, maxOutputTokens: selected.maxOutputTokens };
+    },
     web: () => ({ provider: 'duckduckgo' }),
   }, () => {});
   const allows = new Set<DataClass>();
@@ -217,3 +221,41 @@ test('工具调用后撤销应用范围，本轮停止向模型发结果且后�
   assert.equal(requests().length, 2);
   assert.doesNotMatch(JSON.stringify(requests()[1]), /private-tool-output/);
 });
+
+for (const mode of ['allowed', 'revoked', 'route-changed', 'denied'] as const) {
+  test('独立 Work 压缩仅向当前获准的目标发送摘要请求 · ' + mode, async t => {
+    const { host, settings, profile, requests, pause, pending } = fixture(t);
+    Object.assign(profile, { contextWindow: 32768, maxOutputTokens: 1024 });
+    const summary = { ...profile, id: 'summary', model: 'summary-model', active: false,
+      baseUrl: 'https://summary.invalid/v1', contextWindow: 32768, maxOutputTokens: 1024 };
+    settings.profiles.push(summary);
+    settings.desktop = { compressionProfileId: summary.id, compactionThreshold: 69 };
+    let allowed = mode !== 'denied';
+    host.companionAllows = (_s, id, classes) => allowed && id === summary.id && classes.join() === 'chat';
+    const work = host.catalog.create(settings);
+    for (const entry of ['original', 'recent']) {
+      host.send({ type: 'send', id: work.id, text: entry + ' text'.repeat(4700) });
+      await until(() => work.status === 'idle' || work.status === 'failed');
+      assert.equal(work.status,'idle',work.error);
+    }
+    assert.equal(requests().length, 2);
+    if (mode === 'revoked' || mode === 'route-changed') writeFileSync(pause, '');
+    host.compact(work.id);
+    if (existsSync(pause)) {
+      await until(() => existsSync(pending));
+      assert.deepEqual(JSON.parse(readFileSync(pending, 'utf8')), ['chat']);
+      if (mode === 'revoked') allowed = false;
+      else summary.baseUrl = 'https://changed.invalid/v1';
+      rmSync(pause);
+    }
+    await until(() => work.status === 'idle' || work.status === 'failed');
+    assert.equal(work.status, 'idle', work.error);
+    const summaries = requests().slice(2);
+    assert.ok(summaries.length);
+    for (const request of summaries) {
+      assert.match(JSON.stringify(request), /context summarization assistant/);
+      assert.equal(request.model, mode === 'allowed' ? summary.model : profile.model);
+      assert.equal(request.tools, undefined);
+    }
+  });
+}

@@ -173,6 +173,8 @@ interface Runner {
   protectedProject?: string;
   companionProfileId?: string;
   companionRoutes?: Map<string, string>;
+  compressionId?: string;
+  workCompressionRoute?: string;
   companionContextChecks?: Map<string, () => boolean>;
   projectInstructions?: ProjectInstructionsStatus;
   reloadingInstructions?: boolean;
@@ -1143,6 +1145,16 @@ export class PiHost {
     } catch { /* An expired or removed configuration cannot authorize the resident worker. */ }
     throw Error(companionRouteChanged);
   }
+  // A separate summary service receives history. Ordinary Work's direct model
+  // choice does not authorize that service to read it.
+  private compressionAllowed(s: StoredSession, profileId: string) {
+    if (!profileId || s.projectDiagnosis) return false;
+    try {
+      return !this.companionAllows || this.companionAllows(s, profileId, ['chat']) === true;
+    } catch {
+      return false;
+    }
+  }
   private open(s: StoredSession): Runner {
     this.ensureOpen();
     this.preloadCandidate = undefined;
@@ -1170,10 +1182,12 @@ export class PiHost {
     if (s.projectTransfer && transferEligible(s) && !projectTransfer)
       throw Error('当前项目已变化。请重新选择项目后再继续。');
     const handoffPermissions = this.extension.handoffPermissions?.(s);
+    const compressionId = this.compressionAllowed(s, prefs.compressionProfileId) ? prefs.compressionProfileId : '';
     const generativeUI = !managedExecution && prefs.generativeUI;
     let existing = this.live.get(s.id);
     let predecessor: Promise<void> | undefined;
     if (existing && (existing.managedExecution !== managedExecution ||
+        (!active(s) && existing.compressionId !== compressionId) ||
         existing.companionProfileId !== (companionRoute ? profile.id : undefined) ||
         existing.companionRoutes?.get(profile.id) !== companionRoute ||
         existing.handoffPermissions?.join() !== handoffPermissions?.join())) {
@@ -1243,9 +1257,9 @@ export class PiHost {
       (delegatedChat || mode?.id === 'standard' || mode?.id === 'ptc');
     const includeMemory = !!this.curation && canRemember(this, s) && modeRemoteAllowed(mode?.id, 'remember') &&
       this.companionModelAllowed(s, profile.id, ['memory']);
-    const compressionId = prefs.compressionProfileId;
-    const compression = s.projectDiagnosis || (companionRoute && !this.companionModelAllowed(s, compressionId, ['chat']))
-      ? undefined : this.extraModel(settings, compressionId);
+    const compression = this.extraModel(settings, compressionId);
+    const workCompressionRoute = !companionRoute && this.companionAllows && compression
+      ? companionModelRoute(compression, compressionId) : undefined;
     const companionRoutes = companionRoute ? new Map([[profile.id, companionRoute]]) : undefined;
     if (companionRoutes && compression) companionRoutes.set(compressionId, companionModelRoute(compression, compressionId));
     const init: ToWorker = {
@@ -1263,7 +1277,8 @@ export class PiHost {
         interval: prefs.advisorMode === 'timer' ? prefs.advisorSeconds : prefs.advisorSteps,
         timeoutSeconds: prefs.advisorTimeoutSeconds,
       },
-      compression: companionRoute && compression
+      ...(workCompressionRoute && { compressionGuard: true as const }),
+      compression: compression
         ? { ...compression, modelProfileId: compression.modelProfileId ?? compressionId } : compression,
       compactionThreshold: prefs.compactionThreshold,
       agentMode: mode,
@@ -1362,6 +1377,7 @@ export class PiHost {
       inputWorkspace: identity,
       companionProfileId: companionRoute ? profile.id : undefined,
       companionRoutes,
+      compressionId, workCompressionRoute,
       projectInstructions: fullTools ? projectInstructionsStatus(s.workspace) : undefined,
       advisor: advisor && { model: advisor.model, mode: prefs.advisorMode },
       resourceSignature: signature,
@@ -1619,7 +1635,8 @@ export class PiHost {
       case 'ready': {
         // A stale preloaded or partially upgraded worker cannot safely execute
         // even the first queued turn. Keep all commands on the host side.
-        if (!e.inputReceipts || !e.effectReceipts || (r.companionRoutes && !e.companionModelGuard))
+        if (!e.inputReceipts || !e.effectReceipts || (r.companionRoutes && !e.companionModelGuard) ||
+            (r.workCompressionRoute && !e.compressionGuard))
           throw Error('执行进程不支持当前版本的消息与操作回执。请检查客户端版本后重试。');
         if (
           dirname(e.file) !== this.catalog.dir(s.id) ||
@@ -1686,12 +1703,20 @@ export class PiHost {
       case 'modelDispatch': {
         let error: string | undefined;
         try {
-          if (!r.companionRoutes || !r.ready || !this.companionControlled(s) || r.stopping || r.invalidated ||
-              r.switching || s.profileId !== r.companionProfileId ||
-              r.companionRoutes.get(e.profileId) !== e.route) throw Error(companionRouteChanged);
-          this.assertCompanionModel(s, e.profileId, companionData(['chat'], e.classes), e.route);
-          if (e.contextRequestId && r.companionContextChecks?.get(e.contextRequestId)?.() !== true)
-            throw Error(companionContextChanged);
+          if (!r.ready || r.stopping || r.invalidated || r.switching) throw Error(companionRouteChanged);
+          if (r.workCompressionRoute) {
+            if (this.companionControlled(s) || !this.companionAllows || e.profileId !== r.compressionId ||
+                desktopPrefs(this.config.get()).compressionProfileId !== e.profileId ||
+                !this.compressionAllowed(s, e.profileId) || e.route !== r.workCompressionRoute ||
+                companionModelRoute(this.config.model(e.profileId), e.profileId) !== e.route)
+              throw Error(companionRouteChanged);
+          } else {
+            if (!this.companionControlled(s) || s.profileId !== r.companionProfileId ||
+                r.companionRoutes?.get(e.profileId) !== e.route) throw Error(companionRouteChanged);
+            this.assertCompanionModel(s, e.profileId, companionData(['chat'], e.classes), e.route);
+            if (e.contextRequestId && r.companionContextChecks?.get(e.contextRequestId)?.() !== true)
+              throw Error(companionContextChanged);
+          }
         } catch (reason) { error = textError(reason); }
         this.post(s, r, { type: 'answer', id: e.id, value: !error, error });
         break;

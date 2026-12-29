@@ -99,6 +99,7 @@ export class PiEngine {
   private readonly usage?: ProviderUsage;
   private readonly delivery?: DeliveryReview;
   private readonly compression?: Init['compression'];
+  private readonly authorizeCompression?: PiEngine['authorizeModel'];
   private readonly sandboxEnabled: boolean;
   private readonly ptcRecovery: boolean;
   private readonly delegatedBatch: boolean;
@@ -234,6 +235,9 @@ export class PiEngine {
         const contextRequestId = this.companionContextRequestId;
         return signal => this.checkModelData(config, classes, signal, contextRequestId);
       };
+    }
+    if (init.compressionGuard) {
+      this.authorizeCompression = config => signal => this.checkModelData(config, ['chat'], signal);
     }
     if (init.usageReceipts) this.usage = new ProviderUsage(event => this.emit({ type: 'modelUsage', event }));
     if (this.projectInstructions && init.kind === 'chat' && init.advisor) {
@@ -521,6 +525,7 @@ export class PiEngine {
       engine.usage,
       () => engine.taskContext,
       engine.authorizeModel,
+      engine.authorizeCompression,
     );
     engine.bind(session);
     const messages = manager
@@ -531,6 +536,7 @@ export class PiEngine {
       inputReceipts: true,
       effectReceipts: init.durableEffects,
       companionModelGuard: init.companionModelGuard,
+      compressionGuard: init.compressionGuard,
       file: manager.getSessionFile()!,
       piSessionId: manager.getSessionId(),
       messages,
@@ -1719,6 +1725,7 @@ export class PiEngine {
           this.usage,
           () => this.taskContext,
           this.authorizeModel,
+          this.authorizeCompression,
         );
         this.session.dispose();
         this.supportsImages = cmd.config.supportsImages !== false;
