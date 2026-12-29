@@ -12,6 +12,7 @@ import { CompanionMaterials } from './companion-materials';
 import { CompanionDataService } from './companion-data';
 import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
+import { outgoingReplyEligible } from './companion-outgoing-contract';
 import { reviseOutgoingBody } from './companion-outgoing-revision';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
 import { workReference } from './companion-work-reference';
@@ -94,11 +95,13 @@ export class CompanionService {
       work:input=>runPrivateWork({host,...input}),
     });
     this.outgoing=new CompanionOutgoing(db,{
-      messageTime:(owner,anchor)=>{
-        if(!this.current(owner)||dep.locked()||this.deleting)return;
-        if(anchor.startsWith('companion-alert-'))return this.events.list(owner,this.policy.get(owner))
-          .find(item=>'companion-alert-'+item.id===anchor&&item.conflict?.decision==='draft')?.at;
-        return host.view(owner).messages.find(item=>item.id===anchor&&item.role==='assistant'&&!item.running&&!item.error)?.at;
+      sources:owner=>{
+        const valid=new Map<string,number>();
+        if(!this.current(owner)||dep.locked()||this.deleting)return valid;
+        for(const item of this.events.list(owner,this.policy.get(owner)))
+          if(item.conflict?.decision==='draft')valid.set('companion-alert-'+item.id,item.at);
+        for(const item of host.view(owner).messages)if(outgoingReplyEligible(item))valid.set(item.id,item.at);
+        return valid;
       },
       revise:(owner,anchor,body,instruction)=>{
         const revision=this.policy.revision(owner), profile=host.catalog.get(owner).profileId;

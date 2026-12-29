@@ -213,18 +213,18 @@ export function CompanionOutgoing({ view, run, card }: Props) {
       {draft.kind === 'mail' ? <>
         {showAddress && <label>发件地址（有多个地址时填写）<input type="email" maxLength={254}
           value={draft.from ?? ''} disabled={busy} onChange={event => edit({ ...draft, from: event.target.value || undefined })} /></label>}
-        {(showAddress || !card.draft.to) && <label>收件人邮箱<input type="email" maxLength={254} value={draft.to} disabled={busy}
+        {(showAddress || !card.draft.to || !draft.to) && <label>收件人邮箱<input type="email" maxLength={254} value={draft.to} disabled={busy}
           onChange={event => edit({ ...draft, to: event.target.value })} /></label>}
-        {(showAddress || card.draft.kind !== 'mail' || !card.draft.subject) && <label>主题<input maxLength={companionOutgoingSubjectLimit}
+        {(showAddress || card.draft.kind !== 'mail' || !card.draft.subject || !draft.subject) && <label>主题<input maxLength={companionOutgoingSubjectLimit}
           value={draft.subject} disabled={busy} onChange={event => edit({ ...draft, subject: event.target.value })} /></label>}
-      </> : (showAddress || !card.draft.to || !outgoing.larkChats.includes(card.draft.to)) && <label>收件会话
+      </> : (showAddress || !validTo || !outgoing.larkChats.includes(card.draft.to)) && <label>收件会话
         <select value={validTo ? draft.to : ''} disabled={busy} onChange={event => edit({ ...draft, to: event.target.value })}>
           <option value="" disabled>请选择已授权的会话</option>
           {outgoing.larkChats.map(chat => <option value={chat} key={chat}>{chat}</option>)}
         </select>
       </label>}
       <textarea className="companion-outgoing-text" aria-label={draft.kind === 'mail' ? '邮件正文' : '消息正文'}
-        rows={5} value={draft.body} maxLength={companionOutgoingBodyLimit} disabled={busy}
+        rows={5} autoFocus={!!panel} value={draft.body} maxLength={companionOutgoingBodyLimit} disabled={busy}
         onChange={event => edit({ ...draft, body: event.target.value })} />
     </div>
     {instruction !== undefined && <div className="companion-outgoing-revise">
