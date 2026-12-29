@@ -675,7 +675,8 @@ export function Workbench({
               }}
               folded={folded}
               onFold={fold}
-              onSelect={selectFile}
+              onOriginal={selectFile}
+              onSelect={(path, messageId, line) => navigate({tab: 'files', path, messageId, line})}
             />
           )}
           {tab === 'jobs' && (

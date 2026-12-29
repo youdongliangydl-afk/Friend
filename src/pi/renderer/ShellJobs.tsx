@@ -15,6 +15,7 @@ function JobRow({ id, job }: { id: string; job: ShellJob }) {
   const [snapshot, setSnapshot] = useState<ShellJobOutput>();
   const [refresh, setRefresh] = useState(0);
   const [stopping, setStopping] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!expanded) return;
@@ -36,6 +37,7 @@ function JobRow({ id, job }: { id: string; job: ShellJob }) {
   }, [id, job.jobId, job.status, expanded, refresh]);
   async function stop() {
     setStopping(true);
+    setError('');
     try {
       await window.friendPi.stopJob(id, job.jobId);
     } catch (err) {
@@ -54,9 +56,13 @@ function JobRow({ id, job }: { id: string; job: ShellJob }) {
         {job.status === 'running' && (
           <>
             {expanded && <button onClick={() => setRefresh(refresh + 1)}>刷新</button>}
-            <button className="pwb-job-stop" disabled={stopping} onClick={() => void stop()}>
-              {stopping ? '终止中' : '终止'}
-            </button>
+            {!confirm ? <button className="pwb-job-stop" onClick={() => setConfirm(true)}>终止</button> :
+              <>
+                <button disabled={stopping} onClick={() => setConfirm(false)}>取消</button>
+                <button className="pwb-job-stop" disabled={stopping} onClick={() => void stop()}>
+                  {stopping ? '终止中' : '确认终止'}
+                </button>
+              </>}
           </>
         )}
       </div>

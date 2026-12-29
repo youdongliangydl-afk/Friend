@@ -15,6 +15,8 @@ const style = registerHooks({
 });
 const { WorkTools } = await import('../src/pi/renderer/WorkTools');
 const { WorkFileList, turnOutputs } = await import('../src/pi/renderer/WorkFileList');
+const { changeExplanation } = await import('../src/pi/renderer/WorkbenchDiff');
+const { compareSnapshot } = await import('../src/pi/renderer/workbench-diff-model');
 style.deregister();
 
 const noop = () => {};
@@ -51,4 +53,23 @@ test('tool labels stay in a fixed row, the second row only shows actual files an
   assert.doesNotMatch(panel('changes'), /已打开的文件|全部打开的文件/);
   const tab = workTab('owner', {tab:'changes'});
   assert.deepEqual(workRoute({tabs:[tab],history:[tab.id]}, 'owner', false), tab);
+});
+
+test('only a verified excerpt of a settled answer becomes editable text with the original source', async () => {
+  const { sideDraft } = await import('../src/pi/renderer/SideExcerpt');
+  const reply: Message = {id:'side-1', role:'assistant', at:1, text:'只带回**选中段落**。\n不得自动带回其他内容。'};
+  const excerpt = { id:reply.id, text:'选中段落' };
+  const draft = sideDraft([reply], '提问', excerpt);
+  assert.match(draft!, /^来自侧边对话「提问」 .*\n选中段落$/);
+  for (const message of [{...reply, running:true}, {...reply, error:true}, {...reply, priorWorkspace:true},
+    {...reply, text:'changed'}, user('side-1')]) assert.equal(sideDraft([message], '提问', excerpt), undefined);
+  assert.equal(sideDraft([], '提问', excerpt), undefined);
+});
+
+test('diff summaries use real source line numbers and never infer an effect from unrelated measurements', () => {
+  assert.equal(changeExplanation(compareSnapshot({before:'a\nb\npadding: 2px;',after:'a\nb\npadding: 4px;'})),
+    '第 3 行的 padding 从 2px 调整为 4px。');
+  assert.equal(changeExplanation(compareSnapshot({before:'a\nb\nc\n',after:'a\n'})), '从修改前第 2 行起，移除 2 行。');
+  assert.equal(changeExplanation(compareSnapshot({before:'same',after:'same'})), undefined);
+  assert.equal(changeExplanation(compareSnapshot({after:'missing'})), undefined);
 });

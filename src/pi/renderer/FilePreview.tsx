@@ -100,7 +100,7 @@ export function FilePreview({
       return;
     }
     const mark = raw.current.querySelector<HTMLElement>(`.pi-code-line[data-n="${issueLine}"]`);
-    setLocationHint(mark ? `定位至第 ${issueLine} 行 · ${version ? '本次编辑快照' : '当前磁盘内容'}` : `当前文件无法定位第 ${issueLine} 行`);
+    setLocationHint(mark ? `已定位到第 ${issueLine} 行 · ${version ? '本次编辑快照' : '当前磁盘内容'}` : `当前文件无法定位第 ${issueLine} 行`);
     if (!mark) return;
     mark.classList.add('work-issue-line');
     const frame = requestAnimationFrame(() => mark.scrollIntoView({ block: 'center' }));

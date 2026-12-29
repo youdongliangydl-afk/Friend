@@ -3037,6 +3037,18 @@ function App() {
           } : undefined}
           readOnly={!!current.session.archived}>
         <SideChatHistory key={side ? id : undefined} active={side && !viewingChild}
+          onExcerpt={side && !viewingChild && workStudio && view ? draft => {
+            const owner = view.session.id;
+            if (modeRef.current !== 'work' || selectedRef.current !== owner || inAssistantProjectRef.current ||
+                !policy.current.workIds.has(owner) || !policy.current.workIds.has(id) ||
+                draftBuffers.current.get(owner)?.restoring) return false;
+            const body = draftValues.current[owner] ?? view.session.draft ?? '';
+            if (body.length + draft.length + 1 > 180000) return false;
+            continueWork(draft);
+            if (maximized) setWorkbenchOpen(false);
+            setFinder(undefined);
+            return true;
+          } : undefined}
           view={current} parent={side ? view : undefined} sessions={snapshot!.sessions}>
         {messageView => (
         <Conversation
