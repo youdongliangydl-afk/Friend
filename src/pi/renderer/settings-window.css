@@ -1,0 +1,213 @@
+/* The underlying workspace stays mounted and inert, including its draft and scroll position. */
+.pref-modal-layer ~ .pi-app[inert] { visibility: visible; }
+.pref-modal-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  background: rgb(14 33 61 / 20%);
+  backdrop-filter: blur(4px);
+}
+.pref-modal-layer > .pi-preferences {
+  --pref-gutter: clamp(23px, 3vw, 40px);
+  position: relative;
+  grid-template-columns: 209px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  width: min(958px, 96vw);
+  height: min(752px, 93vh);
+  overflow: hidden;
+  border-radius: 20px;
+  box-shadow: 0 27px 115px #1129452b, 0 5px 23px #11294515, 0 0 0 1px #1a35561c;
+  font-size: 14px;
+  line-height: 1.5;
+  isolation: isolate;
+}
+.pref-modal-layer .pi-preferences .pref-nav {
+  min-width: 0;
+  padding: 22px 13px 0;
+  background: color-mix(in srgb, var(--pi-surface) 82%, var(--pi-accent));
+  border-right: 1px solid color-mix(in srgb, var(--pi-line) 76%, transparent);
+}
+.pref-modal-layer .pref-nav::before { display: none; }
+.pref-nav-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  justify-content: space-between;
+  padding-inline: 11px;
+  margin-bottom: 15px;
+  -webkit-app-region: drag;
+}
+.pref-nav-heading h2 { margin: 0; font-weight: 640; font-size: 19px; line-height: 1.4; }
+.pref-nav-heading .pref-history { margin-top: 0; -webkit-app-region: no-drag; }
+.pref-nav-heading .pref-history button { width: 25px; height: 25px; }
+.pref-modal-layer .pi-settings-search {
+  flex: none;
+  height: 34px;
+  margin: 0 2px 3px;
+  padding: 0 11px;
+  gap: 6px;
+  border-radius: 9px;
+  border-color: var(--pi-line);
+  background: color-mix(in srgb, var(--pi-card, var(--pi-paper)) 86%, transparent);
+}
+.pref-modal-layer .pi-settings-search:focus-within {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pi-brand) 35%, transparent);
+}
+.pref-modal-layer .pi-settings-search input { font-size: 13px; flex: 1; padding: 0; outline: 0; }
+.pref-modal-layer .pref-nav .settings-navigation-rows {
+  padding: 1px 2px 20px;
+  scrollbar-width: none;
+  flex: 1;
+}
+.pref-modal-layer .pref-group {
+  padding: 14px 11px 5px;
+  font-size: 11.5px;
+  font-weight: 550;
+  letter-spacing: .03em;
+}
+.pref-modal-layer .settings-navigation-rows button {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  color: var(--pi-secondary);
+  gap: 10px;
+  height: 31px;
+  padding-inline: 11px;
+  font-weight: 450;
+  font-size: 13.5px;
+}
+.pref-modal-layer .settings-navigation-rows button:hover { background: var(--pi-fill); }
+.pref-modal-layer .pref-nav .settings-navigation-rows button[aria-current=page] {
+  font-weight: 590;
+  color: var(--pi-brand);
+  background: color-mix(in srgb, var(--pi-accent) 88%, var(--pi-brand));
+}
+.pref-modal-layer .pi-settings-panel .pref-top {
+  gap: 10px;
+  height: 69px;
+  padding: 28px var(--pref-gutter) 0;
+  align-items: start;
+}
+.pref-modal-layer .pi-settings-panel .pref-top h1 {
+  flex: 1;
+  min-width: 0;
+  font-size: 22px;
+  line-height: 1.4;
+  font-weight: 640;
+  letter-spacing: .01em;
+}
+.pref-modal-layer .pref-top .pref-back {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: -1px -10px 0 0;
+  color: var(--pi-secondary);
+  border-radius: 8px;
+  font-size: 22px;
+  font-weight: 400;
+  -webkit-app-region: no-drag;
+}
+.pref-modal-layer .pref-top .pref-back:hover { background: var(--pi-surface); }
+.pref-modal-layer .pi-settings-panel > .pref-scroll {
+  min-height: 0;
+  padding: 0 var(--pref-gutter) 30px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pi-line) transparent;
+}
+.pref-modal-layer .pref-scroll[hidden] { display: none; }
+.pref-modal-layer .pref-intro,
+.pref-modal-layer .pi-settings-section-heading .pref-intro,
+.pref-modal-layer .companion-settings .cmp-heading p {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--pi-secondary);
+}
+.pref-modal-layer .companion-settings .cmp-heading { margin-inline: 0; }
+.pref-modal-layer .pref-block + .pref-block { margin-top: 25px; }
+.pref-modal-layer .pref-block-head { margin-inline: 0; }
+.pref-modal-layer .pref-block > h2,
+.pref-modal-layer .pref-block-head h2 {
+  margin-inline: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  line-height: 24px;
+}
+.pref-modal-layer .pref-scroll > .pref-block:first-child,
+.pref-modal-layer .pref-center > .pref-block:first-of-type { padding-top: 9px; }
+.pref-modal-layer :is(.pref-block-rows, .pi-settings-resources) {
+  border: 1px solid var(--pi-line);
+  border-radius: 14px;
+  padding-inline: 19px;
+  background: var(--pi-card, var(--pi-paper));
+  box-shadow: 0 1px 2px #18335503;
+}
+.pref-modal-layer .pref-block-rows > .pref-row:not(.pi-shortcut-row) {
+  padding-block: 15px;
+  min-height: 59px;
+  line-height: 1.5;
+  gap: 14px;
+}
+.pref-modal-layer :is(.pref-row small, .pi-settings-hint, .experiment-note) {
+  color: var(--pi-muted);
+  font-size: 13px;
+  line-height: 1.62;
+  font-weight: 400;
+}
+.pref-modal-layer .pref-row small { margin-top: 3px; }
+.pref-modal-layer .pref-block-rows + .experiment-note { margin: 10px 0 0; }
+.pref-modal-layer .pi-settings-panel .pref-switch {
+  display: block;
+  width: 35px;
+  min-height: 20px;
+  height: 20px;
+  padding: 2px;
+  background: color-mix(in srgb, var(--pi-muted) 38%, var(--pi-line));
+}
+.pref-modal-layer .pi-settings-panel .pref-switch:is(:checked, [aria-checked=true]) {
+  background: var(--pi-action, var(--pi-brand));
+}
+.pref-modal-layer .pi-settings-panel .pref-switch:is(:checked, [aria-checked=true])::before {
+  transform: translateX(15px);
+}
+.pref-modal-layer .pref-results { scroll-padding-block: 10px; }
+.pref-scroll > .pref-results {
+  padding: 5px 12px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--pi-line);
+  background: var(--pi-card, var(--pi-paper));
+}
+.pref-scroll > .pref-results .pref-result {
+  display: flex;
+  width: 100%;
+  justify-content: start;
+  padding: 10px 11px;
+  text-align: start;
+  border-radius: 8px;
+}
+.pref-scroll > .pref-results .pref-result:is(:hover,[aria-selected=true]) {
+  background: var(--pi-accent);
+  color: var(--pi-brand);
+}
+.pref-modal-layer .shortcut-browser-heading h1 { display: none; }
+@media (max-height: 780px) {
+  .pref-modal-layer .settings-navigation-rows button { height: 29px; }
+  .pref-modal-layer .pref-group { padding-top: 10px; }
+  .pref-modal-layer .pi-preferences .pref-nav { padding-top: 17px; }
+}
+@media (max-width: 860px) {
+  .pref-modal-layer > .pi-preferences { grid-template-columns: 174px minmax(0,1fr); --pref-gutter: 22px; }
+  .pref-modal-layer .pi-preferences .pref-nav { padding-inline: 9px; }
+  .pref-modal-layer .settings-navigation-rows button { padding-inline: 8px; }
+}
+@media (max-width: 680px) {
+  .pref-modal-layer > .pi-preferences { grid-template-columns: 126px minmax(0,1fr); --pref-gutter: 14px; }
+  .pref-modal-layer .pi-preferences .pref-nav { padding-inline: 5px; }
+  .pref-modal-layer .settings-navigation-rows button { padding-inline: 5px; gap: 5px; font-size: 12px; }
+  .pref-modal-layer .pref-nav-heading { padding-inline: 5px; }
+  .pref-modal-layer .pi-settings-panel .pref-top h1 { font-size: 18px; }
+  .pref-modal-layer .pref-block-rows { padding-inline: 12px; }
+}

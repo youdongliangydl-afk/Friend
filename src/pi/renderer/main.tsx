@@ -2055,7 +2055,7 @@ function App() {
   function openSettings(target?: SettingsTarget, modelRequest?: string) {
     settingsOpenedWide.current = dockAssistantOnEntry();
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setSettingsTarget(target ?? (modeRef.current === 'personal' ? { section: '主动工作' } : undefined));
+    setSettingsTarget(target);
     setSettingsModelRequest(modelRequest);
     setSessionMenuOpen(false);
     document.querySelector<HTMLElement>('#friend-tab-picker:popover-open')?.hidePopover();
@@ -2260,7 +2260,7 @@ function App() {
         event.defaultPrevented ||
         event.isComposing ||
         event.keyCode === 229 ||
-        document.querySelector('dialog[open],[aria-modal="true"],.pi-shortcut-recording')
+        document.querySelector('dialog[open],[aria-modal="true"]:not(.pi-preferences),.pi-shortcut-recording')
       )
         return;
       const key = event.key.toLowerCase();
