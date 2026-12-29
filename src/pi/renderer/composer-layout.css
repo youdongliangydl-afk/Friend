@@ -38,7 +38,7 @@
       &:is(:hover,[aria-expanded=true]) { background: var(--pi-accent); color: var(--pi-brand); }
     }
     .pi-stop-button, .pi-send-button {
-      background: var(--pi-action, var(--pi-brand));
+      background: var(--work-action, var(--pi-action, var(--pi-brand)));
       color: var(--pi-onAction, white);
       &:enabled:hover { filter: brightness(.94); }
     }

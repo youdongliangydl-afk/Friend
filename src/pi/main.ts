@@ -1,3 +1,4 @@
+import { TerminalTransition } from './terminal-transition';
 import { CompanionService } from './companion-service';
 import { appearanceValues, desktopPrefs } from './preferences';
 import { CompanionWindow, type CompanionWindowItem } from './companion-window';
@@ -236,6 +237,7 @@ const projects = new Set<string>();
 // Sessions with an in-flight project switch. Terminal start, rewind and a second
 // switch are rejected until the host commit or rollback has finished.
 const switching = new Set<string>();
+const terminalTransition = new TerminalTransition(id => terminals.hasSession(id));
 if (workspace && isAbsolute(workspace)) projects.add(realpathSync.native(workspace));
 
 let presence: ReturnType<typeof createAppPresence> | undefined;
@@ -751,7 +753,8 @@ async function act(
       return {};
     case 'adopt': {
       const { id, goal } = a;
-      return { id: await coordinator.adopt(id, goal, a.permissions) };
+      if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
+      return { id: await terminalTransition.run(id, () => coordinator.adopt(id, goal, a.permissions)) };
     }
     case 'assistantPlugin':
       await coordinator.setAssistantPlugin(a);
@@ -987,6 +990,7 @@ async function act(
         if (target && targetIdentity && !sameDirectory(target, targetIdentity))
           throw Error('目标项目目录已变化，请重新选择。');
       };
+      terminalTransition.assertDetached(id);
       if (host.pluginBusy(id)) throw Error('请在会话空闲时切换项目');
       switching.add(id);
       workCalls.changed(id);
@@ -1020,7 +1024,6 @@ async function act(
         validate();
         // Eligibility is confirmed before any terminal/browser or suggestion state is dropped.
         interactive.close(id);
-        await terminals.close(id);
         desktop.previews.delete(id);
         suggestions.clear(id);
         validate();
@@ -1087,13 +1090,16 @@ async function act(
       const current = host.catalog.get(a.id);
       return act({ type: 'update', id: a.id, patch: { [a.flag]: !current[a.flag] } });
     }
-    case 'update':
+    case 'update': {
+      if (a.patch.archived && switching.has(a.id)) throw Error('会话正在切换项目，请稍后重试');
       if (a.id === coordinator.manager.id && ('profileId' in a.patch || 'permission' in a.patch || a.patch.archived))
         coordinator.manager.mac.freefall.end();
       if (a.chatOnce !== undefined && (a.id !== liveOwner() || !a.patch.profileId || closing || suspended || screenLocked))
         throw Error('请回到当前主对话核对模型选择。');
-      await host.update(a.id, a.patch, a.chatOnce === undefined
+      const update = () => host.update(a.id, a.patch, a.chatOnce === undefined
         ? undefined : companion.selectChatOnce(a.id, a.patch.profileId!, a.chatOnce));
+      if (a.patch.archived) await terminalTransition.run(a.id, update);
+      else await update();
       // Personal keeps the current model and its data grants in a separate, subscribed view.
       if (a.id === coordinator.manager.id && a.patch.profileId !== undefined) companionChanged();
       if (a.patch.archived || 'permission' in a.patch || 'workMode' in a.patch) invalidateProjectFollowup();
@@ -1101,9 +1107,9 @@ async function act(
       if (a.patch.archived) {
         interactive.close(a.id);
         coordinator.chats.pauseForArchive(a.id);
-        await terminals.close(a.id);
       }
       return {};
+    }
     case 'resume': {
       const s = host.catalog.get(a.id);
       if (active(s)) throw Error('任务仍在运行');
@@ -1131,10 +1137,9 @@ async function act(
     }
     case 'rewind': {
       if (switching.has(a.id)) throw Error('会话正在切换项目，请稍后重试');
-      const result = await desktop.rewind(a);
+      const result = await terminalTransition.run(a.id, () => desktop.rewind(a));
       interactive.close(a.id);
       coordinator.chats.pauseForArchive(a.id);
-      await terminals.close(a.id);
       return result;
     }
     case 'agentProfile': {
@@ -1729,6 +1734,7 @@ function register() {
     if (switching.has(id)) throw Error('会话正在切换项目，请稍后重试');
     switch (op) {
       case 'start':
+        terminalTransition.assertStable(id);
         return terminals.start(id, cols, rows);
       case 'write':
         return terminals.write(id, input);
