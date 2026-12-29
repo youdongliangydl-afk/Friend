@@ -30,6 +30,12 @@ export class CompressionTracker {
   private previous?: Reading;
   private pending?: Reading;
 
+  // A summary awaiting its first measured reply must not flash on return
+  // from an inactive window. Keep its timestamp to reject history replays.
+  cancelPending() {
+    this.pending = undefined;
+  }
+
   update(input: ReturnType<typeof contextMotion>, fraction: number | undefined): number | undefined {
     const { identity, compactedAt, limit, failed } = input;
     const at = compactedAt ?? 0;
