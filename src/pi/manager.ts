@@ -5262,11 +5262,12 @@ export class Manager implements HostExtension {
     this.assertAssistantEnabled();
     signal.throwIfAborted();
     if (s.kind !== 'assistant' || s.id !== this.managerId) throw Error('不允许从此会话管理委托');
-    if (this.localDraft(s)) throw Error('仅在主对话起草、修改或核对消息。不能操作电脑、委托或代为发送。');
+    // Template lookup is read-only and checks the original matter binding below.
+    if (name !== 'doro_task_template' && this.localDraft(s)) throw Error('仅在主对话起草、修改或核对消息。不能操作电脑、委托或代为发送。');
     const projectAuthority = this.projectAuthority(s);
     const requestId = projectAuthority.requestId;
     const desktop = requestId && !projectAuthority.approved ? this.desktopCurrent(s.id, requestId)?.turn : undefined;
-    if (desktop?.draftOnly && !['mac_apps','mac_inspect','mac_note','mac_calculate','mac_input','mac_focus'].includes(name))
+    if (desktop?.draftOnly && !['doro_task_template','mac_apps','mac_inspect','mac_note','mac_calculate','mac_input','mac_focus'].includes(name))
       throw Error('本轮只完成明确指定的电脑步骤和本地拟稿，不委托或外发。');
     if (name === 'matter_control') {
       const { project, authored, requestId } = this.projectAuthority(s);

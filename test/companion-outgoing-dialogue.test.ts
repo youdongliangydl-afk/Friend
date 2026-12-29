@@ -102,7 +102,7 @@ test('主对话和定稿转写只识别明确的本地指令，分离拟稿与�
   assert.equal(outgoingDraftTurn('消息里只留每一份的数，客气一点'), 'revise');
   assert.equal(localDraftOnly(transcript[3].text), true);
   assert.match(outgoingDialoguePrompt(text)!, /不得发送/);
-  for (const ordinary of ['帮我写一个邮件发送工具', '只留 PDF 文件', '改写报告', '重写这段代码', '只保留第 3 个标签']) {
+  for (const ordinary of ['读取报告正文，保留换行', '展示正文，按原文换页', '核对表格正文的单位换算', '帮我写一个邮件发送工具', '只留 PDF 文件', '改写报告', '重写这段代码', '只保留第 3 个标签']) {
     assert.equal(outgoingDialoguePrompt(ordinary), undefined);
     assert.equal(localDraftOnly(ordinary), false);
   }

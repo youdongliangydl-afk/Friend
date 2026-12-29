@@ -2128,7 +2128,7 @@ export class PiHost {
           .then(() => {
             control.signal.throwIfAborted();
             assertModelData();
-            if (s.kind === 'assistant' && this.draftOnly?.(s))
+            if (s.kind === 'assistant' && e.name !== 'doro_task_template' && this.draftOnly?.(s))
               throw new ToolFailure('本轮仅可在原处编辑草稿，不得发出或调用外部工具。', 'rejected');
             const mode = this.catalog.modes.forSession(s);
             if (
