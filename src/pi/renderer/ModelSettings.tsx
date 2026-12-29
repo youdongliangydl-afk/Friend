@@ -22,6 +22,7 @@ import {
   saveModelMenuVisibility,
   saveModelOrder,
 } from './profile-labels';
+import { ModelAdvancedSettings, ModelServices, type ModelSettingsContext } from './ModelAdvancedSettings';
 import './model-settings.css';
 import './connection-choices.css';
 import './model-editor.css';
@@ -175,13 +176,15 @@ export function ModelSettings({
   act,
   searchAnchor,
   searchSerial,
-}: {
+  ...context
+}: ModelSettingsContext & {
   settings: Settings;
   act: Act;
   searchAnchor?: string;
   searchSerial?: number;
 }) {
   const [editor, setEditor] = useState<Editor | null>(null);
+  const [manage, setManage] = useState(false);
   const [proxyInput, setProxyInput] = useState(settings.desktop?.modelProxy ?? '');
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [query, setQuery] = useState('');
@@ -252,6 +255,7 @@ export function ModelSettings({
   }, [searchAnchor, searchSerial, settings.profiles]);
   useLayoutEffect(() => {
     if (searchAnchor?.startsWith('model-')) {
+      setManage(true);
       setQuery('');
       setSearchCollapsed([]);
     }
@@ -367,21 +371,38 @@ export function ModelSettings({
       perform={perform} closeModel={() => setEditor(null)} />
   );
 
+  const overview = { settings, aliases, busy, perform, searchAnchor, searchSerial, ...context };
+  function manageModel(id?: string) {
+    const profile = settings.profiles.find(item => item.id === id);
+    if (!profile) return;
+    setManage(true);
+    setQuery('');
+    setCollapsed(previous => previous.filter(key => key !== modelGroupKey(profile)));
+    requestAnimationFrame(() => {
+      const rows = library.current?.querySelectorAll<HTMLElement>('[data-pref-anchor]') ?? [];
+      Array.from(rows).find(row => row.dataset.prefAnchor === 'model-' + id)?.scrollIntoView({ block: 'center' });
+    });
+  }
   return (
     <section ref={library} className="pi-settings-section pi-model-settings" aria-label="模型" aria-busy={busy}>
       <div className="pi-settings-section-heading pi-model-heading" data-pref-anchor="模型供应商">
-        <div>
-          <h2>模型供应商</h2>
-          <p>
-            默认模型：{active ? displayName(active, aliases) : '尚未配置'}
-            {active?.unlocking ? ' · 正在恢复连接' : active?.locked ? ' · 连接不可用' : ''}
-          </p>
-        </div>
+        <h2>模型服务</h2>
         <button className="pi-button" data-model-origin="add" onClick={() => openModel()} disabled={busy}>
-          <Icon name="plus" size={15} /> 添加供应商
+          <Icon name="plus" size={15} /> 添加服务
         </button>
       </div>
-
+      <ModelNotice notice={notice} />
+      <ModelServices {...overview} manage={manageModel} />
+      <ModelAdvancedSettings {...overview} />
+      <button type="button" className="model-disclosure" aria-expanded={manage} onClick={() => setManage(!manage)}>
+        <span className={'pi-model-chevron' + (manage ? ' is-expanded' : '')} aria-hidden="true" />
+        管理模型与代理
+      </button>
+      <div className="model-management" hidden={!manage}>
+      <h2>模型供应商</h2>
+      <p className="pi-settings-hint">默认模型：{active ? displayName(active, aliases) : '尚未配置'}
+        {active?.unlocking ? ' · 正在恢复连接' : active?.locked ? ' · 连接不可用' : ''}
+      </p>
       <div className="pi-model-proxy">
         <label htmlFor="pi-model-proxy-input">模型请求代理</label>
         <div>
@@ -424,8 +445,6 @@ export function ModelSettings({
           始终直连。之后的新连接生效。
         </small>
       </div>
-
-      <ModelNotice notice={notice} />
 
       {settings.profiles.length > 0 && (
         <div className="pi-model-library-search">
@@ -890,6 +909,7 @@ export function ModelSettings({
           </div>
         );
       })}
+      </div>
     </section>
   );
 }
