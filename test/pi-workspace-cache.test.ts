@@ -168,3 +168,16 @@ test('malformed and expired entries are pruned using actual ordinary session own
   clearWorkspace(cache);
   assert.equal(cache.getItem(WORKSPACE_CACHE), null);
 });
+
+test('a chat table only restores its validated owner and message reference, without cell data', () => {
+  const cache = storage();
+  const memory = emptyWorkspaceMemory();
+  const table = {tab:'table' as const, messageId:'answer', tableKey:'0f0e0d0c0b0a0908'};
+  const valid = workTab(root.id,table);
+  memory.decks[root.id] = [workTab(root.id,{...table,...{cells:'PRIVATE_CELLS'}}),
+    workTab(root.id,{...table,tableKey:'BAD_KEY'}), workTab(child.id,table)]
+    .reduce((deck,tab) => visitTab(deck,tab),emptyDeck);
+  persistWorkspace(cache,[root,child],memory);
+  assert.doesNotMatch(cache.getItem(WORKSPACE_CACHE)!, /PRIVATE_CELLS|BAD_KEY/);
+  assert.deepEqual(restoreWorkspace(cache,[root,child]).decks[root.id], visitTab(emptyDeck,valid));
+});

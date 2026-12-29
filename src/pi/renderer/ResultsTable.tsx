@@ -25,8 +25,8 @@ export function ResultsTable({ name, rows, heading, partial, render, rowNumbers,
   const root = useRef<HTMLElement>(null);
   const { header, head, data, indices } = useMemo(() => {
     const fields = rows[0]?.fields;
-    const first = override ?? heading ?? (!!voiceTableHeader(rows, rows[0]?.sheet) ||
-      deliveryTableSummary({ rows, complete: true })?.header);
+    const first = override ?? heading ?? (rows.length > 1 && (!!voiceTableHeader(rows, rows[0]?.sheet) ||
+      deliveryTableSummary({ rows, complete: true })?.header));
     const head = !fields && first ? rows[0] : undefined;
     const width = rows.reduce((n, row) => Math.max(n, row.cells.length), 0);
     const header = Array.from({ length: width }, (_, i) => (fields ?? head?.cells)?.[i] || columnName(i + 1));
@@ -61,7 +61,7 @@ export function ResultsTable({ name, rows, heading, partial, render, rowNumbers,
         </tr></thead>
         <tbody>
           {visible.map(row => {
-            const active = selected?.row === row.row && selected.record === row.record;
+            const active = selected?.row === row.row && selected?.record === row.record;
             const index = indices.get(row)!;
             return <tr key={index} data-row-number={row.row} data-record-number={row.record}
               aria-selected={active} data-total={tableTotal(row) || undefined}>
