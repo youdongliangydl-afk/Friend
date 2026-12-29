@@ -59,7 +59,16 @@ export interface FreefallActivity {
   scopeLabel?: string;
   modelLabel?: string;
   perception?: 'controls' | 'region' | 'window' | 'screen';
+  perceptionRegion?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    windowWidth: number;
+    windowHeight: number;
+  };
   perceptionOnly?: true;
+  allowOnce?: true;
   allowSensitive?: boolean;
   expiresAt?: number;
   voice?: boolean;
