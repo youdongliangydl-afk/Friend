@@ -45,7 +45,9 @@ async function fixture(t: TestContext) {
     if (id === other.id || id === chat.id) reads.push(id);
     return id === chat.id ? { ...view(id), messages } : view(id);
   });
+  const excluded = new Set<string>();
   const service = new CompanionService(host, manager, {
+    workExclusions: () => new Set(excluded),
     owner: () => owner, available: () => true, locked: () => false, busy: () => false,
     openOverlay: async () => {}, shortcut() {}, login: () => false, tray: () => false,
     afterClear() {}, changed() {}, urgent() {}, pickScope: async () => folder,
@@ -77,7 +79,7 @@ async function fixture(t: TestContext) {
     assert.notEqual(materials.token, workExcerpt.token);
     return { op:'materialSelect' as const, token:materials.token, ids:[item.id] };
   };
-  return { run, service, session, chat, reads, preview, expand };
+  return { run, service, session, chat, reads, preview, expand, excluded };
 }
 
 test('Work 只向手选会话请求最近 3 条对话，换内容后须重新勾选，凭据仅用一次', async t => {
@@ -169,4 +171,25 @@ test('完整 Work 引用不接受被撤销的模型范围', async t => {
   await run({ op: 'model', identity, allow: ['chat', 'apps'] });
   assert.throws(() => refs.resolve(session.id, [ref]));
   assert.deepEqual(reads, []);
+});
+
+test('单独排除会话立即阻止原文和旧摘录读取，不影响同项目的其他会话', async t => {
+  const { run, service, session, chat, reads, preview, expand, excluded } = await fixture(t);
+  chat.lastReplyId = 'two';
+  const { ConversationSources } = await import('../src/pi/conversation-sources');
+  const refs = new ConversationSources(service.host, {
+    personal: target => service.workReferenceScope(target), visible: () => true,
+  });
+  const [ref] = refs.list(session.id);
+  const turn = refs.resolve(session.id, [ref]);
+  const oldSelection = await preview();
+  excluded.add(chat.id);
+  assert.equal(turn.current(), false);
+  assert.throws(() => refs.preview(session.id, ref));
+  await assert.rejects(expand(oldSelection));
+  await assert.rejects(run({op:'materialSelect', token:oldSelection.token, ids:[oldSelection.id]}));
+  assert.deepEqual(refs.list(session.id), []);
+  const {materials} = await run({op:'materialPreview', kinds:['work'], busyOnly:false});
+  assert.deepEqual(materials?.items.map(item => item.title), ['未选中']);
+  assert.deepEqual(reads, [chat.id]);
 });

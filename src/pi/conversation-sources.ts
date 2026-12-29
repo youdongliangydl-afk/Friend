@@ -10,7 +10,7 @@ import {
 
 type Access = {
   /** Must also check the live owner's model, project directory identity and grants. */
-  personal: (target: StoredSession) => { workspace: string; revision: number } | undefined;
+  personal: (target: StoredSession) => { workspace: string; revision: number; visible?: (id: string) => boolean } | undefined;
   visible: (id: string) => boolean;
 };
 const unavailable = () => Error(referenceUnavailable);
@@ -33,15 +33,15 @@ export function conversationLines(messages: readonly Message[]): ConversationLin
 export class ConversationSources {
   constructor(private host: PiHost, private access: Access) {}
 
-  list(targetId: string): ConversationSource[] {
+  list(targetId: string, only?: ReadonlySet<string>): ConversationSource[] {
     const target = this.host.catalog.sessions.get(targetId);
     if (!target || target.archived || target.privateAssignmentHistory) return [];
     const personal = target.kind === 'assistant';
     const grant = personal ? this.access.personal(target) : undefined;
     if (personal ? !grant : !ordinary(target) || !this.access.visible(targetId)) return [];
     const matches = [...this.host.catalog.sessions.values()].filter(s =>
-      s.id !== targetId && ordinary(s) && s.status === 'idle' && s.lastReplyId &&
-      (grant ? !s.temporary && s.workspace === grant.workspace
+      (!only || only.has(s.id)) && s.id !== targetId && ordinary(s) && s.status === 'idle' && s.lastReplyId &&
+      (grant ? !s.temporary && s.workspace === grant.workspace && (grant.visible?.(s.id) ?? true)
         : s.workspace === target.workspace || (s.temporary && target.temporary)) &&
       this.access.visible(s.id));
     return matches.sort((a, b) => b.updated - a.updated).map(s => ({
@@ -55,9 +55,10 @@ export class ConversationSources {
   }
 
   private checked(targetId: string, refs: ConversationRef[]) {
-    if (!Array.isArray(refs) || !refs.length || refs.length > referenceLimit ||
-        new Set(refs.map(r => r?.id)).size !== refs.length) throw unavailable();
-    const choices = this.list(targetId);
+    if (!Array.isArray(refs) || !refs.length || refs.length > referenceLimit) throw unavailable();
+    const ids = new Set(refs.map(ref => ref?.id));
+    if (ids.size !== refs.length) throw unavailable();
+    const choices = this.list(targetId, ids);
     return Array.from(refs, ref => {
       const source = choices.find(item => item.id === ref?.id && item.version === ref.version);
       if (!source) throw unavailable();

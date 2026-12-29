@@ -30,10 +30,11 @@ export function useConversationReferences({ id, draft, input, query, personal, e
   const [sources, setSources] = useState<ConversationSource[]>();
   const active = !!open && (query !== undefined || rows.length > 0);
   const ticket = useRef(0);
+  const inserting = useRef(false);
   useLayoutEffect(() => {
     retainConversationTags(id, draft);
     if (!rows.length) setReview(false);
-    return () => { ticket.current++; };
+    return () => { ticket.current++; inserting.current = false; };
   }, [id, draft, rows.length]);
 
   useEffect(() => {
@@ -75,8 +76,9 @@ export function useConversationReferences({ id, draft, input, query, personal, e
 
   function insert(sourceId: string, start: number, end: number, origin: 'link' | 'mention') {
     const field = input.current;
-    const request = ++ticket.current;
     if (!open || !field) { fail(referenceUnavailable); return; }
+    const request = ++ticket.current;
+    inserting.current = true;
     const previous = origin === 'mention' ? sources?.find(s => s.id === sourceId) : undefined;
     void window.friendPi.conversationSources(id).then(items => {
       if (request !== ticket.current || !field.isConnected || field.value !== draft) return;
@@ -89,7 +91,7 @@ export function useConversationReferences({ id, draft, input, query, personal, e
       replace(value, position);
     }).catch(error => {
       if (request === ticket.current) fail(error instanceof Error ? error.message : referenceUnavailable);
-    });
+    }).finally(() => { if (request === ticket.current) inserting.current = false; });
   }
 
   function paste(text: string) {
@@ -118,6 +120,11 @@ export function useConversationReferences({ id, draft, input, query, personal, e
   const invalid = rows.some(row => !row.selected || valid(row) === false);
   return {
     options, loading: active && !sources, paste, insert, erase, count: rows.length,
+    readyToSend: () => {
+      if (inserting.current) { fail('正在核对会话权限，请稍后发送。'); return false; }
+      if (invalid) { fail(referenceUnavailable); return false; }
+      return true;
+    },
     inline: !!rows.length && <InlineReferences {...{input, draft, rows}} inspect={() => setReview(true)}/>,
     summary: !!rows.length && <div className="pi-conversation-scope">
       <span role="status">{invalid ? '会话引用已失效，请移除后重新选择' : rows.length + ' 个完整会话 · 按原权限读取'}</span>
@@ -200,7 +207,7 @@ function Review({ id, rows, valid, back, open, remove }: {
   return <dialog className="pi-reference-review" ref={dialog} aria-label="本次引用"
     onCancel={event => { event.preventDefault(); back(); }}>
     <h2>本次引用</h2>
-    <p>仅本轮使用有权访问的用户与助理对话正文。敏感字段会脱敏，不含附件内容、工具回执及原项目历史。</p>
+    <p>仅本轮使用有权访问的用户与助理对话正文。对常见凭据脱敏，不含附件内容、工具回执及原项目历史。</p>
     {rows.map(row => {
       const source = row.selected?.source, available = valid(row);
       const shown = available && preview && source?.version === preview.version;

@@ -57,11 +57,12 @@ export class CompanionMaterials {
         // Calendar data never exposes event titles, locations, notes, attendees or source identifiers.
         const fact = busyOnly || kind === 'calendar' ? materialTime(sample, now) : sample;
         if (!fact?.text.trim()) continue;
+        const session = kind === 'work' ? excerpt?.(sample) : undefined;
         items.push({
           id: randomUUID(), kind, title: fact.title.slice(0, 160), summary: fact.text.slice(0, 800),
           categories: sample.categories ?? [], until: sample.validUntil,
-          current: fileCurrent(sample),
-          excerpt: kind === 'work' && !busyOnly ? excerpt?.(sample) : undefined,
+          current: session?.current ?? fileCurrent(sample),
+          excerpt: busyOnly ? undefined : session,
         });
       }
     }
