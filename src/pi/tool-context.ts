@@ -45,10 +45,10 @@ function checkedPlan(steps: PlanStep[]): PlanStep[] {
 export function addContextTools(add: ToolFactory, options: PiToolsOptions): void {
   add(
     'ask_user',
-    'Clarify only after checking facts and preferences. Resolve reversible details and start independent work first. ' +
-      'Rank distinct options best first, without letters. Only for safe, reversible display preferences may a countdown use ' +
-      'recommendedOption=options[0] with automaticAnswerAllowed=true. Never auto-answer missing facts, owner decisions, ' +
-      'writes, payments or external actions. Never seek approval, permissions or plan consent here. Auto answers grant no authority.',
+    'Check facts and preferences first. Resolve safe details and start independent work before asking. ' +
+      'Rank unique unlabeled options best first. Only for low-risk reversible display choices use ' +
+      'recommendedOption=options[0] and automaticAnswerAllowed=true. Never automate missing facts, owner decisions, ' +
+      'writes, payments or sending. No approvals, permissions or plan consent here. Auto-selection grants no authority.',
     params(
       {
         question: text(500),

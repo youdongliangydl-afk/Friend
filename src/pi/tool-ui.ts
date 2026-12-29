@@ -6,12 +6,10 @@ import type { ToolFactory } from './tool-execution';
 export function addGeneratedUITool(add: ToolFactory) {
   add(
     'show_ui',
-    'Interactive JSON card. Give a clear title and describe assumptions. ' +
-      'table: match rows to columns, null for unknowns. calculator: supply sliders and metrics. ' +
-      'Set value (original) and optional trial (proposal) on a grid of up to 1000000 equal steps. ' +
-      'Formulas allow numbers, slider IDs, + - * / and parentheses. ' +
-      'Optional ordered trend uses unique labels and values of slider ID, fixed number or null (gap). ' +
-      'Use at least one slider and one common unit. Only the user can send a draft from this local card.',
+    'Interactive local JSON card. Title it and state assumptions. Table rows match columns, null if unknown. ' +
+      'Calculator: sliders and metrics. Put value (original) and optional trial (proposal) on a grid of up to 1000000 steps. ' +
+      'Formulas: numbers, slider IDs, + - * / (). Ordered trend: unique labels, slider IDs, numbers or null gaps. ' +
+      'Use at least one slider and one unit. Only users send drafts.',
     generatedUISchema,
     async (_id, input) => {
       const card = validateGeneratedUI(input);
