@@ -3618,6 +3618,7 @@ function App() {
             onLocateTaskReference={locateReference}
             act={act}
             draft={reply?.text ?? drafts[id] ?? current.session.draft ?? ''}
+            draftEditor={!side && !reply ? draftBuffers.current.get(id) : undefined}
             setDraft={(text) => reply ? replying.change({ text }) : updateDraft(id, text)}
             attachments={reply?.paths ?? attachments[id] ?? []}
             verifiedCaptures={verifiedCaptures[id]}
