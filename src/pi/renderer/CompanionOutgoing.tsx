@@ -78,7 +78,14 @@ export function CompanionOutgoing({ view, run, card }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const region = useId();
   const outgoing = view.outgoing;
-  const preview = outgoing?.preview?.anchor === card?.id ? outgoing?.preview : undefined;
+  const candidate = outgoing?.preview?.anchor === card?.id ? outgoing?.preview : undefined;
+  // An oral command cannot see uncommitted keystrokes. Keep the local editor,
+  // revoke the preview of the older version and require an explicit new review.
+  const conflict = candidate?.fromDialogue && (edits || instruction !== undefined) ? candidate.id : undefined;
+  const preview = conflict ? undefined : candidate;
+  const notice = outgoing?.reviewNotice?.anchor === card?.id ? outgoing?.reviewNotice : undefined;
+  const focus = preview?.fromDialogue ? preview.id : notice?.id ?? card?.revisionId;
+  const surface = useRef<HTMLElement>(null);
   const expires = preview?.expires;
   useEffect(() => {
     alive.current = true;
@@ -97,7 +104,17 @@ export function CompanionOutgoing({ view, run, card }: Props) {
     return () => document.removeEventListener('friend:collapse-outgoing', shrink);
   }, [panel]);
 
-  if (!outgoing || (!card && !preview && !outgoing.receipts.length)) return null;
+  useEffect(() => {
+    if (!focus) return;
+    surface.current?.scrollIntoView({ block: 'nearest' });
+  }, [focus]);
+  useEffect(() => {
+    if (!conflict) return;
+    setError('已保留你正在编辑的内容。请完成修改，再核对收件人和全文。');
+    void run({ op: 'outgoingCancel', id: conflict }).catch(() => {});
+  }, [conflict, run]);
+
+  if (!outgoing || (!card && !preview && !notice && !outgoing.receipts.length)) return null;
   const expired = expires !== undefined && now >= expires;
   const busy = !!pending;
   function execute(command: CompanionOutgoingCommand, done?: (next: CompanionView) => void) {
@@ -116,7 +133,8 @@ export function CompanionOutgoing({ view, run, card }: Props) {
   }
 
   const issue = error && <p className="companion-outgoing-error" role="alert">{error}</p>;
-  if (preview) return <section className="companion-outgoing" aria-label="核对发送内容" aria-busy={busy}>
+  const reminder = notice && <p role="status" className="companion-outgoing-error">{notice.text}</p>;
+  if (preview) return <section ref={surface} className="companion-outgoing" aria-label="核对发送内容" aria-busy={busy}>
     <div className="companion-outgoing-card" id={region}>
       <header>
         <h3><Icon name={preview.draft.kind === 'mail' ? 'compose' : 'chat'} size={18} />
@@ -129,10 +147,12 @@ export function CompanionOutgoing({ view, run, card }: Props) {
         <span>无附件 · 仅授权这一次{!expired && <> · <time dateTime={new Date(preview.expires).toISOString()}>
           {timestamp.format(preview.expires)} 截止</time></>}</span>
         <div className="companion-outgoing-actions">
+          {card && <button className="companion-button is-plain" type="button" disabled={busy} onClick={() =>
+            execute({ op: 'outgoingCancel', id: preview.id })}>取消</button>}
           <button className="companion-button" type="button" disabled={busy} onClick={() =>
             execute({ op: 'outgoingCancel', id: preview.id }, () => {
               setShowAddress(true);
-              setEdits(preview.draft.kind === 'mail' ? { ...preview.draft, from: preview.sender } : preview.draft);
+              setEdits(undefined);
             })}>{card ? '返回修改' : '取消'}</button>
           <button className="companion-button is-primary" type="button" disabled={busy || expired} onClick={() =>
             execute({ op: 'outgoingConfirm', id: preview.id }, () => { setEdits(undefined); setShowReceipts(true); })}>
@@ -146,7 +166,9 @@ export function CompanionOutgoing({ view, run, card }: Props) {
 
   if (!card) {
     const unsettled = outgoing.receipts.filter(item => !item.stopped && (item.status === 'unknown' || item.status === 'queued')).length;
+    if (!outgoing.receipts.length) return reminder || null;
     return <section className="companion-outgoing" aria-label="外发回执" aria-busy={busy}>
+      {reminder}
       <button className="companion-button is-plain" type="button" aria-controls={region}
         aria-expanded={showReceipts} disabled={busy} onClick={() => { setError(''); setShowReceipts(!showReceipts); }}>
         {unsettled ? `外发回执 · ${unsettled} 条待核实` : '外发回执'}
@@ -173,7 +195,8 @@ export function CompanionOutgoing({ view, run, card }: Props) {
     setShowAddress(false);
   });
   const tracking = receipt && <Receipt item={receipt} mailScope={outgoing.mailScope} busy={busy} run={execute} />;
-  if (receipt && receipt.status !== 'rejected') return <section className="companion-outgoing" aria-label="本次发送回执">
+  if (receipt && receipt.status !== 'rejected') return <section ref={surface} className="companion-outgoing" aria-label="本次发送回执">
+    {reminder}
     <div className="companion-outgoing-card" aria-live="polite">
       <header><h3>{title}</h3><span className="companion-outgoing-chip">{label[receipt.status]}</span></header>
       <Letter draft={card.draft} />
@@ -192,9 +215,9 @@ export function CompanionOutgoing({ view, run, card }: Props) {
 
   const editor = <div className="companion-outgoing-card">
     <header>
-      <h3>{title}</h3>
+      <h3>{card.addressee && !validTo ? '给' + card.addressee : title} · 未发送</h3>
       <div className="companion-outgoing-actions">
-        <span className="companion-outgoing-state" role="status">{missing ? '待补充' : !edits && saved ? '草稿已保存' : '草稿'}</span>
+        <span className="companion-outgoing-state" role="status">{missing ? '待补充' : !edits && card.revisionId ? '已更新，需重新核对' : !edits && saved ? '草稿已保存' : '草稿'}</span>
         {panel ? <button className="companion-button is-link" type="button" onClick={shrink}>收回主对话</button> :
           <button className="companion-button is-link" type="button" ref={trigger}
             aria-label="在右侧展开编辑" title="在右侧展开编辑" onClick={event => {
@@ -205,6 +228,8 @@ export function CompanionOutgoing({ view, run, card }: Props) {
             }}><Icon name="workbench" size={16} />展开</button>}
       </div>
     </header>
+    {reminder}
+    {edits && card.revisionId && <p role="status">保留了你正在编辑的内容。最新改稿可在对话中查看。</p>}
     <div className="companion-outgoing-contact">
       <span>{channel[draft.kind]} · {validTo ? draft.to : draft.kind === 'mail' ? '请补充收件人邮箱' : '请选择收件会话'}</span>
       <button className="companion-button is-link" type="button" disabled={busy}
@@ -236,7 +261,7 @@ export function CompanionOutgoing({ view, run, card }: Props) {
     </div>
     {(badAddress || badFrom) && <p className="companion-outgoing-error" role="alert">
       {badAddress ? '请填写一个完整的收件人邮箱。' : '请检查发件地址或留空。'}</p>}
-    {missing && !badAddress && <p role="status">正文已起草{!edits && saved ? '并保存' : ''}。
+    {missing && !badAddress && <p role="status">正文已起草{!edits && saved && !card.revisionId ? '并保存' : ''}。
       {!validTo ? draft.kind === 'mail' ? '补充收件人邮箱后再核对。' : '请从已有授权中选择收件会话。' : '还需填写邮件主题。'}</p>}
     {instruction !== undefined && <div className="companion-outgoing-revise">
       <label>想怎么改？<input autoFocus maxLength={1000} value={instruction} disabled={busy}
@@ -272,7 +297,7 @@ export function CompanionOutgoing({ view, run, card }: Props) {
     <p className="companion-outgoing-note">核对时保留本地草稿，确认前不会发送。</p>
     {issue}
   </div>;
-  return <section className="companion-outgoing" aria-label="消息草稿" aria-busy={busy}>
+  return <section ref={surface} className="companion-outgoing" aria-label="消息草稿" aria-busy={busy}>
     {tracking}
     {panel ? <>
       <div className="companion-outgoing-card">
@@ -297,6 +322,7 @@ export function OutgoingReply({ id, children }: { id: string; children?: ReactNo
   const card = context?.cards.get(id);
   if (!context || !card) return children;
   return <>
+    {card.introduction && <p className="companion-outgoing-intro">{card.introduction}</p>}
     {children && <details className="companion-outgoing-origin"><summary>查看助理原文</summary>{children}</details>}
     <CompanionOutgoing key={context.view.owner + ':' + id} card={card} view={context.view} run={context.run} />
   </>;

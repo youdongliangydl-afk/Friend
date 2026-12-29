@@ -39,6 +39,8 @@ export type CompanionOutgoingCommand =
   | { op: 'outgoingConfirm' | 'outgoingCancel' | 'outgoingVerify' | 'outgoingStop'; id: string };
 
 export interface CompanionOutgoingPreview {
+  /** Opened by a local command, not by the editor. Local edits must take precedence. */
+  fromDialogue?: true;
   anchor?: string;
   id: string;
   draft: CompanionOutgoingDraft;
@@ -66,6 +68,8 @@ export interface CompanionOutgoingView {
   larkChats: string[];
   mailScope?: string;
   preview?: CompanionOutgoingPreview;
+  /** Short-lived navigation feedback. Never used as a delivery authorization. */
+  reviewNotice?: { id: string; anchor?: string; text: string };
   receipts: CompanionOutgoingReceipt[];
 }
 

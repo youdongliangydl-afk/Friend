@@ -9,7 +9,13 @@ export type OutgoingResult = {
   status: 'accepted' | 'queued' | 'unknown' | 'rejected';
   providerId?: string;
 };
-export type Verification = 'matching' | 'missing' | 'unavailable';
+// A content search alone is not an acknowledgement. Only a transport with
+// an original submission receipt can attest to the exact attempt and version.
+export type OutgoingAcknowledgement = Pick<OutgoingAttempt, 'id' | 'kind' | 'fingerprint' | 'sender' | 'target'> & {
+  status: 'accepted';
+  providerId: string;
+};
+export type Verification = 'matching' | 'missing' | 'unavailable' | OutgoingAcknowledgement;
 
 export interface OutgoingContext {
   grant: OutgoingGrant;
