@@ -158,7 +158,7 @@
   & > button.pi-product-mode-option:is(:hover,:focus-visible) { color: var(--pi-brand) }
   .pi-product-mode-count {
     position: absolute;
-    right: -3px;
+    right: 0;
     top: -6px;
     margin: 0;
     min-width: 16px;
@@ -337,3 +337,100 @@
     .pi-session-row .pi-session-meta { visibility: hidden; min-width: 26px }
   }
 }
+
+.pi-app[data-workspace-mode] .pi-content:not(.pi-assistant-work) {
+  --work-head: 61px;
+  --pa-head: 61px;
+  & > .pi-titlebar {
+    height: 61px;
+    padding-inline: 25px;
+    gap: 6px;
+    border-bottom: 0;
+    .pi-title-project {
+      gap: 9px;
+      min-width: 0;
+      .work-project-name {
+        max-width: 42%;
+        min-width: 0;
+        color: var(--pi-muted);
+        font-size: 14px;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      & > .ui-icon { color: var(--pi-muted) }
+    }
+    .pi-title { color: var(--pi-ink); font-size: 14px; font-weight: 590 }
+    .pi-icon-button {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      justify-content: center;
+      border-radius: 8px;
+      color: var(--pi-secondary);
+      .ui-icon-shade, .ui-icon-facet { display: none }
+    }
+    .pi-icon-button:hover { color: var(--pi-brand); background: var(--pi-surface) }
+    .pi-toolbar .pi-workbench-toggle {
+      position: static;
+      order: 4;
+      background: transparent;
+      &:hover { background: var(--pi-surface) }
+    }
+    .pi-session-actions { order: 5 }
+    .pi-session-actions-menu { left: auto; right: 0; min-width: min(228px, calc(100vw - 16px)) }
+    .pi-hidden-nav-switch { margin: 4px 2px 8px }
+  }
+  .pi-start-project {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    gap: 10px;
+    margin: 0 16px 24px;
+    color: var(--pi-secondary);
+    select {
+      min-width: 0;
+      max-width: min(90%, 280px);
+      font-size: 14px;
+      border: 0;
+      padding: 7px 10px;
+      border-radius: 9px;
+      text-overflow: ellipsis;
+      background: var(--pi-surface);
+    }
+    select:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: 2px }
+  }
+}
+.pi-app[data-workspace-mode=personal] .pi-content > .pi-titlebar .pi-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+.pi-app[data-workspace-mode].pi-sidebar-hidden .pi-content:not(.pi-assistant-work) > .pi-titlebar {
+  padding-left: 85px;
+}
+.pi-app .pi-assistant-work .pi-product-mode { width: 178px }
+@media (max-width: 1100px) {
+  .pi-app[data-workspace-mode] .pi-content:not(.pi-assistant-work) > .pi-titlebar {
+    padding-inline: 13px;
+    gap: 3px;
+  }
+}
+@media (max-width: 820px) {
+  .pi-app[data-workspace-mode=work].pi-sidebar-hidden .pi-content:not(.pi-assistant-work) > .pi-titlebar {
+    flex-wrap: nowrap;
+    padding-block: 0;
+    .pi-title-project {
+      order: 0;
+      margin: 0;
+      flex: 1 1 0;
+    }
+  }
+}
+
+.pi-app[data-workspace-mode=work] .pi-content[data-work-studio] .pi-titlebar .pi-workbench-toggle[aria-pressed=true] {
+  width: 32px;
+  padding: 0;
+  .ui-icon { display: block }
+}
+.pi-app[data-workspace-mode=personal] .pi-sidebar-mode .pi-product-mode-count { display: none }

@@ -95,6 +95,9 @@ import { PersonalFollowups } from './PersonalContinuity';
 import { reportFileEntry } from './delivery-reader';
 import { SideChatHistory } from './SideChatHistory';
 import { SessionRolePicker } from './SessionRolePicker';
+import { StartProjectPicker, WorkProjectLabel } from './WorkProjectLabel';
+import { newChatWorkspace } from './sidebar-row';
+import { NavigationGlyph } from './SidebarChrome';
 import { ProductModeSwitch } from './ProductModeSwitch';
 import {
   enterableWorkSessions,
@@ -2145,7 +2148,7 @@ function App() {
     if (inAssistantProject && !['assistant', 'search', 'conversationSearch', 'settings', 'shortcuts',
       'leftPanel', 'newTask', 'project'].includes(action)) return false;
     if (mode === 'personal' && ['previousTask', 'nextTask', 'back', 'forward', 'schedule'].includes(action)) return false;
-    if (action === 'newTask') void create();
+    if (action === 'newTask') void create(newChatWorkspace(selected));
     else if (action === 'project') void create(undefined, true);
     else if (action === 'assistant') void enterPersonal();
     else if (action === 'search' || action === 'conversationSearch')
@@ -2720,8 +2723,7 @@ function App() {
   // Archived sessions cannot be entered, so they never count as something to open.
   const workEmpty = mode === 'work' && enterableWorkSessions(workScope?.sessions ?? []).length === 0;
   const collapsed = personalMode ? !assistantNav : sidebarHidden;
-  // Exactly one instance is mounted: the sidebar row while it is visible, the
-  // title bar while it is collapsed.
+  // The full rail can collapse without changing either product mode.
   const modeSwitch = (
     <ProductModeSwitch
       mode={mode}
@@ -3017,7 +3019,7 @@ function App() {
           (traceOpen ? ' pi-showing-trace' : empty ? ' pi-start-chat' : '')
         }
       >
-        {workStudio && ordinary && id === selectedId ? <div className="work-nav">{chatTabs}</div> : chatTabs}
+        {traceOpen && (workStudio && ordinary && id === selectedId ? <div className="work-nav">{chatTabs}</div> : chatTabs)}
         {!side && finder?.id === id && (
           <ConversationFinder
             key={JSON.stringify([id, current.session.workspace, finder.version])}
@@ -3266,6 +3268,10 @@ function App() {
             <h1>今天想完成什么？</h1>
           </div>
         )}
+        {empty && !traceOpen && workStudio && canSwitchProject && (
+          <StartProjectPicker key={id} session={current.session} sessions={snapshot!.sessions}
+            change={switchProject} browse={setProjectDialog} />
+        )}
         {!traceOpen && canPickAction && currentMode && !empty && (
           <ModeActions
             sessionId={id}
@@ -3426,7 +3432,7 @@ function App() {
               ordinary && !selected?.isChild && !current.session.managed
                 ? (name) => {
                     if (name === 'handoff') setHandoff(current.session);
-                    else if (name === 'new') void create();
+                    else if (name === 'new') void create(newChatWorkspace(selected));
                     else if (name === 'mcp') openSettings('mcp');
                     else if (name === 'agents') openSettings({ section: 'Agents' });
                     else if (name === 'fork' || name === 'side') void fork(id, undefined, name === 'side');
@@ -3735,42 +3741,26 @@ function App() {
           style={{ '--pane-width': ratio + '%' } as React.CSSProperties}
         >
           <header className="pi-titlebar">
-            {collapsed && modeSwitch}
             {collapsed && (
               <button
                 className="pi-icon-button"
                 aria-label="展开侧栏"
-                title="展开侧栏"
+                title={'展开侧栏' + keyHint('leftPanel')}
                 onClick={() => (personalMode ? setAssistantNav(true) : setSidebarHidden(false))}
               >
-                <Icon name="sidebar" />
+                <Icon name="sidebar" size={17} />
               </button>
             )}
-            {collapsed && (
-              <button
-                className="pi-icon-button"
-                aria-label={personalMode ? '搜索主对话' : '搜索会话'}
-                title={(personalMode ? '搜索主对话' : '搜索会话') + keyHint('search')}
-                onClick={() => openSessionSearch()}
-              >
-                <Icon name="search" size={18} />
-              </button>
-            )}
-            <span
-              className="pi-title-project"
-              title={personalMode ? personalPage === 'chat' ? '个人助理' : personalTitle.label : selected?.temporary ? '临时工作区' : selected?.workspace}
-            >
-              {personalMode ? (
-                personalPage === 'chat' ? <FriendMark size={22} /> : <Icon name={personalTitle.icon} size={22} />
-              ) : (
-                !selected?.temporary && <Icon name="folder" size={19} />
-              )}
-              {workStudio && selected && !selected.temporary && (
-                <span className="work-project-name" title={selected.workspace}>{selected.workspace.split('/').pop()}<span> / </span></span>
+            <span className="pi-title-project">
+              {!personalMode && selected && (
+                <>
+                  <WorkProjectLabel session={selected} />
+                  <NavigationGlyph name="right" size={14} />
+                </>
               )}
               <span
                 className="pi-title"
-                title={personalMode ? personalPage === 'chat' ? '个人助理' : personalTitle.label : selected?.title}
+                title={personalMode ? personalTitle.label : selected?.title}
                 onContextMenu={
                   assistantPage && personalPage === 'chat'
                     ? (e) => {
@@ -3780,7 +3770,7 @@ function App() {
                     : undefined
                 }
               >
-                {personalMode ? personalPage === 'chat' ? '个人助理' : personalTitle.label : selected?.title || 'Friend'}
+                {personalMode ? (personalPage === 'chat' ? personalTitle.label : '') : selected?.title || 'Friend'}
               </span>
               {personalMode&&personalCall.active&&<span className="pv-live-badge">
                 {['muted','offline','reconnect','ending'].includes(personalCall.state!.mode)?'麦克风已关':'语音通话中'}
@@ -3789,53 +3779,35 @@ function App() {
             </span>
             <div className="pi-spacer" />
             <div className="pi-toolbar">
-              {!!panels.length && (
-                <button
-                  type="button"
-                  className="pi-icon-button"
-                  title="我的能力"
-                  aria-label="打开能力面板"
-                  aria-pressed={showingCapability}
+              {(personalMode || view) && (
+                <button className="pi-icon-button pi-header-search"
+                  aria-label={personalMode ? '搜索主对话' : '在会话内查找'}
+                  title={personalMode ? '搜索主对话' + keyHint('search') : '在会话内查找' + keyHint('find')}
                   onClick={() => {
-                    setCapSession(showingCapability ? undefined : selectedId);
-                    setWorkbenchOpen(false);
-                    setMaximized(false);
-                  }}
-                >
-                  <Icon name="skills" size={17} />
+                    if (personalMode) openSessionSearch();
+                    else if (finder?.id === selectedId) closeFinder();
+                    else doFind();
+                  }}>
+                  <Icon name="search" size={18} />
                 </button>
               )}
               {workbenchOpen && !workStudio && fitPanel}
-              {prefs.assistantEnabled && mode === 'work' && selected?.taskId && selected.takeover && (
-                <button className="pi-owner-button"
-                  onClick={() => void act({ type: 'task', taskId: selected.taskId!, op: 'return' }).catch(() => {})}>
-                  你已接管 · 交还个人助理
-                </button>
-              )}
-              {view && !stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' && (
-                <button
-                  className="pi-button"
-                  onClick={() => void act({ type: 'resume', id: view.session.id }).catch(() => {})}
-                >
-                  恢复执行
-                </button>
-              )}
-              {!workStudio && selected && selected.kind !== 'assistant' && !selected.archived && (
-                <button
-                  className="pi-icon-button"
-                  aria-label="终端"
-                  title={
-                    (terminalOpen ? '隐藏终端' : terminalState === 'hidden' ? '恢复终端' : '打开会话终端') +
-                    keyHint('terminal')
-                  }
-                  data-hidden-terminal={terminalState === 'hidden' || undefined}
-                  aria-pressed={terminalOpen}
-                  onClick={toggleTerminal}
-                >
-                  <span className="pi-terminal-icon" aria-hidden="true">
-                    ›_
-                  </span>
-                </button>
+              {personalMode && personalPage !== 'chat' && (
+                <div className="pi-session-actions">
+                  <button className="pi-icon-button pi-session-actions-button" title="更多操作" aria-label="更多操作"
+                    aria-expanded={sessionMenuOpen} onClick={() => setSessionMenuOpen(open => !open)}>
+                    <NavigationGlyph name="more" size={19} />
+                  </button>
+                  {sessionMenuOpen && (
+                    <div className="pi-popover pi-session-actions-menu">
+                      {collapsed && <div className="pi-hidden-nav-switch">{modeSwitch}</div>}
+                      <button onClick={() => showPersonalPage('chat')}><Icon name="chat" size={16} />返回主对话</button>
+                      <button onClick={() => { setSessionMenuOpen(false); openSettings(); }}>
+                        <NavigationGlyph name="settings" />设置
+                      </button>
+                    </div>
+                  )}
+                </div>
               )}
               {view && (!personalMode || personalPage === 'chat') && (
                 <div className="pi-session-actions">
@@ -3846,15 +3818,65 @@ function App() {
                     aria-expanded={sessionMenuOpen}
                     onClick={() => setSessionMenuOpen((open) => !open)}
                   >
-                    ···
+                    <NavigationGlyph name="more" size={19} />
                   </button>
                   {sessionMenuOpen && (
                     <div className="pi-popover pi-session-actions-menu">
+                      {collapsed && <div className="pi-hidden-nav-switch">{modeSwitch}</div>}
+                      {prefs.assistantEnabled && mode === 'work' && selected?.taskId && selected.takeover && (
+                        <button onClick={() => {
+                          setSessionMenuOpen(false);
+                          void act({ type: 'task', taskId: selected.taskId!, op: 'return' }).catch(() => {});
+                        }}>
+                          <Icon name="smart" size={16} />你已接管 · 交还个人助理
+                        </button>
+                      )}
+                      {!stoppedChat(view) && !view.hidePersonalActivity && !view.session.quota && view.session.status === 'interrupted' && (
+                        <button onClick={() => {
+                          setSessionMenuOpen(false);
+                          void act({ type: 'resume', id: view.session.id }).catch(() => {});
+                        }}>
+                          <Icon name="history" size={16} />恢复执行
+                        </button>
+                      )}
+                      {canShowRail && (
+                        <button aria-pressed={railOpen}
+                          onClick={() => { setSessionMenuOpen(false); setRailOpen(open => !open); }}>
+                          <Icon name="sidebar" size={16} />{railOpen ? '隐藏我的事项' : '显示我的事项'}
+                        </button>
+                      )}
                       {workStudio && (
                         <div className="work-session-options">
                           <strong>{selected?.title}</strong>
                           {sessionControls}
                         </div>
+                      )}
+                      {!personalMode && (
+                        <button onClick={() => {
+                          setSessionMenuOpen(false);
+                          setTraceSession(traceSession?.id === view.session.id ? undefined : { id: view.session.id });
+                        }}>
+                          <Icon name="history" size={16} />{traceSession?.id === view.session.id ? '返回对话' : '查看轨迹'}
+                        </button>
+                      )}
+                      {!!panels.length && (
+                        <button aria-label="打开能力面板" aria-pressed={showingCapability}
+                          onClick={() => {
+                            setSessionMenuOpen(false);
+                            setCapSession(showingCapability ? undefined : selectedId);
+                            setWorkbenchOpen(false);
+                            setMaximized(false);
+                          }}>
+                          <Icon name="skills" size={16} />我的能力
+                        </button>
+                      )}
+                      {!workStudio && selected && selected.kind !== 'assistant' && !selected.archived && (
+                        <button aria-label="终端" title={'会话终端' + keyHint('terminal')}
+                          data-hidden-terminal={terminalState === 'hidden' || undefined} aria-pressed={terminalOpen}
+                          onClick={() => { setSessionMenuOpen(false); toggleTerminal(); }}>
+                          <Icon name="terminal" size={16} />
+                          {terminalOpen ? '隐藏终端' : terminalState === 'hidden' ? '恢复终端' : '打开会话终端'}
+                        </button>
                       )}
                       {workStudio && !view.session.archived && (
                         <button onClick={() => { setSessionMenuOpen(false); toggleStudioTerminal(); }}>
@@ -4050,13 +4072,10 @@ function App() {
                   )}
                 </div>
               )}
-              {canShowRail && <button className="pi-icon-button" title={railOpen ? '隐藏我的事项' : '显示我的事项'}
-                aria-label={railOpen ? '隐藏我的事项' : '显示我的事项'} aria-pressed={railOpen}
-                onClick={() => setRailOpen(v => !v)}><Icon name="sidebar" /></button>}
-              {!personalMode && (!workStudio || !workbenchOpen || narrowWork) && (
+              {!personalMode && (
                   <button
                     className="pi-icon-button pi-workbench-toggle"
-                    aria-label={workbenchOpen ? '关闭工作台' : '工作台'}
+                    aria-label={workbenchOpen ? '收起工作台' : '工作台'}
                     title={(workbenchOpen ? '关闭工作台' : '工作台') + keyHint('rightPanel')}
                     aria-pressed={workbenchOpen}
                     onClick={() => {
@@ -4064,8 +4083,7 @@ function App() {
                       else setWorkbenchOpen((x) => !x);
                     }}
                   >
-                    <Icon name="workbench" />
-                    {workStudio && <span className="work-panel-label">{workbenchOpen ? '返回对话' : '工作台'}</span>}
+                    <Icon name="workbench" size={19} />
                   </button>
                 )}
             </div>
@@ -4409,7 +4427,7 @@ function App() {
             }}
             onNew={() => {
               setScheduleDirectory(false);
-              void create();
+              void create(newChatWorkspace(selected));
             }}
           />
         )}
