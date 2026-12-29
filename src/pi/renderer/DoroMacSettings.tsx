@@ -171,11 +171,13 @@ function ChoiceGroup<K extends keyof MacPolicy>({
 
 function Switch({
   label,
+  description,
   checked,
   disabled,
   onChange,
 }: {
   label: string;
+  description?: string;
   checked: boolean;
   disabled: boolean;
   onChange: () => void;
@@ -186,6 +188,7 @@ function Switch({
       className="doro-mac-switch"
       role="switch"
       aria-label={label}
+      aria-describedby={description}
       aria-checked={checked}
       disabled={disabled}
       onClick={onChange}
@@ -203,6 +206,65 @@ function Row({ title, description, children }: {
         <p>{description}</p>
       </div>
       {children}
+    </div>
+  );
+}
+
+/** Both settings pages edit the same Host policy. No model or system grants are written here. */
+function DesktopPermissions({ state, info, busy, save, onOpenModel, onOpenSystem }: {
+  state: MacState;
+  info: ReturnType<typeof computerCapabilities>;
+  busy: boolean;
+  save: (patch: Partial<MacPolicy>) => void;
+  onOpenModel?: () => void;
+  onOpenSystem?: () => void;
+}) {
+  const screen = state.policy.screenPerception === true;
+  const sensitive = state.policy.allowSensitive === true;
+  const screenText = useId();
+  const sensitiveText = useId();
+  return (
+    <div className="mac-task-permissions">
+      <section className="mac-task-rule" data-pref-anchor="屏幕感知">
+        <header>
+          <MacSettingsIcon label="屏幕感知" />
+          <h4>屏幕感知</h4>
+          <Switch label="屏幕感知" description={screenText} checked={screen} disabled={busy}
+            onChange={() => save({ screenPerception: !screen })} />
+        </header>
+        <p id={screenText}>按任务需要先读控件，再选择局部、窗口或屏幕画面。已授权范围内无需逐次确认。看屏不会授予控制权。</p>
+        <div className="mac-task-status">
+          <span role="status" data-active={screen && !state.paused}>
+            {screen ? state.paused ? '已授权 · 暂停中' : '已授权 · 按需感知' : '未持续授权 · 可单次确认局部画面'}
+          </span>
+          {screen && <button type="button" disabled={busy} onClick={() => save({ screenPerception: false })}>
+            撤销屏幕感知
+          </button>}
+        </div>
+      </section>
+      <section className="mac-task-rule" data-pref-anchor="允许操作敏感场景">
+        <header>
+          <MacSettingsIcon label="允许操作敏感场景" />
+          <h4>允许操作敏感场景</h4>
+          <Switch label="允许操作敏感场景" description={sensitiveText} checked={sensitive} disabled={busy}
+            onChange={() => save({ allowSensitive: !sensitive })} />
+        </header>
+        <p id={sensitiveText}>遇到敏感场景时，仍在已授权的任务范围内继续操作。不会开启读屏、收音或新增模型权限。</p>
+        <div className="mac-task-status">
+          <span role="status" data-active={sensitive && !state.paused}>
+            {sensitive ? state.paused ? '已开启 · 暂停中' : '已开启 · 仅限有效任务' : '遇到敏感场景暂停'}
+          </span>
+        </div>
+      </section>
+      <div className="mac-task-boundaries">
+        <div><strong>当前模型</strong><span>{info.model}</span>
+          {onOpenModel && <button type="button" onClick={onOpenModel}>管理数据授权</button>}
+        </div>
+        <div><strong>系统权限</strong><span>{info.system}</span>
+          {onOpenSystem && <button type="button" onClick={onOpenSystem}>查看系统权限</button>}
+        </div>
+        <p>系统保护仍生效。外发前仍由你核对收件人和全文。关闭后停止后续读取或敏感操作，已提交的内容不会撤回。</p>
+      </div>
     </div>
   );
 }
@@ -229,7 +291,8 @@ export function MacOption({ title, value, navigation, children, warning }: {
   );
 }
 
-export function MacComputerHeading({ state, overview, busy, pending, toggle, open }: {
+export function MacComputerHeading({ state, overview, busy, pending, toggle, open, perceptionOnly }: {
+  perceptionOnly?: boolean;
   state: MacState | null;
   overview: boolean;
   busy: boolean;
@@ -244,13 +307,13 @@ export function MacComputerHeading({ state, overview, busy, pending, toggle, ope
       <div className="ff-heading">
         <div>
           <MacSettingsIcon label="电脑操作" />
-          <h3 id="doro-mac-heading">电脑操作</h3>
+          <h3 id="doro-mac-heading">{perceptionOnly ? '电脑感知与操作' : '电脑操作'}</h3>
           {state && !overview && <span className={'doro-mac-state' + (state.paused ? ' is-paused' : '')}>
             {macStateLabel(state)}
           </span>}
         </div>
         {info && state && <p>{overview ? '当前窗口、前台操作、截图均已关闭。' :
-          state.paused ? info.preferences : '暂停会保留各项设置。'}</p>}
+          state.paused ? info.preferences : perceptionOnly ? '两项权限独立设置，默认都关闭。' : '暂停会保留各项设置。'}</p>}
       </div>
       {info && state && (overview ? (
         <button type="button" className="mac-open-settings" onClick={open}>查看设置</button>
@@ -267,7 +330,11 @@ export function MacComputerHeading({ state, overview, busy, pending, toggle, ope
   );
 }
 
-export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSerial, onOpenSources }: {
+export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSerial, onOpenSources,
+  perceptionOnly, onOpenModel, onOpenSystem }: {
+  perceptionOnly?: boolean;
+  onOpenModel?: () => void;
+  onOpenSystem?: () => void;
   ownerId: string;
   onStateChange?: (state: MacState) => void;
   searchAnchor?: string;
@@ -332,6 +399,14 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
       }
     } catch (reason) {
       if (mounted.current && latestOwner.current === requestOwner && active.current?.id === id) {
+        // A save can persist before the subsequent macOS status check fails.
+        // Never offer to replay an unverified permission change. Reload the Host state first.
+        if (request.action === 'save' && request.patch &&
+            ('screenPerception' in request.patch || 'allowSensitive' in request.patch)) {
+          setState(null);
+          setError('暂时无法核对权限更改，请重新读取设置。');
+          return;
+        }
         setError(errorMessage(reason));
         setRetry({
           ownerId: requestOwner,
@@ -369,9 +444,9 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
   const policy = state?.policy;
   const info = state && computerCapabilities(state);
   const save = (patch: Partial<MacPolicy>) => void run('save', patch);
-  const accessNeeded = state !== null && !state.accessibility && policy?.control !== 'off';
+  const accessNeeded = state !== null && !state.accessibility && (policy?.control !== 'off' || policy?.screenPerception === true);
   const inputAccessNeeded = state?.inputMonitoring === false && policy?.foreground && !accessNeeded;
-  const screenAccessNeeded = state !== null && !state.screenCapture && policy?.visual === true;
+  const screenAccessNeeded = state !== null && !state.screenCapture && (policy?.visual === true || policy?.screenPerception === true);
   const folderTrigger = state?.triggers?.folder;
   const legacyFolder = !!state?.folder || !!state?.folderError;
   const legacyChats = chatSources.filter((source) => state?.chatSignals?.[source]?.enabled || state?.triggers?.[source]?.linked);
@@ -384,7 +459,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
     void submit(retry.request, retry.expectedTaskId);
   };
 
-  const overview = expanded === '电脑操作' && !!info?.off && !state?.paused && !state?.freefallSession &&
+  const overview = !perceptionOnly && expanded === '电脑操作' && !!info?.off && !state?.paused && !state?.freefallSession &&
     !state?.foregroundState;
   const missing = info?.missing.split(' · ').filter(Boolean) ?? [];
   const permissionStatus = accessNeeded ? '需要辅助功能权限' : inputAccessNeeded ? '需要输入监控权限' :
@@ -393,11 +468,11 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
 
   return (
     <section className="doro-mac-settings mac-preferences" aria-labelledby="doro-mac-heading" aria-busy={busy}>
-      <MacComputerHeading state={state} overview={overview} busy={busy} pending={activePending?.action}
+      <MacComputerHeading perceptionOnly={perceptionOnly} state={state} overview={overview} busy={busy} pending={activePending?.action}
         toggle={() => state?.paused ? save({}) : void run('halt')} open={() => select(undefined)} />
       {!state ? (
         <div className="doro-mac-loading" role="status">
-          <span>{error ? '暂时无法读取设置' : '正在读取电脑操作设置…'}</span>
+          <span>{error ? retry ? '暂时无法读取设置' : error : '正在读取电脑操作设置…'}</span>
           {error && (
             <button type="button" className="pi-button" disabled={busy} onClick={() => void run('read')}>
               <Icon name="refresh" size={15} />
@@ -410,6 +485,9 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
           {state.freefallSession && <FreefallPermission key={state.freefallSession.token} ownerId={ownerId}
             grant={state.freefallSession} onChange={() => void run('read')}/>}
           {!overview && <div className="mac-computer-options">
+            <DesktopPermissions state={state} info={info} busy={busy} save={save}
+              onOpenModel={onOpenModel} onOpenSystem={onOpenSystem} />
+            {!perceptionOnly && <>
             <MacOption title="当前窗口" navigation={navigation}
               value={{ off: '关闭', read: '读取', interact: '操作' }[policy.control]}>
               <Row description="读取可查看目标窗口控件。操作还允许点按、滚动、拖动和输入。你切回目标应用时，助理会停止后台操作。">
@@ -426,7 +504,7 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
               </Row>
             </MacOption>
             <MacOption title="当前窗口截图" navigation={navigation} value={policy.visual ? '开启' : '关闭'}>
-              <Row description="需同时允许读取窗口。仅在本轮明确要求截图时，才把目标窗口截图发给支持图片的对话模型。">
+              <Row description="需同时允许读取窗口。仅在本轮明确要求截图时，才把目标窗口截图交给已获视觉资料授权的图片模型。此项不会开启屏幕感知。">
                 <Switch label="当前窗口截图" checked={policy.visual} disabled={busy} onChange={() => save({ visual: !policy.visual })}/>
               </Row>
             </MacOption>
@@ -467,8 +545,9 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
               </MacOption>
             </div>
             {!info.off && !state.paused && <p className="doro-mac-intro">{info.ability}</p>}
+            </>}
           </div>}
-          <div className="doro-mac-list mac-other-options">
+          {!perceptionOnly && <div className="doro-mac-list mac-other-options">
             {state.voiceReady !== undefined && (
               <div className="mac-voice-option" data-pref-anchor="语音模型">
                 <div>
@@ -558,9 +637,9 @@ export function DoroMacSettings({ ownerId, onStateChange, searchAnchor, searchSe
               <LegacyWatchLink source="folder" binding={folderTrigger} busy={busy} pending={activePending}
                 onUnlink={(taskId) => void submit({ action: 'linkTask', source: 'folder' }, taskId)} />
             </MacOption>
-          </div>
+          </div>}
 
-          {state.lastAction && <div className="doro-mac-footer"><LastAction action={state.lastAction}/></div>}
+          {!perceptionOnly && state.lastAction && <div className="doro-mac-footer"><LastAction action={state.lastAction}/></div>}
         </>
       ) : null}
       {error && state && (

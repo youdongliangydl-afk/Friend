@@ -1,6 +1,7 @@
 import { Icon, type IconName } from '../../renderer/Icons';
 
 const icons: Record<string, IconName> = {
+  '屏幕感知': 'eye', '允许操作敏感场景': 'hand',
   '当前窗口截图': 'eye', '系统权限': 'shield', 'Freefall 前台操作': 'hand',
   '共享桌面': 'forward', '消息感知': 'chat', '目录动态摘要': 'folder', 'Apple 邮件': 'file',
 };
