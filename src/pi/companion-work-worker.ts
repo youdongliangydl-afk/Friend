@@ -158,6 +158,7 @@ export async function runCompanionWorker(parent: MessagePort, input: CompanionWo
         const inputBound = Buffer.byteLength(JSON.stringify([input.system, input.prompt])) + 256;
         const maxTokens = Math.min(model.maxTokens, (input.maxTokens ?? model.contextWindow) - inputBound);
         if (maxTokens < 16) throw new Error('Work 输入已超过模型用量上限');
+        // The host owns the proxy dispatcher. Only relay whether the route is direct.
         const reply = await streamConfiguredModel(selected, requestContext, {
           ...options,
           maxTokens,
@@ -167,7 +168,7 @@ export async function runCompanionWorker(parent: MessagePort, input: CompanionWo
           cacheRetention: 'none',
           disableContinuation: true,
           fetch: (request, init) => fetchThroughHost(input.transport, request, init),
-        });
+        }, undefined, config.modelProxy ? { handledByHost: true } : undefined);
         const message = privateReply(await reply.result(), config);
         usage = recordedUsage(message.usage)?.total;
         return (async function* (): AsyncGenerator<AssistantMessageEvent> {

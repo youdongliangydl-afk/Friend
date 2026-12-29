@@ -282,12 +282,15 @@ export async function streamConfiguredModel(
   context: TranscriptContext,
   options?: SimpleStreamOptions,
   captureQuota?: (at: number | undefined) => void,
-  modelProxy?: string,
+  modelProxy?: string | { handledByHost: true },
   attempts?: import('./provider-usage').ProviderAttempts,
   authorize?: (signal?: AbortSignal) => Promise<void>,
 ) {
   captureQuota?.(undefined);
-  const upstreamFetch = withModelProxy(modelProxy, options?.fetch ?? globalThis.fetch);
+  const upstreamFetch = typeof modelProxy === 'object'
+    ? options?.fetch
+    : withModelProxy(modelProxy, options?.fetch ?? globalThis.fetch);
+  if (!upstreamFetch) throw Error('缺少主进程模型请求通道');
   const requestOptions: SimpleStreamOptions = {
     ...options,
     fetch: async (input, init) => {
@@ -311,15 +314,29 @@ export async function streamConfiguredModel(
       }
     },
   };
+  // The catalog describes the protocol for this exact native route only.
+  // Keep user-defined endpoints, proxied requests and registered models intact.
+  const matchesRoute = (entry: Model<Api>) =>
+    entry.api === model.api && entry.baseUrl === model.baseUrl && entry.id === model.id;
   let stream: AssistantMessageEventStream;
   switch (model.api) {
-    case 'openai-completions':
+    case 'openai-completions': {
+      let target = model as Model<'openai-completions'>;
+      // DeepSeek uses its switch for explicit none. Keep all literal ranks
+      // and explicitly configured switch formats on their original paths.
+      if (!modelProxy && target.reasoning && !options?.reasoning && target.thinkingLevelMap?.off === 'none' &&
+          target.compat?.thinkingFormat === 'openai' && target.compat.supportsReasoningEffort) {
+        const { DEEPSEEK_MODELS } = await import('@earendil-works/pi-ai/providers/deepseek.models');
+        const thinkingFormat = Object.values(DEEPSEEK_MODELS).find(matchesRoute)?.compat?.thinkingFormat;
+        if (thinkingFormat === 'deepseek') target = { ...target, compat: { ...target.compat, thinkingFormat } };
+      }
       stream = (await import('@earendil-works/pi-ai/api/openai-completions')).streamSimple(
-        model as Model<'openai-completions'>,
+        target,
         context,
         requestOptions,
       );
       break;
+    }
     case 'openai-responses':
       stream = (await import('@earendil-works/pi-ai/api/openai-responses')).streamSimple(
         model as Model<'openai-responses'>,
@@ -334,13 +351,22 @@ export async function streamConfiguredModel(
         requestOptions,
       );
       break;
-    case 'google-generative-ai':
+    case 'google-generative-ai': {
+      let target = model as Model<'google-generative-ai'>;
+      // Versionless Google aliases can fall back to an automatic budget in Pi
+      // when the registered model lacks the catalog's discrete-level format.
+      if (!modelProxy && target.reasoning && options?.reasoning && target.compat?.thinkingConfig === undefined) {
+        const { GOOGLE_MODELS } = await import('@earendil-works/pi-ai/providers/google.models');
+        const thinkingConfig = Object.values(GOOGLE_MODELS).find(matchesRoute)?.compat?.thinkingConfig;
+        if (thinkingConfig === 'level') target = { ...target, compat: { ...target.compat, thinkingConfig } };
+      }
       stream = (await import('@earendil-works/pi-ai/api/google-generative-ai')).streamSimple(
-        model as Model<'google-generative-ai'>,
+        target,
         context,
         requestOptions,
       );
       break;
+    }
     default:
       throw new Error('模型接口协议无效');
   }
