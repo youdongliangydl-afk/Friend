@@ -12,23 +12,7 @@
   user-select: none;
   border-right: 1px solid color-mix(in srgb, var(--pi-line) 62%, transparent);
 
-  :root:not([data-wallpaper='true']) & {
-    background-image: linear-gradient(169deg, var(--pi-panel, var(--pi-paper)),
-      color-mix(in srgb, var(--pi-panel, var(--pi-paper)) 59%, var(--pi-sidebar)) 38%, var(--pi-sidebar));
-  }
-  .pi-sidebar-ripples {
-    display: none;
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: 100%;
-    max-height: 54vh;
-    pointer-events: none;
-    z-index: -1;
-    opacity: .52;
-  }
-  :root[data-appearance-style='air']:not([data-wallpaper='true']) & .pi-sidebar-ripples { display: block }
-  &.pi-personal-sidebar .pi-sidebar-ripples { opacity: .8 }
+  /* The active palette owns the background and its single artwork layer. */
   .ui-icon-shade, .ui-icon-facet { display: none }
   .pi-sidebar-top {
     flex: none;
@@ -434,3 +418,15 @@
   .ui-icon { display: block }
 }
 .pi-app[data-workspace-mode=personal] .pi-sidebar-mode .pi-product-mode-count { display: none }
+
+/* Non-studio conversations keep role/mode selectors alongside the title. */
+.pi-app[data-workspace-mode=work] .pi-content:not([data-work-studio]) > .pi-titlebar .pi-title-project {
+  flex: 1 1 auto;
+  max-width: none;
+  .pi-title, .mp-trigger-name, .pi-role-picker select { min-width: 48px }
+  .mp-picker { min-width: 78px }
+  @media (max-width: 820px) {
+    gap: 4px;
+    .mp-trigger .mp-icon { display: none }
+  }
+}

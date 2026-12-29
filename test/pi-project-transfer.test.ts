@@ -307,3 +307,24 @@ test('cold reconciliation verifies each receipt inside its own directory and nev
   assert.equal(existsSync(join(f.a,'proof.txt')),false);
   assert.equal(readFileSync(join(f.b,'proof.txt'),'utf8'),'verified');
 });
+
+test('a project drop consumes the pin only on a committed transfer, and the unpin survives restart', async t => {
+  const f = await fixture(t);
+  await f.host.update(f.id, { pinned: true });
+  await assert.rejects(f.move(f.b, true, () => { throw Error('stale'); }));
+  assert.equal(f.view().session.pinned, true);
+  assert.equal(f.view().session.workspace, f.a);
+  await f.move(f.b);
+  assert.equal(f.view().session.pinned, false);
+  assert.equal(f.view().session.workspace, f.b);
+  assert.equal(f.view().session.permission, 'ask');
+  assert.equal(previousOf(f.view().session), f.a);
+  await f.restart();
+  assert.equal(f.view().session.pinned, false);
+  assert.equal(f.view().session.workspace, f.b);
+  await f.host.update(f.id, { pinned: true });
+  await f.move(f.c, false);
+  assert.equal(f.view().session.pinned, true);
+  assert.equal(previousOf(f.view().session), undefined);
+  assert.equal(f.requests.length, 0);
+});

@@ -56,6 +56,10 @@ export function sessionDrop(
     return { type: 'update', id: current.id, patch: { pinned: true } } as const;
   }
   if (target.kind === 'project') {
+    // Dropping a pin back on its own header only unpins it. This may
+    // never become a workspace switch, even for a temporary chat or fork.
+    if (current.pinned && target.workspace === (current.temporary ? '__forest-temporary__' : current.workspace))
+      return { type: 'update', id: current.id, patch: { pinned: false } } as const;
     if (!projects || !projects.destinations.has(target.workspace) || !localProject(target.workspace) ||
       target.workspace === current.workspace || !projectRoot(current, assigned) || projects.scheduled ||
       target.workspace.startsWith(current.workspace + '/') || current.workspace.startsWith(target.workspace + '/') ||
