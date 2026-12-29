@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { DesktopDialogue } from '../src/pi/desktop-dialogue';
+import { FreefallConsent } from '../src/pi/freefall-consent';
+import { verifyDesktopDisplay } from '../src/pi/freefall-calculate';
 import { desktopPlan } from '../src/pi/freefall-plan';
 import { quoteAssignment } from '../src/pi/desktop-dialogue-work';
 
@@ -314,4 +316,74 @@ test('one multi-key turn preserves the final same-window display and rejects jum
   s.d.verified(next, { ...target, value: 789 });
   assert.throws(() => s.d.verified(turn, { ...target, value: 781 }), /任务已变化/);
   assert.equal(s.say('再点1').expectedTarget?.display, '789');
+});
+
+test('an explicit calculator name may continue only the prior verified digit task', () => {
+  const s = setup();
+  const first = s.say('在计算器点击数字 3');
+  const resolve = (text: string) => s.d.resolve('p', 'second', '【语音转写】' + text, route);
+  assert.equal(resolve('在计算器点击数字 4').followup, false);
+  s.d.verified(first, { ...target, value: 3 });
+  for (const text of ['在计算器再点数字4', '再在计算器按数字 4', '再点数字4', '在同一个计算器里，继续点4', '再在这个计算器点4', '继续在同一个计算器里按下数字4']) {
+    const turn = resolve(text);
+    assert.equal(turn.text, '在计算器点击数字4');
+    assert.equal(turn.taskId, first.taskId);
+    assert.deepEqual(turn.expectedTarget, { ...target, display: '3' });
+    const { display } = turn.expectedTarget;
+    assert.throws(() => verifyDesktopDisplay({ elements: [{ id: 'result', value: 8 }] }, display));
+    assert.throws(() => s.d.verified(turn, { ...target, window: 'replaced', value: 34 }), /同一窗口/);
+  }
+  for (const text of ['在计算器点击数字 4', '再在别的应用点击数字4', '在别的应用点击数字4', '在另一个计算器窗口再点数字4', '新任务，在计算器点击数字4',
+    '在计算器计算 3×4', '在计算器双击数字4', '在计算器输入数字4', '在计算器点击数字4，取消', '他在计算器点击数字4']) {
+    const turn = resolve(text);
+    assert.equal(turn.taskId, 'second', text);
+    assert.equal(turn.expectedTarget, undefined);
+  }
+  s.start();
+  assert.equal(resolve('在计算器点击数字 4').followup, false);
+  assert.equal(resolve('再点数字4').followup, false);
+  s.d.verified(s.say('测试板点击数字 3'), { ...target, bundleId: 'org.example.other', value: 3 });
+  assert.equal(resolve('在计算器再点数字4').followup, false);
+  s.db.close();
+});
+
+test('a named continuation cannot bypass expiry, takeover, single-use or replacement checks', async () => {
+  for (const scenario of ['same', 'fresh', 'expired', 'stopped', 'once', 'replaced'] as const) {
+    let now = 7_000;
+    const c = new FreefallConsent(() => now, () => {}, () => route);
+    const s = setup();
+    const input = (key: string) => s.d.resolve('p', key, key === '3' || scenario === 'fresh' ?
+      '在计算器点击数字 ' + key : '在计算器再点数字' + key, route);
+    const ask = (id: string, turn: ReturnType<typeof input>, window = target) =>
+      c.authorize('p', id, window.bundleId, '计算器', new AbortController().signal, () => true, window, {
+        entryId: id, voice: true, taskId: turn.taskId, plan: desktopPlan(turn.text, '计算器'), calculator: true,
+      });
+    const first = input('3');
+    const pending = ask('3', first);
+    const expiry = c.view('p')!.expiresAt;
+    c.answer('p', c.view('p')!.token, 'freefallAllow', scenario !== 'once');
+    await pending;
+    s.d.verified(first, { ...target, value: 3 });
+    c.end('3');
+    if (scenario === 'expired') now = expiry!;
+    if (scenario === 'stopped') assert.ok(c.takeOver('p'));
+    const next = input('4');
+    if (scenario === 'fresh') {
+      assert.equal(next.taskId, '4');
+      assert.equal(next.expectedTarget, undefined);
+    }
+    c.admit('p', '4');
+    const decision = ask('4', next, scenario === 'replaced' ? { ...target, window: 'new' } : target);
+    if (scenario === 'same') {
+      assert.equal(c.view('p')?.reused, true);
+      assert.equal(c.view('p')?.expiresAt, expiry);
+      await decision;
+    } else {
+      assert.equal(c.view('p')?.phase, 'confirm', scenario);
+      c.answer('p', c.view('p')!.token, 'freefallStop');
+      await assert.rejects(decision);
+    }
+    c.invalidate('p');
+    s.db.close();
+  }
 });
