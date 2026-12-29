@@ -38,6 +38,7 @@ type ConnectionTest = Pick<ModelProfile, 'status' | 'testedAt'> & { failure?: Co
 type SavedModel = ConnectionTest & {
   id: string;
   provider: string;
+  providerName?: string;
   baseUrl: string;
   model: string;
   credential: string;
@@ -179,6 +180,14 @@ function providerId(value: unknown) {
   return value;
 }
 
+// A local label is deliberately separate from modelOptions, credentials and wire metadata.
+function providerDisplayName(value: unknown) {
+  if (value === undefined) return;
+  if (typeof value !== 'string' || value.trim().length > 64 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value))
+    throw new Error('供应商名称无效，请使用不超过 64 个字符的单行名称');
+  return value.trim() || undefined;
+}
+
 function modelOptions(config: ModelOptions): ModelOptions {
   const {
     api,
@@ -236,6 +245,7 @@ function readSavedModel(value: unknown): SavedModel {
   return {
     id: data.id,
     provider: providerId(data.provider),
+    providerName: providerDisplayName(data.providerName),
     baseUrl: url,
     model,
     credential: data.credential,
@@ -551,6 +561,7 @@ export function createModelProfiles(options: Options) {
       ...saved.options,
       id: saved.id,
       provider: saved.provider,
+      ...(saved.providerName && { providerName: saved.providerName }),
       source: 'saved',
       active: saved.id === state.selected,
       locked: !savedKey(saved),
@@ -673,9 +684,13 @@ export function createModelProfiles(options: Options) {
     );
     const source = reuse ?? (keepCredential ? previous : undefined);
     if (!suppliedKey && !source) throw new Error('请为此模型地址输入 API Key');
+    const providerName = data.providerName === undefined && sameDestination(previous)
+      ? previous?.providerName
+      : providerDisplayName(data.providerName);
     return {
       current,
       previous,
+      providerName,
       metadata,
       settings,
       suppliedKey,
@@ -718,6 +733,7 @@ export function createModelProfiles(options: Options) {
     const saved: SavedModel = {
       id: previous?.id ?? randomUUID(),
       provider: metadata.provider ?? genericProvider,
+      providerName: value.providerName,
       baseUrl: metadata.baseUrl,
       model: metadata.model,
       credential: keepCredential && previous ? previous.credential : '',
@@ -817,7 +833,7 @@ export function createModelProfiles(options: Options) {
   }
 
   // The renderer never receives an imported environment secret or selects its destination.
-  async function connectDefault(input: OpenAIConfig | 'environment') {
+  async function connectDefault(input: (OpenAIConfig & Pick<Profile, 'providerName'>) | 'environment') {
     const config = input === 'environment' ? environmentConnection() : input;
     if (!config) throw Error('未找到环境模型');
     return testAndSave(config, true);

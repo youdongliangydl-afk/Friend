@@ -426,6 +426,8 @@ export interface Profile extends ModelOptions {
   unlocking?: boolean;
   active: boolean;
   provider?: string;
+  /** Local display label only. The provider ID still identifies the service. */
+  providerName?: string;
   status?: 'untested' | 'passed' | 'failed';
   testedAt?: string;
   testError?: string;
@@ -713,6 +715,7 @@ export type Action =
       baseUrl?: string;
       apiKey?: string;
       provider?: string;
+      providerName?: string;
       reuseProfileId?: string;
     })
   | { type: 'resource'; op: 'toggleSkill'; name: string; hash: string; enabled: boolean }
