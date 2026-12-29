@@ -84,7 +84,8 @@ export function CompanionOutgoing({ view, run, card }: Props) {
   const conflict = candidate?.fromDialogue && (edits || instruction !== undefined) ? candidate.id : undefined;
   const preview = conflict ? undefined : candidate;
   const notice = outgoing?.reviewNotice?.anchor === card?.id ? outgoing?.reviewNotice : undefined;
-  const focus = preview?.fromDialogue ? preview.id : notice?.id ?? card?.revisionId;
+  const focus = preview?.fromDialogue ? preview.id : notice?.id;
+  const lastRevision = useRef(card?.revisionId);
   const surface = useRef<HTMLElement>(null);
   const expires = preview?.expires;
   useEffect(() => {
@@ -105,9 +106,10 @@ export function CompanionOutgoing({ view, run, card }: Props) {
   }, [panel]);
 
   useEffect(() => {
-    if (!focus) return;
-    surface.current?.scrollIntoView({ block: 'nearest' });
-  }, [focus]);
+    const revision = card?.revisionId;
+    if (focus || (revision && revision !== lastRevision.current)) surface.current?.scrollIntoView({ block: 'nearest' });
+    lastRevision.current = revision;
+  }, [focus, card?.revisionId]);
   useEffect(() => {
     if (!conflict) return;
     setError('已保留你正在编辑的内容。请完成修改，再核对收件人和全文。');
