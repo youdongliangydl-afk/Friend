@@ -17,7 +17,7 @@ const styles = registerHooks({
   },
 });
 const { FirstConnection } = await import('../src/pi/renderer/FirstConnection');
-const { discoveredModels } = await import('../src/pi/renderer/ModelSettings');
+const { discoveredModels, ModelSettings } = await import('../src/pi/renderer/ModelSettings');
 const { ShortcutSettings } = await import('../src/pi/renderer/ShortcutSettings');
 const { AssistantPluginsPanel } = await import('../src/pi/renderer/AssistantPluginsPanel');
 const { ExperimentsSettings } = await import('../src/pi/renderer/ExperimentsSettings');
@@ -118,17 +118,24 @@ test('Modes use the saved default, built-in role summaries adapt to edits, and e
   assert.equal(modified.description, '只做内容归类');
 });
 
-test('MCP starts in overview and compression explains content destination before its collapsed thresholds', () => {
+test('MCP starts in overview and advanced model settings replace the experimental early switch', () => {
   const overview = render(
     h(McpEditor, { empty: true, busy: false, perform: async () => true, saved: () => {} }),
   );
   assert.match(overview, /添加一个服务.*导入配置.*高级设置.*替换全局配置需单独确认/);
   assert.doesNotMatch(overview, /<textarea|保存并授权/);
   const experiments = render(h(ExperimentsSettings, { prefs, profiles: [], busy: false, change: () => {} }));
-  assert.match(
-    experiments,
-    /待压缩的对话内容会发送给该服务.*?近期原文会减少.*?<details>.*?25%.*?75%.*?重新连接.*?<\/details>/,
-  );
+  assert.doesNotMatch(experiments, /提前自动压缩|压缩模型/);
+  const overviewModels = render(h(ModelSettings, { settings, act }));
+  assert.match(overviewModels, /高级设置/);
+  assert.doesNotMatch(overviewModels, /自动压缩阈值/);
+  const opened = render(h(ModelSettings, { settings, act, searchAnchor: '压缩模型' }));
+  assert.match(opened, /跟随主模型.*自动压缩阈值.*Auto.*自定义.*上下文溢出保护.*手动压缩/);
+  assert.doesNotMatch(opened, /自动压缩阈值滑杆|自动压缩阈值百分比/);
+  const custom = render(h(ModelSettings, {
+    settings: { ...settings, desktop: { compactionThreshold: 69 } }, act, searchAnchor: '自动压缩阈值',
+  }));
+  assert.match(custom, /自动压缩阈值滑杆.*value="69".*自动压缩阈值百分比.*value="69"/);
 });
 
 test('Night preview follows the edited night palette while preserving day settings', () => {

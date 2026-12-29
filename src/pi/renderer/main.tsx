@@ -2542,6 +2542,7 @@ function App() {
     );
   const preferences = settingsOpen && (
     <SettingsPanel
+      currentSession={selected}
       key={JSON.stringify([settingsTarget, settingsModelRequest])}
       toolOwner={assistantToolOwner(personalScope, rawSnapshot?.sessions ?? [])}
       companionAvailable={!!ownerId && prefs.assistantEnabled}

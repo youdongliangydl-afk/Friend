@@ -68,7 +68,7 @@ function fixture(t: TestContext, tool?: string) {
   const host = new PiHost(root, script, {
     get: () => settings,
     model: (id) => {
-      const selected = settings.profiles.find(p => p.id === id) ?? profile;
+      const selected: Settings['profiles'][number] = settings.profiles.find(p => p.id === id) ?? profile;
       return { model: selected.model, baseUrl: selected.baseUrl, apiKey: 'test-only',
         contextWindow: selected.contextWindow, maxOutputTokens: selected.maxOutputTokens };
     },

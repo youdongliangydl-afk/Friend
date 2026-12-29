@@ -42,6 +42,7 @@ type Props = {
   settings: Settings;
   sessions: Session[];
   roleProjects?: string[];
+  currentSession?: Session;
   onOpenSession: (id: string) => void;
   toolOwner?: ToolOwner;
   onOpenPersonal: () => void;
@@ -118,16 +119,9 @@ export const searchableFields: SearchResult[] = [
   { section: '通用', label: '保持唤醒', terms: '电源 休眠 睡眠 定时' },
   { section: '通用', label: '启动时打开', terms: '上次会话 个人助理 新建任务 首页' },
   { section: '通用', label: '恢复工作台', terms: '启动 文件 标签页 目录' },
-  {
-    section: '实验室',
-    label: '压缩模型',
-    terms: 'Agent 执行设置 Beta Auto 上下文压缩 模型回退 compaction compression',
-  },
-  {
-    section: '实验室',
-    label: '提前自动压缩',
-    terms: 'Agent 执行设置 上下文压缩 compaction threshold 75% 提前 自动',
-  },
+  { section: '模型', label: '压缩模型', terms: '模型设置 高级设置 跟随主模型 模型回退 compression' },
+  { section: '模型', label: '自动压缩阈值', terms: '模型设置 高级设置 Auto 自定义 上下文压缩 提前自动压缩 compaction threshold' },
+  { section: '模型', label: '手动压缩', terms: '模型设置 高级设置 上下文溢出保护' },
   {
     section: 'Agents',
     label: '会话模式',
@@ -209,7 +203,7 @@ export const searchableFields: SearchResult[] = [
   {
     section: '模型',
     label: '模型供应商',
-    terms: '接口地址 推理 思考模式 密钥 恢复连接 API Key 测试连接 模型连通性 协议 上下文 tokens',
+    terms: '模型设置 模型服务 检查连接 管理数据授权 核对权限 接口地址 推理 思考模式 密钥 恢复连接 API Key 测试连接 模型连通性 协议 上下文 tokens',
   },
 ];
 
@@ -271,6 +265,7 @@ export function SettingsPanel({
   target,
   sessions,
   roleProjects,
+  currentSession,
   onOpenSession,
   toolOwner: owner,
   onOpenPersonal,
@@ -908,8 +903,9 @@ export function SettingsPanel({
         <div className="pref-scroll" ref={main}>
           <div className="pref-center">
             {companionSection && (companion ? <>
-              <CompanionSettings {...companion} embedded section={companionSection} modelRequest={modelRequest}
-                searchAnchor={destination?.anchor} openScope={navigate} />
+              <CompanionSettings {...companion} embedded section={companionSection}
+                modelRequest={destination?.anchor.startsWith('grant-') ? destination.anchor.slice(6) : modelRequest}
+                openScope={navigate} searchAnchor={destination?.anchor} />
               {companionSection === '电脑感知' && owner && <div className="companion-legacy-settings">
                 <button type="button" className="pi-button" onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac 代办设置</button>
               </div>}
@@ -1000,6 +996,9 @@ export function SettingsPanel({
             )}
             {section === '模型' && (
               <ModelSettings
+                currentSession={currentSession}
+                access={companion?.view}
+                reviewAccess={companionAvailable ? id => navigate('外部模型', id ? 'grant-' + id : undefined) : undefined}
                 settings={settings}
                 act={act}
                 searchAnchor={destination?.anchor}
