@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 
 export const sidebarWidthKey = 'friend:sidebar-width-v1';
@@ -89,34 +89,10 @@ function Brand() {
   );
 }
 
-function Ripples() {
-  const gradient = useId();
-  return (
-    <svg className="pi-sidebar-ripples" viewBox="0 0 220 352" aria-hidden="true">
-      <defs>
-        <linearGradient id={gradient} x1=".5" x2=".45" y1="0" y2="1">
-          <stop stopColor="#5b9fe9" stopOpacity=".18"/>
-          <stop offset="1" stopColor="#93ccff" stopOpacity="0"/>
-        </linearGradient>
-      </defs>
-      <path d="M-50 115Q30 48 155 181T367 111V363H-50Z" fill={`url(#${gradient})`}/>
-      <path d="M-50 292Q40 147 105 175T302 55V361H-50Z" fill={`url(#${gradient})`}/>
-      <g fill="none" stroke="white">
-        {Array.from({ length: 13 }, (_, i) => (
-          <path key={i} d={`M-56 ${161 + 6*i}C48 ${40 + i*13} 96 ${300 - i*8} 251 ${127 + i*2}`} opacity={.28 - i*.015}/>
-        ))}
-        <path d="M-24 156C40 85 145 241 246 125" opacity=".9"/>
-      </g>
-      <circle cx="109" cy="158" r="3" fill="white"/>
-    </svg>
-  );
-}
-
 type Props = { title: string; onCollapse: () => void; children?: ReactNode };
 export function SidebarChrome({ title, onCollapse, children }: Props) {
   return (
     <>
-      <Ripples />
       <div className="pi-sidebar-top">
         <button type="button" className="pi-icon-button" aria-label="收起侧栏" title={title} onClick={onCollapse}>
           <Icon name="sidebar" size={17} />

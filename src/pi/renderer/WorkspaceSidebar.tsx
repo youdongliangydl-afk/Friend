@@ -189,6 +189,7 @@ export function WorkspaceSidebar({
   useEffect(() => {
     if (mode !== 'work') return;
     const refresh = () => setToday(new Date());
+    refresh();
     const timer = setInterval(refresh, 60000);
     window.addEventListener('focus', refresh);
     return () => {
@@ -364,6 +365,7 @@ export function WorkspaceSidebar({
   const org = organizer.state;
   const current = snapshot.sessions.find(session => session.id === selectedId);
   const currentProject = newChatWorkspace(current);
+  const projectHeading = useRef<HTMLDivElement>(null);
   const listScroll = useRef(0);
   const hidden = !modeSwitch;
   useLayoutEffect(() => {
@@ -402,7 +404,6 @@ export function WorkspaceSidebar({
     source: SessionDrag; destination: string; selection?: string;
   }>();
   const confirmDrop = useRef<HTMLDialogElement>(null);
-  const projectHeading = useRef<HTMLDivElement>(null);
   const zones = useRef(new WeakMap<Element, SessionDrop>());
   const pointer = useRef<SessionPointer | undefined>(undefined);
   const suppressClick = useRef<string | undefined>(undefined);
@@ -584,8 +585,8 @@ export function WorkspaceSidebar({
       return;
     }
     if (outcome === 'confirm-project') {
-      if (action.type !== 'moveProject') return;
       suppressClick.current = session.id;
+      if (action.type !== 'moveProject') return;
       setMenu(undefined);
       setPendingDrop({ source: current.source, destination: action.workspace, selection: selectedId });
       return;
@@ -621,9 +622,11 @@ export function WorkspaceSidebar({
   }
 
   const hoveredProject = dropKey?.startsWith('project:') ? dropKey.slice('project:'.length) : undefined;
-  const destination = hoveredProject && source && projectScope(source)?.destinations.has(hoveredProject)
+  const unpin = source?.pinned && hoveredProject === (source.temporary ? '__forest-temporary__' : source.workspace);
+  const destination = !unpin && hoveredProject && source && projectScope(source)?.destinations.has(hoveredProject)
     ? organizationProjectName(org, hoveredProject) : undefined;
-  const dropHint = !eligible ? undefined : destination ? '移至「' + destination + '」' :
+  const dropHint = !eligible ? undefined : unpin ? '取消置顶，回到原项目' :
+    destination ? '移至「' + destination + '」，保留会话记录' :
     dropKey === 'pin' ? '置顶后仍属于原项目，列表只显示一次' :
     dropKey?.startsWith('row:') ? '松开调整顺序，当前会话保持打开' : undefined;
 
@@ -723,7 +726,7 @@ export function WorkspaceSidebar({
     const basis = travel?.source ?? dragSource(session);
     const scope = projectScope(session);
     const choices = scope && hasSource(basis) ? [...scope.destinations].filter(workspace =>
-      sessionDrop(basis, session, assigned(session), { kind: 'project', workspace }, scope)) : [];
+      sessionDrop(basis, session, assigned(session), { kind: 'project', workspace }, scope)?.type === 'moveProject') : [];
     const selected = choices.find(path => path === travel?.destination);
     return (
       <>
@@ -824,7 +827,9 @@ export function WorkspaceSidebar({
             data-session-drag={draggable || undefined}
             draggable={false}
             aria-busy={transferringRow || undefined}
-            aria-description={draggable ? '拖动或按 Option 加上下箭头调整顺序。拖到置顶区或其他可用项目。' : undefined}
+            aria-label={session.title || '新会话'}
+            aria-description={[meta, followUp, unread(session) && '未读', scheduled.has(session.id) && '已启用定时任务',
+              draggable && '拖动或按 Option 加上下箭头调整顺序。拖到置顶区或其他可用项目。'].filter(Boolean).join(' · ')}
             aria-keyshortcuts={draggable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
             onKeyDown={event => {
               if (!draggable || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||

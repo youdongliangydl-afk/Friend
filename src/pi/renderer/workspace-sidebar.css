@@ -167,7 +167,7 @@
 
 /* Keep navigation compact while leaving the title bar draggable. */
 :root:not([data-wallpaper='true']) .pi-app .pi-sidebar {
-  background: var(--pi-sidebar);
+  background-color: var(--pi-sidebar);
 }
 .pi-sidebar .pi-sidebar-main {
   padding-inline: 10px;

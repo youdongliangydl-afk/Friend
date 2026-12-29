@@ -3590,6 +3590,9 @@ export class PiHost {
         permission: 'ask',
         goal: undefined,
         projectTransfer: transfer,
+        // A move onto a target project takes a conversation out of the
+        // pinned list in the same catalog transaction. Plain switches keep it.
+        ...(transfer && { pinned: false }),
         ...(restoreArchived && { archived: false }),
         ...((restoreArchived || transfer || s.projectTransfer) && { effectEpoch: (s.effectEpoch ?? 0) + 1 }),
         workspace,
