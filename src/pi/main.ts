@@ -147,6 +147,10 @@ const terminals = new PiTerminals(
     if (!closing && win && !win.isDestroyed() && !win.webContents.isDestroyed())
       win.webContents.send('pi:terminalEvent', id, kind, data);
   },
+  () => {
+    if (!closing && win && !win.isDestroyed() && !win.webContents.isDestroyed())
+      win.webContents.send('pi:changed');
+  },
 );
 const doroVoice = new DoroVoiceService();
 // All microphone decisions originate in this trusted window. Raw audio and the
@@ -1650,7 +1654,8 @@ function register() {
   on('snapshot', (): Snapshot => {
     const state = coordinator.snapshot();
     const visible = desktopSnapshot({
-      ...state, workExecutions: personalBoard.workExecutions(state), terminalTasks: host.terminalTasks(),
+      ...state, workExecutions: personalBoard.workExecutions(state),
+      terminalTasks: [...host.terminalTasks(), ...terminals.tasks(state.sessions)].sort((a, b) => a.startedAt - b.startedAt),
       ...(quitWait && { quitWaiting: true as const }),
     }, canReadAssignment);
     return personalPauseSnapshot(visible, coordinator.manager);

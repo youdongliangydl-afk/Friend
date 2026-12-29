@@ -53,6 +53,8 @@ import { WorkspaceSidebar, manualUnreadMark } from './WorkspaceSidebar';
 import ChatSchedule from './ChatSchedule';
 import { ScheduleDirectory } from './ScheduleDirectory';
 import { TerminalPanel } from './Terminal';
+import { WorkTerminals } from './WorkTerminals';
+import { ShowInteractiveTerminal } from './TerminalTasksOverview';
 import { SettingsPanel, type SettingsTarget } from './SettingsPanel';
 import { assistantToolOwner } from './assistant-tool-owner';
 import { GlobalSearch, type PaletteAction, type SearchTab } from './GlobalSearch';
@@ -713,6 +715,7 @@ function App() {
   }, []);
   const [terminalState, setTerminalState] = useState<'open' | 'hidden' | 'closed'>('closed');
   const terminalOpen = terminalState === 'open';
+  const [terminalSlot, setTerminalSlot] = useState<HTMLDivElement | null>(null);
   function toggleTerminal() {
     setTerminalState((state) => (state === 'open' ? 'hidden' : 'open'));
     if (terminalOpen)
@@ -3838,6 +3841,15 @@ function App() {
         }}>
         {preferences}
       </AppearancePreview>
+      <WorkTerminals sessions={workScope?.sessions ?? []} slot={terminalSlot}
+        current={workStudio && terminalState !== 'closed' ? view.session : undefined}
+        shortcut={keyHint('terminal')} codeFont={prefs.codeFont} codeSize={prefs.codeSize}
+        hidden={!studioTerminal || !workbenchOpen} onHide={toggleStudioTerminal}
+        onClose={() => {
+          if (selectedRef.current !== selectedId) return;
+          setTerminalState('closed');
+          if (!deck.tabs.length) setWorkbenchOpen(false);
+        }} />
       {handoff && (
         <HandoffDialog
           session={handoff}
@@ -3900,6 +3912,19 @@ function App() {
             if (group) openPersonalReport(id, group);
             openPersonalFile(task, file, id);
           }} onOpenReport={openPersonalReport} onClose={() => setHistoryOwner(undefined)} />}
+        <ShowInteractiveTerminal.Provider value={task => {
+          const target = snapshot.sessions.find(s => s.id === task.sessionId);
+          if (mode !== 'work' || !target || !ordinaryWorkDisplay(target) || !canSelect(target.id) ||
+              !snapshot.terminalTasks?.some(t => t.interactive && t.sessionId === task.sessionId &&
+                t.startedAt === task.startedAt)) {
+            setSessionNotice('终端任务已变化，请重新查看。');
+            return;
+          }
+          if (selectedId !== target.id || inAssistantProject) select(target.id);
+          setTerminalState('open');
+          setWorkbenchOpen(true);
+          setMaximized(false);
+        }}>
         <WorkspaceSidebar
           currentView={mode === 'work' ? view : undefined}
           seen={seen}
@@ -3935,6 +3960,7 @@ function App() {
           onMarkRead={markSessionRead}
           onMarkUnread={markSessionUnread}
         />
+        </ShowInteractiveTerminal.Provider>
         {inAssistantProject ? (
           <AssistantWorkProject controller={assistantWork} modeSwitch={collapsed ? modeSwitch : undefined}
             onExpand={collapsed ? () => setSidebarHidden(false) : undefined} onSearch={() => openSessionSearch()} />
@@ -4427,17 +4453,9 @@ function App() {
                   </div>
                 )}
                 {workStudio && !view.session.archived && terminalState !== 'closed' && (
-                  <TerminalPanel
-                    key={JSON.stringify(['terminal', view.session.id, view.session.workspace])}
-                    sessionId={view.session.id} shortcut={keyHint('terminal')}
-                    codeFont={prefs.codeFont} codeSize={prefs.codeSize}
-                    open hidden={!studioTerminal || !workbenchOpen}
-                    onHide={toggleStudioTerminal}
-                    onClose={() => {
-                      setTerminalState('closed');
-                      if (!deck.tabs.length) setWorkbenchOpen(false);
-                    }}
-                  />
+                  <div className="pi-work-terminal-slot" ref={setTerminalSlot}
+                    key={JSON.stringify([view.session.id, view.session.workspace])}
+                    data-terminal-owner={view.session.id} />
                 )}
                 {workbenchOpen && <>
                 {!assistantPage && (

@@ -28,10 +28,17 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
       import { WorkNavigationActions } from './WorkNavigationActions';
       import { ScheduleDirectory } from './ScheduleDirectory';
       import { ConversationFinder } from './ConversationFinder';
+      import { WorkTerminals } from './WorkTerminals';
       const visits = new WorkVisits();
       visits.remember('chat:2');
       visits.remember('chat:0');
+      const listeners = new Set();
       window.friendPi = {
+        terminal: async (id, op) => {
+          if (op === 'start' || op === 'close') document.body.dataset.calls =
+            (document.body.dataset.calls || '') + op + id + ',';
+        },
+        terminalEvent: listener => { listeners.add(listener); return () => listeners.delete(listener) },
         searchMessages:async () => ({hits:[],skipped:0}),
         list:async (id,dir) => dir ? ['资料/配置表.docx'] : ['资料/']
       };
@@ -46,6 +53,22 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
         startedAt:Date.now(),command:'echo sample',timeoutMs:30000,cwd:'project'
       }));
       const messages = Array.from({length:45}, (_,i) => ({id:String(i),role:'user',text:'检查第'+i+'项',at:i}));
+      function Terminals() {
+        const [slot,setSlot] = useState(null);
+        const [index,change] = useState(0);
+        const [valid,allow] = useState(true);
+        const current = sessions[index];
+        return <div style={{width:650}}>
+          <button onClick={()=>change(0)}>会话甲</button>
+          <button onClick={()=>change(1)}>会话乙</button>
+          <button onClick={()=>allow(false)}>归档甲</button>
+          <button onClick={()=>listeners.forEach(fn=>fn('0','data','local-only'))}>甲输出</button>
+          <WorkTerminals sessions={valid?sessions:sessions.slice(1)}
+            slot={slot} current={current} hidden={false} shortcut="" codeFont="system" codeSize={13}
+            onHide={()=>{}} onClose={()=>{}}/>
+          <div ref={setSlot} key={current.id} data-terminal-owner={current.id} className="pi-work-terminal-slot"/>
+        </div>
+      }
       function App() {
         const [page,setPage] = useState('search');
         const [log,setLog] = useState('');
@@ -53,7 +76,9 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
         const snapshot = { sessions,tasks:[],chatSchedules:items,terminalTasks,settings:{profiles:[]} };
         const close = () => setPage('');
         const choose = item => { setLog(JSON.stringify(item)); close() };
+        if (page==='terminals') return <Terminals/>;
         return <>
+          <button style={{position:'fixed',right:0,bottom:0}} onClick={()=>setPage('terminals')}>交互终端测试</button>
           {page==='search' && <GlobalSearch snapshot={snapshot} mode="work" start="all" visits={visits}
              onClose={close} onPick={choose} current={sessions[0]}/>}
           {page==='schedule' && <ScheduleDirectory snapshot={snapshot} act={async a => {
@@ -158,5 +183,18 @@ if (executablePath) test('Work search, find, schedules and terminal overview kee
   await local.press('Escape');
   await local.waitFor({ state: 'detached' });
   assert.equal(await view.evaluate(node => node.scrollTop), top);
+  await page.getByRole('button', { name: '交互终端测试' }).click();
+  const calls = () => page.locator('body').getAttribute('data-calls');
+  await page.locator('[data-terminal-owner="0"] .pi-terminal-status.ready').waitFor();
+  await page.getByRole('button', { name: '会话乙' }).click();
+  await page.locator('[data-terminal-owner="1"] .pi-terminal-status.ready').waitFor();
+  await page.getByRole('button', { name: '甲输出' }).click();
+  assert.equal(await page.getByText('local-only').count(), 0);
+  await page.getByRole('button', { name: '会话甲' }).click();
+  await page.locator('[data-terminal-owner="0"] .xterm-rows').getByText('local-only').first().waitFor();
+  assert.equal(await calls(), 'start0,start1,');
+  await page.getByRole('button', { name: '会话乙' }).click();
+  await page.getByRole('button', { name: '归档甲' }).click();
+  await page.locator('body[data-calls="start0,start1,close0,"]').waitFor();
   assert.deepEqual(errors, []);
 });
