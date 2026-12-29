@@ -8,6 +8,7 @@
     min-height: 0;
   }
   .pi-compose-input textarea {
+    height: var(--draft-height, auto);
     min-height: 53px;
     max-height: min(23vh, 176px);
     padding: 0 26px 0 3px;
@@ -112,7 +113,7 @@
       button:hover { background: var(--pi-fill); }
     }
     .pi-compose-input, .pi-draft-preview { flex: 1; min-height: 0; max-height: none; }
-    .pi-compose-input textarea { min-height: 0; max-height: none; padding-right: 8px; line-height: 1.8; }
+    .pi-compose-input textarea { height: 100%; min-height: 0; max-height: none; padding-right: 8px; line-height: 1.8; }
     .pi-composer-bar { padding-top: 13px; border-top: 1px solid var(--pi-line); }
     .pi-compose-input .pi-slash-menu,
     .pi-compose-input .pi-mention-picker {

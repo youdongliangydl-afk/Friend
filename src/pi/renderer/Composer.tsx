@@ -894,20 +894,19 @@ export function Composer({
     setPicker(undefined);
     setSlashOpen(false);
   }, [focusVersion]);
-  // A temporary zero-height editor would grow the scroller and clamp its
-  // scrollTop, even if the final editor height is unchanged. Reserve the old
-  // footprint only during measurement, before the browser paints this commit.
+  // Keep the inline draft's measured height while the popover fills its own
+  // panel. On close even the first layout read must see the original height,
+  // or Chromium clamps the transcript before the new measurement is ready.
   useLayoutEffect(() => {
     const el = textarea.current;
     const wrapper = el?.parentElement;
-    if (!el || !wrapper) return;
-    if (editor.expanded) { el.style.height = '100%'; return; }
+    if (editor.expanded || !el || !wrapper) return;
     const previous = wrapper.style.minHeight;
     wrapper.style.minHeight = wrapper.getBoundingClientRect().height + 'px';
-    el.style.height = '0px';
+    el.style.setProperty('--draft-height', '0px');
     const measured = el.scrollHeight;
     setWrapped(measured > 2.5 * parseFloat(getComputedStyle(el).lineHeight));
-    el.style.height = Math.min(176, Math.max(53, measured)) + 'px';
+    el.style.setProperty('--draft-height', Math.min(176, Math.max(53, measured)) + 'px');
     wrapper.style.minHeight = previous;
   }, [draft, session.kind, preview, answering, editor.expanded]);
   useEffect(() => {
@@ -1877,7 +1876,6 @@ export function Composer({
           dismiss={suggestion.dismiss}
         />
       )}
-      {editor.expanded && <div aria-hidden="true" style={{ height: editor.reserved }} />}
       {suggestion.sentence && (
         <NextSentence text={suggestion.sentence} choose={fillSuggestion} dismiss={suggestion.dismiss} />
       )}
@@ -2417,6 +2415,9 @@ export function Composer({
           </div>
         </div>
       </section>
+      {/* Keep the spacer mounted until the section is back in flow. Removing
+          a focused close button can trigger layout during the DOM update. */}
+      <div aria-hidden="true" style={{ height: editor.reserved }} />
       <div className="pi-composer-footer">
         {controlledMatter && matterState?.phase !== 'cancelled' && (
           <span className="pi-tracking">
