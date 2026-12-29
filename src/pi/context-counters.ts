@@ -1,0 +1,136 @@
+import type { Api } from '@earendil-works/pi-ai';
+import type { ModelUsage } from './shared';
+
+function object(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+function count(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function sum(a: unknown, b: unknown) {
+  return count(a) && count(b) && count(a + b) ? a + b : undefined;
+}
+
+type Report = {
+  input?: unknown;
+  output?: unknown;
+  total?: unknown;
+  reads: unknown[];
+  miss?: unknown;
+  write?: unknown;
+  fiveMinutes?: unknown;
+  oneHour?: unknown;
+};
+
+function chatReport(value: unknown): Report {
+  const usage = object(value);
+  const details = object(usage.prompt_tokens_details);
+  return {
+    input: usage.prompt_tokens,
+    output: usage.completion_tokens,
+    total: usage.total_tokens,
+    reads: [details.cached_tokens, usage.prompt_cache_hit_tokens, usage.cached_tokens],
+    miss: usage.prompt_cache_miss_tokens,
+    write: details.cache_write_tokens,
+  };
+}
+
+// Anthropic's input excludes cache reads and writes. The TTL breakdown, if
+// supplied, describes the same writes and must never be added a second time.
+function anthropicInput(report: Report, usage: ModelUsage) {
+  const { input, reads, write, fiveMinutes, oneHour } = report;
+  if (input !== usage.input || (reads[0] ?? 0) !== usage.cacheRead || (write ?? 0) !== usage.cacheWrite) return false;
+  if (fiveMinutes != null && oneHour != null) return sum(fiveMinutes, oneHour) === usage.cacheWrite;
+  const partial = fiveMinutes ?? oneHour;
+  return partial == null || (count(partial) && partial <= usage.cacheWrite);
+}
+
+/** Per request. Keep only counters, not provider payloads, model text or prices.
+ * Pi normalizes missing fields to zero and picks one alias; neither proves
+ * that the provider reported a cache hit (or an explicit zero) consistently. */
+export function contextCounters(api: Api) {
+  let report: Report | undefined;
+  let alternate: Report | undefined;
+  let stopped = false;
+  let ended = false;
+
+  function observe(data: unknown) {
+    const event = object(data);
+    if (api === 'openai-completions') {
+      const choice = object(Array.isArray(event.choices) ? event.choices[0] : undefined);
+      if (choice.finish_reason) ended = true;
+      // Usage may be on the terminal choice, or in a following choices: [] chunk.
+      // Ignore provisional snapshots seen before the finish reason.
+      const usage = event.usage ?? choice.usage;
+      if (ended && usage) {
+        report = chatReport(usage);
+        // Pi prefers the top-level usage. A simultaneous choice report may
+        // contradict it but cannot supply missing tokens or a second sample.
+        alternate = event.usage && choice.usage ? chatReport(choice.usage) : undefined;
+      }
+    } else if (api === 'openai-responses') {
+      if (event.type !== 'response.completed' && event.type !== 'response.incomplete') return;
+      const response = object(event.response);
+      ended = event.type === 'response.completed' ? response.status === 'completed' :
+        response.status === 'incomplete' && object(response.incomplete_details).reason === 'max_output_tokens';
+      const usage = object(response.usage);
+      const details = object(usage.input_tokens_details);
+      report = { input: usage.input_tokens, output: usage.output_tokens, total: usage.total_tokens,
+        reads: [details.cached_tokens], write: details.cache_write_tokens };
+    } else if (api === 'anthropic-messages') {
+      if (event.type === 'message_stop') {
+        ended = stopped;
+        return;
+      }
+      const start = event.type === 'message_start';
+      if (!start && event.type !== 'message_delta') return;
+      if (start) {
+        report = { reads: [] };
+        ended = stopped = false;
+      }
+      if (!report) return;
+      const usage = object(start ? object(event.message).usage : event.usage);
+      report.input = usage.input_tokens ?? report.input;
+      report.reads[0] = usage.cache_read_input_tokens ?? report.reads[0];
+      report.write = usage.cache_creation_input_tokens ?? report.write;
+      const ttl = object(usage.cache_creation);
+      report.oneHour = ttl.ephemeral_1h_input_tokens ?? report.oneHour;
+      report.fiveMinutes = ttl.ephemeral_5m_input_tokens ?? report.fiveMinutes;
+      // message_start.output_tokens is provisional. Deltas are cumulative.
+      if (!start && object(event.delta).stop_reason) {
+        stopped = true;
+        report.output = usage.output_tokens;
+        report.total = usage.total_tokens;
+      }
+    } else if (api === 'google-generative-ai') {
+      const candidate = object(Array.isArray(event.candidates) ? event.candidates[0] : undefined);
+      if (candidate.finishReason) ended = true;
+      if (!ended || !event.usageMetadata) return;
+      const usage = object(event.usageMetadata);
+      report = { input: usage.promptTokenCount, reads: [usage.cachedContentTokenCount],
+        output: sum(usage.candidatesTokenCount, usage.thoughtsTokenCount ?? 0), total: usage.totalTokenCount };
+    }
+  }
+
+  function check(usage: ModelUsage) {
+    const prompt = usage.total - usage.output;
+    if (!ended || !report || prompt <= 0 || (alternate?.input != null && alternate.input !== prompt) ||
+        (api === 'anthropic-messages' ? !anthropicInput(report, usage) : report.input !== prompt)) {
+      return { complete: false, cacheReported: false };
+    }
+    // A conflicting output/total does not invalidate independent input evidence.
+    // Conversely an ambiguous hit does not invalidate a verified prompt total.
+    const reports = alternate ? [report, alternate] : [report];
+    const complete = report.output === usage.output && reports.every(({ output, total }) =>
+      (output == null || output === usage.output) && (total == null || total === usage.total));
+    const cacheReported = report.reads.some(value => value != null) && reports.every(({ reads, miss, write }) =>
+      reads.every(value => value == null || value === usage.cacheRead) &&
+      (write == null || write === usage.cacheWrite) &&
+      (miss == null || miss === prompt - usage.cacheRead));
+    return { complete, cacheReported };
+  }
+
+  return { observe, check };
+}
