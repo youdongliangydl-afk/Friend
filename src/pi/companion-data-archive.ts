@@ -154,12 +154,14 @@ export function readPortableGoal(value: unknown, redact: Redact): Goal {
   if (!record(value) || !itemId(value.id) || !textValue(value.title) || !textValue(value.progress) ||
       !textValue(value.next) || !timestamp(value.updated) || !timestamp(value.due) ||
       !timestamp(value.version) || !timestamp(value.cadenceDays) ||
+      (value.followup !== undefined && value.followup !== 'periodic' && value.followup !== 'once' && value.followup !== 'progress') ||
       (value.state !== 'active' && value.state !== 'paused' && value.state !== 'cancelled' && value.state !== 'completed'))
     return invalidBackup();
   return {
     id: value.id, title: redact(value.title), state: value.state,
     progress: redact(value.progress), next: redact(value.next), updated: value.updated,
     version: value.version, cadenceDays: value.cadenceDays, due: value.due,
+    ...(value.followup !== undefined && {followup: value.followup}),
     ...(timestamp(value.created) && {created: value.created}),
     ...(timestamp(value.deadline) && {deadline: value.deadline}),
     ...(textValue(value.lastNote) && {lastNote: redact(value.lastNote)}),

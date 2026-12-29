@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Icon, type IconName } from '../../renderer/Icons';
 import { Markdown } from '../../renderer/ui';
-import type { CompanionProps, CompanionView, Goal, GoalCommand, PortableMatter, Preparation } from '../companion-contract';
+import type { CompanionProps, CompanionView, Goal, GoalCommand, GoalFollowup, PortableMatter, Preparation } from '../companion-contract';
 import { CompanionOutgoing } from './CompanionOutgoing';
 import { errorText } from './personal-bridge';
 import { personalMatches } from './personal-matter-view';
@@ -295,6 +295,27 @@ export function CompanionUsage({ view, onSettings }: Pick<MattersProps, 'view' |
   </section>;
 }
 
+function followupLabel(mode: Goal['followup'], days: number) {
+  if (mode === 'once') return '只跟进一次，完成后暂停';
+  if (mode === 'progress') return '仅在我更新实际进展时跟进';
+  return '每 ' + days + ' 天回顾';
+}
+
+function GoalSchedule({ mode, setMode, cadence, setCadence }: {
+  mode: GoalFollowup; setMode: (value: GoalFollowup) => void;
+  cadence: string; setCadence: (value: string) => void;
+}) {
+  return <>
+    <label>跟进方式<select value={mode} onChange={event => setMode(event.target.value as GoalFollowup)}>
+      <option value="periodic">定期回顾</option>
+      <option value="once">只跟进一次</option>
+      <option value="progress">我更新实际进展时</option>
+    </select></label>
+    {mode === 'periodic' && <label>回顾间隔（天）<input type="number" required min={1} max={3650}
+      value={cadence} onChange={event => setCadence(event.target.value)} /></label>}
+  </>;
+}
+
 function GoalDetails({ goal }: { goal: Goal }) {
   const stage = currentStage(goal);
   const deadline = when(goal.deadline);
@@ -303,7 +324,7 @@ function GoalDetails({ goal }: { goal: Goal }) {
     <div className="companion-goal-meta">
       {created && <span>{created} 建立</span>}
       <span><Icon name="schedule" size={15} />{deadline ? '截止于 ' + deadline : '未指定截止时间'}</span>
-      {underway(goal) && <span>每 {goal.cadenceDays} 天回顾</span>}
+      {underway(goal) && <span>{followupLabel(goal.followup, goal.cadenceDays)}</span>}
     </div>
     <div className="companion-goal-sections">
       <section className="companion-goal-panel">
@@ -436,6 +457,7 @@ function GoalCreation({ view, run, onChat, onDismiss }: ChatProps) {
   const [title, setTitle] = useState('');
   const [deadline, setDeadline] = useState('');
   const [cadence, setCadence] = useState('7');
+  const [mode, setMode] = useState<GoalFollowup>('periodic');
   const [stages, setStages] = useState('');
   const [proposal, setProposal] = useState<GoalDraft>();
   const action = useAction();
@@ -444,12 +466,12 @@ function GoalCreation({ view, run, onChat, onDismiss }: ChatProps) {
     event.preventDefault();
     action.setError('');
     const names = stages.split(/\r?\n/).map(stage => stage.trim()).filter(Boolean);
-    const days = Number(cadence);
+    const days = mode === 'periodic' ? Number(cadence) : 7;
     try {
       if (!title.trim()) throw new Error('请填写目标。');
       if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error('回顾间隔须为 1 到 3650 天。');
       if (names.length > 12 || names.some(name => name.length > 120)) throw new Error('最多填写 12 个阶段，每个阶段不超过 120 字。');
-      setProposal({ op: 'goalCreate', confirmationId: crypto.randomUUID(), title: title.trim(), deadline: parseDeadline(deadline), cadenceDays: days, stages: names });
+      setProposal({ op: 'goalCreate', confirmationId: crypto.randomUUID(), title: title.trim(), deadline: parseDeadline(deadline), cadenceDays: days, followup: mode, stages: names });
     } catch (cause) {
       action.setError(errorText(cause));
     }
@@ -460,7 +482,7 @@ function GoalCreation({ view, run, onChat, onDismiss }: ChatProps) {
     void action.submit(async () => {
       const next = await run(draft);
       const matches = next.goals.filter(goal => !existing.has(goal.id) && goal.title === draft.title &&
-        goal.deadline === draft.deadline && goal.cadenceDays === draft.cadenceDays);
+        goal.deadline === draft.deadline && goal.cadenceDays === draft.cadenceDays && goal.followup === draft.followup);
       if (next.owner !== view.owner || matches.length !== 1) throw new Error('暂未能确认新目标，请查看「我的事项」。');
       return matches[0];
     }, onChat);
@@ -468,10 +490,10 @@ function GoalCreation({ view, run, onChat, onDismiss }: ChatProps) {
 
   return <section className="companion-chat-card" aria-label="建立长期目标" aria-busy={action.pending}>
     <h3>{proposal ? proposal.title : '建立长期目标'}</h3>
-    <p className="companion-muted">确认后，助理会按你设置的时间回顾这个目标。</p>
+    <p className="companion-muted">确认后，助理会按你选择的方式跟进这个目标。</p>
     {proposal ? <>
       <div className="companion-confirm-summary">
-        <p>{when(proposal.deadline) ? '截止于 ' + when(proposal.deadline) : '未指定截止时间'} · 每 {proposal.cadenceDays} 天回顾</p>
+        <p>{when(proposal.deadline) ? '截止于 ' + when(proposal.deadline) : '未指定截止时间'} · {followupLabel(proposal.followup, proposal.cadenceDays)}</p>
         {!!proposal.stages?.length && <ol>{proposal.stages.map((stage, index) => <li key={index}>{stage}</li>)}</ol>}
       </div>
       <Message error={action.error} />
@@ -484,7 +506,7 @@ function GoalCreation({ view, run, onChat, onDismiss }: ChatProps) {
       <label>目标<input type="text" value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} /></label>
       <div className="companion-fields">
         <label>截止时间（可选）<input type="datetime-local" step="60" value={deadline} onChange={event => setDeadline(event.target.value)} /></label>
-        <label>回顾间隔（天）<input type="number" required min={1} max={3650} value={cadence} onChange={event => setCadence(event.target.value)} /></label>
+        <GoalSchedule mode={mode} setMode={setMode} cadence={cadence} setCadence={setCadence} />
       </div>
       <label>阶段（可选，每行一个）<textarea rows={2} maxLength={1452} value={stages} onChange={event => setStages(event.target.value)} /></label>
       <Message error={action.error} />
@@ -512,6 +534,7 @@ function GoalChanges({ goal, send, dismiss, pending }: {
   const [title, setTitle] = useState(goal.title);
   const [deadline, setDeadline] = useState(deadlineField(goal.deadline));
   const [cadence, setCadence] = useState(String(goal.cadenceDays));
+  const [mode, setMode] = useState<GoalFollowup>(goal.followup ?? 'periodic');
   const [error, setError] = useState('');
   const [proposal, setProposal] = useState<GoalEdit>();
   function review(event: FormEvent<HTMLFormElement>) {
@@ -522,11 +545,12 @@ function GoalChanges({ goal, send, dismiss, pending }: {
       const edit: GoalEdit = { action: 'change' };
       if (name !== goal.title) edit.title = name;
       if (deadline !== deadlineField(goal.deadline)) edit.deadline = parseDeadline(deadline) ?? 0;
-      const days = Number(cadence);
+      const days = mode === 'periodic' ? Number(cadence) : goal.cadenceDays;
       if (!Number.isInteger(days) || days < 1 || days > 3650) throw new Error('回顾间隔须为 1 到 3650 天。');
       if (days !== goal.cadenceDays) edit.cadenceDays = days;
-      if (edit.title === undefined && edit.deadline === undefined && edit.cadenceDays === undefined)
-        throw new Error('请修改目标、截止时间或回顾间隔。');
+      if (mode !== (goal.followup ?? 'periodic')) edit.followup = mode;
+      if (edit.title === undefined && edit.deadline === undefined && edit.cadenceDays === undefined && !edit.followup)
+        throw new Error('请修改目标、截止时间、跟进方式或回顾间隔。');
       setError('');
       setProposal(edit);
     } catch (cause) {
@@ -538,7 +562,8 @@ function GoalChanges({ goal, send, dismiss, pending }: {
     <div className="companion-confirm-summary">
       <strong>确认更改</strong>
       {proposal.title !== undefined && <p>目标改为 {proposal.title}</p>}
-      {proposal.cadenceDays !== undefined && <p>回顾间隔改为每 {proposal.cadenceDays} 天</p>}
+      {proposal.followup ? <p>跟进方式改为{followupLabel(proposal.followup, proposal.cadenceDays ?? goal.cadenceDays)}</p>
+        : proposal.cadenceDays !== undefined && <p>回顾间隔改为每 {proposal.cadenceDays} 天</p>}
       {proposal.deadline !== undefined && <p>{proposal.deadline ? '截止时间改为 ' + when(proposal.deadline) : '移除截止时间'}</p>}
     </div>
     <div className="companion-actions">
@@ -550,7 +575,7 @@ function GoalChanges({ goal, send, dismiss, pending }: {
     <label>目标<input type="text" value={title} required maxLength={160} onChange={event => setTitle(event.target.value)} /></label>
     <div className="companion-fields">
       <label>截止时间（可选）<input type="datetime-local" step="60" value={deadline} onChange={event => setDeadline(event.target.value)} /></label>
-      <label>回顾间隔（天）<input type="number" required min={1} max={3650} value={cadence} onChange={event => setCadence(event.target.value)} /></label>
+      <GoalSchedule mode={mode} setMode={setMode} cadence={cadence} setCadence={setCadence} />
     </div>
     <Message error={error} />
     <div className="companion-actions">
@@ -622,7 +647,9 @@ function GoalControls({ goal, view, run, onDismiss }: ChatProps & { goal: Goal }
       </div> : panel.type === 'progress' ? <GoalProgress goal={goal} send={send} dismiss={() => open()} pending={action.pending} />
         : panel.type === 'change' ? <GoalChanges goal={goal} send={send} dismiss={() => open()} pending={action.pending} />
           : <div className="companion-goal-form">
-            <p>{decisions[panel.type][0]}</p>
+            <p>{panel.type === 'resume' ? '确认恢复跟进。' + followupLabel(goal.followup, goal.cadenceDays) + '。'
+              : panel.type === 'stopRound' && goal.followup === 'once' ? '停止单次跟进，已有成果保留。'
+              : decisions[panel.type][0]}</p>
             <div className="companion-actions">
               <button type="button" className={'companion-button ' + (panel.type === 'cancel' ? 'is-danger' : 'is-primary')}
                 disabled={action.pending} onClick={() => send({ action: panel.type, ...(panel.type === 'stopRound' && { roundId: panel.roundId }) })}>{decisions[panel.type][1]}</button>

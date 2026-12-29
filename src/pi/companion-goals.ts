@@ -59,6 +59,12 @@ function cadence(value: number): number {
   return value;
 }
 
+function followup(value: Goal['followup']) {
+  if (value === undefined) return 'periodic';
+  if (value === 'periodic' || value === 'once' || value === 'progress') return value;
+  throw Error('请选择有效的跟进方式。');
+}
+
 function deadline(value?: number): number | undefined {
   if (value === undefined || value === 0) return;
   if (!timestamp(value)) throw Error('请选择有效的截止时间。');
@@ -76,7 +82,7 @@ function stageNext(goal: Goal): string {
 }
 
 function cyclesThrough(goal: Goal, at: number): Cycle | undefined {
-  if (goal.due > at) return;
+  if (followup(goal.followup) !== 'periodic' || goal.due > at) return;
   const period = goal.cadenceDays * DAY;
   const count = 1 + Math.floor((at - goal.due) / period);
   const through = goal.due + (count - 1) * period;
@@ -143,7 +149,8 @@ function expire(saved: SavedGoal, at: number) {
 
 function due(saved: SavedGoal, now: number): boolean {
   return saved.goal.state === 'active' && !saved.lease && !overdue(saved.goal, now) &&
-    (!saved.retry || saved.retry.after <= now) && (saved.replan === true || saved.goal.due <= now);
+    (!saved.retry || saved.retry.after <= now) &&
+    (saved.replan === true || (saved.goal.followup !== 'progress' && saved.goal.due <= now));
 }
 
 function reviewTask(goal: Goal, cycle?: Cycle): string {
@@ -321,10 +328,11 @@ export class CompanionGoals {
     const names = (cmd.stages ?? []).map(title => requiredText(title, 120, '请输入 1 至 120 字的阶段名称。'));
     const stages = [...new Set(names)].map(title => ({ id: randomUUID(), title, tasks: [], done: false }));
     const goal: Goal = {
-      id: randomUUID(), title, deadline: deadline(cmd.deadline), cadenceDays, due: at, stages,
+      id: randomUUID(), title, deadline: deadline(cmd.deadline), cadenceDays, followup: followup(cmd.followup), due: at, stages,
       state: 'active', progress: '', next: '', results: [], created: at, updated: at, version: 1,
     };
     goal.next = stageNext(goal);
+    if (goal.followup === 'progress') goal.lastNote = '你更新实际进展后，助理才会跟进。';
     if (this.insert(owner, { goal, creationConfirmation: confirmationId })) return goal;
     if (confirmationId) {
       const row = this.db.prepare(`SELECT id,created,body FROM companion_goals
@@ -359,7 +367,10 @@ export class CompanionGoals {
           scheduleEntry(goal, lease.cycle, 'skipped', at, '已按你的要求停止本轮跟进。');
         }
         delete saved.replan;
-        goal.lastNote = '本轮跟进已停止。目标及已有成果保留，下次按计划继续。';
+        if (goal.followup === 'once') goal.state = 'paused';
+        goal.lastNote = goal.followup === 'once' ? '单次跟进已停止，已有成果保留。'
+          : goal.followup === 'progress' ? '本轮跟进已停止。下次更新实际进展后再跟进。'
+          : '本轮跟进已停止。目标及已有成果保留，下次按计划继续。';
         break;
       }
       case 'pause':
@@ -375,9 +386,12 @@ export class CompanionGoals {
           if (!this.save(owner, row, saved)) throw conflict();
           return goal;
         }
-        if (saved.hold === 'restored' || saved.hold === 'blocked' || saved.hold === 'deadline') saved.replan = true;
+        if (goal.followup !== 'progress' && (saved.hold === 'restored' || saved.hold === 'blocked' || saved.hold === 'deadline'))
+          saved.replan = true;
         goal.state = 'active';
-        goal.lastNote = '已恢复跟进，会合并还值得补做的回顾。';
+        goal.lastNote = goal.followup === 'once' ? '已确认跟进一次。'
+          : goal.followup === 'progress' ? '已恢复跟进，仅在你更新实际进展时处理。'
+          : '已恢复跟进，会合并还值得补做的回顾。';
         delete saved.hold;
         delete saved.notice;
         break;
@@ -387,11 +401,16 @@ export class CompanionGoals {
         goal.lastNote = '已取消整个目标，后续跟进已停止。';
         delete saved.notice;
         break;
-      case 'progress':
-        userProgress(goal, requiredText(cmd.progress, 4000, '请输入 1 至 4000 字的实际进展。'), at, stage);
+      case 'progress': {
+        const message = requiredText(cmd.progress, 4000, '请输入 1 至 4000 字的实际进展。');
+        const last = goal.progressLog?.at(-1);
+        if (last?.text === message && last.stageId === stage?.id)
+          throw Error('这条进展已记录，请填写新的实际进展。');
+        userProgress(goal, message, at, stage);
         goal.lastNote = stage ? `已记录「${stage.title}」的实际进展。` : '已记录你确认的实际进展。';
         saved.replan = true;
         break;
+      }
       case 'complete':
         if (stage?.done) return goal;
         userProgress(goal, cmd.progress === undefined
@@ -413,17 +432,21 @@ export class CompanionGoals {
         const title = cmd.title === undefined ? goal.title : requiredText(cmd.title, 160, '请输入 1 至 160 字的最终目标。');
         const nextDeadline = cmd.deadline === undefined ? goal.deadline : deadline(cmd.deadline);
         const cadenceDays = cmd.cadenceDays === undefined ? goal.cadenceDays : cadence(cmd.cadenceDays);
-        if (title === goal.title && nextDeadline === goal.deadline && cadenceDays === goal.cadenceDays) return goal;
-        if (cadenceDays !== goal.cadenceDays || (saved.hold === 'deadline' && nextDeadline !== goal.deadline)) goal.due = at;
+        const mode = followup(cmd.followup === undefined ? goal.followup : cmd.followup);
+        const switched = mode !== followup(goal.followup);
+        if (!switched && title === goal.title && nextDeadline === goal.deadline && cadenceDays === goal.cadenceDays) return goal;
+        if (switched || cadenceDays !== goal.cadenceDays || (saved.hold === 'deadline' && nextDeadline !== goal.deadline)) goal.due = at;
         goal.title = title;
         goal.deadline = nextDeadline;
         goal.cadenceDays = cadenceDays;
+        goal.followup = mode;
         goal.lastNote = '已更新你确认的目标安排。下次跟进会复核阶段计划。';
         if (saved.hold === 'deadline' && !overdue(goal, at)) {
           delete saved.notice;
           delete saved.hold;
         }
-        saved.replan = true;
+        if (mode !== 'progress') saved.replan = true;
+        else if (switched) delete saved.replan;
         break;
       }
       default:
@@ -505,6 +528,11 @@ export class CompanionGoals {
     }
     if (adjustment) notes.push(adjustment);
     if (notes.length === 0) notes.push(text(work?.reason, 400) ?? '本次助理成果已保存。');
+    if (goal.followup === 'once') {
+      // Completing one review never asserts that the user reached their goal.
+      goal.state = 'paused';
+      notes.push('单次跟进已结束，后续跟进已暂停。');
+    }
     goal.lastNote = notes.join(' ');
     goal.next = review.next ?? (adjustment ? stageNext(goal) : goal.next);
     delete saved.lease;
@@ -604,6 +632,7 @@ export class CompanionGoals {
       title: requiredText(snapshot.title, 160, '备份目标缺少名称。'),
       deadline: deadline(snapshot.deadline),
       cadenceDays: cadence(snapshot.cadenceDays),
+      followup: followup(snapshot.followup),
       state: snapshot.state,
       stages: snapshot.stages,
       progress: snapshot.progress,
