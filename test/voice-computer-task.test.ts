@@ -23,7 +23,10 @@ import { PersonalVoiceService } from '../src/pi/personal-voice-service';
 type Request = {
   model: string;
   tools?: { function: { name: string } }[];
-  messages: { role: string; content: string; tool_call_id?: string }[];
+  messages: (
+    { role: 'user'; content: string | { text: string }[] } |
+    { role: 'system' | 'assistant' | 'tool'; content: string }
+  )[];
 };
 type Call = { name: string; args: object };
 const app = { name: '计算器', bundleId: 'com.apple.calculator', pid: 911, running: true };
@@ -48,7 +51,11 @@ function syntheticDesktop() {
   const keys = Array.from('0123456789×÷=', (label, i) => ({
     label, id: 'key-' + i, x: 20 + i * 12, y: 35, canPress: true,
   }));
-  const state = { display: '0', active: false, posts: '', reads: [] as string[] };
+  const state = {
+    display: '0', active: false, posts: '', reads: [] as string[],
+    scene: 'ordinary' as 'ordinary' | 'sensitive' | 'protected', policyAtInput: [] as unknown[],
+    readback: 'same' as 'same' | 'other-window' | 'unchanged',
+  };
   let left = 0, operator = '', replace = false;
   function press(key: string) {
     const n = Number(state.display);
@@ -106,10 +113,12 @@ function syntheticDesktop() {
       case 'inspect': {
         assert.equal(args.singleWindow, true);
         assert.equal(args.window, target.window);
-        state.reads.push(state.display);
-        return { ...target, bundleId: app.bundleId, title, app: app.name, foregroundIdentity: true,
+        const value = state.posts && state.readback === 'unchanged' ? '0' : state.display;
+        const window = state.posts && state.readback === 'other-window' ? 'different-window' : target.window;
+        state.reads.push(value);
+        return { ...target, window, bundleId: app.bundleId, title, app: app.name, foregroundIdentity: true,
           frontmost: state.active, bounds: { width: 230, height: 240 },
-          elements: [...keys, { id: 'result', label: '显示', role: 'AXStaticText', value: state.display }] };
+          elements: [...keys, { id: 'result', label: '显示', role: 'AXStaticText', value }] };
       }
       case 'watchInput':
         ready?.();
@@ -126,6 +135,9 @@ function syntheticDesktop() {
         assert.equal(state.active, true);
         const key = keys.find(k => k.id === args.control && k.x === args.x && k.y === args.y);
         assert.ok(key);
+        state.policyAtInput.push(args.allowSensitive);
+        if (state.scene === 'protected' || (state.scene === 'sensitive' && args.allowSensitive !== true))
+          return { freefallPrivacy: 'protected', notPosted: true };
         press(key.label);
         return { ok: true, dryRun: false, freefall: freefallRevision, route: 'freefall', events: 3 };
       }
@@ -202,6 +214,7 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
   let emit!: (e: ContinuousAudioEvent) => void;
   const voice = new PersonalVoiceService({
     allowed: id => id === ownerId, startAllowed: () => true,
+    allowSensitive: id => mac.policy(id).allowSensitive === true,
     endVoiceDesktop: (id, turns) => manager.endVoiceDesktop(id, turns),
     takeOver: (id, text) => mac.takeOverFreefall(id, text),
     device: callback => {
@@ -222,6 +235,10 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
       return row ? { ...m, personalTurn: { kind: 'user' as const, requestId: String(row.request_id) } } : m;
     }),
   }, 10);
+  mac.setFreefallPrivacyHandler(id => {
+    companion.suspendSensing();
+    return voice.privateStep(id);
+  });
   t.after(async () => {
     voice.close();
     await companion.close();
@@ -235,8 +252,14 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     command: { op: 'model', identity: modelIdentity(host, profile.id), allow: ['chat', 'apps', 'context'] } });
   await mac.settings({ ownerId, action: 'save', patch: { control: 'interact', foreground: true } });
   await voice.command({ ownerId, token: randomUUID(), op: 'start' });
+  async function switches(screenPerception: boolean, allowSensitive: boolean) {
+    await mac.settings({ ownerId, action: 'save', patch: { screenPerception, allowSensitive } });
+    const policy = mac.policy(ownerId);
+    assert.equal(!!policy.screenPerception, screenPerception);
+    assert.equal(!!policy.allowSensitive, allowSensitive);
+  }
   async function until(condition: () => boolean) {
-    const end = Date.now() + 15000;
+    const end = Date.now() + 30000;
     for (;;) {
       if (error) throw error;
       if (owner.status === 'failed' || Date.now() > end)
@@ -287,6 +310,15 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     assert.deepEqual(computer.state.reads, []);
     await mac.settings({ ownerId, action, token: activity.token, ...(allowSimilar && { allowSimilar }) });
   }
+  async function stopPrivate() {
+    await until(() => mac.freefall.activity(ownerId)?.phase === 'private' || owner.status === 'idle');
+    const activity = mac.freefall.activity(ownerId);
+    assert.equal(activity?.phase, 'private', JSON.stringify(trace));
+    assert.equal(activity.muted, true);
+    await mac.settings({ ownerId, action: 'freefallStop', token: activity.token });
+    await until(() => owner.status === 'idle');
+    assert.equal(replies.length, 0);
+  }
   async function finish() {
     await until(() => {
       const activity = mac.freefall.view(ownerId);
@@ -295,12 +327,13 @@ async function fixture(t: TestContext, decide: (request: Request) => Call | stri
     });
     voice.changed(ownerId);
     await until(() => replies.length === requests.length);
+    assert.ok(host.waitWorker(ownerId));
     const messages = host.view(ownerId).messages;
     assert.equal(messages.filter(m => m.role === 'user').length, requests.length);
     assert.equal(messages.at(-1)?.text, replies.at(-1));
     return replies.at(-1)!;
   }
-  return { ...computer, say, confirm, approveNote, finish, trace, requests, grant: () => mac.freefall.session(ownerId) };
+  return { ...computer, say, confirm, approveNote, finish, stopPrivate, switches, trace, requests, grant: () => mac.freefall.session(ownerId) };
 }
 
 function clickModel({ messages }: Request): Call | string {
@@ -310,7 +343,15 @@ function clickModel({ messages }: Request): Call | string {
     return inspect;
   }
   assert.equal(last.role, 'tool');
-  if (/停止|拒绝|取消|过期/u.test(last.content)) return '未操作。';
+  if (!last.content.startsWith('{')) {
+    const delivered = messages.some(m => m.role === 'tool' && m.content.includes('"route":"freefall"'));
+    if (delivered) {
+      assert.match(last.content, /变化|核对|不符|停止/u);
+      return '尚未核实。';
+    }
+    assert.match(last.content, /停止|拒绝|取消|过期/u);
+    return '未操作。';
+  }
   const { macAction, result } = JSON.parse(last.content);
   if (macAction === 'mac_input') return { name: 'mac_inspect', args: {} };
   assert.equal(macAction, 'mac_inspect');
@@ -352,7 +393,7 @@ function budgetModel({ messages }: Request): Call | string {
   const last = messages.at(-1)!;
   if (last.role === 'user') {
     const facts = messages.at(-2)!.content;
-    const prompt = typeof facts === 'string' ? facts : (facts as { text: string }[]).map(item => item.text).join('\n');
+    const prompt = typeof facts === 'string' ? facts : facts.map(item => item.text).join('\n');
     assert.match(prompt, /mac_calculate/);
     const context = prompt.split('不授权操作。').at(-1)!;
     const record = context.startsWith('{') ? JSON.parse(context) : undefined;
@@ -437,4 +478,49 @@ test('Voice across apps: disambiguate, append once, recover missing readback wit
   assert.equal(notebook.writes, 1);
   assert.equal(notebook.pages[0].body, original + '\n' + text);
   assert.equal(notebook.pages[1].body, '另一条同名记录');
+});
+
+for (const fault of ['unchanged', 'other-window'] as const)
+  test('No verified result or second click after ' + fault + ' readback (synthetic)', async t => {
+    const f = await fixture(t, clickModel);
+    f.state.readback = fault;
+    await f.say('在计算器点击数字 3');
+    await f.confirm('freefallAllow');
+    assert.equal(await f.finish(), '尚未核实。');
+    assert.equal(f.state.posts, '3');
+    assert.equal(f.state.reads.length, 3);
+  });
+
+// A classified scene is encountered only at delivery. The synthetic native
+// adapter refuses unless the Host forwards the current policy in the call.
+for (const screen of [false, true]) for (const sensitive of [false, true])
+  test('Voice task meets a sensitive scene, screen=' + screen + ', sensitive=' + sensitive + ' (synthetic)', async t => {
+    const f = await fixture(t, clickModel);
+    f.state.scene = 'sensitive';
+    await f.switches(screen, sensitive);
+    await f.say('在计算器点击数字 3');
+    await f.confirm('freefallAllow', true);
+    if (sensitive) {
+      assert.equal(await f.finish(), '已核对显示值 3。');
+      assert.equal(f.state.posts, '3');
+      assert.ok(f.grant());
+    } else {
+      await f.stopPrivate();
+      assert.equal(f.state.posts, '');
+      assert.equal(f.grant(), undefined);
+    }
+    assert.deepEqual(f.state.policyAtInput, [sensitive]);
+    assert.equal(f.events.includes('screenshot'), false);
+  });
+
+test('OS-protected target still stops with both preferences granted (synthetic)', async t => {
+  const f = await fixture(t, clickModel);
+  f.state.scene = 'protected';
+  await f.switches(true, true);
+  await f.say('在计算器点击数字 3');
+  await f.confirm('freefallAllow', true);
+  await f.stopPrivate();
+  assert.deepEqual(f.state.policyAtInput, [true]);
+  assert.equal(f.state.posts, '');
+  assert.equal(f.grant(), undefined);
 });
