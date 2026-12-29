@@ -820,7 +820,12 @@ export class PiEngine {
       (this.advisor && !this.advisor.enabled)
     )
       session.setActiveToolsByName(this.activeTools());
-    session.subscribe((event) => this.onEvent(event));
+    // Input attribution belongs to the specific Pi session producing this event.
+    // Standalone tool events have neither a user queue nor a session dependency.
+    session.subscribe((event) => {
+      this.inputSources.observe(event, session.agent);
+      this.onEvent(event);
+    });
     // Agent listeners are awaited in registration order. The SDK registers its persistence
     // listener before this one, so a failed append cannot acknowledge a queued user input.
     session.agent.subscribe((event) => {
@@ -1038,7 +1043,6 @@ export class PiEngine {
   }
 
   private onEvent(event: AgentSessionEvent) {
-    this.inputSources.observe(event, this.session.agent);
     this.usage?.observe(event);
     if (this.delegatedBatch && this.sandboxEnabled) {
       if (event.type === 'tool_execution_start' && !event.parentToolCallId && event.toolName === 'codemode')
