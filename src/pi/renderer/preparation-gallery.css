@@ -115,6 +115,14 @@
   line-height: 1.7;
   font-size: 14px;
 }
+.gallery-undo {
+  position: sticky;
+  z-index: 1;
+  top: 8px;
+  border: 1px solid var(--companion-edge);
+  box-shadow: var(--pa-shadow);
+}
+.gallery-undo > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gallery-reader {
   width: clamp(375px, 39%, 505px);
   min-height: 0;
