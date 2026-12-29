@@ -110,7 +110,7 @@ try {
   );
   await key('Meta+Alt+KeyC');
   console.log('events', await page.evaluate(() => window.logs));
-  await eventually(() => page.evaluate((id) => window.testCopy === id, id), '复制会话 ID');
+  await eventually(() => page.evaluate((id) => window.testCopy === 'friend://conversation/' + id, id), '复制会话链接');
   await key('Meta+Shift+KeyC');
   const dir = (await state()).sessions.find((s) => s.id === id).workspace;
   await eventually(() => page.evaluate((dir) => window.testCopy === dir, dir), '复制工作目录');
@@ -118,7 +118,7 @@ try {
   await eventually(async () => (await state()).sessions.find((s) => s.id === id).archived, '归档');
   await key('Meta+Shift+KeyA');
   await eventually(async () => (await state()).sessions.find((s) => s.id === id).archived === false, '恢复');
-  proof.steps.push('置顶、改名、复制 ID 与目录、归档及恢复');
+  proof.steps.push('置顶、改名、复制链接与目录、归档及恢复');
   assert.deepEqual(server.requests, []);
   assert.deepEqual(proof.errors, []);
   proof.passed = true;

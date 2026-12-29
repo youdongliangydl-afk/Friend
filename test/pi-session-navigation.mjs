@@ -115,8 +115,8 @@ try {
   await menu();
   await actionButton('复制').click();
   await shot('02-copy-submenu');
-  await actionButton('复制会话 ID').click();
-  await eventually(async () => (await page.evaluate(() => window.sessionCopy)) === first.id, 'wrong id');
+  await actionButton('复制会话链接').click();
+  await eventually(async () => (await page.evaluate(() => window.sessionCopy)) === 'friend://conversation/' + first.id, 'wrong id');
   await menu();
   const copyTrigger = actionButton('复制');
   await copyTrigger.focus();
@@ -157,9 +157,9 @@ try {
   const rowPopover = page.locator('.pi-row-popover');
   await rowPopover.waitFor();
   await rowPopover.getByRole('button', { name: '复制', exact: true }).click();
-  await rowPopover.getByRole('button', { name: '复制会话 ID', exact: true }).click();
+  await rowPopover.getByRole('button', { name: '复制会话链接', exact: true }).click();
   await eventually(
-    async () => (await page.evaluate(() => window.sessionCopy)) === first.id,
+    async () => (await page.evaluate(() => window.sessionCopy)) === 'friend://conversation/' + first.id,
     'sidebar copy took the current session instead of the right-clicked one',
   );
   assert.equal(await composer().inputValue(), '');

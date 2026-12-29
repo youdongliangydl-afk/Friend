@@ -205,7 +205,8 @@ export function restoreDraft(
     appendAt: draft.length - item.text.length,
     attachments,
     replyTo: recovered.replyTo ?? existing?.replyTo,
-    missing: (previous?.missing ?? 0) + (existing?.missing ?? 0) + recovered.missing,
+    // Only the user's request survives. Original conversation text was transient.
+    missing: (previous?.missing ?? 0) + (existing?.missing ?? 0) + recovered.missing + (item.conversationReference ? 1 : 0),
   };
   const revision = input.draftRevision + 1;
   const next = { ...s, draft, draftRestore, draftRevision: revision, draftEditId: undefined };

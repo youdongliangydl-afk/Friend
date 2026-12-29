@@ -26,6 +26,8 @@ import type { Mode, Permission, Session, Settings, View } from '../shared';
 import { attachmentProject, mergeDraftPaths, mentionOptions, type MentionOption } from './mention-options';
 import { MentionPicker } from './MentionPicker';
 import { conversationChoices } from './conversation-excerpt';
+import { conversationSubmission } from './conversation-draft';
+import { useConversationReferences } from './ConversationReferences';
 import { ConversationExcerpt } from './ConversationExcerpt';
 import type { MatterGroup } from './assistant-desk';
 import { type Act, isBusy, isManagedSession, nameOf, PendingRequests, SessionStatus } from './Conversation';
@@ -114,6 +116,7 @@ type Props = {
   onCommand?: (name: DesktopCommand) => void;
   recentProjects?: string[];
   conversations?: Session[];
+  onOpenConversation?: (id: string) => void;
   onSelectSession?: (id:string)=>void;
   onNewProject?: (workspace?: string) => void;
   tracking?: { label: string; attention: boolean; open: () => void };
@@ -147,7 +150,8 @@ type Props = {
   onConfirmMissing?: () => void;
   onResolveRestored?: (original: string, replacement?: string) => void;
   focusVersion: number;
-  onSend: (text: string, mode: Mode, attachments: string[], waitSummary?: true) => Promise<void>;
+  onSend: (text: string, mode: Mode, attachments: string[], waitSummary?: true,
+    refs?: import('../conversation-reference').ConversationRef[]) => Promise<void>;
 };
 export function Composer({
   personalOperation,
@@ -174,6 +178,7 @@ export function Composer({
   onCommand,
   recentProjects,
   conversations,
+  onOpenConversation,
   onSelectSession,
   onNewProject,
   tracking,
@@ -339,7 +344,7 @@ export function Composer({
   const canManageQueueItem = (item: QueueItem) =>
     queueManageable &&
     item.status === 'queued' &&
-    !item.resumedQuestion &&
+    !item.resumedQuestion && !item.conversationReference &&
     item.id !== view.submission?.id &&
     item.text.trim().length > 0 &&
     item.attachments.length === 0 &&
@@ -433,6 +438,11 @@ export function Composer({
     session.kind !== 'assistant' &&
     workMode !== 'plan' &&
     (view.tools.includes('spawn_agent') || (!view.tools.length && !session.parentId));
+  const references = useConversationReferences({
+    id: session.id, draft, input: textarea, personal: !!personalMain, open: onOpenConversation, fail: setError,
+    query: mention?.filesOnly || mention?.search.includes('/') ? undefined : mention?.search,
+    edit: value => { setDraft(value); setMention(undefined); setSlashOpen(false); setPicker(undefined); },
+  });
   const mentionOpen = mention !== undefined;
   const mattersOnly = personalMain && !mention?.filesOnly;
   const mentionId = 'pi-mention-' + (side ? 'side-' : '') + session.id;
@@ -442,10 +452,11 @@ export function Composer({
       : undefined
     : undefined;
   const mentionPaths = mention && listing && listing.dir === mentionDir ? listing.paths : [];
-  const mentionLoading = !mattersOnly && !!mention && (!listing || listing.dir !== mentionDir || listing.loading);
+  const mentionLoading = !!mention && (references.loading ||
+    (!mattersOnly && (!listing || listing.dir !== mentionDir || listing.loading)));
   const mentionOptionsList = useMemo(() => {
     if (!mention) return [];
-    if (mattersOnly) return personalMentions(availableGroups, mention.search);
+    if (mattersOnly) return [...personalMentions(availableGroups, mention.search), ...references.options];
     const list = mentionOptions({
       query: mention.search,
       paths: mentionPaths,
@@ -458,6 +469,7 @@ export function Composer({
       filesOnly: mention.filesOnly,
     });
     if (!conversations || mention.filesOnly || mention.search.includes('/')) return list;
+    list.unshift(...references.options);
     const extra: MentionOption[] = conversationChoices(session, conversations, mention.search).map(
       (source): MentionOption => ({
         key: 'conversation:' + source.id,
@@ -465,7 +477,7 @@ export function Composer({
         label: source.title,
         value: source.id,
         group: '对话',
-        detail: new Date(source.updated).toLocaleString('zh-CN', {
+        detail: '仅摘录 · ' + new Date(source.updated).toLocaleString('zh-CN', {
           month: 'numeric',
           day: 'numeric',
           hour: '2-digit',
@@ -478,7 +490,7 @@ export function Composer({
     // Keep the local-file action last, after the referenceable conversations.
     const local = list.findIndex((option) => option.kind === 'local');
     return local < 0 ? [...list, ...extra] : [...list.slice(0, local), ...extra, ...list.slice(local)];
-  }, [mention, mattersOnly, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, availableGroups, conversations]);
+  }, [mention, mattersOnly, mentionPaths, settings, skills, session, canDelegate, activeModel?.id, groups, availableGroups, conversations, references.options]);
   const mentionActive = mentionOptionsList.length ? mentionIndex % mentionOptionsList.length : 0;
   // Assistant references are listed before files and stay stable while files load.
   const assistantMentionReady =
@@ -490,7 +502,7 @@ export function Composer({
   const currentProfile = session.profileId
     ? settings.profiles.find((p) => p.id === session.profileId)
     : activeModel;
-  const waitScope = workRoot && !side && !taskReference && !messageQuote && !attachments.length &&
+  const waitScope = workRoot && !side && !references.count && !taskReference && !messageQuote && !attachments.length &&
     !restoredAttachments.length && !draftNotice?.restoring && !draftNotice?.missing &&
     currentProfile && !currentProfile.locked && !currentProfile.unlocking
     ? waitSummaryScope(view, currentProfile.id)
@@ -1044,6 +1056,12 @@ export function Composer({
     };
     setPicker(undefined);
     setSlashOpen(false);
+    if (option.kind === 'wholeConversation') {
+      setMention(undefined);
+      setMentionIndex(0);
+      references.insert(option.value, start, end, 'mention');
+      return;
+    }
     if (option.kind === 'conversation') {
       setMention(undefined);
       setMentionIndex(0);
@@ -1171,9 +1189,9 @@ export function Composer({
     setSlashOpen(false);
     const mode = workQuestions.following ? 'followUp' : alternate ? (settings.defaultMode === 'steer' ? 'followUp' : 'steer') : settings.defaultMode;
     try {
-      const message = rawDraft.trim();
+      const {text: message, conversationRefs} = conversationSubmission(session.id, rawDraft.trim());
       const labelNeeded = message && voiceDrafts.current.has(session.id) && !message.includes('【语音转写】');
-      await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments, waitSelected ? true : undefined);
+      await onSend(labelNeeded ? '【语音转写】' + message : message, mode, attachments, waitSelected ? true : undefined, conversationRefs);
       editor.collapse();
       if (workQuestions.following) workQuestions.switchTo(false);
       if (waitSelected) setWaitGrant((current) => current === waitGrant ? undefined : current);
@@ -1190,6 +1208,7 @@ export function Composer({
   }
   function keydown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+    if (references.count && references.erase(event.key)) { event.preventDefault(); return; }
     const action = inputAction(keys, event.nativeEvent);
     if (action === 'newline') {
       // Keep the native editing and undo path for ordinary Enter/Shift+Enter.
@@ -1763,7 +1782,7 @@ export function Composer({
                       disabled={!!draftNotice?.restoring || !!pendingOp || !!queueEditing || submitting ||
                         (busy && !take) || !!session.quota}
                       onClick={() => {
-                        if (taskReference || messageQuote) {
+                        if (taskReference || messageQuote || references.count) {
                           setError('当前草稿已有引用，请先手动移除引用，再取回这条消息。');
                           return;
                         }
@@ -1850,6 +1869,7 @@ export function Composer({
             {!busy && <span aria-hidden="true">×</span>}
           </button>
         )}
+        {!review && references.summary}
         {!review && <CardDraftTray links={links} error={setError} disabled={submitting || !!draftNotice?.restoring} />}
         {workCall && <WorkDeliveryWarnings model={workCall} pending={()=> {
           if(!queued.length) return false;
@@ -2087,6 +2107,7 @@ export function Composer({
                 return;
               }
               const text = event.clipboardData.getData('text/plain');
+              if (references.paste(text)) { event.preventDefault(); return; }
               const decision = longPasteDecision(text);
               if (decision === 'inline') return;
               event.preventDefault();
@@ -2153,6 +2174,7 @@ export function Composer({
               composing.current = false;
             }}
           />
+          {references.inline}
           {suggestion.sentence && (
             <NextSentence text={suggestion.sentence} choose={fillSuggestion} dismiss={suggestion.dismiss} />
           )}

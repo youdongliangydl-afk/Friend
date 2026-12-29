@@ -74,3 +74,24 @@ test('换项目、换模型或来源修改后不沿用旧版本', () => {
   assert.deepEqual(refs.list(target.id), []);
   assert.deepEqual(reads, []);
 });
+
+test('行内引用按草稿顺序绑定，同名分开，只有链接、手输标签、切换与删除后不触发读取', async () => {
+  const { insertConversation, conversationSubmission, conversationTags, retainConversationTags } =
+    await import('../src/pi/renderer/conversation-draft');
+  const { refs, target } = fixture();
+  const [a,b] = refs.list(target.id);
+  const first = insertConversation(target.id, '@', 0, 1, { source: a, origin:'mention' });
+  assert.throws(() => conversationSubmission(target.id, first.value), /请再写下/);
+  assert.throws(() => conversationSubmission('other', first.value + '总结'), /无权访问/);
+  assert.throws(() => insertConversation(target.id, first.value, 0, 0, { source:a, origin:'link' }), /已在草稿/);
+  const {value} = insertConversation(target.id, first.value, 0, 0, { source:b, origin:'link' });
+  const rows = conversationTags(target.id, value);
+  assert.notEqual(rows[0].tag, rows[1].tag);
+  assert.equal(rows[0].selected?.origin, 'link');
+  const submission = conversationSubmission(target.id, value + '比较');
+  assert.equal(submission.text, '〔会话1〕 〔会话2〕 比较');
+  assert.deepEqual(submission.conversationRefs?.map(ref => ref.id), [b.id, a.id]);
+  assert.doesNotMatch(JSON.stringify(submission), /复盘/);
+  retainConversationTags(target.id, '');
+  assert.throws(() => conversationSubmission(target.id, value + '比较'), /无权访问/);
+});

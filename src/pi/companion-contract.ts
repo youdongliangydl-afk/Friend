@@ -61,7 +61,7 @@ export type CompanionAlert = {conflict?:ScheduleConflict;category?:'adoption'|'r
 export type ContextSnippet = {bundle:string; name:string; title?:string; text?:string; image?:string; at:number};
 export type MaterialPreview = {
   token:string; expires:number; model:string;
-  items:{id:string; kind:SourceKind; title:string; summary:string; canExcerpt?:true}[];
+  items:{id:string; kind:SourceKind; title:string; summary:string; canExcerpt?:true; workExcerpt?:true}[];
 };
 export type MaterialSelection = {
   owner:string; revision:number; token:string; labels:string[]; expires:number; model:string;

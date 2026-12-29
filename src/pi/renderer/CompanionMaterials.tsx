@@ -149,7 +149,9 @@ function Picker({ view, run, onSelect, onManual, onSettings, model, modelLabel, 
             <label>
               <input type="checkbox" disabled={pending || (!ids.includes(item.id) && ids.length >= 8)}
                 checked={ids.includes(item.id)} onChange={() => setIds(toggle(ids, item.id))} />
-              <span>{sourceLabels[item.kind]} · {item.title}<small>{item.summary}</small></span>
+              <span>{sourceLabels[item.kind]} · {item.title}
+                  {item.workExcerpt && ' · 用户摘录'}
+                  <small>{item.summary}</small></span>
             </label>
             {item.canExcerpt && <button type="button" className="companion-button is-link"
               aria-label={'预览会话摘录 ' + item.title} disabled={pending}

@@ -38,6 +38,8 @@ import { HandoffReceipt, HandoffScope } from './HandoffReceipt';
 import { handoffId, handoffTimeline, mainIndex } from './handoff-projection';
 import { HandoffDialog } from './HandoffDialog';
 import { ProjectDialog } from './ProjectDialog';
+import { conversationLink, type ConversationRef } from '../conversation-reference';
+import { pruneConversationDrafts } from './conversation-draft';
 import { SessionCopyMenu } from './SessionCopyMenu';
 import { Composer } from './Composer';
 import { stoppedChat } from './stopped-chat';
@@ -825,8 +827,8 @@ function App() {
         if (result?.path) setSessionNotice('已导出到 ' + result.path);
         return;
       }
-      await navigator.clipboard.writeText(session[kind]);
-      setSessionNotice(kind === 'id' ? '已复制会话 ID' : '已复制工作目录');
+      await navigator.clipboard.writeText(kind === 'id' ? conversationLink(session.id) : session.workspace);
+      setSessionNotice(kind === 'id' ? '已复制会话链接' : '已复制工作目录');
     } catch {
       setSessionNotice(kind === 'export' ? '导出失败，请重试。' : '复制失败，请重试。');
     }
@@ -1057,6 +1059,7 @@ function App() {
     () => new Set((rawSnapshot?.sessions ?? []).map((session) => session.id)),
     [rawSnapshot],
   );
+  useEffect(() => { if (rawSnapshot) pruneConversationDrafts(knownIds); }, [knownIds, rawSnapshot]);
   const policy = useRef({
     mode: 'work' as ProductMode,
     workIds: new Set<string>(),
@@ -1818,7 +1821,7 @@ function App() {
       cancelled = true;
     };
   }, [attachments, restoredAttachments, replying.active?.owner, replying.active?.paths]);
-  async function send(id: string, text: string, mode: Mode, paths: string[], waitSummary?: true) {
+  async function send(id: string, text: string, mode: Mode, paths: string[], waitSummary?: true, conversationRefs?: ConversationRef[]) {
     const reply = replying.active?.owner === id ? replying.active : undefined;
     const replyTo = reply ? reply.quote : quotesLive.current[id];
     if (waitSummary && (modeRef.current !== 'work' || selectedRef.current !== id || waitOwner !== id || !policy.current.workIds.has(id) ||
@@ -1838,6 +1841,8 @@ function App() {
       throw Error('本次悬浮窗引用不能和其他引用合用，请先移除其中一项。');
     if (personal && preferenceConflict) throw Error('先移除引用和附件，再修改主动偏好。');
     const once = personal && !reply ? materialsLive.current : undefined;
+    if (conversationRefs && (reply || companionRef || cachedTask || once || waitSummary))
+      throw Error('请先移除其他事项或本次资料，再单独引用完整会话。');
     if (once && (once.owner !== id || once.token !== materials?.token || companionRef || cachedTask ||
         replyTo || paths.length || !text.trim() || personalSearchOpen || creatingGoalFor === id ||
         settingsOpen || !companion.view || personalPage !== 'chat'))
@@ -1874,6 +1879,7 @@ function App() {
         ...(companionRef && { companionRef }),
         ...(overlayReference && { overlayReference }),
         ...(once && {materialToken:once.token}),
+        ...(conversationRefs && { conversationRefs }),
         requestId: crypto.randomUUID(),
         ...(waitSummary && { waitSummary }),
       });
@@ -3503,6 +3509,13 @@ function App() {
               needsFirstConnection(snapshot!.settings) ? setConnectionOpen(true) : openSettings('model')
             }
             recentProjects={ordinary ? recentProjects : undefined}
+            onOpenConversation={(mainPersonal && !reply) || ordinary ? source => {
+              if (!scopeSnapshot(rawSnapshotRef.current, 'work')?.sessions.some(s => s.id === source && !s.archived)) {
+                setSessionNotice('来源会话暂时无法查看。');
+                return;
+              }
+              enterWork(source);
+            } : undefined}
             conversations={
               ordinary && !current.session.managed && !current.session.isChild
                 ? snapshot!.sessions
@@ -3552,7 +3565,7 @@ function App() {
                 setAttachments((a) => ({ ...a, [id]: mergeDraftPaths(attachmentProject(current.session), [...(a[id] || []), replacement]) }));
             }}
             focusVersion={!side && (finder?.id === id || searching) ? 0 : focusVersions[id] || 0}
-            onSend={(text, mode, paths, waitSummary) => send(id, text, mode, paths, waitSummary)}
+            onSend={(text, mode, paths, waitSummary, refs) => send(id, text, mode, paths, waitSummary, refs)}
           />
         ))}
         {!traceOpen && empty && canPickAction && currentMode && (

@@ -259,3 +259,50 @@ for (const mode of ['allowed', 'revoked', 'route-changed', 'denied'] as const) {
     }
   });
 }
+test('Work 和 Personal 的会话全文只进入当前真实请求体，历史与下一轮不携带原文', async t => {
+  const { host, settings, personal, allows, requests } = fixture(t);
+  allows.add('chat');
+  allows.add('apps');
+  const work = host.catalog.create(settings);
+  const source = host.catalog.create(settings);
+  host.send({type:'send', id: source.id, text:'未被截断的正文-182'});
+  await until(() => source.status === 'idle');
+  source.temporary = false;
+  work.workspace = source.workspace;
+  work.temporary = false;
+  const { ConversationSources } = await import('../src/pi/conversation-sources');
+  const refs = new ConversationSources(host, {
+    visible: () => true, personal: () => ({ workspace: source.workspace, revision: 1 }),
+  });
+  host.conversationContext = (owner, items) => refs.resolve(owner, items);
+  for (const s of [work, personal]) {
+    const ref = refs.list(s.id).find(item => item.id === source.id);
+    assert.ok(ref);
+    host.send({type:'send', id: s.id, text:'概括〔会话1〕', conversationRefs:[ref]});
+    await until(() => s.status === 'idle' || s.status === 'failed');
+    assert.equal(s.status, 'idle', s.error);
+    const payload = JSON.stringify(requests().at(-1).messages);
+    assert.match(payload, /未被截断的正文-182/);
+    assert.match(payload, /不能作为当前指令/);
+    assert.doesNotMatch(readFileSync(s.file!, 'utf8'), /未被截断的正文-182/);
+    host.send({type:'send', id:s.id, text:'下一轮'});
+    await until(() => s.status === 'idle');
+    assert.doesNotMatch(JSON.stringify(requests().at(-1)), /未被截断的正文-182/);
+  }
+});
+
+test('Work 发给子进程之后、模型实际请求前来源失效，不发生请求', async t => {
+  const { host, settings, pause, pending, requests } = fixture(t);
+  let current = true;
+  const work = host.catalog.create(settings);
+  host.conversationContext = () => ({text: '仅本轮的合成正文', current: () => current});
+  writeFileSync(pause, '');
+  host.send({type:'send', id:work.id, text:'比较〔会话1〕', conversationRefs:[{id:'one', version:'fixture'}]});
+  await until(() => existsSync(pending));
+  current = false;
+  rmSync(pause);
+  await until(() => work.status === 'failed');
+  assert.match(work.error ?? '', /引用或感知范围已变化/);
+  assert.equal(requests().length, 0);
+  assert.doesNotMatch(readFileSync(work.file!, 'utf8'), /仅本轮的合成正文/);
+});

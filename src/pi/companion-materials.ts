@@ -71,8 +71,8 @@ export class CompanionMaterials {
   }
 
   private display({ token, expires, model, items }: Preview): MaterialPreview {
-    return { token, expires, model, items: items.map(({ id, kind, title, summary, excerpt }) => ({
-      id, kind, title, summary, ...(excerpt && { canExcerpt: true as const }),
+    return { token, expires, model, items: items.map(({ id, kind, title, summary, excerpt, workExcerpt }) => ({
+      id, kind, title, summary, ...(excerpt && { canExcerpt: true as const }), ...(workExcerpt && { workExcerpt }),
     })) };
   }
 
@@ -85,7 +85,7 @@ export class CompanionMaterials {
     const summary = read();
     if (!preview.current() || !current()) throw outdated();
     // Old selections, including a checked metadata row, must never authorize new content.
-    const expanded = { ...item, id: randomUUID(), summary, current, excerpt: undefined };
+    const expanded = { ...item, id: randomUUID(), summary, current, excerpt: undefined, workExcerpt:true as const };
     this.preview = { ...preview, token: randomUUID(), items: preview.items.map(row => row === item ? expanded : row) };
     return this.display(this.preview);
   }
@@ -106,7 +106,8 @@ export class CompanionMaterials {
     if (expires <= Date.now()) throw outdated();
     const selection = {
       owner, revision, model, expires, token: randomUUID(),
-      labels: picks.map(item => item.kind === 'calendar' ? item.summary : item.title),
+      labels: picks.map(item => item.kind === 'calendar' ? item.summary :
+        item.workExcerpt ? item.title + ' · 用户摘录' : item.title),
     };
     // Only the exact displayed text of the selected rows may reach the model.
     this.selected = {
