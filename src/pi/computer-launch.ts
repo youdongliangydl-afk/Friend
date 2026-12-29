@@ -98,7 +98,7 @@ export async function launchComputer(
               return;
             }
             authorized = claimed = true;
-            if (['foregroundInput', 'startForeground', 'setText', 'press', 'focus'].includes(String(request.action)))
+            if (['foregroundInput', 'startForeground', 'noteAppend', 'setText', 'press', 'focus'].includes(String(request.action)))
               inputPeer = client;
             data = '';
             client.write(JSON.stringify(request) + '\n');
