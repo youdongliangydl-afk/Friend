@@ -172,3 +172,24 @@ test('provisional or interrupted frames cannot certify an otherwise plausible no
     assert.deepEqual(counters.check(normalized), unknown, api);
   }
 });
+
+test('repeated terminal Chat reports must agree per metric regardless of order and cannot replace a prior conflict', async () => {
+  const same = { ...chat, prompt_cache_hit_tokens: 900, prompt_cache_miss_tokens: 100 };
+  const other = { ...chat, prompt_cache_hit_tokens: 800, prompt_cache_miss_tokens: 200 };
+  const choice = (usage?: object) => ({ choices: [{ ...stop, usage }] });
+  const last = (usage: object) => ({ choices: [], usage });
+  for (const [events, expectedFlags] of [
+    [[choice(same), last(same)], complete],
+    [[choice(same), last(other)], windowOnly],
+    [[choice(other), last(same)], windowOnly],
+    [[choice(), last(same), last(other)], windowOnly],
+    [[choice(same), last({ ...same, prompt_cache_miss_tokens: 3 }), last(same)], windowOnly],
+    [[{ ...choice(same), usage: other }, last(same)], windowOnly],
+    [[choice({ ...same, total_tokens: 999 }), last(same)], cacheOnly],
+    [[choice({ ...same, completion_tokens: 200, total_tokens: 1200 }), last(same)], cacheOnly],
+    [[choice({ ...same, prompt_tokens: 1100, total_tokens: 1200 }), last(same)], unknown],
+    [[{ choices: [{ ...stop, finish_reason: null, usage: other }] }, choice(same)], complete],
+  ] as const) {
+    assert.deepEqual((await replay('openai-completions', [...events])).evidence, expectedFlags, JSON.stringify(events));
+  }
+});
