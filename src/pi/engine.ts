@@ -23,7 +23,7 @@ import { contextBinding, type ContextBinding } from './context-binding';
 import { takeContextStamp } from './context-capture';
 import { contextUsage } from './context-usage';
 import { sessionMetrics } from './session-metrics';
-import { connectSession, forkTranscript, openTranscript, type ForkSource, type Init } from './engine-session';
+import { connectSession, disposeSession, refreshSessionInstructions, forkTranscript, openTranscript, type ForkSource, type Init } from './engine-session';
 import type { FromWorker, ToWorker } from './wire';
 import type { InputStamp } from './input-handoff';
 import type { Pending } from './shared';
@@ -1721,8 +1721,7 @@ export class PiEngine {
       }
       this.busy = true;
       try {
-        await this.session.reload();
-        this.session.setActiveToolsByName(this.activeTools());
+        refreshSessionInstructions(this.session, this.activeTools());
         this.refreshContext();
         this.emit({ type: 'ack', id: cmd.id, status: 'sent' });
       } catch (error) {
@@ -1794,8 +1793,11 @@ export class PiEngine {
       });
       await this.session.abort();
       if (cmd.type === 'close') {
-        this.session.dispose();
-        await this.mcp?.close();
+        try {
+          await disposeSession(this.session);
+        } finally {
+          await this.mcp?.close();
+        }
       }
       return;
     }
@@ -1855,7 +1857,12 @@ export class PiEngine {
           this.authorizeReference,
           this.projection.beforeStream,
         );
-        this.session.dispose();
+        try {
+          await disposeSession(this.session);
+        } catch (err) {
+          await disposeSession(replacement);
+          throw err;
+        }
         this.supportsImages = cmd.config.supportsImages !== false;
         this.bind(replacement);
         this.windowBinding = contextBinding(cmd.config);

@@ -116,12 +116,18 @@ export function forkTranscript(source: ForkSource, targetDir: string, entryId?: 
 }
 
 // Never discover project/global prompts, settings, extensions, packages or MCP servers.
+// The launcher owns the project-instruction source. Refreshing this source
+// must leave the loaded extensions, providers and running worker untouched.
+interface ProjectResources extends ResourceLoader {
+  refreshInstructions(): void;
+}
+
 async function resources(
   system: () => string | undefined,
   factories: ExtensionFactory[],
   cwd: string,
   projectInstructions: boolean,
-): Promise<ResourceLoader> {
+): Promise<ProjectResources> {
   let loaded = await loadInlineExtensions(factories, cwd);
   let instructions = projectInstructions ? loadProjectInstructions(cwd) : { files: [] };
   return {
@@ -138,11 +144,25 @@ async function resources(
         : [],
     getAppendSystemPromptSources: () => [],
     extendResources() {},
-    async reload() {
-      loaded = await loadInlineExtensions(factories, cwd);
+    refreshInstructions() {
       instructions = projectInstructions ? loadProjectInstructions(cwd) : { files: [] };
     },
+    async reload() {
+      loaded = await loadInlineExtensions(factories, cwd);
+      this.refreshInstructions();
+    },
   };
+}
+
+export function refreshSessionInstructions(session: AgentSession, activeTools: string[]) {
+  if (session.isStreaming || session.isCompacting) throw Error('请等待当前会话空闲后再重新读取项目说明。');
+  const loader = session.resourceLoader;
+  if (!('refreshInstructions' in loader) || typeof loader.refreshInstructions !== 'function')
+    throw Error('当前会话未提供项目说明读取入口。');
+  loader.refreshInstructions();
+  // The public tool selector rebuilds the instruction prompt from ResourceLoader.
+  // AgentSession.reload also resets the process's provider registry and extensions.
+  session.setActiveToolsByName(activeTools);
 }
 
 export async function connectModelRuntime(

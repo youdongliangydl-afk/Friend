@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { SessionManager, type ExtensionAPI, type ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { connectModelRuntime, connectSession, disposeSession } from '../src/pi/engine-session';
+import { connectModelRuntime, connectSession, disposeSession, refreshSessionInstructions } from '../src/pi/engine-session';
 import { loadInlineExtensions } from '../src/pi/inline-extensions';
 import { ProviderUsage, type UsageEvent } from '../src/pi/provider-usage';
 
@@ -138,4 +138,35 @@ test('registered provider rejects an unsafe request before capture, authorizatio
   assert.equal(resumed.stopReason, 'stop', resumed.errorMessage);
   assert.deepEqual(order, ['check', 'check', 'capture', 'authorize', 'fetch']);
   assert.deepEqual(events.map(e => [e.phase, e.requestId]), [['start', 'input'], ['finish', 'input']]);
+});
+
+
+test('refreshing project instructions preserves the active provider, extensions and scoped tools', async t => {
+  const cwd = workspace(t);
+  const instructions = join(cwd, 'AGENTS.md');
+  writeFileSync(instructions, 'initial project instructions');
+  let registrations = 0;
+  const session = await connectSession(
+    SessionManager.inMemory(cwd), config, [], () => 'base prompt', [() => { registrations++; }], undefined, true,
+  );
+  try {
+    const tools = session.getActiveToolNames();
+    const loaded = session.resourceLoader.getExtensions();
+    const model = session.modelRuntime;
+    assert.match(session.systemPrompt, /initial project instructions/);
+    writeFileSync(instructions, 'updated project instructions');
+    refreshSessionInstructions(session, tools);
+    assert.match(session.systemPrompt, /updated project instructions/);
+    assert.doesNotMatch(session.systemPrompt, /initial project instructions/);
+    rmSync(instructions);
+    refreshSessionInstructions(session, tools);
+    assert.doesNotMatch(session.systemPrompt, /updated project instructions/);
+    assert.equal(registrations, 1);
+    assert.deepEqual(session.getActiveToolNames(), tools);
+    assert.equal(session.modelRuntime, model);
+    assert.equal(session.resourceLoader.getExtensions(), loaded);
+    loaded.runtime.assertActive();
+  } finally {
+    await disposeSession(session);
+  }
 });
