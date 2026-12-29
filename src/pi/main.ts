@@ -435,6 +435,7 @@ function attachCompanion() {
       if (activity.perceptionOnly) {
         coordinator.manager.mac.perception.answer(owner,token,
           activity.phase === 'confirm' ? 'perceptionDeny' : 'perceptionStop');
+        if (activity.phase !== 'confirm') coordinator.manager.mac.freefall.takeOver(owner,true);
         return;
       }
       coordinator.manager.mac.freefall.answer(owner,token,
