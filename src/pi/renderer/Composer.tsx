@@ -26,7 +26,7 @@ import { personalPauseTarget } from './personal-pause-target';
 import type { KeyboardEvent, DragEvent } from 'react';
 import { Icon } from '../../renderer/Icons';
 import type { Mode, Permission, Session, Settings, View } from '../shared';
-import { attachmentProject, mergeDraftPaths, mentionOptions, type MentionOption } from './mention-options';
+import { attachmentProject, mergeDraftPaths, mentionAtCaret, mentionOptions, type MentionOption } from './mention-options';
 import { MentionPicker } from './MentionPicker';
 import { conversationChoices } from './conversation-excerpt';
 import { conversationSubmission } from './conversation-draft';
@@ -1042,15 +1042,9 @@ export function Composer({
     if (selectedShortcut && !stagedCommand(text, selectedShortcut.id, commands, selectedShortcut.at)) setSelectedShortcut(undefined);
     setSlashOpen(slashCommandQuery(text, position) !== undefined);
     setSlashIndex(0);
-    // Keep email addresses out; an @ opened right after Chinese text is a mention.
-    const found = /(?:^|[\s\u3400-\u9fff])@([^\s@]*)$/.exec(prefix);
+    const found = mentionAtCaret(prefix);
     if (found && !mention) setListing(undefined);
-    const keepFilesOnly = found ? Boolean(filesOnly ?? mention?.filesOnly) : false;
-    setMention(
-      found
-        ? { start: position - found[1].length - 1, search: found[1], filesOnly: keepFilesOnly }
-        : undefined,
-    );
+    setMention(found ? { ...found, filesOnly: Boolean(filesOnly ?? mention?.filesOnly) } : undefined);
     setMentionIndex(0);
   }
   function selectMention(option: MentionOption) {

@@ -12,6 +12,12 @@ export type MentionOption = {
   value: string;
 };
 
+// Use the text through the caret. ASCII mailbox names and embedded @ stay literal.
+export function mentionAtCaret(prefix: string) {
+  const match = /(?:^|[\s\p{Script=Han}，。；：、！？（）【】《》“”‘’「」『』…—])@([^\s@]*)$/u.exec(prefix);
+  return match && {start: prefix.length - match[1].length - 1, search: match[1]};
+}
+
 export function attachmentProject(s: Pick<Session, 'kind' | 'workspace' | 'delegationRoot'>) {
   return (s.kind === 'assistant' && s.delegationRoot) || s.workspace;
 }

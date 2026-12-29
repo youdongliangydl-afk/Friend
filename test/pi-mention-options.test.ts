@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Profile, Settings, Task } from '../src/pi/shared';
 import { draftDelivery, type MatterGroup } from '../src/pi/renderer/assistant-desk';
-import { attachmentProject, mergeDraftPaths, mentionOptions, type MentionOption } from '../src/pi/renderer/mention-options';
+import { attachmentProject, mergeDraftPaths, mentionAtCaret, mentionOptions, type MentionOption } from '../src/pi/renderer/mention-options';
 
 function makeProfile(id: string, patch: Partial<Profile> = {}): Profile {
   return { id, model: 'model-' + id, baseUrl: 'http://localhost', locked: false, active: false, ...patch };
@@ -545,4 +545,14 @@ test('draft merges native selection and @ reference only for the literal project
   assert.deepEqual(mergeDraftPaths('/',[file,'/' + file]),['/' + file]);
   const literals = ['src/plan.md','src/Plan.md','src/../plan.md','./plan.md','plan.md','/x/A/src/../plan.md'];
   assert.deepEqual(mergeDraftPaths(work,literals),literals);
+});
+
+test('Chinese delimiters open @ references without replacing punctuation or matching mailbox names', () => {
+  for (const before of ['', '引用：', '核对。', '引用，', '核对', '引用： ', '、', '；', '（', '？', '「', '𠀀', '组合\n']) {
+    assert.deepEqual(mentionAtCaret(before + '@'), { start: before.length, search: '' });
+    assert.deepEqual(mentionAtCaret(before + '@本周/表格'), { start: before.length, search: '本周/表格' });
+  }
+  for (const literal of ['a@', 'a+list@host', 'a.b@host', '@@', '核对@会话 ', '目录/@']) {
+    assert.equal(mentionAtCaret(literal), null);
+  }
 });

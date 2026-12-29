@@ -1771,6 +1771,7 @@ function App() {
   }
   function updateDraft(id: string, text: string) {
     if (invalidSessions.current.has(id)) return;
+    if (!text.trim()) setModelGrantNotice(previous => previous?.owner === id ? undefined : previous);
     const buffer = draftBuffers.current.get(id);
     if (buffer) buffer.edit(text);
     else {
@@ -1890,9 +1891,8 @@ function App() {
     const overlayReference = personal && !reply && overlayRef?.owner === id ? overlayRef.reference.id : undefined;
     if (overlayReference && (companionRef || cachedTask || replyTo || materialsLive.current))
       throw Error('本次悬浮窗引用不能和其他引用合用，请先移除其中一项。');
-    if (personal && preferenceConflict) throw Error('先移除引用和附件，再修改主动偏好。');
     const once = personal && !reply ? materialsLive.current : undefined;
-    if (conversationRefs && (reply || companionRef || cachedTask || once || waitSummary))
+    if (conversationRefs && (reply || companionRef || cachedTask || once || waitSummary || overlayReference))
       throw Error('请先移除其他事项或本次资料，再单独引用完整会话。');
     if (once && (once.owner !== id || once.token !== materials?.token || companionRef || cachedTask ||
         replyTo || paths.length || !text.trim() || personalSearchOpen || creatingGoalFor === id ||
@@ -1921,6 +1921,7 @@ function App() {
       if (request) {
         if (!target) setCreatingGoalFor(id);
         setGoalRequest(request);
+        setModelGrantNotice(previous => previous?.owner === id ? undefined : previous);
         if (draftValues.current[id] === original) updateDraft(id, '');
         return;
       }
