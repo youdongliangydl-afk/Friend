@@ -488,6 +488,99 @@ test('a desktop operation opens passively without sensing and only the current t
   popup.dispose();
 });
 
+test('one-time overlay approval is pinned to a visible, unchanged host projection and cannot broaden consent',async()=>{
+  const accepted:string[]=[],reviewed:string[]=[],denied:string[]=[];
+  const change={phase:'confirm' as const,app:'计算工具',token:'first',action:'点击数字',input:'7',allowOnce:true as const,
+    expiresAt:Date.now()+120_000};
+  let current:OverlayOperation=change;
+  const f=fixture({operation:()=>current,
+    allowOperation:(owner,token)=>{assert.equal(owner,firstOwner);accepted.push(token);},
+    reviewOperation:(_owner,token)=>{reviewed.push(token);},
+    stopOperation:(_owner,token)=>{denied.push(token);}});
+  f.popup.changed(firstOwner);await delay(0);
+  const {generation,operation}=await f.view();
+  assert.equal(operation?.input,'7');
+  const allow={op:'allowOperation',generation,token:change.token};
+  await assert.rejects(f.request(allow)); // passive and not focused
+  await f.popup.open();
+  await assert.rejects(f.request({...allow,allowSimilar:true}));
+  await assert.rejects(f.request({...allow,op:'allowPerception'}));
+  await assert.rejects(f.request({...allow,generation:generation-1}));
+  current={...change,input:'9'};
+  await assert.rejects(f.request(allow));
+  assert.deepEqual(accepted,[]);
+  await f.view();
+  await f.request(allow);
+  await assert.rejects(f.request(allow));
+  assert.deepEqual(accepted,['first']);
+  current={...change,token:'second',input:'不在小窗核准的正文',allowOnce:undefined};
+  assert.doesNotMatch(JSON.stringify(await f.view()),/不在小窗核准的正文/u);
+  await assert.rejects(f.request({...allow,token:'second'}));
+  await f.request({op:'reviewOperation',generation,token:'second'});
+  await f.request({op:'stopOperation',generation,token:'second'});
+  assert.deepEqual([reviewed,denied],[['second'],['second']]);
+  f.popup.dispose();
+});
+
+test('region review binds the actual model, bounds and time and never grants input or an entire window',async()=>{
+  const allowed:string[]=[];
+  const region={x:8,y:16,width:150,height:42,windowWidth:640,windowHeight:480};
+  const target:OverlayOperation={phase:'confirm',token:'view',app:'示例',perceptionOnly:true,perception:'region',
+    scopeLabel:'一处局部画面',perceptionRegion:region,modelLabel:'本机模型',expiresAt:Date.now()+30_000};
+  let current=target;
+  const f=fixture({operation:()=>current,allowPerception:(_owner,token)=>{allowed.push(token);}});
+  await f.popup.open();
+  const {generation,operation}=await f.view();
+  assert.deepEqual(operation?.perceptionRegion,region);
+  const allow={op:'allowPerception',token:'view',generation};
+  await assert.rejects(f.request({...allow,op:'allowOperation'}));
+  current={...target,modelLabel:'其他模型'};
+  await assert.rejects(f.request(allow));
+  current={...target,perceptionRegion:{...region,y:50}};
+  await assert.rejects(f.request(allow));
+  for(const other of [{perception:'window' as const},{expiresAt:Date.now()-10},{modelLabel:undefined},{uncertain:true}]){
+    current={...target,...other};
+    await f.view();await assert.rejects(f.request(allow));
+  }
+  assert.deepEqual(allowed,[]);
+  current=target;await f.view();await f.request(allow);
+  await assert.rejects(f.request(allow));
+  assert.deepEqual(allowed,['view']);
+  f.popup.dispose();
+});
+
+test('review does not hang up. The idle grant can be revoked while the overlay remains in a call',async()=>{
+  const ended:string[][]=[],revoked:string[]=[],reviews:string[]=[];
+  let operation:OverlayOperation|undefined;
+  const session={app:'计算工具',title:'原窗口',actions:['点击数字'],token:'session'};
+  const f=fixture({operation:()=>operation,session:()=>session,
+    reviewOperation:(_owner,token)=>{reviews.push(token);},
+    revokeSession:(_owner,token)=>{revoked.push(token);},
+    endVoiceDesktop:(_owner,requests)=>ended.push([...requests])});
+  await f.popup.open();
+  const {generation}=await f.view();
+  const keys={ownerId:firstOwner,token:randomUUID(),generation};
+  await f.popup.voiceCommand(f.sender(),{...keys,op:'start'});
+  f.controls.audio({type:'final',id:'one',text:'在计算器点击数字 6'});
+  await delay(760);
+  operation={phase:'confirm',app:'计算工具',token:'review'};
+  await f.request({op:'reviewOperation',generation,token:'review'});
+  assert.deepEqual(reviews,['review']);
+  assert.equal(f.popup.isVoiceActive,true);
+  operation=undefined;
+  assert.deepEqual((await f.view()).session,session);
+  await assert.rejects(f.request({op:'revokeSession',generation,token:'old'}));
+  await f.request({op:'revokeSession',generation,token:'session'});
+  assert.deepEqual(revoked,['session']);
+  operation={phase:'private',app:'隐藏',token:'protected'};
+  f.popup.privateStep(firstOwner);
+  assert.equal((await f.view()).session,undefined);
+  assert.deepEqual(ended,[]);
+  await f.popup.voiceCommand(f.sender(),{...keys,op:'close'});
+  assert.deepEqual(ended,[[f.submissions[0].requestId]]);
+  f.popup.dispose();
+});
+
 test('menu bar actions pause sensing and computer operations independently', () => {
   const monitor = Object.assign(new EventEmitter(), { isOnBatteryPower: () => false });
   const actions: string[] = [];

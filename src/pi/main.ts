@@ -206,6 +206,9 @@ function verifyVoiceReference(owner:string,ref:import('./personal-voice-contract
 function endVoiceDesktop(owner:string, requests:ReadonlySet<string>) {
   coordinator.manager.endVoiceDesktop(owner,requests);
 }
+function voiceAllowSensitive(owner:string) {
+  return owner===liveOwner() && coordinator.manager.mac.policy(owner).allowSensitive===true;
+}
 const voiceOutgoing:VoiceOutgoing={
   intent:outgoingReviewIntent,
   async review(owner,current){
@@ -225,7 +228,7 @@ const calls:PersonalVoiceService = new PersonalVoiceService({
     owner===coordinator.manager.id && host.catalog.sessions.get(owner)?.kind==='assistant' &&
     !host.catalog.get(owner).archived,
   startAllowed: () => !!win?.isFocused() && !privateOperation(),
-  endVoiceDesktop, outgoing:voiceOutgoing,
+  endVoiceDesktop, outgoing:voiceOutgoing, allowSensitive:voiceAllowSensitive,
   takeOver:(owner,text)=>{
     const mac=coordinator.manager.mac;
     return 'takeOverFreefall' in mac && typeof mac.takeOverFreefall==='function' && mac.takeOverFreefall(owner,text)===true;
@@ -406,7 +409,7 @@ function attachCompanion() {
     },references,
     voiceDevice:emit=>new ContinuousAudio(emit),voiceBlocked:activeVoice,
     voiceMessages:personalVoiceMessages,voiceVerify:verifyVoiceReference,
-    endVoiceDesktop,voiceOutgoing,
+    endVoiceDesktop,voiceOutgoing,voiceAllowSensitive,
     voiceTakeOver:(id,text)=>coordinator.manager.mac.takeOverFreefall(id,text),
     openMain:draft=>openFromMenu('assistant', undefined, draft),
     operation:owner=>hiddenTest ? undefined : coordinator.manager.mac.activity(owner),
