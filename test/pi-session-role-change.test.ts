@@ -563,13 +563,12 @@ test('a side fork anchors its own copied prefix, and does not import later root 
 
 test('drag pins only once, menu can unpin, and both survive restarts without changing project rights', async (t) => {
   const { sessionDrop } = await import('../src/pi/renderer/session-drag');
-  const { readOrganization } = await import('../src/pi/renderer/sidebar-organization');
   const fx = await fixture(t);
   const original = fx.host.create({ workspace: fx.workspace });
   const { id, workspace, permission } = original;
   for (const pinned of [true, false]) {
     const chat = fx.host.view(id).session;
-    const action = sessionDrop(chat, chat, false, readOrganization(undefined), { kind: 'pin' });
+    const action = sessionDrop(chat, chat, false, { kind: 'pin' });
     if (pinned) {
       assert.ok(action?.type === 'update');
       assert.deepEqual(action.patch, { pinned: true });
