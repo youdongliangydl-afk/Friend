@@ -1,101 +1,77 @@
 .pi-app[data-workspace-mode='work'] > .pi-sidebar .work-navigation-actions {
-  --action-size: 34px;
-  display: grid;
-  gap: 2px;
+  flex: none;
   min-width: 0;
-  container: work-navigation / inline-size;
-  margin-bottom: 4px;
+  margin-bottom: 18px;
   -webkit-app-region: no-drag;
 
   .work-navigation-tools {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 3px;
-    min-width: 0;
+    gap: 4px;
+    margin-top: 8px;
   }
-  .pi-terminal-overview,
-  .pi-nav-button {
-    min-width: 0;
-  }
+  .pi-terminal-overview, .pi-nav-button { min-width: 0 }
   .pi-nav-button {
     position: relative;
     justify-content: center;
-    min-height: var(--action-size);
+    min-height: 36px;
     width: 100%;
-    padding: 4px 2px;
+    padding: 0;
     margin: 0;
     border-radius: 8px;
-    gap: 4px;
+    color: var(--pi-secondary);
+    .ui-icon { color: inherit; width: 19px; height: 19px }
   }
   .pi-new-chat {
+    display: flex;
     justify-content: flex-start;
-    padding-inline: 10px 4px;
-    gap: 8px;
+    min-height: 39px;
+    padding-inline: 13px;
+    gap: 12px;
+    border-radius: 10px;
+    border: 1px solid var(--pi-line);
+    background: var(--pi-card, var(--pi-paper));
+    font-size: 14px;
+    font-weight: 540;
+    .ui-icon { width: 18px; height: 18px }
+    kbd { font: inherit; font-size: 12px; letter-spacing: .15em; white-space: nowrap }
   }
-  .pi-nav-button:is(:hover, :focus-visible, [aria-expanded='true']) {
-    background: var(--pi-fill);
-    color: var(--pi-ink);
+  .pi-nav-button:is(:hover,:focus-visible,[aria-expanded=true]) {
+    background: var(--nav-hover);
+    color: var(--pi-brand);
   }
-  .pi-nav-button:focus-visible {
-    outline: 2px solid var(--pi-brand);
-    outline-offset: -2px;
-  }
-  /* The accessible name also serves as a visible label for keyboard navigation. */
-  .pi-nav-button:not(.pi-new-chat):focus-visible::after {
-    content: attr(aria-label);
+  .pi-nav-button:focus-visible { outline: 2px solid var(--pi-brand); outline-offset: -2px }
+  .pi-nav-button:not(.pi-new-chat):is(:hover,:focus-visible):not([aria-expanded=true])::after {
+    content: attr(title);
     position: absolute;
     z-index: 3;
-    top: calc(100% + 2px);
+    bottom: calc(100% + 4px);
     white-space: nowrap;
-    padding: 3px 7px;
+    padding: 6px 10px;
     font-size: 12px;
     line-height: 1.5;
-    color: var(--pi-ink);
-    background: var(--pi-paper);
-    border: 1px solid var(--pi-line);
-    border-radius: 6px;
-    box-shadow: var(--pi-shadow);
+    color: var(--pi-paper);
+    background: var(--pi-ink);
+    border-radius: 7px;
     pointer-events: none;
   }
-  .work-find::after {
-    left: 0;
-  }
-  .pi-terminal-overview-trigger::after {
-    right: 0;
-  }
-  /* A task count must not push the fourth icon out of its column. */
+  .work-find::after { left: 0 }
+  .pi-terminal-overview-trigger::after { right: 0 }
   .pi-terminal-overview-count {
     position: absolute;
-    top: -2px;
-    right: -1px;
-    pointer-events: none;
+    top: 5px;
+    right: 5px;
     margin: 0;
-    min-width: 14px;
-    padding: 0 2px;
-    font-size: 10px;
-    line-height: 14px;
-    font-variant-numeric: tabular-nums;
+    min-width: 6px;
+    width: 6px;
+    height: 6px;
+    overflow: hidden;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--pi-action, var(--pi-brand));
+    font-size: 0;
+    pointer-events: none;
   }
-  .pi-terminal-overview-trigger:has(.pi-terminal-overview-count) > svg {
-    translate: -3px 3px;
-  }
-  .pi-terminal-overview-count[data-pending] {
-    background: var(--pi-amber);
-    color: var(--pi-warning);
-  }
-  @container work-navigation (width < 168px) {
-    .pi-nav-button {
-      gap: 2px;
-    }
-    .pi-new-chat {
-      padding-inline: 4px;
-      gap: 5px;
-    }
-    .pi-terminal-overview-trigger > svg {
-      width: 16px;
-    }
-  }
-  @media (pointer: coarse) {
-    --action-size: 40px;
-  }
+  .pi-terminal-overview-count[data-pending] { background: #dfa350 }
+  @media (pointer: coarse) { .pi-nav-button { min-height: 40px } }
 }

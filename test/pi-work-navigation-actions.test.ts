@@ -47,13 +47,13 @@ test('Work places new chat alone above the four tools, with search first in keyb
   const nav = actions(work);
   const [first, second] = nav.split('<div class="work-navigation-tools">');
   assert.deepEqual(labels(first), ['新建会话']);
-  assert.deepEqual(labels(second), ['搜索会话', '插件 · 技能', '定时', '终端任务']);
+  assert.deepEqual(labels(second), ['搜索会话', '插件与技能', '定时任务', '终端任务']);
   assert.equal(second.match(/<svg /g)?.length, 4);
   assert.equal(second.replace(/<[^>]+>/g, '').trim(), '');
   assert.match(second, /^<button [^>]*class="pi-nav-button work-find"/);
   assert.equal(nav.match(/<button type="button"/g)?.length, 5);
   assert.equal(nav.match(/<svg /g)?.length, 5);
-  assert.equal(nav.replace(/<[^>]+>/g, '').trim(), '新建会话');
+  assert.equal(nav.replace(/<[^>]+>/g, '').trim(), '新建会话⌘N');
   assert.doesNotMatch(nav, /disabled|tabindex|<details|<summary/i);
   assert.doesNotMatch(work, /work-secondary|更多工具/);
   assert.ok(work.indexOf('和 校对助理 对话') > work.indexOf('</nav>'));
@@ -69,8 +69,8 @@ test('Work hints follow the configured shortcuts, disabled shortcuts and enabled
   })) }));
   assert.match(nav, /title="新建会话 · ⌘⌥N"/);
   assert.match(nav, /title="搜索项目与会话 · ⌘⌥K"/);
-  assert.match(nav, /title="插件 · 技能"/);
-  assert.match(nav, /title="定时 · 1 个已启用"/);
+  assert.match(nav, /title="插件与技能"/);
+  assert.match(nav, /title="定时任务 · 1 个已启用"/);
   const disabled = actions(sidebar({ settings: { ...settings, desktop: { shortcutsEnabled: false } } }));
   assert.match(disabled, /title="搜索项目与会话"/);
   assert.doesNotMatch(disabled, /⌘/);

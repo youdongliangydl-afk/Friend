@@ -158,6 +158,7 @@ import './work-studio.css';
 import './work-polish.css';
 import './work-focus.css';
 import './work-layout.css';
+import './navigation.css';
 
 const bridge = window.friendPi;
 // On small windows the workbench is modal. Entering the chat should leave the
@@ -3691,6 +3692,7 @@ function App() {
         }
       >
         <WorkspaceSidebar
+          currentView={mode === 'work' ? view : undefined}
           seen={seen}
           snapshot={snapshot}
           selectedId={selected?.id}
