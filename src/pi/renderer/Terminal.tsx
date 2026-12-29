@@ -62,6 +62,22 @@ export function TerminalPanel({
   }, [open, hidden]);
   const [state, setState] = useState<State>('starting');
   const [detail, setDetail] = useState('');
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState('');
+  useEffect(() => { if (hidden) setConfirmStop(false); }, [hidden]);
+  async function stop() {
+    if (stopping) return;
+    setStopping(true);
+    setStopError('');
+    try {
+      await window.friendPi.terminal(sessionId, 'close');
+      onClose();
+    } catch (error) {
+      setStopError(error instanceof Error ? error.message : String(error));
+      setStopping(false);
+    }
+  }
   const [generation, setGeneration] = useState(0);
 
   useEffect(() => {
@@ -208,17 +224,30 @@ export function TerminalPanel({
           >
             −
           </button>
-          <button type="button" aria-label="关闭终端" title="关闭终端并结束进程" onClick={onClose}>
+          {state !== 'exited' && (
+            <button type="button" disabled={state === 'starting' || stopping}
+              onClick={() => setConfirmStop(true)}>终止进程</button>
+          )}
+          <button type="button" aria-label="关闭终端" title="关闭终端标签并保留进程"
+            onClick={state === 'exited' ? onClose : onHide}>
             ×
           </button>
         </div>
       </header>
+      {confirmStop && state !== 'exited' &&
+        <div className="desk-stop" role="group" aria-label="确认终止进程">
+          <span>终止后，此终端中运行的程序也会停止。</span>
+          <button disabled={stopping} onClick={() => setConfirmStop(false)}>取消</button>
+          <button disabled={stopping} onClick={() => void stop()}>{stopping ? '终止中…' : '确认终止'}</button>
+        </div>}
+      {stopError && <div className="pi-terminal-error" role="alert">{stopError}</div>}
       {state === 'error' && (
         <div className="pi-terminal-error" role="alert">
           {detail}
         </div>
       )}
       <div ref={container} className="pi-terminal-content" />
+      {state === 'ready' && <small className="desk-terminal-tip">切换标签或关闭工作台后，进程会继续运行。</small>}
     </section>
   );
 }

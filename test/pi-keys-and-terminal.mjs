@@ -50,7 +50,17 @@ try {
   await key('Meta+Shift+KeyU');
   await term.locator('.pi-terminal-status.ready').waitFor();
   await shot('01-terminal-shortcut');
+  const shell = await term.locator('.xterm').elementHandle();
   await btn('关闭终端').click();
+  await term.waitFor({ state: 'hidden' });
+  await key('Meta+Shift+KeyU');
+  await term.locator('.pi-terminal-status.ready').waitFor();
+  assert.ok(await shell.evaluate(node => node.isConnected), '关闭标签应保留同一终端实例');
+  await btn('终止进程').click();
+  await term.getByRole('button', {name:'取消', exact:true}).click();
+  await term.locator('.pi-terminal-status.ready').waitFor();
+  await btn('终止进程').click();
+  await btn('确认终止').click();
   await term.waitFor({ state: 'detached' });
   assert.equal(await input.inputValue(), '暂不发送的操作记录');
   proof.steps.push('终端自定义快捷键、旧键解除、作用域、恢复与草稿');

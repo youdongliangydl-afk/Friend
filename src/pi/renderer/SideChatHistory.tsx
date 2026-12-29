@@ -2,9 +2,10 @@ import { createContext, useLayoutEffect, useMemo, useRef, useState, type ReactNo
 import { Icon } from '../../renderer/Icons';
 import type { Session, View } from '../shared';
 import { sideHistory } from './side-history';
+import { SideExcerpt } from './SideExcerpt';
 import './side-chat-history.css';
 
-type Props = { active: boolean; view: View; parent?: View; sessions: Session[]; children: (view: View) => ReactNode };
+type Props = { onExcerpt?: (draft: string) => boolean; active: boolean; view: View; parent?: View; sessions: Session[]; children: (view: View) => ReactNode };
 
 export const SideChatMessages = createContext(false);
 
@@ -30,7 +31,7 @@ export function alignSideFooter(side: HTMLElement) {
   };
 }
 
-export function SideChatHistory({ active, view, parent, sessions, children }: Props) {
+export function SideChatHistory({ onExcerpt, active, view, parent, sessions, children }: Props) {
   const [open, setOpen] = useState(false);
   const origin = useRef<HTMLDivElement>(null);
   const saved = useRef<number | 'latest'>(0);
@@ -79,6 +80,10 @@ export function SideChatHistory({ active, view, parent, sessions, children }: Pr
         {history?.empty && !open && <div className="pi-side-prompt">新问题</div>}
       </div>
       {children(history && !open ? { ...view, messages: history.recent } : view)}
+      {onExcerpt && parent && view.session.parentId === parent.session.id &&
+        view.session.workspace === parent.session.workspace && !view.session.archived && !parent.session.archived &&
+        <SideExcerpt key={view.session.id} messages={history?.recent ?? view.messages}
+          title={view.session.title} onExcerpt={onExcerpt} />}
     </SideChatMessages.Provider>
   );
 }
