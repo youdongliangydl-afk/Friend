@@ -64,6 +64,8 @@ type Props = {
   modeSwitch?: ReactNode;
   onPersonalPage: (page: PersonalDestination) => void;
   unreadCompanionAlerts: number;
+  hasNewPreparations?: boolean;
+  confirmationCount?: number;
   assistantWork?: AssistantWorkController;
   onResources: () => void;
   onStartAgent: (id: string) => void;
@@ -93,6 +95,8 @@ export function WorkspaceSidebar({
   modeSwitch,
   onPersonalPage,
   unreadCompanionAlerts,
+  hasNewPreparations,
+  confirmationCount = 0,
   assistantWork,
   onResources,
   onStartAgent,
@@ -1187,12 +1191,18 @@ export function WorkspaceSidebar({
           {personalPages.map(({ id, label, icon }) => (
             <button key={id} type="button" className="pi-nav-button pi-personal-entry"
               aria-label={label} aria-current={personalPage === id}
-              aria-description={id === 'chat' && unreadCompanionAlerts ? `${unreadCompanionAlerts} 条未读提醒` : undefined}
+              aria-description={id === 'chat' && unreadCompanionAlerts ? `${unreadCompanionAlerts} 条未读提醒` :
+                id === 'prepared' && hasNewPreparations ? '有新成果' :
+                id === 'matters' && confirmationCount > 0 ? `${confirmationCount} 待确认` : undefined}
               onClick={() => onPersonalPage(id)}>
               <Icon name={icon} size={16} />
               <span className="pi-label">{label}</span>
               {id === 'chat' && unreadCompanionAlerts > 0 && <span className="companion-nav-unread" aria-hidden="true">
                 {unreadCompanionAlerts}
+              </span>}
+              {id === 'prepared' && hasNewPreparations && <span className="gallery-dot" aria-hidden="true" />}
+              {id === 'matters' && confirmationCount > 0 && <span className="gallery-confirm-count" aria-hidden="true">
+                {confirmationCount} 待确认
               </span>}
             </button>
           ))}

@@ -148,6 +148,8 @@ import './personal-evolution.css';
 import './personal-receipts.css';
 import './companion-shell.css';
 import './companion-pages.css';
+import { confirmationCount, usePreparationGallery } from './preparation-gallery';
+import './preparation-gallery.css';
 import './companion-outgoing.css';
 import './freefall.css';
 import './freefall-review.css';
@@ -697,6 +699,7 @@ function App() {
   const prefs = desktopPrefs(snapshot?.settings);
   const ownerId = rawSnapshot?.assistantId;
   const companion = useCompanion(prefs.assistantEnabled ? ownerId : undefined);
+  const gallery = usePreparationGallery(companion.view, companion.run, personalScope?.continuity);
   const [personalPage, setPersonalPage] = useState<PersonalDestination>('chat');
   const [personalSearchOpen, setPersonalSearchOpen] = useState(false);
   const [companionFocus, setCompanionFocus] = useState<{ owner: string; id: string }>();
@@ -3546,6 +3549,9 @@ function App() {
   </>;
   const personalTitle = personalPages.find(page => page.id === personalPage)!;
   const unreadCompanionAlerts = companionEntries.filter(entry => entry.kind === 'alert' && !entry.alert.read).length;
+  const awaitingConfirmation = confirmationCount(
+    decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : [], personalScope?.continuity ?? [],
+    personalScope?.unavailableMatterIds ?? [], gallery.now);
   function renderMatterRail(standalone: boolean) {
     if (!ownerId) return;
     return <MatterRail key={ownerId} groups={railGroups} standalone={standalone}
@@ -3651,6 +3657,8 @@ function App() {
             if (page === 'chat') focusPersonalDraft();
           }}
           unreadCompanionAlerts={unreadCompanionAlerts}
+          hasNewPreparations={gallery.unread.size > 0}
+          confirmationCount={awaitingConfirmation}
           onResources={() => openSettings('Skill')}
           onStartAgent={(agentId) => void create(workProject(selected) && !selected?.temporary ? selected?.workspace : undefined, false, agentId)}
           onSchedules={() => setScheduleDirectory(true)}
@@ -4031,7 +4039,7 @@ function App() {
             {personalMode && personalPage !== 'chat' ? (
               <div className="companion-destination" data-page={personalPage}>
                 {personalPage === 'matters' ? renderMatterRail(true) : companionProps ? (
-                  personalPage === 'prepared' ? <CompanionPrepared {...companionProps}
+                  personalPage === 'prepared' ? <CompanionPrepared {...companionProps} gallery={gallery}
                     onMatters={() => showPersonalPage('matters')} /> : <CompanionAbout key={ownerId} {...companionProps} onChat={() => {
                       setEditingPreferenceFor(ownerId);
                       showPersonalPage('chat');
