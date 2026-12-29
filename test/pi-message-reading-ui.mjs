@@ -20,7 +20,7 @@ const bundle = await build({
     import { Conversation } from './src/pi/renderer/Conversation';
     import { FilePreview } from './src/pi/renderer/FilePreview';
     const root = createRoot(document.querySelector('#root'));
-    const positions = new Map();
+    const position = {current:undefined};
     window.actions = [];
     window.friendPi = {act: async payload => actions.push(payload)};
     Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => actions.push(['copy',text])}});
@@ -32,11 +32,11 @@ const bundle = await build({
       const open = (path, id, line) => {
         actions.push(['open',path,id,line]);
         createRootIfNeeded().render(<FilePreview sessionId="owner" path={path} issueLine={line}
-          prefs={{wrapFiles:true}} text={Array.from({length:50},(_,i)=>'line '+(i+1)).join('\\n')}/>);
+          prefs={{wrapFiles:true}} text={Array.from({length:2500},(_,i)=>'line '+(i+1)).join('\\n')}/>);
       };
       root.render(<div className={'pi-app' + (personal?' pi-assistant-page':'')} data-workspace-mode={personal?'personal':'work'}>
         <div className={personal?'pi-manager-chat':'pi-ordinary-chat'}>
-          <Conversation key={String(personal)} readingCache={personal ? undefined : positions} view={view} act={async()=>({})} personalMainChat={personal}
+          <Conversation key={String(personal)} readingMemory={personal ? undefined : position} view={view} act={async()=>({})} personalMainChat={personal}
             onQuote={(m,text)=>actions.push(['quote',m.id,text])} onOpenFile={open} onOpenUrl={()=>{}} />
         </div>
       </div>);
@@ -118,10 +118,15 @@ try {
   await shot('chapter');
   await button('复制第 9–12 行').click();
   assert.deepEqual(await lastAction(),['copy',snippet]);
+  await button('定位原文件第 11 行').focus();
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.line), '10');
   for (const n of [11,9,11]) {
     await button('定位原文件第 '+n+' 行').click();
     assert.deepEqual(await lastAction(),['open','src/style.css','answer',n]);
-    await page.locator('#file .work-issue-line[data-n="'+n+'"]').waitFor();
+    const target = page.locator('#file .work-issue-line[data-n="'+n+'"]');
+    await target.waitFor();
+    assert.equal((await target.textContent()).trim(), 'line '+n);
   }
   await page.evaluate(() => {
     document.querySelector('#file').hidden = true;
