@@ -249,6 +249,14 @@ if (executablePath) {
     }
     await layout('chat');
     await assertFits();
+    await page.locator('.pi-content').evaluate(node => {
+      node.setAttribute('data-work-studio', 'true');
+      node.querySelector('.pi-title-project')!.innerHTML =
+        '<span class="work-project-name">临时会话</span><span class="pi-title">一段长度超过窗口的会话标题</span>';
+    });
+    const projectBox = await page.locator('.work-project-name').boundingBox();
+    assert.ok(projectBox && projectBox.width >= 56, 'project name must remain readable at minimum width');
+    await assertFits();
     const touch = await browser.newPage({ hasTouch: true, offline: true, viewport: { width: 860, height: 620 } });
     await touch.setContent(await page.content());
     await touch.locator('.pi-app').evaluate(node => node.setAttribute('data-workspace-mode', 'work'));

@@ -1155,7 +1155,7 @@ export function WorkspaceSidebar({
               aria-label={label} aria-current={personalPage === id}
               aria-description={id === 'chat' && unreadCompanionAlerts ? `${unreadCompanionAlerts} 条未读提醒` : undefined}
               onClick={() => onPersonalPage(id)}>
-              <Icon name={icon} size={16} />
+              {id === 'matters' ? <NavigationGlyph name="matters" size={18} /> : <Icon name={icon} size={18} />}
               <span className="pi-label">{label}</span>
               {id === 'chat' && unreadCompanionAlerts > 0 && <span className="companion-nav-unread" aria-hidden="true">
                 {unreadCompanionAlerts}

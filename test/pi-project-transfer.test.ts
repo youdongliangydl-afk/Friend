@@ -117,6 +117,8 @@ test('moving a Work thread keeps its Pi history and cwd, separates equal relativ
     { name:'write', args:{path:'made.txt', content:'proof'} }, 'created');
   await f.wait(true);
   const prior = f.view().pending[0];
+  assert.equal(f.coordinator.snapshot().sessions.find(s => s.id === f.id)?.workActivity, '待批准原项目写入');
+  assert.equal(f.host.catalog.get(f.id).workActivity, undefined);
   assert.equal(prior.target, join(f.a,'made.txt'));
   assert.equal(Reflect.get(prior,'previousProject'),true);
   assert.equal(f.requests[count].previous, true);
@@ -134,6 +136,7 @@ test('moving a Work thread keeps its Pi history and cwd, separates equal relativ
   assert.equal(existsSync(second.target),false);
   f.host.answer(f.id,second.id,true,'user',true);
   await f.wait(false);
+  assert.equal(f.coordinator.snapshot().sessions.find(s => s.id === f.id)?.workActivity, undefined);
   assert.equal(readFileSync(second.target,'utf8'),'proof');
   const reads = f.view().messages.filter(m => m.tool === 'read');
   assert.deepEqual(reads.map(m => JSON.parse(m.text).content), ['source','destination']);

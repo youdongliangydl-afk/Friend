@@ -38,6 +38,7 @@ import { displayMessage, readHistoryView, readTranscript } from './engine-histor
 import { resolveAgentProfile, agentModelAvailable } from './agent-profiles';
 import { attributeAgentNames, copyRoleHistory, type RoleBoundary } from './session-role';
 import { TrajectoryReader } from './trajectory';
+import { workActivityLabel } from './work-activity';
 import { personalConversation, personalQuestionQueue, type PersonalFeedback } from './personal-delivery';
 import { DurableMaterials, editedMaterials, isMaterialRef, type PreparedMaterials } from './durable-materials';
 import { quotedBody, resolveQuote } from './message-quote';
@@ -777,9 +778,15 @@ export class PiHost {
       if (visible.quota.reason)
         visible.quota.reason = quotaModelGuidance(visible.quota.reason) ?? visible.quota.reason;
     }
-    return this.extension.managed?.(s)
-      ? { ...visible, managed: true, permission: this.extension.handoffPermissions?.(s) ? 'ask' : 'allPermissions' }
-      : visible;
+    if (this.extension.managed?.(s))
+      return { ...visible, managed: true, permission: this.extension.handoffPermissions?.(s) ? 'ask' : 'allPermissions' };
+    const runner = this.live.get(s.id);
+    if (runner && !runner.stopping && !runner.switching && !runner.invalidated && !runner.managedExecution &&
+        !this.extension.isDelegatedChild?.(s)) {
+      const label = workActivityLabel(visible, runner);
+      if (label) visible.workActivity = label;
+    }
+    return visible;
   }
   private readonly retryingCheckpoints=new Set<string>();
   async retryCheckpoint(id:string,entryId:string,paths:string[]){

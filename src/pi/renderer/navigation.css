@@ -334,8 +334,10 @@
       gap: 9px;
       min-width: 0;
       .work-project-name {
+        display: block;
+        flex-shrink: 1;
         max-width: 42%;
-        min-width: 0;
+        min-width: min(4em, 32%);
         color: var(--pi-muted);
         font-size: 14px;
         overflow: hidden;
