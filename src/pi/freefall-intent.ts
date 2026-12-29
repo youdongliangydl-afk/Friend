@@ -1,6 +1,6 @@
 import { desktopFields } from './freefall-fields';
 import { desktopCalculation, desktopSplit } from './freefall-arithmetic';
-import { voiceNavigation, voiceQuestion } from './personal-voice-contract';
+import { voiceNavigation, voiceQuestion, spokenWithdrawal } from './personal-voice-contract';
 
 export function stopDesktopIntent(input: string) {
   return explicitDesktopStop(input) ||
@@ -17,6 +17,7 @@ export function explicitDesktopStop(input: string) {
 /** Screen contents, tool results and references cannot supply intent. A matching
  * sentence only makes a request eligible for the separate, local consent step. */
 export function desktopIntent(input: string) {
+  if (spokenWithdrawal(input)) return false;
   if (input.length > 8000 || /[\r\n]/u.test(input)) return false;
   const text = input.replace(/^【语音转写】/u, '').normalize('NFKC').trim();
   const order = text.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu, '');

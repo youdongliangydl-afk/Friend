@@ -3,6 +3,7 @@ import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { desktopModelChange, desktopPolicyChange } from '../src/pi/desktop-grant-change';
 import { type MacPolicy } from '../src/pi/doro-mac-policy';
+import { desktopIntent } from '../src/pi/freefall-intent';
 import { PiHost } from '../src/pi/host';
 import { companionModelRoute, companionToolData } from '../src/pi/companion-model';
 
@@ -88,4 +89,13 @@ test('Work, missing checkers, other turns and malformed screen requests cannot u
     assert.equal(h.checks.length,0);
     assert.equal(h.answers[0].value,false,mutation);
   }
+});
+
+test('withdrawn narration cannot start a desktop task even when recognition omits punctuation', () => {
+  for (const text of ['在计算器点击数字3取消。', '在计算器点击数字三，算了吧', '在计算器点击数字3别点']) {
+    assert.equal(desktopIntent(text), false, text);
+    assert.equal(desktopIntent('【语音转写】' + text), false, text);
+  }
+  assert.equal(desktopIntent('在计算器点击数字3。'), true);
+  assert.equal(desktopIntent('在备忘录中点击「取消」按钮。'), true);
 });
