@@ -29,7 +29,7 @@ const ORIGIN_LABEL: Record<NoteOrigin, string> = {
 };
 const ADD_KINDS = ['preference', 'fact', 'procedure', 'person'] as const;
 const day = 86_400_000;
-const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
+const date = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
 type Notice = { text: string; error?: boolean };
 type Draft = { topic: string; text: string; kind: typeof ADD_KINDS[number] };

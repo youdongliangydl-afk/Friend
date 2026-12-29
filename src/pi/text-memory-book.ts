@@ -290,8 +290,11 @@ const topicStopWords = new Set([
 // Normalize common source vocabulary before comparing locally. Raw excerpts from
 // deleted notes are not needed to recognize the same subject again.
 const topicSynonyms: readonly [RegExp, string][] = [
-  [/会议|會議|开会|開會|例会|例會|(?:把|将)会(?=放|排|改|挪|定)|\b(?:meetings?|stand-?ups?)\b/gu, 'meeting'],
-  [/时间段|時段|时段|时间点|時間|时间|上午|下午|早上|早晨|中午|傍晚|晚上|\b(?:time\s*slots?|timings?|scheduling|times?|mornings?|afternoons?|evenings?)\b|(?:\d{1,2}|[一二三四五六七八九十两]{1,3})[点時时](?:半|整)?/gu, 'time'],
+  // Compound words such as 晨会 express both the subject and its timing.
+  [/(?<![上下中今明昨早清一])[早晨晚午][会會](?![去到再])/gu, 'time meeting'],
+  [/[会會][议議面]|[开開](?:个|個|一下)?[会會]|(?:例|碰头|碰頭|班|组|組|年)[会會]|(?<![每上下本这那一])周[会會]|(?:把|将|的)[会會](?=放|排|改|挪|定)|\b(?:meetings?|stand[ -]?ups?)\b/gu, 'meeting'],
+  [/时间段|時段|时段|时间点|時間|时间|上午|下午|早上|早晨|中午|傍晚|晚上|晨间|清晨|午间|午后|晚间|夜间|\b(?:time\s*slots?|timings?|scheduling|times?|mornings?|afternoons?|evenings?|noon|midnight)\b|(?:\d{1,2}|[一二三四五六七八九十两]{1,3})[点時时](?:半|整)?/gu, 'time'],
+  [/(?<!\d)(?:(?:[01]?\d|2[0-3])\s*:\s*[0-5]\d(?!\d)|(?:1[0-2]|0?[1-9])\s*[ap]\.?m\b)/gu, 'time'],
   [/电邮|電子郵件|电子邮件|邮箱|郵箱|\b(?:e-?mails?)\b/gu, 'email'],
   [/联系电话|手机号码|手機號碼|手机号|電話號碼|电话号码|\b(?:telephone|phone|mobile)(?: number)?\b/gu, 'phone'],
   [/配色|颜色|顏色|\bcolou?rs?\b/gu, 'color'],
@@ -547,6 +550,12 @@ export class TextMemoryBook {
         if (!columns.includes('origin')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN origin TEXT`);
         if (!columns.includes('sources')) this.db.exec(`ALTER TABLE ${table} ADD COLUMN sources TEXT`);
       }
+      // Keep older fingerprints while adding the current normalization of each
+      // saved topic. A release timestamp still limits matching to past evidence.
+      for (const rule of this.forbiddenRules()) {
+        const upgraded = cleanRule(rule);
+        if (upgraded.fingerprints.length > rule.fingerprints.length) this.writeRule(upgraded);
+      }
       this.purgeRestricted();
     });
     this.refreshMirror();
@@ -693,10 +702,7 @@ export class TextMemoryBook {
       const row = this.noteRow(noteId);
       if (!row || row.state !== 'accepted' || row.version !== version)
         fail('记忆已更新或不存在，请重新打开。');
-      const previous = this.db.prepare('SELECT topic,text FROM text_memory_versions WHERE id=?').all(noteId) as unknown as
-        Pick<NoteRow, 'topic' | 'text'>[];
-      const context = previous.filter((entry) => topicKey(entry.topic) === topicKey(row.topic)).map((entry) => entry.text);
-      this.addForbidden(row.topic, [row.text, ...context]);
+      this.addForbidden(row.topic);
     });
     this.refreshMirror();
   }
@@ -1058,9 +1064,15 @@ export class TextMemoryBook {
     return rows.map(toNote).filter((note) => !storageRestriction(rules, note));
   }
 
-  private addForbidden(topic: string, priorText: string[] = []): void {
+  private addForbidden(topic: string): void {
     const id = hashName(topicKey(topic));
     const previous = this.forbiddenRules().find((rule) => rule.id === id);
+    // A topic entered directly in chat must protect the same wording as the
+    // button on the note. Keep only fingerprints of the matching versions.
+    const key = topicKey(topic);
+    const versions = this.db.prepare('SELECT DISTINCT topic,text FROM text_memory_versions').all() as unknown as
+      Pick<NoteRow, 'topic' | 'text'>[];
+    const priorText = versions.filter(v => topicKey(v.topic) === key).map(v => v.text);
     const profiles = [fingerprint(topic, true), ...[...new Set(priorText)].map((text) => fingerprint(text))]
       .filter((item): item is ForbiddenTopicRule['fingerprints'][number] => !!item);
     this.writeRule({
