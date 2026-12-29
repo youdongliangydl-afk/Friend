@@ -45,6 +45,7 @@ import { BrowserLinkContext } from './FilePreview';
 import { clearAssistantDesk } from './AssistantPanel';
 import { WorkspaceSidebar, manualUnreadMark } from './WorkspaceSidebar';
 import ChatSchedule from './ChatSchedule';
+import { ScheduleDirectory } from './ScheduleDirectory';
 import { TerminalPanel } from './Terminal';
 import { SettingsPanel, type SettingsTarget } from './SettingsPanel';
 import { assistantToolOwner } from './assistant-tool-owner';
@@ -476,91 +477,6 @@ function ResetAssistantDialog({
             onClick={() => void reset()}
           >
             {saving ? '正在初始化…' : '确认初始化'}
-          </button>
-        </div>
-      </section>
-    </div>
-  );
-}
-function ScheduleDirectory({
-  snapshot,
-  onClose,
-  onOpen,
-  onNew,
-}: {
-  snapshot: Snapshot;
-  onClose: () => void;
-  onOpen: (id: string) => void;
-  onNew: () => void;
-}) {
-  const chats = snapshot.sessions.filter((s) => s.kind === 'chat' && !s.taskId && !s.archived);
-  const schedules = snapshot.chatSchedules ?? [];
-  const existing = chats.filter((s) => schedules.some((item) => item.sessionId === s.id));
-  const others = chats.filter((s) => !schedules.some((item) => item.sessionId === s.id));
-  function row(session: Session) {
-    const schedule = schedules.find((item) => item.sessionId === session.id);
-    return (
-      <button className="pi-schedule-directory-row" key={session.id} onClick={() => onOpen(session.id)}>
-        <Icon name={schedule ? 'schedule' : 'chat'} size={19} />
-        <span>
-          <strong>{session.title}</strong>
-          <small>
-            {schedule?.next
-              ? '下次 ' + new Date(schedule.next).toLocaleString()
-              : schedule
-                ? '已保存日程'
-                : session.temporary
-                  ? '临时工作区'
-                  : nameOf(session.workspace)}
-          </small>
-        </span>
-        <span>{schedule ? (schedule.enabled ? '已启用' : '已暂停或结束') : '设置'}</span>
-        <Icon name="forward" size={15} />
-      </button>
-    );
-  }
-  return (
-    <div
-      className="pi-modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <section
-        className="pi-modal pi-schedule-directory"
-        role="dialog"
-        aria-modal="true"
-        aria-label="定时任务"
-      >
-        <header>
-          <h2>定时任务</h2>
-          <button className="pi-icon-button" aria-label="关闭定时列表" onClick={onClose}>
-            ×
-          </button>
-        </header>
-        <div className="pi-schedule-directory-list">
-          {existing.length > 0 && (
-            <div>
-              <h3>已设置</h3>
-              {existing.map(row)}
-            </div>
-          )}
-          {others.length > 0 && (
-            <div>
-              <h3>为会话设置日程</h3>
-              {others.map(row)}
-            </div>
-          )}
-          {!chats.length && <p>新建会话后可以设置定时任务。</p>}
-        </div>
-        <div className="pi-modal-actions">
-          {!chats.length && (
-            <button className="pi-button pi-primary" onClick={onNew}>
-              新建会话
-            </button>
-          )}
-          <button className="pi-button" onClick={onClose}>
-            完成
           </button>
         </div>
       </section>
@@ -1549,6 +1465,7 @@ function App() {
       if (result.id) {
         select(result.id);
         void refreshView(result.id);
+        return result.id;
       }
     } catch {}
   }
@@ -4425,6 +4342,7 @@ function App() {
         {scheduleDirectory && (
           <ScheduleDirectory
             snapshot={snapshot}
+            act={act}
             onClose={() => setScheduleDirectory(false)}
             onOpen={(id) => {
               setScheduleDirectory(false);
@@ -4432,7 +4350,9 @@ function App() {
             }}
             onNew={() => {
               setScheduleDirectory(false);
-              void create();
+              void create().then(id => {
+                if (id && modeRef.current === 'work' && selectedRef.current === id) setScheduleId(id);
+              });
             }}
           />
         )}
