@@ -461,8 +461,10 @@ export class PiEngine {
                 details: { screenPerception: marker },
               };
             }
+            if (init.kind === 'assistant' && ((name === 'mac_inspect' && result?.readOnly) ||
+                (name === 'mac_screenshot' && (!result?.resumedAfterIdle || result.jpeg || result.recognized))))
+              throw Error('缺少屏幕感知授权，请改用文字。');
             if (name === 'mac_screenshot' && !result?.resumedAfterIdle) {
-              if (init.kind === 'assistant') throw Error('缺少屏幕感知授权，请改用文字。');
               const shot = (
                 value as { result?: { jpeg?: string; width?: number; height?: number; recognized?: string } }
               )?.result;
