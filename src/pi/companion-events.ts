@@ -63,8 +63,13 @@ export class CompanionEvents {
         priority,title:notice.title,text:notice.text};
       if(notice.slots && choice.validUntil){
         const grants=[...new Set(choice.materials.map(m=>m.kind))].map(kind=>({kind,epoch:prefs.grants[kind]?.updatedAt}));
-        item.conflict={slots:notice.slots.map(({start,end})=>({start,end})),
-          version:Math.max(now,(active?.version??0)+1),until:choice.validUntil,grants};
+        const slots=notice.slots.map(({start,end},i)=>{
+          const sample=choice.materials[i];
+          const source=sample.kind==='calendar' ? sample.scene :
+            sample.kind==='lark'||sample.kind==='mail' ? sample.kind : undefined;
+          return {start,end,...(source && {source})};
+        });
+        item.conflict={slots,version:Math.max(now,(active?.version??0)+1),until:choice.validUntil,grants};
       }
       if(!this.permitted(item,prefs))continue;
       if(prior){

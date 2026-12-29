@@ -4,6 +4,15 @@ import type { CompanionRun, ConflictDecision, ScheduleConflict } from '../compan
 const local = new Intl.DateTimeFormat('zh-CN', {
   month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+const sources = { work:'工作日历', life:'个人日历', mail:'邮件提及', lark:'飞书提及' };
+
+// Stored evidence uses absolute UTC instants. Match the local clock of the slots at display time.
+export function localReminderText(text:string) {
+  return text.replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/gu, stamp => {
+    const at=Date.parse(stamp.slice(0,-4).replace(' ','T')+'Z');
+    return Number.isFinite(at) ? local.format(at) : stamp;
+  });
+}
 const confirm = { draft: '确认使用草稿', manual: '确认自行处理', snooze: '确认稍后提醒' };
 const invitation = '你好，这个时段我已有安排。可以先确认我的发言顺序，或另约一个方便的时间吗？谢谢。';
 
@@ -33,8 +42,8 @@ export function ConflictChoice({id, conflict, run}: { id:string; conflict:Schedu
     } finally { setPending(false); }
   }
   return <section className="companion-conflict" aria-label="冲突安排">
-    {conflict.slots.map(({ start, end }, index) => <div key={index}>
-      <span>安排 {index + 1}</span>
+    {conflict.slots.map(({ start, end, source }, index) => <div key={index}>
+      <span>{source ? sources[source] : '安排 ' + (index + 1)}</span>
       <strong>{start === end ? local.format(start) + ' 截止' : local.formatRange(start, end)}</strong>
     </div>)}
     {conflict.decision === 'draft' ? <>

@@ -44,7 +44,7 @@ test('ordinary activity stays quiet; cross-scene overlap obeys both notification
   const [notice]=scan(urgent,{sceneReminders:{life:'urgent'}});
   assert.equal(notice.priority,'urgent');
   assert.doesNotMatch(JSON.stringify(notice),/家庭私事|内部演示|私人时间|内部进度/);
-  assert.deepEqual(notice.conflict?.slots,pair.map(x=>({start:x.at,end:x.validUntil})));
+  assert.deepEqual(notice.conflict?.slots,pair.map(x=>({start:x.at,end:x.validUntil,source:x.scene})));
 });
 
 test('a priority upgrade replaces one card, and stale, duplicate and foreign decisions cannot settle it',t=>{
