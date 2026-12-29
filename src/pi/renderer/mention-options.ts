@@ -213,11 +213,11 @@ function assistantGroups(groups: MatterGroup[], terms: string[]) {
   return [...matters, ...tasks, ...deliveries];
 }
 
-function agentOptions(settings: Settings, profileId: string | undefined, terms: string[]) {
+function agentOptions(settings: Settings, profileId: string | undefined, terms: string[], workspace?: string) {
   const rows = getAgentProfiles(settings)
     .map((agent, index) => {
       try {
-        delegationProfile(settings, { agentId: agent.id }, profileId);
+        delegationProfile(settings, { agentId: agent.id }, profileId, workspace);
       } catch {
         return undefined;
       }
@@ -274,6 +274,7 @@ export function mentionOptions(input: {
   skills: string[];
   delegate: boolean;
   profileId?: string;
+  workspace?: string;
   groups?: MatterGroup[];
   filesOnly?: boolean;
 }): MentionOption[] {
@@ -284,7 +285,7 @@ export function mentionOptions(input: {
   const options: MentionOption[] = [];
   if (input.groups?.length) options.push(...assistantGroups(input.groups, terms));
   options.push(...fileOptions(input.paths, query));
-  if (input.delegate) options.push(...agentOptions(input.settings, input.profileId, terms));
+  if (input.delegate) options.push(...agentOptions(input.settings, input.profileId, terms, input.workspace));
   options.push(...skillOptions(input.skills, terms, query));
   if (!query || matches('添加本地文件', terms)) {
     options.push({

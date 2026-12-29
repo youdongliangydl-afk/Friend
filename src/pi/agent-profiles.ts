@@ -7,6 +7,9 @@ export interface AgentProfile {
   name: string;
   prompt: string;
   pinned: boolean;
+  /** Applies when inviting this role. An absent scope keeps legacy roles available everywhere. */
+  workspace?: string;
+  disabled?: boolean;
   builtin?: boolean;
   profileId?: string;
   choice?: string;
@@ -71,6 +74,11 @@ function normalize(input: unknown): AgentProfile {
   )
     throw Error('系统提示词需为 1–20000 个字符');
   if (typeof row.pinned !== 'boolean') throw Error('Agent 置顶状态无效');
+  if (row.disabled !== undefined && typeof row.disabled !== 'boolean') throw Error('角色启用状态无效');
+  if (row.workspace !== undefined && (
+    typeof row.workspace !== 'string' || !row.workspace.startsWith('/') || row.workspace.length > 4096 ||
+    row.workspace.includes('\0') || row.workspace.split('/').slice(1).some(part => !part || part === '.' || part === '..')
+  )) throw Error('角色适用项目无效');
   if (row.profileId !== undefined && !validOptional(row.profileId)) throw Error('Agent 模型无效');
   if (row.choice !== undefined && (!validOptional(row.choice) || !row.profileId))
     throw Error('Agent 思考模式无效');
@@ -78,7 +86,7 @@ function normalize(input: unknown): AgentProfile {
   if (row.builtin !== undefined && row.builtin !== builtin) throw Error('无法更改 Agent 内置属性');
   if (
     Object.keys(row).some(
-      (key) => !['id', 'name', 'prompt', 'pinned', 'builtin', 'profileId', 'choice'].includes(key),
+      (key) => !['id', 'name', 'prompt', 'pinned', 'builtin', 'profileId', 'choice', 'workspace', 'disabled'].includes(key),
     )
   )
     throw Error('包含不支持的 Agent 配置项');
@@ -88,6 +96,8 @@ function normalize(input: unknown): AgentProfile {
     prompt: row.prompt.trim(),
     pinned: row.pinned,
     ...(builtin && { builtin: true }),
+    ...(row.disabled && { disabled: true }),
+    ...(row.workspace && { workspace: row.workspace }),
     ...(row.profileId && { profileId: row.profileId }),
     ...(row.choice && { choice: row.choice }),
   };
@@ -132,26 +142,34 @@ function checkModel(settings: Pick<Settings, 'profiles'>, agent: AgentProfile, f
     throw Error('Agent 的思考模式不可用，请重新选择');
 }
 
+export function roleAvailableIn(agent: AgentProfile, workspace?: string) {
+  return !agent.disabled && (!agent.workspace || agent.workspace === workspace);
+}
+
 /** Resolve a saved template at conversation creation, using only the configured model profiles. */
-export function resolveAgentProfile(settings: Settings, id: string): AgentProfile {
+export function resolveAgentProfile(settings: Settings, id: string, workspace?: string): AgentProfile {
   const agent = getAgentProfiles(settings).find((item) => item.id === id);
   if (!agent) throw Error('找不到 Agent');
+  if (agent.disabled) throw Error('该角色已停用，请在协作角色中重新启用。');
+  if (!roleAvailableIn(agent, workspace)) throw Error('该角色不适用于此项目，请核对角色的适用项目。');
   checkModel(settings, agent, true);
-  return { ...agent };
+  // Project selection is not a permission or an instruction to the model.
+  const { workspace: _scope, disabled: _disabled, ...snapshot } = agent;
+  return snapshot;
 }
 
 export function saveAgentProfile(settings: Settings, input: unknown): AgentProfile[] {
   const agent = normalize(input);
   const agents = getAgentProfiles(settings);
   const previous = agents.find((item) => item.id === agent.id);
-  // Allow pinning an existing template even after its model has been removed or locked.
-  const onlyPinChanged =
+  // Template visibility and scope remain editable even if the bound model has become unavailable.
+  const sameBinding =
     previous &&
     previous.name === agent.name &&
     previous.prompt === agent.prompt &&
     previous.profileId === agent.profileId &&
     previous.choice === agent.choice;
-  if (!onlyPinChanged) checkModel(settings, agent, false);
+  if (!sameBinding) checkModel(settings, agent, false);
   return validateAgentProfiles(
     agents.some((item) => item.id === agent.id)
       ? agents.map((item) => (item.id === agent.id ? agent : item))
@@ -197,6 +215,6 @@ export function agentFields(settings: Pick<Settings, 'agents'>) {
     section: 'Agents' as const,
     label: agent.name,
     anchor: `agent-${agent.id}`,
-    terms: 'Agent 模板 智能体 ' + agent.name + ' ' + describeAgent(agent).name,
+    terms: 'Agent 模板 角色 智能体 ' + agent.name + ' ' + describeAgent(agent).name,
   }));
 }

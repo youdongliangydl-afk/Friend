@@ -3,7 +3,7 @@ import { FriendMark } from './FriendMark';
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
 import { desktopPrefs } from '../preferences';
-import { getAgentProfiles } from '../agent-profiles';
+import { getAgentProfiles, roleAvailableIn } from '../agent-profiles';
 import { shortcutLabel, type ShortcutId } from '../shortcuts';
 import type { Session, Snapshot, Task } from '../shared';
 import { type Act } from './Conversation';
@@ -234,6 +234,7 @@ export function WorkspaceSidebar({
     snapshot.chatSchedules?.filter((rule) => rule.enabled).map((rule) => rule.sessionId),
   );
   const prefs = desktopPrefs(snapshot.settings);
+  const selectedWorkspace = snapshot.sessions.find(s => s.id === selectedId)?.workspace;
   const hint = (label: string, id: ShortcutId) => {
     const shortcut = shortcutLabel(id, prefs);
     return shortcut ? label + ' · ' + shortcut : label;
@@ -1297,7 +1298,7 @@ export function WorkspaceSidebar({
           onNew={onNew} onSearch={onSearch} onResources={onResources} onSchedules={onSchedules}
         />
         {getAgentProfiles(snapshot.settings)
-          .filter((item) => item.pinned)
+          .filter((item) => item.pinned && roleAvailableIn(item, selectedWorkspace))
           .map((item) => (
             <button
               key={item.id}

@@ -3813,7 +3813,7 @@ export class PiHost {
     // accidentally replacing a user's role after a stale or incomplete request.
     if (agentId === null && !s.agent) return;
     const settings = this.config.get();
-    const agent = agentId === null ? undefined : resolveAgentProfile(settings, agentId);
+    const agent = agentId === null ? undefined : resolveAgentProfile(settings, agentId, s.workspace);
     const profile = settings.profiles.find((p) => (agent?.profileId ? p.id === agent.profileId : p.active));
     if (!agentModelAvailable(profile)) throw Error('Agent 的' + modelReadinessMessage(profile));
     const choice = agent?.choice;

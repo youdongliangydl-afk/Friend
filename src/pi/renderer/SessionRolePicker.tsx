@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { agentModelAvailable, defaultAgentProfiles, getAgentProfiles, type AgentProfile } from '../agent-profiles';
+import { agentModelAvailable, defaultAgentProfiles, getAgentProfiles, roleAvailableIn, type AgentProfile } from '../agent-profiles';
 import type { Action, Session, Settings, View } from '../shared';
 import { agentUsable, roleAssignable, roleBlockReason } from './session-role-model';
 import './session-role.css';
@@ -41,7 +41,7 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
       </span>
     ) : null;
   }
-  const agents = getAgentProfiles(settings);
+  const agents = getAgentProfiles(settings).filter(agent => roleAvailableIn(agent, session.workspace));
   const defaultModel = settings.profiles.find(profile => profile.active);
   const canRestore = agentModelAvailable(defaultModel) && !defaultModel.unlocking;
   const current = session.agent?.id ?? '';
@@ -95,7 +95,7 @@ export function SessionRolePicker({ session, view, settings, act }: Props) {
           })}
           {current && !agents.some((agent) => agent.id === current) && (
             <option value={current} disabled>
-              {session.agent?.name ?? current}（已移除）
+              {session.agent?.name ?? current}（{getAgentProfiles(settings).some(item => item.id === current) ? '原角色快照' : '已移除'}）
             </option>
           )}
         </optgroup>
