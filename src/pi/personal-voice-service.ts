@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ContinuousAudioEvent } from './continuous-audio';
 import { stopDesktopIntent } from './freefall-intent';
-import { sceneActionText, spokenTurn, voiceBrief, voiceReview, voicePrefix, type VoiceReference, type VoiceSignal, type VoiceMode,
+import { sceneActionText, spokenTurn, spokenWithdrawal, voiceBrief, voiceReview, voicePrefix, type VoiceReference, type VoiceSignal, type VoiceMode,
   type VoiceActionRequest, type VoiceControlsResult } from './personal-voice-contract';
 import type { Message } from './shared';
 
@@ -286,7 +286,11 @@ export class PersonalVoiceService {
     s.speechStarted=false;
     s.lastAt=Date.now();s.lastFinal=part;
     s.reviewRevision++;
-    if(s.mode!=='ending'&&this.host.takeOver){
+    // A standalone final withdrawing this buffer is independent of the
+    // earlier sentence's punctuation, including a spoken question mark.
+    const combined=s.buffer&&!spokenWithdrawal(part,true)?s.buffer+'，'+part:part;
+    const withdrawn=spokenWithdrawal(combined);
+    if(s.mode!=='ending'&&this.host.takeOver&&(!withdrawn||(!s.buffer&&stopDesktopIntent(part)))){
       // A complete takeover outranks a pending correction or local draft.
       // Do not combine a quoted/conditional fragment with an isolated stop.
       const indirect=/[「“"？?]|如果|假如|例如|比如|他说|她说|不要停|别停/u;
@@ -304,7 +308,7 @@ export class PersonalVoiceService {
       }
     }
     s.utteranceRef??=s.reference;
-    s.buffer=s.buffer?s.buffer+'，'+part:part;
+    s.buffer=combined;
     clearTimeout(s.timer);
     if(s.buffer.length>5000){this.close('这句话过长，请分段说');return}
     const allowSensitive=this.host.allowSensitive?.(s.ownerId)===true;
@@ -334,7 +338,7 @@ export class PersonalVoiceService {
       return;
     }
     const {text,finish,local,navigate,sensitive}=spokenTurn(original,allowSensitive);
-    if(!ending && !finish && !s.manual && this.host.takeOver?.(s.ownerId,original)){
+    if(!ending && !finish && !s.manual && local!=='discard' && this.host.takeOver?.(s.ownerId,original)){
       s.device?.stopSpeaking();
       s.awaiting=s.navigation=s.afterOpen=undefined;
       this.state(s,'listening',idle,'请核对当前窗口的操作状态。');
@@ -364,7 +368,7 @@ export class PersonalVoiceService {
     // A spoken edit while looking at a source is conditional on the same
     // receipt opening successfully. On ambiguity, interruption or switch
     // no part of the edit can silently go to another assignment.
-    const compound=!ending&&!finish&&!sensitive&&!s.manual&&reference.taskId&&
+    const compound=!ending&&!finish&&!local&&!sensitive&&!s.manual&&reference.taskId&&
       text.match(/^(?:请|先|帮我)*(?:切回|回到|打开)(?:刚才的|这份)?(?:简报|报告|交付物)[,。]\s*(.+)$/u);
     if(compound&&reference.taskId){
       const ticket=s.navigation=randomUUID();
@@ -377,7 +381,13 @@ export class PersonalVoiceService {
       if(finish){this.close();return}
       if(ending)return;
       if(local==='mute'){void this.command({op:'mute',ownerId:s.ownerId,token:s.token});return}
-      if(local==='discard'&&s.manual){void this.command({op:'discard',ownerId:s.ownerId,token:s.token});return}
+      if(local==='discard'){
+        s.device?.stopSpeaking();
+        s.awaiting=s.navigation=s.afterOpen=undefined;
+        if(s.manual)void this.command({op:'discard',ownerId:s.ownerId,token:s.token});
+        else this.state(s,'listening',idle,'已取消这句话，未提交。');
+        return;
+      }
       if(local){s.device?.stopSpeaking();this.state(s,'listening','已停播','后台工作不受影响。');return}
       if(s.manual||sensitive){
         const repeated=!!s.manual;

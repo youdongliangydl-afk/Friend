@@ -86,6 +86,22 @@ export function voiceStopsTask(text:string,title:string) {
       part.endsWith(key)&&new RegExp('^(?:'+verb+')(?:这项|这个|那个)?$','u').test(part.slice(0,-key.length));
   });
 }
+// A recognizer can omit punctuation between an instruction and a withdrawal.
+// Keep ordinary uses of “取消” (a button label, status or discussion) intact.
+export function spokenWithdrawal(raw:string,standaloneOnly=false) {
+  const text=raw.normalize('NFKC').replace(/^【语音转写】/u,'').replace(/\s+/gu,'').replace(/[,。.!;…]+$/u,'');
+  const tail=/(?:请|先|还是|现在|马上)?(?:取消(?:掉|这(?:次|步|条)(?:操作|指令|请求)?)?|算了|(?:别|不要)(?:再|继续)?(?:点(?:击)?|按(?:下)?|操作|输入|写入))(?:了|吧|啦)?$/u.exec(text);
+  if(!tail)return false;
+  if(!tail.index)return true;
+  if(standaloneOnly)return false;
+  const prior=text.slice(0,tail.index);
+  if(/[?]|如果|假如|比如|例如|引用|复述|转述|解释|如何|为什么|怎么|是否|能否|要不要|可以吗|这句话|(?:他|她|有人|别人|我|你|没)说|说的是|提到|读作|原话|(?:确定|确认|同意|拒绝)[,。.;…]+$/u.test(prior))return false;
+  if(/[,。.!;…]$/u.test(prior))return true;
+  if(/(?:不|不要|不用|无需|不想|不许|别|勿|没有|没|已|已经|被|会|可|可以|能|无法|是否|按钮是|叫做|名为|改成|显示为|点击|点按|点|按下|按|选择|输入|键入|填写|打开|选中|点一下|双击|右击|点击一下|按一下)$/u.test(prior))
+    return false;
+  return /点击|点按|点一下|双击|右击|按下|按一下|(?:点|按|按键)(?=数字|按键|按钮|[\d零〇一二两三四五六七八九])|选择|选中|打开|启动|滚动|拖动|移动|输入|键入|填写|写入|追加|记到|计算一下|算一下|平摊|分摊/u.test(prior);
+}
+
 // Keep the verb and object when a speaker corrects a single number. If a
 // phrase contains competing values, never choose one on the speaker's behalf.
 function correctedClause(before:string,after:string) {
@@ -103,13 +119,15 @@ export function spokenTurn(raw:string,allowSensitive=false) {
   const end=/(?:^|[ ,。!！])(?:好[的了]?[, ]*)?(?:(?:那|咱们|我们|今天|现在|就|这次|先|请|帮我) *)*(?:不聊了|聊到这(?:里|儿)?|挂断(?:语音|通话|电话)?|结束(?:这次)?(?:通话|语音|聊天)|挂了|先挂了|挂了吧)(?:吧|啦)?(?=$|[ ,。!！])/u;
   const finish=end.test(text)&&!/[?？]|如果|假如|比如|例如|他说|她说|说过|不要挂|别挂|是否|能否|[“「"]/u.test(text);
   if (finish) text=text.replace(end,' ').replace(/^[ ,。!！]+|[ ,。!！]+$/gu,'').trim();
+  const withdrawn=spokenWithdrawal(text);
+  if(withdrawn)text='';
   // Only a complete, explicit correction supersedes a tentative clause.
   const parts=/[「」“”"『』]|如果|比如|假如|他说|她说|不要|别点|不许|没说/u.test(text)?[text]:
     text.split(/(?:^|[ ,.。…!！]|(?<=[\d零〇一二两三四五六七八九十百千万亿组份元人]))(?:等一下|等一等|等等|不对|说错了|我改一下|我改口|改口|还是改成|重新说)[ ,.。…!！]*/u);
   if (parts.length>1&&parts.at(-1)?.trim())text=parts.reduce((before,after)=>correctedClause(before,after.trim()));
   const compact=text.replace(/[ ,.。…!！]/gu,'');
   const correction=parts.length>1&&!parts.at(-1)?.trim();
-  const local=correction||/^(?:好|请|你)?(?:停|暂停|停一下|先停一下|等一下|等一等|等等|先等等|别念了|先别念了|不用念了|停止朗读|停止播报|不要读了|先别说了|打住)$/u.test(compact)?'interrupt':
+  const local=withdrawn?'discard':correction||/^(?:好|请|你)?(?:停|暂停|停一下|先停一下|等一下|等一等|等等|先等等|别念了|先别念了|不用念了|停止朗读|停止播报|不要读了|先别说了|打住)$/u.test(compact)?'interrupt':
     /^(?:请|先|帮我|麻烦|把|麦克风|有人(?:过来|来)了)*(?:静音|关掉麦克风|关闭麦克风|静音一下|把麦克风关掉)$/u.test(compact)?'mute':
     /^(?:不发了|别发了|先别发|取消|取消发送|不用发了|不用了先别发|算了|算了吧|不用了)$/u.test(compact)?'discard':undefined;
   return {text,finish,local,pendingCorrection:correction&&!!parts[0].trim(),

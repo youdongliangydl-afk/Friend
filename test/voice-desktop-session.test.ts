@@ -106,6 +106,55 @@ test('corrections retain one operand only when unambiguous and never override ne
   assert.equal(voiceSensitive('允许本次访问'),true);
 });
 
+test('a withdrawn instruction stays local with or without a recognized pause or punctuation',async()=>{
+  const f=await call();
+  for(const text of [
+    '在计算器点击数字3取消。','在计算器点击数字3别点。','点击数字七，先别点了！',
+    '按一下数字 ５，取消这次操作。','在清单里点击第二项……不要点击了。','打开日历。取消。','按数字 5 取消。',
+  ]){
+    const parsed=spokenTurn(text);
+    assert.equal(parsed.local,'discard',text);
+    assert.equal(parsed.text,'',text);
+    f.say(text);
+    await settle();
+    assert.equal(f.turns.length,0,text);
+  }
+  for(const tail of ['取消。','别点。','先取消吧！']){
+    f.push({type:'speech'});
+    f.say('在计算器点击数字3。');
+    f.push({type:'speech'});
+    f.push({type:'partial',text:tail});
+    await settle();
+    f.say(tail);
+    await settle();
+    assert.equal(f.turns.length,0);
+    assert.equal(f.seen.filter(e=>e.type==='accepted').length,0);
+    assert.match(f.seen.filter(e=>e.type==='state').at(-1)?.subtitle??'',/已取消.*未提交/);
+  }
+  assert.deepEqual(f.stops,[]);
+  assert.deepEqual(f.ended,[]);
+  f.say('这个报价是多少钱？');
+  f.say('取消。');
+  await settle();
+  assert.equal(f.turns.length,0);
+  f.say('再点击数字七。');
+  await settle();
+  assert.deepEqual(f.turns.map(t=>t.text),['【语音转写】再点击数字七。']);
+  f.voice.close();
+});
+
+test('a cancel button, an order status, a discussion or a quoted withdrawal is not a local cancellation',()=>{
+  for(const text of [
+    '点击取消。','选择“取消”。','点击取消按钮。','请在窗口里点击一下取消。','点击按钮不要取消。',
+    '之前的预约已经取消。','在这里点击后订单已取消。','这项服务如何取消？','取消访谈提纲。','别取消。',
+    '他说明天点击按钮取消。','他说，在计算器点击数字三，取消。','请解释“点击数字三取消”。',
+    '如果点击数字 3，取消会怎样？','我想知道能否点击取消。','选项有两个，确定，取消。',
+  ]){
+    assert.notEqual(spokenTurn(text).local,'discard',text);
+    assert.ok(spokenTurn(text).text,text);
+  }
+});
+
 test('muting and stopping playback preserve the desktop scope, a final takeover supersedes buffered speech and the manual prompt',async()=>{
   const f=await call();
   f.say('打开计算器');await settle();
