@@ -62,7 +62,8 @@ import { QuotaInbox } from './QuotaStatus';
 import { ConversationFinder } from './ConversationFinder';
 import { revealFilteredStep } from './reveal-search';
 import type { FileSpot } from './ProjectMatches';
-import { useWallpaper } from './Wallpaper';
+import { AppearancePreview } from './AppearancePreview';
+import { themePatch, type FeaturedTheme } from './appearance-palettes';
 import { FirstConnection, needsFirstConnection } from './FirstConnection';
 import { QuitWaiting } from './QuitWaiting';
 import { Workbench, type WorkbenchSelection, type ReadingState } from './Workbench';
@@ -620,7 +621,7 @@ function visibleSnapshot(source: Snapshot): Snapshot {
   };
 }
 function App() {
-  useWallpaper();
+  const [trialTheme, setTrialTheme] = useState<FeaturedTheme>();
   const [rawSnapshot, setSnapshot] = useState<Snapshot>();
   const savedMode = useRef(parseSavedProductMode(savedRecord(productModeKey, null)));
   const [mode, setMode] = useState<ProductMode>(savedMode.current.mode ?? 'work');
@@ -648,13 +649,14 @@ function App() {
   useLayoutEffect(() => {
     if (!snapshot) return;
     const prefs = desktopPrefs(snapshot.settings);
+    if (trialTheme) Object.assign(prefs, themePatch(trialTheme));
     const sync = () => applyAppearance(prefs);
     sync();
     if (prefs.theme !== 'system') return;
     const media = matchMedia('(prefers-color-scheme: dark)');
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
-  }, [!!snapshot, snapshot?.settings.desktop]);
+  }, [!!snapshot, snapshot?.settings.desktop, trialTheme]);
   const [selectedId, setSelectedId] = useState<string | undefined>(savedSelection);
   const [capSession, setCapSession] = useState<string>();
   const [traceSession, setTraceSession] = useState<{id: string; messageId?: string}>();
@@ -2252,7 +2254,7 @@ function App() {
     // Navigation is already in a scheduled frame. Commit the local filter change before measuring.
     if (target.hidden) flushSync(() => revealFilteredStep(target));
     if (!target.isConnected || target.hidden) return;
-    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     target.classList.add('pi-message-highlight');
     setTimeout(() => target.classList.remove('pi-message-highlight'), 1500);
   }
@@ -3733,7 +3735,14 @@ function App() {
   return (
     <BrowserLinkContext.Provider value={followLink}>
       {quitNotice}
-      {preferences}
+      <AppearancePreview theme={trialTheme} setTheme={setTrialTheme}
+        showSettings={anchor => openSettings({section: '外观', anchor})} showSession={leaveSettings}
+        saveTheme={async desktop => {
+          await bridge.act({type: 'settings', patch: {desktop}});
+          await refresh();
+        }}>
+        {preferences}
+      </AppearancePreview>
       {handoff && (
         <HandoffDialog
           session={handoff}

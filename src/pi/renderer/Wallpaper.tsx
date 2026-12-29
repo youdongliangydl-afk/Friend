@@ -1,58 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import type { WallpaperState } from '../wallpaper';
+import { useAppearancePreview } from './AppearancePreview';
 import './wallpaper.css';
 import { ConversationSample } from './ConversationSample';
 
-type Image = NonNullable<WallpaperState['current']>;
-const wallpaperEvent = 'friend:wallpaper-changed';
-const blank: WallpaperState = { current: null, draft: null };
-
-function applyWallpaper(image: Image | null) {
-  const root = document.documentElement;
-  if (image) {
-    root.dataset.wallpaper = 'true';
-    root.style.setProperty('--wallpaper-image', `url("${image.dataUrl}")`);
-    root.style.setProperty('--wallpaper-position', `${image.x}% ${image.y}%`);
-  } else {
-    root.removeAttribute('data-wallpaper');
-    root.style.removeProperty('--wallpaper-image');
-    root.style.removeProperty('--wallpaper-position');
-  }
-}
-
-/** Install once at the app root, and keep window composition independent from theme preferences. */
-export function useWallpaper() {
-  useEffect(() => {
-    let active = true;
-    let changed = false;
-    const update = (event: Event) => {
-      changed = true;
-      applyWallpaper((event as CustomEvent<Image | null>).detail);
-    };
-    window.addEventListener(wallpaperEvent, update);
-    void window.friendPi
-      .wallpaper('get')
-      .then((state) => {
-        if (active && !changed) applyWallpaper(state.current);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      window.removeEventListener(wallpaperEvent, update);
-    };
-  }, []);
-}
-
-const publish = (state: WallpaperState) =>
-  window.dispatchEvent(new CustomEvent(wallpaperEvent, { detail: state.current }));
 const clamp = (value: number) => Math.min(100, Math.max(0, Math.round(value * 10) / 10));
 const viewportRatio = () => Math.max(0.4, window.innerWidth / Math.max(window.innerHeight, 1));
 
 export function Wallpaper({ disabled }: { disabled: boolean }) {
-  const [state, setState] = useState<WallpaperState>(blank);
-  const [image, setImage] = useState<Image | null>(null);
-  const [busy, setBusy] = useState(true);
-  const [notice, setNotice] = useState('');
+  const preview = useAppearancePreview();
+  const pending = preview.wallpaper !== undefined;
+  const selected = pending ? preview.wallpaper : preview.current;
+  const [image, setImage] = useState(selected);
+  useEffect(() => setImage(selected), [selected]);
   const [ratio, setRatio] = useState(viewportRatio);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{
@@ -64,69 +23,14 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
     overflowX: number;
     overflowY: number;
   } | null>(null);
-  const active = useRef(false);
-  const panel = useRef<HTMLElement>(null);
   useEffect(() => {
-    active.current = true;
-    void window.friendPi
-      .wallpaper('get')
-      .then((next) => {
-        if (!active.current) return;
-        setState(next);
-        setImage(next.current);
-      })
-      .catch(() => {
-        if (active.current) setNotice('无法读取已保存的壁纸。');
-      })
-      .finally(() => {
-        if (active.current) setBusy(false);
-      });
     const resize = () => setRatio(viewportRatio());
     window.addEventListener('resize', resize);
-    return () => {
-      active.current = false;
-      window.removeEventListener('resize', resize);
-      // A selection is temporary until the user explicitly saves it.
-      void window.friendPi.wallpaper('get').catch(() => {});
-    };
+    return () => window.removeEventListener('resize', resize);
   }, []);
-
-  const editing =
-    !!image &&
-    (image.token !== state.current?.token || image.x !== state.current.x || image.y !== state.current.y);
-  const locked = disabled || busy;
-  async function operate(op: 'get' | 'pick' | 'save' | 'remove') {
-    if (locked) return;
-    setBusy(true);
-    setNotice('');
-    try {
-      const patch = op === 'save' && image ? { token: image.token, x: image.x, y: image.y } : undefined;
-      const next = await window.friendPi.wallpaper(op, patch);
-      if (op === 'save' || op === 'remove') publish(next);
-      if (!active.current) return;
-      setState(next);
-      setImage(next.draft ?? next.current);
-      if (op === 'pick' && next.draft)
-        requestAnimationFrame(() => panel.current?.scrollIntoView({ block: 'nearest' }));
-      if (op === 'save') setNotice('壁纸已保存');
-      if (op === 'remove') setNotice('壁纸已清除');
-    } catch (error) {
-      if (!active.current) return;
-      if (op === 'pick') {
-        setImage(state.current);
-        setState({ current: state.current, draft: null });
-      }
-      setNotice(
-        error instanceof Error
-          ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
-          : '壁纸操作失败，请重试。',
-      );
-    } finally {
-      if (active.current) setBusy(false);
-    }
-  }
+  const locked = disabled || preview.loading || preview.busy;
+  const editing = image && (image.x !== selected?.x || image.y !== selected?.y);
   function position(x: number, y: number) {
-    setNotice('');
     setImage((current) => (current ? { ...current, x: clamp(x), y: clamp(y) } : current));
   }
   function beginDrag(event: PointerEvent<HTMLDivElement>) {
@@ -159,9 +63,9 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
   }
 
   return (
-    <section ref={panel} className="wallpaper-settings" data-pref-anchor="壁纸" aria-label="壁纸">
+    <section className="wallpaper-settings" data-pref-anchor="壁纸" aria-label="壁纸">
       <div className="appearance-heading appearance-row-heading">
-        壁纸 {image && <small className="wallpaper-hint">预览会话中的效果</small>}
+        自定义壁纸 <small className="wallpaper-hint">{image ? '全窗口 · 正文使用高不透明度底板' : '默认关闭。选择本地图片后，全窗口叠加柔和蒙层。'}</small>
       </div>
       <div className={image ? 'wallpaper-card wallpaper-editing' : 'wallpaper-card'}>
         {image ? (
@@ -249,38 +153,33 @@ export function Wallpaper({ disabled }: { disabled: boolean }) {
                 <path d="m4 17 5-5 4 4 3-3 5 5" />
               </svg>
             </div>
-            <span>未设置壁纸</span>
+            <span>{preview.wallpaper === null ? '正在试用无壁纸外观' : '未设置壁纸'}</span>
           </div>
         )}
         <div className="wallpaper-toolbar">
-          <button type="button" disabled={locked} onClick={() => void operate('pick')}>
-            {image ? '更换壁纸' : '选择壁纸'}
+          <button type="button" disabled={locked} onClick={() => void preview.pick()}>
+            {image ? '更换图片' : '选择本地图片'}
           </button>
-          {state.current && (
-            <button type="button" disabled={locked} onClick={() => void operate('remove')}>
-              清除壁纸
+          {preview.current && image && (
+            <button type="button" disabled={locked} onClick={() => preview.tryWallpaper(null)}>
+              移除
             </button>
           )}
+          {pending && (
+            <button type="button" disabled={locked} onClick={preview.resetWallpaper}>还原壁纸</button>
+          )}
           {editing && (
-            <>
-              <button type="button" disabled={locked} onClick={() => void operate('get')}>
-                取消调整
-              </button>
-              <button
-                type="button"
-                className="wallpaper-save"
-                disabled={locked}
-                onClick={() => void operate('save')}
-              >
-                保存壁纸
-              </button>
-            </>
+            <button type="button" disabled={locked} onClick={() => setImage(selected)}>取消调整</button>
+          )}
+          {image && (editing || pending) && (
+            <button type="button" className="wallpaper-save" disabled={locked}
+              onClick={() => preview.tryWallpaper(image)}>试用当前构图</button>
           )}
         </div>
         <p className="wallpaper-hint">支持 PNG、JPG，本地图片至少 1024 × 576，最大 24 MB。</p>
-        {notice && (
+        {preview.error && (
           <p role="status" className="wallpaper-notice">
-            {notice}
+            {preview.error}
           </p>
         )}
       </div>

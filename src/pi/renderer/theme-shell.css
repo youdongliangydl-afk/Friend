@@ -104,6 +104,10 @@
   outline: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  :root .pref-search-highlight {
+    background-color: var(--pi-accent);
+    box-shadow: 0 0 0 2px var(--pi-focus);
+  }
   :root *, :root *::before, :root *::after {
     transition: none !important;
     animation: none !important;
