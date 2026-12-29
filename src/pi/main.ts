@@ -681,8 +681,6 @@ async function act(
       // Do not inherit the active project's folder, unattended follow-up or a custom default mode.
       return { id: host.create({ capabilitySession: true, title: '创建新能力' }).id };
     case 'new': {
-      const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId);
-      if (agent) settings.model(agent.profileId);
       let path = a.workspace;
       if (a.choose) {
         const result = await dialog.showOpenDialog(win!, {
@@ -695,8 +693,11 @@ async function act(
       } else if (path && !projects.has(path) && !host.catalog.list().some((s) => s.workspace === path))
         throw Error('请在系统窗口中选择工作区');
       else if (!path && workspace && isAbsolute(workspace)) path = workspace;
+      const project = path ? projectAllowed(path) : undefined;
+      const agent = a.agentId === undefined ? undefined : resolveAgentProfile(settings.get(), a.agentId, project);
+      if (agent) settings.model(agent.profileId);
       const session = host.create({
-        workspace: path ? projectAllowed(path) : undefined,
+        workspace: project,
         title: typeof a.title === 'string' ? a.title : undefined,
         agent,
         profileId: agent?.profileId,

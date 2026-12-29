@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { agentModelAvailable, describeAgent, getAgentProfiles, type AgentProfile } from '../agent-profiles';
 import { thinkingChoices } from '../session-thinking';
 import type { Action, Session, Settings } from '../shared';
-import { roleSessions, sessionStatusLabel } from './session-role-model';
+import { roleAssignable, roleSessions, sessionStatusLabel } from './session-role-model';
 import { Icon } from '../../renderer/Icons';
 import { aliasKey, choiceNames, modelProvider, modelReasoning, readAliases } from './profile-labels';
 import './agents-settings.css';
@@ -11,7 +11,9 @@ import './agent-overview.css';
 type Props = {
   settings: Settings;
   act: typeof window.friendPi.act;
-  onStartAgent: (id: string) => void;
+  onStartAgent: (id: string, workspace?: string) => void;
+  onSources?: () => void;
+  projects?: string[];
   sessions: Session[];
   onOpenSession: (id: string) => void;
   searchAnchor?: string;
@@ -22,12 +24,20 @@ export function AgentsSettings({
   settings,
   act,
   onStartAgent,
+  onSources,
   sessions,
+  projects = [...new Set(sessions.filter(s => roleAssignable(s) && !s.temporary).map(s => s.workspace))],
   onOpenSession,
   searchAnchor,
   searchSerial,
 }: Props) {
   const agents = getAgentProfiles(settings);
+  const scopeLabel = (path?: string) => {
+    if (!path) return '所有项目';
+    const name = path.split('/').at(-1);
+    if (!name || projects.some(other => other !== path && other.split('/').at(-1) === name)) return path;
+    return name;
+  };
   const [draft, setDraft] = useState<AgentProfile>(() => ({
     ...(agents.find((agent) => `agent-${agent.id}` === searchAnchor) ?? agents[0]),
   }));
@@ -40,6 +50,7 @@ export function AgentsSettings({
   const model = settings.profiles.find((profile) =>
     draft.profileId ? profile.id === draft.profileId : profile.active,
   );
+  const projectMissing = !!draft.workspace && !projects.includes(draft.workspace);
   const choices = model && draft.profileId ? thinkingChoices(model) : [];
   const aliases = readAliases();
   const modelName = (profile: Settings['profiles'][number]) => aliases[aliasKey(profile)] || profile.model;
@@ -97,6 +108,8 @@ export function AgentsSettings({
       prompt: draft.prompt.trim(),
       pinned: draft.pinned,
       ...(draft.builtin && { builtin: true }),
+      ...(draft.disabled && { disabled: true }),
+      ...(draft.workspace && { workspace: draft.workspace }),
       ...(draft.profileId && { profileId: draft.profileId }),
       ...(draft.choice && { choice: draft.choice }),
     };
@@ -104,28 +117,30 @@ export function AgentsSettings({
   }
 
   async function openDraft() {
-    if (!dirty || (await save())) onStartAgent(draft.id);
+    if (!dirty || (await save())) onStartAgent(draft.id, draft.workspace);
   }
 
-  function pin(agent: AgentProfile) {
-    const next = { ...agent, pinned: !agent.pinned };
+  function changeRole(agent: AgentProfile, patch: Pick<Partial<AgentProfile>, 'pinned' | 'disabled'>) {
+    const next = { ...agent, ...patch };
+    if (!next.disabled) delete next.disabled;
     void perform({ type: 'agentProfile', op: 'save', agent: next }, () => {
-      setDraft((current) => (current.id === next.id ? { ...current, pinned: next.pinned } : current));
+      setDraft((current) => (current.id === next.id ? next : current));
     });
   }
 
   return (
     <div className="pref-agents agent-overview" aria-label="Agent 模板设置">
-      <div className="pref-agents-list">
+      {!editing && <div className="pref-agents-list">
+        <p className="pref-intro">在适用项目的会话里，可以邀请这些角色协作。点击角色名编辑指令和模型。</p>
         <div className="pref-agents-heading">
-          <h2>全部 Agent</h2>
+          <h2 data-pref-anchor="职责与范围">职责与范围</h2>
           <button
             className="pi-button"
-            aria-label="新建 Agent"
+            aria-label="添加角色"
             disabled={busy || (editing && dirty)}
             onClick={create}
           >
-            <Icon name="plus" size={15} /> 新建角色
+            <Icon name="plus" size={15} /> 添加角色
           </button>
         </div>
         <div className="pref-agents-rows">
@@ -139,7 +154,7 @@ export function AgentsSettings({
                   aria-current={draft.id === agent.id ? 'true' : undefined}
                   aria-label={agent.name}
                   disabled={busy || (editing && dirty)}
-                  onClick={() => select(agent)}
+                  onClick={() => { select(agent); setEditing(true); }}
                 >
                   <Icon
                     name={agent.id === 'explore' ? 'search' : agent.id === 'verifier' ? 'shield' : 'agent'}
@@ -148,14 +163,19 @@ export function AgentsSettings({
                   <span>
                     <strong>{info.name}</strong> {info.subtitle}
                     {agent.pinned && <Icon name="pin" size={13} />}
-                    <small>{info.description}</small>
+                    <small><span>{info.description}</span><b title={agent.workspace}> · {scopeLabel(agent.workspace)}</b></small>
                   </span>
-                  <i aria-hidden="true" />
+                  <i aria-hidden="true">›</i>
                 </button>
+                <input type="checkbox" role="switch" className="pref-switch" aria-label={info.name}
+                  checked={!agent.disabled} disabled={busy}
+                  onChange={event => changeRole(agent, {disabled: !event.target.checked})} />
               </div>
             );
           })}
         </div>
+        <p className="pi-settings-hint">启用角色不会扩大资料权限。{onSources &&
+          <button type="button" className="pref-block-action" onClick={onSources}>管理来源</button>}</p>
         {persisted && !editing && (
           <div className="agent-overview-actions">
             <span>
@@ -166,7 +186,7 @@ export function AgentsSettings({
               aria-label={`${persisted.pinned ? '取消置顶' : '置顶'} ${persisted.name}`}
               aria-pressed={persisted.pinned}
               disabled={busy}
-              onClick={() => pin(persisted)}
+              onClick={() => changeRole(persisted, {pinned: !persisted.pinned})}
             >
               <Icon name="pin" size={15} />
               {persisted.pinned ? '取消固定' : '固定'}
@@ -178,8 +198,8 @@ export function AgentsSettings({
               className="pi-button pi-primary"
               type="button"
               aria-label={`和 ${persisted.name} 对话`}
-              disabled={busy || !usable}
-              onClick={() => onStartAgent(persisted.id)}
+              disabled={busy || !usable || persisted.disabled || projectMissing}
+              onClick={() => onStartAgent(persisted.id, persisted.workspace)}
             >
               <Icon name="chat" size={16} />
               发起新对话
@@ -192,7 +212,7 @@ export function AgentsSettings({
             {notice.text}
           </p>
         )}
-      </div>
+      </div>}
       {editing && (
         <form
           className="pref-agent-editor"
@@ -205,11 +225,11 @@ export function AgentsSettings({
           }}
         >
           <div className="pref-agents-heading">
-            <h2>{persisted ? '编辑 Agent' : '创建 Agent'}</h2>
+            <h2>{persisted ? '编辑角色' : '添加角色'}</h2>
             <span className="pi-settings-hint">{draft.builtin ? '内置模板' : '自定义模板'}</span>
           </div>
           <label>
-            名称
+            角色名称
             <input
               autoFocus
               aria-label="Agent 名称"
@@ -220,6 +240,16 @@ export function AgentsSettings({
               placeholder="输入名称"
               onChange={(event) => update({ name: event.target.value })}
             />
+          </label>
+          <label>
+            适用项目
+            <select aria-label="适用项目" value={draft.workspace ?? ''} disabled={busy}
+              onChange={event => update({ workspace: event.target.value || undefined })}>
+              <option value="">所有项目</option>
+              {projectMissing && <option disabled value={draft.workspace}>{scopeLabel(draft.workspace)}（未打开）</option>}
+              {projects.map(path => <option key={path} title={path} value={path}>{scopeLabel(path)}</option>)}
+            </select>
+            <small className="pi-settings-hint">范围和开关仅影响新邀请。保留已有会话的角色与权限。{!projects.length && '先在 Work 中打开项目即可指定范围。'}</small>
           </label>
           <label>
             模型
@@ -276,7 +306,7 @@ export function AgentsSettings({
             </select>
           </label>
           <label>
-            系统提示词
+            职责与指令
             <textarea
               aria-label="Agent 系统提示词"
               required
@@ -288,8 +318,8 @@ export function AgentsSettings({
               onChange={(event) => update({ prompt: event.target.value })}
             />
           </label>
-          <div className="pref-agent-sessions" aria-label="继续已有会话">
-            <h3>继续已有会话</h3>
+          <details className="pref-agent-sessions" aria-label="继续已有会话">
+            <summary>继续已有会话（{bound.main.length}）</summary>
             {bound.main.length ? (
               <ul className="pref-agent-session-list">
                 {bound.main.map((session) => (
@@ -329,7 +359,7 @@ export function AgentsSettings({
                 <p className="pi-settings-hint">这些只是某一次分工的执行会话，角色不是它们的主 Agent。</p>
               </>
             )}
-          </div>
+          </details>
           <small className="pi-settings-hint">模板对新建会话生效。工具操作仍遵守当前会话的权限设置。</small>
           {notice && (
             <p
@@ -365,6 +395,8 @@ export function AgentsSettings({
             </div>
           )}
           <div className="pref-agent-actions">
+            <button type="button" className="pi-button" disabled={busy} aria-pressed={draft.pinned}
+              onClick={() => update({ pinned: !draft.pinned })}>{draft.pinned ? '取消固定' : '固定'}</button>
             {draft.builtin && (
               <button
                 className="pi-button"
@@ -401,14 +433,14 @@ export function AgentsSettings({
                 {dirty ? '放弃修改' : '取消'}
               </button>
               <button className="pi-button" type="submit" disabled={busy || !saveable || !dirty}>
-                保存
+                保存角色
               </button>
               <button
                 className="pi-button pi-primary"
                 type="button"
                 aria-label="和他对话"
                 title="发起新对话：每次新建一条独立的角色主会话"
-                disabled={busy || !saveable || !usable}
+                disabled={busy || !saveable || !usable || draft.disabled || projectMissing}
                 onClick={() => void openDraft()}
               >
                 <Icon name="chat" size={16} /> 发起新对话

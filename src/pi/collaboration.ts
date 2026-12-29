@@ -279,7 +279,7 @@ export class Collaboration implements HostExtension {
       throw new Error('已达子 Agent 委派层数上限');
     if (name === 'list_agent_models') {
       const models = this.models();
-      if (args.includeAgents === true) return { models, agents: delegationProfiles(this.host.config.get()) };
+      if (args.includeAgents === true) return { models, agents: delegationProfiles(this.host.config.get(), parent.workspace) };
       return { models };
     }
     if (name === 'spawn_agent') {
@@ -289,7 +289,7 @@ export class Collaboration implements HostExtension {
       // but never reinterpret a saved model, override a bound preset or dispatch implicitly.
       const requested = args.profileId;
       if (typeof requested === 'string' && !settings.profiles.some((p) => p.id === requested)) {
-        const presets = delegationProfiles(settings);
+        const presets = delegationProfiles(settings, parent.workspace);
         const selected = presets.find((p) => p.id === args.agentId);
         if (
           presets.some((p) => p.id === requested) &&
@@ -300,7 +300,7 @@ export class Collaboration implements HostExtension {
           );
         }
       }
-      const agent = delegationProfile(settings, args, parent.profileId);
+      const agent = delegationProfile(settings, args, parent.profileId, parent.workspace);
       const profileId =
         agent?.profileId ?? (args.profileId === undefined ? parent.profileId : args.profileId);
       const profile = this.models().find((item) => item.id === profileId);

@@ -41,10 +41,11 @@ type Props = {
   defaultAgentMode?: string;
   settings: Settings;
   sessions: Session[];
+  roleProjects?: string[];
   onOpenSession: (id: string) => void;
   toolOwner?: ToolOwner;
   onOpenPersonal: () => void;
-  onStartAgent: (id: string) => void;
+  onStartAgent: (id: string, workspace?: string) => void;
   onOpenCapabilitySession: (id: string) => void;
   act: typeof window.friendPi.act;
   onClose: () => void;
@@ -269,6 +270,7 @@ export function SettingsPanel({
   onClose,
   target,
   sessions,
+  roleProjects,
   onOpenSession,
   toolOwner: owner,
   onOpenPersonal,
@@ -969,6 +971,19 @@ export function SettingsPanel({
             {section === '已归档任务' && (
               <ArchivedSessions sessions={sessions} open={onOpenSession} act={act} />
             )}
+            {section === 'Agents' && (
+              <AgentsSettings
+                settings={settings}
+                act={act}
+                projects={roleProjects}
+                onStartAgent={onStartAgent}
+                onSources={companionAvailable ? () => navigate('应用与服务') : undefined}
+                sessions={sessions}
+                onOpenSession={onOpenSession}
+                searchAnchor={destination?.anchor}
+                searchSerial={destination?.serial}
+              />
+            )}
             {section === 'Agents' && modes && (
               <div className="pref-block" data-pref-anchor="会话模式">
                 <ModeSettings
@@ -982,17 +997,6 @@ export function SettingsPanel({
                   }}
                 />
               </div>
-            )}
-            {section === 'Agents' && (
-              <AgentsSettings
-                settings={settings}
-                act={act}
-                onStartAgent={onStartAgent}
-                sessions={sessions}
-                onOpenSession={onOpenSession}
-                searchAnchor={destination?.anchor}
-                searchSerial={destination?.serial}
-              />
             )}
             {section === '模型' && (
               <ModelSettings

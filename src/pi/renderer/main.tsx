@@ -2558,7 +2558,8 @@ function App() {
         setWorkbenchOpen(false);
         void refreshView(id);
       }}
-      onStartAgent={(agentId) => void create(undefined, false, agentId)}
+      roleProjects={[...new Set(workScope?.sessions.filter(s => workProject(s) && !s.temporary).map(s => s.workspace))]}
+      onStartAgent={(agentId, workspace) => void create(workspace ?? (workProject(selected) && !selected?.temporary ? selected?.workspace : undefined), false, agentId)}
       target={settingsTarget}
       settings={snapshot.settings}
       sessions={snapshot.sessions}
@@ -3651,7 +3652,7 @@ function App() {
           }}
           unreadCompanionAlerts={unreadCompanionAlerts}
           onResources={() => openSettings('Skill')}
-          onStartAgent={(agentId) => void create(undefined, false, agentId)}
+          onStartAgent={(agentId) => void create(workProject(selected) && !selected?.temporary ? selected?.workspace : undefined, false, agentId)}
           onSchedules={() => setScheduleDirectory(true)}
           onSchedule={(session) => setScheduleId(session.id)}
           onSettings={openSettings}

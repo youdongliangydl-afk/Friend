@@ -449,6 +449,7 @@ export function Composer({
       skills,
       delegate: session.kind !== 'assistant' && !session.isChild && canDelegate,
       profileId: session.profileId || activeModel?.id,
+      workspace: session.workspace,
       groups: session.kind === 'assistant' ? groups : undefined,
       filesOnly: mention.filesOnly,
     });

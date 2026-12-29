@@ -37,40 +37,48 @@
 .mp-settings .mp-usage > div + div { margin-top: 10px; }
 .pref-agents.agent-overview {
   grid-template-columns: minmax(0,1fr);
-  margin-top: 18px;
 }
-.agent-overview .pref-agents-rows { max-height: 320px; overflow-y: auto; }
-.agent-overview .pref-agent-select { padding: 11px; gap: 12px; }
-.agent-overview .pref-agent-select span {
+.agent-overview + .pref-block { margin-top: 26px; }
+.agent-overview .pref-agents-rows,
+.agent-overview .pref-agent-editor {
+  background: var(--pi-card, var(--pi-paper));
+  border: 1px solid var(--pi-line);
+  padding: 0 19px;
+}
+.agent-overview .pref-agent-editor { padding-block: 18px; }
+.agent-overview .pref-agents-rows { max-height: none; }
+.agent-overview .pref-agent-row { padding: 0; gap: 12px; border-radius: 0; }
+.agent-overview .pref-agent-row + .pref-agent-row { margin-top: 0; border-top: 1px solid var(--pi-line); }
+.agent-overview .pref-agent-select {
+  color: var(--pi-secondary);
+  background: none;
+  padding: 15px 0;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.agent-overview .pref-agent-select > span {
   flex: 1;
+  min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
-  color: var(--pi-secondary);
-  font-size: 12px;
 }
 .agent-overview .pref-agent-select strong { font-size: 14px; margin-right: 5px; color: var(--pi-ink); }
+.agent-overview .pref-agent-select:hover strong { color: var(--pi-brand); }
 .agent-overview .pref-agent-select small {
-  font-size: 12px;
-  margin-top: 5px;
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--pi-muted);
 }
-.agent-overview .pref-agent-select i {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  border: 1px solid var(--pi-edge);
-  background: var(--pi-paper);
-}
-.agent-overview .pref-agent-select[aria-current=true] {
-  background: var(--pi-paper);
-  border: 1px solid var(--pi-line);
-  color: var(--pi-ink);
-}
-.agent-overview .pref-agent-select[aria-current=true] i { border: 4px solid var(--pi-brand); }
+.agent-overview .pref-agent-select small span { min-width: 0; white-space: nowrap; }
+.agent-overview .pref-agent-select small b { max-width: 50%; flex-shrink: 0; font-weight: 450; }
+.agent-overview .pref-agent-select i { font-style: normal; font-size: 17px; }
+.agent-overview .pref-agent-sessions summary { cursor: pointer; }
+.agent-overview .pi-settings-hint .pref-block-action { margin-left: 8px; }
 .agent-overview-actions > span { font-size: 13px; color: var(--pi-secondary); }
 @container (max-width: 400px) {
   .mode-default-line button { padding: 6px; gap: 3px; }

@@ -3317,7 +3317,8 @@ export class Manager implements HostExtension {
           totalTasks: matter.tasks.length,
         },
         availableModels: this.availableModels(),
-        availableAgents: delegationProfiles(this.host.config.get()),
+        availableAgents: delegationProfiles(this.host.config.get(),
+          project.selected?.path ?? (scope?.projects === undefined ? project.defaultPath : scope.projects[0])),
         ...this.assignmentModelContext(s),
         projectForNewTasks:
           project.selected?.path ?? (scope?.projects === undefined ? project.defaultPath : scope.projects[0]) ??
@@ -4027,12 +4028,12 @@ export class Manager implements HostExtension {
     const usesDefault =
       owner.assignmentFollowsDefault &&
       args.profileId === undefined &&
-      !delegationProfiles(settings).find((a) => a.id === args.agentId)?.profileId;
+      !delegationProfiles(settings, workspace).find((a) => a.id === args.agentId)?.profileId;
     if (usesDefault) {
       const error = this.defaultAssignmentModelError(defaultProfile);
       if (error) throw Error(error);
     }
-    const agent = delegationProfile(settings, args, fallback);
+    const agent = delegationProfile(settings, args, fallback, workspace);
     const profileId =
       agent?.profileId ?? (args.profileId === undefined ? fallback : text(args.profileId, 160));
     const modelBinding =
