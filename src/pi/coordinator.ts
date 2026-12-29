@@ -1,5 +1,5 @@
 import { RecoveryCoordinator } from './recovery-coordinator';
-import { macTools } from './doro-mac-tools';
+import { macTools, personalDesktopToolNames } from './doro-mac-tools';
 import { jobNames, remoteJobTools } from './job-tools';
 import { QuotaQueue } from './quota';
 import { Manager } from './manager';
@@ -49,6 +49,10 @@ export class Coordinator {
     this.manager.setCapabilityEvidence((grant) => host.capabilities.evidence(grant));
     this.previousAssistantEnabled = this.assistantEnabled;
     this.chats = new ChatSchedules(host, this.schedule, this.recovery);
+    host.perceptionDispatch = (owner,request,route,tickets) =>
+      this.manager.mac.perception.checkDispatch(owner, request, route, tickets);
+    host.draftOnly = s => this.manager.localDraft(s);
+    host.desktopContext = (s,request) => this.manager.desktopContext(s,request);
     host.extension = {
       recoveryReady: () => this.recovery.allowed,
       matterExecutionAllowed: (s) => this.manager.matterExecutionAllowed(s),
@@ -96,7 +100,8 @@ export class Coordinator {
         ...(this.manager.coordinated(s) ? [] : desktop.tools(s)),
         ...(this.manager.coordinated(s) ? [] : this.agents.tools(s)),
         ...this.manager.tools(s),
-        ...(!this.manager.coordinated(s) && this.allowDesktop(s) ? macTools.filter((tool) => tool.name.startsWith('mac_')) : []),
+        ...(!this.manager.coordinated(s) && this.allowDesktop(s) ? macTools.filter(
+          tool => tool.name.startsWith('mac_') && !personalDesktopToolNames.has(tool.name)) : []),
         ...(s.kind === 'assistant' || this.agents.childIds().has(s.id) ? [] : remoteJobTools),
       ],
       system: (s) => this.manager.system(s),
@@ -104,6 +109,7 @@ export class Coordinator {
       call: (s, name, args, signal, revision, callId) => {
         this.assertSessionEnabled(s);
         if (!this.manager.matterExecutionAllowed(s)) throw Error('整个事项已暂停或取消。');
+        if (this.manager.localDraft(s)) throw Error('本轮仅在主对话核对草稿。');
         if(this.manager.voiceRestricted(s)&&s.kind!=='assistant')throw Error('语音委托不允许转交或调用额外设备。');
         if(this.manager.voiceRestricted(s)&&name.startsWith('browser_'))throw Error('语音委托不能操作浏览器。');
         if (name === 'delivery_progress') return Promise.resolve(this.manager.deliveryProgress(s, args, signal));
@@ -120,7 +126,7 @@ export class Coordinator {
         if (name.startsWith('mac_')) {
           const owner = this.manager.id;
           const request = host.currentRequestId(s.id);
-          if (!owner || !request || !this.allowDesktop(s)) throw Error('本会话未获本机操作权限。');
+          if (!owner || !request || personalDesktopToolNames.has(name) || !this.allowDesktop(s)) throw Error('本会话未获本机操作权限。');
           const valid = () =>
             !signal.aborted &&
             !this.closing &&
@@ -179,7 +185,8 @@ export class Coordinator {
   }
   private allowDesktop(s: Session): boolean {
     const owner = this.manager.id;
-    if (!owner || !this.assistantEnabled || s.kind === 'assistant' || !this.manager.mac.shared(owner))
+    if (!owner || !this.assistantEnabled || s.kind === 'assistant' || this.manager.voiceRestricted(s) ||
+        !this.manager.mac.shared(owner))
       return false;
     let current = s;
     for (let depth = 0; depth <= 3; depth++) {
@@ -360,6 +367,7 @@ export class Coordinator {
     this.manager.control(action);
   }
   private freefallActivity(owner:string) {
+    if (this.manager.mac?.activity) return this.manager.mac.activity(owner);
     const control=this.manager.mac?.freefall;
     if (control && 'activity' in control && typeof control.activity==='function') return control.activity(owner);
     return control?.view(owner);
