@@ -29,10 +29,11 @@ export function hasSavedConnection(settings: Settings, saved: SavedConnection) {
 
 export function FirstConnection(props:{
   settings?:Settings;
+  accountDone?:(id:string)=>Promise<void>;
   onDone:(saved?:SavedConnection)=>Promise<void>;
   onSaving?:(saving:boolean)=>void;
 }){
-  if(props.settings?.modelAccounts)return <AccountServices settings={props.settings} done={props.onDone} saving={props.onSaving}/>;
+  if(props.settings?.modelAccounts)return <AccountServices settings={props.settings} done={props.onDone} accountDone={props.accountDone} saving={props.onSaving}/>;
   return <ManualConnection {...props}/>;
 }
 function ManualConnection({ onDone, onSaving }: {

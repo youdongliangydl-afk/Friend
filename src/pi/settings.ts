@@ -80,6 +80,7 @@ export function createPiSettings(
     safeStorage?: CredentialStorage;
     env?: NodeJS.ProcessEnv;
     open?: (url:string)=>Promise<void>;
+    renewed?: (id:string)=>void;
   } = {},
 ) {
   const dir = join(dataDir, 'pi-settings');
@@ -96,7 +97,7 @@ export function createPiSettings(
   const accounts = createModelAccounts({
     dir, safeStorage:options.safeStorage??electron.safeStorage, withAccess:modelServices.withCredentialAccess,
     legacy:modelServices.listModelProfiles, open:options.open??(url=>electron.shell.openExternal(url)),
-    changed:onChanged, proxy:()=>readPreferences(file).desktop?.modelProxy??'',
+    changed:onChanged,renewed:options.renewed, proxy:()=>readPreferences(file).desktop?.modelProxy??'',
   });
 
   function web(): WebSettings {
@@ -184,6 +185,8 @@ export function createPiSettings(
   // Model profiles resolve only from the authorized in-memory key cache.
   // Explicit session bindings must still exist even if the default has changed.
   function model(modelId?: string): OpenAIConfig {
+    const accountStatus=accounts.snapshot();
+    if(accountStatus.locked||accountStatus.loading)throw Error('模型账号尚未解锁，请在模型服务中检查。');
     const profiles = accounts.profiles(modelServices.listModelProfiles());
     const profile =
       modelId === undefined

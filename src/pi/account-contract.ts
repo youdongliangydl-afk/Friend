@@ -35,7 +35,7 @@ export type ModelAccountAction =
   | { type:'account'; op:'save'; attempt:string; models:AccountModel[]; personal?:string|null; work?:string|null }
   | { type:'account'; op:'default'; mode:AccountMode; profileId:string|null }
   | { type:'account'; op:'disconnect'|'revoke'|'stop'; accountId:string; confirmed:true }
-  | { type:'account'; op:'usage' };
+  ;
 export type AccountReply = {
   account?:AccountInfo;
   catalog?:CatalogItem[];

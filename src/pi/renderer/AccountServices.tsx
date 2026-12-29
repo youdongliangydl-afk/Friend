@@ -12,9 +12,9 @@ import { safeConnectionError } from './model-errors';
 import './account-services.css';
 
 type Page='start'|'settings'|'method'|'plan'|'login'|'key'|'models'|'editor'|'assign'|'account'|'legacy'|'advanced';
-type Confirmation='swap'|'disconnect'|'stop'|'revoke'|'test';
+type Confirmation='commitSwap'|'swap'|'disconnect'|'stop'|'revoke'|'test';
 type Row=AccountModel & {enabled:boolean;verified?:boolean};
-type Props={settings:Settings;done?:()=>Promise<void>;saving?:(active:boolean)=>void;
+type Props={settings:Settings;done?:()=>Promise<void>;accountDone?:(id:string)=>Promise<void>;saving?:(active:boolean)=>void;
   permissions?:(id?:string)=>void;advanced?:ReactNode;usage?:ReactNode;showAdvanced?:boolean};
 const custom:ModelRoute={provider:'custom',region:'自定义',label:'',api:'openai-completions',baseUrl:''};
 const modes=['personal','work'] as const;
@@ -44,7 +44,7 @@ function Tile({id,title,help,action,extra}:{id:string;title:string;help:string;a
   return <button className="ma-tile" onClick={action}><ServiceMark id={id}/>
     <span className="ma-grow"><strong>{title}</strong><small>{help}</small></span>{extra}<span aria-hidden="true">›</span></button>;
 }
-export function AccountServices({settings,done,saving,permissions,advanced,usage,showAdvanced}:Props){
+export function AccountServices({settings,done,accountDone,saving,permissions,advanced,usage,showAdvanced}:Props){
   const snapshot=settings.modelAccounts!;
   const initial=!!done;
   const [page,go]=useState<Page>(initial?'start':showAdvanced?'advanced':'settings');
@@ -62,6 +62,25 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
   const [busy,setBusy]=useState(false);
   const [problem,setProblem]=useState<AccountReply['state']>();
   const [reauth,renew]=useState(false);
+  const [saved,setSaved]=useState<string>();
+  const [waiting,setWaiting]=useState(false);
+  const focus=useRef<HTMLElement|null>(null);
+  const triggers=useRef(new Map<Page,HTMLElement>());
+  function rememberFocus(){
+    const el=document.activeElement;
+    if(el instanceof HTMLElement&&!el.closest('.ma-shade'))triggers.current.set(page,el);
+  }
+  function restoreFocus(target:Page){
+    const old=triggers.current.get(target);
+    if(!old)return;
+    requestAnimationFrame(()=>{
+      const controls=[...(body.current?.querySelectorAll<HTMLElement>('button,input,select')??[])];
+      controls.find(c=>c.tagName===old.tagName&&c.innerText===old.innerText&&c.ariaLabel===old.ariaLabel)?.focus({preventScroll:false});
+    });
+  }
+  useEffect(()=>{
+    if(!confirm&&focus.current){focus.current.focus();focus.current=null;}
+  },[confirm]);
   const active=useRef(''),lock=useRef(false),body=useRef<HTMLDivElement>(null);
   const chosen=rows.filter(p=>p.enabled&&!p.denied);
   const legacy=settings.profiles.filter(p=>!p.accountId);
@@ -75,20 +94,24 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
     if(id)void window.friendPi.act({type:'account',op:'cancel',attempt:id}).catch(()=>{});
   }
   function back(){
+    if(saved)return;
     if(confirm){ask(undefined);return;}
+    const priorPage=page==='editor'||page==='assign'?'models':page==='plan'||(page==='key'&&route.provider==='openai')?'method':
+      page==='account'||page==='legacy'||page==='advanced'||page==='start'?'settings':page==='login'?'plan':account?'account':'start';
+    restoreFocus(priorPage);
     notice('');setProblem(undefined);
     if(page==='editor'||page==='assign'){go('models');return;}
     if(page==='plan'){go('method');return;}
     if(page==='account'||page==='legacy'||page==='advanced'||page==='start'){go('settings');return;}
     stopDraft();
-    if(page==='login'){go('plan');return;}
+    if(page==='login'){notice('已取消授权，原连接保持不变。');go('plan');return;}
     if(page==='key'&&route.provider==='openai'){go('method');return;}
     go(account?'account':'start');
   }
   async function run(action:ModelAccountAction,success:(r:AccountReply)=>void|Promise<void>){
     if(lock.current)return;
     const token=active.current;
-    lock.current=true;setBusy(true);notice('');setProblem(undefined);
+    lock.current=true;setBusy(true);setWaiting(false);notice('');setProblem(undefined);
     try {
       const response=await window.friendPi.act(action);
       if(active.current!==token)return;
@@ -101,7 +124,8 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
     }
   }
   function connect(next:ModelRoute,replacing?:AccountInfo,verify=false){
-    stopDraft();select(replacing?.accountId);renew(verify);setRoute(next);go(next.provider==='openai'?'method':'key');
+    stopDraft();select(replacing?.accountId);renew(verify);setRoute(next);
+    go(verify&&replacing?.method==='chatgpt'?'plan':next.provider==='openai'?'method':'key');
   }
   function replace(verify=false){
     if(!account)return;
@@ -113,12 +137,17 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
     if(active.current!==token)return;
     const catalog=result.catalog??[];
     const updated=merge(info,catalog.length?catalog:info.catalog??[],prior);
+    if(catalog.length)stage({...info,catalog});
     setRows(updated);go('models');
     setProblem(result.state);
     notice(result.message||(!catalog.length?'没有获取到模型列表。可以重新获取，或按服务商提供的型号手动补录。':''));
   }
   function begin(apiKey?:string,headers?:Record<string,string>){
     if(lock.current)return;
+    const bound=snapshot.services.find(i=>i.company===companyKey(route.provider,route.baseUrl));
+    if(bound&&bound.accountId!==owner){
+      select(bound.accountId);go('account');notice('该服务已有绑定，若要继续请确认更换账号。');return;
+    }
     stopDraft();const attempt=active.current=crypto.randomUUID();
     if(!apiKey)go('login');
     void run({type:'account',op:'begin',method:apiKey?'key':'chatgpt',route,apiKey,headers,attempt,replace:owner,reauthorize:reauth},async response=>{
@@ -169,7 +198,7 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
       const fallback=settings.profiles.find(p=>p.active)?.id;
       const id=snapshot.defaults[mode]===undefined?fallback:snapshot.defaults[mode];
       return <label key={mode}><span>{modeLabel[mode]} 主模型</span>
-        <select disabled={busy} value={assign?roles[mode]:id||''} onChange={e=>changeRole(mode,e.currentTarget.value,assign)}>
+        <select aria-label={modeLabel[mode]+' 主模型'} disabled={busy} value={assign?roles[mode]:id||''} onChange={e=>changeRole(mode,e.currentTarget.value,assign)}>
           <option value="">暂不选择</option>
           {assign&&chosen.map(p=><option key={p.model} value={p.model}>{p.name||p.model} · {pending?.label}</option>)}
           {options.map(p=><option key={p.id} value={(assign?'id:':'')+p.id}>{p.modelLabel||p.model} · {p.providerName||new URL(p.baseUrl).host}</option>)}
@@ -183,16 +212,22 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
   async function save(){
     if(lock.current)return;
     saving?.(true);
+    let persisted=false;
     await run({type:'account',op:'save',attempt:active.current,models:chosen,personal:roles.personal||null,work:roles.work||null},async r=>{
       if(!r.account)return;
-      if(done){await done();return;}
+      if(done){
+        persisted=true;setSaved(r.account.accountId);
+        if(accountDone)await accountDone(r.account.accountId);else await done();
+        return;
+      }
       select(r.account.accountId);notice(r.message||'已保存');stage(undefined);go('settings');
     });
-    saving?.(false);
+    if(!persisted)saving?.(false);
   }
   function confirmed(){
     const op=confirm;ask(undefined);
     if(op==='swap'){replace();return;}
+    if(op==='commitSwap'){void save();return;}
     if(op==='test'){
       const model=rows[testIndex];
       void run({type:'account',op:'probe',model,confirmed:true,attempt:active.current},r=>{
@@ -206,6 +241,7 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
     });
   }
   const actions:Record<Confirmation,[string,string,string]>={
+    commitSwap:['确认更换账号','将从 '+account?.identity+' 切换到 '+pending?.identity+'（'+pending?.region+'）。新连接使用'+(pending?.method==='chatgpt'?' ChatGPT 套餐':'标准 API 计费')+'。旧会话保留，模型与资料权限需重新核对。','确认换号'],
     test:['确认测试连接','将向 '+pending?.label+' 的 '+rows[testIndex]?.model+' 发送一条简短文本，可能产生用量。不会发送对话、附件或项目资料。','测试连接'],
     swap:['确认更换账号','仅在新连接成功保存后解除原绑定。旧资料留在本机，不转交历史对话或资料权限。','继续换号'],
     disconnect:['断开连接','Personal 与 Work 将同时断开。本机清除这份凭据，保留模型参数、对话和文件。服务商处的授权仍需另行管理。','断开连接'],
@@ -213,6 +249,8 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
     stop:['停止相关工作','仅停止正在使用这份连接的请求。已完成的工作和草稿会保留，停止后请再确认刚才的操作。','确认停止'],
   };
   function content():[string,string,ReactNode,ReactNode?,string?]{
+    if(saved)return ['连接已保存','恢复工作区时只重读本机设置，不会再发送测试请求。',null,
+      <button className="ma-primary" disabled={busy} onClick={()=>{if(!accountDone)return;setBusy(true);void accountDone(saved).catch(e=>notice(safeConnectionError(e))).finally(()=>setBusy(false));}}>重新进入</button>];
     switch(page){
       case 'start':return ['连接模型服务',initial?'选择直接为你提供模型的服务商。稍后也可以在设置中添加。':'已连接的服务可直接管理。每家公司只能登录一个账号。',
         <div className="ma-tiles">{services.map(service=>{
@@ -265,48 +303,54 @@ export function AccountServices({settings,done,saving,permissions,advanced,usage
       case 'login':return [busy?'等待浏览器授权':problem==='identity'?'还缺套餐授权':'未完成授权','',<div className="ma-center"><FriendMark size={46}/><ServiceMark id="openai"/>
         <p>{busy?'在系统浏览器中确认账号和工作区，授权后回到这里。':'没有启用新模型，原连接保持不变。'}</p></div>,
         busy?<button onClick={back}>取消授权</button>:<button onClick={()=>begin()}>重新授权</button>];
-      case 'key':return [(account?'更换账号 · ':'连接')+(route.provider==='custom'?'自定义服务':route.label),operator==='ark'?'按火山方舟归属，可使用模型名称或接入点 ID。':operator==='deepseek'?'通过火山方舟使用 DeepSeek 时，请选择火山方舟。':'凭据由本机系统密钥存储加密保护。',
+      case 'key':return [(account?'更换账号 · ':'连接 ')+(route.provider==='custom'?'自定义服务':route.label),operator==='ark'?'按火山方舟归属，可使用模型名称或接入点 ID。':operator==='deepseek'?'通过火山方舟使用 DeepSeek 时，请选择火山方舟。':'凭据由本机系统密钥存储加密保护。',
         <AccountKeyForm route={route} onChange={r=>{setRoute(r);notice('');}} onConnect={begin} busy={busy}/>];
       case 'models':return ['选择要启用的模型','可同时启用多个型号，稍后再分别选择主模型。',pending&&<div className="ma-stack">
         <div className="ma-line"><ServiceMark id={pending.company}/><div className="ma-grow"><strong>{pending.label}</strong><small>{pending.region} · {pending.identity}</small></div>
           <button disabled={busy} onClick={()=>void run({type:'account',op:'catalog',attempt:active.current},r=>{
-            const catalog=r.catalog??[];setRows(merge(pending,catalog.length?catalog:pending.catalog??[],rows));
+            const catalog=r.catalog??[];
+            if(catalog.length)stage({...pending,catalog});
+            setRows(merge(pending,catalog.length?catalog:pending.catalog??[],rows));
             notice(r.message||(!catalog.length?'服务未返回目录，请重新获取或手动补录。':''));setProblem(r.state);
           })}>刷新目录</button></div>
         <div className="ma-line"><input className="ma-grow" type="search" placeholder="搜索模型或接入点 ID" value={filter} onChange={e=>search(e.target.value)}/>
-          {pending.method!=='chatgpt'&&<button onClick={()=>openEdit(-1)}>手动补录</button>}</div>
+          {pending.method!=='chatgpt'&&<button disabled={busy} onClick={()=>openEdit(-1)}>手动补录</button>}</div>
         <div className="ma-list">{rows.map((p,i)=>(p.model+' '+(p.name||'')).toLowerCase().includes(filter.trim().toLowerCase())&&
           <div className="ma-item" key={p.model}>
             <label className="ma-line ma-grow"><input type="checkbox" checked={p.enabled} disabled={busy||p.denied} onChange={()=>setRows(rows.map((r,j)=>j===i?{...r,enabled:!r.enabled}:r))}/>
               <span className="ma-grow"><strong>{p.name||p.model}</strong><small>{p.name?p.model+' · ':''}{p.source==='catalog'?'服务商目录':'手动补录'} · {p.contextWindow?.toLocaleString()||'窗口未提供'}{p.contextWindow?' Token':''}</small></span></label>
             <small>{p.denied?'无权限':p.verified?'文本已验证':'未验证'}</small>
-            {!p.denied&&<><button disabled={busy} onClick={()=>openEdit(i)}>编辑</button><button disabled={busy} onClick={()=>{target(i);ask('test');}}>测试</button></>}
+            {!p.denied&&<><button disabled={busy} onClick={()=>openEdit(i)}>编辑</button><button disabled={busy} aria-label="测试" title={'测试连接 · '+p.model} onClick={()=>{target(i);ask('test');}}><span aria-hidden="true">▷ </span>测试</button></>}
           </div>)}</div>
       </div>,<button className="ma-primary" disabled={busy||!chosen.length||problem==='expired'} onClick={assignment}>下一步</button>,
         '已选 '+chosen.length+' 个。读取目录不发起推理，缺失规格使用会话默认值。'];
       case 'editor':return [editing?.index===-1?'手动补录模型':'编辑模型','规格以服务商提供的信息为准，留空时采用会话默认值。',
-        editing&&pending&&<AccountModelEditor route={pending} value={editing.value} onChange={value=>edit({...editing,value})} subscription={pending.method==='chatgpt'} manual={true}/>,
+        editing&&pending&&<AccountModelEditor route={pending} value={editing.value} onChange={value=>edit({...editing,value})} subscription={pending.method==='chatgpt'} manual={true} catalog={pending.catalog?.find(i=>i.id===editing.value.model)}/>,
         <button className="ma-primary" onClick={finishEdit}>保存型号</button>];
       case 'assign':return ['选择主模型','这份账号连接在 Personal 和 Work 中共享。',<div className="ma-stack">
         <div className="ma-item"><ServiceMark id={operator}/><div><strong>{pending?.label} · {chosen.length} 个型号</strong><small>{pending?.identity}</small></div></div>{roleFields(true)}
         <p className="ma-note">现有对话继续使用原绑定。切换服务前需核对对话、引用和附件的去向。保存不会发送消息。</p></div>,
-        <button className="ma-primary" disabled={busy} onClick={()=>void save()}>{initial?'保存并开始':'保存连接'}</button>];
+        <button className="ma-primary" disabled={busy} onClick={()=>account&&account.accountId!==pending?.accountId?ask('commitSwap'):void save()}>{initial?'保存并开始':'保存连接'}</button>];
     }
   }
   const [title,desc,main,footer,hint]=content();
   const top=page==='settings'||(page==='start'&&initial);
-  return <div className={'ma-root'+(initial?' ma-welcome':'')} onKeyDown={e=>{
+  return <div className={'ma-root'+(initial?' ma-welcome':'')} onClickCapture={e=>{if(!confirm){rememberFocus();focus.current=e.target instanceof Element?e.target.closest('button'):null;}}}
+    onKeyDown={e=>{
     if(e.key==='Escape'&&!e.nativeEvent.isComposing&&(!top||confirm)&&!(busy&&page==='assign')){e.stopPropagation();e.preventDefault();back();}
   }}>
     {initial&&<svg aria-hidden="true" className="ma-waves" viewBox="0 0 1440 550" preserveAspectRatio="none" fill="none">{Array.from({length:21},(_,i)=>
       <path key={i} d={'M-120 '+(180+i*10)+' C290 '+(5+i*31)+' 490 '+(682-i*13)+' 960 '+(334+i*5)+' S1430 '+(72+i*17)+' 1580 '+(128+i*8)} stroke="currentColor" strokeWidth=".7" opacity={.65-i*.022}/>)}</svg>}
     <section className="ma-panel" aria-label={title} inert={!!confirm}>
-      <div className="ma-heading"><div className="ma-line">{!top&&<button className="ma-back" aria-label="返回" disabled={busy&&page==='assign'} onClick={back}>‹</button>}
-        <h1 className="ma-grow">{title}</h1>{initial&&<span className="ma-brand"><FriendMark size={28}/>Friend</span>}</div>
+      <div className="ma-heading">{page!=='settings'&&<div className="ma-line">{!top&&!saved&&<button className="ma-back" aria-label="返回" disabled={busy&&page==='assign'} onClick={back}>‹</button>}
+        <h1 className="ma-grow">{title}</h1>{initial&&<span className="ma-brand"><FriendMark size={28}/>Friend</span>}</div>}
         {desc&&<p>{desc}</p>}</div>
       <div className="ma-body" ref={body}>{main}</div>
       {(message||snapshot.locked||busy)&&<div className="ma-alert" role="status">{snapshot.locked?'无法解锁本机账号。请检查系统密钥存储，原始资料已保留。':busy?'正在处理，请稍候…':message}
-        {problem==='busy'&&account&&<button onClick={()=>ask('stop')}>停止相关工作</button>}
+        {problem==='busy'&&account&&<>
+          <button onClick={()=>setWaiting(true)}>{waiting?'完成后请再次确认':'等待工作结束'}</button>
+          <button onClick={()=>ask('stop')}>停止相关工作</button>
+        </>}
         {problem==='expired'&&<button onClick={back}>重新连接</button>}</div>}
       {(footer||hint)&&<div className="ma-footer"><small className="ma-grow">{hint}</small>{footer}</div>}
     </section>

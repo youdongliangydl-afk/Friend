@@ -2714,6 +2714,15 @@ function App() {
       <>
         {quitNotice}
         <FirstConnection settings={snapshot.settings}
+          accountDone={async id=>{
+            const settings = await new Promise<Snapshot['settings'] | undefined>(resolve=>{
+              connectionRead.current=resolve;
+              void refresh();
+            });
+            if(!settings?.modelAccounts?.services.some(i=>i.accountId===id))throw Error('模型已保存，请重新读取连接。');
+            setConnectionOpen(false);
+            if(selectedId)setFocusVersions(v=>({...v,[selectedId]:(v[selectedId]||0)+1}));
+          }}
           onSaving={saving => setConnectionOpen(open => open && (saving ? 'saving' : true))}
           onDone={async saved => {
             if (saved) {

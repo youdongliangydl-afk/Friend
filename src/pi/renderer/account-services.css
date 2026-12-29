@@ -56,12 +56,12 @@
 .ma-root .ma-list{overflow:hidden}
 .ma-root .ma-item{padding:13px 15px;background:var(--paper)}
 .ma-root .ma-tag{color:var(--blue);padding:4px 9px;background:var(--pale);border-radius:10px}
-.ma-root .ma-stack label:not(.ma-line){display:grid;gap:6px;font-size:13px;font-weight:550;color:var(--sub)}
+.ma-root .ma-stack label:not(.ma-line,.pref-row){display:grid;gap:6px;font-size:13px;font-weight:550;color:var(--sub)}
 .ma-root .ma-body :is(input:not([type=checkbox],[type=radio]),select){
   border:1px solid var(--edge);background:var(--paper);color:var(--ink);border-radius:9px;padding:8px 10px;
   min-height:38px;width:100%;font:400 14px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;text-overflow:ellipsis}
 .ma-root .ma-body :is(select:disabled,input:read-only:not([type=checkbox])){background:var(--tint);color:var(--muted);opacity:1}
-.ma-root .ma-stack input[type=checkbox]{width:16px;height:16px;accent-color:var(--act);flex:none}
+.ma-root .ma-stack input[type=checkbox]:not(.pref-switch){width:16px;height:16px;accent-color:var(--act);flex:none}
 .ma-root .ma-note,.ma-root .ma-warn,.ma-alert{border-radius:11px;padding:12px 14px;background:var(--tint);color:var(--sub);font-size:13px}
 .ma-root .ma-warn{background:light-dark(#fff4df,#433623);color:light-dark(#895110,#ffda9c)}
 .ma-alert{margin-top:12px;color:var(--blue);overflow:auto;max-height:110px}
@@ -72,7 +72,7 @@
 .ma-center{text-align:center;padding:34px}
 .ma-center .ma-mark{margin:0 0 22px 38px;vertical-align:middle}
 .ma-center img{vertical-align:middle}
-@container(max-width:625px){
+@container(max-width:540px){
   .ma-root .ma-tiles,.ma-root .ma-pair{grid-template-columns:minmax(0,1fr);gap:10px}
   .ma-root .ma-tiles button.ma-tile{min-height:72px;padding:10px 14px}
   .ma-root .ma-item{flex-wrap:wrap;gap:8px}
@@ -85,3 +85,11 @@
   .ma-root .ma-tiles{gap:10px}
   .ma-root .ma-heading{padding-bottom:14px}
 }
+
+.ma-root .ma-stack .pref-row{display:flex;gap:16px;padding:12px 14px;border-radius:12px;border:1px solid var(--line)}
+.ma-root .ma-heading>p:first-child{margin-top:0}
+.ma-root .ma-body .ma-item button {padding:6px 10px}
+.ma-root .ma-dialog{max-height:95%;overflow:auto}
+.ma-root .ma-alert button{margin:4px 0 0 10px}
+.ma-root .ma-heading h1{overflow-wrap:anywhere}
+.ma-root .ma-line>.ma-pair{flex:1}

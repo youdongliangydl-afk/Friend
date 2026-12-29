@@ -1,4 +1,5 @@
 // AccountModelEditor.tsx
+import type { CatalogItem } from '../model-catalog';
 import type { AccountModel, ModelRoute } from '../account-contract';
 import { configurableReasoningEfforts } from '../session-thinking';
 import './account-editor.css';
@@ -56,13 +57,17 @@ export function AccountModelEditor({
   route,
   subscription,
   manual,
+  catalog,
 }: {
   value: AccountModel;
   onChange: (value: AccountModel) => void;
   route: ModelRoute;
   subscription: boolean;
   manual: boolean;
+  catalog?:CatalogItem;
 }) {
+  const source=(key:'contextWindow'|'maxOutputTokens'|'supportsImages'|'reasoningEffortLevels')=>
+    value[key]===undefined?'未指定':catalog&&JSON.stringify(catalog[key])===JSON.stringify(value[key])?'服务商目录':'手动设置';
   const editableId = manual && value.source !== 'catalog';
   const chatCompletions = route.api === 'openai-completions';
   const thinkingMode = value.thinkingMode;
@@ -81,8 +86,7 @@ export function AccountModelEditor({
         : 'default';
 
   const available = [...new Set([
-    ...configurableReasoningEfforts(route.api, []),
-    ...configurableReasoningEfforts(route.api, enabled),
+    ...(catalog?.reasoningEffortLevels?.length?catalog.reasoningEffortLevels:configurableReasoningEfforts(route.api, enabled)),
   ])];
   const addable = available.filter((level) => !enabled.includes(level));
   const defaultChoices = [...new Set([
@@ -110,8 +114,8 @@ export function AccountModelEditor({
 
     if (nextMode === 'effort') {
       next.thinkingMode = 'reasoning-effort';
-      next.reasoningEffort ||= 'medium';
-      next.reasoningEffortLevels ||= configurableReasoningEfforts(route.api,[]).filter(v=>!['ultra','persistent'].includes(v));
+      next.reasoningEffortLevels ||= catalog?.reasoningEffortLevels||available.filter(v=>!['ultra','persistent'].includes(v));
+      next.reasoningEffort ||= next.reasoningEffortLevels.includes('medium')?'medium':next.reasoningEffortLevels[0];
     } else {
       delete next.reasoningEffort;
       delete next.reasoningEffortLevels;
@@ -172,13 +176,13 @@ export function AccountModelEditor({
         <legend>会话预算</legend>
         <div className="ae-grid ae-token-pair">
           <NumberField
-            label="上下文窗口"
+            label={'上下文窗口 · '+(value.contextWindow?source('contextWindow'):'会话默认')}
             value={value.contextWindow}
             placeholder="32768"
             onChange={(n) => change('contextWindow', n)}
           />
           <NumberField
-            label="最大输出"
+            label={'最大输出 · '+(value.maxOutputTokens?source('maxOutputTokens'):'会话默认')}
             value={value.maxOutputTokens}
             placeholder="4096"
             onChange={(n) => change('maxOutputTokens', n)}
@@ -189,7 +193,7 @@ export function AccountModelEditor({
       </fieldset>
 
       <fieldset className="ae-section">
-        <legend>推理设置</legend>
+        <legend>推理等级 · {source('reasoningEffortLevels')}</legend>
         {!subscription && (
           <label className="ae-field">
             <span>推理方式</span>
@@ -280,7 +284,7 @@ export function AccountModelEditor({
       </fieldset>
 
       <fieldset className="ae-section">
-        <legend>图片附件</legend>
+        <legend>图片附件 · {source('supportsImages')}</legend>
         <div className="ae-chips" role="group" aria-label="图片输入支持情况">
           {([
             ['unknown', '未指定'],

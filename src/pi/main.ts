@@ -1216,11 +1216,14 @@ async function act(
     }
     case 'account': {
       const before=settings.get();
+      let affectedTitles:string[]=[];
       const result=await settings.account(a,(ids,stop)=>{
         const affected=host.busyWithProfiles(ids);
+        affectedTitles=affected.map(s=>s.title);
         if(stop)for(const s of affected)host.stop(s.id);
         return affected.length>0;
       });
+      if(result.state==='busy')return {...result,message:result.message+' '+affectedTitles.slice(0,5).join('、')};
       if(!result.state&&['save','default','disconnect','revoke'].includes(a.op)){
         if(a.op==='save'||a.op==='default')host.applyAccountDefaults(before);
         invalidateDesktop(); suggestions.clear();companionChanged();
@@ -2285,7 +2288,15 @@ async function setup() {
     if (error instanceof ExecutionUpgradeBlocked) return showProtectedProfile();
     throw error;
   }
-  settings = createPiSettings(root, changed, {open:url=>shell.openExternal(url)});
+  settings = createPiSettings(root, changed, {
+    open:url=>shell.openExternal(url),
+    renewed:id=>{
+      if(!host||closing)return;
+      const profiles=settings.get().profiles.filter(p=>p.accountId===id).map(p=>p.id);
+      void host.invalidate({profiles}).catch(()=>{});
+      companionChanged();
+    },
+  });
   host = new PiHost(root, join(__dirname, 'worker.mjs'), settings, changed, true, catalog);
   host.checkWidget = (html,signal) => testCard(win?.webContents,html,signal);
   captures = new CaptureCache(root, host.catalog.db);

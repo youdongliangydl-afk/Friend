@@ -92,3 +92,33 @@ test("拒绝非函数、混合工具列表及 input 中预置的额外工具", (
   const input = [{ type: "additional_tools", role: "developer", tools: [{ type: "mcp" }] }];
   assert.throws(() => planRequest(endpoint, post({ input })), failure);
 });
+
+test('Installed Pi Responses adapter stays on the public plan endpoint and does not fall back on denial', async () => {
+  const { normalizeContext }=await import('@earendil-works/pi-ai');
+  const {nativeModel,streamConfiguredModel}=await import('../src/pi/model-config');
+  const target={provider:'friend-chatgpt',api:'openai-responses' as const,model:'controlled-model',baseUrl:'https://api.openai.com/v1',apiKey:'synthetic-plan-credential'};
+  const {model}=nativeModel(target);
+  assert.throws(()=>nativeModel({...target,baseUrl:'https://gateway.invalid/v1'}));
+  assert.throws(()=>nativeModel({...target,headers:{'X-Workspace':'anything'}}));
+  const calls:{url:string;body:Record<string,unknown>;bound:boolean}[]=[];
+  const stream=await streamConfiguredModel(model,normalizeContext({
+    systemPrompt:'Controlled fixture.',
+    messages:[{role:'user',content:'Isolated',timestamp:1}],
+  }),{
+    apiKey:target.apiKey,maxTokens:500,temperature:0.2,maxRetries:0,
+    fetch:async(input,init)=>{
+      calls.push({url:String(input),body:JSON.parse(String(init?.body)),bound:new Headers(init?.headers).get('authorization')==='Bearer '+target.apiKey});
+      return Response.json({error:{message:'No access'}},{status:403});
+    }
+  });
+  const message=await stream.result();
+  assert.equal(message.stopReason,'error');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].url,endpoint);
+  assert.ok(calls[0].bound);
+  assert.equal(calls[0].body.store,false);
+  assert.equal(calls[0].body.stream,true);
+  assert.equal(calls[0].body.model,target.model);
+  assert.ok(Array.isArray(calls[0].body.input));
+  assert.ok(!('temperature' in calls[0].body)&&!('max_output_tokens' in calls[0].body));
+});

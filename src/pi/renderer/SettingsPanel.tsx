@@ -97,7 +97,7 @@ const primaryNavigation: NavigationRow[] = [
   { group: '个人助理', section: '主动工作', label: '主动工作', icon: 'smart' },
   { group: '个人助理', section: '应用与服务', label: '资料来源', icon: 'folder' },
   { group: '个人助理', section: '电脑感知', label: '电脑感知', icon: 'eye' },
-  { group: '模型与工具', section: '模型', label: '模型服务', icon: 'smart' },
+  { group: '模型与工具', section: '模型', label: '模型设置', icon: 'smart' },
   { group: '模型与工具', section: '外部模型', label: '数据授权', icon: 'shield' },
   { group: '模型与工具', section: 'Agents', label: '协作角色', icon: 'agent' },
   { group: '模型与工具', section: 'MCP', label: 'MCP 工具', icon: 'swarm' },
@@ -107,8 +107,9 @@ const primaryNavigation: NavigationRow[] = [
   { group: '数据管理', section: '数据管理', label: '清除个人数据', icon: 'archive', anchor: '清除个人数据' },
 ];
 
-export function settingsNavigation(available: readonly (typeof sections)[number][]): NavigationRow[] {
-  const primary = primaryNavigation.filter(row => available.some(([, section]) => section === row.section));
+export function settingsNavigation(available: readonly (typeof sections)[number][], accounts = false): NavigationRow[] {
+  const primary = primaryNavigation.filter(row => available.some(([, section]) => section === row.section))
+    .map(row=>accounts&&row.section==='模型'?{...row,label:'模型服务'}:row);
   return primary.concat(available.filter(([, name]) => !primary.some(row => row.section === name))
     .map(([, section, icon]) => ({ group: '更多设置', section, label: section, icon })));
 }
@@ -358,7 +359,7 @@ export function SettingsPanel({
   const companionSection = companionSettingsSections.find(([, name]) => name === section)?.[1];
   const navSections = companionAvailable ? sections : sections.filter(([, name]) =>
     !companionSettingsSections.some(([, companionName]) => name === companionName));
-  const navigation = settingsNavigation(navSections);
+  const navigation = settingsNavigation(navSections,!!settings.modelAccounts);
   const [query, setQuery] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);

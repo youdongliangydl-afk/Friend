@@ -4460,9 +4460,13 @@ export class PiHost {
     );
   }
 
-  async invalidate(options: { advisorOnly?: boolean; disableAdvisor?: boolean } = {}) {
+  async invalidate(options: { advisorOnly?: boolean; disableAdvisor?: boolean; profiles?:string[] } = {}) {
     await Promise.all(
       [...this.live].map(([id, r]) => {
+        if(options.profiles){
+          const s=this.catalog.get(id);
+          if(![s.profileId,s.advisorProfileId,r.compressionId].some(p=>p&&options.profiles!.includes(p)))return;
+        }
         if (options.advisorOnly && !r.advisor && !this.catalog.get(id).advisorProfileId) return;
         if (active(this.catalog.get(id))) {
           r.invalidated = true;

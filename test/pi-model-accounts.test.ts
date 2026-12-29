@@ -18,7 +18,7 @@ const model = 'gpt-4o', keyA = 'synthetic-key-alpha', keyB = 'synthetic-key-brav
 const header = 'synthetic-private-header';
 const forbidden = async (): Promise<never> => assert.fail('不应调用此依赖');
 
-async function fixture(t: TestContext, overrides: Pick<Options, 'login'> = {}) {
+async function fixture(t: TestContext, overrides: Pick<Options, 'login'|'probe'|'directory'|'renew'> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pi-model-accounts-'));
   const file = join(dir, 'model-accounts.json'), vault = new Map<string, string>();
   const legacy: ReturnType<Options['legacy']> = [], requests: Request[] = [];
@@ -33,8 +33,8 @@ async function fixture(t: TestContext, overrides: Pick<Options, 'login'> = {}) {
   t.mock.method(globalThis, 'fetch', wire);
   const options: Options = {
     dir, legacy: () => legacy, proxy: () => '', changed: () => {}, withAccess: async run => run(),
-    open: forbidden, login: forbidden, renew: forbidden, revoke: forbidden, ...overrides,
-    directory: requestDirectory, probe: async () => { probes++; return forbidden(); },
+    open: forbidden, login: forbidden, renew: forbidden, revoke: forbidden,
+    directory: requestDirectory, probe: async () => { probes++; return forbidden(); }, ...overrides,
     safeStorage: {
       isAsyncEncryptionAvailable: async () => true,
       encryptStringAsync: async text => {
@@ -183,4 +183,78 @@ test('官方显示名不能授权其他目的地；身份不等于套餐；取�
   await assert.rejects(pending, /已结束/);
   assert.deepEqual(f.app.snapshot(), before);
   assert.equal(f.app.resolve(live.id)?.apiKey, keyA);
+});
+
+test('a gateway using the openai template has independent credentials, profile identity and context at the same model name',async t=>{
+  const f=await fixture(t);
+  const {contextBinding}=await import('../src/pi/context-binding');
+  const {modelIdentityForConfig}=await import('../src/pi/companion-policy');
+  const officialA=await f.connect('official',official,keyA);
+  const gateway=await f.connect('custom',{...other,provider:'openai'},keyB);
+  assert.equal(gateway.account.company,'custom:https://fixture.invalid');
+  assert.equal(f.requests[0].headers.get('authorization'),'Bearer '+keyA);
+  assert.equal(f.requests[1].headers.get('authorization'),'Bearer '+keyB);
+  const first=f.app.resolve(officialA.id)!;
+  await f.begin('other-account',official,keyB,officialA.account.accountId);
+  await f.catalog('other-account');
+  const updated=(await f.save('other-account')).account!;
+  const second=f.app.resolve(updated.profiles[0].id)!;
+  assert.notEqual(contextBinding(first)?.service,contextBinding(second)?.service);
+  assert.notEqual(modelIdentityForConfig(first),modelIdentityForConfig(second));
+  assert.equal(f.app.resolve(officialA.id),undefined);
+  assert.equal(f.app.resolve(gateway.id)?.apiKey,keyB);
+  assert.equal(f.app.snapshot().archived?.[0]?.profiles[0].id,officialA.id);
+  assert.ok(!JSON.stringify(f.app.snapshot()).includes(header));
+});
+
+test('concurrent evidence for two models is merged, and disconnect wins over queued observations',async t=>{
+  const f=await fixture(t);
+  await f.begin('one',official,keyA);await f.catalog('one');
+  const {account}=await f.act({type:'account',op:'save',attempt:'one',models:[{model},{model:'second'}],work:model,personal:'second'});
+  assert.ok(account);
+  for(const profile of account.profiles)f.app.report(profile.id,200,100);
+  await f.act({type:'account',op:'default',mode:'work',profileId:account.profiles[0].id});
+  assert.deepEqual(f.app.snapshot().services[0].profiles.map(p=>p.verified),[true,true]);
+  f.app.report(account.profiles[0].id,429);
+  await f.act({type:'account',op:'disconnect',accountId:account.accountId,confirmed:true});
+  f.app.report(account.profiles[0].id,200,1000);
+  await f.restart();
+  assert.equal(f.app.snapshot().services[0].state,'off');
+  assert.ok(f.app.profiles([]).every(p=>p.locked));
+});
+
+test('directory rejection invalidates a successful probe and forbids replacing the original connection',async t=>{
+  let expired=false;
+  const g=await fixture(t,{probe:async()=>undefined,directory:async()=>expired?{catalog:[],state:'expired'}:{catalog:[{id:model}]}});
+  const live=await g.connect('live',official,keyA);
+  await g.begin('staged',official,keyB,live.account.accountId);
+  expired=true;
+  const probe=await g.act({type:'account',op:'probe',attempt:'staged',confirmed:true,model:{model}});
+  assert.equal(probe.state,'verified');
+  assert.equal((await g.catalog('staged')).state,'expired');
+  await assert.rejects(g.save('staged'),/授权已失效/);
+  assert.equal(g.app.snapshot().services.length,1);
+  assert.equal(g.app.resolve(live.id)?.apiKey,keyA);
+});
+
+test('a delayed refresh cannot revive a disconnected plan or start another refresh', {timeout:9000},async t=>{
+  let count=0;
+  const started=Promise.withResolvers<void>(),release=Promise.withResolvers<void>();
+  const grant:ChatGPTGrant={clientId:'fixture',subject:'person-one',idToken:'synthetic-first-id',accessToken:'synthetic-first-access',
+    scopes:['resource.invoke','chatgpt.tokens.use.direct'],expiresAt:Date.now()+2700,refreshToken:'synthetic-refresh'};
+  const f=await fixture(t,{login:async()=>grant,renew:async prior=>{
+    count++;started.resolve();await release.promise;
+    return {...prior,expiresAt:Date.now()+300000,accessToken:'synthetic-late'};
+  },directory:async()=>({catalog:[{id:model}]})});
+  await f.act({type:'account',op:'begin',attempt:'plan',method:'chatgpt',route:official});
+  await f.catalog('plan');const {account}=await f.save('plan');
+  assert.ok(account);
+  await started.promise;
+  await f.act({type:'account',op:'default',mode:'work',profileId:account.profiles[0].id});
+  await new Promise(r=>setTimeout(r,1100));
+  assert.equal(count,1);
+  await f.act({type:'account',op:'disconnect',accountId:account.accountId,confirmed:true});
+  release.resolve();await new Promise(r=>setImmediate(r));
+  assert.equal(f.app.snapshot().services[0].state,'off');
+  await f.restart();assert.equal(f.app.snapshot().services[0].state,'off');
 });

@@ -141,6 +141,10 @@ export function ModelSettings({
   searchAnchor?: string;
   searchSerial?: number;
 }) {
+  const advancedSettings=settings;
+  // Account-owned profiles are edited via the shared account flow. Only expose
+  // original manual profiles to the legacy edit/test/remove commands.
+  if(settings.modelAccounts)settings={...settings,profiles:settings.profiles.filter(p=>!p.accountId)};
   const [editor, setEditor] = useState<Editor | null>(null);
   const [manage, setManage] = useState(false);
   const [proxyInput, setProxyInput] = useState(settings.desktop?.modelProxy ?? '');
@@ -347,7 +351,7 @@ export function ModelSettings({
       </div>
       <ModelNotice notice={notice} />
       <ModelServices {...overview} manage={manageModel} />
-      <ModelAdvancedSettings {...overview} />
+      <ModelAdvancedSettings {...overview} settings={advancedSettings} />
       <button type="button" className="model-disclosure" aria-expanded={manage} onClick={() => setManage(!manage)}>
         <span className={'pi-model-chevron' + (manage ? ' is-expanded' : '')} aria-hidden="true" />
         管理模型与代理

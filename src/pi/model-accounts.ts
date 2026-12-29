@@ -12,13 +12,13 @@ import type { Profile } from './shared';
 type Credential = {key:string; headers?: Record<string,string>; grant?:ChatGPTGrant};
 type Entry = {info:AccountInfo; auth?:Credential};
 type Store = { version:1; hostId:string; defaults:AccountSnapshot['defaults']; entries:Entry[]; archived?:AccountInfo[] };
-type Draft = Entry & { previous?:Entry; controller:AbortController; probes: Set<string>; discovered?:boolean; pending?:boolean };
+type Draft = Entry & { previous?:Entry; controller:AbortController; probes: Set<string>; discovered?:boolean; pending?:boolean; rejected?:boolean };
 type Options = {
   dir:string; safeStorage:CredentialStorage; withAccess:<T>(run:()=>Promise<T>)=>Promise<T>;
   proxy:()=>string; changed:()=>void; open:(url:string)=>Promise<void>;
   directory?:typeof requestDirectory; probe?:typeof testConnection;
   login?:typeof authorizeChatGPT; renew?:typeof refreshChatGPT; revoke?:typeof revokeChatGPT;
-  legacy:()=>Profile[];
+  legacy:()=>Profile[]; renewed?:(accountId:string)=>void;
 };
 export type AccountGuard = (ids:string[],stop:boolean)=>boolean;
 
@@ -54,7 +54,7 @@ function clean(d:Draft,raw:AccountModel):AccountModel {
     throw Error('请在当前套餐的可用目录中选择型号。');
   const opts=modelOptions(raw);
   delete opts.api; delete opts.headers;
-  const name=providerDisplayName(raw.name);
+  const name=raw.name&&item?.name===raw.name?item.name:providerDisplayName(raw.name);
   const m:AccountModel={...opts,model,...(name&&{name}),source:item?'catalog':'manual'};
   if ([m.name,m.model].some(x=>x?.includes(d.auth!.key))) throw Error('型号信息中不能包含密钥。');
   validateModelConfig(profileConfig(d.info,m,d.auth));
@@ -73,6 +73,8 @@ export function createModelAccounts(o:Options) {
   let writes=Promise.resolve();
   let timer:ReturnType<typeof setTimeout>|undefined;
   const drafts=new Map<string,Draft>();
+  const renewing=new Set<string>();
+  const retiring=new Set<string>();
   const current=(company:string)=>data.entries.find(e=>e.info.company===company);
   const available=async()=>await o.safeStorage.isAsyncEncryptionAvailable() &&
       (process.platform!=='linux'||o.safeStorage.getSelectedStorageBackend?.()!=='basic_text');
@@ -134,29 +136,42 @@ export function createModelAccounts(o:Options) {
   function schedule(){
     clearTimeout(timer);
     if(closed)return;
-    const next=data.entries.filter(e=>e.auth?.grant&&e.info.state==='active')
+    const next=data.entries.filter(e=>e.auth?.grant&&!inactive(e.info)&&
+      !renewing.has(e.info.accountId)&&!retiring.has(e.info.accountId))
       .sort((a,b)=>a.auth!.grant!.expiresAt-b.auth!.grant!.expiresAt)[0];
     if(!next)return;
     const grant=next.auth!.grant!;
-    const delay=grant.expiresAt-Date.now()-(grant.refreshToken?60_000:0);
+    const remaining=grant.expiresAt-Date.now();
+    const delay=remaining-(grant.refreshToken?Math.min(60_000,Math.max(0,remaining/2)):0);
     timer=setTimeout(()=>void renew(next),Math.max(1000,Math.min(2_147_483_647,delay)));
     timer.unref();
   }
   async function renew(entry:Entry){
     const grant=entry.auth?.grant;
-    if(!grant||closed)return;
-    let replacement:Entry;
+    const {accountId,company}=entry.info;
+    if(!grant||closed||retiring.has(accountId)||renewing.has(accountId))return;
+    if(!grant.refreshToken&&grant.expiresAt>Date.now()){schedule();return;}
+    const valid=()=>{
+      const target=current(company);
+      if(target?.info.accountId!==accountId||target.auth?.grant!==grant||inactive(target.info)||retiring.has(accountId))throw Error(stale);
+    };
+    renewing.add(accountId);
     try {
-      const fresh=await(o.renew??refreshChatGPT)(grant);
-      if(!canUsePlan(fresh)||fresh.subject!==grant.subject||fresh.clientId!==grant.clientId) throw Error();
-      replacement={info:entry.info,auth:{key:fresh.accessToken,grant:fresh}};
-    } catch {
-      replacement={...entry,info:{...entry.info,state:'expired'}};
-    }
-    if(closed)return;
-    await commit(s=>({...s,entries:s.entries.map(e=>e===entry?replacement:e)}),()=>{
-      if(current(entry.info.company)!==entry)throw Error(stale);
-    }).catch(()=>{});
+      valid();
+      let auth:Credential|undefined;
+      try {
+        if(!grant.refreshToken)throw Error();
+        const fresh=await(o.renew??refreshChatGPT)(grant);
+        if(!canUsePlan(fresh)||fresh.subject!==grant.subject||fresh.clientId!==grant.clientId)throw Error();
+        auth={key:fresh.accessToken,grant:fresh};
+      } catch { /* Keep the original registration for explicit reauthorization. */ }
+      if(closed)return;
+      await commit(s=>({...s,entries:s.entries.map(e=>e.info.accountId!==accountId?e:auth
+        ? {...e,auth}
+        : {...e,info:{...e.info,state:'expired'}})}),valid);
+      o.renewed?.(accountId);
+    } catch { /* A newer registration or a disconnect has priority. */ }
+    finally {renewing.delete(accountId);schedule();}
   }
   function snapshot():AccountSnapshot {
     return {...(data.archived?.length&&{archived:data.archived}),services:data.entries.map(e=>({...e.info,state:state(e)})),defaults:{...data.defaults},
@@ -164,6 +179,7 @@ export function createModelAccounts(o:Options) {
   }
   function profiles(legacy:Profile[]):Profile[]{
     const rows=legacy.map(p=>{
+      if(locked||loading)return {...p,active:false,locked:true};
       const bound=current(companyKey(p.provider,p.baseUrl));
       if(bound) return {...p,active:false,locked:true};
       return data.defaults.work===undefined?p:{...p,active:p.id===data.defaults.work};
@@ -183,7 +199,7 @@ export function createModelAccounts(o:Options) {
     for(const e of data.entries) {
       const m=e.info.profiles.find(p=>p.id===id);
       if(!m)continue;
-      if(!e.auth||inactive({...e.info,state:state(e)})||m.denied) throw Error('账号或型号不可用，请在模型服务中检查授权。');
+      if(retiring.has(e.info.accountId)||!e.auth||inactive({...e.info,state:state(e)})||m.denied) throw Error('账号或型号不可用，请在模型服务中检查授权。');
       return {...profileConfig(e.info,m,e.auth),modelProfileId:m.id};
     }
   }
@@ -192,7 +208,19 @@ export function createModelAccounts(o:Options) {
   }
   function draft(id:string) {
     const d=drafts.get(id);
-    if(!d||d.controller.signal.aborted||current(d.info.company)!==d.previous)throw Error(stale);
+    const e=d&&current(d.info.company);
+    if(!d||d.controller.signal.aborted||e?.info.accountId!==d.previous?.info.accountId||
+       (e&&retiring.has(e.info.accountId)))throw Error(stale);
+    if(e&&d.previous!==e){
+      // Usage evidence and refreshed credentials can advance without replacing the account.
+      if(e.info.profiles!==d.previous?.info.profiles &&
+         JSON.stringify(e.info.profiles.map(fingerprint))!==JSON.stringify(d.previous?.info.profiles.map(fingerprint)))throw Error(stale);
+      d.previous=e;
+      if(d.info.accountId===e.info.accountId){
+        if(inactive(e.info))throw Error(stale);
+        d.auth=e.auth;
+      }
+    }
     return d;
   }
   function stage(id:string,info:AccountInfo,previous?:Entry,auth?:Credential) {
@@ -211,7 +239,6 @@ export function createModelAccounts(o:Options) {
     if(a.op==='cancel'){cancel(a.attempt);return {state:'cancelled'};}
     await ready;
     if(locked||closed) throw Error('无法解锁本机账号，已保留原资料。');
-    if(a.op==='usage')return {};
     if(a.op==='default'){
       const {mode,profileId}=a;
       await commit(s=>{
@@ -232,9 +259,19 @@ export function createModelAccounts(o:Options) {
       if(a.confirmed!==true) throw Error('请先确认此操作。');
       if(a.op==='stop'){ checkBusy(info.company,guard,true);return {message:'已请求停止相关工作。'}; }
       if(!['disconnect','revoke'].includes(a.op))throw Error(stale);
-      const check=()=>{if(current(info.company)!==e)throw Error(stale);checkBusy(info.company,guard);};
-      await commit(s=>({...s,entries:s.entries.map(x=>x===e?{info:{...info,state:a.op==='revoke'?'revoked':'off'}}:x)}),check);
-      for(const [key,d]of drafts)if(d.previous===e)cancel(key);
+      const check=()=>{
+        const existing=current(info.company);
+        if(existing?.info.accountId!==a.accountId||!existing.auth)throw Error(stale);
+        checkBusy(info.company,guard);
+      };
+      if(retiring.has(a.accountId))throw Error(stale);
+      check();
+      retiring.add(a.accountId);
+      try {
+        await commit(s=>({...s,entries:s.entries.map(x=>x.info.accountId===a.accountId
+          ?{info:{...x.info,state:a.op==='revoke'?'revoked':'off'}}:x)}),check);
+      } finally { retiring.delete(a.accountId);schedule(); }
+      for(const [key,d]of drafts)if(d.previous?.info.accountId===a.accountId)cancel(key);
       if(a.op==='revoke'&&auth?.grant) {
         try {await(o.revoke??revokeChatGPT)(auth.grant);}
         catch {return {message:'本机已断开。服务端撤销未确认，请到服务商的账号页面核对。'};}
@@ -279,7 +316,9 @@ export function createModelAccounts(o:Options) {
       if(a.op==='catalog'){
         const result=await(o.directory??requestDirectory)(d.info,auth.key,auth.headers,d.controller.signal,o.proxy(),fetch,d.info.method==='chatgpt');
         draft(a.attempt);
-        d.discovered=!!result.catalog?.length&&!result.state;
+        d.discovered=!!result.catalog?.some(m=>!m.denied)&&!result.state;
+        if(result.state==='expired') {d.rejected=true;d.probes.clear();}
+        else if(d.discovered)d.rejected=false;
         if(result.catalog?.length){
           d.info.catalog=result.catalog;
           for(const p of d.info.profiles){
@@ -294,13 +333,15 @@ export function createModelAccounts(o:Options) {
         const m=clean(d,a.model);
         const failure=await(o.probe??testConnection)(profileConfig(d.info,m,auth),d.controller.signal,o.proxy());
         draft(a.attempt);
-        if(!failure){d.probes.add(fingerprint(m));return {state:'verified',message:'文本连接已验证，不代表图片和工具可用。'};}
+        if(!failure){d.rejected=false;d.probes.add(fingerprint(m));return {state:'verified',message:'文本连接已验证，不代表图片和工具可用。'};}
         d.probes.delete(fingerprint(m));
         const code=typeof failure==='object'?failure.httpStatus:0;
+        if(code===401){d.rejected=true;d.probes.clear();}
         return {state:code===401?'expired':code===429?'limited':code===403?'denied':'offline',
           message:code===403?'服务拒绝了测试请求，请核对型号权限、账号和地区。':code===401?'授权无效，请重新连接。':code===429?'请求受限，请稍后重试。':'测试未通过，请核对网络、地址和型号。'};
       }
       if(a.op!=='save'||!Array.isArray(a.models)||!a.models.length||a.models.length>1000)throw Error('请至少选择一个可用模型。');
+      if(d.rejected)throw Error('授权已失效，请重新连接。');
       const selected=a.models.map(m=>clean(d,m));
       if(new Set(selected.map(m=>m.model)).size!==selected.length)throw Error('型号不能重复。');
       const editing=d.previous?.info.accountId===d.info.accountId;
@@ -308,9 +349,13 @@ export function createModelAccounts(o:Options) {
         const old=editing?d.previous?.info.profiles.find(p=>p.model===m.model):undefined;
         return {...m,id:old?.id??randomUUID(),verified:d.probes.has(fingerprint(m))||!!(old?.verified&&fingerprint(old)===fingerprint(m))};
       });
-      if(!editing && !d.discovered&&!records.some(p=>p.verified))throw Error('没有可核对的目录，请先确认测试至少一个型号。');
+      if(!editing&&!records.some(p=>p.verified||(d.discovered&&p.source==='catalog')))throw Error('没有可核对的目录，请先确认测试至少一个型号。');
       const info:AccountInfo={...d.info,profiles:records,state:'active'};
-      const check=()=>{draft(a.attempt);checkBusy(info.company,guard);};
+      const check=()=>{
+        const currentDraft=draft(a.attempt);
+        if(editing&&currentDraft.auth!==auth)throw Error('授权已续期，请重新确认保存。');
+        checkBusy(info.company,guard);
+      };
       await commit(s=>{
         const entries=[...s.entries.filter(e=>e.info.company!==info.company),{info,auth}];
         const defaults={...s.defaults};
@@ -323,7 +368,7 @@ export function createModelAccounts(o:Options) {
           if(!chosen)throw Error('所选主模型已变更，请重新选择。');
           defaults[mode]=chosen;
         }
-        const archived=d.previous&&!editing?[...(s.archived??[]),{...d.previous.info,state:'off' as const,catalog:undefined}]:s.archived;
+        const archived=d.previous&&!editing?[...(s.archived??[]),d.previous.info]:s.archived;
         return {...s,entries,defaults,archived};
       },check);
       cancel(a.attempt);
@@ -338,9 +383,11 @@ export function createModelAccounts(o:Options) {
     const ok=status!==undefined&&status>=200&&status<300&&!!tokens;
     const state=ok?'active':status===401?'expired':status===429?'limited':status===undefined?'offline':undefined;
     if(!state||(state===e.info.state&&(!ok||e.info.profiles.find(p=>p.id===id)?.verified)))return;
-    void commit(s=>({...s,entries:s.entries.map(x=>x!==e?x:{...x,info:{...x.info,state,
+    void commit(s=>({...s,entries:s.entries.map(x=>x.info.accountId!==e.info.accountId?x:{...x,info:{...x.info,state,
       profiles:x.info.profiles.map(p=>p.id===id&&ok?{...p,verified:true}:p)}})}),()=>{
-      if(current(e.info.company)!==e)throw Error(stale);
+      const latest=current(e.info.company);
+      if(!latest||latest.info.accountId!==e.info.accountId||inactive(latest.info)||latest.auth!==e.auth||
+         !latest.info.profiles.some(p=>p.id===id)||retiring.has(e.info.accountId))throw Error(stale);
     }).catch(()=>{});
   }
   return {ready,snapshot,profiles,resolve,report,
