@@ -39,6 +39,26 @@ enum DesktopProbe {
             }
             precondition(sink.log.filter { $0.1 == 7 && $0.0.kind == .mouseUp }.count == expected)
         }
+        let frame = CGRect(x: -500, y: 260, width: 200, height: 160)
+        let display = CGRect(x: -1024, y: 10, width: 1024, height: 768)
+        let region = ["x": 6, "y": 125, "width": 180, "height": 35]
+        let crop = try DesktopCaptureArea(["scope": "region", "region": region], frame: frame)
+        let source = try crop.source(in: display)
+        precondition(source == CGRect(x: 530, y: 375, width: 180, height: 35))
+        precondition(crop.region == region)
+        let screen = try DesktopCaptureArea(["scope": "screen"], frame: frame).source(in: display)
+        precondition(screen == CGRect(origin: .zero, size: display.size))
+        let window = try DesktopCaptureArea(["scope": "window"], frame: frame)
+        precondition(window.rect == frame && window.region == nil)
+        for scope in ["window", "screen", "unknown"] {
+            precondition((try? DesktopCaptureArea(["scope": scope, "region": region], frame: frame)) == nil)
+        }
+        for invalid in [["width": 0], ["height": 36], ["x": -1], ["x": 0.1], ["x": true], ["extra": 2]] as [[String: Any]] {
+            var values: [String: Any] = region
+            values.merge(invalid) { _, new in new }
+            precondition((try? DesktopCaptureArea(["scope": "region", "region": values], frame: frame)) == nil)
+        }
+        precondition((try? crop.source(in: CGRect(x: -500, y: 300, width: 130, height: 300))) == nil)
         print("ok")
     }
 }

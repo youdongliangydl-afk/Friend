@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import Carbon.HIToolbox
 import CryptoKit
 import ApplicationServices
@@ -264,7 +265,7 @@ enum DesktopPrivacy {
                             "密码", "口令", "密钥", "钥匙串", "验证码", "恢复码", "助记词", "银行卡号",
                             "security code", "card number", "one-time code", "verification code", "cvv", "cvc"]
     private static let sceneKeys = ["secure", "安全", "解锁", "付款", "支付", "转账", "银行卡", "信用卡",
-                                    "银行账户", "身份验证", "登录", "payment", "checkout", "sign in", "log in",
+                                    "银行账户", "财务", "financial", "身份验证", "登录", "payment", "checkout", "sign in", "log in",
                                     "online banking", "credit card", "authentication", "sensitive", "敏感"]
     // Compiled once per helper. A classified label alone is not a secret value.
     private static let secrets = try! NSRegularExpression(pattern: #"(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9_]{15,}|AKIA[A-Z0-9]{16})\b|\bbearer[\t ]+[a-z0-9._~+/=-]{12,}|(?:password|passcode|passphrase|verification code|recovery code|api[-_ ]?key|access[-_ ]?token|client[-_ ]?secret|密码|口令|验证码|恢复码|访问令牌|密钥|助记词|银行卡号)\s*[:：=]\s*\S+|(?:验证码|动态码|verification code)\s*(?:为|is)?\s*\d{4,8}\b)"#)
@@ -732,7 +733,7 @@ private func parseRequest() throws -> Request {
     guard let action = dict["action"] as? String, !action.isEmpty else {
         throw fail("缺少操作类型")
     }
-    monitorStdin = bridge == nil && (action == "foregroundInput" || action == "startForeground")
+    monitorStdin = bridge == nil && ["foregroundInput", "startForeground", "noteAppend", "screenshot"].contains(action)
     var pid: pid_t?
     if let rawPid = dict["pid"], !(rawPid is NSNull) {
         guard CFGetTypeID(rawPid as AnyObject) != CFBooleanGetTypeID(),
@@ -1199,6 +1200,166 @@ private func drive(_ req: Request, _ front: TargetApp, _ win: WindowInfo, _ fram
     return try FreefallDrive.execute(req.input, pid: front.pid, frame: frame, poster: poster, check: validate)
 }
 
+// MARK: - One authorized view of the selected target
+
+// All host coordinates are in logical points relative to the target window.
+// A request for a region can never be broadened to its whole window.
+struct DesktopCaptureArea {
+    enum Scope: String { case region, window, screen }
+    let scope: Scope
+    let rect: CGRect
+    let region: [String: Int]?
+
+    init(_ input: [String: Any], frame: CGRect) throws {
+        guard let name = input["scope"] as? String, let scope = Scope(rawValue: name),
+              frame.width > 0, frame.height > 0, frame.width <= 100_000, frame.height <= 100_000,
+              frame.minX.isFinite, frame.minY.isFinite else { throw ComputerError.invalid }
+        self.scope = scope
+        if scope != .region {
+            guard input["region"] == nil else { throw ComputerError.invalid }
+            region = nil
+            rect = frame
+            return
+        }
+        guard let values = input["region"] as? [String: Any], values.count == 4 else { throw ComputerError.invalid }
+        func point(_ key: String, positive: Bool = false) throws -> Int {
+            guard let value = values[key], CFGetTypeID(value as AnyObject) != CFBooleanGetTypeID(),
+                  let number = value as? Int, number >= (positive ? 1 : 0), number <= 100_000
+            else { throw ComputerError.invalid }
+            return number
+        }
+        let x = try point("x"), y = try point("y")
+        let w = try point("width", positive: true), h = try point("height", positive: true)
+        let area = CGRect(x: x, y: y, width: w, height: h).offsetBy(dx: frame.minX, dy: frame.minY)
+        guard frame.contains(area) else { throw ComputerError.invalid }
+        rect = area
+        region = ["x": x, "y": y, "width": w, "height": h]
+    }
+
+    func source(in display: CGRect) throws -> CGRect {
+        guard display.contains(CGPoint(x: rect.midX, y: rect.midY)) else { throw ComputerError.changed }
+        if scope == .screen { return CGRect(origin: .zero, size: display.size) }
+        guard scope == .region, display.contains(rect) else { throw ComputerError.changed }
+        return rect.offsetBy(dx: -display.minX, dy: -display.minY)
+    }
+}
+
+private final class CaptureReply<T>: @unchecked Sendable {
+    private let ready = DispatchSemaphore(value: 0)
+    private var result: T?
+    func finish(_ value: T?) {
+        result = value
+        ready.signal()
+    }
+    func wait(until deadline: TimeInterval, check: () throws -> Void) throws -> T {
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            try check()
+            if ready.wait(timeout: .now() + 0.025) == .success {
+                try check()
+                guard let result else { throw ComputerError.capture }
+                return result
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+        }
+        throw ComputerError.capture
+    }
+}
+
+@available(macOS 14.0, *)
+private func captureTarget(_ req: Request, app: TargetApp, win: WindowInfo, frame: CGRect,
+                           validate: () throws -> Void) throws -> [String: Any] {
+    let area = try DesktopCaptureArea(req.input, frame: frame)
+    guard let number = win.number, req.input["bundleId"] as? String == app.bundleId else {
+        throw ForegroundError.changed
+    }
+    _ = NSApplication.shared.setActivationPolicy(.prohibited)
+    func check() throws {
+        try checkHost()
+        guard AXIsProcessTrusted(), CGPreflightScreenCaptureAccess() else { throw ForegroundError.permission }
+        guard ForegroundSafety.unlocked else { throw ForegroundError.locked }
+    }
+    func revalidate() throws {
+        try check()
+        try validate()
+        let current = try focusedWindow(appPid: app.pid, metadataOnly: true)
+        guard current.fingerprint == win.fingerprint, current.number == number,
+              CFEqual(current.element, win.element) else { throw ForegroundError.changed }
+        try check()
+    }
+    try revalidate()
+    let deadline = ProcessInfo.processInfo.systemUptime + 7
+    let reply = CaptureReply<SCShareableContent>()
+    SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { value, _ in reply.finish(value) }
+    let content = try reply.wait(until: deadline, check: check)
+    guard let target = content.windows.first(where: {
+        $0.windowID == number && $0.windowLayer == 0 && $0.isOnScreen &&
+        $0.owningApplication?.processID == app.pid && $0.owningApplication?.bundleIdentifier == app.bundleId
+    }), abs(target.frame.minX - frame.minX) < 2, abs(target.frame.minY - frame.minY) < 2,
+        abs(target.frame.width - frame.width) < 2, abs(target.frame.height - frame.height) < 2 else {
+        throw ForegroundError.changed
+    }
+    let filter: SCContentFilter
+    let settings = SCStreamConfiguration()
+    settings.showsCursor = false
+    let size: CGSize
+    if area.scope == .window {
+        filter = SCContentFilter(desktopIndependentWindow: target)
+        size = frame.size
+        settings.ignoreShadowsSingleWindow = true
+    } else {
+        let displays = content.displays.filter { $0.frame.contains(CGPoint(x: area.rect.midX, y: area.rect.midY)) }
+        guard displays.count == 1, let display = displays.first else { throw ComputerError.changed }
+        let source = try area.source(in: display.frame)
+        size = source.size
+        settings.sourceRect = source
+        // Include only known on-screen application windows. New overlays,
+        // credentials managers, the assistant itself and system UI stay out.
+        var windows = [target]
+        if area.scope == .screen {
+            for other in content.windows where other.windowID != number && other.isOnScreen &&
+                other.windowLayer == 0 && display.frame.intersects(other.frame) {
+                guard let owner = other.owningApplication, allowsComputerApp(owner.bundleIdentifier),
+                      !isBlockedApp(bundleId: owner.bundleIdentifier, name: owner.applicationName, url: nil),
+                      !req.privacy.blocks(other.title ?? "") else { continue }
+                windows.append(other)
+            }
+        }
+        filter = SCContentFilter(display: display, including: windows)
+    }
+    let scale = min(2, 2560 / max(size.width, size.height))
+    settings.width = max(1, Int(size.width * scale))
+    settings.height = max(1, Int(size.height * scale))
+    try revalidate()
+    let imageReply = CaptureReply<CGImage>()
+    SCScreenshotManager.captureImage(contentFilter: filter, configuration: settings) { value, _ in imageReply.finish(value) }
+    let image = try imageReply.wait(until: deadline, check: check)
+    try revalidate()
+    // ScreenCaptureKit samples the authorized area before OCR or JPEG encoding.
+    // Only return pixels after checking the captured text locally.
+    let recognized: String
+    switch recognizeAccurateText(image, maxLength: 24_000, timeout: 2.4) {
+    case .recognized(let text):
+        guard text.count < 24_000, !req.privacy.blocks(text) else { throw ProtectedDesktopStep.privateInput }
+        recognized = String(text.prefix(3600))
+    case .empty: recognized = ""
+    case .timedOut, .unavailable: throw ComputerError.capture
+    }
+    try check()
+    let bitmap = NSBitmapImageRep(cgImage: image)
+    for quality in [0.86, 0.67, 0.48] {
+        try check()
+        guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: quality]),
+              data.count < 1_500_000 else { continue }
+        var result: [String: Any] = ["pid": Int(app.pid), "window": win.fingerprint, "bundleId": app.bundleId,
+            "scope": area.scope.rawValue, "jpeg": data.base64EncodedString(), "recognized": recognized,
+            "width": image.width, "height": image.height]
+        if let region = area.region { result["region"] = region }
+        try revalidate()
+        return result
+    }
+    throw ComputerError.capture
+}
+
 private func interact(_ req:Request) throws -> [String:Any] {
     let usesForeground = req.action == "startForeground" || req.action == "foregroundInput"
     let front: TargetApp, win: WindowInfo
@@ -1236,6 +1397,10 @@ private func interact(_ req:Request) throws -> [String:Any] {
     try checkWindow()
     if req.action=="screenshot" {
         if #available(macOS 14.0,*) {
+            if req.input["scope"] != nil {
+                return try captureTarget(req, app: front, win: win, frame: frame, validate: checkWindow)
+            }
+            guard req.input["region"] == nil else { throw ComputerError.invalid }
             let shot=try pictureOfWindow(pid:pid,frame:frame)
             try checkWindow()
             return shot

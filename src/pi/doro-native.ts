@@ -98,6 +98,8 @@ export function nativeWindow(
     | 'watchInput'
     | 'waitForIdle'
     | 'freefallTarget'
+    | 'noteInspect'
+    | 'noteAppend'
     | 'startForeground'
     | 'foregroundInput'
     | 'inputAccess'
@@ -120,7 +122,7 @@ export function nativeWindow(
       onReady,
     );
   }
-  const cooperative = action === 'foregroundInput' || action === 'startForeground';
+  const cooperative = ['foregroundInput', 'startForeground', 'noteAppend', 'screenshot'].includes(action);
   const child = helper('window', []);
   const result = reply(
     child,
