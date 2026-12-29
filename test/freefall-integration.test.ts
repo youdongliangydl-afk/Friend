@@ -77,7 +77,7 @@ async function isolated(t: TestContext, options: { text?: string; voice?: boolea
       assert.equal(args.singleWindow, true);
       assert.equal(args.window, target.window);
       return {
-      pid: target.pid, window: state.window, bundleId, app: '计算器', foregroundIdentity: true, frontmost: state.active,
+      pid: target.pid, window: state.window, bundleId, app: '计算器', title: '普通计算器', foregroundIdentity: true, frontmost: state.active,
       elements: [{ id: 'digit', label: state.label, x: 25, y: 35, canPress: true }, { id: 'display', value: state.display }],
       bounds: { width: 180, height: 240 },
     };

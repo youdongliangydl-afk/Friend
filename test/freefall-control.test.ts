@@ -261,18 +261,20 @@ test('P02 stop during pending input reports stopping before the late call drains
   assert.deepEqual(f.state.typed, []);
 });
 
-test('P02 explicit cancellation still dismisses a pending card without fabricating an active takeover', async t => {
-  const f = await controlled(t);
-  const inspect = f.inspect();
-  await tick();
-  const token = f.activity()!.token;
-  assert.equal(f.mac.takeOverFreefall(f.ownerId, '我来接手'), false);
-  assert.equal(f.mac.takeOverFreefall(f.ownerId, '停止电脑操作'), true);
-  await assert.rejects(inspect);
-  await assert.rejects(f.respond('freefallAllow', token));
-  await assert.rejects(f.inspect());
-  assert.equal(f.activity(), undefined);
-  assert.equal(f.state.reads, 0);
+test('P02 takeover and explicit stop both close a pending card without fabricating an active operation', async t => {
+  for (const phrase of ['我来接手', '停止电脑操作']) {
+    const f = await controlled(t);
+    const inspect = f.inspect();
+    await tick();
+    const token = f.activity()!.token;
+    assert.equal(f.mac.takeOverFreefall(f.ownerId, phrase), true);
+    await assert.rejects(inspect);
+    await assert.rejects(f.respond('freefallAllow', token));
+    await assert.rejects(f.inspect());
+    assert.equal(f.activity(), undefined);
+    assert.equal(f.state.reads, 0);
+    assert.equal(f.state.submitted, 0);
+  }
 });
 
 test('P02 a typed takeover is local and does not enqueue cancellation of any background task', async t => {
