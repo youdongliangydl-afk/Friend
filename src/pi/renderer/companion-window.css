@@ -276,7 +276,9 @@ html[data-companion-overlay] #root { overflow-y: auto; scrollbar-width: thin; }
 .companion-operation-scope, .companion-operation-detail {
   max-height:280px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
 }
-.companion-operation-scope { display:grid; gap:7px; }
+.companion-operation-scope { display:grid; gap:6px; max-height:360px; }
+.companion-operation-scope .desktop-scope { gap:3px 10px; padding:8px 10px; }
+.companion-operation-review ~ .companion-overlay-call .companion-overlay-caption { height:58px; }
 .companion-operation-scope strong { font-size:16px; }
 .companion-operation-scope bdi { white-space:pre-wrap; }
 .companion-operation-scope small, .companion-operation-notice span { font-size:13px; color:var(--pi-secondary); }
