@@ -11,6 +11,7 @@ import { Icon } from '../../renderer/Icons';
 import { ProjectTree, type TreeState } from './ProjectTree';
 import { workspaceViews } from './workspace-tabs';
 import { FilePreview } from './FilePreview';
+import { WorkTable } from './ChatTable';
 import { DocumentPreview } from './DocumentPreview';
 import type { FileSpot } from './ProjectMatches';
 import type { DesktopPreferences } from '../preferences';
@@ -23,7 +24,8 @@ export interface WorkbenchSelection {
   path?: string;
   messageId?: string;
   turnId?: string;
-  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan';
+  tab?: 'files' | 'changes' | 'activity' | 'delivery' | 'browser' | 'render' | 'checks' | 'plan' | 'table';
+  tableKey?: string;
   previewPath?: string;
   line?: number;
 }
@@ -530,6 +532,8 @@ export function Workbench({
             onMemoryChange?.();
           }}
         >
+          {tab === 'table' && <WorkTable message={view.messages.find(m => m.id === version)}
+            id={selection?.tableKey} back={onPlanBack} />}
           {tab === 'plan' && <WorkPlanDocument key={version} view={view} id={version} back={onPlanBack} />}
           {tab === 'files' && (
             <>

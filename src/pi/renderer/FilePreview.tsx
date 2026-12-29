@@ -5,11 +5,14 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
 import type { FileSpot } from './ProjectMatches';
+import { ResultsTable } from './ResultsTable';
+import { sourceRows } from '../delivery-source-rows';
 import { Markdown } from '../../renderer/ui';
 import type { DesktopPreferences } from '../preferences';
 import './file-preview.css';
@@ -104,6 +107,7 @@ export function FilePreview({
     };
   }, [text, issueLine, source, spot, version]);
   const [notice, tell] = useState('');
+  const csv = useMemo(() => /\.(csv|tsv)$/i.test(path) ? sourceRows(path, text) : undefined, [path, text]);
   const rich = /\.(?:md|markdown|mdown)$/i.test(path) && text.length <= 180000;
   useEffect(() => {
     if (notice) {
@@ -124,7 +128,7 @@ export function FilePreview({
       <div className="file-reading-tools">
         {location}
         <span role="status">{notice}</span>
-        {rich && (
+        {(rich || csv?.complete) && (
           <div role="group" aria-label="阅读方式">
             <button title="预览" aria-label="预览" aria-pressed={!source} onClick={() => setSource(false)}>
               <Icon name="eye" size={17} />
@@ -155,7 +159,12 @@ export function FilePreview({
           文件已更新，显示当前内容。请刷新搜索结果后重新定位。
         </span>
       )}
-      {rich && !source ? (
+      {csv && !csv.complete && <small role="status">{csv.reason} 已切换至原文。</small>}
+      {csv?.complete && !source ? (
+        <div data-read-file={fileKey} className="rt-file">
+          <ResultsTable key={fileKey} name={path} rows={csv.rows} />
+        </div>
+      ) : rich && !source ? (
         <div data-read-file={fileKey} className={'file-reading ' + (className ?? '')}>
           {text ? (
             <Markdown

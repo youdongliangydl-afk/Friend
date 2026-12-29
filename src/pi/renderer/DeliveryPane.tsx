@@ -8,7 +8,7 @@ import type { ReceiptCard } from './assistant-desk';
 import {
   bodyTarget, deliveryVersionLabel, savedOffset, targetLabel, type Body, type ReaderEntry, type Target,
 } from './delivery-reader';
-import { DeliveryDocumentPage, DeliveryPageControls, fileTarget, positionFor, sourceTable, type Position } from './DeliveryDocumentPage';
+import { DeliveryDocumentPage, DeliveryPageControls, fileTarget, positionFor, sheetPreview, sourceTable, type Position } from './DeliveryDocumentPage';
 import { DeliveryReworkDialog } from './DeliveryReworkDialog';
 
 import { CopyText, readBody, SourceExcerpts } from './PersonalMaterials';
@@ -120,7 +120,7 @@ function ReaderContents({ entry, card, readOnly, close, view, onPreview, returnT
       </select>
     </div>
   );
-  const navigation = doc && <DeliveryPageControls doc={doc} at={at} move={move} />;
+  const navigation = doc && <DeliveryPageControls doc={doc} at={at} move={move} continuous={!table && sheetPreview(doc)} />;
   const chatReturn = returnToChat && (
     <footer className="fr-footer fr-chat-return">
       <span>{doc?.earlier ? '前轮读取，仅供查看。' : doc?.role === 'source' ? '来源只读。' :

@@ -1,5 +1,6 @@
 import { memo, type ReactNode } from 'react';
 import { explicitBrowserUrl } from '../browser-url';
+import { MarkdownTable } from './MarkdownTable';
 import { MarkdownCodeBlock } from './MarkdownCodeBlock';
 import { splitMarkdownFences } from './markdown-code';
 import { parseMarkdownBlocks, type MarkdownBlock, type MarkdownList } from './markdown-blocks';
@@ -126,7 +127,7 @@ function renderBlocks(blocks: MarkdownBlock[], links: MarkdownLinks): ReactNode[
       );
     if (block.kind === 'table')
       return (
-        <div className="table-scroll" key={index}>
+        <MarkdownTable table={block} key={index}><div className="table-scroll">
           <table>
             <thead>
               <tr>
@@ -149,7 +150,7 @@ function renderBlocks(blocks: MarkdownBlock[], links: MarkdownLinks): ReactNode[
               ))}
             </tbody>
           </table>
-        </div>
+        </div></MarkdownTable>
       );
     if (block.kind === 'list') return <div key={index}>{renderList(block, links, index)}</div>;
     return (
