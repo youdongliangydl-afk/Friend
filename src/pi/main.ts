@@ -56,6 +56,7 @@ import { createBrowserSettings, validateBrowserClearOptions } from './browser-se
 import { buildSessionMarkdown, sessionExportFilename } from './session-export';
 import { scanStorage, canArchiveStorageSession, PreviewCache } from './storage';
 import { CaptureCache } from './capture-cache';
+import { preserveDraftPastes } from './archive-draft-images';
 import { DraftAttachmentStore } from './draft-attachments';
 import { pastePicture, registerCaptures } from './capture-desktop';
 import { SuggestionService } from './suggestion-service';
@@ -2272,6 +2273,7 @@ async function setup() {
   captures = new CaptureCache(root, host.catalog.db);
   draftAttachments = new DraftAttachmentStore(join(root, 'draft-attachments.json'),
     (id, issue) => host.draftMaterials.scope(host.catalog.get(id), issue));
+  host.preservePastes = session => preserveDraftPastes(host, captures, draftAttachments, session);
   host.selectionCurrent = (id,path) => draftAttachments.allows(id,path) &&
     (dirname(path) !== join(root,'captures') || captures.owns(id,path));
   suggestions = new SuggestionService(host);
