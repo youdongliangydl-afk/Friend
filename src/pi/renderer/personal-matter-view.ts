@@ -3,7 +3,7 @@ import type { PersonalDecision } from '../personal-board-contract';
 import type { Message, Task } from '../shared';
 import type { MatterGroup, ReceiptCard, TaskFile } from './assistant-desk';
 
-export function reviewGrant(view: Pick<CompanionView, 'mainProfileId' | 'profiles' | 'prefs'>, groups: MatterGroup[]) {
+export function reviewGrant(view: Pick<CompanionView, 'mainProfileId' | 'profiles'> & { prefs: Pick<CompanionView['prefs'], 'modelGrants'> }, groups: MatterGroup[]) {
   if (!groups.some(group => group.tasks.some(task => task.status === 'review' && !task.takeover &&
     !task.projectParticipation?.withdrawn && !['paused', 'cancelled'].includes(task.matterControl?.phase ?? '')))) return;
   const profile = view.profiles.find(p => view.mainProfileId ? p.id === view.mainProfileId : p.active);
