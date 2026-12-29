@@ -908,7 +908,7 @@ export function SettingsPanel({
           <div className="pref-center">
             {companionSection && (companion ? <>
               <CompanionSettings {...companion} embedded section={companionSection} modelRequest={modelRequest}
-                searchAnchor={destination?.anchor} />
+                searchAnchor={destination?.anchor} openScope={navigate} />
               {companionSection === '电脑感知' && owner && <div className="companion-legacy-settings">
                 <button type="button" className="pi-button" onClick={() => navigate('助理工具', '本机 Mac')}>本机 Mac 代办设置</button>
               </div>}
