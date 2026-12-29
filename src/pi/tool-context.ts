@@ -45,7 +45,10 @@ function checkedPlan(steps: PlanStep[]): PlanStep[] {
 export function addContextTools(add: ToolFactory, options: PiToolsOptions): void {
   add(
     'ask_user',
-    'Check known facts and preferences first. Handle clear reversible details yourself. Start independent work before waiting. Ask only for necessary clarification. List distinct choices in descending order of recommendation without letter prefixes. For a low-risk reversible presentation preference only, set recommendedOption to the exact first choice and automaticAnswerAllowed=true if a countdown may safely select it. Never auto-answer missing facts, owner decisions, permissions, writing, payments or external actions. Never use ask_user for approval, plan confirmation or consent to send. A system choice is not user authorization.',
+    'Clarify only after checking facts and preferences. Resolve reversible details and start independent work first. ' +
+      'Rank distinct options best first, without letters. Only for safe, reversible display preferences may a countdown use ' +
+      'recommendedOption=options[0] with automaticAnswerAllowed=true. Never auto-answer missing facts, owner decisions, ' +
+      'writes, payments or external actions. Never seek approval, permissions or plan consent here. Auto answers grant no authority.',
     params(
       {
         question: text(500),
@@ -91,6 +94,7 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
         ? { question: trimmed, option: recommendation } : undefined;
       return { message: answer, details: { question: trimmed, options: cleanChoices, answer, ...(automaticChoice && { automaticChoice }) } };
     },
+    'Clarify essential unknowns. Never request authorization or approve a plan here.',
   );
   add(
     'update_plan',
@@ -153,6 +157,7 @@ export function addContextTools(add: ToolFactory, options: PiToolsOptions): void
         },
       };
     },
+    'Request approval of a detailed plan. File and command permissions remain separate.',
   );
 
   add(

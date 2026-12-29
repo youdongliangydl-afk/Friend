@@ -31,7 +31,7 @@ type Body = {
   max_completion_tokens?: number;
   max_tokens?: number;
   thinking?: unknown;
-  tools?: { function: { name: string } }[];
+  tools?: { function: { name: string; description: string } }[];
 };
 const secret = 'fixture-key-not-a-real-secret';
 
@@ -184,6 +184,15 @@ test('Personal leaves room for a new short request after a real length stop, wit
   );
   w.prompt('first ' + 'x'.repeat(4800), 'u1');
   assert.equal((await w.wait('settled')).error, undefined);
+  const first = requests[0].body;
+  assert.equal(first.max_tokens, options.config.maxOutputTokens);
+  const questionTool = first.tools?.find(tool => tool.function.name === 'ask_user')?.function;
+  assert.ok(questionTool);
+  assert.match(questionTool.description, /automaticAnswerAllowed/);
+  // Pi sends both the system tool index and function schemas. Carry the
+  // detailed rules once, leaving the index useful in small context windows.
+  assert.match(systemPromptText(first), /ask_user/);
+  assert.ok(!systemPromptText(first).includes(questionTool.description));
   w.prompt('second ' + 'y'.repeat(4800), 'u2');
   assert.equal((await w.wait('settled')).error, '模型输出达到上限');
   assert.equal(requests.length, 2);
@@ -2378,6 +2387,7 @@ test('compaction visibility: manual compactions keep the newest card, ignore fai
   actions.push('manual fourth reply');
   w.prompt('manual context '.repeat(1500), 'manual-turn-4');
   assert.ok(!(await w.wait('settled')).error);
+  assert.equal(compactionEntries().length, 2, 'the next input must not displace the last manual summary');
   const beforeFailure = readHistoryView(ready.file, dataDir, workspace, ready.piSessionId).compaction;
   actions.push(401, 401, 401);
   w.send({ type: 'compact' });

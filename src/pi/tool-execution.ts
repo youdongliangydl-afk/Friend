@@ -73,6 +73,9 @@ export interface ToolFactory {
     description: string,
     schema: T,
     execute: (callId: string, input: Static<T>, signal: AbortSignal, staged?: StagedEffect, operationId?: string) => Promise<Outcome>,
+    // Pi renders this summary in its tool index in addition to the full
+    // function description. Keep detailed usage rules in the latter.
+    promptSnippet?: string,
   ): void;
 }
 
@@ -81,13 +84,13 @@ export function toolFactory(
   allowed: (name: string) => boolean,
   tools: ToolDefinition[],
 ): ToolFactory {
-  return function add(name, description, parameters, execute) {
+  return function add(name, description, parameters, execute, promptSnippet = description) {
     if (!allowed(name)) return;
     tools.push({
       name,
       label: name,
       description,
-      promptSnippet: description,
+      promptSnippet,
       parameters,
       executionMode: 'sequential',
       async execute(callId, input, providedSignal) {
