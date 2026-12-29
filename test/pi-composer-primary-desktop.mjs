@@ -53,7 +53,7 @@ try {
   proof.checks.push('回车仅填入，近期命令置顶');
   await field.fill('请显示校对正文');
   await field.press('Enter');
-  await page.locator('.pi-message-assistant').first().waitFor();
+  await page.locator('.pi-message-assistant').first().waitFor({ timeout: 20000 });
   await page.locator('.pi-stop-button').waitFor({ state: 'detached' });
   const text = Array.from({length:30}, (_,i) => '第 ' + i + ' 行内容').join('\n');
   await field.fill(text);

@@ -575,6 +575,11 @@ for (const personal of [false, true]) test('live draft withdrawal keeps the orig
   assert.equal(f.host.catalog.queueItem('undo', f.id), undefined);
   await f.host.withdrawQueuedDraft(f.id, draft);
   assert.deepEqual(f.host.restoreDraft(f.id, draft), snapshot);
+  const original = f.events.find(e => e.type === 'ack' && e.id === 'undo' && e.status === 'queued');
+  assert.ok(original?.type === 'ack');
+  f.signal({ ...original, status: 'consumed', entryId: 'late-after-withdrawal' });
+  assert.equal(f.commands().find(row => row[0] === 'undo')?.[1], 'discarded');
+  assert.equal(f.host.readDraft(f.id).draft, snapshot.draft);
   f.answer();
   await waitFor(() => f.session().status === 'idle', 'completion');
   assert.equal(f.requests.length, 1);
