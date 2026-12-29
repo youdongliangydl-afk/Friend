@@ -640,6 +640,7 @@ function App() {
   modeRef.current = mode;
   const lastWorkSession = useRef<string | undefined>(savedMode.current.workSession);
   const modeToken = useRef(0);
+  const selectionSequence = useRef(0);
   const assistantEntry = useRef<Promise<string | undefined> | undefined>(undefined);
   const workScope = useMemo(() => scopeSnapshot(rawSnapshot, 'work'), [rawSnapshot]);
   const personalScope = useMemo(() => scopeSnapshot(rawSnapshot, 'personal'), [rawSnapshot]);
@@ -941,7 +942,14 @@ function App() {
   const [workVisits] = useState(() => new WorkVisits());
   const [searchFile, setSearchFile] = useState<WorkFile>();
   useLayoutEffect(() => {
-    if (mode === 'work' && selected && !selected.archived) workVisits.remember('chat:' + selected.id);
+    if (mode !== 'work' || !selected || selected.archived) return;
+    workVisits.remember('chat:' + selected.id);
+    // A create can return its ID before the snapshot includes it. Record the
+    // committed, Work-visible selection, never a pending ID or a background update.
+    if (lastWorkSession.current !== selected.id) {
+      lastWorkSession.current = selected.id;
+      persistMode();
+    }
   }, [mode, selected?.id, selected?.archived, workVisits]);
   const visitedPath = ordinaryDeck && workbenchOpen && !terminalOpen && workbenchSessionId === selected?.id &&
     fileSelection?.tab === 'files' && !fileSelection.messageId ? fileSelection.path : undefined;
@@ -1134,15 +1142,8 @@ function App() {
       })
     )
       return;
+    selectionSequence.current++;
     closeAssistantWork();
-    if (current.mode === 'work' && current.workIds.has(id)) {
-      lastWorkSession.current = id;
-      saveRecord(productModeKey, {
-        mode: current.mode,
-        page: 'chat',
-        workSession: id,
-      });
-    }
     if (!moving.current && selectedRef.current && selectedRef.current !== id) {
       prior.current = [...prior.current.slice(-59), selectedRef.current];
       later.current = [];
@@ -1541,7 +1542,12 @@ function App() {
       closeAssistantWork();
       // Ordinary sessions belong to Work, so an explicit create also leaves Personal.
       if (modeRef.current !== 'work') enterWork();
+      const token = modeToken.current;
+      const request = ++selectionSequence.current;
       const result = await act({ type: 'new', workspace, choose, agentId, fromWork: true });
+      // The host can finish creating the session after a later click or mode switch.
+      // Keep the new row, but do not navigate away from the user's newer choice.
+      if (request !== selectionSequence.current || token !== modeToken.current || inAssistantProjectRef.current) return;
       if (result.id) {
         select(result.id);
         void refreshView(result.id);
