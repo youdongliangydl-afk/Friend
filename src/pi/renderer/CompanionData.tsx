@@ -152,7 +152,7 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
       {notice && <p className={notice.error ? 'companion-data-error' : 'companion-data-notice'}
         role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
       {!erasePage && <section>
-        <h2>导出与迁移</h2>
+        {erasePage === undefined && <h2>导出与迁移</h2>}
         <div className="companion-data-tiles">
           <button type="button" onClick={() => open('export')}>
             <Icon name="file" size={22}/><strong>导出可阅读副本</strong>
@@ -166,7 +166,7 @@ export function CompanionData({view, run, erasePage}: CompanionProps & {erasePag
         <p className="companion-data-notice">只包含已保存的助理记录与受支持的文字快照。项目原件和附件请另存。</p>
       </section>}
       {erasePage !== false && <section>
-        <h2>清除个人数据</h2>
+        {erasePage === undefined && <h2>清除个人数据</h2>}
         <div className="companion-data-group">
           <DataRow icon="single" title="助理记忆与关注规则" hint="保留主对话、事项与项目文件">
             <button type="button" onClick={() => previewRemoval('profile')}>核对清除范围</button>

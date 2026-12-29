@@ -884,7 +884,9 @@ function SettingsContent({ view, run, onChat, section, modelRequest, searchAncho
     <div className="companion-settings" aria-label={title} aria-busy={busy || undefined}
       onInput={section === '主动工作' ? clearNotice : undefined}>
       <header className="cmp-heading">
-        <div>{!embedded && <h1>{title}</h1>}<p>{descriptions[section]}</p></div>
+        <div>{!embedded && <h1>{title}</h1>}<p>{section === '数据管理' && searchAnchor
+          ? searchAnchor === '清除个人数据' ? '先查看影响范围，再决定是否清除。' : '先选择你的目的，再核对可带走的内容。'
+          : descriptions[section]}</p></div>
         {section === '主动工作' && (
           <Badge tone={proactive ? 'green' : 'muted'} dot>{proactive ? '已启用' : '未启用'}</Badge>
         )}

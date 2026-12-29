@@ -8,7 +8,7 @@ import './storage-settings.css';
 const categories: { id: StorageCategory; name: string; hint: string; effect: string; color: string }[] = [
   { id: 'conversations', name: '对话记录', hint: '历史消息、分支和会话资料', color: 'var(--pi-brand)',
     effect: '归档只整理列表，保留对话和附件。导出助理副本也会保留本机记录。' },
-  { id: 'cache', name: '附件与截图缓存', hint: '附件暂存、截图与粘贴内容', color: '#b19bc9',
+  { id: 'cache', name: '附件与图片缓存', hint: '附件暂存、历史截图与粘贴内容', color: '#b19bc9',
     effect: '暂存中可能有待发送内容。截图与粘贴缓存可单独管理，清理后无法找回未另存的副本。' },
   { id: 'files', name: '我的文件', hint: '临时工作区和事项资料副本', color: '#57a899',
     effect: '这里可能保存着唯一的成果副本。请先打开文件夹核对并另存，清理预览缓存不会移除这些文件。' },
@@ -58,7 +58,7 @@ export function StorageSettings({
   archiveSession: (id: string) => Promise<unknown>;
   getStorage: () => Promise<StorageReport>;
   openStorageFolder: () => Promise<unknown>;
-  onExport: () => void;
+  onExport?: () => void;
 }) {
   const [report, setReport] = useState<StorageReport>();
   const [loading, setLoading] = useState(true);
@@ -138,7 +138,7 @@ export function StorageSettings({
     setNotice('');
     try {
       await archiveSession(s.id);
-      setNotice(`已归档「${s.title}」，可在已归档任务中恢复。`);
+      setNotice(`已归档「${s.title}」，可在设置的归档会话中恢复。`);
     } catch (value) {
       setNotice(value instanceof Error ? value.message : '归档失败，请核对会话状态。');
     } finally {
@@ -266,7 +266,7 @@ export function StorageSettings({
                     <span title={part.bytes + ' B'}>{size(part.bytes)}</span></div>)}
                 {report && !report.details[item.id].length && <small>未统计到此类文件。</small>}
                 <p>{item.effect}</p>
-                {item.id === 'conversations' &&
+                {item.id === 'conversations' && onExport &&
                   <button type="button" className="pi-storage-text-button" onClick={onExport}>导出与迁移</button>}
                 {item.id === 'files' &&
                   <button type="button" className="pi-storage-text-button" onClick={() => void openFolder()}>打开文件夹</button>}

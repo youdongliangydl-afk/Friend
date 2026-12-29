@@ -119,7 +119,7 @@ async function archiveSession(id) {
 }
 async function openArchivedSettings() {
   if (!(await nav().isVisible())) await b('设置').click();
-  await nav().getByRole('button', { name: '已归档任务', exact: true }).click();
+  await nav().getByRole('button', { name: '归档会话', exact: true }).click();
   await archiveRegion().waitFor();
   await archiveSearch().waitFor();
 }
