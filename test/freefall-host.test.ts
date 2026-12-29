@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import test, { type TestContext } from 'node:test';
+import { DoroMac, type DesktopRuntime } from '../src/pi/doro-mac';
+import type { MacPolicy } from '../src/pi/doro-mac-policy';
+import type { nativeWindow } from '../src/pi/doro-native';
+import { freefallRevision } from '../src/pi/freefall';
+
+const ownerId = 'isolated-owner';
+const target = { pid: 351, window: 'original' };
+const digit = { ...target, action: 'click', x: 20, y: 30 };
+const observe = { bundleId: 'com.apple.calculator' };
+const sentence = '在计算器中点击数字7。';
+const form = '在费用面板里把金额填为「6942 元」，备注填为「物料费 · 四组平摊」，先别提交。';
+
+async function fixture(t: TestContext, policy: Partial<MacPolicy>, text = sentence) {
+  const db = new DatabaseSync(':memory:');
+  const isForm = text === form;
+  const app = isForm ? { name: '费用面板', bundleId: 'test.fields' } :
+    { name: '计算器', ...observe };
+  const state = {
+    screen: true, control: true, sensitive: true, protected: false, foreground: false, reads: 0,
+    captures: 0, posts: 0, display: '0', field: '', muted: 0, route: true, changed: false,
+    wrong: false, title: 'original-title', fields: ['', ''],
+  };
+  const verified: number[] = [];
+  const projected: [string, boolean][] = [];
+  const runtime: DesktopRuntime = {
+    model: { id:'current', label:'fixture', valid: () => state.route, images:true },
+    verified: reading => verified.push(reading.value),
+  };
+  let interrupt: (() => void) | undefined;
+  const adapter: typeof nativeWindow = async (action, args, signal, ready) => {
+    signal.throwIfAborted();
+    const current = { ...target, ...app, title: state.title, frontmost: state.foreground,
+      ...(state.changed && { window:'replacement' }), bounds: { width: 400, height: 300 } };
+    if (action === 'status') {
+      assert.deepEqual(args, {});
+      return { freefall: { revision:freefallRevision, native:true, ready:true },
+        accessibility:true, inputPosting:state.control, inputMonitoring:true, screenCapture:state.screen };
+    }
+    if (action === 'apps') return { apps: [{ ...app, running:true, pid:target.pid }] };
+    if (action === 'focus') return { ...app, pid:target.pid };
+    projected.push([action, args.allowSensitive === true]);
+    if (state.protected || (state.sensitive && !args.allowSensitive))
+      return { freefallPrivacy:'protected', notPosted:true };
+    if (action === 'freefallTarget') return current;
+    if (action === 'inspect') {
+      state.reads++;
+      return { ...current, foregroundIdentity:true, elements:isForm ?
+        ['金额','备注'].map((label,i) => ({ id:'field-'+i, x:20, y:30+i*40, role:'AXTextField', label,
+          value:state.fields[i], canPress:true, editable:true, focused:state.field === 'field-'+i })) :
+        [{ id:'display', value:state.display }, { id:'key', label:'7', x:20,y:30,canPress:true }] };
+    }
+    if (action === 'watchInput') {
+      ready?.();
+      return new Promise((resolve,reject) => {
+        interrupt = () => resolve({interrupted:true});
+        signal.addEventListener('abort', () => reject(Error('cancelled')), {once:true});
+      });
+    }
+    if (action === 'startForeground') {
+      state.foreground = true;
+      return { ok:true,prepared:true };
+    }
+    if (action === 'screenshot') {
+      state.captures++;
+      return { ...current, scope:args.scope, region:args.region, jpeg:'/9j/AA==',width:80,height:40 };
+    }
+    if (action === 'foregroundInput') {
+      assert.equal(args.window,target.window);
+      assert.equal(args.bundleId,app.bundleId);
+      state.posts++;
+      if (isForm && args.action === 'click') state.field = String(args.control);
+      else if (isForm && args.action === 'type') {
+        assert.equal(args.control,state.field);
+        state.fields[Number(state.field.at(-1))] += String(args.text);
+      } else {
+        assert.equal(args.control,'key');
+        if (!state.wrong) state.display = '7';
+      }
+      return { ok:true,route:'freefall',dryRun:false,freefall:freefallRevision,events:3 };
+    }
+    throw Error('Unexpected helper action ' + action);
+  };
+  const mac = new DoroMac(db, {cancel() {}} as never, owner => owner === ownerId, Date.now, adapter,
+    undefined, undefined, undefined, () => 'account');
+  mac.setFreefallPrivacyHandler(() => { state.muted++; return true; });
+  t.after(() => { mac.cancel(); db.close(); });
+  const save = (patch: Partial<MacPolicy>) => mac.settings({ownerId,action:'save',patch});
+  await save({control:'interact',foreground:true,...policy});
+  const run = (name: string, args: Record<string, unknown> = {}, request = 'turn', message = text) =>
+    mac.personal(ownerId,request,message,true,name,args,new AbortController().signal,
+      () => true,{},'entry',runtime) as Promise<Record<string, unknown>>;
+  const inspect = () => run('mac_inspect',{bundleId:app.bundleId});
+  const begin = async () => {
+    const pending = inspect();
+    void pending.catch(() => {});
+    await new Promise(resolve => setImmediate(resolve));
+    const grant = mac.freefall.view(ownerId);
+    if (!grant) { await pending; assert.fail('missing consent'); }
+    assert.equal(grant.phase,'confirm');
+    assert.equal(state.posts,0);
+    await mac.settings({ownerId,action:'freefallAllow',token:grant.token});
+    await pending;
+    await run('mac_input',{...target,action:'bringToFront'});
+    await inspect();
+    return grant.token;
+  };
+  return { mac, state, projected, verified, run, inspect, save, begin, interrupt: () => interrupt?.() };
+}
+
+for (const screenPerception of [false,true]) for (const allowSensitive of [false,true]) {
+  test('Personal classified scene follows only sensitive setting '+JSON.stringify({screenPerception,allowSensitive}), async t => {
+    const f = await fixture(t,{screenPerception,allowSensitive});
+    if (!allowSensitive) {
+      await assert.rejects(f.inspect(),/受保护/);
+      assert.equal(f.state.muted,1);
+      assert.equal(f.state.reads,0);
+      assert.equal(f.state.posts,0);
+      assert.equal(f.mac.activity(ownerId)?.phase,'private');
+      await f.save({allowSensitive:true});
+      await assert.rejects(f.inspect(),/停止/);
+    } else {
+      await f.begin();
+      assert.equal((await f.run('mac_input',digit)).verified,false);
+      assert.deepEqual(f.verified,[]);
+      assert.equal((await f.inspect()).verified,true);
+      assert.equal(f.state.display,'7');
+      assert.equal(f.state.posts,1);
+      assert.deepEqual(f.verified,[7]);
+      assert.equal(f.state.muted,0);
+      assert.ok(f.projected.every(([,enabled]) => enabled));
+    }
+    assert.equal(f.state.captures,0);
+  });
+}
+
+test('Revoking and re-enabling screen access discards old frames but preserves the approved control operation', async t => {
+  const f = await fixture(t,{screenPerception:true,allowSensitive:true});
+  const token = await f.begin();
+  const capture = () => f.run('mac_screenshot',{...target,scope:'window'});
+  const frame = await capture();
+  assert.equal(f.state.captures,1);
+  assert.equal(f.mac.activity(ownerId)?.perception,'window');
+  await f.save({screenPerception:false});
+  assert.equal(await f.mac.perception.checkDispatch(ownerId,'turn','current',[String(frame.perceptionTicket)]),false);
+  await assert.rejects(capture());
+  await f.save({screenPerception:true});
+  await assert.rejects(capture());
+  assert.equal(f.state.captures,1);
+  assert.equal(f.mac.freefall.view(ownerId)?.token,token);
+  await f.run('mac_input',digit);
+  await f.inspect();
+  assert.deepEqual(f.verified,[7]);
+  await f.save({allowSensitive:false});
+  assert.equal(f.mac.freefall.view(ownerId),undefined);
+  await f.save({allowSensitive:true});
+  await assert.rejects(f.run('mac_input',digit));
+  assert.equal(f.state.posts,1);
+});
+
+test('Pre-authorized read works without control or input access, and cannot grant a click or send to a changed model', async t => {
+  const f = await fixture(t,{control:'off',foreground:false,screenPerception:true,allowSensitive:true});
+  f.state.control = false;
+  f.state.foreground = true;
+  const view = await f.run('mac_inspect',{},'read','查看当前屏幕');
+  assert.equal(view.readOnly,true);
+  assert.equal(f.state.captures,0);
+  assert.equal(f.mac.freefall.view(ownerId),undefined);
+  f.state.route = false;
+  assert.equal(await f.mac.perception.checkDispatch(ownerId,'read','current',[String(view.perceptionTicket)]),false);
+  await assert.rejects(f.run('mac_input',digit));
+  assert.equal(f.state.posts,0);
+});
+
+for (const failure of ['protected','permission','wrong','window','stop','takeover','hangup','model','forged'] as const) {
+  test('Host rejects stale input, false completion and replay on '+failure,async t => {
+    const f = await fixture(t,{allowSensitive:true,screenPerception:true});
+    const token = await f.begin();
+    if (failure === 'protected' || failure === 'permission') {
+      f.state.protected = failure === 'protected';
+      f.state.control = failure !== 'permission';
+      const pending = f.run('mac_input',digit);
+      void pending.catch(() => {});
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(f.mac.freefall.activity(ownerId)?.phase,'private');
+      await f.mac.settings({ ownerId,action:'freefallStop',token:f.mac.freefall.activity(ownerId)?.token });
+      await assert.rejects(pending);
+    } else if (failure === 'wrong' || failure === 'window') {
+      f.state.wrong = failure === 'wrong';
+      await f.run('mac_input',digit);
+      f.state.changed = failure === 'window';
+      await assert.rejects(f.inspect());
+    } else if (failure === 'forged') {
+      for (const key of ['allowSensitive','screenPerception','preauthorized','model','marker'])
+        await assert.rejects(f.run('mac_input',{...digit,[key]:true}));
+      await f.mac.settings({ownerId,action:'freefallStop',token});
+    } else if (failure === 'stop') await f.mac.settings({ownerId,action:'freefallStop',token});
+    else if (failure === 'takeover') { f.interrupt(); await new Promise(resolve => setImmediate(resolve)); }
+    else if (failure === 'hangup') f.mac.endVoice(ownerId,['turn']);
+    else f.mac.invalidateDesktop(ownerId);
+    await assert.rejects(f.run('mac_input',digit));
+    assert.equal(f.state.posts,failure === 'wrong' || failure === 'window' ? 1 : 0);
+    assert.deepEqual(f.verified,[]);
+  });
+}
+
+for (const stop of ['finish','revoke','takeover','changed','wrong-focus'] as const) {
+  test('Only the authorized empty fields receive text, with same-field readback and no submit: '+stop, async t => {
+    const f = await fixture(t,{allowSensitive:true},form);
+    await f.begin();
+    const fill = async (i: number) => {
+      await f.run('mac_input',{...digit,y:30+40*i});
+      await f.inspect();
+      const result = await f.run('mac_input',{...target,action:'type',text:i?'物料费 · 四组平摊':'6942 元'});
+      assert.equal(result.verified,false);
+      assert.equal((await f.inspect()).fieldVerified,true);
+    };
+    await fill(0);
+    assert.deepEqual(f.state.fields,['6942 元','']);
+    if (stop === 'finish') {
+      await fill(1);
+      assert.deepEqual(f.state.fields,['6942 元','物料费 · 四组平摊']);
+      assert.equal(f.state.posts,4);
+    } else {
+      if (stop === 'revoke') { await f.save({allowSensitive:false}); await f.save({allowSensitive:true}); }
+      if (stop === 'takeover') assert.equal(f.mac.takeOverFreefall(ownerId,'我来接手'),true);
+      if (stop === 'changed') { f.state.changed = true; await assert.rejects(f.inspect()); }
+      if (stop === 'wrong-focus') {
+        await f.run('mac_input',{...digit,y:70});
+        f.state.field = 'field-0';
+        await f.inspect();
+        await assert.rejects(f.run('mac_input',{...target,action:'type',text:'物料费 · 四组平摊'}));
+      }
+      await assert.rejects(fill(1));
+      assert.deepEqual(f.state.fields,['6942 元','']);
+    }
+    assert.equal(f.state.captures,0);
+  });
+}

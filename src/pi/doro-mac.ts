@@ -1,6 +1,7 @@
 import { isPerceptionRequest, ScreenPerception, type PerceptionModel } from './screen-perception';
 import { runMacNote, validateMacNote } from './mac-note';
 import { calculateDesktop, desktopDisplay, verifyDesktopDisplay } from './freefall-calculate';
+import { focusField, typedField, verifiedField, type FieldWrite } from './freefall-fields';
 import { arithmeticButton } from './freefall-arithmetic';
 import { desktopNotePlan, desktopPlan } from './freefall-plan';
 import { ComputerStopUnknown } from './computer-launch';
@@ -65,7 +66,7 @@ type Control = {
   pid: unknown;
   window: unknown;
   targetId?: string;
-  calculator?: Record<string, unknown>;
+  observed?: Record<string, unknown>;
   frontmost?: boolean;
   foregroundIdentity?: boolean;
   bounds?: { width: number; height: number };
@@ -112,6 +113,7 @@ export class DoroMac {
   private personalEpoch = 0;
   private screenEpoch = 0;
   private computing?: AbortSignal;
+  private field?: { consent: AbortSignal; write: FieldWrite };
   private digit?: { consent: AbortSignal; expected?: number; verified?: boolean };
   private privacy?: (owner: string) => boolean;
   private busy?: AbortController;
@@ -269,6 +271,7 @@ export class DoroMac {
   }
   endVoice(owner: string, requests: Iterable<string>) {
     const ids = new Set(requests);
+    this.perception.forget(owner);
     this.freefall.endVoice(owner, ids);
     for (const request of ids) this.perception.end(request);
     if (this.perception.activity(owner)?.voice) this.perception.stop(owner);
@@ -284,7 +287,7 @@ export class DoroMac {
     return reply.freefallPrivacy === 'protected' || reply.foregroundBlocked === 'permission';
   }
   private sensitive(owner: string) {
-    return this.policy(owner).allowSensitive === true ? { allowSensitive: true } : {};
+    return { allowSensitive: this.policy(owner).allowSensitive === true };
   }
   private async controlNative(owner: string, request: string, ...params: Parameters<typeof nativeWindow>) {
     const generation = this.freefall.signal(request);
@@ -484,6 +487,7 @@ export class DoroMac {
     this.releaseDevices(request, issue);
   }
   private releaseDevices(request: string, issue?: ForegroundIssue) {
+    if (this.field?.consent.aborted) this.field = undefined;
     if (this.digit?.consent.aborted) this.digit = undefined;
     if (this.waiting?.request === request) this.clearWaiting(issue);
     if (this.foreground?.request === request) {
@@ -793,7 +797,7 @@ export class DoroMac {
     const reading = isPerceptionRequest(text, name, args);
     try { allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true, reading); }
     catch (error) {
-      if (valid() && this.allowed(owner)) this.freefall.invalidate(owner);
+      if (!reading && name !== 'mac_screenshot' && valid() && this.allowed(owner)) this.freefall.invalidate(owner);
       throw error;
     }
     const epoch = this.revision;
@@ -951,13 +955,16 @@ export class DoroMac {
       desktopPlan(text, applicationNameInRequest(text, bundle, app) ?? app,
         target?.title ?? existing?.title, runtime.expectedTarget?.display);
     const calculator = bundle === appIds.Calculator;
+    const fields = plan.steps.filter(step => step.field && step.kind === 'click').map(step => step.input);
+    const taskLabel = plan.calculation ? '计算器运算与核对' : note ? '核对指定笔记' :
+      fields.length ? '填写并核对指定字段' : app + ' · ' + plan.steps[0].action;
     if (plan.calculation && !computation && ['mac_input', 'mac_press'].includes(name))
       throw Error('请用 mac_calculate 按已核准算式逐步核对，禁止直接输入。');
     const consent = await this.freefall.authorize(owner, request, bundle, app, signal, current, target, {
       plan, entryId, voice, allowSensitive, calculator, taskId: runtime.taskId ?? binding.taskId,
-      taskLabel: plan.calculation ? '计算器运算与核对' : note ? '核对指定笔记' : app + ' · ' + plan.steps[0].action,
+      taskLabel,
       scopeLabel: note ? [note.account, note.folder, note.title].filter(Boolean).join(' → ') :
-        plan.calculation ? '原窗口 · 运算按键和读数' : '仅限已确认的窗口与动作',
+        fields.length ? fields.join(' → ') : plan.calculation ? '原窗口 · 运算按键和读数' : '仅限已确认的窗口与动作',
       modelLabel: runtime.model?.label, perception: 'controls', oneShot: !!note,
     });
     if (!existing) consent.addEventListener('abort', () => this.releaseDevices(request, 'stopped'), { once: true });
@@ -965,7 +972,7 @@ export class DoroMac {
     const live = () => current() && this.freefall.signal(request) === consent;
     try {
       if (name === 'mac_calculate') {
-        const snapshot = this.target?.request === request ? this.target.calculator : undefined;
+        const snapshot = this.target?.request === request ? this.target.observed : undefined;
         const pinned = this.freefall.window(request);
         if (computation || this.computing || !plan.calculation || !snapshot || !pinned || this.busy)
           throw Error('请先核对原计算窗口及读数。');
@@ -1021,10 +1028,16 @@ export class DoroMac {
           this.freefall.protect(request, consent, true);
         requireFreefall(status);
       }
+      const before = this.target?.observed;
+      if (sending && name === 'mac_input' && fields.length) {
+        if (!before) throw Error('请先核对目标字段。');
+        focusField(plan, before, args);
+        const write = typedField(plan, before, args);
+        if (write) this.field = { consent, write };
+      }
       // A successful post alone cannot verify a single digit. Keep the
       // expected result until the next observation of this same window.
       const key = label && calculator && !computation && args.action === 'click' ? arithmeticButton(label) : undefined;
-      const before = this.target?.calculator;
       if (sending && key && /^\d$/u.test(key) && before) {
         const previous = desktopDisplay(before);
         const expected = previous !== undefined && Number.isSafeInteger(previous) && previous >= 0
@@ -1039,8 +1052,14 @@ export class DoroMac {
         this.freefall.bind(request, bundle, result.pid, result.window, result.title);
         const { windows: _otherWindows, ...selected } = result;
         const view = { ...selected, freefall: 'native', inputMode: this.foreground ? 'foreground' : 'needsForeground' };
+        if (this.target && (calculator || plan.calculation || fields.length))
+          this.target.observed = { ...view, app };
+        if (this.field?.consent === consent) {
+          verifiedField(this.field.write, selected);
+          this.field = undefined;
+          return { ...view, fieldVerified: true };
+        }
         if (this.target && (calculator || plan.calculation)) {
-          this.target.calculator = { ...view, app };
           const digit = this.digit?.consent === consent ? this.digit : undefined;
           if (!computation && digit && !digit.verified && digit.expected !== undefined) {
             verifyDesktopDisplay(selected, String(digit.expected));
@@ -1224,7 +1243,9 @@ export class DoroMac {
           };
           const active = this.foreground;
           const control = this.freefall.active(request) && ['click','rightClick','doubleClick'].includes(String(input.action))
-            ? previous.elements.find(e => e.x === input.x && e.y === input.y && e.canPress)?.id : undefined;
+            ? previous.elements.find(e => e.x === input.x && e.y === input.y && e.canPress)?.id :
+            input.action === 'type' && this.field && this.field.consent === this.freefall.signal(request)
+              ? this.field.write.id : undefined;
           if (this.freefall.active(request) && !canUseForeground)
             throw Error('前台授权已失效，请核对目标后重新发起。');
           if (active && (!canUseForeground || active.pid !== input.pid || active.window !== input.window))
