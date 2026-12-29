@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AccountInfo, AccountModel, AccountReply, AccountSnapshot, ModelAccountAction, ModelRoute } from './account-contract';
 import { authorizeChatGPT, canUsePlan, refreshChatGPT, revokeChatGPT, type ChatGPTGrant } from './chatgpt-auth';
@@ -19,6 +19,7 @@ type Options = {
   directory?:typeof requestDirectory; probe?:typeof testConnection;
   login?:typeof authorizeChatGPT; renew?:typeof refreshChatGPT; revoke?:typeof revokeChatGPT;
   legacy:()=>Profile[]; renewed?:(accountId:string)=>void;
+  expired?:(profileIds:string[])=>void;
 };
 export type AccountGuard = (ids:string[],stop:boolean)=>boolean;
 
@@ -75,6 +76,10 @@ export function createModelAccounts(o:Options) {
   const drafts=new Map<string,Draft>();
   const renewing=new Set<string>();
   const retiring=new Set<string>();
+  // A denial is tied to the exact credential instance, not a company or model name.
+  // Keep it effective even during a slow or unavailable OS encryption transaction.
+  const denied = new WeakSet<Credential>();
+  const expiryMarker = (id:string) => join(o.dir, 'expired-' + createHash('sha256').update(id).digest('hex'));
   const current=(company:string)=>data.entries.find(e=>e.info.company===company);
   const available=async()=>await o.safeStorage.isAsyncEncryptionAvailable() &&
       (process.platform!=='linux'||o.safeStorage.getSelectedStorageBackend?.()!=='basic_text');
@@ -90,6 +95,7 @@ export function createModelAccounts(o:Options) {
       if(parsed.version!==1||!Array.isArray(parsed.entries)||!parsed.defaults||
         new Set(parsed.entries.map(e=>e.info.company)).size!==parsed.entries.length) throw Error();
       for(const {info,auth} of parsed.entries){
+        if (auth && existsSync(expiryMarker(info.accountId))) info.state='expired';
         const route=routeOf({...info,provider:info.method==='chatgpt'?'openai':info.provider},info.method==='chatgpt');
         if(!sameAccountRoute(info,{...route,accountId:info.accountId,company:info.company})||
            !Array.isArray(info.profiles)||(!inactive(info)&&!auth)||
@@ -130,13 +136,37 @@ export function createModelAccounts(o:Options) {
   }
   class Busy extends Error {}
   function state(e:Entry):AccountInfo['state']{
-    if(e.auth?.grant&&!canUsePlan(e.auth.grant)) return 'expired';
+    if(e.auth && (denied.has(e.auth) || (e.auth.grant && !canUsePlan(e.auth.grant)))) return 'expired';
     return e.info.state;
+  }
+  async function expireManaged(d:Draft, sent:Credential) {
+    d.rejected=true;
+    d.probes.clear();
+    const {accountId,company}=d.info;
+    // A new sign-in has its own id even if the user supplied the same label.
+    if (accountId!==d.previous?.info.accountId) return;
+    const matches=()=>{
+      const e=current(company);
+      return !closed && !retiring.has(accountId) && e?.info.accountId===accountId && e.auth===sent;
+    };
+    if (!matches()) throw Error(stale);
+    const path=expiryMarker(accountId);
+    denied.add(sent);
+    // Opaque, empty tombstone until the encrypted snapshot catches up. A
+    // crash or key-store failure must never make the old key usable at boot.
+    try {writeFileSync(path,'',{mode:0o600,flag:'wx',flush:true});} catch { /* persist below */ }
+    schedule();
+    o.changed();
+    o.expired?.(d.previous.info.profiles.map(p=>p.id));
+    const guard=()=>{if(!matches())throw Error(stale);};
+    await commit(s=>({...s,entries:s.entries.map(e=>e.info.accountId===accountId
+      ? {...e,info:{...e.info,state:'expired'}} : e)}),guard);
+    try {rmSync(path,{force:true});} catch { /* It only describes the same expired id. */ }
   }
   function schedule(){
     clearTimeout(timer);
     if(closed)return;
-    const next=data.entries.filter(e=>e.auth?.grant&&!inactive(e.info)&&
+    const next=data.entries.filter(e=>e.auth?.grant&&!denied.has(e.auth)&&!inactive(e.info)&&
       !renewing.has(e.info.accountId)&&!retiring.has(e.info.accountId))
       .sort((a,b)=>a.auth!.grant!.expiresAt-b.auth!.grant!.expiresAt)[0];
     if(!next)return;
@@ -153,7 +183,7 @@ export function createModelAccounts(o:Options) {
     if(!grant.refreshToken&&grant.expiresAt>Date.now()){schedule();return;}
     const valid=()=>{
       const target=current(company);
-      if(target?.info.accountId!==accountId||target.auth?.grant!==grant||inactive(target.info)||retiring.has(accountId))throw Error(stale);
+      if(target?.info.accountId!==accountId||target.auth?.grant!==grant||denied.has(target.auth)||inactive(target.info)||retiring.has(accountId))throw Error(stale);
     };
     renewing.add(accountId);
     try {
@@ -221,6 +251,8 @@ export function createModelAccounts(o:Options) {
         d.auth=e.auth;
       }
     }
+    if(e && e.info.accountId===d.info.accountId && state(e)==='expired')
+      throw Error('授权已失效，请重新连接。');
     return d;
   }
   function stage(id:string,info:AccountInfo,previous?:Entry,auth?:Credential) {
@@ -315,9 +347,9 @@ export function createModelAccounts(o:Options) {
     try{
       if(a.op==='catalog'){
         const result=await(o.directory??requestDirectory)(d.info,auth.key,auth.headers,d.controller.signal,o.proxy(),fetch,d.info.method==='chatgpt');
-        draft(a.attempt);
+        if(draft(a.attempt).auth!==auth)throw Error(stale);
         d.discovered=!!result.catalog?.some(m=>!m.denied)&&!result.state;
-        if(result.state==='expired') {d.rejected=true;d.probes.clear();}
+        if(result.state==='expired') await expireManaged(d,auth);
         else if(d.discovered)d.rejected=false;
         if(result.catalog?.length){
           d.info.catalog=result.catalog;
@@ -332,11 +364,11 @@ export function createModelAccounts(o:Options) {
         if(a.confirmed!==true)throw Error('请确认测试连接的用量。');
         const m=clean(d,a.model);
         const failure=await(o.probe??testConnection)(profileConfig(d.info,m,auth),d.controller.signal,o.proxy());
-        draft(a.attempt);
+        if(draft(a.attempt).auth!==auth)throw Error(stale);
         if(!failure){d.rejected=false;d.probes.add(fingerprint(m));return {state:'verified',message:'文本连接已验证，不代表图片和工具可用。'};}
         d.probes.delete(fingerprint(m));
         const code=typeof failure==='object'?failure.httpStatus:0;
-        if(code===401){d.rejected=true;d.probes.clear();}
+        if(code===401)await expireManaged(d,auth);
         return {state:code===401?'expired':code===429?'limited':code===403?'denied':'offline',
           message:code===403?'服务拒绝了测试请求，请核对型号权限、账号和地区。':code===401?'授权无效，请重新连接。':code===429?'请求受限，请稍后重试。':'测试未通过，请核对网络、地址和型号。'};
       }
@@ -386,7 +418,7 @@ export function createModelAccounts(o:Options) {
     void commit(s=>({...s,entries:s.entries.map(x=>x.info.accountId!==e.info.accountId?x:{...x,info:{...x.info,state,
       profiles:x.info.profiles.map(p=>p.id===id&&ok?{...p,verified:true}:p)}})}),()=>{
       const latest=current(e.info.company);
-      if(!latest||latest.info.accountId!==e.info.accountId||inactive(latest.info)||latest.auth!==e.auth||
+      if(!latest||latest.info.accountId!==e.info.accountId||inactive(latest.info)||latest.auth!==e.auth||!latest.auth||denied.has(latest.auth)||
          !latest.info.profiles.some(p=>p.id===id)||retiring.has(e.info.accountId))throw Error(stale);
     }).catch(()=>{});
   }

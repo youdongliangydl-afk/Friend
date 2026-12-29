@@ -81,6 +81,7 @@ export function createPiSettings(
     env?: NodeJS.ProcessEnv;
     open?: (url:string)=>Promise<void>;
     renewed?: (id:string)=>void;
+    expired?: (profileIds:string[])=>void;
   } = {},
 ) {
   const dir = join(dataDir, 'pi-settings');
@@ -97,7 +98,7 @@ export function createPiSettings(
   const accounts = createModelAccounts({
     dir, safeStorage:options.safeStorage??electron.safeStorage, withAccess:modelServices.withCredentialAccess,
     legacy:modelServices.listModelProfiles, open:options.open??(url=>electron.shell.openExternal(url)),
-    changed:onChanged,renewed:options.renewed, proxy:()=>readPreferences(file).desktop?.modelProxy??'',
+    changed:onChanged,renewed:options.renewed, expired:options.expired, proxy:()=>readPreferences(file).desktop?.modelProxy??'',
   });
 
   function web(): WebSettings {

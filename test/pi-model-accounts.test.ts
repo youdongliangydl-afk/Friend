@@ -259,3 +259,149 @@ test('a delayed refresh cannot revive a disconnected plan or start another refre
   assert.equal(f.app.snapshot().services[0].state,'off');
   await f.restart();assert.equal(f.app.snapshot().services[0].state,'off');
 });
+
+const models401 = [model, 'synthetic-second-model'];
+const settled401 = <T,>(p: Promise<T>) => p.catch(() => undefined);
+function latch401() {
+  let open!: () => void;
+  const wait = new Promise<void>(resolve => { open = resolve; });
+  return { wait, open };
+}
+
+async function setup401(t: TestContext) {
+  let status = 200, probes = 0, pause: (() => Promise<void>) | undefined;
+  const deliver = async () => {
+    const code = status, hold = pause;
+    pause = undefined;
+    if (hold) await hold();
+    return code;
+  };
+  const f = await fixture(t, { probe: async () => {
+    probes++;
+    const code = await deliver();
+    return code === 200 ? undefined : { httpStatus: code };
+  } });
+  const wire = globalThis.fetch; // fixture 的离线 fetch，保留请求记录及 URL、方法断言
+  const local: typeof fetch = async (...args) => {
+    await wire(...args);
+    const code = await deliver();
+    return code === 200 ? Response.json({ object: 'list', data: models401.map(id =>
+      ({ id, object: 'model', owned_by: 'fixture' })) }) : new Response(null, { status: code });
+  };
+  t.mock.method(globalThis, 'fetch', local);
+  const manage = (attempt: string, accountId: string) => f.act({ type: 'account', op: 'manage', attempt, accountId });
+  const send = (op: 'probe' | 'catalog', attempt: string, name = model) => op === 'catalog'
+    ? f.catalog(attempt) : f.act({ type: 'account', op, attempt, model: { model: name }, confirmed: true });
+  const counts = () => [f.requests.length, probes] as const;
+  const once = async (op: 'probe' | 'catalog', attempt: string) => {
+    const [c, p] = counts();
+    const response = await send(op, attempt);
+    if (status === 401) assert.equal(response.state, 'expired');
+    assert.deepEqual(counts(), [c + Number(op === 'catalog'), p + Number(op === 'probe')]);
+  };
+  const state = async (id: string) => (await f.app.snapshot()).services.find(a => a.accountId === id)?.state;
+  const states = async () => {
+    const s = await f.app.snapshot();
+    const pairs = (xs: typeof s.services) => xs.map(a => [a.accountId, a.state]);
+    return [pairs(s.services), pairs(s.archived ?? [])];
+  };
+  const install = async (attempt: string, replace?: string) => {
+    await f.begin(attempt, official, replace === undefined ? keyA : keyB, replace);
+    const { catalog } = await f.catalog(attempt);
+    assert.ok(models401.every(id => catalog?.some(item => item.id === id)));
+    const { account } = await f.act({ type: 'account', op: 'save', attempt, models: models401.map(model => ({ model })) });
+    assert.ok(account);
+    assert.deepEqual(new Set(account.profiles.map(p => p.model)), new Set(models401));
+    assert.equal(await state(account.accountId), 'active');
+    return account.accountId;
+  };
+  const usable = async (attempt: string, id: string, key: string) => {
+    assert.equal(await state(id), 'active');
+    await manage(attempt, id);
+    const [c, p] = counts();
+    assert.ok((await f.catalog(attempt)).catalog?.some(item => item.id === model));
+    assert.deepEqual(counts(), [c + 1, p]);
+    assert.equal(f.requests[c]?.headers.get('authorization'), `Bearer ${key}`);
+    await f.cancel(attempt);
+  };
+  return { f, manage, send, counts, once, state, states, install, usable,
+    code: (n: number) => { status = n; }, hold: (h: () => Promise<void>) => { pause = h; } };
+}
+
+for (const op of ['catalog', 'probe'] as const) {
+  test(`manage ${op} 401：整号锁定，重启保持隔离，换号恢复`, async t => {
+    const x = await setup401(t), peer = await x.f.connect('peer', other, 'synthetic-peer-key');
+    const id = await x.install('original');
+    await x.manage('managed', id);
+    x.code(401);
+    await x.once(op, 'managed');
+    for (const restart of [false, true]) {
+      if (restart) await x.f.restart();
+      assert.equal(await x.state(id), 'expired');
+      assert.equal(await x.state(peer.account.accountId), 'active');
+      const affected=x.f.app.profiles([]).filter(p=>p.accountId===id);
+      assert.equal(affected.length,2);
+      for(const p of affected) {
+        assert.equal(p.locked,true);
+        assert.throws(()=>x.f.app.resolve(p.id));
+      }
+      const before = x.counts(), attempt = restart ? 'reopened' : 'managed';
+      if (restart) await settled401(x.manage(attempt, id));
+      for (const name of models401) assert.notEqual((await settled401(x.send('probe', attempt, name)))?.state, 'verified');
+      assert.ok(!(await settled401(x.f.catalog(attempt)))?.catalog?.length);
+      assert.deepEqual(x.counts(), before);
+    }
+    x.code(200);
+    await x.usable('peer-check', peer.account.accountId, 'synthetic-peer-key');
+    await x.usable('repair-check', await x.install('repair', id), keyB);
+  });
+
+  for (const candidate of [false, true]) test(`${op}：${candidate ? '候选 401' : '管理 403'} 不误伤原账号`, async t => {
+    const x = await setup401(t), id = await x.install('original');
+    if (candidate) await x.f.begin('check', official, keyB, id);
+    else await x.manage('check', id);
+    x.code(candidate ? 401 : 403);
+    await x.once(op, 'check');
+    assert.equal(await x.state(id), 'active');
+    x.code(200);
+    await x.usable('original-check', id, keyA);
+  });
+
+  for (const replace of [false, true]) test(`${op} 旧 401 晚于${replace ? '换号' : '断开'}`, { timeout: 5000 }, async t => {
+    const x = await setup401(t), id = await x.install('original');
+    await x.manage('old', id);
+    const entered = latch401(), release = latch401();
+    x.code(401);
+    x.hold(() => { entered.open(); return release.wait; });
+    const late = settled401(x.send(op, 'old'));
+    try {
+      await Promise.race([entered.wait, late.then(() => assert.fail('旧请求未投递'))]);
+      x.code(200);
+      let current: string | undefined;
+      if (replace) current = await x.install('replacement', id);
+      else {
+        await x.f.act({ type: 'account', op: 'disconnect', accountId: id, confirmed: true });
+        assert.notEqual(await x.state(id), 'active');
+      }
+      const before = await x.states(), calls = x.counts();
+      release.open();
+      await late;
+      assert.deepEqual(await x.states(), before);
+      assert.deepEqual(x.counts(), calls);
+      if (current !== undefined) await x.usable('replacement-check', current, keyB);
+    } finally { release.open(); await late; }
+  });
+}
+
+test('主凭据 401 后加密写入失败，禁止用上次有效的本地快照恢复投递',async t=>{
+  const x=await setup401(t),id=await x.install('initial');
+  await x.manage('edit',id);
+  x.f.fail(true);
+  x.code(401);
+  await assert.rejects(x.f.catalog('edit'));
+  assert.equal(await x.state(id),'expired');
+  x.f.fail(false);
+  await x.f.restart();
+  assert.equal(await x.state(id),'expired');
+  assert.ok(x.f.app.profiles([]).every(p=>p.locked));
+});

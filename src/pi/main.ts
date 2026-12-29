@@ -2290,6 +2290,15 @@ async function setup() {
   }
   settings = createPiSettings(root, changed, {
     open:url=>shell.openExternal(url),
+    expired:profiles=>{
+      if(!host||closing)return;
+      // Cancel only work using the rejected connection; a different company's
+      // worker and a staged replacement retain their original scopes.
+      for (const session of host.busyWithProfiles(profiles)) host.stop(session.id);
+      void host.invalidate({profiles}).catch(()=>{});
+      suggestions.clear();
+      companionChanged();
+    },
     renewed:id=>{
       if(!host||closing)return;
       const profiles=settings.get().profiles.filter(p=>p.accountId===id).map(p=>p.id);
