@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Icon } from '../../renderer/Icons';
+import { PdfSpread, turnPdf } from './PdfReader';
 import { ResultsTable } from './ResultsTable';
 import type { AssistantWorkExecution, AssistantWorkItem, AssistantWorkPreview } from '../assistant-work-access';
 import {
@@ -203,12 +204,14 @@ function FilePreview({ index, item, execution, position, close }: FileProps & {
     [index, item, execution, file, isPdf, page]);
   const preview = useWorkRead(read);
   const pdf = preview?.value?.pdf;
+  const [strip, setStrip] = useState<Record<number, string>>();
   const [broken, setBroken] = useState<number>();
   const turn = (next: number) => {
     if (!Number.isSafeInteger(next) || next < 1 || next > limit || next === page) return;
     position.page = next;
     setPage(next);
   };
+  useLayoutEffect(() => { if (pdf?.thumbnails) setStrip(pdf.thumbnails); }, [pdf]);
   useLayoutEffect(() => { if (pdf) setPages({ count: pdf.pageCount, limit: pdf.limit }); }, [pdf]);
   const dialog = useReadingPosition<HTMLDialogElement>(position.dialog, !!preview?.value);
   useLayoutEffect(() => {
@@ -223,11 +226,7 @@ function FilePreview({ index, item, execution, position, close }: FileProps & {
     <dialog ref={dialog} className="pi-assistant-work-preview aw-file" aria-label={fileName(file.path)}
       onKeyDown={e => {
         e.stopPropagation();
-        if (!isPdf || e.target instanceof HTMLSelectElement || e.metaKey || e.ctrlKey || e.altKey) return;
-        if (e.key === 'PageDown' || e.key === 'PageUp') {
-          e.preventDefault();
-          turn(page + (e.key === 'PageDown' ? 1 : -1));
-        }
+        if (isPdf) turnPdf(e, page, limit, turn);
       }}
       onCancel={(e) => { e.preventDefault(); close(); }}>
       <header>
@@ -239,10 +238,12 @@ function FilePreview({ index, item, execution, position, close }: FileProps & {
         <button type="button" aria-label="关闭预览" onClick={() => close()}>×</button>
       </header>
       {pdf && broken !== pdf.page ? (
+        <PdfSpread page={page} count={pdf.pageCount} move={turn} thumbnails={strip}>
         <div className="aw-pdf-paper" key={pdf.page} tabIndex={0}>
           <img alt={fileName(file.path) + ' 第 ' + pdf.page + ' 页'} src={pdf.data}
             style={{ width: zoom === 'fit' ? '100%' : zoom }} onError={() => setBroken(pdf.page)} />
         </div>
+        </PdfSpread>
       ) : pdf ? <Message>本页图像无法显示。</Message>
         : preview?.value ? <PreviewBody data={preview.value} position={position} />
         : <Message>正在打开这个版本…</Message>}

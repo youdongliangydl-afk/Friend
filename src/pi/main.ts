@@ -74,6 +74,7 @@ import { createInteractivePiBrowser } from './interactive-browser';
 import { installVoiceAssets, voiceAssetsReady } from './voice-assets';
 import { rasterMime } from '../desktop/media';
 import { WorkspaceFiles } from '../tools/files';
+import { readWorkPdfPage } from './work-pdf';
 import { readWorkspaceDocument } from './document-preview';
 import { assertPublicUrl, parseWebUrl } from '../web/fetch';
 import type { Action, Snapshot } from './shared';
@@ -1990,6 +1991,14 @@ function register() {
     checkFile(path);
     const { content, hash } = project(id).readText(path);
     return { path, text: content, hash };
+  });
+  on('workPdfPage', (id: string, request: import('./shared').WorkPdfRequest) => {
+    checkFile(request?.path);
+    return readWorkPdfPage(request, () => {
+      if (switching.has(id) || host.catalog.get(userSession(id)).kind !== 'chat')
+        throw Error('请从当前 Work 会话重新打开 PDF。');
+      return project(id);
+    }, () => host.view(userSession(id)).messages);
   });
   on('documentPreview', (id: string, path: string) => {
     checkFile(path);

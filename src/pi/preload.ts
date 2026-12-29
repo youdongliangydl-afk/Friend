@@ -128,6 +128,7 @@ const api: Bridge = {
   list: (id, dir) => invoke('list', id, dir),
   image: (id, path, expectedHash) => invoke('image', id, path, expectedHash),
   read: (id, path) => invoke('read', id, path),
+  workPdfPage: (id, request) => invoke('workPdfPage', id, request),
   documentPreview: (id, path) => invoke('documentPreview', id, path),
   open: (id, path) => invoke('open', id, path),
   browserFetch: (id, url) => invoke('browserFetch', id, url),

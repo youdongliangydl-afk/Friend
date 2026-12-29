@@ -483,28 +483,43 @@ export async function inspectPdfDelivery(
 
 /** Read-only raster of a single accepted PDF page. Same restricted parser,
  * no links, scripts, external downloads, annotations or source paths. */
-export async function deliveryPdfPage(bytes: Buffer, number: number) {
-  if(!Number.isInteger(number)||number<1||number>PDF_VERIFICATION_MAX_PAGES||bytes.length>12*1024*1024)return;
-  return withPdf(bytes,async(document,ctx)=>{
-    if(number>document.numPages)return;
-    const page=await document.getPage(number);
-    const size=page.getViewport({scale:1});
-    if(!(size.width>0&&size.height>0&&Number.isFinite(size.width+size.height)))return;
-    const viewport=page.getViewport({scale:Math.min(1500/size.width,1050/size.height,3)});
-    const factory=document.canvasFactory as {
-      create(w:number,h:number):{canvas:HTMLCanvasElement;context:CanvasRenderingContext2D};
-      destroy(c:unknown):void;
-    };
-    const target=factory.create(Math.ceil(viewport.width),Math.ceil(viewport.height));
-    try{
-      ctx.checkBudget();
-      await page.render({canvas:target.canvas,canvasContext:target.context,viewport,
-        annotationMode:ctx.disableAnnotations,background:'white'}).promise;
-      ctx.checkBudget();
-      const data=target.canvas.toDataURL('image/png');
-      if(data.startsWith('data:image/png;base64,')&&data.length<5_000_000)
-        return { page: number, pageCount: document.numPages, data };
-    }finally{factory.destroy(target);page.cleanup()}
+export async function deliveryPdfPage(bytes: Buffer, number: number, thumbnails = false) {
+  if (!Number.isInteger(number) || number < 1 || number > PDF_VERIFICATION_MAX_PAGES || bytes.length > 12 * 1024 * 1024) return;
+  return withPdf(bytes, async (document, ctx) => {
+    if (number > document.numPages) return;
+    async function raster(index: number, small: boolean) {
+      const page = await document.getPage(index);
+      const size = page.getViewport({ scale: 1 });
+      if (!(size.width > 0 && size.height > 0 && Number.isFinite(size.width + size.height))) return;
+      const scale = small ? Math.min(176 / size.width, 136 / size.height) : Math.min(1500 / size.width, 1050 / size.height, 3);
+      const viewport = page.getViewport({ scale });
+      const factory = document.canvasFactory as {
+        create(w: number, h: number): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D };
+        destroy(c: unknown): void;
+      };
+      const target = factory.create(Math.ceil(viewport.width), Math.ceil(viewport.height));
+      try {
+        ctx.checkBudget();
+        await page.render({ canvas: target.canvas, canvasContext: target.context, viewport,
+          annotationMode: ctx.disableAnnotations, background: 'white' }).promise;
+        ctx.checkBudget();
+        const png = target.canvas.toDataURL('image/png');
+        if (png.startsWith('data:image/png;base64,') && png.length < (small ? 120_000 : 5_000_000)) return png;
+      } finally { factory.destroy(target); page.cleanup(); }
+    }
+    const data = await raster(number, false);
+    if (!data) return;
+    // A thumbnail failure never substitutes a different page. Large books keep
+    // their numbered fallback buttons and the normal page rendering budget.
+    const strip: Record<number, string> = {};
+    if (thumbnails) {
+      const stop = performance.now() + 1_200;
+      for (let i = 1; i <= Math.min(document.numPages, PDF_VERIFICATION_MAX_PAGES) && performance.now() < stop; i++) {
+        const image = await raster(i, true).catch(() => undefined);
+        if (image) strip[i] = image;
+      }
+    }
+    return { page: number, pageCount: document.numPages, data, ...(thumbnails && { thumbnails: strip }) };
   });
 }
 

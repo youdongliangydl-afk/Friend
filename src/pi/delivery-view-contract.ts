@@ -7,6 +7,7 @@ export type DeliveryDocument = SourceDocument & {
   previousVersion?: string;
   pageCount?: number;
   previewLabel?: string;
+  thumbnails?: Record<number, string>;
   pageImage?: {page:number;data:string};
   reason?: string;
 };

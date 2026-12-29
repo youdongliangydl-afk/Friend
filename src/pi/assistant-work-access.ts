@@ -42,7 +42,7 @@ export type AssistantWorkRequest =
 export type AssistantWorkPreview = PersonalBoardReportFileResult & {
   rows?: import('./delivery-source-rows').SourceRow[];
   table?: ReturnType<typeof deliveryTableSummary>;
-  pdf?: { page: number; pageCount: number; limit: number; data: string };
+  pdf?: { page: number; pageCount: number; limit: number; data: string; thumbnails?: Record<number, string> };
   reason?: string;
   earlier?: boolean;
 };
@@ -381,7 +381,7 @@ export class AssistantWorkAccess {
       const read = () => archived ? this.host.archivePdf?.(sessionId, version, path) : Buffer.from(receipt());
       const bytes = read();
       if (!bytes) return { ...file, kind: 'archive' };
-      const pdf = await deliveryPdfPage(bytes, request.page ?? 1).catch(() => undefined);
+      const pdf = await deliveryPdfPage(bytes, request.page ?? 1, (request.page ?? 1) === 1).catch(() => undefined);
       const current = resolveFile(project(this.host, ownerId, true), request);
       if (current.binding !== binding || current.ref || !read()?.equals(bytes)) throw unavailable();
       if (pdf) return { ...file, kind: 'archive', pdf: { ...pdf, limit: Math.min(pdf.pageCount, PDF_VERIFICATION_MAX_PAGES) } };
