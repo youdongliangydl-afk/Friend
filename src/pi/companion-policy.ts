@@ -12,6 +12,7 @@ import {
   type SenseRule,
   type SourceKind,
 } from './companion-contract';
+import { sourceObjects, validWatchSelection, watchedObjects } from './companion-source-access';
 import { validateSourceScope } from './companion-sources-scope';
 import { companionShortcut, normalizeCompanionShortcut } from './companion-window-contract';
 import type { PiHost } from './host';
@@ -193,7 +194,10 @@ function restore(data: string): CompanionPrefs {
         const pause = kind === 'lark' && enabled ? stored.pausedLark : undefined;
         if (pause !== undefined && (!Array.isArray(pause) ||
             pause.some(value => value !== 'document' && value !== 'chat'))) continue;
+        const only = stored.watchOnly;
+        if (only !== undefined && (!enabled || !validWatchSelection(kind, scope, only))) continue;
         next.grants[kind] = {
+          ...(only !== undefined && { watchOnly: only }),
           ...(Array.isArray(pause) && pause.length && { pausedLark: pause }),
           enabled, scope, updatedAt, ...(enabled && stored.watch === true && { watch: true }),
           ...(enabled && kind === 'work' && stored.workFiles === true && { workFiles: true }),
@@ -290,9 +294,29 @@ export class CompanionPolicy {
       const pausedLark = enabled && kind === 'lark' && prior.pausedLark?.filter(target =>
         normalized.split('\n').some(item => item.startsWith('oc_') === (target === 'chat')));
       prefs.grants[kind] = {
+        ...(sameScope && prior.watchOnly && { watchOnly: prior.watchOnly }),
         ...(pausedLark && pausedLark.length && { pausedLark }),
         enabled, scope: normalized, updatedAt: Math.max(this.now(), prior.updatedAt + 1), ...(watched && { watch: true }), ...(files && { workFiles: true }),
       };
+    });
+  }
+
+  watchObjects(owner: string, kind: SourceKind, scope: string, objects: string[]): void {
+    this.mutate(owner, prefs => {
+      const grant = prefs.grants[kind];
+      if (!sources.includes(kind) || !grant?.enabled || grant.scope !== scope || !validWatchSelection(kind, scope, objects))
+        throw Error('请在已授权的读取范围内选择主动关注的对象。');
+      const current = watchedObjects(kind, grant);
+      if (objects.length === current.length && objects.every(item => current.includes(item))) return;
+      delete grant.pausedLark;
+      if (objects.length) {
+        grant.watch = true;
+        grant.watchOnly = sourceObjects(kind, scope).filter(item => objects.includes(item));
+      } else {
+        delete grant.watch;
+        delete grant.watchOnly;
+      }
+      grant.updatedAt = Math.max(this.now(), grant.updatedAt + 1);
     });
   }
 

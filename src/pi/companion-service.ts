@@ -13,6 +13,7 @@ import { Preparations } from './companion-preparations';
 import { CompanionOutgoing } from './companion-outgoing';
 import { CompanionScheduler, rankByCurrentActivity } from './companion-scheduler';
 import { workReference } from './companion-work-reference';
+import { sourceObjects, validWatchSelection, watchedObjects } from './companion-source-access';
 import { validateSourceScope } from './companion-sources-scope';
 import { bindCompanionSource, companionSourceStillBound, readCompanionSource, type CompanionSourceArgs } from './companion-sources';
 import { CompanionSensePreview } from './companion-sense-preview';
@@ -265,12 +266,17 @@ export class CompanionService {
       if(this.dep.locked()&&['mail','browser'].includes(kind))throw Error('锁屏时已停止读取，解锁后再试。');
       if(!this.current(owner)||this.events.binding(owner,kind)!==binding)throw changed();
     };
+    const targets=sourceObjects(kind,grant.scope);
+    const watchOnly=auto ? watchedObjects(kind,grant) : undefined;
+    const failed:number[]=[];
     const issues:string[]=[];
     const samples=await readCompanionSource({...this.sourceArgs(owner,kind,grant.scope,{...guard,check}),binding,workFiles:grant.workFiles,
-      pausedLark:auto ? grant.pausedLark : undefined,
-      onIssue:message=>issues.push(message)});
+      watchOnly, onIssue:(message,indices)=>{ issues.push(message);failed.push(...indices); }});
     check();
-    if(issues.length) this.scheduler.updateStatus(owner,kind,'部分来源不可用 · '+issues[0]);
+    const checked=targets.flatMap((target,index)=>(!watchOnly||watchOnly.includes(target))&&!failed.includes(index)?[index]:[]);
+    const status=issues.length?'部分来源不可用 · '+issues[0]:auto?'刚刚核对 · '+samples.length+' 条资料':
+      '已核对 '+samples.length+' 条可读取的资料，未发给模型。';
+    this.scheduler.updateStatus(owner,kind,status,{checked,failed});
     return classifySamples(samples,Date.now());
   }
   private async connect(owner:string,kind:SourceKind,enabled:boolean,scope:string,watch?:boolean,workFiles?:boolean) {
@@ -343,7 +349,8 @@ export class CompanionService {
     return {owner,revision:this.policy.revision(owner),prefs,profiles:list,used:this.preparations.used(owner),
       preparations:this.visible(owner),goals:this.goals.list(owner,true),restoredMatters:this.data.restoredMatters(owner),
       alerts:this.events.list(owner,prefs).filter(a=>!a.target||!muted.has(a.target)),busy:this.scheduler.busy,status:this.shortcutIssue||this.scheduler.status(owner),
-      sourceStatus:this.scheduler.sourceStatus(owner),apps:this.apps,senseStatus:this.status,senseEpoch:this.senseEpoch,sensingHistory:this.senses,
+      sourceChecks:this.scheduler.sourceChecks(owner),sourceStatus:this.scheduler.sourceStatus(owner),
+      apps:this.apps,senseStatus:this.status,senseEpoch:this.senseEpoch,sensingHistory:this.senses,
       mainProfileId:this.host.catalog.get(owner).profileId||list.find(p=>p.active)?.id,
       outgoing:this.outgoing.view(owner),trayActive:this.dep.tray()};
   }
@@ -359,6 +366,24 @@ export class CompanionService {
         check();this.settings(owner,c.patch);
         if(c.patch.proactive===true)this.scheduler.tick(owner,true);
         break;
+      case 'watchObjects': {
+        check();
+        const grant=this.policy.get(owner).grants[c.kind];
+        if(!sources.includes(c.kind)||!grant?.enabled||grant.scope!==c.scope||!validWatchSelection(c.kind,c.scope,c.objects))
+          throw invalid();
+        const previous=watchedObjects(c.kind,grant);
+        // Stopping an object never requires a live connection. Expanding the
+        // set rechecks the existing binding and cannot approve a replacement.
+        if(c.objects.some(item=>!previous.includes(item))) {
+          const binding=this.events.binding(owner,c.kind);
+          const args=this.sourceArgs(owner,c.kind,c.scope,{check,signal:AbortSignal.timeout(25_000)});
+          if(!binding||await bindCompanionSource(args)!==binding)throw changed();
+          check();
+        }
+        this.policy.watchObjects(owner,c.kind,c.scope,c.objects);
+        this.invalidate();
+        break;
+      }
       case 'larkWatch':
         check();this.policy.larkWatch(owner,c.target,c.paused);this.invalidate();break;
       case 'source':
@@ -446,10 +471,16 @@ export class CompanionService {
       case 'sample':{
         check();
         if(!sources.includes(c.kind))throw invalid();
-        const items=await this.read(owner,c.kind,{check,signal:AbortSignal.timeout(30_000)});
-        check();
-        extra.message='已核对 '+items.length+' 条可读取的资料，未发给模型。';
-        this.scheduler.updateStatus(owner,c.kind,extra.message);
+        try {
+          await this.read(owner,c.kind,{check,signal:AbortSignal.timeout(30_000)});
+          check();
+          extra.message=this.scheduler.sourceStatus(owner)[c.kind];
+        } catch(error) {
+          check();
+          this.scheduler.sourceError(owner,c.kind,error);
+          this.dep.changed();
+          throw error;
+        }
         break;
       }
       case 'run':
