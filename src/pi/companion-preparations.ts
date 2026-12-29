@@ -24,7 +24,7 @@ export type PreparationClaim = PreparationBinding & {
 };
 export type PreparationLease = { owner: string; id: string; sessionId: string; token: string; attempt: number };
 type PreparationResult = Pick<Preparation, 'title' | 'reason' | 'body' | 'source' | 'priority'>;
-type Finish = { used?: number; binding?: PreparationBinding; result?: PreparationResult; retryable?: boolean };
+type Finish = { skipped?: boolean; used?: number; binding?: PreparationBinding; result?: PreparationResult; retryable?: boolean };
 type Job = {
   id: string;
   session_id: string;
@@ -178,14 +178,9 @@ export class Preparations {
       const now = this.now();
       if (input.validUntil !== undefined && input.validUntil <= now) return undefined;
       this.expireAt(owner, now);
-      const prior = this.db.prepare(`
+      let prior = this.db.prepare(`
         SELECT * FROM pi_companion_preparation_jobs WHERE owner=? AND source_key=? AND fingerprint=?
       `).get(owner, key, fingerprint) as Job | undefined;
-      // The previous private session must be accounted for before retrying the same input.
-      if (prior && (prior.state !== 'retry' || prior.retry_at > now ||
-        this.db.prepare('SELECT 1 FROM pi_companion_preparation_cleanup WHERE session_id=?').get(prior.session_id))) {
-        return undefined;
-      }
       if (this.db.prepare(`
         SELECT 1 FROM pi_companion_preparation_jobs WHERE owner=? AND source_key=? AND state='running'
       `).get(owner, key) || this.sessionKnown(input.sessionId)) return undefined;
@@ -193,6 +188,15 @@ export class Preparations {
         SELECT ${preparationColumns} FROM pi_companion_preparations
         WHERE owner=? AND source_key=? AND state='ready' AND goal_id IS NULL
       `).get(owner, key) as StoredPreparation | undefined;
+      // If a still-visible recommendation changed from A to B and now back to A, refresh
+      // that card. Never revive an ignored, expired or adopted recommendation this way.
+      if (prior?.state === 'complete' && current && prior.id === current.id && prior.session_id !== current.sessionId)
+        prior = undefined;
+      // The previous private session must be accounted for before retrying the same input.
+      if (prior && (prior.state !== 'retry' || prior.retry_at > now ||
+        this.db.prepare('SELECT 1 FROM pi_companion_preparation_cleanup WHERE session_id=?').get(prior.session_id))) {
+        return undefined;
+      }
       if (prior && ((current && prior.id !== current.id) || prior.expected_version !== (current?.version ?? 0))) {
         return undefined;
       }
@@ -218,7 +222,8 @@ export class Preparations {
           (owner,source_key,fingerprint,id,session_id,goal_id,created,state,attempt,retry_at,expected_version)
         VALUES(?,?,?,?,?,?,?,'running',?,0,?)
         ON CONFLICT(owner,source_key,fingerprint) DO UPDATE SET
-          session_id=excluded.session_id,state='running',attempt=excluded.attempt,retry_at=0
+          session_id=excluded.session_id,state='running',attempt=excluded.attempt,retry_at=0,
+          expected_version=excluded.expected_version
       `).run(owner, key, fingerprint, id, sessionId, input.goalId ?? null, prior?.created ?? current?.created ?? now,
         attempt, current?.version ?? 0);
       this.db.prepare(`
@@ -306,11 +311,20 @@ export class Preparations {
       `).get(owner, sessionId) as Job | undefined;
       if (!job) return undefined;
       const current = this.getStored(owner, id);
-      const canPublish = row.lease_until > now && outcome.binding &&
-        row.binding === bindingSignature(outcome.binding) && outcome.result && validResult(outcome.result) &&
+      const validClaim = row.lease_until > now && outcome.binding &&
+        row.binding === bindingSignature(outcome.binding) &&
         (job.expected_version === 0 ? !current :
           current?.version === job.expected_version && current.state === 'ready' && current.expires > now);
-      if (!canPublish || !outcome.result) {
+      if (validClaim && outcome.skipped && !job.goal_id && !outcome.result) {
+        // A verified no-op consumes its measured usage and suppresses retries for this snapshot.
+        this.db.prepare(`
+          UPDATE pi_companion_preparation_jobs SET state='complete' WHERE owner=? AND session_id=?
+        `).run(owner, sessionId);
+        this.queueCleanup(owner, sessionId, id, now);
+        if (current) this.retire(owner, current, now);
+        return undefined;
+      }
+      if (!validClaim || !outcome.result || !validResult(outcome.result)) {
         this.fail(row, now, !!outcome.retryable);
         return undefined;
       }

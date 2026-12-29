@@ -12,7 +12,7 @@ import { withModelProxy } from './model-proxy';
 import type { SourceSample } from './companion-contract';
 import {
   artifactFile, boundedText, compactMaterials, containsModelCredential, displayBody, object, ownerFile, readArtifact,
-  regularText, transcriptLimit, transcriptReference, verifyResult, type PrivateArtifact,
+  regularText, transcriptLimit, transcriptReference, skippedPreparation, verifyResult, type PrivateArtifact,
 } from './companion-work-artifact';
 import type {
   CompanionFetchReply, CompanionFetchRequest, CompanionWorkerInput, CompanionWorkerResult,
@@ -31,7 +31,7 @@ export interface PrivateWorkInput {
   followup?: boolean;
   goalReview?: boolean;
 }
-export type PrivateWorkResult = { title: string; body: string; reason: string; usage: number; usageMeasured: boolean };
+export type PrivateWorkResult = { skipped?: boolean; title: string; body: string; reason: string; usage: number; usageMeasured: boolean };
 export class PrivateWorkError extends Error {
   constructor(message: string, readonly usage: number, readonly usageMeasured: boolean) {
     super(message);
@@ -239,7 +239,10 @@ export async function runPrivateWork(input: PrivateWorkInput): Promise<PrivateWo
   let failure = '私有 Work 会话不可用';
   try {
     const { host, sessionId, followup, profileId, maxTokens } = input;
-    const systemPrompt = input.goalReview ? goalPrompt : standardPrompt;
+    const canSkip = !input.goalReview && !input.followup;
+    const systemPrompt = input.goalReview ? goalPrompt : canSkip ? standardPrompt +
+      '\nFor automatic recommendations, return only {"skip":true} if there is no concrete useful work to deliver. Never pad a list.' :
+      standardPrompt;
     const owner = boundedText(input.owner, 256);
     const task = boundedText(input.task, 32_000);
     const materials = compactMaterials(input.materials);
@@ -319,6 +322,8 @@ export async function runPrivateWork(input: PrivateWorkInput): Promise<PrivateWo
       leaf.message.role !== 'assistant' || leaf.message.stopReason !== 'stop' ||
       leaf.message.content.flatMap((block) => block.type === 'text' ? [block.text] : []).join('\n') !== reply.text)
       throw new Error('Work 成果与当前会话不匹配');
+    if (canSkip && skippedPreparation(reply.text))
+      return { skipped: true, title: '', body: '', reason: '', usage, usageMeasured };
     const result = verifyResult(reply.text, materials, input.goalReview);
     const artifact: PrivateArtifact = { version: 1, transcript, result };
     const temp = join(dir, '.result-' + randomUUID());

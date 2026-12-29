@@ -1,3 +1,4 @@
+import { fileCurrent } from './companion-sources-local';
 import { conflictOpportunities } from './companion-conflicts';
 import { randomUUID } from 'node:crypto';
 import { sources, sourceLabels, type CompanionAlert, type CompanionPrefs, type DataClass, type ProfileOption,
@@ -15,6 +16,7 @@ type Options = {
   policy:CompanionPolicy; events:CompanionEvents; goals:CompanionGoals; preparations:Preparations;
   current:(owner:string)=>boolean; changed:()=>void; urgent:(owner:string,event:CompanionAlert)=>void;
   profile:(owner:string,prefs:CompanionPrefs)=>ProfileOption|undefined;
+  validSource?:(owner:string,kind:SourceKind,scope:string,binding:string)=>boolean;
   read:(owner:string, kind:SourceKind, guard:Guard)=>Promise<SourceSample[]>;
   interests:(owner:string,prefs:CompanionPrefs)=>string[];
   rank?:(owner:string,prefs:CompanionPrefs,options:Opportunity[],guard:Guard)=>Promise<void>;
@@ -55,6 +57,7 @@ export class CompanionScheduler {
     this.invalidate();
     this.owner=owner;this.ownerStatus=undefined;this.details={};this.nextExpiry=0;
   }
+  remindAt(at:number){ this.nextScan=Math.min(this.nextScan,at); }
   invalidate(goalId?:string) {
     if (!goalId || this.active?.goalId===goalId) this.active?.cancel.abort();
     this.nextScan=0;
@@ -96,6 +99,7 @@ export class CompanionScheduler {
     const scan=prefs.proactive && (force||now>=this.nextScan);
     if(!scan && !due.length)return;
     if(scan)this.nextScan=now+({light:60,balanced:20,active:5}[prefs.mode])*60_000;
+    if(scan)this.nextScan=Math.min(this.nextScan,this.opt.events.nextReminder(owner,now)??Infinity);
     if(!due.length && !prefs.focus.length && !prefs.recentGoal && !prefs.sensing &&
       !Object.values(prefs.grants).some(g=>g.watch) && !this.opt.interests(owner,prefs).length) {
       if(force){this.ownerStatus='没有新的关注方向或可用的资料。';this.opt.changed();}
@@ -125,6 +129,7 @@ export class CompanionScheduler {
         const claim=goals.claim(owner,goal.id);
         if(!claim) continue;
         this.active.goalId=goal.id;
+        this.opt.changed();
         try {
           if(!model||!permits(prefs,model.identity,['chat'])||available()<=0) {
             const reason=!model?noModel:available()<=0?quota:noScope;
@@ -168,13 +173,9 @@ export class CompanionScheduler {
       const conflicts=conflictOpportunities(samples,prefs,this.now());
       const notices=new Map(conflicts.map(o=>[o.key,o.notice]));
       const work=[...conflicts,...opportunities(prefs,samples,interests,this.now())].sort((a,b)=>b.score-a.score);
-      for(const x of conflicts){
-        const at=this.now();
-        if(!x.notice.scenes.every(scene=>shouldNotify(prefs,x.priority,at,scene)))continue;
-        // A clock change can turn a prior heads-up into an urgent reminder.
-        // Reuse the checked calendar facts and avoid re-running the model.
-        this.alert(owner,{category:'reminder',id:'conflict:'+x.fingerprint+':'+x.priority,at,
-          priority:x.priority,title:x.notice.title,text:x.notice.text});
+      for(const alert of this.opt.events.recordConflicts(owner,conflicts,prefs,this.now())) {
+        this.opt.changed();
+        if(alert.priority==='urgent') this.opt.urgent(owner,alert);
       }
       if(prefs.sensing&&!prefs.suspended&&permits(prefs,model.identity,['context'])&&work.length)
         await this.opt.rank?.(owner,prefs,work,guard);
@@ -222,6 +223,7 @@ export class CompanionScheduler {
     const check=()=>{
       guard.check();
       if(!preparations.check(lease,binding)||!this.validOrigin(owner,origin)||
+        op.materials.some(sample=>fileCurrent(sample)?.()===false)||
         (goal&&!goals.isCurrent(owner,goal)))throw superseded();
     };
     const timer=setInterval(()=>{if(!preparations.renew(lease,binding))this.active?.cancel.abort();},30_000);
@@ -231,6 +233,9 @@ export class CompanionScheduler {
       const r=await this.opt.work({owner,sessionId:lease.sessionId,task:op.task,materials:op.materials,
         signal:guard.signal,check,profileId:model.id,goalReview:!!goal,maxTokens:prefs.dailyLimit===undefined?undefined:estimate});
       consumed=r.usageMeasured?r.usage:undefined;check();
+      if(!goal&&r.skipped){
+        preparations.finish(lease,{used:consumed,skipped:true,binding});return;
+      }
       if(!goal&&omitted(policy.get(owner),r.title+' '+r.body)){
         preparations.finish(lease,{used:consumed});return;
       }
@@ -254,7 +259,8 @@ export class CompanionScheduler {
     const prefs=this.opt.policy.get(owner);
     return origin.sources.every(({kind,binding,epoch})=>{
       const grant=prefs.grants[kind];
-      return !!binding && grant.enabled && grant.updatedAt===epoch && this.opt.events.binding(owner,kind)===binding;
+      return !!binding && grant.enabled && grant.updatedAt===epoch && this.opt.events.binding(owner,kind)===binding &&
+        this.opt.validSource?.(owner,kind,grant.scope,binding)!==false;
     });
   }
   reference(owner:string,entry:Preparation):DataClass[] {

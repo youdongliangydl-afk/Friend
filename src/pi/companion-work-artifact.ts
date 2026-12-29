@@ -104,6 +104,11 @@ function unfoldJson(value: string) {
   return value.replace(/^\x60{3}(?:json)?[ \t]*\n([\s\S]+)\n\x60{3}$/i, '$1');
 }
 
+export function skippedPreparation(text: string): boolean {
+  const row = object(JSON.parse(unfoldJson(boundedText(text, 60_000))));
+  return row.skip === true && Object.keys(row).length === 1;
+}
+
 export function verifyResult(text: string, materials: PrivateMaterial[], goal = false): PrivateResult {
   const row = object(JSON.parse(unfoldJson(boundedText(text, 60_000))));
   if (!Array.isArray(row.evidence)) throw new Error('成果缺少依据');
