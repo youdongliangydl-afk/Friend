@@ -15,6 +15,7 @@ import {
   reportCards,
   groupTasksByMatter,
   matterLabel,
+  type MatterGroup,
   type TaskFile,
 } from './assistant-desk';
 import { personalDeliveryFile } from './personal-delivery-report';
@@ -157,6 +158,10 @@ import './companion-shell.css';
 import './companion-pages.css';
 import { confirmationCount, usePreparationGallery } from './preparation-gallery';
 import './preparation-gallery.css';
+import { PersonalFileHistory } from './PersonalFileHistory';
+import { matterTimeline, PersonalMatterStatus } from './PersonalMatterStatus';
+import { outgoingItems } from './outgoing-drafts';
+import './personal-matters.css';
 import './companion-outgoing.css';
 import './freefall.css';
 import './freefall-review.css';
@@ -714,6 +719,7 @@ function App() {
   const companion = useCompanion(prefs.assistantEnabled ? ownerId : undefined);
   const gallery = usePreparationGallery(companion.view, companion.run, personalScope?.continuity);
   const [personalPage, setPersonalPage] = useState<PersonalDestination>('chat');
+  const [historyOwner, setHistoryOwner] = useState<string>();
   const [personalSearchOpen, setPersonalSearchOpen] = useState(false);
   const [companionFocus, setCompanionFocus] = useState<{ owner: string; id: string }>();
   const [creatingGoalFor, setCreatingGoalFor] = useState<string>();
@@ -2398,8 +2404,17 @@ function App() {
   const readableText = useMemo(() => personalMessages && reports ?
     mainIndex(personalMessages, reports, snapshot?.unavailableMatterIds) : undefined,
     [personalMessages, reports, snapshot?.unavailableMatterIds]);
-  const companionMessages = useMemo(() => receiptTimeline && companionEntries.length
-    ? mergeCompanionEntries(receiptTimeline.messages, companionEntries) : undefined, [receiptTimeline, companionEntries]);
+  const liveDecisions = decisionFeed.status === 'ready' ? decisionFeed.decisions : undefined;
+  const outgoingMatters = useMemo(() => {
+    const reachable = new Set(readableText?.conversation.map(message => message.id));
+    return outgoingItems(personalMessages, companion.view)
+      .filter(row => reachable.has(row.id) || companionEntriesById.has(row.id));
+  }, [personalMessages, companion.view, readableText, companionEntriesById]);
+  const progressTimeline = useMemo(() => receiptTimeline && reports ?
+    matterTimeline(receiptTimeline.messages, railGroups, reports, reportTimes, liveDecisions ?? [], snapshot?.unavailableMatterIds)
+    : undefined, [receiptTimeline, railGroups, reports, reportTimes, liveDecisions, snapshot?.unavailableMatterIds]);
+  const companionMessages = useMemo(() => progressTimeline && (progressTimeline.cards.size || companionEntries.length)
+    ? mergeCompanionEntries(progressTimeline.messages, companionEntries) : undefined, [progressTimeline, companionEntries]);
   const searchRecords = useMemo(() => {
     const messages = new Map(personalMessages?.map(message => [message.id, message]));
     const rows: PersonalSearchRecord[] = (readableText?.conversation ?? []).map(hit => {
@@ -2424,7 +2439,7 @@ function App() {
     }
     return rows.sort((left, right) => right.at - left.at);
   }, [personalMessages, readableText, reports, matterIndex, companion.view, companionEntries]);
-  const canLocate = (id: string) => companionEntriesById.has(id) || receiptTimeline?.cards.has(id) ||
+  const canLocate = (id: string) => progressTimeline?.cards.has(id) || companionEntriesById.has(id) || receiptTimeline?.cards.has(id) ||
     readableText?.conversation.some(m => m.id === id);
   function locatePersonalText(id: string) {
     if (!ownerId || modeRef.current !== 'personal' || selectedRef.current !== ownerId ||
@@ -3133,11 +3148,14 @@ function App() {
           expandTools={snapshot!.settings.desktop?.expandTools}
           view={mainPersonal && receiptTimeline ? { ...messageView, messages: receiptTimeline.messages } : messageView}
           personalMainChat={mainPersonal}
-          companionTimeline={mainPersonal && companionMessages && companionProps ? {
+          companionTimeline={mainPersonal && companionMessages ? {
             messages: companionMessages,
             render: messageId => {
+              const status = progressTimeline?.cards.get(messageId);
+              if (status) return <PersonalMatterStatus card={status} onQuote={chooseMatter}
+                onOpen={key => { showPersonalPage('matters'); setBrowseKey(key); }} />;
               const entry = companionEntriesById.get(messageId);
-              return entry ? <CompanionTimelineCard entry={entry} run={companionProps.run} onView={openCompanionTarget} /> : undefined;
+              return entry && companionProps ? <CompanionTimelineCard entry={entry} run={companionProps.run} onView={openCompanionTarget} /> : undefined;
             },
           } : undefined}
           handoffCards={mainPersonal ? receiptTimeline?.cards : undefined}
@@ -3658,8 +3676,20 @@ function App() {
   const personalTitle = personalPages.find(page => page.id === personalPage)!;
   const unreadCompanionAlerts = companionEntries.filter(entry => entry.kind === 'alert' && !entry.alert.read).length;
   const awaitingConfirmation = confirmationCount(
-    decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : [], personalScope?.continuity ?? [],
-    personalScope?.unavailableMatterIds ?? [], gallery.now);
+    liveDecisions ?? [], personalScope?.continuity ?? [], personalScope?.unavailableMatterIds ?? [], gallery.now) +
+    outgoingMatters.filter(row => row.pending).length;
+  function openPersonalReport(id: string, group: MatterGroup, version?: number) {
+    if (!ownerId || rawSnapshotRef.current?.assistantId !== ownerId || !reports?.get(id)?.some(card => matterIndex.byTask.get(card.task.id)?.key === group.key)) {
+      setSessionNotice('暂时无法查看这份汇报。');
+      return;
+    }
+    deliveryReader.current?.close();
+    showPersonalPage('chat');
+    setTextJump(undefined);
+    setReportLocation({ owner: ownerId, id, itemId: group.id, key: group.key,
+      title: matterLabel(group), version, modeToken: modeToken.current });
+    if (!dockAssistantOnEntry()) setRailOpen(false);
+  }
   function renderMatterRail(standalone: boolean) {
     if (!ownerId) return;
     return <MatterRail key={ownerId} groups={railGroups} standalone={standalone}
@@ -3682,18 +3712,9 @@ function App() {
       browseKey={browseKey} onBrowse={setBrowseKey} expanded={railWide}
       decisions={decisionFeed.status === 'ready' ? decisionFeed.decisions ?? [] : []}
       onQuote={group => chooseMatter(group.key)}
-      onOpenReport={(id, group, version) => {
-        if (!reports?.get(id)?.some(card => matterIndex.byTask.get(card.task.id)?.key === group.key)) {
-          setSessionNotice('暂时无法查看这份汇报。');
-          return;
-        }
-        deliveryReader.current?.close();
-        showPersonalPage('chat');
-        setTextJump(undefined);
-        setReportLocation({ owner: ownerId, id, itemId: group.id, key: group.key,
-          title: matterLabel(group), version, modeToken: modeToken.current });
-        if (!dockAssistantOnEntry()) setRailOpen(false);
-      }}
+      onOpenReport={openPersonalReport}
+      onHistory={() => setHistoryOwner(ownerId)} statusCards={progressTimeline?.cards}
+      outgoing={outgoingMatters}
       onFile={openPersonalFile} onExpand={() => setRailWide(v => !v)} onClose={() => setRailOpen(false)} />;
   }
   return (
@@ -3754,6 +3775,13 @@ function App() {
           'pi-app' + (collapsed ? ' pi-sidebar-hidden' : '') + (assistantPage ? ' pi-assistant-page' : '')
         }
       >
+        {personalMode && ownerId && historyOwner === ownerId && <PersonalFileHistory
+          groups={railGroups} reports={reports} reportTimes={reportTimes} unavailableMatterIds={snapshot.unavailableMatterIds}
+          onFile={(task, file, id) => {
+            const group = matterIndex.byTask.get(task.id);
+            if (group) openPersonalReport(id, group);
+            openPersonalFile(task, file, id);
+          }} onOpenReport={openPersonalReport} onClose={() => setHistoryOwner(undefined)} />}
         <WorkspaceSidebar
           currentView={mode === 'work' ? view : undefined}
           seen={seen}
@@ -4041,6 +4069,10 @@ function App() {
                         !selected.isChild &&
                         !selected.taskId && (
                           <>
+                            {personalMode && <button onClick={() => {
+                              setSessionMenuOpen(false);
+                              setHistoryOwner(selected.id);
+                            }}><Icon name="history" size={16} />历史成果</button>}
                             {editable && cited && (
                               <button onClick={() => {
                                 setSessionMenuOpen(false);
