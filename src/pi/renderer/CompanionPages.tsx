@@ -466,11 +466,12 @@ export function CompanionMatters({ view, onChat, query = '', onSettings, focused
       </MatterRow>)}
     </section>}
     {!!adopted.length && <section className="companion-matters__group">
-      <h3>已采用的成果</h3>
+      <h3>已采用</h3>
       {adopted.sort((a, b) => (b.adoptedAt ?? b.published) - (a.adoptedAt ?? a.published)).map(item =>
         <MatterRow key={item.id} icon="file" title={item.title} focused={focusedId === item.id}
-          summary={['来自为你准备', when(item.adoptedAt)].filter(Boolean).join(' · ')}
+          summary={['来自「为你准备」', when(item.adoptedAt)].filter(Boolean).join(' · ')}
           badge={<Badge tone="green"><Icon name="check" size={15} />已采用</Badge>}>
+          <span className="preparation-cover adopted-cover" data-cover={coverFor(item.id)} aria-hidden="true" />
           <PreparationBody item={item} />
           <button type="button" className="companion-button is-link" onClick={() => onChat(item)}>回主对话继续<Icon name="forward" size={15} /></button>
         </MatterRow>)}
