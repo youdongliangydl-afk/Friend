@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import test from 'node:test';
+import { DesktopDialogue } from '../src/pi/desktop-dialogue';
+import { quoteAssignment } from '../src/pi/desktop-dialogue-work';
+
+const target = { bundleId: 'com.apple.calculator', pid: 55, window: 'window-A', title: '算术' };
+const route = 'model-one';
+const initial = '【语音转写】用计算器算一下，360份材料，每份26元，一共多少钱？';
+function setup() {
+  const db = new DatabaseSync(':memory:');
+  let time = 30_000;
+  const clock = () => time;
+  let d = new DesktopDialogue(db, clock);
+  let id = 0;
+  const say = (text: string, owner = 'p', stamp = route) => d.resolve(owner, 'r' + ++id, text, stamp);
+  const start = () => d.verified(say(initial), { ...target, value: 9360 });
+  const pair = () => {
+    start();
+    d.verified(say('那四组平摊呢？'), { ...target, value: 2340 });
+  };
+  return { db, get d() { return d; }, say, start, pair, restart: () => { d = new DesktopDialogue(db, clock); },
+    advance: (ms: number) => { time += ms; } };
+}
+
+test('use the original verified total across corrections, retaining actual last display and source', () => {
+  const s = setup();
+  s.start();
+  const split = s.say('分三组……等等，四组。');
+  assert.equal(split.text, '在计算器计算 9360÷4');
+  assert.equal(split.taskId, 'r1');
+  assert.deepEqual(split.expectedTarget, { ...target, display: '9360' });
+  s.d.verified(split, { ...target, value: 2340 });
+  s.restart();
+  const correct = s.say('三队……改成六队均分');
+  assert.equal(correct.text, '在计算器计算 9360÷6');
+  assert.equal(correct.taskId, split.taskId);
+  assert.equal(correct.expectedTarget?.display, '2340');
+  s.d.verified(correct, { ...target, value: 1560 });
+  const follow = s.say('那五队呢');
+  assert.equal(follow.expectedTarget?.display, '1560');
+  assert.equal(follow.text, '在计算器计算 9360÷5');
+  assert.deepEqual(follow.context?.verified, [
+    { label: '总额', unit: '元', value: 9360, source: '计算器显示区已核对', expression: '360×26', at: 30000 },
+    { label: '每队分摊', unit: '元', value: 1560, source: '计算器显示区已核对', expression: '9360÷6', at: 30000 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(follow.context), /window-A|pid|token|model-one/);
+  const fresh = s.say('给120个包按每个45元核个数');
+  assert.equal(fresh.text, '在计算器计算 120×45');
+  assert.notEqual(fresh.taskId, split.taskId);
+  s.d.verified(fresh, { ...target, value: 5400 });
+  assert.equal(s.say('那六组呢').text, '在计算器计算 5400÷6');
+  assert.equal(s.say('把这两个数记到价格笔记').note, undefined);
+});
+
+test('no guessed results, stale callbacks, changed windows, negated commands or other model histories', () => {
+  const s = setup();
+  const first = s.say(initial);
+  assert.equal(s.say('那四组呢').followup, false);
+  assert.throws(() => s.d.verified(first, { ...target, value: 9359 }), /同一窗口/);
+  s.start();
+  assert.throws(() => s.d.verified(first, { ...target, value: 9360 }), /变化/);
+  for (const changed of [{ pid: 7 }, { window: 'window-B' }, { title: '别的窗口' }, { bundleId: 'other' }]) {
+    assert.throws(() => s.d.verified(s.say('那四组呢'), { ...target, ...changed, value: 2340 }), /同一窗口/);
+  }
+  for (const text of ['不要分四组', '他说“那四组呢”', '如果分四组呢', '那四组还是五组', '别点3', '把这个词翻译成英文', '关掉计算器']) {
+    assert.equal(s.say(text).followup, false);
+  }
+  assert.equal(s.say('那四组呢', 'other').context, undefined);
+  assert.equal(s.say('那四组呢', 'p', 'model-two').context, undefined);
+  assert.equal(s.say('那四组呢', 'p', '').context, undefined);
+  const late = s.say('那四组呢');
+  s.d.clear('p');
+  s.d.verified(late, { ...target, value: 2340 });
+  assert.equal(s.say('那四组呢').followup, false);
+  s.db.close();
+});
+
+test('a follow-on button needs the previous verified window and its display', () => {
+  const s = setup();
+  assert.equal(s.say('再点4').followup, false);
+  const initialClick = s.say('在计算器点击数字3');
+  s.d.verified(initialClick, { ...target, value: 3 });
+  const next = s.say('再点 4');
+  assert.equal(next.text, '在计算器点击数字4');
+  assert.equal(next.taskId, initialClick.taskId);
+  assert.equal(next.expectedTarget?.display, '3');
+  s.d.verified(next, { ...target, value: 34 });
+  assert.equal(s.say('再在这个计算器点五').expectedTarget?.display, '34');
+  assert.equal(s.say('再点三或四').followup, false);
+});
+
+test('resolve the exact note via owner selection, never repeat an interrupted append, preserve unsubmitted draft', () => {
+  const s = setup();
+  s.pair();
+  const lookup = s.say('把这两个数记到「本季活动」的费用备忘录里，再给小白拟一条消息，先别发。');
+  const text = '总额 9,360 元\n每组分摊 2,340 元';
+  const path = { folder: '本季活动', title: '费用备忘录' };
+  assert.equal(lookup.draftOnly, true);
+  assert.deepEqual(lookup.note, { ...path, action: 'check', text });
+  s.d.beginNote(lookup);
+  s.d.noteResult(lookup, { state: 'choose', candidates: [
+    { ...path, account: '我的 Mac', extra: 'ignored' }, { ...path, account: 'iCloud' },
+    { folder: '其他', title: '无关', account: '我的 Mac' },
+  ] });
+  s.restart();
+  assert.equal(s.say('选本季活动').note, undefined);
+  assert.equal(s.say('不要选我的 Mac').note, undefined);
+  assert.equal(s.say('选其他').note, undefined);
+  const append = s.say('就选本机那份');
+  assert.deepEqual(append.note, { ...path, account: '我的 Mac', action: 'append', text });
+  s.d.beginNote(append);
+  assert.throws(() => s.d.beginNote(append), /变化/);
+  s.restart();
+  const check = s.say('再来一次。');
+  assert.deepEqual(check.note, { ...append.note, action: 'check' });
+  s.d.beginNote(check);
+  s.d.noteResult(check, { state: 'changed' });
+  const same = s.say('把这两个数追加到我的 Mac → 本季活动 → 费用备忘录。');
+  assert.equal(same.note?.action, 'check');
+  s.d.beginNote(same);
+  s.d.noteResult(same, { ok: true, verified: true, state: 'observed' });
+  s.restart();
+  assert.equal(s.say('再来一次').note?.action, 'check');
+  const revise = s.say('消息里只留每组的数，客气一点。');
+  assert.equal(revise.note, undefined);
+  assert.equal(revise.draftOnly, true);
+  assert.match(JSON.stringify(revise.context), /2340/);
+  assert.doesNotMatch(String(s.db.prepare('SELECT data FROM pi_desktop_dialogue').get()?.data), /小白|ignored|无关|model-one/);
+});
+
+test('same-name lookup cannot write, an explicit no-input result allows a new request', () => {
+  const s = setup();
+  s.pair();
+  const lookup = s.say('把这两个数记到春游交通预算备忘录，再给小白拟消息，先别发');
+  assert.equal(lookup.note?.action, 'check');
+  s.d.beginNote(lookup);
+  s.d.noteResult(lookup, { state: 'choose', candidates: [{ title: '预算备忘录', folder: '春游交通', account: 'Local' }] });
+  const append = s.say('选Local');
+  assert.equal(append.note?.action, 'append');
+  s.d.beginNote(append);
+  s.d.noteResult(append, { state: 'changed', verified: false });
+  assert.equal(s.say('把两个数记到Local/春游交通/预算备忘录').note?.action, 'append');
+});
+
+test('another frontmost document requires a unique title and a matching divisor', () => {
+  const s = setup();
+  s.start();
+  s.d.verified(s.say('那五个人均分呢？'), { ...target, value: 1872 });
+  assert.equal(s.say('把总数和七个人各自出多少都接在这份便笺后，别动前文').note, undefined);
+  const note = s.say('把总数和五个人各自出多少都接在这份便笺后，别动前文');
+  assert.equal(note.note?.app, '便笺');
+  assert.equal(note.note?.title, '');
+  assert.match(String(note.note?.text), /每人分摊 1,872 元/);
+  s.d.beginNote(note);
+  s.d.noteResult(note, { state: 'unknown', noteTitle: '讨论记录' });
+  assert.equal(s.say('再核对一下').note?.title, '讨论记录');
+  assert.equal(s.say('再核对一下').note?.action, 'check');
+});
+
+test('background quote handoff allows only same-owner, same-route, recent line items, never OCR or window data', () => {
+  const s = setup();
+  const ask = '把报价整理成明细，做好告诉我。';
+  assert.equal(quoteAssignment('把项目预算中的报价整理成明细，提交到仓库'), false);
+  assert.equal(quoteAssignment('不要把报价整理成明细'), false);
+  assert.equal(s.say(ask).work, true);
+  assert.equal(s.say(ask).workItems, undefined);
+  const seen = s.say('看看当前窗口的报价条目和金额');
+  const result = { recognized: '图片 12 元', window: 'secret', elements: [
+    { role: 'AXStaticText', value: '标准件 300 元' }, { role: 'AXStaticText', label: '运费 12 元' },
+    { role: 'AXButton', value: '其他 900 元' }, { role: 'AXTextField', value: '附加 21 元' },
+  ] };
+  s.d.observe(seen, result);
+  assert.deepEqual(s.say(ask).workItems, ['标准件 300 元', '运费 12 元']);
+  assert.equal(s.say(ask, 'p', 'model-two').workItems, undefined);
+  assert.equal(s.say(ask, 'other').workItems, undefined);
+  assert.equal(s.say(ask + '\n打开另一个窗口 2元').workItems, undefined);
+  s.advance(600_001);
+  assert.equal(s.say(ask).workItems, undefined);
+  s.d.observe(seen, result);
+  s.d.forgetObservation('p');
+  assert.equal(s.say(ask).workItems, undefined);
+  s.d.observe(seen, result);
+  s.restart();
+  assert.equal(s.say(ask).workItems, undefined);
+  assert.deepEqual(s.say(ask + '\n物料 300 元\n包装 20 元').workItems, ['物料 300 元', '包装 20 元']);
+  assert.equal(s.db.prepare('SELECT COUNT(*) n FROM pi_desktop_dialogue').get()?.n, 0);
+});
