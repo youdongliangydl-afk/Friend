@@ -56,6 +56,7 @@ import { TerminalPanel } from './Terminal';
 import { SettingsPanel, type SettingsTarget } from './SettingsPanel';
 import { assistantToolOwner } from './assistant-tool-owner';
 import { GlobalSearch, type PaletteAction, type SearchTab } from './GlobalSearch';
+import { WorkVisits, type WorkFile } from './work-search';
 import { pruneWidgetStates } from './WidgetFrame';
 import { pruneTrials } from './GeneratedUI';
 import { pruneTurnMarks } from './turn-preview';
@@ -922,6 +923,26 @@ function App() {
   const workbenchSessionId =
     activeTab.type === 'work' && fileSelection && tabVisible ? activeTab.sessionId : undefined;
   const secondarySession = sideId;
+  const [workVisits] = useState(() => new WorkVisits());
+  const [searchFile, setSearchFile] = useState<WorkFile>();
+  useLayoutEffect(() => {
+    if (mode === 'work' && selected && !selected.archived) workVisits.remember('chat:' + selected.id);
+  }, [mode, selected?.id, selected?.archived, workVisits]);
+  const visitedPath = ordinaryDeck && workbenchOpen && !terminalOpen && workbenchSessionId === selected?.id &&
+    fileSelection?.tab === 'files' && !fileSelection.messageId ? fileSelection.path : undefined;
+  useLayoutEffect(() => {
+    if (visitedPath && selected) {
+      workVisits.rememberFile({ id: selected.id, workspace: selected.workspace, path: visitedPath });
+    }
+  }, [selected?.id, selected?.workspace, visitedPath, workVisits]);
+  useLayoutEffect(() => {
+    if (!searchFile) return;
+    setSearchFile(undefined);
+    if (ordinaryDeck && selected.id === searchFile.id && selected.workspace === searchFile.workspace) {
+      visit(workTab(searchFile.id, { tab: 'files', path: searchFile.path }));
+    } else setSessionNotice('文件所在的会话或目录已经变化，请重新搜索。');
+  }, [searchFile]);
+
   function visit(tab: WorkspaceTab, replace = false) {
     if (!selectedId || inAssistantProjectRef.current) return;
     if (modeRef.current === 'personal' &&
@@ -2222,6 +2243,29 @@ function App() {
         snapshot?.sessions.find((s) => s.id === selectedId),
       );
     if (item.type === 'setting') openSettings(item.target);
+    if ((item.type === 'terminalTasks' || item.type === 'skills') && mode === 'work') {
+      setSidebarHidden(false);
+      requestAnimationFrame(() => {
+        if (modeRef.current !== 'work') return;
+        const selector = item.type === 'terminalTasks' ? '.pi-terminal-overview-trigger'
+          : '.work-navigation-tools :is([aria-label="插件与技能"], [aria-label="插件 · 技能"])';
+        const button = document.querySelector<HTMLButtonElement>(selector);
+        if (button) button.click();
+        else setSessionNotice('入口暂时不可用，请重新打开侧栏。');
+      });
+    }
+    if (item.type === 'file' && mode === 'work') {
+      const target = snapshot?.sessions.find(s => s.id === item.id);
+      if (!target || !ordinaryWorkDisplay(target) || target.workspace !== item.workspace ||
+          !safeReadTargetPath(item.path) || !canSelect(item.id)) {
+        setSessionNotice('文件所在的会话或目录已经变化，请重新搜索。');
+        return;
+      }
+      if (selectedId !== item.id || inAssistantProject) select(item.id);
+      setFinder(undefined);
+      setFileSpot(undefined);
+      setSearchFile(item);
+    }
     if (item.type === 'session') {
       const target = snapshot?.sessions.find((s) => s.id === item.id);
       if (!target) return;
@@ -3782,6 +3826,7 @@ function App() {
           snapshot={snapshot}
           current={selected}
           start={palette}
+          visits={workVisits}
           onClose={() => setPalette(undefined)}
           onPick={chooseResult}
           canBack={prior.current.some(availableHistory)}

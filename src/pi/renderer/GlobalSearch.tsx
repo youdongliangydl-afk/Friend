@@ -19,6 +19,7 @@ import type { ProductMode } from './product-workspace-mode';
 import type { AssistantWorkController } from './use-assistant-work';
 import { executionLocation, personalSearchItems, workSearch, type WorkLocation } from './assistant-work-model';
 import { excerpt, type MainIndex } from './handoff-projection';
+import { fileKey, fileSources, indexWorkFiles, type FileIndex, type WorkFile, type WorkVisits } from './work-search';
 import './global-search.css';
 import './handoff-search.css';
 
@@ -29,13 +30,17 @@ const assistantFilter = '\0friend:assistant-work';
 const tabs = [
   ['all', '全部'],
   ['project', '项目'],
-  ['chat', '对话'],
+  ['chat', '会话'],
+  ['file', '文件'],
+  ['command', '命令'],
   ['plugin', '插件 · 技能'],
 ] as const;
 export type SearchTab = (typeof tabs)[number][0];
 export type PaletteAction =
   | { type: 'session'; id: string; term?: string; messageId?: string }
   | { type: 'command'; id: ShortcutId | 'schedule' }
+  | { type: 'terminalTasks' | 'skills' }
+  | ({ type: 'file' } & WorkFile)
   | { type: 'setting'; target: SettingsTarget }
   | { type: 'matter'; id: string; reportId?: string };
 type Item = {
@@ -81,6 +86,7 @@ interface Props {
   readableText?: MainIndex;
   start: SearchTab;
   current?: Session;
+  visits?: WorkVisits;
   canBack: boolean;
   canForward: boolean;
   onPick: (action: PaletteAction) => void;
@@ -93,10 +99,14 @@ export function GlobalSearch(props: Props) {
     key={JSON.stringify([mode, props.snapshot.assistantId, props.assistantWork?.ownerId])} />;
 }
 
-function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText, start, current, onPick, onClose, canBack, canForward }: Props) {
+function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText, start, current, visits, onPick, onClose, canBack, canForward }: Props) {
   const personal = mode === 'personal';
   const project = !personal && assistantWork?.enabled ? assistantWork : undefined;
-  function pick(action: Item['action']) {
+  function pick({ id, action }: Item) {
+    if (!personal) {
+      if (action.type === 'file') visits?.rememberFile(action);
+      else visits?.remember(id);
+    }
     if (action.type !== 'assistantWork') return onPick(action);
     if (project) {
       project.open(action.location);
@@ -176,9 +186,14 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
     }
     return key;
   };
+  const names = new Map<string, string>();
   const projectMetaName = (key: string) => {
+    const existing = names.get(key);
+    if (existing) return existing;
     const suffix = projectSuffix(key);
-    return suffix ? labelOf(key) + ' · ' + suffix : labelOf(key);
+    const name = suffix ? labelOf(key) + ' · ' + suffix : labelOf(key);
+    names.set(key, name);
+    return name;
   };
   const projectNeedle = projectTerm.trim().toLowerCase();
   const filteredProjects = projects.filter(
@@ -187,6 +202,27 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
   );
   const source = !personal && (tab === 'all' || tab === 'chat');
   const hasProjectFilter = picked.length > 0;
+  const recent = !personal && !term && tab === 'all' && !hasProjectFilter && !archived;
+  const includeFiles = !personal && (tab === 'all' || tab === 'file');
+  const sources = includeFiles && term ? fileSources(sessions, current) : [];
+  // Names don't depend on the search text. Reuse the listing across keystrokes while the
+  // eligible project set is unchanged, and ignore late IPC responses from a prior scope.
+  const sourceKey = sources.length ? JSON.stringify(sources) : '';
+  const [catalog, setCatalog] = useState<{ key: string; index: FileIndex }>();
+  useEffect(() => {
+    if (!sourceKey) return;
+    let stopped = false;
+    const timer = setTimeout(async () => {
+      const index = await indexWorkFiles(JSON.parse(sourceKey), (id, dir) => window.friendPi.list(id, dir), () => stopped);
+      if (!stopped) setCatalog({ key: sourceKey, index });
+    }, 190);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [sourceKey, retry]);
+  const indexed = catalog?.key === sourceKey ? catalog.index : undefined;
+  const listing = !!sourceKey && !indexed;
   // The main process reads a short batch of ids. Each completed batch is available immediately,
   // and a newer keystroke cancels all further batches for the previous search.
   const ids = source && term && sessions.length ? JSON.stringify(sessions.map((s) => s.id)) : '';
@@ -255,6 +291,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
   const actions: Item[] = [],
     conversations: Item[] = [],
     projectsFound: Item[] = [],
+    files: Item[] = [],
     plugins: Item[] = [],
     settings: Item[] = [],
     matters: Item[] = [];
@@ -269,12 +306,20 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
       meta: id === 'schedule' ? undefined : shortcutLabel(id, prefs),
     });
   }
-  if (!personal && tab === 'all' && !hasProjectFilter) {
-    command('推荐', 'newTask', '新建任务', 'plus', '新建会话');
+  if (!personal && (tab === 'all' || tab === 'command') && !hasProjectFilter) {
+    command('推荐', 'newTask', '新建会话', 'plus', '新建任务');
     command('推荐', 'project', '打开项目文件夹', 'folder', '打开目录');
     command('推荐', 'settings', '打开设置', 'settings', '偏好');
     if (prefs.assistantEnabled) command('推荐', 'assistant', '切换到个人助理', 'smart', '个人助理 事项');
-    command('导航', 'schedule', '定时任务', 'schedule', '计划 日程');
+    if (!project?.target) command('导航', 'schedule', '定时任务', 'schedule', '计划 日程');
+    if (matches('终端任务', '运行命令')) actions.push({
+      id: 'cmd:terminalTasks', group: '导航', title: '终端任务', detail: '查看跨会话终端任务',
+      icon: 'terminal', action: { type: 'terminalTasks' },
+    });
+    if (matches('插件与技能', '技能库')) actions.push({
+      id: 'cmd:skills', group: '导航', title: '插件与技能', icon: 'skills',
+      action: { type: 'skills' },
+    });
     if (canBack) command('导航', 'back', '后退', 'back');
     if (canForward) command('导航', 'forward', '前进', 'forward');
     if (sessions.some((s) => !s.archived && s.id !== current?.id && s.kind !== 'assistant')) {
@@ -380,7 +425,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
       );
     }
   }
-  if (tab === 'project' || (tab === 'all' && term))
+  if (tab === 'project' || (tab === 'all' && (term || recent)))
     for (const p of projects) {
       if (
         isSpecialProject(p) ||
@@ -397,10 +442,27 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
           title: labelOf(p),
           detail: projectSuffix(p) || p,
           path: p,
-          meta: projectMap.get(p) + ' 个对话',
+          meta: projectMap.get(p) + ' 个会话',
           action: { type: 'session', id: latest.id },
         });
     }
+  if (includeFiles) {
+    const byId = new Map(sessions.map(s => [s.id, s]));
+    const seen = new Set<string>();
+    for (const file of [...(visits?.files(sessions) ?? []), ...(indexed?.files ?? [])]) {
+      const session = byId.get(file.id);
+      const id = fileKey(file);
+      if (!session || session.workspace !== file.workspace || seen.has(id)) continue;
+      const name = projectMetaName(projectOf(session));
+      if (!matches(file.path, name, '文件')) continue;
+      seen.add(id);
+      files.push({
+        id, title: folderOf(file.path), group: '文件', icon: 'file', meta: '文件',
+        detail: name + ' · ' + file.path, path: file.path,
+        action: { type: 'file', id: file.id, path: file.path, workspace: file.workspace },
+      });
+    }
+  }
   if (source) {
     const taskBySession = new Map(snapshot.tasks.map((t) => [t.sessionId, t]));
     const related = new Map((snapshot.matters ?? []).map((r) => [r.id, r]));
@@ -424,12 +486,12 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
       )
         continue;
       conversations.push({
-        group: term ? '对话' : '最近对话',
+        group: term ? '会话' : '最近会话',
         id: 'chat:' + s.id,
         title: s.title,
         icon: s.archived ? 'archive' : s.kind === 'assistant' ? 'smart' : s.isChild ? 'swarm' : 'chat',
-        detail: h?.excerpt,
-        meta:
+        detail: recent ? projectMetaName(key) + ' · ' + dateOf(s.updated) : h?.excerpt,
+        meta: recent ? '会话' :
           (s.archived ? '已归档 · ' : '') +
           (s.kind === 'assistant' ? '' : projectMetaName(key) + ' · ') +
           dateOf(h?.at || s.updated),
@@ -473,7 +535,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
         if (execution.handoff) {
           const origin = key && projectMap.has(key) ? projectMetaName(key) : execution.handoff.project;
           matters.push({
-            id: 'assistant-execution:' + execution.sessionId, group: '对话', title: execution.title,
+            id: 'assistant-execution:' + execution.sessionId, group: '会话', title: execution.title,
             icon: 'chat', detail: origin + ' · 个人助理' +
               (execution.statusLabel === '已完成' ? '已跟进' :
                 execution.statusLabel === '进行中' ? '跟进中' : '跟进 · ' + execution.statusLabel),
@@ -491,11 +553,17 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
       }
     }
   }
-  const all = personal ? matters : term === '个人助理' && project
-    ? [...projectsFound, ...matters, ...conversations, ...actions, ...settings, ...plugins]
+  const results = personal ? matters : term === '个人助理' && project
+    ? [...projectsFound, ...matters, ...conversations, ...files, ...actions, ...settings, ...plugins]
     : term
-    ? [...matters, ...conversations, ...projectsFound, ...actions, ...settings, ...plugins]
-    : [...actions, ...projectsFound, ...matters, ...plugins, ...conversations];
+    ? [...matters, ...conversations, ...projectsFound, ...files, ...actions, ...settings, ...plugins]
+    : [...actions, ...projectsFound, ...matters, ...plugins, ...conversations, ...files];
+  const last = recent ? visits?.resolve(results) ?? [] : [];
+  // A previously inspected assistant execution may predate this window's visit log.
+  if (recent) for (const entry of matters) {
+    if (last.length < 5 && !last.includes(entry)) last.push(entry);
+  }
+  const all = !recent ? results : last.length ? last : actions.slice(0, 3);
   const visible = all.slice(0, limit);
   const index = Math.max(
     0,
@@ -515,7 +583,8 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
   const changeTab = (t: SearchTab) => {
     setTab(t);
     setProjectOpen(false);
-    if (t === 'plugin') {
+    if (t === 'plugin' || t === 'command') {
+      setArchived(false);
       setPicked([]);
       setProjectTerm('');
       setFilters(false);
@@ -631,10 +700,14 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
           move(index + (e.key === 'ArrowDown' ? 1 : -1));
         } else if (e.key === 'Enter' && selected) {
           e.preventDefault();
-          pick(selected.action);
+          pick(selected);
         }
       }}
     >
+      <header>
+        <h2>{personal ? '搜索事项' : '搜索'}</h2>
+        <button aria-label="关闭全局搜索" title="关闭 · Esc" onClick={onClose}>×</button>
+      </header>
       <div className="pg-query">
         <Icon name="search" size={19} />
         <input
@@ -642,17 +715,21 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
           aria-label={personal ? '搜索事项' : '搜索会话'}
           aria-controls="pg-list"
           aria-activedescendant={selected ? 'pg-' + index : undefined}
-          placeholder={personal ? '搜索事项' : '搜索项目、对话、任务或执行命令'}
+          placeholder={personal ? '搜索事项' : '搜索项目、会话、文件和命令'}
           autoComplete="off"
           maxLength={200}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (!e.target.value.trim() && !filterCount && !filters) setTab(start);
+          }}
         />
         {query && (
           <button
             aria-label="清空搜索词"
             onClick={() => {
               setQuery('');
+              if (!filterCount && !filters) setTab(start);
               input.current?.focus();
             }}
           >
@@ -665,11 +742,9 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
             {only ? '仅查标题' : '标题与汇报'}
           </button>)}
         </div>}
-        <button aria-label="关闭全局搜索" title="关闭 · Esc" onClick={onClose}>
-          <kbd>Esc</kbd>
-        </button>
+        {!personal && shortcutLabel('search', prefs) && <kbd>{shortcutLabel('search', prefs)}</kbd>}
       </div>
-      {!personal && <div className="pg-categories">
+      {!personal && (!recent || filters) && <div className="pg-categories">
         <div role="tablist" aria-label="搜索分类">
           {tabs.map(([id, label]) => (
             <button role="tab" aria-selected={id === tab} key={id} onClick={() => changeTab(id)}>
@@ -677,7 +752,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
             </button>
           ))}
         </div>
-        {tab !== 'plugin' && (
+        {tab !== 'plugin' && tab !== 'command' && (
           <button
             className="pg-filter"
             aria-expanded={filters}
@@ -838,9 +913,11 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
         </div>
       )}
       <div className="pg-list" id="pg-list" ref={list} role="listbox" aria-label="搜索结果">
+        {recent && <div className="pg-group">最近访问</div>}
+        {recent && !last.length && <p className="pg-empty">还没有访问记录</p>}
         {visible.map((item, i) => (
           <div key={item.id}>
-            {item.group !== visible[i - 1]?.group && <div className="pg-group">{item.group}</div>}
+            {(!recent || !last.length) && item.group !== visible[i - 1]?.group && <div className="pg-group">{item.group}</div>}
             <button
               id={'pg-' + i}
               role="option"
@@ -850,9 +927,9 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
               title={item.path}
               onMouseMove={() => setCursor(item.id)}
               data-assistant-result={item.action.type === 'assistantWork' ? 'true' : undefined}
-              onClick={() => pick(item.action)}
+              onClick={() => pick(item)}
             >
-              <Icon name={item.icon} size={17} />
+              <span className="pg-icon"><Icon name={item.icon} size={19} /></span>
               <span className="pg-content">
                 <span>
                   <Match text={item.title} term={term} />
@@ -868,7 +945,7 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
             </button>
           </div>
         ))}
-        {!visible.length && !pending && !state?.failed && (
+        {!visible.length && !pending && !listing && !state?.failed && (
           <p className="pg-empty">{term ? '未找到匹配的结果' : '暂无匹配内容'}</p>
         )}
         {all.length > limit && (
@@ -881,16 +958,21 @@ function SearchPalette({ snapshot, mode, assistantWork, decisions, readableText,
         <span role="status">
           {pending
             ? '正在搜索会话正文…'
+            : listing
+              ? '正在查找项目文件…'
             : state?.failed
               ? '部分会话搜索失败'
               : state?.skipped
                 ? state.skipped + ' 条会话暂时无法读取'
                 : term
                   ? all.length + ' 个结果'
-                  : '本地搜索'}
+                  : ''}
+          {!!indexed?.skipped && ' · 部分目录不可读'}
+          {indexed?.limited && ' · 仅列出部分文件'}
         </span>
-        {(state?.failed || !!state?.skipped) && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
-        <span className="pg-help">↑ ↓ 选择　↵ {selected?.readOnly ? '只读打开' : '打开'}</span>
+        {(state?.failed || !!state?.skipped || !!indexed?.skipped) && <button onClick={() => setRetry((v) => v + 1)}>重试</button>}
+        <span className="pg-help"><kbd>↑</kbd> <kbd>↓</kbd> 选择　<kbd>↵</kbd> {selected?.readOnly ? '只读打开' : '打开'}</span>
+        <span><kbd>esc</kbd> 关闭</span>
       </footer>
     </dialog>
   );
