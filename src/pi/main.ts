@@ -361,6 +361,7 @@ function attachCompanion() {
       const activity = coordinator.manager.mac.freefall.activity(owner);
       if (!activity || activity.token !== token || owner !== liveOwner()) throw Error('操作已变化，请重新核对。');
       coordinator.manager.mac.freefall.answer(owner, token, activity.phase === 'active' ? 'freefallStop' : 'freefallDismiss');
+      if (activity.phase === 'private' || activity.phase === 'checking') calls.close();
     },
     dictate:(action, current)=>doroVoice.change(action, () => current() && !privateOperation()),
     pasteImage:(owner,data,mime)=>pastePicture(captures,draftAttachments,owner,data,mime),

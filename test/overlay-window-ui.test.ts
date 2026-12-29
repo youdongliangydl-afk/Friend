@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { buildSync } from 'esbuild';
+import { chromium } from 'playwright-core';
+
+const executablePath = process.env.FRIEND_STYLE_BROWSER;
+const renderer = process.cwd() + '/src/pi/renderer';
+
+test('one-line overlay expands, transcribes on release and hides private content until manual resume', {skip: !executablePath}, async () => {
+  const {outputFiles} = buildSync({
+    stdin:{contents:`
+      import { mountCompanionWindow } from './CompanionWindow';
+      Object.defineProperty(navigator,'onLine',{value:true});
+      if (!crypto.randomUUID) crypto.randomUUID=()=>String(Math.random());
+      const view=window.state={open:true, generation:1, owner:'synthetic', draft:'', messages:[
+        {id:'old',role:'user',text:'历史消息不可见'}],shortcut:'Alt+Space',privacyRevision:0};
+      const events=window.events=[];
+      let resolve;
+      window.friendCompanionWindow={
+        onChange(cb){window.refresh=cb; return ()=>{}},
+        voiceEvent(cb){window.signal=cb; return ()=>{}},
+        async command(a){
+          if(a.op==='draft') view.draft=a.text;
+          if(a.op==='remove') view.reference=undefined;
+          if(a.op==='resize') window.bounds=a;
+          if(a.op==='pasteImage') view.attachments=[{id:'image',title:'粘贴图片.png'}];
+          events.push(a.op); return {view:structuredClone(view)};
+        },
+        async dictate(a){
+          events.push(a.action);
+          if(a.action==='start')return new Promise(r=>resolve=r);
+          resolve({text:'本机合成转写'});return {};
+        },
+        async personalVoice(a){
+          events.push('call:'+a.op);
+          const mode=({start:'listening',mute:'muted',resume:'listening',close:'ended'})[a.op];
+          if(mode)window.signal(window.last={ownerId:a.ownerId,token:a.token,type:'state',mode,label:'测试通话'});
+          return {};
+        }
+      };
+      mountCompanionWindow();
+    `,resolveDir:renderer,loader:'tsx'}, bundle:true,write:false,jsx:'automatic',format:'iife',
+    loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'},
+  });
+  const browser=await chromium.launch({executablePath,headless:true,args:[
+    '--disable-background-networking','--disable-sync','--disable-component-update','--host-resolver-rules=MAP * ~NOTFOUND',
+  ]});
+  try {
+    const page=await browser.newPage({offline:true,serviceWorkers:'block',viewport:{width:720,height:650}});
+    page.setDefaultTimeout(3500);
+    const errors:string[]=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    const styles=['doro-voice','overlay-reference','companion-window'].map(name=>readFileSync(renderer+'/'+name+'.css','utf8')).join('\n');
+    await page.setContent('<style>'+styles+'</style><div id="root"></div>');
+    await page.evaluate("Object.defineProperty(window,'localStorage',{value:{getItem:()=>null,setItem:()=>{},removeItem:()=>{}}});void 0");
+    await page.addScriptTag({content:outputFiles[0].text});
+    const button=(name:string)=>page.getByRole('button',{name,exact:true});
+    const text=page.getByLabel('悬浮窗草稿');
+    const panel=page.locator('main');
+    await text.waitFor();
+    await page.waitForFunction('window.bounds?.height>0');
+    const height=await page.evaluate<number>('bounds.height');
+    assert(height <= 76);
+    assert.doesNotMatch(await panel.innerText(),/历史消息/);
+    await text.fill('起草一份\n内部周报');
+    await page.waitForFunction('bounds.height>'+height);
+    await page.evaluate("state.reference={id:'ref',title:'文稿',kind:'window',excerpt:'第一句。展开才看得到。'};refresh()");
+    await page.getByText('第一句。',{exact:true}).waitFor();
+    assert.doesNotMatch(await panel.innerText(),/展开才看得到/);
+    await page.getByTitle('文稿').click();
+    assert.match(await panel.innerText(),/展开才看得到/);
+    await button('移除本次引用').click();
+    await text.evaluate(node=>{
+      const transfer=new DataTransfer();
+      transfer.items.add(new File(['synthetic'],'test.png',{type:'image/png'}));
+      node.dispatchEvent(new ClipboardEvent('paste',{clipboardData:transfer,bubbles:true,cancelable:true}));
+    });
+    await page.getByText('粘贴图片.png').waitFor();
+    await button('语音输入').click();
+    assert.equal(await page.evaluate("events.includes('start')"),false);
+    await button('按住听写').hover();
+    await page.mouse.down();
+    await page.waitForFunction("events.includes('start')");
+    assert.equal(await page.evaluate("events.includes('stop')"),false);
+    await page.mouse.up();
+    await page.waitForFunction("state.draft.includes('本机合成转写')");
+    assert.equal(await text.inputValue(),'起草一份\n内部周报\n【语音转写】本机合成转写');
+    assert.equal(await page.evaluate("events.includes('send')"),false);
+    await button('语音输入').click();
+    await button('持续通话…').click();
+    assert.equal(await page.evaluate("events.includes('call:start')"),false);
+    await button('开始通话').click();
+    const hang=await button('挂断').boundingBox();
+    await button('静音').click();
+    await button('恢复通话').waitFor();
+    assert.deepEqual(await button('挂断').boundingBox(),hang);
+    await button('恢复通话').click();
+    await page.evaluate("state.privacyRevision++;state.operation={phase:'private',token:'x'};signal({...last,mode:'muted'});refresh()");
+    await page.getByText('私密场景 · 已暂停').waitFor();
+    assert.equal(await panel.locator('button').count(),1);
+    assert.doesNotMatch(await panel.innerText(),/本机合成转写|通话|文稿/);
+    await page.evaluate('state.operation=undefined;refresh()');
+    await page.getByText('仍在暂停').waitFor();
+    assert.equal(await page.evaluate("events.filter(e=>e==='call:resume').length"),1);
+    await button('恢复通话').click();
+    await button('挂断').click();
+    await text.waitFor();
+    assert.match(await text.inputValue(),/本机合成转写/);
+    await page.evaluate("state.operation={phase:'active',app:'文稿',title:'详细内容',token:'active'};refresh()");
+    const status=page.getByRole('button',{name:/正在操作/});
+    await status.waitFor();
+    assert.doesNotMatch(await panel.innerText(),/详细内容/);
+    await status.click();
+    assert.match(await panel.innerText(),/详细内容/);
+    await button('停止操作').click();
+    assert.equal(await page.evaluate("events.includes('stopOperation')"),true);
+    assert.deepEqual(errors,[]);
+  } finally { await browser.close(); }
+});

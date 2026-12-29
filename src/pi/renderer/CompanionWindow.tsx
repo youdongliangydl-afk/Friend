@@ -138,7 +138,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   const panel = useRef<HTMLElement>(null);
   const [mode, setMode] = useState<'add'|'dictate'>();
   const [dictating, setDictating] = useState(false);
-  const [historyFrom, setHistoryFrom] = useState<string>();
+  const [historyBefore, setHistoryBefore] = useState<Set<string>>();
   const [details, setDetails] = useState(false);
   const [privatePause, setPrivatePause] = useState(false);
 
@@ -168,7 +168,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
       setIncludeReference(false);
     }
     if (next.generation !== latest.current.generation || next.open !== latest.current.open) {
-      setHistoryFrom(undefined);
+      setHistoryBefore(undefined);
       setMode(undefined);
       setDetails(false);
       setPrivatePause(false);
@@ -309,11 +309,12 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
     try {
       await draftWrite.current;
       if (generation !== latest.current.generation || !latest.current.open) return;
+      const before = new Set(latest.current.messages.map(m => m.id));
       const result = await request({ op: 'send', text, attachmentIds, ...(reference && { referenceId: reference.id }) });
       if (generation === latest.current.generation && draftValue.current === text) {
         setRemoved('');
         setMode(undefined);
-        setHistoryFrom(result.view.messages.findLast(message => message.role === 'user')?.id);
+        setHistoryBefore(before);
         draftValue.current = result.view.draft;
         setDraft(result.view.draft);
       }
@@ -462,7 +463,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
   if (!view.open) return null;
   const reference = view.reference?.kind === 'file' ? undefined : view.reference;
   const files = view.attachments ?? [];
-  const messages = historyFrom ? view.messages.slice(Math.max(0, view.messages.findIndex(m => m.id === historyFrom))) : [];
+  const messages = historyBefore ? view.messages.filter(m => !historyBefore.has(m.id)) : [];
   const locked = sending || picking || dictating;
   const confirmCall = () => {
     setVoice(undefined); setMode(undefined); setError(''); setIncludeReference(false); setNotice(true);
@@ -475,7 +476,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
         <div>{operation.action || '执行已确认的电脑操作'}</div>
         <small>接手键盘或鼠标即可停止。</small></div>}
       <div className="companion-overlay-line">
-        {quiet || privatePause ? <>
+        {quiet || (privatePause && !operating) ? <>
           <FriendIcon name="shield" size={18}/><strong>{quiet ? '私密场景 · 已暂停' : '仍在暂停'}</strong>
           {!quiet && <button type="button" className="companion-overlay-primary" onClick={() => void voiceAction('resume')}>恢复通话</button>}
           <button type="button" onClick={() => quiet ? void stopOperation() : action('close')}>结束本次会话</button>
@@ -551,7 +552,7 @@ function CompanionOverlay({ bridge }: { bridge: CompanionWindowBridge }) {
           <button type="button" className="companion-overlay-main" disabled={locked} onClick={() => action('openMain')} title="打开主窗口" aria-label="打开主窗口"><FriendMark size={25}/></button>
           <button type="button" disabled={locked} title="添加资料或选择工作方式" aria-label="添加资料或选择工作方式"
             aria-expanded={mode === 'add'} onClick={() => setMode(mode === 'add' ? undefined : 'add')}><FriendIcon name="plus" size={21}/></button>
-          <textarea ref={input} value={draft} aria-label="悬浮窗草稿" placeholder={historyFrom ? '继续说…' : '交办一件事…'} rows={1} maxLength={companionDraftLimit}
+          <textarea ref={input} value={draft} aria-label="悬浮窗草稿" placeholder={historyBefore ? '继续说…' : '交办一件事…'} rows={1} maxLength={companionDraftLimit}
             readOnly={sending} onFocus={() => { if (mode === 'add') setMode(undefined); }}
             onChange={event => saveDraft(event.currentTarget.value)}
             onPaste={event => {

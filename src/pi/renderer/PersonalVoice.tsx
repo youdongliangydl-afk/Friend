@@ -10,6 +10,7 @@ import './voice-reading.css';
 type UIState=Extract<VoiceSignal,{type:'state'}>;
 type Options={
   owner?:string;
+  privateStep?:boolean;
   scope:()=>VoiceReference;
   scopeKey?:string;
   reader:RefObject<DeliveryReaderHandle|null>;
@@ -176,7 +177,7 @@ export function usePersonalVoice(opts:Options) {
       void window.friendPi.personalVoice({...keys,op:'navigated',ticket:lookup.ticket,result:'cancelled'}).catch(()=>{});
     },
   } : undefined;
-  return {state,active,manual,focus,error,notice,retry,level,seconds,call,draft,
+  return {state,active,manual,focus,error,notice,retry,level,seconds,call,draft,privateStep:opts.privateStep,
     ...(opening && {opening}),
     revealChat() { latest.current.reader.current?.close(); setFocus(false); },
     setFocus: (value: boolean) => {
@@ -296,6 +297,10 @@ function VoiceContent({call,floating}:{call:CallModel;floating:boolean}){
   const speaking=state?.mode==='speaking';
   if(!active&&!call.notice&&!error&&!state&&!call.retry)return null;
   if(!active&&floating&&state?.mode!=='ended')return null;
+  if (call.privateStep && active) return <div className="pv-note" role="status">
+    <Glyph icon="muted"/><span>私密场景 · 已暂停</span>
+    <button type="button" onClick={() => void call.call('close')}>结束通话</button>
+  </div>;
   const close=<button type="button" aria-label="收起语音提示" className="pv-icon" onClick={call.dismiss}><Glyph icon="x"/></button>;
   if(!state||!active)return <div className="pv-note" role="status"><Glyph icon="muted"/><span>{error||state?.label} {state?.subtitle}</span>
     {state?.issue==='permission'&&<button type="button" onClick={()=>void window.friendPi.showMicrophonePrivacy()}>打开系统设置</button>}

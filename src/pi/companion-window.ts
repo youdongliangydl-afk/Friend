@@ -580,7 +580,8 @@ export class CompanionWindow {
     const action = commandInput(raw);
     if (action.op === 'view') return { view: this.view() };
     const scope = this.scope;
-    if (action.op === 'draft' && this.draft?.generation === action.generation && this.draft.owner === this.owner) {
+    if (action.op === 'draft' && this.draft?.generation === action.generation && this.draft.owner === this.owner &&
+        !this.restricted(this.draft.owner) && !this.transfer) {
       this.draft.text = action.text;
       return { view: this.view(false) };
     }

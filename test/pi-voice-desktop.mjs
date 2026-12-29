@@ -61,7 +61,7 @@ try {
   assert.equal(isolated, true, '仅允许在 FRIEND_ISOLATED_TEST=1 的隔离进程替换语音 IPC');
 
   await input().waitFor();
-  // Normal chat must not expose any voice entry point.
+  // Work also has a voice menu. No device starts before a deliberate hold or call confirmation.
   assert.equal(await page.locator('.pi-manager-chat').isVisible(), false, '隔离新配置应处于普通模式');
   for (const name of ['开始语音输入', '停止语音输入', '取消语音输入'])
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, '普通模式出现 ' + name);
@@ -69,16 +69,19 @@ try {
   await page.keyboard.press('Alt+Space');
   assert.equal(await app.evaluate(() => globalThis.voiceFixture.calls.length), 0);
   await shot('01-normal-no-mic');
-  result.checks.push('普通模式无麦克风或语音输入按钮');
+  result.checks.push('普通模式没有直接启动录音的按钮，未调用个人听写');
 
   await button('个人助理').click();
   await page.locator('.pi-manager-chat').waitFor();
   await input().waitFor();
-  await button('开始语音输入').waitFor();
+  await button('语音输入或持续通话').waitFor();
   assert.equal(await page.getByRole('button', { name: '连续语音' }).count(), 0);
   await input().fill(existing);
-  await button('开始语音输入').click();
-  await button('停止语音输入').waitFor();
+  await button('语音输入或持续通话').click();
+  await button('持续通话…').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.voiceFixture.calls.length), 0);
+  await button('按住听写').hover();
+  await page.mouse.down();
   await button('取消语音输入').waitFor();
   const checkLayout = async () => {
     const composer = page.locator('.pi-manager-chat .pi-composer');
@@ -91,13 +94,14 @@ try {
     assert.ok(metrics.edit >= 150 && metrics.right <= metrics.edge, JSON.stringify(metrics));
   };
   await checkLayout();
-  await page.locator('.doro-voice-time').filter({ hasText: '05:00' }).waitFor();
+  await page.locator('.doro-voice-time').waitFor();
   await shot('02-voice-recording');
   assert.equal(await input().inputValue(), existing, '录音中不应改变草稿');
-  result.checks.push('个人助理提供开始、停止、取消语音输入按钮');
+  result.checks.push('个人助理语音菜单默认按住听写，持续通话单独确认');
 
-  await button('取消语音输入').click();
-  await button('开始语音输入').waitFor();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await button('语音输入或持续通话').waitFor();
   assert.equal(await input().inputValue(), existing, '取消语音输入改变了草稿');
   await settle(800);
   assert.equal(endpoint.requests.length, 0, '取消语音输入不得发送消息');
@@ -111,7 +115,7 @@ try {
     await input().focus();
     await page.keyboard.down('Alt');
     await page.keyboard.down('Space');
-    await button('停止语音输入').waitFor();
+    await button('取消语音输入').waitFor();
   };
   await app.evaluate(() => globalThis.voiceFixture.delayStop());
   await hold();
@@ -130,7 +134,7 @@ try {
   }, '语音转写未追加到已有草稿');
   assert.ok(filled.startsWith(existing), '原有文字应保留在草稿开头');
   assert.ok(filled.indexOf(existing) < filled.indexOf(transcribed), '转写应追加在原有文字之后');
-  await button('开始语音输入').waitFor();
+  await button('语音输入或持续通话').waitFor();
   await checkLayout();
   await shot('04-voice-appended');
   await settle(800);
