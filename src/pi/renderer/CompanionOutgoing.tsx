@@ -4,7 +4,7 @@ import type { OutgoingCardData } from './outgoing-drafts';
 import { Icon } from '../../renderer/Icons';
 import type { CompanionRun, CompanionView } from '../companion-contract';
 import {
-  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, type CompanionOutgoingCommand, type CompanionOutgoingDraft,
+  companionOutgoingBodyLimit, companionOutgoingSubjectLimit, outgoingEmail, type CompanionOutgoingCommand, type CompanionOutgoingDraft,
   type CompanionOutgoingKind, type CompanionOutgoingReceipt,
 } from '../companion-outgoing-contract';
 import { errorText } from './personal-bridge';
@@ -162,9 +162,16 @@ export function CompanionOutgoing({ view, run, card }: Props) {
   const location = { anchor: card.id, version: saved?.version ?? 0 };
   const draft = edits ?? card.draft;
   const available = outgoing.available.includes(draft.kind);
-  const validTo = draft.kind === 'lark' ? outgoing.larkChats.includes(draft.to) : !!draft.to.trim();
+  const validTo = draft.kind === 'lark' ? outgoing.larkChats.includes(draft.to) : !!outgoingEmail(draft.to.trim());
+  const badAddress = draft.kind === 'mail' && !!draft.to.trim() && !validTo;
+  const badFrom = draft.kind === 'mail' && !!draft.from?.trim() && !outgoingEmail(draft.from.trim());
+  const missing = !validTo || (draft.kind === 'mail' && !draft.subject.trim());
   const title = (draft.kind === 'mail' && draft.subject) || (draft.kind === 'mail' ? '邮件草稿' : '飞书消息草稿');
   const blocked = busy || !draft.body.trim();
+  const save = () => execute({ op: 'outgoingSave', draft, location }, () => {
+    setEdits(undefined);
+    setShowAddress(false);
+  });
   const tracking = receipt && <Receipt item={receipt} mailScope={outgoing.mailScope} busy={busy} run={execute} />;
   if (receipt && receipt.status !== 'rejected') return <section className="companion-outgoing" aria-label="本次发送回执">
     <div className="companion-outgoing-card" aria-live="polite">
@@ -187,7 +194,7 @@ export function CompanionOutgoing({ view, run, card }: Props) {
     <header>
       <h3>{title}</h3>
       <div className="companion-outgoing-actions">
-        <span className="companion-outgoing-state" role="status">{!edits && saved ? '草稿已保存' : !validTo ? '待补充' : '草稿'}</span>
+        <span className="companion-outgoing-state" role="status">{missing ? '待补充' : !edits && saved ? '草稿已保存' : '草稿'}</span>
         {panel ? <button className="companion-button is-link" type="button" onClick={shrink}>收回主对话</button> :
           <button className="companion-button is-link" type="button" ref={trigger}
             aria-label="在右侧展开编辑" title="在右侧展开编辑" onClick={event => {
@@ -211,9 +218,9 @@ export function CompanionOutgoing({ view, run, card }: Props) {
         </select>
       </label>}
       {draft.kind === 'mail' ? <>
-        {showAddress && <label>发件地址（有多个地址时填写）<input type="email" maxLength={254}
+        {showAddress && <label>发件地址（有多个地址时填写）<input type="email" aria-invalid={badFrom} maxLength={254}
           value={draft.from ?? ''} disabled={busy} onChange={event => edit({ ...draft, from: event.target.value || undefined })} /></label>}
-        {(showAddress || !card.draft.to || !draft.to) && <label>收件人邮箱<input type="email" maxLength={254} value={draft.to} disabled={busy}
+        {(showAddress || !card.draft.to || !validTo) && <label>收件人邮箱<input type="email" aria-invalid={badAddress} maxLength={254} value={draft.to} disabled={busy}
           onChange={event => edit({ ...draft, to: event.target.value })} /></label>}
         {(showAddress || card.draft.kind !== 'mail' || !card.draft.subject || !draft.subject) && <label>主题<input maxLength={companionOutgoingSubjectLimit}
           value={draft.subject} disabled={busy} onChange={event => edit({ ...draft, subject: event.target.value })} /></label>}
@@ -227,6 +234,10 @@ export function CompanionOutgoing({ view, run, card }: Props) {
         rows={5} autoFocus={!!panel} value={draft.body} maxLength={companionOutgoingBodyLimit} disabled={busy}
         onChange={event => edit({ ...draft, body: event.target.value })} />
     </div>
+    {(badAddress || badFrom) && <p className="companion-outgoing-error" role="alert">
+      {badAddress ? '请填写一个完整的收件人邮箱。' : '请检查发件地址或留空。'}</p>}
+    {missing && !badAddress && <p role="status">正文已起草{!edits && saved ? '并保存' : ''}。
+      {!validTo ? draft.kind === 'mail' ? '补充收件人邮箱后再核对。' : '请从已有授权中选择收件会话。' : '还需填写邮件主题。'}</p>}
     {instruction !== undefined && <div className="companion-outgoing-revise">
       <label>想怎么改？<input autoFocus maxLength={1000} value={instruction} disabled={busy}
         onChange={event => setInstruction(event.target.value)} /></label>
@@ -249,10 +260,10 @@ export function CompanionOutgoing({ view, run, card }: Props) {
         onClick={() => undo ? edit({ ...draft, body: undo }) : setInstruction('改得更简洁，保留重要细节。')}>
         {undo ? '撤回改写' : '让助理改'}</button>}
       <div className="companion-outgoing-actions">
-        <button className="companion-button" type="button" disabled={blocked}
-          onClick={() => execute({ op: 'outgoingSave', draft, location }, () => { setEdits(undefined); setShowAddress(false); })}>保存</button>
+        <button className="companion-button" type="button" disabled={blocked || badAddress || badFrom}
+          onClick={save}>{missing ? '先存草稿' : !card.draft.to && draft.kind === 'mail' ? '补充地址' : '保存'}</button>
         <button className="companion-button is-primary" type="button"
-          disabled={blocked || !available || !validTo || (draft.kind === 'mail' && !draft.subject.trim()) || instruction !== undefined}
+          disabled={blocked || !available || missing || badFrom || instruction !== undefined}
           onClick={() => execute({ op: 'outgoingPreview', location, draft }, () => {
             setPanel(undefined); setEdits(undefined); setUndo(undefined);
           })}>{pending === 'outgoingPreview' ? '核对发件账户…' : '核对发送内容'}</button>
