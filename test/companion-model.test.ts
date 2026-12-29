@@ -16,7 +16,7 @@ async function until(predicate: () => boolean) {
   }
 }
 
-function fixture(t: TestContext, tool?: string) {
+function fixture(t: TestContext, tool?: string, inputTokens = 0) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'friend-companion-model-')));
   const script = join(root, 'worker.mjs');
   const calls = join(root, 'requests.jsonl');
@@ -55,6 +55,8 @@ function fixture(t: TestContext, tool?: string) {
         { id: 'sample', model: request.model, choices: [{ index: 0, delta, finish_reason: null }] },
         { id: 'sample', model: request.model, choices: [{ index: 0, delta: {}, finish_reason: first && fixtureTool ? 'tool_calls' : 'stop' }] },
       ];
+      if (${inputTokens}) chunks.push({ id: 'sample', model: request.model, choices: [],
+        usage: { prompt_tokens: ${inputTokens}, completion_tokens: 5 } });
       const body = chunks.map(chunk => 'data: ' + JSON.stringify(chunk) + '\\n\\n').join('') + 'data: [DONE]\\n\\n';
       return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
     };
@@ -259,3 +261,21 @@ for (const mode of ['allowed', 'revoked', 'route-changed', 'denied'] as const) {
     }
   });
 }
+
+test('修改阈值不打断 Personal 正在核对的请求，下一次空闲发送使用新阈值', async t => {
+  const { host, settings, profile, personal, allows, pause, pending, requests } = fixture(t, undefined, 5000);
+  Object.assign(profile, { contextWindow: 32768, maxOutputTokens: 1024 });
+  allows.add('chat');
+  writeFileSync(pause, '');
+  host.send({ type: 'send', id: personal.id, text: 'initial' + ' text'.repeat(4300) });
+  await until(() => existsSync(pending));
+  settings.desktop = { compactionThreshold: 10 };
+  rmSync(pause);
+  await until(() => personal.status === 'idle' || personal.status === 'failed');
+  assert.equal(personal.status, 'idle', personal.error);
+  assert.equal(requests().length, 1);
+  host.send({ type: 'send', id: personal.id, text: 'continue' + ' tail'.repeat(1300) });
+  await until(() => personal.status === 'idle' || personal.status === 'failed');
+  assert.equal(personal.status, 'idle', personal.error);
+  assert.ok(requests().slice(1).some(body => JSON.stringify(body).includes('context summarization assistant')));
+});
