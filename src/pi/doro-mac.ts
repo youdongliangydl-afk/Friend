@@ -79,6 +79,14 @@ const foregroundErrors: Record<ForegroundIssue, string> = {
   restarted: '应用曾退出，前台操作已停止。请核对操作结果。',
 };
 
+// These are Host decisions, never model/tool inputs. Check before translating
+// mac_press or selecting a target so unsupported fields cannot disappear.
+function rejectGrants(args: Record<string, unknown>) {
+  for (const key of ['allowSensitive', 'screenPerception', 'perceptionOnly', 'preauthorized',
+    'allowSimilar', 'freefall', 'freefallPrivacy', 'marker', 'model', 'modelLabel', 'authorized'])
+    if (Object.hasOwn(args, key)) throw Error('授权与模型去向仅由本人设置，工具不能代为指定。');
+}
+
 function foregroundIssue(result: Record<string, unknown>): ForegroundIssue | undefined {
   const issue = result.foregroundBlocked;
   return foregroundIssues.find(candidate => candidate === issue);
@@ -189,6 +197,11 @@ export class DoroMac {
       this.cancelBrief();
     }
   }
+  policy(owner: string) {
+    if (!this.allowed(owner)) return defaultMacPolicy();
+    const state = this.get(owner);
+    return state.paused ? defaultMacPolicy() : state.policy;
+  }
   paused(owner:string) { return !this.allowed(owner) || this.get(owner).paused; }
   canReadChat(owner:string) { return !this.paused(owner) && this.get(owner).policy.control !== 'off' && !this.busy; }
   shared(owner: string) {
@@ -230,13 +243,19 @@ export class DoroMac {
   private privateSignal(reply: Record<string, unknown>) {
     return reply.freefallPrivacy === 'protected' || reply.foregroundBlocked === 'permission';
   }
-  private async controlNative(request: string, ...params: Parameters<typeof nativeWindow>) {
+  private sensitive(owner: string) {
+    return this.policy(owner).allowSensitive === true ? { allowSensitive: true } : {};
+  }
+  private async controlNative(owner: string, request: string, ...params: Parameters<typeof nativeWindow>) {
     const generation = this.freefall.signal(request);
+    if (this.freefall.owns(request) && (!generation || !this.freefall.active(request)))
+      throw Error('电脑操作已停止，请重新核对目标。');
+    if (generation) params[1] = { ...params[1], ...this.sensitive(owner) };
     const reply = await this.ax(...params);
     // Only native return values are trusted. No UI text, model-produced parameter,
     // web content, or thrown error message can synthesize a private handoff.
     if (generation && this.privateSignal(reply)) {
-      this.freefall.protect(request, generation, params[0] === 'foregroundInput' && reply.notPosted === true);
+      this.freefall.protect(request, generation, reply.notPosted === true);
       throw Error('受保护的步骤已交给本人。不得重试操作、索取私密信息或自动恢复。');
     }
     return reply;
@@ -378,7 +397,7 @@ export class DoroMac {
             this.busy?.abort();
           }
         };
-        this.controlNative(request, 'watchInput', { marker, pid, window, bundleId }, controller.signal, () => {
+        this.controlNative(owner, request, 'watchInput', { marker, pid, window, bundleId }, controller.signal, () => {
           if (controller.signal.aborted || this.foreground !== session) return;
           ready = true;
           resolve();
@@ -394,7 +413,7 @@ export class DoroMac {
       signal.throwIfAborted();
       controller.signal.throwIfAborted();
       if (!valid() || !this.allowed(owner)) throw Error('当前电脑操作已取消。');
-      const result = await this.controlNative(request,
+      const result = await this.controlNative(owner, request,
         'startForeground', { pid, window, bundleId, marker, ...(afterIdle && { afterIdle: true }) }, controller.signal,
       );
       if (result.interrupted === true && this.foreground === session) this.yieldToUser();
@@ -527,7 +546,7 @@ export class DoroMac {
         const status = await this.ax('status', {}, signal);
         requireFreefall(status);
         if (signal.aborted || !this.allowed(owner)) return;
-        const preview = await this.ax('freefallTarget', { pid: target.pid, bundleId }, signal);
+        const preview = await this.ax('freefallTarget', { pid: target.pid, bundleId, ...this.sensitive(owner) }, signal);
         if (this.privateSignal(preview) || preview.bundleId !== bundleId || preview.pid !== target.pid ||
             preview.window !== target.window || typeof preview.window !== 'string') return;
         return { pid: target.pid, window: preview.window, title: typeof preview.title === 'string' ? preview.title.slice(0, 120) : undefined };
@@ -594,7 +613,7 @@ export class DoroMac {
       state.paused = a.action === 'halt' || (state.paused && Object.keys(a.patch ?? {}).length > 0);
       this.put(owner, state);
       if (state.paused) this.cancelBrief();
-      if (wasPaused !== state.paused) this.changed?.(owner);
+      if (wasPaused !== state.paused || a.action === 'save') this.changed?.(owner);
     }
     const status = await this.ax(
       a.action === 'screenAccess' || a.action === 'access' || a.action === 'inputAccess' ? a.action : 'status',
@@ -707,12 +726,15 @@ export class DoroMac {
     signal: AbortSignal, valid: () => boolean, binding: { matterId?: string; taskId?: string }, entryId: string,
   ) {
     if (!entryId || this.freefall.pending(request) || this.freefall.stopped(request)) throw Error('本轮电脑操作已停止，请先核实结果，不要重复。');
-    try { allowedDesktopAction(text, name, args); }
+    signal.throwIfAborted();
+    rejectGrants(args);
+    const state = this.get(owner);
+    const allowSensitive = state.policy.allowSensitive === true;
+    try { allowedDesktopAction(text, name, args, allowSensitive, state.policy.screenPerception === true); }
     catch (error) {
       if (valid() && this.allowed(owner)) this.freefall.invalidate(owner);
       throw error;
     }
-    const state = this.get(owner);
     if (!valid() || !this.allowed(owner) || state.paused || state.policy.control === 'off')
       throw Error('电脑操作未授权或已暂停，请本人检查设置。');
     const enabled = state.policy.foreground && state.policy.control === 'interact';
@@ -763,7 +785,7 @@ export class DoroMac {
         if (matches[0].running) {
           const pid = matches[0].pid;
           if (!Number.isSafeInteger(pid) || pid <= 0 || !current()) throw Error('当前应用已变化。');
-          const preview = await this.ax('freefallTarget', { pid, bundleId: bundle }, signal);
+          const preview = await this.ax('freefallTarget', { pid, bundleId: bundle, ...this.sensitive(owner) }, signal);
           if (this.privateSignal(preview) && current()) {
             this.freefall.preflightPrivacy(owner, request, entryId, app, bundle, voice);
             throw Error('原窗口有受保护的内容，请本人在原应用中处理。');
@@ -782,7 +804,7 @@ export class DoroMac {
     }
     if (!current() || !app) throw Error('授权已变化，操作已停止。');
     const plan = desktopPlan(text, applicationNameInRequest(text, bundle, app) ?? app, target?.title ?? existing?.title);
-    const consent = await this.freefall.authorize(owner, request, bundle, app, signal, current, target, { plan, entryId, voice });
+    const consent = await this.freefall.authorize(owner, request, bundle, app, signal, current, target, { plan, entryId, voice, allowSensitive });
     if (!existing) consent.addEventListener('abort', () => this.releaseDevices(request, 'stopped'), { once: true });
     const combined = AbortSignal.any([signal, consent]);
     try {
@@ -791,13 +813,13 @@ export class DoroMac {
       let label: string | undefined;
       if (name === 'mac_input' && ['click', 'doubleClick', 'rightClick'].includes(String(args.action))) {
         const hits = this.target?.elements.filter(e => e.x === args.x && e.y === args.y && e.canPress);
-        if (!hits || hits.length !== 1 || !safeDesktopControl(hits[0].label, text))
+        if (!hits || hits.length !== 1 || !safeDesktopControl(hits[0].label, text, allowSensitive))
           throw Error('无法安全核实当前按钮，或该操作需要本人确认。请不要盲点。');
         label = hits[0].label;
       }
       if (name === 'mac_press') {
         const button = this.target?.elements.find(e => e.id === args.element);
-        if (!button?.canPress || !safeDesktopControl(button.label, text))
+        if (!button?.canPress || !safeDesktopControl(button.label, text, allowSensitive))
           throw Error('这项操作需要本人核对。');
         label = button.label;
         name = 'mac_input';
@@ -807,8 +829,19 @@ export class DoroMac {
       const sending = (name === 'mac_input' && !!this.foreground && args.action !== 'bringToFront') ||
         name === 'mac_insert' || name === 'mac_screenshot';
       this.freefall.begin(request, consent, name, args, label, this.target?.bounds?.height, sending);
-      const result = await this.call(owner, request, name, args, combined,
-        () => !consent.aborted && current(), false, binding) as Record<string, unknown>;
+      // The grant may have waited for a human. Recheck actual system access
+      // before dispatch, including between actions of the same task. Never
+      // request new permissions from this path.
+      const live = () => current() && this.freefall.signal(request) === consent;
+      if (!this.freefall.view(owner)?.reused || existing) {
+        const status = await this.ax('status', {}, combined);
+        combined.throwIfAborted();
+        if (!live()) throw Error('本次电脑操作已停止。');
+        if (status.accessibility === false || status.inputMonitoring === false || status.inputPosting === false)
+          this.freefall.protect(request, consent, true);
+        requireFreefall(status);
+      }
+      const result = await this.call(owner, request, name, args, combined, live, false, binding) as Record<string, unknown>;
       combined.throwIfAborted();
       this.freefall.completed(request, consent, name, result.pid);
       if (name === 'mac_inspect') {
@@ -845,6 +878,7 @@ export class DoroMac {
     delegated = false,
     binding?: { matterId?: string; taskId?: string },
   ) {
+    rejectGrants(args);
     if (!request || !this.allowed(owner) || !valid())
       throw Error(delegated ? '当前会话没有有效的本机操作授权。' : '电脑操作只接受当前个人助理主对话。');
     if (delegated && ['private', 'checking', 'stopping'].includes(this.freefall.activity(owner)?.phase ?? ''))
@@ -954,7 +988,7 @@ export class DoroMac {
         )
           throw Error('目标窗口已变化或已过期，请重新查看当前窗口。');
         if (name === 'mac_screenshot') {
-          const image = await this.controlNative(request, 'screenshot', checked, actionSignal).catch((error: unknown) => {
+          const image = await this.controlNative(owner, request, 'screenshot', checked, actionSignal).catch((error: unknown) => {
             guard();
             if (error instanceof Error && error.message === '窗口指纹不匹配') {
               // Invalidate all old window handles. Only a new observation may supply a new one.
@@ -995,7 +1029,7 @@ export class DoroMac {
           } else {
             if (input.action === 'bringToFront') throw Error('目标已在前台，请重新核对窗口。');
             const applied = active
-              ? await this.controlNative(request, 'foregroundInput', { ...input, marker: active.marker, bundleId: active.bundleId, freefall: freefallRevision, ...(control && { control }) }, actionSignal)
+              ? await this.controlNative(owner, request, 'foregroundInput', { ...input, marker: active.marker, bundleId: active.bundleId, freefall: freefallRevision, ...(control && { control }) }, actionSignal)
               : await this.ax('input', input, actionSignal);
             if (active && this.foreground === active && applied.interrupted === true) this.yieldToUser();
             const issue = foregroundIssue(applied);
@@ -1045,7 +1079,7 @@ export class DoroMac {
         const pinned = this.freefall.window(request);
         if (pinned && (!selection || selection.pid !== pinned.pid || (checked.window && checked.window !== pinned.window)))
           throw Error('授权窗口已变化，未读取其他窗口。');
-        const snapshot = await this.controlNative(request,
+        const snapshot = await this.controlNative(owner, request,
           'inspect',
           selection ? { pid: selection.pid, bundleId: selection.bundleId, ...checked,
             ...(this.freefall.active(request) && { singleWindow: true }),
@@ -1101,7 +1135,7 @@ export class DoroMac {
           throw Error('当前控件未核对、已变更或已过期，请重新查看目标窗口。');
         if (name === 'mac_insert')
           pendingWrite = this.writes.begin(owner, request, name, { ...checked, targetId: previous.targetId });
-        const result = await this.controlNative(request, name === 'mac_press' ? 'press' : 'setText', checked, actionSignal);
+        const result = await this.controlNative(owner, request, name === 'mac_press' ? 'press' : 'setText', checked, actionSignal);
         if (result.rejected === true && pendingWrite) {
           this.writes.finish(pendingWrite, 'rejected');
           pendingWrite = '';
@@ -1135,7 +1169,7 @@ export class DoroMac {
         }
       }
       guard();
-      this.put(owner, { ...state, lastAction: { at: this.now(), label: labels[name] } });
+      this.put(owner, { ...this.get(owner), lastAction: { at: this.now(), label: labels[name] } });
       return receipt;
     } catch (error) {
       if (job.signal.aborted && this.waiting?.request === request && !signal.aborted && valid() && !delegated) {
