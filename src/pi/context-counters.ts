@@ -41,7 +41,10 @@ function chatReport(value: unknown): Report {
 // supplied, describes the same writes and must never be added a second time.
 function anthropicInput(report: Report, usage: ModelUsage) {
   const { input, reads, write, fiveMinutes, oneHour } = report;
-  if (input !== usage.input || (reads[0] ?? 0) !== usage.cacheRead || (write ?? 0) !== usage.cacheWrite) return false;
+  // Unlike Chat, input_tokens is only the uncached remainder. Pi defaults
+  // missing counters to zero, but neither that nor a partial TTL breakdown
+  // proves the full denominator. Keep explicit zero distinct from absence.
+  if (input !== usage.input || reads[0] !== usage.cacheRead || write !== usage.cacheWrite) return false;
   if (fiveMinutes != null && oneHour != null) return sum(fiveMinutes, oneHour) === usage.cacheWrite;
   const partial = fiveMinutes ?? oneHour;
   return partial == null || (count(partial) && partial <= usage.cacheWrite);

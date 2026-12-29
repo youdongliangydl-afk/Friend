@@ -127,8 +127,9 @@ test('Anthropic and MiniMax Messages use distinct reads, creations and uncached 
   const result = await replay('anthropic-messages', messages(initial, final), 'MiniMax-fixture');
   assert.deepEqual(result, { evidence: complete, counts: { ...expected, cacheWrite: 60 } });
   for (const [start, end, flags] of [
-    [{ input_tokens: 1000 }, final, windowOnly],
-    [{ input_tokens: 1000, cache_read_input_tokens: 0 }, final, complete],
+    [{ input_tokens: 1000 }, final, unknown],
+    [{ input_tokens: 1000, cache_read_input_tokens: 0 }, final, unknown],
+    [{ input_tokens: 1000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, final, complete],
     [{ input_tokens: 1000 }, { ...initial, output_tokens: 100 }, complete],
     [initial, {}, cacheOnly],
     [{ ...initial, cache_creation_input_tokens: 55 }, final, unknown],
@@ -192,4 +193,25 @@ test('repeated terminal Chat reports must agree per metric regardless of order a
   ] as const) {
     assert.deepEqual((await replay('openai-completions', [...events])).evidence, expectedFlags, JSON.stringify(events));
   }
+});
+
+test('Messages cannot treat a missing input component as zero, including partial creation breakdowns', async () => {
+  const initial = { input_tokens: 1000, cache_read_input_tokens: 6000, cache_creation_input_tokens: 3000,
+    cache_creation: { ephemeral_5m_input_tokens: 2000, ephemeral_1h_input_tokens: 1000 }, output_tokens: 1 };
+  const final = { output_tokens: 240 };
+  const full = await replay('anthropic-messages', messages(initial, final));
+  assert.deepEqual(full, { evidence: complete, counts: { prompt: 10000, cacheRead: 6000, cacheWrite: 3000, output: 240 } });
+  for (const start of [
+    { ...initial, cache_read_input_tokens: null },
+    { ...initial, cache_creation_input_tokens: undefined },
+    { ...initial, cache_creation_input_tokens: null, cache_creation: { ephemeral_1h_input_tokens: 1000 } },
+    { ...initial, cache_creation_input_tokens: undefined, cache_creation: undefined },
+    { input_tokens: 400, cache_creation_input_tokens: 0, output_tokens: 0 },
+  ]) {
+    const result = await replay('anthropic-messages', messages(start, final));
+    assert.deepEqual(result.evidence, unknown);
+  }
+  const late = await replay('anthropic-messages', messages({ input_tokens: 400, output_tokens: 0 },
+    { cache_read_input_tokens: 800, cache_creation_input_tokens: 0, output_tokens: 300 }), 'MiniMax-fixture');
+  assert.deepEqual(late, { evidence: complete, counts: { prompt: 1200, cacheRead: 800, cacheWrite: 0, output: 300 } });
 });
