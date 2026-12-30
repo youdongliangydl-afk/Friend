@@ -130,6 +130,21 @@ button.cu-ring:focus-visible,
   font-size: .9em;
   font-variant-numeric: tabular-nums;
 }
+.cu-dialog .cu-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.cu-dialog .cu-actions button { font-size: 13px; }
+.cu-dialog .cu-actions button:first-child { color: var(--pi-brand); }
+.cu-dialog .cu-actions button:last-child { border: 1px solid var(--pi-line); }
+.cu-dialog .cu-error {
+  margin: 5px 0 0;
+  color: var(--pi-danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 
 .pmp-panel .cu-dialog.cu-inline {
   position: static;

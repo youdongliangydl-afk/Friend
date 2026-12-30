@@ -747,7 +747,9 @@ function App() {
   const [overlayRef, setOverlayRef] = useState<{owner:string; reference:CompanionWindowReference}>();
   const [pendingWorkSource, setPendingWorkSource] = useState<{ session: string; id: string; entry: string; token: number }>();
   const [pendingPersonalFile, setPendingPersonalFile] = useState<{ owner: string; task: string; file: TaskFile; report?: string }>();
-  const modelTurn = useRef<{ owner: string; profile: string; requestId: string } | undefined>(undefined);
+  const modelTurn = useRef<{
+    owner: string; profile: string; identity: string; revision: number; requestId: string;
+  } | undefined>(undefined);
   const [modelGrantNotice, setModelGrantNotice] = useState<{ owner: string; profile?: string }>();
   const [materialsFor, setMaterialsFor] = useState<string>();
   const [selectedMaterials, setSelectedMaterials] = useState<MaterialSelection>();
@@ -1509,7 +1511,8 @@ function App() {
         const result = await bridge.act(action);
         if (action.type === 'update' && action.patch.profileId) {
           if (action.chatOnce) {
-            modelTurn.current = { owner: action.id, profile: action.patch.profileId, requestId: action.chatOnce.requestId };
+            const { identity, revision, requestId } = action.chatOnce;
+            modelTurn.current = { owner: action.id, profile: action.patch.profileId, identity, revision, requestId };
             setModelGrantNotice(previous => previous?.owner === action.id ? undefined : previous);
           } else if (modelTurn.current?.owner === action.id) modelTurn.current = undefined;
         }
@@ -1949,8 +1952,17 @@ function App() {
     const hint = personal && !reply && !companionRef && paths.length && cachedTask === taskRefs[id] &&
       paths.length === draftPaths.length && paths.every((path, i) => path === draftPaths[i])
       ? supply.pendingSupply() : undefined;
-    const approval = personal && modelTurn.current?.owner === id &&
+    let approval = personal && modelTurn.current?.owner === id &&
       modelTurn.current.profile === views[id]?.session.profileId ? modelTurn.current : undefined;
+    const modelView = companion.view;
+    // A later persistent grant invalidates the one-turn request at the host.
+    if (approval && modelView?.owner === id && modelView.revision > approval.revision &&
+        modelView.mainProfileId === approval.profile &&
+        modelView.profiles.find(profile => profile.id === modelView.mainProfileId)?.identity === approval.identity &&
+        modelView.prefs.modelGrants[approval.identity]?.includes('chat')) {
+      modelTurn.current = undefined;
+      approval = undefined;
+    }
     const context = personal
       ? personalSendContext(scopeSnapshot(rawSnapshotRef.current, 'personal'), id, cachedTask, hint) : {};
     try {
@@ -1971,7 +1983,11 @@ function App() {
         ...(waitSummary && { waitSummary }),
       });
     } catch (error) {
-      if (personal && /模型.*(?:对话与附件|数据使用范围)/u.test(messageError(error)))
+      const detail = messageError(error);
+      if (approval && modelTurn.current === approval &&
+          detail === '这次模型选择或附件已变化，请重新选择模型并核对本轮范围。')
+        modelTurn.current = undefined;
+      if (personal && /模型.*(?:对话与附件|数据使用范围)/u.test(detail))
         setModelGrantNotice({ owner: id, profile: companion.view?.mainProfileId });
       throw error;
     }

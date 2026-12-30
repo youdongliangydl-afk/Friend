@@ -1455,6 +1455,11 @@ export function Composer({
       if (item) saveQueueEdit(item);
     }
   }
+  const modelControlDisabled = busy || !!session.quota;
+  const contextActions = {
+    advanced: () => onModelOptions ? onModelOptions('压缩模型') : onSettings(),
+    compact: hasHistory ? () => act({ type: 'compact', id: session.id }) : undefined,
+  };
   const modelControl = <ModelPicker
               key={'model-' + session.id}
               label="会话模型"
@@ -1462,7 +1467,7 @@ export function Composer({
               active={picker === 'model'}
               onOpen={(v) => { setReviewModel(false); setPicker(v ? 'model' : undefined); }}
               reviewCurrent={reviewModel}
-              disabled={busy || !!session.quota}
+              disabled={modelControlDisabled}
               binding={{ profileId: session.profileId, model: session.model, choice: session.thinkingChoice }}
               boundary={{
                 owner: session.kind === 'assistant' ? session.id : undefined,
@@ -1497,8 +1502,7 @@ export function Composer({
               context={{
                 usage: view.contextUsage,
                 showUsage: prefs.showContext,
-                advanced: () => onModelOptions ? onModelOptions('压缩模型') : onSettings(),
-                compact: hasHistory ? () => act({ type: 'compact', id: session.id }) : undefined,
+                ...contextActions,
               }}
               manage={onSettings}
             />;
@@ -2364,7 +2368,8 @@ export function Composer({
             )}
           </div>
           <div className="pi-composer-right">
-            {prefs.showContext && <ContextUsage key={session.id} view={view} />}
+            {prefs.showContext && <ContextUsage key={session.id} view={view}
+              actions={contextActions} compactDisabled={modelControlDisabled} />}
             {modelControl}
             {workCall && !review && !workCall.call && !workCall.consent && (
               <WorkVoicePicker busy={busy} disabled={!voiceAvailable} open={picker==='voice'}

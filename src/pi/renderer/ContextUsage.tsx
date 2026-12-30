@@ -31,9 +31,18 @@ function position(trigger: HTMLElement, panel: HTMLElement) {
   };
 }
 
-export function ContextUsage({ view }: { view: ContextMotionView }) {
+type Props = {
+  view: ContextMotionView;
+  compactDisabled?: boolean;
+  actions?: { advanced: () => void; compact?: () => Promise<unknown> };
+};
+
+export function ContextUsage({ view, compactDisabled, actions }: Props) {
   const [open, setOpen] = useState(false);
   const [hint, setHint] = useState(false);
+  const [compacting, setCompacting] = useState(false);
+  const [compactError, setCompactError] = useState('');
+  const compactInFlight = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const tooltip = useRef<HTMLDivElement>(null);
@@ -81,6 +90,26 @@ export function ContextUsage({ view }: { view: ContextMotionView }) {
     };
   }, [open, hint]);
 
+  async function compact(button: HTMLButtonElement) {
+    const run = actions?.compact;
+    if (!run || compactDisabled || compactInFlight.current) return;
+    compactInFlight.current = true;
+    if (document.activeElement === button) {
+      panel.current?.querySelector<HTMLButtonElement>('.cu-heading')?.focus({ preventScroll: true });
+    }
+    setCompacting(true);
+    setCompactError('');
+    try {
+      await run();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setCompactError(message.replace(/^Error invoking remote method '[^']+': Error: /, '') || '压缩失败，请重试。');
+    } finally {
+      compactInFlight.current = false;
+      setCompacting(false);
+    }
+  }
+
   return (
     <>
       <button type="button" ref={trigger} className="cu-ring" data-working={working || undefined}
@@ -108,8 +137,10 @@ export function ContextUsage({ view }: { view: ContextMotionView }) {
           )}
           <div id={id} ref={panel} popover="auto" role="dialog" aria-label="上下文详情" className="cu-dialog"
             onToggle={event => {
+              const visible = event.currentTarget.matches(':popover-open');
               setHint(false);
-              setOpen(event.currentTarget.matches(':popover-open'));
+              setOpen(visible);
+              if (visible) setCompactError('');
             }}
             onKeyDown={event => {
               if (event.key !== 'Escape') return;
@@ -122,7 +153,21 @@ export function ContextUsage({ view }: { view: ContextMotionView }) {
               if (event.relatedTarget instanceof Node && event.relatedTarget !== trigger.current &&
                   !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.hidePopover();
             }}>
-            {open && <ContextDetails usage={view.contextUsage} />}
+            {open && <>
+              <ContextDetails usage={view.contextUsage} />
+              {actions && <>
+                <div className="cu-actions">
+                  <button type="button" onClick={() => {
+                    panel.current?.hidePopover();
+                    actions.advanced();
+                  }}>压缩设置</button>
+                  <button type="button" disabled={compactDisabled || compacting || !actions.compact}
+                    aria-busy={compacting || undefined}
+                    onClick={event => void compact(event.currentTarget)}>立即压缩</button>
+                </div>
+                {compactError && <p className="cu-error" role="alert">{compactError}</p>}
+              </>}
+            </>}
           </div>
         </>,
         document.body,
