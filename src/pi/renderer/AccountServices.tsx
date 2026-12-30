@@ -9,10 +9,12 @@ import { AccountKeyForm } from './AccountKeyForm';
 import { AccountModelEditor } from './AccountModelEditor';
 import { ServiceMark } from './ServiceMark';
 import { safeConnectionError } from './model-errors';
+import {MmxSteps} from './MmxSteps';
+import {mmxInitialModel,mmxSource,mmxSuggested,mmxNotice,mmxPurpose,type MmxStatus} from '../mmx-contract';
 import './account-services.css';
 
-type Page='start'|'settings'|'method'|'plan'|'login'|'key'|'models'|'editor'|'assign'|'account'|'legacy'|'advanced';
-type Confirmation='denied'|'commitSwap'|'swap'|'disconnect'|'stop'|'revoke'|'test';
+type Page='mmx'|'mmx-check'|'mmx-login'|'start'|'settings'|'method'|'plan'|'login'|'key'|'models'|'editor'|'assign'|'account'|'legacy'|'advanced';
+type Confirmation='capability'|'denied'|'commitSwap'|'swap'|'disconnect'|'stop'|'revoke'|'test';
 type Row=AccountModel & {enabled:boolean;verified?:boolean};
 type Props={settings:Settings;done?:()=>Promise<void>;accountDone?:(id:string)=>Promise<void>;saving?:(active:boolean)=>void;
   permissions?:(id?:string)=>void;advanced?:ReactNode;usage?:ReactNode;showAdvanced?:boolean};
@@ -59,6 +61,9 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   const [confirm,ask]=useState<Confirmation>();
   const [testIndex,target]=useState(-1);
   const [message,notice]=useState('');
+  const [mmxPlan,setMmxPlan]=useState(true);
+  const [mmxState,setMmxState]=useState<MmxStatus>();
+  const [challenge,setChallenge]=useState<string>();
   const [busy,setBusy]=useState(false);
   const [problem,setProblem]=useState<AccountReply['state']>();
   const [reauth,renew]=useState(false);
@@ -104,21 +109,36 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     return ()=>dialog.close();
   },[confirm]);
   const active=useRef(''),lock=useRef(false),body=useRef<HTMLDivElement>(null);
-  const chosen=rows.filter(p=>p.enabled&&!p.denied);
+  const mmx=pending?.method==='mmx';
+  const limited=(row:Row)=>pending?.plan?.exhausted?.[row.model];
+  const chosen=rows.filter(p=>p.enabled&&!p.denied&&(!limited(p)||
+    (account?.accountId===pending?.accountId&&account?.profiles.some(saved=>saved.model===p.model))));
   const boundExpired=!!pending && pending.accountId===account?.accountId &&
     (account.state==='expired'||problem==='expired');
   const needle=filter.trim().toLowerCase();
   const matches=(p:Row)=>(p.model+' '+(p.name||'')).toLowerCase().includes(needle);
-  const eligible=rows.filter(p=>!p.denied&&matches(p));
+  const eligible=rows.filter(p=>!p.denied&&!limited(p)&&matches(p));
   const allSelected=eligible.length>0&&eligible.every(p=>p.enabled);
   function toggleAll(){
-    setRows(list=>list.map(p=>!p.denied&&matches(p)?{...p,enabled:!allSelected}:p));
+    setRows(list=>list.map(p=>!p.denied&&!limited(p)&&matches(p)?{...p,enabled:!allSelected}:p));
   }
   const legacy=settings.profiles.filter(p=>!p.accountId);
   const archived=snapshot.archived??[];
   const operator=serviceCompany(route.provider,route.baseUrl)||'custom';
   useEffect(()=>()=>{if(active.current)void window.friendPi.act({type:'account',op:'cancel',attempt:active.current}).catch(()=>{});},[]);
+  useEffect(()=>{
+    if(page!=='mmx-login')return;
+    const attempt=active.current;
+    let valid=true;
+    const poll=setInterval(()=>{
+      void window.friendPi.act({type:'account',op:'mmx-progress',attempt}).then(r=>{
+        if(valid&&active.current===attempt)setChallenge(r.challenge);
+      }).catch(()=>{});
+    },350);
+    return ()=>{valid=false;clearInterval(poll);};
+  },[page]);
   function stopDraft(){
+    setChallenge(undefined);setMmxState(undefined);
     const id=active.current;
     active.current='';lock.current=false;setBusy(false);stage(undefined);setRows([]);search('');notice('');setProblem(undefined);ask(undefined);
     if(id)void window.friendPi.act({type:'account',op:'cancel',attempt:id}).catch(()=>{});
@@ -126,6 +146,9 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   function back(){
     if(saved)return;
     if(confirm){ask(undefined);return;}
+    if(page==='mmx-login'||page==='mmx-check'||(page==='key'&&route.provider.startsWith('minimax'))){
+      stopDraft();go('mmx');return;
+    }
     const priorPage=page==='editor'||page==='assign'?'models':page==='plan'||(page==='key'&&route.provider==='openai')?'method':
       page==='account'||page==='legacy'||page==='advanced'||page==='start'?'settings':page==='login'?'plan':account?'account':'start';
     restoreFocus(priorPage);
@@ -155,7 +178,35 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   }
   function connect(next:ModelRoute,replacing?:AccountInfo,verify=false){
     stopDraft();select(replacing?.accountId);renew(verify);setRoute(next);
+    if(next.provider==='minimax-cn'||next.provider==='minimax'){
+      setMmxPlan(!replacing||replacing.method==='mmx');go('mmx');return;
+    }
     go(verify&&replacing?.method==='chatgpt'?'plan':next.provider==='openai'?'method':'key');
+  }
+  function checkTool(){
+    if(lock.current)return;
+    go('mmx-check');setMmxState(undefined);
+    void run({type:'account',op:'mmx-check'},r=>setMmxState(r.mmx??'offline'));
+  }
+  function signInMmx(){
+    if(lock.current||mmxState!=='ready')return;
+    stopDraft();
+    const attempt=active.current=crypto.randomUUID();
+    go('mmx-login');
+    void run({type:'account',op:'begin',method:'mmx',attempt,route,replace:owner},r=>{
+      setChallenge(undefined);
+      if(!r.account?.plan){setMmxState(r.mmx??'unknown');go('mmx-check');return;}
+      const a=r.account;
+      stage(a);
+      setRows(merge(a,a.catalog??[],[]).map(m=>({...m,enabled:
+        mmxSuggested(a.plan,m.model)})));
+      go('models');
+    }).finally(()=>{
+      if(active.current===attempt){
+        setChallenge(undefined);
+        if(lock.current===false)go(current=>current==='mmx-login'?'mmx-check':current);
+      }
+    });
   }
   function replace(verify=false){
     if(!account)return;
@@ -200,7 +251,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     if(!pending||boundExpired)return;
     void run({type:'account',op:'catalog',attempt:active.current},r=>{
       const catalog=r.catalog??[];
-      if(catalog.length)stage({...pending,catalog});
+      if(catalog.length)stage({...pending,...r.account,catalog});
       setRows(merge(pending,catalog.length?catalog:pending.catalog??[],rows));
       notice(r.message||(!catalog.length?'服务未返回目录，请重新获取或手动补录。':''));
       setProblem(r.state);
@@ -227,10 +278,18 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     const values={personal:'',work:''};
     for(const mode of modes){
       const id=snapshot.defaults[mode]===undefined?settings.profiles.find(p=>p.active)?.id:snapshot.defaults[mode];
-      const p=connected.find(p=>p.id===id);
+      const p=settings.profiles.find(p=>p.id===id);
+      if(p?.locked&&p.accountId===pending.accountId&&chosen.some(m=>m.model===p.model&&limited(m))){
+        values[mode]=p.model;
+        continue;
+      }
       if(p&&companyKey(p.provider,p.baseUrl)!==pending.company)values[mode]='id:'+p.id;
       else if(p?.accountId===pending.accountId&&chosen.some(m=>m.model===p?.model))values[mode]=p.model;
-      else if(initial)values[mode]=chosen[0].model;
+      else if(initial&&!mmx)values[mode]=chosen[0].model;
+      else if(initial&&mmx&&id===undefined&&!settings.profiles.length){
+        // Pre-fill on first install only. A public fallback is never a suggestion.
+        values[mode]=mmxInitialModel(pending.plan,chosen,true);
+      }
     }
     setRoles(values);notice('');go('assign');
   }
@@ -242,7 +301,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       return <label key={mode}><span>{modeLabel[mode]} 主模型</span>
         <select aria-label={modeLabel[mode]+' 主模型'} disabled={busy} value={assign?roles[mode]:id||''} onChange={e=>changeRole(mode,e.currentTarget.value,assign)}>
           <option value="">暂不选择</option>
-          {assign&&chosen.map(p=><option key={p.model} value={p.model}>{p.name||p.model} · {pending?.label}</option>)}
+          {assign&&chosen.filter(p=>!limited(p)||p.model===roles[mode]).map(p=><option key={p.model} value={p.model}>{p.name||p.model} · {pending?.label}</option>)}
           {options.map(p=><option key={p.id} value={(assign?'id:':'')+p.id}>{p.modelLabel||p.model} · {p.providerName||new URL(p.baseUrl).host}</option>)}
         </select></label>;
     })}</div>;
@@ -256,7 +315,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     saving?.(true);
     let persisted=false;
     await run({type:'account',op:'save',attempt:active.current,models:chosen,personal:roles.personal||null,work:roles.work||null},async r=>{
-      if(!r.account)return;
+      if(!r.account){notice(r.message||'请重新核对授权。');setProblem(r.state);return;}
       if(done){
         persisted=true;setSaved(r.account.accountId);
         if(accountDone)await accountDone(r.account.accountId);else await done();
@@ -268,6 +327,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
   }
   function confirmed(){
     const op=confirm;ask(undefined);
+    if(op==='capability')return;
     if(op==='denied'){refreshCatalog();return;}
     if(op==='swap'){replace();return;}
     if(op==='commitSwap'){void save();return;}
@@ -284,12 +344,15 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
     });
   }
   const actions:Record<Confirmation,[string,string,string]>={
+    capability:['型号来源与能力',
+      (rows[testIndex]?.model??'')+' · '+mmxSource(pending?.plan,rows[testIndex]?.model)+
+      '。MiniMax 公开上下文为 1,000,000 Token。当前连接仅接收文本，输出采用工具默认预算，不提供可调推理等级。实际用量以每次回执为准。','知道了'],
     denied:['当前账号不具权限',
       pending?.catalog?.some(item=>item.id===rows[testIndex]?.model&&item.denied)
         ? '服务商目录将 '+rows[testIndex]?.model+' 标记为不可用，未提供进一步原因。可选择其他型号，或在权限调整后刷新目录。'
         : '当前套餐目录未列出 '+rows[testIndex]?.model+'。请核对账号和工作区，或选择其他可用型号。',
       '刷新目录'],
-    commitSwap:['确认更换账号','将从 '+account?.identity+' 切换到 '+pending?.identity+'（'+pending?.region+'）。新连接使用'+(pending?.method==='chatgpt'?' ChatGPT 套餐':'标准 API 计费')+'。旧会话保留，模型与资料权限需重新核对。','确认换号'],
+    commitSwap:['确认更换账号','将从 '+account?.identity+' 切换到 '+pending?.identity+'（'+pending?.region+'）。新连接使用'+(mmx?'官方工具套餐':pending?.method==='chatgpt'?' ChatGPT 套餐':'标准 API 计费')+'。旧会话保留，模型与资料权限需重新核对。','确认换号'],
     test:['确认测试连接','将向 '+pending?.label+' 的 '+rows[testIndex]?.model+' 发送一条简短文本，可能产生用量。不会发送对话、附件或项目资料。','测试连接'],
     swap:['确认更换账号','仅在新连接成功保存后解除原绑定。旧资料留在本机，不转交历史对话或资料权限。','继续换号'],
     disconnect:['断开连接','Personal 与 Work 将同时断开。本机清除这份凭据，保留模型参数、对话和文件。服务商处的授权仍需另行管理。','断开连接'],
@@ -332,15 +395,34 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       case 'account':return [account?.label||'模型服务','账号及模型',account&&<div className="ma-stack">
         <div className="ma-item"><ServiceMark id={account.company}/><div className="ma-grow"><strong>{account.identity} · {states[account.state]}</strong><small>{account.region} · {account.baseUrl}</small></div>
           <button onClick={()=>ask('swap')}>更换账号</button></div>
+        {account.method==='mmx'&&<p className="ma-note">{mmxPurpose} {account.state==='expired'?mmxNotice.expired:account.state==='offline'?mmxNotice.offline:''}</p>}
         {account.state!=='active'&&<div className="ma-note">已保留模型参数和本机资料。恢复后不会自动重发请求。<button onClick={()=>replace(account.state==='expired')}>{account.state==='expired'?'重新登录':'重新连接'}</button></div>}
         <div className="ma-line"><strong className="ma-grow">已启用模型</strong>
           {['active','limited','offline'].includes(account.state)&&<button disabled={busy} onClick={manage}>管理模型</button>}</div>
-        {account.profiles.map(p=><div className="ma-item" key={p.id}><div className="ma-grow"><strong>{p.name||p.model}</strong><small>{p.model} · {p.contextWindow?.toLocaleString()||'会话默认 32,768'} Token</small></div>
-          <small>{p.denied?'无权限':p.verified?'文本已验证':'未验证'}</small></div>)}
+        {account.profiles.map(p=><div className="ma-item" key={p.id}><div className="ma-grow"><strong>{p.name||p.model}</strong><small>{p.model} · {account.plan&&mmxSource(account.plan,p.model)+' · '}{p.contextWindow?.toLocaleString()||'会话默认 32,768'} Token</small></div>
+          <small>{p.denied?'无权限':account.plan?.exhausted?.[p.model]||(p.verified?'文本已验证':account.plan?'待验证':'未验证')}</small></div>)}
         {permissions&&<button className="ma-row" onClick={()=>permissions(account.profiles[0]?.id)}>核对资料权限<span>›</span></button>}
         {!['off','revoked'].includes(account.state)&&<div className="ma-bar">
           {account.method==='chatgpt'&&<button onClick={()=>ask('revoke')}>撤销套餐授权</button>}<button onClick={()=>ask('disconnect')}>断开连接</button></div>}
       </div>];
+      case 'mmx':
+      case 'mmx-check':
+      case 'mmx-login':{
+        const method=page==='mmx',waiting=page==='mmx-login';
+        const region=route.provider==='minimax-cn'?'cn':'global';
+        return [method?'连接 MiniMax':waiting?'等待浏览器确认':'通过官方工具授权',
+          method?'选择账号地区和计费方式。两个模式共用一个 MiniMax 连接。':route.region+' · 通过官方工具授权',
+          <div className="ma-stack"><MmxSteps step={method?'method':waiting?'waiting':'prepare'}
+            region={region} setRegion={v=>setRoute({...services.find(s=>s.id==='minimax')!.routes[v==='cn'?0:1],label:'MiniMax'})}
+            plan={mmxPlan} setPlan={setMmxPlan} challenge={challenge} state={method||waiting?undefined:mmxState}/>
+          {['missing','legacy'].includes(mmxState??'')&&<details><summary>安装说明</summary>
+            <p>请查看 GitHub 上 MiniMax-AI/cli 的官方安装说明。安装后在终端确认 mmx --version，再点「重新检测」。Friend 不会自动安装或升级。</p>
+          </details>}</div>,
+          method?<button className="ma-primary" onClick={()=>mmxPlan?checkTool():go('key')}>{mmxPlan?'继续浏览器授权':'设置标准 API'}</button>:
+          waiting?<button onClick={back}>取消授权</button>:
+          <button className="ma-primary" disabled={busy} onClick={mmxState==='ready'?signInMmx:checkTool}>{mmxState==='ready'?'打开浏览器授权':'重新检测'}</button>,
+          method?'套餐与标准 API 不会自动互换。':'仅操作本次独立授权，关闭或取消不会替换原有连接。'];
+      }
       case 'method':return ['连接 OpenAI','选择本次使用的计费方式。两种方式的额度相互独立。',<div className="ma-stack">
         <Tile id="openai" title="使用 ChatGPT 套餐" help="在系统浏览器登录并核对可用范围" action={()=>go('plan')}/>
         <Tile id="custom" title="使用 API Key" help="OpenAI 开放平台按量计费" action={()=>go('key')}/></div>];
@@ -353,29 +435,30 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
         busy?<button onClick={back}>取消授权</button>:<button onClick={()=>begin()}>重新授权</button>];
       case 'key':return [(account?'更换账号 · ':'连接 ')+(route.provider==='custom'?'自定义服务':route.label),operator==='ark'?'按火山方舟归属，可使用模型名称或接入点 ID。':operator==='deepseek'?'通过火山方舟使用 DeepSeek 时，请选择火山方舟。':'凭据由本机系统密钥存储加密保护。',
         <AccountKeyForm route={route} onChange={r=>{setRoute(r);notice('');}} onConnect={begin} busy={busy}/>];
-      case 'models':return ['选择要启用的模型','可同时启用多个型号，稍后再分别选择主模型。',pending&&<div className="ma-stack">
+      case 'models':return [mmx?'核对文本模型':'选择要启用的模型',mmx?(pending?.plan?.general?'依据套餐共享额度和公开目录预选未受限型号。账户档位与单个型号权限以实际服务为准。':pending?.plan?.hints.length?'官方工具提示的未受限型号已勾选。其他型号由公开目录补充，请按需选择。':'官方工具未列出具体型号。以下为公开目录候选，请手动选择。'):'可同时启用多个型号，稍后再分别选择主模型。',pending&&<div className="ma-stack">
         <div className="ma-line"><ServiceMark id={pending.company}/><div className="ma-grow"><strong>{pending.label}</strong><small>{pending.region} · {pending.identity}</small></div>
           <button disabled={busy||boundExpired} onClick={refreshCatalog}>刷新目录</button></div>
         <div className="ma-line"><input className="ma-grow" type="search" placeholder="搜索模型或接入点 ID" value={filter} onChange={e=>search(e.target.value)}/>
           {!!rows.length&&<button type="button" disabled={busy||boundExpired||!eligible.length} onClick={toggleAll}>
             {allSelected?'取消全选':'全选'}{needle?'筛选结果':''}</button>}
-          {pending.method!=='chatgpt'&&<button data-ma-trigger="manual" disabled={busy||boundExpired} onClick={()=>openEdit(-1)}>手动补录</button>}</div>
+          {pending.method==='key'&&<button data-ma-trigger="manual" disabled={busy||boundExpired} onClick={()=>openEdit(-1)}>手动补录</button>}</div>
         <div className="ma-list">{rows.map((p,i)=>matches(p)&&
           <div className="ma-item" key={p.model}>
-            <label className="ma-line ma-grow"><input type="checkbox" checked={p.enabled} disabled={busy||boundExpired||p.denied} onChange={()=>setRows(rows.map((r,j)=>j===i?{...r,enabled:!r.enabled}:r))}/>
-              <span className="ma-grow"><strong>{p.name||p.model}</strong><small>{p.name?p.model+' · ':''}{p.source==='catalog'?'服务商目录':'手动补录'} · {p.contextWindow?.toLocaleString()||'窗口未提供'}{p.contextWindow?' Token':''}</small></span></label>
-            <small>{p.denied?'无权限':p.verified?'文本已验证':'未验证'}</small>
+            <label className="ma-line ma-grow"><input type="checkbox" checked={p.enabled} disabled={!!limited(p)||busy||boundExpired||p.denied} onChange={()=>setRows(rows.map((r,j)=>j===i?{...r,enabled:!r.enabled}:r))}/>
+              <span className="ma-grow"><strong>{p.name||p.model}</strong><small>{p.name?p.model+' · ':''}{mmx?mmxSource(pending.plan,p.model):p.source==='catalog'?'服务商目录':'手动补录'} · {p.contextWindow?.toLocaleString()||'窗口未提供'}{p.contextWindow?' Token':''}</small></span></label>
+            <small>{p.denied?'无权限':limited(p)||(p.verified?'文本已验证':mmx?'待验证':'未验证')}</small>
             {p.denied?<button disabled={busy||boundExpired} onClick={()=>{target(i);ask('denied');}}>查看原因</button>
+              :mmx?<button disabled={busy} onClick={()=>{target(i);ask('capability');}}>查看能力</button>
               :<><button data-ma-trigger={'edit:'+p.model} disabled={busy||boundExpired} onClick={()=>openEdit(i)}>编辑</button><button disabled={busy||boundExpired} aria-label="测试"  title={'测试连接 · '+p.model} onClick={()=>{target(i);ask('test');}}><span aria-hidden="true">▷ </span>测试</button></>}
           </div>)}</div>
       </div>,<button className="ma-primary" disabled={busy||boundExpired||!chosen.length||problem==='expired'} onClick={assignment}>下一步</button>,
-        '已选 '+chosen.length+' 个。读取目录不发起推理，缺失规格使用会话默认值。'];
+        '已选 '+chosen.length+(mmx?' 个。未发送测试请求，首次文本回复成功后才标为已验证。':' 个。读取目录不发起推理，缺失规格使用会话默认值。')];
       case 'editor':return [editing?.index===-1?'手动补录模型':'编辑模型','规格以服务商提供的信息为准，留空时采用会话默认值。',
         editing&&pending&&<AccountModelEditor route={pending} value={editing.value} onChange={value=>edit({...editing,value})} subscription={pending.method==='chatgpt'} manual={true} catalog={pending.catalog?.find(i=>i.id===editing.value.model)}/>,
         <button className="ma-primary" onClick={finishEdit}>保存型号</button>];
       case 'assign':return ['选择主模型','这份账号连接在 Personal 和 Work 中共享。',<div className="ma-stack">
         <div className="ma-item"><ServiceMark id={operator}/><div><strong>{pending?.label} · {chosen.length} 个型号</strong><small>{pending?.identity}</small></div></div>{roleFields(true)}
-        <p className="ma-note">现有对话继续使用原绑定。切换服务前需核对对话、引用和附件的去向。保存不会发送消息。</p></div>,
+        <p className="ma-note">{mmx&&mmxPurpose}现有对话继续使用原绑定。切换服务前需核对对话、引用和附件的去向。保存不会发送消息。</p></div>,
         <button className="ma-primary" disabled={busy} onClick={()=>account&&account.accountId!==pending?.accountId?ask('commitSwap'):void save()}>{initial?'保存并开始':'保存连接'}</button>];
     }
   }
@@ -419,7 +502,7 @@ export function AccountServices({settings,done,accountDone,saving,permissions,ad
       }}>
       <strong>{actions[confirm][0]}</strong><p>{actions[confirm][1]}</p>
       <div className="ma-bar">
-        <button type="button" onClick={()=>ask(undefined)}>{confirm==='denied'?'返回':'取消'}</button>
+        <button type="button" onClick={()=>ask(undefined)}>{confirm==='denied'||confirm==='capability'?'返回':'取消'}</button>
         <button type="button" className="ma-primary" onClick={confirmed}>{actions[confirm][2]}</button>
       </div>
     </dialog>}

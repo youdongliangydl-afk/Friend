@@ -96,3 +96,7 @@
 
 .ma-root .ma-dialog p{overflow-wrap:anywhere}
 .ma-root .ma-line>button{flex-shrink:0}
+.ma-root .mmx-choice{padding:14px 16px;min-height:48px;background:var(--paper);border:1px solid var(--line);border-radius:14px;cursor:pointer;flex:1}
+.ma-root .mmx-choice:has(input:checked){background:var(--tint);border-color:var(--act);color:var(--blue)}
+.ma-root .mmx-choice input{accent-color:var(--act);margin:0;flex:none}
+.ma-root .mmx-code{display:block;text-align:center;font-size:22px;padding:14px 10px;letter-spacing:2px;color:var(--blue);background:var(--tint);border-radius:14px;overflow-wrap:anywhere;user-select:none}
