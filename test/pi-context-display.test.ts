@@ -65,9 +65,9 @@ test('scoped cache uses exact input weighting in ring and compact footer, includ
     assert.equal(cachePercentText(cache), compact);
     assert.equal(contextReadings({ cache }).hit, fixed);
     const details = renderDetails({ cache });
-    assert.match(details, /当前分支.*主模型.*服务.*输入.*加权/);
-    assert.match(details, /仅统计主模型已报告的 3 次请求/);
-    assert.ok(details.includes(`读取 ${read.toLocaleString('en-US')} / 输入 ${input.toLocaleString('en-US')} Token`));
+    assert.ok(details.includes('<span>缓存命中率</span><span>'+fixed+'</span>'));
+    for(const html of [details,renderDetails({cache},true)])
+      assert.doesNotMatch(html,/读取|样本|加权|已报告|当前分支|有效读数|aria-description|title=|cu-source/);
   }
 });
 
@@ -92,11 +92,26 @@ test('session-wide totals, costs and estimates cannot fill a missing scoped read
     cache: { read: 160, input: 1000, samples: 2, missing: 0 },
   };
   assert.match(ring(), /上下文窗口 29%，缓存命中率 16.0%/);
-  assert.match(ring(), /最近一次有效主请求占会话配置窗口/);
-  assert.match(renderDetails(view.contextUsage), /最近一次有效主请求.*会话配置窗口 2,850 \/ 10,000 Token/);
-  assert.match(renderDetails(view.contextUsage, true), /未填写窗口时默认使用 32,768 Token/);
-  assert.match(work(), /当前分支主模型缓存命中率 16%/);
+  assert.match(work(), /主模型缓存命中率 16%/);
+  assert.doesNotMatch(ring(), /aria-description|title=|加权|样本|回执/);
+  for(const html of [renderDetails(view.contextUsage),renderDetails(view.contextUsage,true)]){
+    assert.match(html,/已用 2,850 \/ 10,000 Token/);
+    assert.doesNotMatch(html,/cu-source|上报|回执|默认使用|加权|样本|读取|aria-description/);
+  }
   assert.match(renderToStaticMarkup(createElement(MetricsInline, { view })), /会话缓存命中 90%/);
   assert.doesNotMatch(renderDetails(view.contextUsage), /44%|90%|42.71|5,000/);
-  assert.match(renderDetails(view.contextUsage), /读取 160 \/ 输入 1,000 Token/);
+});
+
+test('both detail surfaces keep names and values without moving sample information into hidden text',()=>{
+  const window={tokens:80000,limit:1000000,parts:{messages:50000,tools:10000,system:12000,memory:2000,skills:3000,other:3000}};
+  const cache={read:12000,input:24000,samples:3,missing:3};
+  for(const fullWindow of [false,true]){
+    const html=renderDetails({window,cache},fullWindow);
+    assert.ok(html.includes('<span>缓存命中率</span><span>50.0%</span>'));
+    assert.doesNotMatch(html,/aria-description|cu-source|已报告|缺少|样本|读取 |\/ 输入|回执|加权|次请求|按整个|分项为/);
+    assert.equal(html,renderDetails({window,cache:{...cache,samples:6,missing:0}},fullWindow));
+    for(const label of ['消息','工具','技能','系统提示词','记忆','其他'])assert.ok(html.includes(label));
+    assert.ok(renderDetails({window,cache:{...cache,read:0}},fullWindow).includes('>0.0%</span>'));
+    assert.ok(renderDetails({window,cache:{...cache,read:24001}},fullWindow).includes('>未知</span>'));
+  }
 });

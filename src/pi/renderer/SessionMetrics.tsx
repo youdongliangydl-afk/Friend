@@ -1,4 +1,4 @@
-import type { ModelUsage, View } from '../shared';
+import type { View } from '../shared';
 
 type MetricsStats = NonNullable<View['metrics']> & {
   rounds?: number;
@@ -53,8 +53,6 @@ export function tokenPercentText(count: number, total: number, format: 'compact'
   return `${tenths / 10n}.${tenths % 10n}%`;
 }
 
-export const cacheScope = '仅统计当前分支中同一主模型和服务的有效回执，按输入 Token 加权';
-
 export function cachePercentText(cache?: NonNullable<View['contextUsage']>['cache'], format: 'compact' | 'fixed' = 'compact') {
   if (!cache || !tokenCount(cache.samples) || !cache.samples || !tokenCount(cache.missing) ||
     !tokenCount(cache.read) || !tokenCount(cache.input) || cache.read > cache.input) return;
@@ -63,14 +61,6 @@ export function cachePercentText(cache?: NonNullable<View['contextUsage']>['cach
 
 function tokenCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) >= 0;
-}
-
-function requestCacheHitPercent(usage: ModelUsage | undefined): number | undefined {
-  if (!usage || ![usage.input, usage.cacheRead, usage.cacheWrite].every(tokenCount)) return undefined;
-  const input = usage.input + usage.cacheRead + usage.cacheWrite;
-  if (!Number.isSafeInteger(input) || input <= 0 || usage.cacheRead > input) return undefined;
-  const percent = (usage.cacheRead * 100) / input;
-  return finite(percent) ? Math.min(100, Math.max(0, percent)) : undefined;
 }
 
 export function speedText(value: number) {
@@ -161,31 +151,6 @@ export function MetricsInline({
   const rate = nonNegative(metrics?.tokensPerSecond);
   const total = nonNegative(metrics?.total);
   const cacheHit = percentValue(metrics?.cacheHitPercent);
-  const cacheInput = metrics?.inputTotal;
-  const cacheRead = metrics?.cacheReadTotal;
-  const cumulativeCache =
-    view.session?.kind === 'chat' &&
-    cacheHit !== undefined &&
-    tokenCount(cacheInput) &&
-    cacheInput > 0 &&
-    tokenCount(cacheRead) &&
-    cacheRead <= cacheInput
-      ? { input: cacheInput, read: cacheRead }
-      : undefined;
-  const latestCacheHit = cumulativeCache ? requestCacheHitPercent(metrics?.latest?.usage) : undefined;
-  const cacheHint = cumulativeCache
-    ? [
-        `本会话累计命中输入 ${cumulativeCache.read} / ${cumulativeCache.input} tokens（含缓存写入，不含输出）`,
-        latestCacheHit !== undefined ? `最近一次模型请求命中率 ${percentText(latestCacheHit, 2)}` : undefined,
-      ]
-        .filter(isText)
-        .join('；')
-    : metrics?.missingCache ? '缓存计数未提供或相互矛盾，无法确认命中率' : undefined;
-  const coverage = [
-    metrics?.missingTotals ? metrics.missingTotals + ' 次请求总量未知，未计入合计' : undefined,
-    metrics?.missingCache ? metrics.missingCache + ' 次缓存计数未计入命中率' : undefined,
-    cacheHint,
-  ].filter(isText).join('。') || undefined;
   const context = showContext
     ? (percentValue(view.context?.percent) ?? percentValue(metrics?.contextPercent))
     : undefined;
@@ -203,7 +168,7 @@ export function MetricsInline({
   const totalParts = [
     total !== undefined ? (metrics?.missingTotals ? '已核实 ' : '') + compactTokens(total) + ' tok'
       : metrics?.missingTotals ? '用量未知' : undefined,
-    cacheHit !== undefined ? `会话缓存命中 ${percentText(cacheHit)}` : metrics?.missingCache ? '会话缓存命中 —' : undefined,
+    cacheHit !== undefined ? `会话缓存命中 ${percentText(cacheHit)}` : metrics?.missingCache ? '会话缓存命中 未知' : undefined,
   ].filter(isText);
   const usageTotal = showUsage && totalParts.length > 0 ? totalParts.join(' · ') : undefined;
 
@@ -228,12 +193,12 @@ export function MetricsInline({
           </div>
         )}
         {showUsage && cacheHit !== undefined && (
-          <div title={coverage}>
+          <div>
             会话缓存命中<b>{percentText(cacheHit)}</b>
           </div>
         )}
-        {showUsage && !!metrics?.missingTotals && <div>用量未核实<b>{metrics.missingTotals} 次</b></div>}
-        {showUsage && !!metrics?.missingCache && cacheHit === undefined && <div>会话缓存命中<b>—</b></div>}
+        {showUsage && !!metrics?.missingTotals && total === undefined && <div>累计用量<b>未知</b></div>}
+        {showUsage && !!metrics?.missingCache && cacheHit === undefined && <div>会话缓存命中<b>未知</b></div>}
         {context !== undefined && (
           <div>
             会话上下文估算<b>{percentText(context)}</b>
@@ -251,7 +216,7 @@ export function MetricsInline({
         </span>
       )}
       {usageTotal !== undefined && (
-        <span className="pi-metrics-total" title={coverage} aria-label={coverage}>
+        <span className="pi-metrics-total">
           <DatabaseIcon />
           <span>{usageTotal}</span>
         </span>

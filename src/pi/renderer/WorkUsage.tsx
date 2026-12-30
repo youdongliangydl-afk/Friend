@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { SessionMetrics, View } from '../shared';
-import { compactTokens, DatabaseIcon, GaugeIcon, cachePercentText, cacheScope, speedText } from './SessionMetrics';
+import { compactTokens, DatabaseIcon, GaugeIcon, cachePercentText, speedText } from './SessionMetrics';
 import './work-usage.css';
 
 type Cache = { read: number; input: number; samples: number; missing: number };
@@ -10,10 +10,10 @@ function nonnegative(value?: number) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 function tokens(value?: number) {
-  return value !== undefined && value >= 0 && Number.isSafeInteger(value) ? value.toLocaleString('en-US') + ' tok' : '未报告';
+  return value !== undefined && value >= 0 && Number.isSafeInteger(value) ? value.toLocaleString('en-US') + ' tok' : '未知';
 }
 export function timeText(ms?: number) {
-  if (ms === undefined || nonnegative(ms) === undefined) return '未记录';
+  if (ms === undefined || nonnegative(ms) === undefined) return '未知';
   if (ms < 1000) return Math.ceil(ms) + ' 毫秒';
   if (ms < 59950) return Math.round(ms / 100) / 10 + ' 秒';
   const seconds = Math.round(ms / 1000);
@@ -119,8 +119,8 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
         {elapsed && counts && <span className="usage-counts">· {counts}</span>}
         {speed && (elapsed || counts) && <span className="usage-rate">· {speed}</span>}
       </>)}
-      {showTokens && target('tokens', [heading, tokens(total), m.missingTotals && m.missingTotals + ' 次总量未知',
-        cacheRate ? '当前分支主模型缓存命中率 ' + cacheRate : m.missingCache && '当前分支主模型缓存命中率未知']
+      {showTokens && target('tokens', [heading, tokens(total),
+        cacheRate ? '主模型缓存命中率 ' + cacheRate : m.missingCache && '主模型缓存命中率未知']
         .filter(Boolean).join(' · '), <>
         <DatabaseIcon />
         <span>{amount}</span>
@@ -133,25 +133,18 @@ export function WorkUsage({ view }: { view: View & { contextUsage?: { cache?: Ca
             {elapsed && <div>本轮用时<b>{timeText(m.turnMs)}</b></div>}
             <div>模型用时<b>{timeText(m.modelMs)}</b></div>
             <div>工具调用用时<b>{timeText(m.toolMs)}</b></div>
-            <div title="首次输出片段，包括思考、正文或工具参数">首 token 平均（TTFT）<b>{timeText(m.firstOutputAverageMs)}</b></div>
-            <div title="按已计时的输出词元计算，未记录首片段时使用请求总时长">输出速度（TPS）<b>{speed || '未记录'}</b></div>
-            <small>当前分支已记录的用时。工具并行时分别累计。</small>
+            <div>首 token 平均（TTFT）<b>{timeText(m.firstOutputAverageMs)}</b></div>
+            <div>输出速度（TPS）<b>{speed || '未知'}</b></div>
           </> : <>
             <header><DatabaseIcon />{heading}<b>{tokens(total)}</b></header>
             {total !== undefined && <>
               <div>{m.combinedInput !== undefined ? '输入合计' : m.cacheReadTotal || m.cacheWriteTotal ? '未缓存输入' : '输入'}
                 <b>{tokens(m.combinedInput ?? m.uncachedTotal)}</b></div>
-              <div>缓存读取<b>{m.combinedInput !== undefined ? '未完整报告' : tokens(m.cacheReadTotal)}</b></div>
+              <div>缓存读取<b>{m.combinedInput !== undefined ? '未知' : tokens(m.cacheReadTotal)}</b></div>
               {!!m.cacheWriteTotal && <div>缓存写入<b>{tokens(m.cacheWriteTotal)}</b></div>}
               <div>输出<b>{tokens(m.outputTotal)}</b></div>
             </>}
-            {!!m.missingTotals && <small>{m.missingTotals} 次请求的计数缺失或矛盾，未计入总量。</small>}
-            <small>会话累计用量包含已记录的工具和压缩请求。</small>
-            <div>当前主模型缓存命中率<b>{cacheRate || '未报告'}</b></div>
-            {cacheRate && cache && <small>
-              {cacheScope}。读取 {tokens(cache.read)} / 输入 {tokens(cache.input)}。
-              {!!cache.missing && <>命中率仅统计已报告的 {cache.samples} 次主模型请求。</>}
-            </small>}
+            <div>当前主模型缓存命中率<b>{cacheRate || '未知'}</b></div>
           </>}
         </section>
       )}

@@ -115,14 +115,15 @@ button.cu-ring:focus-visible,
 .cu-dialog [data-category=system] { background: #9045c9; }
 .cu-dialog [data-category=memory] { background: #cd7600; }
 .cu-dialog [data-category=other] { background: light-dark(#595959, #b2b2b2); }
-.cu-dialog .cu-source {
+.cu-dialog .cu-used {
+  display: block;
   margin-top: 5px;
   color: var(--pi-secondary);
   font-size: .81rem;
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
-.cu-dialog .cu-cache { margin-top: 12px; }
+.cu-dialog .cu-cache { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--pi-line); }
 .cu-dialog .cu-available {
   margin: 3px 0 0;
   color: var(--pi-secondary);

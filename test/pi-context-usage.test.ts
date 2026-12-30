@@ -322,12 +322,13 @@ test('invalid window and cache readings remain independently unknown without lea
     assert.deepEqual(contextReadings(usage), { fraction: undefined, context: '未知', hit: '0.0%' });
     const html = renderToStaticMarkup(createElement(ContextDetails, { usage, fullWindow: true }));
     assert.match(html, /上下文用量未知/);
-    assert.match(html, /读取 0 \/ 输入 100 Token/);
+    assert.match(html, /缓存命中率<\/span><span>0\.0%/);
+    assert.doesNotMatch(html,/读取|输入 100|aria-description/);
     assert.doesNotMatch(html, /cu-fill|还剩|NaN|Infinity|∞/);
   }
 });
 
-test('context detail renders measured totals, six local shares and partial-cache caveat, never fallback zero', () => {
+test('context detail renders measured totals, six local shares and a concise cache reading, never fallback zero', () => {
   const usage = {
     window: { tokens: 320, limit: 1000, parts: { messages: 160, tools: 40, skills: 20, memory: 60, system: 24, other: 16 } },
     cache: { read: 90, input: 120, samples: 3, missing: 1 },
@@ -335,8 +336,8 @@ test('context detail renders measured totals, six local shares and partial-cache
   assert.deepEqual(contextReadings(usage), { context: '32%', hit: '75.0%', fraction: .32 });
   const html = renderToStaticMarkup(createElement(ContextDetails, { usage }));
   for (const label of ['消息', '工具', '技能', '系统提示词', '记忆', '其他', '缓存命中率']) assert.ok(html.includes(label));
-  assert.match(html, /分项为本地估算/);
-  assert.match(html, /仅统计主模型已报告的 3 次请求/);
+  assert.doesNotMatch(html, /cu-source|加权|本地估算|回执|样本/);
+  assert.doesNotMatch(html, /已报告|有效读数|读取|aria-description/);
   assert.match(html, /320 \/ 1,000 Token/);
   assert.match(html, /50\.0%/);
   assert.match(html, /width:32%/);

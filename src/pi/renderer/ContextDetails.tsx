@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
-import { defaultContextWindow, type View } from '../shared';
+import { type View } from '../shared';
 import { contextKeys } from '../context-usage';
-import { cachePercentText, cacheScope, tokenPercentText } from './SessionMetrics';
+import { cachePercentText, tokenPercentText } from './SessionMetrics';
 
 const labels = {
   messages: '消息', tools: '工具', skills: '技能', system: '系统提示词', memory: '记忆', other: '其他',
@@ -43,22 +43,16 @@ export function ContextDetails({ usage, fullWindow = false }: { usage: Usage; fu
   const id = useId();
   const { context, fraction, hit } = contextReadings(usage);
   const window = fraction === undefined ? undefined : usage?.window;
-  const cache = hit === '未知' ? undefined : usage?.cache;
   const parts = window?.parts;
   const remaining = window && Math.max(0, window.limit - window.tokens);
   const available = window && windowPercent(window.tokens, window.limit, true);
-  const source = window ? `最近一次有效主请求（输入与输出）占会话配置窗口 ${tokens(window.tokens)} / ${tokens(window.limit)} Token` :
-    '尚无当前窗口的用量回执';
-  const windowHint = window && `未填写窗口时默认使用 ${tokens(defaultContextWindow)} Token。服务商的最大窗口可能不同。`;
-  const cacheSource = cache
-    ? `${cacheScope}。共 ${cache.samples} 次，读取 ${tokens(cache.read)} / 输入 ${tokens(cache.input)} Token`
-    : '主模型尚未提供有效缓存读数';
+  const used = window && <small className="cu-used">已用 {tokens(window.tokens)} / {tokens(window.limit)} Token</small>;
   return (
     <>
       {fullWindow ? (
         <div className="cu-summary">
           <strong>{window && remaining !== undefined ? '还剩 ' + available + ' 可用' : '上下文用量未知'}</strong>
-          <small title={windowHint}>{source}</small>
+          {used}
         </div>
       ) : <button type="button" className="cu-heading" aria-expanded={expanded} aria-controls={id}
         onClick={() => expand(!expanded)}>
@@ -91,7 +85,7 @@ export function ContextDetails({ usage, fullWindow = false }: { usage: Usage; fu
             const share = base && count !== undefined
               ? tokenPercentText(count, base, fullWindow ? 'compact' : 'fixed') : undefined;
             return (
-              <div key={key} title={count !== undefined ? '本地估算约 ' + tokens(count) + ' Token' : undefined}>
+              <div key={key} title={count !== undefined ? '≈ ' + tokens(count) + ' Token' : undefined}>
                 <dt><i data-category={key} />{labels[key]}</dt>
                 <dd>{share ?? '未知'}</dd>
               </div>
@@ -101,18 +95,12 @@ export function ContextDetails({ usage, fullWindow = false }: { usage: Usage; fu
             <dt><i data-category="remaining" />可用空间</dt><dd>{available}</dd>
           </div>}
         </dl>
-        {fullWindow
-          ? window && <div className="cu-source">{parts ? '分项为本地估算，占比按整个窗口计算' : '本次没有分类估算'}</div>
-          : <div className="cu-source" title={windowHint}>{source}{parts && ' · 分项为本地估算'}</div>}
+        {!fullWindow && used}
       </div>
-      <div className="cu-cache" title={cacheSource} aria-description={cacheSource}>
+      <div className="cu-cache">
         <span>缓存命中率</span>
         <span>{hit}</span>
       </div>
-      {cache && <div className="cu-source">
-        {cacheScope}。读取 {tokens(cache.read)} / 输入 {tokens(cache.input)} Token。
-        {!!cache.missing && <>仅统计主模型已报告的 {cache.samples} 次请求，另有 {cache.missing} 次缺少有效读数。</>}
-      </div>}
     </>
   );
 }
