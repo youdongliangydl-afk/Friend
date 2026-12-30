@@ -526,7 +526,7 @@
 @container (width < 460px) {
   .pi-app[data-workspace-mode='work'] .pi-content[data-work-studio] .pi-composer-bar {
     .pi-permission-button .pi-chevron,
-    .pi-compact-button > .ui-icon {
+    .pi-compact-button:not(.pi-model-button) > .ui-icon {
       display: none;
     }
     .pi-compact-button {
@@ -538,6 +538,12 @@
     .pi-composer-right {
       gap: 3px;
     }
+  }
+}
+@container composer-bar (width < 380px) {
+  .pi-app[data-workspace-mode='work'] .pi-content[data-work-studio]
+    .pi-composer-bar .pi-model-button > .ui-icon {
+    display: none;
   }
 }
 .pi-app[data-workspace-mode='work'] .pi-sidebar .pi-section-title {

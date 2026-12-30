@@ -67,6 +67,8 @@
     @container composer-bar (width < 450px) {
       > .pi-composer-left, > .pi-composer-right { gap: 3px; }
       .pi-model-button { padding-inline: 3px; }
+    }
+    @container composer-bar (width < 315px) {
       .pi-model-button .pi-current-effort { display: none; }
     }
   }

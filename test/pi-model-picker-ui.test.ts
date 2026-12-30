@@ -78,6 +78,12 @@ test('the Composer model picker uses compact production layout and applies expli
     const ui = await open({ otherProfiles: 20 });
     sub.after(ui.close);
     const { page, trigger, panel, search, list, option } = ui;
+    const app = page.locator('.pi-app[data-workspace-mode="work"]');
+    await app.evaluate(el => {
+      const rail = document.createElement('aside');
+      rail.className = 'pi-sidebar';
+      el.prepend(rail);
+    });
     async function bounds(locator: Locator) {
       const box = await locator.boundingBox();
       assert.ok(box);
@@ -92,9 +98,37 @@ test('the Composer model picker uses compact production layout and applies expli
       assert(Math.abs(menu.x + menu.width - right) < 2, JSON.stringify({ menu, button }));
       return menu;
     }
-    for (const width of [920, 360]) {
-      await page.setViewportSize({ width, height: width === 920 ? 700 : 480 });
-      await page.emulateMedia({ colorScheme: width === 920 ? 'light' : 'dark' });
+    const ringButton = page.locator('button.cu-ring');
+    const sendButton = page.getByRole('button', { name: '发送', exact: true });
+    const wideRing = await bounds(ringButton), wideSend = await bounds(sendButton);
+    for (const { width, height, sidebar, colorScheme } of [
+      { width: 920, height: 700, sidebar: false, colorScheme: 'light' },
+      { width: 720, height: 560, sidebar: true, colorScheme: 'light' },
+      { width: 360, height: 480, sidebar: false, colorScheme: 'dark' },
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme });
+      await app.evaluate((el, sidebar) => el.classList.toggle('pi-sidebar-hidden', !sidebar), sidebar);
+      if (sidebar) {
+        const toolbar = await bounds(page.locator('.pi-composer-bar.pi-input-tools'));
+        assert(Math.abs(toolbar.width - 405) < 12, `expected the narrow Work toolbar, measured ${toolbar.width}px`);
+        const effort = trigger.locator('.pi-current-effort');
+        const dimensions = await effort.evaluate(el => ({
+          text: (el as HTMLElement).innerText, display: getComputedStyle(el).display,
+          visibility: getComputedStyle(el).visibility,
+          clientWidth: el.clientWidth, scrollWidth: el.scrollWidth,
+        }));
+        assert(dimensions.display !== 'none' && dimensions.visibility === 'visible'
+          && dimensions.clientWidth > 0 && dimensions.scrollWidth <= dimensions.clientWidth, JSON.stringify(dimensions));
+        assert.equal(dimensions.text, 'max');
+        const modelBox = await bounds(trigger), effortBox = await bounds(effort);
+        const ring = await bounds(ringButton), send = await bounds(sendButton);
+        assert(modelBox.x <= effortBox.x && effortBox.x + effortBox.width <= modelBox.x + modelBox.width);
+        assert(Math.abs(ring.width - wideRing.width) < 1 && Math.abs(send.width - wideSend.width) < 1);
+        assert(toolbar.x <= ring.x && ring.x + ring.width <= modelBox.x
+          && modelBox.x + modelBox.width <= send.x && send.x + send.width <= toolbar.x + toolbar.width,
+        JSON.stringify({ toolbar, ring, modelBox, send }));
+      }
       await trigger.click();
       const choice = panel.locator('.pi-choose-profile');
       const slider = panel.getByRole('slider', { name: '推理等级' });
